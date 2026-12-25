@@ -7,6 +7,7 @@ import { backwards, paced } from "../src/collapse/smash/pace.ts";
 import { RubberFall } from "../src/collapse/room-falls.ts";
 import { Smash, type Stage } from "../src/collapse/smash/smash.ts";
 import { SMASHES, type SmashId, type Way } from "../src/collapse/smash/smashes.ts";
+import { THE_GIANT } from "../src/collapse/smash/the-giant.ts";
 import { tumble } from "../src/collapse/smash/tumble-worker.ts";
 import type { Job, Recording } from "../src/collapse/smash/tumble-job.ts";
 import type { GameAudio } from "../src/engine/audio.ts";
@@ -82,7 +83,7 @@ async function play(id: SmashId, { calm = false, frame }: { calm?: boolean; fram
   const own = new Set<Gap>(tunnel.openings);
   const daylight = { ...openAir(), setOpenings: (openings: readonly Gap[]) => void (area = openings.filter((gap) => !own.has(gap)).reduce((sum, { width, height }) => sum + width * height, 0)) };
   const scene = new THREE.Scene();
-  const gfx = { reducedMotion: calm, dip: (amount: number) => void told.dips.push({ at: since, amount }), fadeTo: async (to: number) => void told.fades.push({ at: since, to }) };
+  const gfx = { camera: { aspect: 16 / 9 }, reducedMotion: calm, dip: (amount: number) => void told.dips.push({ at: since, amount }), fadeTo: async (to: number) => void told.fades.push({ at: since, to }) };
   const smash = await Smash.load(SMASHES[id]!, { scene, audio, gfx, railway: halls && { tunnel, daylight } });
   for (; !smash.isOver && since < 20; since += DT) {
     smash.update(since, WAGON_Z);
@@ -119,6 +120,43 @@ test.each(entries)("%s: neither a piece nor anybody's foot comes within 0.6 m of
   expect([...new Set(hits)]).toEqual([]);
 });
 
+test("nobody makes any part of the giant larger or smaller", async () => {
+  const sizes = await Promise.all(entries.map(async (id) => {
+    const seen = new Set<string>();
+    const ofGiant = SMASHES[id]!.brings.filter((part) => part in THE_GIANT);
+    await play(id, { frame: ({ scene }) => ofGiant.forEach((part) => scene.children.filter(({ name }) => name === part).forEach(({ scale }) => seen.add(`${part} ${scale.toArray().map((value) => value.toFixed(3)).join()}`))) });
+    return [id, [...seen]];
+  }));
+  expect(Object.fromEntries(sizes)).toMatchInlineSnapshot(`
+    {
+      "cats": [
+        "foot 1.000,1.000,1.000",
+      ],
+      "doorman": [
+        "rightHand 1.000,1.000,1.000",
+      ],
+      "robot": [
+        "rightHand 1.000,1.000,1.000",
+      ],
+      "rubber": [
+        "rightHandInRoom 0.552,0.552,0.552",
+        "leftHandInRoom 0.552,0.552,0.552",
+      ],
+      "snooze": [],
+      "twins": [
+        "leftHand 1.000,1.000,1.000",
+        "rightHand 1.000,1.000,1.000",
+      ],
+      "words": [
+        "leftHandInRoom 0.552,0.552,0.552",
+      ],
+      "yams": [
+        "rightHand 1.000,1.000,1.000",
+      ],
+    }
+  `);
+});
+
 /** How many times it is brightest, or lowest, less than a second after the last time. */
 const flickers = (peaks: readonly number[]): number => peaks.filter((at, i) => i > 0 && at - peaks[i - 1]! < 1 - DT / 2).length;
 const peaksOf = (values: readonly number[]): number[] => values.flatMap((value, i) => (i > 0 && value > values[i - 1]! && value > (values[i + 1] ?? value) ? [i * DT] : []));
@@ -132,28 +170,43 @@ test.each(entries)("%s: no hole, dip or fade goes there and back more than once 
   }).toEqual({ holes: 0, dips: 0, fades: 3, tooSoon: 0, calmDips: 0, sameSounds: true, isShort: true });
 });
 
-/** Where each of them comes from, more or less, whichever way the halls go. */
-const BLOWS = ["out", "aside", "away", "together"] as const satisfies Way[];
-test.each(Object.values(HALLS).filter((style) => style !== null))("%s: whichever way it falls, it falls round the driver", { timeout: 120000 }, async (style) => {
+const RAILWAYS = Object.values(HALLS).filter((style) => style !== null);
+/** What brings all of a hall down, from where the giant comes. */
+const ASIDE: Blow = { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how: "aside", spreads: 40, beyond: Infinity };
+test.each(RAILWAYS)("%s: it falls round the driver", { timeout: 120000 }, async (style) => {
   const { pieces } = hallsOf(style);
   const shapes = new Map(await Promise.all([...new Set(pieces.map(({ part }) => part))].map(async (part) => [part, await shapeOf(part)] as const)));
   const placed = new THREE.Matrix4();
-  const hits = BLOWS.flatMap((how) => pieces.flatMap(({ part, matrix }, key) => {
-    const flight = flightOf(matrix, part, key, { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how, spreads: 17, within: Infinity }, EYE, EYE);
+  const hits = pieces.flatMap(({ part, matrix }, key) => {
+    const flight = flightOf(matrix, part, key, ASIDE, EYE);
     if (!flight) return [];
-    for (let t = 0; t < 4; t += DT) if ((flight.place(t, placed), nearest(shapes.get(part)!, placed, EYE) < 0.6)) return [`${how} ${part} at ${matrix.elements.slice(12, 15).map((value, i) => (i === 2 ? WAGON_Z - value : value).toFixed(1)).join()}`];
+    for (let t = 0; t < 4; t += DT) if ((flight.place(t, placed), nearest(shapes.get(part)!, placed, EYE) < 0.6)) return [`${part} at ${matrix.elements.slice(12, 15).map((value, i) => (i === 2 ? WAGON_Z - value : value).toFixed(1)).join()}`];
     return [];
-  }));
+  });
   expect(hits).toEqual([]);
+});
+
+test.each(RAILWAYS)("%s: 1.8 seconds after the blow all of it lies beside the line, lower than the driver's eyes, and doesn't move any more", async (style) => {
+  const { pieces } = hallsOf(style);
+  const [soon, later] = [new THREE.Matrix4(), new THREE.Matrix4()];
+  const faults = pieces.flatMap(({ part, matrix }, key) => {
+    const flight = flightOf(matrix, part, key, ASIDE, EYE);
+    if (!flight) return [];
+    flight.place(1.8, soon);
+    flight.place(9, later);
+    const [x, y] = [later.elements[12]!, later.elements[13]!];
+    const moves = Math.max(...soon.elements.map((value, i) => Math.abs(value - later.elements[i]!)));
+    return Math.abs(x) < 1.7 || y > 1.72 || moves > 0.02 ? [`${part}: x ${x.toFixed(1)}, y ${y.toFixed(1)}, moves ${moves.toFixed(2)}`] : [];
+  });
+  expect([...new Set(faults)]).toEqual([]);
 });
 
 test("a piece is where it was at first, takes the same way every time, and never ends up under the floor", () => {
   const { pieces } = hallsOf("wool");
-  const hook = new THREE.Vector3(0.5, 6, WAGON_Z - 7);
-  const faults = (["out", "aside", "away", "together", "up", "bulge"] satisfies Way[]).flatMap((how) => {
-    const blow: Blow = { at: 1, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how, spreads: 17, within: Infinity };
+  const faults = (["aside", "bulge"] satisfies Way[]).flatMap((how) => {
+    const blow: Blow = { ...ASIDE, at: 1, how };
     return pieces.flatMap(({ part, matrix }, key) => {
-      const [one, other] = [flightOf(matrix, part, key, blow, EYE, hook), flightOf(matrix, part, key, blow, EYE, hook)];
+      const [one, other] = [flightOf(matrix, part, key, blow, EYE), flightOf(matrix, part, key, blow, EYE)];
       if (!one || !other) return [];
       const at = (flight: Flight, t: number) => (flight.place(t, placed), placed.toArray());
       const placed = new THREE.Matrix4();
@@ -168,14 +221,14 @@ test("a piece is where it was at first, takes the same way every time, and never
   expect([...new Set(faults)]).toEqual([]);
 });
 
-test("a lamp comes to lie on its side, whichever way it is thrown: its cord never stands up like a pole", () => {
+test("a lamp comes to lie on its side: its cord never stands up like a pole", () => {
   const lamps = hallsOf("wool").pieces.flatMap(({ part, matrix }, key) => (part === "lampshade" ? [{ matrix, key }] : []));
-  const standing = (["out", "aside", "away"] satisfies Way[]).flatMap((how) => lamps.flatMap(({ matrix, key }) => {
+  const standing = lamps.flatMap(({ matrix, key }) => {
     const placed = new THREE.Matrix4();
-    flightOf(matrix, "lampshade", key, { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how, spreads: 17, within: Infinity }, EYE, EYE)!.place(9, placed);
+    flightOf(matrix, "lampshade", key, ASIDE, EYE)!.place(9, placed);
     const cord = new THREE.Vector3().setFromMatrixColumn(placed, 1).normalize();
-    return Math.abs(cord.y) > 0.3 ? [`${how} ${key}`] : [];
-  }));
+    return Math.abs(cord.y) > 0.3 ? [`${key}`] : [];
+  });
   expect({ lamps: lamps.length > 0, standing }).toEqual({ lamps: true, standing: [] });
 });
 
@@ -198,7 +251,7 @@ test("the wood is behind every crack from the start, its air and its light are t
   let holes: readonly Gap[] = [];
   const daylight = { ...openAir(), setOpenings: (openings: readonly Gap[]) => void (holes = openings) };
   daylightUniforms.uForestAir.value.set("#c0c890");
-  const smash = await Smash.load({ ...SMASHES.cats!, sunSide: 14, shade: { from: 4 } }, { scene, audio, gfx: { reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight } });
+  const smash = await Smash.load({ ...SMASHES.cats!, sunSide: 14, shade: { from: 4 } }, { scene, audio, gfx: { camera: { aspect: 16 / 9 }, reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight } });
   const wood = () => scene.children.some((child) => child.visible && child.renderOrder === 7);
   const at = (since: number) => (smash.update(since, WAGON_Z), { wood: wood(), holes: holes.length, isDaylit: scene.environmentIntensity > 0.2, fog: scene.fog.color.getHexString(), shade: Number(daylight.shade.toFixed(1)), sunSide: daylight.sunSide });
   const seen = [2, 4, 8, 4].map(at);
@@ -219,7 +272,7 @@ test("the rubber takes each thing in the room once it has gone over it, the larg
   spoon.position.set(0, 1.9, -1);
   sunPatch.visible = false;
   scene.add(room, spoon, light, sunPatch);
-  const fall = await RubberFall.load({ scene, audio, gfx: { reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, eyesAt: 0.95, isUpright: false, hasSeenIt: false });
+  const fall = await RubberFall.load({ scene, audio, gfx: { camera: { aspect: 16 / 9 }, reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, eyesAt: 0.95, isUpright: false, hasSeenIt: false });
   fall.start();
   const seen: object[] = [];
   let age = 0;
@@ -269,10 +322,12 @@ async function yamsFall({ search = "?collide", Worker = inProcess(), quality = "
   const { pieces, openings } = hallsOf("market");
   const tunnel = { falls: null, openings } as NonNullable<Stage["railway"]>["tunnel"];
   const audio = new Proxy({}, { get: () => () => undefined }) as GameAudio;
-  const smash = await Smash.load(SMASHES.yams!, { scene: new THREE.Scene(), audio, gfx: { reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight: openAir() } });
+  const smash = await Smash.load(SMASHES.yams!, { scene: new THREE.Scene(), audio, gfx: { camera: { aspect: 16 / 9 }, reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight: openAir() } });
   const at = (since: number): THREE.Matrix4[] => (smash.update(since, WAGON_Z + (since > 6 ? rolls : 0)), pieces.map(({ part, matrix }, key) => tunnel.falls?.(matrix, part, key).clone() ?? matrix));
   smash.getReady(quality);
-  for (const since of [3.2, jumpsTo, jumpsTo + 0.05]) at(since);
+  // Whoever comes in time has seen every frame until then, so that every piece has its way.
+  for (let i = 0; i < 100; i++) at(jumpsTo < YAMS_BURST ? 3.2 + ((jumpsTo - 3.2) * i) / 99 : 3.2);
+  for (const since of [jumpsTo, jumpsTo + 0.05]) at(since);
   for (let i = 0; i < 400 && !smash.collides; i++) await new Promise((done) => setTimeout(done, 5));
   return { smash, pieces, at };
 }
@@ -289,7 +344,7 @@ test("yams that knock into each other: nobody is hit, nothing ends up under the 
   const lowest = (key: number) => Math.min(...Array.from({ length: shapes.get(one.pieces[key]!.part)!.corners.count }, (_, i) => corner.fromBufferAttribute(shapes.get(one.pieces[key]!.part)!.corners, i).applyMatrix4(forwards.at(-1)![key]!).y));
   const others = one.pieces.flatMap((_, key) => (written([forwards.at(-1)![key]!]) !== written([formulas.at(-1)![key]!]) ? [key] : []));
   expect({
-    collides: one.smash.collides, hits, sunk: others.filter((key) => lowest(key) < 0).map((key) => one.pieces[key]!.part), goOtherWays: others.length > 100, sameBeforeTheBlow: written(forwards[0]!) === written(formulas[0]!),
+    collides: one.smash.collides, hits, sunk: others.filter((key) => lowest(key) < 0).map((key) => `${one.pieces[key]!.part} ${lowest(key).toFixed(2)}`), goOtherWays: others.length > 100, sameBeforeTheBlow: written(forwards[0]!) === written(formulas[0]!),
     sameAgain: written(TIMES.flatMap((since) => other.at(since))) === written(forwards.flat()), sameBackwards: written(back.flat()) === written(forwards.flat()),
   }).toEqual({ collides: true, hits: [], sunk: [], goOtherWays: true, sameBeforeTheBlow: true, sameAgain: true, sameBackwards: true });
 });

@@ -296,7 +296,7 @@ export class Ride implements Place {
       Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
-      trip?.ending ?? loadEnding(look, chapter, { found: services.save.data.cards, isStill: services.gfx.reducedMotion }),
+      trip?.ending ?? loadEnding(look, chapter, { found: services.save.data.cards }),
       Daylight.load(services.gfx, sun),
       services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : [])),
     ]);
@@ -461,6 +461,9 @@ export class Ride implements Place {
   /** The piece of paper that says what to do. */
   get slip(): Slip {
     return this.aboard.slip;
+  }
+  get duck(): Duck {
+    return this.aboard.duck;
   }
   /** The cart stands still for a job. */
   get isStanding(): boolean {
@@ -786,6 +789,7 @@ export class Ride implements Place {
     this.atWork = approach(this.atWork, this.workedAt - this.z < AT_WORK.metres ? 1 : 0, 4, dt);
     if (!this.staysDark) this.cart.power *= 1 - this.atWork;
     for (const { torch } of this.temptations) this.cart.power *= torch;
+    this.cart.power *= this.ending.torch ?? 1;
     this.cart.charge.value = this.charge;
     this.joint += this.speed * dt;
     if (this.joint > HALL_LENGTH / 2) {
@@ -814,6 +818,14 @@ export class Ride implements Place {
     this.onDone?.(this.result);
   }
 
+  /** The driver looks there at once: between two pictures, for whoever wants nothing to move. */
+  cutTo(point: THREE.Vector3): void {
+    this.glanceAt = point;
+    const to = point.clone().sub(this.camera.position);
+    this.look.yaw = Math.atan2(-to.x, -to.z);
+    this.look.pitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
+    this.camera.fov = this.isNarrow ? VIEW.upright : VIEW.wide;
+  }
   private moveCamera(dt: number): void {
     const { input, gfx } = this.services;
     const { camera } = this;
@@ -873,7 +885,7 @@ export class Ride implements Place {
     const { services: { talk }, camera: { position }, chapterLook } = this;
     const { speaksOf } = this;
     const sees = speaksOf ? { thing: speaksOf, at: speaksOf } : this.rushingBy;
-    this.hasSaidGoodbye ||= talk.line !== null && MORNING.torch.last.includes(talk.line);
+    this.hasSaidGoodbye ||= talk.line !== null && MORNING.goodbye.includes(talk.line);
     const side = sees && clamp(Math.atan2(sees.at.x - position.x, position.z - sees.at.z) / BESIDE, -1, 1);
     this.cart.wagon.gm9.update(dt, this.storyteller.update(dt, {
       line: talk.line,

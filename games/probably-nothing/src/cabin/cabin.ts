@@ -319,7 +319,7 @@ export class Cabin implements Place {
   onFalling: ((card: RoomCard) => void) | null = null;
   /** The head is tilted up, for something on the wall. */
   private isLookingUp = false;
-  /** What the child left lying about. Not in the dark, nor before somebody who was sent for one thing. */
+  /** What lies about. Not in the dark, nor before somebody who was sent for one thing. */
   private forgottenToys: ForgottenToys | null = null;
   private readonly rubbing = { isOn: false, from: 0, mayFinish: false };
   /** Nothing is being told any more: the player may go where they like. */
@@ -376,7 +376,7 @@ export class Cabin implements Place {
     }, gfx.reducedMotion));
     const [tin, rubber, today, blanket, phoneBook] = await Promise.all([
       TinFall.load({
-        scene, gm9: furniture.gm9.group, tin: furniture.tin, duck: furniture.duck, shell: furniture.shell.group, backWall: furniture.shell.backWall, lining: outside, lamp: furniture.hanging, audio, gfx,
+        scene, gm9: furniture.gm9.group, tin: furniture.tin, duck: furniture.duck, shell: furniture.shell.group, backWall: furniture.shell.backWall, lining: outside, lamp: furniture.hanging, forest: daylight.forestAllRound(), audio, gfx,
         shutHoles: () => daylight.setOpenings([]),
       }),
       RubberFall.load({ scene, audio, gfx, eyesAt: EYE.z, isUpright: isTall(gfx.camera), hasSeenIt: state.cards.includes("rubber") }),
@@ -1186,7 +1186,7 @@ export class Cabin implements Place {
   private async goDark(): Promise<void> {
     const { scene, services, hands, daylight, furniture } = this;
     this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, input: services.input, lamp: furniture.hanging, receiver: furniture.telephone.receiver, isStill: services.gfx.reducedMotion, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
-    this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, duck: furniture.duck, shutHoles: () => daylight.setOpenings([]), walls: [furniture.shell.group, this.outside], carried: [furniture.gm9.group, furniture.television.parent!, furniture.desk], eyesAt: EYE.z });
+    this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, forest: daylight.forestAllRound(), duck: furniture.duck, shutHoles: () => daylight.setOpenings([]), walls: [furniture.shell.group, this.outside], carried: [furniture.gm9.group, furniture.television.parent!, furniture.desk], eyesAt: EYE.z });
   }
   /** Until the radio stands on its tin as it should. At once, if nobody has pulled that out just now. */
   async whenStraight(): Promise<void> {

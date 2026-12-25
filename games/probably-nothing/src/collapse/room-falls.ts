@@ -4,17 +4,18 @@ import type { Look } from "../engine/gaze.ts";
 import { clamp, lerp, smoothstep } from "../engine/math.ts";
 import { BACK, DESK } from "../cabin/floor-plan.ts";
 import { canvasTexture } from "../engine/text.ts";
+import type { ForestAllRound } from "../world/forest-all-round.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { board, put, scrapWithPictures, Workbench } from "../world/workshop.ts";
 import { BehindTheWall } from "./behind-the-wall.ts";
 import { duck as drawDuck } from "./drawn-things.ts";
 import { type RoomThing, thingsIn } from "./room-things.ts";
-import { FarRoom } from "./smash/far-room.ts";
-import { GIANT, type PosedModel } from "./smash/giant.ts";
-import { pinching, reaching } from "./smash/held.ts";
+import { having, reaching } from "./smash/held.ts";
 import { movedBy } from "./smash/pace.ts";
+import type { PosedModel } from "./smash/posed-model.ts";
 import { EYE, HURRIES, Smash, type Stage } from "./smash/smash.ts";
-import { type HandPose, type Move, PAPER_AT, RUBBER_UPRIGHT, SLIP, SMASHES, STROKES } from "./smash/smashes.ts";
+import { type Move, PAPER_AT, RUBBER_UPRIGHT, SLIP, SMASHES, STEPS_BACK, STROKES } from "./smash/smashes.ts";
+import { type GiantPoses, THE_GIANT } from "./smash/the-giant.ts";
 import { Sheet } from "./wax.ts";
 
 /** One way for the room to come down. It is there from the start, out of sight, so that nothing has to be made when it goes. */
@@ -33,16 +34,19 @@ export interface RoomFall {
  * Seconds. First nothing happens, which is the joke. Then the radio falls on the television, the television on
  * whatever is next to it, the last of that on the wall, and the wall on the railway.
  */
-const TIN = { drops: 0.72, tips: 0.86, wall: 1.3, down: 1.66, gates: 1.56, reaches: 1.72, takes: 2.06, over: 2.35 } as const;
+const TIN = { drops: 0.72, tips: 0.86, wall: 1.3, down: 1.66, gates: 1.56, reaches: 2, takes: 2.12, shows: 2.6, over: 3.4 } as const;
+/** Seconds from the desk to the fingertip. */
+const DUCK_FALLS = 0.2;
 /** From left to right along the desk: seconds after `tips`, and that each thing takes to go over. */
 const TOPPLES = { from: -0.75, metres: 2.1, seconds: 0.42, each: 0.26 };
-const GOLD = { color: new THREE.Color("#f3c27c"), light: 0.4 };
 /** For whoever wants no motion: two pictures, and the dark between them. */
-const TIN_STILL = { first: 0.5, dark: 1.05, last: 2.3, fade: 0.35 };
-/** How large the hand is, and how it is held: from above, its arm away from us. */
-const CATCHER = { size: 0.26, ...reaching([0.6, 0.8, -0.2], [0, 0.25, 0.95]) };
-/** Metres that the duck slips in it, or nobody would see what it has caught. */
-const HANGS = new THREE.Vector3(0.03, -0.1, 0.12);
+const TIN_STILL = { first: 0.5, dark: 1.05, last: 3.3, fade: 0.35 };
+/** One fingertip of the left hand, from below on the right, with its soft side up: before the desk there is nothing that it could go through. */
+const HELD = reaching([0.8, -0.6, 0], [-0.6, -0.8, 0]);
+/** On top of that fingertip, from the wrist. */
+const SEAT = [-1, -0.53, 2.46] as const;
+/** Where the top of the fingertip is, in the scene: where the duck comes off the edge of the desk, and before everybody's eyes. */
+const [CAUGHT, SAVED] = [[0.28, 0.66, -0.32], [0.12, 1.16, -0.32]] as const;
 /** Where the tin ends up: in front of everything, and quite all right. */
 const TIN_STANDS = { at: new THREE.Vector3(-0.3, DESK + 0.012, -0.56), seconds: 0.38 };
 
@@ -57,6 +61,8 @@ interface TinParts {
   /** Walls and all, which stay. */
   shell: THREE.Object3D;
   lamp: THREE.Object3D;
+  /** It was behind the window all along. */
+  forest: ForestAllRound;
   /** There is no wall any more, so nobody can look out of a hole in it. */
   shutHoles(): void;
   audio: GameAudio;
@@ -73,43 +79,35 @@ const about = (pivot: THREE.Vector3, axis: "x" | "z", angle: number) => new THRE
 export class TinFall implements RoomFall {
   private readonly parts: TinParts;
   private readonly behind: BehindTheWall;
-  private readonly hand: PosedModel<HandPose>;
-  private readonly farRoom = new FarRoom();
+  private readonly hand: PosedModel<GiantPoses["leftHandInRoom"]>;
   private things: readonly Toppling[] = [];
-  private catching: readonly Move<"hand">[] = [];
+  private catching: readonly Move<"leftHandInRoom">[] = [];
   /** Where the radio stood, how it was turned, and where the duck was. */
-  private rest = { gm9: new THREE.Vector3(), turn: 0, tin: new THREE.Vector3(), duck: new THREE.Vector3(), light: 0, background: new THREE.Color() };
+  private rest = { gm9: new THREE.Vector3(), turn: 0, tin: new THREE.Vector3(), duck: new THREE.Vector3(), light: 0 };
   private age = -1;
 
   static async load(parts: TinParts): Promise<TinFall> {
-    const [behind, hand] = await Promise.all([BehindTheWall.load(), GIANT.hand()]);
+    const [behind, hand] = await Promise.all([BehindTheWall.load(), THE_GIANT.leftHandInRoom()]);
     return new TinFall(parts, behind, hand);
   }
-  private constructor(parts: TinParts, behind: BehindTheWall, hand: PosedModel<HandPose>) {
+  private constructor(parts: TinParts, behind: BehindTheWall, hand: PosedModel<GiantPoses["leftHandInRoom"]>) {
     [this.parts, this.behind, this.hand] = [parts, behind, hand];
-    hand.object.scale.setScalar(CATCHER.size);
     hand.object.visible = false;
-    parts.scene.add(behind.group, hand.object, this.farRoom.object);
+    parts.scene.add(behind.group, hand.object, parts.forest.object);
   }
   start(): void {
     this.age = 0;
     const { scene, gm9, tin, duck, shell, lining, lamp, audio } = this.parts;
-    this.rest = { gm9: gm9.position.clone(), turn: gm9.rotation.y, tin: tin.position.clone(), duck: duck.position.clone(), light: scene.environmentIntensity, background: (scene.background as THREE.Color).clone() };
-    this.things = thingsIn(scene, [shell, lining, lamp, gm9, tin, duck, this.behind.group, this.hand.object, this.farRoom.object]).flatMap((thing): Toppling[] => {
+    this.rest = { gm9: gm9.position.clone(), turn: gm9.rotation.y, tin: tin.position.clone(), duck: duck.position.clone(), light: scene.environmentIntensity };
+    this.things = thingsIn(scene, [shell, lining, lamp, gm9, tin, duck, this.behind.group, this.hand.object]).flatMap((thing): Toppling[] => {
       const { box, object } = thing;
       const isOnWall = box.min.z < BACK + 0.1 && box.min.y > DESK + 0.05 && Math.abs(thing.middle.x) < 2.5;
       const stoodOnDesk = box.min.y > DESK - 0.05 && box.max.z < 0 && box.max.y - box.min.y > 0.25 && Math.abs(thing.middle.x) < 1.25;
       return isOnWall || stoodOnDesk ? [{ ...thing, isOnWall, rest: { position: object.position.clone(), quaternion: object.quaternion.clone() } }] : [];
     });
-    const { x, y, z } = this.rest.duck;
-    const at = (when: number, to: readonly [number, number, number], ease: Move<"hand">["ease"], pose: HandPose): Move<"hand"> => ({ at: when, ease, pose, to: pinching({ x: to[0], y: to[1], z: -to[2] }, CATCHER, CATCHER.size) });
+    const at = (when: number, seat: readonly [number, number, number], ease: Move<"leftHandInRoom">["ease"]): Move<"leftHandInRoom"> => ({ at: when, ease, pose: "pushes", to: having(SEAT, { x: seat[0], y: seat[1], z: -seat[2] }, HELD) });
     // It is too late for all of it. But not for the duck.
-    this.catching = [
-      at(TIN.reaches - 0.12, [1.5, 3, z], "drift", "open"),
-      at(TIN.takes - 0.09, [x + 0.02, y + 0.26, z], "quick", "open"),
-      at(TIN.takes, [x, y + 0.14, z], "drift", "pinches"),
-      at(TIN.over - 0.02, [x + 0.08, y + 0.5, z], "quick", "pinches"),
-    ];
+    this.catching = [at(TIN.down, [1.3, -0.6, -0.3], "drift"), at(TIN.reaches, CAUGHT, "drift"), at(TIN.takes, CAUGHT, "drift"), at(TIN.shows, SAVED, "drift")];
     // That was the tin, and that is all there is to hear for a while.
     audio.pop(0.8, 0.5);
   }
@@ -125,7 +123,7 @@ export class TinFall implements RoomFall {
     this.age += dt;
     this.happen(before);
     const now = this.momentAt(this.age);
-    const { rest, parts: { scene, gm9, tin, duck, backWall, lining, lamp, shutHoles, gfx } } = this;
+    const { rest, parts: { scene, gm9, tin, duck, backWall, lining, lamp, forest, shutHoles, gfx } } = this;
 
     const out = smoothstep(0, TIN_STANDS.seconds, now);
     tin.position.lerpVectors(rest.tin, TIN_STANDS.at, out);
@@ -149,13 +147,11 @@ export class TinFall implements RoomFall {
 
     const isOpen = falls > 0;
     if (isOpen && !this.behind.group.visible) shutHoles();
-    this.behind.group.visible = this.farRoom.object.visible = isOpen;
+    this.behind.group.visible = forest.object.visible = isOpen;
     this.behind.show(now - TIN.gates);
-    this.farRoom.placeAt(0, 0);
-    this.farRoom.object.material.color.copy(GOLD.color);
+    if (isOpen) forest.placeAt(0, 0);
     const day = smoothstep(TIN.wall, TIN.wall + 0.15, now);
-    scene.environmentIntensity = lerp(rest.light, GOLD.light, day);
-    scene.background = isOpen ? GOLD.color : rest.background;
+    scene.environmentIntensity = lerp(rest.light, forest.lightOnThings(0), day);
     if (!gfx.reducedMotion) lamp.rotation.z = Math.sin((now - TIN.tips) * 4) * 0.3 * smoothstep(TIN.tips, TIN.wall, now);
 
     const caught = movedBy(this.catching, now, "open");
@@ -165,13 +161,10 @@ export class TinFall implements RoomFall {
       this.hand.object.position.set(x, y, -z);
       this.hand.object.rotation.set(tilt, turn, lean, "YZX");
       this.hand.blend(from, to, share);
-      if (now > TIN.takes) duck.position.copy(rest.duck).add(this.hand.object.position).sub(this.handAt(TIN.takes)).addScaledVector(HANGS, smoothstep(TIN.takes, TIN.takes + 0.15, now));
+const falls = clamp((now - TIN.takes + DUCK_FALLS) / DUCK_FALLS, 0, 1);
+      if (falls > 0) duck.position.copy(rest.duck).lerp(new THREE.Vector3(...SEAT).applyEuler(this.hand.object.rotation).add(this.hand.object.position), falls).y += 0.12 * Math.sin(falls * Math.PI);
     }
     return this.age > TIN.over;
-  }
-  private handAt(moment: number): THREE.Vector3 {
-    const { x, y, z } = movedBy(this.catching, moment, "open")!.place;
-    return new THREE.Vector3(x, y, -z);
   }
   /** Over the edge that it stands on to the right. */
   private tip(object: THREE.Object3D, edge: THREE.Vector3, angle: number): void {
@@ -209,11 +202,15 @@ export class TinFall implements RoomFall {
   dispose(): void {
     this.hand.dispose();
     this.behind.dispose();
-    this.farRoom.dispose();
+    this.parts.forest.dispose();
   }
 }
 const scale = new THREE.Vector3();
 
+/** Where the eyes are, in metres from the floor. */
+const EYES_UP = 1.5;
+/** The paper is before all that is in the room, and behind whoever draws on it: it is laid over everything there is, this many times as far from the eyes as where the room ends, and further once there is no room. */
+const PAPER_IS = { overRoom: 1.8, alone: 3.6, drawn: 3 } as const;
 /** Clean paper: it shines a little by itself, or it would be grey against the light. Shadows are still seen on it. */
 const PAPER = "#fff6df";
 /** Seconds until nothing is left of the room, at any edge. */
@@ -222,10 +219,10 @@ const ALL_GONE = 3.85;
 const STRIP = { half: 0.285, above: 0.0015, steps: 40 };
 const CRUMBS = { each: 0.05, seconds: 1.5 };
 /** What nobody rubs out, in metres on the paper, and in units of the drawing. */
-const DUCK = { wide: 0.6, high: 0.44, unit: 540 };
+const DUCK = { wide: 0.6, high: 0.44, y: 0.97, unit: 540 };
 
 function clean(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: PAPER, emissive: PAPER, emissiveIntensity: 0.8, roughness: 1, envMapIntensity: 0.3 });
+  const material = new THREE.MeshStandardMaterial({ color: PAPER, emissive: PAPER, emissiveIntensity: 0.8, roughness: 1, envMapIntensity: 0.3, depthFunc: THREE.AlwaysDepth });
   litByHalls(material);
   return material;
 }
@@ -284,6 +281,8 @@ export class RubberFall implements RoomFall {
   private readonly strips: readonly Strip[];
   private readonly duck: THREE.Mesh;
   private readonly all: THREE.Mesh;
+  /** All that is flat, with its origin in the eyes. */
+  private readonly paper = new THREE.Group();
   private readonly crumbs: { object: THREE.Object3D; leaves: number; from: THREE.Vector3; aside: number }[];
   /** What was there, and when the rubber gets to it. */
   private things: readonly { thing: THREE.Object3D; goes: number }[] = [];
@@ -307,10 +306,10 @@ export class RubberFall implements RoomFall {
     this.all.position.set(0, 1.4, at - 0.016);
     this.all.receiveShadow = true;
     this.duck = drawnDuck();
-    this.duck.position.set(0.3, 0.97, at - 0.001);
+    this.duck.position.set(0.3, DUCK.y, at - 0.001);
     this.all.visible = this.duck.visible = false;
     // They come off all along every stroke, and off the thumb.
-    const falls = [...this.strokes.map(({ y, from, to, starts, ends }) => ({ y, from, to, starts, ends })), { y: 1.2, from: -0.32, to: -0.02, starts: SLIP.rubs - 0.2, ends: SLIP.rubs + 0.4 }];
+    const falls = [...this.strokes.map(({ y, from, to, starts, ends }) => ({ y, from, to, starts, ends })), { y: 1.4, from: -0.3, to: 0, starts: SLIP.rubs - 0.2, ends: SLIP.rubs + 0.4 }];
     this.crumbs = falls.flatMap(({ y, from, to, starts, ends }) => Array.from({ length: Math.round((ends - starts) / CRUMBS.each) }, (_, i) => {
       const share = (i * CRUMBS.each) / (ends - starts);
       const object = crumb.clone();
@@ -319,17 +318,26 @@ export class RubberFall implements RoomFall {
       // As the rubber goes: slowly at both ends.
       return { object, leaves: lerp(starts, ends, share), from: new THREE.Vector3(lerp(from, to, share * share * (3 - 2 * share)), y - 0.18 + (i % 3) * 0.1, at + 0.09), aside: Math.sin(i * 2.4) };
     }));
+    this.paper.position.set(0, EYES_UP, parts.eyesAt);
+    const flat = [this.all, ...this.strips.map(({ mesh }) => mesh), this.duck];
+    // It covers whatever was there before it, also what is nearer. So each has its turn.
+    for (const [i, mesh] of flat.entries()) {
+      mesh.position.sub(this.paper.position);
+      mesh.renderOrder = PAPER_IS.drawn + i / 100;
+    }
+    this.paper.add(...flat);
+    for (const object of [...smash.objects, ...this.crumbs.map((crumb) => crumb.object)]) object.traverse((node) => void (node.renderOrder = PAPER_IS.drawn + 1));
     scene.add(...this.own);
   }
   /** The paper, as soon as there is nothing behind it. */
   get look(): Look {
-    return this.age < ALL_GONE ? { as: "room", on: this.things, distance: 1.8 } : { as: "held", on: this, distance: 1.1 };
+    return this.age < ALL_GONE ? { as: "room", on: this.things, distance: 1.8 } : { as: "held", on: this, distance: 1.5 * STEPS_BACK };
   }
   private get middle(): number {
     return this.parts.eyesAt - EYE.z;
   }
   private get own(): readonly THREE.Object3D[] {
-    return [this.all, this.duck, ...this.strips.map(({ mesh }) => mesh), ...this.crumbs.map(({ object }) => object)];
+    return [this.paper, ...this.crumbs.map(({ object }) => object)];
   }
   start(): void {
     this.age = 0;
@@ -343,7 +351,7 @@ export class RubberFall implements RoomFall {
   private reaches(thing: THREE.Object3D): number {
     const box = new THREE.Box3().setFromObject(thing);
     if (!thing.visible || box.isEmpty() || box.getSize(new THREE.Vector3()).length() > 1.2) return ALL_GONE;
-    const eye = new THREE.Vector3(0, 1.5, this.parts.eyesAt);
+    const eye = new THREE.Vector3(0, EYES_UP, this.parts.eyesAt);
     const seen = box.getCenter(new THREE.Vector3()).sub(eye);
     if (seen.z > -0.1) return ALL_GONE;
     const y = eye.y + (seen.y * (eye.z - this.middle + PAPER_AT)) / -seen.z;
@@ -359,10 +367,11 @@ export class RubberFall implements RoomFall {
       const share = clamp((now - starts) / (ends - starts), 0, 1);
       strips[i]!.show(share * share * (3 - 2 * share));
     }
-    const passed = strokes.find(({ y }) => y - STRIP.half < this.duck.position.y)!;
+    const passed = strokes.find(({ y }) => y - STRIP.half < DUCK.y)!;
     this.duck.visible = now > lerp(passed.starts, passed.ends, 0.45);
     this.all.visible = now >= ALL_GONE;
     if (this.all.visible) scene.background = new THREE.Color(PAPER);
+    this.paper.scale.setScalar(this.all.visible ? PAPER_IS.alone : PAPER_IS.overRoom);
     for (const { object, leaves, from, aside } of this.crumbs) {
       const since = now - leaves;
       object.visible = since > 0 && since < CRUMBS.seconds;

@@ -1,14 +1,13 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
-import { FONTS } from "../../engine/text.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { loadToyModel } from "../../world/toys.ts";
-import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, Label, put, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
 import { longArm } from "./long-arm.ts";
 import { type At, COATS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { comesRound } from "./sight.ts";
 
 // Two shops that looked after things for people. Nobody in here is a real person, and nothing in here is funny about who lost something.
 
@@ -17,7 +16,7 @@ const heap = (bench: Workbench, x: number, y: number, z: number, radius: number,
 
 const FLAKES = { count: 24, falls: 3.4, high: 2.8 };
 /** February 2014: snow, a shut door, and somebody who has come a long way to ask. */
-export const signInTheSnow = scene({
+export const suitcaseInTheSnow = scene({
   still: 1.2,
   make: async () => {
     const snow = new Workbench("snow before a shut shop");
@@ -25,27 +24,22 @@ export const signInTheSnow = scene({
     // On the awning, and hanging over its edge.
     for (let i = 0; i < 6; i++) heap(snow, -0.75 + i * 0.3, 2.03 - (i % 2) * 0.02, 0.36, 0.2, [1.1, 0.42, 1.25]);
     heap(snow, 0, 0.97, 0.36, 0.25, [2, 0.2, 0.6]);
-    const card = new Workbench("cardboard sign").add("wood", put(turned(0.028, 0.028, 1.05, 10, 0.008), 0, 0.25, 0)).add("card", put(board(0.66, 0.6, 0.035, 0.01), 0, 1.05, 0.02));
     const cap = heap(new Workbench("snow on a head"), 0, 0.4, 0, 0.17, [1.15, 0.5, 1.1]);
-    const [shop, shut, drifts, sign, onHead, flake] = await Promise.all([counter({ wall: "#8f9bbd", trim: "#6d7aa6" }), shutter("#c4cbe0"), snow.glue(), card.glue(), cap.glue(), new Workbench("snowflake").add("felt", ball(0.042, 0, 0, 0, [1, 1, 1], 8), "#ffffff").glue()]);
-    const { mesh } = new Label([{ text: "?", size: 470, font: FONTS.hand, weight: 400 }], 0.58, 0.52, { background: "#e3bf8c", ink: "#4a2f2a" }, 0.2);
-    mesh.position.set(0, 1.05, 0.042);
-    sign.add(mesh);
+    const [shop, shut, drifts, luggage, onHead, flake] = await Promise.all([counter({ wall: "#8f9bbd", trim: "#6d7aa6" }), shutter("#c4cbe0"), snow.glue(), suitcase("#ee8a7a"), cap.glue(), new Workbench("snowflake").add("felt", ball(0.042, 0, 0, 0, [1, 1, 1], 8), "#ffffff").glue()]);
     shut.position.set(0, HATCH.hole.bottom + HATCH.hole.high, 0.2);
     shop.add(shut, drifts);
     const { geometry, material } = flake.children[0] as THREE.Mesh;
     const flakes = new THREE.InstancedMesh(geometry, material, FLAKES.count);
     flakes.frustumCulled = false;
-    return { shop, sign, onHead, flakes };
+    return { shop, luggage, onHead, flakes };
   },
-  pose: (stage, { shop, sign, onHead, flakes }, time) => {
+  pose: (stage, { shop, luggage, onHead, flakes }, time) => {
     const { side } = stage;
     lay(shop, [side * 0.12, 0, -0.75]);
-    const lifts = sway(time, 3.2);
     const cold = Math.sin(time * 27) * 0.012;
-    const asker: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: COATS.navy, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.95, out: -0.3 }, { fore: 0.95, out: -0.3 }] };
+    const asker: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: COATS.navy, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.1, out: 0.1 }, { fore: 0.1, out: 0.1 }] };
     stage.person(asker);
-    stage.pin(sign, asker, [side * 0.06, 0.3 + lifts * 0.09, 0.27], { size: 0.86, lean: side * 0.04 + cold });
+    lay(luggage, [-side * 0.72, 0.04, 0.62], { turn: side * 0.25 });
     stage.pin(onHead, asker, [0, 0.52, 0], { size: 1.05 });
     const at = new THREE.Matrix4();
     for (let i = 0; i < FLAKES.count; i++) {

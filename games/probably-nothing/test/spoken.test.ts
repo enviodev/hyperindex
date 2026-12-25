@@ -26,13 +26,11 @@ test("nothing that anybody says is too long for the card, and no word of it is l
   });
 });
 
-/** The child built a train, and somebody missed whoever rides it. */
-test("only two lines speak of the line, and the rest of what stands beside it", () => {
+test("only one line speaks of the line, and the rest of what stands beside it", () => {
   const spoken = everyRecording(answers).map(({ text }) => text);
   const aboutTheLine = spoken.filter((text) => /\b(railways?|stations?|engines?|signals?|timetables?|platforms?|conductors?|trains?|tickets?)\b/i.test(text));
   expect(aboutTheLine).toEqual([
     "I never saw you on the train.",
-    "So I made a train. Then somebody would come and look. And you did.",
   ]);
 });
 

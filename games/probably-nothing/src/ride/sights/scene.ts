@@ -43,7 +43,7 @@ export class Stage {
     group.updateMatrix();
     const body = new THREE.Matrix4().multiplyMatrices(group.matrix, this.rootOf(person));
     for (const { id, on, at: [x, y, z] = [0, 0, 0], pose = {}, isLikeCoat } of OUTFITS[outfit]) {
-      const wear = (on: THREE.Matrix4, [dx, dy, dz]: At = [0, 0, 0]) => host.people.wear(id, posed(new THREE.Matrix4(), x * seen + dx, y + dy, z + dz, pose).premultiply(on), isLikeCoat && person.color);
+      const wear = (on: THREE.Matrix4, [dx, dy, dz]: At = [0, 0, 0]) => host.people.wear(id, posed(new THREE.Matrix4(), x * seen + dx, y + dy, z + dz, { ...pose, turn: (pose.turn ?? 0) * seen }).premultiply(on), isLikeCoat && person.color);
       if (on === "head") wear(head);
       else if (on === "body") wear(body);
       else if (on === "hand") wear(body, handOf(person, seen < 0 ? 0 : 1));

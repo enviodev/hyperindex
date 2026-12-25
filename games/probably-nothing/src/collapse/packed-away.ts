@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Gfx } from "../engine/gfx.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
+import type { ForestAllRound } from "../world/forest-all-round.ts";
 import { BACK, CEILING, HALF, WINDOW } from "../cabin/floor-plan.ts";
 import { PAINT, plain, put, Workbench } from "../world/workshop.ts";
 import { type RoomThing, thingsIn } from "./room-things.ts";
@@ -11,10 +12,9 @@ import { BOX, PACKING, SMASHES, TAKES } from "./smash/smashes.ts";
 import { REMOVAL_BOX } from "./smash/toys.ts";
 
 /** Seconds that the ceiling takes to go up, and how far that is. */
-const LIFTS = { from: 0.25, until: 1.05, high: 7 };
-const ABOVE = new THREE.Color("#f3c27c");
+const LIFTS = { from: 0.15, until: 1.35, high: 7 };
 /** In the dark, with the ceiling off, and once only one is left. */
-const LIGHT = { room: [0.004, 0.3, 0.1], exposure: [0.5, 0.8, 0.7], sky: [0, 1.5, 0.5], beam: 30 } as const;
+const LIGHT = { room: [0.004, 0.3, 0.24], exposure: [0.5, 0.8, 0.8], sky: [0, 1.5, 1.1], beam: 34 } as const;
 /** Degrees that the eye sees more or less than usual. An upright picture is narrow, and has to have the box in it. */
 const SEES = { wide: { all: 0, box: 8, duck: -22 }, tall: { all: 0, box: 14, duck: -18 } } as const;
 /** Metres across, on the floor, and from how high up it comes. */
@@ -46,6 +46,8 @@ interface Parts {
   /** Nobody can look out of a hole in them any more. */
   shutHoles(): void;
   ceiling: THREE.Object3D;
+  /** What is over the room, and round it. */
+  forest: ForestAllRound;
   /** The lamp that hangs from it. */
   lamp: THREE.Object3D;
   duck: THREE.Object3D;
@@ -85,7 +87,7 @@ const roll = () => new Workbench("roll of wallpaper")
   .add("matt", plain(new THREE.CylinderGeometry(1, 1, 0.92, 20, 1).translate(0, 0.46, 0)), PAINT.teal)
   .add("matt", plain(new THREE.CylinderGeometry(1.03, 1.03, 0.06, 20, 1).translate(0, 0.94, 0)), PAINT.cream).glue();
 
-/** Whoever gave the words away is left with the duck: a polite hand puts everything into a box marked THANK YOU, and even takes the wallpaper. */
+/** Whoever gave the words away is left with the duck: a very large and polite hand puts everything into a box marked THANK YOU, and even takes the wallpaper. */
 export class PackedAway {
   private readonly parts: Parts;
   private readonly smash: Smash;
@@ -95,7 +97,7 @@ export class PackedAway {
   private readonly sun: THREE.SpotLight;
   private readonly beam: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   /** How it all was before. */
-  private readonly rest: { duck: THREE.Vector3; turn: number; lamp: number; dark: THREE.Color };
+  private readonly rest: { duck: THREE.Vector3; turn: number; lamp: number };
   private packed: readonly Packed[] = [];
   /** Which way the head is turned, once it is. */
   private turn: THREE.Quaternion | null = null;
@@ -112,7 +114,7 @@ export class PackedAway {
   private constructor(parts: Parts, smash: Smash, bare: THREE.Group, rolled: THREE.Group) {
     [this.parts, this.smash, this.bare, this.roll] = [parts, smash, bare, rolled];
     const { scene, duck, lamp } = parts;
-    this.rest = { duck: duck.position.clone(), turn: duck.rotation.y, lamp: lamp.position.y, dark: (scene.background as THREE.Color).clone() };
+    this.rest = { duck: duck.position.clone(), turn: duck.rotation.y, lamp: lamp.position.y };
     bare.position.set(-HALF, 0, BACK + 0.055);
     bare.visible = rolled.visible = false;
     const { x, z } = this.rest.duck;
@@ -123,7 +125,7 @@ export class PackedAway {
     this.beam = new THREE.Mesh(cone, new THREE.ShaderMaterial({ ...BEAM, uniforms: { uLight: { value: 0 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     this.beam.position.set(x, 0, z);
     this.beam.visible = false;
-    scene.add(this.sky, this.sun, this.beam, bare, rolled);
+    scene.add(this.sky, this.sun, this.beam, bare, rolled, parts.forest.object);
   }
   private get middle(): number {
     return this.parts.eyesAt - EYE.z;
@@ -137,7 +139,7 @@ export class PackedAway {
     const { scene, walls, ceiling, lamp, duck, carried } = this.parts;
     const random = new Random("one by one");
     const isInWay = ({ middle, box }: RoomThing) => Math.abs(middle.x) < HALF - 0.1 && (middle.z < 0.4 || box.max.y < 0.3);
-    const things = thingsIn(scene, [...walls, ceiling, lamp, duck, this.bare, this.roll, ...this.smash.objects]).filter(isInWay);
+    const things = thingsIn(scene, [...walls, ceiling, lamp, duck, this.parts.forest.object, this.bare, this.roll, ...this.smash.objects]).filter(isInWay);
     const sizeOf = ({ box }: RoomThing) => box.getSize(new THREE.Vector3()).length();
     const others = things.filter(({ object }) => !carried.includes(object)).sort((a, b) => sizeOf(a) - sizeOf(b));
     const { from, until } = PACKING.follows;
@@ -155,7 +157,7 @@ export class PackedAway {
   update(dt: number): void {
     if (this.age < 0) return;
     this.age += dt;
-    const { age, smash, sky, sun, beam, rest, parts: { scene, gfx, ceiling, lamp } } = this;
+    const { age, smash, sky, sun, beam, rest, parts: { scene, gfx, ceiling, lamp, forest } } = this;
     smash.update(age, this.middle);
     const now = smash.momentAt(age);
     const isStill = gfx.reducedMotion;
@@ -170,7 +172,8 @@ export class PackedAway {
     gfx.grey = 1 - open;
     gfx.exposure = lit(LIGHT.exposure);
     scene.environmentIntensity = lit(LIGHT.room);
-    scene.background = new THREE.Color().lerpColors(rest.dark, ABOVE, open);
+    forest.object.visible = lifted > 0;
+    if (lifted > 0) forest.placeAt(this.parts.eyesAt, 0);
     sky.intensity = lit(LIGHT.sky);
     sun.intensity = LIGHT.beam * alone;
     beam.visible = alone > 0;
@@ -263,5 +266,6 @@ export class PackedAway {
   }
   dispose(): void {
     this.smash.dispose();
+    this.parts.forest.dispose();
   }
 }

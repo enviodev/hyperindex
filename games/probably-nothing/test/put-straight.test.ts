@@ -39,10 +39,10 @@ async function played(reducedMotion: boolean) {
 }
 const AT_HOME = { handIsGone: true, sinksIntoTin: false, home: [...HOME.at, HOME.turn, 0], tellsWhenOver: true, seconds: PUT_STRAIGHT.over };
 
-test("a hand sets the radio down askew, pushes it straight and goes", async () => {
-  expect(await played(false)).toEqual({ ...AT_HOME, heard: ["humThroughWall", "tock", "squeak", "creak"], faded: [], handMoves: true });
+test("a fingertip pushes the radio straight and goes", async () => {
+  expect(await played(false)).toEqual({ ...AT_HOME, heard: ["giantCreak", "tock", "squeak"], faded: [], handMoves: true });
 });
 
 test("without any motion the hand only stands there, and fades away", async () => {
-  expect(await played(true)).toEqual({ ...AT_HOME, heard: ["humThroughWall", "tock"], faded: [0, 1], handMoves: false });
+  expect(await played(true)).toEqual({ ...AT_HOME, heard: ["giantCreak", "tock"], faded: [0, 1], handMoves: false });
 });

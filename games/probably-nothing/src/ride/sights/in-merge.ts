@@ -5,7 +5,7 @@ import { heldBreath, theyCheer } from "./merge-party.ts";
 import { oilRound } from "./oil-round.ts";
 
 export const merge: SightList = {
-  wears: ["rig", "guard", "builder"],
+  wears: ["miner", "guard", "builder"],
   sights: [
     { hall: 4, side: 1, x: 1.9, load: oilRound },
     { hall: 16, side: 1, load: bigCoins },

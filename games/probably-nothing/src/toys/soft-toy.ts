@@ -284,7 +284,7 @@ function lookingOut(out: THREE.Vector3): THREE.Matrix4 {
   return new THREE.Matrix4().makeBasis(across, out.clone().cross(across), out);
 }
 
-/** Lines of the child's writing, as big as fits. Without paper they stand by themselves. */
+/** Lines of handwriting, as big as fits. Without paper they stand by themselves. */
 export function writing(lines: readonly string[], ink: string, paper?: string): Print["draw"] {
   return (context, width, height) => {
     if (paper) {

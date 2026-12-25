@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { CardId } from "../collapse/cards.ts";
-import type { PosedModel } from "../collapse/smash/giant.ts";
+import type { PosedModel } from "../collapse/smash/posed-model.ts";
 import { HURRIES, Smash } from "../collapse/smash/smash.ts";
 import { type GiantPart, SMASHES, type SmashEntry, type SmashId } from "../collapse/smash/smashes.ts";
 import type { Ride } from "./ride.ts";

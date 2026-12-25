@@ -18,39 +18,35 @@ const run = (row: NextBox, seconds: number) => {
 /** What `Hands` asks before it lets anything catch. */
 const takes = ({ sockets: [box], grips }: NextBox) => grips.map((grip) => (box as Socket).accepts(grip));
 
-test("one thing goes in the empty box, and then there is another empty one, until somebody else goes, and another", async () => {
-  const row = new NextBox(silent, await NextBox.make(), 100);
+test("one thing goes in the empty box and leans over with it, and nothing goes in after that", async () => {
+  const row = new NextBox(silent, await NextBox.make());
   run(row, 1);
   const closed = takes(row);
   row.open();
   const open = takes(row);
-  const [first, key] = row.grips;
+  const [first] = row.grips;
   first!.onDrop(row.sockets[0]!, new THREE.Vector3());
-  const after = { takes: takes(row), keyIsStill: !key!.enabled };
-  const seen = [0.1, 0.5, 3, 5, 4, 10].map((seconds) => (run(row, seconds), { ...row.row, isFilled: row.isFilled, hasNext: row.hasNext, isHoleBigger: row.isHoleBigger }));
-  expect({ closed, open, after, seen }).toEqual({
+  const goesIn = { takes: takes(row), isFilled: row.isFilled };
+  run(row, 1);
+  const place = () => {
+    row.group.updateMatrixWorld(true);
+    return first!.object.getWorldPosition(new THREE.Vector3()).toArray().map((metres) => Math.round(metres * 100) / 100);
+  };
+  const stands = place();
+  row.lean(() => 26);
+  expect({ closed, open, goesIn, after: { isFilled: row.isFilled, stands, leans: place() } }).toEqual({
     closed: [false, false, false],
     open: [true, true, true],
-    after: { takes: [false, false, false], keyIsStill: true },
-    seen: [
-      { full: 2, frontIsEmpty: true, isFilled: false, hasNext: false, isHoleBigger: false },
-      { full: 3, frontIsEmpty: false, isFilled: true, hasNext: false, isHoleBigger: false },
-      { full: 3, frontIsEmpty: true, isFilled: true, hasNext: true, isHoleBigger: false },
-      { full: 4, frontIsEmpty: false, isFilled: true, hasNext: true, isHoleBigger: true },
-      { full: 4, frontIsEmpty: true, isFilled: true, hasNext: true, isHoleBigger: true },
-      { full: 4, frontIsEmpty: true, isFilled: true, hasNext: true, isHoleBigger: true },
-    ],
+    goesIn: { takes: [false, false, false], isFilled: false },
+    after: { isFilled: true, stands: [0, 1.03, 0.05], leans: [-0.08, 1.17, 0.05] },
   });
 });
 
-test("a key comes back out and hangs on its hook, and something else goes in", async () => {
-  const row = new NextBox(silent, await NextBox.make(), 100);
+test("whoever goes on without putting anything in finds it full, whatever they held", async () => {
+  const row = new NextBox(silent, await NextBox.make());
   row.open();
-  const [marble, key] = row.grips;
-  key!.onDrop(row.sockets[0]!, new THREE.Vector3());
-  run(row, 5);
-  const after = { isFilled: row.isFilled, takes: takes(row), enabled: row.grips.map(({ enabled }) => enabled), isOutside: key!.object.parent === row.group && key!.object.position.x > -0.1 };
-  marble!.onDrop(row.sockets[0]!, new THREE.Vector3());
+  row.fill();
+  row.fill();
   run(row, 1);
-  expect({ after, isFilled: row.isFilled }).toEqual({ after: { isFilled: false, takes: [true, true, true], enabled: [true, false, true], isOutside: true }, isFilled: true });
+  expect({ isFilled: row.isFilled, takes: takes(row), isInside: row.grips.map(({ object }) => object.parent !== row.group) }).toEqual({ isFilled: true, takes: [false, false, false], isInside: [true, false, false] });
 });

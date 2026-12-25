@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { paced } from "../../collapse/smash/pace.ts";
-import { PIGEON, SMASHES } from "../../collapse/smash/smashes.ts";
+import { EASES, paced } from "../../collapse/smash/pace.ts";
+import { HIS_CAP, ON_ITS_HEAD, PIGEON, SMASHES } from "../../collapse/smash/smashes.ts";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { HEAD_WOOD, NECK, posed, Troupe } from "../../life/bodies.ts";
@@ -18,8 +18,6 @@ const LAMP = { x: 0.4, y: DESK.top, z: 0.02 };
 const LINE = { x: -0.78, first: -0.45, apart: 0.62 };
 /** The cat is behind the first in the queue, and too short to be seen. So it sits on the parcel. */
 const PARCEL = { size: 1.2, height: 0.48 };
-/** Where the stamp comes down in the end, from the middle of the line at the wagon. */
-const FLOOR = new THREE.Vector3(-1.0, 0.12, -3.5);
 const CHEST = new THREE.Vector3(...PIGEON.chest);
 
 const large = (...lines: Notice["lines"]): Notice => ({ lines, width: 1.12, height: 0.27, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" });
@@ -29,10 +27,7 @@ const NOT_TODAY: Notice = { lines: [{ text: "NOT", size: 70 }, { text: "TODAY", 
 const reason = (text: string): Notice => ({ ...large({ text, size: 124 }), ink: "#c4302a" });
 
 /** Seconds from the second go on. Each of them comes a little sooner than the last, but not before that has been read, until there is a squeak. */
-const WHEN = { takes: 0.3, has: 0.6, pleased: 4.25, partsFrom: 4.75, leaps: 6.28, back: 7.25, makesWay: 7.95, falls: PIGEON.drops + 0.15 } as const;
-/** Once he has bounced off the pigeon, the queue gets out of its way, from the middle of the line at the wagon. */
-const OUT_OF_ITS_WAY = [new THREE.Vector3(1.95, 0.1, -3.85), new THREE.Vector3(2.1, 0.1, -4.8)] as const;
-const BESIDE = { x: 1.95, apart: 0.18 };
+const WHEN = { takes: 0.3, has: 0.6, pleased: 4.25, leaps: 6.28, back: 7.25, falls: PIGEON.drops + 0.15 } as const;
 /** How long his arm takes. */
 const STRIKES = 0.4;
 /** What he stamps next, when, and what is wrong with it. */
@@ -44,16 +39,11 @@ const HITS = [
   { at: 3.65, on: new THREE.Vector3(DOORMAN.x, 1.19, DOORMAN.z + 0.3), says: reason("HAS A HAT") },
 ] as const;
 const [, , , LIGHT, HAT] = HITS;
-/** Nobody had told it that it needed a letter. */
-const PIGEON_IS = reason("IS A PIGEON");
 /** From the middle of his feet to the stamp in his hand. */
 const IN_HAND = new THREE.Vector3(-0.33, 0.6, 0.36);
 
-/** Those who come running once nobody gets on any more, and stand on the track. */
-const CROWD = [
-  [-1.05, -1.15, PAINT.green], [-1.72, -1.3, PAINT.yellow], [-1.38, -1.75, "duck"], [-2.05, -1.95, PAINT.orange], [-0.98, -2.2, PAINT.teal], [-1.6, -2.5, PAINT.pink],
-  [-2.15, -2.9, PAINT.blue], [-1.2, -3.0, PAINT.red], [-1.75, -3.5, PAINT.cream], [-0.95, -3.7, PAINT.yellow], [-1.4, -4.2, PAINT.green], [-2.1, -4.4, PAINT.teal],
-] as const;
+/** One more comes running once nobody gets on any more, and waits beside the track. */
+const COMES = { x: LINE.x - 0.55, z: -1.75, color: PAINT.green, leaves: 1.1, seconds: 0.8 } as const;
 const QUEUER = 0.8;
 const CAT = 1.35;
 /** Seconds from the first go on. */
@@ -71,7 +61,7 @@ export class DoormanDesk extends Machine {
   private readonly troupe: Troupe;
   private readonly stamp: THREE.Group;
   private readonly cat: THREE.Group;
-  private readonly notices = new Notices([WELCOME, EXCEPT, NOT_TODAY, ...HITS.map(({ says }) => says), PIGEON_IS]);
+  private readonly notices = new Notices([WELCOME, EXCEPT, NOT_TODAY, ...HITS.map(({ says }) => says)]);
   private readonly isStill: boolean;
   private time = 0;
   /** Seconds since a letter was stamped. */
@@ -81,7 +71,7 @@ export class DoormanDesk extends Machine {
   private readonly color = new THREE.Color();
 
   static async load(sounds: MachineSounds, isStill: boolean): Promise<DoormanDesk> {
-    const [troupe, desk, stamp, cat] = await Promise.all([Troupe.load(["body", "head", "cap", "envelope", "parcel", "duck", "flame"], false), deskShape(), stampShape(), catShape()]);
+    const [troupe, desk, stamp, cat] = await Promise.all([Troupe.load(["body", "head", "cap", "envelope", "parcel", "flame"], false), deskShape(), stampShape(), catShape()]);
     return new DoormanDesk(sounds, isStill, troupe, { desk, stamp, cat });
   }
   private constructor(sounds: MachineSounds, isStill: boolean, troupe: Troupe, { desk, stamp, cat }: Record<"desk" | "stamp" | "cat", THREE.Group>) {
@@ -167,11 +157,10 @@ export class DoormanDesk extends Machine {
     // He is up there with it, so the light stays a light until he gets to it.
     troupe.add("flame", onStall(posed(this.matrix, LAMP.x, LAMP.y + 0.17, LAMP.z, { size: 0.6 })), this.color.setRGB(4.6, 2.9, 1.1).multiplyScalar(0.02 + this.lamplight));
     const last = HITS.findLast(({ at }) => moment !== null && moment >= at);
-    notices.show(moment !== null && moment >= PIGEON.stamped ? PIGEON_IS : (last?.says ?? (this.goes > 0 ? EXCEPT : WELCOME)), onStall(posed(this.matrix, 0.02, 1.78, -0.3)));
+    if (moment === null || moment < PIGEON.heard) notices.show(last?.says ?? (this.goes > 0 ? EXCEPT : WELCOME), onStall(posed(this.matrix, 0.02, 1.78, -0.3)));
     // What the stamp says, on the arm beside it.
     notices.show(NOT_TODAY, onStall(posed(this.matrix, STAMP.x - 0.31, 1.42, -0.02, { size: 1.25 })));
     if (moment !== null && moment >= LIGHT.at) notices.show(NOT_TODAY, onStall(posed(this.matrix, LIGHT.on.x, LIGHT.on.y, LIGHT.on.z, { tilt: -0.1 })));
-    if (moment !== null && moment >= PIGEON.stampLands) notices.show(NOT_TODAY, this.frame.clone().multiply(posed(this.matrix, FLOOR.x + 0.1, FLOOR.y + 0.02, FLOOR.z, { tilt: -Math.PI / 2 + 0.12, size: 3.6 })));
     troupe.end();
     notices.end();
   }
@@ -194,12 +183,11 @@ export class DoormanDesk extends Machine {
     stamp.scale.setScalar(1);
     const held = this.standsAt(moment, new THREE.Vector3()).add(IN_HAND);
     if (moment >= PIGEON.walksOn) {
-      // Knocked out of his hand, up, and over.
-      const t = clamp((moment - PIGEON.walksOn) / (PIGEON.stampLands - PIGEON.walksOn), 0, 1);
+      // He has let go of it, for the first time.
+      const t = clamp((moment - PIGEON.walksOn) / 0.45, 0, 1) ** 2;
       const from = new THREE.Vector3(DOORMAN.x, DOORMAN.y, DOORMAN.z).add(IN_HAND);
-      stamp.position.lerpVectors(from, FLOOR.clone().applyMatrix4(this.frame), t).y += 4 * 1.5 * t * (1 - t) + 0.08;
-      stamp.rotation.set(t * Math.PI * 2, 0, t * Math.PI * 2);
-      stamp.scale.setScalar(1 + t * 0.8);
+      stamp.position.copy(from).y += (0.08 - from.y) * t;
+      stamp.rotation.z = t * 1.4;
       return;
     }
     if (moment > HAT.at) {
@@ -247,10 +235,9 @@ export class DoormanDesk extends Machine {
       // There is a squeak behind him. He looks round, up, and further up.
       const pigeon = towards(CHEST.clone().applyMatrix4(this.frame));
       const hears = smoothstep(PIGEON.heard + 0.1, PIGEON.heard + 0.45, moment);
-      const down = smoothstep(PIGEON.stampLands - 0.25, PIGEON.stampLands, moment);
-      const mark = towards(FLOOR.clone().applyMatrix4(this.frame));
-      turn = pigeon * hears + shortest(mark - pigeon) * down;
-      nod = -0.35 - 0.3 * smoothstep(WHEN.back, WHEN.back + 0.35, moment) + 0.95 * down;
+      const up = smoothstep(WHEN.back, WHEN.back + 0.35, moment);
+      turn = pigeon * hears;
+      nod = -0.35 - 0.3 * up;
       stretch = -0.12 * (1 - smoothstep(HAT.at, HAT.at + 0.2, moment)) + 0.14 * Math.sin(clamp((moment - WHEN.leaps) / 0.5, 0, 1) * Math.PI);
       hat = 0.1 * (1 - smoothstep(HAT.at, WHEN.pleased, moment));
     }
@@ -260,8 +247,13 @@ export class DoormanDesk extends Machine {
     troupe.addHead(head);
     const isRefused = moment !== null && moment >= HAT.at;
     if (isRefused) this.notices.show(NOT_TODAY, head.clone().multiply(posed(this.matrix, 0, 0.33, 0.262, { tilt: -0.3, size: 0.95 })));
-    // By then somebody else is wearing it.
-    if (moment === null || moment < PIGEON.walksOn) troupe.add("cap", head.multiply(posed(this.matrix, 0, hat + (isRefused ? 0.05 : 0), 0, { tilt: isRefused ? -0.35 : 0 })), this.color.set(PAINT.red));
+    // Somebody takes it off, and gives it to the pigeon.
+    if (moment === null || moment < PIGEON.capTaken) troupe.add("cap", head.multiply(posed(this.matrix, 0, hat + (isRefused ? 0.05 : 0), 0, { tilt: isRefused ? -0.35 : 0 })), this.color.set(PAINT.red));
+    else if (moment < PIGEON.capOn) {
+      const t = EASES.drift(clamp((moment - PIGEON.capTaken) / (PIGEON.capOn - 0.05 - PIGEON.capTaken), 0, 1));
+      const held = new THREE.Vector3(HIS_CAP.x, HIS_CAP.y, -HIS_CAP.z).lerp(new THREE.Vector3(ON_ITS_HEAD.x, ON_ITS_HEAD.y, -ON_ITS_HEAD.z), t);
+      troupe.add("cap", this.frame.clone().multiply(posed(this.matrix, held.x, held.y - 0.16 * (1 + t * 0.3), held.z, { turn: -0.3 * (1 - t), size: 1 + 0.3 * t })), this.color.set(PAINT.red));
+    }
   }
   private drawLetter(onStall: (at: THREE.Matrix4) => THREE.Matrix4): void {
     const { stamped, goes } = this;
@@ -294,31 +286,15 @@ export class DoormanDesk extends Machine {
     };
     const shuffles = (i: number) => (isStill || since !== null ? 0 : Math.max(0, Math.sin(time * 2.1 - i * 0.9)) ** 8 * 0.05);
     const sinks = (i: number) => (moment !== null && moment >= HITS[i]!.at ? 0.05 * Math.exp(-(moment - HITS[i]!.at) * 6) : 0);
-    /** In two hops, from where they are to where nobody walks. */
-    const makesWay = (at: THREE.Vector3, to: THREE.Vector3, from: number, seconds: number) => {
-      const t = moment === null ? 0 : clamp((moment - from) / seconds, 0, 1);
-      if (t > 0) at.lerp(to.clone().applyMatrix4(frame), t).y += Math.abs(Math.sin(t * Math.PI * 2)) * 0.2;
-      return at;
-    };
-    peg(makesWay(new THREE.Vector3(LINE.x, shuffles(0) - sinks(0), LINE.first), OUT_OF_ITS_WAY[0], WHEN.makesWay, 0.45), PAINT.pink, 1);
-    const parcel = makesWay(new THREE.Vector3(LINE.x, shuffles(1) - sinks(1), LINE.first - LINE.apart), OUT_OF_ITS_WAY[1], WHEN.makesWay + 0.05, 0.45);
+    peg(new THREE.Vector3(LINE.x, shuffles(0) - sinks(0), LINE.first), PAINT.pink, 1);
+    const parcel = new THREE.Vector3(LINE.x, shuffles(1) - sinks(1), LINE.first - LINE.apart);
     troupe.add("parcel", posed(this.matrix, parcel.x, parcel.y, parcel.z, { size: PARCEL.size, turn: 0.12 }), this.color.set("#fff"));
     this.cat.position.copy(parcel).y += PARCEL.height - sinks(2);
     if (moment === null) return;
     // They stay where they were stamped, and take it with them.
     for (const [i, on] of [parcel, parcel].entries()) if (moment >= HITS[i + 1]!.at) notices.show(NOT_TODAY, posed(this.matrix, on.x, HITS[i + 1]!.on.y + on.y, on.z + 0.27, { tilt: -0.1 }));
-    const back = frame.clone().invert();
-    for (const [i, [x, z, what]] of CROWD.entries()) {
-      const run = clamp((moment - 0.6 - i * 0.23) / 0.75, 0, 1);
-      if (run === 0) continue;
-      const hop = run < 1 ? Math.abs(Math.sin(run * Math.PI * 4)) * 0.12 : 0;
-      const at = new THREE.Vector3(x, 0.1 + hop, z - (1 - run) * 6);
-      const beside = at.clone().applyMatrix4(back);
-      beside.x = (i % 2 ? 1 : -1) * (BESIDE.x + (i % 3) * BESIDE.apart);
-      makesWay(at, beside, WHEN.partsFrom + (CROWD.length - i) * 0.09, 0.4);
-      if (what === "duck") troupe.add("duck", posed(this.matrix, at.x, at.y, at.z, { size: 2.6 }));
-      else peg(at, what, i, 0.12);
-    }
+    const run = clamp((moment - COMES.leaves) / COMES.seconds, 0, 1);
+    if (run > 0) peg(new THREE.Vector3(COMES.x, 0.1 + Math.abs(Math.sin(run * Math.PI * 4)) * 0.12, COMES.z - (1 - run) * 6), COMES.color, 0, 0.12);
   }
   override dispose(): void {
     this.troupe.dispose();

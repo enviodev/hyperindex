@@ -1,11 +1,11 @@
 import * as THREE from "three";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
 import { PAINT, plain, put, Workbench } from "../../world/workshop.ts";
-import { hinged, PosedModel } from "./giant.ts";
+import { hinged, PosedModel } from "./posed-model.ts";
 import { paced } from "./pace.ts";
 import { type Poses, STRIKE } from "./smashes.ts";
 
-// Ten fat skittles. Nine of them fly, and one comes all the way back and lands on its foot.
+// Ten fat skittles. Nine of them go to the sides, into two rows, and one stands there.
 // Where they are depends only on how long ago the ball came: see `burst.ts`, which does the same for the halls.
 
 /** Metres. Everything of a pin is measured from the middle of its foot. */
@@ -13,38 +13,40 @@ const PIN = { foot: 0.27, high: 2.1, middle: 0.84, belly: 0.47, head: 0.43 };
 /** From one to the next in a row, and from row to row. */
 const APART = { across: 1.02, along: 0.86 };
 const GRAVITY = 9.82;
-/** The one in the middle, that comes back. */
-const LAST = 4;
-/** Where it lands, from the first pin: beside the middle, and in front of the wagon. */
-const LANDS = { x: 0.35, z: 3.9 };
-/** Seconds of the pieces that it is in the air. */
-const COMES_BACK = 1.2;
-/** Leans of the last one, in radians to the right and towards us, at seconds after it has landed. It nearly goes, and then it doesn't. */
-const WOBBLES = [[0, -0.2, 0], [0.2, 0.24, 0.06], [0.52, -0.3, 0.05], [0.9, 0.48, -0.05], [1.4, 0.55, -0.05], [1.68, -0.13, 0], [1.84, 0.05, 0], [1.95, 0, 0]] as const;
+/** The one in front, that the ball goes past. */
+const LAST = 0;
+/** Seconds of the pieces until the ball is beside it. */
+const FEELS_IT = 0.3;
+/** Leans of the last one, in radians to the right and towards us, at seconds after that. It nearly goes, and then it doesn't. */
+const WOBBLES = [[0, 0, 0], [0.24, -0.3, 0.05], [0.62, 0.45, -0.05], [1.12, 0.52, -0.05], [1.4, -0.13, 0], [1.56, 0.05, 0], [1.67, 0, 0]] as const;
+/** Two gutters: the others lie in them one behind the other. Metres from the first pin. */
+const GUTTER = { x: 2.55, first: 1.2, apart: 2.25 } as const;
 
 const from = Array.from({ length: 4 }, (_, row) => Array.from({ length: row + 1 }, (_, i) => new THREE.Vector3((i - row / 2) * APART.across, 0, -row * APART.along))).flat();
 const COLORS = [PAINT.red, PAINT.teal, PAINT.orange, PAINT.pink, PAINT.red, PAINT.blue, PAINT.yellow, PAINT.green, PAINT.orange, PAINT.teal];
 
-type Spin = { axis: THREE.Vector3; angle: number };
 interface Flies {
   leaves: number;
-  velocity: THREE.Vector3;
-  spin: Spin;
+  to: THREE.Vector3;
+  /** Metres a second upwards, and quarters of a turn that it goes over by. */
+  up: number;
+  quarters: number;
   /** Seconds after it has left at which it comes down, and comes down again. */
   lands: readonly [number, number, number];
 }
-/** Outwards and away from us, high, and head over heels until it lies. */
+/** Up, to its own side, and head over heels until it lies along the gutter. */
 function flightOf(at: THREE.Vector3, i: number): Flies {
   const random = new Random(i * 31 + 5);
-  const out = Math.sign(at.x || random.range(-1, 1));
-  const velocity = new THREE.Vector3(at.x * 1.9 + out * random.range(0.4, 1.6), random.range(5.6, 9.2), -random.range(1.5, 5));
-  const drop = PIN.middle - PIN.belly;
-  const speed = Math.sqrt(velocity.y ** 2 + 2 * GRAVITY * drop);
-  const first = (velocity.y + speed) / GRAVITY;
+  const side = SIDES[i]!;
+  const place = SIDES.slice(0, i).filter((other) => other === side).length;
+  const up = random.range(4.4, 6.4);
+  const speed = Math.sqrt(up ** 2 + 2 * GRAVITY * (PIN.middle - PIN.belly));
+  const first = (up + speed) / GRAVITY;
   const second = first + (2 * speed * 0.34) / GRAVITY;
-  const axis = new THREE.Vector3(velocity.z, 0, -velocity.x).normalize();
-  return { leaves: at.distanceTo(from[0]!) / 16, velocity, spin: { axis, angle: (random.int(1, 3) * 2 + 0.5) * Math.PI }, lands: [first, second, second + (2 * speed * 0.12) / GRAVITY] };
+  return { leaves: at.distanceTo(from.at(-2)!) / 16, to: new THREE.Vector3(side * GUTTER.x, 0, GUTTER.first - place * GUTTER.apart), up, quarters: random.pick([5, 9]), lands: [first, second, second + (2 * speed * 0.12) / GRAVITY] };
 }
+/** The last one belongs to neither. */
+const SIDES = from.map(({ x }, i) => (i === LAST ? 0 : Math.sign(x || (i % 2 ? 1 : -1))));
 
 /** All ten in one, so that one entry can send them off. `struck` is every moment since the ball came, one after the other. */
 class Pins extends PosedModel<Poses["pins"]> {
@@ -65,7 +67,7 @@ class Pins extends PosedModel<Poses["pins"]> {
   private show(since: number): void {
     const t = paced(since, [{ ...STRIKE, at: 0 }]);
     for (const [i, pin] of this.pins.entries()) {
-      if (i === LAST) this.comeBack(pin, t, since);
+      if (i === LAST) this.stand(pin, t, since);
       else this.fly(pin, i, t);
     }
   }
@@ -74,29 +76,23 @@ class Pins extends PosedModel<Poses["pins"]> {
     pin.position.set(0, -PIN.middle, 0).applyQuaternion(this.turn).add(middle);
   }
   private fly(pin: THREE.Group, i: number, time: number): void {
-    const { leaves, velocity, spin, lands } = this.flights[i]!;
+    const { leaves, to, up, quarters, lands } = this.flights[i]!;
     const t = clamp(time - leaves, 0, lands[2]);
     const along = Math.min(t, lands[0]) + clamp(t - lands[0], 0, lands[1] - lands[0]) * 0.45 + Math.max(0, t - lands[1]) * 0.2;
     const all = lands[0] + (lands[1] - lands[0]) * 0.45 + (lands[2] - lands[1]) * 0.2;
-    this.middle.copy(from[i]!).addScaledVector(velocity, along);
-    this.middle.y = t < lands[0] ? PIN.middle + velocity.y * t - (GRAVITY / 2) * t * t : PIN.belly + (GRAVITY / 2) * (t < lands[1] ? (t - lands[0]) * (lands[1] - t) : (t - lands[1]) * (lands[2] - t));
-    this.turn.setFromAxisAngle(spin.axis, (spin.angle * along) / all);
+    this.middle.lerpVectors(from[i]!, to, along / all);
+    this.middle.y = t < lands[0] ? PIN.middle + up * t - (GRAVITY / 2) * t * t : PIN.belly + (GRAVITY / 2) * (t < lands[1] ? (t - lands[0]) * (lands[1] - t) : (t - lands[1]) * (lands[2] - t));
+    this.turn.setFromAxisAngle(ACROSS, (-(quarters * Math.PI) / 2) * (along / all));
     this.place(pin, this.middle);
   }
-  private comeBack(pin: THREE.Group, t: number, since: number): void {
-    const start = from[LAST]!;
+  private stand(pin: THREE.Group, t: number, since: number): void {
+    const { x, z } = from[LAST]!;
     const wakes = STRIKE.wakes - STRIKE.at;
     const isAwake = since > wakes;
-    if (t < COMES_BACK) {
-      const share = t / COMES_BACK;
-      this.middle.set(start.x + (LANDS.x - start.x) * share, PIN.middle + (GRAVITY / 2) * t * (COMES_BACK - t), start.z + (LANDS.z - start.z) * share);
-      this.turn.setFromAxisAngle(ACROSS, share * Math.PI * 4);
-      return this.place(pin, this.middle);
-    }
-    const [lean, tilt] = this.leansAt(t - COMES_BACK);
+    const [lean, tilt] = this.leansAt(Math.max(0, t - FEELS_IT));
     // It rocks on the rim of its foot, not about its middle.
     pin.quaternion.setFromEuler(new THREE.Euler(tilt, 0, -lean));
-    pin.position.set(LANDS.x + Math.sign(lean) * PIN.foot * (1 - Math.cos(lean)), Math.sin(Math.abs(lean)) * PIN.foot, LANDS.z);
+    pin.position.set(x + Math.sign(lean) * PIN.foot * (1 - Math.cos(lean)), Math.sin(Math.abs(lean)) * PIN.foot, z);
     if (!isAwake) return;
     // One small jump, and over it goes, towards us.
     const age = since - wakes;
@@ -105,7 +101,7 @@ class Pins extends PosedModel<Poses["pins"]> {
     const back = clamp((age - STRIKE.looks - STRIKE.goesOver) / 0.26, 0, 1);
     const angle = (Math.PI / 2) * (over - 0.05 * 4 * back * (1 - back));
     pin.quaternion.setFromAxisAngle(AHEAD, angle);
-    pin.position.set(LANDS.x + over * PIN.foot, 0.2 * 4 * jump * (1 - jump) + smoothstep(0, 1, over) * (PIN.belly - 0.02), LANDS.z);
+    pin.position.set(x + over * PIN.foot, 0.2 * 4 * jump * (1 - jump) + smoothstep(0, 1, over) * (PIN.belly - 0.02), z);
   }
   private leansAt(t: number): readonly [lean: number, tilt: number] {
     const next = WOBBLES.findIndex(([at]) => at > t);

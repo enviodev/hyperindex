@@ -53,7 +53,7 @@ export const blankCanvas = (width: number, height: number): Canvas => (typeof do
 export const contextOf = (canvas: Canvas, settings?: CanvasRenderingContext2DSettings): CanvasRenderingContext2D => (canvas as HTMLCanvasElement).getContext("2d", settings)!;
 
 /**
- * A sheet of paper and somebody small with a box of crayons. Wax takes on what stands up in the paper first, so
+ * A sheet of paper and a box of crayons. Wax takes on what stands up in the paper first, so
  * pressing lightly leaves speckles. A second colour goes over the first and lets a little of it through.
  * After Rudolf, Mould and Neufeld, "A Bidirectional Deposition Model of Wax Crayons".
  * Everything is in the units of the sheet, whatever its `scale` in dots.

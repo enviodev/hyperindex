@@ -1,6 +1,6 @@
 # Probably Nothing
 
-A toy train that goes back in time, to things that people really did. It runs through halls built out of blocks, blankets and cardboard, and there it is the year 2140. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
+A toy train that goes back in time, to things that people really did. It runs through halls of blocks, blankets and cardboard, in a forest, and a sign says it is the year 2140. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
 
 Twelve rides, from August 2015 to the newest block there was, and one more in the morning. It starts as a joke, gets serious, then a little frightening, and ends well.
 
@@ -164,9 +164,8 @@ To add a card:
 
 1. `src/collapse/cards.ts`: its name in `CardId`, and an entry at the end of `CARDS`. Links hold a card's place in that list, so nothing moves. Clips, count and score follow by themselves.
 2. `src/cards/words.ts` and `src/cards/painter/things.ts`: what it and its link say and show ("Links and cards", below). `pnpm draw:cards tin` paints it.
-3. `src/collapse/drawings.ts`: the drawing of it on the tower at the good ending, in `DRAWINGS`, on paper of `PICTURE.width` by `PICTURE.height`.
-4. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
-5. Look at `http://localhost:5199/src/collapse/gallery.html?card=tin` while `pnpm dev` runs, in a wide window and in one like a phone. `?link=tin` shows what a friend gets.
+3. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
+4. Look at `http://localhost:5199/src/collapse/gallery.html?card=tin` while `pnpm dev` runs, in a wide window and in one like a phone. `?link=tin` shows what a friend gets.
 
 To let a ride come down:
 
@@ -176,7 +175,9 @@ To let a ride come down:
 
 `src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is offered to whoever looks straight at it, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 
-`src/ride/brought-down.ts` is where the ride hands over to that somebody, for every card that has an entry. Whatever the machine shows after `begins` comes from `momentAt(since)` and not from adding up: whoever wants no motion is shown four pictures of the same smash. Whatever rides on what came hangs from `partOf("leg").carries`. `http://localhost:5199/src/collapse/gallery.html?smash=cats` plays one with a slider, without the machine.
+`src/ride/brought-down.ts` is where the ride hands over to that somebody, for every card that has an entry. Whatever the machine shows after `begins` comes from `momentAt(since)` and not from adding up: whoever wants no motion is shown four pictures of the same smash. Whatever rides on what came hangs from `partOf("foot").carries`. `http://localhost:5199/src/collapse/gallery.html?smash=cats` plays one with a slider, without the machine.
+
+That somebody is the giant in `src/collapse/smash/the-giant.ts`: one body of 45 metres with no face and no name, and nobody makes a part of it larger or smaller. `gallery.html?giant=beside` shows every part next to a hall, and `gallery.html?part=rightHand&pose=hooks` one of them. Behind a broken hall is the wood, `src/world/forest-all-round.ts`.
 
 ## Forgotten toys and masks
 
@@ -228,9 +229,9 @@ Whatever can be done between two rides is a thing to touch:
 
 ## How it is drawn
 
-- Everything the child made is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the wood outside is from life, behind its holes: photographs in three layers that slide past each other (`world/daylight-shaders.ts`), and before them real trunks, ferns and ivy (`world/forest-models.ts`). It is soft until somebody looks out, and then the room is (`engine/gaze.ts`).
+- Everything inside is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the wood outside is from life, behind its holes: photographs in three layers that slide past each other (`world/daylight-shaders.ts`), and before them real trunks, ferns and ivy (`world/forest-models.ts`). It is soft until somebody looks out, and then the room is (`engine/gaze.ts`).
 - The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them, and `world/sunbeams.ts` says which halls have to have one that throws a beam across the line), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
-- The player is always indoors. A hall may have holes, never an open roof or a missing wall.
+- The player is always indoors, until something enormous takes the roof off. A hall may have holes, never an open roof or a missing wall.
 - `pnpm play:jobs [ride]` plays the job of a ride in a browser: done well, not at all, badly, and left halfway.
 
 ## Does all of it work together
@@ -243,7 +244,7 @@ Whatever can be done between two rides is a thing to touch:
 - Always wrong, without asking for it: an error or a warning in the console, a file that isn't there, a request to anybody else, an empty picture, something lit that the pointer can't get hold of.
 - Never wait for real time. The page has the clock of `test/whole/clock.ts`: nothing moves between two `step`s, what comes by chance is the same each time, and a step ends once every file it asked for is there.
 - What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
-- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats or stands in the way (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), what flashes (`looks-flashes`), what ten rides leave behind (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
+- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats or stands in the way (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), whether sunlight falls into enough of what one sees (`looks-sunbeams`), what flashes (`looks-flashes`), what ten rides leave behind (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
 - `WHOLE_BUILD=<folder>` plays a build that is there already, `WHOLE_FOLDER=<folder>` puts everything somewhere else, and `BROWSER=<program>` is another Chromium.
 
 ## Record it again

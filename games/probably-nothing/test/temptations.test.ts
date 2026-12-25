@@ -3,7 +3,9 @@ import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CardId } from "../src/collapse/cards.ts";
 import type { Hands } from "../src/play/hands.ts";
+import { HelpfulRobot } from "../src/play/machines/helpful-robot.ts";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
+import { Notices } from "../src/play/machines/notices.ts";
 import { loadTemptation } from "../src/play/temptations/index.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import type { Line, RideLines } from "../src/story/script.ts";
@@ -181,5 +183,23 @@ test("whoever has the card already is shown the first half three times as fast, 
     for (; !seen.down.length; seconds += DT) await roll(DT);
     return Math.round(seconds * 10) / 10;
   };
-  expect([await secondsOf([]), await secondsOf(["cats"])]).toEqual([10, 8]);
+  expect([await secondsOf([]), await secondsOf(["cats"])]).toEqual([10.2, 8.2]);
+});
+
+test("the board that says he is welcome stands on its stake, however high the magnet has him by then", async () => {
+  const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
+  const robot = await HelpfulRobot.load(silent, true, { lamp: new THREE.Group(), wheel: new THREE.Group() });
+  const show = vi.spyOn(Notices.prototype, "show");
+  const boardWhenMagnetIsAt = (height: number): string => {
+    robot.magnet = new THREE.Matrix4().makeTranslation(0, height, -6);
+    robot.since = 10.5;
+    show.mockClear();
+    robot.update(0);
+    robot.group.updateMatrixWorld(true);
+    const [[notice, at], notices] = [show.mock.lastCall!, show.mock.contexts.at(-1) as Notices];
+    const { x, y, z } = new THREE.Vector3().setFromMatrixPosition(at).applyMatrix4(notices.group.matrixWorld);
+    return `${JSON.stringify(notice.lines)} ${[x, y, z].map((metres) => metres.toFixed(2))}`;
+  };
+  expect(boardWhenMagnetIsAt(8)).toBe(boardWhenMagnetIsAt(3));
+  show.mockRestore();
 });

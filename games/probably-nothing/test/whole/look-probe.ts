@@ -57,6 +57,8 @@ export interface LookProbe {
   isGlancing(): boolean;
   /** Where the thing of a hall that something is said about is in the window, in pixels: its scene, or a place in it. */
   spotOf(about: "scene" | readonly [x: number, y: number, into: number], hall: number): { x: number; y: number } | null;
+  /** The share of the picture that sunlight is in, as a beam or as the patch where one lands, 0 to 1. A hall lit evenly has none. */
+  sunlit(): number;
   /** The wagon stays where it is until it is let go. */
   hold(isHeld: boolean): void;
 }
@@ -442,7 +444,31 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     });
   }
 
+  /** Pixels across that a picture is made smaller to, and of 255 how much brighter a place has to be for the sun than without it. */
+  const SUNLIT = { across: 320, by: 6 };
+  /** The same moment is drawn with the sun and without it, and the two are compared. */
+  function sunlit(): number {
+    const { shafts, shaftsAroundEye, sunlight } = rideNow().daylight as unknown as Record<"shafts" | "shaftsAroundEye" | "sunlight", { mesh: THREE.Mesh }>;
+    const canvas = gfx.renderer.domElement, small = new OffscreenCanvas(SUNLIT.across, Math.round((SUNLIT.across * canvas.height) / canvas.width));
+    const pen = small.getContext("2d", { willReadFrequently: true })!;
+    const drawn = () => {
+      gfx.render(0);
+      pen.drawImage(canvas, 0, 0, small.width, small.height);
+      return pen.getImageData(0, 0, small.width, small.height).data;
+    };
+    const suns = [shafts, shaftsAroundEye, sunlight].map(({ mesh }) => mesh).filter(({ visible }) => visible);
+    const withSun = drawn();
+    for (const mesh of suns) mesh.visible = false;
+    const without = drawn();
+    for (const mesh of suns) mesh.visible = true;
+    const light = (picture: Uint8ClampedArray, i: number) => picture[i]! * 0.2126 + picture[i + 1]! * 0.7152 + picture[i + 2]! * 0.0722;
+    let lit = 0;
+    for (let i = 0; i < withSun.length; i += 4) if (light(withSun, i) - light(without, i) >= SUNLIT.by) lit++;
+    return (lit * 4) / withSun.length;
+  }
+
   window.wholeLooks = {
+    sunlit,
     halls: () => rideNow().tunnel.halls.length,
     goTo: (halls) => rideNow().skipTo(halls),
     misplacedIn,

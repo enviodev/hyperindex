@@ -2,8 +2,8 @@ import * as THREE from "three";
 import { Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 
-// Everything that is drawn, printed or stuck on, by the child who built all this or by whoever
-// printed the boxes it is made of. All of it is one picture, so all of it is one draw call.
+// Everything that is drawn, printed or stuck on, by hand or by whoever
+// printed the boxes that all this is made of. All of it is one picture, so all of it is one draw call.
 
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789Ξ★♥?!,.$%+";
 export const GLYPH_SIDE = 8;
@@ -102,7 +102,7 @@ class Crayon {
 const INK = "#3d3a44";
 const [RED, BLUE, GREEN, YELLOW, PURPLE] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422", "#6b5bb5"] as const;
 
-/** What a child has understood about money. Each on a sheet 1024 wide and high. */
+/** What there is to understand about money. Each on a sheet 1024 wide and high. */
 const DRAWINGS = {
   moon(c: Crayon) {
     c.circle(YELLOW, 760, 230, 130);

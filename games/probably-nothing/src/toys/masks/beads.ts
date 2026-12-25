@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { plain } from "../../world/workshop.ts";
 import type { MaskBench, Where } from "./mask-bench.ts";
 
-// Round plastic beads that a child has laid on a board and ironed. One bead is one dot of the picture, and beads
+// Round plastic beads that somebody has laid on a board and ironed. One bead is one dot of the picture, and beads
 // of one colour that touch have run together into one piece. So the dots are exact, and no corner is sharp.
 
 type Dot = readonly [x: number, y: number];

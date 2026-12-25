@@ -1,14 +1,15 @@
 import * as THREE from "three";
 import { paced } from "../../collapse/smash/pace.ts";
 import { ONE_MORE, SMASHES } from "../../collapse/smash/smashes.ts";
-import { clamp, Random, smoothstep } from "../../engine/math.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import { HEAD_TALL, NECK, posed, Troupe } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { board, cord, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
-import { besideTheWagon, type Drop, pour } from "./flood.ts";
+import { besideTheWagon } from "./flood.ts";
 import { Machine, type MachineSounds } from "./machine.ts";
 import { type Notice, Notices } from "./notices.ts";
+import { YamSlopes } from "./yam-slopes.ts";
 import { crowdOf } from "./sum-checkers.ts";
 
 /** On the side of the line, where a tall screen still has room for it. */
@@ -19,8 +20,8 @@ const OWNERS = [{ x: 0.02, color: PAINT.teal }, { x: 0.4, color: PAINT.pink }, {
 const OWNER = { size: 0.6, y: 0.4, z: 0.12 };
 /** The only one there is. */
 const LUNCH = { x: -0.32, y: 1.47, z: -0.2, price: 1.2 };
-/** Where the yams carry it: the top of the hill, metres from the middle of the line and the wagon. */
-const SUMMIT = { x: 0.3, y: 1.8, z: -3.5, size: 1.9 };
+/** Where it stands once nobody can get to it for yams, in metres from the middle of the line and the wagon: on a stand that comes up with them. */
+const SUMMIT = { x: 0.3, y: 1.42, z: -3.5, size: 1.9 };
 const SHELF = { width: 0.86, x: 0.46, y: 1.55, z: -0.3, deep: 0.24, bends: 0.34 };
 const YAM = 0.95;
 
@@ -40,56 +41,10 @@ const PRICES = [
   { says: price("A MILLION YAMS"), at: 1.5 },
   { says: price("A MILLION AND 1"), at: ONE_MORE.tag },
 ] as const;
-/** Metres in front of the wagon at which the hill begins. */
-const HILL = { from: 1.75, rows: 17, deep: 0.31, across: 0.4, up: 0.195, wide: 3, high: 2.05 };
-const POURS = { from: 0.25, seconds: 1.75 };
+const RISES = { from: 0.3, seconds: 2.1, below: 1.75 } as const;
 const SKINS = ["#ffffff", "#f3d5c4", "#e2b9c4", "#ffe6b8"].map((color) => new THREE.Color(color));
-/** What the hill does once there is one too many. It parts round the wagon, and what the sandwich stands on stays. */
-const BURST = { far: [2.4, 9.5], high: [0.7, 2.3], spreads: 19, beside: 1.75, stays: 0.95, sinks: 0.62, price: 0.8 } as const;
-const SHADE = new THREE.Color("#a87a68");
-
-/** One of the hill, and where it ends up. Null: it stays. */
-interface Heaped extends Drop {
-  lands: THREE.Vector3 | null;
-  high: number;
-  spins: number;
-}
-/** They come out of nowhere, just under the blanket. The lowest first, and twice as many of them every time. */
-function hillOfYams(): Heaped[] {
-  const random = new Random("a million yams each");
-  const places: Omit<Drop, "leaves">[] = [];
-  for (let row = 0; row < HILL.rows; row++) {
-    for (let x = -HILL.wide + (row % 2) * 0.2; x <= HILL.wide; x += HILL.across) {
-      const top = Math.min(HILL.high, 0.1 + row * HILL.up + 0.35 * Math.exp(-((x / 1.6) ** 2)) * (row / HILL.rows));
-      const to = new THREE.Vector3(x + random.range(-0.07, 0.07), top + random.range(-0.03, 0.05), -(HILL.from + row * HILL.deep) + random.range(-0.05, 0.05));
-      const from = new THREE.Vector3(to.x * 0.8, random.range(3.4, 3.7), to.z + random.range(-0.2, 0.2));
-      places.push({ from, to, turn: { tilt: random.range(-0.3, 0.15), turn: random.range(-0.7, 0.7), lean: random.range(-0.6, 0.6) }, seconds: 0.3 + (from.y - to.y) * 0.08, hop: 0, size: random.range(1.55, 1.95), color: random.pick(SKINS) });
-    }
-  }
-  places.sort((one, other) => one.to.y - other.to.y);
-  const leaves = (i: number) => POURS.from + (POURS.seconds * Math.log2(1 + i)) / Math.log2(places.length);
-  const drops: Drop[] = places.map((place, i) => ({ ...place, leaves: leaves(i) }));
-  // Bigger and darker ones behind them, or the hall could be seen between two yams. These come up from below, once there is something in front of them.
-  for (let row = 1; row < HILL.rows; row += 2) {
-    const to = new THREE.Vector3(0, Math.min(HILL.high - 0.3, row * HILL.up - 0.22), -(HILL.from + row * HILL.deep) - 0.3);
-    const isCovered = leaves(places.findIndex((place) => place.to.y >= to.y)) + 0.45;
-    for (let x = -HILL.wide; x <= HILL.wide; x += 0.85) drops.push({ from: to.clone().setX(x).setY(to.y - 1.4), to: to.clone().setX(x), turn: { tilt: 0, turn: x, lean: x * 7 }, leaves: isCovered, seconds: 0.35, hop: 0, size: 4.4, color: SHADE });
-  }
-  return drops.map((drop): Heaped => {
-    const { x, y, z } = drop.to;
-    const [beside, ahead] = [x - SUMMIT.x, SUMMIT.z - z];
-    // Nothing in front of the price stays higher than it hangs.
-    const top = SUMMIT.y - BURST.sinks - (ahead < 0.1 ? BURST.price : 0);
-    if (Math.hypot(beside, ahead) < BURST.stays && y < top) return { ...drop, lands: null, high: 0, spins: 0 };
-    const angle = Math.atan2(ahead, beside) + random.range(-0.25, 0.25);
-    const far = random.range(...BURST.far);
-    const lands = new THREE.Vector3(SUMMIT.x + Math.cos(angle) * far, 0.14, SUMMIT.z - Math.sin(angle) * far * 1.3);
-    // Nobody is hit.
-    if (lands.z > -3.4 && Math.abs(lands.x) < BURST.beside) lands.x = (beside < 0 ? -1 : 1) * random.range(BURST.beside, BURST.beside + 2);
-    lands.z = Math.min(lands.z, -0.3);
-    return { ...drop, lands, high: random.range(...BURST.high), spins: random.pick([-2, -1, 1, 2]) };
-  });
-}
+/** What gives way, and in how many seconds. */
+const GIVES = { late: 0.05, seconds: 1.15, hop: 0.45 } as const;
 
 /** A button that gives everybody more yams, and the one sandwich that they would all like to buy with them. */
 export class YamButton extends Machine {
@@ -97,7 +52,7 @@ export class YamButton extends Machine {
   since: number | null = null;
   isOpen = false;
   momentAt = (since: number): number => since;
-  /** Everything but the hill and what is on it. It falls over with the rest. */
+  /** Everything but the slopes and the sandwich. It falls over with the rest. */
   private readonly stall = new THREE.Group();
   private readonly yams: Crowd;
   private readonly troupe: Troupe;
@@ -106,7 +61,8 @@ export class YamButton extends Machine {
   private readonly lunch: THREE.Group;
   private readonly plank: { mesh: THREE.Mesh; straight: Float32Array };
   private readonly isStill: boolean;
-  private readonly drops = hillOfYams();
+  private readonly slopes: YamSlopes;
+  private readonly column: THREE.Group;
   private frame = new THREE.Matrix4();
   private time = 0;
   /** Seconds since the last go. */
@@ -116,15 +72,16 @@ export class YamButton extends Machine {
   private readonly color = new THREE.Color();
 
   static async load(sounds: MachineSounds, isStill: boolean): Promise<YamButton> {
-    const [troupe, stand, yam, dome, plank, lunch] = await Promise.all([Troupe.load(["body", "head"], false), standShape(), yamShape(), domeShape(), plankShape(), lunchShape()]);
-    return new YamButton(sounds, isStill, troupe, { stand, yam, dome, plank, lunch });
+    const [troupe, slopes, stand, yam, dome, plank, lunch, column] = await Promise.all([Troupe.load(["body", "head"], false), YamSlopes.load(SKINS), standShape(), yamShape(), domeShape(), plankShape(), lunchShape(), columnShape()]);
+    return new YamButton(sounds, isStill, troupe, slopes, { stand, yam, dome, plank, lunch, column });
   }
-  private constructor(sounds: MachineSounds, isStill: boolean, troupe: Troupe, { stand, yam, dome, plank, lunch }: Record<"stand" | "yam" | "dome" | "plank" | "lunch", THREE.Group>) {
+  private constructor(sounds: MachineSounds, isStill: boolean, troupe: Troupe, slopes: YamSlopes, { stand, yam, dome, plank, lunch, column }: Record<"stand" | "yam" | "dome" | "plank" | "lunch" | "column", THREE.Group>) {
     super(sounds);
-    [this.isStill, this.troupe] = [isStill, troupe];
-    this.yams = crowdOf(yam, this.drops.length + 40);
+    [this.isStill, this.troupe, this.slopes] = [isStill, troupe, slopes];
+    this.yams = crowdOf(yam, 40);
     this.stall.add(stand, troupe.group);
-    this.group.add(this.stall, this.yams.group, this.notices.group);
+    this.group.add(this.stall, this.yams.group, this.notices.group, slopes.group);
+    this.column = this.moving(column);
     this.dome = this.moving(dome, BUTTON.x, BUTTON.y, BUTTON.z);
     this.lunch = this.moving(lunch, LUNCH.x, LUNCH.y, LUNCH.z);
     this.moving(plank, SHELF.x, SHELF.y, SHELF.z);
@@ -151,7 +108,7 @@ export class YamButton extends Machine {
     return this.lunch.getWorldPosition(new THREE.Vector3());
   }
   get isPouring(): boolean {
-    return this.since !== null && this.since >= POURS.from + 0.5;
+    return this.since !== null && this.since >= RISES.from + 0.5;
   }
   override update(dt: number): void {
     super.update(dt);
@@ -190,7 +147,7 @@ export class YamButton extends Machine {
     const jumps = this.isStill ? 0 : Math.exp(-flipped * 9) * 0.16;
     this.fallOver(moment);
     notices.show(SIGN, this.stall.matrix.clone().multiply(posed(this.matrix, 0, 2.02, -0.32)));
-    this.carryLunch(moment);
+    this.carryLunch();
     notices.show(this.price, this.lunch.matrix.clone().multiply(posed(this.matrix, 0, -0.17, 0.17, { size: LUNCH.price * (1 + jumps) })));
     const isDown = this.grips[0]!.enabled ? 0 : 1;
     if (this.pressed < 0.5 || since !== null) this.dome.position.y = BUTTON.y - BUTTON.dips * Math.exp(-this.pressed * 7);
@@ -198,30 +155,13 @@ export class YamButton extends Machine {
     this.bend(this.load);
     this.drawOwners();
     this.drawShelf();
-    if (since !== null) {
-      if (moment < ONE_MORE.lands) pour(yams, this.drops, since, this.frame, this.isStill);
-      else for (const yam of this.drops) this.burst(yam, moment);
-    }
+    const rises = since === null ? 0 : smoothstep(RISES.from, RISES.from + RISES.seconds, since);
+    const age = clamp((paced(moment, HITS) - ONE_MORE.bursts - GIVES.late) / GIVES.seconds, 0, 1);
+    this.slopes.show(this.frame, (rises - 1) * RISES.below, 1 - (1 - age) ** 2.2, this.isStill ? 0 : GIVES.hop * 4 * age * (1 - age));
+    this.column.visible = rises > 0;
+    this.column.matrixAutoUpdate = false;
+    this.column.matrix.multiplyMatrices(this.frame, posed(this.matrix, SUMMIT.x, (rises - 1) * RISES.below, SUMMIT.z));
     for (const crowd of [yams, troupe, notices]) crowd.end();
-  }
-  /** For a moment it shakes, and then it is everywhere else. */
-  private burst({ to, turn, lands, high, spins, size, color }: Heaped, moment: number): void {
-    const age = paced(moment, HITS) - paced(ONE_MORE.bursts + to.distanceTo(summit.set(SUMMIT.x, SUMMIT.y, SUMMIT.z)) / BURST.spreads, HITS);
-    const shakes = this.isStill ? 0 : smoothstep(ONE_MORE.bursts - 0.4, ONE_MORE.bursts, moment) * (age < 0 ? 1 : 0) * Math.sin(moment * 38 + to.x * 9) * 0.02;
-    at.copy(to).y += shakes;
-    let t = 0;
-    if (lands && age > 0) {
-      const up = Math.sqrt((2 * high) / GRAVITY);
-      const seconds = up + Math.sqrt((2 * Math.max(0.1, to.y + high - lands.y)) / GRAVITY);
-      t = Math.min(1, age / seconds);
-      const flown = Math.min(age, seconds);
-      at.lerpVectors(to, lands, t).y = Math.max(lands.y, to.y + GRAVITY * up * flown - (GRAVITY / 2) * flown * flown);
-      // One small hop, and it lies there.
-      at.y += 0.18 * Math.sin(clamp((age - seconds) / 0.28, 0, 1) * Math.PI);
-    }
-    // The large dark ones were only there to fill the hill.
-    if (color === SHADE && t > 0) return;
-    this.yams.add(this.matrix.multiplyMatrices(this.frame, posed(new THREE.Matrix4(), at.x, at.y, at.z, { tilt: turn.tilt * (1 - t) + spins * t * Math.PI * 2, lean: turn.lean * (1 - t), turn: turn.turn, size })), color);
   }
   private fallOver(moment: number): void {
     const t = clamp((paced(moment, HITS) - ONE_MORE.bursts - 0.1) / 0.7, 0, 1);
@@ -229,14 +169,14 @@ export class YamButton extends Machine {
     this.stall.updateMatrix();
   }
   /** However many yams there are, there is one sandwich, and it is always on top. */
-  private carryLunch(moment: number): void {
+  private carryLunch(): void {
     const { lunch } = this;
     const t = this.since === null ? 0 : smoothstep(WHEN.carries, WHEN.carried, this.since);
     lunch.position.set(LUNCH.x, LUNCH.y, LUNCH.z);
     lunch.quaternion.identity();
     lunch.scale.setScalar(1 + (SUMMIT.size - 1) * t);
     if (t > 0) {
-      lunch.position.lerp(summit.set(SUMMIT.x, SUMMIT.y - BURST.sinks * smoothstep(ONE_MORE.bursts + 0.35, ONE_MORE.bursts + 1.1, moment), SUMMIT.z).applyMatrix4(this.frame), t).y += Math.sin(t * Math.PI) * 0.25;
+      lunch.position.lerp(summit.set(SUMMIT.x, SUMMIT.y, SUMMIT.z).applyMatrix4(this.frame), t).y += Math.sin(t * Math.PI) * 0.25;
       lunch.quaternion.slerp(facing.setFromRotationMatrix(this.frame), t);
     }
     lunch.updateMatrix();
@@ -283,15 +223,13 @@ export class YamButton extends Machine {
     mesh.geometry.computeVertexNormals();
   }
   override dispose(): void {
-    for (const each of [this.yams, this.troupe, this.notices]) each.dispose();
+    for (const each of [this.yams, this.troupe, this.notices, this.slopes]) each.dispose();
     super.dispose();
   }
 }
 
-const GRAVITY = 9.82;
 const shelved = new THREE.Matrix4();
 const HITS = SMASHES.yams!.hits;
-const at = new THREE.Vector3();
 const summit = new THREE.Vector3();
 const facing = new THREE.Quaternion();
 
@@ -310,6 +248,8 @@ async function standShape(): Promise<THREE.Group> {
   markMoving(stand);
   return stand;
 }
+/** For the sandwich, in the middle of it all. Its foot is on y = 0. */
+const columnShape = (): Promise<THREE.Group> => new Workbench("a stand for lunch").add("paint", put(lathed(0.09, 0.2, SUMMIT.y - 0.1, 24, 0.02), 0, (SUMMIT.y - 0.1) / 2, 0), PAINT.navy, 0.3).add("paint", put(lathed(0.34, 0.4, 0.12, 28, 0.02), 0, 0.12, 0), PAINT.navy, 0.3).add("gold", put(lathed(0.2, 0.16, 0.04, 26), 0, SUMMIT.y - 0.11, 0), "#d8a848").glue();
 /** One sandwich, on something fit for a king. Its plate is just under y = 0. */
 async function lunchShape(): Promise<THREE.Group> {
   const bench = new Workbench("the only sandwich").add("gold", put(lathed(0.2, 0.17, 0.03, 26), 0, -0.035, 0), "#d8a848");
@@ -320,8 +260,8 @@ async function lunchShape(): Promise<THREE.Group> {
 const domeShape = (): Promise<THREE.Group> => new Workbench("free yams").add("gloss", plain(new THREE.SphereGeometry(0.17, 30, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.62, 1)), "#d8301f").add("gloss", put(lathed(0.17, 0.17, 0.05, 30, 0.004), 0, -0.024, 0), "#d8301f").glue();
 /** In enough pieces to bend. */
 const plankShape = (): Promise<THREE.Group> => new Workbench("bending shelf").add("wood", plain(new THREE.BoxGeometry(SHELF.width, 0.024, SHELF.deep, 18, 1, 1))).glue();
-/** Its long side is x, and it faces +z. White wherever it takes a colour, and small enough to draw hundreds of. */
-export function yamShape(skin = "#ef8f4c"): Promise<THREE.Group> {
+/** Its long side is x, and it faces +z, if it has a face. White wherever it takes a colour, and small enough to draw hundreds of. */
+export function yamShape(skin = "#ef8f4c", hasFace = true): Promise<THREE.Group> {
   const [across, long] = [0.08, 0.29];
   const body = new THREE.SphereGeometry(1, 14, 9);
   const position = body.getAttribute("position");
@@ -332,6 +272,7 @@ export function yamShape(skin = "#ef8f4c"): Promise<THREE.Group> {
   }
   body.computeVertexNormals();
   const bench = new Workbench("one of a million yams").add("paint", plain(body), skin, 0);
+  if (!hasFace) return bench.glue();
   for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.009, 7, 5).scale(1, 1.25, 0.6)), -0.02 + side * 0.024, 0.012, across * 0.985), "#1b1210");
   return bench.add("gloss", cord([[-0.034, -0.012, across * 0.985], [-0.02, -0.015, across], [-0.006, -0.012, across * 0.985]], 0.0034, 4), "#6b2716").glue();
 }

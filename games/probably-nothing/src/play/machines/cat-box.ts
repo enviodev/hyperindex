@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { paced } from "../../collapse/smash/pace.ts";
-import { SMASHES } from "../../collapse/smash/smashes.ts";
+import { SMASHES, TOE } from "../../collapse/smash/smashes.ts";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
 import { HEAD_TALL, NECK, posed, Troupe } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
@@ -31,45 +31,23 @@ const LETTERS = [size("SIZE S"), size("SIZE M"), size("SIZE XXXXL")] as const;
 
 /** Seconds from the second go on. It swells, and then for a moment nothing happens at all. */
 const WHEN = { swollen: 0.75, meows: 1.05, bursts: 1.45, poured: 2.6 } as const;
-/** What they hear, and what comes of it: they look up, twice, and are thrown up with everything else. */
-const HEARS = { thud: 3.2, louder: 4.2, stomp: 5.4, lands: 6.9, toe: 7.55, goes: 8.8, turnsIn: 0.25 } as const;
-/** Two hills of cats, up both walls like people at a show. What is left free in the middle looks as if somebody had kept it for a foot. */
-const HILL = { from: 2.1, rows: 16, deep: 0.5, aisle: [-1.4, 1.75], across: 0.42, columns: 5, up: 0.36, wall: 3.05 } as const;
-/** Metres that they land further out, for each metre up the hill that they sat. */
-const SPREADS = 1.5;
-/** They go up as high as this, and the nearest to the foot first. */
-const POPCORN = { high: [0.9, 2.1], spreads: 15 } as const;
-const FOOT_AT = new THREE.Vector3(0.2, 0, -6.3);
-const CAT = 2;
+/** What they hear, and what comes of it: they look up at the roof, and then at the one that goes up the foot. */
+const HEARS = { thud: 3, stomp: 5.4, goes: TOE.climbs + 0.5, turnsIn: 0.3 } as const;
+const FOOT_AT = new THREE.Vector3(-0.4, 0, -8.6);
+/** There is room for every cat, and then there are five. From the middle of the line at the wagon. */
+const SEATS = [{ x: -2.05, z: -4.9, coat: 1 }, { x: -1.45, z: -6.6, coat: 6 }, { x: 2.15, z: -5, coat: 3 }, { x: 1.45, z: -6.5, coat: 4 }] as const;
+/** The one that has a plan. It is drawn by `RidingCat` from the moment that they all look up. */
+export const GINGER = { x: -0.62, z: -5.1, size: 3.3, coat: "#f0913f" } as const;
+const CAT = 2.9;
 
-/** One of the hill, and what the stomp does to it. */
-interface Seated extends Drop {
-  lands: THREE.Vector3;
-  high: number;
-  /** Seconds until it knows about anything. */
-  late: number;
-  flips: number;
-}
-function hillOfCats(mouth: THREE.Vector3): Seated[] {
+function cats(mouth: THREE.Vector3): Drop[] {
   const random = new Random("room for every cat");
-  const seats: Seated[] = [];
-  for (let row = 0; row < HILL.rows; row++) {
-    for (const [i, edge] of HILL.aisle.entries()) {
-      const side = i ? 1 : -1;
-      for (let column = 0; column < HILL.columns; column++) {
-        const x = edge + side * (column * HILL.across + (row % 2) * 0.16);
-        if (Math.abs(x) > HILL.wall) continue;
-        const to = new THREE.Vector3(x + random.range(-0.06, 0.06), 0.08 + column * HILL.up + random.range(-0.04, 0.08), -(HILL.from + row * HILL.deep) + random.range(-0.08, 0.08));
-        const lands = new THREE.Vector3(to.x + side * column * HILL.across * SPREADS * random.range(0.7, 1.1), 0.08, to.z + random.range(-0.5, 0.2));
-        seats.push({
-          from: mouth, to, turn: { tilt: 0, turn: random.range(-2.6, 2.6), lean: random.range(-0.1, 0.1) }, leaves: (row / HILL.rows) * 0.6 + column * 0.1 + random.range(0, 0.3), seconds: random.range(0.42, 0.62), hop: random.range(0.5, 1),
-          size: CAT * random.range(0.86, 1.12), color: random.pick(COATS), lands, high: random.range(...POPCORN.high), late: random.range(0, 0.22), flips: random.pick([0, 0, 1, -1]),
-        });
-      }
-    }
-  }
-  return seats;
+  return [GINGER, ...SEATS].map((seat, i) => ({
+    from: mouth, to: new THREE.Vector3(seat.x, FLOOR, seat.z), turn: { tilt: 0, turn: i === 0 ? 0.3 : random.range(-0.7, 0.7), lean: 0 }, leaves: i * 0.16, seconds: 0.55, hop: random.range(0.7, 1),
+    size: i === 0 ? GINGER.size : CAT * random.range(0.92, 1.08), color: "size" in seat ? new THREE.Color(seat.coat) : COATS[seat.coat]!,
+  }));
 }
+const FLOOR = 0.08;
 
 /** A box with three cats in it, and a handle that makes it bigger. */
 export class CatBox extends Machine {
@@ -86,7 +64,7 @@ export class CatBox extends Machine {
   private readonly knob: THREE.Group;
   private readonly isStill: boolean;
   private readonly mouth = new THREE.Vector3();
-  private readonly drops = hillOfCats(this.mouth);
+  private readonly drops = cats(this.mouth);
   private frame = new THREE.Matrix4();
   private time = 0;
   /** Seconds since the last go. */
@@ -147,7 +125,7 @@ export class CatBox extends Machine {
       sounds.pop(0.6);
       sounds.thump();
     }
-    for (const [i, moment] of [1.65, 1.9, 2.1, 2.35, 2.6].entries()) if (at(moment)) sounds.impact(3, 3, "felt", i % 2 ? 0.4 : -0.4);
+    for (const [i, moment] of [2, 2.16, 2.32, 2.48, 2.64].entries()) if (at(moment)) sounds.impact(3, 3, "felt", i % 2 ? 0.4 : -0.4);
     if (at(1.8) || at(2.45)) sounds.meow();
   }
   /** Of the box, and with it of every copy. */
@@ -171,7 +149,7 @@ export class CatBox extends Machine {
     notices.show(LETTERS[this.goes]!, posed(this.matrix, 0.02, 1.76, -0.28, { size: 1 + jumps }));
     notices.show(LARGER, posed(this.matrix, LEVER.x, 0.84, LEVER.z + 0.03, { size: 1.35 }));
     if (!this.hasBurst) notices.show(COPIES, posed(this.matrix, 0.92, 0.09, 0.52, { tilt: -0.3 }));
-    // Whatever was in the way is under the cats now.
+    // It has given way.
     const flat = since === null ? 0 : smoothstep(WHEN.bursts, WHEN.bursts + 0.16, since);
     const { grown } = this;
     this.drawBox(posed(new THREE.Matrix4(), BOX.x, BOX.y, BOX.z), grown, flat, true);
@@ -179,31 +157,18 @@ export class CatBox extends Machine {
     if (this.hasBurst) {
       const moment = this.momentAt(since!);
       if (moment < HEARS.thud) pour(cats, this.drops, since! - WHEN.bursts, this.frame, this.isStill);
-      else for (const cat of this.drops) this.watch(cat, moment);
+      else for (const cat of this.drops.slice(1)) this.watch(cat, moment);
       this.fallOver(moment);
     }
     for (const crowd of [boxes, cats, troupe, notices]) crowd.end();
   }
-  /** They all look at the same thing, each a little later than the next. */
-  private watch({ to, lands, turn, high, late, flips, size, color }: Seated, moment: number): void {
-    const heard = (at: number, seconds: number = HEARS.turnsIn) => smoothstep(at + late, at + late + seconds, moment);
-    const distance = Math.hypot(to.x - FOOT_AT.x, to.z - FOOT_AT.z);
-    const leaves = HEARS.stomp + distance / POPCORN.spreads;
-    // It hangs in the air exactly as long as what the halls were made of.
-    const age = paced(moment, HITS) - paced(leaves, HITS);
-    const up = Math.sqrt((2 * high) / GRAVITY);
-    const seconds = up + Math.sqrt((2 * (to.y + high - lands.y)) / GRAVITY);
-    const t = clamp(age / seconds, 0, 1);
-    const flown = Math.min(Math.max(age, 0), seconds);
-    seat.lerpVectors(to, lands, t).y = to.y + GRAVITY * up * flown - (GRAVITY / 2) * flown * flown;
-    const landed = clamp((age - seconds) / 0.3, 0, 1);
-    const flat = Math.sin(landed * Math.PI) * 0.3 * (1 - landed);
-    const starts = moment < HEARS.stomp ? Math.sin(clamp((moment - HEARS.louder - late) / 0.3, 0, 1) * Math.PI) * 0.12 : 0;
-    // First up at the roof, all of them. Then at the toe, and after the leg when it goes.
-    const away = Math.atan2(FOOT_AT.x - seat.x, FOOT_AT.z - seat.z);
-    const turns = turn.turn + shortest(away - turn.turn) * heard(HEARS.thud);
-    const looksUp = heard(HEARS.thud) * (0.28 + 0.2 * heard(HEARS.louder)) * (1 - heard(HEARS.stomp, 0.1)) + 0.5 * heard(HEARS.goes, 0.7);
-    this.cats.add(this.matrix.multiplyMatrices(this.frame, posed(new THREE.Matrix4(), seat.x, seat.y + starts, seat.z, { tilt: -looksUp + flips * t * Math.PI * 2, lean: turn.lean * (1 - t), turn: turns, size: [size * (1 + flat * 0.6), size * (1 - flat), size * (1 + flat * 0.6)] })), color);
+  /** They all look at the same thing, and all at the same moment. */
+  private watch({ to, turn, size, color }: Drop, moment: number): void {
+    const heard = (at: number, seconds: number = HEARS.turnsIn) => smoothstep(at, at + seconds, moment);
+    const jumps = clamp((moment - HEARS.stomp) / 0.42, 0, 1);
+    const away = Math.atan2(FOOT_AT.x - to.x, FOOT_AT.z - to.z);
+    const looksUp = heard(HEARS.thud) * 0.46 * (1 - heard(HEARS.stomp, 0.2)) + 0.22 * heard(HEARS.goes, 0.8);
+    this.cats.add(this.matrix.multiplyMatrices(this.frame, posed(new THREE.Matrix4(), to.x, to.y + 0.3 * 4 * jumps * (1 - jumps), to.z, { tilt: -looksUp, turn: turn.turn + shortest(away - turn.turn) * heard(HEARS.thud), size })), color);
   }
   private fallOver(moment: number): void {
     const t = clamp((paced(moment, HITS) - HEARS.stomp - 0.1) / 0.7, 0, 1);
@@ -241,9 +206,7 @@ export class CatBox extends Machine {
   }
 }
 
-const GRAVITY = 9.82;
 const HITS = SMASHES.cats!.hits;
-const seat = new THREE.Vector3();
 const shortest = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
 
 async function standShape(): Promise<THREE.Group> {

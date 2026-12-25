@@ -1,4 +1,4 @@
-export type Speaker = "gm9" | "quorum" | "rig" | "max" | "serpent" | "limiter" | "gentleman" | "ines" | "robot" | "child";
+export type Speaker = "gm9" | "quorum" | "rig" | "max" | "serpent" | "limiter" | "gentleman" | "ines" | "robot";
 
 /** What a voice comes out of. */
 export type Device = "radio" | "telephone" | "intercom" | "air";
@@ -10,8 +10,7 @@ export const CAST: Record<Speaker, { name: string; device: Device }> = {
   max: { name: "MAX", device: "radio" },
   serpent: { name: "ser_pent", device: "radio" },
   limiter: { name: "LIMITER", device: "intercom" },
-  gentleman: { name: "A GENTLEMAN", device: "radio" },
+  gentleman: { name: "A NEIGHBOUR", device: "radio" },
   ines: { name: "INES", device: "air" },
   robot: { name: "TIN ROBOT", device: "intercom" },
-  child: { name: "SOMEBODY", device: "air" },
 };

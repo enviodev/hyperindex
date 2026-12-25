@@ -1,30 +1,10 @@
 import type * as THREE from "three";
 import { FONTS } from "../engine/text.ts";
-import { paperMaterial, type Cell } from "./den-pages.ts";
+import { paperMaterial } from "./den-pages.ts";
 
-const SIZE = 2048;
-/** Dots to a metre. */
+/** Metres, and dots to a metre. */
+export const POSTER = { width: 3, height: 2.2 } as const;
 const FINE = 640;
-interface Place {
-  x: number;
-  y: number;
-  /** Metres. */
-  width: number;
-  height: number;
-}
-/** Everything there is to read around the last stop, on one canvas, so that it is drawn at once. */
-export const SIGNS = {
-  poster: { x: 0, y: 0, width: 3, height: 2.2 },
-  chair: { x: 0, y: 1420, width: 0.86, height: 0.3 },
-  duck: { x: 560, y: 1420, width: 0.86, height: 0.3 },
-  asleep: { x: 0, y: 1634, width: 0.4, height: 0.26 },
-} as const satisfies Record<string, Place>;
-export type SignId = keyof typeof SIGNS;
-export function signCell(id: SignId): Cell {
-  const { x, y, width, height } = SIGNS[id];
-  return [x / SIZE, y / SIZE, (x + width * FINE) / SIZE, (y + height * FINE) / SIZE];
-}
-
 const PAPER = "#fbf3df";
 const INK = "#241a12";
 const RED = "#b8372a";
@@ -35,46 +15,29 @@ export function headline(built: number): readonly [string, string] {
   return built === 1 ? ["You built 1 machine.", "It's real."] : [`You built ${built} machines.`, "They're real."];
 }
 
-export function drawSigns(built: number): THREE.MeshStandardMaterial {
+/** The big board: three things, so that they can be read from the wagon and on a phone. */
+export function drawPoster(built: number): THREE.MeshStandardMaterial {
   const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = SIZE;
+  [canvas.width, canvas.height] = [POSTER.width * FINE, POSTER.height * FINE];
   const context = canvas.getContext("2d")!;
-  const paper = (id: SignId, color = PAPER) => {
-    const { x, y, width, height } = SIGNS[id];
-    context.fillStyle = color;
-    context.fillRect(x, y, width * FINE, height * FINE);
-    return { x, y };
-  };
+  context.fillStyle = PAPER;
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.textAlign = "center";
   /** As big as `size`, or as fits in `room`. */
-  const write = (text: string, x: number, y: number, size: number, { color = INK, font = FONTS.hand, weight = 400, room = Infinity, align = "left" as CanvasTextAlign } = {}): number => {
-    const set = (now: number) => (context.font = `${weight} ${now}px ${font}`);
+  const write = (text: string, y: number, size: number, { color = INK, room = 1800 } = {}) => {
+    const set = (now: number) => (context.font = `400 ${now}px ${FONTS.hand}`);
     set(size);
     const wide = context.measureText(text).width;
     if (wide > room) set((size * room) / wide);
     context.fillStyle = color;
-    context.textAlign = align;
-    context.fillText(text, x, y);
-    return context.measureText(text).width;
+    context.fillText(text, canvas.width / 2, y);
   };
-
-  // Three things, so that they can be read from the wagon and on a phone.
-  paper("poster");
-  const [middle, room] = [960, 1800];
   const [what, why] = headline(built);
-  write(what, middle, 290, 290, { room, align: "center" });
-  write(why, middle, 580, 290, { room, align: "center", color: RED });
+  write(what, 290, 290);
+  write(why, 580, 290, { color: RED });
   context.fillStyle = NIGHT;
   context.fillRect(60, 690, 1800, 300);
-  write("You can have one at home.", middle, 897, 200, { color: "#9be3b4", room: 1700, align: "center" });
-  write("envio.dev", middle, 1310, 400, { room, align: "center" });
-
-  const chair = paper("chair", "#e8cf9a");
-  write("THE DUCK'S CHAIR", chair.x + 275, chair.y + 122, 76, { room: 500, align: "center" });
-  const ticket = paper("duck", "#ffd9cf");
-  write("ONE DUCK. HOME AGAIN.", ticket.x + 275, ticket.y + 116, 60, { room: 500, align: "center" });
-
-  const asleep = paper("asleep", "#cfe3ee");
-  write("Zzz", asleep.x + 128, asleep.y + 122, 130, { room: 220, align: "center", color: "#33518c" });
-
+  write("You can have one at home.", 897, 200, { color: "#9be3b4", room: 1700 });
+  write("envio.dev", 1310, 400);
   return paperMaterial(canvas, 0.1);
 }

@@ -21,6 +21,8 @@ export interface Ending {
   readonly stopShort: number;
   /** Metres between the end of the tunnel and what the lamp falls on there, if it isn't the same place. */
   readonly depth?: number;
+  /** 0 to 1: how much of the torch it leaves. All of it, if it doesn't say. */
+  readonly torch?: number;
   start(ride: Ride): void;
   update(ride: Ride, dt: number): void;
   /** The cart has stopped. Resolves when it is time to go. */
@@ -35,11 +37,11 @@ export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) 
   return mesh;
 };
 
-export async function loadEnding(look: string, chapter: Chapter, { found, isStill }: { found: readonly CardId[]; isStill: boolean }): Promise<Ending> {
+export async function loadEnding(look: string, chapter: Chapter, { found }: { found: readonly CardId[] }): Promise<Ending> {
   const materials = { rock: toySurface("card"), metal: toySurface("paint", { color: PAINT.blue }), green: toySurface("paint", { color: PAINT.green }), planks: toySurface("wood") };
   if (look === "head") return new SteelDoor(materials);
   if (look === "locks") return new DeepGallery(materials);
-  if (look === "morning") return Outside.load(found, isStill);
+  if (look === "morning") return Outside.load(found);
   return new BufferStop(materials, chapter.seedWords, look === "letters");
 }
 type Materials = Record<"rock" | "metal" | "green" | "planks", THREE.MeshStandardMaterial>;

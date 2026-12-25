@@ -18,7 +18,7 @@ const CARD = { width: 0.62, height: 0.4 };
 function archShape(): THREE.Shape {
   const { width, height, mouth: { half, high } } = TUNNEL;
   const side = width / 2;
-  // A hill that somebody small has cut out: not quite the same on both sides.
+  // A hill that somebody has cut out by hand: not quite the same on both sides.
   const shape = new THREE.Shape().moveTo(-side, 0).bezierCurveTo(-side * 1.02, height * 0.62, -side * 0.62, height, -side * 0.06, height * 1.0).bezierCurveTo(side * 0.55, height * 1.01, side * 0.98, height * 0.7, side, 0).lineTo(half, 0).lineTo(half, high);
   return shape.absarc(0, high, half, 0, Math.PI, false).lineTo(-half, 0).closePath() as THREE.Shape;
 }

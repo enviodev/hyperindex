@@ -642,14 +642,6 @@ export class GameAudio {
   tape(volume = 1, pitch = 1): void {
     this.playToy(this.toys.tape, { volume: 0.8 * volume, pitch });
   }
-  /** Something large goes backwards, and wants everybody to know. */
-  beep(volume = 1, pitch = 1): void {
-    this.playToy(this.toys.beep, { volume: 0.32 * volume, pitch });
-  }
-  /** Somebody next door hums to themselves. */
-  humThroughWall(volume = 1, pitch = 1): void {
-    this.playToy(this.toys.humThroughWall, { volume: 0.3 * volume, pitch });
-  }
   /** Something lands: `mass` in kilograms, `speed` in metres a second. Heavy is low, and hard is bright. */
   impact(mass: number, speed: number, madeOf: toys.MadeOf = "wood", pan = 0): void {
     const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4) * 0.6;
@@ -675,7 +667,7 @@ function makeToys(context: BaseAudioContext) {
     made.copyToChannel(samples, 0);
     return made;
   };
-  const { tock, boing, creak, pop, tooth, squeak, hum, tine, toot, hit, stomp, sigh, roll, tear, tape, beep, humThroughWall } = toys;
+  const { tock, boing, creak, pop, tooth, squeak, hum, tine, toot, hit, stomp, sigh, roll, tear, tape } = toys;
   const struck = Object.fromEntries(Object.keys(toys.MADE_OF).map((madeOf) => [madeOf, buffer(hit(sampleRate, madeOf as toys.MadeOf))])) as Record<toys.MadeOf, AudioBuffer>;
   return {
     ...struck,
@@ -693,8 +685,6 @@ function makeToys(context: BaseAudioContext) {
     roll: buffer(roll(sampleRate)),
     tear: buffer(tear(sampleRate)),
     tape: buffer(tape(sampleRate)),
-    beep: buffer(beep(sampleRate)),
-    humThroughWall: buffer(humThroughWall(sampleRate)),
   };
 }
 

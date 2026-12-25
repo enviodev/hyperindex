@@ -86,12 +86,13 @@ export const leftOverCoins = scene({
     const part = time % PAYS;
     const gives = smoothstep(0.7, 1.4, part), takes = smoothstep(1.6, 2.3, part), again = smoothstep(PAYS - 0.4, PAYS, part);
     const keeper: Person = { x: -side * 0.32, z: -0.42, size: 1.2, turn: side * (1.4 - gives * 1.2), nods: 0.12 * gives, color: COATS.yellow, arms: [{ fore: 1.2, out: -0.15 }, { fore: 1.2, out: -0.15 }] };
-    const smith: Person = { x: -side * 0.6, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
+    const smith: Person = { x: -side * 0.7, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
     stage.person(keeper, "rescuer");
     stage.person(smith);
     const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
     stage.pin(from, keeper, [0, 0.52, 0.32]);
-    stage.pin(to, smith, [side * 0.1, 0.56, 0.32]);
+    // Below the chin, or it is before two faces.
+    stage.pin(to, smith, [side * 0.1, 0.4, 0.36]);
     lay(paid, between(from.position.toArray(), to.position.toArray(), smoothstep(1.3, 1.7, part), 0.12), { turn: side * 0.2 }, smoothstep(0, 0.3, part) * (1 - again));
     // And the lock is there for whoever comes next.
     stage.pin(lock, smith, [-side * 0.16, 0.36, 0.33], { size: 0.85 });

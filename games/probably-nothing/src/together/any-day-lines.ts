@@ -121,7 +121,7 @@ const AGES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight"
 /** Whole years since it began, by its birthdays. */
 const ageOn = (day: string) => Number(day.slice(0, 4)) - Number(DAY_ONE.slice(0, 4)) - Number(day.slice(5) < DAY_ONE.slice(5));
 
-/** What the child counted. */
+/** What was counted that day, in notes for the walls. */
 export function notesFor({ day, counted, level }: AnyDay): { hall: number; note: Note }[] {
   const { sinceYesterday, pace, fee, sent } = counted;
   const did = level.transactions;

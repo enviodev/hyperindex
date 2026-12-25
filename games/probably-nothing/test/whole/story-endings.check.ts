@@ -2,6 +2,7 @@ import { expect } from "vitest";
 import { FORKS } from "../../src/collapse/forks.ts";
 import { check } from "./check.ts";
 import type { WholeGame } from "./driver.ts";
+import type { Spot } from "./probe.ts";
 import { Player, type RideId, savedAtHall, savedBefore } from "./story.ts";
 
 /** What brings each ride down. */
@@ -49,7 +50,7 @@ for (const { card, thing, to } of ON_THE_WAY) {
         // In an upright window it is soon out of the picture, and the head goes after it.
         const tempting = seen.things.find(({ id, isInPicture }) => id === thing && (isInPicture || hasSeenIt));
         hasSeenIt ||= tempting !== undefined;
-        if (!tempting || seen.second - triedAt < 2 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
+        if (!tempting || seen.second - triedAt < 0.8 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
         // From far away it can be seen, and not yet be taken hold of.
         if (game.hand === "mouse" && seen.pointedAt !== thing) return game.move(tempting);
         await player.use(tempting, to);
@@ -90,22 +91,27 @@ check("the ending rubber, with its card, its link and the way back", async (game
   await player.start();
   await player.until("the room with the rubber in it", ({ place, things }) => place === "room" && things.some(({ id }) => id === "rubber"));
   await player.look(3);
-  // The open book lies under its rubber at first, and stays where it is when that has been put down somewhere else.
-  const page = await game.reachFor("rubber");
+  /** To and fro over the notebook, wherever that is as the head turns, until somebody says something or it all goes. */
   const rub = async () => {
-    await game.down(await game.reachFor("rubber"));
+    await game.takeHold("rubber");
+    game.log("rubs in the notebook");
     const { said } = await game.state();
-    for (let i = 0; i < 60; i++) {
+    const over = async (away: Spot) => {
+      const rubber = (await game.state()).things.find(({ id }) => id === "rubber");
+      const page = rubber?.goesTo[0];
+      if (page) await game.move({ x: page.x + away.x, y: page.y + away.y }, true);
+      await game.step(0.1);
+    };
+    for (let i = 0; i < 80; i++) {
       const now = await game.state();
       if (now.place !== "room" || now.said.length > said.length) break;
-      await game.move({ x: page.x + Math.sin(i * 1.1) * game.size.width * 0.05, y: page.y - game.size.height * 0.015 * (1 + Math.cos(i * 0.7)) }, true);
-      await game.step(0.1);
+      await over({ x: Math.sin(i * 1.1) * game.size.width * 0.05, y: Math.cos(i * 0.7) * game.size.height * 0.012 });
     }
     // Whatever is let go in the middle of a stroke flies across the room.
-    await game.move(page, true);
-    await game.step(1);
+    for (let i = 0; i < 8; i++) await over({ x: 0, y: 0 });
     await game.up();
-    await player.look(1);
+    const after = await player.look(1);
+    if (after.place === "room" && !after.isFalling && after.said.length === said.length) await game.found("Somebody rubs to and fro on the open notebook for eight seconds, and nothing is rubbed out.");
   };
   await rub();
   await player.look(8);

@@ -8,7 +8,7 @@ import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
 import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, SHELF_THICK, TRACK } from "./toys.ts";
 import { yearOf } from "./year.ts";
 
-// Fourteen places a child has built the same railway through, out of whatever was in reach.
+// Fourteen places the same railway has been built through, out of whatever was in reach.
 
 const RED = "#d9483b";
 const ORANGE = "#ee8a35";
@@ -443,7 +443,7 @@ const hang = (chance: number, drawings: readonly Decal[] = DRAWN, height = 1.05)
     for (const corner of peeled ? [-1] : [-1, 1]) hall.stickOnWall("tape", side, y + height * 0.47, into + corner * side * height * 0.42, 0.12, { lean: corner * 0.7 + random.range(-0.3, 0.3), layer: 2 });
   }
 };
-/** Cracks, and what a child does about cracks. */
+/** Cracks, and what is done about cracks with sticky tape. */
 const mending: Build = (hall) => {
   const { random } = hall;
   for (let i = 0; i < Math.round(hall.damage * 7); i++) {

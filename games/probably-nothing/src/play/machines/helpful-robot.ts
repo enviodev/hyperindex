@@ -1,10 +1,12 @@
 import * as THREE from "three";
+import { WELCOMES } from "../../collapse/smash/smashes.ts";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { posed } from "../../life/bodies.ts";
 import { loadToyModel } from "../../world/toys.ts";
 import { board, cord, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Socket } from "../hands.ts";
+import { besideTheWagon } from "./flood.ts";
 import { Machine, type MachineSounds } from "./machine.ts";
 import { type Notice, Notices } from "./notices.ts";
 
@@ -54,6 +56,8 @@ const HOLDS = { reaches: 3.6, has: 3.85 } as const;
 export const TAKEN = { looks: 4.6, leaves: 5.58, arrives: 5.8 } as const;
 /** From between the ends of the magnet to where he stands: it has him by the back. */
 const HANGS = new THREE.Vector3(-ROBOT.x, -0.86, 0.75 - ROBOT.z);
+/** What is written about him, on a stake: it falls out of all that he holds, and stands there. From the middle of the line at the wagon. */
+const STAKE = { at: new THREE.Vector3(0.25, 0.04, -5.1), high: 1.15, size: 2.5, from: 3.4 } as const;
 /** Seconds that he keeps the key for after somebody has been warned, if nobody takes it back. */
 const KEEPS = 4;
 const TAPS_EVERY = 2.4;
@@ -77,6 +81,8 @@ export class HelpfulRobot extends Machine {
   private readonly claw: THREE.Group;
   private readonly things: Record<Posted, THREE.Object3D>;
   private readonly key: THREE.Group;
+  private readonly stake: THREE.Group;
+  private frame = new THREE.Matrix4();
   private readonly home: Socket;
   private readonly chest: Socket;
   private keyIsWith: "driver" | "robot" = "driver";
@@ -93,18 +99,20 @@ export class HelpfulRobot extends Machine {
 
   /** `lamp` and `wheel` are copies of those on the wagon. */
   static async load(sounds: MachineSounds, isStill: boolean, { lamp, wheel }: { lamp: THREE.Object3D; wheel: THREE.Object3D }): Promise<HelpfulRobot> {
-    const [stand, body, head, rod, claw, key, rails, peg, lemon] = await Promise.all([standShape(), bodyShape(), headShape(), rodShape(), clawShape(), keyShape(), railShape(), pegShape(), lemonShape()]);
-    return new HelpfulRobot(sounds, isStill, { stand, body, head, rod, claw, key }, { lemon, lamp, wheel, rails, peg });
+    const [stand, body, head, rod, claw, key, stake, rails, peg, lemon] = await Promise.all([standShape(), bodyShape(), headShape(), rodShape(), clawShape(), keyShape(), stakeShape(), railShape(), pegShape(), lemonShape()]);
+    return new HelpfulRobot(sounds, isStill, { stand, body, head, rod, claw, key, stake }, { lemon, lamp, wheel, rails, peg });
   }
-  private constructor(sounds: MachineSounds, isStill: boolean, { stand, body, head, rod, claw, key }: Record<"stand" | "body" | "head" | "rod" | "claw" | "key", THREE.Group>, things: Record<Posted, THREE.Object3D>) {
+  private constructor(sounds: MachineSounds, isStill: boolean, { stand, body, head, rod, claw, key, stake }: Record<"stand" | "body" | "head" | "rod" | "claw" | "key" | "stake", THREE.Group>, things: Record<Posted, THREE.Object3D>) {
     super(sounds);
     [this.isStill, this.things] = [isStill, things];
     markMoving(stand);
-    this.group.add(stand, this.figure);
+    this.group.add(stand, this.figure, this.notices.group);
     this.head = this.moving(head, ROBOT.x, NECK, ROBOT.z);
     this.rod = this.moving(rod);
     this.claw = this.moving(claw);
-    this.figure.add(this.moving(body), this.head, this.rod, this.claw, this.notices.group);
+    this.figure.add(this.moving(body), this.head, this.rod, this.claw);
+    this.stake = this.moving(stake);
+    this.stake.matrixAutoUpdate = this.stake.visible = false;
     this.key = this.moving(key, POST.x, POST.hook - KEY.hangs, POST.z + 0.05);
     for (const [what, thing] of Object.entries(things)) this.moving(thing).visible = what === "lemon";
     things.lemon.position.copy(LEMON_AT);
@@ -124,6 +132,10 @@ export class HelpfulRobot extends Machine {
     if (this.goes < 2) return;
     this.since = 0;
     this.figure.add(this.key);
+  }
+  /** The wagon is here, and doesn't move any more. */
+  standBefore(z: number): void {
+    this.frame = besideTheWagon(this.group, z);
   }
   /** Whether he has taken hold of it yet. */
   hasTaken(what: Posted): boolean {
@@ -223,10 +235,20 @@ export class HelpfulRobot extends Machine {
       figure.position.y += Math.sin(flies * Math.PI) * 0.35;
       figure.quaternion.slerp(turn, flies);
     }
-    const says = moment < TAKEN.leaves ? OFFER : free > 0 ? WELCOME : null;
-    if (says === OFFER) notices.show(says, posed(this.matrix, ROBOT.x, 1.68, ROBOT.z - 0.12));
-    // It hangs from his boots, so it is the last that is seen of him.
-    else if (says) notices.show(says, posed(this.matrix, ROBOT.x, -0.24, ROBOT.z + 0.1, { size: free, lean: isStill ? 0 : Math.sin(moment * 2.4) * 0.06 }));
+    if (moment < TAKEN.leaves) notices.show(OFFER, posed(this.matrix, ROBOT.x, 1.68, ROBOT.z - 0.12));
+    this.fallAlone(moment);
+  }
+  /** He is gone, and this is what he would have said. */
+  private fallAlone(moment: number): void {
+    const { stake, notices, isStill } = this;
+    stake.visible = moment >= WELCOMES.lets;
+    if (!stake.visible) return;
+    const falls = clamp((moment - WELCOMES.lets) / (WELCOMES.stands - WELCOMES.lets), 0, 1) ** 2;
+    const since = Math.max(0, moment - WELCOMES.stands);
+    const sways = isStill ? 0 : 0.13 * Math.sin(since * 6) * Math.exp(-since * 3.2);
+    const { at, high, size, from } = STAKE;
+    stake.matrix.multiplyMatrices(this.frame, posed(new THREE.Matrix4(), at.x, at.y + from * (1 - falls), at.z, { lean: 0.05 + sways - 0.3 * (1 - falls), turn: 0.06 }));
+    notices.show(WELCOME, stake.matrix.clone().multiply(posed(this.matrix, 0, high, 0.05, { size })));
   }
   /** Out to whatever it is, as far as that takes, and back to the pipe with it. */
   private moveArm(now: Delivery | undefined): void {
@@ -296,6 +318,8 @@ function bodyShape(): Promise<THREE.Group> {
   bench.add("gloss", put(lathed(0.075, 0.075, 0.02, 20, 0.005), x, HOOK.y + 0.03, z + 0.145, { tilt: Math.PI / 2 }), PAINT.yellow);
   return bench.glue();
 }
+/** Pointed at the bottom, and as long as it takes to be read over a wagon. */
+const stakeShape = (): Promise<THREE.Group> => new Workbench("a stake").add("wood", put(lathed(0.045, 0.02, STAKE.high + 0.4, 12), 0, (STAKE.high + 0.4) / 2 - 0.4, 0)).glue();
 /** It stands on his neck, and has a light on top for when he has had an idea. */
 function headShape(): Promise<THREE.Group> {
   const bench = new Workbench("helpful robot's head");

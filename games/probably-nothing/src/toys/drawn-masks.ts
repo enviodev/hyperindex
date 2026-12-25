@@ -2,7 +2,7 @@ import { duck } from "../collapse/drawn-things.ts";
 import { type Color, type Point, Sheet } from "../collapse/wax.ts";
 import { OUR_PUNK, TOAD_NUMBER_2 } from "./masks/bead-pictures.ts";
 
-// The masks, the way the same child draws them every time, and the duck with one on.
+// The masks, drawn the same way every time, and the duck with one on.
 
 /** Ironed beads, one for each dot of a picture that is made of dots. Whatever has no colour is no bead. */
 function beads(sheet: Sheet, rows: readonly string[], colors: Record<string, Color>, x: number, y: number, size: number): void {

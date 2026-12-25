@@ -42,7 +42,7 @@ const SAVE_KEY = "probably-nothing-2";
 /** Megabytes that have to be free for a page. */
 const NEEDS_MEMORY = 1200;
 /** Seconds of the game. */
-const PATIENCE = { until: 20, turnsHead: 8, reaches: 3 };
+const PATIENCE = { until: 20, turnsHead: 8, reaches: 3, settles: 0.8 };
 /** Pixels from the middle of a thing that count as on it. */
 const ON_IT = 6;
 /** Said of a machine without a graphics card, or because a picture is being read back. No player gets to see these. */
@@ -81,6 +81,8 @@ export class WholeGame {
   private readonly touchscreen: CDPSession;
   private readonly folder: string;
   private readonly asked = new Set<object>();
+  /** Told once each, however often it is tried again. */
+  private readonly missed = new Set<string>();
   private readonly drawOneOf: number;
   private readonly pictureSeconds: number;
   private pictures = 0;
@@ -199,7 +201,7 @@ export class WholeGame {
   }
   async state(): Promise<Seen> {
     const state = await this.page.evaluate(() => ({ second: window.wholeClock.now, probe: window.wholeProbe?.state() ?? null }));
-    const nothing: GameState = { place: "first screen", ride: null, hall: null, card: null, things: [], buttons: [], darkWords: [], wagon: null, pointedAt: null, held: null, saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
+    const nothing: GameState = { place: "first screen", ride: null, hall: null, isFalling: false, card: null, things: [], buttons: [], darkWords: [], wagon: null, pointedAt: null, held: null, waitedFor: null, saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
     const seen = { ...(state.probe ?? nothing), second: round(state.second) };
     // A page that has been opened again has said nothing yet.
     if (seen.said.length < this.spoken) this.spoken = 0;
@@ -236,7 +238,9 @@ export class WholeGame {
   }
   /** A finger that isn't down is nowhere, so it only goes with one that is. */
   async move(to: Spot, isDown = false): Promise<void> {
-    this.pointer = { x: Math.round(to.x), y: Math.round(to.y) };
+    // A finger can't leave the glass, and Chromium loses one that does.
+    const within = (at: number, size: number) => Math.round(this.hand === "touch" ? Math.min(size - 1, Math.max(0, at)) : at);
+    this.pointer = { x: within(to.x, this.size.width), y: within(to.y, this.size.height) };
     if (this.hand === "mouse") await this.page.mouse.move(this.pointer.x, this.pointer.y);
     else if (isDown) await this.dispatch("touchMove");
   }
@@ -264,12 +268,16 @@ export class WholeGame {
     let thing = await this.thing(id);
     if (!thing) throw new Error(`There is no "${id}" to touch now. There are: ${(await this.state()).things.map((other) => other.id).join(", ") || "none"}.`);
     let hasTurned = false;
+    // Halfway up an upright room is the television, and a finger on that leans in to it.
+    const isOnFloor = this.hand === "touch" && (await this.state()).place === "room";
     for (let turned = 0; !thing.isInPicture; turned += 0.2) {
       if (turned >= PATIENCE.turnsHead) {
-        await this.found(`"${id}" can't be brought into the picture: ${turned} s of turning to the ${thing.side} weren't enough.`, thing);
+        // Something as big as a door is pressed on the part of it that can be seen. Whoever misses that gets stuck, and says so.
+        if (this.hand === "touch" && Math.abs(thing.x - width / 2) < width * 0.75) this.log(`only the edge of "${id}" can be seen`);
+        else await this.found(`"${id}" can't be brought into the picture: ${Math.round(turned)} s of turning to the ${thing.side} weren't enough.`, thing);
         break;
       }
-      const edge = { x: width * (thing.side === "left" ? 0.03 : 0.97), y: height / 2 };
+      const edge = { x: width * (thing.side === "left" ? 0.03 : 0.97), y: height * (isOnFloor ? 0.94 : 0.5) };
       if (this.hand === "touch" && !hasTurned) await this.down(edge);
       hasTurned = true;
       await this.move(edge, true);
@@ -278,8 +286,15 @@ export class WholeGame {
     }
     if (this.hand === "touch") {
       if (hasTurned) await this.up();
-      await this.step(0.1);
-      return (await this.thing(id)) ?? thing;
+      // Without a finger on it the head turns back by itself. Somebody waits for the end of that before they aim, unless the thing is about to be gone again. What the wagon passes never stands still.
+      for (let waited = 0; waited < PATIENCE.settles; waited += 0.1) {
+        await this.step(0.1);
+        const { x, y } = thing;
+        thing = (await this.thing(id)) ?? thing;
+        const soon = 2 * thing.x - x;
+        if (Math.hypot(thing.x - x, thing.y - y) < ON_IT || soon < 0 || soon > width) break;
+      }
+      return thing;
     }
     // The head follows the pointer, so what it is after moves.
     for (let reached = 0; reached < PATIENCE.reaches; reached += 0.1) {
@@ -303,17 +318,45 @@ export class WholeGame {
     this.log(`presses "${id}"`);
     await this.tap(await this.reachFor(id));
   }
+  /** Puts the button or the finger down on something that can be dragged. Whoever misses it sees that, and tries again. */
+  async takeHold(id: string): Promise<Thing> {
+    for (let tries = 1; ; tries++) {
+      const thing = await this.reachFor(id);
+      await this.down(thing);
+      await this.step(0.07);
+      const { held, waitedFor, things } = await this.state();
+      const now = things.find((other) => other.id === id);
+      if (held === id || waitedFor === id || !now) return thing;
+      const why = !now.isInPicture && !thing.isInPicture ? ": it is out of the picture again as soon as the finger lets go of the edge" : Math.hypot(now.x - thing.x, now.y - thing.y) > ON_IT ? `: the view turns under the ${this.hand === "touch" ? "finger" : "pointer"} as it comes down` : "";
+      this.log(`misses "${id}"${why}`);
+      if (!this.missed.has(id)) await this.found(`Somebody presses on the middle of "${id}" and doesn't get hold of it${why}.`, thing);
+      this.missed.add(id);
+      if (tries === 3) return thing;
+      await this.up();
+      await this.step(0.5);
+    }
+  }
+  /** The head turns and the wagon rolls on the way there, so the eye stays on the place that it goes to. */
+  private async carry({ id, x, y }: Thing, { id: to, ...goal }: Spot & { id: string }): Promise<void> {
+    for (let i = 1; i <= 13; i++) {
+      const there = (await this.thing(id))?.goesTo.find((place) => place.id === to) ?? goal;
+      const share = Math.min(1, i / 10);
+      await this.move({ x: x + (there.x - x) * share, y: y + (there.y - y) * share }, true);
+      await this.step(0.07);
+    }
+  }
   /** Takes hold of a handle, or of something to carry, and goes with it: along its way, or to a place that it can be put. */
   async drag(id: string, to?: string): Promise<void> {
     this.log(`drags "${id}"${to ? ` to "${to}"` : ""}`);
-    const thing = await this.reachFor(id);
-    const goal = to === undefined ? thing.goesTo[0] : thing.goesTo.find((place) => place.id === to);
-    if (thing.verb === "carry" && !goal) throw new Error(`"${id}" can't be put ${to ? `at "${to}"` : "anywhere"} now.`);
-    const way = thing.verb === "carry" ? Array.from({ length: 11 }, (_, i) => ({ x: thing.x + ((goal!.x - thing.x) * i) / 10, y: thing.y + ((goal!.y - thing.y) * i) / 10 })) : thing.way;
-    await this.down(thing);
-    await this.step(0.07);
-    for (const { x, y } of way) {
-      await this.move({ x: thing.x + x - way[0]!.x, y: thing.y + y - way[0]!.y }, true);
+    const thing = await this.takeHold(id);
+    const goal = thing.verb !== "carry" ? undefined : to === undefined ? thing.goesTo[0] : thing.goesTo.find((place) => place.id === to);
+    if (thing.verb === "carry" && !goal) {
+      await this.up();
+      throw new Error(`"${id}" can't be put ${to ? `at "${to}"` : "anywhere"} now.`);
+    }
+    if (goal) await this.carry(thing, goal);
+    else for (const { x, y } of thing.way) {
+      await this.move({ x: thing.x + x - thing.way[0]!.x, y: thing.y + y - thing.way[0]!.y }, true);
       await this.step(0.07);
     }
     await this.step(0.25);

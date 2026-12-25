@@ -56,7 +56,7 @@ export interface ForgottenToysParts {
   isFree(): boolean;
 }
 
-/** The child's toys that lie about in the room, the chest with those from the rides, and the mirror. Nobody speaks about them, and nobody is told how many there are. */
+/** The toys that lie about in the room, the chest with those from the rides, and the mirror. Nobody speaks about them, and nobody is told how many there are. */
 export class ForgottenToys {
   private readonly parts: ForgottenToysParts;
   private readonly holding: Holding;

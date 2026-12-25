@@ -9,6 +9,8 @@ const PIECE = { friction: 0.55, bounce: 0.28, slows: 0.1, turnsLess: 0.35, ballT
 const PUSHED_FOR = 0.12;
 /** Metres a second. The top of a falling wall is quicker, and would shoot whatever it hits over the roof. */
 const FASTEST = { any: 9, up: 5 };
+/** Metres that a piece may be pressed into the floor by a wall that falls on it. */
+const SINKS = 0.09;
 /** Round the driver's eyes: whatever comes nearer than `clear` is pushed off, and what gets nearer than `least` all the same is not to be seen. */
 const EYES = { clear: 1.5, pushes: 5, least: 0.66 };
 /** Its deck, as a ridge that nothing comes to lie on: from the middle of the line and from the wagon. */
@@ -26,6 +28,13 @@ function away({ shape, size }: Placed, at: RAPIER.Vector, { x: qx, y: qy, z: qz,
   const seen = [dx + qw * tx + (qz * ty - qy * tz), dy + qw * ty + (qx * tz - qz * tx), dz + qw * tz + (qy * tx - qx * ty)] as const;
   if ("ball" in shape) return Math.hypot(...seen.map((value, i) => value - shape.middle[i]! * size[i]!)) - shape.ball * size[0];
   return Math.min(...shape.boxes.map(({ middle, half }) => Math.hypot(...seen.map((value, i) => Math.max(0, Math.abs(value - middle[i]! * size[i]!) - half[i]! * size[i]!)))));
+}
+
+/** How high its lowest edge is, once it is there. */
+function lowest({ shape, size }: Placed, at: RAPIER.Vector, { x, y, z, w }: RAPIER.Rotation): number {
+  if ("ball" in shape) return at.y - shape.ball * size[0];
+  const up = [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)];
+  return at.y + Math.min(...shape.boxes.map(({ middle, half }) => up.reduce((sum, share, i) => sum + share * middle[i]! * size[i]! - Math.abs(share) * half[i]! * size[i]!, 0)));
 }
 
 /** The same job gives the same recording, every time. */
@@ -60,7 +69,7 @@ export function tumble({ seconds, floor, eye, thrown, toppling, standing }: Job)
     for (const [i, piece] of flying.entries()) {
       const [at, turn] = [piece.body.translation(), piece.body.rotation()];
       places.set([at.x, at.y, at.z].map((value) => byte16(value * UNITS.metre)).concat([turn.x, turn.y, turn.z, turn.w].map((value) => byte16(value * UNITS.turn))), (i * frames + frame) * NUMBERS);
-      if (Math.max(Math.abs(at.x), Math.abs(at.z)) * UNITS.metre > LIMIT || at.y < floor - 0.4 || away(piece, at, turn, eye) < EYES.least) spoilt.add(i);
+      if (Math.max(Math.abs(at.x), Math.abs(at.z)) * UNITS.metre > LIMIT || lowest(piece, at, turn) < floor - SINKS || away(piece, at, turn, eye) < EYES.least) spoilt.add(i);
     }
   };
   record(0);

@@ -6,7 +6,7 @@ type Point = readonly [number, number];
 const WAX = { red: "#d8432f", orange: "#ee8a2c", yellow: "#f3c32f", green: "#3f9a55", blue: "#2f6fbf", sky: "#7fb8dd", pink: "#ec8fa6", brown: "#8a5a34", tan: "#d3a066", grey: "#8d8a86", black: "#38312d", purple: "#7d58a8", white: "#fffaf0" };
 type Color = keyof typeof WAX;
 
-/** Somebody small, with a box of crayons, taking care. Pictures are 600 wide and 760 high. */
+/** A box of crayons, and somebody who takes care. Pictures are 600 wide and 760 high. */
 export class Crayon {
   private seed: number;
   private readonly context: CanvasRenderingContext2D;

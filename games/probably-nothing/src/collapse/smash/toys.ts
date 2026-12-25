@@ -3,9 +3,9 @@ import { canvasTexture, FONTS } from "../../engine/text.ts";
 import { capShape } from "../../life/bodies.ts";
 import { litByHalls } from "../../world/hall-light.ts";
 import { board, cord, cutOut, Label, PAINT, plain, put, Workbench } from "../../world/workshop.ts";
-import { type Bend, hinged, PosedModel } from "./giant.ts";
+import { type Bend, hinged, PosedModel } from "./posed-model.ts";
 import { pins } from "./pins.ts";
-import type { Poses } from "./smashes.ts";
+import { type Poses, STRING } from "./smashes.ts";
 
 // What the somebody plays with. A toy that is held in the hand there is as big as a hall here.
 
@@ -167,17 +167,9 @@ async function pigeon(): Promise<PosedModel<Poses["pigeon"]>> {
 /** A board with nothing rounded off: its edges are drawn with ink, and at this size there are more useful things to spend corners on. */
 const plank = (width: number, height: number, depth: number) => plain(new THREE.BoxGeometry(width, height, depth), 1.8);
 
-export const BALL_RADIUS = 1.25;
+export const BALL_RADIUS = 2.1;
 /** On a sphere: `x` and `y` in radians from its front. */
 const onBall = (x: number, y: number, radius: number) => new THREE.Vector3(Math.sin(x) * Math.cos(y), Math.sin(y), Math.cos(x) * Math.cos(y)).multiplyScalar(radius);
-/** Something flat that is made to follow the ball. It is drawn about its own middle, in metres. */
-function onto(geometry: THREE.BufferGeometry, x: number, y: number, above: number): THREE.BufferGeometry {
-  const position = geometry.getAttribute("position");
-  const point = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) position.setXYZ(i, ...point.set(position.getX(i), position.getY(i), BALL_RADIUS).normalize().multiplyScalar(BALL_RADIUS + above + position.getZ(i)).toArray());
-  geometry.computeVertexNormals();
-  return geometry.rotateX(-y).rotateY(x);
-}
 /** A streak in the plastic, thin at both ends. */
 function streak(points: readonly (readonly [x: number, y: number])[], width: number): THREE.BufferGeometry {
   const curve = new THREE.CatmullRomCurve3(points.map(([x, y]) => onBall(x, y, BALL_RADIUS)));
@@ -193,20 +185,15 @@ function streak(points: readonly (readonly [x: number, y: number])[], width: num
   geometry.setAttribute("normal", new THREE.Float32BufferAttribute(flat.map((value) => value / BALL_RADIUS), 3));
   return plain(geometry);
 }
-/** Two for the fingers and one for the thumb. */
-const HOLES = [{ x: -0.29, y: 0.36, radius: 0.17, tall: 1.12 }, { x: 0.29, y: 0.36, radius: 0.17, tall: 1.12 }, { x: 0, y: -0.24, radius: 0.24, tall: 1.2 }] as const;
-/** Its origin is its middle, so that it can roll. */
+/** Its origin is its middle, so that it can roll. No holes for the fingers: two of them and a thumb are a face. */
 async function ball(): Promise<PosedModel<Poses["ball"]>> {
   const bench = new Workbench("ball").add("gloss", plain(new THREE.SphereGeometry(BALL_RADIUS, 26, 16)), "#3f63b8");
-  for (const { x, y, radius, tall } of HOLES) {
-    bench.add("gloss", plain(onto(new THREE.RingGeometry(radius * 0.92, radius * 1.24, 16, 1).scale(1, tall, 1), x, y, 0.012)), "#7f9fe0");
-    bench.add("matt", plain(onto(new THREE.CircleGeometry(radius, 16).scale(1, tall, 1), x, y, 0.016)), "#0d0b16");
-  }
   for (const [points, width, color] of [
     [[[1.1, 1.0], [1.5, 0.5], [1.4, -0.1], [1.9, -0.5]], 0.17, PAINT.pink],
     [[[2.3, 0.9], [2.7, 0.3], [3.3, 0.1], [3.7, -0.5]], 0.2, PAINT.yellow],
     [[[-1.2, 0.9], [-1.0, 0.3], [-1.5, -0.1], [-1.4, -0.8]], 0.18, PAINT.yellow],
     [[[-2.4, 0.6], [-2.0, 0.0], [-2.3, -0.6]], 0.16, PAINT.pink],
+    [[[-0.5, 0.5], [-0.1, 0.1], [0.5, -0.1], [0.8, -0.6]], 0.17, PAINT.yellow],
     [[[-0.5, -0.8], [0.1, -0.95], [0.7, -0.75]], 0.12, PAINT.pink],
     [[[-0.4, 1.0], [0.2, 1.12], [0.8, 0.95]], 0.12, PAINT.yellow],
   ] as const) bench.add("gloss", streak(points, width), color);
@@ -214,7 +201,40 @@ async function ball(): Promise<PosedModel<Poses["ball"]>> {
   return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, BALL_RADIUS, 0), joints: {}, poses: { round: {} } });
 }
 
-/** A horseshoe with its ends down, on a string that goes up out of sight. Its origin is between the ends. */
+/** What sticks to it, one after the other, and where that hangs. He stands on the shelf. */
+const STUCK: readonly { at: readonly [number, number, number]; lean: number; make: () => Promise<THREE.Object3D> }[] = [
+  { at: [-1.12, 0.02, 0.1], lean: 0.12, make: bigTwo },
+  { at: [1.08, 0.08, 0.1], lean: -0.1, make: kettle },
+  { at: [0.05, -1.02, 0.25], lean: -0.05, make: ironShelf },
+  { at: [-0.72, -1.2, 0.3], lean: 0.08, make: handBell },
+  { at: [0.5, -1.62, 0.4], lean: 0.05, make: shopSign },
+];
+const roundOf = (points: readonly (readonly [radius: number, y: number])[]) => plain(new THREE.LatheGeometry(points.map(([x, y]) => new THREE.Vector2(x, y)), 20));
+/** Off the front of a house. */
+function bigTwo(): Promise<THREE.Object3D> {
+  const two = [[-0.2, 0.26, 0], [-0.12, 0.42, 0], [0.06, 0.47, 0], [0.2, 0.36, 0], [0.17, 0.18, 0], [-0.02, -0.06, 0], [-0.24, -0.3, 0]] as const;
+  return new Workbench("two").add("gloss", cord(two.map(([x, y, z]) => [x, y, z]), 0.075, 22), PAINT.yellow).add("gloss", cord([[-0.24, -0.3, 0], [0, -0.3, 0], [0.27, -0.29, 0]], 0.075, 8), PAINT.yellow).glue();
+}
+function kettle(): Promise<THREE.Object3D> {
+  const bench = new Workbench("kettle").add("gloss", roundOf([[0, -0.3], [0.3, -0.3], [0.36, -0.16], [0.32, 0.04], [0.2, 0.18], [0, 0.22]]), "#3f8f8a");
+  bench.add("gloss", cord([[0.28, -0.14, 0], [0.46, 0.0, 0], [0.54, 0.14, 0]], 0.055, 10), "#3f8f8a").add("gloss", cord([[-0.24, 0.12, 0], [-0.2, 0.4, 0], [0.2, 0.4, 0], [0.24, 0.12, 0]], 0.035, 14), "#2b2a33");
+  return bench.add("gloss", put(plain(new THREE.SphereGeometry(0.06, 10, 8)), 0, 0.25, 0), "#2b2a33").glue();
+}
+function ironShelf(): Promise<THREE.Object3D> {
+  const bench = new Workbench("iron shelf").add("gloss", plank(1.9, 0.07, 0.42), "#4b5a78");
+  for (const x of [-0.7, 0.7]) bench.add("gloss", put(plank(0.06, 0.26, 0.34), x, -0.15, -0.02), "#4b5a78");
+  return bench.glue();
+}
+function handBell(): Promise<THREE.Object3D> {
+  return new Workbench("bell").add("gloss", roundOf([[0.24, -0.34], [0.2, -0.24], [0.14, -0.06], [0.1, 0.02], [0, 0.05]]), "#d9a441").add("gloss", put(plain(new THREE.SphereGeometry(0.06, 10, 8)), 0, -0.35, 0), "#7a5a22").glue();
+}
+/** A teapot in iron, as over a shop. No words: whoever holds it has none. */
+function shopSign(): Promise<THREE.Object3D> {
+  const bench = new Workbench("shop sign").add("gloss", put(plain(new THREE.CylinderGeometry(0.36, 0.36, 0.06, 24)), 0, 0, 0, { tilt: Math.PI / 2 }), PAINT.cream);
+  bench.add("gloss", plain(new THREE.TorusGeometry(0.36, 0.04, 8, 26)), "#c4302a").add("gloss", put(plain(new THREE.SphereGeometry(0.17, 14, 10).scale(1, 0.85, 0.4)), -0.02, -0.04, 0.04), "#c4302a");
+  return bench.add("gloss", cord([[0.12, -0.06, 0.05], [0.22, 0.0, 0.05], [0.25, 0.1, 0.05]], 0.03, 8), "#c4302a").add("gloss", cord([[-0.16, 0.03, 0.05], [-0.27, 0.0, 0.05], [-0.18, -0.13, 0.05]], 0.024, 8), "#c4302a").glue();
+}
+/** A horseshoe with its ends down, on a string that goes up to whoever has the other end. Its origin is between its ends. */
 async function magnet(): Promise<PosedModel<Poses["magnet"]>> {
   const [outer, inner, legs] = [0.78, 0.33, 1.02];
   const horseshoe = new THREE.Shape().moveTo(outer, 0.42).lineTo(outer, legs).absarc(0, legs, outer, 0, Math.PI, false).lineTo(-outer, 0.42).lineTo(-inner, 0.42).lineTo(-inner, legs).absarc(0, legs, inner, Math.PI, 0, true).lineTo(inner, 0.42);
@@ -224,50 +244,61 @@ async function magnet(): Promise<PosedModel<Poses["magnet"]>> {
   const top = legs + (outer + inner) / 2;
   for (const x of [-0.05, 0.06]) bench.add("matt", put(plain(new THREE.TorusGeometry(0.31, 0.045, 5, 10), 0.3), x, top, 0, { turn: Math.PI / 2, lean: x }), PAINT.cream);
   bench.add("matt", put(plain(new THREE.SphereGeometry(0.11, 8, 6)), 0, top + 0.36, 0), PAINT.cream).add("matt", cord([[0, top + 0.36, 0], [0.14, top + 0.52, 0.06], [0.3, top + 0.34, 0.1]], 0.04, 8), PAINT.cream);
-  bench.add("matt", cord([[0, top + 0.36, 0], [0, 6, 0], [0, 11, 0]], 0.04, 6), PAINT.cream);
-  const object = await bench.glue();
+  bench.add("matt", cord([[0, top + 0.36, 0], [0, (top + STRING) / 2, 0], [0, STRING, 0]], 0.04, 6), PAINT.cream);
+  const [object, ...things] = await Promise.all([bench.glue(), ...STUCK.map(({ make }) => make())]);
+  for (const [i, thing] of things.entries()) hinged(object, thing, ...STUCK[i]!.at).rotation.z = STUCK[i]!.lean;
+  const joints = Object.fromEntries(things.map((thing, i) => [`thing${i}`, thing]));
+  // They come from beside the line, each from its own side.
+  const holding = (many: number): Record<string, Bend> => Object.fromEntries(STUCK.flatMap(({ at: [x] }, i) => (i < many ? [] : [[`thing${i}`, { by: [x < 0.1 ? -7 : 7, -0.6, -2], turn: 2, size: [0.001, 0.001, 0.001] } satisfies Bend]])));
+  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 0, 0), joints, poses: { hangs: holding(0), holds1: holding(1), holds2: holding(2), holds3: holding(3), holds4: holding(4), holds5: holding(5) } });
+}
+
+/** What lay under everything: as wide as two hands hold it, and as long as it hangs down. */
+const CLOTH = { wide: 5.6, long: 3.6, sags: 0.55, folds: 0.16 };
+/** Its origin is halfway between its two corners. */
+async function cloth(): Promise<PosedModel<Poses["cloth"]>> {
+  const { wide, long, sags, folds } = CLOTH;
+  const sheet = new THREE.BoxGeometry(wide, long, 0.05, 28, 12, 1);
+  const position = sheet.getAttribute("position");
+  for (let i = 0; i < position.count; i++) {
+    const [x, y] = [position.getX(i), position.getY(i)];
+    const [across, down] = [(x / wide) * 2, 0.5 - y / long];
+    position.setXYZ(i, x * (1 - 0.12 * down * Math.abs(across)), -down * long - sags * (1 - across * across) * (1 - down * 0.4), position.getZ(i) + folds * (0.35 + down) * Math.sin(across * 9 + down * 2));
+  }
+  sheet.computeVertexNormals();
+  const object = await new Workbench("the cloth under it all").add("felt", plain(sheet, 1.7), "#cfd8e6").glue();
   return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 0, 0), joints: {}, poses: { hangs: {} } });
 }
 
-const SCOOP = { width: 5.6, height: 1.4, length: 3.2, thick: 0.15 };
-const TIPPER = "#f2b52c";
-const plate = { background: "#fff4d8", ink: "#2b2a33", border: "#2b2a33" };
-async function plateLabel(): Promise<THREE.Mesh> {
-  await document.fonts.load(`600 40px ${FONTS.sign}`);
-  return new Label([{ text: "I YAM 1", size: 330 }], 1.5, 0.42, plate).mesh;
-}
-/** The back of a tipper lorry, that comes backwards. Open at the top and to the front. It tips over its front lip, and that is where its origin is. */
-async function scoop(): Promise<PosedModel<Poses["scoop"]>> {
-  const { width, height, length, thick } = SCOOP;
-  const tub = new Workbench("tipper")
-    .add("paint", put(plank(width, thick, length), 0, thick / 2, -length / 2), TIPPER, 0.4)
-    .add("paint", put(plank(width, height, thick), 0, height / 2, -length + thick / 2), TIPPER, 0.4);
-  for (const side of [-1, 1]) {
-    const cheek = new THREE.Shape([[0.1, 0], [length, 0], [length, height], [0.85, height], [0.1, 0.55]].map(([z, y]) => new THREE.Vector2(z, y)));
-    tub.add("paint", put(plain(new THREE.ExtrudeGeometry(cheek, { depth: thick, bevelEnabled: false }), 1.8), (side * (width - thick)) / 2 - thick / 2, 0, 0, { turn: Math.PI / 2 }), TIPPER, 0.4);
-    // A rim on top, and ribs, as on the large ones.
-    tub.add("paint", put(plank(0.26, 0.14, length - 0.85), side * (width / 2 - 0.06), height, -(length + 0.85) / 2), PAINT.orange, 0.4);
-    for (const z of [-1.2, -2, -2.8]) tub.add("paint", put(plank(0.12, height - 0.1, 0.16), side * (width / 2 + 0.02), height / 2, z), PAINT.orange, 0.4);
-  }
-  tub.add("paint", put(plank(width - 0.1, 0.14, 0.26), 0, height, -length + 0.08), PAINT.orange, 0.4);
-  const chassis = new Workbench("chassis").add("paint", put(plank(width - 0.5, 0.5, 0.2), 0, -0.36, -0.32), "#4b4a57", 0.4);
-  for (const side of [-1, 1]) {
-    chassis.add("paint", put(plank(0.24, 0.3, length - 0.4), side * 1.1, -0.2, -length / 2 - 0.15), "#4b4a57", 0.4);
-    for (const [x, color] of [[2.2, PAINT.red], [1.66, PAINT.orange]] as const) {
-      chassis.add("matt", put(plain(new THREE.CylinderGeometry(0.25, 0.25, 0.1, 14)), side * x, -0.36, -0.19, { tilt: Math.PI / 2 }), "#2b2a33");
-      chassis.add("gloss", put(plain(new THREE.SphereGeometry(0.2, 12, 5).scale(1, 1, 0.5)), side * x, -0.36, -0.14), color);
-    }
-    // Mud flaps, for the look of it.
-    chassis.add("matt", put(plank(0.85, 0.62, 0.05), side * 1.95, -0.86, -0.42, { tilt: 0.1 }), "#2b2a33");
-  }
-  const [tray, under, number] = await Promise.all([tub.glue(), chassis.glue(), plateLabel()]);
-  const object = new THREE.Group().add(tray, under);
-  hinged(under, number, 0, -0.36, -0.21);
-  return new PosedModel({ object, carries: hinged(tray, new THREE.Group(), 0, thick, -length / 2), joints: { tray }, poses: { level: {}, tippedABit: { tray: { tilt: 0.3 } }, tippedHalf: { tray: { tilt: 0.62 } }, tipped: { tray: { tilt: 0.95 } } } });
+/** Of an arm with an open hand, on the ground. Few pixels, so that its edge is as soft as that of something high up. */
+const ARM_SHADOW = { wide: 6.4, long: 25.6, pixels: 64, /** From its end to the middle of its hand. */ hand: 2.6 };
+async function armShadow(): Promise<PosedModel<Poses["armShadow"]>> {
+  const { wide, long, pixels, hand } = ARM_SHADOW;
+  const canvas = document.createElement("canvas");
+  [canvas.width, canvas.height] = [pixels, (pixels * long) / wide];
+  const context = canvas.getContext("2d")!;
+  const metre = pixels / wide;
+  context.scale(metre, metre);
+  context.translate(wide / 2, long - hand);
+  context.lineCap = context.lineJoin = "round";
+  const stroke = (width: number, ...points: readonly (readonly [number, number])[]) => {
+    context.lineWidth = width;
+    context.beginPath();
+    for (const [x, y] of points) context.lineTo(x, y);
+    context.stroke();
+  };
+  stroke(1.7, [0, -0.5], [0, 0.3]);
+  stroke(1.5, [0, -1], [0.3, -8], [0.2, -30]);
+  for (const [x, y] of [[-1.15, 1.5], [-0.42, 2.1], [0.36, 2.15], [1.1, 1.7]] as const) stroke(0.52, [x * 0.5, 0.4], [x, y]);
+  stroke(0.6, [-0.6, -0.5], [-1.7, 0], [-2, 0.6]);
+  const map = canvasTexture(canvas);
+  const material = new THREE.MeshBasicMaterial({ map, color: "#0a0d1a", transparent: true, opacity: 0.62, depthWrite: false });
+  const object = new THREE.Mesh(new THREE.PlaneGeometry(wide, long).rotateX(-Math.PI / 2).translate(0, 0.13, hand - long / 2), material);
+  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 0, 0), joints: {}, poses: { lies: {} } });
 }
 
 /** Pink, large and hardly used. Its origin is the middle of the side that rubs. */
-const RUBBER = { width: 0.54, height: 0.3, deep: 0.17 } as const;
+const RUBBER = { width: 0.72, height: 0.42, deep: 0.22 } as const;
 async function eraser(): Promise<PosedModel<Poses["eraser"]>> {
   const { width, height, deep } = RUBBER;
   const object = await new Workbench("pink rubber")
@@ -278,7 +309,7 @@ async function eraser(): Promise<PosedModel<Poses["eraser"]>> {
   return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 0, deep), joints: {}, poses: { whole: {} } });
 }
 
-const CRAYON = { radius: 0.045, tip: 0.1, long: 0.62 };
+const CRAYON = { radius: 0.085, tip: 0.17, long: 1.05 };
 /** It points down. Its origin is the tip. */
 async function crayon(): Promise<PosedModel<Poses["crayon"]>> {
   const { radius, tip, long } = CRAYON;
@@ -323,4 +354,4 @@ async function removalBox(): Promise<PosedModel<Poses["removalBox"]>> {
   });
 }
 
-export const TOYS = { eraser, crayon, pigeon, ball, magnet, scoop, removalBox, pins };
+export const TOYS = { eraser, crayon, pigeon, ball, magnet, cloth, armShadow, removalBox, pins };

@@ -17,7 +17,7 @@ const IN = FRONT + 0.03 - BLOCK.depth / 2;
 const BEFORE = FRONT + BLOCK.depth / 2 + 0.035;
 /** How wide the frame of the hole is. */
 const FRAME = 0.027;
-export const ROUND = 0.235;
+const ROUND = 0.235;
 const TRIANGLE = 0.225;
 /** Those that were there before anybody came, from the oldest on. The hole is after them. */
 const OLD = [PAINT.teal, PAINT.navy, PAINT.green] as const;
@@ -52,7 +52,7 @@ const triangleShape = () => {
 };
 const square = (color: string) => new Workbench(`square ${color}`).add("paint", put(board(BLOCK.side, BLOCK.side, BLOCK.depth, 0.018), 0, 0, 0), color, 0.5).glue();
 /** Red, with a cream ring. Nothing else on the line looks like it, so that it is known again at the very end. */
-export const roundBlock = (): Promise<THREE.Group> => {
+const roundBlock = (): Promise<THREE.Group> => {
   const depth = 0.15;
   return new Workbench("round").add("paint", put(lathed(ROUND, ROUND, depth, 48, 0.018), 0, 0, 0, { tilt: Math.PI / 2 }), PAINT.red, 0.5).add("paint", put(plain(new THREE.TorusGeometry(ROUND * 0.62, 0.017, 8, 40)), 0, 0, depth / 2 - 0.006), PAINT.cream, 0.4).glue();
 };

@@ -79,6 +79,8 @@ check("the brake, the settings on the wagon and the way home", async (game) => {
   // The handle is on its way back.
   await player.look(2);
   await game.drag("brake");
+  // What has only just come up doesn't listen yet.
+  await player.look(1);
   await press("Back to the room");
   await player.until("the room", ({ place }) => place === "room", { seconds: 60 });
   const kept = await game.page.evaluate(() => {

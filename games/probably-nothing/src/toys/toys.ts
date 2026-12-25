@@ -2,7 +2,7 @@ import { OFFICIAL } from "./official.ts";
 import type { Plaything } from "./plaything.ts";
 import { type Lies, WHERE } from "./where.ts";
 
-// Everything the child left lying about, and every word about it. Each is called what it is. The scripts read this list without a page, so nothing here may load a picture or a shape.
+// Everything that lies about, and every word about it. Each is called what it is. The scripts read this list without a page, so nothing here may load a picture or a shape.
 
 export type ToyId = keyof typeof WHERE;
 

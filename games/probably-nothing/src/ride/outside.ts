@@ -1,70 +1,85 @@
 import * as THREE from "three";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { CardId } from "../collapse/cards.ts";
-import { approach, clamp, smoothstep } from "../engine/math.ts";
-import { movingMaterial } from "../engine/raytrace-surface.ts";
+import { approach, clamp, lerp, smoothstep } from "../engine/math.ts";
+import { markMoving } from "../engine/raytrace-surface.ts";
 import { FONTS } from "../engine/text.ts";
 import { posed, type Troupe } from "../life/bodies.ts";
 import { NextBox, type NextBoxParts } from "../play/machines.ts";
 import { JOB_LINES } from "../story/job-lines.ts";
 import { PAGES } from "../story/pages.ts";
-import { MORNING } from "../story/script.ts";
-import { place } from "../world/assets.ts";
+import { type Line, MORNING } from "../story/script.ts";
 import { den, type Den } from "../world/den.ts";
+import type { ForestAllRound } from "../world/forest-all-round.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { archPath } from "../world/surfaces.ts";
 import { placePart } from "../world/toys.ts";
-import { board, cutOut, Label, PAINT, put, turned, Workbench } from "../world/workshop.ts";
-import { ChildBehindBlanket } from "./child-behind-blanket.ts";
-import { drawPages, Quads } from "./den-pages.ts";
+import { board, cord, cutOut, Label, PAINT, put, turned, Workbench } from "../world/workshop.ts";
+import { type Cell, drawCards, Quads } from "./den-pages.ts";
 import { DenPeople } from "./den-people.ts";
-import { drawSigns, signCell, type SignId, SIGNS } from "./den-signs.ts";
+import { drawPoster, POSTER } from "./den-signs.ts";
 import type { Ending } from "./endings.ts";
 import { AskedAndAnswered } from "./good-ending/asked-and-answered.ts";
-import { KnockItDown } from "./good-ending/knock-it-down.ts";
-import { TorchGoesOver } from "./good-ending/torch-goes-over.ts";
+import { GiantVisit } from "./good-ending/giant-visit.ts";
+import { ASKS_AT } from "./good-ending/visit-film.ts";
 import { Machine } from "./machine.ts";
 import type { Ride } from "./ride.ts";
 
 const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 /** How far into the den the line goes. */
 const INTO = 27;
-/** Seconds until the child goes first. */
+/** Seconds until GM-9 puts something in. */
 const PATIENCE = 25;
 
-/** Where the child is, behind a blanket over half of the window. */
-const BLANKET_AT = { x: -0.92, z: -23.6 } as const;
-/** Two rows on a string, from the first pole to the wall. */
-const CARDS_ON = { from: [-3.35, 3.2, -17.75], to: [-6.3, 3.2, -19.6], perRow: 5, turn: 0.55 } as const;
+// Metres of the den, from the middle of the line where it comes in. The driver's eyes are at (0, 1.72, -13.45).
+/** The box that is still empty, near the end of a long row across the hall. */
+const ROW = { x: 1.9, z: -20 } as const;
+/** Where the one light of the den is that belongs to nobody. */
+const LAMP = new THREE.Vector3(0.3, 4, -16.6);
+/** It was a lampshade all along, so that is what it does, on a stand of its own. */
+const LAMPSHADE = { x: 3.3, y: 2.35, z: -13.7, scale: 0.42 } as const;
+/** Two rows on a string along the left wall. */
+const CARDS_ON = { from: [-6.25, 3.9, -17.6], to: [-6.25, 3.9, -21.8], perRow: 5, apart: 0.86, turn: 1.15 } as const;
 const cardAt = (i: number): [x: number, y: number, z: number] => {
-  const along = ((i % CARDS_ON.perRow) + 0.6) / CARDS_ON.perRow;
+  const along = ((i % CARDS_ON.perRow) + 0.5) / CARDS_ON.perRow;
   const [x, y, z] = CARDS_ON.from.map((from, axis) => from + (CARDS_ON.to[axis]! - from) * along) as [number, number, number];
-  return [x, y - 0.18 - Math.sin(along * Math.PI) * 0.12 - Math.floor(i / CARDS_ON.perRow) * 0.42, z];
+  return [x, y - 0.4 - Math.sin(along * Math.PI) * 0.12 - Math.floor(i / CARDS_ON.perRow) * CARDS_ON.apart, z];
 };
-/** How bright it is before anybody has answered, in the light of everybody's lamps, and with the light on that somebody tall has brought. */
-const BRIGHT = { lamp: [0.5, 3.8, 7], glow: [0, 0.12, 0.6] } as const;
-/** The big board, a little to the right, and the plaque to the left of the middle. */
-const POSTER = { x: 3.4, y: 1.96, z: -0.3, turn: -0.55 } as const;
-/** Too big for anybody, and in front of the window, so that its sign is in the shade. */
-const CHAIR = { x: 1.55, z: -2.7, size: 1.2 } as const;
+/** The big board lies on its face until two friends turn it up. It turns about its foot. */
+const BOARD = { x: 3.75, z: -17.9, y: 1.7, turn: -0.75, friends: [1, 5] } as const;
+const PLAQUE = { x: -6.1, y: 2.1, z: -15.9, turn: 1.2 } as const;
 /** How near the eye comes to the big board, as metres that have to fit in the picture. */
 const BOARD_VIEW = { width: 3.2, height: 2.4 } as const;
-const PLAQUE = { x: -3.35, y: 2.16, z: 0, turn: 0.55 } as const;
+/** How bright the lamp is before anybody has answered, and in the light of everybody's lamps. */
+const BRIGHT = { lamp: [0.5, 4.4], glow: [0, 0.12] } as const;
+/** What the sun adds once nobody stands before it. */
+const SUN = 1.1;
+/** How far the lid opens, and where the sun stands then, in degrees to the right of straight ahead: behind whoever looks over the wall. */
+const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 12 } as const;
+/** Seconds: how long the board turns up, and has the picture to itself, until the next card is hung up, and with less talk when somebody comes back. */
+const QUIET = { turns: 1.4, board: 6, card: 0.7, visit: 14 } as const;
+/** Something to say about a thing, for whoever holds the lamp on it this long. */
+const LOOKED_AT = 0.9;
 
 interface Made {
   room: Den;
   track: THREE.InstancedMesh;
   front: THREE.Group;
-  boards: THREE.Group;
+  stands: THREE.Group;
+  board: THREE.Group;
   row: NextBoxParts;
-  duck: THREE.Group;
   asked: AskedAndAnswered;
-  smash: KnockItDown;
-  torch: TorchGoesOver;
+  giant: GiantVisit;
   troupe: Troupe;
 }
+interface Remark {
+  at: THREE.Vector3;
+  lines: Line[];
+  held: number;
+  isSaid: boolean;
+}
 
-/** The end of the line, some while after sunrise was due. Somebody lives here when they can. */
+/** The end of the line. Somebody very large comes to see whether it stands. */
 export class Outside implements Ending {
   readonly stopShort = -(INTO - 13);
   private readonly lamp = new THREE.PointLight("#ffd9a0", 0, 26, 1.35);
@@ -73,25 +88,35 @@ export class Outside implements Ending {
   private readonly machine = new Machine();
   private nextBox: NextBox | null = null;
   private people: DenPeople | null = null;
-  private child: ChildBehindBlanket | null = null;
-  /** 0 to 2, and what it is on its way to: which of `BRIGHT` it is as bright as. */
+  private forest: ForestAllRound | null = null;
+  private cards: { quads: Quads; count: number; shown: number; since: number } | null = null;
+  /** 0 to 1: how many of the lamps in the room are lit, and what it is on its way to. */
   private bright = 0;
   private brightGoal = 0;
+  /** 0 to 1: how far the board has been turned up, and whether it is to be. */
+  private boardUp = 0;
+  private isBoardWanted = false;
+  private areCardsWanted = false;
   private isHere = false;
-  /** Somebody has heard it before, and has pulled the lever. */
+  /** Nobody is telling anything, so whatever is looked at may have something said about it. */
+  private isQuiet = false;
+  private remarks: Remark[] = [];
+  /** Somebody has seen it before, and has pulled the lever. */
   private isToldEnough = false;
-  /** It glows in the driver's lap again, and then in somebody else's hand. */
-  private isTorchWanted = false;
-  /** What stood where when the lamp last looked. */
-  private shadowsOf = -1;
+  /** Whether the roof is off, and how it was before that. */
+  private isOpen = false;
+  private before: { fog: THREE.Color; light: number } | null = null;
   /** 0 to 1: how far the driver has got up to read the big board. */
   private near = 0;
+  private readonly lookedAt = new THREE.Vector3();
+  private readonly askedAt = new THREE.Vector3();
 
-  static async load(found: readonly CardId[], isStill: boolean): Promise<Outside> {
-    const [room, track, front, boards, row, duck, asked, smash, torch, troupe] = await Promise.all([
-      den(), placePart("track"), Outside.front(), Outside.boards(), NextBox.make(), place("rubber_duck_toy", { height: 0.62 }), AskedAndAnswered.load(), KnockItDown.load(found), TorchGoesOver.load(isStill), DenPeople.load(),
+  static async load(found: readonly CardId[]): Promise<Outside> {
+    const { cells, material } = drawCards(found);
+    const [room, track, front, stands, face, row, giant, troupe] = await Promise.all([
+      den(), placePart("track"), Outside.front(), Outside.stands(), Outside.board(), NextBox.make(), GiantVisit.load(), DenPeople.load(),
     ]);
-    return new Outside({ room, track, front, boards, row, duck, asked, smash, torch, troupe });
+    return new Outside({ room, track, front, stands, board: face, row, asked: new AskedAndAnswered(), giant, troupe }, cells, material);
   }
   /** What the railway comes out of. It says what it is. */
   private static async front(): Promise<THREE.Group> {
@@ -103,9 +128,16 @@ export class Outside implements Ending {
     name.mesh.rotation.z = 0.05;
     return group.add(name.mesh);
   }
-  private static async boards(): Promise<THREE.Group> {
-    const bench = new Workbench("boards");
-    const group = new THREE.Group();
+  /** What the lampshade hangs from, the string for the cards, and the plaque on the wall. */
+  private static async stands(): Promise<THREE.Group> {
+    const bench = new Workbench("stands of the den");
+    const { x, y, z } = LAMPSHADE;
+    const [pole, top] = [x + 0.75, y + 0.95];
+    bench.add("wood", put(turned(0.045, 0.055, top, 18, 0.01), pole, top / 2, z)).add("paint", put(turned(0.34, 0.38, 0.1, 32, 0.02), pole, 0.05, z), PAINT.blue, 0.6);
+    bench.add("wood", cord([[pole, top - 0.05, z], [pole - 0.35, top + 0.12, z], [x, top - 0.08, z]], 0.03, 24)).add("knit", cord([[x, top - 0.08, z], [x, y + 0.2, z]], 0.012, 6), PAINT.navy);
+    const [from, to] = [CARDS_ON.from, CARDS_ON.to];
+    for (const row of [0, 1]) bench.add("knit", cord(Array.from({ length: 9 }, (_, i) => [from[0], from[1] - row * CARDS_ON.apart - 0.02 - Math.sin((i / 8) * Math.PI) * 0.12, from[2] + ((to[2] - from[2]) * i) / 8] as const), 0.012, 32), "#f3e2bf");
+    bench.add("paint", put(board(2.2, 1.18, 0.09, 0.03), PLAQUE.x, PLAQUE.y, PLAQUE.z, { turn: PLAQUE.turn }), PAINT.navy, 0.9);
     const brass = new Label(
       [
         { text: "IT IS THE YEAR 2140.", size: 190 },
@@ -114,58 +146,48 @@ export class Outside implements Ending {
       ],
       2, 0.977, { background: "#e3bd68", ink: "#241806", border: "#3b290c", wear: 0.1 }, 0.16,
     );
-    const frame = (width: number, height: number, x: number, y: number, z: number, turn: number, color: string) => {
-      bench.add("paint", put(board(width, height, 0.09, 0.03), x, y, z, { turn }), color, 0.9);
-      for (const side of [-1, 1]) bench.add("paint", put(turned(0.06, 0.07, y + 0.2, 20, 0.01), x + Math.cos(turn) * side * width * 0.4 - Math.sin(turn) * 0.09, (y + 0.2) / 2, z - Math.sin(turn) * side * width * 0.4 - Math.cos(turn) * 0.09), PAINT.cream, 0.8);
-    };
-    // Over the top of the blocks of the next hall, which stand in front of it.
-    frame(2.2, 1.18, PLAQUE.x, PLAQUE.y, PLAQUE.z, PLAQUE.turn, PAINT.navy);
     brass.mesh.position.set(PLAQUE.x + Math.sin(PLAQUE.turn) * 0.05, PLAQUE.y, PLAQUE.z + Math.cos(PLAQUE.turn) * 0.05);
     brass.mesh.rotation.y = PLAQUE.turn;
-    group.add(brass.mesh);
-    frame(3.16, 2.36, POSTER.x, POSTER.y, POSTER.z, POSTER.turn, PAINT.green);
-    // The boss's chair.
-    const { size } = CHAIR;
-    const onChair = (x: number, y: number, z: number) => [CHAIR.x + x * size, y * size, CHAIR.z + z * size] as const;
-    const seat = (width: number, height: number, depth: number, x: number, y: number, z: number, color: string) => bench.add("paint", put(board(width * size, height * size, depth * size, 0.03), ...onChair(x, y, z)), color, 0.8);
-    seat(0.9, 0.12, 0.74, 0, 0.6, 0, PAINT.red);
-    seat(0.9, 0.95, 0.1, 0, 1.07, -0.34, PAINT.yellow);
-    for (const x of [-0.42, 0.42]) {
-      seat(0.1, 0.56, 0.7, x, 0.28, 0, PAINT.yellow);
-      seat(0.12, 0.1, 0.6, x, 0.86, 0, PAINT.red);
-      bench.add("paint", put(turned(0.001, 0.12 * size, 0.2 * size, 20, 0), ...onChair(x, 1.64, -0.34)), PAINT.yellow, 0.5);
-    }
-    bench.add("paint", put(turned(0.001, 0.14 * size, 0.26 * size, 20, 0), ...onChair(0, 1.67, -0.34)), PAINT.yellow, 0.5);
-    // Whoever sleeps on it wears a mask against the sun.
-    bench.add("felt", put(turned(0.175, 0.175, 0.12, 32, 0.02), CHAIR.x, 0.66 * size + 0.54, CHAIR.z + 0.05), PAINT.navy);
-    return group.add(await bench.glue());
+    return (await bench.glue()).add(brass.mesh);
   }
-  private constructor(made: Made) {
-    this.made = made;
+  /** Its origin is on the floor, between its feet. */
+  private static board(): Promise<THREE.Group> {
+    const bench = new Workbench("the big board").add("paint", put(board(POSTER.width + 0.16, POSTER.height + 0.16, 0.09, 0.03), 0, BOARD.y, 0), PAINT.green, 0.9)
+      // Until it is turned up only its back can be seen, and nobody should wonder what that is.
+      .add("wood", put(board(POSTER.width + 0.17, POSTER.height + 0.17, 0.03, 0.01), 0, BOARD.y, -0.05));
+    for (const side of [-1, 1]) bench.add("paint", put(turned(0.06, 0.07, BOARD.y + 0.2, 20, 0.01), side * 1.2, (BOARD.y + 0.2) / 2, -0.09), PAINT.cream, 0.8);
+    return bench.glue();
+  }
+  private readonly cardCells: readonly Cell[];
+  private readonly cardPaper: THREE.MeshStandardMaterial;
+  private constructor(made: Made, cardCells: readonly Cell[], cardPaper: THREE.MeshStandardMaterial) {
+    [this.made, this.cardCells, this.cardPaper] = [made, cardCells, cardPaper];
   }
 
+  /** All there is to see before the finger comes stands against the light, and a spot on the wall would be one thing too many. */
+  get torch(): number {
+    const { giant } = this.made;
+    return giant.isPlaying && giant.now < ASKS_AT - 1 ? 0 : 1;
+  }
   start(ride: Ride): void {
-    const { scene, tunnel } = ride;
-    const { room, track, front, boards, row, duck, asked, smash, torch, troupe } = this.made;
+    const { scene, tunnel, daylight, services: { audio, gfx, save } } = ride;
+    const { room, track, front, stands, board: face, row, giant, troupe } = this.made;
     const mouth = tunnel.endZ;
-    const stop = mouth - INTO;
     room.group.position.z = mouth;
     front.position.z = mouth - 0.16;
     front.rotation.y = Math.PI;
-    ride.daylight.setOpenings([...tunnel.openings, ...room.gaps(mouth, Math.round(-mouth / HALL_LENGTH) + 1)], [room.inside(mouth)]);
-    // It was a lampshade all along, so that is what it does.
+    daylight.setOpenings([...tunnel.openings, ...room.gaps(mouth, Math.round(-mouth / HALL_LENGTH) + 1)], [room.inside(mouth)]);
     this.machine.awake = 0.35;
-    this.machine.group.scale.setScalar(0.42);
-    this.machine.group.position.copy(room.hook);
-    // It hangs beside the lamp, where its shadow would only be a dark roof.
-    this.machine.group.traverse((part) => (part.castShadow = false));
-    room.group.add(this.machine.group);
-    this.lamp.position.copy(room.hook).add(new THREE.Vector3(0, -1.6, 1.5));
+    this.machine.group.scale.setScalar(LAMPSHADE.scale);
+    this.machine.group.position.set(LAMPSHADE.x, LAMPSHADE.y, LAMPSHADE.z);
+    this.lamp.position.copy(LAMP);
     this.lamp.castShadow = true;
     this.lamp.shadow.mapSize.setScalar(1024);
     this.lamp.shadow.radius = 2;
     this.lamp.shadow.autoUpdate = false;
-    room.group.add(this.lamp);
+    markMoving(room.lid);
+    markMoving(face);
+    room.group.add(this.machine.group, this.lamp, stands, face);
     scene.add(room.group, front, this.glow);
 
     const rails = new THREE.InstancedMesh(track.geometry, track.material, Math.ceil(INTO / 3.25));
@@ -176,96 +198,151 @@ export class Outside implements Ending {
     rails.castShadow = rails.receiveShadow = true;
     rails.frustumCulled = false;
     scene.add(rails);
-    boards.position.set(0, 0, stop + 7.2);
-    duck.position.set(CHAIR.x, 0.66 * CHAIR.size, stop + 7.2 + CHAIR.z);
-    this.nextBox = new NextBox(ride.services.audio, row, tunnel.halls.at(-1)!.data.number + 1);
-    // To the left of whoever is behind the blanket.
-    this.nextBox.group.position.set(-0.22, 0, stop + 9.4);
-    scene.add(boards, duck, this.nextBox.group);
+
+    this.nextBox = new NextBox(audio, row);
+    this.nextBox.group.position.set(ROW.x, 0, mouth + ROW.z);
+    scene.add(this.nextBox.group);
     for (const grip of this.nextBox.grips) ride.hands.add(grip);
-    this.furnish(ride, { mouth, stop, troupe });
-    scene.add(asked.group);
-    smash.addTo(ride, mouth, { row: this.nextBox.group, aside: (share) => this.nextBox!.pushStoolAside(share), duck, leaves: () => this.child!.leave() });
-    torch.addTo(ride, mouth);
-  }
-  /** Whoever lives here, and what there is to read. */
-  private furnish(ride: Ride, { mouth, stop, troupe }: Pick<Made, "troupe"> & { mouth: number; stop: number }): void {
-    const { scene } = ride;
-    const { save, audio, gfx } = ride.services;
-    const { material, drawings, backs, cards } = drawPages(save.data.cards);
-    this.people = new DenPeople(troupe, { drawings, backs, paper: movingMaterial(material), mouth, isPlain: gfx.quality === "low", isStill: gfx.reducedMotion });
+    this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: gfx.reducedMotion });
     scene.add(this.people.group);
-    const at = (x: number, y: number, z: number, width: number, height: number, look: Parameters<typeof posed>[4]) => posed(new THREE.Matrix4(), x, y, mouth + z, look).scale(new THREE.Vector3(width, height, 1));
-    // Drawings on the wall and on the floor, and a string with the player's own cards.
-    const pinned = [[-6.2, 2.1, -15.4, 1.45], [-6.2, 1.7, -17, 1.6], [6.2, 2.2, -15.9, -1.5], [6.2, 1.6, -17.1, -1.62], [6.2, 2.4, -18.4, -1.55]] as const;
-    const dropped = [[-1.5, -17.9, 0.5], [2.9, -17.6, -0.4], [-3.2, -19.6, 0.9]] as const;
-    const quads = [
-      ...pinned.map(([x, y, z, turn], i) => ({ cell: drawings[(i * 5 + 1) % drawings.length]!, matrix: at(x, y, z, 0.92, 0.69, { turn, lean: Math.sin(i * 3) * 0.07 }) })),
-      ...dropped.map(([x, z, turn], i) => ({ cell: drawings[(i * 5 + 3) % drawings.length]!, matrix: at(x, 0.075, z, 0.6, 0.45, { tilt: -Math.PI / 2, turn }) })),
-      ...cards.map((cell, i) => ({ cell, matrix: at(...cardAt(i), 0.31, 0.39, { turn: CARDS_ON.turn, lean: Math.sin(i * 5) * 0.05 }) })),
+    giant.addTo(ride, mouth, this.nextBox);
+    giant.onStands = () => {
+      // Whoever closes the page now has seen how it ends.
+      save.data.finished = true;
+      save.write();
+    };
+    this.forest = daylight.forestAllRound();
+    scene.add(this.forest.object);
+
+    const quads = new Quads(this.cardCells.map((cell, i) => ({ cell, matrix: posed(new THREE.Matrix4(), ...cardAt(i), { turn: CARDS_ON.turn, lean: Math.sin(i * 5) * 0.05 }).scale(new THREE.Vector3(0.62, 0.775, 1)) })), this.cardPaper);
+    quads.show(0);
+    room.group.add(quads.mesh);
+    this.cards = { quads, count: this.cardCells.length, shown: 0, since: 0 };
+    const built = CHAPTERS.filter(({ id, question }) => question && save.data.answered.includes(id)).length;
+    face.add(new Quads([{ cell: [0, 0, 1, 1], matrix: new THREE.Matrix4().makeTranslation(0, BOARD.y, 0.05).scale(new THREE.Vector3(POSTER.width, POSTER.height, 1)) }], drawPoster(built)).mesh);
+    face.position.set(BOARD.x, 0, BOARD.z);
+    face.rotation.order = "YXZ";
+    this.turnBoard();
+
+    const inDen = (x: number, y: number, z: number) => new THREE.Vector3(x, y, mouth + z);
+    this.remarks = [
+      { at: inDen(LAMPSHADE.x, LAMPSHADE.y, LAMPSHADE.z), lines: MORNING.lampshade, held: 0, isSaid: false },
+      { at: inDen(PLAQUE.x, PLAQUE.y, PLAQUE.z), lines: MORNING.plaque, held: 0, isSaid: false },
     ];
-    scene.add(Quads.of(quads, material).mesh);
-
-    const signs = drawSigns(CHAPTERS.filter(({ id, question }) => question && save.data.answered.includes(id)).length);
-    const sign = (id: SignId, x: number, y: number, z: number, turn: number, up = 0, out = 0) => ({ cell: signCell(id), matrix: posed(new THREE.Matrix4(), x + Math.sin(turn) * out, y + up, stop + 7.2 + z + Math.cos(turn) * out, { turn }).scale(new THREE.Vector3(SIGNS[id].width, SIGNS[id].height, 1)) });
-    scene.add(Quads.of([
-      sign("poster", POSTER.x, POSTER.y, POSTER.z, POSTER.turn, 0, 0.05),
-      sign("chair", CHAIR.x, 1.4 * CHAIR.size, CHAIR.z - 0.28 * CHAIR.size, 0),
-      sign("duck", CHAIR.x, 0.36 * CHAIR.size, CHAIR.z + 0.37 * CHAIR.size, 0),
-      sign("asleep", CHAIR.x + 0.36, 1.18 * CHAIR.size, CHAIR.z + 0.1, -0.15),
-    ], signs).mesh);
-    this.child = new ChildBehindBlanket(audio.elsewhere, gfx.reducedMotion);
-    this.child.mesh.position.set(BLANKET_AT.x, 0, mouth + BLANKET_AT.z);
-    scene.add(this.child.mesh);
-
     // They can be leant in to, like the notes on the way.
     const { readables } = ride.hands;
-    const boards = [{ id: "poster", at: this.onBoard(POSTER, 0, 0, stop), radius: 1.3 }, { id: "plaque", at: this.onBoard(PLAQUE, 0, 0, stop), radius: 0.7 }];
-    ride.hands.readables = () => (this.isHere ? boards : readables());
+    const poster = { id: "poster", at: inDen(BOARD.x, BOARD.y, BOARD.z), radius: 1.3 };
+    const plaque = { id: "plaque", at: inDen(PLAQUE.x, PLAQUE.y, PLAQUE.z), radius: 0.7 };
+    ride.hands.readables = () => (!this.isHere ? readables() : this.boardUp === 1 ? [poster, plaque] : [plaque]);
   }
-  private onBoard({ x, y, z, turn }: { x: number; y: number; z: number; turn: number }, along: number, up: number, stop: number): THREE.Vector3 {
-    return new THREE.Vector3(x + Math.cos(turn) * along, y + up, stop + 7.2 + z - Math.sin(turn) * along);
+  private turnBoard(): void {
+    const { board: face } = this.made;
+    face.rotation.set(lerp(Math.PI / 2 - 0.03, 0, smoothstep(0, 1, this.boardUp)), BOARD.turn, 0);
   }
 
   update(ride: Ride, dt: number): void {
-    const { audio, input, talk } = ride.services;
-    const { room } = this.made;
+    const { audio, input } = ride.services;
+    const { room, front, asked, giant } = this.made;
     const after = ride.tunnel.endZ - ride.z;
     const inside = smoothstep(-26, 3, after);
-    for (const object of [room.group, this.made.front]) object.visible = after > -60;
-    this.bright = approach(this.bright, this.brightGoal, 0.9, dt);
-    const asBrightAs = ([before, lit, day]: readonly [number, number, number]) => (this.bright < 1 ? before + (lit - before) * this.bright : lit + (day - lit) * (this.bright - 1));
-    this.lamp.intensity = asBrightAs(BRIGHT.lamp) * inside;
-    // The lamp looks six ways, so its shadows are half of all there is to draw. Once the wagon stands, they wait until something has come to rest somewhere else.
-    const { full, frontIsEmpty } = this.nextBox!.row;
-    const standing = full * 4 + (frontIsEmpty ? 2 : 0);
-    this.lamp.shadow.needsUpdate = ride.speed > 0.1 || this.made.smash.isPlaying || standing !== this.shadowsOf;
-    this.shadowsOf = standing;
-    this.glow.intensity = asBrightAs(BRIGHT.glow) * inside;
+    for (const object of [room.group, front]) object.visible = after > -60;
+    giant.update(ride, dt);
+    this.light(ride, inside, dt);
     audio.setSpace(1 - inside * 0.8);
-    ride.cart.power = approach(ride.cart.power, this.isTorchWanted ? 1 : 1 - smoothstep(-4, 6, after), 8, dt);
     ride.headroom = clamp(after / 8, 0, 1);
     this.machine.update(dt);
     this.nextBox!.update(dt);
+    this.lookAt(ride);
     this.people!.update(ride, dt, this.isHere);
-    this.made.asked.update(ride, dt);
-    this.made.smash.update(ride, dt);
-    this.made.torch.update(ride, dt);
-    const { child } = this;
-    const { mesh } = child!;
-    child!.update(dt, { isSeen: this.isHere && ride.cart.lights(new THREE.Vector3(mesh.position.x + 0.3, 1.9, mesh.position.z)) > 0.35, isSpeaking: talk.speaker === "child", isListening: talk.busy, isNear: after > 0 });
+    asked.update(ride, dt);
     if (input.justPressed("fast")) ride.onLever?.();
+    this.boardUp = ride.services.gfx.reducedMotion && this.isBoardWanted ? 1 : clamp(this.boardUp + (this.isBoardWanted ? dt / QUIET.turns : 0), 0, 1);
+    this.turnBoard();
+    this.hangCards(ride, dt);
+    this.remark(ride, dt);
     this.goUpToBoard(ride, dt);
+    giant.lookInto(ride);
+  }
+  /** The lamp of the den, until the roof opens. From then on it is day. */
+  private light(ride: Ride, inside: number, dt: number): void {
+    const { made: { room, giant }, forest, lamp } = this;
+    const { scene, daylight } = ride;
+    const { lid, shade } = giant.moment;
+    const isOpen = this.isOpen || (giant.isPlaying && lid > 0);
+    if (isOpen && !this.isOpen) this.open(ride);
+    this.isOpen = isOpen;
+    this.bright = approach(this.bright, this.brightGoal, 0.9, dt);
+    // The lid lets go of the light long before it is out of the picture.
+    const day = isOpen ? smoothstep(0.02, 0.6, lid) : 0;
+    const asBrightAs = ([dark, lit]: readonly [number, number]) => (dark + (lit - dark) * this.bright) * inside * (1 - day);
+    lamp.intensity = asBrightAs(BRIGHT.lamp);
+    this.glow.intensity = asBrightAs(BRIGHT.glow);
+    // It looks six ways, so its shadows are half of all there is to draw. Once the wagon stands nothing moves but what the player holds.
+    lamp.shadow.needsUpdate = ride.speed > 0.1 || (day < 1 && (giant.isPlaying || ride.hands.held !== null));
+    room.lid.rotation.x = isOpen ? lid * OPEN.lid : 0;
+    room.lid.visible = !isOpen || lid < 1;
+    if (!isOpen) return;
+    daylight.shade = giant.isPlaying ? shade : 0;
+    this.glow.intensity += SUN * day * (1 - daylight.shade);
+    (scene.fog as THREE.FogExp2).color.lerpColors(this.before!.fog, forest!.air, day);
+    scene.environmentIntensity = lerp(this.before!.light, forest!.lightOnThings(daylight.shade), day);
+  }
+  private open({ scene, daylight, z }: Ride): void {
+    this.before = { fog: (scene.fog as THREE.FogExp2).color.clone(), light: scene.environmentIntensity };
+    this.forest!.placeAt(z, 0);
+    this.forest!.object.visible = true;
+    daylight.setOpenings([]);
+    daylight.sunSide = OPEN.sunSide;
+  }
+  /** Where everybody's eyes are while the giant is there, and the light that shows where a lamp is wanted. */
+  private lookAt(ride: Ride): void {
+    const { made: { giant }, people } = this;
+    const { gfx } = ride.services;
+    const [light] = ride.borrowedLights;
+    people!.watch = null;
+    people!.lampsUp = 0;
+    if (!giant.isPlaying) return;
+    const { look, lampsUp } = giant.moment;
+    giant.lookAt(ride, this.lookedAt);
+    if (gfx.reducedMotion) ride.cutTo(this.lookedAt);
+    else ride.glanceAt = this.lookedAt;
+    people!.lampsUp = lampsUp;
+    people!.watch = look === "cup" || look === "gm9" ? null : this.lookedAt;
+    const asks = giant.asksAt(this.askedAt, gfx.reducedMotion);
+    light.intensity = asks ? 9 : 0;
+    if (asks) light.position.copy(asks);
+    light.color.set("#ffd58a");
+  }
+  /** Once each, for whoever holds the lamp on it while nothing else is going on. */
+  private remark(ride: Ride, dt: number): void {
+    if (!this.isQuiet || ride.services.talk.busy) return;
+    for (const remark of this.remarks) {
+      if (remark.isSaid) continue;
+      remark.held = ride.cart.lights(this.askedAt.copy(remark.at)) > 0.3 ? remark.held + dt : 0;
+      if (remark.held < LOOKED_AT) continue;
+      remark.isSaid = true;
+      return void ride.services.talk.say(remark.lines, { givesWay: true });
+    }
+  }
+  /** One after the other, so that there is never more than one to look at. */
+  private hangCards({ services: { audio } }: Ride, dt: number): void {
+    const cards = this.cards!;
+    if (!this.areCardsWanted || cards.shown === cards.count) return;
+    cards.since += dt;
+    if (cards.since < QUIET.card) return;
+    cards.since = 0;
+    cards.quads.show(++cards.shown);
+    audio.tock(cards.shown, 0.5);
   }
   /** Closer than leaning in does, until the board fills the picture. */
   private goUpToBoard({ hands, camera, tunnel }: Ride, dt: number): void {
     const { leaningTo } = hands;
-    const at = this.onBoard(POSTER, 0, 0, tunnel.endZ - INTO);
+    const at = new THREE.Vector3(BOARD.x, BOARD.y, tunnel.endZ + BOARD.z);
     this.near = approach(this.near, leaningTo && this.isHere && at.distanceTo(leaningTo.at) < 0.1 ? 1 : 0, 4, dt);
     if (this.near < 0.002) return;
     const half = Math.max(BOARD_VIEW.height, BOARD_VIEW.width / camera.aspect) / 2;
     const away = half / Math.tan(THREE.MathUtils.degToRad(17));
-    const before = at.clone().add(new THREE.Vector3(Math.sin(POSTER.turn), 0, Math.cos(POSTER.turn)).multiplyScalar(away));
+    const before = at.clone().add(new THREE.Vector3(Math.sin(BOARD.turn), 0, Math.cos(BOARD.turn)).multiplyScalar(away));
     // Never further off than the seat.
     if (before.distanceTo(at) < camera.position.distanceTo(at)) camera.position.lerp(before, this.near);
     // From the seat a phone held upright would zoom in on the middle of it.
@@ -275,74 +352,48 @@ export class Outside implements Ending {
   }
 
   async arrive(ride: Ride): Promise<void> {
-    const { smash, torch } = this.made;
-    while (ride.services.talk.busy) await wait(0.2);
+    const { talk, save, audio } = ride.services;
+    const { giant } = this.made;
+    while (talk.busy) await wait(0.2);
     this.isHere = true;
-    if (ride.hasBeenOutside) {
-      ride.slip.takeOff(false);
-      this.people!.lightAll();
-      this.brightGoal = 1;
-      await wait(0.8);
-    } else {
-      // Whoever has seen it can go straight on to what there is to play with.
-      const { save, talk } = ride.services;
-      const enough = new Promise<void>((done) => {
-        if (save.data.finished) ride.onLever = () => {
-          this.isToldEnough = true;
-          talk.hush();
-          // Whatever was still waiting for the whistle has heard it now.
-          ride.onWhistle?.();
-          done();
-        };
-      });
-      await Promise.race([this.tell(ride), enough]);
-      ride.hands.breathing = [];
-      ride.slip.takeOff(false);
-      this.brightGoal = 1;
-      this.people!.lightAll();
-      // Whoever closes the page now has seen how it ends.
-      save.data.finished = true;
-      save.write();
-    }
-    const { child } = this;
-    await smash.play(ride, true);
-    child!.leave();
-    this.isTorchWanted = true;
-    this.brightGoal = 2;
-    await torch.play(ride);
+    if (ride.hasBeenOutside) return this.comeBack(ride);
+    // Whoever has seen it can go straight on to the finger, and from there to the morning.
+    let pull = () => {};
+    const enough = new Promise<void>((done) => (pull = done));
+    if (save.data.finished) ride.onLever = () => {
+      talk.hush();
+      if (this.isToldEnough || giant.isPlaying) return void giant.skip(ride);
+      this.isToldEnough = true;
+      // Whatever was still waiting for the whistle has heard it now.
+      ride.onWhistle?.();
+      pull();
+    };
+    await Promise.race([this.tell(ride), enough]);
+    ride.hands.breathing = [];
+    ride.slip.takeOff(false);
+    this.isQuiet = false;
+    this.brightGoal = 1;
+    this.people!.lightAll();
+    this.nextBox!.fill();
+    audio.gateMusic(0, 1.5);
+    const visit = giant.play(ride);
+    if (this.isToldEnough) void giant.skip(ride);
+    await visit;
+    ride.onLever = null;
+    ride.borrowedLights[0].intensity = 0;
+    await this.goodMorning(ride);
   }
-  /** What was asked, who answers, and what all of it is for. */
+  /** What was asked, who answers, and a box that is still empty. */
   private async tell(ride: Ride): Promise<void> {
-    const { talk, audio } = ride.services;
-    const { room, asked } = this.made;
-    const at = (x: number, y: number, z: number) => room.group.localToWorld(new THREE.Vector3(x, y, z));
-    const lines = MORNING.outside;
     await wait(1.2);
-    await asked.play(ride, () => {
+    await this.made.asked.play(ride, () => {
       this.people!.greet();
       this.brightGoal = 1;
     });
-    if (this.isToldEnough) return;
-    ride.glanceAt = at(0.6, 6.4, -20);
-    await wait(1.2);
-    await talk.say(lines.built);
-    if (this.isToldEnough) return;
-    ride.glanceAt = at(BLANKET_AT.x + 0.3, 2.1, BLANKET_AT.z);
-    await talk.say([...lines.why, ...MORNING.plaque]);
-    if (this.isToldEnough) return;
-    ride.glanceAt = at(room.hook.x, room.hook.y - 0.5, room.hook.z);
-    await talk.say(lines.lampshade);
-    if (this.isToldEnough) return;
-    await this.goFirst(ride);
-    if (this.isToldEnough) return;
-    await talk.say(MORNING.last);
     await wait(0.8);
-    if (this.isToldEnough) return;
-    await talk.say(MORNING.reply);
-    audio.confirm();
-    await wait(1);
+    if (!this.isToldEnough) await this.goFirst(ride);
   }
-  /** Something of the player's goes into the box that is still empty. If they would rather not, the child does. */
+  /** Something of the player's goes into the box that is still empty. If they would rather not, GM-9 does it. */
   private async goFirst(ride: Ride): Promise<void> {
     const { nextBox } = this;
     const { slip: words } = JOB_LINES["morning-box"];
@@ -350,38 +401,89 @@ export class Outside implements Ending {
     const { hands, slip } = ride;
     nextBox!.open();
     hands.breathing = nextBox!.grips;
-    ride.glanceAt = null;
+    ride.glanceAt = nextBox!.group.localToWorld(new THREE.Vector3(ride.camera.aspect < 1 ? -1.3 : -1.2, 1, 0.4));
     slip.print(words, ["1"], false);
+    this.isQuiet = true;
     void talk.say([["gm9", words.what]]);
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
       await wait(0.1);
       if (this.isToldEnough) return;
       if (waited < PATIENCE || hands.held) continue;
       waited = 0;
-      await talk.say(MORNING.first);
+      await talk.say(MORNING.shallI);
       if (this.isToldEnough) return;
       if (!nextBox!.isFilled && !hands.held) hands.help({ do: "carry", grip: nextBox!.grips[0]!, to: nextBox!.sockets[0]! });
     }
+    this.isQuiet = false;
     hands.breathing = [];
     slip.tick(0);
-    while (!nextBox!.hasNext) await wait(0.1);
+    await wait(0.8);
     if (this.isToldEnough) return;
     slip.takeOff(true);
-    // The next in the queue has seen how it is done.
-    while (!nextBox!.isHoleBigger) await wait(0.1);
-    await wait(0.6);
-    if (this.isToldEnough) return;
-    await talk.say(MORNING.bigger);
-    if (this.isToldEnough) return;
     await talk.say([["gm9", PAGES.morning!.so]]);
-    await wait(1.2);
+    await wait(1);
+  }
+  /** It has gone, and the sun is there. The board has the picture to itself for a while, and nobody speaks. */
+  private async goodMorning(ride: Ride): Promise<void> {
+    const { talk, audio } = ride.services;
+    const at = this.look(ride);
+    audio.gateMusic(1, 4);
+    ride.glanceAt = at(0.3, 2.2, -21);
+    await wait(0.6);
+    await talk.say(MORNING.last);
+    this.people!.cheer(0, 1, 2, 3, 4, 5);
+    await talk.say(MORNING.reply);
+    await wait(0.6);
+    ride.glanceAt = at(ROW.x - 1.2, 1.4, ROW.z);
+    await talk.say(MORNING.real);
+    await wait(0.8);
+    ride.glanceAt = at(BOARD.x, BOARD.y, BOARD.z);
+    this.people!.cheer(...BOARD.friends);
+    this.isBoardWanted = true;
+    await this.quiet(ride, QUIET.board);
+    if (this.cards!.count > 0) {
+      ride.glanceAt = at(-4.6, 2.3, -18.8);
+      this.areCardsWanted = true;
+      await this.quiet(ride, 1.2 + this.cards!.count * QUIET.card);
+    }
+    ride.glanceAt = at(0.3, 2.2, -21);
+    await talk.say(MORNING.goodbye);
+    await wait(0.8);
+    ride.glanceAt = null;
+  }
+  /** For so long, and for as long as somebody reads. */
+  private async quiet({ hands, services: { talk } }: Ride, seconds: number): Promise<void> {
+    this.isQuiet = true;
+    for (let waited = 0; waited < seconds; waited += 0.1) {
+      await wait(0.1);
+      if (hands.leaningTo || talk.busy) waited = Math.min(waited, seconds - 2);
+    }
+    this.isQuiet = false;
+  }
+  private look({ tunnel }: Ride): (x: number, y: number, z: number) => THREE.Vector3 {
+    return (x, y, z) => new THREE.Vector3(x, y, tunnel.endZ + z);
+  }
+  /** After the card everything is as it was left, and nobody large is there. The whistle is answered by one step, far away. */
+  private async comeBack(ride: Ride): Promise<void> {
+    const { audio } = ride.services;
+    ride.slip.takeOff(false);
+    this.brightGoal = 1;
+    this.people!.lightAll();
+    this.nextBox!.fill();
+    this.made.giant.hasBeen();
+    this.isOpen = true;
+    this.open(ride);
+    this.isBoardWanted = this.areCardsWanted = true;
+    ride.onWhistle = () => void setTimeout(() => audio.giantStep(0.15), 1600);
+    const gone = new Promise<void>((done) => (ride.onLever = done));
+    await Promise.race([this.quiet(ride, QUIET.visit), gone]);
+    ride.onLever = ride.onWhistle = null;
   }
   dispose(): void {
     this.lamp.dispose();
     this.nextBox?.dispose();
     this.people?.dispose();
-    this.child?.dispose();
-    const { asked, smash, torch } = this.made;
-    for (const part of [asked, smash, torch]) part.dispose();
+    this.forest?.dispose();
+    this.made.giant.dispose();
   }
 }

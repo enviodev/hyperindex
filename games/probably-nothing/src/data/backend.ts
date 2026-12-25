@@ -8,7 +8,7 @@ import { projectToTakeHome } from "./take-home.ts";
 import { zip } from "./zip.ts";
 
 const SLOT_MILLISECONDS = 12_000;
-/** Most runs are over in a second or two. A recording is played slowly enough to see it happen, and never so slowly that somebody small walks off. */
+/** Most runs are over in a second or two. A recording is played slowly enough to see it happen, and never so slowly that anybody walks off. */
 const REPLAY_MILLISECONDS = { plain: { shortest: 4000, longest: 7000 }, withPiece: { shortest: 10_000, longest: Infinity } };
 
 export interface Research {

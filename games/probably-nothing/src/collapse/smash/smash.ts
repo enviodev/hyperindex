@@ -7,20 +7,20 @@ import type { ForestAllRound } from "../../world/forest-all-round.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import type { Piece, Tunnel } from "../../world/tunnel.ts";
 import { type Blow, type Flight, FLOOR, flightOf, leavesAt } from "./burst.ts";
-import { GIANT, type PosedModel } from "./giant.ts";
+import type { PosedModel } from "./posed-model.ts";
 import { movedBy, paced } from "./pace.ts";
 import { Puffs } from "./puffs.ts";
-import type { GiantPart, Hit, Move, Poses, SmashEntry, SoundId } from "./smashes.ts";
+import type { GiantPart, Hit, Move, Poses, SmashEntry, SoundId, Way } from "./smashes.ts";
 import { shadeAt, THE_GIANT } from "./the-giant.ts";
 import { TOYS } from "./toys.ts";
 import { type Going, isSwitchedOn, mostPieces, Tumble, type Tumbled } from "./tumble.ts";
 
-const MAKES: { readonly [Part in GiantPart]: () => Promise<PosedModel<Poses[Part]>> } = { ...GIANT, ...THE_GIANT, ...TOYS };
+const MAKES: { readonly [Part in GiantPart]: () => Promise<PosedModel<Poses[Part]>> } = { ...THE_GIANT, ...TOYS };
 
 export interface Stage {
   scene: THREE.Scene;
   audio: GameAudio;
-  gfx: Pick<Gfx, "dip" | "fadeTo" | "reducedMotion">;
+  gfx: Pick<Gfx, "dip" | "fadeTo" | "reducedMotion"> & { camera: Pick<THREE.PerspectiveCamera, "aspect"> };
   /** Null in the room, where there are no halls to break. */
   railway: { tunnel: Pick<Tunnel, "falls" | "openings">; daylight: Pick<Daylight, "setOpenings" | "forestAllRound" | "shade" | "sunSide"> } | null;
 }
@@ -33,8 +33,8 @@ export const HURRIES = 3;
 const PLANNED_AT_ONCE = 30;
 /** More than this in one step is somebody moving the time about, and not to be heard. */
 const LONGEST_STEP = 0.5;
-/** Once the halls have gone the wood is there, and light from all of it instead of what came through a hole. */
-const OPEN_AIR = { seconds: 0.7, light: 0.42 };
+/** Seconds after which there is light from all of the wood, instead of what came through a hole. */
+const OPEN_AIR = 0.7;
 /** Seconds after the wall round it has gone that a hole goes too. */
 const HOLE_GOES = 0.12;
 /** For whoever wants no motion: how long each picture stands, and how long the view takes to go dark, and to come back. */
@@ -49,8 +49,6 @@ const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) =
   roll: (audio, volume, pitch) => audio.roll(volume, pitch),
   tear: (audio, volume, pitch) => audio.tear(volume, pitch),
   tape: (audio, volume, pitch) => audio.tape(volume, pitch),
-  humThroughWall: (audio, volume, pitch) => audio.humThroughWall(volume, pitch),
-  beep: (audio, volume, pitch) => audio.beep(volume, pitch),
   bell: (audio, volume) => audio.bell(volume),
   boing: (audio, volume, pitch) => audio.boing(volume, pitch),
   clunk: (audio, volume) => audio.clunk(volume),
@@ -68,8 +66,8 @@ const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) =
 };
 
 /** After some hits the halls still stand. */
-const LEAVES_WALLS: ReadonlySet<Hit["how"]> = new Set<Hit["how"]>(["up", "bulge", "whipped"]);
-const bringsAllDown = ({ blow, pieces }: { blow: Blow; pieces: ReadonlySet<Piece> | undefined }): boolean => !pieces && !LEAVES_WALLS.has(blow.how);
+const LEAVES_WALLS: ReadonlySet<Way> = new Set<Way>(["bulge", "whipped"]);
+const bringsAllDown = ({ how }: Blow): boolean => !LEAVES_WALLS.has(how);
 
 interface Part {
   id: GiantPart;
@@ -85,9 +83,10 @@ export class Smash {
   private readonly puffs: Puffs;
   /** Where the wagon stood when it began. It doesn't move any more. */
   private middle: number | null = null;
+  /** An upright picture is narrow. */
+  private isUpright = false;
   private since = 0;
-  private readonly hook = new THREE.Vector3();
-  private blows: readonly { blow: Blow; pieces: ReadonlySet<Piece> | undefined }[] = [];
+  private blows: readonly Blow[] = [];
   private readonly planned = new Map<number, { piece: Piece; matrix: THREE.Matrix4; flights: readonly Flight[] }>();
   private tumble: Tumble | null = null;
   /** How the thrown pieces go: into each other, or as `burst.ts` says. Settled when the halls burst, once and for all. */
@@ -115,7 +114,8 @@ export class Smash {
     const { scene, railway } = stage;
     this.forest = railway && railway.daylight.forestAllRound();
     if (this.forest) scene.add(this.forest.object);
-    for (const { model } of parts) {
+    for (const { id, model } of parts) {
+      model.object.name = id;
       model.object.visible = false;
       scene.add(model.object);
     }
@@ -150,8 +150,9 @@ export class Smash {
   private begin(wagonZ: number): void {
     this.middle = wagonZ;
     const { hits } = this.entry;
-    this.blows = hits.flatMap(({ at, from, how, spreads = Infinity, within = Infinity, pieces }) => (pieces?.size === 0 ? [] : [{ blow: { at: paced(at, hits), from: this.onLine(from), how, spreads, within }, pieces }]));
-    this.bursts = this.blows.find(bringsAllDown)?.blow ?? null;
+    this.isUpright = this.stage.gfx.camera.aspect < 1;
+    this.blows = hits.flatMap(({ at, from, how, spreads = Infinity, beyond = -Infinity }) => (how ? [{ at: paced(at, hits), from: this.onLine(from), how, spreads, beyond: this.middle! - beyond }] : []));
+    this.bursts = this.blows.findLast(bringsAllDown) ?? null;
     const { railway, scene } = this.stage;
     if (!railway) return;
     if (scene.fog) this.before = { fog: scene.fog.color.clone(), light: scene.environmentIntensity };
@@ -162,7 +163,7 @@ export class Smash {
     railway.tunnel.falls = this.whereItIs;
     // A hole is nothing without its wall.
     const all = this.blows.filter(bringsAllDown);
-    this.openings = railway.tunnel.openings.map((gap) => ({ gap, goes: HOLE_GOES + Math.min(...all.map(({ blow }) => blow.at + Math.abs(gap.z - blow.from.z) / blow.spreads)) }));
+    this.openings = railway.tunnel.openings.map((gap) => ({ gap, goes: HOLE_GOES + Math.min(...all.flatMap(({ at, from, spreads, beyond }) => (gap.z > beyond ? [] : [at + Math.abs(gap.z - from.z) / spreads]))) }));
   }
   private onLine([x, y, z]: readonly [number, number, number]): THREE.Vector3 {
     return new THREE.Vector3(x, y, this.middle! - z);
@@ -201,7 +202,7 @@ export class Smash {
     model.object.visible = moved !== null;
     if (!moved) return;
     const { place: { x, y, z, tilt, turn, lean }, from, to, share } = moved;
-    model.object.position.set(x, y, this.middle! - z);
+    model.object.position.set(x, y, this.middle! - z - (this.isUpright ? (this.entry.furtherIfUpright ?? 0) : 0));
     model.object.rotation.set(tilt, turn, lean, "YZX");
     model.blend(from, to, share);
   }
@@ -209,23 +210,22 @@ export class Smash {
   private breakHalls(moment: number, wagonZ: number): void {
     const { stage: { scene, railway }, entry: { hits, shade, sunSide }, before, forest, bursts } = this;
     if (!railway) return;
-    const [first] = this.parts;
-    if (first) first.model.carries.getWorldPosition(this.hook);
-    const hasPlanned = this.plansLeft === Infinity;
-    this.plansLeft = this.blows.length > 0 && paced(moment, hits) < this.blows[0]!.blow.at ? PLANNED_AT_ONCE : Infinity;
+    // The last frame had time to spare.
+    const hasPlanned = this.planned.size > 0 && this.plansLeft > 0;
+    this.plansLeft = this.blows.length > 0 && paced(moment, hits) < this.blows[0]!.at ? PLANNED_AT_ONCE : Infinity;
     const pieceSeconds = paced(moment, hits);
     if (bursts) this.letTumble(pieceSeconds, bursts.at, wagonZ, hasPlanned);
     const sinceBurst = bursts ? pieceSeconds - bursts.at : 0;
     railway.daylight.shade = shade ? shadeAt(moment, shade.from, shade.until) : 0;
     railway.daylight.sunSide = sinceBurst > 0 ? (sunSide ?? this.sunSide) : this.sunSide;
-    const isOut = bursts ? smoothstep(HOLE_GOES, OPEN_AIR.seconds, sinceBurst) : 0;
+    const isOut = bursts ? smoothstep(HOLE_GOES, OPEN_AIR, sinceBurst) : 0;
     const holes = isOut === 1 ? [] : hits.flatMap(({ at, hole }) => (hole && moment > at ? [this.opened(hole, moment - at, sinceBurst > HOLE_GOES, 1 - isOut)] : []));
     const isOpened = holes.length > 0 || this.openings.some(({ goes }) => goes <= pieceSeconds);
     if (isOpened || this.isOpened) railway.daylight.setOpenings([...this.openings.filter(({ goes }) => goes > pieceSeconds).map(({ gap }) => gap), ...holes]);
     this.isOpened = isOpened;
     if (!before || !forest) return;
     scene.fog!.color.lerpColors(before.fog, forest.air, isOut);
-    scene.environmentIntensity = lerp(before.light, OPEN_AIR.light * forest.brightness, isOut);
+    scene.environmentIntensity = lerp(before.light, forest.lightOnThings(railway.daylight.shade), isOut);
   }
   /** As soon as every piece has its way, the worker is asked for a better one. If it has none by the time that the halls burst, that was that. */
   private letTumble(now: number, bursts: number, wagonZ: number, hasPlanned: boolean): void {
@@ -267,16 +267,13 @@ export class Smash {
   private plan(matrix: THREE.Matrix4, piece: Piece, key: number): readonly Flight[] {
     const flights: Flight[] = [];
     const { eye } = this;
-    for (const { blow, pieces } of this.blows) {
-      if (pieces && !pieces.has(piece)) continue;
+    for (const blow of this.blows) {
       const last = flights.at(-1);
-      // What has been taken along isn't there any more.
-      if (last?.isTaken) break;
       const from = matrix.clone();
       last?.place(Math.max(0, blow.at - last.leaves), from);
       const leaves = leavesAt(from, blow);
       last?.place(Math.max(0, leaves - last.leaves), from);
-      const flight = flightOf(from, piece, key, { ...blow, at: leaves, spreads: Infinity }, eye, this.hook);
+      const flight = flightOf(from, piece, key, { ...blow, at: leaves, spreads: Infinity }, eye);
       if (flight) flights.push(flight);
     }
     return flights;
@@ -325,5 +322,5 @@ export class Smash {
 
 const FIRST_POSE: { readonly [Part in GiantPart]: Poses[Part] } = {
   foot: "stands", rightHand: "flat", leftHand: "flat", rightHandInRoom: "flat", leftHandInRoom: "flat", head: "over",
-  leg: "stands", hand: "flat", otherHand: "flat", roomHand: "flat", mendedHand: "whole", pigeon: "stands", ball: "round", magnet: "hangs", scoop: "level", eraser: "whole", crayon: "whole", removalBox: "open", pins: "stand",
+  pigeon: "stands", ball: "round", magnet: "hangs", cloth: "hangs", armShadow: "lies", eraser: "whole", crayon: "whole", removalBox: "open", pins: "stand",
 };

@@ -5,7 +5,7 @@ import { BUCKET, JAR, NOTE_RADIUS, RAMP, rampY } from "./indexer-toy-parts.ts";
 /** Where a wooden note ends up. `refused` got as far as the jar, and somebody there had seen it before. */
 export type Ending = "jar" | "bucket" | "refused";
 
-/** Slower than the real thing: it is watched by somebody small. Metres and seconds. */
+/** Slower than the real thing: it is there to be watched. Metres and seconds. */
 const GRAVITY = 2.6;
 const ROLL = { from: 0.13, faster: 0.42 };
 /** Metres a second, after a bump on the sieve. */

@@ -36,7 +36,7 @@ export interface Thing extends Spot {
   side: "left" | "right";
   /** Where a handle goes, from where it is now to its end. */
   way: Spot[];
-  /** The places that a thing to be carried can go. */
+  /** The places that a thing to be carried can go, and for the rubber what it rubs out. */
   goesTo: (Spot & { id: string })[];
 }
 /** Something drawn that can be pressed and isn't a thing in anybody's hand: a paper tag, a mask on its hook, a button on a television or in a book. */
@@ -52,8 +52,6 @@ export interface WagonState {
   isFast: boolean;
   /** Somebody has put the brake on, and looks at the settings. */
   isBraked: boolean;
-  /** Everything is coming down, which is all there is to see. */
-  isFalling: boolean;
   /** The job that it is at, and which step of it. */
   quest: string | null;
   step: string | null;
@@ -70,6 +68,8 @@ export interface GameState {
   place: "first screen" | "behind the curtain" | "room" | "ride" | "card";
   ride: string | null;
   hall: number | null;
+  /** Everything is coming down, or something enormous is there, which is all there is to see. */
+  isFalling: boolean;
   /** What the card is of, while one is open. */
   card: string | null;
   things: Thing[];
@@ -80,6 +80,8 @@ export interface GameState {
   /** What the pointer is on, and what is in the hand. */
   pointedAt: string | null;
   held: string | null;
+  /** Pressed on from too far away. It is taken hold of once the wagon is there. */
+  waitedFor: string | null;
   saying: Pick<Saying, "who" | "text"> | null;
   /** Everything said since the page was opened, a card at a time. */
   said: Pick<Saying, "who" | "text">[];
@@ -250,7 +252,6 @@ export function openProbe(game: unknown, services: Services): void {
     isFast: ride.fast,
     isBraked: ride.braked,
     quest: ride.quests.current?.job.id ?? null,
-    isFalling: (ride as unknown as { temptations: readonly { isFalling: boolean }[] }).temptations.some(({ isFalling }) => isFalling),
     step: ride.quests.current?.step.id ?? null,
     toLight: ride.spots.filter((spot) => !spot.read && spot.position.z < ride.z && !(ride as unknown as { aboard: { oddOne: { spots: readonly unknown[] } | null } }).aboard.oddOne?.spots.includes(spot)).map(({ position }) => justSpot(spotOf(position))),
     year: yearsOf(ride),
@@ -263,6 +264,12 @@ export function openProbe(game: unknown, services: Services): void {
     const { hands, toyHands, machine } = place as unknown as PlaceInsides;
     return (machine?.isHeld ? toyHands : hands) ?? null;
   };
+  /** The rubber is let go anywhere, and is there for the open notebook. */
+  const rubbedOut = ({ id }: Grip): (Spot & { id: string })[] => {
+    if (id !== "rubber" || !(insides.place instanceof Cabin)) return [];
+    const { page } = (insides.place as unknown as { furniture: { book: { page: THREE.Mesh } } }).furniture.book;
+    return [{ id: "notebook", ...justSpot(spotOf(page.getWorldPosition(new THREE.Vector3()))) }];
+  };
   const thingsIn = (hands: Hands): Thing[] =>
     [...(hands as unknown as { states: Map<Grip, unknown> }).states.keys()].filter(({ enabled }) => enabled).map((grip) => ({
       id: grip.id,
@@ -270,7 +277,7 @@ export function openProbe(game: unknown, services: Services): void {
       isLit: hands.breathing.includes(grip),
       ...spotOf(hands.pointOf(grip)),
       way: grip.verb === "pull" ? Array.from({ length: 11 }, (_, i) => hands.pulled(grip) + ((1 - hands.pulled(grip)) * i) / 10).map((t) => justSpot(spotOf(grip.on.localToWorld(grip.path(t).clone())))) : [],
-      goesTo: grip.verb === "carry" ? grip.sockets.filter((socket) => socket.accepts(grip)).map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })) : [],
+      goesTo: grip.verb === "carry" ? grip.sockets.filter((socket) => socket.accepts(grip)).map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })).concat(rubbedOut(grip)) : [],
     }));
 
   openLooks(services, () => insides.place);
@@ -284,6 +291,7 @@ export function openProbe(game: unknown, services: Services): void {
         place: card ? "card" : desktop ? "first screen" : !place || curtain.covers ? "behind the curtain" : place instanceof Cabin ? "room" : "ride",
         ride: place instanceof Ride ? place.chapter.id : null,
         hall: place instanceof Ride ? place.hallIndex : null,
+        isFalling: place instanceof Ride ? (place as unknown as { temptations: readonly { isFalling: boolean }[] }).temptations.some(({ isFalling }) => isFalling) || (place as unknown as { ending: { made?: { giant?: { isPlaying: boolean } } } }).ending.made?.giant?.isPlaying === true : (place as unknown as { falling: object | null } | null)?.falling != null,
         card: card ? (card as unknown as { shown: { card: string } }).shown.card : null,
         things: hands ? thingsIn(hands) : [],
         buttons: place ? buttonsIn(place) : [],
@@ -291,6 +299,7 @@ export function openProbe(game: unknown, services: Services): void {
         wagon: place instanceof Ride ? wagonOf(place) : null,
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,
+        waitedFor: (hands as unknown as { claimed: Grip | null } | null)?.claimed?.id ?? null,
         saying,
         said: [...said],
         mostVoices,

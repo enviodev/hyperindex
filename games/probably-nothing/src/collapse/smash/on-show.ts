@@ -16,7 +16,7 @@ import { SplashLights } from "../../world/splash-lights.ts";
 import type { StyleId } from "../../world/looks.ts";
 import type { RideId } from "../../together/lamp-list.ts";
 import { type Piece, Tunnel } from "../../world/tunnel.ts";
-import { GIANT, type PosedModel } from "./giant.ts";
+import type { PosedModel } from "./posed-model.ts";
 import { PackedAway } from "../packed-away.ts";
 import { EYE, Smash } from "./smash.ts";
 import { type GiantPart, type Place, type Poses, SMASHES, type SmashId } from "./smashes.ts";
@@ -29,11 +29,6 @@ import { TOYS } from "./toys.ts";
 // see. `gallery.html?giant=beside` is all of it at once, next to a hall, and `&shade=1` stands it in front of the sun.
 
 const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Part][]] } = {
-  leg: ["stands", "hangs", "squashed", "toeOut", "toeCurled"],
-  hand: ["flat", "open", "pinches", "points", "thumbUp"],
-  otherHand: ["flat", "open", "pinches", "points", "thumbUp"],
-  roomHand: ["flat", "open", "pinches", "points", "thumbUp"],
-  mendedHand: ["whole", "noThumb", "drawn", "thumbUp"],
   foot: ["stands", "toesUp"],
   rightHand: ["flat", "open", "pinches", "hooks", "scoops", "fist", "pushes"],
   leftHand: ["flat", "open", "pinches", "hooks", "scoops", "fist", "pushes"],
@@ -42,8 +37,9 @@ const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Par
   head: ["over", "low"],
   pigeon: ["stands"],
   ball: ["round"],
-  magnet: ["hangs"],
-  scoop: ["level", "tippedABit", "tippedHalf", "tipped"],
+  magnet: ["hangs", "holds1", "holds2", "holds3", "holds4", "holds5"],
+  cloth: ["hangs"],
+  armShadow: ["lies"],
   eraser: ["whole"],
   crayon: ["whole"],
   removalBox: ["open", "shut", "taped"],
@@ -51,21 +47,17 @@ const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Par
 };
 /** Where each is looked at, from the wagon, and how high the driver looks. */
 const STANDS: Readonly<Record<GiantPart, Place & { eyesAt: number }>> = {
-  leg: { x: 0.2, y: 0, z: 8.9, eyesAt: 1.7 },
-  hand: { x: 0, y: 1.3, z: 5.4, eyesAt: 1.5 },
-  otherHand: { x: 0, y: 1.3, z: 5.4, eyesAt: 1.5 },
-  roomHand: { x: 0, y: 1.6, z: 2.4, eyesAt: 1.6 },
-  mendedHand: { x: 0, y: 1.6, z: 2.4, eyesAt: 1.6 },
   foot: { x: 0.3, y: 0, z: 14, eyesAt: 3 },
-  rightHand: { x: 0, y: 1.9, z: 8, eyesAt: 1.7 },
-  leftHand: { x: 0, y: 1.9, z: 8, eyesAt: 1.7 },
-  rightHandInRoom: { x: 0, y: 1.6, z: 5, eyesAt: 1.6 },
-  leftHandInRoom: { x: 0, y: 1.6, z: 5, eyesAt: 1.6 },
+  rightHand: { x: 0, y: 4.4, z: 9, tilt: 1.35, eyesAt: 1.9 },
+  leftHand: { x: 0, y: 4.4, z: 9, tilt: 1.35, eyesAt: 1.9 },
+  rightHandInRoom: { x: 0, y: 3, z: 5, tilt: 1.35, eyesAt: 1.7 },
+  leftHandInRoom: { x: 0, y: 3, z: 5, tilt: 1.35, eyesAt: 1.7 },
   head: { x: 0, y: 5, z: 26, eyesAt: 5 },
   pigeon: { x: 0, y: 0.2, z: 4.6, eyesAt: 1.6 },
   ball: { x: 0, y: 1.25, z: 4.6, eyesAt: 1.4 },
-  magnet: { x: 0, y: 1, z: 4.8, eyesAt: 1.8 },
-  scoop: { x: 0, y: 2.1, z: 5, eyesAt: 2 },
+  magnet: { x: 0, y: 1.7, z: 4.8, eyesAt: 1.8 },
+  cloth: { x: 0, y: 3.6, z: 8, eyesAt: 2 },
+  armShadow: { x: 0, y: 0, z: 6, eyesAt: 1.4 },
   eraser: { x: 0, y: 1.6, z: 2, eyesAt: 1.6 },
   crayon: { x: 0, y: 1.3, z: 2, eyesAt: 1.6 },
   removalBox: { x: 0, y: 0.8, z: 2.6, eyesAt: 1.2 },
@@ -178,29 +170,30 @@ function keepDrawing(draw: () => void): () => void {
 }
 
 async function showPart({ scene, tunnel, daylight, show }: Stage, part: GiantPart, query: URLSearchParams): Promise<void> {
-  const model = (await { ...GIANT, ...THE_GIANT, ...TOYS }[part]()) as PosedModel<string>;
+  const model = (await { ...THE_GIANT, ...TOYS }[part]()) as PosedModel<string>;
   scene.add(model.object);
-  const { x, y, z, eyesAt } = STANDS[part];
+  const { x, y, z, tilt = 0, eyesAt } = STANDS[part];
   const at = new THREE.Vector3(x, y, HALL.wagonZ - z);
   model.object.position.copy(at);
   const gone = new THREE.Matrix4().makeTranslation(0, -99, 0);
+  const forest = daylight.forestAllRound();
+  forest.object.visible = true;
+  forest.placeAt(HALL.wagonZ, 0);
+  scene.add(forest.object);
   // Nobody ever sees the head but in the open.
-  const forest = part === "head" ? daylight.forestAllRound() : null;
-  if (forest) {
-    forest.object.visible = true;
-    forest.placeAt(HALL.wagonZ, 0);
-    scene.add(forest.object);
+  const isOpen = part === "head";
+  if (isOpen) {
     scene.fog = new THREE.FogExp2(forest.air, 0.028);
     daylight.sunSide = 12;
-    daylight.setOpenings([]);
-  } else daylight.setOpenings([...tunnel.openings, { hall: 3, side: 0, x: 0, y: HOLE.y, z: at.z, width: HOLE.width, height: HOLE.height }]);
-  tunnel.falls = (matrix, piece) => (forest ? gone : ROOF.has(piece) && Math.abs(matrix.elements[14]! - at.z) < HOLE.width / 2 + 0.7 ? gone : matrix);
+  }
+  daylight.setOpenings(isOpen ? [] : [...tunnel.openings, { hall: 3, side: 0, x: 0, y: HOLE.y, z: at.z, width: HOLE.width, height: HOLE.height }]);
+  tunnel.falls = (matrix, piece) => (isOpen ? gone : ROOF.has(piece) && Math.abs(matrix.elements[14]! - at.z) < HOLE.width / 2 + 0.7 ? gone : matrix);
   const [parts, poses, turn, share] = [choice("part", Object.keys(POSES), part), choice("pose", POSES[part], query.get("pose") ?? POSES[part][0]), slider("degrees that it is turned", 360, 5, Number(query.get("turn") ?? 0)), slider("how much of the pose there is", 1, 0.05, Number(query.get("share") ?? 1))];
   const says = controls(parts, poses, turn, share);
   const lookAt = new THREE.Vector3(at.x * 0.5, eyesAt, at.z);
   const redraw = keepDrawing(() => {
     model.blend(POSES[part][0], poses.value, Number(share.value));
-    model.object.rotation.y = THREE.MathUtils.degToRad(Number(turn.value));
+    model.object.rotation.set(tilt, THREE.MathUtils.degToRad(Number(turn.value)), 0, "YXZ");
     let triangles = 0;
     let meshes = 0;
     model.object.traverse((node) => {
@@ -209,7 +202,7 @@ async function showPart({ scene, tunnel, daylight, show }: Stage, part: GiantPar
       triangles += (node.geometry.index ?? node.geometry.getAttribute("position")).count / 3;
     });
     says.value = `${triangles} triangles in ${meshes} draws`;
-    if (forest) scene.fog!.color.copy(forest.air);
+    if (isOpen) scene.fog!.color.copy(forest.air);
     show(lookAt);
   });
   parts.oninput = () => (location.search = `?part=${parts.value}`);
@@ -250,18 +243,19 @@ async function showSmash({ gfx, scene, tunnel, daylight, show, rubOut }: Stage, 
 
 /** Every part of it where it would be on the line, with the wood behind and the halls beside. All of them at their one size, and those of the room at theirs. */
 const BESIDE: readonly { part: keyof typeof THE_GIANT; pose: string; at: readonly [x: number, y: number, z: number]; turn: readonly [tilt: number, turn: number, lean: number] }[] = [
-  { part: "foot", pose: "stands", at: [6.4, -0.3, 14], turn: [0, -0.3, 0] },
-  { part: "rightHand", pose: "open", at: [-7.6, 3.4, 13], turn: [-1.35, 0.25, 0] },
+  { part: "foot", pose: "stands", at: [7.4, 0, 16], turn: [0, -0.25, 0] },
+  { part: "rightHand", pose: "open", at: [-8.6, 5.6, 14], turn: [1.4, 0, 0] },
   { part: "leftHand", pose: "hooks", at: [-0.6, 4.75, 12.6], turn: [0.05, 0.1, 0] },
-  { part: "head", pose: "over", at: [-3, 8.5, 34], turn: [0, 0, 0] },
-  { part: "rightHandInRoom", pose: "pinches", at: [3.6, 1.7, 7], turn: [-0.5, -0.9, 0] },
-  { part: "leftHandInRoom", pose: "drawnThumb", at: [-3.4, 1.6, 6.6], turn: [-1.2, 0.3, 0] },
+  { part: "head", pose: "over", at: [2.6, 5.4, 26], turn: [0, 0, 0] },
+  { part: "rightHandInRoom", pose: "pinches", at: [-14, 2.6, 14], turn: [0.35, 1.35, 0] },
+  { part: "leftHandInRoom", pose: "drawnThumb", at: [14.6, 2.2, 14], turn: [0.35, -1.35, 0] },
 ];
 async function showBeside({ scene, tunnel, daylight, show }: Stage, query: URLSearchParams): Promise<void> {
   const forest = daylight.forestAllRound();
   forest.object.visible = true;
   const from = new THREE.Vector3(0, 1.72, HALL.wagonZ + 6);
-  forest.placeAt(HALL.wagonZ, 0);
+  // The one hall stands on it.
+  forest.placeAt(HALL.wagonZ, -0.35);
   scene.add(forest.object);
   // One hall is left, and nothing else.
   const gone = new THREE.Matrix4().makeTranslation(0, -99, 0);
@@ -271,7 +265,12 @@ async function showBeside({ scene, tunnel, daylight, show }: Stage, query: URLSe
   daylight.sunSide = Number(query.get("sun") ?? 12);
   daylight.shade = Number(query.get("shade") ?? 0);
   scene.fog = new THREE.FogExp2(forest.air, 0.028);
-  scene.environmentIntensity = 0.42;
+  // What is under it can't be seen. The wood itself has no depth, so it is painted first.
+  Object.assign(forest.object, { renderOrder: -2 }).material.depthTest = false;
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(200).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ colorWrite: false }));
+  ground.position.set(0, forest.object.position.y - 0.02, HALL.wagonZ);
+  ground.renderOrder = -1;
+  scene.add(ground);
   await Promise.all(BESIDE.map(async ({ part, pose, at: [x, y, z], turn: [tilt, turn, lean] }) => {
     const model = (await THE_GIANT[part]()) as PosedModel<string>;
     model.pose(pose);
@@ -279,7 +278,7 @@ async function showBeside({ scene, tunnel, daylight, show }: Stage, query: URLSe
     model.object.rotation.set(tilt, turn, lean, "YXZ");
     scene.add(model.object);
   }));
-  keepDrawing(() => (scene.fog!.color.copy(forest.air), show(from.clone().setZ(HALL.wagonZ - 9).setY(3.4), (camera) => {
+  keepDrawing(() => ((scene.fog!.color.copy(forest.air), scene.environmentIntensity = forest.lightOnThings(daylight.shade)), show(from.clone().setZ(HALL.wagonZ - 9).setY(3.4), (camera) => {
     camera.position.copy(from).setY(3);
     camera.lookAt(0.5, 4.6, HALL.wagonZ - 14);
   })))();
@@ -300,7 +299,7 @@ async function showPacking({ gfx, scene, daylight, show, rubOut }: Stage, query:
   lamp.position.set(0.22, IN_THE_ROOM - 0.2, eyesAt);
   lamp.target = duck;
   scene.add(room, lamp);
-  const packed = await PackedAway.load({ scene, audio: new GameAudio(new AudioContext()), gfx, ceiling: above, lamp: new THREE.Object3D(), duck, walls: [room], shutHoles: () => daylight.setOpenings([]), carried: [], eyesAt });
+  const packed = await PackedAway.load({ scene, audio: new GameAudio(new AudioContext()), gfx, ceiling: above, lamp: new THREE.Object3D(), duck, walls: [room], forest: daylight.forestAllRound(), shutHoles: () => daylight.setOpenings([]), carried: [], eyesAt });
   const time = slider("seconds", SMASHES.words!.over, 0.05, Number(query.get("at") ?? 0));
   const says = controls(time);
   const { camera } = gfx;

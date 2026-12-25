@@ -2,7 +2,7 @@ import type { ChapterId } from "../../shared/chapters.ts";
 import type { TargetKind } from "../../shared/types.ts";
 
 /**
- * Whoever built all this has overheard the grown-ups, and wrote down what their words mean.
+ * What the difficult words mean, in crayon.
  * Everything here is true. The spelling is their own.
  */
 export interface Note {
@@ -70,9 +70,6 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
 };
 
-/** Stands beside the empty box at the end of the line. */
-export const EMPTY_BOX_NOTE: Note = { title: "PERMISSIONLESS", text: "This box is empty. Anybody may go first.", color: "yellow" };
-
 /** Stuck on things in the room. Keyed by what they are stuck to. */
 export const ROOM_NOTES: Record<string, Note> = {
   notebook: { title: "BLOCKCHAIN", text: "Everybody has the same copy. You can't rub things out. Try!", color: "yellow" },
@@ -82,7 +79,7 @@ export const ROOM_NOTES: Record<string, Note> = {
   spike: { title: "NOTIFICATION", text: "Somebody is asking you something.", color: "yellow" },
   send: { title: "SIGNING", text: "Pressing it means YES. So look first.", color: "pink" },
   board: { title: "EXPLOIT", text: "Somebody found a hole in the rules and climbed through. I'm not allowed to do that.", color: "yellow" },
-  tin: { title: "KEYS", text: "Mum keeps the keys in here. Don't lose the tin.", color: "blue" },
+  tin: { title: "KEYS", text: "The keys are in here. Don't lose the tin.", color: "blue" },
 };
 
 /** What each kind of thing on the shelves is. */

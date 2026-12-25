@@ -13,6 +13,8 @@ const SHARPNESS = 0.6;
 /** Metres: how much of the line counts for that, behind and ahead, and how often it is looked up. */
 const [BEHIND, AHEAD, LOOKS_EVERY] = [12, 58, 2];
 
+const UNDER_TREES = { light: 0.42, shaded: 0.45 };
+
 /** Everything by the way that somebody looks, so nothing in it has an edge. There are no more reads of a picture than a window has. */
 const FRAGMENT = /* glsl */ `
 ${LAYER_OF_THE_WOOD}
@@ -108,10 +110,10 @@ export class ForestAllRound {
       this.object.material.uniformsNeedUpdate = true;
     };
   }
-  /** 0 to 1: how much light there is under these trees at this hour. A sunny afternoon has all of it, and a moon a fifth. */
-  get brightness(): number {
+  /** For `scene.environmentIntensity` once there are no halls: a sunny afternoon has all of it, a moon a fifth, and less wherever something enormous stands before it (`shade`, 0 to 1). */
+  lightOnThings(shade: number): number {
     const { r, g, b } = this.air;
-    return clamp((0.3 * r + 0.6 * g + 0.1 * b) / 0.6, 0.2, 1);
+    return UNDER_TREES.light * clamp((0.3 * r + 0.6 * g + 0.1 * b) / 0.6, 0.2, 1) * (1 - UNDER_TREES.shaded * shade);
   }
   /** Round whatever stands at `z` on the line. Its origin is on the ground, which is level, under the lowest of the rails and `above` metres further down. */
   placeAt(z: number, above: number): void {

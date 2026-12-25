@@ -101,7 +101,7 @@ function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   );
 }
 
-/** Where the edges of a block catch the light, its paint is paler. Children use the good brush for that. */
+/** Where the edges of a block catch the light, its paint is paler. It is done with the good brush. */
 export const PALE_EDGES = /* glsl */ `
 vec3 paleEdge(vec3 color, vec3 box, vec3 halfSize, float width) {
   vec3 side = max(halfSize - abs(box), 0.0);
@@ -623,7 +623,7 @@ function sticker(peeled: boolean): THREE.BufferGeometry {
   geometry.computeVertexNormals();
   return geometry;
 }
-/** A sheet of paper with a tunnel cut out of it, as a child sees hills, waves, teeth and clouds. */
+/** A sheet of paper with a tunnel cut out of it, the simplest shapes there are for hills, waves, teeth and clouds. */
 function paperSheet(kind: number): THREE.BufferGeometry {
   const waves = [(a: number) => Math.abs(Math.sin(a * 11)) * 0.3, (a: number) => Math.sin(a * 5) * 0.2, (a: number) => Math.asin(Math.sin(a * 26)) * 0.08, (a: number) => Math.abs(Math.sin(a * 7 + 1)) * 0.36];
   const shape = new THREE.Shape().moveTo(-6, -0.1).lineTo(-6, 5.6).lineTo(6, 5.6).lineTo(6, -0.1);
@@ -930,7 +930,7 @@ export interface StickyNote {
 const NOTE_PAPER: Record<StickyNote["color"], string> = { yellow: "#ffe27a", pink: "#ffb3bd", blue: "#a9d8f5", green: "#c3e88f" };
 export const NOTE_SIZE = 1.45;
 /**
- * A note in a child's handwriting, NOTE_SIZE metres wide, that faces +z. Its glue is along the top,
+ * A note in crayon, NOTE_SIZE metres wide, that faces +z. Its glue is along the top,
  * at y = 0, and its lower corners have started to curl.
  */
 export function stickyNote({ title, text, color }: StickyNote): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> {

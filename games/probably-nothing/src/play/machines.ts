@@ -9,7 +9,7 @@ export { MarbleTower } from "./machines/marble-tower.ts";
 export { Scales } from "./machines/scales.ts";
 export { ShapeSorter } from "./machines/shape-sorter.ts";
 export { PictureStamp } from "./machines/picture-stamp.ts";
-export { NextBox, type NextBoxParts } from "./machines/next-box.ts";
+export { boxAt, BOXES, HANGS_BY, NextBox, type NextBoxParts, PLAYERS_BOX, pushedAt } from "./machines/next-box.ts";
 export { Tray, TRAY } from "./machines/tray.ts";
 export { PullAlongDuck } from "./machines/pull-along-duck.ts";
 export { RolyPoly } from "./machines/roly-poly.ts";

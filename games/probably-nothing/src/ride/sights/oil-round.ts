@@ -33,7 +33,7 @@ export const oilRound = scene({
     fan.rotation.z = -time * 7;
     lay(cable, [0, 0, 0]);
     const rig: Person = { x: side * 0.76, z: 0.22, size: 1.45, turn: -side * 1.2, looks: side * 0.3, tilt: pours * 0.07, nods: 0.08, color: COATS.yellow, arms: [{ fore: 1.5, out: side > 0 ? 0.1 : -0.3 }, { fore: 1.5, out: side > 0 ? -0.3 : 0.1 }] };
-    stage.person(rig, "rig");
+    stage.person(rig, "miner");
     stage.pin(oil, rig, [0, 0.45, 0.36], { tilt: pours * 0.55, size: 0.95 });
     const falls = (part * 2.2) % 1;
     lay(drop, [-side * 0.12, 0.74 - falls ** 2 * 0.2, 0.12], {}, pours > 0.9 ? 1.2 : 0);

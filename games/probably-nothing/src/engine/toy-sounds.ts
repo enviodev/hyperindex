@@ -347,37 +347,3 @@ export function tape(rate: number): Float32Array<ArrayBuffer> {
   const film: Mode[] = [[540, 0.02, 0.6], [1020, 0.016, 1], [1870, 0.01, 0.8], [3300, 0.006, 0.4]];
   return sound.through(push, film).finish(0.75, 0.05);
 }
-
-/** A toy lorry in reverse. Its battery is nearly empty, so it goes flat towards the end. */
-export function beep(rate: number): Float32Array<ArrayBuffer> {
-  let phase = 0;
-  return new Sound(rate, 0.62, "beep")
-    .add((t) => {
-      phase += (2 * Math.PI * 880 * (1 - 0.03 * smoothstep(0.2, 0.6, t))) / rate;
-      return smoothstep(0, 0.02, t) * (1 - smoothstep(0.42, 0.6, t)) * (Math.sin(phase) + 0.22 * Math.sin(phase * 3) + 0.08 * Math.sin(phase * 5));
-    })
-    .finish(0.7);
-}
-
-/** What the child hums behind the blanket, in steps of a scale from E, and the seconds of each. Null is a breath. */
-const HUMMED = { steps: [4, 4, 5, 7, null, 7, 5, 4, 2], seconds: 0.42, from: 330 } as const;
-/** Half of a tune, from the other side of a wall: only the lowest of it gets through, and the wall rings a little. */
-export function humThroughWall(rate: number): Float32Array<ArrayBuffer> {
-  const { steps, seconds, from } = HUMMED;
-  const sound = new Sound(rate, steps.length * seconds + 0.35, "hum through a wall");
-  const air = breath(sound, 520, 0.8);
-  let [phase, hertz, loud] = [0, from * 2 ** (steps[0]! / 12), 0];
-  return sound
-    .add((t) => {
-      const note = Math.floor(t / seconds);
-      const step = steps[note];
-      const isSung = step !== null && step !== undefined;
-      if (isSung) hertz += (from * 2 ** (step / 12) - hertz) * (1 - Math.exp(-1 / (0.035 * rate)));
-      // Each note begins with a little less, the way a mouth does that stays shut.
-      const wanted = isSung ? 0.72 + 0.28 * smoothstep(0, 0.12, t - note * seconds) : 0;
-      loud += (wanted - loud) * (1 - Math.exp(-1 / (0.05 * rate)));
-      phase += (2 * Math.PI * hertz * (1 + 0.011 * Math.sin(2 * Math.PI * 5.2 * t))) / rate;
-      return loud * (Math.sin(phase) + 0.2 * Math.sin(phase * 2 + 0.4) + 0.05 * Math.sin(phase * 3) + air() * 0.12);
-    })
-    .finish(0.6, 0.2);
-}

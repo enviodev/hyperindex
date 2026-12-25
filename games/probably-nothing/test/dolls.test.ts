@@ -22,7 +22,7 @@ async function along(look: RideId) {
 
 /** The scenes in the order of their halls, and in each the dolls, by what is on them. A dash is somebody with nothing but a coat. */
 const WHO_WEARS_WHAT: Record<RideId, string> = {
-  genesis: "3 -, 5 headlamp, 7, 27",
+  genesis: "3 -, 5 minersHelmet, 7, 27",
   dao: "3 - -, 8, 14 whiteHat, 21, 23 -, 23, 34 whiteHat -",
   kitties: "2 catCap, 15 -, 38 catCap",
   defi: "3 strawHat, 20, 35 nightcap nightcap, 40 -, 42",

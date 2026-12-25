@@ -35,9 +35,9 @@ class Cats extends Temptation {
     const { ride, box, broughtDown, rider, hook } = this;
     box.standBefore(ride.z);
     if (!broughtDown) return;
-    const { object, carries } = broughtDown.partOf("leg");
+    const { object, carries } = broughtDown.partOf("foot");
     object.updateMatrixWorld();
-    rider.show(broughtDown.momentAt(since), ride.z, object.matrixWorld, carries.getWorldPosition(hook));
+    rider.show(broughtDown.momentAt(since), ride.z, carries.getWorldPosition(hook));
   }
   override dispose(): void {
     super.dispose();

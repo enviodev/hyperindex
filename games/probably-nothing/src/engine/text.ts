@@ -5,7 +5,7 @@ export const FONTS = {
   sign: `"Barlow Condensed", "Arial Narrow", sans-serif`,
   typed: `"Courier Prime", "Courier New", monospace`,
   screen: `"IBM Plex Mono", Menlo, monospace`,
-  /** The child's. */
+  /** Crayon, for whatever is written by hand. */
   hand: `"Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive`,
 };
 

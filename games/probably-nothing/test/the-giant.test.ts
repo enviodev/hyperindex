@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type GiantPoses, IN_ROOM, SHADE, shadeAt, THE_GIANT } from "../src/collapse/smash/the-giant.ts";
-import type { PosedModel } from "../src/collapse/smash/giant.ts";
+import type { PosedModel } from "../src/collapse/smash/posed-model.ts";
 import { daylightUniforms } from "../src/world/daylight.ts";
 import { ForestAllRound } from "../src/world/forest-all-round.ts";
 import { line } from "../src/world/line.ts";
@@ -39,8 +39,8 @@ test("every part is as large as the rest of the body in each of its poses", asyn
     {
       "foot stands": "x -1.6 to 1.7, y -0.1 to 3.0, z -1.6 to 5.6",
       "foot toesUp": "x -1.6 to 1.7, y -0.1 to 3.0, z -1.6 to 5.5",
-      "head low": "x -2.9 to 4.9, y 2.5 to 6.4, z -2.5 to 4.1",
-      "head over": "x -3.3 to 4.9, y 2.5 to 7.6, z -2.9 to 2.8",
+      "head low": "x -2.9 to 5.0, y 2.5 to 6.3, z -2.5 to 4.1",
+      "head over": "x -3.3 to 5.0, y 2.5 to 7.4, z -2.9 to 2.8",
       "leftHand fist": "x -1.9 to 1.8, y -2.4 to 0.9, z 0.0 to 2.8",
       "leftHand flat": "x -2.6 to 1.8, y -1.1 to 0.9, z 0.0 to 5.1",
       "leftHand hooks": "x -2.2 to 2.0, y -1.7 to 1.1, z 0.0 to 4.6",

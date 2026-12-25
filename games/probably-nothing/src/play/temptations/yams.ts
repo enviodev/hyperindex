@@ -8,8 +8,8 @@ import { YamButton } from "../machines/yam-button.ts";
 import { Temptation } from "./temptation.ts";
 
 const STANDS = { hall: FORKS.yams.hall, into: 8, side: 1, x: 1.62 } as const;
-/** From the middle of the sandwich. */
-const BESIDE_LUNCH = new THREE.Vector3(-0.8, 0.06, 0.1);
+/** From the bottom of the sandwich. */
+const ON_LUNCH = new THREE.Vector3(0, 0.42, 0.02);
 
 /** A button with which everybody gets more yams, and nobody gets more lunch. */
 class Yams extends Temptation {
@@ -36,9 +36,9 @@ class Yams extends Temptation {
     const { ride, button, broughtDown, oneMore } = this;
     button.standBefore(ride.z);
     if (!broughtDown) return;
-    const { object, carries } = broughtDown.partOf("scoop");
+    const { object } = broughtDown.partOf("rightHand");
     object.updateMatrixWorld();
-    oneMore.show(broughtDown.momentAt(since), carries.matrixWorld, button.lunchAt.add(BESIDE_LUNCH));
+    oneMore.show(broughtDown.momentAt(since), object.matrixWorld, button.lunchAt.add(ON_LUNCH));
   }
   override dispose(): void {
     super.dispose();

@@ -1,6 +1,6 @@
 import { Sheet, type Color, type Point } from "./wax.ts";
 
-// Whatever turns up in more than one drawing, the way the same child draws it every time. What matters is drawn biggest.
+// Whatever turns up in more than one drawing, drawn the same way every time. What matters is drawn biggest.
 // Only people, animals and robots have a face, as in the world.
 
 export type Mood = "pleased" | "worried" | "asleep" | "oh" | "smug" | "proud";
@@ -92,7 +92,7 @@ export function person(sheet: Sheet, x: number, foot: number, size: number, { to
   face(sheet, x, y(0.8), head * 0.85, mood);
 }
 
-/** Whoever takes things, as every child draws them: a striped jumper, something over the eyes and a woolly hat. */
+/** Whoever takes things, as in every picture book: a striped jumper, something over the eyes and a woolly hat. */
 export function burglar(sheet: Sheet, x: number, foot: number, size: number, { hat = "blue" as Color, hasMask = true, mood = "smug" as Mood, arms, legs }: { hat?: Color; hasMask?: boolean; mood?: Mood; arms: readonly Point[]; legs: number }): void {
   const y = (up: number) => foot - size * up;
   person(sheet, x, foot, size, { top: "white", hair: null, mood, arms, legs });

@@ -20,7 +20,7 @@ export interface DayTaken {
 
 /** A hall has eight places for things. */
 const MOST_THINGS = 8;
-/** Amounts too small for a child to read, sent mostly to be noticed. */
+/** Amounts too small to read, sent mostly to be noticed. */
 const DUST = /\de-\d+ /;
 /** The first block with a base fee, and the first after which half full is ordinary. */
 const LONDON = "2021-08-06";

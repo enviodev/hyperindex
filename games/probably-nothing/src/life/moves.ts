@@ -2,7 +2,7 @@ import { approach, smoothstep } from "../engine/math.ts";
 import { LANES, PACES, type Beat, type Facing, type KindData, type Pace, type PropId, type Work } from "./kinds.ts";
 
 // How a toy moves, and when it stops to let a train by. Everything is in line space, where the wagon
-// goes along -z, and nothing here draws. Everybody moves the way a child walks a toy over a carpet.
+// goes along -z, and nothing here draws. Everybody moves the way a toy is walked over a carpet.
 
 const HOPS_A_SECOND = 2.6;
 const HOP_HEIGHT = 0.09;

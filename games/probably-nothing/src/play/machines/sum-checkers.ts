@@ -37,8 +37,8 @@ const FISH_PRICE: Notice = { ...PRICE, lines: [{ text: "FISH", size: 150 }] };
 const WHEN = { hiccup: 0.9, allHiccup: 1.45, fish: 2.05, allFish: 2.95, everySign: 3.4 } as const;
 /** Seconds in which everything lies down, and how long it bounces. */
 const DOWN = { seconds: 0.5, bounces: 0.34 } as const;
-/** One that wasn't swapped for a cheaper one in time. It gets off before it all lies down, and stands on the line, from the wagon. */
-const LEFT_OVER = { at: new THREE.Vector3(-0.42, 0.12, -4.6), size: 7, leaves: TRICK.falls - 0.15, seconds: 0.75, hop: 0.9 } as const;
+/** One that wasn't swapped for a cheaper one in time. It gets off while everything still stands, and coughs in the middle of the line. */
+const LEFT_OVER = { at: new THREE.Vector3(-0.3, 0.12, -4.8), size: 7, leaves: 6.2, seconds: 0.75, hop: 0.9 } as const;
 /** Seconds between two hops when everybody does as they like, and when nearly everybody does the same. */
 const HOP = { own: 1.3, together: 0.62 };
 const HIC = 0.32;

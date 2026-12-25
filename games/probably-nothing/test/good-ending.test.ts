@@ -1,127 +1,107 @@
-// The end of all of it: everything comes down but one thing, as often as anybody likes, and it is over when they say so.
+// The end of all of it: something enormous comes to see whether the row of boxes stands, and it does.
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Grip } from "../src/play/hands.ts";
-import { PEOPLE } from "../src/ride/den-people.ts";
-import { goOf, shotAt } from "../src/ride/good-ending/film.ts";
-import { KnockItDown } from "../src/ride/good-ending/knock-it-down.ts";
-import { BLOCK, BLOCKS, placeBlock, TOWERS } from "../src/ride/good-ending/nine-towers.ts";
-import { TorchGoesOver } from "../src/ride/good-ending/torch-goes-over.ts";
+import { boxAt, BOXES, NextBox, PLAYERS_BOX, pushedAt } from "../src/play/machines.ts";
+import type { MachineSounds } from "../src/play/machines/machine.ts";
+import { FRIENDS } from "../src/ride/den-people.ts";
+import { GiantVisit } from "../src/ride/good-ending/giant-visit.ts";
+import { ASKS_AT, GONE_AT, momentAt, STANDS_AT } from "../src/ride/good-ending/visit-film.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { MORNING } from "../src/story/script.ts";
 import { paperOnly } from "./paper-only.ts";
 
+vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), place: async () => new THREE.Group() }));
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 const DT = 1 / 10;
-/** Where a wagon has its driver, in the metres of the den. */
-const EYE = new THREE.Vector3(0, 1.72, -13.45);
+const silent = new Proxy({}, { get: () => () => {} });
+const every = (from: number, to: number, step = 0.05) => Array.from({ length: Math.round((to - from) / step) + 1 }, (_, i) => from + i * step);
 
-test("in every go all nine stand, then none does, and no block comes near whoever watches or whoever built it", () => {
-  const thrown = (at: number) => ({ at, from: new THREE.Matrix4().makeTranslation(0, 1.2, -17) });
-  const at = new THREE.Vector3();
-  const seen = [1, 2, 3, 4].map((number) => {
-    const go = goOf(number);
-    const placed = (now: number) => BLOCKS.map((block) => at.setFromMatrixPosition(placeBlock(block, now, thrown(go.opens), go.knocks[block.tower]!, new THREE.Matrix4())).clone());
-    const standing = (now: number) => new Set(placed(now).flatMap((place, i) => (place.distanceTo(BLOCKS[i]!.stands) < 0.01 ? [BLOCKS[i]!.tower] : []))).size;
-    let [nearestEye, nearestChild] = [Infinity, Infinity];
-    for (let now = go.standsAgain; now < go.ends; now += 1 / 30) {
-      const { x, z } = shotAt(go, now);
-      for (const place of placed(now)) {
-        nearestEye = Math.min(nearestEye, place.distanceTo(EYE));
-        nearestChild = Math.min(nearestChild, Math.hypot(place.x - x, place.z - z));
-      }
-    }
-    return { before: standing(go.standsAgain), after: standing(go.stands), isClearOfEye: nearestEye > 2, isClearOfChild: nearestChild > 0.4 };
+test("nothing in the picture jumps, the finger waits, no box goes through the next, and the row stands in the end", () => {
+  const numbers = (now: number) => {
+    const { near, shade, lid, holds, fingers, head, aside, crooked, lampsUp, leans } = momentAt(now);
+    return [near, shade, lid, holds, ...fingers, head, aside, crooked * 5, lampsUp, leans(0) / 26, leans(8) / 26];
+  };
+  const jumps = every(-1, GONE_AT).filter((now) => numbers(now).some((value, i) => Math.abs(value - numbers(now - 0.05)[i]!) > 0.12));
+  const through = every(ASKS_AT, STANDS_AT).filter((now) => every(0, 7, 1).some((along) => momentAt(now).leans(along) - momentAt(now).leans(along + 1) < -26));
+  const [asks, most, stands, gone] = [ASKS_AT, 30, STANDS_AT, GONE_AT].map((now) => {
+    const { hand, tenth, head, shade, holds, leans } = momentAt(now!);
+    return { finger: hand.to, tenth, sees: head * (1 - momentAt(now!).aside), shade, holds, leans: Math.round(leans(0)) };
   });
-  expect(seen).toEqual(seen.map(() => ({ before: 9, after: 0, isClearOfEye: true, isClearOfChild: true })));
+  expect({ jumps, through, asks, most, stands, gone }).toEqual({
+    jumps: [],
+    through: [],
+    asks: { finger: "beside", tenth: "nowhere", sees: 1, shade: 1, holds: 1, leans: 0 },
+    most: { finger: "beside", tenth: "nowhere", sees: 1, shade: 1, holds: 1, leans: 26 },
+    stands: { finger: "beside", tenth: "nowhere", sees: 1, shade: 1, holds: 1, leans: 0 },
+    gone: { finger: "away", tenth: "stands", sees: 0, shade: 0, holds: 0, leans: 0 },
+  });
 });
 
-test("nobody sits where a tower is going to stand", () => {
-  const tooNear = PEOPLE.flatMap(({ at: [x, , z] }, i) => TOWERS.filter(([tx, tz]) => Math.hypot(tx - x, tz - z) < BLOCK + 0.3).map((tower) => [i, tower]));
-  expect(tooNear).toEqual([]);
+test("nobody sits in the row of boxes, and there is room for one more", () => {
+  const row = every(0, BOXES, 1).map((i) => boxAt(i).x + 1.9);
+  expect({ inTheRow: FRIENDS.filter(({ at: [x, , z] }) => Math.abs(z + 20) < 0.6 && row.some((box) => Math.abs(box - x) < 0.7)), boxes: BOXES, last: PLAYERS_BOX, pushed: pushedAt(0).x > 0.3 }).toEqual({ inTheRow: [], boxes: 9, last: 8, pushed: true });
 });
 
 interface Player {
-  /** Seconds after the ball begins to wait that they let go of it, one for each go. */
-  letsGo?: readonly number[];
-  lever?: number;
+  /** Seconds after the finger begins to wait that they hold the lamp on the row. */
+  shinesAfter?: number;
+  /** Seconds at which they pull the lever. */
+  levers?: readonly number[];
   reducedMotion?: boolean;
 }
-/** What somebody hears and does, until it is over. */
-async function played({ letsGo = [], lever = Infinity, reducedMotion = false }: Player) {
-  const smash = await KnockItDown.load(["tin"]);
+/** What somebody hears and does, until it has gone. */
+async function played({ shinesAfter = Infinity, levers = [], reducedMotion = false }: Player) {
+  const row = new NextBox(silent as MachineSounds, await NextBox.make());
+  row.group.position.set(1.9, 0, -20);
+  const visit = await GiantVisit.load();
   const said: string[] = [];
-  const grips: Grip[] = [];
-  const row = new THREE.Group();
-  const audio = new Proxy({}, { get: () => () => {} });
-  let mostLean = 0;
-  const talk = { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) };
-  const ride = { scene: new THREE.Scene(), hands: { add: (grip: Grip) => grips.push(grip), breathing: [] as Grip[] }, onLever: null as (() => void) | null, glanceAt: null, services: { audio, talk, input: { justPressed: () => false }, gfx: { reducedMotion, fadeTo: async () => {} } } };
-  smash.addTo(ride as unknown as Ride, 0, { row, aside: () => {}, duck: new THREE.Group(), leaves: () => {} });
-  let isOver = false;
-  void smash.play(ride as unknown as Ride, true).then(() => (isOver = true));
-  const [ball] = grips as [Extract<Grip, { verb: "press" }>];
-  let [seconds, goes, waited] = [0, 0, 0];
-  for (; !isOver && seconds < 300; seconds += DT) {
-    for (let i = 0; i < 6; i++) await Promise.resolve();
-    if (seconds >= lever) ride.onLever?.();
-    waited = ball.enabled ? waited + DT : 0;
-    if (ball.enabled && waited >= (letsGo[goes] ?? Infinity)) {
-      ball.onPress();
-      goes++;
-    }
-    smash.update(ride as unknown as Ride, DT);
-    mostLean = Math.max(mostLean, Math.abs(row.rotation.z));
+  const steps: number[] = [];
+  const audio = new Proxy({}, { get: (_, sound) => (sound === "giantStep" ? (near: number) => steps.push(near) : () => {}) });
+  const aim = { x: 0, y: 0 };
+  const [body, duck] = [new THREE.Group(), new THREE.Group()];
+  const perch = new THREE.Object3D();
+  const ride = {
+    scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, 16 / 9), duck: { object: duck },
+    cart: { lights: () => (aim.x ? 1 : 0), wagon: { body, anchors: { perch }, gm9: { group: new THREE.Group() } } },
+    services: { audio, talk: { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) }, input: { aim }, gfx: { reducedMotion, fadeTo: async () => {} } },
+  } as unknown as Ride;
+  visit.addTo(ride, 0, row);
+  let [stoodAt, waited, mostLean, isOver, seconds] = [-1, 0, 0, false, 0];
+  visit.onStands = () => (stoodAt = visit.now);
+  void visit.play(ride).then(() => (isOver = true));
+  let [duckLow, duckHigh] = [0, 0];
+  const boxes = () => row.group.children.filter(({ rotation }) => rotation.z !== 0).map(({ rotation }) => rotation.z);
+  const pulls = [...levers];
+  for (; !isOver && seconds < 200; seconds += DT) {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    if (seconds >= (pulls[0] ?? Infinity)) (pulls.shift(), void visit.skip(ride));
+    waited = visit.now === ASKS_AT ? waited + DT : waited;
+    if (waited >= shinesAfter) aim.x = 0.5;
+    visit.update(ride, DT);
+    row.update(DT);
+    [duckLow, duckHigh] = [Math.min(duckLow, duck.position.y), Math.max(duckHigh, duck.position.y)];
+    mostLean = Math.max(mostLean, ...boxes());
   }
-  smash.dispose();
-  return { said, goes, seconds: Math.round(seconds), hasLeant: mostLean > 0.05, stands: row.rotation.z === 0 };
+  const sizes = new Set<number>();
+  for (const part of ride.scene.children) part.updateMatrixWorld(true);
+  ride.scene.traverse((object) => /1$|wrist|hand|head/.test(object.name) && sizes.add(Math.round(object.getWorldScale(new THREE.Vector3()).x * 100) / 100));
+  const { visible, position } = row.tenth;
+  visit.dispose();
+  row.dispose();
+  return { said, steps: steps.length, seconds: Math.round(seconds), leant: Math.round(THREE.MathUtils.radToDeg(mostLean)), stands: boxes().length === 0, tenth: visible && Math.abs(position.x - boxAt(BOXES).x) < 0.001, hasBeenSaved: stoodAt >= STANDS_AT, sizes: [...sizes], duckBobs: Number.isNaN(duckLow) ? NaN : Math.round((duckHigh - duckLow) * 1000) };
 }
-const [wait, sock, little, ball, again] = (["wait", "sock", "little", "ball", "again"] as const).map((id) => MORNING.smash[id][0]![1]) as [string, string, string, string, string];
-const FIRST = [wait, sock, little, ball, again];
+const [nothing, lamp] = [MORNING.itsNothing[0]![1], MORNING.lampOnBoxes[0]![1]];
+const ends = { leant: 26, stands: true, tenth: true, hasBeenSaved: true, sizes: [1], duckBobs: 14 };
 
-test("it comes down as often as somebody lets go of the ball, the row of boxes stands up again each time, and doing nothing or pulling the lever ends it", async () => {
-  const [never, once, twice, atOnce, inTheMiddle, still] = [await played({}), await played({ letsGo: [1] }), await played({ letsGo: [1, 1] }), await played({ lever: 0 }), await played({ lever: 9 }), await played({ letsGo: [1], reducedMotion: true })];
-  expect({ never, once, twice, atOnce, inTheMiddle, still }).toEqual({
-    never: { said: FIRST, goes: 0, seconds: 35, hasLeant: true, stands: true },
-    once: { said: FIRST, goes: 1, seconds: 42, hasLeant: true, stands: true },
-    twice: { said: [...FIRST, again], goes: 2, seconds: 58, hasLeant: true, stands: true },
-    atOnce: { said: [wait], goes: 0, seconds: 0, hasLeant: false, stands: true },
-    inTheMiddle: { said: [wait, sock, little], goes: 0, seconds: 9, hasLeant: false, stands: true },
-    still: { said: FIRST, goes: 1, seconds: 21, hasLeant: false, stands: true },
+test("it pushes the row, which stays up, and adds a box: with a lamp on the row, without one, by the lever, and in still pictures", async () => {
+  const [shone, waited, once, twice, still] = [await played({ shinesAfter: 1 }), await played({}), await played({ shinesAfter: 1, levers: [3] }), await played({ levers: [3, 6] }), await played({ shinesAfter: 1, reducedMotion: true })];
+  expect({ shone, waited, once, twice, still }).toEqual({
+    shone: { said: [nothing], steps: 7, seconds: 57, ...ends },
+    waited: { said: [nothing, lamp], steps: 7, seconds: 69, ...ends },
+    once: { said: [], steps: 4, seconds: 32, ...ends, duckBobs: 8 },
+    twice: { said: [], steps: 1, seconds: 6, ...ends, leant: 0, duckBobs: 8 },
+    still: { said: [nothing], steps: 3, seconds: 20, ...ends, duckBobs: 0 },
   });
-}, 240_000);
-
-/** What is said once a hand is held out, and whether the light is in it by then. */
-async function handedOver({ gives, lever = Infinity }: { gives: boolean; lever?: number }) {
-  vi.useFakeTimers();
-  const torch = await TorchGoesOver.load(false);
-  const said: string[] = [];
-  const grips: Extract<Grip, { verb: "press" }>[] = [];
-  let share = 0;
-  const cart = { aimsAt: null, handTo: (_: THREE.Object3D, part: number) => void (share = part), wagon: { body: new THREE.Group(), lamp: new THREE.Group() } };
-  const talk = { hush: () => {}, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) };
-  const audio = new Proxy({}, { get: () => () => {} });
-  const ride = { scene: new THREE.Scene(), cart, hands: { add: (grip: (typeof grips)[number]) => grips.push(grip), breathing: [] as Grip[] }, onLever: null as (() => void) | null, glanceAt: null, services: { audio, talk } };
-  torch.addTo(ride as unknown as Ride, 0);
-  let [isOver, seconds] = [false, 0];
-  void torch.play(ride as unknown as Ride).then(() => (isOver = true));
-  for (; !isOver && seconds < 100; seconds += DT) {
-    if (seconds >= lever) ride.onLever?.();
-    if (gives && grips[0]!.enabled) grips[0]!.onPress();
-    torch.update(ride as unknown as Ride, DT);
-    await vi.advanceTimersByTimeAsync(DT * 1000);
-  }
-  torch.dispose();
-  vi.useRealTimers();
-  return { said, share, seconds: Math.round(seconds), isLeftAlone: ride.onLever === null && ride.hands.breathing.length === 0 && !grips[0]!.enabled };
-}
-test("somebody tall takes the torch, or has one on their phone, and the last words are the same", async () => {
-  const text = (id: keyof typeof MORNING.torch) => MORNING.torch[id].map(([, line]) => line);
-  expect({ given: await handedOver({ gives: true }), kept: await handedOver({ gives: false }), lever: await handedOver({ gives: false, lever: 4 }) }).toEqual({
-    given: { said: [...text("came"), ...text("duck"), ...text("last")], share: 1, seconds: 7, isLeftAlone: true },
-    kept: { said: [...text("came"), ...text("keep"), ...text("last")], share: 0, seconds: 13, isLeftAlone: true },
-    lever: { said: [...text("came")], share: 0, seconds: 4, isLeftAlone: true },
-  });
-});
+}, 120_000);

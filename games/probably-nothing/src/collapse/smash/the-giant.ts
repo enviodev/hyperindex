@@ -4,7 +4,7 @@ import { daylightUniforms } from "../../world/daylight.ts";
 import { litByHalls } from "../../world/hall-light.ts";
 import { LINE_GLSL } from "../../world/line.ts";
 import { patch } from "../../world/toys.ts";
-import { type Bend, PosedModel } from "./giant.ts";
+import { type Bend, PosedModel } from "./posed-model.ts";
 import { barkAt, egg, grown, joined, limb, littleTree, NAIL, nailShape, type Part, skinOf, type Skin, type Triple, tuft } from "./giant-shapes.ts";
 
 // The giant, in parts. All of them belong to one body of 45 metres, in metres of the line, so a hall comes up to its
@@ -347,6 +347,9 @@ async function head(): Promise<PosedModel<GiantPoses["head"]>> {
     const mesh = new THREE.Mesh(shape, material);
     // Before the wood that is behind it, and after the wall that hides most of it.
     mesh.renderOrder = 6;
+    // Its shader follows the line by itself.
+    mesh.userData["unbent"] = true;
+    mesh.frustumCulled = false;
     (i === 0 ? object : neck).add(mesh);
   }
   object.add(neck);

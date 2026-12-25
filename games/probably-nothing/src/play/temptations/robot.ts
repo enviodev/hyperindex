@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FORKS } from "../../collapse/forks.ts";
-import { approach, clamp, lerp, smoothstep } from "../../engine/math.ts";
+import { SMASHES } from "../../collapse/smash/smashes.ts";
+import { approach, clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { posed } from "../../life/bodies.ts";
 import type { Ride } from "../../ride/ride.ts";
@@ -19,10 +20,14 @@ const CLEARS = 1.45;
 /** Where the track goes away from, how fast, and how much of it there is: the end has to be seen to come. The last metres of the way are up into the pipe. */
 const RAILS_FROM = 1.98;
 const REELS = { ahead: 1.2, metresPerSecond: 34, metres: 26, rises: 4.5 };
-/** Up it goes with him, and once he has let go of it, down. */
-const FLAPS = { up: 1.2, falls: 9.62, lands: 10.05 } as const;
+/** Radians. Up it goes with him, and then to the side with everything else. */
+const FLAPS_UP = 1.2;
+/** No piece of the halls has this many before it. */
+const CLOTH_KEY = 2e8;
 /** From the middle of the track to the mouth of the pipe. */
 const TO_PIPE = { x: 2, y: 1.3, z: -1 };
+
+const WALLS_GO = SMASHES.robot!.hits.at(-1)!.at;
 
 type Falls = Tunnel["falls"];
 /** A robot who can hold that for you. */
@@ -67,6 +72,7 @@ class Robot extends Temptation {
     return this.robot.hasTaken("lamp") ? 0 : 1 - this.near * 0.65;
   }
   protected fall(since: number, dt: number): void {
+    this.robot.standBefore(this.ride.z);
     const { robot, ride, cloth } = this;
     const { wagon, tip } = ride.cart;
     this.staysBack = approach(this.staysBack, Math.max(0, this.at.z + CLOTH.from + CLEARS - ride.z), 3, dt);
@@ -95,9 +101,13 @@ class Robot extends Temptation {
     magnet.object.updateMatrixWorld();
     robot.magnet = magnet.carries.matrixWorld;
     const moment = robot.momentAt(since);
-    const up = smoothstep(TAKEN.leaves, TAKEN.arrives + 0.1, moment) * FLAPS.up;
-    const down = clamp((moment - FLAPS.falls) / (FLAPS.lands - FLAPS.falls), 0, 1) ** 2;
-    cloth.rotation.x = lerp(up, -Math.PI / 2, down);
+    const up = smoothstep(TAKEN.leaves, TAKEN.arrives + 0.1, moment) * FLAPS_UP;
+    cloth.rotation.x = up;
+    const { falls } = ride.tunnel;
+    if (!falls || moment < WALLS_GO) return;
+    if (cloth.matrixAutoUpdate) cloth.updateMatrix();
+    cloth.matrixAutoUpdate = false;
+    cloth.matrix.copy(falls(cloth.matrix, "awning", CLOTH_KEY));
   }
   private readonly withoutTrack: NonNullable<Falls> = (matrix, piece, key) => (piece === "track" ? takenIn(matrix, this.at.z + REELS.ahead, this.reeled) : (this.others?.(matrix, piece, key) ?? matrix));
   override dispose(): void {

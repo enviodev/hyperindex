@@ -1,4 +1,4 @@
-// What the child left lying about and what hangs in the dressing-up corner: its words, where it is, whom it names, and what it costs to draw.
+// What lies about and what hangs in the dressing-up corner: its words, where it is, whom it names, and what it costs to draw.
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";

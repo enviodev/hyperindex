@@ -49,7 +49,6 @@ export class Player {
   private isShining = false;
   /** So that nobody presses the same thing again before it has done what it does. */
   private didSomethingAt = -Infinity;
-  private ballsPlayed = 0;
   /** The longest that a rolling wagon had nothing lit and nobody speaking. Told in the log and not a fault: the way itself is what there is to see. */
   longestRollInSilence = 0;
   private rollsInSilenceSince: number | null = null;
@@ -62,18 +61,18 @@ export class Player {
   // ---- The rules that hold everywhere ----
 
   private notice(seen: Seen): void {
-    const { place, things, buttons, saying, held, wagon, second } = seen;
+    const { place, things, buttons, saying, held, wagon, second, isFalling } = seen;
     if (seen.mostVoices > 1 && !this.wasToldOfVoices) {
       this.wasToldOfVoices = true;
       this.noticed.push(`${seen.mostVoices} voices speak at the same time.`);
     }
     const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ id, isLit }) => isLit || READABLE.test(id)) || seen.darkWords.length > 0 || isAtPlate(wagon);
-    const isRolling = wagon !== null && (wagon.speed > 0.2 || wagon.isFalling);
+    const isRolling = wagon !== null && wagon.speed > 0.2;
     if (isRolling && !isToldWhatToDo) {
       this.rollsInSilenceSince ??= second;
       this.longestRollInSilence = Math.max(this.longestRollInSilence, second - this.rollsInSilenceSince);
     } else this.rollsInSilenceSince = null;
-    if (isToldWhatToDo || isRolling || (place !== "room" && place !== "ride")) {
+    if (isToldWhatToDo || isRolling || isFalling || (place !== "room" && place !== "ride")) {
       this.quietSince = null;
       this.wasToldOfQuiet = false;
       return;
@@ -254,9 +253,6 @@ export class Player {
       if (seen.saved.worn !== "fox") return this.pressDrawn("mask fox");
       return this.pressDrawn("Go on");
     }
-    // Somebody small calls "Again!" for as long as anybody plays with him. Whoever leaves the ball alone has had enough.
-    const isBallLit = seen.things.some(({ id, isLit }) => id === "ball" && isLit) && seen.ride === "head";
-    if (isBallLit && ++this.ballsPlayed > 2) return;
     if (await this.doWhatIsLit(seen)) return;
     const [plate] = wagon.toLight;
     if (plate && isAtPlate(wagon)) return this.shine(plate);

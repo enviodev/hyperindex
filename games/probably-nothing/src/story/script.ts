@@ -322,8 +322,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["max", "Is my friend in there? No. He's still waiting."],
     ],
     ride: [
-      { hall: 1, about: "scene", lines: [["gm9", "Tokyo, 2014. The shop is shut, and his money is inside."]] },
-      { hall: 1, about: "scene", lines: [["gm9", "He came a long way to ask one question. Nobody has opened the door."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Tokyo, 2014. The shop is shut, and the money is inside."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "That's a long way to come with one question. Nobody has opened the door."]] },
       { hall: 4, about: "scene", lines: [["gm9", "This shop will look after your duck for you. All you keep is a slip of paper."]] },
       { hall: 4, about: "scene", lines: [["gm9", "The shop is bright, and everybody is friendly. Nobody says where the duck goes."]] },
       { hall: 6, about: "lamp", lines: [["gm9", "The bell rings when somebody gets their money back. Every ring is real."]] },
@@ -488,7 +488,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 
 /** Said where one notebook becomes two. */
 export const FORK = {
-  ask: [["gm9", "They want to rub out the robbery. If you don't, light the man on the right."]] as Line[],
+  ask: [["gm9", "They want to rub out the robbery. If you don't, light the one on the right."]] as Line[],
   classic: [
     ["gentleman", "Good evening. We changed nothing."],
     ["gm9", "How many of you are there?"],
@@ -606,7 +606,7 @@ export const READ_YOU = {
   },
 } satisfies Record<string, Record<string, Line>>;
 
-export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: RideLines[]; outside: Record<"built" | "why" | "lampshade", Line[]>; first: Line[]; bigger: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; whistle: Line[]; smash: Record<"wait" | "sock" | "little" | "ball" | "again", Line[]>; torch: Record<"came" | "duck" | "keep" | "last", Line[]> } = {
+export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: RideLines[]; whistle: Line[]; pullsIt: Line[]; shallI: Line[]; itsNothing: Line[]; lampOnBoxes: Line[]; last: Line[]; reply: Line[]; real: Line[]; plaque: Line[]; lampshade: Line[]; goodbye: Line[] } = {
   room: [["gm9", "Two weeks later. Everybody has a new lock."]],
   /** Quorum, on the telephone. */
   call: [
@@ -655,52 +655,31 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
     { hall: 13, about: [2.9, 1.85, 6.45], lines: [["gm9", "Nice idea, won't work, says Grandad. He said that about the telephone, too."]] },
     { hall: 17, lines: [["gm9", "Can anybody else smell toast?"]] },
   ],
-  outside: {
-    built: [
-      ["gm9", "That isn't the sky. That's a blanket. Somebody has built all of this."],
-      ["rig", "I told my sister it was a mine."],
-      ["child", "It is a mine. I made it out of blocks. But the things on the shelves are real."],
-    ],
-    why: [
-      ["child", "The grown-ups said anybody could read it. So I asked who had. And they all looked at their phones."],
-      ["child", "So I made a train. Then somebody would come and look. And you did."],
-    ],
-    lampshade: [
-      ["quorum", "And am I really a clever computer?"],
-      ["child", "You're a lampshade."],
-      ["quorum", "Oh, thank goodness."],
-    ],
-  },
-  first: [["child", "I'll go first, if you like."]],
-  bigger: [["child", "I made the hole bigger."]],
-  plaque: [
-    ["rig", "It is the year 2140."],
-    ["child", "Pretend 2140."],
-  ],
+  whistle: [["gm9", "It's asking you. Pull the whistle."]],
+  pullsIt: [["gm9", "I'll do it."]],
+  shallI: [["gm9", "Shall I go first?"]],
+  itsNothing: [["gm9", "It's probably nothing."]],
+  lampOnBoxes: [["gm9", "Put the lamp on the boxes. Everybody else has."]],
   last: [["gm9", "Good morning."]],
   reply: [
     ["rig", "Good morning."],
     ["max", "Good morning."],
     ["quorum", "Good morning."],
     ["limiter", "Good morning."],
-    ["child", "Good morning."],
     ["serpent", "good morning. sorry. late"],
   ],
-  whistle: [["gm9", "It's asking you. Pull the whistle."]],
-  smash: {
-    wait: [["child", "Wait! One more thing."]],
-    sock: [["gm9", "I know that sock."]],
-    little: [["child", "I'm not big. You're little."]],
-    ball: [["child", "You do the ball."]],
-    again: [["child", "Again!"]],
-  },
-  /** Somebody tall holds out a hand. */
-  torch: {
-    came: [["child", "They came to look."]],
-    duck: [["child", "That one's a duck."]],
-    keep: [["child", "You can keep it. They've got one on their phone."]],
-    last: [["gm9", "Good morning. You've been in cold storage for a hundred years."], ["gm9", "I'm required to say that."]],
-  },
+  real: [["gm9", "The halls are toys. What's on the shelves is real."]],
+  /** Only for whoever looks at it. */
+  plaque: [
+    ["rig", "It is the year 2140."],
+    ["gm9", "That's only a sign. Look at my screen."],
+  ],
+  lampshade: [
+    ["quorum", "And am I really a clever computer?"],
+    ["gm9", "You're a lampshade."],
+    ["quorum", "Oh, thank goodness."],
+  ],
+  goodbye: [["gm9", "Good morning. You've been in cold storage for a hundred years."], ["gm9", "I'm required to say that."]],
 };
 
 /** The brown envelope with a yellow stamp, where she sent one that day. */

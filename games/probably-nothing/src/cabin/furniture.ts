@@ -269,7 +269,7 @@ export async function toyChest(): Promise<THREE.Group> {
   return bench.glue();
 }
 
-/** A clock on a paper plate. The child knows where the hands go for one time. */
+/** A clock on a paper plate. Its hands have only ever been drawn for one time. */
 export async function plateClock(): Promise<THREE.Group> {
   const bench = new Workbench("clock");
   bench.add("matt", put(turned(0.17, 0.15, 0.022, 44, 0.008), 0, 0, 0.012, { tilt: Math.PI / 2 }), "#fdf8ec").add("matt", put(plain(new THREE.TorusGeometry(0.152, 0.007, 8, 48)), 0, 0, 0.024), PAINT.blue);

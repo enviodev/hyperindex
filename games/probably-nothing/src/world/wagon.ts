@@ -95,7 +95,7 @@ class Gauge {
   }
 }
 
-/** What a child would draw a wheel as: five dots, so that it can be seen to turn. Its axle is along x. */
+/** A wheel as it is drawn with a crayon: five dots, so that it can be seen to turn. Its axle is along x. */
 async function woodenWheel(perfect = false): Promise<THREE.Group> {
   const { radius } = WHEEL;
   const bench = new Workbench(perfect ? "perfect" : "wheel");

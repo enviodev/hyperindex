@@ -34,7 +34,7 @@ function duckShape(size: number): { body: THREE.Shape; beak: THREE.Shape } {
   const beak = new THREE.Shape().moveTo(0.37 * s, 0.76 * s).quadraticCurveTo(0.52 * s, 0.76 * s, 0.62 * s, 0.68 * s).quadraticCurveTo(0.5 * s, 0.6 * s, 0.36 * s, 0.62 * s).lineTo(0.37 * s, 0.76 * s);
   return { body, beak };
 }
-/** The same duck in wood, on four wheels, as every child has had one. */
+/** The same duck in wood, on four wheels, as in every toy box. */
 function addDuck(bench: Workbench, size: number, thick: number, x: number, y: number, z: number): void {
   const { body, beak } = duckShape(size);
   const wheel = size * 0.15;
