@@ -32,7 +32,7 @@ export function stopLayout(isTall: boolean, count: number): StopLayout {
     const across = 4;
     return {
       width: 1.76, height: 2.42, mirror: { width: 1.36, height: 1.08, up: -0.4 }, masks: 1.9, sign: { y: -1.09, width: 1.1, height: 0.15 },
-      pegs: Array.from({ length: count }, (_, i) => ({ x: ((i % across) - (across - 1) / 2) * 0.42, y: 1.1 - Math.floor(i / across) * 0.46 })),
+      pegs: Array.from({ length: count }, (_, i) => ({ x: ((i % across) - (across - 1) / 2) * 0.42, y: 1.05 - Math.floor(i / across) * 0.44 })),
     };
   }
   return {

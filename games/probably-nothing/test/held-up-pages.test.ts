@@ -58,7 +58,7 @@ test("the television in the room starts the game, has the settings, and begins a
 
 test("the telephone book finds a machine by its name or its address, asks it one thing, and says what is wrong", async () => {
   const asked: string[] = [];
-  const found = { chainId: 1, address: "0x1", name: "A frog", events: [{ signature: "Transfer(address,address,uint256)" }] };
+  const found = { chainId: 1, address: "0x1", name: "Pepe", events: [{ signature: "Transfer(address,address,uint256)" }] };
   const backend = {
     research: async (_: number, address: string) => {
       asked.push(address);
@@ -89,6 +89,6 @@ test("the telephone book finds a machine by its name or its address, asks it one
   const isStillOpen = book.isOpen;
   book.back();
   expect({ withoutOne, withoutAnswer, aboutIt, typed: asked[0], times: asked.length, rides, indexers: data.indexers, isStillOpen, isOpen: book.isOpen }).toEqual({
-    withoutOne: PHONE_BOOK.notAnAddress, withoutAnswer: "Nobody answers there.", aboutIt: PHONE_BOOK.whatToCount("A frog"), typed: `0x${"a".repeat(39)}0`, times: 2, rides: [[found, "run"]], indexers: 1, isStillOpen: true, isOpen: false,
+    withoutOne: PHONE_BOOK.notAnAddress, withoutAnswer: "Nobody answers there.", aboutIt: PHONE_BOOK.whatToCount("Pepe"), typed: `0x${"a".repeat(39)}0`, times: 2, rides: [[found, "run"]], indexers: 1, isStillOpen: true, isOpen: false,
   });
 });

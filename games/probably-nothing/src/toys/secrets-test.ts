@@ -51,13 +51,13 @@ export const SITUATIONS: readonly Situation[] = [
   {
     id: "paper",
     happens: "Now there are two papers, folded, and four places to put them.",
-    asks: "Put one paper in each of two safe places.",
+    asks: "Put both papers somewhere safe.",
     choices: [
       { id: "telephone", does: "Take a photo of one", isRight: false, then: "Now the picture is everywhere, even on the duck's tummy." },
       { id: "window-sill", does: "Put one in the window", isRight: false, then: "A pigeon reads it out, badly." },
       { id: "tin", does: "Put one in the biscuit tin", isRight: true, then: "The lid goes on. The duck sits on it." },
       { id: "grandma", does: "Take one to Grandma's", isRight: true, then: "Grandma puts it in the good drawer and asks nothing." },
     ],
-    learnt: "On paper, in two places. Pictures go for walks.",
+    learnt: "On paper, in two places. Never as a photo.",
   },
 ];

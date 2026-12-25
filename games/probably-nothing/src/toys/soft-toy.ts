@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { stuckOnSmoothly } from "../engine/raytrace-surface.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { metreUv, readable, toyMaterial } from "../world/toys.ts";
@@ -270,7 +271,7 @@ export class SoftToy {
     draw();
     const material = new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, roughness: 0.85, envMapIntensity: 0.4, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     litByHalls(material);
-    return { material: readable(material), draw };
+    return { material: readable(stuckOnSmoothly(material)), draw };
   }
 }
 

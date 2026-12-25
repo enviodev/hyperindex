@@ -12,6 +12,8 @@ const IN_SIGHT = 45;
 const BEHIND = 4;
 /** Metres further on than the wagon goes in a frame: somebody has skipped ahead. */
 const JUMP = 6;
+/** The wagon's share of its speed for the rest of the hall. */
+const GOES_ON = 0.6;
 
 /** A hall that breaks the look of its ride on purpose, because that is the joke. There are three of them, and that is all. */
 export abstract class Room {
@@ -30,8 +32,8 @@ export abstract class Room {
   }
   /** Metres into the hall at which it begins. Whoever is in a hurry finds it well under way. */
   protected abstract readonly begins: number;
-  /** The wagon's share of its speed in here. */
-  protected abstract readonly pace: number;
+  /** The wagon's share of its speed in here, and up to where there is something to see. */
+  protected abstract readonly pace: { readonly share: number; readonly until: number };
   /** While any of it can be seen. `into` is how far into the hall the wagon is, in metres. */
   protected abstract play(dt: number, into: number): void;
   /** It is over, or somebody has skipped ahead: whatever it has done to the ride is undone. */
@@ -72,7 +74,7 @@ export abstract class Room {
     }
     if (this.since !== null) this.since += dt;
     else if (into > (ride.fast ? -IN_SIGHT : this.begins) && this.mayBegin(dt)) this.since = 0;
-    if (into > this.begins && into < HALL_LENGTH && !ride.fast) ride.brakes.set(this.name, this.pace);
+    if (into > this.begins && into < HALL_LENGTH && !ride.fast) ride.brakes.set(this.name, into < this.pace.until ? this.pace.share : GOES_ON);
     else ride.brakes.delete(this.name);
     this.play(dt, into);
   }

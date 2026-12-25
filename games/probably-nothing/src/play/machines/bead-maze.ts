@@ -7,7 +7,7 @@ import { Machine, type MachineSounds } from "./machine.ts";
 const DOORS = 5;
 const HOUSE = { first: -0.6, apart: 0.375, width: 0.355, height: 0.68, front: -0.06, deep: 0.17 };
 const DOOR = { width: 0.225, height: 0.45, thick: 0.024 };
-/** Wide enough for two eyes. */
+/** Wide enough to look out of with both eyes. */
 const SLOT = { y: 0.3, width: 0.172, height: 0.1 };
 const PLATE_Y = 0.565;
 const WALLS = ["#e79aa2", "#efc35a", "#8fb6d6", "#9cc08a", "#eaa36c"] as const;

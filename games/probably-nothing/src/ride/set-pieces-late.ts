@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { approach, clamp, Random } from "../engine/math.ts";
-import { FONTS, plateTexture } from "../engine/text.ts";
+import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { helpersIn } from "../play/jobs/locks.ts";
 import { isNewEngineOn } from "../play/jobs/merge.ts";
 import { LAMPS_BACK_AFTER } from "../play/machines/magnet-train.ts";
@@ -51,8 +51,7 @@ export class Dials implements SetPiece {
     context.fillText("ONE DOLLAR", 0, 96);
     context.font = `500 27px ${FONTS.sign}`;
     context.fillText("NOW", 0, 136);
-    const map = new THREE.CanvasTexture(canvas);
-    map.colorSpace = THREE.SRGBColorSpace;
+    const map = canvasTexture(canvas);
     const face = new THREE.MeshStandardMaterial({ map, roughness: 0.55, emissiveMap: map, emissive: "#ffcf92", emissiveIntensity: 0.34 });
     const red = new THREE.MeshStandardMaterial({ color: "#2a0d08", roughness: 0.5 });
     for (const hall of ride.tunnel.halls) {

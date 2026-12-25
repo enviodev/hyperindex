@@ -38,7 +38,7 @@ export const JOB_LINES = {
   "merge-engine": {
     slip: { what: "Push the pig's engine against the train.", joke: "The hamsters would like a nap." },
     certificate: { number: 6, can: "push." },
-    said: ["nonce", "You push it. I can't look."],
+    said: ["rig", "You push it. I can't look."],
   },
   "head-jack": {
     slip: { what: "Turn the handle until something happens.", joke: "Something always does." },
@@ -58,7 +58,7 @@ export const JOB_LINES = {
   "locks-whistle": {
     slip: { what: "It takes six people to open this. Pull the whistle.", joke: "Your new wheel is in the shed.", isClearOfWhistle: true },
     certificate: { number: 12, can: "ask for help." },
-    said: ["nonce", "Behind you! It's me!"],
+    said: ["rig", "Behind you! It's me!"],
   },
   "morning-box": {
     slip: { what: "Put one thing in the square hole.", joke: "It stays in there for ever." },
@@ -68,7 +68,7 @@ export const JOB_LINES = {
 /** They come at the second whistle, one from each of the rides before. */
 export const YOU_HAVE_MET: Line = ["gm9", "Look who came! You know them all."];
 /** Somebody brings back the wheel that the wagon had two rides before. */
-export const BUN_IS_BACK: Line = ["nonce", "Here's your wheel."];
+export const BUN_IS_BACK: Line = ["rig", "Here's your wheel."];
 /** The first thing anybody picks up. */
 export const DUCK_LANDS: Line = ["gm9", "The duck fell down. Press on her, and hold."];
 /** Once in a lifetime each: the first time there is a handle to pull, and the first time a hand is full. */

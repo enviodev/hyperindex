@@ -179,7 +179,7 @@ export const HIDING_PLACES: Record<PlaceId, () => Promise<HidingPlace>> = {
     ball(bench, [0.2, 0.19, 0.17], "#f3c7a2", 0, 0.24, 0);
     ball(bench, [0.215, 0.14, 0.17], "#f1ede6", 0, 0.33, -0.05);
     ball(bench, [0.09, 0.08, 0.08], "#f1ede6", 0, 0.46, -0.04, 14);
-    face(bench, "gloss", { at: [0, 0.24, 0], width: 0.4, front: eggFront(0.2, 0.19, 0.17), eyes: -0.008, apart: 0.071, hasCheeks: false });
+    face(bench, "gloss", { at: [0, 0.24, 0], width: 0.27, front: eggFront(0.2, 0.19, 0.17), eyes: -0.008, apart: 0.071, hasCheeks: false });
     for (const side of [-1, 1]) bench.add("gold", put(plain(new THREE.TorusGeometry(0.056, 0.009, 7, 20)), side * 0.071, 0.232, 0.18), "#e0b23c");
     const drawer = await new Workbench("drawer").add("paint", put(board(0.7, 0.15, 0.03, 0.02), 0, 0, 0.16), PAINT.yellow, 0.2).add("paint", put(plain(new THREE.SphereGeometry(0.032, 12, 10)), 0, 0, 0.19), PAINT.orange, 0).add("wood", put(board(0.64, 0.02, 0.3, 0.005), 0, -0.05, 0)).glue();
     drawer.position.y = -0.18;

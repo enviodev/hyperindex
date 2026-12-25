@@ -1340,7 +1340,7 @@ export class Cabin implements Place {
     }
     this.daylight.update(dt, 0, gfx.camera);
     this.splashes.update(dt, this.daylight, gfx.camera.position);
-    this.dust.update(dt, gfx.camera.position, null, gfx.renderer.domElement.height);
+    this.dust.update(dt, gfx.camera.position, null, gfx.drawnHeight);
     this.dark?.update(dt, gfx.camera, this.ray.ray);
     this.shineTorch(dt);
     this.lightToy();

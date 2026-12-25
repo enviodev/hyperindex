@@ -53,7 +53,7 @@ export class RidingCat {
     const looks = smoothstep(WHEN.toe, WHEN.toe + 0.3, moment);
     const pat = WHEN.pats.reduce((most, at) => Math.max(most, Math.sin(clamp((moment - at + 0.14) / 0.28, 0, 1) * Math.PI)), 0);
     const holds = smoothstep(WHEN.holdsOn, WHEN.rides, moment);
-    group.position.lerp(seat.copy(hook).add(ON_TOP), holds).y += starts * 0.22 + Math.sin(holds * Math.PI) * 0.5;
+    group.position.lerp(seat.copy(hook).add(ON_TOP), holds).y += starts * 0.22 + Math.sin(holds * Math.PI) * 0.2;
     group.rotation.set(-0.12 * starts + 0.16 * pat, looks * TO_THE_TOE * (1 - holds), flies < 1 ? (1 - flies) * Math.PI * 2 : 0, "YZX");
     group.scale.set(1 + flat * 0.5, 1 - flat, 1 + flat * 0.5).multiplyScalar(SIZE);
     // Up before it goes down, or nobody would see it. On the way up it holds on with it.

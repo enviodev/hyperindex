@@ -18,6 +18,8 @@ export interface RaytraceSettings {
 
 /** What see-through things are put on while they are drawn apart from the rest. */
 const SEE_THROUGH_LAYER = 30;
+/** The height of a picture in which a line is a pixel wide to either side. */
+const INK_HEIGHT = 900;
 /** After a cut the first picture has to be right, so it gets the rays of this many frames. */
 const FRAMES_AFTER_CUT = 8;
 /** A jump longer than this in one frame, in metres, is a cut and not a movement. */
@@ -108,7 +110,7 @@ export class Raytrace {
     this.combine = pass(COMBINE, {
       ...{ tColor: from(color), tDepth: from(this.drawn.depthTexture), tSurface: from(surface), tPaint: from(paint) },
       ...{ tHalfDepth: from(halfDepth), tHalfSurface: from(halfSurface), tBounced: from(), tMirrored: from() },
-      ...{ uFog: { value: new THREE.Vector3() }, uBounce: { value: 1 }, uMirror: { value: 1 }, uOcclusion: { value: 1 }, uShow: { value: 0 }, uInk: { value: 1 } },
+      ...{ uFog: { value: new THREE.Vector3() }, uBounce: { value: 1 }, uMirror: { value: 1 }, uOcclusion: { value: 1 }, uShow: { value: 0 }, uInk: { value: 1 }, uInkPixels: { value: 1 } },
     }, settings.rays > 0 ? { TRACED: 1 } : {});
     // WebGL only writes depth when it also tests it.
     this.combine.depthTest = this.combine.depthWrite = true;
@@ -121,6 +123,7 @@ export class Raytrace {
 
   setSize(width: number, height: number): void {
     this.drawn.setSize(width, height);
+    this.combine.uniforms["uInkPixels"]!.value = height / INK_HEIGHT;
     if (this.settings.rays === 0) return;
     const [halfWidth, halfHeight] = [Math.ceil(width / 2), Math.ceil(height / 2)];
     for (const target of [this.shrunk, this.radiance, this.traced, this.accumulated, this.accumulatedBefore, ...this.smoothed]) target.setSize(halfWidth, halfHeight);
@@ -134,8 +137,7 @@ export class Raytrace {
   /** Draws the scene into `target`, which must have a depth buffer. */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera, target: THREE.WebGLRenderTarget): void {
     this.setSeeThroughAside(scene);
-    renderer.setRenderTarget(this.drawn);
-    renderer.render(scene, camera);
+    this.drawSolid(renderer, scene, camera);
 
     this.look(scene, camera);
     const { uniforms } = this.combine;
@@ -162,7 +164,8 @@ export class Raytrace {
     else uniforms["uFog"]!.value.set(0, fog?.near ?? 0, fog?.far ?? 0);
     this.draw(renderer, this.combine, target);
 
-    const [, surface, paint] = this.drawn.textures;
+    const [color, surface, paint] = this.drawn.textures;
+    drawnUniforms.tDrawnColor.value = color!;
     drawnUniforms.tDrawnDepth.value = this.depthTexture;
     drawnUniforms.tDrawnSurface.value = surface!;
     drawnUniforms.tDrawnPaint.value = paint!;
@@ -170,6 +173,25 @@ export class Raytrace {
     drawnUniforms.uNearFar.value.copy(this.shared["uNearFar"]!.value);
     drawnUniforms.uFog.value.copy(uniforms["uFog"]!.value);
     this.drawSeeThrough(renderer, scene, camera, target);
+  }
+
+  private drawSolid(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera): void {
+    const { background } = scene;
+    const { autoClear } = renderer;
+    // As raytrace-surface.ts keeps it, and endlessly far away.
+    const behind = background instanceof THREE.Color ? background.clone() : new THREE.Color(0);
+    behind.multiplyScalar(4);
+    behind.multiplyScalar(1 / (1 + Math.max(behind.r, behind.g, behind.b)));
+    renderer.setRenderTarget(this.drawn);
+    renderer.clear();
+    // Three multiplies the colour by the alpha first, and here that is the distance: all of it would be black.
+    const gl = renderer.getContext() as WebGL2RenderingContext;
+    gl.clearBufferfv(gl.COLOR, 0, [behind.r, behind.g, behind.b, 0]);
+    renderer.autoClear = false;
+    if (background instanceof THREE.Color) scene.background = null;
+    renderer.render(scene, camera);
+    scene.background = background;
+    renderer.autoClear = autoClear;
   }
 
   /**

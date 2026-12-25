@@ -50,25 +50,13 @@ const triangleShape = () => {
   }
   return shape.closePath() as THREE.Shape;
 };
-function face(bench: Workbench, eyes: readonly number[], { size, y, z }: { size: number; y: number; z: number }): Workbench {
-  for (const x of eyes) {
-    bench.add("gloss", put(plain(new THREE.SphereGeometry(size, 20, 14).scale(1, 1.12, 0.35)), x, y, z), "#fffaf0");
-    bench.add("gloss", put(plain(new THREE.SphereGeometry(size * 0.5, 16, 10).scale(1, 1.1, 0.4)), x, y, z + size * 0.27), "#17120f");
-  }
-  return bench.add("matt", put(plain(new THREE.TorusGeometry(size * 0.75, size * 0.17, 6, 16, Math.PI)), 0, y - size * 1.35, z + 0.002, { lean: Math.PI }), "#5b2c1e");
-}
-const square = (color: string) => {
-  const front = BLOCK.depth / 2;
-  const bench = new Workbench(`square ${color}`).add("paint", put(board(BLOCK.side, BLOCK.side, BLOCK.depth, 0.018), 0, 0, 0), color, 0.5);
-  return face(bench, [-0.062, 0.062], { size: 0.034, y: 0.03, z: front }).glue();
-};
-/** Red, with one eye. Nothing else on the line looks like it, so that it is known again at the very end. */
+const square = (color: string) => new Workbench(`square ${color}`).add("paint", put(board(BLOCK.side, BLOCK.side, BLOCK.depth, 0.018), 0, 0, 0), color, 0.5).glue();
+/** Red, with a cream ring. Nothing else on the line looks like it, so that it is known again at the very end. */
 export const roundBlock = (): Promise<THREE.Group> => {
   const depth = 0.15;
-  const bench = new Workbench("round").add("paint", put(lathed(ROUND, ROUND, depth, 48, 0.018), 0, 0, 0, { tilt: Math.PI / 2 }), PAINT.red, 0.5);
-  return face(bench, [0], { size: 0.068, y: 0.045, z: depth / 2 }).glue();
+  return new Workbench("round").add("paint", put(lathed(ROUND, ROUND, depth, 48, 0.018), 0, 0, 0, { tilt: Math.PI / 2 }), PAINT.red, 0.5).add("paint", put(plain(new THREE.TorusGeometry(ROUND * 0.62, 0.017, 8, 40)), 0, 0, depth / 2 - 0.006), PAINT.cream, 0.4).glue();
 };
-const triangle = () => face(new Workbench("triangle").add("paint", put(cutOut(triangleShape(), 0.15, 0.014), 0, 0, -0.075), PAINT.yellow, 0.5), [-0.034, 0.034], { size: 0.028, y: 0.012, z: 0.075 }).glue();
+const triangle = () => new Workbench("triangle").add("paint", put(cutOut(triangleShape(), 0.15, 0.014), 0, 0, -0.075), PAINT.yellow, 0.5).glue();
 
 interface Shape {
   id: ShapeId;

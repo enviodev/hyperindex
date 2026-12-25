@@ -17,6 +17,8 @@ const HEIGHT = 768;
 const LEFT = 62;
 const RIGHT = WIDTH - 62;
 const BRIGHT = "#ffe0ae";
+/** What the round corners of the glass take from the ends of a line at its top. */
+const ROUND_CORNER = 46;
 const BLINKS = 0.55;
 const FIRST: OnShow = { entrance: null, about: DESKTOP.back, promise: DESKTOP.promise, day: { number: "", rest: "" }, isBack: true };
 
@@ -119,7 +121,7 @@ export class Console {
     if (shown === "wall") return this.drawWall();
     if (shown === "menu") return this.drawMenu();
     const page = shown === "settings" ? this.settings : shown === "day" ? this.day : startAgainPage(glass.size, () => this.events.startAgain?.(), () => this.back());
-    glass.draw(page.presses, (context, dots) => paintPage(context, glass.size, page, dots));
+    glass.draw(page.presses, (context, dots) => paintPage(context, glass.size, page, dots, ROUND_CORNER));
   }
   private drawMenu(): void {
     const { glass, events } = this;

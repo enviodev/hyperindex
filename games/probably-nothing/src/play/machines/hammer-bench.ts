@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
-import { eggFront, face } from "../../world/face.ts";
 import { board, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Grip, Task } from "../hands.ts";
 import { Jury } from "./jury.ts";
@@ -47,15 +46,13 @@ const inTrough = (yam: number, i: number) => new THREE.Vector3(YAMS_AT[yam]! + (
 function lemonShape(): Promise<THREE.Group> {
   const { across, high } = LEMON;
   const outline = [[0, -0.5], [0.16, -0.49], [0.24, -0.44], [0.62, -0.34], [0.92, -0.17], [1, 0], [0.92, 0.17], [0.62, 0.34], [0.24, 0.44], [0.16, 0.49], [0, 0.5]].map(([x, y]) => new THREE.Vector2(x! * across, y! * high));
-  const bench = new Workbench("lemon peg").add("gloss", plain(new THREE.LatheGeometry(new THREE.SplineCurve(outline).getPoints(24).map(({ x, y }) => new THREE.Vector2(Math.max(0, x), y)), 22)), "#f9cf34");
-  return face(bench, "gloss", { at: [0, 0, 0], width: across * 1.9, front: eggFront(across, high * 0.5, across), isPlain: true }).glue();
+  return new Workbench("lemon peg").add("gloss", plain(new THREE.LatheGeometry(new THREE.SplineCurve(outline).getPoints(24).map(({ x, y }) => new THREE.Vector2(Math.max(0, x), y)), 22)), "#f9cf34").glue();
 }
-/** Its eyes are so far up that it still looks over the edge when it has been hit. */
 function yamPeg(): Promise<THREE.Group> {
   const { across, high } = YAM;
   const bench = new Workbench("yam peg").add("gloss", plain(new THREE.SphereGeometry(1, 28, 20).scale(across, high / 2, across)), "#ef8f4c");
   for (const [x, y] of [[-0.03, -0.075], [0.035, -0.04], [0.01, -0.105]] as const) bench.add("gloss", put(board(0.034, 0.007, 0.008, 0.003), x, y, across * 0.86), "#cf6b36");
-  return face(bench, "gloss", { at: [0, 0.062, 0], width: across * 1.75, front: eggFront(across * 0.93, 0.095, across * 0.95), isPlain: true }).glue();
+  return bench.glue();
 }
 function hammerShape(): Promise<THREE.Group> {
   const { radius, high, handle } = HAMMER;

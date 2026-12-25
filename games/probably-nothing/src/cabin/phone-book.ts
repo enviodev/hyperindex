@@ -57,7 +57,7 @@ export class PhoneBook {
     const canvas = document.createElement("canvas");
     Object.assign(canvas, CANVAS);
     const map = canvasTexture(canvas);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0 });
     litByHalls(material);
     this.sheet = new THREE.Mesh(new THREE.PlaneGeometry(SHEET.width, SHEET.height), material);
     this.sheet.visible = false;
@@ -201,8 +201,9 @@ export class PhoneBook {
     group.position.copy(sheet.position).add(new THREE.Vector3(0, 0, -0.07).applyQuaternion(sheet.quaternion));
     group.quaternion.copy(sheet.quaternion);
     if (this.lifted === 0) group.position.copy(home.position);
-    // The lamp is right above whoever is reading.
-    sheet.material.color.setScalar(0.62 - 0.14 * t);
+    // Whoever reads it sees all of it, wherever the sun falls in the room.
+    sheet.material.color.setScalar(0.62 - 0.54 * t);
+    sheet.material.emissiveIntensity = 0.62 * t;
   }
   dispose(): void {
     this.sheet.geometry.dispose();

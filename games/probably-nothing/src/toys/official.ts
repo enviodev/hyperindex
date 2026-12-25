@@ -24,19 +24,14 @@ export const OFFICIAL = {
   float: { name: "Float Capital", website: "https://float.capital/", account: null },
   cryptopunks: { name: "CryptoPunks", website: "https://www.cryptopunks.app/", account: "@cryptopunks" },
   phantom: { name: "Phantom", website: "https://phantom.com/", account: "@phantom" },
-  // Its page names two, @MadLads and @madladsnft.
-  madLads: { name: "Mad Lads", website: "https://www.madlads.com/", account: null },
-  claynosaurz: { name: "Claynosaurz", website: "https://www.claynosaurz.com/", account: "@claynosaurz" },
   // Its page names none.
   cryptoadz: { name: "CrypToadz", website: "https://www.cryptoadz.io/", account: null },
   cowSwap: { name: "CoW Swap", website: "https://cow.fi/", account: "@CoWSwap" },
   gnosis: { name: "Gnosis", website: "https://www.gnosis.io/", account: "@gnosis_" },
-  ethDenver: { name: "ETHDenver", website: "https://ethdenver.com/", account: "@EthereumDenver" },
   // Whose loads are on the other train.
   katana: { name: "Katana", website: "https://katana.network/", account: "@katana" },
   kleros: { name: "Kleros", website: "https://kleros.io/", account: "@kleros_io" },
   pimlico: { name: "Pimlico", website: "https://www.pimlico.io/", account: "@pimlicoHQ" },
   blocksquare: { name: "Blocksquare", website: "https://blocksquare.io/", account: "@blocksquare_io" },
-  revert: { name: "Revert Finance", website: "https://revert.finance/", account: "@revertfinance" },
   zkPass: { name: "zkPass", website: "https://zkpass.org/", account: "@zkPass" },
 } as const satisfies Record<string, Official>;

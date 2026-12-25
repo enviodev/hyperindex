@@ -67,7 +67,7 @@ test("a paint covers a hall slowly, and one colour never turns into another with
 test.each([["at its own pace", {}], ["in the fast gear", { fast: true }], ["while somebody talks", { talks: true }], ["without any motion", { reducedMotion: true }]] as const)("%s, the market is red and then green, and nothing is left of it a little later", async (_, how) => {
   const { rollTo, left } = await rideOf("defi", 19, how);
   const { isSlow, full } = rollTo(27);
-  expect({ isSlow, red: full[23], green: full[24]?.slice(-7), left: left() }).toEqual({ isSlow: true, red: "#e0423a", green: "#4cc868", left: { painted: [], brakes: 0, music: "music 1" } });
+  expect({ isSlow, red: full[23], green: full[24]?.slice(-7), left: left() }).toEqual({ isSlow: true, red: "#e0423a", green: "#66dc7e", left: { painted: [], brakes: 0, music: "music 1" } });
 });
 
 test("the office is grey until everybody admits to a train, sooner if somebody blows the whistle", async () => {
@@ -83,7 +83,7 @@ test("the office is grey until everybody admits to a train, sooner if somebody b
   };
   const [late, soon] = [until(quiet), until(whistled)];
   quiet.rollTo(29);
-  expect({ grey, isSooner: soon < late, insideTheHall: late < 27.95, left: quiet.left() }).toEqual({ grey: { 27: "#c3c8c3" }, isSooner: true, insideTheHall: true, left: { painted: [], brakes: 0, music: "music 1" } });
+  expect({ grey, isSooner: soon < late, insideTheHall: late < 27.95, left: quiet.left() }).toEqual({ grey: { 27: "#dde2dc" }, isSooner: true, insideTheHall: true, left: { painted: [], brakes: 0, music: "music 1" } });
 });
 
 test("whoever skips ahead leaves no brake, no silence and no paint behind", async () => {

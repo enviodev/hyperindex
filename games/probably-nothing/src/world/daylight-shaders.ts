@@ -377,6 +377,8 @@ float betweenBars(float x, float count, float halfSize, float thick, float soft)
   return smoothstep(thick - soft, thick + soft, off * 2.0 / (count + 1.0) * halfSize);
 }
 #ifdef SEES_SHADOWS
+/** Askew to the pixels of the shadow, or its edge has their stairs. */
+const vec2 ASKEW[4] = vec2[4](vec2(1.08, 0.48), vec2(-0.48, 1.08), vec2(-1.08, -0.48), vec2(0.48, -1.08));
 /** How much of the sun gets to a surface. Its edge is as crisp as every other shadow in the drawing. */
 float unshadedAt(vec3 world) {
   if (uHasSunShadow < 0.5) return 1.0;
@@ -384,20 +386,22 @@ float unshadedAt(vec3 world) {
   if (any(greaterThan(abs(at - 0.5), vec3(0.49)))) return 1.0;
   vec2 texel = 1.0 / vec2(textureSize(uSunShadow, 0));
   float sum = 0.0;
-  for (int i = 0; i < 4; i++) sum += texture(uSunShadow, vec3(at.xy + vec2(i < 2 ? -0.75 : 0.75, (i & 1) == 0 ? -0.75 : 0.75) * texel, at.z - 0.0006));
+  for (int i = 0; i < 4; i++) sum += texture(uSunShadow, vec3(at.xy + ASKEW[i] * texel, at.z - 0.0006));
   return smoothstep(0.3, 0.7, sum * 0.25);
 }
 #else
 /** 0 where something that can be seen stands between a place and the sun. */
 float unshaded(vec3 from, float depth) {
-  float slack = 0.02 + depth * 0.006;
+  float slack = 0.02 + depth * 0.006, open = 1.0;
   for (int i = 1; i <= 6; i++) {
     float part = float(i) / 6.0;
     vec3 at = from + vToSun * (0.04 + 1.1 * part * part);
-    float behind = -at.z - drawnMetres(screenOf(at));
-    if (behind > slack && behind < 0.16 + 0.4 * part) return 0.0;
+    float behind = -at.z - drawnMetresSmoothly(screenOf(at));
+    // From one pixel to the next it may jump from in front to behind. What lies between is how much of this one is shaded.
+    float jump = 0.6 * fwidth(behind), soft = max(slack * 0.4, jump), thick = 0.14 + 0.35 * part;
+    open = min(open, 1.0 - smoothstep(slack - soft, slack + soft, behind) * (1.0 - smoothstep(thick - max(0.02, jump), thick + max(0.02, jump), behind)));
   }
-  return 1.0;
+  return open;
 }
 #endif
 void main() {

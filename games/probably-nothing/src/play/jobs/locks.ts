@@ -55,7 +55,7 @@ interface Helper {
   answers: number;
 }
 /** He comes from behind, past the wagon, and gets hold of the first latch. */
-const NONCE: Helper = { kind: "mender", at: [1.22, 3.3], from: [1.72, 0], answers: 0.7 };
+const RIG: Helper = { kind: "mender", at: [1.22, 3.3], from: [1.72, 0], answers: 0.7 };
 /** One from each of the rides before, who has met you. */
 const FRIENDS: readonly Helper[] = [
   { kind: "postie", at: [-1.22, 3.3], from: [-1.8, -0.5], answers: 0.5 },
@@ -74,7 +74,7 @@ const CROWD: readonly Helper[] = Array.from({ length: 14 }, (_, i) => {
 });
 /** Where they stand once the wagon has its wheel. Nobody stays in its way. */
 const asideOf = ({ at: [x, ahead] }: Helper): readonly [x: number, ahead: number] => (Math.abs(x) < 0.9 ? [Math.sign(x) * 1.5, ahead] : [x, ahead]);
-const HELPERS: readonly (readonly Helper[])[] = [[], [NONCE], FRIENDS, CROWD];
+const HELPERS: readonly (readonly Helper[])[] = [[], [RIG], FRIENDS, CROWD];
 /** Further down the line they are only lights. */
 const LIGHTS = CAME[3] - CAME[2] - CROWD.length;
 
@@ -209,7 +209,7 @@ class Whistle implements Job {
       audio.tock(i);
     }
     if (call < CALLS) for (const { answers } of HELPERS[call]!) if (at(answers + GETS_HOLD_AFTER)) this.shed.hold();
-    if (call === 1 && at(NONCE.answers + 0.2)) void talk.say([JOB_LINES[ID].said]);
+    if (call === 1 && at(RIG.answers + 0.2)) void talk.say([JOB_LINES[ID].said]);
     if (call === 2 && at(FRIENDS_ARE_SEEN)) void talk.say([YOU_HAVE_MET]);
     if (call < CALLS) return;
     if (at(0.2)) {

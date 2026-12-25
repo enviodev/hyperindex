@@ -1,5 +1,6 @@
-import * as THREE from "three";
+import type { CanvasTexture } from "three";
 import { Random } from "./math.ts";
+import { canvasTexture } from "./text.ts";
 
 const BACKGROUNDS = ["#f3b13c", "#7ec8a9", "#e3664f", "#8aa6d6", "#c9b8e8", "#e8d5a9", "#5a8f9c", "#e58fb0", "#b0c35c"];
 const SKINS = ["#7b4f32", "#c79a6b", "#5d6b4a", "#d9d2c5", "#8c5fa8", "#4d7fa6", "#d98a4a", "#e8c5cf", "#3d3a45"];
@@ -11,15 +12,23 @@ export const EYES = ["bored", "laser", "visor", "3d", "bored", "sleepy", "wide"]
 export function drawPortrait(context: CanvasRenderingContext2D, seed: string, left: number, top: number, size: number): { hat: string; eyes: string } {
   const random = new Random(seed);
   const px = size / 16;
+  // Cut out of paper with blunt scissors: every patch has round corners, and they lie a little over each other.
   const box = (color: string, x: number, y: number, w: number, h: number) => {
     context.fillStyle = color;
-    context.fillRect(Math.floor(left + x * px), Math.floor(top + y * px), Math.ceil(w * px), Math.ceil(h * px));
+    context.beginPath();
+    context.roundRect(left + (x - 0.1) * px, top + (y - 0.1) * px, (w + 0.2) * px, (h + 0.2) * px, Math.min(w, h, 3) * 0.45 * px);
+    context.fill();
   };
   const skin = random.pick(SKINS);
   const clothes = random.pick(CLOTHES);
   const hat = random.pick(HATS);
   const eyes = random.pick(EYES);
-  box(random.pick(BACKGROUNDS), 0, 0, 16, 16);
+  context.save();
+  context.beginPath();
+  context.rect(left, top, size, size);
+  context.clip();
+  context.fillStyle = random.pick(BACKGROUNDS);
+  context.fillRect(left, top, size, size);
   box(clothes, 3, 13, 10, 3);
   box(clothes, 4, 12, 8, 1);
   box(skin, 4, 4, 8, 8); // head
@@ -86,22 +95,20 @@ export function drawPortrait(context: CanvasRenderingContext2D, seed: string, le
       box("#111", 5, 2.8, 0.7, 0.7);
       break;
   }
+  context.restore();
   return { hat, eyes };
 }
 
 export const ATLAS_SIDE = 8;
 
 /** Sixty-four portraits in one texture, for the cards that float in the chain. */
-export function portraitAtlas(): THREE.CanvasTexture {
+export function portraitAtlas(): CanvasTexture {
   const cell = 128;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = cell * ATLAS_SIDE;
   const context = canvas.getContext("2d")!;
   for (let i = 0; i < ATLAS_SIDE ** 2; i++) drawPortrait(context, `atlas-${i}`, (i % ATLAS_SIDE) * cell, Math.floor(i / ATLAS_SIDE) * cell, cell);
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  return texture;
+  return canvasTexture(canvas);
 }
 
 export function portraitUrl(seed: string, size = 160): string {

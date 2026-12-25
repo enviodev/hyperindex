@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { HEAD } from "./masks/mask-bench.ts";
+import { MASK_EYES } from "./toy-model.ts";
 
-/** Of how high she is: the middle of her head, and how wide it is. */
-const HER_HEAD = { up: 0.8, forward: 0.1, width: 0.5 };
+/** Of how high she is: the middle of her head, her eyes, and how wide it is. */
+const HER_HEAD = { up: 0.8, eyes: 0.82, forward: 0.1, width: 0.5 };
 /** So much wider than her head is one that is as wide as yours. */
 const LARGER = 1.3;
 /** How far out the thinnest masks are where a mouth would be, on your head. */
-const FLAT_FRONT = 0.094;
+const FLAT_FRONT = 0.083;
 
 /** How high she is, where she stands, and how far her beak is out in front of that, in the space of whatever she stands in. */
 function stature(duck: THREE.Object3D): { foot: THREE.Vector3; tall: number; beak: number } {
@@ -37,7 +38,7 @@ export function wearOnDuck(duck: THREE.Object3D, mask: THREE.Object3D, isGlasses
   hers.scale.setScalar(size);
   hers.rotation.set(0, 0, 0);
   const back = isGlasses ? tall * HER_HEAD.forward - HEAD.radius * size * (1 - 1 / LARGER) : beak - FLAT_FRONT * size;
-  hers.position.set(foot.x, foot.y + tall * HER_HEAD.up - HEAD.y * size, foot.z + back);
+  hers.position.set(foot.x, foot.y + (isGlasses ? tall * HER_HEAD.eyes - MASK_EYES.y * size : tall * HER_HEAD.up - HEAD.y * size), foot.z + back);
   hers.userData = { at: hers.position.clone() };
   hers.visible = true;
   return hers;

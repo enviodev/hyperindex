@@ -351,7 +351,7 @@ export async function coats(): Promise<{ group: THREE.Group; plate: THREE.Group 
     label.mesh.rotation.z = Math.sin(i * 5) * 0.05;
     group.add(label.mesh);
   }
-  // Nonce's hard hat is half a tennis ball.
+  // Rig's hard hat is half a tennis ball.
   bench.add("felt", put(plain(new THREE.SphereGeometry(0.1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.8, 1.15), 0.3), -0.37, 0.005, 0.1), "#cfe04a").add("matt", put(turned(0.118, 0.122, 0.008, 28, 0.002), -0.37, 0.005, 0.105), "#cfe04a");
   group.add(await bench.glue());
   // The fourth name has been turned to the wall.

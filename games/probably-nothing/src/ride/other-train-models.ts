@@ -264,7 +264,7 @@ const MAKERS: Record<LoadId, (bench: Bench) => void> = {
       bench.cone(0.055, 0.11, navy, [side * 0.118, FLOOR + 0.365, -0.02], { lean: -side * 0.55, sides: 10 }).ball([0.035, 0.12, 0.085], wing, [side * 0.178, FLOOR + 0.17, -0.01], { lean: side * 0.22, around: 14 });
       // One brow, and half a round eye under it.
       const half = (r: number) => plain(new THREE.ExtrudeGeometry(new THREE.Shape().absarc(0, 0, r, Math.PI, Math.PI * 2, false) as THREE.Shape, { depth: 0.012, bevelEnabled: false, curveSegments: 14 }));
-      bench.apart([side * 0.074, FLOOR + 0.285, front(0.08, 0.285) - 0.012], { turn: side * 0.42, tilt: -0.22, lean: side * 0.24 }, () => {
+      bench.apart([side * 0.074, FLOOR + 0.285, front(0.08, 0.285) - 0.012], { turn: side * 0.42, tilt: -0.22, lean: side * 0.15 }, () => {
         bench.add(half(0.066), CLEAN, [0, 0, 0]).add(half(0.042), "#111a38", [0, 0, 0.005]).slab([0.17, 0.022, 0.026], CLEAN, [0.004 * side, 0.01, 0.008], {}, 0.011).ball([0.0085, 0.0085, 0.005], CLEAN, [-0.014, -0.011, 0.0175], { around: 8 });
       });
       for (const toe of [-0.022, 0, 0.022]) bench.ball([0.012, 0.014, 0.026], CLEAN, [side * 0.055 + toe, FLOOR + 0.012, 0.105], { around: 7 });

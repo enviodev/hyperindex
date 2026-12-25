@@ -4,7 +4,7 @@ import type { Where } from "../soft-body.ts";
 import { hold, rise, SoftToy, SUNLIT, writing } from "../soft-toy.ts";
 import type { MakeToy, ToyModel } from "../toy-model.ts";
 
-const [BODY, COVER, RING, SCREEN, LETTERS] = [SUNLIT.black, new THREE.Color(0.24, 0.34, 0.45), SUNLIT.silver, "#0c0d14", "#e6f0ff"] as const;
+const [BODY, COVER, RING, SCREEN, LETTERS] = [SUNLIT.black, new THREE.Color(0.13, 0.19, 0.23), SUNLIT.silver, "#0c0d14", "#e6f0ff"] as const;
 const [LONG, HIGH, DEEP] = [0.178, 0.056, 0.032];
 /** What the cover turns on. */
 const PIVOT: Where = [-LONG / 2 + HIGH / 2, HIGH / 2, 0];

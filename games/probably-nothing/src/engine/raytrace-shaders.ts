@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { INK } from "./cartoon.ts";
+import { DRAWN_COLOR } from "./raytrace-surface.ts";
 
 /** Shared by every pass. `uLens` is what turns a direction into a place on the screen. */
 const COMMON = /* glsl */ `
@@ -12,7 +13,7 @@ vec3 decodeNormal(vec2 encoded) {
   vec3 n = vec3(f, 1.0 - abs(f.x) - abs(f.y));
   float fold = max(-n.z, 0.0);
   n.xy += vec2(n.x >= 0.0 ? -fold : fold, n.y >= 0.0 ? -fold : fold);
-  return normalize(n);
+  return normalize(vec3(vec2(n.x + n.y, n.y - n.x) * 0.70710678, n.z));
 }
 float luminanceOf(vec3 color) { return dot(color, vec3(0.2126, 0.7152, 0.0722)); }
 /** What raytrace-surface.ts packed into one byte: whether the thing moves by itself, and the ambient share. */
@@ -31,6 +32,7 @@ vec3 withoutGlare(vec3 color) {
 `;
 /** What is on the screen, for light that is laid over it afterwards and has to know what it falls on. raytrace.ts fills it in before that is drawn. */
 export const drawnUniforms = {
+  tDrawnColor: { value: null as THREE.Texture | null },
   tDrawnDepth: { value: null as THREE.Texture | null },
   tDrawnSurface: { value: null as THREE.Texture | null },
   tDrawnPaint: { value: null as THREE.Texture | null },
@@ -40,10 +42,12 @@ export const drawnUniforms = {
 };
 export const DRAWN = /* glsl */ `${COMMON}
 uniform highp sampler2D tDrawnDepth;
-uniform sampler2D tDrawnSurface, tDrawnPaint;
+uniform sampler2D tDrawnColor, tDrawnSurface, tDrawnPaint;
 uniform vec2 uNearFar;
 uniform vec3 uFog;
 float drawnMetres(vec2 uv) { return uNearFar.x * uNearFar.y / (uNearFar.y - texture(tDrawnDepth, uv).r * (uNearFar.y - uNearFar.x)); }
+/** The same for whatever casts a shadow: its edge is not in stairs. */
+float drawnMetresSmoothly(vec2 uv) { return 1.0 / max(textureLod(tDrawnColor, uv, 0.0).a, 1.0 / SKY); }
 ${FOG}
 `;
 
@@ -94,11 +98,11 @@ layout(location = 0) out vec4 radianceOut;
 in vec2 vUv;
 uniform sampler2D tColor, tPaint, tDepth, tBounced;
 uniform float uHistory;
-${COMMON}${REPROJECT}
+${COMMON}${DRAWN_COLOR}${REPROJECT}
 void main() {
   float depth = texelFetch(tDepth, ivec2(gl_FragCoord.xy), 0).r;
   if (depth > SKY) { radianceOut = vec4(0.0); return; }
-  vec3 color = texture(tColor, vUv).rgb;
+  vec3 color = drawnColor(texture(tColor, vUv).rgb);
   // More than is true, for what is brightest: the player should see the searchlight fill a room.
   color *= 1.0 + 1.2 * smoothstep(0.25, 1.8, luminanceOf(color));
   vec3 paint = texture(tPaint, vUv).rgb;
@@ -332,15 +336,16 @@ uniform vec2 uNearFar;
 uniform vec3 uFog;
 uniform float uBounce, uMirror, uOcclusion;
 uniform int uShow;
-${COMMON}${FOG}${INK}
+${COMMON}${DRAWN_COLOR}${FOG}${INK}
 void main() {
   ivec2 here = ivec2(gl_FragCoord.xy);
-  vec4 color = texelFetch(tColor, here, 0);
+  vec4 kept = texelFetch(tColor, here, 0);
+  vec3 color = drawnColor(kept.rgb);
   float deviceDepth = texelFetch(tDepth, here, 0).r;
   // What is see-through is drawn after this, and has to know what is in front of it.
   gl_FragDepth = deviceDepth;
   float depth = uNearFar.x * uNearFar.y / (uNearFar.y - deviceDepth * (uNearFar.y - uNearFar.x));
-  colorOut = vec4(color.rgb, 1.0);
+  colorOut = vec4(color, 1.0);
   if (depth > SKY) return;
   vec4 surface = texelFetch(tSurface, here, 0), paint = texelFetch(tPaint, here, 0);
   paint.rgb *= paint.rgb;
@@ -382,22 +387,24 @@ void main() {
   float open = mix(1.0, bounced.a, uOcclusion);
   // Lamps throw soft light round corners, so they too get darker in a crevice, only less.
   float contact = open * open;
-  color.rgb *= mix(mix(0.45, 1.0, contact), contact, ambientShareOf(paint.w));
+  color *= mix(mix(0.45, 1.0, contact), contact, ambientShareOf(paint.w));
   float rough = smoothstep(0.55, 0.8, roughness);
   vec3 light = paint.rgb * (1.0 - metalness) * bounced.rgb * uBounce + shine * mix(mirrored.rgb, bounced.rgb, rough) * uMirror;
-  colorOut.rgb = color.rgb + light * through;
+  colorOut.rgb = color + light * through;
   #endif
   if (isDrawing > 0.5) {
     // Shade is plum: a painter changes the colour there, and does not only add black.
     float lit = luminanceOf(colorOut.rgb) / max(luminanceOf(paint.rgb), 0.02);
     float shade = (1.0 - smoothstep(0.04, 0.42, lit)) * (1.0 - metalness) * through;
     colorOut.rgb *= mix(vec3(1.0), vec3(1.04, 0.92, 1.42), shade);
-    // The ink is brown and never black: a darker crayon of the same colour.
-    float ink = inkAt(vUv, depth, normal, viewPosition(vUv, depth)) * uInk * mix(0.3, 1.0, through);
-    colorOut.rgb = mix(colorOut.rgb, colorOut.rgb * vec3(0.16, 0.1, 0.1) + vec3(0.0035, 0.0018, 0.0015), ink);
-    // Sunlight that is laid over this has to leave the ink dark.
-    colorOut.a = 1.0 - 0.88 * ink;
   }
+  // The ink is brown and never black: a darker crayon of the same colour.
+  float ink = inkAt(vUv, kept.a, depth, normal, viewPosition(vUv, depth), isDrawing > 0.5) * uInk * mix(0.3, 1.0, through);
+  // Half a line has to look half as dark, and that is not half of the light.
+  vec3 left = mix(vec3(1.0), vec3(0.4, 0.32, 0.32), ink);
+  colorOut.rgb = colorOut.rgb * left * left + vec3(0.0035, 0.0018, 0.0015) * ink;
+  // Sunlight that is laid over this has to leave the ink dark.
+  colorOut.a = 1.0 - min(1.12 * ink, 1.0);
   colorOut.rgb = withoutGlare(colorOut.rgb);
   if (uShow == 1) colorOut.rgb = bounced.rgb;
   if (uShow == 2) colorOut.rgb = vec3(bounced.a);

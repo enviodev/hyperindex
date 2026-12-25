@@ -9,20 +9,20 @@ import { colors, People, several, springs } from "./people.ts";
 import { Room, type RoomHost } from "./room.ts";
 
 /** Bright, and not gloomy: it is only that nobody has thought of a colour. */
-const GREY = new THREE.Color("#c3c8c3");
+const GREY = new THREE.Color("#dde2dc");
 /** Metres into the hall of the three desks on each side, and from the middle of the line. */
-const DESKS = [4.4, 6.9, 9.4] as const;
+const DESKS = [6.2, 8.5, 10.8] as const;
 const DESK_X = 1.42;
 const SITS_X = 1.98;
 const DESK_TOP = 0.62;
 /** The clock ticks once a second, and nobody moves in between. */
-const TURNS_AT = 1.8;
-const SIPS = [3, 5] as const;
+const TURNS_AT = 1.3;
+const SIPS = [2.2] as const;
 /** Seconds after which the smallest can't help it, and after which the others admit it. */
-const TOOTS_AT = 5.6;
-const ADMIT = { after: 1.6, each: 0.14 };
+const TOOTS_AT = 3.8;
+const ADMIT = { after: 1.5, each: 0.14 };
 /** The colours come back with the engines. */
-const CHEERS_AFTER = 1.8;
+const CHEERS_AFTER = 1.7;
 const SMALLEST = 4;
 const SIGN: Notice = { lines: [{ text: "MEETING", size: 190 }, { text: "ABOUT TRAINS", size: 165 }], width: 1.35, height: 0.46, paper: "#e9ebe6", ink: "#33383a", frame: "#8d928f" };
 
@@ -35,8 +35,8 @@ const MUG = new THREE.Color("#f3e2bf");
 
 /** The railway goes through a meeting. Everybody is very polite about it, and every one of them has a train of their own. */
 export class Office extends Room {
-  protected readonly begins = -1.5;
-  protected readonly pace = 0.26;
+  protected readonly begins = -3.5;
+  protected readonly pace = { share: 0.2, until: 8 };
   private readonly people: People;
   private readonly things: Record<"desk" | "tie" | "engine", Crowd>;
   private readonly notices = new Notices([SIGN]);
@@ -52,6 +52,7 @@ export class Office extends Room {
   }
   private constructor(ride: RoomHost, hall: number, people: People, things: Office["things"]) {
     super(ride, hall);
+    ride.tunnel.halls[hall]!.paint.lamp = 0.8;
     [this.people, this.things] = [people, things];
     this.group.add(people.group, this.notices.group, ...Object.values(things).map(({ group }) => group));
     this.draw(0, 0);
@@ -83,7 +84,7 @@ export class Office extends Room {
     people.begin();
     notices.begin();
     for (const crowd of Object.values(things)) crowd.begin();
-    notices.show(SIGN, posed(this.at, 0, 2.72, this.zAt(5.6)));
+    notices.show(SIGN, posed(this.at, 0, 2.72, this.zAt(7.4)));
     let admitted = 0;
     for (let i = 0; i < DESKS.length * 2; i++) {
       const side = i % 2 ? 1 : -1;
@@ -103,7 +104,7 @@ export class Office extends Room {
       const shows = isStill ? (ago > 0 ? 1 : 0) : clamp(appears / 0.5, 0, 1);
       if (shows > 0 && !isSmallest) admitted++;
       const hops = isStill ? 0 : Math.abs(Math.sin(Math.max(0, ago - ADMIT.after) * 5)) * 0.16 * smoothstep(ADMIT.after, ADMIT.after + 0.3, ago);
-      const shy = isSmallest && !isStill ? Math.sin(clamp((since - TOOTS_AT + 1.6) / 1.1, 0, 1) * Math.PI * 2) * 0.7 : 0;
+      const shy = isSmallest && !isStill ? Math.sin(clamp((since - TOOTS_AT + 1.3) / 1, 0, 1) * Math.PI * 2) * 0.7 : 0;
       const head = people.draw({ x: side * SITS_X, y: hops * 0.5, z, size, turn: facing, tilt: 0, looks: atWagon * (1 - toSmallest) + atHim * toSmallest + shy, nods: sips * -0.14, color: SUITS[i]!, wood: FACES[i]! }).clone();
       people.wear("bowler", head.multiply(posed(this.at, 0, hops, 0)), BOWLER);
       things.tie.add(people.on("body", posed(this.at, 0, 0.4, 0.222, { tilt: -0.36 })), TIE);

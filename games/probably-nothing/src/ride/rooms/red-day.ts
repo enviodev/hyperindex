@@ -4,7 +4,7 @@ import { posed } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { A_BIT_RED, crate, CROWD_AT, Market, RED_PAINT, somebody, STRING_AT } from "./market.ts";
-import { several } from "./people.ts";
+import { several, springs } from "./people.ts";
 import { Room, type RoomHost } from "./room.ts";
 
 /** Seconds it waits for somebody to finish a sentence. */
@@ -16,14 +16,16 @@ const LEAF = { from: 4, takes: 1.6 };
 const CRATE_X = 1.5;
 /** Where they stand on an ordinary day, and what they squeeze into when it isn't: two in front, and two over their shoulders. */
 const STANDS = [[1.08, 0.3], [1.5, -0.12], [1.92, 0.26], [2.2, -0.3]] as const;
-const SQUEEZES = [[1.24, -0.42], [1.76, -0.42], [1.5, -0.82], [2.02, -0.86]] as const;
+const SQUEEZES = [[1.18, -0.4], [1.8, -0.42], [1.42, -0.95], [2.08, -1.0]] as const;
+/** Seconds: not before there is something to say it about. */
+const SIGN = { from: 2.6, takes: 0.7 };
 /** Dark, so that it can be told from the head when both are red. */
 const HAT = new THREE.Color("#4a66b0");
 
 /** The day when everything is red: the walls, the lamps, the duck. One of them has a plant to water. */
 export class RedDay extends Room {
   protected readonly begins = -3.5;
-  protected readonly pace = 0.27;
+  protected readonly pace = { share: 0.27, until: 6.8 };
   private readonly market: Market;
   private readonly crates: Crowd;
   private readonly at = new THREE.Matrix4();
@@ -37,6 +39,7 @@ export class RedDay extends Room {
   }
   private constructor(ride: RoomHost, hall: number, market: Market, crates: Crowd) {
     super(ride, hall);
+    ride.tunnel.halls[hall]!.paint.lamp = 0.4;
     [this.market, this.crates] = [market, crates];
     this.group.add(market.group, crates.group);
     this.crates.begin();
@@ -76,7 +79,8 @@ export class RedDay extends Room {
     this.ticks = ticks;
     for (const [i, [x, back]] of STANDS.entries()) this.drawOne(i, x, back, since);
     // It hangs over the one who would say so.
-    market.sign(A_BIT_RED, -1.62, 2.12, this.zAt(CROWD_AT), 1.05, 0.7, { lean: -0.05 });
+    const said = springs(clamp((since - SIGN.from) / SIGN.takes, 0, 1));
+    if (said > 0) market.sign(A_BIT_RED, -1.62, 2.12, this.zAt(CROWD_AT), 1.05 * said, 0.7 * said, { lean: -0.05 });
     if (market.water(this.zAt(0), smoothstep(LEAF.from, LEAF.from + LEAF.takes, since), this.isStill) && this.since !== null) audio.pop(2.1, 0.35);
     market.end();
   }
@@ -86,7 +90,7 @@ export class RedDay extends Room {
     const t = clamp((since - HIDES.from - i * HIDES.each) / HIDES.takes, 0, 1);
     const hides = smoothstep(0, 1, t);
     const [hiddenX, hiddenBack] = SQUEEZES[i]!;
-    const low = i < 2 ? 1 : 0.35;
+    const low = i < 2 ? 1.5 : 0;
     const cowers = hides * (0.1 + this.startled * 0.14) * low;
     const breathes = this.isStill ? 0 : Math.sin(since * 2.4 + i * 1.7) * 0.02 * hides;
     const hat = people.draw({
@@ -97,10 +101,10 @@ export class RedDay extends Room {
       turn: (1 - hides) * (i % 2 ? 0.5 : -0.4),
       lean: (i % 2 ? 1 : -1) * 0.1 * hides,
       stretch: -cowers + breathes,
-      nods: 0.14 * hides,
+      nods: (i < 2 ? -0.05 : 0.1) * hides,
       ...somebody(i),
     });
-    people.wear("cap", hat.multiply(posed(this.at, 0, -0.16 * hides, 0.04 * hides, { tilt: 0.1 * hides })), HAT);
+    people.wear("cap", hat.multiply(posed(this.at, 0, -0.075 * hides, 0.03 * hides, { tilt: 0.16 * hides, size: 1.06 })), HAT);
   }
   protected forget(): void {
     this.waited = this.ticks = 0;

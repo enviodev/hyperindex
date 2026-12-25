@@ -5,7 +5,7 @@ import { PAINT } from "./workshop.ts";
 const INK = "#2a1d14";
 /** Each in the colour of its own card, so that who speaks can be told from the side of an eye. */
 export const COLOR_OF: Record<Saying["who"], string> = {
-  gm9: PAINT.orange, quorum: PAINT.red, nonce: PAINT.yellow, max: PAINT.blue, serpent: PAINT.green,
+  gm9: PAINT.orange, quorum: PAINT.red, rig: PAINT.yellow, max: PAINT.blue, serpent: PAINT.green,
   limiter: "#8d7bb8", gentleman: PAINT.navy, ines: PAINT.pink, robot: "#7fa3b5", child: PAINT.teal,
 };
 
@@ -69,7 +69,7 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
       pen.fill();
     }
   },
-  nonce(pen) {
+  rig(pen) {
     // A miner, helmet and all.
     oval(pen, "#e8b48c", 128, 122, 50, 54);
     shape(pen, PAINT.yellow, () => {

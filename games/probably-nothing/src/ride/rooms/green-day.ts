@@ -18,7 +18,7 @@ const stepX = (i: number): number => 1.04 + i * 0.4;
 export class GreenDay extends Room {
   /** Through the door it can be seen coming. */
   protected readonly begins = -3.5;
-  protected readonly pace = 0.4;
+  protected readonly pace = { share: 0.36, until: 6.8 };
   private readonly market: Market;
   private readonly crowns: Crowd;
   private readonly steps: Crowd;
@@ -32,6 +32,7 @@ export class GreenDay extends Room {
   }
   private constructor(ride: RoomHost, hall: number, market: Market, crowns: Crowd, steps: Crowd) {
     super(ride, hall);
+    ride.tunnel.halls[hall]!.paint.lamp = 0.9;
     [this.market, this.crowns, this.steps] = [market, crowns, steps];
     this.group.add(market.group, crowns.group, steps.group);
     this.steps.begin();
@@ -85,7 +86,7 @@ export class GreenDay extends Room {
       nods: -0.16 * proud,
       ...somebody(i),
     });
-    if (proud > 0) this.crowns.add(head.multiply(posed(this.at, 0, (1 - Math.min(1, t)) * 0.4, 0, { size: 1.08 })));
+    if (proud > 0) this.crowns.add(head.multiply(posed(this.at, 0, (1 - Math.min(1, t)) * 0.4, 0, { size: 1.32 })));
   }
   protected forget(): void {
     this.ticks = 0;

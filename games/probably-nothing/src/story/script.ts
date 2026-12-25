@@ -63,7 +63,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 10, lines: [["gm9", "At home it's the year 2140. In here it's still 2015."]] },
       { hall: 14, lines: [["gm9", "Somebody puts up little notes here. I don't know who."]] },
       { hall: 19, lines: [["gm9", "Whoever makes a box gets paid. In here, the pay is a gnome."]] },
-      { hall: 30, lines: [["gm9", "In a hurry? Pull the red lever."]] },
+      { hall: 30, lines: [["gm9", "In a hurry? Pull the lever with the hare."]] },
       { hall: 35, lines: [["gm9", "There's a brass plate at the end, with a word on it. Light it."]] },
       { hall: 38, lines: [["gm9", "That was eleven minutes in August 2015. There are twenty-six million more halls."]] },
     ],
@@ -114,7 +114,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 1, lines: [["gm9", "December 2017. There are cats on the line. Shine the light on one, and it moves."]] },
       { hall: 8, lines: [["gm9", "A yellow sign means it didn't work. You pay for it all the same."]] },
-      { hall: 16, lines: [["serpent", "psst. buy a cat. cats only go up"], ["gm9", "That's ser_pent. He sells things. Say no, thank you."]] },
+      { hall: 16, lines: [["serpent", "psst. buy a cat. cats only go up"], ["gm9", "That's ser_pent. He sells things. You don't have to buy any."]] },
       { hall: 32, lines: [["gm9", "The newspapers said that cartoon cats had filled up the whole line. They had."]] },
     ],
   },
@@ -202,7 +202,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["serpent", "that was me. i told her the paper dollar was safe"],
     ],
     briefing: [
-      ["nonce", "I'm Nonce. I had forty machines in a shed. They made coins. I miss the noise."],
+      ["rig", "I'm Rig. I had forty machines in a shed. They made coins. I miss the noise."],
       ["quorum", "The new engine hardly uses any power."],
       ["quorum", "People leave a deposit to run it. How many deposits?"],
     ],
@@ -217,11 +217,11 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     ride: [
       { hall: 1, lines: [["gm9", "September 2022. All these machines are guessing one number. The first one right gets paid."]] },
-      { hall: 7, lines: [["nonce", "Hear that? Most beautiful sound there is."]] },
-      { hall: 17, lines: [["nonce", "Seven more halls. Then listen."]] },
-      { hall: 27, lines: [["nonce", "Quiet, isn't it."], ["gm9", "They changed the engine while the train was moving. Nobody had to get off."]] },
-      { hall: 34, lines: [["nonce", "It worked, and nobody clapped. So I'm clapping."]] },
-      { hall: 39, lines: [["nonce", "Hang on. One's still running. Down there."], ["gm9", "Is that one of yours?"], ["nonce", "No. Mine are all off."]] },
+      { hall: 7, lines: [["rig", "Hear that? Most beautiful sound there is."]] },
+      { hall: 17, lines: [["rig", "Seven more halls. Then listen."]] },
+      { hall: 27, lines: [["rig", "Quiet, isn't it."], ["gm9", "They changed the engine while the train was moving. Nobody had to get off."]] },
+      { hall: 34, lines: [["rig", "It worked, and nobody clapped. So I'm clapping."]] },
+      { hall: 39, lines: [["rig", "Hang on. One's still running. Down there."], ["gm9", "Is that one of yours?"], ["rig", "No. Mine are all off."]] },
     ],
   },
 
@@ -423,7 +423,7 @@ export const NONCE_ZERO = {
   torn: [["gm9", "You can tear up paper. You can't tear up a blockchain. Put it in the stove."]],
   burnt: [["quorum", "That was my only copy."]],
   greg: [["quorum", "I can write anybody's yes. I want one real one. Yours, Greg."]],
-  peg: [["nonce", "He means you. He wrote Greg on your peg."]],
+  peg: [["rig", "He means you. He wrote Greg on your peg."]],
   choose: [
     ["quorum", "Twelve words. They open the treasure. Just type them in the window."],
     ["gm9", "Don't trust him. Point the lamp at the wall, and read."],
@@ -526,7 +526,7 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
   outside: {
     built: [
       ["gm9", "That isn't the sky. That's a blanket. Somebody has built all of this."],
-      ["nonce", "I told my sister it was a mine."],
+      ["rig", "I told my sister it was a mine."],
       ["child", "It is a mine. I made it out of blocks. But the things on the shelves are real."],
     ],
     why: [
@@ -542,13 +542,13 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
   first: [["child", "I'll go first, if you like."]],
   bigger: [["child", "I made the hole bigger."]],
   plaque: [
-    ["nonce", "It is the year 2140."],
+    ["rig", "It is the year 2140."],
     ["child", "Pretend 2140."],
     ["quorum", "Nobody owns this railway. Anybody can read it."],
   ],
   last: [["gm9", "Good morning."]],
   reply: [
-    ["nonce", "Good morning."],
+    ["rig", "Good morning."],
     ["max", "Good morning."],
     ["quorum", "Good morning."],
     ["limiter", "Good morning."],
@@ -560,7 +560,7 @@ export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; 
 
 /** The brown envelope with a yellow stamp, where she sent one that day. */
 export const ENVELOPES: Partial<Record<ChapterId, { hall: number; line: Line }>> = {
-  kitties: { hall: 24, line: ["gm9", "There's an envelope under the cats. Somebody is sending her mother money."] },
+  kitties: { hall: 24, line: ["gm9", "An envelope! Somebody is sending her mother money. But the cats were here first."] },
   defi: { hall: 34, line: ["gm9", "The yellow stamp again. The same money, every month."] },
   halt: { hall: 17, line: ["gm9", "The yellow stamp! She didn't use the shop. She sent it herself."] },
   weekend: { hall: 28, line: ["gm9", "The yellow stamp. Her hundred and forty dollars are worth less tonight. On Monday they'll be all right again."] },
@@ -574,7 +574,7 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
   ],
   coats: [
     { from: 0, line: ["gm9", "Those coats aren't ours. Leave them, please."] },
-    { from: 5, line: ["gm9", "Nonce. Max. ser_pent. I know those names!"] },
+    { from: 5, line: ["gm9", "Rig. Max. ser_pent. I know those names!"] },
   ],
   tin: [{ from: 0, line: ["gm9", "Don't move the tin. It holds everything up."] }],
   board: [

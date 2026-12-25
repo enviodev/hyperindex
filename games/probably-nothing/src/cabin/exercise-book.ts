@@ -157,7 +157,7 @@ export class ExerciseBook {
     this.rubber = rubber;
     this.textures = { shown: canvasTexture(this.shown.canvas), front: canvasTexture(this.front.canvas), back: canvasTexture(this.back.canvas) };
     const paper = (map: THREE.Texture) => {
-      const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95 });
+      const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0 });
       litByHalls(material);
       this.papers.push(material);
       return material;
@@ -317,8 +317,11 @@ export class ExerciseBook {
     this.group.position.lerpVectors(this.home.position, held, t);
     this.group.quaternion.slerpQuaternions(this.home.turn, facing, t);
     this.group.scale.setScalar(1 + (scale - 1) * t);
-    // The lamp is right above whoever is reading.
-    for (const paper of this.papers) paper.color.setScalar(0.62 - 0.14 * t);
+    // Whoever reads it sees all of it, wherever the sun falls in the room.
+    for (const paper of this.papers) {
+      paper.color.setScalar(0.62 - 0.44 * t);
+      paper.emissiveIntensity = 0.5 * t;
+    }
   }
 
   private write(context: CanvasRenderingContext2D, spread: number): void {

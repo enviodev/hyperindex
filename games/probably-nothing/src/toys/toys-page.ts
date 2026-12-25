@@ -92,7 +92,7 @@ async function photograph(toys: readonly (Toy | Mask)[]): Promise<void> {
       for (let left = moment - (moments[i - 1] ?? 0); left > 1e-6; left -= STEP) model.update?.(Math.min(left, STEP));
       for (const [turn, tilt] of views) {
         const from = new THREE.Vector3(x, y, z).applyEuler(new THREE.Euler(-THREE.MathUtils.degToRad(tilt), THREE.MathUtils.degToRad(turn), 0, "YXZ"));
-        camera.position.copy(middle).addScaledVector(from, size.length() * 2.1);
+        camera.position.copy(middle).addScaledVector(from, Math.max(size.length(), Math.max(size.x, size.y) * 1.25) * 2.1);
         camera.lookAt(middle);
         camera.updateMatrixWorld();
         // Over the shoulder of whoever looks, so that no side is in the dark.

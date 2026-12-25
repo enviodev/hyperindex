@@ -20,7 +20,8 @@ export const make: MakeToy = (_, isStill) => {
   }
   toy.on("left").print([0.066, 0.05], [250, 180], writing(["it was a", "good shelf"], CREAM), [-0.041, TOP - HIGH - 0.0112, 0], { tilt: Math.PI / 2, lean: -SAGS });
   const middle = TOP - 0.021 + SIDE / 2;
-  toy.on("cube", [0, middle, 0]).box([SIDE, SIDE, SIDE], 0.0016, TUNGSTEN, [0, middle, 0.008], { turn: 0.3 });
+  toy.on("cube", [0, middle, 0]).box([SIDE, SIDE, SIDE], 0.0016, TUNGSTEN, [0, middle, 0.008], { turn: 0.3 })
+    .print([SIDE * 0.9, SIDE * 0.34], [190, 70], writing(["tungsten"], CREAM), [Math.sin(0.3) * (SIDE / 2 + 0.0004), middle, 0.008 + Math.cos(0.3) * (SIDE / 2 + 0.0004)], { turn: 0.3 });
 
   return toy.finish((joint, { trick }) => {
     // Three pulls. The last one moves it by as much as a finger is wide, and lets go.

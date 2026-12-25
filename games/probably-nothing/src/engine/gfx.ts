@@ -14,10 +14,9 @@ const LENS_SHADER = {
     tGlow: { value: null as THREE.Texture | null },
     uGlow: { value: 0 },
     uExposure: { value: 1 },
-    uTime: { value: 0 },
     uFade: { value: 0 },
     uGrey: { value: 0 },
-    uGrain: { value: 0.022 },
+    uGrain: { value: 0.008 },
     uVignette: { value: 0.3 },
   },
   vertexShader: /* glsl */ `
@@ -26,36 +25,29 @@ const LENS_SHADER = {
   `,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse, tGlow;
-    uniform float uGlow, uExposure, uTime, uFade, uGrey, uGrain, uVignette;
+    uniform float uGlow, uExposure, uFade, uGrey, uGrain, uVignette;
     varying vec2 vUv;
     float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     /** Hable's curve: a soft toe that keeps detail in the dark, and a long shoulder for lamps. */
     vec3 film(vec3 x) { return (x * (0.22 * x + 0.03) + 0.002) / (x * (0.22 * x + 0.3) + 0.06) - 0.0333; }
-    // Lines come from one depth a pixel, so they have stairs that multisampling cannot see. This is the
-    // short form of FXAA: where brightness jumps, blend along the edge and never across it.
-    float level(vec3 c) { return sqrt(min(dot(c, vec3(0.3, 0.59, 0.11)) * uExposure, 1.0)); }
-    vec3 withoutStairs(vec2 uv) {
-      vec2 pixel = 1.0 / vec2(textureSize(tDiffuse, 0));
-      vec3 middle = texture2D(tDiffuse, uv).rgb;
-      float nw = level(texture2D(tDiffuse, uv + vec2(-1.0, 1.0) * pixel).rgb), ne = level(texture2D(tDiffuse, uv + pixel).rgb);
-      float sw = level(texture2D(tDiffuse, uv - pixel).rgb), se = level(texture2D(tDiffuse, uv + vec2(1.0, -1.0) * pixel).rgb);
-      float here = level(middle), low = min(here, min(min(nw, ne), min(sw, se))), high = max(here, max(max(nw, ne), max(sw, se)));
-      if (high - low < max(0.04, high * 0.125)) return middle;
-      // Bright on one corner and no more is a speck of dust, or the pip of a domino. There is no edge to blend along, and it would come out as a cross.
-      float second = max(min(max(nw, ne), max(sw, se)), max(min(nw, ne), min(sw, se)));
-      if (second - min(min(nw, ne), min(sw, se)) < (high - low) * 0.3) return middle;
-      vec2 along = vec2(sw + se - nw - ne, nw + sw - ne - se);
-      float reduce = max((nw + ne + sw + se) * 0.03125, 0.0078125);
-      along = clamp(along / (min(abs(along.x), abs(along.y)) + reduce), -8.0, 8.0) * pixel;
-      vec3 close = 0.5 * (texture2D(tDiffuse, uv - along / 6.0).rgb + texture2D(tDiffuse, uv + along / 6.0).rgb);
-      vec3 wide = 0.5 * close + 0.25 * (texture2D(tDiffuse, uv - along * 0.5).rgb + texture2D(tDiffuse, uv + along * 0.5).rgb);
-      float wideLevel = level(wide);
-      return wideLevel < low || wideLevel > high ? close : wide;
+    #ifdef LARGER
+    /** Catmull and Rom's curve through sixteen pixels in five reads: the corners weigh next to nothing. A phone would stretch the picture along straight lines, and show its pixels. */
+    vec3 pictureAt(vec2 uv) {
+      vec2 size = vec2(textureSize(tDiffuse, 0)), at = uv * size, middle = floor(at - 0.5) + 0.5, f = at - middle;
+      vec2 before = f * (-0.5 + f * (1.0 - 0.5 * f)), first = 1.0 + f * f * (-2.5 + 1.5 * f), second = f * (0.5 + f * (2.0 - 1.5 * f)), after = f * f * (-0.5 + 0.5 * f);
+      vec2 inner = first + second, left = (middle - 1.0) / size, center = (middle + second / inner) / size, right = (middle + 2.0) / size;
+      vec4 sum = vec4(texture2D(tDiffuse, center).rgb, 1.0) * inner.x * inner.y;
+      sum += vec4(texture2D(tDiffuse, vec2(left.x, center.y)).rgb, 1.0) * before.x * inner.y + vec4(texture2D(tDiffuse, vec2(right.x, center.y)).rgb, 1.0) * after.x * inner.y;
+      sum += vec4(texture2D(tDiffuse, vec2(center.x, left.y)).rgb, 1.0) * inner.x * before.y + vec4(texture2D(tDiffuse, vec2(center.x, right.y)).rgb, 1.0) * inner.x * after.y;
+      return max(sum.rgb / sum.a, 0.0);
     }
+    #else
+    vec3 pictureAt(vec2 uv) { return texture2D(tDiffuse, uv).rgb; }
+    #endif
     void main() {
       vec2 fromCenter = vUv - 0.5;
       float edge = dot(fromCenter, fromCenter);
-      vec3 color = withoutStairs(vUv);
+      vec3 color = pictureAt(vUv);
       if (uGlow > 0.0) color += texture2D(tGlow, vUv).rgb * uGlow;
       color = min(color, 8.0) * uExposure * (1.0 - smoothstep(0.12, 0.6, edge) * uVignette);
 
@@ -74,8 +66,8 @@ const LENS_SHADER = {
       color *= mix(vec3(1.0), vec3(1.025, 1.0, 0.955), smoothstep(0.1, 0.8, tone));
       color = mix(vec3(tone), color, 1.14);
       color = mix(color, vec3(tone) * vec3(0.93, 1.0, 0.98), uGrey);
-      // Film grain sits in the shadows, but not in black.
-      color += (hash(vUv * 913.0 + fract(uTime)) - 0.5) * uGrain * (1.0 - tone * 0.8) * smoothstep(0.0, 0.1, tone + 0.02);
+      // Only as much grain as it takes for a wall not to be in bands. It sits in the shadows, but not in black.
+      color += (hash(vUv * 913.0) - 0.5) * uGrain * (1.0 - tone * 0.8) * smoothstep(0.0, 0.1, tone + 0.02);
       gl_FragColor = vec4(color * uFade, 1.0);
     }
   `,
@@ -83,7 +75,9 @@ const LENS_SHADER = {
 
 export type { Quality };
 interface Look {
+  /** Pixels that are drawn, and that are shown, for each one that a page has. */
   pixels: number;
+  shown: number;
   shadows: number;
   rays: RaytraceSettings;
   /** Samples of the blur outside the focus. */
@@ -92,9 +86,9 @@ interface Look {
   bloom: "wide" | "cheap";
 }
 const LOOK: Record<Quality, Look> = {
-  low: { pixels: 1, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focusTaps: 8, bloom: "cheap" },
-  medium: { pixels: 1, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focusTaps: 14, bloom: "wide" },
-  high: { pixels: 1.5, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: "wide" },
+  low: { pixels: 1, shown: 1.5, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focusTaps: 8, bloom: "cheap" },
+  medium: { pixels: 1, shown: 2, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focusTaps: 14, bloom: "wide" },
+  high: { pixels: 1.5, shown: 2, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focusTaps: 24, bloom: "wide" },
 };
 /** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
 const MOST_PIXELS = 2.4e6;
@@ -155,6 +149,11 @@ export class Gfx {
     return LOOK[this.quality].shadows;
   }
 
+  /** Pixels from the top of the picture to its bottom, before it is made larger for the screen. */
+  get drawnHeight(): number {
+    return this.picture.height;
+  }
+
   private build(): void {
     const look = LOOK[this.quality];
     this.rays?.dispose();
@@ -184,10 +183,12 @@ export class Gfx {
   }
 
   resize(): void {
-    const ratio = Math.min(devicePixelRatio, LOOK[this.quality].pixels, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
-    this.renderer.setPixelRatio(ratio);
+    const { pixels, shown } = LOOK[this.quality], most = Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
+    this.renderer.setPixelRatio(Math.min(most, shown));
     this.renderer.setSize(innerWidth, innerHeight, false);
-    const { width, height } = this.renderer.domElement;
+    const ratio = Math.min(most, pixels), width = Math.max(1, Math.floor(innerWidth * ratio)), height = Math.max(1, Math.floor(innerHeight * ratio));
+    this.lens.defines = shown > ratio && most > ratio ? { LARGER: 1 } : {};
+    this.lens.needsUpdate = true;
     for (const part of [this.picture, this.rays, this.blur, this.bloom, this.glow]) part?.setSize(width, height);
     this.camera.aspect = innerWidth / innerHeight;
     this.camera.updateProjectionMatrix();
@@ -252,7 +253,6 @@ export class Gfx {
     const uniforms = this.lens.uniforms;
     this.shake = approach(this.shake, 0, 4, dt);
     this.dipped.seconds += dt;
-    uniforms["uTime"]!.value += dt;
     this.shownFocus = approach(this.shownFocus, this.focus, 3, dt);
     const fade = uniforms["uFade"]!;
     const step = this.fadeRate * dt;

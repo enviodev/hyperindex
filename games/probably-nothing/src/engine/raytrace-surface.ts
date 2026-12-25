@@ -1,9 +1,11 @@
 import * as THREE from "three";
+import { change } from "./cartoon.ts";
 
 /**
  * Makes every opaque material also write down what it is made of, next to its colour. The rays need
  * it: light that bounces onto a thing has to be multiplied by the paint of that thing.
  *
+ * Texture 0: its colour, as `DRAWN_COLOR` keeps it, and in w one over its distance.
  * Texture 1: normal in view space (octahedral, xy), roughness (z), metalness (w).
  * Texture 2: base colour (square root, rgb). In w, as one byte is all there is: the share of the light
  * on it that is ambient, below a half, and a half more if it moves by itself. raytrace-shaders.ts takes it apart.
@@ -18,7 +20,9 @@ const EMITTER = "surfaceOut = vec4(0.5, 0.5, 1.0, 0.0); paintOut = vec4(0.0);";
 const WRITE_SURFACE = /* glsl */ `
 #if defined(STANDARD) || defined(LAMBERT) || defined(PHONG) || defined(TOON)
 {
-  vec3 facing = normal / (abs(normal.x) + abs(normal.y) + abs(normal.z));
+  // The sheet it is unfolded onto is torn where one of the two is 0. Upright cloth is just there where it turns away, so it is turned first.
+  vec3 facing = vec3(vec2(normal.x - normal.y, normal.x + normal.y) * 0.70710678, normal.z);
+  facing /= abs(facing.x) + abs(facing.y) + abs(facing.z);
   if (facing.z < 0.0) facing.xy = (1.0 - abs(facing.yx)) * vec2(facing.x < 0.0 ? -1.0 : 1.0, facing.y < 0.0 ? -1.0 : 1.0);
   vec3 ambient = reflectedLight.indirectDiffuse + reflectedLight.indirectSpecular;
   float ambientShare = clamp(dot(ambient, vec3(0.3, 0.6, 0.1)) / max(dot(outgoingLight, vec3(0.3, 0.6, 0.1)), 1e-5), 0.0, 1.0);
@@ -41,15 +45,33 @@ const WRITE_SURFACE = /* glsl */ `
 #endif
 `;
 
+/**
+ * The graphics card takes the mean of the samples along an edge. Of a lamp and a dark wall that is a lamp, with stairs, so
+ * the mean is taken of what the eye would see. One over the distance is even across a flat thing, and is drawn smooth like the rest.
+ */
+export const DRAWN_COLOR = /* glsl */ `
+vec4 keepDrawn(vec3 color, float nearness) { color = max(color, 0.0); color *= 4.0; return vec4(color / (1.0 + max(color.r, max(color.g, color.b))), nearness); }
+vec3 drawnColor(vec3 kept) { return kept / max(1.0 - max(kept.r, max(kept.g, kept.b)), 0.002) * 0.25; }
+`;
+
 const chunks = THREE.ShaderChunk as Record<string, string>;
-// Every built-in fragment shader includes these two, and no vertex shader does.
-chunks["logdepthbuf_pars_fragment"] += OUTPUTS;
+// Every built-in fragment shader includes these, and no vertex shader does. After the last one nothing touches the colour.
+chunks["logdepthbuf_pars_fragment"] += OUTPUTS + DRAWN_COLOR;
 chunks["opaque_fragment"] += WRITE_SURFACE;
+chunks["premultiplied_alpha_fragment"] += `
+#ifdef OPAQUE
+  gl_FragColor = keepDrawn(gl_FragColor.rgb, gl_FragCoord.w);
+#elif defined(ALPHA_TO_COVERAGE)
+  gl_FragColor = keepDrawn(gl_FragColor.rgb, gl_FragColor.a);
+#endif
+`;
 
 /** WebGL refuses to draw at all if a shader leaves one of the textures unwritten. */
-const asEmitter = (fragmentShader: string) => fragmentShader.replace(/void\s+main\s*\(\s*(?:void)?\s*\)\s*\{/, (main) => `${OUTPUTS}${main}\n${EMITTER}`);
+const asEmitter = (fragmentShader: string, nearness = "gl_FragCoord.w") =>
+  `${OUTPUTS}${DRAWN_COLOR}${fragmentShader.replace(/void\s+main\s*\(\s*(?:void)?\s*\)/, "void drawEmitter()")}
+void main() { drawEmitter(); gl_FragColor = keepDrawn(gl_FragColor.rgb, ${nearness}); ${EMITTER} }`;
 
-for (const id of ["background", "backgroundCube", "equirect"] as const) THREE.ShaderLib[id]!.fragmentShader = asEmitter(THREE.ShaderLib[id]!.fragmentShader);
+for (const id of ["background", "backgroundCube", "equirect"] as const) THREE.ShaderLib[id]!.fragmentShader = asEmitter(THREE.ShaderLib[id]!.fragmentShader, "0.0");
 
 const checked = new WeakSet<THREE.Material>();
 export function writeSurface(material: THREE.Material): void {
@@ -58,6 +80,14 @@ export function writeSurface(material: THREE.Material): void {
   if (!(material instanceof THREE.ShaderMaterial) || material.fragmentShader.includes("opaque_fragment")) return;
   material.fragmentShader = asEmitter(material.fragmentShader);
   material.needsUpdate = true;
+}
+
+// Close by, an edge is a pixel wide. Far off, writing is thinner than a pixel, and a share of one is all there is of it.
+change("alphatest_fragment", "smoothstep( alphaTest, alphaTest + fwidth( diffuseColor.a ), diffuseColor.a )", "saturate( ( diffuseColor.a - 0.5 ) / clamp( 2.0 * fwidth( diffuseColor.a ), 0.01, 1.0 ) + 0.5 )");
+/** What is cut out of its texture, such as writing on a box: as smooth along its edge as the edge of a shape, and not one pixel or none. */
+export function stuckOnSmoothly<T extends THREE.Material>(material: T): T {
+  // Its alpha says how many samples it covers. How near it is stays that of what it is stuck on.
+  return Object.assign(material, { alphaToCoverage: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.ZeroFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });
 }
 
 const movingCopies = new WeakMap<THREE.Material, THREE.Material>();

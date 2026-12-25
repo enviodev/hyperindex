@@ -50,7 +50,7 @@ describe("the pages of a build", () => {
       "machine.html": page("https://envio.dev/play-blockchain/machine", "How many kittens were born? Ask a wooden machine. Probably Nothing", "How many kittens were born? Ask a wooden machine"),
       "today.html": page("https://envio.dev/play-blockchain/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
       ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
-      ...Object.fromEntries(found.map(({ id, card: { title } }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${title} Probably Nothing`), inHtml(title))])),
+      ...Object.fromEntries(found.map(({ id, card: { title } }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`Toy: ${title} Probably Nothing`), inHtml(`Toy: ${title}`))])),
     });
   });
 

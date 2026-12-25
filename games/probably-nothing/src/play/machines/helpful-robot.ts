@@ -53,7 +53,7 @@ const ASKS = 0.25;
 const HOLDS = { reaches: 3.6, has: 3.85 } as const;
 export const TAKEN = { looks: 4.6, leaves: 5.58, arrives: 5.8 } as const;
 /** From between the ends of the magnet to where he stands: it has him by the back. */
-const HANGS = new THREE.Vector3(-ROBOT.x, -0.86, 0.42 - ROBOT.z);
+const HANGS = new THREE.Vector3(-ROBOT.x, -0.86, 0.75 - ROBOT.z);
 /** Seconds that he keeps the key for after somebody has been warned, if nobody takes it back. */
 const KEEPS = 4;
 const TAPS_EVERY = 2.4;

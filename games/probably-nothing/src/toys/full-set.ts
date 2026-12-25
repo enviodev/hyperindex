@@ -78,7 +78,8 @@ export class FullSet {
     if (sock) {
       wool.position.set(...HOLE.at);
       wool.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), HOLE.faces);
-      sock.model.group.add(wool);
+      // A finished toy is moved to its middle, and the hole is where it was before that.
+      sock.model.group.getObjectByProperty("type", "Mesh")!.add(wool);
     }
     return new FullSet(holding, [{ id: "duck", model: { group: new THREE.Group().add(duck) }, wagon: engine, tall: 0.2 }, ...riders], room);
   }

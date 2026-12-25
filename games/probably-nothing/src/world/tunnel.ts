@@ -414,14 +414,15 @@ export class Tunnel {
       const { paint } = hall;
       const inPaint = (color: THREE.Color, takes = BULBS_TAKE_PAINT): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);
       hallLamps.setPaint(hall.index, paint.color, paint.amount);
-      hallLamps.set(hall.index, inPaint(hall.color, LIGHT_TAKES_PAINT), hall.level * brightness * LAMPLIGHT);
+      const level = Math.max(hall.level, paint.lamp * paint.amount);
+      hallLamps.set(hall.index, inPaint(hall.color, LIGHT_TAKES_PAINT), level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
       for (const [i, bulb] of strung.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
         bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb", hall, PLACES.bulbs + i), inPaint(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
-      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), inPaint(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
+      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), inPaint(hall.color).multiplyScalar(0.05 + level * LAMP_GLOW));
       for (const [i, { bulb, read, cold }] of hall.records.entries()) tagBulbs?.add(at(bulb, "tagBulb", hall, recordAt(i, "bulb")), read ? READ : cold ? TAKEN : UNREAD);
     }
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();

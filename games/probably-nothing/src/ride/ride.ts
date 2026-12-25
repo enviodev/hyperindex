@@ -772,7 +772,7 @@ export class Ride implements Place {
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);
     this.ending.update(this, dt);
-    this.dust.update(dt, this.camera.position, this.cart, this.services.gfx.renderer.domElement.height);
+    this.dust.update(dt, this.camera.position, this.cart, this.services.gfx.drawnHeight);
     this.screenIn -= dt;
     if (this.screenIn <= 0) {
       this.screenIn = 0.25;

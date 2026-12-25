@@ -13,8 +13,8 @@ export const make: MakeToy = (_, isStill) => {
   toy.on("box", [0, 0, 0]).box([wide, thick, deep], 0.002, INSIDE, [0, thick / 2, 0]);
   for (const side of [-1, 1]) toy.box([wide, high, thick], 0.0025, BOX, [0, high / 2, side * (deep - thick) / 2]).box([thick, high, deep], 0.0025, BOX, [side * (wide - thick) / 2, high / 2, 0]);
   toy.box([wide - 0.014, 0.012, deep - 0.014], 0.004, SUNLIT.white, [0, 0.03, 0]);
-  toy.print([0.12, 0.03], [240, 68], writing(["do not wear"], "#ffffff"), [0, 0.021, deep / 2 + 0.0005]);
-  toy.print([0.13, 0.038], [240, 82], writing(["size: only for", "looking at"], "#ffffff"), [0, 0.021, -deep / 2 - 0.0005], { turn: Math.PI });
+  toy.print([0.12, 0.03], [240, 68], writing(["do not wear"], "#5a2410"), [0, 0.021, deep / 2 + 0.0005]);
+  toy.print([0.13, 0.038], [240, 82], writing(["size: only for", "looking at"], "#5a2410"), [0, 0.021, -deep / 2 - 0.0005], { turn: Math.PI });
 
   const sneaker = (name: string, [x, y, z]: Where, side: number) => {
     toy.on(name, [x, y, z]);

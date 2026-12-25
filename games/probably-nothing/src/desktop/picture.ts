@@ -75,9 +75,9 @@ const underlined = (hand: Hand, words: string, { x, y, width, height }: Spot, si
 };
 
 /** A page of Envio OS. */
-export const paintPage = (context: CanvasRenderingContext2D, size: { width: number; height: number }, page: Page, dots: number): void => paintSheet(context, size, page, dots, DESKTOP.system);
-/** A sheet of paper under a strip of tape, which says whose it is on the left, and on the right what is on it. */
-export function paintSheet(context: CanvasRenderingContext2D, { width, height }: { width: number; height: number }, { title, words, presses }: Page, dots: number, whose: string): void {
+export const paintPage = (context: CanvasRenderingContext2D, size: { width: number; height: number }, page: Page, dots: number, inset?: number): void => paintSheet(context, size, page, dots, DESKTOP.system, inset);
+/** A sheet of paper under a strip of tape, which says whose it is on the left, and on the right what is on it, both so far from the edge. */
+export function paintSheet(context: CanvasRenderingContext2D, { width, height }: { width: number; height: number }, { title, words, presses }: Page, dots: number, whose: string, inset?: number): void {
   const hand = new Hand(context, 55);
   hand.fill([[0, 0], [width, 0], [width, height], [0, height]], INK.paper, { step: 11, streak: "#e9d3a6", strength: 0.04 });
   drawTape(hand, width, tapeOf(height), { left: 0, right: width });
@@ -91,7 +91,7 @@ export function paintSheet(context: CanvasRenderingContext2D, { width, height }:
     else hand.line([[x + 2, y + 3], [x + wide - 2, y + 3], [x + wide - 2, y + tall - 3], [x + 2, y + tall - 3], [x + 2, y + 3]], "#b9a57c", 2.5);
   }
   grain(context, dots);
-  drawTapeWords(hand, width, height, title === whose ? "" : title, { whose });
+  drawTapeWords(hand, width, height, title === whose ? "" : title, { whose, inset });
   for (const { text, x, y, size, align, room } of words) hand.words(text, x, y, fitting(hand, text, size, room ?? width - 24), INK.ink, { align });
   for (const { text, look, isOn, x, y, width: wide, height: tall } of presses) {
     const size = fitting(hand, text, Math.min(26, tall * 0.52), wide - 10);
@@ -206,10 +206,10 @@ function drawTape(hand: Hand, width: number, tape: number, { left, right }: Pick
 }
 
 /** The name on the left. On the right, where one is, or the way to somewhere else. */
-function drawTapeWords(hand: Hand, width: number, height: number, right: string, { whose = DESKTOP.system as string, isButton = false } = {}): void {
+function drawTapeWords(hand: Hand, width: number, height: number, right: string, { whose = DESKTOP.system, isButton = false, inset = 14 }: { whose?: string; isButton?: boolean; inset?: number } = {}): void {
   const tape = tapeOf(height);
   const large = Math.max(21, Math.min(27, tape * 0.46));
   const long = hand.width(right, large);
   if (isButton) hand.box(width - long - 24, 7, long + 18, tape - 16, INK.yellow, INK.ink, 3);
-  hand.words(whose, 14, tape * 0.64, large, INK.ink, { align: "left", bold: 0.03 }).words(right, width - 14, tape * 0.64, large, INK.ink, { align: "right" });
+  hand.words(whose, inset, tape * 0.64, large, INK.ink, { align: "left", bold: 0.03 }).words(right, width - inset, tape * 0.64, large, INK.ink, { align: "right" });
 }

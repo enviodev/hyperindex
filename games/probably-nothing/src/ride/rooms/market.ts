@@ -22,7 +22,7 @@ const STOOL = 0.42;
 const PAPER = "#fff6e3";
 const INK = "#3a2f28";
 export const RED_PAINT = new THREE.Color("#e0423a");
-export const GREEN_PAINT = new THREE.Color("#4cc868");
+export const GREEN_PAINT = new THREE.Color("#66dc7e");
 const RED_SIGN = "#b3211f";
 const GREEN_SIGN = "#1f7038";
 

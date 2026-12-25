@@ -286,7 +286,7 @@ export class GasLeak implements SetPiece {
     uniforms["uPressure"]!.value = this.pressure;
     // Steps by whole pairs of vents, so they stay put as the cart goes by.
     uniforms["uStart"]!.value = Math.ceil(ride.z / 7.2) * 7.2;
-    uniforms["uScale"]!.value = ride.services.gfx.renderer.domElement.height;
+    uniforms["uScale"]!.value = ride.services.gfx.drawnHeight;
     ride.services.audio.setSteam(this.pressure * 0.22);
   }
   dispose(): void {

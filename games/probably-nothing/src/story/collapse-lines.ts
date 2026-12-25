@@ -29,7 +29,7 @@ export const TEMPTED = {
   cats: { offer: ["serpent", "make the box bigger. then every cat fits"], once: ["gm9", "Bigger! But everybody has to carry one of those."] },
   yams: { offer: ["serpent", "press it. a million yams for everybody. free"], once: ["gm9", "Now everybody has twice as many yams. So a sandwich costs twice as many."] },
   twins: {
-    offer: ["nonce", "They check each other's sums. Make them all the same. It's cheaper."],
+    offer: ["rig", "They check each other's sums. Make them all the same. It's cheaper."],
     once: ["gm9", "If they're all the same, they all make the same mistake. Leave the odd one, please."],
   },
   doorman: {
@@ -41,12 +41,12 @@ export const TEMPTED = {
     once: ["gm9", "You gave it your lemon. It gave your lemon away. Don't give it your key."],
   },
   snooze: {
-    offer: ["nonce", "That alarm says: change the locks! There's a button on top. Five more minutes?"],
+    offer: ["rig", "That alarm says: change the locks! There's a button on top. Five more minutes?"],
     once: ["gm9", "You turned it off. Please don't do that again."],
   },
   /** The other one. Nothing comes of it. */
   engine: {
-    offer: ["nonce", "That clock says: new engine! It always says that. Press the button."],
+    offer: ["rig", "That clock says: new engine! It always says that. Press the button."],
     once: ["gm9", "They've pressed it six times before. Nothing has ever fallen down."],
   },
 } satisfies Record<string, { offer?: Line; once: Line; idle?: Line }>;

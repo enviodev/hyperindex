@@ -50,7 +50,7 @@ export async function makeCorner(gfx: Gfx) {
       sun.target.position.set((1 - lifted) * 0.1, -0.02, -1.2).add(camera.position);
       daylight.update(dt, 0, camera);
       splashes.update(dt, daylight, camera.position);
-      dust.update(dt, camera.position, null, gfx.renderer.domElement.height);
+      dust.update(dt, camera.position, null, gfx.drawnHeight);
     },
   };
 }

@@ -68,7 +68,7 @@ test("each call is answered by more than the one before, and with the last one t
       { here: 6, done: [true, true, false, false], act: "pull" },
       { here: 20, done: [true, true, true, true], act: "wait" },
     ],
-    happened: ["wheel off", "nonce: Behind you! It's me!", "gm9: Look who came! You know them all.", "hall 19", "hall 20", "hall 21", "hall 22", "bun", "nonce: Here's your wheel.", "wheel on"],
+    happened: ["wheel off", "rig: Behind you! It's me!", "gm9: Look who came! You know them all.", "hall 19", "hall 20", "hall 21", "hall 22", "bun", "rig: Here's your wheel.", "wheel on"],
   });
 });
 

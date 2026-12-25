@@ -9,6 +9,8 @@ export class HallPaint {
   readonly color = new THREE.Color();
   /** What it is on its way to. Null: everything keeps the colours it has. */
   wanted: THREE.Color | null = null;
+  /** How far the lamp of the hall comes on for it, whatever has been read there, from 0 to 1. A painted hall is bright. */
+  lamp = 0;
   private share = 0;
 
   /** 0 to 1, how much of it there is. */

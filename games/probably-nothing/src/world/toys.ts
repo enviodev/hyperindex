@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Random } from "../engine/math.ts";
+import { stuckOnSmoothly } from "../engine/raytrace-surface.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { loadModel, type Model, type ModelId } from "./assets.ts";
 import { FAIRY_LIGHTS } from "./bounce-plan.ts";
@@ -180,7 +181,7 @@ async function stuckOn(): Promise<THREE.MeshStandardMaterial> {
   await document.fonts.load(`400 40px ${FONTS.hand}`);
   const material = new THREE.MeshStandardMaterial({ map: decalAtlas(), alphaTest: 0.4, roughness: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, envMapIntensity: 0.4 });
   litByHalls(material);
-  return readable(fromAtlas(material));
+  return readable(fromAtlas(stuckOnSmoothly(material)));
 }
 
 const QUILT = ["#d9574a", "#f0b84a", "#f5e6c8", "#6fa9c9", "#7fb58a", "#f2a9a0", "#6f93cf", "#f5e6c8"];

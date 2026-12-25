@@ -105,7 +105,7 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     for (const side of [-1, 1]) {
       sheet.shape([[322 + side * 158, 210], [322 + side * 204, 270], [322 + side * 192, 372], [322 + side * 144, 420], [322 + side * 136, 310]], "blue", solid("charcoal", 9));
       // A brow, and half a round eye under it.
-      const at = (along: number, down: number): Point => [322 + side * (18 + along - down * 0.24), 214 - along * 0.27 + down];
+      const at = (along: number, down: number): Point => [322 + side * (18 + along - down * 0.24), 214 - along * 0.15 + down];
       sheet.shape([at(4, 4), ...Array.from({ length: 9 }, (_, i): Point => at(70 - Math.cos((i / 8) * Math.PI) * 62, 4 + Math.sin((i / 8) * Math.PI) * 62)), at(132, 4)], "white", solid("white", 5));
       sheet.shape([at(38, 6), ...Array.from({ length: 7 }, (_, i): Point => at(70 - Math.cos((i / 6) * Math.PI) * 32, 6 + Math.sin((i / 6) * Math.PI) * 34)), at(102, 6)], "black", solid("black", 4)).dot(...at(56, 18), 11, "white");
       sheet.line([at(-14, -2), at(150, -2)], "white", 21, 1);
@@ -124,8 +124,7 @@ export const LOAD_DRAWINGS: Record<LoadId, (sheet: Sheet) => void> = {
     const tape = (x: number, y: number, long: number, tilt: number) => sheet.box(x - long / 2, y - 18, long, 36, "amber", { edge: "tan", press: 1, width: 5 }, tilt);
     // A photograph, and everything that is written there: all of it under sticky tape.
     sheet.box(126, 94, 148, 176, "sky", { edge: "charcoal", press: 0.8, width: 7 }).shape([[142, 266], [152, 222], [200, 206], [248, 222], [258, 266]], "grey", solid("grey", 6)).ball(200, 166, 36, 40, "grey", solid("grey", 6));
-    tape(200, 182, 218, 0.72);
-    tape(200, 182, 218, -0.72);
+    for (const way of [-1, 1]) for (const [color, wide] of [["tan", 34], ["amber", 26]] as const) sheet.line([[200 - way * 78, 108], [200 + way * 78, 256]], color, wide, 1);
     for (const [y, tilt] of [[322, 0.04], [384, -0.03]] as const) sheet.line([[106, y], [292, y]], "grey", 8), tape(200, y, 204, tilt);
     for (const [y, tilt] of [[116, -0.04], [172, 0.02], [408, -0.02]] as const) sheet.line([[386, y], [576, y]], "grey", 8), tape(480, y, 204, tilt);
     sheet.write("over 18", 480, 274, 66, "black", { align: "center", loose: 0 });

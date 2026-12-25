@@ -145,7 +145,7 @@ export const VIEWS: Readonly<Record<MaskId, View>> = {
       }
       for (const [x, y, outer, inner] of [[-4, -4, rim[0], rim[8]], [width + 4, -4, rim[2], rim[3]], [width + 4, height + 4, rim[5], rim[4]], [-4, height + 4, rim[6], rim[7]]] as const) facet("#5c1c08", [x, y], outer, inner);
       // The tip of a long nose, which is always in the picture.
-      facet("#5c1c08", [width / 2 - edge * 0.62, height - edge * 0.62], [width / 2 + edge * 0.62, height - edge * 0.62], [width / 2 + edge * 0.9, height + 4], [width / 2 - edge * 0.9, height + 4]);
+      facet("#5c1c08", [width / 2 - edge * 0.9, height - edge * 1.05], [width / 2 + edge * 0.9, height - edge * 1.05], [width / 2 + edge * 1.35, height + 4], [width / 2 - edge * 1.35, height + 4]);
       if (age === null) return;
       const letters = lettersFor(size);
       says(pencil, "Can this shop take your coins?", width / 2, height * 0.24, letters * 0.72, age, [0, 2.9]);
@@ -161,13 +161,15 @@ export const VIEWS: Readonly<Record<MaskId, View>> = {
       pencil.save();
       pencil.translate(0, slips);
       pencil.fillStyle = "#f3322c";
-      const [side, bar] = [edge * 0.55, Math.max(edge * 0.7, width * 0.06)];
+      const side = edge * 0.55;
       pencil.beginPath();
       pencil.rect(-4, -height * 0.1, width + 8, height * 1.2);
-      for (const x of [side, width / 2 + bar / 2]) pencil.roundRect(x, side, (width - bar) / 2 - side, height - side * 2, edge * 0.3);
-      // Glass next to glass: only a bar over the nose is between them.
-      pencil.rect(width / 2 - bar / 2 - edge * 0.3, height * 0.08 + side, bar + edge * 0.6, height * 0.92 - side * 2);
+      pencil.roundRect(side, side, width - side * 2, height - side * 2, edge * 0.5);
       pencil.fill("evenodd");
+      // The bar over the nose, between the two glasses.
+      pencil.beginPath();
+      pencil.roundRect(width / 2 - edge * 0.8, 0, edge * 1.6, edge * 1.5, edge * 0.3);
+      pencil.fill();
       pencil.restore();
     },
   },
@@ -215,7 +217,7 @@ export const VIEWS: Readonly<Record<MaskId, View>> = {
       const up = thereAndBack(age, 2.2, 0.6) * edge * 0.5;
       const feet = height - edge * 0.55 - up;
       pencil.fillStyle = "#a294f0";
-      pencil.fillRect(-4, height - edge * 1.3, width + 8, edge * 1.4);
+      pencil.fillRect(-4, feet - edge * 0.1, width + 8, height);
       pencil.beginPath();
       pencil.rect(-4, -4, width + 8, feet + 4);
       pencil.roundRect(edge * 0.6, edge * 0.55, width - edge * 1.2, feet - edge * 1.1, Math.min(width, height) * 0.26);

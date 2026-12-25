@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../../engine/math.ts";
 import { FONTS, type TextLine } from "../../engine/text.ts";
 import { animalShape } from "../../life/bodies.ts";
-import { face, flatFront } from "../../world/face.ts";
 import { cutOut, Label, PAINT, plain, put, scrapWithPictures, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Grip } from "../hands.ts";
 import { Hatch } from "./hatch.ts";
@@ -78,7 +77,6 @@ export class PullAlongDuck extends Machine {
     const roof = new Workbench("duck on the roof");
     addDuck(roof, 0.34, 0.05, 0, 0.9, -0.14);
     const ball = new Workbench("ball on a string").add("paint", plain(new THREE.SphereGeometry(BALL.radius, 26, 18)), PAINT.red, 0.3);
-    face(ball, "paint", { at: [0, 0, 0], width: BALL.radius * 1.7, front: flatFront(BALL.radius * 0.9) });
     const bead = (i: number) => new Workbench(`bead ${i}`).add("paint", plain(new THREE.SphereGeometry(BEADS.radius, 12, 9)), i % 2 ? PAINT.cream : PAINT.red, 0).glue();
     const [hatch, sign, handle, ticket, elephant, beads] = await Promise.all([
       Hatch.load(sounds, PAINT.teal, [hand("WE MIND YOUR DUCK", 104)]), roof.glue(), ball.glue(), ticketShape(), animalShape("elephant"), Promise.all(Array.from({ length: Math.floor(TIED / BEADS.apart) }, (_, i) => bead(i))),

@@ -5,7 +5,6 @@ import type { MakeToy } from "../toy-model.ts";
 
 const BLACK = SUNLIT.black;
 const RIBS = new THREE.Color(0.021, 0.024, 0.032);
-const WORN = "#8f94b0";
 /** Where the foot points: to the side, so that it is a sock from the front, and a bit to whoever looks, so that they see the hole. */
 const POINTS = 0.98;
 const along = (out: number, up: number, side = 0): Where => [Math.sin(POINTS) * out + Math.cos(POINTS) * side, up, Math.cos(POINTS) * out - Math.sin(POINTS) * side];
@@ -26,7 +25,7 @@ export const make: MakeToy = (_, isStill) => {
     { from: along(0.05, 0.032), to: along(0.1, 0.033), fat: [0.03, 0.0335], melt: 0.02 },
     { at: inside, size: [0.0195, 0.0195, 0.0195], melt: 0.003, isHole: true },
   ], 0.0084, BLACK));
-  toy.stick(new THREE.TorusGeometry(0.0175, 0.0026, 6, 22).scale(1.08, 1, 1), WORN, { at: at.clone().addScaledVector(out, -0.0035), out }).stick(new THREE.CircleGeometry(0.017, 18), "#4a2c2c", { at: at.clone().addScaledVector(out, -0.012), out });
+  toy.stick(new THREE.TorusGeometry(0.0172, 0.0022, 6, 22).scale(1.08, 1, 1), SUNLIT.steel, { at: at.clone().addScaledVector(out, -0.0035), out }).stick(new THREE.CircleGeometry(0.017, 18), "#4a2c2c", { at: at.clone().addScaledVector(out, -0.012), out });
   // The cuff is open at the top.
   const cuff = along(-0.004, 0.106);
   toy.lathe([[0.0342, -0.034], [0.0344, 0], [0.0368, 0.003], [0.0368, 0.0195], [0.035, 0.0225], [0.031, 0.022], [0.03, 0.012], [0, 0.011]], RIBS, cuff, { around: 32 });
@@ -46,6 +45,6 @@ export const make: MakeToy = (_, isStill) => {
     const comes = hold(trick, 0.05, 2.6, 0.4);
     const finger = joint("finger");
     finger.position.addScaledVector(out, 0.036 * comes);
-    finger.quaternion.setFromAxisAngle(new THREE.Vector3().crossVectors(ACROSS, out).normalize(), 0.6 * Math.sin((trick - 0.45) * Math.PI * 2.6) * hold(trick, 0.45, 2.2));
+    finger.quaternion.setFromAxisAngle(new THREE.Vector3().crossVectors(ACROSS, out).normalize(), 0.32 * Math.sin((trick - 0.45) * Math.PI * 2.6) * hold(trick, 0.45, 2.2));
   }, { seconds: 2.7, still: 0.62, isStill });
 };

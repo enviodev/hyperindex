@@ -57,7 +57,7 @@ test("a ball in the mouth or in the cup comes back, and nothing has been paid fo
     return { before, canTake, back: made.grips[0]!.enabled, isSeen: made.grips[0]!.object.visible, ...books() };
   };
   const back = { before: false, canTake: false, back: true, isSeen: true, rung: 0, out: 0, paid: 0 };
-  expect([await played("mouth"), await played("cup")]).toEqual([back, back]);
+  expect([await played("hole"), await played("cup")]).toEqual([back, back]);
 });
 
 test("somebody who goes on without it leaves it as it would have ended, on the third lap or in the mouth too", async () => {
@@ -71,5 +71,5 @@ test("somebody who goes on without it leaves it as it would have ended, on the t
     return { ...books(), isSeen: made.grips[0]!.object.visible, canTake: made.grips[0]!.enabled, isOver: made.isOver };
   };
   const done = { rung: 3, out: 3, paid: 1, isSeen: true, canTake: false, isOver: true };
-  expect([await left("funnel", 3), await left("mouth", 0.3)]).toEqual([done, done]);
+  expect([await left("funnel", 3), await left("hole", 0.3)]).toEqual([done, done]);
 });

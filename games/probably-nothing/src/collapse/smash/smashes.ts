@@ -340,7 +340,7 @@ const RUBBER: SmashEntry = {
 /** What is small enough to follow a magnet, whatever it is made of. */
 const SMALL: ReadonlySet<Piece> = new Set<Piece>(["looseCube", "digit", "smallBook", "standingBook", "domino", "key", "doorKey", "hook", "lampBulb", "bulb", "tagBulb", "coin", "button", "marble", "crayon", "shortPencil", "lollyStick", "eyes", "tag", "date", "mug", "parcel", "box", "thing"]);
 /** Where the magnet hangs, and how high its two ends are when he sticks to them. */
-const MAGNET = { x: 0.3, z: 5.5, low: 1.35 };
+const MAGNET = { x: 0.3, z: 4.7, low: 1.3 };
 /** He holds on to everything, so everything goes with him. The nails too. */
 const ROBOT: SmashEntry = {
   brings: ["magnet"],
@@ -464,7 +464,7 @@ const pulling = (x: number) => [
   { at: TRICK.pulls, to: { x, y: 1.12, z: PULLS_AT }, ease: "drift" },
   { at: TRICK.pulls + WHIP.seconds, to: { x, y: 1.12, z: PULLS_AT + WHIP.metres }, ease: "heavy" },
 ] as const satisfies readonly Move<"hand">[];
-const THUMB = { x: 0.1, y: 1.5, z: 7 };
+const THUMB = { x: 0.1, y: 1.4, z: 8.6 };
 /** They pull the cloth from under it all, and it works. For a moment. */
 const TWINS: SmashEntry = {
   brings: ["hand", "otherHand"],
