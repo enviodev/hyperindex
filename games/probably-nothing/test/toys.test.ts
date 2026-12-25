@@ -16,20 +16,17 @@ import { ENVELOPES, MORNING, STORY } from "../src/story/script.ts";
 import { RIDES, type RideId } from "../src/together/lamp-list.ts";
 import { MASKS } from "../src/toys/masks.ts";
 import { OFFICIAL } from "../src/toys/official.ts";
-import { waitsForYes } from "../src/toys/plaything.ts";
 import { postOnX } from "../src/toys/post.ts";
 import { DONE, FIRST_WORDS, NOT_NOW, SITUATIONS } from "../src/toys/secrets-test.ts";
 import { loadToy, TOY_BUDGET, TOY_SIZE } from "../src/toys/toy-model.ts";
-import { TOYS, toysWith } from "../src/toys/toys.ts";
+import { TOYS } from "../src/toys/toys.ts";
 import { MASK_STOP } from "../src/toys/where.ts";
 import { paperOnly } from "./paper-only.ts";
 
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-/** Both ways the sock's story can go. */
-const EVERY_WAY = [...toysWith(false), ...toysWith(true)];
-const EVERY_WORD = [...EVERY_WAY, ...MASKS];
+const EVERY_WORD = [...TOYS, ...MASKS];
 const IDS = [...new Set(EVERY_WORD.map(({ id }) => id))];
 const onTheLine = TOYS.flatMap(({ id, at }) => ("ride" in at ? [{ id, ...at }] : []));
 /** The clock that looks like the one in locks, on the way to the new engine: ENGINE in src/play/temptations/soon.ts. */
@@ -117,18 +114,12 @@ test("each question about secrets has a wrong answer, each is over after one thi
 });
 
 test("the side that a secret is on is a direction", () => {
-  expect(EVERY_WAY.filter(({ secret }) => Math.abs(Math.hypot(...secret.faces) - 1) > 1e-6).map(({ id }) => id)).toEqual([]);
+  expect(TOYS.filter(({ secret }) => Math.abs(Math.hypot(...secret.faces) - 1) > 1e-6).map(({ id }) => id)).toEqual([]);
 });
 
-test("with the sock's other story nobody is named", () => {
-  const people = (isStandingIn: boolean) => toysWith(isStandingIn).filter(({ nod }) => nod.kind === "person").map(({ id }) => id);
-  const { card, nod } = toysWith(true)[0]!;
-  expect([people(false), people(true), nod.kind, waitsForYes(toysWith(true)[0]!), /Uniswap|Vitalik/.test(JSON.stringify(card))]).toEqual([["sock"], [], "nobody", false, false]);
-});
-
-test("a toy that is switched off, or has its yes, holds up no release", () => {
+test("the lost sock is anybody's", () => {
   const [sock] = TOYS;
-  expect([sock!, { ...sock!, isOn: false }, { ...sock!, nod: { ...sock!.nod, yes: "In writing, 3 January 2027" } }].map(waitsForYes)).toEqual([true, false, false]);
+  expect({ name: sock!.name, kind: sock!.nod.kind, named: EVERY_WORD.filter((plaything) => /Vitalik|Buterin/i.test(JSON.stringify(plaything))).map(({ id }) => id) }).toEqual({ name: "A lost sock", kind: "nobody", named: [] });
 });
 
 test("no toy lies where there is a job, a temptation, something else to look at or press, a line or a note, the odd one is two halls away, and so is everything from the dressing-up corner", () => {

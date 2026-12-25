@@ -2,12 +2,10 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
-import { helpersIn } from "../play/jobs/locks.ts";
 import { isNewEngineOn } from "../play/jobs/merge.ts";
 import { LAMPS_BACK_AFTER } from "../play/machines/magnet-train.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
-import { write } from "../world/screen.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { bayZ, type Hall, type ThingRecord } from "../world/tunnel.ts";
 import type { Ride } from "./ride.ts";
@@ -79,8 +77,8 @@ export class Dials implements SetPiece {
     }
     if (this.dims) ride.services.audio.gateMusic(clamp(((ride.hall.data.price ?? 1) - 0.69) / 0.08, 0.1, 1), 2);
   }
-  screen(ride: Ride, context: CanvasRenderingContext2D): void {
-    write(context, `$1 = $${(ride.hall.data.price ?? 1).toFixed(3)}`, 262, 172, 28);
+  fact({ hall }: Ride): string {
+    return `$1 = ${Math.round((hall.data.price ?? 1) * 100)} cents`;
   }
 }
 const dialAngle = (price: number) => 2.05 - (clamp(price, 0.58, 1.01) - 0.6) * (4.1 / 0.4);
@@ -263,8 +261,8 @@ export class Withdrawals implements SetPiece {
     }
     this.suitcases.end();
   }
-  screen(ride: Ride, context: CanvasRenderingContext2D): void {
-    write(context, `paid out ${ride.hall.data.paidOut ?? 0}`, 262, 172, 28);
+  fact({ hall }: Ride): string {
+    return `paid back: ${hall.data.paidOut ?? 0}`;
   }
   dispose(): void {
     this.suitcases.dispose();
@@ -353,9 +351,6 @@ export class ManyLamps implements SetPiece {
     }
     services.audio.cryo(0.13 - helped * 0.06);
     this.visitors.update(dt, ride.camera);
-  }
-  screen(ride: Ride, context: CanvasRenderingContext2D): void {
-    write(context, `readers ${2 + helpersIn(ride.quests, ride.hallIndex) + this.visitors.count}`, 262, 172, 28);
   }
 }
 

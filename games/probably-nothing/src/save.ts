@@ -48,6 +48,9 @@ export interface SaveData extends Settings {
   toys: string[];
   /** The mask that is on, or null for whoever hasn't been at the mirror. */
   worn: MaskId | null;
+  /** Seconds on the rails so far, and at which of them each line was last said. */
+  played: number;
+  told: Record<string, number>;
 }
 
 const EMPTY: SaveData = {
@@ -55,7 +58,7 @@ const EMPTY: SaveData = {
   completed: [], answered: [], heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false,
-  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, onTheWay: null, boxes: [], box: null, noticed: null, toys: [], worn: null,
+  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, onTheWay: null, boxes: [], box: null, noticed: null, toys: [], worn: null, played: 0, told: {},
 };
 
 /** Said once, however often somebody starts again. "first-card" is in older saves. */
@@ -72,6 +75,7 @@ const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } =
   ...SETTING_LOOKS_RIGHT,
   box: (value) => value === null || isBox(value),
   noticed: (value) => value === null || isNoticed(value),
+  told: (value) => typeof value === "object" && value !== null && Object.values(value).every((at) => typeof at === "number"),
   worn: (value) => value === null || (MASK_IDS as readonly unknown[]).includes(value),
   onTheWay: (value) => value === null || (isWayBack(value) && value.to === "ride"),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),

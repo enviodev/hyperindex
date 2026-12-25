@@ -40,7 +40,7 @@ const NUDGES_AFTER = 8;
 const ENOUGH_AFTER = 10;
 const STILL_FOR = 2.2;
 /** Where the driver looks. */
-const LOOKS = { child: new THREE.Vector3(0.05, 1.55, -17.3), towers: new THREE.Vector3(0.85, 1.2, -18.4), row: new THREE.Vector3(-0.25, 1.05, -17.6) } as const;
+const LOOKS = { child: new THREE.Vector3(0.05, 1.55, -17.3), towers: new THREE.Vector3(0.65, 1.2, -18.4), row: new THREE.Vector3(-0.25, 1.05, -17.6) } as const;
 const TOWARDS = 0.5;
 
 /** What of the room moves along: the empty box and the others, and somebody who is asleep on a chair. */

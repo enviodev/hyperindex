@@ -5,6 +5,7 @@ import { HALL_LENGTH } from "./hall-light.ts";
 import { type Bay, bayZ, floorFrom, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
 import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, SHELF_THICK, TRACK } from "./toys.ts";
+import { yearOf } from "./year.ts";
 
 // Fourteen places a child has built the same railway through, out of whatever was in reach.
 
@@ -179,20 +180,22 @@ const woolTrack = (rails: string, sleepers: string): Build => (hall) => {
   hall.put("sleepers", 0, 0, 0, { color: sleepers });
 };
 
-/** The block's number, in letter blocks along the top of whatever the entrance is. */
-function putNumber(hall: HallPlan, y: number, colors: readonly string[], into = 0): void {
+/** Large enough to be read a hall away. */
+const YEAR = { size: 1.6, apart: 0.74 } as const;
+/** The year that the hall shows, in letter blocks along the top of whatever the entrance is. */
+function putYear(hall: HallPlan, y: number, colors: readonly string[], into = 0): void {
   const { random } = hall;
-  const digits = [...String(hall.site.data.number)];
+  const digits = [...String(yearOf(hall.site.data))];
   for (const [i, digit] of digits.entries()) {
     const slipped = random.chance(0.1 + hall.damage * 0.16);
-    hall.put("digit", (i - (digits.length - 1) / 2) * 0.47, y + (slipped ? 0.24 : 0.22), into, { turn: random.range(-0.14, 0.14), lean: slipped ? random.range(-0.16, 0.16) : 0, color: random.pick(colors), glyph: digit, wear: 0.15 });
+    hall.put("digit", (i - (digits.length - 1) / 2) * YEAR.apart, y + (slipped ? 0.24 : 0.22) * YEAR.size, into, { size: YEAR.size, turn: random.range(-0.14, 0.14), lean: slipped ? random.range(-0.16, 0.16) : 0, color: random.pick(colors), glyph: digit, wear: 0.15 });
   }
 }
 const PLAIN = [CREAM, WOOD, YELLOW] as const;
 const woodenArch = (colors: readonly string[], digits: readonly string[] = PLAIN): Build => (hall) => {
   const { random } = hall;
   hall.put("arch", random.range(-0.03, 0.03), 0, 0, { turn: random.range(-0.012, 0.012), color: hall.shade(colors[hall.site.index % colors.length]!) });
-  putNumber(hall, ARCH.height, digits);
+  putYear(hall, ARCH.height, digits);
   if (!random.chance(hall.damage * 0.8)) return;
   const x = random.pick([-2.76, 2.76]);
   hall.stick("crack", x, 1.7, -0.312, 0.5, { lean: random.range(0, 6) });
@@ -217,7 +220,7 @@ const bookPortal = (colors: readonly string[]): Build => (hall) => {
   const color = new THREE.Color(random.pick(colors));
   hall.put("longBook", 0, 3.47, 0, { turn: random.range(-0.02, 0.02), lean: random.range(-0.012, 0.012), color });
   hall.stick(title(), 0, 3.47, -0.63, 0.3, { color: titleOn(color) });
-  putNumber(hall, 3.65, PLAIN);
+  putYear(hall, 3.65, PLAIN);
 };
 const TORN = { quilt: "tornQuilt", mintBlanket: "tornMintBlanket", tartanBlanket: "tornTartanBlanket", denimSheet: "tornDenimSheet", awning: "tornAwning", plainSheet: "tornPlainSheet" } as const satisfies Partial<Record<PartId, PartId>>;
 const blanket = (parts: readonly (keyof typeof TORN)[], beams: readonly string[], colors: readonly string[] = ["#fff"]): Build => (hall) => {
@@ -464,7 +467,7 @@ const pompoms = (colors: readonly string[], count: number): Build => (hall) => {
 };
 const plushArch = (color: string): Build => (hall) => {
   hall.put("plushArch", 0, 0, 0, { color, lean: hall.random.range(-0.015, 0.015) });
-  putNumber(hall, 2.86, [CREAM, YELLOW, PINK], -0.36);
+  putYear(hall, 2.86, [CREAM, YELLOW, PINK], -0.36);
 };
 
 // ---- Cardboard ----
@@ -791,7 +794,7 @@ export const STYLES: Record<StyleId, Style> = {
       const color = hall.shade(CREAM, 0.03);
       for (const x of [-2.75, -1.98, 1.98, 2.75]) hall.put("column", x, 0, 0, { color, lean: hall.random.range(-0.015, 0.015) * (1 + hall.damage * 2) });
       hall.put("lintel", 0, 3, 0, { color: RED });
-      putNumber(hall, 3.21, [CREAM, WOOD]);
+      putYear(hall, 3.21, [CREAM, WOOD]);
       if (hall.site.index % 4 === 0) hall.put("pediment", 0, 3.24, 0.5, { size: [1, 1.1, 0.5], color: NAVY });
     },
     dressing: [pictures(0.2, ["bank", "robot", "family", "monster", "tally"]), mending, litter(8, ["domino", "domino", "coin", "crumb", "looseCube", "paperBall", "shortPencil"])],
@@ -964,7 +967,7 @@ export const STYLES: Record<StyleId, Style> = {
     walls: cutouts("#a9a2ea", "#f9b3c4"),
     entrance: (hall) => {
       hall.put("paper1", 0, 0, 0, { color: "#f0c987", size: [1.02, 1, 2] });
-      putNumber(hall, 3.7, [CREAM, "#f0c987"], -0.3);
+      putYear(hall, 3.7, [CREAM, "#f0c987"], -0.3);
     },
     dressing: [litter(8, ["paperBall", "paperBall", "crayon", "crayon", "button"])],
     lampshade: "#f59bb0",
@@ -974,7 +977,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffb067",
     brightness: 21,
     damage: 0.45,
-    bounce: { walls: "#c09a72", floor: "#b08658" },
+    bounce: { walls: "#ecd0b0", floor: "#dcb890" },
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),
@@ -982,7 +985,7 @@ export const STYLES: Record<StyleId, Style> = {
     events: happens(rulerBridge, bookRamp, spill, crossing, flags, doorway),
     shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.6, junk: [...PARCELS, "crayon", "crayon"] },
     holes: blocksOut(true),
-    walls: blockWalls({ color: anyOf([...PAINTBOX, WOOD, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
+    walls: blockWalls({ color: anyOf([RED, ORANGE, YELLOW, "#86c492", "#74c0ba", "#86b6e4", PERIWINKLE, PINK, CREAM, CREAM, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
     roof: blanket(["mintBlanket", "denimSheet", "quilt"], PENCILS),
     entrance: woodenArch([ORANGE, GREEN, WOOD]),
     dressing: [pictures(0.25, ["wetPaint", "robot", "arrow", "sun", "tally"], 0.85), litter(18, ["looseCube", "looseCube", "looseCube", "crayon", "crayon", "shortPencil", "crumb", "button"])],

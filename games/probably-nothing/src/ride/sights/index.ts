@@ -1,44 +1,24 @@
-import { CatCoin, CoinOfItself, DogCoins, FoodCoins } from "./coin-maker.ts";
-import { DogOnACoin } from "./dog-on-a-coin.ts";
-import { BondOnACushion, CrumbTill, NearlyAlwaysOpen, NicerBox } from "./grown-ups.ts";
-import { HatRack } from "./hat-rack.ts";
-import { ComputerAsleep, HomeComputer } from "./home-computer.ts";
-import { Land } from "./land.ts";
-import { LITTLE_RAILWAY_HALLS, LittleRailway } from "./little-railway.ts";
-import { OneInOneOut } from "./one-in-one-out.ts";
-import type { Sight, SightHost, Spot } from "./sight.ts";
-import { SleepingCoin } from "./sleeping-coin.ts";
+import type { Ride } from "../ride.ts";
+import { People } from "../rooms/people.ts";
+import { dao } from "./in-dao.ts";
+import { defi } from "./in-defi.ts";
+import { genesis } from "./in-genesis.ts";
+import { halt } from "./in-halt.ts";
+import { head } from "./in-head.ts";
+import { jpegs } from "./in-jpegs.ts";
+import { kitties } from "./in-kitties.ts";
+import { letters } from "./in-letters.ts";
+import { locks } from "./in-locks.ts";
+import { merge } from "./in-merge.ts";
+import { morning } from "./in-morning.ts";
+import { peg } from "./in-peg.ts";
+import { weekend } from "./in-weekend.ts";
+import type { SightList } from "./list.ts";
+import type { Sight, SightHost } from "./sight.ts";
 
-/** One in two or three halls at most, and each in a hall that nobody else has. `halls` is how many it needs, if more than one. */
-export const SIGHTS: Partial<Record<string, readonly (Spot & { load: (host: SightHost, spot: Spot) => Promise<Sight>; halls?: number })[]>> = {
-  // Coins from home, and whoever keeps the computers going.
-  genesis: [
-    { hall: 3, side: 1, load: SleepingCoin.load },
-    { hall: 14, side: 1, load: HomeComputer.load },
-    { hall: 20, side: -1, load: HomeComputer.loadWithMiner },
-    { hall: 26, side: -1, load: DogOnACoin.load },
-    { hall: 32, side: -1, load: HomeComputer.load },
-  ],
-  // A coin of anything at all.
-  kitties: [{ hall: 34, side: 1, load: CatCoin.load }],
-  defi: [{ hall: 26, side: -1, load: FoodCoins.load }],
-  jpegs: [
-    { hall: 10, side: -1, load: Land.load },
-    { hall: 36, side: 1, load: DogCoins.load },
-  ],
-  // Nothing is left of the mining but this.
-  merge: [{ hall: 36, side: -1, load: ComputerAsleep.load }],
-  weekend: [{ hall: 21, side: 1, load: OneInOneOut.load }],
-  // The fair is over, and the grown-ups arrive.
-  head: [
-    { hall: 12, side: 1, load: CoinOfItself.load },
-    { hall: 25, side: 1, load: NicerBox.load },
-    { hall: 29, side: 1, load: BondOnACushion.load },
-    { hall: 34, side: -1, load: CrumbTill.load },
-    { hall: 36, side: -1, load: NearlyAlwaysOpen.load },
-  ],
-  locks: [{ hall: 5, side: 1, load: LittleRailway.load, halls: LITTLE_RAILWAY_HALLS }],
-  morning: [{ hall: 11, side: 1, load: HatRack.load }],
-};
-export const sightHalls = (look: string): number[] => (SIGHTS[look] ?? []).flatMap(({ hall, halls = 1 }) => Array.from({ length: halls }, (_, i) => hall + i));
-export const loadSights = (look: string, host: SightHost): Promise<Sight[]> => Promise.all((SIGHTS[look] ?? []).map(({ load, ...spot }) => load(host, spot)));
+const SIGHTS: Partial<Record<string, SightList>> = { genesis, dao, kitties, defi, jpegs, peg, merge, halt, weekend, letters, head, locks, morning };
+
+export const sightHalls = (look: string): number[] => (SIGHTS[look]?.sights ?? []).flatMap(({ hall, halls = 1 }) => Array.from({ length: halls }, (_, i) => hall + i));
+/** Everybody in the scenes of a ride, drawn together. Whoever loads them begins and ends each picture of them. */
+export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(SIGHTS[look]?.wears ?? [], { isPlain: quality === "low", moveTheirArms: true });
+export const loadSights = (look: string, host: SightHost): Promise<Sight[]> => Promise.all((SIGHTS[look]?.sights ?? []).map(({ load, ...spot }) => load(host, spot)));

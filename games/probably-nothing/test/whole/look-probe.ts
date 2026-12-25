@@ -47,7 +47,8 @@ export interface LookProbe {
   goTo(halls: number): void;
   /** What is wrong with where things are in one hall. The game has to have taken a step there. */
   misplacedIn(hall: number): Misplaced[];
-  signs(): Sign[];
+  /** What is in front of a sign is only looked for if its largest letters are at least so many pixels high, for that takes a while. */
+  signs(least: number): Sign[];
   /** What everything that shines gives now, added up: candela of the scene, and what the lens makes of it. */
   shining(): number;
 }
@@ -314,7 +315,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   }
 
   const ray = new THREE.Raycaster();
-  function signs(): Sign[] {
+  function signs(least: number): Sign[] {
     const place = placeNow();
     if (!place) return [];
     const { camera } = gfx;
@@ -372,6 +373,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       let [largest, smallest] = [0, Infinity];
       let by: string | null = null;
       const middle = new THREE.Vector3();
+      const pictured: THREE.Vector3[][] = [];
       const spot = { x: 0, y: 0 };
       for (const { word, at } of words) {
         const there = at.map((corner) => corner.clone().applyMatrix4(matrix));
@@ -392,25 +394,26 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
         // What a letter would measure in the picture, whichever letters there are.
         const letter = (Math.hypot(d.x - a.x, d.y - a.y) * word.letter) / Math.max(1, boxHigh);
         [largest, smallest] = [Math.max(largest, letter), Math.min(smallest, letter)];
+        pictured.push(there);
         const isOut = pixels.map(({ x, y }) => x < -1 || y < -1 || x > width + 1 || y > height + 1);
         if (isOut.some(Boolean)) outside += length;
-        else {
-          const across = [0.12, 0.5, 0.88].map((share) => there[0]!.clone().lerp(there[1]!, share).lerp(there[3]!.clone().lerp(there[2]!, share), 0.5));
-          for (const point of across) {
-            const hit = inFrontOf(point, unbent, mesh);
-            if (hit) [covered, by] = [covered + length / 3, nameOf(hit.object as Drawn, hit.instanceId ?? -1)];
-          }
+      }
+      const leansTo = letters > 0 && readables.some(({ at, radius }) => at.distanceTo(middle.clone().divideScalar(letters)) < Math.max(radius, 0.3));
+      const leans = leansTo ? Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(LEANING_IN / 2)) : 1;
+      if (largest * leans >= least && outside === 0) for (const [i, [a, b, c, d]] of pictured.entries()) {
+        for (const share of [0.12, 0.5, 0.88]) {
+          const hit = inFrontOf(a!.clone().lerp(b!, share).lerp(d!.clone().lerp(c!, share), 0.5), unbent, mesh);
+          if (hit) [covered, by] = [covered + words[i]!.word.text.length / 3, nameOf(hit.object as Drawn, hit.instanceId ?? -1)];
         }
       }
       if (letters === 0) return [];
       middle.divideScalar(letters);
       const text = words.map(({ word }) => word.text).join(" ");
-      const leans = readables.some(({ at, radius }) => at.distanceTo(middle) < Math.max(radius, 0.3));
       const isAboard = unbent || (place instanceof Ride && isIn(mesh, place.cart.group));
       return [{
         id: `${text.slice(0, 40)} ${isAboard ? "aboard" : middle.toArray().map((value) => value.toFixed(1)).join(" ")}`, text, at: middle.toArray() as Sign["at"], largest, smallest,
         outside: outside / letters, covered: covered / letters, by, isAboard,
-        leans: leans ? Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(LEANING_IN / 2)) : 1,
+        leans,
         spot: { x: Math.round(spot.x / letters), y: Math.round(spot.y / letters) },
       }];
     });

@@ -498,23 +498,31 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.fillText("REAL", 0, 1);
 }
 const CARD_PAPER = ["#fff3cf", "#ffe0dc", "#dff0ff", "#e3f3d3"] as const;
-/** On the entrance: when it was, and whatever its maker wrote in the margin. */
-function drawDate(context: CanvasRenderingContext2D, { data, index }: Hall, width: number, height: number): void {
-  const date = new Date(data.time * 1000);
+const DAY = { size: 88, least: 60 };
+/** On the entrance, beside its year: the day, and for a real box the time, its number and whatever its maker wrote in the margin. */
+function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, number, graffiti, fullness }, index }: Hall, width: number, height: number): void {
   context.fillStyle = CARD_PAPER[index % CARD_PAPER.length]!;
   context.fillRect(0, 0, width, height);
   context.fillStyle = "#dcb975";
-  context.fillRect(width / 2 - 62, 0, 124, 24);
+  context.fillRect(width / 2 - 62, 0, 124, 20);
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillStyle = "#31508a";
-  context.font = `400 72px ${FONTS.hand}`;
-  context.fillText(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }), width / 2, 72, width - 40);
-  context.fillStyle = INK;
-  context.font = `400 46px ${FONTS.hand}`;
-  context.fillText(`${date.toISOString().slice(11, 19)}   #${data.hash.slice(2, 8)}`, width / 2, 130, width - 40);
-  context.fillStyle = "#c4473a";
-  context.fillText(data.graffiti ? `"${data.graffiti}"` : `${Math.round(data.fullness * 100)}% full`, width / 2, 184, width - 40);
+  const date = new Date(time * 1000);
+  const line = (text: string, y: number, size: number, color: string) => {
+    context.fillStyle = color;
+    context.font = `400 ${size}px ${FONTS.hand}`;
+    context.fillText(text, width / 2, y, width - 32);
+  };
+  if (drawn) {
+    // The year is on the arch.
+    const day = drawn.card?.replace(/ \d{4}$/, "") ?? "Some time later";
+    line(day, 98, day.length > 14 ? DAY.least : DAY.size, "#31508a");
+    line("drawn from memory", 178, 42, "#8a5a3c");
+    return;
+  }
+  line(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }), 68, DAY.size, "#31508a");
+  line(`${date.toISOString().slice(11, 16)}   box ${number.toLocaleString("en-GB")}`, 134, 42, INK);
+  line(graffiti ? `"${graffiti}"` : `${Math.round(fullness * 100)}% full`, 187, 42, "#c4473a");
 }
 
 /** Drawn once, however many rides have them. */

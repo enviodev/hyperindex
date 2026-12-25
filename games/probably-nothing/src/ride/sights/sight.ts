@@ -5,7 +5,8 @@ import { scrapWithPictures } from "../../world/workshop.ts";
 import type { Ride } from "../ride.ts";
 
 /** What a sight needs of a ride. */
-export type SightHost = Pick<Ride, "scene" | "z" | "fast"> & {
+export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people"> & {
+  readonly brakes: Pick<Ride["brakes"], "set" | "delete">;
   readonly tunnel: Pick<Ride["tunnel"], "falls">;
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
   readonly services: { readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
@@ -20,13 +21,18 @@ export interface Spot {
   turn?: number;
 }
 
+/** How high the middle of a scene is, in metres, if it doesn't say. */
+const LOOKED_AT = 1.2;
 const IN_SIGHT = 40;
 const BEHIND = 3;
 const HEARD_WITHIN = 11;
+/** From this many metres before it to as many past it the wagon takes its time. */
+const SLOWS = { before: 13, past: 1 };
 
 /**
- * Something beside the line that says which year it is, seen from a wagon that doesn't stop for it. It has one joke,
- * in how it moves, and that comes round again every few seconds, so nobody misses it. Nobody speaks about it.
+ * A scene of the story beside the line, seen from a wagon that goes slower for it and doesn't stop. Who, doing what,
+ * with which thing: three people at most, one large thing, and one movement that comes round again every few seconds.
+ * It has to be understood without a word, for its line is only said to somebody who looks at it.
  */
 export abstract class Sight {
   readonly hall: number;
@@ -40,8 +46,13 @@ export abstract class Sight {
     this.group.position.set(side * x, 0, -hall * HALL_LENGTH - into);
     this.group.rotation.y = -side * turn;
     this.group.visible = false;
+    this.point = this.group.position.clone().setY(LOOKED_AT);
     host.scene.add(this.group);
   }
+  /** What there is to look at, in line space. Whoever has the lamp near it hears what is said about it. */
+  readonly point: THREE.Vector3;
+  /** The wagon's share of its speed beside it. */
+  protected readonly pace: number = 0.45;
   /** The second at which it is shown to whoever wants no motion: the joke, just after it has been made. */
   protected abstract readonly still: number;
   /** Where everything is at a moment. It must not add anything up: the same moment is always the same picture. */
@@ -69,6 +80,8 @@ export abstract class Sight {
   }
   update(dt: number): void {
     const { host, group, ahead } = this;
+    if (!host.fast && ahead < SLOWS.before && ahead > -SLOWS.past) host.brakes.set(this.brake, this.pace);
+    else host.brakes.delete(this.brake);
     group.visible = ahead < IN_SIGHT && ahead > -BEHIND - this.length && !host.tunnel.falls;
     if (!group.visible) this.since = null;
     else if (this.since !== null) this.since += dt;
@@ -78,7 +91,11 @@ export abstract class Sight {
     const { talk, gfx } = host.services;
     if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) this.sounds(this.since - dt, this.since);
   }
+  private get brake(): string {
+    return `scene ${this.hall}`;
+  }
   dispose(): void {
+    this.host.brakes.delete(this.brake);
     this.group.removeFromParent();
     scrapWithPictures(this.group);
   }

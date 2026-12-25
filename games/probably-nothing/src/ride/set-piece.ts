@@ -9,7 +9,8 @@ export interface SetPiece {
   enter?(ride: Ride, hall: Hall): void;
   update?(ride: Ride, dt: number): void;
   onRead?(ride: Ride, record: ThingRecord): void;
-  screen?(ride: Ride, context: CanvasRenderingContext2D): void;
+  /** The one true thing about the box of this hall that the wagon's screen says under the year, in plain words. */
+  fact?(ride: Ride): string;
   /** Somebody has blown the whistle, so many times in a row. Never in a job, and never while somebody speaks. */
   answerWhistle?(inARow: number): void;
   /** Halls that nothing else is to happen in, first and last. Asked for once it has started. */

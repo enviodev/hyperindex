@@ -1,4 +1,5 @@
 import type { ChapterId } from "../../shared/chapters.ts";
+import type { TargetKind } from "../../shared/types.ts";
 import type { Speaker } from "./cast.ts";
 import { KITTIES_WRONG } from "./kitties-wrong.ts";
 
@@ -21,8 +22,18 @@ export interface ChapterStory {
   /** What each wrong turn teaches. Keyed `contract.event`, or `measure`. */
   wrong: Record<string, Line>;
   right: Line[];
-  /** On the rails. `hall` is counted from the first. */
-  ride: { hall: number; lines: Line[] }[];
+  ride: RideLines[];
+}
+/** On the rails. `hall` is counted from the first. */
+export interface RideLines {
+  hall: number;
+  lines: Line[];
+  /**
+   * Only said to somebody who looks at it: the scene of that hall, the first thing of a kind from that hall on, or a
+   * place in the hall (metres from the middle of the line, above the floor, and into the hall). "lamp" is what the
+   * wagon waits for. Without it, it says where one is, as the hall begins.
+   */
+  about?: "scene" | "lamp" | TargetKind | readonly [x: number, y: number, into: number];
 }
 
 /** Said while the telephone rings. Whoever picks it up hears no more of this. */
@@ -480,7 +491,7 @@ export const READ_YOU = {
   },
 } satisfies Record<string, Record<string, Line>>;
 
-export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: { hall: number; lines: Line[] }[]; outside: Record<"built" | "why" | "lampshade", Line[]>; first: Line[]; bigger: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; whistle: Line[]; smash: Record<"wait" | "sock" | "little" | "ball" | "again", Line[]>; torch: Record<"came" | "duck" | "keep" | "last", Line[]> } = {
+export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: RideLines[]; outside: Record<"built" | "why" | "lampshade", Line[]>; first: Line[]; bigger: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; whistle: Line[]; smash: Record<"wait" | "sock" | "little" | "ball" | "again", Line[]>; torch: Record<"came" | "duck" | "keep" | "last", Line[]> } = {
   room: [["gm9", "Two weeks later. Everybody has a new lock."]],
   /** Quorum, on the telephone. */
   call: [
@@ -617,7 +628,6 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
 
 export const BARKS: Record<string, Line[]> = {
   flat: [["gm9", "The lamp's tired. Read something, and it wakes up."]],
-  whale: [["gm9", "That whale means a lot of money. Don't wave. It waves back."]],
   approval: [["gm9", "Somebody told a machine: take as much as you like. That's never a good idea."]],
   deploy: [["gm9", "A new machine, just out of the box. Nobody has checked it."]],
   tug: [["gm9", "You can't take that. You can only look."]],

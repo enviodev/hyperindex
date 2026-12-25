@@ -11,9 +11,6 @@ export interface BeforeRelease {
 }
 
 export const BEFORE_RELEASE: Partial<Record<PlaythingId, BeforeRelease>> = {
-  sock: {
-    caution: "He is a person, so it takes his yes in writing. Without it, SOCK_STANDS_IN leaves him out.",
-  },
   fox: {
     keepClearOf: "Their drawing itself: the facets are ours, not traced. Never beside a box to type in.",
   },

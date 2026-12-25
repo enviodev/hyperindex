@@ -47,6 +47,8 @@ export interface LevelBlock {
   paidOut?: number;
   /** Customers' deposits it collected. */
   collected?: number;
+  /** Never on a tape: the ride shows another day here, which we drew ourselves. See src/ride/when.ts. */
+  drawn?: { year: number; card: string | null };
   targets: Target[];
 }
 

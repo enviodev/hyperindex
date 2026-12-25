@@ -27,7 +27,7 @@ The toys along the line and the masks nod to companies and people. Every one is 
 pnpm check:release
 ```
 
-It lists every website that a card links to and every account that a ready-made post on X names, with what of theirs is never copied. Press each link once. They are all in `src/toys/official.ts`. It exits with 1 while a living person is named who has not said yes: write who said yes and when into `nod.yes` in `src/toys/toys.ts`, or show the sock's other story, which names nobody, with `SOCK_STANDS_IN`. If a company would rather not be named in posts, set `isTagged` to `false` on its toy the same day; the link on the card stays.
+It lists every website that a card links to and every account that a ready-made post on X names, with what of theirs is never copied. Press each link once. They are all in `src/toys/official.ts`. If a company would rather not be named in posts, set `isTagged` to `false` on its toy the same day; the link on the card stays.
 
 ## Addresses
 

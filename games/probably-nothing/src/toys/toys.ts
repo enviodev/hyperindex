@@ -13,60 +13,38 @@ export interface Toy extends Plaything<ToyId> {
   secret: { faces: readonly [x: number, y: number, z: number]; says: string };
 }
 
-/** True leaves the person out: then it is only a sock with a hole. */
-const SOCK_STANDS_IN = false;
 const CHECKED = "2026-12-25";
 
-const HIS_SOCK: Toy = {
-  id: "sock",
-  name: "Vitalik's sock",
-  at: WHERE.sock,
-  weight: "light",
-  looks: "A black ankle sock, standing as if a foot were in it. There is a big round hole at the toes.",
-  trick: "Your finger comes out of the hole and waves.",
-  secret: { faces: [0, 0, -1], says: "Behind it hangs the other one of the pair. It has no hole." },
-  card: {
-    title: "Vitalik's sock",
-    story: "This sock has a hole in it. He wore it on a stage. Everybody looked at his toe.",
-    really: "In January 2026 Vitalik Buterin, one of the inventors of Ethereum, gave a talk with a hole in his sock. The photograph went round the world.",
-    drawing: "A black ankle sock with a big hole at the toes. A bare toe looks out of it. A duck says hello to the toe.",
-  },
-  share: [
-    "I found a famous sock. It has a hole at the toes.",
-    "I put my finger through the hole in a very famous sock.",
-    "This sock was on a stage. Everybody looked at the hole.",
-    "I found the sock with the hole. The other one is fine.",
-  ],
-  nod: {
-    kind: "person",
-    to: "Vitalik Buterin",
-    sources: ["https://www.tribuneindia.com/news/trending/why-did-this-millionaires-sock-draw-more-attention-than-billion-dollar-crypto-conversations-in-thailand/", "https://www.iphones.ru/1357421"],
-    checked: CHECKED,
-    yes: null,
-  },
-  isOn: true,
-};
-const ANY_SOCK: Toy = {
-  ...HIS_SOCK,
-  name: "A sock with a hole",
-  card: {
-    ...HIS_SOCK.card,
-    title: "A sock with a hole",
-    story: "This sock has a hole in it. I put my finger through. Now it can wave.",
-    really: "In January 2026 a photograph of a sock with a hole in it went round the world. It was at a talk about Ethereum.",
-  },
-  share: [
-    "I found a sock. It has a hole at the toes.",
-    "I put my finger through the hole in a sock. It waved.",
-    "This sock has a hole. The other one is fine.",
-    "I found one black sock with one big hole.",
-  ],
-  nod: { ...HIS_SOCK.nod, kind: "nobody", to: "nobody, on purpose", yes: "No person is named." },
-};
-
 /** In the order of the line, and then those in the room. */
-export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
-  isSockStandingIn ? ANY_SOCK : HIS_SOCK,
+export const TOYS: readonly Toy[] = [
+  {
+    id: "sock",
+    name: "A lost sock",
+    at: WHERE.sock,
+    weight: "light",
+    looks: "A black ankle sock, standing as if a foot were in it. There is a big round hole at the toes.",
+    trick: "Your finger comes out of the hole and waves.",
+    secret: { faces: [0, 0, -1], says: "Behind it hangs the other one of the pair. It has no hole." },
+    card: {
+      title: "A lost sock",
+      story: "Somebody lost this sock. It has a hole at the toes. I put my finger through. Now it can wave.",
+      really: "Money sent to a wrong address on a blockchain is lost like a sock. Only whoever got it could send it back, and mostly that's nobody. So look at the address twice, and send a little first.",
+      drawing: "A black ankle sock with a big hole at the toes. A bare toe looks out of it. A duck says hello to the toe.",
+    },
+    share: [
+      "I found a lost sock. It has a hole at the toes.",
+      "I put my finger through the hole in a lost sock. It waved.",
+      "Somebody lost a sock. The other one is fine.",
+      "I found one lost sock with one big hole.",
+    ],
+    nod: {
+      kind: "nobody",
+      sources: ["https://ethereum.org/community/support/", "https://bitcoin.org/en/you-need-to-know"],
+      checked: CHECKED,
+      why: "Any sock can be lost.",
+    },
+    isOn: true,
+  },
   {
     id: "fox",
     name: "The MetaMask fox",
@@ -176,10 +154,9 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     ],
     nod: {
       kind: "nobody",
-      to: "nobody, on purpose",
       sources: ["https://www.theblock.co/post/352129/nike-class-action-lawsuit-nft-rtfkt"],
       checked: CHECKED,
-      yes: "No maker is named, and there is no sign on them.",
+      why: "No maker is named, and there is no sign on them.",
     },
     isOn: true,
   },
@@ -263,10 +240,9 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     ],
     nod: {
       kind: "nobody",
-      to: "everybody",
       sources: ["https://ledger.com/academy/glossary/gm", "https://changehero.io/blog/gm-in-crypto-meaning/"],
       checked: CHECKED,
-      yes: "It's a greeting.",
+      why: "It's a greeting.",
     },
     isOn: true,
   },
@@ -292,10 +268,9 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     ],
     nod: {
       kind: "nobody",
-      to: "Satoshi Nakamoto, a pen name",
       sources: ["https://bitcoin.org/en/faq", "https://www.euronews.com/2021/09/17/hungary-s-bitcoin-fans-unveil-faceless-statue-of-mysterious-crypto-founder-satoshi-nakamot"],
       checked: CHECKED,
-      yes: "Nobody knows who to ask, and no name is hinted at.",
+      why: "Nobody knows who to ask, and no name is hinted at.",
     },
     isOn: true,
   },
@@ -321,10 +296,9 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     ],
     nod: {
       kind: "nobody",
-      to: "nobody",
       sources: ["https://bitcoin.org/en/secure-your-wallet"],
       checked: CHECKED,
-      yes: "Nobody is meant.",
+      why: "Nobody is meant.",
     },
     isOn: true,
   },
@@ -379,10 +353,9 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     ],
     nod: {
       kind: "nobody",
-      to: "nobody",
       sources: ["https://fortune.com/2021/12/02/crypto-tungsten-cube-nfts-midwest-tungsten-service/", "https://www.coindesk.com/business/2021/10/15/crypto-traders-to-blame-for-300-sales-spike-at-midwest-tungsten-service"],
       checked: CHECKED,
-      yes: "The card names nobody, neither the people nor the shop.",
+      why: "The card names nobody, neither the people nor the shop.",
     },
     isOn: true,
   },
@@ -417,5 +390,4 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
   },
 ];
 
-export const TOYS = toysWith(SOCK_STANDS_IN);
 export const toyOf = (id: ToyId): Toy => TOYS.find((toy) => toy.id === id)!;

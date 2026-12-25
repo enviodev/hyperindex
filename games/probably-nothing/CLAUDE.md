@@ -7,7 +7,7 @@ The guide for whoever changes this game, people and agents. What it is and how t
 - Nobody is left confused: what is there to do can be seen, and every word is plain. Jokes live in the world, not in explanations.
 - It is a cosy toy world made by a child. A thing gets a face only when it needs one.
 - What it says about the real world is true, and has a source. Look it up, don't remember it.
-- Companies are nodded to with our own drawings, never with their logos. A living person is shown only with their yes: `pnpm check:release` says who is still to be asked.
+- Companies are nodded to with our own drawings, never with their logos. A living person is never named.
 - It asks for no wallet, coin, account or sign-in, counts nothing, and loads nothing from another host.
 - Less movement, no sound, no mouse and a small screen are ways to play it, not special cases.
 

@@ -1,6 +1,6 @@
 import type { Official } from "./official.ts";
 
-/** Who is told about it, and who has to be asked. A company is only named: nothing of its own is copied, so it isn't asked. Only a company can be linked or named in a post: a person can't be, and there is no field for it. */
+/** Who is told about it. A company is only named: nothing of its own is copied, so it isn't asked. A living person is never named, and there is no kind for one. */
 export type Nod = {
   sources: readonly string[];
   /** The day the sources were last read. */
@@ -12,7 +12,7 @@ export type Nod = {
       /** False takes the account out of the ready-made post. The link stays. */
       isTagged: boolean;
     }
-  | { kind: "person" | "nobody"; to: string; /** Who said yes and when, or why nobody has to be asked. Null while a yes is missing. */ yes: string | null }
+  | { kind: "nobody"; /** Why nobody has to be told. */ why: string }
 );
 
 /** A toy or a mask, with every word about it. */
@@ -32,5 +32,3 @@ export interface Plaything<Id extends string = string> {
   /** Off, it is gone from the ride, the room, the hooks and the pages. */
   isOn: boolean;
 }
-
-export const waitsForYes = ({ isOn, nod }: Plaything): boolean => isOn && nod.kind !== "company" && nod.yes === null;

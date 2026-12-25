@@ -5,7 +5,6 @@ import { plateTexture } from "../engine/text.ts";
 import { FORK } from "../story/script.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
-import { PHOSPHOR_DIM, write } from "../world/screen.ts";
 import { archPath, beam, floorGeometry, hallGeometry, railsGeometry, sleepersGeometry } from "../world/surfaces.ts";
 import { type Hall } from "../world/tunnel.ts";
 import type { Ride } from "./ride.ts";
@@ -123,7 +122,6 @@ export class Cats implements SetPiece {
   private isStill = false;
   private breedIn = 1;
   private changed = true;
-  private born = 0;
   constructor(model: Model) {
     this.crowd = new Crowd(model, Cats.LIMIT);
   }
@@ -135,7 +133,6 @@ export class Cats implements SetPiece {
   }
   private add(hall: number, x: number, z: number): void {
     this.cats.push({ position: new THREE.Vector3(x, Math.abs(x) < 0.75 ? 0.1 : 0.02, z), turn: 0, hall, watched: 0, counted: false });
-    this.born++;
     this.changed = true;
   }
   update(ride: Ride, dt: number): void {
@@ -209,9 +206,6 @@ export class Cats implements SetPiece {
     if (position.x !== to) return;
     position.y = 0.02;
     delete cat.goesTo;
-  }
-  screen(_ride: Ride, context: CanvasRenderingContext2D): void {
-    write(context, `cats ${this.born}`, 330, 172, 28, PHOSPHOR_DIM);
   }
   dispose(): void {
     this.crowd.dispose();
@@ -324,6 +318,9 @@ export class GasLeak implements SetPiece {
     uniforms["uStart"]!.value = Math.ceil(ride.z / 7.2) * 7.2;
     uniforms["uScale"]!.value = ride.services.gfx.drawnHeight;
     ride.services.audio.setSteam(this.pressure * 0.22);
+  }
+  fact({ hall }: Ride): string {
+    return `a place costs ${Math.round(hall.data.baseFee).toLocaleString("en-US")}`;
   }
   dispose(): void {
     this.points.geometry.dispose();

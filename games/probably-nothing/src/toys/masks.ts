@@ -36,10 +36,9 @@ export const MASKS: readonly Mask[] = [
     ],
     nod: {
       kind: "nobody",
-      to: "nobody",
       sources: ["https://cointelegraph.com/learn/what-are-nft-profile-pictures"],
       checked: CHECKED,
-      yes: "Nobody is meant.",
+      why: "Nobody is meant.",
     },
     isOn: true,
   },

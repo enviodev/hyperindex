@@ -1,4 +1,4 @@
-// What stands beside the line and says which year it is. Nobody stops for it, and it is in nobody's way.
+// The scenes beside the line. The wagon goes slower for them and doesn't stop, and they are in nobody's way.
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -12,7 +12,7 @@ import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
 import { OTHER_LINE } from "../src/ride/other-train.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
-import { loadSights, sightHalls } from "../src/ride/sights/index.ts";
+import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 import { TOYS } from "../src/toys/toys.ts";
@@ -29,7 +29,8 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
   const grips: Grip[] = [];
   const heard: string[] = [];
   const audio = new Proxy({}, { get: (_, name) => () => heard.push(String(name)) });
-  const ride = { scene: new THREE.Scene(), z: 0, fast: false, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
+  const people = await loadPeople(look, "low");
+  const ride = { people, brakes: new Map<string, number>(), scene: new THREE.Scene(), z: 0, fast: false, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
   const sights = await loadSights(look, ride as unknown as SightHost);
   const groupOf = (sight: (typeof sights)[number]) => (sight as unknown as { group: THREE.Group }).group;
   const pose = (root: THREE.Object3D) => {
@@ -45,11 +46,15 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
     sights.map((sight) => {
       const group = groupOf(sight);
       const seen = new Set<string>();
+      let slowest = 1;
       for (ride.z = group.position.z + 20; ride.z > group.position.z + 1; ride.z -= 6.4 * DT) {
+        people.begin();
         sight.update(DT);
-        seen.add(pose(group));
+        people.end();
+        seen.add(pose(group) + pose(people.group));
+        slowest = Math.min(slowest, ...ride.brakes.values());
       }
-      return { moves: seen.size > 40, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
+      return { slows: slowest > 0 && slowest < 1, moves: seen.size > 40, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
     });
   return { ride, sights, grips, heard, rollPast };
 }
@@ -59,7 +64,7 @@ test.each(WITH_SIGHTS)("every sight of %s moves as one rolls past, stands still 
   const passed = { moving: moving.rollPast(), still: still.rollPast(), silence: still.heard.length };
   for (const { sights } of [moving, still]) for (const sight of sights) sight.dispose();
   const each = <T>(value: T) => moving.sights.map(() => value);
-  expect({ ...passed, left: [moving, still].map(({ grips, ride }) => [grips.length, ride.scene.children.length]) }).toEqual({ moving: each({ moves: true, stands: false, isBroken: false }), still: each({ moves: false, stands: true, isBroken: false }), silence: 0, left: [[0, 0], [0, 0]] });
+  expect({ ...passed, left: [moving, still].map(({ grips, ride }) => [grips.length, ride.scene.children.length, ride.brakes.size]) }).toEqual({ moving: each({ slows: true, moves: true, stands: false, isBroken: false }), still: each({ slows: true, moves: false, stands: true, isBroken: false }), silence: 0, left: [[0, 0, 0], [0, 0, 0]] });
 });
 
 test("the coin maker makes a coin of whoever presses it, once at a time", async () => {
