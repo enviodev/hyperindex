@@ -3,7 +3,7 @@ import { Random } from "../engine/math.ts";
 import type { Gap } from "./daylight.ts";
 import { glyphIndex } from "./prints.ts";
 import { loadPart, metreUv, roundedBox, toyMaterial } from "./toys.ts";
-import { board, cord, PAINT, plain, put, turned, Workbench } from "./workshop.ts";
+import { board, cord, crumb, cutOut, PAINT, plain, put, turned, Workbench } from "./workshop.ts";
 
 /** Half the width of the den between its walls, and how far back it goes. The line comes in at the origin and runs along -z. */
 const HALF = 6.6;
@@ -18,7 +18,7 @@ const MASTS = [{ x: 2.7, z: -8.2, high: 8 }, { x: -3.1, z: -17.6, high: 7.2 }] a
 const HOLE = { x: 0.65, y: 2.275, width: 2.6, height: 1.95 } as const;
 
 /** A tear in the last blanket, and blocks that are missing on the left. The morning sun comes in through them, and lands on the rug. */
-const TEAR = { x: -4.9, z: -21.4, along: 2.5, deep: 1.5 } as const;
+const TEAR = { x: -4.9, z: -21.4, along: 2, deep: 1.25 } as const;
 const LEFT_HOLE = { y: 4 * 0.65, z: -12.2, along: 2.6, high: 1.3 } as const;
 
 /** Without the triangles that have all of their corners in a hole. */
@@ -52,14 +52,16 @@ function blanket(left: number, right: number, near: number, far: number, layer: 
 export interface Laid {
   at: THREE.Vector3;
   turn: number;
+  /** Share of a whole block's length, for one that was cut to fit. */
+  long?: number;
 }
 /** Blocks where somebody small would lay them: most plain, some painted, hardly any quite straight. */
 export async function blockwork(places: readonly Laid[], random: Random): Promise<THREE.InstancedMesh> {
   const { parts } = await loadPart("brick");
   const mesh = new THREE.InstancedMesh(parts[0]!.geometry.clone(), parts[0]!.material, places.length);
   const extra = new Float32Array(places.length * 2);
-  for (const [i, { at, turn }] of places.entries()) {
-    mesh.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn + random.range(-0.025, 0.025)).setPosition(at));
+  for (const [i, { at, turn, long = 1 }] of places.entries()) {
+    mesh.setMatrixAt(i, new THREE.Matrix4().makeRotationY(turn + random.range(-0.025, 0.025)).scale(new THREE.Vector3(1, 1, long)).setPosition(at));
     mesh.setColorAt(i, new THREE.Color(random.chance(0.56) ? "#dcb98c" : random.pick([PAINT.red, PAINT.teal, PAINT.yellow, PAINT.cream, PAINT.blue, PAINT.cream])));
     extra.set([random.chance(0.3) ? glyphIndex(random.pick([..."ENVIOENVIOABGKMRSTUXYZ"])) : -1, 0.2], i * 2);
   }
@@ -70,20 +72,39 @@ export async function blockwork(places: readonly Laid[], random: Random): Promis
 /** All of the walls. */
 function walls(random: Random): Promise<THREE.InstancedMesh> {
   const places: Laid[] = [];
-  const lay = (x: number, y: number, z: number, turn: number) => places.push({ at: new THREE.Vector3(x, y, z), turn });
+  /** Blocks from one place to another, the first of every other row cut in half. The last is cut to end where it should. */
+  const lay = (row: number, from: number, to: number, put: (along: number) => { x: number; z: number }, turn: number) => {
+    let done = 0;
+    for (const whole = BLOCK * 2; done < Math.abs(to - from) - 0.12; ) {
+      const long = Math.min(done === 0 && row % 2 ? BLOCK : whole, Math.abs(to - from) - done);
+      const { x, z } = put(from + Math.sign(to - from) * (done + long / 2));
+      places.push({ at: new THREE.Vector3(x, (row + 0.5) * BLOCK, z), turn, long: long / whole });
+      done += long;
+    }
+  };
+  /** The same, with a hole in it. It starts from the hole, so that its edges are straight. */
+  const layAround = (row: number, [from, to]: readonly [number, number], hole: { middle: number; wide: number; y: number; high: number } | null, put: (along: number) => { x: number; z: number }, turn: number) => {
+    if (!hole || Math.abs((row + 0.5) * BLOCK - hole.y) > hole.high / 2) return lay(row, from, to, put, turn);
+    const way = Math.sign(to - from);
+    lay(row, hole.middle - (way * hole.wide) / 2, from, put, turn);
+    lay(row, hole.middle + (way * hole.wide) / 2, to, put, turn);
+  };
   for (let row = 0; row < ROWS; row++) {
-    const y = (row + 0.5) * BLOCK;
-    const stagger = row % 2 ? BLOCK : 0;
-    for (const side of [-1, 1]) for (let z = -BLOCK - stagger; z > -DEN_LENGTH; z -= BLOCK * 2) {
-      const isInHole = side < 0 && Math.abs(z - LEFT_HOLE.z) < LEFT_HOLE.along / 2 + BLOCK * 0.6 && Math.abs(y - LEFT_HOLE.y) < LEFT_HOLE.high / 2;
-      if (!isInHole) lay(side * (HALF + 0.32 + random.range(-0.05, 0.03)), y, z, 0);
-    }
-    for (let x = -HALF + stagger; x <= HALF; x += BLOCK * 2) {
-      const isInHole = Math.abs(x - HOLE.x) < HOLE.width / 2 + BLOCK * 0.9 && Math.abs(y - HOLE.y) < HOLE.height / 2;
-      if (!isInHole) lay(x, y, -DEN_LENGTH + random.range(-0.04, 0.05), Math.PI / 2);
-    }
+    for (const side of [-1, 1]) layAround(row, [0, -DEN_LENGTH], side < 0 ? { middle: LEFT_HOLE.z, wide: LEFT_HOLE.along, y: LEFT_HOLE.y, high: LEFT_HOLE.high } : null, (z) => ({ x: side * (HALF + 0.32 + random.range(-0.05, 0.03)), z }), 0);
+    layAround(row, [-HALF - BLOCK, HALF + BLOCK], { middle: HOLE.x, wide: HOLE.width, y: HOLE.y, high: HOLE.height }, (x) => ({ x, z: -DEN_LENGTH + random.range(-0.04, 0.05) }), Math.PI / 2);
   }
   return blockwork(places, random);
+}
+
+/** Somebody has had half of it. */
+function breakfast(bench: Workbench): void {
+  const [x, y, z] = [-1.75, 0.05, -14.9];
+  bench.add("paint", put(turned(0.42, 0.3, 0.05, 36, 0.015), x, y + 0.03, z), "#f3f0e6", 0.2);
+  const slice = new THREE.Shape([[-0.26, -0.24], [0.26, -0.24], [0.26, 0.02]].map(([a, b]) => new THREE.Vector2(a, b)));
+  for (const [bite, size] of [[0.16, 0.11], [0, 0.12], [-0.16, 0.1]] as const) slice.absarc(bite, 0.05, size, 0, Math.PI, false);
+  slice.lineTo(-0.26, 0.02);
+  for (const [i, [color, thick]] of ([["#c98d4f", 0.07], ["#e8c24a", 0.03], ["#d2452f", 0.03], ["#c98d4f", 0.07]] as const).entries()) bench.add("paint", put(cutOut(slice, thick, 0.01).rotateX(-Math.PI / 2), x + i * 0.012, y + 0.06 + [0, 0.07, 0.1, 0.13][i]!, z, { turn: 0.5 }), color, 0.1);
+  for (let i = 0; i < 16; i++) bench.add("paint", crumb(0.022 + (i % 4) * 0.008, i).translate(x + 0.2 + Math.cos(i * 2.4) * 0.09 * Math.sqrt(i + 1), y + 0.025, z - 0.15 + Math.sin(i * 2.4) * 0.09 * Math.sqrt(i + 1)), "#d9a863", 0.1);
 }
 
 /** Everything that lies about, because this is where they live when they can. */
@@ -95,13 +116,14 @@ function furnish(bench: Workbench, random: Random): void {
   for (const { x, z, high } of MASTS) {
     bench.add("wood", put(turned(0.09, 0.09, high, 18, 0.02), x, high / 2, z)).add("paint", put(turned(0.13, 0.16, 0.5, 18, 0.04), x, high - 0.1, z), PAINT.red, 0.4);
     // It stands in a bucket of sand, or it wouldn't.
-    bench.add("paint", put(turned(0.52, 0.4, 0.8, 32, 0.04), x, 0.4, z), PAINT.blue, 0.5).add("felt", put(turned(0.46, 0.46, 0.06, 28, 0.01), x, 0.78, z), "#e4c48a");
+    bench.add("paint", put(turned(0.52, 0.4, 0.8, 32, 0.04), x, 0.4, z), PAINT.blue, 0.5).add("paint", put(turned(0.46, 0.46, 0.06, 28, 0.01), x, 0.78, z), "#e4c48a");
   }
-  const cushions = [["velvet", -4.6, -11.2], ["gingham", -5.2, -13.4], ["denim", 5.1, -12.4], ["mint", 4.4, -16.4], ["tartan", 5.3, -18.2], ["plush", -5, -20.6]] as const;
-  for (const [stuff, x, z] of cushions) {
-    const cushion = roundedBox(1.9, 0.62, 1.7, 0.28, 1.6, 4);
-    bench.add(stuff, put(cushion, x, 0.32, z, { turn: random.range(0, 6), tilt: random.range(-0.05, 0.05) }));
+  const cushions = [["gingham", -4.6, -11.2, 1.9], ["velvet", -4.65, -13.2, 1.9], ["gingham", -3.95, -15.5, 2.3], ["velvet", -4.95, -18.9, 1.9], ["velvet", 4.65, -13.2, 1.9], ["gingham", 3.95, -15.5, 2.3], ["velvet", 5.4, -18.4, 1.9]] as const;
+  for (const [stuff, x, z, wide] of cushions) {
+    const cushion = roundedBox(wide, 0.62, 1.6, 0.28, 1.6, 4);
+    bench.add(stuff, put(cushion, x, 0.32, z, { turn: Math.atan2(x, z + 11) + random.range(-0.12, 0.12), tilt: random.range(-0.04, 0.04) }));
   }
+  breakfast(bench);
   // Books keep the blankets on.
   for (let i = 0; i < 9; i++) {
     const [side, z] = [i % 2 ? 1 : -1, -2.4 - i * 2.5];
@@ -121,7 +143,7 @@ function lights(bench: Workbench): THREE.InstancedMesh {
   for (let i = 0; i + 1 < hooks.length; i++) {
     const [from, to] = [hooks[i]!, hooks[i + 1]!];
     const along = Array.from({ length: 11 }, (_, k) => from.clone().lerp(to, k / 10).setY(THREE.MathUtils.lerp(from.y, to.y, k / 10) - Math.sin((k / 10) * Math.PI) * 1.05));
-    bench.add("matt", cord(along.map(({ x, y, z }) => [x, y, z] as const), 0.018, 40), "#4d3a2c");
+    bench.add("paint", cord(along.map(({ x, y, z }) => [x, y, z] as const), 0.018, 40), "#4d3a2c");
     spots.push(...along.slice(1));
   }
   const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.11, 14, 12).scale(1, 1.3, 1), new THREE.MeshBasicMaterial(), spots.length);
@@ -129,6 +151,10 @@ function lights(bench: Workbench): THREE.InstancedMesh {
     bulbs.setMatrixAt(i, new THREE.Matrix4().makeTranslation(spot.x, spot.y - 0.16, spot.z));
     bulbs.setColorAt(i, new THREE.Color(["#ffd27a", "#ff9d7c", "#ffe9b8", "#9fdcc4"][i % 4]!).multiplyScalar(1.9));
   }
+  // What a blanket hangs on, and a string for cards. src/ride/outside.ts hangs them there.
+  bench.add("paint", cord([[-HALF, 4.1, -23.75], [-2.65, 3.74, -23.6], [-0.95, 3.7, -23.6], [0.75, 3.74, -23.6], [HALF, 4.2, -24.2]], 0.022, 40), "#f3e2bf");
+  for (const x of [-2.35, -1.5, -0.5, 0.45]) bench.add("wood", put(board(0.08, 0.26, 0.09, 0.01), x, 3.68, -23.56, { lean: Math.sin(x * 9) * 0.1 }));
+  for (const drop of [0, 0.42]) bench.add("paint", cord([[-3.1, 3.38 - drop, -17.6], [-4.8, 3.25 - drop, -18.66], [-HALF, 3.38 - drop, -19.75]], 0.012, 24), "#f3e2bf");
   return bulbs;
 }
 

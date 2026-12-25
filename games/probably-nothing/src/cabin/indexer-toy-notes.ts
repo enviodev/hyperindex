@@ -8,6 +8,8 @@ export type Ending = "jar" | "bucket" | "refused";
 /** Slower than the real thing: it is watched by somebody small. Metres and seconds. */
 const GRAVITY = 2.6;
 const ROLL = { from: 0.13, faster: 0.42 };
+/** Metres a second, after a bump on the sieve. */
+const BOUNCED = 0.16;
 const TOSS_SECONDS = 0.34;
 const RIM = JAR.base + JAR.foot + JAR.high;
 const INSIDE = { radius: JAR.radius - NOTE_RADIUS - 0.002, floor: JAR.foot + 0.007 + NOTE_RADIUS };
@@ -31,6 +33,8 @@ interface Note {
   from: THREE.Vector3;
   turn: number;
   face: number;
+  /** Leans over with the plate that it falls through. */
+  lean: number;
 }
 
 /** How high the middle of a shape is above the board it tumbles over. */
@@ -44,6 +48,8 @@ function clearance(kind: number, turn: number): number {
 /** Wooden notes on their way: out of the head, down the ramp, through the hole or past it. */
 export class NoteFlow {
   onEnd: (ending: Ending, kind: number) => void = () => {};
+  /** One that doesn't fit has come down on the sieve. */
+  onBump: () => void = () => {};
   private notes: Note[] = [];
   private readonly meshes: THREE.InstancedMesh[];
   private readonly random = new Random("notes");
@@ -66,7 +72,7 @@ export class NoteFlow {
     if (this.notes.length >= this.most) return;
     const { x, y } = RAMP.mouth;
     const at = new THREE.Vector3(x + this.random.range(-0.02, 0.02), y, RAMP.z);
-    this.notes.push({ kind, ending, size, phase: "drop", age: -wait, stopsAt, speed: ROLL.from, lane: LANES[this.random.int(0, LANES.length - 1)]!, at, before: at.clone(), from: at.clone(), turn: this.random.range(0, 6), face: this.random.range(-0.5, 0.5) });
+    this.notes.push({ kind, ending, size, phase: "drop", age: -wait, stopsAt, speed: ROLL.from, lane: LANES[this.random.int(0, LANES.length - 1)]!, at, before: at.clone(), from: at.clone(), turn: this.random.range(0, 6), face: this.random.range(-0.5, 0.5), lean: 0 });
   }
   /** One of each kind comes out, and waits before the hole. */
   show(kinds: number): void {
@@ -151,17 +157,28 @@ export class NoteFlow {
       at.x += note.stopsAt === null ? along : Math.min(along, note.stopsAt - at.x);
       note.turn -= along / NOTE_RADIUS;
       const over = clamp((at.x - RAMP.hole.x + RAMP.hole.half) / (RAMP.hole.half * 2), 0, 1);
-      // Whoever doesn't fit hops over the hole.
-      at.y = rampY(at.x) - NOTE_RADIUS + clearance(kind, note.turn) + Math.sin(over * Math.PI) * (note.ending === "bucket" ? 0.011 : 0);
+      // Whoever doesn't fit comes down on the hole once, doesn't go through, and bounces off it.
+      const hop = note.ending !== "bucket" ? 0 : Math.abs(Math.sin(over * Math.PI * 2)) * (over < 0.5 ? 0.007 : 0.019);
+      at.y = rampY(at.x) - NOTE_RADIUS + clearance(kind, note.turn) + hop;
+      if (note.ending === "bucket" && wasShortOfIt && at.x >= RAMP.hole.x) {
+        note.speed = BOUNCED;
+        this.onBump();
+      }
       if (note.ending !== "bucket" && wasShortOfIt && at.x >= RAMP.hole.x) {
         note.phase = "fall";
         note.age = 0;
         note.from.copy(at);
       } else if (at.x >= RAMP.right) this.toss(note);
     } else if (note.phase === "fall") {
-      at.y = note.from.y - 0.1 * note.age - (GRAVITY * note.age ** 2) / 2;
+      at.y = note.from.y - 0.05 * note.age - (GRAVITY * note.age ** 2) / 2;
       at.x += (JAR.x - at.x) * Math.min(1, dt * 9);
-      note.turn -= dt * 7;
+      at.z += (JAR.z - at.z) * Math.min(1, dt * 4);
+      if (at.y > note.from.y - NOTE_RADIUS * 3) {
+        // It turns until it fits, as a hand would turn it.
+        const corner = (Math.PI * 2) / (kind === 1 ? 4 : 5);
+        note.turn += (Math.round(note.turn / corner) * corner - note.turn) * Math.min(1, dt * 22);
+        note.lean += (-Math.PI / 4 - note.lean) * Math.min(1, dt * 22);
+      } else note.turn -= dt * 7;
       if (at.y > RIM + (note.ending === "refused" ? NOTE_RADIUS * 2 : 0)) return;
       if (note.ending === "refused") {
         this.onEnd("refused", kind);
@@ -221,7 +238,7 @@ export class NoteFlow {
     const size = new THREE.Vector3();
     for (const note of this.notes) {
       if (note.age < 0 && note.phase === "drop") continue;
-      matrix.compose(note.at, turn.setFromEuler(euler.set(0, note.kind === 0 ? 0 : note.face, note.turn, "YXZ")), size.setScalar(note.size));
+      matrix.compose(note.at, turn.setFromEuler(euler.set(note.lean, note.kind === 0 || note.lean !== 0 ? 0 : note.face, note.turn, "YXZ")), size.setScalar(note.size));
       this.meshes[note.kind]!.setMatrixAt(counts[note.kind]!++, matrix);
     }
     for (const [kind, mesh] of this.meshes.entries()) {

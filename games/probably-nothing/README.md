@@ -24,7 +24,7 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | Enter | Skip a line |
 | Arrows or WASD | Aim without a mouse |
 
-Progress is kept in your browser. The terminal in the den has the settings, captions included. If your system asks for less motion, nothing sways or flickers.
+Progress is kept in your browser. What anybody says comes up on a card, a little at a time; press it to go on. The terminal in the den has the settings, and can turn that card off. If your system asks for less motion, nothing sways or flickers.
 
 ## With and without a token
 

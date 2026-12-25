@@ -71,6 +71,8 @@ interface Pinned {
 
 const AHEAD = 7;
 const BEHIND = 2;
+/** Halls ahead, and one behind, that are near enough for the lamp's shadows to be seen. */
+const IN_LAMPLIGHT = 2;
 /** The rest of a hall's bays are for holes, notes and pictures. */
 const MOST_RECORDS = 8;
 const SPARE_BAYS = 2;
@@ -320,11 +322,15 @@ export class Tunnel {
   private arrange(): void {
     const halls = this.visible;
     const shown = new Set(halls);
-    for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.begin();
+    const crowds = [...this.crowds.values(), ...this.frames.values()];
+    for (const crowd of crowds) crowd.begin();
     this.tags.begin(halls.flatMap((hall) => hall.records));
     this.dates.begin(halls);
     for (const [hall, pinned] of this.pins) for (const { mesh } of pinned) mesh.visible = shown.has(hall);
-    for (const hall of halls) {
+    const isInLamplight = ({ index }: Hall) => index >= this.first + BEHIND - 1 && index <= this.first + BEHIND + IN_LAMPLIGHT;
+    const far = halls.filter((hall) => !isInLamplight(hall));
+    for (const hall of [...halls.filter(isInLamplight), ...far]) {
+      if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
       for (const { part, matrix, color, extra } of this.build(hall).placed) {
         const crowd = this.crowds.get(part);
         if (crowd) crowd.add(matrix, color, extra);
@@ -346,7 +352,7 @@ export class Tunnel {
       const { dateSide, entranceDepth } = this.style;
       this.dates.add(hall, poseMatrix(dateSide * 2.42, 2.74, -hall.index * HALL_LENGTH + entranceDepth + 0.02, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -dateSide * 0.12 }));
     }
-    for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.end();
+    for (const crowd of crowds) crowd.end();
     this.tags.end();
     this.dates.end();
   }
@@ -358,11 +364,12 @@ export class Tunnel {
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.begin();
     for (const hall of this.visible) {
       const isCold = hall.color.getHex() === COLD.getHex();
-      const waiting = hall.powered ? strings.waiting : 0;
-      const candela = waiting + (strings.lit - waiting) * hall.level * (isCold ? 0.4 : 1);
+      const { bulbs: strung, sunshine } = this.built.get(hall)?.plan ?? this.build(hall);
+      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : (strings.inShade ?? strings.waiting);
+      const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
       hallLamps.set(hall.index, hall.color, hall.level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);
-      for (const [i, bulb] of (this.built.get(hall)?.plan ?? this.build(hall)).bulbs.entries()) {
+      for (const [i, bulb] of strung.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
         bulbs?.add(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }

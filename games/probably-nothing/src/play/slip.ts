@@ -10,14 +10,26 @@ import { board, Label, PAINT, put, scrap, turned, Workbench } from "../world/wor
 
 const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
+/** What is written on it. */
+export interface SlipWords {
+  what: string;
+  joke: string;
+  /** It hangs nearer to the television instead, so that it can be read while the whistle is pulled, and doesn't cover it. */
+  isClearOfWhistle?: true;
+}
 /** On the aerial of the radio, facing the driver, and further in where the picture is narrow. */
-const PEGGED = { at: new THREE.Vector3(-0.45, 1.225, -0.8), narrow: new THREE.Vector3(-0.235, 1.255, -0.8), tilt: -0.24, lean: 0.035 };
+const PEGGED = {
+  wide: { usual: new THREE.Vector3(-0.45, 1.225, -0.8), clearOfWhistle: new THREE.Vector3(-0.325, 1.235, -0.8) },
+  narrow: { usual: new THREE.Vector3(-0.235, 1.255, -0.8), clearOfWhistle: new THREE.Vector3(-0.165, 1.255, -0.8) },
+  tilt: -0.24,
+  lean: 0.035,
+};
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
 /** Where the flag on the red lever is when it is up, from the foot of the lever. */
 const FLAG = { x: 0.17, y: 0.13, narrowX: -0.055, narrowY: 0.225, z: 0.04 };
 
-/** What to do, on a piece of paper that is torn off the printer and pegged where the driver can read it. */
+/** What to do, on a piece of paper that is torn off the till roll and pegged where the driver can read it. */
 export class Slip {
   private readonly paper = new THREE.Group();
   private readonly flag: THREE.Group;
@@ -28,9 +40,9 @@ export class Slip {
   private readonly from: THREE.Vector3;
   private readonly lever: THREE.Object3D;
   private readonly sounds: Pick<GameAudio, "bell" | "key" | "strike" | "plate">;
-  private words: { what: string; joke: string } = { what: "", joke: "" };
+  private words: SlipWords = { what: "", joke: "" };
   private ticks: { text: string; age: number }[] = [];
-  /** 0 is in the printer, 1 is on its peg. */
+  /** 0 is on the roll, 1 is on its peg. */
   private out = 0;
   private isWanted = false;
   private flagUp = 0;
@@ -58,7 +70,7 @@ export class Slip {
     peg.position.set(0, SIZE.height / 2 + 0.008, 0);
     this.paper.add(this.sheet, peg);
     this.paper.visible = false;
-    this.from = wagon.printer.group.position.clone().add(new THREE.Vector3(0, 0.12, 0));
+    this.from = wagon.tillRoll.position.clone().add(new THREE.Vector3(0, 0.12, 0));
 
     this.flag = flag;
     this.lever = wagon.anchors.lever;
@@ -71,8 +83,8 @@ export class Slip {
     this.draw();
   }
 
-  /** Off the printer and onto the peg, with an empty box for each of `ticks`. */
-  print(words: { what: string; joke: string }, ticks: readonly string[], isQuiet: boolean): void {
+  /** Off the roll and onto the peg, with an empty box for each of `ticks`. */
+  print(words: SlipWords, ticks: readonly string[], isQuiet: boolean): void {
     this.words = words;
     this.ticks = isQuiet ? [] : ticks.map((text) => ({ text, age: -1 }));
     this.isWanted = true;
@@ -101,7 +113,7 @@ export class Slip {
     paper.visible = this.out > 0;
     const t = smoothstep(0, 1, this.out);
     // It leaves over the front, so that whoever has read it can see it go.
-    const peg = isNarrow ? PEGGED.narrow : PEGGED.at;
+    const peg = PEGGED[isNarrow ? "narrow" : "wide"][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"];
     const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
     paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16;
     paper.rotation.set(PEGGED.tilt + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);

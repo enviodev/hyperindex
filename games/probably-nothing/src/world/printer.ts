@@ -8,7 +8,7 @@ const WIDTH = 640;
 const HEIGHT = 460;
 const LINE = 40;
 
-/** A strip printer. Whatever is said near it, it types. */
+/** A strip printer, for what comes in without a voice. */
 export class Printer {
   readonly group = new THREE.Group();
   /** Called for each character struck. */

@@ -60,46 +60,39 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   halt: [
     note(3, "blue", "EXCHANGE", "A shop where you swap coins. It'll mind yours for you. Then it's the shop that has them. You have a promise."),
     note(12, "yellow", "WITHDRAWAL", "Asking for your own money back. You shouldn't have to ask nicely."),
-    note(20, "pink", "COLLATERAL", "Something you hand over to prove you'll pay. It's cheating if you drew it yourself."),
-    note(37, "green", "YOUR OWN WALLET", "No shop. You keep the keys, so nobody can say no. It's good advice. But NOT to somebody who's crying. Not today."),
+    note(26, "pink", "CUSTODY", "Somebody else minds your things. You get a ticket, and have to trust them."),
   ],
   weekend: [
     note(2, "yellow", "USDC", "A digital dollar. A company keeps a real dollar's worth of stuff for every one. Some was in THAT bank."),
-    note(8, "blue", "BANK RUN", "Everybody wants their money at once and it isn't all in the building. There's not much actual running."),
-    note(16, "pink", "RESERVES", "The real dollars in the cupboard. Good if you can see them. Better if they're not all in one cupboard."),
+    note(25, "pink", "RESERVES", "The real dollars behind the coin. Some are in this bank, and it's failed."),
     note(31, "green", "OPENING HOURS", "The notebook hasn't got any. It was open on Saturday. It was open on CHRISTMAS."),
   ],
   letters: [
     note(3, "pink", "PRIVACY", "It's not having something to hide. It's having a door on the bathroom."),
-    note(8, "yellow", "PUBLIC KEY", "The half of your lock that everybody can see. It's meant to be out. It's just a picture of a lock."),
-    note(14, "blue", "PRIVATE KEY", "A huge secret number. Whoever knows it IS you. They call it private because it's REALLY private."),
-    note(22, "green", "SIGNATURE", "A sum that proves you have the key, without showing the key. No pen. No squiggle."),
+    note(13, "yellow", "STEALTH ADDRESS", "Everybody can see this letter. It doesn't say who it's for."),
     note(30, "pink", "QUANTUM COMPUTER", "A very cold computer that could do one special sum backwards. Nobody's known to have one big enough."),
   ],
   head: [
-    note(2, "yellow", "HEAD OF THE CHAIN", "The newest box. There's a newer one about every twelve seconds. So, not this one any more."),
     note(7, "blue", "REORG", "Sometimes the newest box gets swapped, before the glue's dry. So wait a minute before you believe it."),
-    note(13, "pink", "MEMECOIN", "A coin that's a joke. People buy it because it's funny. Then it isn't, then it is."),
-    note(18, "green", "RATE LIMIT", "\"You're asking too much, go away for a bit.\" My sister has one."),
-    note(25, "blue", "LAYER TWO", "A quicker railway next door. It does the work there and posts the notes back here. Much cheaper."),
-    note(31, "yellow", "INDEXER", "A friend who reads EVERYTHING once and remembers, so nobody has to read it all again. I want one for homework."),
+    note(20, "yellow", "INDEXER", "It reads the whole notebook once, writes down the answer, and remembers."),
     note(37, "pink", "SEED PHRASE", "Twelve words that make all your keys. Never tell ANYBODY. Especially if they ask nicely."),
   ],
   locks: [
     note(3, "blue", "POST-QUANTUM LOCK", "A lock made of a different sum, that the cold computer isn't known to be any good at."),
     note(9, "yellow", "SMART ACCOUNT", "An account that's a little robot, so you can teach it new tricks. Like a new lock. Same name on the door."),
-    note(15, "pink", "OPEN SOURCE", "The recipe's on the fridge. Anybody can read it, or fix it, or take it home."),
-    note(24, "green", "DECENTRALISED", "Nobody's in charge. So everybody has to be, a bit. It's a lot of sylables for sharing."),
-    note(36, "yellow", "ONCHAIN", "It's written in the notebook. That's it. That's all it means. They say it like it's a spell."),
+    note(18, "green", "DECENTRALISED", "Nobody's in charge. If you need help, you have to ask everybody."),
   ],
 };
+
+/** Stands beside the empty box at the end of the line. */
+export const EMPTY_BOX_NOTE: Note = { title: "PERMISSIONLESS", text: "This box is empty. Anybody may go first.", color: "yellow" };
 
 /** Stuck on things in the room. Keyed by what they are stuck to. */
 export const ROOM_NOTES: Record<string, Note> = {
   notebook: { title: "BLOCKCHAIN", text: "One notebook. Everybody has the same copy. You can't rub things out. Go on. Try.", color: "yellow" },
   terminal: { title: "TERMINAL", text: "Ask it a question about the notebook. You pick three things. You can't break it. I tried.", color: "yellow" },
   phone: { title: "TELEPHONE", text: "When it rings it's the man with the long words. He means well. I think.", color: "pink" },
-  door: { title: "THE MINE", text: "Opens when you've got the answer. Then you ride and look at things. That's the game.", color: "green" },
+  door: { title: "THE MINE", text: "Sometimes it wants an answer first. Then you ride and look at things. That's the game.", color: "green" },
   stove: { title: "MINING RIG", text: "A computer for guessing numbers. It got so hot you could make toast. Best thing it ever did.", color: "yellow" },
   window: { title: "WINDOW", text: "A window is only for looking OUT of. If one asks YOU something, don't answer.", color: "blue" },
   plates: { title: "SEED PHRASE", text: "Twelve words that open everything. Real ones are secret. Never type yours in because somebody asked.", color: "pink" },

@@ -10,21 +10,56 @@ const DAY_MILLISECONDS = 86_400_000;
 export const daysSince = (day: string): number => Math.round((Date.parse(day) - Date.parse(DAY_ONE)) / DAY_MILLISECONDS);
 export const dayAfter = (days: number): string => new Date(Date.parse(DAY_ONE) + days * DAY_MILLISECONDS).toISOString().slice(0, 10);
 
-/** A day as it is written, if the calendar has it and the railway was open. The last recorded day isn't known until the list of files is here. */
+/** The day a link asks for, if the calendar has it. Whether it is on the tape is for `nearestOnTape` to say. */
 export function dayFrom(search: string): string | null {
   const given = new URLSearchParams(search).get("day");
   if (!given || !/^\d{4}-\d{2}-\d{2}$/.test(given)) return null;
   const time = Date.parse(given);
   // 31 February would otherwise be some day in March.
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === given && given >= DAY_ONE ? given : null;
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === given ? given : null;
 }
+export interface Calendar {
+  from: string;
+  to: string;
+}
+export type Miss = "tooEarly" | "tooLate";
+/** A day that isn't there is answered with the one next to it that is, and never without a word. */
+export const nearestOnTape = (asked: string, { from, to }: Calendar): { day: string; miss: Miss | null } => (asked < from ? { day: from, miss: "tooEarly" } : asked > to ? { day: to, miss: "tooLate" } : { day: asked, miss: null });
 /** What a friend gets. Anything after the address of the page, such as a lamp, isn't about the day. */
 export const linkToDay = (address: string, day: string): string => `${address.replace(/[?#].*$/, "")}?day=${day}`;
 
-const written = (day: string, options: Intl.DateTimeFormatOptions) => new Date(day).toLocaleDateString("en-GB", { timeZone: "UTC", ...options });
-/** On two boards: "12 May" and "2021". */
-export const signsFor = (day: string): string[] => [written(day, { day: "numeric", month: "long" }), day.slice(0, 4)];
+const DAY_AND_MONTH = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "long" });
+/** On two lines: "12 May" and "2021". */
+export const signsFor = (day: string): string[] => [DAY_AND_MONTH.format(new Date(day)), day.slice(0, 4)];
 export const inWords = (day: string): string => signsFor(day).join(" ");
+
+/** The address follows whoever was sent a day: to one of their own, or to no day at all, so that opening the page again doesn't start over at somebody else's. */
+export function moveAddress(day: string | null): void {
+  const address = new URL(location.href);
+  if (!address.searchParams.has("day")) return;
+  if (day) address.searchParams.set("day", day);
+  else address.searchParams.delete("day");
+  try {
+    history.replaceState(history.state, "", address);
+  } catch {
+    // A page in a sandbox may not touch its address.
+  }
+}
+/** What the terminal says about it, and the front door. Here and not with the other words, because the front door is to stay light. */
+export const DAY_PAGE = {
+  menu: "Any day at all",
+  hint: "The day you were born into this",
+  title: "WHICH DAY?",
+  year: "Which year?",
+  /** After the year, where there is a keyboard. */
+  orType: "Or type it: day, month, year.",
+  month: "Which month?",
+  day: "And which day?",
+  tooEarly: "The railway opened on 30 July 2015. Before that it's just a hill.",
+  tooLate: "That one hasn't been put on tape yet.",
+  stuck: "The calendar is stuck. Check your connection, and try again.",
+  noSuchDay: "The calendar hasn't got that one.",
+} as const;
 
 // ---- What is on the tape ----
 
@@ -144,7 +179,7 @@ export async function loadDay(day: string, folder = "./data/days"): Promise<AnyD
 }
 
 /** The first and the last day on the tape. */
-export async function loadCalendar(folder = "./data/days"): Promise<{ from: string; to: string }> {
+export async function loadCalendar(folder = "./data/days"): Promise<Calendar> {
   return (await fetch(`${folder}/calendar.json`)).json();
 }
 
@@ -181,3 +216,22 @@ const FAMOUS: Record<string, RideId> = {
   "2023-07-10": "letters",
 };
 export const famousRide = (day: string): RideId | null => FAMOUS[day] ?? null;
+
+/**
+ * Days that were hard for a great many people, on this railway or outside it. Nobody jokes on those, and nothing cheerful
+ * is said about them. The first list has what is known by its date around the world. It can't be complete, so no
+ * other line may say that a day was small, dull or good.
+ */
+const HARD_FOR_THE_WORLD = ["2015-11-13", "2019-03-15", "2020-03-11", "2022-02-24", "2023-02-06", "2023-10-07"];
+const HARD_ON_THE_RAILWAY = [
+  // The DAO is emptied, the wallets of Parity are robbed, and then frozen for good.
+  ...["2016-06-17", "2017-07-19", "2017-11-06"],
+  // Prices fall within hours, and take people's savings with them.
+  ...["2020-03-12", "2020-03-13", "2021-05-19", "2025-10-10"],
+  // Terra, Celsius, FTX, and the weekend of the bank.
+  ...["2022-05-09", "2022-05-10", "2022-05-11", "2022-05-12", "2022-05-13", "2022-06-12", "2022-06-13", "2022-11-08", "2022-11-11", "2023-03-11"],
+  // The largest thefts: Poly Network, Wormhole, Ronin, Nomad, Euler, WazirX, Bybit, Balancer, KelpDAO.
+  ...["2021-08-10", "2022-02-02", "2022-03-23", "2022-08-01", "2023-03-13", "2024-07-18", "2025-02-21", "2025-11-03", "2026-04-18"],
+];
+const HARD = new Set([...HARD_FOR_THE_WORLD, ...HARD_ON_THE_RAILWAY]);
+export const wasHard = (day: string): boolean => HARD.has(day);

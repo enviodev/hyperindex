@@ -193,7 +193,6 @@ export class UnderCloth implements Place {
     parts.book.add(title.mesh);
     scene.add(parts.duck, parts.book);
     this.physics.onImpact = ({ object, body }, speed) => this.isSeen && audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 2);
-    talk.printer = null;
     talk.pan = { radio: -0.3, telephone: 0.2, intercom: 0, air: 0 };
     gfx.grey = 0;
     gfx.exposure = isUp ? 1.05 : 1;

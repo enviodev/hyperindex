@@ -71,12 +71,14 @@ void main() {
   float real = uHeight * (0.0022 + aSeed.x * aSeed.x * 0.0052) * (1.0 + isLint * 1.6) / away;
   // As wide as a lens makes it that looks at something further away.
   float blur = uNear > 0.5 ? uHeight * 0.0125 * (0.75 + aSeed.x * 0.5) * clamp(1.0 / away - 0.22, 0.0, 2.2) : uHeight * 0.0011 * clamp(3.0 / away, 0.0, 2.5);
-  float shown = max(real + blur, 1.8);
+  float shown = max(real + blur, 3.0);
   gl_PointSize = min(shown, uHeight * 0.07);
   vShape = vec4(isLint * step(blur, real * 2.4), aSeed.z * 6.28 + uTime * (aSeed.y - 0.5) * 0.8, clamp(blur / shown, 0.0, 1.0), aSeed.y);
   // The same light, spread over the circle it has become. Not quite: a wide one would vanish.
   float spread = pow(clamp((real + 0.6) / shown, 0.0, 1.0), uNear > 0.5 ? 1.15 : 1.4);
   vLight = light * glint * spread * mix(1.0, 0.62, uNear) * smoothstep(0.12, uNear > 0.5 ? 0.5 : 1.3, fromEye) * (1.0 - smoothstep(12.0, 16.5, away)) * 2.8;
+  // Past white a small one loses its soft edge, and is a square.
+  vLight /= 1.0 + max(vLight.r, max(vLight.g, vLight.b)) * 0.7;
   gl_Position = projectionMatrix * view;
   if (dot(vLight, vec3(1.0)) < 0.004) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
 }
@@ -86,7 +88,7 @@ varying vec3 vLight;
 varying vec4 vShape;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
-  float r = length(p), speck = max(0.0, 1.0 - r * r);
+  float r = length(p), speck = pow(max(0.0, 1.0 - r * r), 1.6);
   // Out of focus: a disc with a bright edge, as wide open lenses draw them.
   float disc = smoothstep(1.0, 0.86, r) * (0.72 + 0.55 * smoothstep(0.35, 0.9, r));
   float shape = mix(speck, disc, smoothstep(0.55, 0.85, vShape.z));

@@ -1,3 +1,4 @@
+import { SUNLIT_PAINT } from "../engine/cartoon.ts";
 import { DRAWN } from "../engine/raytrace-shaders.ts";
 import { LINE_GLSL } from "./line.ts";
 
@@ -376,7 +377,7 @@ void main() {
 /** Lights what has been drawn already, from its paint. Where the sun has a shadow map it is there by itself, and this is only what has come past the wood around the hole. */
 export const SUNLIGHT_FRAGMENT = /* glsl */ `
 precision highp sampler3D;
-${DRAWN}${LIGHT_IN_THE_AIR}
+${DRAWN}${LIGHT_IN_THE_AIR}${SUNLIT_PAINT}
 uniform vec3 uSunlight;
 uniform sampler3D uNoise;
 flat varying vec4 vHole, vSize, vBack;
@@ -427,9 +428,10 @@ void main() {
       // Two leaves deep it is still brighter than anything in the shade.
       float leaves = texture(uNoise, vec3(from * 0.11 + vHole.z * 0.37, vHole.y * 0.3)).r;
       sun *= mix(1.0, 0.3 + 0.7 * smoothstep(0.4, 0.46, leaves), smoothstep(0.0, 1.0, along));
-      if (sun > 0.01) light += sun * unshaded(view + normal * 0.02, depth);
+      // Further off its shadows are smaller than a pixel or two, and each beam would pay for them.
+      if (sun > 0.01) light += depth > 14.0 ? sun : sun * mix(unshaded(view + normal * 0.02, depth), 1.0, smoothstep(10.0, 14.0, depth));
     }
   #endif
-  gl_FragColor = vec4(withoutGlare(paint * uSunlight * lit * light) * throughFog(depth), 1.0);
+  gl_FragColor = vec4(withoutGlare(sunlitPaint(paint) * uSunlight * lit * light) * throughFog(depth), 1.0);
 }
 `;

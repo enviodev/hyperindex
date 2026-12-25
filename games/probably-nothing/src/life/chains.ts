@@ -251,7 +251,7 @@ export class DuckOnWheels implements Happening {
   }
   draw(troupe: Troupe): void {
     const { toy, at, yaw } = this;
-    // It is held at the height of a trunk, on the side he faces away from.
+    // It is tied to his tail.
     const behind = { x: toy.x - Math.sin(toy.yaw) * 0.42, z: toy.z - Math.cos(toy.yaw) * 0.42 };
     const front = this.hasDuck ? { x: at.x + Math.sin(yaw) * 0.22, y: FLOOR + 0.16, z: at.z + Math.cos(yaw) * 0.22 } : { x: behind.x - Math.sin(toy.yaw) * 0.95, y: 0.44, z: behind.z - Math.cos(toy.yaw) * 0.95 };
     const [dx, dy, dz] = [behind.x - front.x, 0.52 - front.y, behind.z - front.z];

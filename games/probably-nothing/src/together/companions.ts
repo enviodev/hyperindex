@@ -27,8 +27,7 @@ export interface Railway {
   level: { blocks: { number: number }[] };
   tunnel: { halls: Pick<Hall, "records">[]; markRead(record: ThingRecord): boolean };
   brakes: Map<string, number>;
-  cart: { printer: { print(who: string, text: string): void } };
-  services: { audio: { toot(volume?: number, far?: number): void }; talk: { busy: boolean; say(lines: Line[]): Promise<void> } };
+  services: { audio: { toot(volume?: number, far?: number): void }; talk: { busy: boolean; say(lines: Line[]): Promise<void>; note(name: string, text: string): void } };
 }
 
 const GLOWS = MOST_LAMPS + MOST_IN_PARTY * 2 + 24;
@@ -175,7 +174,7 @@ export class Companions {
     const here = companion.at(this.party!.now);
     const distance = here && this.isHere(here) ? Math.abs(here.z / 100 - this.ride.z) : FURTHEST * 2;
     this.ride.services.audio.toot(1, clamp(distance / (HALL_LENGTH * 8), 0.15, 0.9));
-    this.ride.cart.printer.print(nameOf(companion.who).toUpperCase(), "Toot.");
+    this.ride.services.talk.note(nameOf(companion.who).toUpperCase(), "Toot.");
   }
   private theyRead(companion: Companion, hall: number, index: number): void {
     const record = this.ride.tunnel.halls[hall]?.records[index];
@@ -194,7 +193,7 @@ export class Companions {
     if (!first) return;
     if (!first.isHere) {
       this.send(first);
-      ride.cart.printer.print(nameOf(first.lamp).toUpperCase(), "You rang.");
+      ride.services.talk.note(nameOf(first.lamp).toUpperCase(), "You rang.");
       this.sayOnce("comesFirst", TOGETHER.comesFirst);
     } else for (const other of others) if (!other.isHere) this.send(other);
   }

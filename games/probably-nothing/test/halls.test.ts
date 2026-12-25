@@ -50,3 +50,8 @@ describe.each(styles)("%s", (style) => {
     expect(inTheWay).toEqual([]);
   });
 });
+
+test("the bank's walls are dark, so the sun has a way into every hall of it, and not behind a counter", () => {
+  const dark = Array.from({ length: 40 }, (_, index) => build("bank", index, { taken: [{ side: -1, bay: 2 }, { side: 1, bay: 2 }] })).filter(({ openings, site }) => !openings.some(({ side, z }) => side === 0 || (side === site.sunny && Math.abs(z + site.index * HALL_LENGTH + bayZ(2)) > 1)));
+  expect(dark.map(({ site }) => site.index)).toEqual([]);
+});

@@ -1,6 +1,5 @@
 // Choosing a day on the terminal: three presses, for whoever has no keyboard, or typed as 27 3 2019.
-import { DAY_ONE } from "./any-day.ts";
-import { DAY_PAGE } from "./any-day-lines.ts";
+import { DAY_ONE, DAY_PAGE } from "./any-day.ts";
 
 export interface Cell {
   label: string;
@@ -17,6 +16,7 @@ const DIGITS = 8;
 export class DayPicker {
   /** The last day on the tape. */
   private readonly last: string;
+  private readonly hasKeys: boolean;
   private readonly onChosen: (day: string) => void;
   private year: number | null = null;
   private month: number | null = null;
@@ -24,27 +24,28 @@ export class DayPicker {
   private typed = "";
   problem = "";
 
-  constructor(last: string, onChosen: (day: string) => void) {
+  constructor({ last, hasKeys, onChosen }: { last: string; hasKeys: boolean; onChosen: (day: string) => void }) {
     this.last = last;
+    this.hasKeys = hasKeys;
     this.onChosen = onChosen;
   }
 
   get question(): string {
-    return this.year === null ? DAY_PAGE.year : this.month === null ? DAY_PAGE.month : DAY_PAGE.day;
+    return this.year === null ? `${DAY_PAGE.year}${this.hasKeys ? ` ${DAY_PAGE.orType}` : ""}` : this.month === null ? DAY_PAGE.month : DAY_PAGE.day;
   }
   /** What has been chosen or typed, to go beside the title. */
   get soFar(): string {
     if (this.typed) return [this.typed.slice(0, 2), this.typed.slice(2, 4), this.typed.slice(4)].filter(Boolean).join(" ");
     return [this.month === null ? "" : MONTHS[this.month - 1]!, this.year ?? ""].filter(Boolean).join(" ").toUpperCase();
   }
-  /** How many cells go beside one another: four years or months, or the days of a week. */
+  /** How many cells go beside one another. Eight days, and not a week of them: four rows of those are as large as a finger, and five or six rows aren't. */
   get columns(): number {
-    return this.month === null ? 4 : 7;
+    return this.month === null ? 4 : 8;
   }
   get cells(): Cell[] {
     const { year, month } = this;
-    const grid = (labels: string[], isOpen: (index: number) => boolean, choose: (index: number) => void, skip = 0): Cell[] =>
-      labels.map((label, index) => ({ label, press: isOpen(index) ? () => choose(index) : null, column: (index + skip) % this.columns, row: Math.floor((index + skip) / this.columns) }));
+    const grid = (labels: string[], isOpen: (index: number) => boolean, choose: (index: number) => void): Cell[] =>
+      labels.map((label, index) => ({ label, press: isOpen(index) ? () => choose(index) : null, column: index % this.columns, row: Math.floor(index / this.columns) }));
     if (year === null) {
       const first = Number(DAY_ONE.slice(0, 4));
       return grid(Array.from({ length: Number(this.last.slice(0, 4)) - first + 1 }, (_, i) => String(first + i)), () => true, (i) => (this.year = first + i));
@@ -55,9 +56,7 @@ export class DayPicker {
     }
     const dayOf = (i: number) => `${year}-${two(month)}-${two(i + 1)}`;
     const length = new Date(Date.UTC(year, month, 0)).getUTCDate();
-    // The week starts on a Monday.
-    const skip = (new Date(dayOf(0)).getUTCDay() + 6) % 7;
-    return grid(Array.from({ length }, (_, i) => String(i + 1)), (i) => dayOf(i) >= DAY_ONE && dayOf(i) <= this.last, (i) => this.onChosen(dayOf(i)), skip);
+    return grid(Array.from({ length }, (_, i) => String(i + 1)), (i) => dayOf(i) >= DAY_ONE && dayOf(i) <= this.last, (i) => this.onChosen(dayOf(i)));
   }
   /** One step back. False when there was none to take. */
   back(): boolean {

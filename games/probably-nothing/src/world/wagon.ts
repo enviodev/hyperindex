@@ -4,7 +4,6 @@ import { canvasTexture, FONTS } from "../engine/text.ts";
 import type { Grip } from "../play/hands.ts";
 import { loadModel, place } from "./assets.ts";
 import { litByHalls } from "./hall-light.ts";
-import { Printer } from "./printer.ts";
 import { Screen } from "./screen.ts";
 import { toySurface, readable } from "./toys.ts";
 import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
@@ -260,7 +259,8 @@ export class Wagon {
   /** The torch. It turns about its handle and shines along -z. */
   readonly lamp = new THREE.Group();
   readonly screen = new Screen(640, 480, { ...TUBE, bulge: 0.012 });
-  readonly printer: Printer;
+  /** Slips of paper are torn off this. */
+  readonly tillRoll: THREE.Object3D;
   readonly charge = new Gauge("LAMP");
   readonly speed = new Gauge("SPEED");
   readonly buttons: readonly THREE.Mesh[];
@@ -274,8 +274,7 @@ export class Wagon {
   /** What stands at an anchor and goes along with it. */
   private readonly standing: { object: THREE.Object3D; at: HandleId; above: number }[] = [];
   private isNarrow = false;
-  /** Things that can talk. */
-  private readonly talkers: { id: string; object: THREE.Object3D }[];
+  private readonly talker: THREE.Object3D;
   private readonly seat: THREE.MeshStandardMaterial;
   private readonly lens = new THREE.MeshBasicMaterial({ color: "#000" });
   private turnedBy = 0;
@@ -287,14 +286,14 @@ export class Wagon {
     const pieces = {
       chassis: chassis(), television: television(), radio: radio(), wheel: woodenWheel(), perfect: woodenWheel(true),
       bun: bunWheel(), torch: place("pastic_torch_6v", { scale: 1.72 }),
-      bumper: bumper(), levers: Promise.all([lever(), lever()]), whistle: whistle(), jar: jar(), printerCase: printerCase(), plasters: crossedPlasters(),
-      seat: toySurface("felt", { fuzz: 0.7 }), printerPaint: toySurface("paint", { color: PAINT.green, rough: 0.7 }),
+      bumper: bumper(), levers: Promise.all([lever(), lever()]), whistle: whistle(), jar: jar(), tillRoll: tillRoll(), plasters: crossedPlasters(),
+      seat: toySurface("felt", { fuzz: 0.7 }),
     };
     const made = Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> };
     return new Wagon(made, usesTouch);
   }
 
-  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; printerCase: THREE.Group; seat: THREE.MeshStandardMaterial; printerPaint: THREE.MeshStandardMaterial }, usesTouch: boolean) {
+  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }, usesTouch: boolean) {
     const { body } = this;
     this.group.add(body);
     this.anchors = Object.fromEntries(Object.entries(ANCHORS).map(([id, at]) => {
@@ -321,12 +320,11 @@ export class Wagon {
     made.radio.position.set(-0.565, SHELF, -0.86);
     made.radio.rotation.y = 0.42;
     body.add(made.radio);
-    this.printer = new Printer(made.printerPaint, 0.25);
-    this.printer.group.position.set(0.47, SHELF + 0.03, -0.76);
-    this.printer.group.rotation.y = -0.34;
-    this.printer.group.add(made.printerCase);
-    body.add(this.printer.group);
-    this.talkers = [{ id: "radio", object: made.radio }, { id: "printer", object: made.printerCase }];
+    this.tillRoll = made.tillRoll;
+    this.tillRoll.position.set(0.47, SHELF + 0.03, -0.76);
+    this.tillRoll.rotation.y = -0.34;
+    body.add(this.tillRoll);
+    this.talker = made.radio;
 
     made.jar.group.position.set(...ANCHORS.jar);
     body.add(made.jar.group);
@@ -456,7 +454,7 @@ export class Wagon {
       { ...handle("lever", this.lever, onLever), rest: leverRests, most: leverGoes },
       handle("brake", this.brake, onBrake),
       { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, owner: "wagon", verb: "pull", path: (t) => this.anchors.whistle.position.clone().add(new THREE.Vector3(0, -t * 0.13, 0)), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
-      ...this.talkers.map(({ id, object }): Grip => ({ id, on: object.parent!, object, radius: 0.1, enabled: false, owner: "wagon", verb: "press", onPress: onHush })),
+      { id: "radio", on: this.body, object: this.talker, radius: 0.1, enabled: false, owner: "wagon", verb: "press", onPress: onHush },
     ];
   }
 
@@ -473,7 +471,6 @@ export class Wagon {
     body.rotation.x = Math.sin(this.time * 3.3) * 0.002 * run - limp * 0.003;
     body.position.y = Math.max(0, Math.sin(this.turnedBy * WHEEL.radius * 0.97)) ** 14 * 0.006 * run - limp * 0.006;
     this.whistleCord.rotation.set(Math.sin(this.time * 2.7) * 0.05 * run, 0, Math.sin(this.time * 2.1 + 1) * 0.07 * run);
-    this.printer.update(dt);
     this.charge.update(dt);
     this.speed.value = clamp(speed / 14, 0, 1);
     this.speed.update(dt, 0.015 * run);
@@ -484,7 +481,6 @@ export class Wagon {
   dispose(): void {
     scrap(this.group);
     this.screen.dispose();
-    this.printer.dispose();
     for (const thing of [...this.labels, this.charge, this.speed]) thing.dispose();
     for (const material of [this.lens, this.seat]) material.dispose();
   }
@@ -596,8 +592,8 @@ async function whistle(): Promise<{ post: THREE.Group; cord: THREE.Group }> {
   rope.add("knit", cord([[0, -0.235, 0.02], [0.006, -0.26, 0.022], [0.0, -0.285, 0.02]], 0.0085), PAINT.red);
   return { post: await stand.glue(), cord: await rope.glue() };
 }
-async function printerCase(): Promise<THREE.Group> {
-  const bench = new Workbench("printer");
+async function tillRoll(): Promise<THREE.Group> {
+  const bench = new Workbench("till-roll");
   bench.add("paint", put(board(0.33, 0.05, 0.2, 0.014), 0, -0.004, 0.01), PAINT.green, 0.7);
   for (const side of [-1, 1]) {
     bench.add("paint", put(board(0.022, 0.115, 0.17, 0.008), side * 0.163, 0.05, 0), PAINT.cream, 0.7);

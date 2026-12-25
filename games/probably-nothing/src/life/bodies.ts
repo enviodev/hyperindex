@@ -299,7 +299,7 @@ const GRIPS: Record<PropId, Grip> = {
   key: { at: [0.06, 0.46, 0.32], lean: -0.2 },
 };
 /** What makes the models a metre tall and face +z. */
-const ANIMALS = { rat: { turn: 0, size: 29.6 }, elephant: { turn: -Math.PI / 2, size: 10.4 } };
+const ANIMALS = { rat: { turn: 0, size: 29.6 }, elephant: { turn: Math.PI / 2, size: 10.4 } };
 
 /** The heads of toys were cut from different trees. */
 export const WOODS = ["#fff6e6", "#ffe2bd", "#f2c08c", "#c98d5c", "#93613d"] as const;

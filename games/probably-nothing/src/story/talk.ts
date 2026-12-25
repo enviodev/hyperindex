@@ -1,26 +1,34 @@
-import type { Printer } from "../world/printer.ts";
 import type { Voices } from "../engine/voices.ts";
-import { CAST, type Device } from "./cast.ts";
+import { CAST, type Device, type Speaker } from "./cast.ts";
 import type { Line } from "./script.ts";
+import { inParts } from "./spoken-parts.ts";
 
 const PAUSE_SECONDS = 0.28;
+/** How long something stays up that nobody says out loud. */
+const NOTE_SECONDS = 2.6;
 
 interface Turn {
   line: Line;
   done: (() => void) | null;
 }
+/** What the card says now. A lamp is another player's, and has no voice. */
+export interface Saying {
+  who: Speaker | "lamp";
+  name: string;
+  text: string;
+}
 
-/** Whoever is speaking. One at a time, onto the nearest printer. */
+/** Whoever is speaking. One at a time, and written down a little at a time. */
 export class Talk {
-  /** Prints what is said. */
-  printer: Printer | null = null;
   /** Where each device is, -1 left to 1 right. */
   pan: Record<Device, number> = { radio: -0.4, telephone: 0.2, intercom: 0, air: 0 };
-  onLine: ((line: Line) => void) | null = null;
+  /** Told what to write each time that changes, and null once it is quiet. */
+  onSaying: ((saying: Saying | null) => void) | null = null;
   private readonly voices: Voices;
   private readonly transcript = document.querySelector<HTMLElement>("#spoken")!;
   private readonly queue: Turn[] = [];
-  private current: { turn: Turn; left: number; stop: () => void } | null = null;
+  private current: { turn: Turn; seconds: number; left: number; stop: () => void; parts: string[]; written: number } | null = null;
+  private noteLeft = 0;
   private starting = false;
   private round = 0;
 
@@ -43,6 +51,12 @@ export class Talk {
       for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null });
     });
   }
+  /** A word from another player, unless somebody is speaking. */
+  note(name: string, text: string): void {
+    if (this.busy) return;
+    this.noteLeft = NOTE_SECONDS;
+    this.onSaying?.({ who: "lamp", name, text });
+  }
   /** On to the next line. */
   skip(): void {
     this.current?.stop();
@@ -55,19 +69,37 @@ export class Talk {
     this.current?.stop();
     const waiting = [...(this.current ? [this.current.turn] : []), ...this.queue.splice(0)];
     this.current = null;
+    this.noteLeft = 0;
+    this.onSaying?.(null);
     for (const turn of waiting) turn.done?.();
   }
 
   update(dt: number): void {
+    if (this.noteLeft > 0) {
+      this.noteLeft -= dt;
+      if (this.noteLeft <= 0) this.onSaying?.(null);
+    }
     if (this.current) {
       this.current.left -= dt;
-      if (this.current.left > 0) return;
+      if (this.current.left > 0) return this.write();
       const { turn } = this.current;
       this.current = null;
+      if (this.queue.length === 0) this.onSaying?.(null);
       turn.done?.();
     }
     if (this.starting || this.queue.length === 0) return;
     void this.start(this.queue.shift()!);
+  }
+  /** Each part stays up for its share of the line. */
+  private write(): void {
+    const { turn, seconds, left, parts, written } = this.current!;
+    const letters = (some: string[]) => some.reduce((sum, { length }) => sum + length, 0);
+    const said = ((seconds - left) / seconds) * letters(parts);
+    const now = Math.max(0, parts.findLastIndex((_, i) => letters(parts.slice(0, i)) <= said));
+    if (now === written) return;
+    this.current!.written = now;
+    const [who] = turn.line;
+    this.onSaying?.({ who, name: CAST[who].name, text: parts[now]! });
   }
   private async start(turn: Turn): Promise<void> {
     const { round } = this;
@@ -80,9 +112,9 @@ export class Talk {
       return turn.done?.();
     }
     this.starting = false;
-    this.current = { turn, left: said.seconds + PAUSE_SECONDS, stop: said.stop };
-    this.printer?.print(name, text);
-    this.onLine?.(turn.line);
+    this.noteLeft = 0;
+    this.current = { turn, seconds: said.seconds, left: said.seconds + PAUSE_SECONDS, stop: said.stop, parts: inParts(text), written: -1 };
+    this.write();
     const entry = document.createElement("p");
     entry.textContent = `${name}: ${text}`;
     this.transcript.append(entry);

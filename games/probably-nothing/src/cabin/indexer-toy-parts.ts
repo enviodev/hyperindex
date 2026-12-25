@@ -1,10 +1,11 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ToyBlock, ToyWord } from "../../shared/indexer-toy.ts";
 import { JAR_WORDS } from "../../shared/indexer-toy.ts";
 import type { Measure } from "../../shared/types.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
-import { readable } from "../world/toys.ts";
+import { patch, readable } from "../world/toys.ts";
 import { board, cord, cutOut, glassMaterial, PAINT, plain, put, roundedShape, turned, Workbench } from "../world/workshop.ts";
 import { drawChoice, drawJar, JAR_PAPER, PAPER } from "./indexer-toy-pictures.ts";
 
@@ -13,14 +14,17 @@ import { drawChoice, drawJar, JAR_PAPER, PAPER } from "./indexer-toy-pictures.ts
 export const TOY = { width: 0.47, height: 0.9 };
 export const NOTE_RADIUS = 0.0112;
 /** Along the ramp, from left to right. The hole is over the jar. */
-export const RAMP = { left: -0.17, right: 0.118, top: 0.548, bottom: 0.503, z: 0.022, hole: { x: -0.03, half: 0.026 }, mouth: { x: -0.128, y: 0.578 } };
+export const RAMP = { left: -0.17, right: 0.118, top: 0.548, bottom: 0.503, z: 0.022, hole: { x: -0.03, half: 0.035 }, mouth: { x: -0.128, y: 0.578 } };
 export const JAR = { x: -0.03, z: 0.024, base: 0.24, foot: 0.05, radius: 0.05, high: 0.09 };
 export const BUCKET = { x: 0.155, z: 0.03, base: 0.24, high: 0.15 };
 export const BELT = { y: 0.733, z: 0.006, half: 0.205, size: 0.04, count: 9 };
 export const WHEELS = { y: 0.194, z: 0.052, wide: 0.4 };
 export const TRAY = { y: 0.04, z: 0.1, apart: 0.148 };
+/** The plate of a sieve lies in the gap of the ramp, and leans towards whoever looks. Its middle, from the foot of its card. */
+const PLATE = { width: 0.068, depth: 0.066, thick: 0.007, y: 0.1205, z: 0.029, lean: Math.PI / 4, hole: 0.0188 };
+const CARD = { width: 0.112, height: 0.148, thick: 0.01, picture: 0.1 };
 export const PIECE = { width: 0.128, height: 0.12, thick: 0.02 };
-export const SOCKETS = [new THREE.Vector3(-0.128, 0.59, 0.058), new THREE.Vector3(-0.03, 0.378, 0.058), new THREE.Vector3(JAR.x, JAR.base, JAR.z)] as const;
+export const SOCKETS = [new THREE.Vector3(-0.128, 0.59, 0.058), new THREE.Vector3(-0.03, 0.39, -0.018), new THREE.Vector3(JAR.x, JAR.base, JAR.z)] as const;
 export const DOOR = { x: -0.163, y: 0.24, width: 0.082, height: 0.14, z: 0.008 };
 export const EYES = { x: 0.078, y: 0.662, z: 0.07, apart: 0.051, white: 0.043, black: 0.02 };
 /** Each kind of note has its own shape and its own colour, so either is enough to tell them apart. */
@@ -54,46 +58,90 @@ export async function noteMeshes(count: number): Promise<THREE.InstancedMesh[]> 
   }));
 }
 
-function sticker(canvas: HTMLCanvasElement, width: number, height: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
+/** So much pale paper in the sun would wash its own writing out. */
+const PAPER_SHADE = 0.66;
+function paperMaterial(canvas: HTMLCanvasElement): THREE.MeshStandardMaterial {
   const map = canvasTexture(canvas);
-  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.12, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const material = new THREE.MeshStandardMaterial({ map, color: new THREE.Color().setScalar(PAPER_SHADE), roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.07, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   litByHalls(material);
-  readable(material);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
-  mesh.receiveShadow = true;
-  return mesh;
+  return readable(material);
+}
+
+/** A piece to choose, and the picture that goes on it. */
+export interface Choice {
+  object: THREE.Group;
+  picture: HTMLCanvasElement;
+  /** From a square of one metre to where that is glued on. */
+  place: THREE.Matrix4;
+}
+const gluedOn = (y: number, z: number, width: number, paper: { width: number; height: number }) => new THREE.Matrix4().makeScale(width, (width * paper.height) / paper.width, 1).setPosition(0, y, z + 0.0004);
+
+/** The pictures of all the pieces are on one sheet, and drawn at once: each would be another draw call. */
+export class Pictures {
+  readonly mesh: THREE.InstancedMesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
+  constructor(pictures: HTMLCanvasElement[]) {
+    // Paper round each, or its neighbour shows at the edge from further away.
+    const gap = 8;
+    const [wide, high] = [Math.max(...pictures.map(({ width }) => width)) + gap * 2, Math.max(...pictures.map(({ height }) => height)) + gap * 2];
+    const columns = Math.ceil(Math.sqrt(pictures.length));
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [wide * columns, high * Math.ceil(pictures.length / columns)];
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#f4ead0";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    const parts = new Float32Array(pictures.length * 4);
+    for (const [i, picture] of pictures.entries()) {
+      const [x, y] = [(i % columns) * wide + gap, Math.floor(i / columns) * high + gap];
+      context.drawImage(picture, x, y);
+      parts.set([x / canvas.width, 1 - (y + picture.height) / canvas.height, picture.width / canvas.width, picture.height / canvas.height], i * 4);
+    }
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.setAttribute("aPart", new THREE.InstancedBufferAttribute(parts, 4));
+    const material = patch(paperMaterial(canvas), "toy-pictures", (shader) => {
+      shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec4 aPart;").replace("#include <uv_vertex>", "#include <uv_vertex>\nvMapUv = vEmissiveMapUv = uv * aPart.zw + aPart.xy;");
+    });
+    this.mesh = new THREE.InstancedMesh(geometry, material, pictures.length);
+    this.mesh.receiveShadow = true;
+    this.mesh.frustumCulled = false;
+  }
+  dispose(): void {
+    this.mesh.geometry.dispose();
+    this.mesh.material.map!.dispose();
+    this.mesh.material.dispose();
+    this.mesh.dispose();
+  }
 }
 
 /** Slots in the front of its head: a picture of the machine it is to read. */
-export async function contractBlock({ picture, word }: ToyBlock, index: number): Promise<THREE.Group> {
+export async function contractBlock({ picture, word }: ToyBlock, index: number): Promise<Choice> {
   const { width, height, thick } = PIECE;
   const color = [PAINT.orange, PAINT.teal][index % 2]!;
   const bench = new Workbench(`block ${picture}`).add("paint", put(board(width, height, thick, 0.009), 0, height / 2, 0), color, 0.5);
   // Two studs on its back, for the two holes in the head.
   for (const side of [-1, 1]) bench.add("paint", put(turned(0.008, 0.008, 0.012, 16, 0.002), side * 0.034, height / 2, -thick / 2 - 0.004, { tilt: Math.PI / 2 }));
-  const face = sticker(drawChoice(picture, word), width * 0.9, (width * 0.9 * PAPER.height) / PAPER.width);
-  face.position.set(0, height / 2, thick / 2 + 0.0004);
-  return (await bench.glue()).add(face);
+  return { object: await bench.glue(), picture: drawChoice(picture, word), place: gluedOn(height / 2, thick / 2, width * 0.9, PAPER) };
 }
 
-/** Hangs under the hole in the ramp. What has the shape of its hole falls through. */
-export async function sievePiece({ picture, word }: ToyWord, kind: number): Promise<THREE.Group> {
-  const { width, height, thick } = PIECE;
+const holeIn = (shape: THREE.Shape, kind: number, size: number) => {
+  shape.holes.push(new THREE.Path().setFromPoints(outlineOf(kind, size).getPoints(20)));
+  return shape;
+};
+/** A plate with one hole in it, for the gap in the ramp, on a card that says what fits. That falls through, and down in front of its own picture. */
+export async function sievePiece({ picture, word }: ToyWord, kind: number): Promise<Choice> {
   const { color } = SHAPES[kind]!;
-  const bench = new Workbench(`sieve ${kind} ${picture}`);
-  const body = new THREE.Shape().moveTo(-width / 2, 0.008).quadraticCurveTo(-width / 2, 0, -width / 2 + 0.008, 0).lineTo(width / 2 - 0.008, 0).quadraticCurveTo(width / 2, 0, width / 2, 0.008);
-  body.lineTo(width / 2, height - 0.006).quadraticCurveTo(width / 2, height, width / 2 - 0.006, height).lineTo(-width / 2 + 0.006, height).quadraticCurveTo(-width / 2, height, -width / 2, height - 0.006).lineTo(-width / 2, 0.008);
-  bench.add("paint", put(cutOut(body, thick, 0.004), 0, 0, -thick / 2), color, 0.4);
-  // The hole itself, dark, with a rim of its own colour, over a corner of the picture.
-  const [x, y] = [width / 2 - 0.021, height - 0.021];
-  bench.add("paint", put(cutOut(outlineOf(kind, 0.021), 0.004, 0.001), x, y, thick / 2 + 0.001), "#fff3d6", 0.1).add("paint", put(cutOut(outlineOf(kind, 0.0155), 0.003, 0.0006), x, y, thick / 2 + 0.0035), "#2a1712", 0);
-  const face = sticker(drawChoice(picture, word), width * 0.9, (width * 0.9 * PAPER.height) / PAPER.width);
-  face.position.set(0, height / 2, thick / 2 + 0.0004);
-  return (await bench.glue()).add(face);
+  const { width, depth, thick, y, z, lean, hole } = PLATE;
+  const bench = new Workbench(`sieve ${kind} ${picture}`).add("paint", put(board(CARD.width, CARD.height, CARD.thick, 0.004), 0, CARD.height / 2, 0), color, 0.4);
+  // Dark behind the hole, so that it is seen to be one.
+  bench.add("paint", put(board(width, 0.05, 0.002, 0.0008), 0, CARD.height - 0.029, CARD.thick / 2), "#2a1712", 0);
+  const plate = cutOut(holeIn(roundedShape(width, depth, 0.008), kind, hole), thick, 0.0012).translate(0, 0, -thick);
+  const rim = cutOut(holeIn(outlineOf(kind, hole + 0.0055), kind, hole), 0.0024, 0.0006);
+  bench.add("paint", put(plate, 0, y, z, { tilt: -lean }), color, 0.3).add("paint", put(rim, 0, y, z, { tilt: -lean }), "#fff3d6", 0.1);
+  const high = (CARD.picture * PAPER.height) / PAPER.width;
+  return { object: await bench.glue(), picture: drawChoice(picture, word), place: gluedOn(0.003 + high / 2, CARD.thick / 2, CARD.picture, PAPER) };
 }
 
 /** A jam jar on a wooden foot. Its origin is under the foot. */
-export async function jarPiece(kind: Measure["kind"]): Promise<THREE.Group> {
+export async function jarPiece(kind: Measure["kind"]): Promise<Choice> {
   const { foot, radius, high } = JAR;
   const bench = new Workbench(`jar ${kind}`);
   const color = { count: PAINT.green, unique: PAINT.pink, sum: PAINT.navy }[kind];
@@ -113,9 +161,7 @@ export async function jarPiece(kind: Measure["kind"]): Promise<THREE.Group> {
   const glass = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, high, 36, 1, true), glassMaterial());
   glass.position.y = foot + high / 2;
   glass.renderOrder = 2;
-  const label = sticker(drawJar(kind, JAR_WORDS[kind]), 0.1, (0.1 * JAR_PAPER.height) / JAR_PAPER.width);
-  label.position.set(0, foot / 2, 0.0404);
-  return (await bench.glue()).add(glass, label);
+  return { object: (await bench.glue()).add(glass), picture: drawJar(kind, JAR_WORDS[kind]), place: gluedOn(foot / 2, 0.04, 0.1, JAR_PAPER) };
 }
 
 /** All that never moves. */
@@ -147,11 +193,12 @@ export function cabinet(): Promise<THREE.Group> {
   for (const [from, to] of [[RAMP.left, RAMP.hole.x - RAMP.hole.half], [RAMP.hole.x + RAMP.hole.half, RAMP.right]] as const) {
     const long = (to - from) / Math.cos(slope);
     const [x, y] = [(from + to) / 2, rampY((from + to) / 2) - NOTE_RADIUS - 0.005];
-    bench.add("wood", put(board(long, 0.009, 0.054, 0.003), x, y, RAMP.z - 0.012, { lean: slope })).add("paint", put(board(long, 0.014, 0.005, 0.002), x, y + 0.002, RAMP.z + 0.018, { lean: slope }), PAINT.orange, 0.4);
+    bench.add("wood", put(board(long, 0.009, 0.048, 0.003), x, y, RAMP.z - 0.009, { lean: slope })).add("paint", put(board(long, 0.014, 0.005, 0.002), x, y + 0.002, RAMP.z + 0.018, { lean: slope }), PAINT.orange, 0.4);
   }
   bench.add("paint", put(board(0.008, 0.034, 0.05, 0.003), RAMP.left - 0.002, RAMP.top + 0.004, RAMP.z - 0.01), PAINT.orange, 0.4);
-  // Two pegs that a sieve hangs from.
-  for (const side of [-1, 1]) bench.add("wood", put(turned(0.007, 0.007, 0.06, 14, 0.002), SOCKETS[1].x + side * 0.052, SOCKETS[1].y + PIECE.height * 0.5, 0.012, { tilt: Math.PI / 2 }));
+  // A ledge with two ends, for the card of a sieve to stand on.
+  bench.add("paint", put(board(CARD.width + 0.02, 0.007, 0.014, 0.002), SOCKETS[1].x, SOCKETS[1].y - 0.004, SOCKETS[1].z), PAINT.orange, 0.4);
+  for (const side of [-1, 1]) bench.add("paint", put(board(0.006, 0.02, 0.014, 0.002), SOCKETS[1].x + side * (CARD.width / 2 + 0.006), SOCKETS[1].y + 0.004, SOCKETS[1].z), PAINT.orange, 0.4);
   // Ears for the question to hang between.
   for (const side of [-1, 1]) bench.add("paint", put(turned(0.012, 0.012, 0.11, 18, 0.004), side * 0.19, 0.832, BACK), PAINT.red, 0.4).add("paint", put(plain(new THREE.SphereGeometry(0.019, 18, 12)), side * 0.19, 0.89, BACK), PAINT.yellow, 0.3);
   // Behind the little door it is dark.
@@ -162,12 +209,12 @@ export function cabinet(): Promise<THREE.Group> {
 /** Where the middle of a note is that rolls along the ramp. */
 export const rampY = (x: number) => RAMP.top + ((RAMP.bottom - RAMP.top) * (x - RAMP.left)) / (RAMP.right - RAMP.left);
 
-/** A box for the toy to stand on, where something else is in front of it. Its top is at `high`. */
-export const toyStand = (high: number) => {
-  const bench = new Workbench("toy stand").add("paint", put(board(0.32, high, 0.17, 0.008), 0, high / 2, 0), PAINT.yellow, 0.6);
-  for (const y of [0.25, 0.75]) bench.add("paint", put(board(0.324, 0.014, 0.174, 0.003), 0, high * y, 0), PAINT.orange, 0.5);
-  return bench.glue();
-};
+/** All of it in two boxes that nobody sees: what lights up round it is its outer edge, and not each of its parts. */
+export function silhouette(): THREE.Mesh {
+  const mesh = new THREE.Mesh(mergeGeometries([put(board(TOY.width, 0.77, 0.15, 0.02), 0, 0.385, 0.03), put(board(0.42, 0.14, 0.06, 0.02), 0, 0.83, BACK)])!, new THREE.MeshBasicMaterial());
+  mesh.visible = false;
+  return mesh;
+}
 
 /** Hinged on its left edge. */
 export async function littleDoor(): Promise<THREE.Group> {
@@ -216,10 +263,10 @@ export async function chainBlocks(): Promise<THREE.InstancedMesh> {
 
 /** A moth, for a jar that nothing fell into. Its wings are its two children. */
 export async function moth(): Promise<THREE.Group> {
-  const body = await new Workbench("moth").add("felt", plain(new THREE.CapsuleGeometry(0.004, 0.016, 4, 10)), "#7b6a55").glue();
+  const body = await new Workbench("moth").add("felt", plain(new THREE.CapsuleGeometry(0.004, 0.016, 4, 10)), "#3b2a20").glue();
   const wing = new THREE.Shape().moveTo(0, 0.009).quadraticCurveTo(0.03, 0.03, 0.032, 0.012).quadraticCurveTo(0.024, 0, 0.018, -0.002).quadraticCurveTo(0.024, -0.02, 0.006, -0.014).lineTo(0, -0.004);
   for (const side of [-1, 1]) {
-    const flap = await new Workbench("wing").add("felt", plain(new THREE.ShapeGeometry(wing)), "#d8c4a0").glue();
+    const flap = await new Workbench("wing").add("felt", plain(new THREE.ShapeGeometry(wing))).glue();
     (flap.children[0] as THREE.Mesh).material = wingMaterial();
     flap.scale.x = side;
     body.add(flap);
@@ -229,7 +276,7 @@ export async function moth(): Promise<THREE.Group> {
 let wingPaint: THREE.MeshStandardMaterial | undefined;
 function wingMaterial(): THREE.MeshStandardMaterial {
   if (wingPaint) return wingPaint;
-  wingPaint = new THREE.MeshStandardMaterial({ color: "#d8c4a0", roughness: 1, side: THREE.DoubleSide });
+  wingPaint = new THREE.MeshStandardMaterial({ color: "#7d5636", roughness: 1, side: THREE.DoubleSide });
   litByHalls(wingPaint);
   return wingPaint;
 }
@@ -245,7 +292,8 @@ export class Paper {
     this.look = look;
     this.canvas.width = Math.round(dots * Math.min(1, width / height));
     this.canvas.height = Math.round(dots * Math.min(1, height / width));
-    this.mesh = sticker(this.canvas, width, height);
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), paperMaterial(this.canvas));
+    this.mesh.receiveShadow = true;
   }
   /** Lines are broken to the width, and all of it shrinks until it fits. */
   write(parts: { text: string; size: number; color?: string; font?: string; align?: "left" | "center" }[], margin = 10): void {

@@ -19,6 +19,26 @@ for (const kind of ["getPointShadow", "getShadow"]) change("lights_fragment_begi
 change("lights_fragment_begin", " ) : 1.0;", " ) ) : 1.0;");
 change("lights_pars_begin", "uniform vec3 ambientLightColor;", "uniform vec3 ambientLightColor;\nfloat cartoonShadow( float seen ) { return smoothstep( 0.3, 0.7, seen ); }");
 
+/** Paint as the sun shows it: a patch on dark cloth is still a patch, and one on snow still has a drawing in it. What is nearly black is writing, and stays that way. */
+export const SUNLIT_PAINT = /* glsl */ `
+vec3 sunlitPaint( vec3 paint ) {
+	float most = max( paint.r, max( paint.g, paint.b ) ), least = min( paint.r, min( paint.g, paint.b ) );
+	float lifted = max( most, 0.3 * smoothstep( 0.015, 0.06, most ) );
+	return mix( paint / max( most, 1e-4 ), vec3( 1.0 ), 0.3 * ( 1.0 - most / max( lifted, 1e-4 ) ) ) * lifted * ( 1.0 - 0.7 * smoothstep( 0.4, 0.8, least ) );
+}
+`;
+change("lights_pars_begin", "uniform vec3 ambientLightColor;", `uniform vec3 ambientLightColor;${SUNLIT_PAINT}`);
+// The sun is the only directional light there is.
+change("lights_fragment_begin", "#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )", `#if ( NUM_DIR_LIGHTS > 0 ) && defined( STANDARD )
+	vec3 paintInShade = material.diffuseContribution;
+	material.diffuseContribution = sunlitPaint( paintInShade );
+#endif
+#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )`);
+change("lights_fragment_begin", "#if ( NUM_RECT_AREA_LIGHTS > 0 ) && defined( RE_Direct_RectArea )", `#if ( NUM_DIR_LIGHTS > 0 ) && defined( STANDARD )
+	material.diffuseContribution = paintInShade;
+#endif
+#if ( NUM_RECT_AREA_LIGHTS > 0 ) && defined( RE_Direct_RectArea )`);
+
 /** Ink, for the pass that puts the picture together. It wants `tDepth`, `tSurface`, `tPaint` and what raytrace-shaders.ts shares. */
 export const INK = /* glsl */ `
 uniform float uInk;

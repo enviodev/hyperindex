@@ -8,6 +8,8 @@ uniform vec2 uNearFar;
 uniform float uFocus, uAperture;
 float softness(float deviceDepth) {
   float depth = uNearFar.x * uNearFar.y / (uNearFar.y - deviceDepth * (uNearFar.y - uNearFar.x));
+  // What is this near is held up to be read: src/world/cue-card.ts.
+  if (depth < 0.9) return 0.0;
   float circle = uAperture * (1.0 / uFocus - 1.0 / depth);
   // A real lens hardly blurs what is far behind the focus. A picture of a toy does.
   if (circle > 0.0) circle *= 3.0;

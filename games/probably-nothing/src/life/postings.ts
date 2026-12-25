@@ -172,6 +172,8 @@ export const LIFE: Record<StyleId, RideLife> = {
       { kind: "queuer", halls: [0, 24], side: -1, count: { most: 7 }, formation: "queue", loop: QUEUEING, into: 2.4 },
       { kind: "queuer", halls: [25, 35], side: -1, count: { most: 7 }, formation: "queue", loop: staying("stand", "ahead"), into: 2.4, isQuiet: true },
       { kind: "queuer", halls: [36, 43], side: -1, count: { most: 6 }, formation: "queue", loop: staying("sit", "track"), into: 2.4, isQuiet: true },
+      // He has been to the shop, and has a string with nothing on it.
+      { kind: "elephant", halls: [28, 28], side: 1, count: 1, isLead: true, into: 2.5, loop: [walk(9, "stroll"), ...staying("stand", "ahead")], isQuiet: true },
     ],
     chains: { 14: "papers" },
     calm: [[25, 43]],
@@ -214,14 +216,14 @@ export const LIFE: Record<StyleId, RideLife> = {
     chains: { 15: "ratString", 24: "parcel", 30: "dominoes" },
     calm: [[11, 11], [21, 21], [38, 39]],
   },
-  /** Locks. Indoors, until somebody asks. Then everybody you have met. */
+  /** Locks. Indoors, until somebody asks, in hall 19. Those who come to that belong to the job. Then everybody you have met. */
   lightsOn: {
     postings: [
       { kind: "queuer", halls: [0, 18], count: 1, loop: ANSWERING_THE_DOOR, prop: "key", isIndoors: true, isQuiet: true },
-      { kind: "porter", halls: [20, 30], count: 1, prop: "lamp", loop: goingYourWay("trot") },
-      { kind: "sweeper", halls: [20, 30], side: 0, count: 1, prop: "lamp", loop: goingYourWay("trot") },
-      { kind: "stoker", halls: [20, 30], count: 1, prop: "lamp", loop: goingYourWay("trot") },
-      { kind: "queuer", halls: [20, 30], count: 2, prop: "lamp", loop: goingYourWay("trot") },
+      { kind: "porter", halls: [23, 30], count: 1, prop: "lamp", loop: goingYourWay("trot") },
+      { kind: "sweeper", halls: [23, 30], side: 0, count: 1, prop: "lamp", loop: goingYourWay("trot") },
+      { kind: "stoker", halls: [23, 30], count: 1, prop: "lamp", loop: goingYourWay("trot") },
+      { kind: "queuer", halls: [23, 30], count: 2, prop: "lamp", loop: goingYourWay("trot") },
       { kind: "lamplighter", halls: [31, 39], count: 1, loop: staying("stand", "back"), isQuiet: true },
       { kind: "queuer", halls: [31, 39], side: 0, count: 2, prop: "lamp", loop: staying("stand", "back"), isQuiet: true },
       { kind: "porter", halls: [31, 39], count: 1, prop: "lamp", loop: staying("stand", "back"), isQuiet: true },

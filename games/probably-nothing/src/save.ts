@@ -1,6 +1,7 @@
 import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
 import type { Quality } from "./engine/gfx.ts";
+import { isNoticed, type Noticed } from "./story/quorum-has-read-you.ts";
 import { RIDES } from "./together/lamp-list.ts";
 
 const KEY = "probably-nothing-2";
@@ -20,8 +21,8 @@ export interface SaveData {
   music: number;
   effects: number;
   voices: number;
-  /** Words on the picture as well as on the paper. */
-  captions: boolean;
+  /** What is said comes up on a card as well. */
+  cueCard: boolean;
   quality: Quality | null;
   /** Metres from a socket that count as in it. */
   catchRadius: number;
@@ -37,13 +38,15 @@ export interface SaveData {
   hasAsked: boolean;
   /** A card that nobody has answered yet: a closed tab comes back to it, and so to the way back. */
   showing: { card: CardId; back: WayBack } | null;
+  /** What Quorum reads out in the dark. It is never sent anywhere, and is gone once the player has torn it up. */
+  noticed: Noticed | null;
 }
 
 const EMPTY: SaveData = {
   completed: [], answered: [], heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
-  finished: false, music: 0.7, effects: 0.8, voices: 0.9, captions: false, quality: null,
-  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], hasAsked: false, showing: null,
+  finished: false, music: 0.7, effects: 0.8, voices: 0.9, cueCard: true, quality: null,
+  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], hasAsked: false, showing: null, noticed: null,
 };
 
 /** Said once, however often somebody starts again. */
@@ -58,6 +61,7 @@ const isWayBack = (value: unknown): value is WayBack => {
 /** What a field has to look like, where it is more than being of the same kind as in an empty save. */
 const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
   quality: (value) => value === null || value === "low" || value === "medium" || value === "high",
+  noticed: (value) => value === null || isNoticed(value),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
 };
 type Stored = Partial<Record<string, unknown>>;
@@ -117,8 +121,8 @@ export class Save {
   }
   /** Forgets the story and keeps the settings. */
   reset(): void {
-    const { music, effects, voices, captions, quality } = this.data;
-    Object.assign(this.data, structuredClone(EMPTY), { music, effects, voices, captions, quality });
+    const { music, effects, voices, cueCard, quality } = this.data;
+    Object.assign(this.data, structuredClone(EMPTY), { music, effects, voices, cueCard, quality });
     try {
       localStorage.removeItem(KEY);
     } catch {
@@ -128,7 +132,7 @@ export class Save {
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null });
+    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, noticed: null });
     this.write();
   }
   /** They have been in the room. A card alone says only that a friend's link was opened. */

@@ -128,6 +128,8 @@ export class Ride implements Place {
   headroom = 0;
   /** What the red lever does once the line has ended. */
   onLever: (() => void) | null = null;
+  /** What a job does with the whistle, besides the noise. */
+  onWhistle: (() => void) | null = null;
   /** Something the driver turns to by themselves. */
   glanceAt: THREE.Vector3 | null = null;
   /** Things that aren't records and still answer to the lamp. */
@@ -205,6 +207,7 @@ export class Ride implements Place {
     ride.looseToys = looseToys;
     await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
+    scene.add(services.cueCard.group);
     line.bend(ride.scene);
     await gfx.prepare(scene);
     return ride;
@@ -241,9 +244,7 @@ export class Ride implements Place {
     this.console = new Console(services, cart.screen, { leave: () => this.resume(), goHome: () => this.onQuit?.() });
 
     const { audio, talk, gfx, input } = services;
-    talk.printer = cart.printer;
     talk.pan = { radio: -0.45, telephone: 0.3, intercom: 0, air: 0 };
-    cart.printer.onStrike = () => audio.strike();
     gfx.onQuality = (size) => cart.setShadowSize(size);
     audio.play(song);
     audio.gateMusic(1, 2);
@@ -303,6 +304,10 @@ export class Ride implements Place {
   }
   private get isNarrow(): boolean {
     return this.services.gfx.camera.aspect < 1;
+  }
+  /** The piece of paper that says what to do. */
+  get slip(): Slip {
+    return this.aboard.slip;
   }
   /** The cart stands still for a job. */
   get isStanding(): boolean {
@@ -547,6 +552,7 @@ export class Ride implements Place {
     this.services.audio.toot();
     this.companions?.whistle();
     this.life.whistle();
+    this.onWhistle?.();
   }
   private finish(): void {
     if (this.left) return;
@@ -692,8 +698,7 @@ export class Ride implements Place {
   }
 
   dispose(): void {
-    const { audio, gfx, talk } = this.services;
-    talk.printer = null;
+    const { audio, gfx } = this.services;
     gfx.onQuality = null;
     gfx.renderer.domElement.style.cursor = "";
     this.services.input.onKey = null;

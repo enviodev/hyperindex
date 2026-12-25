@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { approach, clamp } from "../engine/math.ts";
-import type { Printer } from "./printer.ts";
 import type { Screen } from "./screen.ts";
 import { line } from "./line.ts";
 import { TUBE, Wagon } from "./wagon.ts";
@@ -21,7 +20,6 @@ export class Cart {
   readonly body: THREE.Group;
   readonly light: THREE.SpotLight;
   readonly screen: Screen;
-  readonly printer: Printer;
   /** Where the lamp is and which way it shines, in the world, after the line has bent it there. What is lit is worked out from these. */
   readonly lampInWorld = new THREE.Vector3();
   readonly beamInWorld = new THREE.Vector3(0, 0, -1);
@@ -45,7 +43,6 @@ export class Cart {
     this.group = wagon.group;
     this.body = wagon.body;
     this.screen = wagon.screen;
-    this.printer = wagon.printer;
     this.tubeLight.position.set(0, 1.12, -0.36);
     this.body.add(this.tubeLight);
 

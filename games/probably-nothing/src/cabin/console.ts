@@ -567,8 +567,8 @@ export class Console {
     }
     this.y += 68;
     write(context, "Captions", LEFT, this.y + 37, 28);
-    this.button(context, data.captions ? "On" : "Off", () => {
-      data.captions = !data.captions;
+    this.button(context, data.cueCard ? "On" : "Off", () => {
+      data.cueCard = !data.cueCard;
       save.write();
     }, { x: LEFT + 340, y: this.y, width: 170, numbered: false });
     this.y += 84;
@@ -616,12 +616,12 @@ export class Console {
   }
 }
 
-/** Where to stand to have a screen fill the view, and which way to look. */
-export function standBefore(mesh: THREE.Object3D, size: { width: number; height: number }, camera: THREE.PerspectiveCamera, fov: number, fill = 0.94): { position: THREE.Vector3; quaternion: THREE.Quaternion } {
+/** Where to stand to have a screen fill the view, and which way to look. `below` is the share of the picture to keep free under it. */
+export function standBefore(mesh: THREE.Object3D, size: { width: number; height: number }, camera: THREE.PerspectiveCamera, fov: number, below = 0): { position: THREE.Vector3; quaternion: THREE.Quaternion } {
   mesh.updateWorldMatrix(true, false);
   const half = Math.tan(THREE.MathUtils.degToRad(fov / 2));
-  const distance = Math.max(size.height / 2 / half, size.width / 2 / (half * camera.aspect)) / fill;
+  const distance = Math.max(size.height / 2 / half / (1 - below), size.width / 2 / (half * camera.aspect)) / 0.94;
   const quaternion = mesh.getWorldQuaternion(new THREE.Quaternion());
-  const position = mesh.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 0, distance).applyQuaternion(quaternion));
+  const position = mesh.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, -below * half * distance, distance).applyQuaternion(quaternion));
   return { position, quaternion };
 }

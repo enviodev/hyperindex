@@ -243,6 +243,10 @@ export class HallPlan {
   isShown(side: number, into: number): boolean {
     return this.showpieces.some((spot) => spot.side === side && Math.abs(spot.into - into) < 1.6);
   }
+  /** Whether a hole of this width would be behind something that hangs or stands here already. */
+  isTaken(side: number, into: number, width: number): boolean {
+    return this.site.taken.some((bay) => bay.side === side && Math.abs(bayZ(bay.bay) - into) < width / 2 + 0.95);
+  }
   /** Whether a hole goes through the wall here, or within `margin` metres of here. */
   isHole(side: number, into: number, y: number, margin = 0): boolean {
     return this.openings.some((hole) => hole.side === side && Math.abs(this.start - hole.z - into) < hole.width / 2 + margin && Math.abs(hole.y - y) < hole.height / 2 + margin);

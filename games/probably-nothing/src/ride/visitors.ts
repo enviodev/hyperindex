@@ -45,4 +45,9 @@ export class Visitors {
     this.mesh.count = this.people.length;
     this.mesh.instanceMatrix.needsUpdate = this.mesh.instanceColor!.needsUpdate = true;
   }
+  dispose(): void {
+    this.mesh.dispose();
+    this.mesh.geometry.dispose();
+    (this.mesh.material as THREE.ShaderMaterial).dispose();
+  }
 }

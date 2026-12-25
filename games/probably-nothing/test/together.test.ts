@@ -338,8 +338,7 @@ function railway(look: string): Railway & { printed: string[] } {
       return Math.floor(-this.z / 13);
     },
     tunnel: { halls, markRead: (record: { read: boolean }) => (record.read = true) } as unknown as Railway["tunnel"],
-    cart: { printer: { print: (who, text) => void printed.push(`${who}: ${text}`) } },
-    services: { audio: { toot: () => {} }, talk: { busy: false, say: async (lines) => void printed.push(...lines.map(([, text]) => text)) } },
+    services: { audio: { toot: () => {} }, talk: { busy: false, say: async (lines) => void printed.push(...lines.map(([, text]) => text)), note: (name, text) => void printed.push(`${name}: ${text}`) } },
   };
 }
 function travel(ride: Railway, companions: Companions, seconds: number): void {

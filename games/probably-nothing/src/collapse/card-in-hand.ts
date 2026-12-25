@@ -7,6 +7,8 @@ import { POST_STAYED_UP, WAYS_BACK } from "../story/collapse-lines.ts";
 import { measure } from "../together/measure.ts";
 import { shareLink, sharePicture } from "../together/sharing.ts";
 import { litByHalls } from "../world/hall-light.ts";
+import { readable } from "../world/toys.ts";
+import { cueCardLayout } from "../world/cue-card.ts";
 import { cord, Label, scrap, Workbench } from "../world/workshop.ts";
 import type { CardId } from "./cards.ts";
 import { CARD_SIZES, cardOf, type CardShape, drawCard, readOut } from "./draw-card.ts";
@@ -92,6 +94,8 @@ export class CardInHand {
     const map = canvasTexture(canvas);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.3, envMapIntensity: 0.2, color: "#c0c0c0" });
     litByHalls(material);
+    // The torch shines right at it, and would burn the drawing out.
+    readable(material);
     const size = CARD_SIZES[shape];
     const height = size.height / size.width;
     this.face = new THREE.Mesh(new THREE.PlaneGeometry(1, height), material);
@@ -101,6 +105,7 @@ export class CardInHand {
       const tag: Tag = given === "show" ? { text: WAYS_BACK.show, onPress: () => this.show(card) } : given;
       const place = HANGS[shape][i]!;
       const label = new Label([], place.width, place.height, PAPER, 0.4);
+      readable(label.mesh.material);
       const hanging = new THREE.Group();
       hanging.position.set(place.x, -height / 2 - GAP * 0.4 - place.row * ROW[shape], 0.004);
       label.mesh.position.y = -GAP - place.height / 2;
@@ -208,13 +213,17 @@ export class CardInHand {
     const { camera } = this.services.gfx;
     const height = CARD_SIZES[this.shape].height / CARD_SIZES[this.shape].width;
     const below = HANGS[this.shape].reduce((lowest, { row, height: high }) => Math.max(lowest, row * ROW[this.shape] + high), 0) + GAP * 1.6;
-    const high = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * CARD_DISTANCE;
-    const scale = Math.min((high * 0.93) / (height + below), high * camera.aspect * 0.93);
+    const { talk, save, input } = this.services;
+    // While somebody speaks it is held a little higher and further back, so that their words come up under the tags and not over them.
+    const speech = save.data.cueCard && talk.busy ? cueCardLayout(input.size.width, input.size.height).takes : 0;
+    const whole = 2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * CARD_DISTANCE;
+    const high = whole * (1 - speech);
+    const scale = Math.min((high * 0.93) / (height + below), whole * camera.aspect * 0.93);
     // On a tall screen what is left over is at the bottom, where the floor is, and what fell on it.
     const spare = Math.max(0, high * 0.965 - (height + below) * scale) / 2;
-    this.group.scale.setScalar(scale);
+    this.group.scale.setScalar(rate === 1 ? scale : THREE.MathUtils.lerp(this.group.scale.x, scale, rate));
     const here = smoothstep(0, 1, this.age / ARRIVES_IN);
-    const at = new THREE.Vector3(0.25 * (1 - here), (below / 2) * scale + spare * 0.8 - (1 - here) * high * 1.15, -CARD_DISTANCE - (1 - here) * 0.15).applyQuaternion(camera.quaternion).add(camera.position);
+    const at = new THREE.Vector3(0.25 * (1 - here), (below / 2) * scale + spare * 0.8 + (whole - high) / 2 - (1 - here) * whole * 1.15, -CARD_DISTANCE - (1 - here) * 0.15).applyQuaternion(camera.quaternion).add(camera.position);
     const turn = camera.quaternion.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.9 * (1 - here), 0, -0.25 * (1 - here) - 0.008)));
     this.group.position.lerp(at, rate);
     this.group.quaternion.slerp(turn, rate);

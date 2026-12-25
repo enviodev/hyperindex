@@ -138,11 +138,18 @@ const blocksOut = (roof: boolean): Build => (hall) => {
     const column = bay ? Math.round(bayZ(bay.bay) / CUBE - wide / 2) : random.int(2, COLUMNS - 3 - wide);
     const side = bay?.side ?? wall;
     const into = (column + wide / 2) * CUBE;
-    if (hall.isHole(side, into, (row + high / 2) * CUBE, 1) || hall.isShown(side, into)) continue;
+    if (hall.isHole(side, into, (row + high / 2) * CUBE, 1) || hall.isShown(side, into) || hall.isTaken(side, into, wide * CUBE)) continue;
     hall.cut({ side, into, y: (row + high / 2) * CUBE, width: wide * CUBE, height: high * CUBE });
     if (!bay || hall.site.claimed) continue;
     for (let out = wide * high; out > 0; out--) if (random.chance(0.6)) hall.put("looseCube", side * random.range(1.9, 2.7), 0.33, into + random.range(-1, 1), { turn: random.range(0, 6), color: random.pick(PAINTBOX), glyph: random.pick(LETTERS) });
   }
+};
+/** Six blocks high up, near the middle, for a hall that has no other way in for the sun. A wall is a block thick, so the sun would not get through a smaller hole. */
+const oneForTheSun: Build = (hall) => {
+  const { sunny } = hall.site;
+  if (hall.hasTornRoof || hall.openings.some(({ side }) => side === sunny)) return;
+  const into = [9.5, 13.5, 5.5, 15.5, 3.5].map((column) => column * CUBE).find((place) => !hall.isShown(sunny, place) && !hall.isTaken(sunny, place, 3 * CUBE));
+  if (into !== undefined) hall.cut({ side: sunny, into, y: 4 * CUBE, width: 3 * CUBE, height: 2 * CUBE });
 };
 /** How many holes a hall still wants, with its doors. One hall in four blazes, and one is nearly dark: that is what makes the next one bright. The roof sometimes has one of them. */
 function countHoles(hall: HallPlan, roof: number): number {
@@ -636,7 +643,13 @@ export interface Style {
   /** The lamp's, in candela. */
   brightness: number;
   /** One bulb of the strings, in candela, before and after somebody lights the hall. */
-  strings: { colors: readonly string[]; waiting: number; lit: number };
+  strings: {
+    colors: readonly string[];
+    waiting: number;
+    /** Before that, in a hall that the sun doesn't make blaze. As much as `waiting` if absent. */
+    inShade?: number;
+    lit: number;
+  };
   /** How far from the middle the face of the wall is. */
   wall: number;
   /** 0 to 1. */
@@ -813,7 +826,7 @@ export const STYLES: Record<StyleId, Style> = {
     damage: 0.15,
     wall: 3.02,
     bounce: { walls: "#8f2a3c", floor: "#7a3a38" },
-    strings: { colors: ["#ffd592", "#ffc56e"], waiting: 0.12, lit: 0.55 },
+    strings: { colors: ["#ffd592", "#ffc56e"], waiting: 0.12, inShade: 1, lit: 0.55 },
     floor: [layFloor("floor"), layFloor("rug", "#7a2438", 0.02)],
     track: woodenTrack("#e2b86a"),
     planted: { 8: show("notTheSame"), 18: show("wagmi"), 25: show("bearNo"), 32: show("sorryLights") },
@@ -899,13 +912,13 @@ export const STYLES: Record<StyleId, Style> = {
     damage: 0.2,
     clearBays: [2],
     bounce: { walls: "#c2bcae", floor: "#46695f" },
-    strings: { colors: ["#cfe0ff", "#ffd592"], waiting: 0.07, lit: 0.44 },
+    strings: { colors: ["#cfe0ff", "#ffd592"], waiting: 0.07, inShade: 0.8, lit: 0.44 },
     floor: [layFloor("floor"), layFloor("rug", "#2f5a55", 0.02)],
     track: woodenTrack(CREAM),
     planted: { 9: show("refunds"), 17: show("steady"), 28: show("sitStill") },
     events: happens(doorway, bookRamp, dominoes, spill),
     shelves: { colors: [NAVY, "#d9a441"], spare: 0.35, full: 0.7, junk: ["box", "smallBook", "coin", "coin", "parcel"] },
-    holes: blocksOut(true),
+    holes: both(blocksOut(true), oneForTheSun),
     walls: blockWalls({ color: (_, row, column) => (row < 2 ? NAVY : (row + column) % 5 === 0 ? "#a9bcd8" : CREAM), letters: 0.06, cornice: "#d9a441" }),
     roof: blanket(["tartanBlanket", "plainSheet"], [NAVY, "#d9a441"], ["#fff", "#2f5a55"]),
     entranceDepth: 0.6,
@@ -920,7 +933,7 @@ export const STYLES: Record<StyleId, Style> = {
     damage: 0.25,
     wall: 2.9,
     bounce: { walls: "#7a5a90", floor: "#5a4a74" },
-    strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, lit: 0.55 },
+    strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, inShade: 1, lit: 0.55 },
     floor: [layFloor("paperFloor", (hall) => mix("#39406e", "#7a4a78", hall.site.along))],
     track: woodenTrack("#e9dcc0"),
     quietFrom: 28,

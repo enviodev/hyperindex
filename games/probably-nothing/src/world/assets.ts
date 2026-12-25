@@ -120,7 +120,9 @@ export class Crowd {
   private limit: number;
   private readonly extra: number;
   count = 0;
-  constructor(model: Pick<Model, "parts">, limit: number, shadows = true, extra = 0) {
+  /** Those that were added first, whose shadow in the player's lamp can be seen. */
+  private inLamplight = Infinity;
+  constructor(model: Pick<Model, "parts">, limit: number, shadows: boolean | "lamp" = true, extra = 0) {
     this.limit = Math.max(SMALLEST, limit);
     this.extra = extra;
     this.meshes = model.parts.map(({ geometry, material }) => {
@@ -129,14 +131,24 @@ export class Crowd {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(this.limit * 3).fill(1), 3);
       if (extra) mesh.geometry.setAttribute("aExtra", new THREE.InstancedBufferAttribute(new Float32Array(this.limit * extra), extra));
       mesh.count = 0;
-      mesh.castShadow = mesh.receiveShadow = shadows;
+      mesh.castShadow = mesh.receiveShadow = shadows !== false;
       mesh.frustumCulled = false;
+      // The sun looks straight down on the line, so all of them matter to it. The lamp doesn't reach far.
+      mesh.onBeforeShadow = (_renderer, _object, _camera, light) => {
+        mesh.count = light instanceof THREE.PerspectiveCamera ? Math.min(this.count, this.inLamplight) : shadows === "lamp" ? 0 : this.count;
+      };
+      mesh.onAfterShadow = () => void (mesh.count = this.count);
       this.group.add(mesh);
       return mesh;
     });
   }
   begin(): void {
     this.count = 0;
+    this.inLamplight = Infinity;
+  }
+  /** Whatever is added from here on is too far away for the lamp to give it a shadow. */
+  endOfLamplight(): void {
+    this.inLamplight = this.count;
   }
   add(matrix: THREE.Matrix4, color = WHITE, extra?: ArrayLike<number>): void {
     if (this.count >= this.limit) this.grow();

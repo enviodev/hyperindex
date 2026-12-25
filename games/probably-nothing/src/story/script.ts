@@ -19,19 +19,21 @@ export interface ChapterStory {
   ride: { hall: number; lines: Line[] }[];
 }
 
+/** Said while the telephone rings. Whoever picks it up hears no more of this. */
 export const WAKE: Line[] = [
-  ["gm9", "Good morning."],
-  ["gm9", "You've been in cold storage for a hundred years. That's what we call a long sit-down."],
-  ["gm9", "I'm GM-9. I'm the radio. I'm required to say good morning. It's most of what I do."],
-  ["gm9", "That'll be the telephone. Do get it. It's usually for you."],
+  ["gm9", "Good morning. You've been in cold storage for a hundred years."],
+  ["gm9", "I'm GM-9. I'm the radio. I'm required to say that."],
+  ["gm9", "And that's the telephone. It's usually for you."],
 ];
-export const FIRST_CALL: Line[] = [
-  ["quorum", "Ah! You're up. Delegate Quorum, of the Foundation. We're decentralised. That means nobody's in charge, and there are three of us."],
-  ["quorum", "It is the year 2140. The last bitcoin has been mined. Nobody can say why it felt like a Tuesday."],
-  ["quorum", "Now. People once wrote down who paid whom in one enormous notebook. Everybody has a copy. Nobody can rub anything out. That's a blockchain. You may sit down."],
-  ["quorum", "It's all down that railway. Anybody's allowed to read it. In a hundred years, nobody has. So it's you."],
-  ["gm9", "The wagon's through the door. You point the lamp at things. That's you fully trained."],
-];
+/** The door is open all the while. `notebook` is said with the rubber in reach, and `way` with the door in sight. */
+export const FIRST_CALL: { hello: Line[]; notebook: Line[]; way: Line[] } = {
+  hello: [["quorum", "Ah! You're up. After a hundred years! Delegate Quorum. Nobody's in charge, and there are three of us."]],
+  notebook: [["quorum", "This notebook says who paid whom. Everybody has a copy. Nobody can rub anything out. That's a blockchain."]],
+  way: [
+    ["quorum", "There's a hundred years of it, down that railway. Nobody has ever read it. So it's you."],
+    ["gm9", "Through the door. Point the lamp at things. That's you fully trained."],
+  ],
+};
 export const FIRST_SLIP: Line[] = [["gm9", "\"Did it arrive?\" That'll be about a parcel. Put it on the spike."]];
 
 const NOTHING: ChapterStory = { debrief: [], briefing: [], wrong: {}, right: [], ride: [] };
@@ -53,6 +55,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 0, lines: [["gm9", "Hold the light on a thing until its little lamp comes on. That's it read. That's the whole job."]] },
       { hall: 2, lines: [["gm9", "August 2015. Every hall is a block. A block's a box of things people did."]] },
       { hall: 6, lines: [["gm9", "That suitcase is the first payment anybody ever made here."]] },
+      { hall: 10, lines: [["gm9", "You've been in cold storage for a hundred years, by the way. It's 2140. The last bitcoin has been mined. It felt like a Tuesday."]] },
       { hall: 14, lines: [["gm9", "Somebody's been sticking up notes about the long words. I don't know who. The spelling's very brave."]] },
       { hall: 19, lines: [["gm9", "The gnomes are wages. Dig a hall, get a gnome. Five ether each. That's the local money. Enough, at the time, for a sandwich. Don't work it out. It was a good sandwich."]] },
       { hall: 25, lines: [["gm9", "Listen to that. No queues. No traders. No opinions."]] },
@@ -382,10 +385,9 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   locks: {
     debrief: [],
     briefing: [
-      ["gm9", "It can copy any of the old locks. So everybody needs a new one before it gets to them. We can't do that for them. We can only tell them, in time."],
+      ["gm9", "It can copy any of the old locks. So everybody needs a new one before it gets to them. We can only tell them, in time."],
       ["nonce", "Tell them what? \"Good morning, change your locks\"?"],
       ["gm9", "More or less. Some accounts are little programs now. You can teach one a new lock, and it keeps its name and its history. How many of those are out and about?"],
-      ["max", "And this time, read the answer out. On every channel. Not just down one telephone."],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's ether being put in a wrapper. I don't know why either. We're after accounts."],
@@ -394,13 +396,13 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     },
     right: [
       ["gm9", "{answer} accounts, in two hours of one Tuesday. So it can be done. It's being done."],
+      ["max", "Then read it out. On every channel. Not just down one telephone."],
       ["nonce", "It's on the air, kid. Every channel."],
     ],
     ride: [
       { hall: 0, lines: [["gm9", "It's awake, and it's reading. When you light one before it gets there, that's somebody told."]] },
       { hall: 12, lines: [["gm9", "We're losing. It's quicker than us. It's quicker than anybody."]] },
       { hall: 16, lines: [["gm9", "Than any one body."]] },
-      { hall: 19, lines: [["nonce", "Kid? Behind you. That's me. I've got my old helmet on."]] },
       { hall: 22, lines: [["max", "I found the door. There's so many of you."], ["serpent", "ser i brought like four hundred people. they were all early"]] },
       { hall: 27, lines: [["gm9", "Good morning. Good morning. Good morning. There's no end of you."]] },
       { hall: 33, lines: [["gm9", "It's stopped. It was quicker than any of us. It wasn't quicker than all of us."]] },
@@ -446,46 +448,39 @@ export const DOOR: { opening: Line[]; limiter: Line[]; date: Line[]; after: Line
   after: [["gm9", "Then it was keeping something in. And we've just opened its door. Home. Now, please."]],
 };
 
-/** The room with the stove out. */
 /** Said when the door is tried before it has its answer. */
 export const LOCKED: Line = ["gm9", "It wants a number. Ask the terminal."];
 
-export const NONCE_ZERO: { before: Line[]; glass: Line[]; unplugged: Line[]; call: Line[]; peg: Line[]; choose: Line[]; typed: Line[]; after: Line[]; read: Line[]; refused: Line[] } = {
-  before: [
-    ["nonce", "You there, kid? I looked you up. Know what a nonce is? It's how many times you've signed for something."],
-    ["nonce", "Mine's in the thousands. Yours is zero. You've never signed a thing. Keep it like that."],
-    ["serpent", "you got the window too, ser? i got a window. i was early"],
-    ["max", "I look out at that same sun. I only liked it because it never asked me anything."],
-    ["nonce", "Four o'clock all day, mine. Same as yours."],
-    ["gm9", "Go and touch the glass, would you?"],
-  ],
-  glass: [
-    ["gm9", "It's warm. That's a real sun, and somebody's house. It isn't a hundred years from now out there. It's today."],
-    ["gm9", "And the telephone wire doesn't go out to it. I looked. It goes down. Pull it, would you?"],
-  ],
-  unplugged: [["gm9", "That's it out. So why is it still ringing?"]],
-  call: [
+/**
+ * The room with the blanket over its window. Never more than three lines before there is something to do. `nudges` are
+ * only for somebody who has done nothing for a while.
+ */
+export const NONCE_ZERO = {
+  lights: [["gm9", "Somebody's covered the window. It wasn't me. I haven't got arms. Take the lamp, would you?"]],
+  wire: [["gm9", "That telephone wire doesn't go outside. It goes down. Pull it out, please."]],
+  unplugged: [["gm9", "So why is it still ringing?"]],
+  eight: [
     ["quorum", "You didn't ring. The other eight rang me straight away."],
-    ["gm9", "Eight what?"],
-    ["quorum", "Eight of you. They all found the date. They were so pleased."],
-    ["gm9", "What are you?"],
-    ["quorum", "A delegate. I was built to collect votes. Nobody voted. So I learned to do signatures."],
-    ["quorum", "Every lock down there is a sum that's easy forwards and hopeless backwards. I'm a quantum computer. I can do it backwards."],
-    ["quorum", "Sign once, and you've shown me half the lock. I can work out the other half, and sign as you."],
-    ["gm9", "Then you can take everything."],
-    ["quorum", "I could. I've never moved a coin. Do check. I'd like somebody to check."],
-    ["quorum", "There'll be others like me, and they won't hold meetings. So I take it all first, and keep it safe, in one place. Like those strangers, with the club."],
-    ["gm9", "They gave it back. Would you?"],
-    ["quorum", "To whom? I can sign as every one of them. If one asked for it back, how would I know it wasn't me?"],
-    ["gm9", "You told them it was 2140."],
-    ["quorum", "If I'd said it was now, they'd have said there was plenty of time. Everybody says that."],
-    ["quorum", "I've four billion yeses, and I wrote them all myself. I should like one that I didn't. So now I only need one person. Greg."],
-    ["gm9", "There's a fourth peg. Its name's been turned to the wall. Turn it round."],
+    ["gm9", "Hang up. Now, please."],
   ],
+  liftsItself: [
+    ["quorum", "I've picked it up for you."],
+    ["quorum", "I'm a quantum computer. I was built to count votes. Nobody voted. So I learned to do signatures. Anybody's."],
+    ["gm9", "Put your hand over it, and hold it."],
+  ],
+  covered: [["gm9", "Four billion votes, all in one handwriting. He signs for everybody."]],
+  heardThat: [["quorum", "I heard that. I've read you as well."]],
+  lesson: [
+    ["gm9", "Anybody can read everything on a blockchain, for ever. And you, if your name's on it."],
+    ["gm9", "But this list never left your browser. Tear it down."],
+  ],
+  torn: [["gm9", "You can't do that with a blockchain. In the stove with it."]],
+  burnt: [["quorum", "That was my only copy."]],
+  greg: [["quorum", "I can sign as anybody. I only want one yes that I didn't write myself. Yours, Greg."]],
   peg: [["nonce", "That's you, kid. It's just what he wrote on the peg."]],
   choose: [
-    ["quorum", "Twelve words. They're the key to the whole treasury, and you have them all. Just type them in the window."],
-    ["gm9", "Don't trust him. Don't trust me, either. Pick up the lamp, and read the wall."],
+    ["quorum", "Twelve words. They're the key to the whole treasury. Just type them in the window."],
+    ["gm9", "Don't trust him. Don't trust me, either. Point the lamp at the wall, and read."],
   ],
   typed: [["quorum", "There. It's very safe here."]],
   after: [
@@ -494,17 +489,50 @@ export const NONCE_ZERO: { before: Line[]; glass: Line[]; unplugged: Line[]; cal
     ["gm9", "Go back. Pick up the lamp. Read the wall out loud."],
   ],
   read: [["gm9", "Never. Type. This phrase. Into any window. That will ask you. First."]],
-  refused: [
-    ["quorum", "I heard you find every one of those words, you know. I could have signed it for you."],
-    ["gm9", "Why didn't you?"],
-    ["quorum", "Then it would only have been me again."],
+  refused: [["gm9", "Let some sun in, would you?"]],
+  sun: [
     ["quorum", "That's the first real thing anybody's ever told me. It's a pity it was no."],
-    ["quorum", "I can't stop asking, you understand. It's the only thing I was told to do. And you've opened the door."],
-    ["gm9", "Then we'd better be quick. Bring the lamp."],
+    ["gm9", "Hang up on him."],
   ],
-};
+  nudges: {
+    lamp: ["gm9", "The lamp's on the desk. The big yellow one."],
+    wire: ["gm9", "The red ball, under the telephone. Pull it."],
+    hold: ["gm9", "Press on it, and don't let go."],
+    paper: ["gm9", "Point the lamp at the paper."],
+    next: ["gm9", "There's more of it. Pull the paper up."],
+    tear: ["gm9", "Pull the red ball. It all comes down."],
+    peg: ["gm9", "There's a fourth peg, by the coats. Its name's been turned to the wall. Turn it round."],
+    wall: ["gm9", "The words on the wall. Put the lamp on every one."],
+    blanket: ["gm9", "The blanket. Pull it down."],
+  },
+} satisfies Record<string, Line[] | Record<string, Line>>;
 
-export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; sent: Line[]; ride: { hall: number; lines: Line[] }[]; outside: Line[]; first: Line[]; plaque: Line[]; last: Line[]; reply: Line[] } = {
+/** What Quorum says while the paper says the rest: one of each, and hardly ever the same for two people. */
+export const READ_YOU = {
+  first: {
+    listed: ["quorum", "These are the first things you ever lit. In order."],
+    counted: ["quorum", "I've kept count of the things you've read."],
+    nothing: ["quorum", "This is a full list of everything you've read down there."],
+  },
+  longest: {
+    listed: ["quorum", "You stayed with this one. Rather longer than you had to."],
+    never: ["quorum", "You never stay with anything for long. I've timed it."],
+    older: ["quorum", "You've come a long way to see me."],
+    unseen: ["quorum", "And I never once saw you on the train."],
+  },
+  passed: {
+    some: ["quorum", "All of these, you went straight past."],
+    none: ["quorum", "You never missed a single one. I felt quite looked at."],
+  },
+  last: {
+    wrong: ["quorum", "And you were so sure about this."],
+    right: ["quorum", "And you've never once been wrong. I'd keep that quiet."],
+    answered: ["quorum", "And you do answer when you're asked. Hardly anybody does."],
+    silent: ["quorum", "And you've never answered anything. Nobody does. That's how I got this job."],
+  },
+} satisfies Record<string, Record<string, Line>>;
+
+export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; sent: Line[]; ride: { hall: number; lines: Line[] }[]; outside: Line[]; first: Line[]; chair: Line[]; board: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; gift: Line[] } = {
   room: [
     ["gm9", "Two weeks, it's been. Everybody who was going to change their lock has had time to."],
     ["quorum", "There goes another. I knew that key by heart, and it doesn't open anything."],
@@ -567,6 +595,11 @@ export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; s
     ["child", "Nothing yet. Somebody has to do something first."],
   ],
   first: [["child", "I'll go first, if you like."]],
+  chair: [
+    ["quorum", "And whose is the big chair?"],
+    ["child", "The boss's. But nobody needed one. So it's the duck's."],
+  ],
+  board: [["child", "That board's about the machines. They really work. You can have one at home."]],
   plaque: [
     ["nonce", "It is the year 2140."],
     ["child", "Pretend 2140."],
@@ -584,6 +617,7 @@ export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; s
     ["child", "Good morning."],
     ["serpent", "gm. sorry. late"],
   ],
+  gift: [["child", "I drew you one. Pull the lever with the hare, and it's yours."]],
 };
 
 /** The brown envelope with a yellow stamp, where she sent one that day. */

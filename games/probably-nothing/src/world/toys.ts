@@ -431,7 +431,7 @@ function yarnRails(): THREE.BufferGeometry {
         const angle = (i / steps) * Math.PI * 2 * 12 + strand * 2.094;
         return new THREE.Vector3(side * 0.45 + Math.cos(angle) * 0.034, 0.165 + Math.sin(angle) * 0.034, (-i / steps) * HALL_LENGTH);
       });
-      parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 140, 0.038, 5));
+      parts.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points), 100, 0.038, 4));
     }
   }
   return merged(parts);
@@ -539,8 +539,8 @@ function coins(count: number): THREE.BufferGeometry {
   return merged(parts);
 }
 function button(): THREE.BufferGeometry {
-  const holes = [-1, 1].flatMap((x) => [-1, 1].map((z) => painted(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 8).translate(x * 0.07, 0.062, z * 0.07), "#3a2a20")));
-  return merged([new THREE.CylinderGeometry(0.27, 0.27, 0.05, 24).translate(0, 0.03, 0), new THREE.TorusGeometry(0.235, 0.035, 6, 24).rotateX(Math.PI / 2).translate(0, 0.05, 0), ...holes]);
+  const holes = [-1, 1].flatMap((x) => [-1, 1].map((z) => painted(new THREE.CylinderGeometry(0.035, 0.035, 0.012, 6).translate(x * 0.07, 0.062, z * 0.07), "#3a2a20")));
+  return merged([new THREE.CylinderGeometry(0.27, 0.27, 0.05, 24).translate(0, 0.03, 0), new THREE.TorusGeometry(0.235, 0.035, 4, 24).rotateX(Math.PI / 2).translate(0, 0.05, 0), ...holes]);
 }
 function crayonStick(): THREE.BufferGeometry {
   return merged([cylinder(0.09, 0.09, 1), painted(cylinder(0.094, 0.094, 0.72), "#f3e3c3"), cylinder(0.097, 0.097, 0.03, 14, 0, 0.3), cylinder(0.097, 0.097, 0.03, 14, 0, -0.3), cylinder(0.03, 0.085, 0.16, 12, 0, 0.58)]).rotateZ(Math.PI / 2).translate(0, 0.09, 0);
@@ -658,8 +658,8 @@ function tinKey(): THREE.BufferGeometry {
 interface PartKind {
   shape: () => THREE.BufferGeometry;
   material: MaterialId;
-  /** Throws a shadow in the lamp. */
-  shadow?: boolean;
+  /** Throws a shadow: in the lamp and the sun, or only in the lamp. */
+  shadow?: boolean | "lamp";
 }
 const shaded = (material: MaterialId, shape: () => THREE.BufferGeometry): PartKind => ({ shape, material, shadow: true });
 const flat = (material: MaterialId, shape: () => THREE.BufferGeometry): PartKind => ({ shape, material });
@@ -729,16 +729,17 @@ const PARTS = {
   plushArch: shaded("plush", () => merged([metreUv(new THREE.TorusGeometry(2.95, 0.3, 12, 36, Math.PI).toNonIndexed(), 1.4).translate(0, 0.75, 0), ...[-1, 1].map((side) => metreUv(cylinder(0.3, 0.34, 0.85, 14, side * 2.95, 0.37), 1.4))])),
   yarnRails: flat("knit", yarnRails),
   sleepers: flat("felt", feltSleepers),
-  woolBall: shaded("knit", () => metreUv(new THREE.SphereGeometry(0.16, 16, 12), 0.9).translate(0, 0.155, 0)),
+  woolBall: shaded("knit", () => metreUv(new THREE.SphereGeometry(0.16, 14, 9), 0.9).translate(0, 0.155, 0)),
   looseYarn: flat("knit", looseYarn),
   feltPatch: flat("felt", () => roundedBox(0.8, 0.8, 0.04, 0.02, 1)),
   sock: shaded("felt", sock),
   pole: flat("gloss", () => new THREE.CylinderGeometry(0.055, 0.055, HALL_LENGTH, 10, 13).rotateX(Math.PI / 2).translate(0, 0, -HALL_LENGTH / 2)),
   // Paper
-  paper0: shaded("paper", () => paperSheet(0)),
-  paper1: shaded("paper", () => paperSheet(1)),
-  paper2: shaded("paper", () => paperSheet(2)),
-  paper3: shaded("paper", () => paperSheet(3)),
+  // Whole sheets across the line, with an opening for it. In the sun they would shade every hole in the walls.
+  paper0: { ...shaded("paper", () => paperSheet(0)), shadow: "lamp" },
+  paper1: { ...shaded("paper", () => paperSheet(1)), shadow: "lamp" },
+  paper2: { ...shaded("paper", () => paperSheet(2)), shadow: "lamp" },
+  paper3: { ...shaded("paper", () => paperSheet(3)), shadow: "lamp" },
   paperPanel: shaded("paper", () => panel(undefined, 7)),
   paperPanelStar: shaded("paper", () => panel(starHole, 8)),
   paperPanelWindow: shaded("paper", () => panel(paneHoles, 9)),
@@ -791,7 +792,7 @@ export type PartId = keyof typeof PARTS;
 /** How many numbers an instance of a material hands its shader. */
 const EXTRAS: Partial<Record<MaterialId, number>> = { paint: 2, decals: 4 };
 export interface LoadedPart extends Pick<Model, "parts"> {
-  shadow: boolean;
+  shadow: boolean | "lamp";
   extra: number;
 }
 const shapes = new Map<PartId, THREE.BufferGeometry>();
@@ -818,7 +819,7 @@ export async function placePart(id: PartId, color: THREE.ColorRepresentation = "
   if (extra) mesh.geometry.setAttribute("aExtra", new THREE.InstancedBufferAttribute(new Float32Array(extra).fill(extra === 2 ? -1 : 0), extra));
   mesh.setMatrixAt(0, new THREE.Matrix4());
   mesh.setColorAt(0, new THREE.Color(color));
-  mesh.castShadow = shadow;
+  mesh.castShadow = shadow !== false;
   mesh.receiveShadow = true;
   return mesh;
 }

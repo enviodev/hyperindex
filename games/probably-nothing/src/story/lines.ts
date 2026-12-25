@@ -2,9 +2,9 @@ import { BACK_UP, FELL, FIRST_CARD, ON_THE_STRING, TEMPTED } from "./collapse-li
 import { TOGETHER } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
-import { DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE } from "./job-lines.ts";
+import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE } from "./job-lines.ts";
 import { PAGES } from "./pages.ts";
-import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOOK, MORNING, NONCE_ZERO, STORY, WAKE, type Line } from "./script.ts";
+import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOOK, MORNING, NONCE_ZERO, READ_YOU, STORY, WAKE, type Line } from "./script.ts";
 
 /** What a recorded run of an indexer ended with, by its id. */
 export type Answers = Record<string, string>;
@@ -41,7 +41,7 @@ export function everyRecording(answers: Answers): Recording[] {
     const [who, text] = line;
     if (/[\p{L}\p{N}]/u.test(text)) found.set(voiceKey(who, text), { reel, who, text });
   };
-  for (const line of linesIn([WAKE, FIRST_CALL, FIRST_SLIP, LOOK, BARKS])) add("cabin", line);
+  for (const line of linesIn([WAKE, Object.values(FIRST_CALL), FIRST_SLIP, LOOK, BARKS])) add("cabin", line);
   for (const line of linesIn(Object.values(TOGETHER))) add("cabin", line);
   for (const [id, story] of Object.entries(STORY)) {
     for (const line of linesIn([story.debrief, story.briefing, story.ride])) add(id, line);
@@ -71,11 +71,12 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const [id, { slip, said }] of Object.entries<JobWords>(JOB_LINES)) for (const line of [["gm9", slip.what] satisfies Line, ...(said ? [said] : [])]) add(id.split("-")[0]!, line);
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
   add("genesis", DUCK_LANDS);
+  add("locks", BUN_IS_BACK);
   // These can come up in any ride.
   for (const line of [...Object.values(FIRST_TIMES), LIGHT_THE_PLATE]) add("cabin", line);
   for (const line of linesIn(FORK)) add("dao", line);
   for (const line of linesIn(DOOR)) add("head", line);
-  for (const line of linesIn(NONCE_ZERO)) add("zero", line);
+  for (const line of linesIn([NONCE_ZERO, READ_YOU])) add("zero", line);
   for (const line of linesIn([FELL, FIRST_CARD, BACK_UP, ON_THE_STRING, Object.values(TEMPTED)])) add("collapse", line);
   for (const line of linesIn(MORNING)) add("morning", line);
   return [...found.values()];

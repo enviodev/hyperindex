@@ -6,7 +6,7 @@ import type { Line } from "../story/script.ts";
 import type { Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import type { Hands, Task } from "./hands.ts";
-import type { Slip } from "./slip.ts";
+import type { Slip, SlipWords } from "./slip.ts";
 
 /** What there is to do next, for the duck and for a game that plays itself. Points are in line space. */
 export type Act =
@@ -42,7 +42,7 @@ export interface Job {
   stopAt: number | null;
   /** Halls whose lines may still be playing when it starts. */
   opening?: number[];
-  slip: { what: string; joke: string };
+  slip: SlipWords;
   /** No bell, no ticks and no chord, for what isn't a game. */
   isQuiet?: true;
   steps: Step[];

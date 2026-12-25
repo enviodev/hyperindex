@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { FONTS, plateTexture } from "../engine/text.ts";
+import { helpersIn } from "../play/jobs/locks.ts";
 import { isPlugOut } from "../play/jobs/merge.ts";
 import { LAMPS_BACK_AFTER } from "../play/machines/hamster-engine.ts";
 import { Crowd, type Model } from "../world/assets.ts";
@@ -299,7 +300,7 @@ export class OtherReader implements SetPiece {
   dispose(): void {}
 }
 
-/** January 2026. A race that one lamp loses. */
+/** January 2026. A race that one lamp loses. In hall 19 somebody asks for help: src/play/jobs/locks.ts. */
 export class ManyLamps implements SetPiece {
   private static readonly HELP_COMES = 19;
   private static readonly STOPPED = 32;
@@ -309,17 +310,15 @@ export class ManyLamps implements SetPiece {
   private warned = 0;
   private taken = 0;
   private arrivals = 0;
+  private grey = 0.3;
   start(ride: Ride): void {
     ride.scene.add(this.visitors.mesh);
     ride.services.audio.cryo(0.13);
   }
   enter(ride: Ride, hall: Hall): void {
     const { audio } = ride.services;
-    if (hall.index === ManyLamps.HELP_COMES) {
-      audio.play("together");
-      audio.gateMusic(0.25, 1);
-    }
     if (hall.index > ManyLamps.HELP_COMES) {
+      audio.play("together");
       audio.gateMusic(clamp((hall.index - ManyLamps.HELP_COMES) / 12, 0.25, 1), 2);
       // From here on somebody else gets to some of them first.
       for (const other of ride.tunnel.halls.slice(hall.index + 1, hall.index + 5)) {
@@ -343,9 +342,7 @@ export class ManyLamps implements SetPiece {
     const { tunnel, services } = ride;
     const index = ride.hallIndex;
     const helped = clamp((index - ManyLamps.HELP_COMES) / (ManyLamps.STOPPED - ManyLamps.HELP_COMES), 0, 1);
-    // It can't move while it's being watched: point the lamp right down the line and it stops.
-    const watched = services.input.aim.y > -0.12 && Math.abs(services.input.aim.x) < 0.09 && ride.cart.power > 0.3;
-    if (!watched && helped < 1) {
+    if (!ride.isStanding && helped < 1) {
       const before = Math.floor(this.front);
       const pace = Math.max(0.52, ride.speed / HALL_LENGTH) * (1.06 - helped * 0.75);
       this.front = Math.max(this.front, index + 1.5 - helped) + pace * dt;
@@ -356,7 +353,7 @@ export class ManyLamps implements SetPiece {
         tunnel.chill(taken);
       }
     }
-    if (index >= ManyLamps.HELP_COMES) {
+    if (index > ManyLamps.HELP_COMES) {
       this.arrivals -= dt;
       if (this.arrivals <= 0 && this.visitors.count < 90) {
         this.arrivals = 0.5 - helped * 0.33;
@@ -366,11 +363,12 @@ export class ManyLamps implements SetPiece {
       }
     }
     services.audio.cryo(0.13 - helped * 0.06);
-    services.gfx.grey = 0.3 * (1 - helped);
+    this.grey = approach(this.grey, helpersIn(ride.quests, index) > 6 ? 0 : 0.3, 1.2, dt);
+    services.gfx.grey = this.grey;
     this.visitors.update(dt, ride.camera);
   }
   screen(ride: Ride, context: CanvasRenderingContext2D): void {
-    write(context, `readers ${ride.hallIndex < ManyLamps.HELP_COMES ? 2 : 2 + this.visitors.count}`, 262, 172, 28);
+    write(context, `readers ${2 + helpersIn(ride.quests, ride.hallIndex) + this.visitors.count}`, 262, 172, 28);
   }
 }
 

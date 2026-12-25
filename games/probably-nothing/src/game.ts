@@ -17,6 +17,7 @@ import { Backend, type IndexerRun, type Research } from "./data/backend.ts";
 import { GameAudio } from "./engine/audio.ts";
 import { Gfx } from "./engine/gfx.ts";
 import { Input } from "./engine/input.ts";
+import { CueCard } from "./world/cue-card.ts";
 import { line } from "./world/line.ts";
 import { clamp } from "./engine/math.ts";
 import { FONTS } from "./engine/text.ts";
@@ -25,10 +26,12 @@ import { Ride } from "./ride/ride.ts";
 import { Save } from "./save.ts";
 import type { Place, Services } from "./services.ts";
 import { grownUpWord, PAGES, type PageId } from "./story/pages.ts";
-import { CAST } from "./story/cast.ts";
+import { firstCall } from "./story/first-call.ts";
+import { darkStory, PAPER_TORN } from "./story/dark-story.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
+import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/quorum-has-read-you.ts";
 import { BACK_UP, FELL, FIRST_CARD, LINE_IS_DOWN, ON_THE_STRING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
-import { FIRST_CALL, FIRST_SLIP, LOCKED, LOOK, MORNING, NONCE_ZERO, STORY, WAKE, type Line } from "./story/script.ts";
+import { FIRST_SLIP, LOCKED, LOOK, MORNING, STORY, type Line } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
@@ -37,8 +40,6 @@ import { Together } from "./together/together.ts";
 
 /** Where the player goes from the cabin. */
 type Touched = (id: ThingId, breathing?: Parameters<Cabin["suggest"]>[0]) => Promise<void>;
-/** Lines of the first call before the player is let loose on the notebook: "Nobody can rub anything out." */
-const RUBBER_AFTER = 3;
 type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean };
 /** Seconds between two goes at a place that couldn't be fetched. */
 const TRY_AGAIN_IN = 4;
@@ -63,6 +64,7 @@ class Game {
   /** Plays by itself, for tests: `?autopilot`. */
   readonly autopilot = query.has("autopilot");
   private readonly tempo = Number(query.get("tempo") ?? 1);
+  /** For when nothing else can be drawn. */
   private readonly caption = document.querySelector<HTMLElement>("#caption")!;
   private last = 0;
   /** An answer that came in while the player was somewhere else. */
@@ -78,19 +80,19 @@ class Game {
   /** Hangs on the string for the first time the next time that anybody is in the room. */
   private newCard: CardId | null = null;
   private isLineDown = false;
+  /** Looks on while somebody rides. */
+  private noticing: Noticing | null = null;
 
   constructor(services: Services, { onFirstFrame }: { onFirstFrame: () => void }) {
     this.services = services;
     this.onFirstFrame = onFirstFrame;
     this.curtain = new Curtain({ isStill: services.gfx.reducedMotion });
     this.curtain.onLanded = () => services.audio.thump();
-    const { audio, talk, save } = services;
+    const { audio, talk, save, cueCard } = services;
     const wake = () => void audio.context.resume();
     addEventListener("pointerdown", wake);
     addEventListener("keydown", wake);
-    talk.onLine = (line) => {
-      this.caption.textContent = save.data.captions ? `${CAST[line[0]].name}: ${line[1]}` : "";
-    };
+    talk.onSaying = (saying) => cueCard.say(save.data.cueCard ? saying : null);
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && this.place instanceof Ride && !this.autopilot) this.place.pause();
     });
@@ -112,7 +114,13 @@ class Game {
   };
   /** Moves the world on. Long steps are cut up, so a slow machine plays the same game. */
   step(dt: number): void {
-    const { audio, input, gfx, talk } = this.services;
+    const { audio, input, gfx, talk, cueCard } = this.services;
+    // A finger on the card has read it. Nothing behind it is touched as well.
+    if (input.justPressed("press") && talk.busy && cueCard.isUnder(input.finger)) {
+      talk.skip();
+      input.releaseAll();
+      input.endFrame();
+    }
     for (let left = dt; left > 1e-6; ) {
       const slice = Math.min(left, 1 / 30);
       left -= slice;
@@ -122,9 +130,11 @@ class Game {
       this.curtain.update(slice);
       if (!(this.place instanceof Ride && this.place.braked)) talk.update(slice);
       this.place?.update(slice);
+      this.noticing?.update(slice);
+      // On a line there is always something in the lap of whoever rides, and only a roof overhead.
+      cueCard.update(slice, gfx.camera, input.size, { focus: gfx.focus, from: this.place instanceof Ride ? "above" : "below", isPaused: this.place instanceof Ride && this.place.braked });
       input.endFrame();
     }
-    if (!talk.busy && !this.isLineDown && this.caption.textContent) this.caption.textContent = "";
     if (audio.context.state === "running") audio.update();
   }
 
@@ -138,7 +148,10 @@ class Game {
     gfx.cut(0);
     const place = await load();
     // A ride has done this by itself.
-    if (!(place instanceof Ride)) await gfx.prepare(place.scene);
+    if (!(place instanceof Ride)) {
+      place.scene.add(this.services.cueCard.group);
+      await gfx.prepare(place.scene);
+    }
     // Getting ready draws onto the screen, in black.
     this.curtain.render(gfx.renderer);
     this.place = place;
@@ -304,6 +317,12 @@ class Game {
   private isReady(chapter: Chapter): boolean {
     return !chapter.question || this.services.save.data.answered.includes(chapter.id);
   }
+  /** What Quorum has to go on. Null once it has been torn up. */
+  private get noticed(): Noticed | null {
+    const { data } = this.services.save;
+    if (this.heard(PAPER_TORN)) return null;
+    return (data.noticed ??= nothingNoticed(data.read === 0 && data.halls === 0));
+  }
   private heard(scene: string): boolean {
     return this.services.save.data.heard.includes(scene);
   }
@@ -437,7 +456,7 @@ class Game {
       void wait(1.2).then(() => (this.place === cabin ? talk.say([...this.takeWelcome(), ...(warning ?? [])]) : undefined));
       return this.leaving(destination);
     }
-    if (dark && (await this.nonceZero(cabin, touched, (resolver) => (typed = resolver), way.to === "wall")) === "typed") {
+    if (cabin.dark && (await darkStory({ services: this.services, cabin, room: cabin.dark, words: this.words, isAtTheWall: way.to === "wall", touched, onTyped: (resolver) => (typed = resolver), isHere: () => this.place === cabin, heard: (scene) => this.heard(scene), remember: (scene) => this.remember(scene) })) === "typed") {
       this.autoCabin = null;
       return { go: "down", card: "words", back: { to: "wall" } };
     }
@@ -457,7 +476,17 @@ class Game {
 
     const scene = `brief-${next.id}`;
     if (this.heard(scene)) void talk.say([...this.takeWelcome(), ...this.aboutLamps()]);
-    else {
+    else if (next.id === "genesis") {
+      this.remember("wake");
+      let hasLeft = false;
+      void destination.then(() => (hasLeft = true));
+      void firstCall({ room: cabin, talk, audio, pickedUp: () => touched("phone"), hasLeft: () => hasLeft, wait }).then((hasHeard) => {
+        if (!hasHeard) return;
+        this.remember(scene);
+        cabin.isTold = true;
+      });
+      return this.whereTo(destination);
+    } else {
       await wait(1.2);
       if (progress > 0) {
         cabin.printer.print("0xINES", next.id === "head" ? "Thu. did it arrive?" : "Tue. did it arrive?");
@@ -475,25 +504,19 @@ class Game {
         cabin.putBookDown();
         while (cabin.isReadingBook) await wait(0.2);
       }
-      await talk.say(next.id === "genesis" ? WAKE : [...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : []), ...this.aboutLamps()]);
-      const briefing = next.id === "genesis" ? FIRST_CALL : STORY[next.id].briefing;
+      await talk.say([...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : []), ...this.aboutLamps()]);
+      const { briefing } = STORY[next.id];
       if (briefing.length > 0) {
-        cabin.ringing = true;
-        await touched("phone");
-        cabin.ringing = false;
-        audio.pickUp();
-        cabin.isAnswered = true;
-        await wait(0.5);
-        if (next.id === "genesis") {
-          // Said about the notebook, with the rubber in reach.
-          await talk.say(briefing.slice(0, RUBBER_AFTER));
-          if (!this.autopilot) {
-            cabin.suggest("rubber");
-            await Promise.race([wait(9), cabin.whenRubbed()]);
-            cabin.suggest(null);
-          }
-          await talk.say(briefing.slice(RUBBER_AFTER));
-        } else await talk.say(briefing);
+        // They have only just hung up on somebody.
+        if (!dark) {
+          cabin.ringing = true;
+          await touched("phone");
+          cabin.ringing = false;
+          audio.pickUp();
+          cabin.isAnswered = true;
+          await wait(0.5);
+        }
+        await talk.say(briefing);
         cabin.isAnswered = false;
       }
       this.remember(scene);
@@ -509,8 +532,11 @@ class Game {
     this.welcome = [];
     return welcome;
   }
-  private async leaving(destination: Promise<Next>): Promise<Next> {
+  private leaving(destination: Promise<Next>): Promise<Next> {
     if (this.place instanceof Cabin) this.place.isTold = true;
+    return this.whereTo(destination);
+  }
+  private async whereTo(destination: Promise<Next>): Promise<Next> {
     const chosen = await destination;
     this.autoCabin = null;
     this.services.input.onKey = null;
@@ -528,6 +554,9 @@ class Game {
     const answer = formatAnswer(run.progress.answer, measure.kind === "sum" ? measure.decimals : 0);
     const story = STORY[chapter.id];
     if (!isRight) {
+      const { noticed } = this;
+      if (noticed) Object.assign(noticed, { wrongs: noticed.wrongs + 1, wrong: wrongAnswer(chapter, picks) });
+      save.write();
       const { answer: right } = chapter.question!;
       const onlyMeasure = picks.contract === right.contract && picks.event === right.event;
       const line = onlyMeasure ? story.wrong["measure"] : wrongLine(chapter.id, picks);
@@ -587,11 +616,13 @@ class Game {
     if (waiting.length) void talk.say(waiting);
     const backHere = (): WayBack => ({ to: "ride", ride: look, hall: beforeHall(ride.hallIndex), ...(isVisit && { isVisit }) });
     ride.onFalling = (card) => this.record(card, backHere());
+    if (this.noticed && !isVisit) this.noticing = new Noticing(save.data, ride);
     const result = await new Promise<Ride["result"] | CardId | null>((done) => {
       ride.onDone = done;
       ride.onQuit = () => done(null);
       ride.onCollapse = done;
     });
+    this.noticing = null;
     if (typeof result === "string") return { go: "down", card: result, back: backHere() };
     await this.curtain.close(1.1);
     if (!result) return HOME;
@@ -602,65 +633,6 @@ class Game {
     if (chapter.id !== "dyor") together.finished({ ride: look as RideId, byHand: this.earned.has(chapter.id), answered: chapter.question !== null && look !== "morning" && data.answered.includes(chapter.id), block: source.blocks.at(-1)! });
     save.write();
     return look === "morning" && data.finished && !isVisit ? { go: "down", card: "stayed-up", back: { to: "room", beside: null } } : HOME;
-  }
-
-  /** The room with the stove out. `isAtTheWall`: somebody typed the words, has seen what comes of it, and is put back before they did. */
-  private async nonceZero(cabin: Cabin, touched: Touched, onTyped: (resolve: () => void) => void, isAtTheWall: boolean): Promise<"typed" | "read"> {
-    const { talk, audio, gfx } = this.services;
-    const words = this.words;
-    await wait(1.5);
-    if (isAtTheWall) cabin.flipPlate();
-    else {
-      await talk.say(NONCE_ZERO.before);
-      await touched("window");
-      audio.key();
-      await talk.say(NONCE_ZERO.glass);
-      await touched("wire", "wire-plug");
-      audio.clunk(1);
-      await wait(1.4);
-      cabin.ringing = true;
-      await talk.say(NONCE_ZERO.unplugged);
-      await touched("phone");
-      cabin.ringing = false;
-      cabin.isAnswered = true;
-      audio.pickUp();
-      await wait(0.6);
-      await talk.say(NONCE_ZERO.call);
-      await touched("peg");
-      cabin.flipPlate();
-      await wait(1);
-      await talk.say(NONCE_ZERO.peg);
-    }
-    cabin.console.words = words;
-    // Somebody in a hurry types them while they are still being told.
-    const typed = new Promise<"typed">((done) =>
-      onTyped(() => {
-        talk.hush();
-        done("typed");
-      }),
-    );
-    cabin.console.open("phrase");
-    if (!isAtTheWall) audio.denied();
-    await talk.say(isAtTheWall ? NONCE_ZERO.after : NONCE_ZERO.choose);
-    const read = new Promise<"read">((done) => {
-      cabin.onPlateRead = (count) => count >= words.length && done("read");
-      void touched("lamp").then(() => {
-        cabin.stand();
-        cabin.takeTorch();
-      });
-    });
-    if ((await Promise.race([typed, read])) === "typed") {
-      cabin.console.open("wall");
-      audio.powerDown();
-      gfx.grey = 1;
-      await talk.say(NONCE_ZERO.typed);
-      return "typed";
-    }
-    cabin.console.open("menu");
-    await talk.say(NONCE_ZERO.read);
-    await talk.say(NONCE_ZERO.refused);
-    this.remember("zero");
-    return "read";
   }
 
   private async morning(cabin: Cabin, touched: Touched): Promise<void> {
@@ -714,8 +686,6 @@ class Game {
     if (!this.autoCabin || this.autoIn > 0) return;
     this.autoIn = 0.4;
     const { cabin, next, wanted } = this.autoCabin;
-    if (wanted.has("lamp")) return wanted.get("lamp")!();
-    if (cabin.torchHeld) return cabin.readAllPlates();
     const waiting = [...wanted.values()][0];
     if (waiting) return waiting();
     if (cabin.unlocked) {
@@ -774,7 +744,7 @@ export async function boot({ onFirstFrame }: { onFirstFrame(): void }): Promise<
   const quality = query.get("quality") ?? save.data.quality;
   if (quality === "low" || quality === "medium" || quality === "high") gfx.setQuality(quality, true);
   const backend = await Backend.connect();
-  const game = new Game({ gfx, input: new Input(canvas), audio, voices, talk: new Talk(voices), backend, together: new Together({ hasOwnServer: backend.hasServer }), save, environment }, { onFirstFrame });
+  const game = new Game({ gfx, input: new Input(canvas), audio, cueCard: new CueCard({ isStill: gfx.reducedMotion }), voices, talk: new Talk(voices), backend, together: new Together({ hasOwnServer: backend.hasServer }), save, environment }, { onFirstFrame });
   Object.assign(window, { game });
   requestAnimationFrame(game.frame);
   await game.start();

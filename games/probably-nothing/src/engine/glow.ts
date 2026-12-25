@@ -3,7 +3,7 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { FULLSCREEN_VERTEX } from "./raytrace-shaders.ts";
 
 /** Each is half as wide as the one before. The first is a quarter of the picture. */
-const LEVELS = 4;
+const LEVELS = 3;
 
 // The dual filter from Arm's "Bandwidth-efficient rendering": five reads on the way down and eight on the way up.
 const DOWN = /* glsl */ `

@@ -2,8 +2,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { type DayTaken, packDays, SIGNED_AS, signatureOf } from "../scripts/pack-days.ts";
 import type { Target } from "../shared/types.ts";
-import { type AnyDay, dayAfter, dayFrom, daysSince, dressOf, famousRide, FACTS, linkToDay, packThing, type PackedMonth, signsFor, unpackDay } from "../src/together/any-day.ts";
-import { DAY_LINES, linesFor, notesFor } from "../src/together/any-day-lines.ts";
+import { type AnyDay, dayAfter, dayFrom, daysSince, dressOf, famousRide, FACTS, linkToDay, nearestOnTape, packThing, type PackedMonth, signsFor, unpackDay, wasHard } from "../src/together/any-day.ts";
+import { DAY_LINES, linesFor, notesFor, textWithDay } from "../src/together/any-day-lines.ts";
 import { DayPicker } from "../src/together/any-day-picker.ts";
 
 const HASH = `0x${"ab12cd34".repeat(8)}`;
@@ -16,12 +16,20 @@ const taken = (day: string, targets: ReturnType<typeof thing>[], changes: Partia
 });
 const unpacked = (files: Map<string, string>, day: string): AnyDay => unpackDay(JSON.parse(files.get(`${day.slice(0, 7)}.json`)!) as PackedMonth, day)!;
 
-test("only a real day since the railway opened is read out of a link", () => {
-  expect(["?day=2021-05-12", "?lamp=1&day=2015-07-30", "?day=2015-07-29", "?day=2021-02-31", "?day=2021-5-12", "?day=<script>", "", "?day="].map(dayFrom)).toEqual(["2021-05-12", "2015-07-30", null, null, null, null, null, null]);
+test("only a day that the calendar has is read out of a link", () => {
+  expect(["?day=2021-05-12", "?lamp=1&day=2015-07-29", "?day=2021-02-31", "?day=2021-5-12", "?day=<script>", "", "?day="].map(dayFrom)).toEqual(["2021-05-12", "2015-07-29", null, null, null, null, null]);
+});
+
+test("a day that isn't on the tape is answered with the one next to it that is, and with why", () => {
+  expect(["2009-01-03", "2021-05-12", "2027-03-01"].map((day) => nearestOnTape(day, { from: "2015-07-30", to: "2026-12-23" }))).toEqual([{ day: "2015-07-30", miss: "tooEarly" }, { day: "2021-05-12", miss: null }, { day: "2026-12-23", miss: "tooLate" }]);
 });
 
 test("a link to a day has the day in it and nothing else about whoever sent it", () => {
   expect(linkToDay("https://toy.example/play/?ref=me#lamps", "2021-05-12")).toBe("https://toy.example/play/?day=2021-05-12");
+});
+
+test("whoever gets a link is told which day it is before they open it", () => {
+  expect(textWithDay("2021-05-12")).toBe("12 May 2021, on a toy railway. All of it really happened:");
 });
 
 test("a day comes off the tape as the halls it went on as, without what a stranger wrote", () => {
@@ -88,8 +96,33 @@ test("GM-9 says what day it was, the rarest thing about it, and goodbye", () => 
   expect(said).toEqual([
     { hall: 0, lines: [DAY_LINES.arrives[turn % 2], DAY_LINES.holidays["12-25"]![0]] },
     { hall: 2, lines: [DAY_LINES.facts.firstKitty[0]] },
-    { hall: 4, lines: [DAY_LINES.facts.steady[turn % 2]] },
+    { hall: 4, lines: [DAY_LINES.facts.steady[turn % 5]] },
     { hall: 6, lines: [DAY_LINES.leaves[turn % 3]] },
+  ]);
+});
+
+const saidOn = (day: string, facts: AnyDay["facts"], changes = {}) => linesFor({ day, facts, counted: { sinceYesterday: 0, pace: 14, fee: 0, sent: 1 }, level: unpacked(packDays([taken(day, [])]), day).level }, changes);
+
+test("on a day that was hard for a great many people there are no jokes, whatever its boxes had in them", () => {
+  const { first, second, leaves } = DAY_LINES.hard;
+  const gentle = [{ hall: 0, lines: [DAY_LINES.arrives[1]] }, { hall: 2, lines: first }, { hall: 4, lines: second }, { hall: 6, lines: leaves }];
+  // The DAO, both days of Parity, the crash of May 2021, Terra, FTX and the seventh of October.
+  const days = ["2016-06-17", "2017-07-19", "2017-11-06", "2021-05-19", "2022-05-12", "2022-11-11", "2023-10-07"];
+  expect(days.map((day) => saidOn(day, ["cheapestOfYear", "newPictures"]))).toEqual(days.map(() => gentle));
+});
+
+test("nothing that can be said on any day claims to know what kind of day it was", () => {
+  const { plain, arrives, leaves, weekdays } = DAY_LINES;
+  const claims = /papers|special|small day|boring|dull|nothing happened|ordinary|good day|quiet day/i;
+  expect([...plain, ...arrives, ...leaves, ...weekdays].filter(([, text]) => claims.test(text))).toEqual([]);
+});
+
+test("the first day of all opens in the afternoon, and somebody new is taught the lamp instead of the weekday", () => {
+  const { firstOfAll, changes, instead } = DAY_LINES;
+  const lesson = DAY_LINES.lost[0]!;
+  expect([saidOn("2015-07-30", []).map(({ lines }) => lines[0]), saidOn("2018-03-07", ["steady", "cheap"], { miss: "tooLate", lesson }).slice(0, -1)]).toEqual([
+    [firstOfAll.arrives[0], changes["2015-07-30"]![0], expect.anything(), firstOfAll.leaves[0]],
+    [{ hall: 0, lines: [instead.tooLate[0], lesson] }, { hall: 3, lines: [DAY_LINES.facts.cheap[daysSince("2018-03-07") % 2]] }],
   ]);
 });
 
@@ -97,12 +130,12 @@ test("the notes count one thing as one thing, and give the fare once there is on
   const day = "2022-01-10";
   const { level } = unpacked(packDays([taken(day, [])]), day);
   const notes = notesFor({ day, facts: [], counted: { sinceYesterday: 6432, pace: 13.4, fee: 100, sent: 1 }, level: { ...level, transactions: 1 } });
-  expect(notes.map(({ hall, note }) => [hall, note.title])).toEqual([[1, "1 THING"], [3, "6,432 BOXES"], [5, "0.0021 ETH"]]);
+  expect(notes.map(({ hall, note }) => [hall, note.title])).toEqual([[0, "DAY 2,357"], [1, "1 THING"], [3, "6,432 BOXES"], [5, "0.0021 ETH"]]);
 });
 
 test("a day can be pressed or typed, and one that isn't there is refused in words", () => {
   const chosen: string[] = [];
-  const picker = new DayPicker("2026-12-23", (day) => chosen.push(day));
+  const picker = new DayPicker({ last: "2026-12-23", hasKeys: true, onChosen: (day) => chosen.push(day) });
   const press = (label: string) => picker.cells.find((cell) => cell.label === label)!.press?.();
   const type = (keys: string) => {
     for (const key of keys) picker.key(key);
@@ -132,12 +165,12 @@ test("every day on the tape has eight halls, nothing strange on a tag, and somet
       const day = `${name.slice(0, 7)}-${date}`;
       const found = unpackDay(month, day)!;
       days.push(day);
-      const isWhole = found.level.blocks.length === 8 && found.facts.every((fact) => FACTS.includes(fact)) && linesFor(found).length >= 3 && signsFor(day).length === 2 && !!dressOf(day).look;
+      const isWhole = found.level.blocks.length === 8 && notesFor(found).length >= 4 && new Set(linesFor(found).flatMap(({ lines }) => lines)).size === linesFor(found).flatMap(({ lines }) => lines).length && found.facts.every((fact) => FACTS.includes(fact)) && linesFor(found).length >= 3 && signsFor(day).length === 2 && !!dressOf(day).look;
       const isPlain = found.level.blocks.every(({ targets }) => targets.every(({ label }) => !/https?:|www\.|\.(com|org|io|xyz|net)\b|undefined/i.test(label)));
       if (!isWhole || !isPlain || !found.level.blocks[0]!.time.toString().match(/^\d{10}$/) || new Date(found.level.blocks[0]!.time * 1e3).toISOString().slice(0, 10) !== day) wrong.push(day);
     }
   }
-  expect({ wrong, days: days.length, last: days.at(-1), isSmall: bytes < 12e6, unread: [...signatures].filter((name) => !SIGNED_AS.has(name)), famous: days.filter(famousRide).length }).toEqual({
-    wrong: [], days: daysSince(calendar.to) + 1, last: calendar.to, isSmall: true, unread: [], famous: 10,
+  expect({ wrong, days: days.length, last: days.at(-1), isSmall: bytes < 12e6, unread: [...signatures].filter((name) => !SIGNED_AS.has(name)), famous: days.filter(famousRide).length, hard: days.filter(wasHard).length }).toEqual({
+    wrong: [], days: daysSince(calendar.to) + 1, last: calendar.to, isSmall: true, unread: [], famous: 10, hard: 32,
   });
 });

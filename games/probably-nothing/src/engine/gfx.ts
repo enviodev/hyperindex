@@ -40,6 +40,9 @@ const LENS_SHADER = {
       float sw = level(texture2D(tDiffuse, uv - pixel).rgb), se = level(texture2D(tDiffuse, uv + vec2(1.0, -1.0) * pixel).rgb);
       float here = level(middle), low = min(here, min(min(nw, ne), min(sw, se))), high = max(here, max(max(nw, ne), max(sw, se)));
       if (high - low < max(0.04, high * 0.125)) return middle;
+      // Bright on one corner and no more is a speck of dust, or the pip of a domino. There is no edge to blend along, and it would come out as a cross.
+      float second = max(min(max(nw, ne), max(sw, se)), max(min(nw, ne), min(sw, se)));
+      if (second - min(min(nw, ne), min(sw, se)) < (high - low) * 0.3) return middle;
       vec2 along = vec2(sw + se - nw - ne, nw + sw - ne - se);
       float reduce = max((nw + ne + sw + se) * 0.03125, 0.0078125);
       along = clamp(along / (min(abs(along.x), abs(along.y)) + reduce), -8.0, 8.0) * pixel;
@@ -84,7 +87,7 @@ interface Look {
   rays: RaytraceSettings;
   /** Samples of the blur outside the focus. */
   focusTaps: number;
-  /** What spreads the light of what is very bright: a pyramid of blurs, or four small pictures. */
+  /** What spreads the light of what is very bright: a pyramid of blurs, or three small pictures. */
   bloom: "wide" | "cheap";
 }
 const LOOK: Record<Quality, Look> = {

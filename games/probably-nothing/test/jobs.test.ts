@@ -46,7 +46,7 @@ class Bench {
     this.scene.add(this.cart);
     const silent = new Proxy({}, { get: () => () => {} }) as GameAudio;
     this.hands = new Hands({ scene: this.scene, camera: this.camera, input: this.input, audio: silent });
-    const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()), printer: null };
+    const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()) };
     this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
     this.look();
   }

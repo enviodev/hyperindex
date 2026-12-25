@@ -20,6 +20,7 @@ import { hallLamps, litByHalls } from "../world/hall-light.ts";
 import { Printer } from "../world/printer.ts";
 import { Screen } from "../world/screen.ts";
 import { NOTE_SIZE, stickyNote, toyMaterial, toySurface } from "../world/toys.ts";
+import { cueCardLayout } from "../world/cue-card.ts";
 import { radio, television, TUBE as SMALL_TUBE } from "../world/wagon.ts";
 import { Label, PAINT, plain, scrapWithPictures, Workbench } from "../world/workshop.ts";
 import { CardString, type Hanging } from "./card-string.ts";
@@ -31,9 +32,11 @@ import { Dust } from "../world/dust.ts";
 import { line } from "../world/line.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { BACK, CEILING, DESK, FRONT, HALF, TEAR, WINDOW } from "./floor-plan.ts";
+import { DarkRoom, type DarkThing, SLIT, SUN_FROM } from "./dark-room.ts";
+import { LIST_IN_VIEW } from "./dark-list.ts";
 import { biscuitTin, coats, dashedBox, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
 
-export type ThingId = "terminal" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg";
+export type ThingId = "terminal" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg" | DarkThing;
 /** Seconds that a thing which knows its own place lies about first, for anybody who would like to carry it there. */
 const HOP_AFTER = 2;
 const seconds = (many: number) => new Promise<void>((done) => setTimeout(done, many * 1000));
@@ -128,7 +131,11 @@ const OVER_THE_DESK = ROOM.clone();
 OVER_THE_DESK.min.y = DESK;
 const HOLES = [{ ...WINDOW, z: BACK, side: "ahead", bars: [0, 0] }, { x: TEAR.x, y: CEILING + 0.05, z: TEAR.z, width: TEAR.deep, height: TEAR.along, side: 0, bars: [0, 0] }] as const;
 /** What time it is outside. The story knows that it never is any other. */
-const HOUR = { ordinary: "afternoon", dark: "farTooRed", morning: "morning" } as const satisfies Record<CabinState["mood"], HourId>;
+const HOUR = { ordinary: "afternoon", dark: "longShadows", morning: "morning" } as const satisfies Record<CabinState["mood"], HourId>;
+
+/** How much of its light is left while somebody's blanket hangs over the window. */
+/** Bounced light is traced from medium up, and fills the shadows that this room is about: there it gets less to begin with. `stove` is a small fire for one corner. */
+const DARK = { exposure: 0.5, exposureTraced: 0.34, grey: 0.22, lamps: 0.06, stove: { share: 0.4, reach: 2.2 }, fireReach: 6.5 };
 
 /** A warm room under a bed, at the end of a toy railway. Everything the player can do between rides is a thing in it. */
 export class Cabin implements Place {
@@ -168,6 +175,10 @@ export class Cabin implements Place {
   private readonly torch = new THREE.SpotLight("#fff0d6", 0, 14, 0.24, 0.55, 2);
   torchHeld = false;
   private readonly daylight: Daylight;
+  /** After the head ride, and never again. */
+  dark: DarkRoom | null = null;
+  /** What the story waits for. */
+  private asked: string | null = null;
   private readonly dust = new Dust();
   private readonly splashes = new SplashLights("#d8a873");
   private readonly plates: { face: Label; group: THREE.Group; read: number }[] = [];
@@ -226,10 +237,10 @@ export class Cabin implements Place {
     const scene = new THREE.Scene();
     line.off();
     const [furniture, string, daylight] = await Promise.all([
-      furnish(state), CardString.load({ found: state.cards, shown: services.together.lamps.shown }), Daylight.forWindow(services.gfx, scene, HOLES, HOUR[state.mood], OVER_THE_DESK), hubBounce.load(), services.voices.prepare("cabin"),
+      furnish(state), CardString.load({ found: state.cards, shown: services.together.lamps.shown }), Daylight.forWindow(services.gfx, scene, state.mood === "dark" ? [SLIT] : HOLES, HOUR[state.mood], OVER_THE_DESK), hubBounce.load(), services.voices.prepare("cabin"),
     ]);
     // From the left, over the desk and into the room.
-    daylight.sunSide = -51;
+    daylight.sunSide = SUN_FROM[state.mood === "dark" ? "slit" : "window"];
     const { audio, gfx } = services;
     const outside = lining();
     const drawn = [furniture.spike, furniture.send.group, furniture.clock, furniture.lamp, furniture.tin, furniture.radio, furniture.telephone.group, furniture.window, furniture.rig.group, furniture.door, furniture.television, furniture.desk, furniture.rug, outside, furniture.shell];
@@ -238,7 +249,9 @@ export class Cabin implements Place {
       TinFall.load({ scene, radio: furniture.radio, shelf: furniture.shelfBrackets, onShelf: furniture.telephone.group, lamp: furniture.hanging, audio, isStill: gfx.reducedMotion }),
       RubberFall.load({ scene, things: drawn, audio }),
     ]);
-    return new Cabin({ services, state, events, furniture, string, scene, daylight, falls: { tin, rubber } });
+    const cabin = new Cabin({ services, state, events, furniture, string, scene, daylight, falls: { tin, rubber } });
+    if (state.mood === "dark") await cabin.goDark();
+    return cabin;
   }
 
   private constructor({ services, state, events, furniture, string, scene, daylight, falls }: { services: Services; state: CabinState; events: ConsoleEvents; furniture: Furniture; string: CardString; scene: THREE.Scene; daylight: Daylight; falls: Record<RoomCard, RoomFall> }) {
@@ -262,12 +275,18 @@ export class Cabin implements Place {
       scene.add(object);
       return object;
     };
+    /** In front of the list, only the list answers: whoever presses on it means the paper, and not what hangs behind it. */
+    const isReadingList = () => this.dark?.isReading === true;
     /** Everything that does something shows a warm edge under the pointer, here as on the railway. */
     const touch = (id: ThingId, object: THREE.Object3D, radius: number) => {
       const grip: Grip = {
-        id, verb: "press", on: scene, object, radius, enabled: true,
+        id, verb: "press", on: scene, object, radius,
+        get enabled() {
+          return !isReadingList();
+        },
         onPress: () => {
           this.swinging.set(object, { turn: this.swinging.get(object)?.turn ?? object.rotation.clone(), since: this.time });
+          if (id === "phone") this.dark?.reach();
           if (!this.fallen) this.onTouch?.(id);
         },
       };
@@ -277,6 +296,9 @@ export class Cabin implements Place {
 
     /** Not while anything is being told, and not once it is on its way down. */
     const isTempting = (card: RoomCard) => this.isTold && !this.falling && !this.fallen && state.tempts.has(card);
+
+    /** Pulled any sooner, it would be out before anybody had said why. */
+    const isAsked = (id: string) => this.asked === id;
 
     // ---- The room ----
     scene.add(furniture.shell);
@@ -346,9 +368,9 @@ export class Cabin implements Place {
     book.rest();
     book.has(state.pages, state.pages.length - (state.hasNewPage ? 1 : 0));
     book.onTurn = (id) => id && this.onPage?.(id);
-    if (!state.sentFor) this.hands.add({ id: "book", verb: "press", on: scene, object: book.group, radius: 0.15, enabled: true, onPress: () => this.openBook() });
+    if (!state.sentFor) this.hands.add({ id: "book", verb: "press", on: scene, object: book.group, radius: 0.15, get enabled() { return !isReadingList(); }, onPress: () => this.openBook() });
     set(book.rubber, -0.13, DESK, -0.6, 0.6);
-    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, enabled: true, mass: 0.1, sockets: [], onDrop: () => {} });
+    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, get enabled() { return !isReadingList(); }, mass: 0.1, sockets: [], onDrop: () => {} });
     furniture.torch.rotation.order = "YXZ";
     // End on, so that it isn't in front of the tin.
     set(furniture.torch, -0.88, DESK, -0.6, 0.28);
@@ -372,7 +394,8 @@ export class Cabin implements Place {
     this.stopWatching = services.backend.onAccess((access) => this.showAccess(access));
 
     set(furniture.window, WINDOW.x, WINDOW.y, BACK + 0.035);
-    touch("window", furniture.window, 0.45);
+    // There is a blanket over it.
+    if (state.mood !== "dark") touch("window", furniture.window, 0.45);
     this.pane.position.set(-1.8, 1.6, -1.05);
     this.dust.room = ROOM;
     scene.add(this.pane, this.dust.points, this.splashes.group);
@@ -383,19 +406,29 @@ export class Cabin implements Place {
     lampOnPhone.position.set(0, 0.255, 0.012);
     furniture.telephone.group.add(lampOnPhone);
     touch("phone", furniture.telephone.group, 0.2);
-    const cable = new THREE.CatmullRomCurve3([[2.0, 1.04, -1.42], [2.14, 0.95, -1.47], [2.2, 0.7, -1.47], [2.22, 0.3, -1.47], [2.24, -0.05, -1.45]].map(([x, y, z]) => new THREE.Vector3(x, y, z)));
-    const wire = new THREE.Mesh(new THREE.TubeGeometry(cable, 30, 0.009, 8), litMaterial(PAINT.navy));
+    /** From the telephone through the floor, by way of wherever somebody has pulled it to. */
+    const cable = (by: THREE.Vector3) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[2.0, 1.04, -1.42], [2.14, 0.95, -1.47], [2.2, 0.7, -1.47], by.toArray(), [2.24, -0.05, -1.45]].map(([x, y, z]) => new THREE.Vector3(x, y, z))), 30, 0.009, 8);
+    const wire = new THREE.Mesh(cable(new THREE.Vector3(2.22, 0.3, -1.47)), litMaterial(PAINT.navy));
     wire.castShadow = true;
     scene.add(wire);
-    touch("wire", wire, 0.1);
-    if (state.mood === "dark") {
+    // In the dark it has to come out, and a press on it wouldn't do that.
+    if (state.mood !== "dark") touch("wire", wire, 0.1);
+    else {
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 18), litMaterial(PAINT.red));
       scene.add(ball);
       this.hands.add({
-        id: "wire-plug", verb: "pull", on: scene, object: ball, radius: 0.07, enabled: true, springsBack: false,
-        path: (t) => new THREE.Vector3(2.2 - t * 0.1, 0.42 + t * 0.04, -1.4 + t * 0.42),
+        id: "wire-plug", verb: "pull", on: scene, object: ball, radius: 0.07, springsBack: false,
+        get enabled() {
+          return isAsked("wire-plug");
+        },
+        path: (t) => new THREE.Vector3(2.2 - t * 0.4, 0.42 + t * 0.04, -1.44 + t * 0.55),
+        onMove: () => {
+          wire.geometry.dispose();
+          wire.geometry = cable(ball.position);
+        },
         onDone: () => {
-          wire.visible = false;
+          wire.visible = ball.visible = false;
+          this.dark!.dropWire(ball.position);
           this.onTouch?.("wire");
         },
       });
@@ -465,8 +498,10 @@ export class Cabin implements Place {
     const pinned: [keyof typeof ROOM_NOTES, number, number, number, number][] = [
       ["terminal", -0.57, DESK + 0.5, BACK + 0.012, 0], ["phone", 2.02, 1.72, BACK + 0.012, 0], ["window", -1.17, 1.6, BACK + 0.012, 0], ["send", 0.4, DESK + 0.62, BACK + 0.012, 0], ["clock", 0.36, 2.52, BACK + 0.012, 0],
       ["door", HALF - 0.012, 2.12, 0.86, -Math.PI / 2], ["coats", HALF - 0.012, 2.18, -0.98, -Math.PI / 2], ["stove", -HALF + 0.012, 1.5, -0.38, Math.PI / 2], ["board", -HALF + 0.012, 1.42, 1.06, Math.PI / 2],
-      ["tin", -0.86, 1.6, BACK + 0.012, 0], ["spike", 0.82, DESK + 0.66, BACK + 0.012, 0], ["notebook", -0.57, DESK + 0.74, BACK + 0.012, 0],
+      ["tin", -0.86, 1.6, BACK + 0.012, 0], ["notebook", -0.57, DESK + 0.74, BACK + 0.012, 0],
     ];
+    // It would be where the list crawls up.
+    if (state.mood !== "dark") pinned.push(["spike", 0.82, DESK + 0.66, BACK + 0.012, 0]);
     if (state.words.length > 0) pinned.push(["plates", -1.17, 2.32, BACK + 0.012, 0]);
     for (const [i, [id, x, y, z, turn]] of pinned.entries()) {
       const mesh = stickyNote(ROOM_NOTES[id]!);
@@ -476,7 +511,7 @@ export class Cabin implements Place {
       mesh.rotateZ(Math.sin(i * 5.7) * 0.09);
       const note: Note = { mesh, home: { position: mesh.position.clone(), turn: mesh.quaternion.clone(), scale }, lifted: 0 };
       this.notes.push(note);
-      if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, enabled: true, onPress: () => this.read(note) });
+      if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, get enabled() { return !isReadingList(); }, onPress: () => this.read(note) });
     }
 
     // ---- The light ----
@@ -492,19 +527,16 @@ export class Cabin implements Place {
     this.torch.castShadow = true;
     this.torch.shadow.mapSize.setScalar(1024);
     this.torch.shadow.camera.near = 0.2;
+    this.torch.shadow.normalBias = 0.015;
     scene.add(this.torch, this.torch.target);
     if (state.mood === "dark") {
-      this.overhead.intensity = 0;
       this.deskLight.intensity = 0;
-      this.fire.intensity = 0.1;
-      this.bounce.intensity = 0.03;
-      scene.environmentIntensity = 0.02;
-      (furniture.hanging.getObjectByName("bulb") as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.set("#1a1512");
+      this.fire.intensity = 0;
+      this.bounce.intensity = 0.006;
     }
     hubBounce.on = true;
 
     const { audio, talk, gfx } = services;
-    talk.printer = this.printer;
     talk.pan = { radio: -0.5, telephone: 0.55, intercom: 0, air: 0 };
     this.printer.onStrike = () => audio.strike();
     gfx.onQuality = (size) => {
@@ -513,7 +545,7 @@ export class Cabin implements Place {
       shadow.map?.dispose();
       shadow.map = null;
     };
-    gfx.grey = state.mood === "dark" ? 0.35 : 0;
+    gfx.grey = state.mood === "dark" ? DARK.grey : 0;
     gfx.exposure = state.mood === "morning" ? 1.15 : 0.9;
     audio.setSpace(0.12);
     audio.setWind(state.mood === "dark" ? 0.01 : 0.07);
@@ -676,6 +708,7 @@ export class Cabin implements Place {
 
   /** This is what to do next: its edge breathes, and the player's head turns to it, once. */
   suggest(id: ThingId | "biscuits" | "rubber" | "wire-plug" | null): void {
+    this.asked = id;
     const grip = id && !this.fallen && this.hands.find(id);
     this.hands.breathing = grip ? [grip] : [];
     this.isLookingUp = false;
@@ -786,6 +819,18 @@ export class Cabin implements Place {
   liftRadio(): void {
     this.radioLift = 1;
   }
+  private async goDark(): Promise<void> {
+    const { scene, services, hands, daylight, furniture } = this;
+    this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, input: services.input, lamp: furniture.hanging, receiver: furniture.telephone.receiver, isStill: services.gfx.reducedMotion, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
+  }
+  /** The blanket is down, and the room is what it always was. */
+  letSunIn(): void {
+    this.dark?.letSunIn();
+    this.daylight.setOpenings(HOLES.map((hole) => ({ hall: 0, ...hole })), [OVER_THE_DESK]);
+    this.daylight.setTime(HOUR.ordinary, 1.6);
+    this.torchHeld = false;
+    this.furniture.torch.visible = true;
+  }
   takeTorch(): void {
     this.torchHeld = true;
     this.furniture.torch.visible = false;
@@ -851,7 +896,7 @@ export class Cabin implements Place {
         this.sit();
       }
     }
-    canvas.style.cursor = this.torchHeld ? "none" : pointer;
+    canvas.style.cursor = this.torchHeld && !this.seated ? "none" : pointer;
     this.console.update(dt);
     this.printer.update(dt);
     this.moveNotes(dt);
@@ -871,13 +916,15 @@ export class Cabin implements Place {
 
     // Embers. Slow, and never by much.
     const ember = 0.86 + 0.09 * Math.sin(this.time * 2.3) + 0.05 * Math.sin(this.time * 5.1 + 1);
-    const lit = this.state.mood === "dark" ? 0.04 : 1;
-    this.fire.intensity = 0.8 * ember * lit;
+    const { dark } = this;
+    const lit = dark ? Math.max(dark.stove, dark.dawn) : 1;
+    this.fire.intensity = 0.8 * ember * (dark ? Math.max(dark.stove * DARK.stove.share, dark.dawn) : 1);
     furniture.embers.color.setRGB(2.6 * ember * lit, 0.95 * ember * lit, 0.22 * ember * lit);
-    if (this.state.mood !== "dark") for (const [i, fan] of furniture.rig.fans.entries()) fan.rotation.z -= dt * (3.1 + i * 0.6);
+    for (const [i, fan] of furniture.rig.fans.entries()) fan.rotation.z -= dt * (3.1 + i * 0.6) * lit;
     if (this.unlocked) this.doorLamp.color.setRGB(0.4, 2.6, 0.7);
     else this.doorLamp.color.setRGB(2, 0.16, 0.08);
     this.doorLight.color.set(this.unlocked ? "#58ff8c" : "#ff4020");
+    if (dark) this.dim(dark);
     this.doorRattle = Math.max(0, this.doorRattle - dt / 0.5);
     this.doorHinge.rotation.y = approach(this.doorHinge.rotation.y, -this.doorGoal, 2.4, dt);
     furniture.door.rotation.y = -0.012 * Math.abs(Math.sin(this.doorRattle * 14)) * this.doorRattle;
@@ -910,11 +957,30 @@ export class Cabin implements Place {
     this.daylight.update(dt, 0, gfx.camera);
     this.splashes.update(dt, this.daylight, gfx.camera.position);
     this.dust.update(dt, gfx.camera.position, null, gfx.renderer.domElement.height);
+    this.dark?.update(dt, gfx.camera, this.ray.ray);
     this.shineTorch(dt);
     hubBounce.follow({ overhead: this.overhead, desk: this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
     // A page that is held at an angle has to be sharp all over.
     gfx.aperture = furniture.book.isOpen || this.reading || this.card ? 0.12 : 0.45;
-    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.reading ? NOTE_HOLD.distance : this.card ? CARD_DISTANCE : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : 3;
+    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.reading ? NOTE_HOLD.distance : this.card ? CARD_DISTANCE : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : dark?.isReading ? LIST_IN_VIEW.away : 3;
+  }
+
+  /** One lamp goes out, one stove goes on, and then somebody lets the sun in. */
+  private dim({ bulb, dawn }: DarkRoom): void {
+    const { gfx } = this.services;
+    const between = (dark: number, light: number) => dark + (light - dark) * dawn;
+    gfx.exposure = between((gfx.quality === "low" ? DARK.exposure : DARK.exposureTraced) + 0.2 * bulb, 0.9);
+    this.fire.distance = between(DARK.stove.reach, DARK.fireReach);
+    if (dawn > 0) gfx.grey = between(DARK.grey, 0);
+    this.overhead.intensity = 0.35 * Math.max(bulb, dawn);
+    this.deskLight.intensity = 0.6 * dawn;
+    this.bounce.intensity = between(0.006, 0.012);
+    this.scene.environmentIntensity = between(0.002 + 0.012 * bulb, 0.02);
+    this.pane.intensity = between(0.02, 0.12);
+    this.tube.intensity = between(0.1, 0.3);
+    this.doorLight.intensity = 0.5 * between(DARK.lamps, 1);
+    this.doorLamp.color.multiplyScalar(between(DARK.lamps, 1));
+    (this.furniture.hanging.getObjectByName("bulb") as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.color.setRGB(5, 3.6, 2.1).multiplyScalar(Math.max(bulb, dawn) * 0.98 + 0.02);
   }
 
   private moveNotes(dt: number): void {
@@ -937,16 +1003,25 @@ export class Cabin implements Place {
   }
 
   private shineTorch(dt: number): void {
-    this.torch.intensity = approach(this.torch.intensity, this.torchHeld ? 46 : 0, 4, dt);
+    // Close to the paper, it would only be white.
+    this.torch.intensity = approach(this.torch.intensity, this.torchHeld ? 46 - 45 * this.reach : 0, 4, dt);
+    this.torch.angle = 0.24 + 0.08 * this.reach;
     if (!this.torchHeld) return;
     const { camera } = this.services.gfx;
     this.torch.position.set(0.22, -0.2, 0).applyQuaternion(camera.quaternion).add(camera.position);
-    this.torch.target.position.copy(this.ray.ray.direction).multiplyScalar(3).add(this.ray.ray.origin);
+    const target = this.torch.target.position.copy(this.ray.ray.direction).multiplyScalar(3).add(this.ray.ray.origin);
+    if (this.dark) {
+      // The torch is beside the eye, so what it lights is only where somebody points if it aims at that very spot.
+      target.lerp(this.dark.list.pointedAt(this.ray.ray), this.reach);
+      // A finger is under what it points at, and here it is on it.
+      target.lerp(this.furniture.telephone.group.position, this.dark.handOut);
+    }
     const direction = this.torch.target.position.clone().sub(this.torch.position).normalize();
     for (const plate of this.plates) {
       const angle = plate.group.position.clone().sub(this.torch.position).normalize().angleTo(direction);
       const before = plate.read;
-      if (angle < 0.085 && !this.seated) plate.read = Math.min(1, plate.read + dt / 0.35);
+      // Nobody has asked yet, and then it wouldn't be read when they do.
+      if (angle < 0.085 && !this.seated && this.onPlateRead) plate.read = Math.min(1, plate.read + dt / 0.35);
       plate.face.mesh.material.emissiveIntensity = 0.05 + plate.read * 0.7;
       if (before < 1 && plate.read === 1) {
         this.services.audio.plate();
@@ -958,6 +1033,8 @@ export class Cabin implements Place {
   private get watches() {
     return WATCHES[isTall(this.services.gfx.camera) ? "tall" : "wide"];
   }
+  /** 1 in front of the list that hangs in the dark. */
+  private reach = 0;
   private widened = 0;
   private nearing = 0;
   private moveCamera(dt: number): void {
@@ -982,34 +1059,42 @@ export class Cabin implements Place {
     position.y += breath;
     const quaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(this.look.pitch, this.look.yaw, 0, "YXZ"));
     if (this.lean > 0.001) {
-      const before = standBefore(this.screen.mesh, TUBE, camera, camera.fov);
+      // What is said is held up under the glass, and nothing on it is ever covered.
+      const before = standBefore(this.screen.mesh, TUBE, camera, camera.fov, cueCardLayout(input.size.width, input.size.height).takes);
       const ease = this.lean * this.lean * (3 - 2 * this.lean);
       position.lerp(before.position, ease);
       quaternion.slerp(before.quaternion, ease);
+    }
+    this.reach = approach(this.reach, this.dark?.isReading ? 1 : 0, 3, dt);
+    if (this.reach > 0.001) {
+      const { at, away, width, height } = LIST_IN_VIEW;
+      // What is said is held up below the paper, and never over it.
+      const { takes } = cueCardLayout(input.size.width, input.size.height);
+      const tall = Math.max(height / (1 - takes), width / camera.aspect);
+      const ease = this.reach * this.reach * (3 - 2 * this.reach);
+      camera.fov += (THREE.MathUtils.radToDeg(2 * Math.atan(tall / 2 / away)) - camera.fov) * ease;
+      camera.updateProjectionMatrix();
+      position.lerp(new THREE.Vector3(at.x, Math.min(at.y, at.y - height / 2 + tall * (0.5 - takes)), at.z + away), ease);
+      quaternion.slerp(new THREE.Quaternion(), ease);
     }
     camera.position.copy(position);
     camera.quaternion.copy(quaternion);
     camera.updateMatrixWorld();
   }
 
-  /** For tests: as if the torch had been over every plate. */
-  readAllPlates(): void {
-    for (const plate of this.plates) plate.read = 1;
-    this.onPlateRead?.(this.plates.length);
-  }
   /** Turns the player's head, for something they shouldn't miss. */
   lookTowards(yaw: number): void {
     this.turn = yaw;
   }
 
   dispose(): void {
-    const { talk, gfx, input } = this.services;
-    talk.printer = null;
+    const { gfx, input } = this.services;
     gfx.onQuality = null;
     input.onKey = null;
     gfx.renderer.domElement.style.cursor = "";
     this.stopWatching();
     this.corner.dispose();
+    this.dark?.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
     this.card?.dispose();

@@ -48,7 +48,7 @@ test("two tabs keep each other's cards, a card from a newer version stays, and o
   const [first, second] = [new Save(), new Save()];
   first.data.cards.push("tin");
   first.write();
-  second.data.captions = true;
+  second.data.cueCard = false;
   second.data.cards.push("cats");
   second.write();
   const kept = JSON.parse(localStorage.getItem(KEY)!);
@@ -58,7 +58,7 @@ test("two tabs keep each other's cards, a card from a newer version stays, and o
   first.reset();
   second.write();
   const erased = new Save().data;
-  expect([kept.cards, kept.captions, restarted.cards, restarted.completed, erased.cards]).toEqual([["nope", "tin", "cats"], true, ["tin", "cats"], [], []]);
+  expect([kept.cards, kept.cueCard, restarted.cards, restarted.completed, erased.cards]).toEqual([["nope", "tin", "cats"], false, ["tin", "cats"], [], []]);
 });
 
 test("a friend's link alone hasn't started anybody's story", () => {

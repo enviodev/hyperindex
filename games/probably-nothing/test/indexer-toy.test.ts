@@ -24,12 +24,15 @@ interface Recorded {
 const recorded = JSON.parse(readFileSync(new URL("../public/data/indexers.json", import.meta.url), "utf8")) as Record<string, Recorded>;
 const last = (id: string, { contract, event, measure }: ToyPicks) => recorded[`${id}-${contract}${event}${measure}`]!.frames.at(-1)!;
 
-async function held(id: "kitties" | "dao") {
+async function held(id: "kitties" | "dao" | "merge", failsAtFirst = 0) {
   const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof IndexerToy.load>[0];
   const chapter = chapterById(id)!;
   const answers: { answer: string; isRight: boolean }[] = [];
+  const builds: ToyPicks[] = [];
   const toy = await IndexerToy.load(sounds, chapter, {
     build: async (picks) => {
+      builds.push(picks);
+      if (builds.length <= failsAtFirst) throw new Error("The server is asleep.");
       const [elapsed, events, block, answer] = last(id, picks);
       const progress = { elapsed, events, block, answer, startBlock: 0, status: "done" } as IndexerProgress;
       return { spec: specFor(chapter, picks), progress, settled: true } satisfies ToyRun;
@@ -54,14 +57,20 @@ async function held(id: "kitties" | "dao") {
   };
   /** What stands in each of the three places. */
   const inPlace = () => SOCKETS.map((at) => toy.grips.find((grip): grip is Extract<Grip, { verb: "carry" }> => grip.verb === "carry" && grip.object.visible && grip.object.position.distanceTo(at) < 1e-6)?.id ?? null);
-  return { toy, answers, wait, choose, inPlace };
+  return { toy, answers, builds, wait, choose, inPlace };
 }
 
 test("every question has a block for each machine, a sieve for each of its notes, and as many notes as were really found", () => {
   const asked = CHAPTERS.filter(({ question }) => question);
-  const shapes = asked.map(({ id }) => [id, TOY_QUESTIONS[id]?.blocks.map(({ sieves, found }) => ({ sieves: sieves.length, found: id === "head" ? found.length : found }))]);
+  const shapes = asked.map(({ id }) => [id, TOY_QUESTIONS[id]?.blocks.map(({ sieves, found, different }) => ({ sieves: sieves.length, found: id === "head" ? found.length : found, different: id === "head" ? found.length : different }))]);
   const real = asked.map(({ id, question }) => [
-    id, question!.contracts.map(({ events }, contract) => ({ sieves: events.length, found: id === "head" ? events.length : events.map((_, event) => last(id, { contract, event, measure: 0 })[1]) })),
+    id, question!.contracts.map(({ events }, contract) => {
+      const found = events.map((_, event) => last(id, { contract, event, measure: 0 })[1]);
+      const unique = question!.measures.findIndex(({ measure }) => measure.kind === "unique");
+      // Where nobody can ask how many different ones there were, it says that all of them were.
+      const different = unique < 0 ? found : events.map((_, event) => Number(last(id, { contract, event, measure: unique })[3]));
+      return { sieves: events.length, found: id === "head" ? events.length : found, different: id === "head" ? events.length : different };
+    }),
   ]);
   expect(shapes).toEqual(real);
 });
@@ -94,14 +103,14 @@ test("three right things in, and the wheels say exactly what the run found", asy
   });
 });
 
-test("a wrong one comes back out by itself, and the right ones before it stay in", async () => {
+test("a wrong one comes back out by itself, and the right ones on both sides of it stay in", async () => {
   const { answers, wait, choose, inPlace } = await held("kitties");
   await choose(1, 0, 0);
   await wait(7);
   const during = inPlace();
   await wait(9);
   expect({ answers, during, after: inPlace() }).toEqual({
-    answers: [{ answer: "1120586", isRight: false }], during: ["toy-contract-1", "toy-event-1.0", "toy-measure-0"], after: ["toy-contract-1", null, null],
+    answers: [{ answer: "1120586", isRight: false }], during: ["toy-contract-1", "toy-event-1.0", "toy-measure-0"], after: ["toy-contract-1", null, "toy-measure-0"],
   });
 });
 
@@ -128,4 +137,58 @@ test("a step back takes the last one out, until there is nothing in", async () =
     seen.push(inPlace());
   }
   expect({ seen, went }).toEqual({ seen: [["toy-contract-1", "toy-event-1.1", null], ["toy-contract-1", null, null], [null, null, null], [null, null, null]], went: [true, true, false] });
+});
+
+test("where one for each is counted, the jar holds as many as the wheels say", async () => {
+  const { toy, answers, wait, choose } = await held("kitties");
+  await choose(1, 0, 1);
+  await wait(7);
+  const { unit, flow } = { unit: toy["unit"], flow: toy["flow"] };
+  expect({ answers, unit, inJar: flow.inJar }).toEqual({ answers: [{ answer: "37322", isRight: false }], unit: 1000, inJar: 37 });
+});
+
+test("after a run that stopped, one tap starts the same one again", async () => {
+  const { toy, answers, builds, wait, choose, inPlace } = await held("kitties", 1);
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  await choose(1, 1, 0);
+  // Nobody asks a server again and again by itself.
+  await wait(12);
+  const during = { inPlace: inPlace(), builds: builds.length };
+  toy.pressed({ x: 0, y: 0 }, new THREE.PerspectiveCamera(62, 1.5));
+  await wait(10);
+  const picks = { contract: 1, event: 1, measure: 0 };
+  expect({ during, builds, answers }).toEqual({
+    during: { inPlace: ["toy-contract-1", "toy-event-1.1", "toy-measure-0"], builds: 1 }, builds: [picks, picks], answers: [{ answer: "370788", isRight: true }],
+  });
+});
+
+test("the only sieve there is goes in by itself, and a step back goes past it", async () => {
+  const { toy, wait, choose, inPlace } = await held("merge");
+  await choose(1);
+  await wait(1);
+  const byItself = inPlace();
+  const went = toy.back();
+  await wait(0.5);
+  expect({ byItself, went, after: inPlace() }).toEqual({ byItself: ["toy-contract-1", "toy-event-1.0", null], went: true, after: [null, null, null] });
+});
+
+test("held up, all of it can be seen above what is kept free for whoever speaks, on a wide screen and a tall one", async () => {
+  const { toy } = await held("kitties");
+  const ends = [[62, 16 / 9], [78, 390 / 844]].map(([fov, aspect]) => {
+    const camera = new THREE.PerspectiveCamera(fov, aspect);
+    toy.hold(camera, 1, 0.16);
+    const seen = (x: number, y: number, z: number) => toy.group.localToWorld(new THREE.Vector3(x, y, z)).project(camera);
+    return { foot: seen(0, 0, 0.13).y > -1 + 0.16 * 2, head: seen(0, 0.9, 0).y < 1, side: seen(0.235, 0, 0.13).x < 1 };
+  });
+  expect(ends).toEqual([{ foot: true, head: true, side: true }, { foot: true, head: true, side: true }]);
+});
+
+test("of two that are tapped one right after the other, only the first goes in", async () => {
+  const { toy, wait, choose, inPlace } = await held("kitties");
+  await choose(1);
+  toy.choose(0);
+  await wait(0.1);
+  toy.choose(0);
+  await wait(1.2);
+  expect({ picks: toy["picks"], inPlace: inPlace() }).toEqual({ picks: { contract: 1, event: 0 }, inPlace: ["toy-contract-1", "toy-event-1.0", null] });
 });

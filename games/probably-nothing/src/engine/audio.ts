@@ -201,6 +201,11 @@ export class GameAudio {
     this.glide(this.room.gain, 0.12 + size * 0.5, 1);
   }
 
+  /** Where sounds go in that are made elsewhere, such as the breathing in the dark. They keep to the player's volume for effects. */
+  get elsewhere(): AudioNode {
+    return this.effects;
+  }
+
   // ---- The things that are always there ----
 
   /** How fast the cart is going, in metres a second. */

@@ -1,8 +1,9 @@
+import type { SlipWords } from "../play/slip.ts";
 import type { Line } from "./script.ts";
 
 /** What is on the slip of a job. `what` is at most 8 words, and is also read out; the joke under it never is. What is said once it is done is `so` in `pages.ts`. */
 export interface JobWords {
-  slip: { what: string; joke: string };
+  slip: SlipWords;
   /** Said while everybody looks at what came of it, or to somebody who is stuck. */
   said?: Line;
 }
@@ -31,10 +32,32 @@ export const JOB_LINES = {
     slip: { what: "Pull out the big plug.", joke: "Two hamsters would like a nap." },
     said: ["nonce", "Pull the big plug, kid. I can't. It was mine."],
   },
+  "head-questions": {
+    slip: { what: "Put the pile of questions in the funnel.", joke: "One request. It never said how big." },
+    said: ["limiter", "...Next?"],
+  },
+  "letters-post": {
+    slip: { what: "Post the three letters.", joke: "There's no name on them. That's the point." },
+  },
+  "halt-ticket": {
+    slip: { what: "Put the elephant's ticket on the counter.", joke: "He'd like his duck back." },
+  },
+  "weekend-blind": {
+    slip: { what: "Pull the cord until the bank opens.", joke: "Banks have weekends." },
+  },
+  "locks-whistle": {
+    slip: { what: "Pull the whistle three times.", joke: "Wheel's off. Nobody for miles. Probably.", isClearOfWhistle: true },
+    said: ["nonce", "Kid? Behind you. That's me. I've got my old helmet on."],
+  },
+  "morning-box": {
+    slip: { what: "Put one thing in the empty box.", joke: "Any one. You're not losing it. It'll be in there for ever." },
+  },
 } satisfies Record<string, JobWords>;
 
+/** Somebody brings back the wheel that the wagon had two rides before. */
+export const BUN_IS_BACK: Line = ["nonce", "You dropped this. Two rides back."];
 /** The first thing anybody picks up. */
-export const DUCK_LANDS: Line = ["gm9", "Pick her up, would you? Press, and don't let go."];
+export const DUCK_LANDS: Line = ["gm9", "Pick the duck up, would you? Press, and don't let go."];
 /** Once in a lifetime each: the first time there is a handle to pull, and the first time a hand is full. */
 export const FIRST_TIMES = {
   pull: ["gm9", "Take hold of the handle and drag it."],
