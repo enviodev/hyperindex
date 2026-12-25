@@ -37,6 +37,8 @@ export interface Sign {
   by: string | null;
   /** Belongs to the wagon, or is held before the eyes. */
   isAboard: boolean;
+  /** It is the card with what is being said. */
+  isSpoken: boolean;
   /** Somebody can lean in to it with a press, and then sees it this much larger. */
   leans: number;
   spot: Spot;
@@ -49,8 +51,6 @@ export interface LookProbe {
   misplacedIn(hall: number): Misplaced[];
   /** What is in front of a sign is only looked for if its largest letters are at least so many pixels high, for that takes a while. */
   signs(least: number): Sign[];
-  /** What everything that shines gives now, added up: candela of the scene, and what the lens makes of it. */
-  shining(): number;
 }
 declare global {
   interface Window {
@@ -108,6 +108,9 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     if (grip) names.push(grip.id);
     const place = placeNow();
     if (place instanceof Ride && instance >= 0) for (const [kind, { meshes }] of (place.tunnel as unknown as { crowds: Map<string | object, { meshes: object[] }> }).crowds) if (meshes.includes(mesh)) names.push(typeof kind === "string" ? kind : JSON.stringify((kind as { shape?: object }).shape ?? kind).replace(/["{}]/g, "").slice(0, 60));
+    const cards = place instanceof Ride && (place.tunnel as unknown as Record<"tags" | "dates", { crowd: { meshes: object[] } }>);
+    if (cards && cards.dates.crowd.meshes.includes(mesh)) return "date card";
+    if (cards && cards.tags.crowd.meshes.includes(mesh)) return "tag";
     const words = instance < 0 ? picturesOf(mesh).flatMap((picture) => window.wholeLettering(picture).map(({ text }) => text)) : [];
     if (words.length > 0) names.push(`with "${words.join(" ").slice(0, 50)}"`);
     const { r, g, b } = (materialsOf(mesh)[0] as THREE.MeshStandardMaterial).color ?? new THREE.Color();
@@ -412,7 +415,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const isAboard = unbent || (place instanceof Ride && isIn(mesh, place.cart.group));
       return [{
         id: `${text.slice(0, 40)} ${isAboard ? "aboard" : middle.toArray().map((value) => value.toFixed(1)).join(" ")}`, text, at: middle.toArray() as Sign["at"], largest, smallest,
-        outside: outside / letters, covered: covered / letters, by, isAboard,
+        outside: outside / letters, covered: covered / letters, by, isAboard, isSpoken: isIn(mesh, services.cueCard.group),
         leans,
         spot: { x: Math.round(spot.x / letters), y: Math.round(spot.y / letters) },
       }];
@@ -424,14 +427,6 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     goTo: (halls) => rideNow().skipTo(halls),
     misplacedIn,
     signs,
-    shining() {
-      let sum = 0;
-      placeNow()?.scene.traverseVisible((object) => {
-        const light = object as THREE.Light;
-        if (light.isLight) sum += light.intensity * (light.color.r * 0.3 + light.color.g * 0.59 + light.color.b * 0.11);
-      });
-      return sum * gfx.exposure;
-    },
   };
 }
 /** Degrees that are seen while leaning in, as VIEW.leaningIn of src/ride/ride.ts. */

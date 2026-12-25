@@ -1,4 +1,4 @@
-import { approach, clamp, smoothstep } from "../engine/math.ts";
+import { approach, smoothstep } from "../engine/math.ts";
 import { LANES, PACES, type Beat, type Facing, type KindData, type Pace, type PropId, type Work } from "./kinds.ts";
 
 // How a toy moves, and when it stops to let a train by. Everything is in line space, where the wagon
@@ -9,20 +9,14 @@ const HOP_HEIGHT = 0.09;
 const ROCK = (6 * Math.PI) / 180;
 const FALL_SECONDS = 1.7;
 const LOOK_SECONDS = 1.2;
-/** How long the lamp has to be on somebody before they mind. */
+/** How long the lamp has to be on somebody before they look round. */
 const NOTICE_SECONDS = 0.3;
-const FRIGHT_SECONDS = 2.4;
 /** Nobody nearer to the middle than this stays where they are when a train comes. */
 const CLEAR_OF_THE_LINE = 1.8;
 /** Metres in front of the wagon at which a story starts, and at which everybody looks round. */
 const STORY_AT = 13;
 const PASS_AT = 8.5;
-/** Later, for what the wagon itself does to somebody. */
-const PASS_LATER: Partial<Record<Work, number>> = { dismay: 3.6, cling: 7 };
 const PASSED_AT = -1.5;
-/** A runner keeps this far ahead. */
-const LEAD = 10;
-const LEAD_FASTEST = 8;
 const TRACK_TOP = 0.2;
 const TRACK_HALF_WIDTH = 0.76;
 /** Carpets are thicker than this in places. Sinking into one looks right, and floating over it doesn't. */
@@ -43,17 +37,14 @@ export interface Seen {
   calm: number;
 }
 
-/** Whether there is a second to spare. A wagon that stands still may start at any time. */
-export const mayCross = (ahead: number, speed: number): boolean => ahead < -4 || ahead / Math.max(speed, 4) > 2.2;
 /** From how far away somebody beside the line steps back from it. */
 const stepBackAt = (speed: number) => Math.max(7, speed * 1.4);
 const isComing = ({ ahead, speed }: Seen) => ahead > PASSED_AT && ahead < stepBackAt(speed);
 
-export function decide(doing: Doing, since: number, seen: Seen, kind: Pick<KindData, "fearsLamp">): Doing {
+export function decide(doing: Doing, since: number, seen: Seen): Doing {
   if (seen.hit || (doing === "fall" && since < FALL_SECONDS)) return "fall";
   if (seen.calm > 0.5) return "watch";
   if (seen.out < CLEAR_OF_THE_LINE && isComing(seen)) return "aside";
-  if (kind.fearsLamp) return seen.lit >= NOTICE_SECONDS || (doing === "aside" && since < FRIGHT_SECONDS) ? "aside" : "duty";
   if (doing === "fall" || seen.whistled || seen.lit >= NOTICE_SECONDS) return "look";
   return doing === "look" && since < LOOK_SECONDS ? "look" : "duty";
 }
@@ -120,21 +111,6 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
     pose.tilt = -0.2;
     pose.nod = 0.12 + wave(time, 0.16) * 0.03;
   },
-  sleep: (time, _, pose) => {
-    pose.up = -0.14;
-    pose.tilt = -0.16;
-    pose.lean = 0.14 + wave(time, 0.2) * 0.025;
-    pose.nod = 0.5 + wave(time, 0.2) * 0.05;
-    pose.tip = 0.2;
-  },
-  sweep: (time, _, pose) => {
-    const stroke = wave(time, 0.75);
-    pose.turn = stroke * 0.26;
-    pose.propTurn = stroke * 0.5;
-    pose.propTilt = 0.12 + Math.max(0, stroke) * 0.22;
-    pose.lean = stroke * 0.07;
-    pose.nod = 0.3;
-  },
   reach: (time, seconds, pose) => {
     const up = held(time, seconds, 0.35);
     pose.up = 0.05 * up;
@@ -143,33 +119,12 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
     pose.propUp = 0.3 * up;
     pose.propTurn = wave(time, 0.8) * 0.5 * up;
   },
-  // Digs, turns to the machine with it, and throws.
-  shovel: (time, _, pose) => {
-    const part = (time % 1.6) / 1.6;
-    const dig = held(part, 0.4, 0.14);
-    const swing = smoothstep(0.38, 0.62, part) * (1 - smoothstep(0.84, 1, part));
-    const flick = held(part - 0.6, 0.2, 0.08);
-    pose.turn = -0.75 + swing * 1.35;
-    pose.tilt = dig * 0.3 - flick * 0.14;
-    pose.propTilt = dig * 0.42 - swing * 0.35 - flick * 0.7;
-    pose.propUp = swing * 0.24 + dig * 0.22;
-    pose.up = flick * 0.06;
-    pose.nod = dig * 0.2;
-  },
   show: (time, seconds, pose) => {
     const up = held(time, seconds);
     pose.propUp = 0.3 * up;
     pose.propTurn = wave(time, 0.5) * 0.35 * up;
     pose.tilt = -0.07 * up;
     pose.nod = -0.12 * up;
-  },
-  hug: (time, _, pose) => {
-    const tight = smoothstep(0, 0.25, time);
-    pose.propUp = -0.76 * tight;
-    pose.propOut = 0.5 * tight;
-    pose.tilt = -0.1 * tight;
-    pose.nod = 0.1;
-    pose.attention = 1;
   },
   hide: (time, _, pose) => {
     const away = smoothstep(0.1, 0.45, time);
@@ -179,45 +134,12 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
     pose.tip = 0.2 * away;
     pose.attention = 1;
   },
-  gnaw: (time, _, pose) => {
-    pose.nod = 0.14 + Math.max(0, wave(time, 1.9)) * 0.14;
-  },
-  cling: (time, _, pose) => {
-    const shaken = Math.exp(-time * 0.7);
-    pose.lean = wave(time, 1.6) * 0.16 * shaken;
-    pose.tilt = 0.12;
-    pose.nod = -0.1;
-    pose.propUp = 0.08;
-    pose.attention = 0.6;
-  },
-  fan: (time, _, pose) => {
-    pose.tilt = -0.12;
-    pose.hatUp = 0.2 * smoothstep(0, 0.2, time);
-    pose.hatTilt = -0.5 + wave(time, 1.8) * 0.5;
-    pose.attention = 1;
-  },
   tip: (time, _, pose) => {
     const up = held(time, 1.1);
     pose.hatUp = 0.22 * up;
     pose.hatTilt = -0.35 * up;
     pose.tilt = 0.14 * up;
     pose.attention = 1;
-  },
-  // At the floor first, and then at whoever did it.
-  dismay: (time, _, pose) => {
-    const down = 1 - smoothstep(0.7, 0.95, time);
-    pose.up = time < 0.385 ? hop(time, 0.14) : 0;
-    pose.stretch = time < 0.385 ? springy(time) : -0.13 * Math.exp(-(time - 0.385) * 14);
-    pose.nod = 0.5 * down - 0.06;
-    pose.tilt = 0.08 * down;
-    pose.propTilt = -0.2;
-    pose.attention = 1 - down;
-  },
-  catch: (time, _, pose) => {
-    pose.up = hop(Math.min(time, 1.15), 0.2);
-    pose.tilt = -0.14;
-    pose.nod = -0.35;
-    pose.propUp = 0.22;
   },
 };
 
@@ -250,7 +172,7 @@ export function pose(doing: Doing, beat: Beat, time: number, isMoving: boolean, 
     return into;
   }
   if (beat.do === "work") WORKING[beat.as](time, beat.seconds, into);
-  else if (beat.do === "wait" && beat.as) WORKING[beat.as](time, Infinity, into);
+  else if (beat.do === "wait") WORKING.stand(time, Infinity, into);
   if (doing === "aside") into.attention = 1;
   return into;
 }
@@ -309,10 +231,9 @@ export class Toy {
   prop: PropId | null;
   isMoving = false;
   isGone = false;
-  /** For one frame: a hop has ended, it has fallen over, or it has put this down. */
+  /** For one frame: a hop has ended, or it has fallen over. */
   hasLanded = false;
   hasFallen = false;
-  putDown: PropId | null = null;
   /** Life's queues move up by raising this. */
   served = 0;
   /** What a job wants. Null: it does what its kind does. */
@@ -333,8 +254,6 @@ export class Toy {
   private walked = 0;
   private lit = 0;
   private passing = 0;
-  private isCrossing = false;
-  private crossTo = 0;
   private wasServed = 0;
   private readonly isLead: boolean;
   private hasBegun = false;
@@ -371,7 +290,6 @@ export class Toy {
   /** `light` is how squarely the lamp is on it, and `watched` is what there is to look at. */
   step(dt: number, seen: Omit<Seen, "ahead" | "lit" | "out"> & { wagonZ: number; light: number }, watched: Point): void {
     this.hasLanded = this.hasFallen = false;
-    this.putDown = null;
     const wasMoving = this.isMoving;
     this.isMoving = false;
     if (seen.light < 0.12) this.lit = 0;
@@ -393,10 +311,7 @@ export class Toy {
   }
 
   private live(dt: number, seen: Seen, watched: Point): void {
-    const { beat } = this;
-    // It has been waiting for the lamp, and doesn't mind it.
-    if (beat.do === "wait" && beat.until === "lit" && seen.lit >= NOTICE_SECONDS) return this.next();
-    const doing = decide(this.doing, this.since, seen, this.data);
+    const doing = decide(this.doing, this.since, seen);
     this.since += dt;
     if (doing !== this.doing) {
       if (doing === "fall") this.hasFallen = true;
@@ -419,19 +334,18 @@ export class Toy {
   }
 
   private stepAside(dt: number): void {
-    const out = this.data.fearsLamp ? this.behindDoor : LANES.wall;
-    const goal = (Math.sign(this.x) || this.side) * out;
-    if (Math.abs(goal - this.x) > 0.02) return this.go({ x: goal, z: this.data.fearsLamp ? this.z - 0.4 : this.z }, PACES.run, dt);
+    const goal = (Math.sign(this.x) || this.side) * LANES.wall;
+    if (Math.abs(goal - this.x) > 0.02) return this.go({ x: goal, z: this.z }, PACES.run, dt);
     this.turnTo(this.facing({ do: "work", as: "stand", seconds: 1, facing: "track" }), 8, dt);
   }
 
   private work(dt: number, seen: Seen): void {
     const { onPass } = this.data;
-    const isPassing = onPass !== null && seen.ahead > PASSED_AT && seen.ahead < (PASS_LATER[onPass] ?? PASS_AT);
+    const isPassing = onPass !== null && seen.ahead > PASSED_AT && seen.ahead < PASS_AT;
     this.passing = isPassing ? this.passing + dt : 0;
     if (isPassing) {
       this.time -= dt;
-      return this.turnTo(onPass === "cling" ? (this.side * Math.PI) / 2 : -this.side * 0.7, 8, dt);
+      return this.turnTo(-this.side * 0.7, 8, dt);
     }
     if (this.isLead && !this.hasBegun) {
       if (seen.ahead > STORY_AT) {
@@ -443,47 +357,25 @@ export class Toy {
     const { beat } = this;
     switch (beat.do) {
       case "walk": {
-        const { side, lane, into } = beat.to;
+        const { lane, into } = beat;
         const usual = lane === "door" ? this.behindDoor : LANES[lane];
         const out = isComing(seen) ? Math.max(LANES.wall, usual) : usual;
-        const goal = { x: this.side * side * out, z: this.home - into };
+        const goal = { x: this.side * out, z: this.home - into };
         if (Math.hypot(goal.x - this.x, goal.z - this.z) < 0.03) return this.next();
         return this.go(goal, PACES[beat.pace], dt);
       }
-      case "cross": {
-        if (!this.isCrossing) {
-          if (!mayCross(seen.ahead, seen.speed)) return this.turnTo(this.facing({ do: "work", as: "stand", seconds: 1, facing: "track" }), 8, dt);
-          this.isCrossing = true;
-          this.crossTo = -Math.sign(this.x) * LANES.near;
-        }
-        if (Math.abs(this.x - this.crossTo) < 0.03) {
-          this.isCrossing = false;
-          return this.next();
-        }
-        return this.go({ x: this.crossTo, z: this.z }, PACES.run, dt);
-      }
       case "carry":
-        if (beat.prop === null) this.putDown = this.prop;
         this.prop = beat.prop;
         return this.next();
       case "work":
         this.turnTo(this.facing(beat), 7, dt);
         if (this.time >= beat.seconds) this.next();
         return;
-      case "wait": {
+      case "wait":
         this.turnTo(this.facing(beat), 7, dt);
-        const isOver = beat.until === "passed" ? seen.ahead < PASSED_AT : beat.until === "near" ? seen.ahead < STORY_AT : beat.until === "served" && this.served > this.wasServed;
-        if (!isOver) return;
+        if (this.served === this.wasServed) return;
         this.wasServed = this.served;
         return this.next();
-      }
-      case "lead": {
-        // Overtaken: that was that.
-        if (seen.ahead < 4 || this.home - this.z >= beat.metres) return this.next();
-        const pace = clamp(seen.speed + (LEAD - seen.ahead) * 1.4, 0, LEAD_FASTEST);
-        if (pace > 0.3) this.go({ x: this.side * LANES.near, z: this.home - beat.metres }, pace, dt);
-        return;
-      }
       case "leave":
         this.isGone = true;
     }

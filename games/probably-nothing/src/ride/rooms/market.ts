@@ -18,9 +18,9 @@ export const PEOPLE_AT = 8.3;
 /** From the middle of the line. */
 export const TOY_X = 1.55;
 /** A metre of him, on his feet. The bucket is as large for his head as it is under his feet. */
-export const TOY_SIZE = 1.35;
-export const BUCKET = { tall: 0.5, besideX: 0.8 };
-const GARDENER = { x: -1.8, size: 1.45 };
+export const TOY_SIZE = 1.45;
+export const BUCKET = { tall: 0.48, besideX: 0.85 };
+const GARDENER = { x: -1.82, size: 1.55 };
 const PLANT = { x: -1.2, nearer: 0.55 };
 const STOOL = 0.42;
 
@@ -247,11 +247,11 @@ const SHAPES: Record<Thing, () => Workbench> = {
   /** Upside down, with its handle lying round the front of it. */
   bucket: () => {
     const bench = new Workbench("bucket");
-    const outline = [[0.325, 0.02], [0.268, 0.47], [0, 0.475], [0, 0.5], [0.27, 0.5], [0.292, 0.48], [0.35, 0]] as const;
+    const outline = [[0.375, 0.02], [0.32, 0.45], [0, 0.455], [0, 0.48], [0.32, 0.48], [0.342, 0.46], [0.4, 0]] as const;
     bench.add("paint", plain(new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)).reverse(), 26)), "#4fa3e3", 0);
-    bench.add("paint", plain(new THREE.TorusGeometry(0.345, 0.03, 8, 28).rotateX(Math.PI / 2).translate(0, 0.02, 0)), "#fffaf0", 0);
-    bench.add("paint", put(turned(0.316, 0.329, 0.08, 26, 0.004), 0, 0.24, 0), "#fffaf0", 0);
-    bench.add("paint", plain(new THREE.TorusGeometry(0.37, 0.016, 7, 22, Math.PI).rotateX(Math.PI / 2).scale(1, 1, 1.2).translate(0, 0.03, 0)), "#8a94a8", 0);
+    bench.add("paint", plain(new THREE.TorusGeometry(0.395, 0.03, 8, 28).rotateX(Math.PI / 2).translate(0, 0.02, 0)), "#fffaf0", 0);
+    bench.add("paint", put(turned(0.367, 0.379, 0.08, 26, 0.004), 0, 0.24, 0), "#fffaf0", 0);
+    bench.add("paint", plain(new THREE.TorusGeometry(0.42, 0.016, 7, 22, Math.PI).rotateX(Math.PI / 2).scale(1, 1, 1.2).translate(0, 0.03, 0)), "#8a94a8", 0);
     return bench;
   },
   /** Folded out of paper, six points round. */

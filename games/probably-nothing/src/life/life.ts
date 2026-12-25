@@ -5,15 +5,13 @@ import { clamp, Random } from "../engine/math.ts";
 import type { LevelBlock } from "../../shared/types.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { type Bay, bayZ } from "../world/hall-plan.ts";
-import { line } from "../world/line.ts";
 import type { StyleId } from "../world/looks.ts";
 import { PRAISE } from "../play/quest.ts";
 import { blow } from "./air.ts";
-import { type BodyId, posed, Troupe, WOODS, type Looks } from "./bodies.ts";
-import { DominoChain, DuckOnWheels, Furniture, type Happening, Heaps, Ladder, type Now, PaperChain, ParcelChain, Pile, RatString, RunawayMarble } from "./chains.ts";
-import { KINDS, LANES, PORTERAGE, staying, walk, work, type Beat, type HatId, type Kind, type Pace, type PropId } from "./kinds.ts";
+import { type BodyId, posed, TAIL, Troupe, WOODS, type Looks } from "./bodies.ts";
+import { KINDS, LANES, walk, work, type Beat, type Kind, type Pace, type PropId } from "./kinds.ts";
 import { Toy, type Point } from "./moves.ts";
-import { chainIn, chainSide, crew, isCalmHall, LIFE, ONLOOKERS, type Member, type Onlookers } from "./postings.ts";
+import { crew, ONLOOKERS, POSTINGS, QUEUE_GAP, type Member } from "./postings.ts";
 
 /** Metres in front of the wagon at which there is somebody, at which they move, and how far behind it they are forgotten. */
 const SEEN_FROM = 45;
@@ -29,8 +27,8 @@ const CALM_OUT = 2;
 const EYES = { y: 1.7, back: 0.5 };
 const HEARD_FROM = 11;
 const HEARD_AT_ONCE = 3;
-/** Seconds between two customers, where no bell says so. */
-const SERVING = 2.7;
+/** Seconds between two customers, at the least. */
+const SERVING = 0.9;
 const PUFF_SECONDS = 0.6;
 
 interface LifeJob {
@@ -46,8 +44,7 @@ export interface LifeHost {
   readonly z: number;
   readonly speed: number;
   readonly tunnel: {
-    readonly halls: readonly { data: Pick<LevelBlock, "hash" | "fullness">; records: readonly { bay: Bay }[]; lit: boolean; powered: boolean }[];
-    readonly openings: readonly { hall: number; side: -1 | 0 | 1; z: number; height: number }[];
+    readonly halls: readonly { data: Pick<LevelBlock, "hash" | "fullness"> }[];
     readonly style: { wall: number };
     /** Where notes stand beside the line. */
     notesIn(hall: number): readonly Bay[];
@@ -57,7 +54,7 @@ export interface LifeHost {
   readonly cart: { lights(point: THREE.Vector3): number };
   readonly quests: { readonly current: { job: LifeJob; step: { id: string } } | null; readonly stopAt: number | null; readonly lookAt: THREE.Vector3 | null };
   readonly physics: { strikes(at: THREE.Vector3, radius: number): boolean };
-  readonly services: { audio: Pick<GameAudio, "impact" | "rattle" | "squeak" | "creak">; talk: { readonly busy: boolean }; gfx: { quality: Quality; reducedMotion: boolean } };
+  readonly services: { audio: Pick<GameAudio, "impact">; talk: { readonly busy: boolean }; gfx: { quality: Quality; reducedMotion: boolean } };
   isClaimed(hall: number): boolean;
 }
 
@@ -74,14 +71,17 @@ export interface Actor {
   hide(): void;
 }
 
+interface Stall {
+  x: number;
+  z: number;
+  place: THREE.Matrix4;
+}
 interface Resident {
   toy: Toy;
   looks: Looks;
   /** Its own hall. */
   hall: number;
   isQuiet: boolean;
-  /** Where the lamp has to be for it to notice, if that isn't where it is. */
-  doorstep?: THREE.Vector3;
   /** Its place in a queue that moves, from the back. */
   queue?: { place: number; of: number; first: number };
   servedIn?: number;
@@ -91,11 +91,9 @@ interface Resident {
 const RED = new THREE.Color("#c93c2c");
 const NAVY = new THREE.Color("#2f4a80");
 const WHITE = new THREE.Color("#fff");
-const MUGS = ["#d9483b", "#4a86c5", "#efb52f", "#5fa364"].map((color) => new THREE.Color(color));
-const WOOLS = ["#d9574a", "#6fa9c9", "#f0b84a", "#7fb58a"].map((color) => new THREE.Color(color));
-const dressed = (kind: Kind, { color, wood, hat = KINDS[kind].hats[0] ?? null, size = 1 }: { color: string; wood: string; hat?: HatId | null; size?: number }): Looks => ({ color: new THREE.Color(color), wood: new THREE.Color(wood), hat, hatColor: kind === "postie" ? NAVY : RED, propColor: WHITE, size });
+const dressed = (kind: Kind, { color, wood, size = 1 }: { color: string; wood: string; size?: number }): Looks => ({ color: new THREE.Color(color), wood: new THREE.Color(wood), hat: KINDS[kind].hats[0] ?? null, hatColor: kind === "postie" ? NAVY : RED, propColor: WHITE, size });
 
-/** Whoever works in the halls: a crowd that is somebody's day, and not a job of the player's. */
+/** Whoever stands in the halls and isn't in a scene. */
 export class Life {
   /** 0 to 1: how much everybody has stopped to watch a job. */
   calm = 0;
@@ -104,16 +102,14 @@ export class Life {
   private readonly troupe: Troupe;
   private residents: Resident[] = [];
   private readonly actors: Resident[] = [];
-  private happenings: Happening[] = [];
+  private stalls: Stall[] = [];
   private puffs: { at: THREE.Vector3; since: number }[] = [];
   private readonly loading: Promise<void>[] = [];
   /** The next hall that nobody has been put in. */
   private next = 0;
-  /** Strings that wait for somebody to switch them on. */
-  private dark: ReadonlySet<number> = new Set();
   private lastZ: number;
   private whistled = false;
-  private serveIn = SERVING;
+  private serveIn = 0;
   private owedServices = 0;
   private lastJob: { job: LifeJob; step: string } | null = null;
   private readonly watched: Point = { x: 0, y: 0, z: 0 };
@@ -130,7 +126,7 @@ export class Life {
     this.lastZ = host.z;
     host.scene.add(troupe.group);
     const halls = host.tunnel.halls.keys();
-    host.tunnel.walk([...halls].filter((hall) => this.crewOf(hall).length > 0 || this.chainIn(hall) !== null));
+    host.tunnel.walk([...halls].filter((hall) => this.crewOf(hall).length > 0));
     this.start();
   }
 
@@ -152,7 +148,7 @@ export class Life {
   whistle(): void {
     this.whistled = true;
   }
-  /** One of them has been paid, and the queue moves up. For rides whose queue waits for a bell. */
+  /** One of them has been paid, and the queue moves up. */
   served(): void {
     this.owedServices = Math.min(2, this.owedServices + 1);
   }
@@ -161,34 +157,22 @@ export class Life {
 
   private start(): void {
     this.residents = [];
-    this.happenings = [];
+    this.stalls = [];
     this.puffs = [];
     this.next = Math.max(0, Math.floor(-this.host.z / HALL_LENGTH));
-    const { halls } = this.host.tunnel;
-    const switched = [...halls.keys()].filter((hall) => this.chainIn(hall - 2) === "dominoes");
-    this.dark = new Set([...(LIFE[this.look].dark ?? []), ...switched].filter((hall) => hall >= this.next && halls[hall] && !halls[hall].lit));
-    for (const hall of this.dark) halls[hall]!.powered = false;
   }
   private readonly isClaimed = (hall: number) => this.host.isClaimed(hall);
-  private chainIn(hall: number) {
-    return chainIn(this.look, hall, this.isClaimed);
-  }
   private crewOf(hall: number): Member[] {
     const { tunnel, services } = this.host;
-    const { data, records } = tunnel.halls[hall]!;
-    const before = tunnel.halls[hall - 1];
+    const { hash, fullness } = tunnel.halls[hall]!.data;
     const notes = tunnel.notesIn(hall);
-    const isNear = (bays: readonly Bay[], reach: number) => (side: -1 | 1, into: number) => bays.some((bay) => bay.side === side && Math.abs(bayZ(bay.bay) - into) < reach);
     return crew({
       look: this.look,
       hall,
-      hash: data.hash,
-      fullness: data.fullness,
+      hash,
+      fullness,
       isClaimed: this.isClaimed,
-      isTaken: isNear(notes, 1),
-      isShelved: isNear(records.map(({ bay }) => bay), 1),
-      doors: tunnel.openings.filter((opening) => opening.hall === hall && opening.side !== 0 && opening.height > 2.5).map(({ side, z }) => ({ side: side as -1 | 1, into: -hall * HALL_LENGTH - z })),
-      dominoes: before && this.chainIn(hall - 1) === "dominoes" ? chainSide(this.look, before.data.hash) : null,
+      isTaken: (side, into) => notes.some((bay) => bay.side === side && Math.abs(bayZ(bay.bay) - into) < 1),
       isPlain: services.gfx.quality === "low",
     });
   }
@@ -198,136 +182,50 @@ export class Life {
     return Infinity;
   }
   private fill(hall: number): void {
-    const { tunnel } = this.host;
-    const { hash } = tunnel.halls[hall]!.data;
-    const start = -hall * HALL_LENGTH;
-    const random = new Random(`${hash}belongings`);
-    let first: Resident | null = null;
-    for (const member of this.crewOf(hall)) {
-      const resident = this.employ(member, hall);
-      this.furnish(resident, member, random);
-      if (member.posting.kind !== "sitter" || member.of !== 2) continue;
-      if (member.place === 0) first = resident;
-      else if (first) this.happenings.push(new SharedBlanket(first.toy, resident.toy, random.pick(WOOLS)));
-    }
-    const chain = this.chainIn(hall);
-    const side = chainSide(this.look, hash);
-    const slope = this.slope;
-    if (chain === "parcel") this.happenings.push(new ParcelChain(this.hire("porter", hall, side, 1.4, hash)));
-    if (chain === "papers") this.happenings.push(new PaperChain(this.hire("porter", hall, side, 7, hash, [work("show", 1.4, "ahead"), walk(1.4, "stroll"), work("show", 1.4, "ahead"), walk(0, "stroll")])));
-    if (chain === "ratString") this.happenings.push(new RatString(this.hire("rat", hall, side, 5.6, hash, undefined, 1.5), LIFE[this.look].spills ?? "marble", slope));
-    if (chain === "dominoes") {
-      const isLong = tunnel.halls[hall + 1] !== undefined && !this.isClaimed(hall + 1);
-      const lights = tunnel.halls[hall + 2];
-      this.happenings.push(new DominoChain(side, start - 1.4, isLong ? 24 : 10.5, () => lights && (lights.powered = true)));
-    }
-    const left = LIFE[this.look].left?.[hall];
-    if (left === "broom") this.happenings.push(new Furniture("broom", side * (tunnel.style.wall - 0.42), 0.66, start - 6.5, { lean: -side * 0.2, turn: (-side * Math.PI) / 2 }, { shadow: 0.7 }));
-    else if (left) this.happenings.push(new Furniture(left, side * 1.9, 0.2, start - 6.5, { lean: Math.PI / 2, turn: 0.6, size: 1.25 }, { shadow: 0.8 }));
-    for (const onlookers of ONLOOKERS[this.look] ?? []) this.gather(onlookers, hall);
+    for (const member of this.crewOf(hall)) this.employ(member, hall);
+    this.gather(hall);
   }
-  private readonly slope = (z: number) => line.at(z + 1).position.y - line.at(z - 1).position.y;
-
-  private employ({ posting, side, into, place, of, color, wood, size, head, loop }: Member, hall: number): Resident {
+  private employ({ posting, side, into, place, of, color, wood, size, head, loop }: Member, hall: number): void {
     const { kind, lane, isLead = false, isQuiet = false } = posting;
-    const data = isQuiet || isCalmHall(this.look, hall) ? { ...KINDS[kind], onPass: null } : KINDS[kind];
+    const data = isQuiet ? { ...KINDS[kind], onPass: null } : KINDS[kind];
     const [ahead, back] = [this.roomFrom(hall, into, 1), this.roomFrom(hall, into, -1)];
-    const within = (beat: Beat): Beat => (beat.do === "walk" ? { ...beat, to: { ...beat.to, into: clamp(beat.to.into, -back, ahead) } } : beat.do === "lead" ? { ...beat, metres: Math.min(beat.metres, ahead) } : beat);
+    const within = (beat: Beat): Beat => (beat.do === "walk" ? { ...beat, into: clamp(beat.into, -back, ahead) } : beat);
     const { wall } = this.host.tunnel.style;
     const z = -hall * HALL_LENGTH - into;
-    const isQueueing = loop.some((beat) => beat.do === "wait" && beat.until === "served");
+    const isQueueing = loop.some((beat) => beat.do === "wait");
     const toy = new Toy({
       data,
       side,
       z,
       loop: loop.map(within),
       ...(posting.prop !== undefined && { prop: posting.prop }),
-      lane: posting.isIndoors ? wall + 0.75 : (lane ?? LANES.wall),
+      lane: lane ?? LANES.wall,
       behindDoor: isQueueing ? Math.min(wall - 0.2, 2.95) : wall + 0.75,
       head,
       isLead,
-      perch: kind === "mender" ? 1.42 : 0,
     });
     if (posting.extra) toy.extra = posting.extra;
     toy.isFriendly = !isQuiet && wood < 0.45;
     toy.isSelling = !isQuiet && kind === "stallholder";
-    const looks = dressed(kind, { color, wood: WOODS[Math.floor(wood * WOODS.length)]!, size, ...(posting.hat && { hat: posting.hat }) });
-    if (toy.prop === "mug") looks.propColor = MUGS[place % MUGS.length]!;
+    const looks = dressed(kind, { color, wood: WOODS[Math.floor(wood * WOODS.length)]!, size });
     const resident: Resident = { toy, looks, hall, isQuiet };
-    if (posting.isIndoors) resident.doorstep = new THREE.Vector3(side * (wall - 0.1), 1.1, z);
-    if (isQueueing) resident.queue = { place, of, first: z + place * QUEUE_STEP };
+    if (isQueueing) resident.queue = { place, of, first: z + place * QUEUE_GAP };
     this.residents.push(resident);
-    return resident;
+    if (kind === "stallholder") this.stalls.push({ x: side * 1.56, z, place: posed(new THREE.Matrix4(), side * 1.56, 0.03, z, { turn: (-side * Math.PI) / 2, size: [1, 0.72, 1] }) });
   }
-  /** Somebody for a chain to happen to. */
-  private hire(kind: Kind, hall: number, side: -1 | 1, into: number, seed: string, loop?: readonly Beat[], lane: number = LANES.wall): Toy {
-    const random = new Random(`${seed}hired`);
-    const data = KINDS[kind];
-    const toy = new Toy({ data: { ...data, onPass: null }, side, z: -hall * HALL_LENGTH - into, behindDoor: 2.35, lane, ...(loop && { loop }) });
-    this.residents.push({ toy, looks: dressed(kind, { color: random.pick(data.colors), wood: random.pick(WOODS) }), hall, isQuiet: false });
-    return toy;
-  }
-  /** What a kind needs besides what it holds. */
-  private furnish({ toy, looks }: Resident, { posting, of }: Member, random: Random): void {
-    const { side, home } = toy;
-    switch (posting.kind) {
-      case "porter":
-        if (toy.prop === "parcel" && !posting.loop) this.happenings.push(new Heaps(toy, PORTERAGE));
-        return;
-      case "sweeper":
-        if (toy.prop === "broom") this.happenings.push(new Pile(toy, posting.pile ?? "crumbs"));
-        return;
-      case "chaser":
-        this.happenings.push(new RunawayMarble(toy, this.slope));
-        return;
-      case "mender": {
-        toy.x = side * MENDER_X;
-        const hall = this.host.tunnel.halls[Math.floor(-home / HALL_LENGTH)]!;
-        const flickers = this.chainIn(Math.floor(-home / HALL_LENGTH)) === "ladder";
-        this.happenings.push(new Ladder(toy, flickers ? (isOn) => void (hall.lit || (hall.powered = isOn)) : null));
-        return;
-      }
-      case "elephant":
-        // He sits by himself where there is no string to hold.
-        if (posting.loop?.[0]?.do !== "work") this.happenings.push(new DuckOnWheels(toy, posting.loop === undefined));
-        return;
-      case "stallholder":
-        this.happenings.push(new Furniture("stall", side * 1.56, 0.03, home, { turn: (-side * Math.PI) / 2, size: [1, 0.72, 1] }, { shadow: 1.5 }));
-        return;
-      case "stoker":
-        if (toy.prop === "shovel") this.happenings.push(new Furniture("snow", side * 2.22, 0.03, home + 0.72, { turn: random.range(0, 6), size: 1.35 }, { shadow: 1 }));
-        return;
-      case "sitter":
-        // Half a blanket, until somebody else hasn't got one.
-        if (of === 1) {
-          const other = this.hire("sitter", Math.floor(-home / HALL_LENGTH), side, -home % HALL_LENGTH + 1.7, `${home}`, [work("stand", 600, "back")]);
-          this.happenings.push(new SharedBlanket(toy, other, random.pick(WOOLS)));
-        }
-        return;
-      case "queuer":
-        if (looks.hat === "hardHat" && posting.isLead) this.happenings.push(new Furniture("bigParcel", side * 2.05, 0.03, home - 0.75, { turn: 0.2 }, { shadow: 1.2 }));
-    }
-  }
-  private gather({ hall: jobHall, kind, count, prop }: Onlookers, hall: number): void {
-    if (!this.isClaimed(hall)) return;
-    const { quests, tunnel, services } = this.host;
-    const { stopAt } = quests;
-    // It rolls through these halls, and there is a pair in each.
-    const isRolling = kind === "stoker";
-    if (isRolling ? Math.abs(hall - jobHall) > 1 : stopAt === null || hall !== jobHall || Math.abs(stopAt + (hall + 0.5) * HALL_LENGTH) > HALL_LENGTH) return;
+  private gather(hall: number): void {
+    const onlookers = ONLOOKERS[this.look];
+    const { quests: { stopAt }, tunnel, services } = this.host;
+    if (hall !== onlookers?.hall || !this.isClaimed(hall) || stopAt === null || Math.abs(stopAt + (hall + 0.5) * HALL_LENGTH) > HALL_LENGTH) return;
     const random = new Random(`${tunnel.halls[hall]!.data.hash}onlookers`);
     // Notes are big, and hide whoever is behind them.
     const isHidden = (side: -1 | 1) => tunnel.notesIn(hall).some((bay) => bay.side === side);
-    const clear: -1 | 1 = isHidden(1) && !isHidden(-1) ? -1 : 1;
-    const many = services.gfx.quality === "low" ? Math.ceil(count / 2) : count;
-    const data = KINDS[kind];
-    for (let i = 0; i < many; i++) {
-      const side = isRolling ? (i % 2 ? 1 : -1) : i < BESIDE_STAGE.length ? clear : (-clear as -1 | 1);
-      const z = isRolling ? -hall * HALL_LENGTH - 4 - i * 4.6 : stopAt! - BESIDE_STAGE[i % BESIDE_STAGE.length]!;
+    const side: -1 | 1 = isHidden(1) && !isHidden(-1) ? -1 : 1;
+    const { colors } = KINDS.queuer;
+    for (let i = 0; i < (services.gfx.quality === "low" ? 1 : onlookers.count); i++) {
       const loop = [work("stand", 2 + i * 0.4, "back"), work("show", 1.2, "track"), work("stand", 1.4, "track")];
-      const toy = new Toy({ data: { ...data, onPass: null }, side, z, behindDoor: 3, loop, ...(prop !== undefined && { prop }), head: i * 0.7 });
-      const looks = dressed(kind, { color: data.colors[(i * 3 + hall) % data.colors.length]!, wood: random.pick(WOODS), size: random.range(0.92, 1.06), ...(this.look === "unfinished" && { hat: "hardHat" }) });
-      this.residents.push({ toy, looks, hall, isQuiet: false, isOnlooker: true });
+      const toy = new Toy({ data: KINDS.queuer, side, z: stopAt - BESIDE_STAGE[i]!, behindDoor: 3, loop, head: i * 0.7 });
+      this.residents.push({ toy, looks: dressed("queuer", { color: colors[(i * 3 + hall) % colors.length]!, wood: random.pick(WOODS), size: random.range(0.92, 1.06) }), hall, isQuiet: false, isOnlooker: true });
     }
   }
 
@@ -341,26 +239,21 @@ export class Life {
     while (this.next < tunnel.halls.length && z + this.next * HALL_LENGTH < SEEN_FROM) this.fill(this.next++);
     blow(z, speed, dt, services.gfx.reducedMotion ? 0.33 : 1);
     this.followJob(dt);
-    this.lightStrings();
     this.serve(dt);
-    const isTalking = services.talk.busy;
-    const now: Now = { dt, wagonZ: z, speed, isCalm: this.calm > 0.5, sounds: isTalking || this.calm > 0.5 ? null : services.audio, puff: (x, y, at) => this.puff(x, y, at) };
     for (const resident of [...this.residents, ...this.actors]) this.step(resident, dt);
-    for (const happening of this.happenings) if (z - happening.end < MOVE_FROM + HALL_LENGTH) happening.update(now);
     this.whistled = false;
-    if (now.sounds) this.sound(now.sounds);
+    if (!services.talk.busy && this.calm <= 0.5) this.sound(services.audio);
     this.residents = this.residents.filter((resident) => (resident.toy.isGone ? this.returns(resident) : z - resident.toy.z > -FORGOTTEN));
-    this.happenings = this.happenings.filter(({ end }) => z - end > -FORGOTTEN);
+    this.stalls = this.stalls.filter((stall) => z - stall.z > -FORGOTTEN);
     this.draw(dt);
   }
 
   private step(resident: Resident, dt: number): void {
     const { host, at } = this;
-    const { toy, doorstep } = resident;
+    const { toy } = resident;
     const ahead = host.z - toy.z;
     if (toy.isGone || (!toy.orders && ahead > MOVE_FROM)) return;
-    if (doorstep) at.copy(doorstep);
-    else at.set(toy.x, toy.y + toy.data.height * 0.55, toy.z);
+    at.set(toy.x, toy.y + toy.data.height * 0.55, toy.z);
     const light = ahead > 0 && ahead < 22 ? host.cart.lights(at) : 0;
     const hears = this.whistled && Math.abs(ahead) < 20 && !resident.isQuiet;
     if (resident.servedIn !== undefined && (resident.servedIn -= dt) < 0) {
@@ -397,37 +290,18 @@ export class Life {
     if (before.job === job && current?.step.id !== PRAISE.id) for (const [i, { toy }] of onlookers.slice(0, 2).entries()) toy.cheerIn = 0.1 + i * 0.16;
     else if (before.job === job || before.step === before.job.steps.at(-1)?.id) for (const [i, { toy }] of onlookers.entries()) toy.cheerIn = 0.1 + i * 0.13;
   }
-  /** A string comes on when he has touched it. If he never does, it does so by itself before anybody has to be in the dark. */
-  private lightStrings(): void {
-    const { tunnel, z, services } = this.host;
-    for (const { toy } of this.residents) {
-      if (toy.data !== KINDS.lamplighter || toy.beat.do !== "lead") continue;
-      const hall = tunnel.halls[Math.floor((-toy.z - 1.6) / HALL_LENGTH)];
-      if (!hall || hall.powered || hall.lit) continue;
-      hall.powered = true;
-      if (!services.talk.busy) services.audio.impact(0.05, 2.2, "glass", toy.side * 0.4);
-    }
-    for (const index of this.dark) {
-      const hall = tunnel.halls[index];
-      if (hall && !hall.powered && !hall.lit && z + index * HALL_LENGTH < 4) hall.powered = true;
-    }
-  }
-
   private serve(dt: number): void {
     this.serveIn -= dt;
-    if (this.serveIn > 0 || this.calm > 0) return;
-    if (this.look === "makeBelieve") {
-      if (this.owedServices === 0) return;
-      this.owedServices--;
-      this.serveIn = 0.9;
-    } else this.serveIn = SERVING;
+    if (this.serveIn > 0 || this.calm > 0 || this.owedServices === 0) return;
+    this.owedServices--;
+    this.serveIn = SERVING;
     const { z } = this.host;
     for (const resident of this.residents) {
       const { queue, toy } = resident;
       if (!queue || z - toy.z < 7 || z - toy.z > MOVE_FROM || toy.beat.do === "leave") continue;
       queue.place++;
       if (queue.place < queue.of) {
-        toy.home = queue.first - queue.place * QUEUE_STEP;
+        toy.home = queue.first - queue.place * QUEUE_GAP;
         // The gap runs from the front to the back.
         resident.servedIn = (queue.of - 1 - queue.place) * 0.13;
       } else toy.begin([walk(toy.home + (resident.hall + 1) * HALL_LENGTH + 0.8, "run", "door"), { do: "leave" }]);
@@ -442,12 +316,12 @@ export class Life {
     toy.z = start - 0.75;
     toy.x = toy.side * toy.behindDoor;
     toy.home = queue.first;
-    toy.begin([walk(0), { do: "wait", until: "served", as: "stand", facing: "ahead" }]);
+    toy.begin([walk(0), { do: "wait" }]);
     return true;
   }
 
   /** Only the nearest few are heard, or it would be a hailstorm. */
-  private sound(sounds: NonNullable<Now["sounds"]>): void {
+  private sound(sounds: LifeHost["services"]["audio"]): void {
     const { z } = this.host;
     const heard = [...this.residents, ...this.actors].filter(({ toy, isQuiet }) => !isQuiet && !toy.isGone && (toy.hasLanded || toy.hasFallen) && Math.abs(z - toy.z) < HEARD_FROM);
     for (const { toy } of heard.sort((a, b) => Math.abs(z - a.toy.z) - Math.abs(z - b.toy.z)).slice(0, HEARD_AT_ONCE)) {
@@ -459,20 +333,23 @@ export class Life {
   }
 
   private draw(dt: number): void {
-    const { troupe, host, calm } = this;
+    const { troupe, host } = this;
     troupe.begin();
     for (const { toy, looks, isQuiet } of [...this.residents, ...this.actors]) {
       if (toy.isGone) continue;
       const ahead = host.z - toy.z;
       const { beat } = toy.shown;
-      const isAsleep = "as" in beat && beat.as === "sleep";
       const isAbsorbed = "as" in beat && beat.as === "argue";
       const isWatching = toy.doing === "watch" || toy.orders?.look;
       // All the heads turn when the wagon goes by. After the bells have stopped, they don't.
       const isPassing = !isQuiet && !isAbsorbed && !toy.isMoving && ahead > -2 && ahead < 9;
-      troupe.draw(toy, looks, { gazeAt: this.gazeOf(toy), attention: isAsleep ? 0 : isWatching || isPassing ? 1 : 0, dt });
+      troupe.draw(toy, looks, { gazeAt: this.gazeOf(toy), attention: isWatching || isPassing ? 1 : 0, dt });
+      if (toy.data.body === "elephant") this.drawString(toy);
     }
-    for (const happening of this.happenings) if (calm < 1 || host.z - happening.end > -FORGOTTEN) happening.draw(troupe);
+    for (const { x, z, place } of this.stalls) {
+      troupe.addContact(x, z, 1.5);
+      troupe.add("stall", place);
+    }
     for (const puff of this.puffs) {
       puff.since += dt;
       const part = puff.since / PUFF_SECONDS;
@@ -484,6 +361,11 @@ export class Life {
     this.puffs = this.puffs.filter(({ since }) => since < PUFF_SECONDS);
     troupe.end();
   }
+  /** Tied to his tail, and nothing at the other end. */
+  private drawString({ x, z, yaw, data: { height } }: Toy): void {
+    const [out, along] = [Math.sin(yaw), Math.cos(yaw)];
+    this.troupe.add("string", posed(MATRIX, x + out * (TAIL * height - 0.95), 0.38, z + along * (TAIL * height - 0.95), { tilt: -Math.asin(0.08 / 0.953), turn: yaw, size: [1, 1, 0.953] }));
+  }
 
   dispose(): void {
     this.host.scene.remove(this.troupe.group);
@@ -491,47 +373,10 @@ export class Life {
   }
 }
 /** Metres past the stop where somebody can be seen beside a stage, and not behind it. */
-const BESIDE_STAGE = [2.9, 3.7, 4.5];
-const QUEUE_STEP = 0.82;
-const MENDER_X = 1.86;
+const BESIDE_STAGE = [2.9, 3.7];
 const MATRIX = new THREE.Matrix4();
 const EYE: Point = { x: 0, y: EYES.y, z: 0 };
 const TRAY = new THREE.Vector3(0, 1.1, 0);
-
-/** Metres between two that share. */
-const LAP = 0.62;
-/** Two laps, one blanket. They move up a little when somebody comes. */
-class SharedBlanket implements Happening {
-  private readonly first: Toy;
-  private readonly second: Toy;
-  private readonly color: THREE.Color;
-  /** 0: it is all his. 1: half of it is. */
-  private shared: number;
-  private isJoined: boolean;
-  constructor(first: Toy, second: Toy, color: THREE.Color) {
-    this.first = first;
-    this.second = second;
-    this.color = color;
-    this.isJoined = second.loop.some((beat) => beat.do === "work" && beat.as === "sit");
-    this.shared = this.isJoined ? 1 : 0;
-  }
-  get end(): number {
-    return this.second.home;
-  }
-  update({ dt, wagonZ }: Now): void {
-    const { first, second } = this;
-    if (!this.isJoined && wagonZ - first.home < 12) {
-      this.isJoined = true;
-      second.begin([walk(second.home - first.home + LAP, "stroll"), ...staying("sit", "track")]);
-    }
-    if (this.isJoined && first.z - second.z < LAP + 0.15) this.shared = Math.min(1, this.shared + dt / 0.8);
-  }
-  draw(troupe: Troupe): void {
-    const { first, second, shared } = this;
-    const z = first.z + ((second.z - first.z) / 2) * shared;
-    troupe.add("blanket", posed(MATRIX, first.x - first.side * 0.17, 0.04, z, { turn: (-first.side * Math.PI) / 2, size: [0.74 + shared * 0.62, 0.72, 1] }), this.color);
-  }
-}
 
 class CastToy implements Actor {
   private readonly toy: Toy;
@@ -572,38 +417,13 @@ class CastToy implements Actor {
 
 // ---- What a ride needs ----
 
-const bodyOf = (kind: Kind): BodyId[] => (KINDS[kind].body === "peg" ? ["body", "head", ...KINDS[kind].hats] : KINDS[kind].body === "rat" ? ["rat"] : ["elephant"]);
-const flameOf = (prop: PropId): BodyId[] => (prop === "pole" || prop === "lamp" ? ["flame"] : []);
-const CHAIN_PARTS: Record<NonNullable<ReturnType<typeof chainIn>>, readonly BodyId[]> = {
-  parcel: ["body", "head", "cap", "parcel"],
-  dominoes: ["domino", "switch"],
-  ratString: ["rat", "parcel", "bigParcel"],
-  ladder: ["ladder"],
-  papers: ["body", "head", "cap", "paper", "sheet"],
-};
+const bodyOf = (kind: Kind): BodyId[] => (KINDS[kind].body === "peg" ? ["body", "head", ...KINDS[kind].hats] : ["elephant", "string"]);
+const flameOf = (prop: PropId): BodyId[] => (prop === "lamp" ? ["flame"] : []);
 /** Only the shapes that this ride shows. */
 export function partsFor(look: StyleId): Set<BodyId> {
-  const { postings, chains, left = {}, spills = "marble" as const } = LIFE[look];
-  const parts = new Set<BodyId>(["contact", "puff"]);
-  const want = (...ids: BodyId[]) => {
-    for (const id of ids) parts.add(id);
-  };
-  for (const { kind, prop = KINDS[kind].prop, extra, hat, loop = KINDS[kind].loop, pile = "crumbs" } of postings) {
-    want(...bodyOf(kind));
-    for (const held of [prop, extra, ...loop.map((beat) => (beat.do === "carry" ? beat.prop : null))]) if (held) want(held, ...flameOf(held));
-    if (hat) want(hat);
-    if (kind === "sweeper" && prop === "broom") want(pile === "mug" ? "mug" : "crumbs");
-    if (loop.some((beat) => beat.do === "work" && beat.as === "sleep")) want("headAsleep");
-    if (kind === "mender") want("ladder");
-    if (kind === "chaser") want("marble");
-    if (kind === "stallholder") want("stall");
-    if (kind === "stoker" && prop === "shovel") want("snow");
-    if (kind === "sitter") want("blanket");
-    if (kind === "elephant") want("string", "duckCart", "duck");
-    if (kind === "queuer" && hat === "hardHat") want("bigParcel");
-  }
-  for (const { kind, prop = KINDS[kind].prop } of ONLOOKERS[look] ?? []) want(...bodyOf(kind), ...(prop ? [prop] : []));
-  for (const chain of Object.values(chains)) want(...CHAIN_PARTS[chain], ...(chain === "ratString" ? [spills] : []));
-  want(...Object.values(left));
-  return parts;
+  const kinds = (POSTINGS[look] ?? []).flatMap(({ kind, prop = KINDS[kind].prop, extra, loop = KINDS[kind].loop }) => {
+    const held = [prop, extra, ...loop.map((beat) => (beat.do === "carry" ? beat.prop : null))].filter((one) => one != null);
+    return [...bodyOf(kind), ...held, ...held.flatMap(flameOf), ...(kind === "stallholder" ? (["stall"] as const) : [])];
+  });
+  return new Set(["contact", "puff", ...kinds, ...(ONLOOKERS[look] ? bodyOf("queuer") : [])]);
 }

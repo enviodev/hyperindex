@@ -55,22 +55,21 @@ interface Helper {
   answers: number;
 }
 /** He comes from behind, past the wagon, and gets hold of the first latch. */
-const RIG: Helper = { kind: "mender", at: [1.22, 3.3], from: [1.72, 0], answers: 0.7 };
+const RIG: Helper = { kind: "rig", at: [1.22, 3.3], from: [1.72, 0], answers: 0.7 };
 /** One from each of the rides before, who has met you. */
 const FRIENDS: readonly Helper[] = [
   { kind: "postie", at: [-1.22, 3.3], from: [-1.8, -0.5], answers: 0.5 },
   { kind: "stallholder", at: [1.62, 3.1], from: [1.8, -1], answers: 0.8 },
-  { kind: "stoker", at: [-1.62, 3.0], from: [-1.8, -1], answers: 1.1 },
+  { kind: "queuer", at: [-1.62, 3.0], from: [-1.8, -1], answers: 1.1 },
   { kind: "queuer", at: [1.42, 2.5], from: [1.8, -1.5], answers: 1.35 },
-  { kind: "porter", at: [-1.44, 2.4], from: [-1.8, -1.5], answers: 1.6 },
+  { kind: "queuer", at: [-1.44, 2.4], from: [-1.8, -1.5], answers: 1.6 },
 ];
-const CROWD_KINDS: readonly Kind[] = ["queuer", "sweeper", "lamplighter", "queuer", "stallholder", "queuer"];
 /** Behind the doors, on both sides of the line and on the line itself. */
 const CROWD: readonly Helper[] = Array.from({ length: 14 }, (_, i) => {
   const lane = [-1, 0, 1][i % 3]!;
   const row = Math.floor(i / 3);
   const ahead = 5.5 + row * 1.25 + (lane === 0 ? 0.7 : lane * 0.25);
-  return { kind: CROWD_KINDS[i % CROWD_KINDS.length]!, at: [lane === 0 ? (row % 2 ? 0.3 : -0.25) : lane * (1.3 + (row % 2) * 0.35), ahead], from: [lane * 1.42, ahead + 5], answers: 0.35 + i * 0.11 };
+  return { kind: "queuer", at: [lane === 0 ? (row % 2 ? 0.3 : -0.25) : lane * (1.3 + (row % 2) * 0.35), ahead], from: [lane * 1.42, ahead + 5], answers: 0.35 + i * 0.11 };
 });
 /** Where they stand once the wagon has its wheel. Nobody stays in its way. */
 const asideOf = ({ at: [x, ahead] }: Helper): readonly [x: number, ahead: number] => (Math.abs(x) < 0.9 ? [Math.sign(x) * 1.5, ahead] : [x, ahead]);

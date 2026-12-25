@@ -481,7 +481,7 @@ export class Troupe {
     // As much of it as there was before.
     const width = 1 / Math.sqrt(1 + now.stretch);
     posed(this.root, toy.x, toy.y + now.up * tall, toy.z, { tilt: now.tilt, turn: yaw, lean: now.lean, size: [tall * width, tall * (1 + now.stretch), tall * width] });
-    if (toy.perch === 0) this.addContact(toy.x, toy.z, (body === "elephant" ? 1.1 : body === "rat" ? 1.1 : 0.78) * tall * (1 - Math.min(0.5, now.up)));
+    if (toy.perch === 0) this.addContact(toy.x, toy.z, (body === "elephant" ? 1.1 : 0.78) * tall * (1 - Math.min(0.5, now.up)));
     if (body !== "peg") return this.add(body, this.root);
     this.add("body", this.root, looks.color);
 
@@ -492,7 +492,7 @@ export class Troupe {
     gaze.turn = approach(gaze.turn, cares * clamp(Math.atan2(Math.sin(away), Math.cos(away)), -2.2, 2.2), 9, dt);
     gaze.nod = approach(gaze.nod, cares * clamp(-Math.atan2(gazeAt.y - toy.y - tall * 0.7, Math.hypot(dx, dz)), -0.6, 0.7), 9, dt);
     this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: now.nod + gaze.nod, turn: gaze.turn, lean: now.tip }));
-    this.add("as" in beat && beat.as === "sleep" && toy.doing === "duty" && !toy.isMoving ? "headAsleep" : "head", this.head, looks.wood);
+    this.add("head", this.head, looks.wood);
     if (looks.hat) this.add(looks.hat, this.part.multiplyMatrices(this.head, posed(spare, 0, now.hatUp, now.hatUp * 0.7, { tilt: now.hatTilt })), looks.hatColor);
     if (toy.prop === "pole" && toy.isMoving) now.propTilt += POLE_LOWERED;
     if (toy.prop) this.drawProp(toy.prop, looks, toy.side);

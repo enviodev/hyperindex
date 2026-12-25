@@ -72,7 +72,7 @@ export class GreenDay extends Room {
     const { market, isStill } = this;
     const z = this.zAt(PEOPLE_AT);
     // As he was the day before.
-    if (since < TAKES_OFF.from) return hide(market, z - BEHIND, { trembles: isStill ? 0 : Math.sin(since * 8) * 0.022, opens: smoothstep(0, 0.35, since), cowers: 0.1 });
+    if (since < TAKES_OFF.from) return hide(market, z - BEHIND, { trembles: isStill ? 0 : Math.sin(since * 8) * 0.022, crouch: 1, opens: smoothstep(0, 0.35, since) });
     const off = smoothstep(0, 1, (since - TAKES_OFF.from) / TAKES_OFF.takes);
     const climbs = clamp((since - CLIMBS.from) / CLIMBS.takes, 0, 1);
     const up = smoothstep(0, 0.8, climbs);
@@ -92,7 +92,7 @@ export class GreenDay extends Room {
       nods: -0.12 * proud + bows * 0.5,
       arms: [arm, arm],
     }).clone();
-    const [from, over] = [BUCKET.tall * TOY_SIZE + 0.05, Math.sin(off * Math.PI)];
+    const [from, over] = [1.1, Math.sin(off * Math.PI)];
     market.bucket(posed(new THREE.Matrix4(), TOY_X, from * (1 - off) + over * 0.6, z - BEHIND * (1 - off), { size: TOY_SIZE }));
     const crowned = clamp((since - CROWNED.from) / CROWNED.takes, 0, 1);
     if (crowned > 0) market.crown(head, 0.02 + (1 - springs(crowned)) * 0.5, 1.15);

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
-import { posed } from "../../life/bodies.ts";
+import { HEAD_TALL, NECK, posed } from "../../life/bodies.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { A_BIT_RED, BUCKET, hasDripped, type Market, PEOPLE_AT, TOY_SIZE, TOY_X, turnedBy, WATERING } from "./market.ts";
 import { springs } from "./people.ts";
@@ -17,7 +17,7 @@ const HIDES = { from: 1.7, takes: 0.4 };
 /** Seconds: not before there is something to say it about. And where: a narrow window has no room at its sides, but above. */
 const SIGN = { from: 2.3, takes: 0.7, wide: [-1.7, 2.3], narrow: [-0.75, 2.72] } as const;
 /** Every so often he looks whether it is over. */
-const PEEKS = { from: 2.6, every: 3.2, takes: 1.6 };
+const PEEKS = { from: 3, every: 3.4, takes: 1.5 };
 /** For whoever wants no motion: a crack to look out of. */
 const STILL_PEEK = 0.8;
 
@@ -26,11 +26,17 @@ function peek(since: number): number {
   const part = since < PEEKS.from ? 0 : (since - PEEKS.from) % PEEKS.every;
   return smoothstep(0, 0.4, part) * (1 - smoothstep(PEEKS.takes - 0.15, PEEKS.takes, part));
 }
-/** Somebody under a bucket, who holds on to its rim. `opens` is how far it is up, and `cowers` how small he has made himself. */
-export function hide(market: Market, z: number, { trembles, opens, cowers }: { trembles: number; opens: number; cowers: number }): void {
-  const grips = { out: 2.2 + opens * 0.35, fore: 0.25 };
-  const head = market.toy({ x: TOY_X, z, turn: -0.15, lean: trembles, stretch: -cowers, nods: -opens * 0.12, arms: [grips, grips] });
-  market.bucket(posed(new THREE.Matrix4(), 0, -0.02 + opens * 0.2, -opens * 0.07, { tilt: -opens * 0.32 }).premultiply(head));
+/**
+ * Somebody under a bucket. `crouch` is how small he has made himself, from 0 to 1, when only his feet are to be seen, and
+ * `opens` how far he has got up again to look out from under it.
+ */
+export function hide(market: Market, z: number, { trembles, crouch, opens }: { trembles: number; crouch: number; opens: number }): void {
+  const small = 1 - 0.36 * crouch * (1 - 0.9 * opens);
+  const holds = { out: 0.4 + opens * 1.9 };
+  market.toy({ x: TOY_X, z, turn: -0.15, lean: trembles, stretch: small - 1, arms: [holds, holds] });
+  // It stands on his head, however low that is.
+  const rim = small * (NECK + HEAD_TALL) - BUCKET.tall + 0.02 + opens * 0.25;
+  market.bucket(posed(new THREE.Matrix4(), TOY_X, rim * TOY_SIZE, z - opens * 0.12, { turn: -0.15, tilt: -opens * 0.34, lean: trembles, size: TOY_SIZE }));
 }
 
 /** The day when everything is red: the walls, the lamps, the duck. One of them hides under his bucket, and the other has a plant to water. */
@@ -91,10 +97,10 @@ export class RedDay extends Room {
   private layToy(since: number): void {
     const { market } = this;
     const z = this.zAt(PEOPLE_AT);
-    if (since >= HIDES.from + HIDES.takes) {
-      const lands = 1 - smoothstep(0, 0.35, since - HIDES.from - HIDES.takes);
+    const hidden = since - HIDES.from - HIDES.takes;
+    if (hidden >= 0) {
       const opens = (this.isStill ? STILL_PEEK : peek(since)) * (1 - this.startled);
-      return hide(market, z, { trembles: this.isStill ? 0 : Math.sin(since * 8) * 0.022, opens, cowers: 0.1 + lands * 0.12 + this.startled * 0.12 });
+      return hide(market, z, { trembles: this.isStill ? 0 : Math.sin(since * 8) * 0.03, crouch: smoothstep(0, 0.25, hidden) * (1 + this.startled * 0.15), opens });
     }
     const looks = smoothstep(LOOKS.from, LOOKS.from + 0.35, since) * (1 - smoothstep(LOOKS.to - 0.15, LOOKS.to, since));
     const jumps = Math.sin(clamp((since - JUMPS.from) / JUMPS.takes, 0, 1) * Math.PI);

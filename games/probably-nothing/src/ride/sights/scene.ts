@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { type BodyId, posed } from "../../life/bodies.ts";
-import { hallsLight } from "./glow.ts";
+import { scrapGlows } from "./glow.ts";
 import { colors, type Person } from "../rooms/people.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
 
@@ -85,7 +85,7 @@ class Scene<Parts extends Record<string, THREE.Object3D>> extends Sight {
   }
   override dispose(): void {
     super.dispose();
-    hallsLight.scrap(this.group);
+    scrapGlows(this.group);
   }
 }
 /** A moment of the story: what is in it, and how it moves. */

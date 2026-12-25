@@ -1,14 +1,12 @@
-import { DogOnACoin } from "./dog-on-a-coin.ts";
+import { firstLine } from "./first-line.ts";
 import { HomeComputer } from "./home-computer.ts";
 import type { SightList } from "./list.ts";
-import { SleepingCoin } from "./sleeping-coin.ts";
+import { twoPizzas } from "./two-pizzas.ts";
 
 export const genesis: SightList = {
   sights: [
-    { hall: 3, side: 1, load: SleepingCoin.load },
-    { hall: 14, side: 1, load: HomeComputer.load },
-    { hall: 20, side: -1, load: HomeComputer.loadWithMiner },
-    { hall: 26, side: -1, load: DogOnACoin.load },
-    { hall: 32, side: -1, load: HomeComputer.load },
+    { hall: 3, side: 1, x: 2.05, turn: 0.22, load: twoPizzas },
+    { hall: 5, side: -1, load: HomeComputer.loadWithMiner },
+    { hall: 7, side: 1, x: 2.05, turn: 0.3, load: firstLine },
   ],
 };
