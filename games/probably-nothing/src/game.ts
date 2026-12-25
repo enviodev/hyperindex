@@ -961,6 +961,7 @@ export async function boot({ sound, ...wayIn }: WayIn): Promise<string> {
   const backend = await Backend.connect();
   const game = new Game({ gfx, input: new Input(canvas), audio, cueCard, voices, talk: new Talk(voices), backend, together: new Together({ ridden: lastRidden(save.data) }), save, environment }, wayIn);
   Object.assign(window, { game });
+  if (import.meta.env.MODE === "whole") (await import("../test/whole/probe.ts")).openProbe(game, game.shared());
   requestAnimationFrame(game.frame);
   return game.start();
 }

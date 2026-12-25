@@ -110,6 +110,32 @@ A level is a range of blocks. `server/level.ts` turns it into halls and the thin
 
 `pnpm dev` plays straight from source. `pnpm test` is fast and needs no network.
 
+## The job of a ride
+
+Every ride stops once, at a toy for a two-year-old. It is understood from its shape, done in 5 to 20 seconds and can't be failed, and what is done with it is what the ride is about.
+
+| Ride | Toy | What it shows |
+| --- | --- | --- |
+| genesis | Shape sorter | Only what fits gets in, and nobody gets it out again |
+| dao | Marble tower | A machine does what its rules say: one ball, paid three times |
+| kitties | Scales | When it's full, whoever pays most goes first |
+| defi | Hammer bench | The fewer lemons are left, the more each one costs |
+| jpegs | Stamp | Anybody can have the picture. The gold label is yours |
+| peg | Knob puzzle | A promise needs something real behind it |
+| merge | Magnet train | They changed the engine while it moved |
+| halt | Pull-along duck | The shop had the duck. All he had was the string |
+| weekend | Roly-poly coin | The dollars were there on Monday |
+| letters | Bead maze | Everybody sees it pass, and only the right door opens |
+| head | Jack-in-the-box | Read it all once, and every answer is ready |
+| locks | Latch board | With nobody in charge, you ask everybody |
+| morning | The square hole, once more | The next box is empty until somebody does something |
+
+- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it, and after 44 seconds the wagon rolls on.
+- A job is a file in `src/play/jobs`, and nearly all of them are one machine on a tray (`tray-job.ts`). The machines are in `src/play/machines`. Each has `open`, `next`, `finish` and mostly `applaud`, and draws nothing that isn't in the project's own shapes. Only people and animals have faces.
+- Wrong goes are part of it. The round block really is tried in the square hole, and the peg people watch (`jury.ts`). Nothing that somebody does ends it or takes anything away.
+- Every word is in `src/story/job-lines.ts`: at most 12 on the slip. With a `certificate`, everybody claps and it says GENIUS. peg, halt and weekend have none, and `isQuiet`: people lost money there.
+- `src/play/hands.ts` is the hand. A piece is dragged, or tapped, and then goes to its first socket by itself. `snapsWithin` pulls in what is held close enough.
+
 ## The odd one out
 
 Every ride has one thing in it that doesn't match the rest, with a riddle about it on the wagon: `ODD_ONES` in `src/ride/odd-one.ts` says where it is, `src/story/odd-lines.ts` what is said about it, and `src/cabin/odd-drawings.ts` draws it. All of them happened, and `test/odd-one.test.ts` finds them in the recordings. When a ride is recorded again, that test says which one has to be chosen again. Choose by hand: strangers wrote these.

@@ -24,8 +24,8 @@ export interface CertificateWords {
   /** After "can", in as many words as anybody would need. */
   can: string;
 }
-/** In the middle, where nobody can miss it, and how much of the picture one more of them takes. The larger, the lower: whoever claps stands above it. */
-const AWARDED = { wide: new THREE.Vector3(-0.02, 1.52, -0.86), narrow: new THREE.Vector3(0, 1.5, -0.86), tilt: -0.1, first: 1.35, grows: 0.06, sinks: 0.02 };
+/** In the middle, where nobody can miss it, and how much of the picture one more of them takes. The larger, the lower: whoever claps stands above it. Nearer than the duck, or she would stick out of it. */
+const AWARDED = { wide: new THREE.Vector3(-0.02, 1.55, -0.66), narrow: new THREE.Vector3(0, 1.53, -0.66), tilt: -0.1, first: 1.16, grows: 0.052, sinks: 0.014 };
 /** On the aerial of the radio, facing the driver, and further in where the picture is narrow. */
 const PEGGED = {
   wide: { usual: new THREE.Vector3(-0.45, 1.225, -0.8), clearOfWhistle: new THREE.Vector3(-0.325, 1.235, -0.8) },
