@@ -74,6 +74,7 @@ const slow = createEffect(
   { name: "slow", input: S.number, output: S.number, rateLimit: false, cache: false },
   async ({ input }) => {
     seen.mostCallsOpen = Math.max(seen.mostCallsOpen, ++callsOpen);
+    // Real time: a slow request, for the front to wait long enough.
     await new Promise((resolve) => setTimeout(resolve, 400));
     callsOpen--;
     return input;
