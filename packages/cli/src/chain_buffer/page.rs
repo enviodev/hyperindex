@@ -10,7 +10,8 @@ use crate::js_number::u64_to_js;
 use super::Ecosystem;
 use super::decoded::DecodedEvents;
 use super::merge::{HashMismatch, first_hash_mismatch};
-use super::tables::table::{Chunk, Table, block_of_key};
+use super::tables::svm::push_skipped_slot;
+use super::tables::table::{Chunk, Table, block_of_key, make_key};
 
 pub(crate) struct PageData {
     pub(crate) ecosystem: Ecosystem,
@@ -22,10 +23,6 @@ pub(crate) struct PageData {
     pub(crate) registering_blocks: Vec<u64>,
     /// The lowest block this response reported two hashes for.
     pub(crate) conflict: Option<HashMismatch>,
-    /// SVM: half-open ranges where a slot with no block here was skipped by the
-    /// chain, ascending: the cursor fully processed them, or a block's parent
-    /// is before them.
-    pub(crate) covered: Vec<(u64, u64)>,
 }
 
 impl PageData {
@@ -39,7 +36,6 @@ impl PageData {
             decoded: DecodedEvents::default(),
             registering_blocks: Vec::new(),
             conflict: None,
-            covered: Vec::new(),
         }
     }
 
@@ -94,6 +90,18 @@ impl PageData {
         self.blocks.merge_table(&incoming);
     }
 
+    /// SVM: of the slots `read`, adds those that hold no block here, which the
+    /// chain skipped.
+    pub(crate) fn add_skipped_slots(&mut self, read: impl IntoIterator<Item = u64>) {
+        let mut rows = self.blocks.builder();
+        for slot in read {
+            if self.blocks.find(make_key(slot, 0), 0).is_none() {
+                push_skipped_slot(&mut rows, slot);
+            }
+        }
+        self.blocks.merge(rows.finish());
+    }
+
     fn record_conflict(&mut self, conflict: HashMismatch) {
         match &self.conflict {
             Some(kept) if kept.block_number <= conflict.block_number => {}
@@ -105,28 +113,6 @@ impl PageData {
         self.registering_blocks.extend(blocks);
         self.registering_blocks.sort_unstable();
         self.registering_blocks.dedup();
-    }
-
-    pub(crate) fn add_covered(&mut self, from: u64, to_exclusive: u64) {
-        if from >= to_exclusive {
-            return;
-        }
-        self.covered.push((from, to_exclusive));
-        self.covered.sort_unstable();
-        let mut merged: Vec<(u64, u64)> = Vec::new();
-        for (from, to) in self.covered.drain(..) {
-            match merged.last_mut() {
-                Some(last) if last.1 >= from => last.1 = last.1.max(to),
-                _ => merged.push((from, to)),
-            }
-        }
-        self.covered = merged;
-    }
-
-    fn is_covered(&self, block_number: u64) -> bool {
-        self.covered
-            .iter()
-            .any(|(from, to)| *from <= block_number && block_number < *to)
     }
 
     /// Appends another response's page.
@@ -143,9 +129,6 @@ impl PageData {
         self.add_block_table(blocks);
         self.decoded.merge(&other.decoded);
         self.add_registering_blocks(other.registering_blocks);
-        for (from, to) in other.covered {
-            self.add_covered(from, to);
-        }
     }
 
     pub(crate) fn first_row_block_number(&self) -> Option<u64> {
@@ -204,8 +187,8 @@ impl Page {
         self.data.lock().conflict.clone()
     }
 
-    /// The requested blocks this response holds no hash for. On SVM a slot
-    /// the cursor covered without a block was skipped, and counts as held.
+    /// The requested blocks this response says nothing of. A slot it saw the
+    /// chain skip counts as held.
     pub(crate) fn missing_hashes(&self, block_numbers: Vec<i64>) -> Vec<i64> {
         let data = self.data.lock();
         block_numbers
@@ -214,8 +197,10 @@ impl Page {
                 let Ok(block) = u64::try_from(*number) else {
                     return true;
                 };
-                data.hash(block).is_none()
-                    && !(data.ecosystem == Ecosystem::Svm && data.is_covered(block))
+                data.blocks
+                    .find(make_key(block, 0), 0)
+                    .and_then(|row| data.ecosystem.seen_block(&row))
+                    .is_none()
             })
             .collect()
     }

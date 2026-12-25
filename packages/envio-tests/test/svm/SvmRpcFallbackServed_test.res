@@ -332,7 +332,7 @@ describe("A Solana chain whose HyperSync is unreachable", () => {
     )
   })
 
-  let itFollows = (name, ~from, ~to_) =>
+  let itFollows = (name, ~from, ~to_, ~restarts=false) =>
     Async.it(name, async t =>
       await following->Scenario.run(
         ~yamlSources=true,
@@ -342,6 +342,7 @@ describe("A Solana chain whose HyperSync is unreachable", () => {
           reportedHead := Some(14)
           chain := beforeStart->Array.concat(from)
           let before = await indexer->indexedAt("14")
+          let indexer = restarts ? await indexer.restart() : indexer
           reportedHead := None
           chain := beforeStart->Array.concat(to_)
           let after = await indexer->indexedAt("15")
@@ -366,9 +367,16 @@ describe("A Solana chain whose HyperSync is unreachable", () => {
     ~from=slots,
     ~to_=upTo13->Array.concat([next]),
   )
+  let emptyAt14 = upTo13->Array.concat([(15, "9EqeJmPEV1CE3aEXKrYaCiHbYz8ENWJT5nqdLGEqAe1H")])
   itFollows(
     "reads a slot again that got a block after its page showed it skipped",
-    ~from=upTo13->Array.concat([(15, "9EqeJmPEV1CE3aEXKrYaCiHbYz8ENWJT5nqdLGEqAe1H")]),
+    ~from=emptyAt14,
     ~to_=upTo13->Array.concat([replacement, next]),
+  )
+  itFollows(
+    "reads a slot again that got a block while the indexer restarted",
+    ~from=emptyAt14,
+    ~to_=upTo13->Array.concat([replacement, next]),
+    ~restarts=true,
   )
 })

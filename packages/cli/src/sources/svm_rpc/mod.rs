@@ -28,7 +28,9 @@ use crate::sources::failure::{ClientError, SourceFailure, backoff, block_u32};
 use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
 use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
-use crate::sources::svm_page::{ItemsQuery, ItemsResponse, add_parent_links, build_page};
+use crate::sources::svm_page::{
+    ItemsQuery, ItemsResponse, add_skipped_slots_and_parent, build_page,
+};
 use block::{BlockRows, TransactionQuery};
 use shared_blocks::{Detail, SharedBlocks};
 
@@ -107,9 +109,6 @@ struct LinkedBlocks {
     blocks: Vec<Arc<BlockRows>>,
     /// Exclusive. Every slot before it has its block here or was skipped.
     read_until: u64,
-    /// The block after the range, when it is what shows that the chain skipped
-    /// the last slots.
-    block_after: Option<Arc<BlockRows>>,
 }
 
 impl LinkedBlocks {
@@ -119,7 +118,6 @@ impl LinkedBlocks {
             head,
             blocks: Vec::new(),
             read_until: from_slot,
-            block_after: None,
         }
     }
 
@@ -262,9 +260,7 @@ impl SvmRpcClient {
         if let Some(&slot) = after.first()
             && let Some(next) = self.blocks.read(slot, Detail::Header).await?
         {
-            self.check_link_or_forget_blocks(linked, &next)?;
-            linked.block_after = Some(next);
-            return Ok(());
+            return self.check_link_or_forget_blocks(linked, &next);
         }
         Err(SourceFailure::BehindHead {
             block_number: block_u32(linked.read_until),
@@ -285,7 +281,7 @@ impl SvmRpcClient {
                     .map_err(|error| backoff(format!("{error:#}")))?;
             }
             page.add_blocks(rows.finish());
-            page.add_covered(linked.from_slot, linked.read_until);
+            page.add_skipped_slots(linked.from_slot..linked.read_until);
         }
         Ok(Page::from_data(page))
     }
@@ -399,13 +395,6 @@ impl SvmRpcClient {
                 }
             }
         }
-        // Kept with the page, so a fork that gave one of the last slots a block
-        // shows as another hash here.
-        if block_query.read_every_block
-            && let Some(next) = &linked.block_after
-        {
-            response.blocks.push(next.block.clone());
-        }
         let handler_slots = block_query
             .selection
             .blocks_run_on(from_slot..linked.read_until);
@@ -419,7 +408,11 @@ impl SvmRpcClient {
             )
         })?;
         if block_query.read_every_block {
-            add_parent_links(&mut page, &response.blocks)?;
+            add_skipped_slots_and_parent(
+                &mut page,
+                &response.blocks,
+                from_slot..linked.read_until,
+            )?;
         }
         answer(block_query.fetched_until(linked.read_until), page).map(Ok)
     }

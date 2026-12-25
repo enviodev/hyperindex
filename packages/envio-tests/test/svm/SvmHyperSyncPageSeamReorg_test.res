@@ -18,8 +18,8 @@ let server: ref<option<MockHyperSyncServer.t>> = ref(None)
 Async.beforeAll(async () => server := Some(MockHyperSyncServer.make(~port)))
 Async.afterAll(async () => server.contents->Option.forEach(MockHyperSyncServer.close))
 
-/// Serves a chain of these slots, each built on the one before it.
-let serve = slots => {
+/// Serves a chain of these slots up to `head`, each built on the one before it.
+let serve = (slots, ~head) => {
   let server = server.contents->Option.getOrThrow
   server->MockHyperSyncServer.serveSvmBlocks(
     slots->Array.mapWithIndex(((slot, blockhash), index) => {
@@ -38,7 +38,6 @@ let serve = slots => {
       )
     }),
   )
-  let (head, _) = slots->Array.at(-1)->Option.getOrThrow
   server->MockHyperSyncServer.setHeight(head)
 }
 
@@ -59,45 +58,50 @@ chains:
       ~schema=`
 type SlotSeen {
   id: ID!
-  hash: String
+  hash: String!
 }
 `,
       ~handlers=`
 import { indexer } from "envio";
 
 indexer.onSlot({ name: "seen", fields: { block: ["hash"] } }, async ({ slot, block, context }) => {
-  context.SlotSeen.set({ id: String(slot), hash: block?.hash });
+  context.SlotSeen.set({ id: String(slot), hash: block ? block.hash : "skipped" });
 });
 `,
     ),
 )
 
-type slotSeen = {id: string, hash?: string}
+type slotSeen = {id: string, hash: string}
 
-type stored = array<(string, option<string>)>
+type stored = array<(string, string)>
 type outcome = {before: stored, after: stored, reorgs: array<dict<JSON.t>>}
 
-/// What is stored once the chain's first page was read and once it went on as
-/// `continued`, and the reorgs logged on the way.
-let indexAcross = async (~indexer: IndexerRunner.t, ~continued) => {
-  let stored = async () => {
+let headOf = slots => {
+  let (head, _) = slots->Array.at(-1)->Option.getOrThrow
+  head
+}
+
+/// What is stored once `first` was read up to slot 14 and once the chain went
+/// on as `continued`, and the reorgs logged on the way.
+let indexAcross = async (~indexer: IndexerRunner.t, ~first, ~continued, ~restarts) => {
+  let stored = async (indexer: IndexerRunner.t) => {
     let rows: array<slotSeen> = await indexer.query("SlotSeen")
     rows
-    ->Array.map(({id, ?hash}) => (id, hash))
+    ->Array.map(({id, hash}) => (id, hash))
     ->Array.toSorted(((a, _), (b, _)) => String.compare(a, b))
   }
-  let storedUpToHeadOf = async slots => {
-    let (head, _) = slots->Array.at(-1)->Option.getOrThrow
+  let storedUpTo = async (indexer: IndexerRunner.t, slot) => {
     await Scenario.waitUntilAsync(async () => {
       await indexer.advanceTime(500)
-      (await stored())->Array.some(((id, _)) => id === head->Int.toString)
-    }, ~message=`slot ${head->Int.toString} to be stored`)
-    await stored()
+      (await stored(indexer))->Array.some(((id, _)) => id === slot->Int.toString)
+    }, ~message=`slot ${slot->Int.toString} to be stored`)
+    await stored(indexer)
   }
-  serve(chain)
-  let before = await storedUpToHeadOf(chain)
-  serve(continued)
-  let after = await storedUpToHeadOf(continued)
+  serve(first, ~head=14)
+  let before = await indexer->storedUpTo(14)
+  let indexer = restarts ? await indexer.restart() : indexer
+  serve(continued, ~head=headOf(continued))
+  let after = await indexer->storedUpTo(headOf(continued))
   let reorgs = indexer.allLogsAsJson()->Array.filterMap(line =>
     switch line->Dict.get("msg") {
     | Some(JSON.String(msg)) if msg->String.startsWith("Blockchain reorg detected") =>
@@ -112,34 +116,36 @@ let indexAcross = async (~indexer: IndexerRunner.t, ~continued) => {
   {before, after, reorgs}
 }
 
-/// Every slot from the start to the last of `slots`, one without a hash when
-/// the chain skipped it.
-let rowsOf = slots => {
-  let (last, _) = slots->Array.at(-1)->Option.getOrThrow
-  Array.fromInitializer(~length=last - 9, index => {
+/// Every slot from the start to `head`, "skipped" where a handler gets no block.
+let rowsOf = (slots, ~head) =>
+  Array.fromInitializer(~length=head - 9, index => {
     let slot = 10 + index
     (
       slot->Int.toString,
-      slots->Array.find(((produced, _)) => produced === slot)->Option.map(((_, hash)) => hash),
+      slots
+      ->Array.find(((produced, _)) => produced === slot)
+      ->Option.mapOr("skipped", ((_, hash)) => hash),
     )
   })
-}
 
-let itIndexes = (name, ~continued, ~reorgs) =>
+let itIndexes = (name, ~first=chain, ~continued, ~restarts=false, ~reorgs) =>
   Async.it(name, async t =>
     await scenario->Scenario.run(~yamlSources=true, async (~indexer, ~source as _) =>
-      t.expect(await indexAcross(~indexer, ~continued)).toEqual({
-        before: rowsOf(chain),
-        after: rowsOf(continued),
+      t.expect(await indexAcross(~indexer, ~first, ~continued, ~restarts)).toEqual({
+        before: rowsOf(first, ~head=14),
+        after: rowsOf(continued, ~head=headOf(continued)),
         reorgs,
       })
     )
   )
 
-let reorgOfSlot14 = (~receivedBlockHash) =>
+let reorgOfSlot14 = (
+  ~indexedBlockHash=JSON.String("Aar2pvoLwXtJ6hG8E3Wk9Ln5rSgUY7EfamTTAzu4RBFR"),
+  ~receivedBlockHash,
+) =>
   dict{
     "blockNumber": JSON.Number(14.),
-    "indexedBlockHash": JSON.String("Aar2pvoLwXtJ6hG8E3Wk9Ln5rSgUY7EfamTTAzu4RBFR"),
+    "indexedBlockHash": indexedBlockHash,
     "receivedBlockHash": receivedBlockHash,
   }
 
@@ -154,6 +160,31 @@ describe("The last slot of a Solana HyperSync page", () => {
     "is rolled back when the chain skipped it before the next page",
     ~continued=commonSlots->Array.concat([next]),
     ~reorgs=[reorgOfSlot14(~receivedBlockHash=JSON.Null)],
+  )
+  let filled = commonSlots->Array.concat([(14, replacement), next])
+  let reorgOfEmptySlot14 = reorgOfSlot14(
+    ~indexedBlockHash=JSON.Null,
+    ~receivedBlockHash=JSON.String(replacement),
+  )
+  itIndexes(
+    "is read again when it was empty and got a block before the next page",
+    ~first=commonSlots,
+    ~continued=filled,
+    ~reorgs=[reorgOfEmptySlot14],
+  )
+  itIndexes(
+    "is read again when it was empty and got a block while the indexer restarted",
+    ~first=commonSlots,
+    ~continued=filled,
+    ~restarts=true,
+    ~reorgs=[reorgOfEmptySlot14],
+  )
+  itIndexes(
+    "stays empty when the chain went on without it while the indexer restarted",
+    ~first=commonSlots,
+    ~continued=commonSlots->Array.concat([next]),
+    ~restarts=true,
+    ~reorgs=[],
   )
   itIndexes(
     "stays when the chain skipped only slots after it",

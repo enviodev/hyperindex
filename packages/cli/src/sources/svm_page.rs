@@ -3,6 +3,7 @@
 //! into them too and both sources build a page the same way.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use anyhow::Result;
 use hypersync_client_solana::simple_types as simple;
@@ -216,17 +217,27 @@ pub(crate) fn build_page(
     Ok(page)
 }
 
-/// What the page's blocks say of the chain through the parents they name: the
-/// slots skipped before each, and the block the first was built on, which an
-/// earlier page read. They show a fork the chain left between two pages.
-/// HyperSync's rollback guard can't: it describes the server's recent slots,
-/// whatever range was asked for.
-pub(crate) fn add_parent_links(page: &mut PageData, blocks: &[simple::Block]) -> Result<()> {
+/// Adds what `blocks`, read over all of `read`, show of the chain: the slots
+/// skipped before each, up to its parent, and after the last. Each page's first
+/// block was built on the last one read before it, so that parent is added too:
+/// a fork the chain left between two pages shows as another block there, or as
+/// a block in a slot read as skipped. HyperSync's rollback guard can't show it:
+/// it describes the server's recent slots, whatever range was asked for.
+pub(crate) fn add_skipped_slots_and_parent(
+    page: &mut PageData,
+    blocks: &[simple::Block],
+    read: Range<u64>,
+) -> Result<()> {
+    let mut skipped = Vec::new();
+    let mut after_last_block = read.start;
     for block in blocks {
         let slot = types::required(block.slot, "block.slot")?;
         let parent_slot = types::required(block.parent_slot, "block.parent_slot")?;
-        page.add_covered(parent_slot + 1, slot);
+        skipped.extend(parent_slot + 1..slot);
+        after_last_block = after_last_block.max(slot + 1);
     }
+    skipped.extend(after_last_block..read.end);
+    page.add_skipped_slots(skipped);
     if let Some(first) = blocks.iter().min_by_key(|block| block.slot)
         // The chain's first block names itself as its parent.
         && first.parent_slot != first.slot
@@ -244,4 +255,151 @@ pub(crate) fn add_parent_links(page: &mut PageData, blocks: &[simple::Block]) ->
         page.add_blocks(rows.finish());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+    use crate::address_store::test_support::svm_store;
+    use crate::chain_buffer::page::Page;
+    use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, RegistrationsInput};
+
+    /// The first slot read. The block below it is on every fork.
+    const START: u64 = 10;
+
+    /// By slot from `START - 1`: the number of the block there, unique to it,
+    /// or none where the chain skipped the slot.
+    type Chain = Vec<Option<u64>>;
+
+    fn at(chain: &Chain, slot: u64) -> Option<u64> {
+        chain[usize::try_from(slot + 1 - START).unwrap()]
+    }
+
+    fn block_hash(number: u64) -> [u8; 32] {
+        let mut hash = [7; 32];
+        hash[..8].copy_from_slice(&number.to_le_bytes());
+        hash
+    }
+
+    /// The page a source makes of slots `read`.
+    fn page_of(chain: &Chain, read: Range<u64>) -> Page {
+        let blocks: Vec<simple::Block> = read
+            .clone()
+            .filter_map(|slot| {
+                let number = at(chain, slot)?;
+                let parent_slot = (START - 1..slot)
+                    .rev()
+                    .find(|slot| at(chain, *slot).is_some())?;
+                Some(simple::Block {
+                    slot: Some(slot),
+                    blockhash: Some(block_hash(number).into()),
+                    parent_slot: Some(parent_slot),
+                    parent_blockhash: at(chain, parent_slot)
+                        .map(|number| block_hash(number).into()),
+                    ..Default::default()
+                })
+            })
+            .collect();
+        let mut page = PageData::new(Ecosystem::Svm);
+        let mut rows = page.blocks.builder();
+        for block in &blocks {
+            push_block(&mut rows, block, None).unwrap();
+        }
+        page.add_blocks(rows.finish());
+        add_skipped_slots_and_parent(&mut page, &blocks, read).unwrap();
+        Page::from_data(page)
+    }
+
+    fn buffer() -> ChainBuffer {
+        ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: RegistrationsInput::Svm { programs: vec![] },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+                dispatch: Default::default(),
+            },
+            &svm_store(&[]),
+        )
+        .unwrap()
+    }
+
+    proptest! {
+        /// Between any two pages the chain may leave for a fork from any slot
+        /// on, with other blocks and other skipped slots. A page with a block
+        /// merges only onto what the chain still holds: what was read before it
+        /// is then the chain's, skipped slots included.
+        #[test]
+        fn a_page_merges_only_onto_the_chain_its_first_block_was_built_on(
+            steps in prop::collection::vec(
+                (
+                    prop::option::weighted(0.4, 0u64..12),
+                    prop::collection::vec(prop::bool::weighted(0.6), 40),
+                    1u64..5,
+                ),
+                1..12,
+            ),
+        ) {
+            let mut next_number = 1;
+            let mut chain: Chain = vec![Some(0)];
+            chain.resize_with(41, || {
+                next_number += 1;
+                Some(next_number)
+            });
+            let buffer = buffer();
+            // What was read of each slot from `START` on.
+            let mut read: Chain = Vec::new();
+            for (fork_depth, has_block, page_slots) in steps {
+                let next_slot = START + read.len() as u64;
+                if let Some(depth) = fork_depth {
+                    let from = next_slot.saturating_sub(depth).max(START);
+                    for slot in from..START + 40 {
+                        next_number += 1;
+                        let index = usize::try_from(slot + 1 - START).unwrap();
+                        chain[index] = has_block[index - 1].then_some(next_number);
+                    }
+                }
+                let end = (next_slot + page_slots).min(START + 40);
+                let range = next_slot..end;
+                let merged = buffer.merge_page(&page_of(&chain, range.clone()), 0, false);
+                match merged.mismatch {
+                    None => {
+                        read.extend(range.clone().map(|slot| at(&chain, slot)));
+                        if range.into_iter().any(|slot| at(&chain, slot).is_some()) {
+                            prop_assert_eq!(&read[..], &chain[1..=read.len()]);
+                        }
+                    }
+                    Some(mismatch) => {
+                        let slot = u64::try_from(mismatch.block_number).unwrap();
+                        prop_assert!(slot < next_slot);
+                        prop_assert_ne!(
+                            read.get(usize::try_from(slot.saturating_sub(START)).unwrap()),
+                            Some(&at(&chain, slot))
+                        );
+                        // The rollback, as the engine finds how deep it goes.
+                        let scanned = buffer
+                            .get_block_hashes(0, mismatch.block_number)
+                            .block_numbers;
+                        let kept = buffer
+                            .find_latest_block_with_matching_hash(
+                                &page_of(&chain, START..slot),
+                                scanned,
+                            )
+                            .map_or(START - 1, |block| u64::try_from(block).unwrap());
+                        read.truncate(usize::try_from(kept + 1 - START).unwrap());
+                        buffer.remove_blocks_in_block_range(
+                            i64::try_from(kept + 1).unwrap(),
+                            i64::MAX,
+                        );
+                    }
+                }
+            }
+        }
+    }
 }

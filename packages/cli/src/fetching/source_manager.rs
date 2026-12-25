@@ -319,7 +319,7 @@ fn validate_response_page(
         Some(conflict) => Some(Inconsistency {
             method,
             block_number: Some(conflict.block_number),
-            stored_hash: Some(conflict.stored_hash),
+            stored_hash: conflict.stored_hash,
             received_hash: conflict.received_hash,
             missing_block_numbers: Vec::new(),
         }),
