@@ -60,6 +60,8 @@ docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=testing -e POSTGRES_DB=envio-dev
 
 Adding `?recorded` to the address plays without the server, for one tab.
 
+`?day=2021-05-12` opens on a short ride through eight blocks of that day, from about noon UTC. Any day since 30 July 2015 works, on any host: they are in `public/data/days`, a file a month. A day outside the tape gets the one next to it, and is told so. The terminal has it too, under "Any day at all". The preview that a messenger shows for such a link doesn't name the day, because it comes from a page that is the same for all of them. The text that is sent along does.
+
 ## Take an indexer home
 
 What you build on the terminal is an ordinary HyperIndex project in `indexers/<id>`. Copy it out of the game and it is yours:
@@ -137,6 +139,7 @@ Only after changing something. The results are committed.
 | `pnpm record:indexers [id...]` | A question changed. `dyor` records the listed contracts that have no recording yet | A token and Postgres |
 | `pnpm record:pieces [piece...]` | A piece in `shared/pieces.ts` changed. `reorg` is the toy chain, `new-choirs` the new look-ups | A token and Postgres |
 | `pnpm record:tapes [id...]` | One of the small indexers changed | A token and Postgres |
+| `pnpm record:days` | Days have passed since the last time. It only asks for the ones that `.cache/days` hasn't got, slowly: all of them take two hours. `--pack` writes the files again without asking. Keep a copy of `.cache/days`: it isn't in git, and `public/data/days` can only be made again from all of it | A token |
 | `pnpm record:dolls` | Never, probably | A token |
 | `pnpm record:voices <model> <voices>` | A line changed, or an answer somebody says out loud | Python, ffmpeg and the two files that `scripts/record-voices.py` names |
 | `pnpm draw:cards [address]` | A card, its words or its drawing changed. Draws the pictures that links show | `pnpm dev` in another window, and Chrome or `BROWSER` |

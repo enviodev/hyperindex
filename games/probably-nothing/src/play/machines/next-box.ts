@@ -256,7 +256,7 @@ async function tableOf(): Promise<THREE.Group> {
   bench.add("wood", put(lathed(0.018, 0.018, 1.25, 12, 0.004), FRONT.x, TOP + 0.6, -0.4));
 
   const { x, high, radius } = STOOL;
-  bench.add("paint", put(lathed(radius, radius - 0.02, 0.07, 40, 0.02), x, high, 0.04), PAINT.red, 0.8);
+  bench.add("paint", put(lathed(radius, radius - 0.02, 0.07, 40, 0.02), x, high, 0.04), PAINT.blue, 0.8);
   for (let i = 0; i < 3; i++) bench.add("wood", put(lathed(0.03, 0.035, high, 14, 0.004), x + Math.cos(i * 2.1) * 0.26, high / 2 - 0.02, 0.04 + Math.sin(i * 2.1) * 0.26));
   return bench.glue();
 }

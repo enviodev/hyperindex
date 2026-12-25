@@ -22,7 +22,7 @@ import { line } from "./world/line.ts";
 import { clamp } from "./engine/math.ts";
 import { FONTS } from "./engine/text.ts";
 import { Voices } from "./engine/voices.ts";
-import { Ride } from "./ride/ride.ts";
+import { Ride, type Trip } from "./ride/ride.ts";
 import { Save } from "./save.ts";
 import type { Place, Services } from "./services.ts";
 import { grownUpWord, PAGES, type PageId } from "./story/pages.ts";
@@ -36,11 +36,14 @@ import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
 import type { RideId } from "./together/lamp-list.ts";
+import { type AnyDay, dayFrom, dressOf, famousRide, loadCalendar, loadDay, moveAddress, nearestOnTape, signsFor } from "./together/any-day.ts";
+import { DayEnding } from "./together/any-day-ending.ts";
+import { DAY_LINES, DAY_WAY, farewellFor, linesFor, notesFor } from "./together/any-day-lines.ts";
 import { Together } from "./together/together.ts";
 
 /** Where the player goes from the cabin. */
 type Touched = (id: ThingId, breathing?: Parameters<Cabin["suggest"]>[0]) => Promise<void>;
-type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean };
+type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean; /** A short line of its own: one day. */ trip?: Trip & { ending: DayEnding; after: RideId | null } };
 /** Seconds between two goes at a place that couldn't be fetched. */
 const TRY_AGAIN_IN = 4;
 /** Seconds that the head stays with a card that has only just been hung up. */
@@ -199,6 +202,10 @@ class Game {
     const { together, save } = this.services;
     const { showing } = save.data;
     if (showing) return { go: "down", ...showing };
+    const day = dayFrom(location.search);
+    const trip = day && (await this.dayTrip(day, true));
+    if (trip) return { go: "ride", destination: trip };
+    if (day) this.welcome = DAY_LINES.lost;
     const visit = await together.firstVisit(save.data.completed);
     if (visit) return { go: "ride", destination: this.visitTo(visit) };
     const fork = together.arrivedFrom && FORKS[together.arrivedFrom];
@@ -286,6 +293,26 @@ class Game {
     }
     return { go: "back", way: back };
   }
+  /** Eight halls of one day, or of the one next to it if it isn't on the tape. Null if the tape can't be fetched. `isSent`: it came with a friend's link. */
+  private async dayTrip(asked: string, isSent = false): Promise<Destination | null> {
+    const { together, save } = this.services;
+    let found: AnyDay | null = null;
+    let { day, miss }: ReturnType<typeof nearestOnTape> = { day: asked, miss: null };
+    try {
+      ({ day, miss } = nearestOnTape(asked, await loadCalendar()));
+      found = await loadDay(day);
+    } catch (error) {
+      console.warn("That day didn't load.", error);
+    }
+    if (!found) return null;
+    const { level } = found;
+    const ride = famousRide(day);
+    const ending = new DayEnding({ date: signsFor(day), isFamous: ride !== null, isSomebodyElses: isSent, farewell: farewellFor(day, isSent), send: () => together.sendDay(day) });
+    const teaches = isSent && !save.started;
+    const lesson = teaches ? STORY.genesis.ride[0]!.lines[0]! : null;
+    const chapter: Chapter = { id: "dyor", number: 99, title: signsFor(day).join(" "), era: "", chainId: 1, fromBlock: level.blocks[0]!.number, blocks: level.blocks.length, seedWords: [], question: null };
+    return { chapter, level: Promise.resolve(level), look: "day", isVisit: true, trip: { ...dressOf(day), lines: linesFor(found, { miss, lesson }), notes: notesFor(found), way: DAY_WAY, ending, after: ride, teaches } };
+  }
   private visitTo({ ride, hall }: Visit): Destination {
     const chapter = CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!;
     return { chapter, level: this.services.backend.level(chapter.id), look: ride, fromHall: hall, isVisit: true };
@@ -354,9 +381,14 @@ class Game {
     together.mine = this.marked;
     void voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, pages: this.pages, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: next?.question && !this.isReady(next) ? next : null, pages: this.pages, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, score: this.marked }, {
         leave: () => {},
         ride: (chapter) => to(chapter),
+        rideDay: async (day) => {
+          const destination = await this.dayTrip(day);
+          if (destination) leave({ go: "ride", destination });
+          return destination !== null;
+        },
         rideResearch: (found, run) => leave({ go: "ride", destination: this.research(found, run) }),
         erase: () => {
           save.reset();
@@ -400,6 +432,7 @@ class Game {
         });
       });
     cabin.onTouch = (id) => {
+      if (id === "toy") return cabin.holdToy();
       const waiting = wanted.get(id);
       if (waiting) return waiting();
       // Whoever is speaking speaks out of these two.
@@ -523,7 +556,8 @@ class Game {
     }
     cabin.console.chapter = this.isReady(next) ? null : next;
     if (this.isReady(next)) cabin.unlocked = true;
-    cabin.suggest(cabin.unlocked ? "door" : "terminal");
+    cabin.isAsked = !cabin.unlocked;
+    cabin.suggest(cabin.unlocked ? "door" : "toy");
     if (beside) cabin.lookAt(beside);
     return this.leaving(destination);
   }
@@ -565,14 +599,19 @@ class Game {
     }
     audio.confirm();
     if (!save.data.answered.includes(chapter.id)) save.data.answered.push(chapter.id);
+    const { mode, answer: found, block, startBlock, elapsed } = run.progress;
+    if (mode !== "recorded") save.data.found = { ...save.data.found, [chapter.id]: { answer: found, blocks: block - startBlock + 1, milliseconds: elapsed } };
     save.write();
     const lines = story.right.map((line) => fill(line, answer));
     if (this.place !== cabin) {
       this.lateAnswer = lines;
       return;
     }
+    cabin.finishToy(run);
     await talk.say(lines);
     if (this.place !== cabin) return;
+    cabin.putToyDown();
+    cabin.suggest(null);
     cabin.console.chapter = null;
     cabin.unlocked = true;
     audio.clunk(0.7);
@@ -600,7 +639,7 @@ class Game {
     return { chapter, level: Promise.resolve(found.level), look: "dyor" };
   }
 
-  private async ride({ chapter, level, look, fromHall, isVisit = false }: Destination): Promise<Next> {
+  private async ride({ chapter, level, look, fromHall, isVisit = false, trip }: Destination): Promise<Next> {
     const { save, talk, together } = this.services;
     let source: LevelData;
     try {
@@ -610,7 +649,7 @@ class Game {
       source = await (await fetch(`./data/level-${chapter.id}.json`)).json();
     }
     if (look === "morning") source = { ...source, blocks: source.blocks.slice(-20) };
-    const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look));
+    const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, trip));
     if (fromHall) ride.skipTo(fromHall);
     const waiting = [...this.takeWelcome(), ...this.lateAnswer.splice(0)];
     if (waiting.length) void talk.say(waiting);
@@ -632,6 +671,18 @@ class Game {
     if (!isVisit && look === chapter.id && chapter.id !== "dyor" && !data.completed.includes(chapter.id)) data.completed.push(chapter.id);
     if (chapter.id !== "dyor") together.finished({ ride: look as RideId, byHand: this.earned.has(chapter.id), answered: chapter.question !== null && look !== "morning" && data.answered.includes(chapter.id), block: source.blocks.at(-1)! });
     save.write();
+    if (trip) {
+      const { next } = trip.ending;
+      moveAddress(next.to === "another day" ? next.day : null);
+      if (trip.after && next.to === "whole ride") return { go: "ride", destination: this.visitTo({ ride: trip.after, hall: 0 }) };
+      if (next.to === "another day") {
+        const destination = await this.dayTrip(next.day);
+        if (destination) return { go: "ride", destination };
+        this.welcome = DAY_LINES.lost;
+      }
+      // Somebody who followed a link hasn't been let in yet.
+      return save.started ? HOME : { go: "in" };
+    }
     return look === "morning" && data.finished && !isVisit ? { go: "down", card: "stayed-up", back: { to: "room", beside: null } } : HOME;
   }
 

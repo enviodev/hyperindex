@@ -1,14 +1,14 @@
 import type { ChapterId, EventOption } from "../../shared/chapters.ts";
 import { chapterOfPiece, PIECES, type PieceFact, type PieceId, type PieceRow } from "../../shared/pieces.ts";
-import type { DaoDolls, RecordedReorg, RecordedRun } from "../../shared/recording.ts";
+import type { DaoDolls, Frame, RecordedReorg, RecordedRun } from "../../shared/recording.ts";
 import { averageSpeed, Speedometer } from "../../shared/speed.ts";
 import type { Access, Delivery, IndexerProgress, IndexerSpec, LevelBlock, LevelData, ReorgEvent } from "../../shared/types.ts";
 import { projectToTakeHome } from "./take-home.ts";
 import { zip } from "./zip.ts";
 
 const SLOT_MILLISECONDS = 12_000;
-/** Most runs are over in a second or two. A recording is played slowly enough to see it happen. */
-const SHORTEST_REPLAY_MILLISECONDS = { plain: 4000, withPiece: 10_000 };
+/** Most runs are over in a second or two. A recording is played slowly enough to see it happen, and never so slowly that somebody small walks off. */
+const REPLAY_MILLISECONDS = { plain: { shortest: 4000, longest: 7000 }, withPiece: { shortest: 10_000, longest: Infinity } };
 
 export interface Research {
   name: string;
@@ -424,12 +424,13 @@ export class Backend {
   /** Plays a recording into a run, from its beginning. */
   private play(run: IndexerRun, recording: RecordedRun, lostLine?: string): void {
     const { spec } = run;
-    const { frames, rows, chains, deliveries = [], log, startBlock, endBlock } = recording;
-    const last = frames.at(-1)!;
+    const { rows, chains, deliveries = [], log, startBlock, endBlock } = recording;
+    const last = recording.frames.at(-1)!;
     const isFinite = last[4] === "done";
-    const shortest = SHORTEST_REPLAY_MILLISECONDS[spec.piece ? "withPiece" : "plain"];
+    const frames = isFinite && !spec.piece && !chains ? evenly(recording.frames, startBlock) : recording.frames;
+    const { shortest, longest } = REPLAY_MILLISECONDS[spec.piece ? "withPiece" : "plain"];
     /** Real milliseconds for each one played. */
-    const pace = isFinite ? Math.min(1, last[0] / shortest) : 1;
+    const pace = isFinite ? last[0] / Math.min(longest, Math.max(shortest, last[0])) : 1;
     const speedometer = new Speedometer();
     let eventsPerSecond = 0;
     let index = -1;
@@ -490,6 +491,27 @@ export class Backend {
     if (found) return found;
     return getJson<Research>(`./api/dyor?chain=${chainId}&address=${encodeURIComponent(address)}`);
   }
+}
+
+/** The most of a replay that goes by with nothing new, before it is filled in. */
+const LONGEST_GAP = 1 / 40;
+/**
+ * Many runs were over before they had been looked at twice: a recording of those is one long wait, and then all of it at
+ * once. What came between two looks is spread evenly over the time between them, from the start. The totals stay as they were.
+ */
+function evenly(frames: Frame[], startBlock: number): Frame[] {
+  const end = frames.at(-1)!;
+  let from: Frame = [0, 0, startBlock, "0", "indexing"];
+  return frames.filter((frame) => frame[1] > 0 || frame === end).flatMap((to) => {
+    const steps = Math.max(1, Math.ceil((to[0] - from[0]) / end[0] / LONGEST_GAP));
+    const [elapsed, events, block, answer] = from;
+    from = to;
+    const filled = Array.from({ length: steps - 1 }, (_, i): Frame => {
+      const share = (i + 1) / steps;
+      return [elapsed + (to[0] - elapsed) * share, Math.floor(events + (to[1] - events) * share), Math.floor(block + (to[2] - block) * share), String(BigInt(answer) + ((BigInt(to[3]) - BigInt(answer)) * BigInt(i + 1)) / BigInt(steps)), "indexing"];
+    });
+    return [...filled, to];
+  });
 }
 
 async function getJson<T>(url: string): Promise<T> {

@@ -99,6 +99,8 @@ class Whistle implements Job {
   /** Seconds since the wheel came off, and then since each call. A call may come before the last one has been answered. */
   private readonly since: number[] = [];
   private hasLeft = false;
+  /** Among whoever has come, where their lamps are. */
+  private readonly between = new THREE.Vector3();
 
   async load(ride: Ride): Promise<void> {
     this.ride = ride;
@@ -141,6 +143,7 @@ class Whistle implements Job {
     this.addLights(0);
     for (let i = 0; i < HALLS_LIT; i++) this.lightHall(i);
     this.hasLeft = true;
+    ride.charge = 1;
     ride.damage.putOn();
   }
   private stand(call: number, i: number): void {
@@ -218,8 +221,9 @@ class Whistle implements Job {
       ride.hands.pointOf(this.whistle, onWhistle.position).add(TO_THE_SIDE);
       lamps.color.set(COLORS.lamp);
       const nonce = this.actors[1]![0]!.at;
-      const between = calls <= 1 ? new THREE.Vector3(nonce.x + 0.15, 0.62, nonce.z + 0.75) : new THREE.Vector3(0, 1.5, STOP_AT - 5.4);
-      lamps.position.lerp(between, calls === 0 ? 1 : 1 - Math.exp(-4 * dt));
+      if (calls <= 1) this.between.set(nonce.x + 0.15, 0.62, nonce.z + 0.75);
+      else this.between.set(0, 1.5, STOP_AT - 5.4);
+      lamps.position.lerp(this.between, calls === 0 ? 1 : 1 - Math.exp(-4 * dt));
     }
     dim(onWhistle, isHere && calls < CALLS ? GLOW.whistle : 0, 3);
     dim(lamps, !isHere || calls === 0 ? 0 : calls === CALLS ? GLOW.many : GLOW.few * calls, 2.2);

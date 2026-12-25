@@ -1,6 +1,7 @@
 import { CHAPTERS, type ChapterId, specFor } from "../../shared/chapters.ts";
 import { generateIndexer } from "../../shared/generate.ts";
 import type { RecordedRun } from "../../shared/recording.ts";
+import type { Found, SaveData } from "../save.ts";
 import { formatAnswer } from "../story/lines.ts";
 
 /** What the answer to each question is a number of. */
@@ -31,6 +32,8 @@ export interface Built {
   /** How many blocks they covered, and how long that took them. */
   blocks: number;
   seconds: number;
+  /** Some of the time was taken when it was recorded, on another machine. */
+  isRecorded: boolean;
   /** The whole handler of one of them, or of the first that could have been. */
   code: string[];
 }
@@ -46,23 +49,28 @@ function broken(line: string): string[] {
   return call && fields && end ? [call, `${indent}  ${fields},`, `${indent}${end}`] : [line];
 }
 
-/** `runs` are the recorded ones: every machine that can be built has one, and it says how long it really took. */
-export function whatTheyBuilt({ answered, indexers }: { answered: readonly string[]; indexers: number }, runs: Readonly<Record<string, RecordedRun>>): Built {
+/** Their own runs where there are any, and the recorded `runs` for the rest: every machine that can be built has one. */
+export function whatTheyBuilt({ answered, found, indexers }: Pick<SaveData, "answered" | "found" | "indexers">, runs: Readonly<Record<string, RecordedRun>>): Built {
   const machines = CHAPTERS.flatMap((chapter) => {
     if (!chapter.question || !answered.includes(chapter.id)) return [];
     const spec = specFor(chapter, chapter.question.answer);
     const run = runs[spec.id];
     // One that follows the head never ends, so what counts is when it had caught up.
     const caughtUp = run?.frames.find(([, , , , status]) => status === "done" || status === "realtime");
-    return run && caughtUp ? [{ chapter, spec, run, caughtUp }] : [];
+    if (!run || !caughtUp) return [];
+    const [milliseconds, , block, answer] = caughtUp;
+    const own = found[chapter.id];
+    const best: Found = own ?? { answer, blocks: block - run.startBlock + 1, milliseconds };
+    return [{ chapter, spec, best, isRecorded: !own }];
   });
   const shown = [...machines.map(({ spec }) => spec), ...CHAPTERS.flatMap((chapter) => (chapter.question ? [specFor(chapter, chapter.question.answer)] : []))].find(({ measure }) => measure.kind === "count")!;
   return {
     count: machines.length,
     extra: Math.max(0, indexers - machines.length),
-    counted: machines.toSorted((a, b) => FUNNIEST.indexOf(a.chapter.id) - FUNNIEST.indexOf(b.chapter.id)).map(({ chapter, spec, caughtUp: [, , , answer] }) => ({ answer: formatAnswer(answer, spec.measure.kind === "sum" ? spec.measure.decimals : 0), what: COUNTED[chapter.id]! })),
-    blocks: machines.reduce((sum, { run, caughtUp: [, , block] }) => sum + block - run.startBlock + 1, 0),
-    seconds: Math.ceil(machines.reduce((sum, { caughtUp: [elapsed] }) => sum + elapsed, 0) / 1000),
+    counted: machines.toSorted((a, b) => FUNNIEST.indexOf(a.chapter.id) - FUNNIEST.indexOf(b.chapter.id)).map(({ chapter, spec, best }) => ({ answer: formatAnswer(best.answer, spec.measure.kind === "sum" ? spec.measure.decimals : 0), what: COUNTED[chapter.id]! })),
+    blocks: machines.reduce((sum, { best }) => sum + best.blocks, 0),
+    seconds: Math.ceil(machines.reduce((sum, { best }) => sum + best.milliseconds, 0) / 1000),
+    isRecorded: machines.some(({ isRecorded }) => isRecorded),
     code: generateIndexer(shown)["src/handlers/handlers.ts"].trimEnd().split("\n").slice(2).flatMap(broken),
   };
 }

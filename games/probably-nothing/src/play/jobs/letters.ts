@@ -34,7 +34,7 @@ class Letters extends TrayJob<LetterStreet> {
   private shineOnDoor(): void {
     const [, porch] = this.ride.borrowedLights;
     porch.color.set("#ffb65a");
-    porch.intensity = this.machine.glow * 0.3;
+    porch.intensity = this.machine.glow * 0.17;
     this.machine.group.localToWorld(this.machine.lightAt(porch.position));
   }
 }

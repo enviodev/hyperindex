@@ -21,9 +21,11 @@ const code = [
 
 it("the poster at the end says what this player's own indexers found, and how long that really took", () => {
   expect([
-    whatTheyBuilt({ answered: ["dao", "defi", "weekend"], indexers: 4 }, runs),
+    whatTheyBuilt({ answered: ["dao", "defi", "weekend"], found: {}, indexers: 4 }, runs),
     // Somebody who came by a link.
-    whatTheyBuilt({ answered: [], indexers: 0 }, runs),
+    whatTheyBuilt({ answered: [], found: {}, indexers: 0 }, runs),
+    // Somebody whose indexer read the chain itself, a little later than ours.
+    whatTheyBuilt({ answered: ["head"], found: { head: { answer: "20000000000000000", blocks: 100, milliseconds: 1500 } }, indexers: 1 }, runs),
   ]).toEqual([
     {
       count: 3,
@@ -32,8 +34,10 @@ it("the poster at the end says what this player's own indexers found, and how lo
       counted: [{ answer: "16", what: "times a yam changed its mind" }, { answer: "5,550", what: "votes, in a club with no boss" }, { answer: "1,388,364,922", what: "dollars through one small door" }],
       blocks: 561_799,
       seconds: 3,
+      isRecorded: true,
       code,
     },
-    { count: 0, extra: 0, counted: [], blocks: 0, seconds: 0, code },
+    { count: 0, extra: 0, counted: [], blocks: 0, seconds: 0, isRecorded: false, code },
+    { count: 1, extra: 0, counted: [{ answer: "20,000,000,000", what: "dollars on the move" }], blocks: 100, seconds: 2, isRecorded: false, code },
   ]);
 });

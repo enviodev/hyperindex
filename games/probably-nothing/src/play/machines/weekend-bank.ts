@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { approach, smoothstep } from "../../engine/math.ts";
+import { approach, clamp, smoothstep } from "../../engine/math.ts";
 import { FONTS, type TextLine } from "../../engine/text.ts";
 import { board, cutOut, Label, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Grip } from "../hands.ts";
@@ -90,6 +90,7 @@ export class WeekendBank extends Machine {
   private readonly rooms: THREE.Object3D[];
   private readonly clerk: THREE.Object3D;
   private readonly saver: THREE.Object3D;
+  private readonly coin: THREE.Object3D;
   private readonly slice: THREE.Object3D;
   private readonly paper: Label;
   private readonly price: Label;
@@ -134,8 +135,7 @@ export class WeekendBank extends Machine {
     this.rooms = [parts.saturday, parts.sunday, parts.monday];
     this.clerk = parts.clerk;
     this.group.add(hatch.group, parts.footing);
-    parts.coin.position.copy(COIN.at);
-    this.group.add(parts.coin);
+    this.coin = this.moving(parts.coin, ...COIN.at.toArray());
     this.slice = this.moving(parts.slice, ...SLICE_LIES.at.toArray());
     this.slice.quaternion.copy(SLICE_LIES.turn);
     this.saver = this.moving(parts.saver, ...SAVER.toArray());
@@ -217,7 +217,11 @@ export class WeekendBank extends Machine {
     cord.scale.y = CORD.from - grip!.object.position.y - 0.05;
     this.rose = approach(this.rose, this.daysSeen === DAYS.length ? 1 : 0, 5, dt);
     this.clerk.position.set(-0.05, 0.02 + 0.13 * this.rose, -0.25);
-    this.saver.position.y = this.daysSeen === DAYS.length ? Math.abs(Math.sin(smoothstep(MONDAY.whole, MONDAY.whole + 0.8, this.since) * Math.PI * 2)) * 0.05 : 0;
+    const isMonday = this.daysSeen === DAYS.length;
+    this.saver.position.y = isMonday ? Math.abs(Math.sin(smoothstep(MONDAY.whole, MONDAY.whole + 0.8, this.since) * Math.PI * 2)) * 0.05 : 0;
+    // It snaps together, so it swells for a moment.
+    const swell = isMonday ? 1 + 0.18 * Math.sin(clamp((this.since - MONDAY.whole) / 0.4, 0, 1) * Math.PI) : 1;
+    for (const part of [this.coin, this.slice]) part.scale.setScalar(swell);
   }
   private passTime(at: (moment: number) => boolean): void {
     const { hatch, daysSeen } = this;

@@ -50,6 +50,25 @@ it("plays a run slowly enough to watch, and still says how long it really took",
   });
 });
 
+it("plays a long run faster than it was, and still says how long it really took", async () => {
+  const chapter = chapterById("kitties")!;
+  const run = await backend.deploy(specFor(chapter, { contract: 1, event: 0, measure: 1 }));
+  await vi.advanceTimersByTimeAsync(7600);
+  const { status, answer, elapsed } = run.progress;
+  expect({ status, answer, tookLonger: elapsed > 10_000 }).toEqual({ status: "done", answer: "37322", tookLonger: true });
+});
+
+it("moves all through a run that was over in one look", async () => {
+  const run = await backend.deploy(machine("dao"));
+  const seen: [events: number, block: number, answer: string, status: string][] = [];
+  for (const milliseconds of [0, 1000, 1000, 2100]) {
+    await vi.advanceTimersByTimeAsync(milliseconds);
+    const { events, block, answer, status } = run.progress;
+    seen.push([events, block, answer, status]);
+  }
+  expect(seen).toEqual([[0, 1428757, "0", "starting"], [1248, 1539286, "1248", "indexing"], [2775, 1674378, "2775", "indexing"], [5550, 1920000, "5550", "done"]]);
+});
+
 it("has rows for every chapter with a piece, and the player's own once there are some", async () => {
   const found = await Promise.all(CHAPTERS.map(async ({ id }) => [id, (await backend.lastRows(id))?.source ?? null]));
   expect(Object.fromEntries(found)).toEqual(Object.fromEntries(CHAPTERS.map(({ id }) => [id, PIECES[id] ? "recorded" : null])));

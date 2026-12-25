@@ -45,7 +45,7 @@ const NOTICES = [
 /** 19,537,182 is "19.5 million". */
 export const roughly = (count: number): string => (count >= 1e6 ? `${(Math.floor(count / 1e5) / 10).toLocaleString("en-US")} million` : count.toLocaleString("en-US"));
 
-export function drawSigns({ count, extra, counted, blocks, seconds, code }: Built): THREE.MeshStandardMaterial {
+export function drawSigns({ count, extra, counted, blocks, seconds, isRecorded, code }: Built): THREE.MeshStandardMaterial {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = SIZE;
   const context = canvas.getContext("2d")!;
@@ -85,7 +85,7 @@ export function drawSigns({ count, extra, counted, blocks, seconds, code }: Buil
     const others = count - shown.length;
     if (others > 0) write(`and ${others} more${extra ? `, and ${extra} for practice` : ""}.`, left, y - 8, 44);
     write(`${roughly(blocks)} blocks looked through`, left, y + 82, 66, { room, color: RED });
-    write(`in ${seconds} ${seconds === 1 ? "second" : "seconds"}. Timed when we recorded it.`, left, y + 144, 56, { room });
+    write(`in ${seconds} ${seconds === 1 ? "second" : "seconds"}.${isRecorded ? " Timed when we recorded it." : ""}`, left, y + 144, 56, { room });
   } else {
     write("Most of one fits on this board.", left, 560, 62, { room, color: GREEN });
     write("You can stop the wagon and build one", left, 660, 50, { room });

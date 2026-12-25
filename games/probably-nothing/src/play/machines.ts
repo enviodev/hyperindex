@@ -1,4 +1,3 @@
-export { Clasp } from "./machines/clasp.ts";
 export { DuckShop } from "./machines/duck-shop.ts";
 export { HamsterEngine } from "./machines/hamster-engine.ts";
 export { LetterStreet } from "./machines/letter-street.ts";

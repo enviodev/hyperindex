@@ -6,6 +6,8 @@ import type { Grip } from "../play/hands.ts";
 import type { Line } from "../story/script.ts";
 import { SLIPS, TOGETHER } from "../story/together-lines.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
+import { linkToDay } from "./any-day.ts";
+import { textWithDay } from "./any-day-lines.ts";
 import { Companions, type Railway } from "./companions.ts";
 import { encodeCard, newPartyId, readFragment, type Fragment } from "./lamp-code.ts";
 import { KEEPSAKES, keepsakeFrom, type RideId, RIDES } from "./lamp-list.ts";
@@ -126,6 +128,10 @@ export class Together {
   cardLink(card: CardId): string {
     const code = encodeCard({ card, lamp: { ...this.lamps.own, hands: 1 }, score: this.mine?.score ?? 0, cards: this.mine?.cards ?? 0 });
     return this.hasCardPages ? `${this.address.replace(/\/$/, "")}/${card}#card=${code}` : `${this.address}#card=${code}`;
+  }
+  /** One day of the chain, to somebody whose day it was. */
+  sendDay(day: string): Promise<Outcome> {
+    return shareLink({ url: linkToDay(this.address, day), text: textWithDay(day) });
   }
   /** As somebody would write it down: what is at the foot of a card. */
   get addressToRead(): string {

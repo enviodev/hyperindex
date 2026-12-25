@@ -128,6 +128,10 @@ export class DuckShop extends Machine {
   get isGiven(): boolean {
     return this.since !== null;
   }
+  /** The blind has come down in front of him. */
+  get isShut(): boolean {
+    return this.isGiven && this.hatch.isShut;
+  }
   /** Shut, and he has his ticket back. */
   finish(): void {
     this.since = VISIT.over;

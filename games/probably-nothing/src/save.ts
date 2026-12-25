@@ -6,11 +6,25 @@ import { RIDES } from "./together/lamp-list.ts";
 
 const KEY = "probably-nothing-2";
 
+/** A right answer, and what it took to get it. */
+export interface Found {
+  /** A decimal string, because it may be a BigInt. */
+  answer: string;
+  blocks: number;
+  milliseconds: number;
+}
+const isFound = (value: unknown): value is Found => {
+  const { answer, blocks, milliseconds } = (value ?? {}) as Record<string, unknown>;
+  return typeof answer === "string" && /^-?\d+$/.test(answer) && Number.isInteger(blocks) && Number.isFinite(milliseconds);
+};
+
 export interface SaveData {
   /** Chapters ridden to the end, in order. */
   completed: string[];
   /** Chapters whose question has the right indexer on it. */
   answered: string[];
+  /** What the player's own runs found, by chapter. A recorded run isn't theirs. */
+  found: Partial<Record<string, Found>>;
   /** Scenes in the cabin that have been played. */
   heard: string[];
   read: number;
@@ -43,7 +57,7 @@ export interface SaveData {
 }
 
 const EMPTY: SaveData = {
-  completed: [], answered: [], heard: [],
+  completed: [], answered: [], found: {}, heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false, music: 0.7, effects: 0.8, voices: 0.9, cueCard: true, quality: null,
   catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], hasAsked: false, showing: null, noticed: null,
@@ -60,6 +74,7 @@ const isWayBack = (value: unknown): value is WayBack => {
 };
 /** What a field has to look like, where it is more than being of the same kind as in an empty save. */
 const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
+  found: (value) => typeof value === "object" && value !== null && Object.values(value).every(isFound),
   quality: (value) => value === null || value === "low" || value === "medium" || value === "high",
   noticed: (value) => value === null || isNoticed(value),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
@@ -132,7 +147,7 @@ export class Save {
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, noticed: null });
+    Object.assign(this.data, { completed: [], answered: [], found: {}, heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, noticed: null });
     this.write();
   }
   /** They have been in the room. A card alone says only that a friend's link was opened. */

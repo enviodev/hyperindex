@@ -1,4 +1,5 @@
 import { BACK_UP, FELL, FIRST_CARD, ON_THE_STRING, TEMPTED } from "./collapse-lines.ts";
+import { DAY_LINES } from "../together/any-day-lines.ts";
 import { TOGETHER } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
@@ -70,6 +71,7 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const [id, { line }] of Object.entries(ENVELOPES)) add(id, line);
   for (const [id, { slip, said }] of Object.entries<JobWords>(JOB_LINES)) for (const line of [["gm9", slip.what] satisfies Line, ...(said ? [said] : [])]) add(id.split("-")[0]!, line);
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
+  for (const line of linesIn(Object.values(DAY_LINES))) add("day", line);
   add("genesis", DUCK_LANDS);
   add("locks", BUN_IS_BACK);
   // These can come up in any ride.

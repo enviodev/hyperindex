@@ -9,6 +9,8 @@ import type { Quality } from "../engine/gfx.ts";
 import type { Services } from "../services.ts";
 import { formatAnswer } from "../story/lines.ts";
 import { TERMINAL_WORDS } from "../story/notes.ts";
+import { DAY_PAGE, loadCalendar } from "../together/any-day.ts";
+import { DayPicker } from "../together/any-day-picker.ts";
 import { sayRow } from "./rows.ts";
 import { byWagon } from "./by-wagon.ts";
 import { clearScreen, PHOSPHOR, PHOSPHOR_DIM, wrap, write, type Screen } from "../world/screen.ts";
@@ -29,13 +31,15 @@ interface Button {
   height: number;
   press: () => void;
 }
-type Page = "menu" | "build" | "running" | "piece" | "pencil" | "timetable" | "lookup" | "settings" | "erase" | "phrase" | "wall";
+type Page = "menu" | "build" | "running" | "piece" | "pencil" | "timetable" | "lookup" | "day" | "settings" | "erase" | "phrase" | "wall";
 /** What the console can bring about. */
 export interface ConsoleEvents {
   /** The right question got the right indexer, or didn't. */
   answered?(chapter: Chapter, run: IndexerRun, isRight: boolean, picks: Picks): void;
   ride?(chapter: Chapter): void;
   rideResearch?(found: Research, run: IndexerRun): void;
+  /** False if that day couldn't be fetched. */
+  rideDay?(day: string): Promise<boolean>;
   leave(): void;
   goHome?(): void;
   erase?(): void;
@@ -64,6 +68,8 @@ export class Console {
   private picks: Partial<Picks> = {};
   private run: IndexerRun | null = null;
   private runIsRight = false;
+  /** The toy is still counting this one, and nobody likes to be told the end. */
+  private secret: IndexerRun | null = null;
   /** How long the same blocks take by wagon, once the run has its answer. */
   private comparison: string | null = null;
   /** The picks of the run on show. */
@@ -74,6 +80,8 @@ export class Console {
   private address = "";
   private found: Research | null = null;
   private busy = false;
+  /** The calendar, once it is known where the tape ends. */
+  private picker: DayPicker | null = null;
   private drawIn = 0;
   private time = 0;
   private y = 0;
@@ -93,6 +101,7 @@ export class Console {
     this.drawIn = 0;
     if (page === "build") this.picks = {};
     if (page === "lookup") this.found = null;
+    if (page === "day") void this.openCalendar();
     if (page === "pencil") this.watchTower();
   }
   /** One step back, and out from the first page. */
@@ -102,7 +111,8 @@ export class Console {
       else if (this.picks.event !== undefined) delete this.picks.event;
       else delete this.picks.contract;
       this.drawIn = 0;
-    } else if (this.page === "menu" || this.page === "phrase" || this.page === "wall" || (this.page === "settings" && this.events.goHome) || (this.page === "running" && this.runIsRight) || this.page === "piece") this.events.leave();
+    } else if (this.page === "day" && this.picker?.back()) this.drawIn = 0;
+    else if (this.page === "menu" || this.page === "phrase" || this.page === "wall" || ((this.page === "settings" || this.page === "day") && this.events.goHome) || (this.page === "running" && this.runIsRight) || this.page === "piece") this.events.leave();
     else if (this.page === "running") this.open("build");
     else this.open("menu");
   }
@@ -137,7 +147,11 @@ export class Console {
     this.drawIn = 0;
   }
   key(event: KeyboardEvent): void {
-    if (this.page === "lookup" && !this.found) {
+    if (this.page === "day") {
+      if (!this.picker?.key(event.key)) return;
+      this.services.audio.key();
+      this.drawIn = 0;
+    } else if (this.page === "lookup" && !this.found) {
       if (event.key === "Backspace") this.address = this.address.slice(0, -1);
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return void navigator.clipboard?.readText().then((text) => this.paste(text), () => {});
       else if (event.key === "Enter") return void this.lookUp(1, this.address);
@@ -241,7 +255,10 @@ export class Console {
       this.button(context, "Timetable", () => this.open("timetable"), { hint: "Ride any line again" });
       this.button(context, "Why is it in pencil?", () => this.open("pencil"), { hint: "Watch a small chain change its mind" });
     }
-    this.button(context, "Look up any contract", () => this.open("lookup"), { hint: "Do your own research" });
+    // Side by side, or a long question would push the last of them off the glass.
+    const half = { y: this.y, width: (RIGHT - LEFT - 10) / 2 };
+    this.button(context, DAY_PAGE.menu, () => this.open("day"), { ...half, hint: DAY_PAGE.hint });
+    this.button(context, "Look up a contract", () => this.open("lookup"), { ...half, x: LEFT + half.width + 10, hint: "Do your own research" });
     this.button(context, "SETTINGS", () => this.open("settings"), { y: HEIGHT - 104, x: RIGHT - 330, width: 330, numbered: false, dim: true });
     this.footer(context, "ESC  STEP BACK");
   }
@@ -327,6 +344,23 @@ export class Console {
     }
   }
 
+  /** Shows a run that the wooden toy started. */
+  follow(run: IndexerRun, picks: Picks): void {
+    const { answer } = this.chapter!.question!;
+    this.run = run;
+    this.ran = picks;
+    this.secret = run;
+    this.runIsRight = picks.contract === answer.contract && picks.event === answer.event && picks.measure === answer.measure;
+    this.comparison = null;
+    this.page = "running";
+    run.whenSettled((settled) => {
+      if (settled === this.run) this.comparison = byWagon(settled);
+    });
+  }
+  /** The toy has counted to the end, so the number may be seen here too. */
+  tellToo(): void {
+    this.secret = null;
+  }
   private runningPage(context: CanvasRenderingContext2D): void {
     const { run } = this;
     if (!run) return this.open("menu");
@@ -340,15 +374,17 @@ export class Console {
     context.fillStyle = PHOSPHOR;
     context.fillRect(LEFT + 5, this.y - 7, (RIGHT - LEFT - 10) * share, 18);
     this.y += 58;
-    write(context, `${progress.events.toLocaleString("en-US")} receipts read`, LEFT, this.y, 28, PHOSPHOR);
+    const isSecret = run === this.secret && progress.status !== "failed";
+    write(context, isSecret ? "The toy is counting them" : `${progress.events.toLocaleString("en-US")} receipts read`, LEFT, this.y, 28, PHOSPHOR);
     context.textAlign = "right";
-    write(context, `${(progress.elapsed / 1000).toFixed(1)} s, ${Math.round(progress.eventsPerSecond).toLocaleString("en-US")} a second`, RIGHT, this.y, 28, PHOSPHOR);
+    write(context, `${(progress.elapsed / 1000).toFixed(1)} s${isSecret ? "" : `, ${Math.round(progress.eventsPerSecond).toLocaleString("en-US")} a second`}`, RIGHT, this.y, 28, PHOSPHOR);
     context.textAlign = "left";
     this.y += 46;
     for (const line of progress.log.slice(-6)) {
       write(context, line, LEFT, this.y, 18, PHOSPHOR_DIM, 500, RIGHT - LEFT);
       this.y += 24;
     }
+    if (isSecret) return;
     this.y = 440;
     const decimals = spec.measure.kind === "sum" ? spec.measure.decimals : 0;
     const settled = run.settled && progress.status !== "failed";
@@ -483,6 +519,60 @@ export class Console {
       else write(context, "NOT YET", LEFT + column * 456 + 18, y + 50, 26, "#4a3115");
     }
     this.footer(context);
+  }
+
+  private async openCalendar(): Promise<void> {
+    this.picker = null;
+    try {
+      const { to } = await loadCalendar();
+      this.picker = new DayPicker({ last: to, hasKeys: !this.services.input.usesTouch, onChosen: (day) => void this.goToDay(day) });
+    } catch {
+      this.problem = DAY_PAGE.stuck;
+    }
+    this.drawIn = 0;
+  }
+  private async goToDay(day: string): Promise<void> {
+    if (this.busy) return;
+    this.busy = true;
+    const isThere = await this.events.rideDay?.(day);
+    this.busy = false;
+    if (isThere === false) this.problem = DAY_PAGE.stuck;
+    this.drawIn = 0;
+  }
+  private dayPage(context: CanvasRenderingContext2D): void {
+    const { picker } = this;
+    this.title(context, DAY_PAGE.title, picker?.soFar ?? "");
+    if (picker) {
+      this.text(context, picker.question, 26, BRIGHT);
+      const { cells, columns } = picker;
+      const gap = 10;
+      const width = (RIGHT - LEFT - gap * (columns - 1)) / columns;
+      const top = this.y;
+      const rows = cells.at(-1)!.row + 1;
+      // As tall as there is room for: on a phone the glass is no wider than a hand.
+      const step = Math.min(120, (HEIGHT - 150 - top) / rows);
+      for (const { label, press, column, row } of cells) {
+        const [x, y] = [LEFT + column * (width + gap), top + row * step];
+        if (press) this.cell(context, label, press, { x, y, width, height: step - gap });
+        else write(context, label, x + 14, y + (step - gap) / 2 + 10, 27, "#4a3115", 500, width - 20);
+      }
+    }
+    const problem = picker?.problem || this.problem;
+    if (problem) write(context, problem, LEFT, HEIGHT - 122, 22, "#ff7a5c", 500, RIGHT - LEFT);
+    this.footer(context);
+  }
+  /** One square of a calendar. */
+  private cell(context: CanvasRenderingContext2D, label: string, press: () => void, box: { x: number; y: number; width: number; height: number }): void {
+    const isHovered = this.hovered === this.buttons.length;
+    this.buttons.push({ ...box, press });
+    if (isHovered) {
+      context.fillStyle = PHOSPHOR;
+      context.fillRect(box.x, box.y, box.width, box.height);
+    }
+    context.strokeStyle = PHOSPHOR_DIM;
+    context.lineWidth = 2;
+    context.strokeRect(box.x, box.y, box.width, box.height);
+    write(context, label, box.x + 14, box.y + box.height / 2 + 10, 27, isHovered ? "#140c04" : PHOSPHOR, 600, box.width - 20);
   }
 
   private lookupPage(context: CanvasRenderingContext2D): void {

@@ -18,7 +18,9 @@ class Ticket extends TrayJob<DuckShop> {
         return grip?.enabled ? { do: "carry", grip, to: this.machine.sockets[0]! } : { do: "wait" };
       },
     },
-    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
+    { id: "processing", hint: null, isDone: () => this.machine.isShut, act: () => ({ do: "wait" }) },
+    // Nobody is asked for a ticket at a window that has shut.
+    { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }), begin: () => this.ride.slip.takeOff(false) },
   ];
 
   constructor() {

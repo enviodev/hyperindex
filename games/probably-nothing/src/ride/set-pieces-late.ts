@@ -319,7 +319,7 @@ export class ManyLamps implements SetPiece {
     const { audio } = ride.services;
     if (hall.index > ManyLamps.HELP_COMES) {
       audio.play("together");
-      audio.gateMusic(clamp((hall.index - ManyLamps.HELP_COMES) / 12, 0.25, 1), 2);
+      audio.gateMusic(clamp((hall.index - ManyLamps.HELP_COMES) / 12, 0.6, 1), 2);
       // From here on somebody else gets to some of them first.
       for (const other of ride.tunnel.halls.slice(hall.index + 1, hall.index + 5)) {
         if (other.lit || new Random(other.data.hash).next() > (hall.index - ManyLamps.HELP_COMES) / 9) continue;

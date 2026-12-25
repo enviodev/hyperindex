@@ -2,6 +2,7 @@ import "@fontsource/patrick-hand/400.css";
 import { DOOR } from "../story/together-lines.ts";
 import cover from "./cover.jpg";
 import "./front-door.css";
+import { DAY_PAGE, dayFrom, inWords, loadCalendar, nearestOnTape } from "./any-day.ts";
 import { readFragment } from "./lamp-code.ts";
 import { measure } from "./measure.ts";
 import { cardFrom, leaveCardPage } from "./visit.ts";
@@ -31,13 +32,14 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
   const query = new URLSearchParams(location.search);
   if (PLAYS_ITSELF.some((name) => query.has(name))) return (await load()).boot({ onFirstFrame: leaveCardPage });
   const { lamps, party, card: shown } = readFragment(location.hash);
+  const day = dayFrom(location.search);
   const card = shown?.card ?? cardFrom(location.pathname);
 
   const door = element("main", { className: "front-door" });
   const inside = document.createElement("div");
   const title = element("h1", { textContent: "Probably Nothing" });
   const picture = element("img", { src: cover, width: 1200, height: 630, alt: "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf." });
-  const button = element("button", { type: "button", textContent: party ? DOOR.playParty : lamps ? DOOR.playLamp : card ? DOOR.playCard : DOOR.play });
+  const button = element("button", { type: "button", textContent: day ? `${DOOR.playDay} ${inWords(day)}` : party ? DOOR.playParty : lamps ? DOOR.playLamp : card ? DOOR.playCard : DOOR.play });
   const promise = element("p", { className: "promise", textContent: DOOR.promise });
   const status = element("p", { className: "status" });
   status.setAttribute("role", "status");
@@ -62,6 +64,15 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
     leaveCardPage();
     document.querySelector<HTMLElement>("#game")?.focus({ preventScroll: true });
   };
+  if (day) {
+    void loadCalendar().then((calendar) => {
+      const { day: other, miss } = nearestOnTape(day, calendar);
+      if (!miss) return;
+      // A day that isn't there isn't promised.
+      button.textContent = `${DOOR.playOtherDay} ${inWords(other)}`;
+      if (!button.disabled) status.textContent = DAY_PAGE[miss];
+    }, () => {});
+  }
   let hasBooted = false;
   for (;;) {
     await new Promise<void>((done) => (button.onclick = () => done()));
@@ -75,7 +86,7 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
     try {
       const { boot } = await load();
       hasBooted = true;
-      measure({ what: "came-in", through: party ? "party" : lamps ? "lamp" : card || query.has("ride") ? "one-ride" : "front-door" });
+      measure({ what: "came-in", through: party ? "party" : lamps ? "lamp" : day || card || query.has("ride") ? "one-ride" : "front-door" });
       await boot({ onFirstFrame: open });
       // It gave up, and wrote on the page why.
       return open();

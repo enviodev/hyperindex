@@ -18,6 +18,8 @@ import { LastLight, Spot } from "./spot.ts";
 export interface Ending {
   /** Metres before the end of the tunnel that the cart stops. Less than nothing is out of the other side. */
   readonly stopShort: number;
+  /** Metres between the end of the tunnel and what the lamp falls on there, if it isn't the same place. */
+  readonly depth?: number;
   start(ride: Ride): void;
   update(ride: Ride, dt: number): void;
   /** The cart has stopped. Resolves when it is time to go. */
@@ -26,7 +28,7 @@ export interface Ending {
 }
 
 export const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
-const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
   return mesh;
@@ -42,7 +44,7 @@ export async function loadEnding(look: string, chapter: Chapter, kept: readonly 
 type Materials = Record<"rock" | "metal" | "green" | "planks", THREE.MeshStandardMaterial>;
 
 /** Shuts the line off from wall to wall, whatever the walls are like. */
-function endWall(material: THREE.Material, z: number, hole?: THREE.Path): THREE.Mesh {
+export function endWall(material: THREE.Material, z: number, hole?: THREE.Path): THREE.Mesh {
   const [half, high] = [HALF_WIDTH + 0.9, 6.2];
   const shape = new THREE.Shape([[-half, 0], [half, 0], [half, high], [-half, high]].map(([x, y]) => new THREE.Vector2(x, y)));
   if (hole) shape.holes.push(hole);

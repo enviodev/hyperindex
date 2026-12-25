@@ -19,7 +19,7 @@ import type { Place, Services } from "../services.ts";
 import type { Companions } from "../together/companions.ts";
 import { BARKS, ENVELOPES, STORY, type Line } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
-import { RIDE_NOTES } from "../story/notes.ts";
+import { type Note, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
 import { Daylight, type DaylightChapter } from "../world/daylight.ts";
@@ -27,7 +27,7 @@ import { sunnySide } from "../world/daylight-hours.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
-import { line } from "../world/line.ts";
+import { line, type Stretch } from "../world/line.ts";
 import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { clearScreen, PHOSPHOR_DIM, write } from "../world/screen.ts";
@@ -83,11 +83,25 @@ interface Aboard {
 const DUCK_LANDS_IN = 1;
 /** Until the first thing of all has been read, the wagon goes at this share of its speed, and no further than the first hall. */
 const FIRST_LIGHT = 0.3;
+/** On a short line the first hall may be an empty box, with nothing in it to learn on. */
+const HALLS_OF_LESSON = 3;
 /** The middle of a note beside the line, and what can be read on a tag. */
 const NOTE = { x: 2.12, y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
 /** The red lever sticks here when there is no fast gear to be had. */
 const LEVER_STICKS_AT = 0.4;
+
+/** A ride that no chapter has: the looks of one, the sun of another, and its own words and end. See src/together/any-day.ts. */
+export interface Trip {
+  look: ChapterId;
+  sun: ChapterId;
+  lines: { hall: number; lines: Line[] }[];
+  notes: { hall: number; note: Note }[];
+  way: Stretch[];
+  ending: Ending;
+  /** Somebody aboard has never held the lamp. */
+  teaches: boolean;
+}
 
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
@@ -132,6 +146,9 @@ export class Ride implements Place {
   onWhistle: (() => void) | null = null;
   /** Something the driver turns to by themselves. */
   glanceAt: THREE.Vector3 | null = null;
+  private onDay: ((day: string | null) => void) | null = null;
+  private readonly teaches: boolean;
+  private isLesson = false;
   /** Things that aren't records and still answer to the lamp. */
   readonly spots: Spot[] = [];
   onDone: ((result: RideResult) => void) | null = null;
@@ -177,20 +194,21 @@ export class Ride implements Place {
   /** Where the lamp waits while a hand is full, and how far it has got there. */
   private readonly parked = { share: 0, at: new THREE.Vector3() };
 
-  static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id): Promise<Ride> {
-    const { style } = LOOKS[look as DaylightChapter];
+  static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id, trip?: Trip): Promise<Ride> {
+    const sun = (trip?.sun ?? look) as DaylightChapter;
+    const { style } = LOOKS[(trip?.look ?? look) as DaylightChapter];
     const level = structuredClone(source);
     const jobs = jobsFor(look).map((make) => make());
     const envelope = look === chapter.id ? ENVELOPES[chapter.id] : undefined;
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
     if (block) block.targets = [{ kind: "envelope", label: "0xINES to 0xLUCIA  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style, sunnySide(look as DaylightChapter)),
+      Tunnel.load(level.blocks, style, sunnySide(sun)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
-      loadEnding(look, chapter, services.save.data.keepsakes as ChapterId[]),
-      Daylight.load(services.gfx, look as DaylightChapter),
-      services.voices.prepare("cabin", look),
+      trip?.ending ?? loadEnding(look, chapter, services.save.data.keepsakes as ChapterId[]),
+      Daylight.load(services.gfx, sun),
+      services.voices.prepare("cabin", look, ...(trip?.teaches ? ["genesis"] : [])),
     ]);
     const scene = new THREE.Scene();
     const { gfx, input, audio } = services;
@@ -199,9 +217,9 @@ export class Ride implements Place {
     damage.set(wheelFor(chapter.id));
     const { wagon } = cart;
     const [duck, slip, souvenir] = await Promise.all([Duck.load({ wagon, hands, sounds: audio, say: (line) => services.talk.say([line]) }), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
-    if (look === chapter.id) for (const { hall, note } of RIDE_NOTES[chapter.id]) tunnel.pin(note, hall);
+    for (const { hall, note } of trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : [])) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
-    const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir } });
+    const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir }, trip });
     ride.life = await Life.load(ride, style);
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
@@ -213,7 +231,7 @@ export class Ride implements Place {
     return ride;
   }
 
-  private constructor({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard }: { services: Services; chapter: Chapter; level: LevelData; look: string; tunnel: Tunnel; cart: Cart; setPiece: SetPiece; ending: Ending; jobs: Job[]; scene: THREE.Scene; hands: Hands; damage: Damage; daylight: Daylight; aboard: Aboard }) {
+  private constructor({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard, trip }: { services: Services; chapter: Chapter; level: LevelData; look: string; tunnel: Tunnel; cart: Cart; setPiece: SetPiece; ending: Ending; jobs: Job[]; scene: THREE.Scene; hands: Hands; damage: Damage; daylight: Daylight; aboard: Aboard; trip: Trip | undefined }) {
     this.services = services;
     this.chapter = chapter;
     this.level = level;
@@ -228,9 +246,10 @@ export class Ride implements Place {
     this.damage = damage;
     this.daylight = daylight;
     this.aboard = aboard;
-    this.lines = look === chapter.id ? [...STORY[chapter.id].ride] : [];
+    this.teaches = trip?.teaches ?? false;
+    this.lines = trip ? [...trip.lines] : look === chapter.id ? [...STORY[chapter.id].ride] : [];
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
-    const { song, fog } = LOOKS[look as DaylightChapter];
+    const { song, fog } = LOOKS[(trip?.look ?? look) as DaylightChapter];
     scene.fog = new THREE.FogExp2("#2b1a2c", fog);
     scene.background = new THREE.Color("#020203");
     scene.environment = services.environment;
@@ -241,7 +260,7 @@ export class Ride implements Place {
     hallLamps.on = true;
     tunnel.onLit = (hall) => this.lit(hall);
 
-    this.console = new Console(services, cart.screen, { leave: () => this.resume(), goHome: () => this.onQuit?.() });
+    this.console = new Console(services, cart.screen, { leave: () => this.resume(), goHome: () => this.onQuit?.(), rideDay: async (day) => this.answerWhichDay(day) });
 
     const { audio, talk, gfx, input } = services;
     talk.pan = { radio: -0.45, telephone: 0.3, intercom: 0, air: 0 };
@@ -252,7 +271,7 @@ export class Ride implements Place {
     audio.setWind(0.05);
     input.aim.x = 0;
     input.aim.y = 0.05;
-    line.lay(LINES[look] ?? [], { banks: !gfx.reducedMotion });
+    line.lay(trip?.way ?? LINES[look] ?? [], { banks: !gfx.reducedMotion });
     line.bendLights(scene);
     daylight.setOpenings(tunnel.openings);
     daylight.addTo(scene);
@@ -345,7 +364,22 @@ export class Ride implements Place {
     this.services.audio.brake();
     this.services.audio.hushMusic(0.25, 0.5);
   }
+  /** Leans in to the calendar on the screen. Null if somebody has thought better of it. */
+  askWhichDay(): Promise<string | null> {
+    this.pause();
+    this.console.open("day");
+    return new Promise((done) => (this.onDay = done));
+  }
+  private answerWhichDay(day: string): boolean {
+    const { onDay } = this;
+    this.onDay = null;
+    this.resume();
+    onDay?.(day);
+    return true;
+  }
   private resume(): void {
+    this.onDay?.(null);
+    this.onDay = null;
     this.braked = false;
     this.services.input.onKey = null;
     this.services.input.releaseAll();
@@ -418,7 +452,7 @@ export class Ride implements Place {
     line.seeThrough(this.camera, gfx.camera);
     this.ray.setFromCamera(new THREE.Vector2(input.aim.x, input.aim.y), gfx.camera);
     const { origin, direction } = this.ray.ray;
-    const wallAtTheEnd = this.ending.stopShort > 0 ? this.tunnel.endZ : -Infinity;
+    const wallAtTheEnd = this.ending.stopShort > 0 ? this.tunnel.endZ - (this.ending.depth ?? 0) : -Infinity;
     line.march(this.ray.ray, this.z, 21, ({ x, y, z }) => Math.abs(x) > 2.7 || y < 0.1 || y > 3.7 || z < wallAtTheEnd, this.aimPoint);
     let best = 0.075;
     let pick: THREE.Vector3 | null = null;
@@ -468,15 +502,17 @@ export class Ride implements Place {
   }
   /** Nobody knows yet what a lamp is for here: the first thing glows, and the wagon takes its time until it is lit. */
   private teachTheLamp(): void {
-    if (this.chapterLook !== "genesis") return;
-    const isLesson = this.result.read === 0 && this.hallIndex === 0;
-    if (!isLesson && !this.brakes.has("first light")) return;
+    if (this.chapterLook !== "genesis" && !this.teaches) return;
+    const isLesson = this.result.read === 0 && this.hallIndex < (this.teaches ? HALLS_OF_LESSON : 1);
+    if (!isLesson && !this.isLesson) return;
+    this.isLesson = isLesson;
     if (!isLesson) {
       this.brakes.delete("first light");
       this.hands.breathing = [];
       return;
     }
-    this.brakes.set("first light", FIRST_LIGHT);
+    // A short line is slow already.
+    if (!this.teaches) this.brakes.set("first light", FIRST_LIGHT);
     const first = this.hall.records.find(({ position, thing }) => thing && this.z - position.z > 1);
     const grip = first && this.shelves.gripOf(first);
     this.hands.breathing = grip ? [grip] : [];

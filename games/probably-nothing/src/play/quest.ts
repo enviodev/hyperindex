@@ -230,14 +230,14 @@ export class Quests {
     if (says && job.ending) void this.stage.talk.say([job.ending]);
   }
 
-  /** What somebody has to be told the first time, and never again. */
+  /** What somebody has to be told the first time, and never again. Only while it is quiet: it is no use to anybody once it has been done. */
   private sayOnce(about: keyof typeof FIRST_TIMES): void {
-    const { remembers } = this;
+    const { remembers, stage: { talk } } = this;
     const id = `first-${about}`;
-    if (!remembers || remembers.data.heard.includes(id)) return;
+    if (!remembers || talk.busy || remembers.data.heard.includes(id)) return;
     remembers.data.heard.push(id);
     remembers.write();
-    void this.stage.talk.say([FIRST_TIMES[about]]);
+    void talk.say([FIRST_TIMES[about]]);
   }
   private printSlip(): void {
     const { slip } = this.stage;
@@ -263,7 +263,7 @@ export class Quests {
       this.printSlip();
     }
     this.slipAge += dt;
-    if (act.do === "pull") this.sayOnce("pull");
+    if (act.do === "pull" && !hands.held && !this.byHand.has(job.id)) this.sayOnce("pull");
     if (hands.held?.verb === "carry") this.sayOnce("carry");
     this.idle = hands.untouchedFor === 0 || hands.held ? 0 : this.idle + dt;
     const { wasTouched } = this;
