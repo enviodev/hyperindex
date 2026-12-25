@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::entities::Table;
 use super::entities::value::Key;
+use super::host::RunsAhead;
 
 /// Ids one query names at most.
 pub(crate) const MAX_IDS_PER_QUERY: usize = 1_000;
@@ -18,6 +19,10 @@ const MAX_QUERIES: usize = 4;
 const LEAD: f64 = 1.5;
 /// The weight of the latest reading in a moving average.
 const LATEST: f64 = 0.2;
+
+/// How many events past the front run ahead at least. Further than they have to, more
+/// of what they leave outlives a garbage collection for nothing.
+pub(crate) const LEAST_EVENTS_AHEAD: u64 = 5_000;
 
 /// Whether the front gets to an event `events_away` before a query sent now is
 /// sure to have landed. As long as nobody knows, it may.
@@ -42,6 +47,43 @@ fn moved(average: f64, latest: f64) -> f64 {
         latest
     } else {
         average + (latest - average) * LATEST
+    }
+}
+
+/// How many events past the front run ahead. It grows by half whenever the front waits
+/// for what more of them would have asked for in time, and goes back a little for every
+/// stretch of that many events in which it never did.
+struct Reach {
+    events: u64,
+    /// The front was here when it last changed.
+    changed_at: u64,
+    /// The front asked for a row that was wanted and not there yet.
+    was_late: bool,
+}
+
+impl Default for Reach {
+    fn default() -> Self {
+        Reach {
+            events: LEAST_EVENTS_AHEAD,
+            changed_at: 0,
+            was_late: false,
+        }
+    }
+}
+
+impl Reach {
+    fn grow(&mut self, front: u64) {
+        self.events += self.events / 2;
+        self.changed_at = front;
+        self.was_late = false;
+    }
+
+    fn front_reached(&mut self, front: u64) {
+        if front.saturating_sub(self.changed_at) >= self.events {
+            self.events = (self.events - self.events / 20).max(LEAST_EVENTS_AHEAD);
+            self.changed_at = front;
+            self.was_late = false;
+        }
     }
 }
 
@@ -118,6 +160,7 @@ pub(crate) struct RowLoader<W> {
     front_at_ms: Option<f64>,
     /// JavaScript has no event to run until some row landed.
     is_idle: bool,
+    reach: Reach,
 }
 
 impl<W> RowLoader<W> {
@@ -135,6 +178,7 @@ impl<W> RowLoader<W> {
             front: 0,
             front_at_ms: None,
             is_idle: false,
+            reach: Reach::default(),
         }
     }
 
@@ -143,10 +187,27 @@ impl<W> RowLoader<W> {
         self.tables.values().map(|table| table.rows.len()).sum()
     }
 
-    /// The front is at the event at `position`, and JavaScript has events ahead of
-    /// it to run unless `is_idle`.
-    pub(crate) fn front_reached(&mut self, position: u64, is_idle: bool, now_ms: f64) {
-        self.is_idle = is_idle;
+    /// How many events past the front are to run ahead.
+    pub(crate) fn events_ahead(&self) -> u64 {
+        self.reach.events
+    }
+
+    /// The front is at the event at `position`.
+    pub(crate) fn front_reached(&mut self, position: u64, runs_ahead: RunsAhead, now_ms: f64) {
+        self.is_idle = runs_ahead != RunsAhead::GoOn;
+        self.reach.front_reached(position);
+        let is_short = match runs_ahead {
+            RunsAhead::GoOn | RunsAhead::AreOver => false,
+            // Where storage is what holds the front up, more needs only wait longer.
+            RunsAhead::AreFarEnough => {
+                self.reach.was_late && self.rows_owed() < self.turns * MAX_IDS_PER_QUERY / 2
+            }
+            // A run ahead that the front waits for may wait for some of them.
+            RunsAhead::WaitWithTheFront => self.rows_owed() == 0,
+        };
+        if is_short {
+            self.reach.grow(position);
+        }
         if position <= self.front {
             return;
         }
@@ -252,6 +313,7 @@ impl<W> RowLoader<W> {
                 Some(Wanted {
                     place: None, query, ..
                 }) => {
+                    self.reach.was_late = true;
                     if !waited.contains(query)
                         && let Some(in_flight) = self.in_flight.get_mut(query)
                     {
@@ -264,6 +326,7 @@ impl<W> RowLoader<W> {
                 Some(Wanted {
                     place: Some(place), ..
                 }) => {
+                    self.reach.was_late = true;
                     queue.queued.remove(place);
                     own.push((key, text));
                 }
@@ -574,8 +637,8 @@ mod tests {
     #[test]
     fn a_need_that_holds_a_run_goes_as_soon_as_there_is_a_turn() {
         let mut loader = RowLoader::<()>::new(2);
-        loader.front_reached(100, false, 0.);
-        loader.front_reached(200, false, 100.);
+        loader.front_reached(100, RunsAhead::GoOn, 0.);
+        loader.front_reached(200, RunsAhead::GoOn, 100.);
         loader.want(table(1), vec![row("first")], 200, 200, None);
         let first = loader.next(100.).unwrap();
         loader.landed(first.number, 105.);
@@ -606,28 +669,75 @@ mod tests {
     }
 
     #[test]
+    fn runs_go_further_ahead_while_the_front_waits_for_what_they_would_have_asked_for() {
+        let reach_after = |runs_ahead: RunsAhead, is_late: bool, owed: usize| {
+            let mut loader = RowLoader::<()>::new(2);
+            loader.want(table(1), numbered(0, owed), 1, 1, None);
+            if is_late {
+                loader.want(table(2), vec![row("late")], 1, 1, None);
+                loader.read_at_front(table(2), vec![row("late")], 0., || ((), ()));
+            }
+            loader.front_reached(1, runs_ahead, 0.);
+            loader.events_ahead()
+        };
+        assert_eq!(
+            [
+                reach_after(RunsAhead::WaitWithTheFront, false, 0),
+                reach_after(RunsAhead::WaitWithTheFront, false, 1),
+                reach_after(RunsAhead::AreFarEnough, true, 0),
+                // Storage has enough to do already.
+                reach_after(RunsAhead::AreFarEnough, true, 500),
+                reach_after(RunsAhead::AreFarEnough, false, 0),
+                reach_after(RunsAhead::AreOver, true, 0),
+                reach_after(RunsAhead::GoOn, true, 0),
+            ],
+            [7_500, 5_000, 7_500, 5_000, 5_000, 5_000, 5_000]
+        );
+    }
+
+    #[test]
+    fn runs_go_less_far_ahead_again_once_the_front_stopped_waiting() {
+        let mut loader = RowLoader::<()>::new(2);
+        let mut reached = |position, runs_ahead| {
+            loader.front_reached(position, runs_ahead, 0.);
+            loader.events_ahead()
+        };
+        assert_eq!(
+            [
+                reached(1, RunsAhead::WaitWithTheFront),
+                reached(7_500, RunsAhead::GoOn),
+                reached(7_501, RunsAhead::GoOn),
+                reached(14_625, RunsAhead::GoOn),
+                reached(14_626, RunsAhead::GoOn),
+                reached(1_000_000, RunsAhead::GoOn),
+            ],
+            [7_500, 7_500, 7_125, 7_125, 6_769, 6_431]
+        );
+    }
+
+    #[test]
     fn a_need_waits_for_others_until_a_query_is_worth_sending() {
-        let query_for = |needs: usize, front: u64, is_idle: bool| {
+        let query_for = |needs: usize, front: u64, runs_ahead: RunsAhead| {
             let mut loader = RowLoader::<()>::new(2);
             // 1 event a millisecond.
-            loader.front_reached(100, false, 0.);
-            loader.front_reached(200, false, 100.);
+            loader.front_reached(100, RunsAhead::GoOn, 0.);
+            loader.front_reached(200, RunsAhead::GoOn, 100.);
             loader.want(table(2), vec![row("first")], 200, 200, None);
             let first = loader.next(100.).unwrap();
             // 10 ms a query.
             loader.landed(first.number, 110.);
             loader.want(table(1), numbered(0, needs), 1_000, 1_000, None);
-            loader.front_reached(front, is_idle, 100. + (front - 200) as f64);
+            loader.front_reached(front, runs_ahead, 100. + (front - 200) as f64);
             loader.next(1_000.).map(|query| query.rows.len())
         };
         assert_eq!(
             [
-                query_for(10, 900, false),
-                query_for(10, 990, false),
-                query_for(10, 900, true),
-                query_for(1_500, 900, false),
+                query_for(10, 900, RunsAhead::GoOn),
+                query_for(10, 990, RunsAhead::GoOn),
+                query_for(10, 900, RunsAhead::AreOver),
+                query_for(1_500, 900, RunsAhead::GoOn),
                 // The front passed them.
-                query_for(10, 1_001, false),
+                query_for(10, 1_001, RunsAhead::GoOn),
             ],
             [None, Some(10), Some(10), Some(1_000), Some(0)]
         );

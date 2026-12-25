@@ -49,6 +49,8 @@ type rec t = {
   mutable aheadInFlight: int,
   // Called when runs ahead ask for the first of a read, and when one is over.
   mutable onAhead: unit => unit,
+  // Called when a read of the front is over.
+  mutable onFrontRead: unit => unit,
   // The latest read of the front, until it is over.
   mutable frontRead: option<read>,
   // The read of the front that failed, which ends the batch.
@@ -65,6 +67,7 @@ let make = (~hostState, ~stage): t => {
   nextAhead: None,
   aheadInFlight: 0,
   onAhead: ignore,
+  onFrontRead: ignore,
   frontRead: None,
   failure: None,
 }
@@ -280,6 +283,9 @@ let send = async (loader: t, read: read) =>
   | () =>
     loader->endRead(read)
     read.resolve()
+    if !read.isAhead {
+      loader.onFrontRead()
+    }
   | exception exn => loader->fail(read, exn)
   }
 

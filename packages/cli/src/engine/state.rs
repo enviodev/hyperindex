@@ -16,7 +16,7 @@ use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
-use super::row_loader::RowLoader;
+use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::entity_filter::Condition;
@@ -356,9 +356,8 @@ pub(crate) struct IndexerState {
     pub(super) row_loader: RowLoader<oneshot::Sender<()>>,
     /// About how much memory the rows take that the last batch changed.
     pub(super) changed_bytes: usize,
-    /// What JavaScript was last told: whether memory has room for rows of more events
-    /// ahead.
-    pub(super) has_room_ahead: bool,
+    /// What JavaScript was last told: how many events past the front to run ahead.
+    pub(super) events_ahead: u64,
     /// How a read by id of each table those are of is written.
     pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
     /// Numbers the chunks of items handed to JavaScript ahead of their batch.
@@ -401,7 +400,7 @@ impl IndexerState {
             entities,
             row_loader: RowLoader::new(connections),
             changed_bytes: 0,
-            has_room_ahead: true,
+            events_ahead: LEAST_EVENTS_AHEAD,
             row_templates: BTreeMap::new(),
             next_chunk: 0,
             tasks: Tasks::default(),

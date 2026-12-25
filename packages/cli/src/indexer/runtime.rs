@@ -21,7 +21,7 @@ use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
 use crate::engine::host::{
-    Answered, Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity, WantedRows,
+    Answered, Host, HostAnswer, HostRequest, RowsToRead, RunsAhead, RuntimeActivity, WantedRows,
 };
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{BATCHES_AHEAD, CommitSettings, Engine, EngineParts, ProcessingSettings};
@@ -388,18 +388,17 @@ impl Indexer {
 
     /// Hands over what a slice of runs ahead of the front wants in memory, where
     /// `findRow` finds it once a `RowsBrought` request names its read. The front is
-    /// at the event at `front`. With `is_idle` there is nothing to run until some row
-    /// is there. `RoomAhead` tells when memory has no room for more, and when it has
-    /// again.
+    /// at the event at `front`. `LookAhead` tells when to run ahead further, or less
+    /// far.
     #[napi]
     pub fn look_ahead(
         &self,
         front: i64,
-        is_idle: bool,
+        runs_ahead: RunsAhead,
         wanted: Vec<WantedRows>,
     ) -> napi::Result<()> {
         self.engine()?
-            .look_ahead(front.cast_unsigned(), is_idle, wanted);
+            .look_ahead(front.cast_unsigned(), runs_ahead, wanted);
         Ok(())
     }
 

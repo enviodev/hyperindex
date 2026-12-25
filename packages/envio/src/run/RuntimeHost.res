@@ -228,6 +228,7 @@ let start = (state: HostState.t) => {
       | None => ()
       }
     | RowsBrought({reads, entity, ?chainId, ids, queries, ?brought}) =>
+      window->RunAhead.tellWhyWaiting
       switch brought {
       | Some({count, time, ?newest}) if ids > 0 || newest !== None =>
         let entityConfig =
@@ -267,7 +268,7 @@ let start = (state: HostState.t) => {
         | None => ()
         }
       )
-    | RoomAhead({hasRoom}) => window->RunAhead.setRoom(hasRoom)
+    | LookAhead({events}) => window->RunAhead.setEventsAhead(events)
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
