@@ -118,7 +118,9 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 
 ## RPC pattern (viem)
 
-`envio` doesn't ship viem: add `viem` to the project's own `package.json` dependencies before importing it.
+Import from `envio/viem`: the whole of viem (the version `envio` pins, bundled into `envio`), with its types, so no `viem` dependency is needed. viem's subpaths are under it too: `envio/viem/chains`, `envio/viem/accounts`, `envio/viem/actions`, `envio/viem/utils`, and so on for every `viem/<subpath>` except `viem/window`. Import every viem name from the same place: a `viem` of the project's own is a second copy, and `instanceof` checks such as `BaseError` below don't match errors from the other copy.
+
+`createPublicClient` and `http` from `envio/viem` send read requests from Rust, decode `readContract` results natively and build `getBlock`, `getTransaction`, `getTransactionReceipt` and `getLogs` results from the reply without `JSON.parse` (on OP Stack chains such as Base and Optimism, on Celo and on ZKsync chains too, when the `chain` comes from `envio/viem/chains`), returning and throwing what viem does: a read that fails gets viem's own error and retries, from the reply it got, with no extra request. A scoped client (`client.scope({ signal })`) reads through viem's request path, so the signal aborts its reads. It trusts the certificate authorities Node's `fetch` trusts, `NODE_EXTRA_CA_CERTS` included; with a proxy (`NODE_USE_ENV_PROXY=1`) or `NODE_TLS_REJECT_UNAUTHORIZED=0`, the transport is viem's own. Keep the transport's options plain (`batch`, `timeout`, `retryCount`, `fetchOptions.headers`): `fetchFn`, `onFetchRequest`, `onFetchResponse` or `methods` move requests onto slower paths. For the most calls per second, batch: `batch: true` on `http` or `batch: { multicall: true }` on the client (about 5µs of CPU per call). `ENVIO_VIEM_RPC_THREADS=2` sends unbatched requests from two threads, 20-35% more calls per second; requests made together can then reach the RPC out of order.
 
 Always pass `{ batch: true }` to the transport. The preload pass fires effects for the whole batch concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
@@ -129,7 +131,7 @@ import {
   ContractFunctionZeroDataError,
   createPublicClient,
   http,
-} from "viem";
+} from "envio/viem";
 
 const client = createPublicClient({
   transport: http(process.env.ENVIO_RPC_URL, { batch: true }),

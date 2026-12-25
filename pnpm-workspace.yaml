@@ -1,3 +1,8 @@
 packages:
   - "packages/*"
   - "scenarios/*"
+
+# esbuild (build-envio) runs from its platform package; its install script only
+# re-checks that binary.
+allowBuilds:
+  esbuild: false

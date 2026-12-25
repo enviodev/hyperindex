@@ -93,7 +93,7 @@ jobs:
       # The `ci` profile is release without fat LTO, which costs about two and a
       # half minutes here for a smaller binary the tests don't need. Releases
       # still build with it (build-platforms.yml).
-      - name: Build envio NAPI addon
+      - name: Build envio NAPI addons
         run: cargo build --profile ci --lib --locked
 
       - name: Install dependencies
@@ -105,6 +105,7 @@ jobs:
             --version "0.0.1-dev" --platform "linux" --arch "x64" --out "envio-linux-x64"
           mkdir -p envio-linux-x64
           cp target/ci/libenvio.so envio-linux-x64/envio.node
+          cp target/ci/libenvio_viem.so envio-linux-x64/viem.node
 
       - name: Build envio package
         run: node packages/build-envio/src/build-artifact.ts --version 0.0.1-dev --out envio-dist
@@ -112,7 +113,10 @@ jobs:
       - name: Verify envio artifact
         run: node packages/build-envio/src/verify-artifact.ts envio-dist
 
-      - name: Test the artifact build follows package.json files
+      # The black-box test of envio/viem loads the addon built above.
+      - name: Test the artifact build
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/envio-linux-x64/viem.node
         run: pnpm --filter build-envio test
 
       - name: Upload linux-x64 platform npm package
@@ -308,6 +312,47 @@ jobs:
   # every leg, which is why each leg has both servers. Each leg splits its test
   # files across two runners: the suite is many files of similar length, so
   # two halves take about half as long.
+  # envio/viem against viem: differential fuzz and parity (vitest), viem's
+  # own test suite redirected to envio/viem, and the lock of the viem sources
+  # each override ports. Runs the viem.node the platform package ships.
+  viem-tests:
+    runs-on: ubuntu-latest
+    needs: build-envio-package
+    timeout-minutes: 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-envio-artifacts
+
+      - name: Differential and parity tests
+        working-directory: packages/viem
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/.envio-artifacts/envio-linux-x64/viem.node
+        run: pnpm test
+
+      - name: The client against viem on real chain data
+        working-directory: packages/viem
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/.envio-artifacts/envio-linux-x64/viem.node
+          ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
+        run: pnpm live
+
+      - name: viem's own tests against envio/viem
+        working-directory: packages/viem
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/.envio-artifacts/envio-linux-x64/viem.node
+        run: pnpm upstream
+
+      - name: Overrides port the pinned viem's sources
+        working-directory: packages/viem
+        env:
+          ENVIO_VIEM_ADDON: ${{ github.workspace }}/.envio-artifacts/envio-linux-x64/viem.node
+        run: pnpm drift:check-lock
+
   envio-tests:
     runs-on: ubuntu-latest
     needs: build-envio-package
@@ -590,6 +635,7 @@ jobs:
       - crate-sources
       - template-tests
       - envio-tests
+      - viem-tests
       - scenarios-test
       - e2e-test
     runs-on: ubuntu-latest

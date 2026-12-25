@@ -1,0 +1,32 @@
+{
+  "name": "envio-viem-tests",
+  "version": "0.0.1-dev",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "bench": "node ../build-envio/src/vendor-viem.ts && node bench/run.ts",
+    "live": "vitest run --config vitest.live.config.ts",
+    "upstream": "node upstream/run.ts",
+    "drift": "node scripts/drift.ts",
+    "drift:check-lock": "node scripts/drift.ts --check-lock",
+    "drift:main": "node scripts/drift.ts --main"
+  },
+  "dependencies": {
+    "envio": "link:../envio"
+  },
+  "devDependencies": {
+    "@paulmillr/trusted-setups": "0.1.2",
+    "@types/node": "24.12.2",
+    "esbuild": "0.25.12",
+    "fast-check": "4.11.0",
+    "micro-eth-signer": "0.14.0",
+    "prool": "0.2.18",
+    "typescript": "6.0.3",
+    "viem": "2.58.13",
+    "vitest": "4.1.12"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

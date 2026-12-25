@@ -42,13 +42,123 @@
     "index.d.ts",
     "index.js",
     "src",
-    "licenses"
+    "licenses",
+    "viem"
   ],
   "dependencies": {
     "@rescript/runtime": "12.3.1",
     "rescript-schema": "9.5.1"
   },
   "devDependencies": {
-    "rescript": "12.3.1"
+    "rescript": "12.3.1",
+    "viem": "2.58.13"
+  },
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./viem": {
+      "types": "./viem/index.d.ts",
+      "default": "./viem/index.js"
+    },
+    "./viem/account-abstraction": {
+      "types": "./viem/vendor/types/entries/account-abstraction.d.ts",
+      "default": "./viem/vendor/js/account-abstraction.js"
+    },
+    "./viem/accounts": {
+      "types": "./viem/vendor/types/entries/accounts.d.ts",
+      "default": "./viem/accounts.js"
+    },
+    "./viem/actions": {
+      "types": "./viem/vendor/types/entries/actions.d.ts",
+      "default": "./viem/vendor/js/actions.js"
+    },
+    "./viem/celo": {
+      "types": "./viem/vendor/types/entries/celo.d.ts",
+      "default": "./viem/vendor/js/celo.js"
+    },
+    "./viem/chains": {
+      "types": "./viem/vendor/types/entries/chains.d.ts",
+      "default": "./viem/vendor/js/chains.js"
+    },
+    "./viem/chains/utils": {
+      "types": "./viem/vendor/types/entries/chains/utils.d.ts",
+      "default": "./viem/vendor/js/chains/utils.js"
+    },
+    "./viem/ens": {
+      "types": "./viem/vendor/types/entries/ens.d.ts",
+      "default": "./viem/vendor/js/ens.js"
+    },
+    "./viem/experimental": {
+      "types": "./viem/vendor/types/entries/experimental.d.ts",
+      "default": "./viem/vendor/js/experimental.js"
+    },
+    "./viem/experimental/erc7739": {
+      "types": "./viem/vendor/types/entries/experimental/erc7739.d.ts",
+      "default": "./viem/vendor/js/experimental/erc7739.js"
+    },
+    "./viem/experimental/erc7821": {
+      "types": "./viem/vendor/types/entries/experimental/erc7821.d.ts",
+      "default": "./viem/vendor/js/experimental/erc7821.js"
+    },
+    "./viem/experimental/erc7811": {
+      "types": "./viem/vendor/types/entries/experimental/erc7811.d.ts",
+      "default": "./viem/vendor/js/experimental/erc7811.js"
+    },
+    "./viem/experimental/erc7846": {
+      "types": "./viem/vendor/types/entries/experimental/erc7846.d.ts",
+      "default": "./viem/vendor/js/experimental/erc7846.js"
+    },
+    "./viem/experimental/erc7895": {
+      "types": "./viem/vendor/types/entries/experimental/erc7895.d.ts",
+      "default": "./viem/vendor/js/experimental/erc7895.js"
+    },
+    "./viem/linea": {
+      "types": "./viem/vendor/types/entries/linea.d.ts",
+      "default": "./viem/vendor/js/linea.js"
+    },
+    "./viem/node": {
+      "types": "./viem/vendor/types/entries/node.d.ts",
+      "default": "./viem/vendor/js/node.js"
+    },
+    "./viem/nonce": {
+      "types": "./viem/vendor/types/entries/nonce.d.ts",
+      "default": "./viem/vendor/js/nonce.js"
+    },
+    "./viem/op-stack": {
+      "types": "./viem/vendor/types/entries/op-stack.d.ts",
+      "default": "./viem/vendor/js/op-stack.js"
+    },
+    "./viem/siwe": {
+      "types": "./viem/vendor/types/entries/siwe.d.ts",
+      "default": "./viem/vendor/js/siwe.js"
+    },
+    "./viem/tempo": {
+      "types": "./viem/vendor/types/entries/tempo.d.ts",
+      "default": "./viem/vendor/js/tempo.js"
+    },
+    "./viem/tempo/actions": {
+      "types": "./viem/vendor/types/entries/tempo/actions.d.ts",
+      "default": "./viem/vendor/js/tempo/actions.js"
+    },
+    "./viem/tempo/chains": {
+      "types": "./viem/vendor/types/entries/tempo/chains.d.ts",
+      "default": "./viem/vendor/js/tempo/chains.js"
+    },
+    "./viem/tokens": {
+      "types": "./viem/vendor/types/entries/tokens.d.ts",
+      "default": "./viem/vendor/js/tokens.js"
+    },
+    "./viem/utils": {
+      "types": "./viem/vendor/types/entries/utils.d.ts",
+      "default": "./viem/vendor/js/utils.js"
+    },
+    "./viem/zksync": {
+      "types": "./viem/vendor/types/entries/zksync.d.ts",
+      "default": "./viem/vendor/js/zksync.js"
+    },
+    "./package.json": "./package.json",
+    "./*": "./*"
   }
 }

@@ -1,0 +1,68 @@
+[package]
+name = "envio-viem"
+version = "0.0.1-dev"
+edition = "2024"
+publish = false
+
+# The native half of `envio/viem`: its own small addon, so it builds, tests and
+# benchmarks without the indexer.
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+
+
+keccak-asm = "0.1.5"
+sha2 = "0.10.9"
+ripemd = "0.1"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = { version = "1.0.149", features = ["raw_value"] }
+faster-hex = "0.9"
+memchr = "2.8"
+secp256k1 = { version = "0.31", default-features = false, features = ["recovery", "std"] }
+# The RPC client behind `envio/viem`'s `http` transport: the indexer's own
+# HTTP stack (the same version as packages/cli), so a combined addon links it
+# once. It undoes no content coding itself: src/body.rs does, as Node's fetch
+# does, with the decoders below (the versions reqwest's own would bring).
+reqwest = { version = "0.12", default-features = false, features = [
+  "charset",
+  # No "http2": HTTP/1.1 only, as Node's fetch (undici without `allowH2`)
+  # speaks it to a server that offers HTTP/2 too.
+  # The certificate authorities come from Node (`tls.getCACertificates`),
+  # and proxies are Node's fetch's to use: none built in or read here.
+  "rustls-tls-manual-roots",
+] }
+tokio = { version = "1.49", features = ["rt-multi-thread", "time", "sync"] }
+# zlib-rs, a port of zlib: corrupt streams fail as Node's zlib fails them,
+# where miniz_oxide decodes some (a distance past the start, a stored block
+# whose length check is wrong). The workspace's parquet turns it on anyway:
+# set here, envio-viem built alone decodes as the released addon does.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+# For the reason phrase reqwest's responses carry (`hyper::ext::ReasonPhrase`).
+hyper = "1.8.1"
+brotli-decompressor = "6.4"
+
+# `examples/rpc_server.rs`: the JSON-RPC server the client benchmarks run
+# against, fast enough that the client is what they measure.
+[dev-dependencies]
+hyper = { version = "1.8.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.20", features = ["tokio"] }
+http-body-util = "0.1.3"
+tokio = { version = "1.49", features = ["rt", "net"] }
+
+[build-dependencies]
+napi-build = "=2.3.1"
+
+[lints.rust]
+warnings = "deny"
+unreachable_pub = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"

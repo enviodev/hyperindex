@@ -116,10 +116,12 @@ jobs:
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          if [ ! -f envio.node ]; then
-            echo "ERROR: envio.node not found in platform package"
-            exit 1
-          fi
+          for addon in envio.node viem.node; do
+            if [ ! -f "${addon}" ]; then
+              echo "ERROR: ${addon} not found in platform package"
+              exit 1
+            fi
+          done
           node -e "
             const fs = require('fs');
             const pkg = JSON.parse(fs.readFileSync('package.json', 'utf-8'));

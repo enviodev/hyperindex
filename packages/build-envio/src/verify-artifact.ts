@@ -8,7 +8,9 @@
 
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { builtinModules } from "node:module";
 import { ENVIO_DIR, isRescriptSource, readPublishFiles } from "./build-artifact.ts";
+import { bareSpecifiers, packageNameOf } from "./vendoring.ts";
 
 // License files that must ship inside the licenses/ directory.
 const REQUIRED_LICENSES = [
@@ -19,11 +21,23 @@ const REQUIRED_LICENSES = [
 ];
 
 // Some .res.mjs files that must exist (proves ReScript compiled)
-const REQUIRED_COMPILED = [
-  "src/Envio.res.mjs",
-  "src/Config.res.mjs",
-  "src/Main.res.mjs",
-  "src/Bin.res.mjs",
+// envio's modules are bundled (bundle-envio.ts) into these entries, which
+// import BigDecimal.js as a file of its own.
+const REQUIRED_COMPILED = ["src/index.mjs", "src/Bin.res.mjs", "src/bigdecimal/BigDecimal.js"];
+
+// Imports a bundled module may make of what the artifact does not ship, as
+// the npm package it bundles does: ws (in envio/viem) loads its optional
+// native speedups in a try/catch, and envio/viem/tempo needs mppx, an optional
+// peer dependency of viem, for its payment actions.
+const OPTIONAL_IMPORTS = new Set(["bufferutil", "utf-8-validate", "mppx"]);
+
+// envio/viem's vendored viem (vendor-viem.ts): its code, types and licenses.
+const REQUIRED_VENDORED_VIEM = [
+  "viem/vendor/js/index.js",
+  "viem/vendor/js/internal/chain-formatters.js",
+  "viem/vendor/js/package.json",
+  "viem/vendor/types/entries/index.d.ts",
+  "viem/vendor/licenses",
 ];
 
 /**
@@ -66,7 +80,26 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
     }
   }
 
+  for (const file of REQUIRED_VENDORED_VIEM) {
+    if (!fs.existsSync(path.join(dir, file))) {
+      errors.push(`Missing vendored viem file: ${file}`);
+    }
+  }
+
   for (const file of fs.readdirSync(dir, { recursive: true, encoding: "utf-8" })) {
+    if (/\.m?js$/.test(file)) {
+      for (const specifier of bareSpecifiers(fs.readFileSync(path.join(dir, file), "utf-8"))) {
+        const name = packageNameOf(specifier);
+        if (!builtinModules.includes(name) && !OPTIONAL_IMPORTS.has(name)) {
+          errors.push(`${file} imports ${specifier}, which the artifact neither ships nor depends on`);
+        }
+      }
+    }
+    // Every module of envio's own is in the bundle (bundle-envio.ts): one file
+    // per ReScript module costs a process tens of milliseconds to load.
+    if (file.endsWith(".res.mjs") && file !== path.join("src", "Bin.res.mjs")) {
+      errors.push(`Unbundled module in artifact, bundle-envio.ts should have bundled it: ${file}`);
+    }
     if (isRescriptSource(file)) {
       errors.push(`ReScript source in artifact, only its compiled .res.mjs should ship: ${file}`);
     }
@@ -85,12 +118,9 @@ export function verifyArtifact(dir: string, envioDir: string = ENVIO_DIR): strin
       if (pkg.private) errors.push("package.json still has private: true");
       if (pkg.bin !== "./bin.mjs") errors.push(`package.json bin is "${pkg.bin}", expected "./bin.mjs"`);
       if (!pkg.optionalDependencies) errors.push("package.json missing optionalDependencies");
-      if (!pkg.dependencies) errors.push("package.json missing dependencies");
+      if (pkg.dependencies) errors.push("package.json has dependencies: the artifact bundles them (vendor-dependencies.ts)");
       if (pkg.devDependencies) errors.push("package.json still has devDependencies");
-      const deps = pkg.dependencies as Record<string, unknown> | undefined;
-      if (deps && "rescript" in deps) {
-        errors.push("package.json dependencies must not include 'rescript' (compiler is build-time only)");
-      }
+
     }
   }
 

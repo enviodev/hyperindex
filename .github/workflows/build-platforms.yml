@@ -71,7 +71,8 @@ jobs:
           sudo apt-get install -y musl-tools
           echo "RUSTFLAGS=-C target-feature=-crt-static" >> $GITHUB_ENV
 
-      - name: Build NAPI addon
+      # Builds every workspace cdylib: envio and envio-viem.
+      - name: Build NAPI addons
         run: cargo build --release --lib --locked --target ${{ matrix.job.target }}
 
       - name: Install node
@@ -94,13 +95,15 @@ jobs:
           if [ -n "${LIBC}" ]; then libc_flag="--libc ${LIBC}"; fi
           node packages/build-envio/build-platform-package.ts \
             --version "${VERSION}" --platform "${PLATFORM}" --arch "${ARCH}" ${libc_flag} --out "${node_pkg}"
-          # Copy the platform-specific cdylib as envio.node (matches package.json main)
+          # Copy the platform-specific cdylibs: envio.node (package.json main)
+          # and viem.node, the addon behind `envio/viem`.
           case "${PLATFORM}" in
-            linux)  lib_name="libenvio.so" ;;
-            darwin) lib_name="libenvio.dylib" ;;
+            linux)  lib_ext="so" ;;
+            darwin) lib_ext="dylib" ;;
             *) echo "Unsupported OS: ${PLATFORM}"; exit 1 ;;
           esac
-          cp "target/${TARGET}/release/${lib_name}" "${node_pkg}/envio.node"
+          cp "target/${TARGET}/release/libenvio.${lib_ext}" "${node_pkg}/envio.node"
+          cp "target/${TARGET}/release/libenvio_viem.${lib_ext}" "${node_pkg}/viem.node"
 
       - name: Upload platform npm package artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
