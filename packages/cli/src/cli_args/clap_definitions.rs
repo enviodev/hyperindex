@@ -266,7 +266,11 @@ pub(crate) mod evm {
     };
 
     use anyhow::Context;
-    use clap::{Args, Subcommand};
+    use clap::{
+        Args, Subcommand, ValueEnum,
+        builder::{EnumValueParser, PossibleValue, TypedValueParser},
+    };
+    use std::ffi::OsStr;
     use std::str::FromStr;
     use strum::{Display, EnumIter, EnumString};
 
@@ -318,10 +322,42 @@ pub(crate) mod evm {
         }
     }
 
+    /// Accepts a chain ID as well as the names clap lists.
+    #[derive(Debug, Clone)]
+    struct NetworkWithExplorerParser;
+
+    impl TypedValueParser for NetworkWithExplorerParser {
+        type Value = NetworkWithExplorer;
+
+        fn parse_ref(
+            &self,
+            cmd: &clap::Command,
+            arg: Option<&clap::Arg>,
+            value: &OsStr,
+        ) -> Result<Self::Value, clap::Error> {
+            let by_id = value
+                .to_str()
+                .and_then(|value| value.parse().ok())
+                .and_then(NetworkWithExplorer::from_repr);
+            match by_id {
+                Some(network) => Ok(network),
+                None => EnumValueParser::new().parse_ref(cmd, arg, value),
+            }
+        }
+
+        fn possible_values(&self) -> Option<Box<dyn Iterator<Item = PossibleValue> + '_>> {
+            Some(Box::new(
+                NetworkWithExplorer::value_variants()
+                    .iter()
+                    .filter_map(ValueEnum::to_possible_value),
+            ))
+        }
+    }
+
     #[derive(Args, Debug, Default, Clone)]
     pub(crate) struct ExplorerImportArgs {
-        ///Network to import the contract from
-        #[arg(short, long)]
+        ///Name or ID of the network to import the contract from
+        #[arg(short, long, value_parser = NetworkWithExplorerParser)]
         pub blockchain: Option<NetworkWithExplorer>,
 
         ///API token for the block explorer
