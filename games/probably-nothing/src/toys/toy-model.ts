@@ -28,6 +28,7 @@ const MODELS: Record<PlaythingId, () => Promise<{ make: MakeToy }>> = {
   fox: () => import("./masks/fox.ts"),
   kitten: () => import("./models/kitten.ts"),
   safe: () => import("./models/safe.ts"),
+  pizza: () => import("./models/pizza.ts"),
   horse: () => import("./models/horse.ts"),
   shoes: () => import("./models/shoes.ts"),
   glasses: () => import("./masks/glasses.ts"),

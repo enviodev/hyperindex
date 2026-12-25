@@ -6,7 +6,7 @@ import type { Hands } from "../src/play/hands.ts";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
 import { loadTemptation } from "../src/play/temptations/index.ts";
 import type { Ride } from "../src/ride/ride.ts";
-import type { Line } from "../src/story/script.ts";
+import type { Line, RideLines } from "../src/story/script.ts";
 import { TEMPTED } from "../src/story/collapse-lines.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { paperOnly } from "./paper-only.ts";
@@ -30,6 +30,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   const told: object[] = [];
   const ahead = (): number => Math.round(ride.z + (hall + 1) * HALL_LENGTH);
   const speaking: { left: number; done(): void }[] = [];
+  const offers: RideLines[] = [];
   const seen: { falling: CardId[]; down: CardId[] } = { falling: [], down: [] };
   const grips: Hands["held"][] = [];
   const talk = { busy: false, hush() {}, say: (lines: Line[]) => (said.push(...lines.map(([, text]) => text)), told.push({ says: ahead() }), new Promise<void>((done) => speaking.push({ left: LINE_SECONDS, done }))) };
@@ -39,7 +40,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
     scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, fast: false, brakes: new Map<string, number>(), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
-    daylight: { setOpenings() {} },
+    daylight: { setOpenings() {} }, told: { add: (offer: RideLines) => offers.push(offer) },
     tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
     onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
   };
@@ -73,7 +74,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   };
   /** Metres to where it stands. */
   const toIt = (): number => ride.z - temptation["at"].z;
-  return { ride, said, told, seen, grips, toIt, roll, go };
+  return { ride, said, offers, told, seen, grips, toIt, roll, go };
 }
 
 test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 31, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
@@ -100,7 +101,7 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
       { did: false, falling: [card], down: [] },
       { did: false, falling: [card], down: [card] },
     ],
-    said: [TEMPTED[card].offer[1], TEMPTED[card].once[1]],
+    said: [TEMPTED[card].once[1]],
     stands: true,
   });
 });
@@ -122,10 +123,10 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head
   expect([await go(), seen]).toEqual([false, { falling: [], down: [] }]);
 });
 
-test.each([["kitties", 27], ["defi", 31]] as const)("in %s it is offered once it can be made out, and then moves a little by itself, once", async (look, hall) => {
+test.each([["kitties", 27], ["defi", 31]] as const)("in %s it moves a little by itself, once", async (look, hall) => {
   const { told, roll } = await rideOf(look, hall);
   await roll(16);
-  expect(told).toEqual([{ says: 31 }, { stirs: 14 }]);
+  expect(told).toEqual([{ stirs: 14 }]);
 });
 
 test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("nothing that falls in %s switches a light on or off, or every shader would be compiled again", async (look, hall) => {
@@ -161,12 +162,10 @@ test.each([[[0, 1]], [[1, 0]]])("the odd ones of the merge can be swapped in any
   expect({ free, down: seen.down }).toEqual({ free: [[true, true], [order[0] !== 0, order[0] !== 1]], down: ["twins"] });
 });
 
-test("what is offered is said before anything else that is waiting", async () => {
-  const { ride, said, roll } = await rideOf("letters", 11);
-  const first: string[] = [];
-  Object.assign(ride.services.talk, { busy: true, interject: async ([, text]: Line) => void first.push(text) });
-  while (ride.z > -11.1 * HALL_LENGTH) await roll(DT);
-  expect({ first, said }).toEqual({ first: [TEMPTED.doorman.offer[1]], said: [] });
+test("it is offered to whoever looks at where it stands, and never of itself", async () => {
+  const { said, offers, roll } = await rideOf("letters", 11);
+  await roll(16);
+  expect({ said, offers }).toEqual({ said: [], offers: [{ hall: 11, about: [expect.any(Number), 1.15, expect.any(Number)], lines: [TEMPTED.doorman.offer] }] });
 });
 
 test("whoever has the card already is shown the first half three times as fast, and the rest as it is", async () => {

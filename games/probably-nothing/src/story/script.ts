@@ -31,7 +31,7 @@ export interface RideLines {
   /**
    * Only said to somebody who looks at it: the scene of that hall, the first thing of a kind from that hall on, or a
    * place in the hall (metres from the middle of the line, above the floor, and into the hall). "lamp" is what the
-   * wagon waits for. Without it, it says where one is, as the hall begins.
+   * wagon waits for. The first and the last of a ride may do without: they say where one is. Any other is never said then.
    */
   about?: "scene" | "lamp" | TargetKind | readonly [x: number, y: number, into: number];
 }
@@ -363,7 +363,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 1, lines: [["gm9", "This is now. These boxes are only minutes old. You can smell the glue."]] },
       { hall: 3, about: "scene", lines: [["gm9", "The fair is over. Somebody has to sweep up the jokes."]] },
-      { hall: 6, lines: [["gm9", "These shops are real, and open today. Take something out and have a look."]] },
+      { hall: 6, about: [2.1, 1.2, 9.4], lines: [["gm9", "These shops are real, and open today. Take something out and have a look."]] },
       { hall: 14, about: "scene", lines: [["gm9", "She paid with a digital dollar. Nobody even looked."]] },
       { hall: 20, lines: [["limiter", "Too many questions."], ["gm9", "We haven't asked for anything yet."], ["limiter", "I could tell you were going to."]] },
       { hall: 27, lines: [["limiter", "Your call is important. You are number eight billion and one."]] },

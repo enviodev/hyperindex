@@ -1,4 +1,6 @@
 import { expect } from "vitest";
+import { FORKS } from "../../src/collapse/forks.ts";
+import { MASK_STOP, WHERE } from "../../src/toys/where.ts";
 import { check } from "./check.ts";
 import { Player } from "./story.ts";
 
@@ -46,7 +48,10 @@ check("a link to today's box: opened, answered and sent, and then into the railw
   expect({ boxes, search: await game.page.evaluate(() => new URLSearchParams(location.search).has("today")) }).toEqual({ boxes: ["2026-12-25"], search: false });
 }, { address: "?today", drawOneOf: 60 });
 
-for (const [page, ride, hall] of [["cats", "kitties", 19], ["sock", "genesis", 9], ["fox", "dao", 5]] as const) {
+/** So many halls before what the page is about does its link lead to. */
+const BEFORE = { fall: 8, toy: 3 };
+const PAGES = [["cats", "kitties", FORKS.cats.hall - BEFORE.fall], ["kitten", WHERE.kitten.ride, WHERE.kitten.hall - BEFORE.toy], ["cow", MASK_STOP.ride, MASK_STOP.hall - BEFORE.toy]] as const;
+for (const [page, ride, hall] of PAGES) {
   check(`the page of ${page} leads to shortly before it`, async (game) => {
     const player = new Player(game);
     await player.start();

@@ -120,14 +120,14 @@ function paint(): THREE.MeshStandardMaterial {
   return patch(material, "paint", (shader) => {
     shader.uniforms["uGlyphs"] = { value: glyphAtlas() };
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", "#include <common>\nattribute vec2 aExtra; attribute vec3 aHalf; varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;")
+      .replace("#include <common>", "#include <common>\nattribute vec2 aExtra; attribute vec3 aHalf; varying vec3 vBox, vBoxNormal; flat varying vec2 vMarks; flat varying vec3 vHalf;")
       .replace("#include <uv_vertex>", `#include <uv_vertex>
         // Every block is cut from another place in the plank.
         vMapUv += fract(instanceMatrix[3].xz * 0.37 + instanceMatrix[3].y * 0.71);
         vBox = position; vBoxNormal = normal; vMarks = aExtra; vHalf = aHalf;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec3 vBox, vBoxNormal; varying vec2 vMarks; flat varying vec3 vHalf;
+        varying vec3 vBox, vBoxNormal; flat varying vec2 vMarks; flat varying vec3 vHalf;
         uniform sampler2D uGlyphs;${PALE_EDGES}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         diffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox, vHalf, 0.05);

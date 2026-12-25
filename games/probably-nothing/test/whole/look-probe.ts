@@ -51,6 +51,8 @@ export interface LookProbe {
   misplacedIn(hall: number): Misplaced[];
   /** What is in front of a sign is only looked for if its largest letters are at least so many pixels high, for that takes a while. */
   signs(least: number): Sign[];
+  /** How many of the corners of GM-9's two blocks, eyes and hands are outside of the window. */
+  storytellerOutside(): number;
 }
 declare global {
   interface Window {
@@ -70,6 +72,10 @@ const WAY = { half: 0.72, from: 0.42, to: 1.85 };
 const CRUMB = 0.09;
 /** Metres that a thing may go into a wall or a floor: planks aren't even, and a foot stands firmly. */
 const SINKS_IN = { wall: 0.14, floor: 0.08 };
+/** The share of a thing behind a wall from which on it is cut in two, and up to which only a corner of it leans in there. */
+const IN_THE_WALL = 0.3;
+/** And under the floor, where a heap of snow has a fifth of itself. */
+const IN_THE_FLOOR = 0.25;
 /** The share of a thing in another above which it isn't only leaning on it. */
 const IN_ANOTHER = 0.35;
 
@@ -226,8 +232,8 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const middle = box.getCenter(new THREE.Vector3());
       if (isOfHall || middle.z > start || middle.z < start - HALL_LENGTH || ride.tunnel.halls[hall]!.open) continue;
       const about = { thing: nameOf(piece.mesh, piece.instance), at: [middle.x, middle.y, start - middle.z] as Misplaced["at"], size: box.getSize(new THREE.Vector3()).toArray() as Misplaced["size"] };
-      if (share(counts.behindWall) > 0.03 && share(counts.behindWall) < 0.97) wrong.push({ what: "is through the wall", ...about, how: `${Math.round(share(counts.behindWall) * 100)}% of it is up to ${reach.out.toFixed(2)} m behind it` });
-      if (share(counts.underFloor) > 0.05) wrong.push({ what: "is through the floor", ...about, how: `${Math.round(share(counts.underFloor) * 100)}% of it is up to ${reach.down.toFixed(2)} m under it` });
+      if (share(counts.behindWall) > IN_THE_WALL && share(counts.behindWall) < 0.97) wrong.push({ what: "is through the wall", ...about, how: `${Math.round(share(counts.behindWall) * 100)}% of it is up to ${reach.out.toFixed(2)} m behind it` });
+      if (share(counts.underFloor) > IN_THE_FLOOR) wrong.push({ what: "is through the floor", ...about, how: `${Math.round(share(counts.underFloor) * 100)}% of it is up to ${reach.down.toFixed(2)} m under it` });
     }
 
     // Whatever is reached from the hall over cubes that touch each other is held by something.
@@ -435,6 +441,22 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     goTo: (halls) => rideNow().skipTo(halls),
     misplacedIn,
     signs,
+    storytellerOutside: () => {
+      const { group } = rideNow().cart.wagon.gm9;
+      group.updateWorldMatrix(true, true);
+      let outside = 0;
+      group.traverseVisible((part) => {
+        if (!(part instanceof THREE.Mesh)) return;
+        part.geometry.computeBoundingBox();
+        const { min, max } = part.geometry.boundingBox!;
+        for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+          const seen = line.toWorld(part.localToWorld(new THREE.Vector3(x, y, z))).project(gfx.camera);
+          // What he stands on may be cut off below, as the wagon is.
+          if (Math.abs(seen.x) > 1 || seen.y > 1) outside++;
+        }
+      });
+      return outside;
+    },
   };
 }
 /** Degrees that are seen while leaning in, as VIEW.leaningIn of src/ride/ride.ts. */

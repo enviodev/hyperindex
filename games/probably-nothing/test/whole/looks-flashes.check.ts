@@ -7,8 +7,8 @@ import { flashesIn, quartersOf } from "./measure.ts";
 
 /** Seconds that are looked at in each hall, and between two pictures: fast enough to see something go to and fro four times a second. */
 const WATCHES = { seconds: 3, every: 0.1 };
-/** Small, and of the same shape: only how bright it is counts. */
-const SMALL = { width: 320, height: 180 };
+/** The smallest window that has room for its buttons: only how bright it is counts. */
+const SMALL = { width: 640, height: 360 };
 /** A hall that nobody has painted. */
 const ORDINARY = 20;
 const QUARTERS = ["upper left", "upper right", "lower left", "lower right"];
@@ -31,5 +31,5 @@ for (const ride of LOOKED_AT) {
         if (flashes > LOOK_LIMITS.flashes) await game.found(`The ${name} quarter of the picture gets brighter and darker ${flashes} times in a second in hall ${hall}, and ${LOOK_LIMITS.flashes} may be.`);
       }
     }
-  }, { ...onto(ride), drawOneOf: 100_000, size: SMALL, sharpness: 0.5, hands: ["mouse"] });
+  }, { ...onto(ride), drawOneOf: 100_000, size: SMALL, sharpness: 0.25, hands: ["mouse"] });
 }

@@ -163,6 +163,8 @@ export class Rigs implements SetPiece {
     this.asleep.begin();
     const first = Math.max(0, ride.hallIndex - 1);
     for (let hall = first; hall < Math.min(ride.tunnel.halls.length, first + 7); hall++) {
+      // Where something else happens, there is no room for them.
+      if (ride.isClaimed(hall)) continue;
       for (const bay of [1, 3]) {
         for (const side of [-1, 1]) {
           const z = -hall * HALL_LENGTH - bayZ(bay);
@@ -239,7 +241,11 @@ export class Withdrawals implements SetPiece {
       ride.services.audio.gateMusic(0, 0.6);
       ride.services.audio.setWind(0.02);
     }
-    for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 32 ? 1 : 0); i++) this.rolling.push({ x: 1.51, z: ride.z - 38 - i * 1.6 });
+    for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 32 ? 1 : 0); i++) {
+      const z = ride.z - 38 - i * 1.6;
+      // On another day nobody packs.
+      if (!ride.tunnel.halls[Math.floor(-z / HALL_LENGTH)]?.data.drawn) this.rolling.push({ x: 1.51, z });
+    }
   }
   update(ride: Ride, dt: number): void {
     this.nextIn -= dt;

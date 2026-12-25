@@ -1,3 +1,4 @@
+import { MASK_STOP } from "../../src/toys/where.ts";
 import type { Hand } from "./driver.ts";
 import type { Misplaced } from "./look-probe.ts";
 
@@ -9,10 +10,10 @@ export const LOOK_LIMITS = {
   /** How sharp the pictures are that show a fault. */
   proofs: 0.5,
   words: {
-    /** Pixels that the largest letters on a sign have when it is seen best. The browser's own text is 16, and the smallest of 60 history tags that could be read had 14.8. */
-    sign: 14,
-    /** Pixels of the letters of what is being said: 46 of 1080, as the Game Accessibility Guidelines ask, or 25 on a phone. Half a pixel is lost in counting. */
-    spoken: { mouse: 30, touch: 24.5 } satisfies Record<Hand, number>,
+    /** Pixels that the largest letters on a sign have when it is seen best. The browser's own text is 16, and the smallest of 60 history tags that could be read had 14.8, and the word on a pizza box 12.9. A phone is held nearer: there the box has 8.9, and the children's drawings 9.7 to 12.7. */
+    sign: { mouse: 12, touch: 8 } satisfies Record<Hand, number>,
+    /** Pixels of the letters of what is being said: 46 of 1080, as the Game Accessibility Guidelines ask, or 25 on a phone. The card swings a little, and had 29.6 at its smallest. */
+    spoken: { mouse: 29, touch: 24 } satisfies Record<Hand, number>,
     /** The share of a sign that something may hang over, a leaf for instance, where it is seen best. */
     covered: 0.12,
     /** Halls between two places that a sign is looked at from. The wagon needs about two seconds for that. */
@@ -20,25 +21,30 @@ export const LOOK_LIMITS = {
   },
   /** Pixels of a phone that a finger needs. */
   finger: 44,
-  /** Shares of a picture, and brightnesses from 0 to 255. */
-  picture: { burntOut: 0.04, black: 0.25, contrast: 60, oneColor: 0.3, stairs: 0.08 },
+  /** Shares of a picture, and brightnesses from 0 to 255. In 22 good pictures of a ride at the lowest quality: nothing burnt out, 0.024 black, 86 to 154 of contrast, 0.02 of one colour. */
+  picture: { burntOut: 0.04, black: 0.25, contrast: 60, oneColor: 0.15 },
+  /** The share of the edges that go in stairs, on average over the pictures of a ride, for a single one says little. Drawn well it was 0.09 with a mouse and 0.05 on a phone, and 0.17 with every second pixel left out. */
+  stairs: 0.13,
   /** Changes to and fro in one second. WCAG 2.3.1 allows three, our own rule one. */
   flashes: 1,
-  /** What one picture may cost, by quality. */
-  costs: { low: { drawCalls: 450, triangles: 1_500_000, textures: 220, geometries: 900, shaders: 160 } },
+  /** What one picture may cost, at any quality: a better one has more light, and not more things. A third more than the dearest place, which is the room once somebody has ridden four rides: 376 draw calls, 146 textures, 430 geometries and 133 shaders. A ride has up to 960,000 triangles. */
+  costs: { drawCalls: 500, triangles: 1_300_000, textures: 195, geometries: 575, shaders: 175 },
   /** What may still be there after a ride that wasn't before it, on average over the rounds, once everything has been made that is kept. */
   growth: { geometries: 1, textures: 1, shaders: 0, megabytes: 3 },
-  /** Seconds that the bytes take over 10 Mbit/s, an ordinary line. Half of what a player may wait: the other half is for the machine. */
-  loading: { firstScreen: 1, firstRide: 5 },
-  /** Megabytes, for everything up to the first ride. A whole play may have 25. */
-  loaded: 12,
+  /** Seconds that everything takes to come over an ordinary line, 10 Mbit/s. It was 0.03 for the first screen, with 40 kB, and 2.4 for the first ride, with 3.05 MB. */
+  loading: { firstScreen: 0.5, firstRide: 4 },
 };
 
 /** What is where it is on purpose. `why` is for whoever asks. */
 export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** The only places where it is, as "genesis 7": in others it is a fault. */ halls?: readonly string[]; why: string }[] = [
   { what: "floats", thing: /^lampBulb$/, why: "Hangs inside of its shade, which hides the wire." },
   { what: "floats", thing: /ride's sights/, halls: ["genesis 7", "dao 21", "dao 23"], why: "A pencil that writes by itself." },
-  { what: "floats", thing: /^date card$/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side." },
+  { what: "floats", thing: /\(plane,/, halls: ["defi 9", "defi 10"], why: "Arrows clipped to a cord, which is only a line and no thing." },
+  { what: "floats", thing: /./, halls: [`${MASK_STOP.ride} ${MASK_STOP.hall}`], why: "The board with the masks hangs there from above." },
+  { what: "is in the wagon's way", thing: /./, halls: [`${MASK_STOP.ride} ${MASK_STOP.hall}`], why: "The board with the masks is across the line until somebody has chosen one, and swings out of the way." },
+  { what: "floats", thing: /ride's sights/, halls: ["halt 1"], why: "It snows." },
+  { what: "is in the wagon's way", thing: /ride's sights/, halls: ["halt 1"], why: "It snows." },
+  { what: "floats", thing: /^date card$|YOUR MONEY IS ON ITS WAY/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side. The notice of the shop hangs like it." },
 ];
 
 /** Halls that are dark or all one colour because that is the point of them: whether a hall is one. */

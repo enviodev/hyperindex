@@ -290,7 +290,7 @@ async function lid(): Promise<PosedModel<Poses["lid"]>> {
   const [object, tape, label] = await Promise.all([bench.glue(), strip.glue(), shopLabel()]);
   hinged(object, tape, 0, height, 0);
   // It has been there all the time, and only gets in the light once there is a pencil through it.
-  const hole = new THREE.Mesh(new THREE.CircleGeometry(PENCIL.radius * 1.15, 9).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.1, 1.7) }));
+  const hole = new THREE.Mesh(new THREE.CircleGeometry(PENCIL.radius * 1.15, 28).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.1, 1.7) }));
   hinged(object, hole, HOLE_IN_LID.x, height - thick - 0.012, -HOLE_IN_LID.z);
   const shut: Bend = { size: [0.001, 0.001, 0.001] };
   hinged(object, label, -1.35, height / 2 + 0.05, length / 2 + 0.012);

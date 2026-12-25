@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { approach, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
-import { ODD_LINES, ODD_TITLE } from "../story/odd-lines.ts";
+import { ODD_LINES, ODD_TITLE, ODD_WHERE } from "../story/odd-lines.ts";
 import { PAGES, type PageId } from "../story/pages.ts";
 import { type RideId, RIDES } from "../together/lamp-list.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -106,7 +106,8 @@ function writeOdd(context: CanvasRenderingContext2D, ride: RideId, isFound: bool
   context.fillText(ODD_TITLE, left, top + 46);
   context.fillStyle = isFound ? "#8b7c69" : "#24407a";
   context.font = `400 42px ${FONTS.hand}`;
-  for (const [i, line] of wrapped(context, ODD_LINES[ride].riddle, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
+  const { riddle, where } = ODD_LINES[ride];
+  for (const [i, line] of wrapped(context, `${riddle} ${ODD_WHERE[where]}`, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
 }
 
 /** An exercise book, and a rubber. Whatever is rubbed out comes back, and each ride leaves a page in it. */

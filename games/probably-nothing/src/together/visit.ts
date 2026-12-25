@@ -1,7 +1,8 @@
 import { type CardId, CARDS } from "../collapse/cards.ts";
 import { FORKS, spoils } from "../collapse/forks.ts";
+import type { WareId } from "../ride/street-shops.ts";
 import type { PlaythingId } from "../toys/masks.ts";
-import { type Lies, MASK_IDS, MASK_STOP, WHERE } from "../toys/where.ts";
+import { type Lies, MASK_IDS, MASK_STOP, WARE_IDS, WHERE } from "../toys/where.ts";
 import { RIDES, type RideId } from "./lamp-list.ts";
 
 /** Halls before the job of a ride, for somebody who came for one ride: about a quarter of a minute, enough to learn the lamp. */
@@ -16,25 +17,26 @@ const HALLS_BEFORE_FORK = 8;
 
 const isRide = (id: string | null): id is RideId => (RIDES as readonly string[]).includes(id ?? "");
 
-/** What a page is about: a card, a toy or a mask. */
-export type PageOf = CardId | PlaythingId;
-const PAGES: readonly PageOf[] = [...CARDS.map(({ id }) => id), ...(Object.keys(WHERE) as (keyof typeof WHERE)[]), ...MASK_IDS];
+/** What a page is about: a card, a toy, a mask or a shop of the street. */
+export type PageOf = CardId | PlaythingId | WareId;
+const PAGES: readonly PageOf[] = [...CARDS.map(({ id }) => id), ...(Object.keys(WHERE) as (keyof typeof WHERE)[]), ...MASK_IDS, ...WARE_IDS];
 /** Halls before a toy or the mirror, for the same friend. */
 const HALLS_BEFORE_TOY = 3;
 
-/** Every card, toy and mask has a page of its own, such as `/probably-nothing/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
+/** Every card, toy, mask and shop has a page of its own, such as `/probably-nothing/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
 export function cardFrom(page: string, hash = ""): PageOf | null {
   const name = page.split("/").at(-1)!.replace(/\.html$/, "");
   const inHash = new URLSearchParams(hash.replace(/^#/, "")).get("card");
   return PAGES.find((id) => id === name || id === inHash) ?? null;
 }
 export const isCard = (id: PageOf): id is CardId => CARDS.some((card) => card.id === id);
-/** Where that is on a ride, or null if it is in the room. */
+/** Where that is on a ride, or null if it is in the room, or in the street, which nobody can be sent to yet. */
 function visitTo(id: PageOf): Visit | null {
   if (isCard(id)) {
     const fork = FORKS[id];
     return fork && "ride" in fork ? { ride: fork.ride, hall: Math.max(0, fork.hall - HALLS_BEFORE_FORK) } : null;
   }
+  if ((WARE_IDS as readonly PageOf[]).includes(id)) return null;
   const at: Lies | typeof MASK_STOP = id in WHERE ? WHERE[id as keyof typeof WHERE] : MASK_STOP;
   return "ride" in at ? { ride: at.ride, hall: Math.max(0, at.hall - HALLS_BEFORE_TOY) } : null;
 }

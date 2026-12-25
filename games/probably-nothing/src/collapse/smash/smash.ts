@@ -8,9 +8,9 @@ import type { Piece, Tunnel } from "../../world/tunnel.ts";
 import { type Blow, type Flight, flightOf, leavesAt } from "./burst.ts";
 import { FarRoom } from "./far-room.ts";
 import { GIANT, type PosedModel } from "./giant.ts";
-import { EASES, paced } from "./pace.ts";
+import { movedBy, paced } from "./pace.ts";
 import { Puffs } from "./puffs.ts";
-import type { GiantPart, Hit, Move, Place, Poses, SmashEntry, SoundId } from "./smashes.ts";
+import type { GiantPart, Hit, Move, Poses, SmashEntry, SoundId } from "./smashes.ts";
 import { TOYS } from "./toys.ts";
 
 const MAKES: { readonly [Part in GiantPart]: () => Promise<PosedModel<Poses[Part]>> } = { ...GIANT, ...TOYS };
@@ -169,17 +169,13 @@ export class Smash {
   // ---- What there is to see ----
 
   private hold({ id, model, moves }: Part, moment: number): void {
-    const next = moves.findIndex(({ at }) => at > moment);
-    const last = moves[next < 0 ? moves.length - 1 : next - 1];
-    model.object.visible = last !== undefined;
-    if (!last) return;
-    const poseUpTo = (index: number) => moves.slice(0, index + 1).findLast(({ pose }) => pose)?.pose ?? FIRST_POSE[id];
-    const to = next < 0 ? last : moves[next]!;
-    const share = next < 0 ? 1 : EASES[to.ease]((moment - last.at) / (to.at - last.at));
-    const between = (axis: keyof Place) => lerp(last.to[axis] ?? 0, to.to[axis] ?? 0, share);
-    model.object.position.set(between("x"), between("y"), this.middle! - between("z"));
-    model.object.rotation.set(between("tilt"), between("turn"), between("lean"), "YZX");
-    model.blend(poseUpTo(moves.indexOf(last)), poseUpTo(moves.indexOf(to)), share);
+    const moved = movedBy(moves, moment, FIRST_POSE[id]);
+    model.object.visible = moved !== null;
+    if (!moved) return;
+    const { place: { x, y, z, tilt, turn, lean }, from, to, share } = moved;
+    model.object.position.set(x, y, this.middle! - z);
+    model.object.rotation.set(tilt, turn, lean, "YZX");
+    model.blend(from, to, share);
   }
 
   private breakHalls(moment: number): void {

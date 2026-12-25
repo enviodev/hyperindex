@@ -1,4 +1,5 @@
 import { CHAPTERS } from "../../shared/chapters.ts";
+import { FOUND } from "../../src/toys/masks.ts";
 import type { Seen, WholeGame } from "./driver.ts";
 import type { DrawnButton, Spot, Thing } from "./probe.ts";
 
@@ -27,6 +28,9 @@ const LIMITS = {
 const AT_THE_END = 9;
 /** The game points the lamp above a finger, which would cover what it is on: this share of the picture, as in src/engine/input.ts. */
 const ABOVE_FINGER = 0.11;
+
+/** Never lit, and still they say what to do: tags in the hand, and the pieces under today's question. */
+const READABLE = /^today-|-tag-/;
 
 const roundTo = (value: number) => Math.round(value * 10) / 10;
 
@@ -59,8 +63,8 @@ export class Player {
       this.wasToldOfVoices = true;
       this.noticed.push(`${seen.mostVoices} voices speak at the same time.`);
     }
-    const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ isLit }) => isLit);
-    const isRolling = wagon !== null && wagon.speed > 0.2;
+    const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ id, isLit }) => isLit || READABLE.test(id));
+    const isRolling = wagon !== null && (wagon.speed > 0.2 || wagon.isFalling);
     if (isRolling && !isToldWhatToDo) {
       this.rollsInSilenceSince ??= second;
       this.longestRollInSilence = Math.max(this.longestRollInSilence, second - this.rollsInSilenceSince);
@@ -161,17 +165,29 @@ export class Player {
     return true;
   }
   /** Does with a thing what it is there for. */
-  async use({ id, verb, goesTo, ...at }: Thing): Promise<void> {
+  async use({ id, verb, goesTo, ...at }: Thing, to = goesTo[0]?.id): Promise<void> {
     const { game } = this;
     // On a shelf, and lit to be seen by the lamp.
     if (verb === "carry" && goesTo.length === 0) return this.shine(at);
     await this.stopShining();
     if (verb === "press") await game.press(id);
-    else await game.drag(id, goesTo[0]?.id);
+    else await game.drag(id, to);
   }
   /** Where nothing is: what is held up is put down. */
   async pressBeside(): Promise<void> {
     await this.game.tap({ x: 6, y: this.game.size.height * 0.4 });
+  }
+
+  /** Waits for the card of a toy or a mask, and tells whose it is by what is written on it. */
+  async cardInFront(): Promise<string> {
+    const title = this.game.page.locator("#note-title");
+    for (let waited = 0; (await this.game.page.getByRole("button", { name: "Close the card" }).count()) === 0; waited += LIMITS.look) {
+      if (waited > 20) throw new Error("In 20 s no card came that can be closed.");
+      await this.look();
+    }
+    await this.look(4);
+    const written = await title.innerText();
+    return FOUND.find(({ card }) => card.title === written)?.id ?? written;
   }
 
   // ---- The story ----

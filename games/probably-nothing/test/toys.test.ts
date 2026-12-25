@@ -32,17 +32,17 @@ const onTheLine = TOYS.flatMap(({ id, at }) => ("ride" in at ? [{ id, ...at }] :
 /** The clock that looks like the one in locks, on the way to the big switch: BIG_SWITCH in src/play/temptations/soon.ts. */
 const BIG_SWITCH = { ride: "merge", hall: 12 };
 
-test("there are twelve toys and eight hooks, bare face first, and none has the address of a card, a ride or today's box", () => {
+test("there are thirteen toys and eight hooks, bare face first, and none has the address of a card, a ride or today's box", () => {
   const taken: string[] = [...CARDS.map(({ id }) => id), ...RIDES, "today"];
   expect({ toys: TOYS.map(({ id }) => id), masks: MASKS.map(({ id }) => id), taken: IDS.filter((id) => taken.includes(id)) }).toEqual({
-    toys: ["sock", "fox", "kitten", "horse", "shoes", "safe", "mug", "nobody", "drive", "keeper", "cube", "cap"],
+    toys: ["sock", "fox", "kitten", "pizza", "horse", "shoes", "safe", "mug", "nobody", "drive", "keeper", "cube", "cap"],
     masks: ["me", "fox", "glasses", "nobody", "squares", "ghost", "toad", "cow"],
     taken: [],
   });
 });
 
 test("a ride has at most two toys, far apart, and the hard days have none", () => {
-  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 11], ["dao", 5], ["kitties", 19], ["defi", 7], ["jpegs", 18], ["locks", 31], ["morning", 14]]);
+  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 11], ["dao", 5], ["kitties", 19], ["genesis", 4], ["defi", 7], ["jpegs", 18], ["locks", 31], ["morning", 14]]);
 });
 
 test("after a ride at most one toy turns up in the room, never after a hard day or in the dark room that follows the head, and never where another one is", () => {

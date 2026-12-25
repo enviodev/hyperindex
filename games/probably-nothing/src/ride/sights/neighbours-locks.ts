@@ -54,7 +54,7 @@ export const makersTiptoeOut = scene({
       const along = 0.6 - i * 0.3 + gone * 0.4;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
       const isIn = smoothstep(0, 0.06, gone) * (1 - smoothstep(0.94, 1, gone));
-      stage.person({ x: -side * (0.55 - i * 0.56), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, wood, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
+      stage.person({ x: -side * (0.42 - i * 0.54), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, wood, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
     }
   },
   sounds: (audio, before, time) => {

@@ -1,4 +1,5 @@
 import "./note.css";
+import { cardFile } from "../cards/front.ts";
 import type { GameAudio } from "../engine/audio.ts";
 import { FONTS } from "../engine/text.ts";
 import { POST_STAYED_UP, WAYS_BACK } from "../story/collapse-lines.ts";
@@ -10,7 +11,7 @@ import { cardLettering } from "./draw-card.ts";
 import { NoteClock } from "./note-clock.ts";
 import type { NotePictures } from "./note-drawing.ts";
 import { foldsOf, type Icon, labelFrom, labelSize, LINE, MARGIN, noteLayout, type NoteLayout, opensUp, reallyOf, type WayPlace, type WidthOf } from "./note-layout.ts";
-import { noteDrawn, sharedDrawn } from "./note-studio.ts";
+import { noteDrawn } from "./note-studio.ts";
 import type { Marked } from "./score.ts";
 import { isEnding, type NoteId, toldOn } from "./told.ts";
 import { contextOf, placesOf } from "./wax.ts";
@@ -37,8 +38,6 @@ export interface NoteShown {
   words?: { text: string; post: string };
   /** Where "visit" leads, in a tab of its own. */
   official?: string;
-  /** Written in a corner of the picture. */
-  address: string;
   audio: Pick<GameAudio, "scrape" | "unfold" | "key" | "tear">;
 }
 
@@ -345,9 +344,8 @@ export class FoldedNote {
   /** A browser that waits for a picture forgets that anything was pressed. On a computer the link brings its own. */
   private async getPictureReady(): Promise<void> {
     if (!sharesPictures()) return;
-    const { card, address, score } = this.shown;
-    const blob = await sharedDrawn({ card, address, score });
-    this.picture = blob && new File([blob], `probably-nothing-${card}.png`, { type: "image/png" });
+    const { card, score } = this.shown;
+    this.picture = await cardFile(card, score && WAYS_BACK.score(score.score)).catch(() => null);
   }
   private showSomebody(button: Button): void {
     const { card, url } = this.shown;

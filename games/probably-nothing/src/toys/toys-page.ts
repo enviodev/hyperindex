@@ -4,6 +4,8 @@ import "@fontsource/courier-prime/700.css";
 import "@fontsource/patrick-hand/400.css";
 import * as THREE from "three";
 import "../engine/cartoon.ts";
+import { UPRIGHT, frontOf } from "../cards/front.ts";
+import { altOf } from "../cards/words.ts";
 import { cardLettering } from "../collapse/draw-card.ts";
 import { Gfx } from "../engine/gfx.ts";
 import { hallLamps } from "../world/hall-light.ts";
@@ -12,7 +14,6 @@ import { scrapWithPictures } from "../world/workshop.ts";
 import { loadToy, TOY_SIZE } from "./toy-model.ts";
 import { type Mask, MASKS } from "./masks.ts";
 import { postOnX } from "./post.ts";
-import { drawFoundForFriend } from "./shared-picture.ts";
 import { type Toy, TOYS } from "./toys.ts";
 
 // Any toy by itself, for whoever builds or judges it. Pictures and no film: a slow machine then has only a few to draw.
@@ -31,7 +32,7 @@ const chosen = [
   ...TOYS.filter(({ id }) => query.has("all") || query.get("toy")?.split(",").includes(id)),
   ...MASKS.filter(({ id }) => (query.has("all") && !TOYS.some((toy) => toy.id === id)) || query.has("masks") || query.get("mask") === id),
 ];
-const figure = (picture: HTMLCanvasElement, text: string, width = picture.width, ...links: Node[]): void => {
+const figure = (picture: HTMLCanvasElement | HTMLImageElement, text: string, width = picture.width, ...links: Node[]): void => {
   const [frame, caption] = [document.createElement("figure"), document.createElement("figcaption")];
   caption.textContent = text;
   frame.style.width = `${width}px`;
@@ -124,7 +125,7 @@ async function photograph(toys: readonly (Toy | Mask)[]): Promise<void> {
 await cardLettering();
 if (chosen.length === 0) document.querySelector("main")!.textContent = `?toy= one of ${TOYS.map(({ id }) => id).join(", ")}, or ?mask= one of ${MASKS.map(({ id }) => id).join(", ")}, or ?masks, or ?all`;
 else if (query.has("card")) for (const toy of chosen) {
-  const picture = drawFoundForFriend(toy.id, "envio.dev/probably-nothing") as HTMLCanvasElement;
+  const picture = Object.assign(new Image(UPRIGHT.width / 2), { src: frontOf(toy.id), alt: altOf(toy.id) });
   const posts = toy.share.map((_, turn) => {
     const post = document.createElement("a");
     post.href = postOnX(toy, `https://envio.dev/probably-nothing/${toy.id}`, turn);

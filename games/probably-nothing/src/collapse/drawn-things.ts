@@ -93,9 +93,9 @@ export function person(sheet: Sheet, x: number, foot: number, size: number, { to
 }
 
 /** Whoever takes things, as every child draws them: a striped jumper, something over the eyes and a woolly hat. */
-export function burglar(sheet: Sheet, x: number, foot: number, size: number, { hat = "blue" as Color, hasMask = true, arms, legs }: { hat?: Color; hasMask?: boolean; arms: readonly Point[]; legs: number }): void {
+export function burglar(sheet: Sheet, x: number, foot: number, size: number, { hat = "blue" as Color, hasMask = true, mood = "smug" as Mood, arms, legs }: { hat?: Color; hasMask?: boolean; mood?: Mood; arms: readonly Point[]; legs: number }): void {
   const y = (up: number) => foot - size * up;
-  person(sheet, x, foot, size, { top: "white", hair: null, mood: "smug", arms, legs });
+  person(sheet, x, foot, size, { top: "white", hair: null, mood, arms, legs });
   for (const up of [0.52, 0.43, 0.34]) sheet.line([[x - size * (0.225 - up * 0.2), y(up)], [x + size * (0.225 - up * 0.2), y(up) - 1]], "black", size * 0.035);
   if (hasMask) sheet.line([[x - size * 0.2, y(0.827)], [x - size * 0.09, y(0.773)], [x + size * 0.08, y(0.773)], [x + size * 0.2, y(0.833)]], "black", size * 0.033);
   sheet.shape([[x - size * 0.21, y(0.9)], [x - size * 0.17, y(1.02)], [x, y(1.07)], [x + size * 0.17, y(1.02)], [x + size * 0.21, y(0.9)]], hat, { press: 0.9, width: size * 0.035 });

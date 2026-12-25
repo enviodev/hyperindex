@@ -8,6 +8,7 @@ const PAUSE_SECONDS = 0.28;
 interface Turn {
   line: Line;
   done: (() => void) | null;
+  givesWay: boolean;
 }
 /** What the card says now. */
 export interface Saying {
@@ -27,8 +28,6 @@ export class Talk {
   private readonly queue: Turn[] = [];
   private current: { turn: Turn; seconds: number; left: number; stop: () => void; parts: string[]; written: number } | null = null;
   private starting = false;
-  /** Whether nothing more belongs to what was started last. */
-  private isLastOfItsLines = true;
   private round = 0;
 
   constructor(voices: Voices) {
@@ -48,17 +47,16 @@ export class Talk {
     return this.current?.turn.line ?? null;
   }
 
-  /** Resolves when the last of them has been said, or skipped. */
-  say(lines: Line[]): Promise<void> {
+  /** Resolves when the last of them has been said, or skipped. What `givesWay` stops after the line it is at, for whatever else there is to say. */
+  say(lines: Line[], { givesWay = false } = {}): Promise<void> {
     if (lines.length === 0) return Promise.resolve();
+    for (const turn of this.queue.filter((turn) => turn.givesWay)) {
+      this.queue.splice(this.queue.indexOf(turn), 1);
+      turn.done?.();
+    }
     return new Promise((done) => {
-      for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null });
+      for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay });
     });
-  }
-  /** Before anything else that is waiting, but not in the middle of what somebody is telling. Resolves as `say` does. */
-  interject(line: Line): Promise<void> {
-    const after = this.isLastOfItsLines ? 0 : this.queue.findIndex(({ done }) => done !== null) + 1;
-    return new Promise((done) => this.queue.splice(after, 0, { line, done }));
   }
   /** On to the next line. */
   skip(): void {
@@ -69,7 +67,6 @@ export class Talk {
   hush(): void {
     this.round++;
     this.starting = false;
-    this.isLastOfItsLines = true;
     this.current?.stop();
     const waiting = [...(this.current ? [this.current.turn] : []), ...this.queue.splice(0)];
     this.current = null;
@@ -103,7 +100,6 @@ export class Talk {
   private async start(turn: Turn): Promise<void> {
     const { round } = this;
     this.starting = true;
-    this.isLastOfItsLines = turn.done !== null;
     const [who, text] = turn.line;
     const { name, device } = CAST[who];
     const said = await this.voices.say(turn.line, this.pan[device]);

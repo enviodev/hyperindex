@@ -117,7 +117,7 @@ export class WholeGame {
   async goTo(address: string): Promise<void> {
     const url = new URL(address, this.origin);
     // The quality is chosen, or it would depend on how fast this machine is. Nothing is asked of a server that isn't there.
-    url.searchParams.set("quality", "low");
+    if (!url.searchParams.has("quality")) url.searchParams.set("quality", "low");
     url.searchParams.set("recorded", "");
     this.log(`goes to ${url.pathname}${url.search}${url.hash}`);
     // Only a mark that is another one wouldn't open the page again.
@@ -286,7 +286,10 @@ export class WholeGame {
       await this.move(thing);
       await this.step(0.1);
       const now = await this.thing(id);
-      if (!now) break;
+      if (!now) {
+        this.log(`"${id}" is gone before the hand is there`);
+        return thing;
+      }
       const isThere = Math.hypot(now.x - thing.x, now.y - thing.y) < ON_IT;
       thing = now;
       if (isThere) break;

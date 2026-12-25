@@ -21,10 +21,10 @@ function frame(sheet: Sheet): void {
 /** Round what is drawn, 9 wide, and plain to see. */
 const solid = (edge: Color, width = 9) => ({ edge, width, press: 0.95, isLoose: false });
 
-function lemon(sheet: Sheet, x: number, y: number, size: number): void {
+export function lemon(sheet: Sheet, x: number, y: number, size: number): void {
   sheet.shape([[x - size * 1.45, y + size * 0.1], [x - size * 1.05, y - size * 0.14], [x - size * 0.6, y - size * 0.66], [x, y - size * 0.84], [x + size * 0.6, y - size * 0.66], [x + size * 1.05, y - size * 0.14], [x + size * 1.45, y + size * 0.1], [x + size * 1.05, y + size * 0.3], [x + size * 0.6, y + size * 0.7], [x, y + size * 0.84], [x - size * 0.6, y + size * 0.7], [x - size * 1.05, y + size * 0.3]], "yellow", solid("orange", 6));
 }
-function potato(sheet: Sheet, x: number, y: number, size: number): void {
+export function potato(sheet: Sheet, x: number, y: number, size: number): void {
   sheet.shape([[x - size, y], [x - size * 0.6, y - size * 0.5], [x + size * 0.4, y - size * 0.44], [x + size * 1.05, y - size * 0.05], [x + size * 0.5, y + size * 0.46], [x - size * 0.5, y + size * 0.5]], "purple", solid("charcoal", 6));
 }
 function key(sheet: Sheet, x: number, y: number, size: number, color: Color, way: 1 | -1): void {
@@ -32,7 +32,7 @@ function key(sheet: Sheet, x: number, y: number, size: number, color: Color, way
   sheet.line([...Sheet.ring(x - way * size * 0.3, y, size * 0.3), Sheet.ring(x - way * size * 0.3, y, size * 0.3)[0]!], color, 10, 1, 1);
 }
 /** An egg with paws, its large eyes far apart. `size` is how wide it is where it sits. */
-function kitten(sheet: Sheet, x: number, foot: number, size: number, { fur, edge, stripes, belly }: { fur: Color; edge: Color; stripes: Color; belly: Color }): void {
+export function kitten(sheet: Sheet, x: number, foot: number, size: number, { fur, edge, stripes, belly }: { fur: Color; edge: Color; stripes: Color; belly: Color }): void {
   sheet.within(x, foot, size / 200, () => {
     sheet.line([[70, -24], [128, -22], [136, -64]], fur, 24, 1).line([[118, -46], [142, -50]], stripes, 9, 1);
     for (const side of [-1, 1]) sheet.sides([[side * 24, -272], [side * 60, -312], [side * 72, -232]], fur, { edge, width: 9, press: 1 });
@@ -49,11 +49,11 @@ function kitten(sheet: Sheet, x: number, foot: number, size: number, { fur, edge
     sheet.line([[-26, -178], [-12, -172], [0, -182], [12, -172], [26, -178]], "black", 6, 1, 0.8).dot(0, -190, 14, "cocoa");
   });
 }
-const TABBY = { fur: "amber", edge: "brown", stripes: "brown", belly: "cream" } as const;
-const GREY = { fur: "grey", edge: "charcoal", stripes: "charcoal", belly: "silver" } as const;
+export const TABBY = { fur: "amber", edge: "brown", stripes: "brown", belly: "cream" } as const;
+export const GREY = { fur: "grey", edge: "charcoal", stripes: "charcoal", belly: "silver" } as const;
 
 /** Whole, pink and standing, and never only her head from the side: that would be their sign. */
-function unicorn(sheet: Sheet): void {
+export function unicorn(sheet: Sheet): void {
   const leg = (x: number) => {
     sheet.sides([[x - 24, -92], [x + 24, -92], [x + 25, -10], [x - 25, -10]], "rose", { edge: "magenta", press: 1, width: 9 });
     sheet.sides([[x - 25, -26], [x + 25, -26], [x + 28, 0], [x - 28, 0]], "magenta", { edge: "magenta", press: 1, width: 9 });
@@ -80,7 +80,7 @@ function unicorn(sheet: Sheet): void {
 }
 
 /** High, white and teal, with a thick sole, its toe to the right. Nothing on its side: a stripe or a tick would be somebody's. */
-function sneaker(sheet: Sheet, x: number, foot: number, size: number): void {
+export function sneaker(sheet: Sheet, x: number, foot: number, size: number): void {
   sheet.within(x, foot, size / 100, () => {
     sheet.shape([[-88, -28], [-90, -142], [-24, -146], [-14, -96], [40, -78], [92, -60], [104, -28]], "white", solid("charcoal"));
     sheet.fill([[-88, -30], [-89, -86], [-56, -84], [-46, -30]], "teal", { press: 1 }).fill([[54, -70], [92, -58], [102, -30], [50, -30]], "teal", { press: 1 }).fill([[-90, -142], [-24, -146], [-22, -124], [-90, -120]], "teal", { press: 1 });
@@ -91,7 +91,7 @@ function sneaker(sheet: Sheet, x: number, foot: number, size: number): void {
 }
 
 /** The disk that computers had, lid up: a large bulge for the plate, a small one for the arm. */
-function disk(sheet: Sheet): void {
+export function disk(sheet: Sheet): void {
   sheet.sides([[-180, -112], [176, -122], [182, 112], [-174, 122]], "silver", { edge: "charcoal", press: 1, width: 11 });
   sheet.shape(Sheet.ring(-68, 0, 96, 94, 0, 36), "silver", { ...solid("pencil", 8), press: 0.5 }).ball(-68, 0, 22, 22, "white", { edge: "pencil", press: 1, width: 7, isLoose: false });
   sheet.line([[-140, -12], [-128, -44], [-100, -68]], "white", 11, 1);
@@ -101,7 +101,7 @@ function disk(sheet: Sheet): void {
 }
 
 /** A square on its corner: its top and two sides. */
-function block(sheet: Sheet, x: number, y: number, size: number): void {
+export function block(sheet: Sheet, x: number, y: number, size: number): void {
   sheet.sides([[x - size, y - size * 0.52], [x, y], [x, y + size * 1.16], [x - size, y + size * 0.62]], "charcoal", { edge: "black", press: 1, width: 7, lean: 1.2 });
   sheet.sides([[x + size, y - size * 0.52], [x, y], [x, y + size * 1.16], [x + size, y + size * 0.62]], "charcoal", { edge: "black", press: 0.8, width: 7, lean: -1.2 });
   sheet.sides([[x - size, y - size * 0.52], [x, y - size], [x + size, y - size * 0.52], [x, y]], "grey", { edge: "black", press: 1, width: 7, lean: 0 });
@@ -145,6 +145,14 @@ const DRAWINGS: Record<PlaythingId, Draw> = {
     kitten(sheet, 500, 452, 252, GREY);
     kitten(sheet, 340, 480, 118, { ...TABBY, stripes: "charcoal" });
     sheet.write("new!", 336, 140, 60, "red", { align: "center", tilt: -0.04 });
+  },
+  pizza: (sheet) => {
+    sheet.sides([[176, 92], [508, 84], [516, 300], [170, 306]], "tan", { edge: "brown", press: 1, width: 11 });
+    sheet.write("1 left", 342, 226, 92, "red", { align: "center", tilt: -0.03 });
+    sheet.sides([[170, 306], [516, 300], [566, 428], [122, 434]], "cream", { edge: "brown", press: 1, width: 11 }).sides([[122, 434], [566, 428], [562, 466], [128, 472]], "tan", { edge: "brown", press: 1, width: 11 });
+    sheet.shape([[266, 326], [430, 322], [350, 420]], "yellow", solid("orange", 10)).line([[258, 326], [346, 316], [440, 322]], "brown", 26, 1);
+    for (const [x, y] of [[312, 350], [384, 348], [350, 384]] as const) sheet.ball(x, y, 15, 11, "red", { edge: "ember", press: 1, isLoose: false });
+    duck(sheet, 640, 412, 50, { way: -1, mood: "oh" });
   },
   horse: (sheet) => {
     sheet.within(326, 446, 0.92, () => unicorn(sheet));

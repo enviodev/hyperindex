@@ -26,14 +26,6 @@ export const holdingLid = (moves: readonly Move<"lid">[], side: 1 | -1): (Omit<M
   return { at, ease, pose: "pinches", to: { x: to.x + rim.x - fingers.x, y: to.y + rim.y - fingers.y, z: to.z - rim.z + fingers.z, ...held } };
 });
 
-/** The tip of the forefinger of the right hand when it points. */
-const TIP: readonly [number, number, number] = [0.8, 0, 2.56];
-/** That hand, with its fingertip there. */
-export function pointingAt({ x, y, z }: Place, held: Pick<Place, "tilt" | "turn">): Place {
-  const tip = turned(held, TIP);
-  return { x: x - tip.x, y: y - tip.y, z: z + tip.z, ...held };
-}
-
 /** From where a finger comes out of its hand to its tip. */
 const FINGER = 1.8;
 /** A finger that comes this far out of a hole, whichever way it points. */

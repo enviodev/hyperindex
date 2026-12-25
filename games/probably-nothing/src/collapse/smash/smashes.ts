@@ -1,7 +1,7 @@
 import type { Gap } from "../../world/daylight.ts";
 import type { Piece } from "../../world/tunnel.ts";
 import type { CardId } from "../cards.ts";
-import { holdingLid, holdingPigeon, pointingAt, throughHole } from "./held.ts";
+import { holdingLid, holdingPigeon, throughHole } from "./held.ts";
 
 // Who breaks the railway, and how: one entry an ending, and only data. `Smash` plays it.
 // All seconds are those of the machine, counted from the second wrong go. All metres are from the
@@ -512,7 +512,7 @@ const ON_THE_DUCK = { x: 0, y: 2.13, z: -0.67, tilt: -0.62 };
 /** In the lid, over the duck. */
 export const HOLE_IN_LID = { x: 0.27, y: 2.62, z: 1 } as const;
 /** What happens to the duck, and when. */
-export const SHOEBOX = { lands: 2.05, pushes: 2.45, lifts: 2.8, turns: { from: 3.4, until: 3.75 }, faces: 0, closes: 4, shut: 4.4, pokes: 6.25, sun: 6.85, squeaks: 7.6 } as const;
+export const SHOEBOX = { lands: 2.05, pushes: 2.45, lifts: 2.8, turns: { from: 3.35, until: 3.8 }, faces: 0, closes: 4, shut: 4.4, pokes: 6.25, sun: 6.85, squeaks: 7.6 } as const;
 const LID: readonly Move<"lid">[] = [
   { at: 0.7, to: { x: 0, y: 8, z: 0.4, tilt: 0.1 }, ease: "drift" },
   { at: 1.55, to: { x: 0, y: 4.1, z: -0.1, tilt: -0.25, lean: 0.03 }, ease: "drift" },
@@ -529,8 +529,6 @@ const LID: readonly Move<"lid">[] = [
   { at: SHOEBOX.sun - 0.05, to: ON_THE_BOX, ease: "drift" },
   { at: SHOEBOX.sun, to: ON_THE_BOX, ease: "drift", pose: "holed" },
 ];
-/** The duck is turned by one finger, from over its shoulder, so that it can be seen all the time. */
-const besideDuck = (x: number, y: number): Place => pointingAt({ x: x + 0.27, y: y + 0.88, z: 1.02 }, { tilt: 1.05, turn: -0.75 });
 /** Whoever is told such words puts us somewhere very safe. */
 const WORDS: SmashEntry = {
   brings: ["lid", "hand", "otherHand", "pencil"],
@@ -538,16 +536,8 @@ const WORDS: SmashEntry = {
   beginsAgain: 0,
   moves: {
     lid: LID,
-    // The right one has something else to do for a moment.
-    hand: [
-      ...holdingLid(LID.filter(({ at }) => at <= SHOEBOX.lifts), 1),
-      { at: 3.25, to: besideDuck(0.2, 0.1), ease: "drift", pose: "points" },
-      { at: SHOEBOX.turns.from, to: besideDuck(0.11, 0.02), ease: "drift" },
-      { at: SHOEBOX.turns.until, to: besideDuck(-0.04, 0.2), ease: "quick" },
-      { at: 4.05, to: besideDuck(0.9, 3.2), ease: "heavy" },
-      { at: 4.4, to: besideDuck(2, 9), ease: "heavy" },
-    ],
-    // Its thumb would come through.
+    // Their thumbs would come through.
+    hand: [...holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), 1), { at: SHOEBOX.shut + 0.4, to: { x: 4, y: 9, z: 1 }, ease: "quick", pose: "open" }],
     otherHand: [...holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), -1), { at: SHOEBOX.shut + 0.4, to: { x: -4, y: 9, z: 1 }, ease: "quick", pose: "open" }],
     pencil: [
       { at: 5.9, to: { ...HOLE_IN_LID, y: 5 }, ease: "drift" },

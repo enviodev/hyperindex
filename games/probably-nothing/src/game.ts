@@ -406,7 +406,7 @@ export class Game {
     const isVisitor = "isVisit" in back && back.isVisit === true;
     const home: WayOn = { way: "home", text: save.started ? WAYS_BACK.backToTheRoom : WAYS_BACK.railway };
     const ways = isVisitor ? [home, show, goBack] : card === "stayed-up" ? [show, goBack, again] : [goBack, show, again];
-    return FoldedNote.draw({ card, score: this.marked, found: [...save.data.cards], isOwned, ways, url: together.cardLink(card), address: together.addressToRead, audio });
+    return FoldedNote.draw({ card, score: this.marked, found: [...save.data.cards], isOwned, ways, url: together.cardLink(card), audio });
   }
   /** Nothing of the last story reaches into the new one. */
   private startAgain(): void {
@@ -552,7 +552,7 @@ export class Game {
 
     voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, isAfterTin: this.newCard === "tin" && beside === "tin", hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
         ride: (ride) => to(CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!, ride),
         rideDay: async (day) => {
           const destination = await this.dayTrip(day);
@@ -677,6 +677,7 @@ export class Game {
           // It stands again, with everything on it. Only then the string.
           cabin.lookAt("tin");
           await pause(CURTAIN_IS_UP);
+          await here(cabin.whenStraight());
           await say([AFTER_THE_TIN.back]);
         }
         cabin.showOnString(newCard);
@@ -937,7 +938,7 @@ export class Game {
     await act("tin", MORNING.nudges.tin);
     talk.hush();
     audio.scrape();
-    await cabin.liftRadio();
+    await cabin.setGm9Down();
     await pause(0.8);
     for (const id of ["gingerbread", "card", "letter"] as const) {
       await act(id, MORNING.nudges[id]);

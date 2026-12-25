@@ -6,16 +6,15 @@ import * as THREE from "three";
 import { build } from "vite";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { OutOfGlass, viewAt } from "../src/cabin/out-of-glass.ts";
-import { CARDS } from "../src/collapse/cards.ts";
+import { LINKS, type LinkId } from "../src/cards/words.ts";
 import { layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
 import { type Page, settingsPage, settingsSize, startAgainPage } from "../src/desktop/pages.ts";
 import { type Settings, USUAL } from "../src/settings.ts";
 import { countOf, DESKTOP, ENTRANCES, SETTINGS, SLOW, START_AGAIN, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
 import { entranceFrom } from "../src/together/front-door.ts";
-import { FOUND } from "../src/toys/masks.ts";
 import { linkToToday } from "../src/together/todays-link.ts";
 import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
-import { pageHead } from "../src/together/page-head.ts";
+import { PAGES, pageHead } from "../src/together/page-head.ts";
 import type { Screen } from "../src/world/screen.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "front-door-"));
@@ -34,29 +33,25 @@ const about = (html: string) => ({
   canonical: html.match(/rel="canonical" href="([^"]*)"/)?.[1],
   url: html.match(/og:url" content="([^"]*)"/)?.[1],
   headline: html.match(/og:title" content="([^"]*)"/)?.[1],
-  picture: html.match(/og:image" content="([^"]*)"/)?.[1]?.replace(/(cards\/[\w-]+\.png|cover\.jpg)$/, "(picture)"),
+  picture: html.match(/og:image" content="([^"]*)"/)?.[1]?.replace(/\?v=[0-9a-f]{8}$/, "?v=(hash)"),
   baseComesFirst: !html.includes("<base") || html.indexOf("<base") < html.search(/ (src|href)="(?!\/probably-nothing\/")/),
 });
-const inHtml = (text: string) => text.replaceAll('"', "&#34;");
+const inHtml = (text: string) => text.replace(/[&<>"]/g, (character) => `&#${character.charCodeAt(0)};`);
 
 describe("the pages of a build", () => {
-  const found = FOUND.filter(({ isOn }) => isOn);
-  it("are one for the front door, one for today's box, one for the wooden machine and one for every card, toy and mask, and find their files with or without a slash at the end", async () => {
+  it("are one for everything that has a link, and find their files with or without a slash at the end", async () => {
     const built = await pages("https://envio.dev/probably-nothing/");
-    const front = "Probably Nothing: a blockchain history game, by toy train";
-    const page = (address: string, title: string, headline: string) => ({ base: "/probably-nothing/", title, canonical: address, url: address, headline, picture: "https://envio.dev/probably-nothing/(picture)", baseComesFirst: true });
-    expect(Object.fromEntries(Object.entries(built).map(([name, html]) => [name, about(html)]))).toEqual({
-      "index.html": page("https://envio.dev/probably-nothing", front, front),
-      "machine.html": page("https://envio.dev/probably-nothing/machine", "How many kittens were born? Ask a wooden machine. Probably Nothing", "How many kittens were born? Ask a wooden machine"),
-      "today.html": page("https://envio.dev/probably-nothing/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
-      ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/probably-nothing/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
-      ...Object.fromEntries(found.map(({ id, card: { title } }) => [`${id}.html`, page(`https://envio.dev/probably-nothing/${id}`, inHtml(`Toy: ${title} Probably Nothing`), inHtml(`Toy: ${title}`))])),
-    });
+    const page = (id: LinkId) => {
+      const address = `https://envio.dev/probably-nothing${id === "front" ? "" : `/${id}`}`;
+      const { title } = LINKS[id];
+      return { base: "/probably-nothing/", title: inHtml(`${title} | Probably Nothing`), canonical: address, url: address, headline: inHtml(title), picture: `https://envio.dev/probably-nothing/cards/${id}.jpg?v=(hash)`, baseComesFirst: true };
+    };
+    expect(Object.fromEntries(Object.entries(built).map(([name, html]) => [name, about(html)]))).toEqual(Object.fromEntries(PAGES.map(({ id }) => [`${id === "front" ? "index" : id}.html`, page(id)])));
   });
 
   it("know nothing of where they are without an address, so that they work in any folder", async () => {
     const built = await pages("");
-    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + found.length + 3 }, () => [false, true, false]));
+    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(PAGES.map(() => [false, true, false]));
   });
 
   it("aren't made for half an address", () => {

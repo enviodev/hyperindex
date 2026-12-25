@@ -270,32 +270,3 @@ export async function drawPostcard({ words, address }: { words: PostcardWords; a
   context.fillText(shown, left, 584);
   return canvas;
 }
-
-/** Where the words of the cover go. */
-const COVER = { left: 664, title: 250, about: { y: 434, size: 32, lines: ["A toy train through things that people", "really did. Bring a lamp. You don't need", "to know anything."] }, small: { y: 584, size: 21 }, stamp: { x: 1050, y: 36 } };
-
-/** The picture of the page itself, for links to the game. */
-export async function drawCover(): Promise<HTMLCanvasElement> {
-  await lettering();
-  const { left, title, about, small, stamp } = COVER;
-  const canvas = document.createElement("canvas");
-  Object.assign(canvas, POSTCARD_SIZE);
-  const context = canvas.getContext("2d")!;
-  drawPaper(context, 2140);
-  drawTunnel(canvas, 2140, "a wooden block");
-  drawStamp(context, 2140, stamp.x, stamp.y);
-  context.fillStyle = "#c0392b";
-  context.font = `400 98px ${HAND}`;
-  context.fillText("Probably", left, title);
-  context.fillText("Nothing", left, title + 90);
-  const underline = new Crayon(400, 24, 21);
-  underline.line([[6, 14], [310, 9]], "#f5a623", 8);
-  underline.onto(context, left - 6, title + 106);
-  context.fillStyle = INK;
-  context.font = `400 ${about.size}px ${HAND}`;
-  for (const [i, line] of about.lines.entries()) context.fillText(line, left, about.y + i * (about.size + 6));
-  context.fillStyle = "#7a5b3a";
-  context.font = `400 ${small.size}px ${TYPED}`;
-  context.fillText("No coins. No sign-in. One duck.", left, small.y);
-  return canvas;
-}

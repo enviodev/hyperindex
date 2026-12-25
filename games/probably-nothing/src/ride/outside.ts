@@ -202,7 +202,7 @@ export class Outside implements Ending {
     const quads = [
       ...pinned.map(([x, y, z, turn], i) => ({ cell: drawings[(i * 5 + 1) % drawings.length]!, matrix: at(x, y, z, 0.92, 0.69, { turn, lean: Math.sin(i * 3) * 0.07 }) })),
       ...dropped.map(([x, z, turn], i) => ({ cell: drawings[(i * 5 + 3) % drawings.length]!, matrix: at(x, 0.075, z, 0.6, 0.45, { tilt: -Math.PI / 2, turn }) })),
-      ...cards.map((cell, i) => ({ cell, matrix: at(...cardAt(i), 0.62, 0.33, { turn: CARDS_ON.turn, lean: Math.sin(i * 5) * 0.05 }) })),
+      ...cards.map((cell, i) => ({ cell, matrix: at(...cardAt(i), 0.31, 0.39, { turn: CARDS_ON.turn, lean: Math.sin(i * 5) * 0.05 }) })),
     ];
     scene.add(Quads.of(quads, material).mesh);
 

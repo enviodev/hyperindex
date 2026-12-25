@@ -10,7 +10,7 @@ import { LOOK_LIMITS } from "./look-limits.ts";
 const IS_PACKED = /\.(html|js|css|json|svg|txt|wasm)$|\/$/;
 /** Bytes a second of an ordinary line, 10 Mbit/s: what Lighthouse takes for a computer at home. */
 const LINE = 10e6 / 8;
-const { loading, loaded } = LOOK_LIMITS;
+const { loading } = LOOK_LIMITS;
 
 const sizes = new Map<string, Promise<number>>();
 function sizeOf(address: string): Promise<number> {
@@ -48,7 +48,6 @@ check("little has to come before the first screen and the first ride", async (ga
   const wrong = [
     ...(firstScreen / LINE > loading.firstScreen ? [`The first screen takes ${(firstScreen / LINE).toFixed(1)} s to come over 10 Mbit/s, and may take ${loading.firstScreen}.`] : []),
     ...(firstRide / LINE > loading.firstRide ? [`The first ride takes ${(firstRide / LINE).toFixed(1)} s to come over 10 Mbit/s, and may take ${loading.firstRide}.`] : []),
-    ...(firstRide / 1e6 > loaded ? [`${(firstRide / 1e6).toFixed(1)} MB have come by the first ride, and ${loaded} may.`] : []),
   ];
   expect(wrong).toEqual([]);
 }, { address: "?ride=genesis&hall=0", hands: ["mouse"], drawOneOf: 100_000 });

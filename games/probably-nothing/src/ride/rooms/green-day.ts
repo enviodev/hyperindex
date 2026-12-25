@@ -16,7 +16,7 @@ const RISES_AT = 0.7;
 const TAKES_OFF = { from: 0.4, takes: 0.5 };
 const CLIMBS = { from: 0.9, takes: 0.5 };
 const CROWNED = { from: 1.4, takes: 0.45 };
-const SIGN = { from: 1.6, wide: [1.5, 2.76], narrow: [0.78, 2.76] } as const;
+const SIGN = { from: 1.6, wide: [1.8, 2.76], narrow: [0.78, 2.76] } as const;
 const GROWS = { from: 1.2, takes: 1.4 };
 /** Metres that he stands behind his bucket before he is on it. */
 const BEHIND = 0.75;
@@ -25,7 +25,7 @@ const BEHIND = 0.75;
 export class GreenDay extends Room {
   /** Through the door it can be seen coming. */
   protected readonly begins = -3.5;
-  protected readonly pace = { share: 0.36, until: 6.8 };
+  protected readonly pace = { share: 0.36, until: 8.1 };
   private readonly market: Market;
   private bows = 0;
   private time = 0;

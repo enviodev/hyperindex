@@ -3,12 +3,9 @@ import * as THREE from "three";
 import { expect, test, vi } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { OddOne, ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
-import type { Voices } from "../src/engine/voices.ts";
 import { ODD_LINES } from "../src/story/odd-lines.ts";
-import type { Line } from "../src/story/script.ts";
 import type { Tunnel } from "../src/world/tunnel.ts";
 import type { Wagon } from "../src/world/wagon.ts";
-import { Talk } from "../src/story/talk.ts";
 import { drawOtherDays } from "../src/ride/when.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 
@@ -69,22 +66,4 @@ test("the odd tag can't be lit from further away than it can be found, until it 
 
 test("a riddle is short", () => {
   expect(RIDES.filter((ride) => ODD_LINES[ride].riddle.split(" ").length > 12)).toEqual([]);
-});
-
-test("what is said about it comes before anything else that is waiting, but not in the middle of a conversation", async () => {
-  vi.stubGlobal("document", { querySelector: () => ({ append: () => {}, childElementCount: 0 }), createElement: () => ({}) });
-  const talk = new Talk({ say: async () => ({ seconds: 1, stop: () => {} }) } as unknown as Voices);
-  const [asks, answers, later]: Line[] = [["gm9", "Is it far?"], ["quorum", "No."], ["gm9", "Mind the step."]];
-  void talk.say([asks!, answers!]);
-  void talk.say([later!]);
-  const heard: string[] = [];
-  for (let i = 0; i < 60; i++) {
-    talk.update(0.1);
-    await Promise.resolve();
-    await Promise.resolve();
-    if (talk.line && talk.line[1] !== heard.at(-1)) heard.push(talk.line[1]);
-    if (i === 3) talk.interject(ODD_LINES.defi.said);
-  }
-  vi.unstubAllGlobals();
-  expect(heard).toEqual(["Is it far?", "No.", ODD_LINES.defi.said[1], "Mind the step."]);
 });

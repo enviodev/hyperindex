@@ -137,9 +137,20 @@ Every ride stops once, at a toy for a two-year-old. It is understood from its sh
 - Every word is in `src/story/job-lines.ts`: at most 12 on the slip. With a `certificate`, everybody claps and it says GENIUS. peg, halt and weekend have none, and `isQuiet`: people lost money there.
 - `src/play/hands.ts` is the hand. A piece is dragged, or tapped, and then goes to its first socket by itself. `snapsWithin` pulls in what is held close enough.
 
+## The storyteller
+
+GM-9 stands to the right of the television and says what there is to say. `src/world/gm9.ts` is his body: the block that he speaks out of never turns, and the one with his eyes only glances. `src/ride/storyteller.ts` says what he does when.
+
+`src/ride/told-when-seen.ts` is the one place that decides whether he speaks on the way:
+
+- The first and the last entry of a ride say where one is. They need no `about`.
+- Every other entry names its thing in `about`, and is only said to somebody who looks straight at it for half a second (`src/ride/looked-at.ts`), in the slow gear, after six quiet seconds. **Without `about` it is never said.**
+- A remark comes once in a ride, not again for ten minutes of riding, and is dropped once its thing is past. Nothing waits in a queue, and a ride is whole without any of them. Two entries about the same thing take turns.
+- `"lamp"` is for what the wagon waits for. `test/talk.test.ts` lists every other file that may make somebody speak.
+
 ## The odd one out
 
-Every ride has one thing in it that doesn't match the rest, with a riddle about it on the wagon: `ODD_ONES` in `src/ride/odd-one.ts` says where it is, `src/story/odd-lines.ts` what is said about it, and `src/cabin/odd-drawings.ts` draws it. All of them happened, and `test/odd-one.test.ts` finds them in the recordings. When a ride is recorded again, that test says which one has to be chosen again. Choose by hand: strangers wrote these.
+Every ride has one thing in it that doesn't match the rest, with a riddle about it in the exercise book: `ODD_ONES` in `src/ride/odd-one.ts` says where it is, `src/story/odd-lines.ts` what is said about it, and `src/cabin/odd-drawings.ts` draws it. All of them happened, and `test/odd-one.test.ts` finds them in the recordings. When a ride is recorded again, that test says which one has to be chosen again. Choose by hand: strangers wrote these.
 
 ## Rooms that break the look
 
@@ -149,7 +160,7 @@ Everything here is warm and cosy, but for two halls that aren't, because that is
 
 `src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings it all down, a cloth falls over the player's eyes, and somebody pushes a folded crayon note in under its hem. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
 
-The note (`src/collapse/note.ts`) is a part of the page over the picture, not a thing in a room. `note-layout.ts` says where everything on it is in a window of any shape and `note-clock.ts` when it opens and when it can be pressed. `note-drawing.ts` draws it, in a worker (`note-studio.ts`), while everything is still coming down. The picture that is sent to a friend is another one: `shared-picture.ts`, one drawing from edge to edge.
+The note (`src/collapse/note.ts`) is a part of the page over the picture, not a thing in a room. `note-layout.ts` says where everything on it is in a window of any shape and `note-clock.ts` when it opens and when it can be pressed. `note-drawing.ts` draws it, in a worker (`note-studio.ts`), while everything is still coming down. The picture that is sent to a friend is another one: the front of its card (below).
 
 A toy or a mask has the same note, with one fold and a line about who made it: `src/toys/note-about.ts`.
 
@@ -158,9 +169,9 @@ To add a card:
 1. `src/collapse/cards.ts`: its name in `CardId`, and an entry at the end of `CARDS`. Links hold a card's place in that list, so nothing moves. Clips, count and score follow by themselves.
 2. `src/collapse/drawings.ts`: what is drawn on it, in `DRAWINGS`, on paper of `PICTURE.width` by `PICTURE.height`. If it is made up, the free corner for PRETEND in `STAMPED`.
 3. `src/collapse/note-layout.ts`: where it is folded, in `FOLDS`. The half that is outside must not give away why it is funny. If its corner would give the story away, it also goes into `NEVER_PEEPS`.
-4. `src/collapse/shared-picture.ts`: what goes on beside the drawing, in `BESIDE`. PRETEND has to be above the bottom sixth.
+4. `src/cards/words.ts` and `src/cards/painter/things.ts`: what its link says and shows ("Links and cards", below).
 5. `src/collapse/forks.ts`: where it is got, in `FORKS`, or null. A ride that would give the story away also goes into `SPOILS`.
-6. Look at the note on `http://localhost:5199/src/collapse/gallery.html?note=tin` while `pnpm dev` runs, in a wide window and in one like a phone, and at the pictures for links without `?note`. Then run `pnpm draw:cards` for those.
+6. Look at the note on `http://localhost:5199/src/collapse/gallery.html?note=tin` while `pnpm dev` runs, in a wide window and in one like a phone, and run `pnpm draw:cards tin` for the picture of its link.
 
 To let a ride come down:
 
@@ -168,7 +179,7 @@ To let a ride come down:
 2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the joke of the ending itself, three seconds or so. From `begins` on somebody enormous breaks the rest: an entry in `src/collapse/smash/smashes.ts`, which is only data. All of it is over within 11 seconds.
 3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the note, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
-`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned once it can be made out, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
+`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is offered to whoever looks straight at it, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 
 `src/ride/brought-down.ts` is where the ride hands over to that somebody, for every card that has an entry. Whatever the machine shows after `begins` comes from `momentAt(since)` and not from adding up: whoever wants no motion is shown four pictures of the same smash. Whatever rides on what came hangs from `partOf("leg").carries`. `http://localhost:5199/src/collapse/gallery.html?smash=cats` plays one with a slider, without the machine.
 
@@ -182,7 +193,17 @@ Toys lie about, one a ride at most and a few in the room. Each is a nod to somet
 - `src/toys/play-with.ts` is a toy in the hand, from being taken until it is gone. While `isBusy` or `isHeld` is true, the place leaves its own hands alone.
 - `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?note=sock` shows its card.
 
-To add one: its id in `where.ts`, its words, its shape in `src/toys/models` or `masks` and in `toy-model.ts`, its feel in `feel.ts`, its drawing in `drawings.ts` or `drawn-masks.ts`, then `pnpm draw:cards` for the picture of its link.
+To add one: its id in `where.ts`, its words, its shape in `src/toys/models` or `masks` and in `toy-model.ts`, its feel in `feel.ts`, its drawing in `drawings.ts` or `drawn-masks.ts`, then its link, as below.
+
+## Links and cards
+
+Everything that has a link has a picture for it: a crayon sticker on the page of an album, with a title that can be read when it is as wide as a phone. The same sticker, standing, is the front of a card to swap. Both are painted beforehand and are files in `public/cards`; the game only loads them.
+
+- `src/cards/words.ts` has all of what is said: the title on the picture, the one beside it in a chat, the description, and for those who can't see what is shown. A new link is an entry there, and the compiler asks for the rest. PRETEND gets onto whatever could pass for real news by itself.
+- `src/cards/painter/things.ts` has what is on each sticker: `draw`, the parts that shine (`foil`) and the corner that has come up (`peel`). `sticker.ts` cuts it out, and `paint.ts` puts it on the page. X lays its own title over the lowest fifth, so nothing that matters is there.
+- `src/cards/front.ts` is for whatever shows a card: where its files are, and the front as a file to send.
+- `pnpm draw:cards tin` paints one, and `pnpm show:links tin` shows how X, a chat and LinkedIn would show it. Look at that before you commit. `test/links.test.ts` measures the words and the files.
+- `src/together/page-head.ts` writes a page for each into a build. The address of a picture changes with the picture, because chats keep one for weeks.
 
 ## The first screen
 
@@ -197,7 +218,7 @@ The page opens on a toy computer that runs Envio OS. It is the television on the
 
 ## The first minute
 
-Somebody who has never been in the room is offered the biscuit tin before the telephone rings (`offerTin` in `src/story/tin-first.ts`). It glows, the radio on top of it says not to move it, and the second go brings everything down: the first card. The telephone rings 8 seconds after their last go at the tin, 2 seconds after they touch anything else, or once they are back from the fall. Until it is picked up, the tin can still be pulled. Whoever has a card, has ridden, or comes by a link isn't offered it.
+Somebody who has never been in the room is offered the biscuit tin before the telephone rings (`offerTin` in `src/story/tin-first.ts`). It glows, GM-9 on top of it says not to move it, and the second go brings everything down: the first card. The telephone rings 8 seconds after their last go at the tin, 2 seconds after they touch anything else, or once they are back from the fall. Until it is picked up, the tin can still be pulled. Whoever has a card, has ridden, or comes by a link isn't offered it.
 
 ## Things in the room
 
@@ -220,6 +241,8 @@ Whatever can be done between two rides is a thing to touch:
 `pnpm test:whole [part of a file's name]` builds the game, plays it in a browser with a mouse and with a finger, and measures what a player gets to see. It takes minutes, so `pnpm test` leaves it out. What it found is in `.cache/whole/report.md`, in plain words with a picture and a log for each, and in `report.json`.
 
 - A check is a file `test/whole/<name>.check.ts` that calls `check(title, async (game) => ...)`. `game` is `test/whole/driver.ts`: `press`, `drag` and `pressButton` do what a hand does, `until` waits for something in `state()`, `picture` keeps one for `measure` and `difference`, and `found` writes down a fault and goes on. `first-fall.check.ts` is one to copy.
+- `pnpm test:whole story-quick` is the one to run after every change: every link's page and first screen, the settings, the machine for other pages and one short visit with a quest. The other `story-*` files are the whole story, and take hours without a graphics card: every ride from the room to its end and back (`story-rides`), every quest wrong and right (`story-quests`), every ending (`story-endings`), a new player's way (`story-room`), links, and what there is to do on the way. `-t "the ride defi"` or `-t "by touch"` picks some of them.
+- `Player` in `test/whole/story.ts` does only what is lit or can be read, and finds it wrong if a place stands still for ten seconds with nothing lit and nobody speaking, or if two voices speak at once. While the wagon rolls such a silence is only written into the log.
 - Always wrong, without asking for it: an error or a warning in the console, a file that isn't there, a request to anybody else, an empty picture, something lit that the pointer can't get hold of.
 - Never wait for real time. The page has the clock of `test/whole/clock.ts`: nothing moves between two `step`s, what comes by chance is the same each time, and a step ends once every file it asked for is there.
 - What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
@@ -239,7 +262,8 @@ Only after changing something. The results are committed.
 | `pnpm record:days` | Days have passed since the last time. It only asks for the ones that `.cache/days` hasn't got, slowly: all of them take two hours. `--pack` writes the files again without asking. Keep a copy of `.cache/days`: it isn't in git, and `public/data/days` can only be made again from all of it | A token |
 | `pnpm record:dolls` | Never, probably | A token |
 | `pnpm record:voices <model> <voices>` | A line changed, or an answer somebody says out loud | Python, ffmpeg and the two files that `scripts/record-voices.py` names |
-| `pnpm draw:cards [address]` | A card, its words or its drawing changed. Draws the pictures that links show | `pnpm dev` in another window, and Chrome or `BROWSER` |
+| `pnpm draw:cards [id...]` | A link, its words or its drawing changed. Paints what links and cards show | Chrome or `BROWSER` |
+| `pnpm show:links [id...]` | After that. One sheet of how links look on X, in a chat and on LinkedIn, in `.cache/links.png` | Chrome or `BROWSER` |
 | `pnpm fetch:models [name...]` | A model was added | |
 | `pnpm bake:light [hall\|hub]` | Something moved in `src/world/bounce-plan.ts` | A few minutes |
 

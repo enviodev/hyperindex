@@ -1,38 +1,38 @@
 // The quick set: `pnpm test:whole story-quick`. Everything in it is over in five minutes on a quiet machine.
 import { expect, inject, test } from "vitest";
 import { CHAPTERS } from "../../shared/chapters.ts";
-import { FORKS } from "../../src/collapse/forks.ts";
-import { MASK_IDS, WHERE } from "../../src/toys/where.ts";
+import { LINK_IDS } from "../../src/cards/words.ts";
+import { DESKTOP, ENTRANCES } from "../../src/story/desktop-words.ts";
 import { check } from "./check.ts";
 import { Player, savedBefore } from "./story.ts";
 
-const PAGES = [...Object.keys(FORKS), ...Object.keys(WHERE), ...MASK_IDS.filter((id) => !(id in WHERE)), "today", "machine"];
+const PAGES = LINK_IDS.map((id) => (id === "front" ? "index" : id));
 
-test("every card, toy and mask has a page of its own, with a picture that is there", async () => {
+test("everything that has a link has a page of its own, with a picture that is there", async () => {
   const origin = inject("origin");
   const wrong = await Promise.all(PAGES.map(async (page) => {
     const html = await (await fetch(new URL(`${page}.html`, origin))).text();
     const told = (property: string) => new RegExp(`<meta property="${property}" content="([^"]*)">`).exec(html)?.[1] ?? "";
     const picture = await fetch(new URL(told("og:image"), origin));
     const isRight = told("og:title") !== "" && told("og:description") !== "" && picture.ok && Number(picture.headers.get("content-type")?.startsWith("image/"));
-    // The cover is for whatever hasn't a drawing of its own.
-    return isRight && (page === "machine" || told("og:image").includes(page)) ? [] : [`${page}: "${told("og:title")}", ${told("og:image")} (${picture.status})`];
+    return isRight && told("og:image").includes(`cards/${page === "index" ? "front" : page}.jpg`) ? [] : [`${page}: "${told("og:title")}", ${told("og:image")} (${picture.status})`];
   }));
   expect({ pages: PAGES.length, wrong: wrong.flat() }).toEqual({ pages: PAGES.length, wrong: [] });
 });
 
 /** What stands on the first screen, by what was in the link. */
-const DOORS: readonly { address: string; button: string; about: RegExp }[] = [
-  { address: "", button: "START", about: /toy train through real history/ },
-  { address: "cats.html", button: "START", about: /Your friend's railway fell down/ },
-  { address: "#card=tin", button: "START", about: /Your friend's railway fell down/ },
-  { address: "sock.html", button: "START", about: /One short ride/ },
-  { address: "?ride=kitties", button: "START", about: /One short ride/ },
-  { address: "?day=2017-12-05", button: "START", about: /5 December 2017/ },
-  { address: "?today", button: "OPEN!", about: /Today's box/ },
+const DOORS: readonly { address: string; button: string; about: string }[] = [
+  { address: "", button: "START", about: DESKTOP.about },
+  { address: "cats.html", button: "START", about: ENTRANCES.card.about },
+  { address: "#card=tin", button: "START", about: ENTRANCES.card.about },
+  { address: "pizza.html", button: "START", about: ENTRANCES.ride.about },
+  { address: "?ride=kitties", button: "START", about: ENTRANCES.ride.about },
+  { address: "?day=2017-12-05", button: "START", about: "5 December 2017" },
+  { address: "?today", button: "OPEN!", about: ENTRANCES.today.about },
   // These would give the end of the story away, so they lead to the beginning.
-  { address: "?ride=locks", button: "START", about: /toy train through real history/ },
-  { address: "?ride=nowhere", button: "START", about: /toy train through real history/ },
+  { address: "sock.html", button: "START", about: DESKTOP.about },
+  { address: "?ride=locks", button: "START", about: DESKTOP.about },
+  { address: "?ride=nowhere", button: "START", about: DESKTOP.about },
 ];
 
 check("every link opens the first screen that belongs to it, and its settings stay", async (game) => {
@@ -40,7 +40,7 @@ check("every link opens the first screen that belongs to it, and its settings st
   for (const { address, button, about } of DOORS) {
     await game.goTo(address);
     const names = await game.page.getByRole("button").evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent ?? ""));
-    if (!names.some((name) => name.startsWith(button) && about.test(name))) wrong.push(`"${address}" shows ${names.join(" | ")}`);
+    if (!names.some((name) => name.startsWith(button) && name.includes(about))) wrong.push(`"${address}" shows ${names.join(" | ")}`);
   }
   await game.goTo("");
   await game.pressButton("Settings");
@@ -77,7 +77,7 @@ check("the wooden machine in somebody else's page is played with the keys, and l
     await game.step(1.5);
   }
   for (let waited = 0; waited < 60 && (await page.locator("#way.waits").count()); waited++) await game.step(1);
-  const link = page.getByRole("link", { name: /railway behind this/ });
+  const link = page.getByRole("link", { name: /./ }).and(page.locator("#way"));
   expect({ asks: /kitten/i.test(question), leads: await link.getAttribute("href"), isOpen: await page.locator("#way.waits").count() }).toEqual({ asks: true, leads: "./", isOpen: 0 });
 }, { address: "machine.html", hands: ["mouse"], size: { width: 320, height: 180 }, pictureSeconds: 0.1 });
 

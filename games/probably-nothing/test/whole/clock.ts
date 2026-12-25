@@ -161,7 +161,7 @@ export function takeOverTheClock({ seed: firstSeed, startsAt }: { seed: number; 
       await turn();
       quiet = pending === 0 ? quiet + 1 : 0;
       if (pending > 0) await new Promise((done) => native.setTimeout(done, 2));
-      if (native.now() - since > LONGEST_WAIT) throw new Error(`The page has waited ${LONGEST_WAIT / 1000} real seconds for ${pending} files, sounds or drawings that don't come.`);
+      if (pending > 0 && native.now() - since > LONGEST_WAIT) throw new Error(`The page has waited ${LONGEST_WAIT / 1000} real seconds for ${pending} files, sounds or drawings that don't come.`);
     }
   }
 

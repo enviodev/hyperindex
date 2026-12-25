@@ -1,12 +1,8 @@
-import { statSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { type CardId, CARDS } from "../src/collapse/cards.ts";
 import { NoteClock } from "../src/collapse/note-clock.ts";
 import { type Box, labelFrom, type Lettering, LINE, noteLayout, peepsOut } from "../src/collapse/note-layout.ts";
-import { sharedLayout } from "../src/collapse/shared-picture.ts";
 import { markOf } from "../src/collapse/score.ts";
-import { FOUND } from "../src/toys/masks.ts";
-import { sharedFoundLayout } from "../src/toys/shared-picture.ts";
 import { WAYS_BACK } from "../src/story/collapse-lines.ts";
 import { childsLetters } from "./letter-widths.ts";
 
@@ -94,23 +90,4 @@ describe("the note about how it ended", () => {
       null,
     ]);
   });
-});
-
-test("the picture for a friend can be cut square, and is small enough for every chat", () => {
-  const wrong = CARDS.filter(({ id }) => {
-    const { title, punchline, drawing } = sharedLayout(id, widthOf);
-    const isInside = [title, punchline].every(({ lines, letters }) => lines.every((line) => widthOf(line) * letters <= 630));
-    const clear = title.lines.length * title.letters * LINE.title + punchline.lines.length * punchline.letters * LINE.punchline;
-    return !isInside || drawing.y < clear || title.letters < 56 || statSync(new URL(`../public/cards/${id}.png`, import.meta.url)).size > 150_000;
-  });
-  expect(wrong).toEqual([]);
-});
-
-test("the picture of a toy or a mask can be cut square with its whole name, and is small enough for every chat", () => {
-  const wrong = FOUND.filter(({ id }) => {
-    const { title, drawing } = sharedFoundLayout(id, widthOf);
-    const isInside = title.lines.every((line) => widthOf(line) * title.letters <= 630);
-    return !isInside || drawing.y < title.lines.length * title.letters * LINE.title || title.letters < 56 || statSync(new URL(`../public/cards/${id}.png`, import.meta.url)).size > 150_000;
-  });
-  expect(wrong.map(({ id }) => id)).toEqual([]);
 });

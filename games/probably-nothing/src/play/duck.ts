@@ -6,7 +6,7 @@ import { place } from "../world/assets.ts";
 import type { Wagon } from "../world/wagon.ts";
 import type { Grip, Hands, Socket } from "./hands.ts";
 
-/** Where she comes down: on the front rim, between the radio and the television. */
+/** Where she comes down: on the front rim, to the left of the television. */
 const EDGE = new THREE.Vector3(-0.34, 0.838, -1.06);
 const FALL = { seconds: 0.7, from: 1.7 };
 /** Nobody has to pick her up: this long after she was asked for, she hops onto her seat by herself. */
@@ -29,6 +29,7 @@ export class Duck {
   onSeated: (() => void) | null = null;
   private readonly parts: Parts;
   private readonly seat: Socket;
+  private readonly satAt = new THREE.Vector3();
   private readonly grip: Grip;
   private state: "away" | "landing" | "waiting" | "seated" = "away";
   private since = 0;
@@ -66,6 +67,7 @@ export class Duck {
     object.visible = true;
     this.grip.enabled = false;
     object.position.copy(seat.at);
+    this.satAt.copy(seat.at);
     object.quaternion.copy(seat.turn!);
     wagon.seatGlow = 0;
     if (hands.breathing[0] === this.grip) hands.breathing = [];
@@ -84,6 +86,11 @@ export class Duck {
   }
 
   update(dt: number): void {
+    if (this.state === "seated") {
+      // The television has made room, and she is on it.
+      this.object.position.add(this.seat.at).sub(this.satAt);
+      this.satAt.copy(this.seat.at);
+    }
     if (this.state === "away" || this.state === "seated") return;
     const { hands, sounds, wagon } = this.parts;
     const { object, grip } = this;

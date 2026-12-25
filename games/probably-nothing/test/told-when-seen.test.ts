@@ -1,6 +1,7 @@
 // What GM-9 says about a thing, and when he keeps quiet about it.
 import { expect, test } from "vitest";
-import { type Sighting, type Told, ToldWhenSeen } from "../src/ride/told-when-seen.ts";
+import { voiceKey } from "../src/story/lines.ts";
+import { entriesOf, type Sighting, type Told, ToldWhenSeen } from "../src/ride/told-when-seen.ts";
 import type { RideLines } from "../src/story/script.ts";
 
 const about = (hall: number, text: string, what?: RideLines["about"]): RideLines => ({ hall, lines: [["gm9", text]], ...(what && { about: what }) });
@@ -8,7 +9,7 @@ const about = (hall: number, text: string, what?: RideLines["about"]): RideLines
 function ride(lines: readonly RideLines[], seconds: number, eyes: (time: number) => { at: number | null; past?: number; isBusy?: boolean }, told: Told = { data: { told: {}, played: 0 }, write() {} }) {
   const said: string[] = [];
   let now = 0;
-  const teller = new ToldWhenSeen(lines, { say: ([line]) => void said.push(`${now.toFixed(1)} ${line![1]}`), told });
+  const teller = new ToldWhenSeen(entriesOf(lines), { say: ([line]) => void said.push(`${now.toFixed(1)} ${line![1]}`), told });
   for (let tick = 0; tick < seconds * 10; tick++) {
     now = tick / 10;
     told.data.played += 0.1;
@@ -40,4 +41,42 @@ test("what was said isn't said again for ten minutes of riding, unless the wagon
   const rides = [ride(lines, 20, eyes, told), ride(lines, 20, eyes, told)];
   told.data.played += 600;
   expect([...rides, ride(lines, 20, eyes, told)].map((said) => said.map((line) => line.slice(line.indexOf(" ") + 1)))).toEqual([["Two pizzas.", "Hold the light on it."], ["Hold the light on it."], ["Two pizzas.", "Hold the light on it."]]);
+});
+
+test("looking away and back a hundred times gives it once, and a hand that only passes over it never does", () => {
+  const scene = about(1, "Two pizzas.", "scene");
+  expect([ride([scene], 200, (time) => ({ at: time % 2 < 1 ? 1 : null })).length, ride([scene], 200, (time) => ({ at: time % 1 < 0.35 ? 1 : null })).length]).toEqual([1, 0]);
+});
+
+test("in ten rides in a row nobody hears a remark twice within ten minutes", () => {
+  const told: Told = { data: { told: {}, played: 0 }, write() {} };
+  const lines = [about(0, "Here we are."), ...Array.from({ length: 12 }, (_, i) => about(i, `Remark ${i % 9}.`, "scene")), about(12, "There we were.")];
+  const saidAt = new Map<string, number[]>();
+  for (let i = 0; i < 10; i++) {
+    const start = told.data.played;
+    for (const line of ride(lines, 170, (time) => ({ at: Math.floor(time / 12), past: Math.floor(time / 12) - 1 }), told)) {
+      const [time, text] = [Number.parseFloat(line), line.slice(line.indexOf(" ") + 1)];
+      if (text.startsWith("Remark")) saidAt.set(text, [...(saidAt.get(text) ?? []), start + time]);
+    }
+  }
+  const least = Math.min(...[...saidAt.values()].flatMap((times) => times.slice(1).map((time, i) => time - times[i]!)));
+  expect({ remarks: saidAt.size, isFarApart: least >= 600, repeats: least < Infinity }).toEqual({ remarks: 9, isFarApart: true, repeats: true });
+});
+
+test("a line in the middle of a ride that names no thing is never said, and the first and the last say where one is", () => {
+  const lines = [about(0, "Here we are."), about(1, "By the way."), about(2, "There we were.")];
+  expect(ride(lines, 30, (time) => ({ at: Math.floor(time / 10) }))).toEqual(["0.0 Here we are.", "20.0 There we were."]);
+});
+
+test("of two remarks about one thing the one that was made longest ago is made, and the other isn't kept for later", () => {
+  const lines = [about(1, "Old.", "scene"), about(1, "Older.", "scene")];
+  const told: Told = { data: { told: { [voiceKey("gm9", "Old.")]: 100, [voiceKey("gm9", "Older.")]: 50 }, played: 5000 }, write() {} };
+  expect(ride(lines, 60, () => ({ at: 1 }), told)).toEqual(["0.4 Older."]);
+});
+
+test("an answer comes once in a ride, and never into what somebody is saying", () => {
+  const said: string[] = [];
+  const teller = new ToldWhenSeen([], { say: ([line]) => void said.push(line![1]), told: { data: { told: {}, played: 0 }, write() {} } });
+  for (const [text, isBusy] of [["Hello.", true], ["Hello.", false], ["Hello.", false], ["Bye.", false]] as const) teller.answer([["gm9", text]], { isBusy });
+  expect(said).toEqual(["Hello.", "Bye."]);
 });

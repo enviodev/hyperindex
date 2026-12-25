@@ -131,7 +131,7 @@ export class Grower {
       const begin = Math.abs(along) > half + 0.4 ? 0.75 : 0.36, away = lerp(begin, out, (Math.max(0, row - 1) / (rows - 1)) ** 1.3);
       const uv = inCell(SOLIDS.ground, 0.02 + 0.96 * (column % 2), 0.02 + 0.96 * Math.abs(((row * 0.55 + shift) % 2) - 1));
       return { spot: v3(along, height(along, away) - (row === 0 ? 1.2 : 0), away), uv, traits: { open: 0.95, tint: lerp(0.35, 0.7, row / rows) } };
-    });
+    }, (_, own) => own.negate());
   }
 
   /** A branch full of leaves, seen from a few steps away. It bends, cups and hangs, turned to who looks out or up, and it is lit as a part of the round bush around `heart`. */
@@ -420,7 +420,8 @@ export function plantAround(hole: Hole, site: Site): Garden {
 function reachIn(what: (typeof REACHES)[number], grower: Grower, { width, height, y }: Hole, shady: number, ivyDown: number): void {
   const { random } = grower;
   const [half, sill, top] = [width / 2, y - height / 2, y + height / 2];
-  if (what === "twig") {
+  // Before a wall that bulges it would hang in the air.
+  if (what === "twig" && ivyDown > 0) {
     const high = top - height * random.range(0.05, 0.2);
     grower.twig(v3(shady * (half + 0.45), high + 0.1, 0.7), v3(shady * half * random.range(0.3, 0.55), high - 0.08, -0.22), clamp(Math.round(width * 11), 7, 13));
   }

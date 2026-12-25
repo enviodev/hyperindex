@@ -129,13 +129,17 @@ void main() {
     if (coverage < 0.02) discard;
     paint.rgb *= mix(vec3(0.5, 0.64, 0.62), vec3(1.0, 0.98, 0.84), vTraits.w);
   #endif
-  if (dot(facing, toEye) < 0.0) facing = -facing;
+  #ifndef SOLID
+    if (dot(facing, toEye) < 0.0) facing = -facing;
+  #endif
   float lit = throughCrowns(vWorld) * unshaded(vWorld - uSunWay * OFF_ITSELF) * uSun * smoothstep(0.1, 0.45, open);
   float towardSun = dot(facing, -uSunWay);
   // The sky from above, and the floor of the wood from below. Leaves above leaves take most of both.
   vec3 light = mix(vec3(0.24, 0.34, 0.2), vec3(0.8, 1.12, 1.3), facing.y * 0.5 + 0.5) * open * open * 1.15;
   #ifdef SOLID
     light += vec3(6.2, 5.9, 5.0) * max(towardSun, 0.0) * lit;
+    // What the leaves above let through lands on whatever faces them.
+    light += vec3(1.5, 1.8, 0.8) * max(facing.y, 0.0) * open * uSun;
     vec3 seen = paint.rgb * light;
   #else
     light += vec3(5.6, 5.5, 4.7) * max(towardSun, 0.0) * lit;

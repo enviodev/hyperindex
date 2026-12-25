@@ -1,5 +1,5 @@
-import { clamp, smoothstep } from "../../engine/math.ts";
-import type { Ease, Hit } from "./smashes.ts";
+import { clamp, lerp, smoothstep } from "../../engine/math.ts";
+import type { Ease, GiantPart, Hit, Move, Place, Poses } from "./smashes.ts";
 
 export const EASES: Record<Ease, (t: number) => number> = { heavy: (t) => t ** 2.6, quick: (t) => 1 - (1 - t) ** 3, drift: (t) => t * t * (3 - 2 * t), even: (t) => t };
 
@@ -24,3 +24,15 @@ export function paced(since: number, hits: readonly Pick<Hit, "at" | "stop" | "s
 
 /** The same again from its end: `from` at first, and 0 once `seconds` have gone. */
 export const backwards = (since: number, from: number, seconds: number): number => from * (1 - smoothstep(0, seconds, since));
+
+/** Where somebody is at a moment, and what they are on their way from and to. Null: they haven't come yet. */
+export function movedBy<Part extends GiantPart>(moves: readonly Move<Part>[], moment: number, firstPose: Poses[Part]): { place: Required<Place>; from: Poses[Part]; to: Poses[Part]; share: number } | null {
+  const next = moves.findIndex(({ at }) => at > moment);
+  const last = moves[next < 0 ? moves.length - 1 : next - 1];
+  if (!last) return null;
+  const to = next < 0 ? last : moves[next]!;
+  const share = next < 0 ? 1 : EASES[to.ease]((moment - last.at) / (to.at - last.at));
+  const between = (axis: keyof Place) => lerp(last.to[axis] ?? 0, to.to[axis] ?? 0, share);
+  const poseUpTo = (move: Move<Part>) => moves.slice(0, moves.indexOf(move) + 1).findLast(({ pose }) => pose)?.pose ?? firstPose;
+  return { place: { x: between("x"), y: between("y"), z: between("z"), tilt: between("tilt"), lean: between("lean"), turn: between("turn") }, from: poseUpTo(last), to: poseUpTo(to), share };
+}

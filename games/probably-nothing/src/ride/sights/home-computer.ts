@@ -19,7 +19,7 @@ const CREAM = "#fbecd0";
 const PEACH = "#f7b48c";
 
 /** A computer like the one at home, on a stool. A slow fan is all of its front. */
-async function computer(isOff: boolean): Promise<{ body: THREE.Group; fan: THREE.Group }> {
+export async function computer(isOff: boolean): Promise<{ body: THREE.Group; fan: THREE.Group }> {
   const body = new Workbench(`home computer ${isOff}`);
   body.add("gloss", put(board(0.72, 0.62, 0.6, 0.11), 0, 0.36, 0), CREAM).add("gloss", put(cutTorus(0.215, 0.045, Math.PI * 2), -0.08, 0.37, 0.3), PEACH).add("gloss", put(turned(0.2, 0.2, 0.03, 28, 0.01), -0.08, 0.37, 0.295, { tilt: Math.PI / 2 }), "#8a6a9a");
   body.add("gloss", put(board(0.12, 0.26, 0.04, 0.016), 0.26, 0.42, 0.295), "#8a6a9a").add("gloss", ball(0.035, 0.26, 0.2, 0.3, [1, 1, 0.6], 10), isOff ? PEACH : "#7fdca0");

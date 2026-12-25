@@ -42,7 +42,7 @@ export function hide(market: Market, z: number, { trembles, crouch, opens }: { t
 /** The day when everything is red: the walls, the lamps, the duck. One of them hides under his bucket, and the other has a plant to water. */
 export class RedDay extends Room {
   protected readonly begins = -3.5;
-  protected readonly pace = { share: 0.27, until: 6.8 };
+  protected readonly pace = { share: 0.27, until: 8.1 };
   private readonly market: Market;
   private waited = 0;
   private startled = 0;

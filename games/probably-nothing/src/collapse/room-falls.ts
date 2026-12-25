@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Gfx } from "../engine/gfx.ts";
-import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
+import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
 import { BACK, CEILING, DESK } from "../cabin/floor-plan.ts";
 import { Physics } from "../play/physics.ts";
 import { board, PAINT, put, Workbench } from "../world/workshop.ts";
@@ -13,23 +13,27 @@ export interface RoomFall {
   start(): void;
   /** True once there is nothing left to see but the cloth. */
   update(dt: number): boolean;
+  /** Last of all in every frame, until the cloth is down: whoever comes and goes by themselves doesn't come back into a room that is gone. */
+  keepGone?(): void;
   dispose?(): void;
 }
 
 const SLATS = 7;
-const SLIDE = { from: new THREE.Vector3(-0.74, DESK + 0.122, -1.04), desk: new THREE.Vector3(-0.5, DESK, -0.8), edge: new THREE.Vector3(-0.02, DESK, -0.42) };
+const SLIDE = { desk: new THREE.Vector3(-0.5, DESK, -0.8), edge: new THREE.Vector3(-0.02, DESK, -0.42) };
 
-/** The tin comes out, the radio goes with it, and everything above turns out to have been standing on them. */
+/** The tin comes out, GM-9 goes with it, and everything above turns out to have been standing on them. */
 export class TinFall implements RoomFall {
   private readonly slats: THREE.Group[];
   private readonly physics = new Physics({ floorY: 0, halfWidth: 2.6, limit: 24 });
-  private readonly parts: { radio: THREE.Object3D; shelf: THREE.Object3D; onShelf: THREE.Object3D; lamp: THREE.Object3D };
+  private readonly parts: { gm9: THREE.Object3D; shelf: THREE.Object3D; onShelf: THREE.Object3D; lamp: THREE.Object3D };
   private readonly audio: GameAudio;
   private readonly isStill: boolean;
   private age = -1;
   private dropped = 0;
+  /** Where GM-9 stood. */
+  private readonly from = new THREE.Vector3();
 
-  static async load(parts: { scene: THREE.Scene; radio: THREE.Object3D; shelf: THREE.Object3D; onShelf: THREE.Object3D; lamp: THREE.Object3D; audio: GameAudio; isStill: boolean }): Promise<TinFall> {
+  static async load(parts: { scene: THREE.Scene; gm9: THREE.Object3D; shelf: THREE.Object3D; onShelf: THREE.Object3D; lamp: THREE.Object3D; audio: GameAudio; isStill: boolean }): Promise<TinFall> {
     const slats = await Promise.all(Array.from({ length: SLATS }, (_, i) => new Workbench(`slat-${i}`).add("wood", put(board(1.5, 0.045, 0.2, 0.012), 0, 0, 0)).glue()));
     return new TinFall(slats, parts);
   }
@@ -38,7 +42,7 @@ export class TinFall implements RoomFall {
     const random = new Random("slats");
     for (const [i, slat] of slats.entries()) {
       slat.visible = false;
-      // Behind the radio first, and none of them right before the eyes.
+      // Behind GM-9 first, and none of them right before the eyes.
       slat.position.set(random.range(-0.5, 0.9), CEILING + 0.1, -0.95 + (i % 4) * 0.24);
       slat.rotation.set(0, random.range(-0.25, 0.25), 0);
       slat.userData["madeOf"] = "wood";
@@ -48,6 +52,7 @@ export class TinFall implements RoomFall {
   }
   start(): void {
     this.age = 0;
+    this.from.copy(this.parts.gm9.position);
     this.audio.scrape();
     this.audio.creak(1.4);
   }
@@ -56,17 +61,17 @@ export class TinFall implements RoomFall {
     const before = this.age;
     this.age += dt;
     const { age } = this;
-    const { radio, shelf, onShelf, lamp } = this.parts;
+    const { gm9, shelf, onShelf, lamp } = this.parts;
     const isAt = (when: number) => before < when && age >= when;
     // Off the tin, along the desk, and over the edge of it.
     const drop = smoothstep(0.1, 0.4, age);
     const slide = smoothstep(0.35, 1.15, age);
     const over = Math.max(0, age - 1.15);
-    radio.position.lerpVectors(SLIDE.from, SLIDE.desk, drop).lerp(SLIDE.edge, slide);
-    radio.position.y -= 4.9 * over * over;
-    radio.position.z += over * 0.5;
-    radio.rotation.set(over * 3.2, 0.42 + slide * 0.7, -0.22 * Math.sin(drop * Math.PI) - 0.1 * slide);
-    radio.visible = radio.position.y > 0.05;
+    gm9.position.lerpVectors(this.from, SLIDE.desk, drop).lerp(SLIDE.edge, slide);
+    gm9.position.y -= 4.9 * over * over;
+    gm9.position.z += over * 0.5;
+    gm9.rotation.set(over * 3.2, 0.72 + slide * 0.7, -0.22 * Math.sin(drop * Math.PI) - 0.1 * slide);
+    gm9.visible = gm9.position.y > 0.05;
     if (isAt(0.4)) this.audio.clunk(0.7);
     if (isAt(1.55)) this.audio.impact(1.2, 4, "wood", -0.2);
     // The shelf that the telephone is on has lost what it was nailed to.
@@ -91,6 +96,8 @@ export class TinFall implements RoomFall {
 
 const CRUMBS = 48;
 const PAPER = new THREE.Color("#f4ead0");
+/** How much light comes from all sides once there is only paper. */
+const BRIGHT = 0.3;
 /** In seconds. Each stroke takes longer than the one before, and takes more with it. */
 const STROKES = { count: 12, from: 0.15, last: 3.9, slower: 1.4, wider: 1.7 };
 
@@ -105,6 +112,7 @@ export class RubberFall implements RoomFall {
   private strokes = 0;
   private gone = 0;
   private next = 0;
+  private wasLit = 0;
 
   /** `half` is what is left half there, and `eyesAt` where the eyes are, along the room. */
   static async load(parts: { scene: THREE.Scene; half: THREE.Object3D; audio: GameAudio; gfx: Pick<Gfx, "dip" | "fadeTo" | "reducedMotion">; eyesAt: number; hasSeenIt: boolean }): Promise<RubberFall> {
@@ -124,6 +132,7 @@ export class RubberFall implements RoomFall {
   start(): void {
     this.age = 0;
     const { scene, half } = this.parts;
+    this.wasLit = scene.environmentIntensity;
     // Light has to stay, or nobody would see the paper.
     const drawn = scene.children.filter((thing) => thing.visible && thing !== half && !(thing instanceof THREE.Light) && !(thing instanceof THREE.Camera));
     const size = new Map(drawn.map((thing) => [thing, new THREE.Box3().setFromObject(thing).getSize(new THREE.Vector3()).length()]));
@@ -158,8 +167,6 @@ export class RubberFall implements RoomFall {
     const { age } = this;
     const { count, from, last, slower } = STROKES;
     while (this.strokes < count && age > from + (last - from) * (this.strokes / (count - 1)) ** slower) this.rub();
-    // The room still thinks that some of them come and go.
-    for (const thing of things.slice(0, this.gone)) thing.visible = false;
     if (age >= begins) half.visible = false;
     for (const { object, velocity } of this.crumbs) {
       if (!object.visible) continue;
@@ -169,8 +176,13 @@ export class RubberFall implements RoomFall {
     }
     // Behind the last of it is the paper.
     if (this.gone === things.length) scene.background = PAPER;
+    // The lamps have gone, and a white sheet is as bright as day.
+    scene.environmentIntensity = lerp(this.wasLit, BRIGHT, smoothstep(last, begins + 0.6, age));
     smash.update(age, eyesAt - EYE.z);
     return smash.isOver;
+  }
+  keepGone(): void {
+    for (const thing of this.things.slice(0, this.gone)) thing.visible = false;
   }
   dispose(): void {
     this.smash.dispose();

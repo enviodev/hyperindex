@@ -9,10 +9,14 @@ export type Lies = { ride: RideId; hall: number; on: "floor" | "nail" | "shelf" 
 export const MASK_STOP = { ride: "jpegs", hall: 24 } as const;
 export const MASK_IDS = ["me", "fox", "glasses", "nobody", "squares", "ghost", "toad", "cow"] as const;
 
+/** In the shop windows of the street. */
+export const WARE_IDS = ["sushi", "judge", "passenger", "pieces", "plane", "owl", "curtain"] as const;
+
 export const WHERE = {
   sock: { ride: "locks", hall: 11, on: "floor" },
   fox: { ride: "dao", hall: 5, on: "nail" },
   kitten: { ride: "kitties", hall: 19, on: "floor" },
+  pizza: { ride: "genesis", hall: 4, on: "floor" },
   horse: { ride: "defi", hall: 7, on: "crate" },
   shoes: { ride: "jpegs", hall: 18, on: "floor" },
   safe: { ride: "locks", hall: 31, on: "floor" },

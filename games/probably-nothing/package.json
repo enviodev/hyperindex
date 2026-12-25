@@ -21,6 +21,7 @@
     "record:days": "node scripts/record-days.ts",
     "record:dolls": "node scripts/record-dolls.ts",
     "draw:cards": "node scripts/draw-cards.ts",
+    "show:links": "node scripts/show-links.ts",
     "record:voices": "python3 scripts/record-voices.py",
     "fetch:models": "node scripts/fetch-models.ts",
     "fetch:forest": "node scripts/fetch-forest.ts"

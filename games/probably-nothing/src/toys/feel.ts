@@ -29,6 +29,7 @@ export const FEELS: Record<PlaythingId, Feel> = {
   fox: CARD,
   kitten: { ...CLOTH, soft: 0.14 },
   safe: { ...HARD, madeOf: "brass", kilograms: 0.8 },
+  pizza: { ...CARD, soft: 0.03 },
   horse: { ...CLOTH, soft: 0.1 },
   shoes: CLOTH,
   glasses: CARD,

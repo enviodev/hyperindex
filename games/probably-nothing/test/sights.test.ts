@@ -34,7 +34,7 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
   const heard: string[] = [];
   const audio = new Proxy({}, { get: (_, name) => () => heard.push(String(name)) });
   const people = await loadPeople(look, "low");
-  const ride = { people, brakes: new Map<string, number>(), scene: new THREE.Scene(), z: 0, fast: false, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
+  const ride = { people, brakes: new Map<string, number>(), scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null as THREE.Vector3 | null, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { input: { held: new Set() }, audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
   const sights = await loadSights(look, ride as unknown as SightHost);
   const groupOf = (sight: (typeof sights)[number]) => (sight as unknown as { group: THREE.Group }).group;
   const pose = (root: THREE.Object3D) => {
@@ -60,7 +60,7 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
       }
       return { slows: slowest > 0 && slowest < 1, moves: seen.size > 12, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
     });
-  return { ride, sights, grips, heard, rollPast };
+  return { ride, sights, grips, heard, rollPast, groupOf };
 }
 
 test.each(WITH_SIGHTS)("every sight of %s moves as one rolls past, stands still for whoever wants that, and leaves nothing behind", async (look) => {
@@ -71,11 +71,23 @@ test.each(WITH_SIGHTS)("every sight of %s moves as one rolls past, stands still 
   expect({ ...passed, left: [moving, still].map(({ grips, ride }) => [grips.length, ride.scene.children.length, ride.brakes.size]) }).toEqual({ moving: each({ slows: true, moves: true, stands: false, isBroken: false }), still: each({ slows: true, moves: false, stands: true, isBroken: false }), silence: 0, left: [[0, 0, 0], [0, 0, 0]] });
 });
 
+test("whoever holds it upright looks round at a scene until it is passed, unless they aim", async () => {
+  const { ride, sights, groupOf } = await along("peg");
+  ride.isNarrow = true;
+  const looksAt = (ahead: number, held: string[] = []) => {
+    ride.services.input.held = new Set(held);
+    ride.z = groupOf(sights[0]!).position.z + ahead;
+    sights[0]!.update(DT);
+    return ride.glanceAt !== null;
+  };
+  expect({ far: looksAt(15), near: looksAt(8), aims: looksAt(8, ["press"]), again: looksAt(6), past: looksAt(1) }).toEqual({ far: false, near: true, aims: false, again: true, past: false });
+});
+
 test("the coin maker makes a coin of whoever presses it, once at a time", async () => {
-  const { ride, sights, grips } = await along("defi");
+  const { ride, sights, grips, groupOf } = await along("defi");
   const at = sights.findIndex((sight) => sight instanceof FoodCoins);
   const maker = sights[at]!;
-  ride.z = ride.scene.children[at]!.position.z + 5;
+  ride.z = groupOf(maker).position.z + 5;
   maker.update(DT);
   const enabled = [grips[0]!.enabled];
   if (grips[0]?.verb === "press") grips[0].onPress();
@@ -92,19 +104,17 @@ test("every scene that is spoken of is there, none of them is a crowd, and there
   const draw = vi.spyOn(People.prototype, "draw");
   const wrong: string[] = [];
   for (const look of WITH_SIGHTS) {
-    const { ride, sights } = await along(look);
+    const { ride, sights, groupOf } = await along(look);
     const halls = [...new Set(sightHalls(look))].sort((a, b) => a - b);
     const lines = look === "morning" ? MORNING.ride : STORY[look].ride;
     for (const { hall, about } of lines) if (about === "scene" && !halls.includes(hall)) wrong.push(`${look} ${hall}: spoken of, and not there`);
     if (!["morning", "locks"].includes(look)) for (const [i, hall] of halls.entries()) if (hall - (halls[i - 1] ?? -9) < 2) wrong.push(`${look} ${hall}: right behind another`);
     for (const [i, sight] of sights.entries()) {
-      ride.z = ride.scene.children[i]!.position.z + 5;
+      ride.z = groupOf(sight).position.z + 5;
       draw.mockClear();
       sight.update(DT);
       if (draw.mock.calls.length > MOST_PEOPLE) wrong.push(`${look}, number ${i}: ${draw.mock.calls.length} people`);
       sight.dispose();
-      ride.scene.add(new THREE.Group());
-      ride.scene.children.splice(i, 0, ride.scene.children.pop()!);
     }
   }
   expect(wrong).toEqual([]);

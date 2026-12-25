@@ -15,7 +15,7 @@ import { Life } from "../life/life.ts";
 import { LooseToys } from "../play/loose.ts";
 import { Physics } from "../play/physics.ts";
 import type { Kept } from "../engine/raytrace-focus.ts";
-import { type Job, Quests } from "../play/quest.ts";
+import { type Job, PRAISE, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
 import { Slip } from "../play/slip.ts";
 import { littleHall, loadLittleThing, type LittleThing } from "../play/little-things.ts";
@@ -28,7 +28,6 @@ import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
 import { BARKS, ENVELOPES, MORNING, type RideLines, STORY } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
-import { ODD_HELLO } from "../story/odd-lines.ts";
 import { type Note, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
@@ -41,7 +40,8 @@ import { line, type Stretch } from "../world/line.ts";
 import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { answerOf, Answers } from "./answers.ts";
-import { clearScreen, PHOSPHOR_DIM, write } from "../world/screen.ts";
+import { clearScreen, PHOSPHOR_DIM, wrap, write } from "../world/screen.ts";
+import { FONTS } from "../engine/text.ts";
 import { yearOf } from "../world/year.ts";
 import { mayTakeAll } from "../world/tag-label.ts";
 import { bayZ, COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
@@ -58,7 +58,10 @@ import type { People } from "./rooms/people.ts";
 import { loadPeople, loadSights, sightHalls, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
-import { mayTell, rememberTold, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
+import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
+import { PlainSight } from "./plain-sight.ts";
+import { Storyteller } from "./storyteller.ts";
+import { entriesOf, type Entry, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
 import { drawOtherDays } from "./when.ts";
 import { PRETEND_YEAR, YearCounter } from "./year-counter.ts";
 
@@ -114,8 +117,6 @@ interface Aboard {
 }
 /** The hall of the first ride in which the duck turns up. */
 const DUCK_LANDS_IN = 1;
-/** The hall of the first ride in which the riddle on the wagon is pointed out: the lamp has been learned by then. */
-const ODD_HELLO_IN = 8;
 /** Until the first thing of all has been read, the wagon goes at this share of its speed, in the first hall that has one. */
 const FIRST_LIGHT = 0.3;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
@@ -124,8 +125,21 @@ const HALLS_OF_LESSON = 3;
 const YEARS_RUN = { far: 1.6, near: 0.8 };
 /** The rides after somebody has read the date on a real clock, and so also everybody who has been on the first of them. */
 const AFTER_THE_CLOCK: readonly string[] = ["locks", "morning"];
-/** Radians between the lamp and a thing that somebody looks at, and how wide such a thing is, in metres. Nobody sees one that is further off. */
-const LOOKED_AT = { within: 0.15, wide: 0.7, reach: 13 };
+/** Metres from the middle of a thing on a shelf to its edge. */
+const RECORD_RADIUS = 0.2;
+/** What GM-9 has to say about a kind of thing, wherever it turns up. */
+const ANYWHERE: readonly (RideLines & { only?: string })[] = [
+  { hall: 0, about: "approval", lines: BARKS["approval"]! },
+  { hall: 0, about: "deploy", lines: BARKS["deploy"]! },
+  { hall: 0, about: "eth", lines: BARKS["firstPayment"]!, only: "genesis" },
+];
+/** Rides on which people lost what they had, and the hall from which it gets frightening. */
+const QUIET_RIDES: readonly string[] = ["peg", "halt", "weekend"];
+const FRIGHTENING_FROM: Partial<Record<string, number>> = { letters: 8, head: 33 };
+/** Metres ahead between which GM-9 glances at a scene that rushes by. */
+const RUSHES_BY = { from: 12, to: 4 };
+/** Radians beside the way ahead at which something is as far to the side as he looks. */
+const BESIDE = 0.35;
 /** The middle of a note beside the line, and what can be read on a tag. */
 const NOTE = { x: 2.12, y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
@@ -170,8 +184,11 @@ export class Ride implements Place {
   private aimedAt: { thing: THREE.Vector3 | null; gap: Gap | null } = { thing: null, gap: null };
   private readonly ray = new THREE.Raycaster();
   private readonly look = { yaw: 0, pitch: 0 };
-  private readonly told: ToldWhenSeen;
-  private readonly barked = new Set<string>();
+  /** Decides what is said on the way. */
+  readonly told: ToldWhenSeen;
+  private readonly storyteller = new Storyteller();
+  private readonly plainSight: PlainSight;
+  private hasSaidGoodbye = false;
   private run = 0;
   private sinceRead = 9;
   private lastHall = -1;
@@ -292,7 +309,7 @@ export class Ride implements Place {
     const oddOne = odd && oddTags ? OddOne.make({ ride: odd, oddTags, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
       save.data.oddOnes.push(odd);
       save.write();
-      talk.interject(said);
+      ride.told.answer([said], { isBusy: talk.busy });
     } }) : null;
     for (const { hall, note } of trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : [])) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
@@ -340,9 +357,12 @@ export class Ride implements Place {
     this.aboard = aboard;
     this.spots.push(...(aboard.oddOne?.spots ?? []));
     this.teaches = trip?.teaches ?? false;
-    const lines: RideLines[] = trip ? trip.lines : look === "morning" ? MORNING.ride : look === chapter.id ? STORY[chapter.id].ride : [];
-    const oddHello = look === "genesis" && services.save.data.oddOnes.length === 0 ? [{ hall: ODD_HELLO_IN, lines: [ODD_HELLO] }] : [];
-    this.told = new ToldWhenSeen([...lines, ...oddHello], { told: services.save, say: (said) => void services.talk.say(said) });
+    const lines: RideLines[] = look === "morning" ? MORNING.ride : look === chapter.id ? STORY[chapter.id].ride : [];
+    const anywhere = trip ? [] : ANYWHERE.filter(({ only }) => !only || only === look).map((entry) => ({ ...entry, kind: "remark" as const }));
+    // On a trip everything is about the day that one is in.
+    const entries: Entry[] = trip ? trip.lines.map((entry) => ({ ...entry, kind: "where" })) : entriesOf(lines);
+    this.told = new ToldWhenSeen([...entries, ...anywhere], { told: services.save, say: (said, givesWay) => void services.talk.say(said, { givesWay }) });
+    this.plainSight = new PlainSight(scene, [cart.group]);
     this.home = AFTER_THE_CLOCK.includes(look) || services.save.data.completed.includes("head") ? new Date().getFullYear() : PRETEND_YEAR;
     this.years = new YearCounter(this.home, services.gfx.reducedMotion);
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
@@ -360,7 +380,7 @@ export class Ride implements Place {
     this.console = new Console(services, cart.screen, { leave: () => this.resume(), goHome: () => this.onQuit?.(), rideDay: async (day) => this.answerWhichDay(day) });
 
     const { audio, talk, gfx, input } = services;
-    talk.pan = { radio: -0.45, telephone: 0.3, intercom: 0, air: 0 };
+    talk.pan = { radio: 0.3, telephone: -0.3, intercom: 0, air: 0 };
     gfx.onQuality = (size) => cart.setShadowSize(size);
     audio.play(song);
     audio.gateMusic(1, 2);
@@ -377,7 +397,7 @@ export class Ride implements Place {
     this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 });
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);
     this.shelves = new Shelves({ scene, tunnel, hands });
-    this.shelves.onTug = () => this.bark("tug");
+    this.shelves.onTug = () => this.answer(BARKS["tug"]!);
     this.quests = new Quests({ stage: { hands, talk, brakes: this.brakes, slip: aboard.slip }, wagon: this, jobs, remembers: services.save });
     const { onFinished } = this.quests;
     this.quests.onFinished = (job, byHand) => {
@@ -388,8 +408,10 @@ export class Ride implements Place {
     this.maskOn = new MaskOn({ holding: holdingIn(services, { scene, eyes: this.camera, wordsFrom: "above" }), worn: services.save.data.worn, duck: duck.object });
     // Before she has sat down there is nobody to help.
     duck.onSeated = () => (this.quests.helper = duck.object);
+    cart.wagon.narrow = this.isNarrow;
+    cart.wagon.hasKeyCard = this.teaches || (look === "genesis" && !services.save.data.completed.includes("genesis"));
     if (look !== "genesis") duck.sit();
-    const controls = cart.wagon.controls({ onLever: () => this.changeGear(), onBrake: () => this.pause(), onWhistle: () => this.blowWhistle(), onHush: () => talk.skip(), leverRests: () => (this.fast ? 1 : 0), leverGoes: () => (this.canChangeGear ? 1 : LEVER_STICKS_AT) });
+    const controls = cart.wagon.controls({ onLever: () => this.changeGear(), onBrake: () => this.pause(), onWhistle: () => this.blowWhistle(), onPoke: () => (talk.busy ? talk.skip() : this.storyteller.poke()), leverRests: () => (this.fast ? 1 : 0), leverGoes: () => (this.canChangeGear ? 1 : LEVER_STICKS_AT) });
     for (const grip of controls) hands.add(grip);
     this.talkers = controls.filter(({ verb }) => verb === "press");
     hands.readables = () => this.readables();
@@ -520,14 +542,12 @@ export class Ride implements Place {
     return this.arrived && this.ending.stopShort < 0;
   }
 
-  bark(kind: keyof typeof BARKS, once = true): void {
-    const { talk, save } = this.services;
-    if ((once && this.barked.has(kind)) || talk.busy || this.isStanding || this.temptations.some(({ isNear }) => isNear)) return;
-    this.barked.add(kind);
-    const lines = BARKS[kind]!;
-    if (!mayTell(save, lines)) return;
-    rememberTold(save, lines);
-    void talk.say(lines);
+  private get isBusy(): boolean {
+    return this.services.talk.busy || this.isStanding || this.isHolding;
+  }
+  /** Says something about what has just been touched or read, if nobody speaks. */
+  private answer(lines: RideLines["lines"], onlyEver = false): void {
+    this.told.answer(lines, { isBusy: this.isBusy || this.temptations.some(({ isNear }) => isNear), onlyEver });
   }
 
   private lit(hall: Hall): void {
@@ -554,10 +574,8 @@ export class Ride implements Place {
       const { save } = this.services;
       if (!save.data.stamps.includes(this.chapter.id)) save.data.stamps.push(this.chapter.id);
       save.write();
-      void this.services.talk.say([line]);
-    } else if (record.data.kind === "approval" && mayTakeAll(record.data.label)) this.bark("approval");
-    else if (record.data.kind === "deploy") this.bark("deploy");
-    else if (record.data.kind === "eth" && this.chapterLook === "genesis") this.bark("firstPayment");
+      this.answer([line]);
+    }
     this.screenIn = 0;
   }
 
@@ -592,27 +610,31 @@ export class Ride implements Place {
   get speaksOf(): THREE.Vector3 | null {
     return this.told.speaksOf(this.services.talk.line);
   }
-  /** Whether the lamp, and so the eyes, are on a place. */
-  private looksAt(at: THREE.Vector3): boolean {
-    const { origin, direction } = this.ray.ray;
-    const to = line.toWorld(at).sub(origin);
-    const distance = to.length();
-    return distance < LOOKED_AT.reach && to.divideScalar(distance).angleTo(direction) < LOOKED_AT.within + Math.atan(LOOKED_AT.wide / distance);
+  /** Whether somebody looks straight at a thing in line space: not past it, not at what stands before it, and not in a hurry. */
+  private looksAt(at: THREE.Vector3, radius: number): boolean {
+    if (this.fast) return false;
+    const { ray: { origin, direction } } = this.ray;
+    const { input, gfx } = this.services;
+    const middle = gfx.camera.getWorldDirection(new THREE.Vector3());
+    // A finger that has let go points nowhere, and there are only the eyes.
+    const lamp = input.byTouch && !input.held.has("press") ? middle : direction;
+    return looksStraightAt({ eye: origin, lamp, middle, isNarrow: this.isNarrow }, line.toWorld(at), radius) && this.plainSight.sees(this.camera.position, at, radius);
   }
-  /** Where what a line is about is, from here. Whoever is in a hurry sees nothing for long enough. */
-  private find(about: RideLines["about"], hall: number): Sighting {
+  /** Where what a line is about is, from here. */
+  private find(about: RideLines["about"], hall: number, isAsked: boolean): Sighting {
     if (about === undefined || about === "lamp") {
       if (this.hallIndex < hall) return { is: "ahead" };
       return this.hallIndex > hall + 1 ? { is: "past" } : { is: "lookedAt", at: null };
     }
     if (typeof about === "string" && about !== "scene") {
-      if (this.hallIndex < hall) return { is: "ahead" };
-      const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing);
-      return lit && this.z - lit.position.z < LOOKED_AT.reach ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
+      if (!isAsked || this.hallIndex < hall) return { is: "ahead" };
+      const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing && (about !== "approval" || mayTakeAll(data.label)));
+      return lit && this.looksAt(lit.position, RECORD_RADIUS) ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
     }
-    const at = about === "scene" ? this.sights.map((sight) => sight.pointIn(hall)).find((point) => point !== null) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
+    const sight = about === "scene" ? this.sights.find((one) => one.pointIn(hall)) : undefined;
+    const at = about === "scene" ? sight?.pointIn(hall) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
     if (!at || at.z > this.z) return { is: "past" };
-    return !this.fast && this.looksAt(at) ? { is: "lookedAt", at } : { is: "ahead" };
+    return isAsked && this.looksAt(at, sight?.radius ?? USUAL_RADIUS) ? { is: "lookedAt", at } : { is: "ahead" };
   }
   /** While a hand is full the lamp shows where the thing goes, and the pointer is free to carry it there. */
   private parkLight(dt: number): void {
@@ -671,7 +693,6 @@ export class Ride implements Place {
       if (this.tunnel.halls[hall]) for (const { side, bay } of this.tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
     }
     for (const { tag } of this.targets()) yield { id: tag, at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
-    if (this.aboard.oddOne && !this.arrivedOutside) yield this.aboard.oddOne.toRead;
     const { gap } = this.aimedAt;
     if (gap && gap.side !== 0 && this.z - gap.z < LOOKS_OUT_WITHIN) yield { id: gapId(gap), at: new THREE.Vector3(gap.x, gap.y, gap.z), radius: Math.hypot(gap.width, gap.height) / 2, isOutside: true };
   }
@@ -741,10 +762,9 @@ export class Ride implements Place {
     const isFlat = this.charge < 0.03;
     const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
     const { braked, isStanding } = this;
-    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isReaching: this.hands.reaching, brakes: this.brakes.values() }, dt));
+    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isLingering: this.hands.reaching || this.isToldOfWhatIsAhead, brakes: this.brakes.values() }, dt));
     if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
       this.arrived = true;
-      if (this.arrivedOutside) this.aboard.oddOne?.putAway();
       this.speed = 0;
       audio.brake();
       // Whoever has read a real clock doesn't pretend any more.
@@ -754,7 +774,7 @@ export class Ride implements Place {
     }
     if (this.isStanding && !isStanding) audio.creak(1.3);
     if (this.speed > 0.5 && !this.arrived && !this.isStanding) this.charge = Math.max(0, this.charge - dt * (this.fast ? 0.1 : 0.017));
-    if (isFlat) this.bark("flat");
+    if (isFlat) this.answer(BARKS["flat"]!, true);
     this.cart.power = isFlat ? (this.chapterLook === "locks" ? 0.22 : 0.6) : 0.62 + 0.38 * Math.min(1, this.charge * 2.4);
     if (isStanding) this.workedAt = this.z;
     this.atWork = approach(this.atWork, this.workedAt - this.z < AT_WORK.metres ? 1 : 0, 4, dt);
@@ -830,6 +850,40 @@ export class Ride implements Place {
     line.seeThrough(this.camera, this.services.gfx.camera);
   }
 
+  /** Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away from it. */
+  private get isToldOfWhatIsAhead(): boolean {
+    const { speaksOf } = this;
+    return speaksOf !== null && this.z - speaksOf.z > -1;
+  }
+  private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
+    if (!this.fast) return null;
+    for (const thing of this.sights) {
+      const at = thing.pointIn(thing.hall)!;
+      if (this.z - at.z < RUSHES_BY.from && this.z - at.z > RUSHES_BY.to) return { thing, at };
+    }
+    return null;
+  }
+  private moveStoryteller(dt: number): void {
+    const { services: { talk }, camera: { position }, chapterLook } = this;
+    const { speaksOf } = this;
+    const sees = speaksOf ? { thing: speaksOf, at: speaksOf } : this.rushingBy;
+    this.hasSaidGoodbye ||= talk.line !== null && MORNING.torch.last.includes(talk.line);
+    const side = sees && clamp(Math.atan2(sees.at.x - position.x, position.z - sees.at.z) / BESIDE, -1, 1);
+    this.cart.wagon.gm9.update(dt, this.storyteller.update(dt, {
+      line: talk.line,
+      isBusy: talk.busy,
+      isRemark: this.told.isRemark(talk.line),
+      sees: sees && { thing: sees.thing, at: { side: side!, up: 1 - Math.abs(side!) } },
+      isFrightening: this.temptations.some(({ isFalling }) => isFalling),
+      isApplauding: this.quests.current?.step.id === PRAISE.id,
+      untouchedFor: this.hands.untouchedFor,
+      isBraked: this.braked,
+      isQuiet: QUIET_RIDES.includes(chapterLook),
+      isCloser: this.hallIndex >= (FRIGHTENING_FROM[chapterLook] ?? Infinity),
+      isGoodbye: this.hasSaidGoodbye,
+    }));
+  }
+
   update(dt: number): void {
     this.cart.wagon.narrow = this.isNarrow;
     this.drive(dt);
@@ -838,6 +892,7 @@ export class Ride implements Place {
       this.useConsole(dt);
       this.cart.update(dt, this.z, this.speed, this.aimPoint);
     } else this.play(dt);
+    this.moveStoryteller(dt);
     this.tunnel.update(dt, this.z);
     this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
@@ -856,7 +911,8 @@ export class Ride implements Place {
     // One thing at a time: she doesn't ask for anything once there is a job.
     if (this.quests.current) this.aboard.duck.settle();
     this.aboard.duck.update(dt);
-    for (const grip of this.talkers) grip.enabled = talk.busy;
+    // At a stop there is work to do, and he stands right behind the brake.
+    for (const grip of this.talkers) grip.enabled = talk.busy || !this.isStanding;
     if (!this.isHolding) this.hands.update(dt);
     this.quests.update(dt);
     for (const temptation of this.temptations) temptation.update(dt);
@@ -875,7 +931,7 @@ export class Ride implements Place {
     this.damage.update(dt, this.speed);
     this.aboard.slip.update(dt, this.quests, this.isNarrow);
     this.aboard.souvenir?.update(dt);
-    this.aboard.oddOne?.update(dt, this.isNarrow);
+    this.aboard.oddOne?.update(dt);
     if (!this.isHolding) this.useEyes();
     this.lightTheJob(dt);
     this.readByLight(dt);
@@ -888,7 +944,8 @@ export class Ride implements Place {
       this.setPiece.enter?.(this, this.hall);
     }
     save.data.played += dt;
-    this.told.update(dt, { isBusy: talk.busy || this.isStanding || this.isHolding, find: (about, hall) => this.find(about, hall) });
+    this.plainSight.update(dt);
+    this.told.update(dt, { isBusy: this.isBusy, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
     this.turnTheYear(dt);
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);
@@ -928,7 +985,8 @@ export class Ride implements Place {
     const { run } = this.services.backend;
     const decimals = run?.spec.measure.kind === "sum" ? run.spec.measure.decimals : 0;
     const fact = run ? `${run.spec.contract.name}: ${formatAnswer(run.progress.answer, decimals)}` : this.years.isRunning || this.arrived || data.drawn ? "" : (this.setPiece.fact?.(this) ?? thingsIn(data.transactions));
-    write(context, fact, SCREEN.width / 2, SCREEN.fact, SCREEN.factSize, PHOSPHOR_DIM, 600, SCREEN.width - 40);
+    context.font = `600 ${SCREEN.factSize}px ${FONTS.screen}`;
+    for (const [i, row] of wrap(context, fact, SCREEN.width - 40).entries()) write(context, row, SCREEN.width / 2, SCREEN.fact + i * SCREEN.factRow, SCREEN.factSize, PHOSPHOR_DIM, 600, SCREEN.width - 40);
     context.restore();
     screen.commit();
   }
@@ -983,7 +1041,7 @@ export class Ride implements Place {
 }
 
 /** The wagon's screen, in the units that it is written in. */
-const SCREEN = { width: 512, height: 384, year: 226, yearSize: 196, fact: 322, factSize: 44 };
+const SCREEN = { width: 512, height: 384, year: 196, yearSize: 184, fact: 274, factSize: 46, factRow: 56 };
 const thingsIn = (count: number): string => (count === 0 ? "an empty box" : count === 1 ? "1 thing in this box" : `${count} things in this box`);
 
 /** Frees what was made for one ride only, and its materials. What they share with others comes back by itself when it is next drawn. */

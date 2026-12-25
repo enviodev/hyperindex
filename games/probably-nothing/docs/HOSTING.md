@@ -15,7 +15,7 @@ Upload `dist/`, with `licenses.txt` in it: it holds the notices that the librari
 
 | Variable | What it does | Without it |
 | --- | --- | --- |
-| `VITE_PLAY_URL` | The whole address where `dist/` will be. Shared links lead there, the previews of links get the full addresses they need, and the pages find their files whether or not the address ends with a slash. | The build works from any folder. Links lead to the address the game is open at, a link to a card opens without its own preview, and previews may lack the picture. |
+| `VITE_PLAY_URL` | The whole address where `dist/` will be. Shared links lead there, the previews of links get the full addresses they need, and the pages find their files whether or not the address ends with a slash. | The build works from any folder. Links lead to the address the game is open at, a link to a card opens without its own preview, and previews lack the picture, because chats want its whole address. |
 
 A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/probably-nothing/">`. For another path, build again.
 
@@ -27,16 +27,16 @@ The toys along the line and the masks nod to companies and people. Every one is 
 pnpm check:release
 ```
 
-It lists every website that a card links to and every account that a ready-made post on X names, with what of theirs is never copied. Press each link once. They are all in `src/toys/official.ts`. If a company would rather not be named in posts, set `isTagged` to `false` on its toy the same day; the link on the card stays.
+It lists every website that a card links to and every account that a ready-made post on X names, with what of theirs is never copied. Press each link once. Those of companies are all in `src/toys/official.ts`. If a company would rather not be named in posts, set `isTagged` to `false` on its toy the same day; the link on the card stays.
 
 ## Addresses
 
-`dist/` has a page for the front door, `index.html`, and one for every card, toy and mask, such as `tin.html` or `sock.html`. Such a page is the same game with a title, a description and a picture of its own, because chats that draw a preview run no scripts. The lists come from `src/collapse/cards.ts`, `src/toys/toys.ts` and `src/toys/masks.ts`, and the pictures from `public/cards/`. The build says which pictures are missing.
+`dist/` has a page for the front door, `index.html`, and one for everything that has a link, such as `tin.html`, `sock.html` or `today.html`. Such a page is the same game with a title, a description and a picture of its own, because chats that draw a preview run no scripts. The list and its words are `src/cards/words.ts`, and the pictures are in `public/cards/`. A build stops if one is missing.
 
 | Address | Answer |
 | --- | --- |
 | `/probably-nothing` and `/probably-nothing/` | `index.html`, or a redirect from one to the other. Either is fine |
-| `/probably-nothing/tin` | `tin.html`, and so on for every card, toy and mask |
+| `/probably-nothing/tin` | `tin.html`, and so on for every ending, toy, mask and shop, and `today` |
 | `/probably-nothing/machine` | `machine.html`, the wooden machine alone (below) |
 | `/play/...` and `/play-blockchain/...` | A permanent redirect to the same place under `/probably-nothing` |
 | anything else | The file, or a 404 |
@@ -64,6 +64,16 @@ export default {
 ```
 
 Elsewhere, look for a setting that serves `tin.html` at `/tin`. In nginx it is `try_files $uri $uri.html $uri/index.html =404;`.
+
+## How a link looks elsewhere
+
+`pnpm show:links` draws every link as X, a chat and LinkedIn would, without asking them. After the upload, try the real ones by hand, and with one link that hasn't been posted yet, because they remember:
+
+- X: write a post with the link on a computer and on a phone. It needs no approval, and its old card validator shows no preview any more.
+- Discord: the Embed Debugger on its developer site. LinkedIn: the Post Inspector, which also makes it forget the old picture.
+- WhatsApp and Messages: send it to yourself.
+
+Each picture is a JPEG of 1200 by 630 and under 300 KB. Its address ends with `?v=` and a part of what is in the file, so a new picture is a new address and nobody is shown the old one. Leave the query alone if you put a cache in front. The pages have to answer a program that runs no scripts and has no cookies: a wall against bots in front of them takes the pictures away.
 
 ## Its own page, or a frame
 
@@ -139,6 +149,7 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsa
 - `/probably-nothing` is the front door.
 - `/probably-nothing/tin` and the other cards say what fell down, and take a friend to where it happened: beside the thing in the room, or on a ride eight halls before it. Those that would give the story away open the front door.
 - `/probably-nothing/sock` and the other toys and masks have a picture of their own, and start three halls before it. Those of the room, and those that would give the story away, open the front door.
+- `/probably-nothing/sushi` and the other shop windows of the street have a picture, too, and open the front door.
 - `/probably-nothing?ride=kitties` starts shortly before the best moment of one ride, for somebody with 90 seconds. The rides: `genesis`, `dao`, `kitties`, `defi`, `jpegs`, `peg`, `merge`, `halt`, `weekend`, `letters`. The last two chapters would give the story away and open only for people who have been there. Such a ride doesn't count as progress.
 
 ## Counting

@@ -1,5 +1,6 @@
 import { SUNLIT_PAINT } from "../engine/cartoon.ts";
 import { DRAWN } from "../engine/raytrace-shaders.ts";
+import { HALL_LENGTH } from "./hall-light.ts";
 import { LINE_GLSL } from "./line.ts";
 
 /** Holes that light the dust. The nearest ones are enough: a mote further off can't be seen. */
@@ -126,17 +127,17 @@ void main() {
   if (any(greaterThan(abs(crossed), vSize + 0.35 + 0.3 * min(abs(slope), vec2(6.0))))) discard;
   crossed = clamp(crossed, -vSize - 0.4, vSize + 0.4);
 
-  // Three different parts of the wood take turns, and none is ever quite the same.
-  float turn = fract(vHole.z * 0.1373 + side * 0.31), part = floor(turn * 3.0), odd = fract(turn * 3.0);
+  // Three different parts of the wood take turns from hall to hall. All holes in one wall of a hall look out on the same trees, each from where it is, so what is seen through one goes on in the next.
+  float hall = floor(-vHole.z / ${HALL_LENGTH.toFixed(1)}), turn = fract(hall * 0.381966 + side * 0.31), part = floor(turn * 3.0), odd = fract(turn * 3.0);
   float aim = (part == 0.0 ? 0.49 : part == 1.0 ? 1.2 : 2.05) + (odd - 0.5) * 0.3;
   // The light in the photographs comes from the right.
   vec3 sun = straightenDirection(-uSunWay, vHole.z);
-  float turns = !isAhead && sun.z * side < 0.0 ? -1.0 : 1.0;
+  float along = crossed.x + (isAhead ? 0.0 : (vHole.z + (hall + 0.5) * ${HALL_LENGTH.toFixed(1)}) * side), turns = !isAhead && sun.z * side < 0.0 ? -1.0 : 1.0;
   float angle = atan(ray.y, max(ray.x, 0.02)), high = ray.z / length(ray.xy);
   // Down there everything is closer, and nobody ever looks past the last fern.
-  #define SEEN_AT(FAR_, SHRINKS) vec2(aim + turns * ZOOM * (angle + crossed.x * cos(angle) / FAR_), ZOOM * (high + (vHole.y + crossed.y - EYES) / FAR_)); if (at.y < 0.0) at.y = -0.76 * tanh(-at.y * SHRINKS / 0.76)
+  #define SEEN_AT(FAR_, SHRINKS) vec2(aim + turns * ZOOM * (angle + along * cos(angle) / FAR_), ZOOM * (high + (vHole.y + crossed.y - EYES) / FAR_)); if (at.y < 0.0) at.y = -0.76 * tanh(-at.y * SHRINKS / 0.76)
   vec2 at = SEEN_AT(TO_FAR, 0.62);
-  // Only a hole in seven has the house in it, and the others more trees.
+  // Only one of seven such parts has the house in it, and the others more trees.
   float noHouse = smoothstep(1.13, 1.16, at.x) * smoothstep(1.4, 1.37, at.x) * step(1.0 / 7.0, fract(turn * 21.0));
   vec3 kept = layer(uFar, uFarSharp, at, FAR, uSharpness).rgb;
   if (noHouse > 0.0) kept = mix(kept, layer(uFar, uFarSharp, at + vec2(0.27, 0.0), FAR, uSharpness).rgb, noHouse);

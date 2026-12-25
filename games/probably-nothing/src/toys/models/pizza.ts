@@ -29,6 +29,7 @@ export const make: MakeToy = (_, isStill) => {
   const hinge = [0, HIGH, -WIDE / 2 + WALL / 2] as const;
   toy.on("lid", [...hinge], "box").box([WIDE, WIDE, WALL], 0.002, CARD, [0, HIGH + WIDE / 2, hinge[2]]);
   toy.print([WIDE * 0.86, WIDE * 0.5], [256, 150], writing(["PIZZA", "1 left"], RED, INSIDE), [0, HIGH + WIDE * 0.52, hinge[2] + WALL / 2 + 0.0006]);
+  toy.print([WIDE * 0.86, WIDE * 0.43], [200, 100], writing(["2 pizzas", "10,000 coins"], "#33271d", CARD), [0, HIGH + WIDE * 0.52, hinge[2] - WALL / 2 - 0.0006], { turn: Math.PI });
 
   return toy.finish((joint, { trick }) => {
     // It shuts, thinks better of it, and the slice is still there.

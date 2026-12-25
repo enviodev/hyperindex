@@ -183,13 +183,6 @@ const SHAPES = {
     bench.add("gold", rod(0.036, 0.52, 0.04), BRASS);
     for (const [y, width] of [[-0.13, 0.16], [-0.03, 0.11]] as const) bench.add("gold", put(board(width, 0.06, 0.04, 0.008), width / 2, y, 0), BRASS);
   },
-  /** A very small paper on a very large cushion. */
-  bond: (bench) => {
-    bench.add("felt", egg([0.25, 0.075, 0.19], 0, 0.075, 0, 18, 10), CORAL);
-    for (const [x, z] of [[1, 1], [1, -1], [-1, 1], [-1, -1]] as const) bench.add("felt", ball(0.032, x * 0.19, 0.07, z * 0.145, 8, 6), BRASS);
-    bench.add("felt", put(turned(0.042, 0.042, 0.22, 12, 0.012), 0, 0.182, 0, { lean: Math.PI / 2 }), "#fff4dc");
-    bench.add("felt", put(turned(0.048, 0.048, 0.04, 12, 0.008), 0, 0.182, 0, { lean: Math.PI / 2 }), PLUM);
-  },
   /** With a leaf, and lying on nothing: it stands up by itself. */
   lemon: (bench) => {
     bench.add("gloss", egg([0.034, 0.033, 0.034], 0, 0.036, 0, 16, 12), YELLOW).add("gloss", ball(0.011, 0, 0.069, 0, 10, 6), YELLOW).add("gloss", ball(0.009, 0, 0.004, 0, 8, 5), YELLOW);
@@ -330,7 +323,6 @@ const GRIPS: Record<PropId, Grip> = {
   frame: { at: [0, 0.29, 0.34], tilt: -0.1, size: 0.78 },
   tin: { at: [-0.39, 0.42, 0.05], size: 1.1 },
   key: { at: [0.3, 0.33, 0.24], lean: -0.2 },
-  bond: { at: [0, 0.27, 0.42] },
 };
 
 /** The heads of toys were cut from different trees. */

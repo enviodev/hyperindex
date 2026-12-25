@@ -1,67 +1,75 @@
 /**
- * Draws every card, toy and mask, and today's box, as the picture that a link to it shows: public/cards/<id>.png, 1200 by 630, without anybody's score.
- * Run it again when something in src/collapse/ or src/toys/ changes, or the words of a card.
+ * Paints everything that has a link: public/cards/<id>.jpg for the link itself, <id>-card.jpg for the front of the card, <id>-shine.webp
+ * for the light on it, and <id>-small.webp for the string that endings hang on. The words are in src/cards/words.ts, and what is drawn in
+ * src/cards/painter/things.ts. It takes a few seconds for each.
  *
- *   pnpm dev                (in another window)
- *   pnpm draw:cards [address of the game, http://localhost:5199 if left out]
+ *   pnpm draw:cards              all of them, and whatever nobody needs any more is deleted
+ *   pnpm draw:cards tin sock     only these
+ *
+ * `BROWSER` is a Chromium, if Chrome isn't installed. `VITE_PLAY_URL` is the address on the foot of a card, if it isn't envio.dev/probably-nothing.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import sharp from "sharp";
-import type { gallery } from "../src/collapse/gallery.ts";
+import { createServer } from "vite";
+import { SMALL } from "../src/cards/front.ts";
+import { LINK_IDS, LINKS, type LinkId } from "../src/cards/words.ts";
+import type { studio } from "../src/cards/painter/studio.ts";
 
-declare const window: { gallery: typeof gallery };
+declare const window: { studio: typeof studio };
 
 const FOLDER = new URL("../public/cards/", import.meta.url);
-/** Some places that show links leave out a picture that is bigger. */
-const MOST_BYTES = 150_000;
-/** How near a pixel has to be to a crayon, and how many make it one that was used. */
-const CLOSE = 14;
-const LEAST_PIXELS = 500;
-const PATCH = 90;
-const PRINTED = "envio.dev/probably-nothing";
-const address = process.argv[2] ?? "http://localhost:5199";
+/** Some chats leave out the picture of a link that is bigger, and nobody should wait for the front of a card. */
+export const MOST_BYTES = { wide: 300_000, front: 400_000, shine: 40_000, small: 40_000 };
+const address = (process.env["VITE_PLAY_URL"] ?? "envio.dev/probably-nothing").replace(/^https?:\/\//, "").replace(/\/$/, "");
+const asked = process.argv.slice(2);
+const unknown = asked.filter((id) => !LINK_IDS.includes(id as LinkId));
+if (unknown.length > 0) throw new Error(`There is no link called ${unknown.join(", ")}. There are: ${LINK_IDS.join(", ")}`);
 
-const browser = await chromium.launch(process.env["BROWSER"] ? { executablePath: process.env["BROWSER"] } : { channel: "chrome" });
-try {
-  const page = await browser.newPage();
-  await page.goto(`${address}/src/collapse/gallery.html?quiet`);
-  await page.waitForFunction("document.body.dataset.ready");
-  const crayons = Object.values(await page.evaluate(() => window.gallery.WAX));
-  const ids = await page.evaluate(() => window.gallery.PICTURED);
-  await mkdir(FOLDER, { recursive: true });
-  const pictures = [
-    ...ids.map((id) => ({ id: id as string, draw: () => page.evaluate((card) => window.gallery.pictureOf(card).toDataURL("image/png"), id) })),
-    { id: "today", draw: () => page.evaluate((printed) => window.gallery.drawTodaysBox({ today: null, marks: [], address: printed }).toDataURL("image/png"), PRINTED) },
-  ];
-  for (const { id, draw } of pictures) {
-    const drawn = await draw();
-    const picture = Buffer.from(drawn.slice(drawn.indexOf(",") + 1), "base64");
-    const file = await inFewColors(picture, crayons);
-    if (file.length > MOST_BYTES) throw new Error(`${id}.png is ${file.length} bytes, more than ${MOST_BYTES}. Draw it with less in it.`);
-    await writeFile(new URL(`${id}.png`, FOLDER), file);
-    console.log(`${id}.png  ${Math.round(file.length / 1000)} kB`);
+async function save(name: string, picture: Buffer, most: number): Promise<number> {
+  if (picture.length > most) throw new Error(`${name} is ${picture.length} bytes, more than ${most}. Draw it with less in it.`);
+  await writeFile(new URL(name, FOLDER), picture);
+  return picture.length;
+}
+const bytesOf = (url: string) => Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
+/** As good as it can be for its size: crayon is all grain, and that takes bytes. */
+async function asJpeg(picture: Buffer, most: number): Promise<Buffer> {
+  for (let quality = 88; ; quality -= 2) {
+    const file = await sharp(picture).flatten({ background: "#ffffff" }).jpeg({ quality, chromaSubsampling: "4:4:4", mozjpeg: true }).toBuffer();
+    if (file.length <= most || quality <= 76) return file;
   }
-} finally {
-  await browser.close();
 }
 
-/**
- * Crayon is all grain, and with more than 16 colours a picture takes twice the bytes. The most common 16 are all paper,
- * ink and in between, so every crayon that was used first gets a patch of its own beside the picture, to be counted.
- */
-async function inFewColors(picture: Buffer, crayons: readonly string[]): Promise<Buffer> {
-  const { data, info } = await sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const { width, height } = info;
-  const used = crayons
-    .map((crayon) => [1, 3, 5].map((at) => parseInt(crayon.slice(at, at + 2), 16)))
-    .filter((crayon) => {
-      let pixels = 0;
-      for (let at = 0; at < data.length; at += 3) if (crayon.every((value, i) => Math.abs(value - data[at + i]!) < CLOSE)) pixels++;
-      return pixels > LEAST_PIXELS;
-    });
-  const patches = used.map(([r, g, b], i) => ({ input: { create: { width: Math.ceil(width / used.length), height: PATCH, channels: 3 as const, background: { r: r!, g: g!, b: b! } } }, left: Math.floor((i * width) / used.length), top: height }));
-  const whole = await sharp({ create: { width: width + PATCH, height: height + PATCH, channels: 3, background: "#ffffff" } }).composite([{ input: picture, left: 0, top: 0 }, ...patches]).png().toBuffer();
-  const few = await sharp(whole).png({ palette: true, colours: 16, effort: 10, dither: 0 }).toBuffer();
-  return sharp(await sharp(few).extract({ left: 0, top: 0, width, height }).png().toBuffer()).png({ palette: true, colours: 16, effort: 10, dither: 0 }).toBuffer();
+const server = await createServer({ root: new URL("..", import.meta.url).pathname, configFile: false, logLevel: "error", server: { port: 0, host: "127.0.0.1", hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+await server.listen();
+const browser = await chromium.launch(process.env["BROWSER"] ? { executablePath: process.env["BROWSER"] } : { channel: "chrome" });
+try {
+  const { port } = server.httpServer!.address() as { port: number };
+  const page = await browser.newPage();
+  page.on("pageerror", (error) => console.error(error));
+  await page.goto(`http://127.0.0.1:${port}/src/cards/painter/studio.html`);
+  await page.waitForFunction("document.body.dataset.ready");
+  await mkdir(FOLDER, { recursive: true });
+  const written = new Set<string>();
+  for (const id of (asked.length > 0 ? asked : LINK_IDS) as LinkId[]) {
+    const lying = await page.evaluate((card) => window.studio.wide(card), id);
+    const standing = await page.evaluate(([card, printed]) => window.studio.upright(card as LinkId, printed!), [id, address]);
+    const front = bytesOf(standing.picture);
+    const files: [name: string, picture: Buffer, most: number][] = [
+      [`${id}.jpg`, await asJpeg(bytesOf(lying), MOST_BYTES.wide), MOST_BYTES.wide],
+      [`${id}-card.jpg`, await asJpeg(front, MOST_BYTES.front), MOST_BYTES.front],
+      [`${id}-shine.webp`, await sharp(bytesOf(standing.shine)).webp({ quality: 40, alphaQuality: 60 }).toBuffer(), MOST_BYTES.shine],
+    ];
+    if (LINKS[id].kind === "ending") files.push([`${id}-small.webp`, await sharp(front).resize(SMALL).webp({ quality: 82 }).toBuffer(), MOST_BYTES.small]);
+    const sizes: string[] = [];
+    for (const [name, picture, most] of files) {
+      sizes.push(`${Math.round((await save(name, picture, most)) / 1000)} kB`);
+      written.add(name);
+    }
+    console.log(`${id.padEnd(10)} ${sizes.join(", ")}`);
+  }
+  if (asked.length === 0) for (const name of await readdir(FOLDER)) if (!written.has(name)) await rm(new URL(name, FOLDER));
+} finally {
+  await browser.close();
+  await server.close();
 }

@@ -27,13 +27,15 @@ export interface CertificateWords {
 }
 /** In the middle, where nobody can miss it, and how much of the picture one more of them takes. The larger, the lower: whoever claps stands above it. Nearer than the duck, or she would stick out of it. */
 const AWARDED = { wide: new THREE.Vector3(-0.02, 1.55, -0.66), narrow: new THREE.Vector3(0, 1.53, -0.66), tilt: -0.1, first: 1.16, grows: 0.052, sinks: 0.014 };
-/** On the aerial of the radio, facing the driver, and further in where the picture is narrow. */
+/** On a stick of its own beside the television, facing the driver, and further in where the picture is narrow. */
 const PEGGED = {
   wide: { usual: new THREE.Vector3(-0.45, 1.225, -0.8), clearOfWhistle: new THREE.Vector3(-0.325, 1.235, -0.8) },
-  narrow: { usual: new THREE.Vector3(-0.235, 1.255, -0.8), clearOfWhistle: new THREE.Vector3(-0.165, 1.255, -0.8) },
+  narrow: { usual: new THREE.Vector3(-0.235, 1.27, -0.8), clearOfWhistle: new THREE.Vector3(-0.165, 1.255, -0.8) },
   tilt: -0.24,
   lean: 0.035,
 };
+/** The stick, from the shelf up to just over the peg, behind the paper. */
+const STICK = { from: 0.82, high: 0.62, behind: 0.02 };
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
 /** Where the flag on the red lever is when it is up, from the foot of the lever. */
@@ -42,6 +44,7 @@ const FLAG = { x: 0.17, y: 0.13, narrowX: -0.055, narrowY: 0.225, z: 0.04 };
 /** What to do, on a piece of paper that is torn off the till roll and pegged where the driver can read it. */
 export class Slip {
   private readonly paper = new THREE.Group();
+  private readonly stick: THREE.Group;
   private readonly flag: THREE.Group;
   private readonly label: Label;
   private readonly canvas = document.createElement("canvas");
@@ -61,10 +64,11 @@ export class Slip {
 
   static async load(wagon: Wagon, sounds: Slip["sounds"]): Promise<Slip> {
     const peg = new Workbench("peg").add("wood", put(board(0.022, 0.075, 0.014, 0.004), -0.007, 0, 0.012, { lean: 0.04 })).add("wood", put(board(0.022, 0.075, 0.014, 0.004), 0.007, 0, -0.006, { lean: -0.03 })).add("gold", put(turned(0.007, 0.007, 0.03, 10), 0, 0.004, 0.004, { lean: Math.PI / 2 }), "#b9b2a2");
-    const stick = new Workbench("flag").add("wood", put(turned(0.006, 0.006, 0.3, 10), 0, 0.02, 0)).add("paint", put(turned(0.012, 0.012, 0.02, 12), 0, 0.17, 0), PAINT.yellow);
-    return new Slip(wagon, sounds, await peg.glue(), await stick.glue());
+    const stick = new Workbench("stick").add("wood", put(turned(0.008, 0.009, STICK.high, 10), 0, STICK.high / 2, 0)).add("paint", put(turned(0.014, 0.014, 0.022, 12), 0, STICK.high, 0), PAINT.yellow);
+    const flag = new Workbench("flag").add("wood", put(turned(0.006, 0.006, 0.3, 10), 0, 0.02, 0)).add("paint", put(turned(0.012, 0.012, 0.02, 12), 0, 0.17, 0), PAINT.yellow);
+    return new Slip(wagon, sounds, await peg.glue(), await stick.glue(), await flag.glue());
   }
-  private constructor(wagon: Wagon, sounds: Slip["sounds"], peg: THREE.Group, flag: THREE.Group) {
+  private constructor(wagon: Wagon, sounds: Slip["sounds"], peg: THREE.Group, stick: THREE.Group, flag: THREE.Group) {
     this.sounds = sounds;
     [this.canvas.width, this.canvas.height] = [SIZE.width * PIXELS, SIZE.height * PIXELS];
     this.texture = canvasTexture(this.canvas);
@@ -83,6 +87,8 @@ export class Slip {
     this.paper.visible = false;
     this.from = wagon.tillRoll.position.clone().add(new THREE.Vector3(0, 0.12, 0));
 
+    this.stick = stick;
+    stick.visible = false;
     this.flag = flag;
     this.lever = wagon.anchors.lever;
     this.label = new Label([{ text: "OFF WE GO", size: 34, font: FONTS.hand, weight: 400 }], 0.17, 0.062, { background: PAINT.yellow, ink: "#2b211a" }, 0.3);
@@ -90,7 +96,7 @@ export class Slip {
     this.label.mesh.material.side = THREE.DoubleSide;
     flag.add(this.label.mesh);
     flag.visible = false;
-    wagon.body.add(this.paper, flag);
+    wagon.body.add(this.paper, stick, flag);
     this.draw();
   }
 
@@ -135,7 +141,7 @@ export class Slip {
   update(dt: number, { mayLeave, rollsOnIn }: { mayLeave: boolean; rollsOnIn: number }, isNarrow: boolean): void {
     this.time += dt;
     this.out = clamp(this.out + (this.isWanted ? dt : -dt) / FLIGHT_SECONDS, 0, 1);
-    const { paper, flag } = this;
+    const { paper, stick, flag } = this;
     paper.visible = this.out > 0;
     const t = smoothstep(0, 1, this.out);
     // It leaves over the front, so that whoever has read it can see it go.
@@ -144,6 +150,8 @@ export class Slip {
     const peg = certificate ? AWARDED[width] : PEGGED[width][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"];
     const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
     paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16 - (certificate ? certificate.number * AWARDED.sinks * t : 0);
+    stick.visible = paper.visible && !certificate;
+    stick.position.set(peg.x, STICK.from, peg.z - STICK.behind);
     paper.rotation.set((certificate ? AWARDED.tilt : PEGGED.tilt) + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);
     paper.scale.setScalar((0.3 + 0.7 * t) * (certificate ? AWARDED.first + (certificate.number - 1) * AWARDED.grows : 1));
     let changed = false;
@@ -256,6 +264,7 @@ export class Slip {
 
   dispose(): void {
     scrap(this.paper);
+    scrap(this.stick);
     scrap(this.flag);
     this.sheet.material.dispose();
     this.texture.dispose();

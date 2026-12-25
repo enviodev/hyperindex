@@ -5,8 +5,8 @@ import { line } from "../world/line.ts";
 /** Metres a second. */
 export const CRUISE = 6.4;
 const FAST = 13;
-/** Metres a second while the driver reaches for something beside the line. */
-const REACHING = 1.5;
+/** Metres a second while the driver reaches for something beside the line, or hears about something that is still ahead. */
+const LINGERING = 1.5;
 /** Before a stop the cart brakes over this many metres, and arrives at this share of its speed. */
 const BRAKING = { metres: 9, floor: 0.12 };
 /** The fast gear is out of the way this long before a stop. */
@@ -26,13 +26,13 @@ export interface Orders {
   stopAt: number;
   /** The brake is on. */
   braked: boolean;
-  isReaching: boolean;
+  isLingering: boolean;
   /** Everything that holds the cart back, each a share of its speed. */
   brakes: Iterable<number>;
 }
 
 /** Moves the cart on by one step. */
-export function drive({ z, speed, fast }: Driving, { stopAt, braked, isReaching, brakes }: Orders, dt: number): Driving {
+export function drive({ z, speed, fast }: Driving, { stopAt, braked, isLingering, brakes }: Orders, dt: number): Driving {
   const left = z - stopAt;
   if (left <= 0.02) return { z: Math.min(z, stopAt), speed: 0, fast: false };
   const inFastGear = fast && !braked && left > FAST_GEAR_ENDS;
@@ -42,8 +42,8 @@ export function drive({ z, speed, fast }: Driving, { stopAt, braked, isReaching,
   const nearly = left < BRAKING.metres;
   if (nearly) share *= BRAKING.floor + (left / BRAKING.metres) * (1 - BRAKING.floor);
   wanted *= share;
-  if (isReaching) wanted = Math.min(wanted, REACHING);
-  const isSlowing = braked || share < 0.5 || nearly || isReaching || (inFastGear && wanted < speed);
+  if (isLingering) wanted = Math.min(wanted, LINGERING);
+  const isSlowing = braked || share < 0.5 || nearly || isLingering || (inFastGear && wanted < speed);
   const next = approach(speed, wanted, isSlowing ? 3.2 : 1.1, dt);
   return { z: Math.max(stopAt, z - next * dt), speed: next, fast: inFastGear };
 }

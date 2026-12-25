@@ -1,15 +1,13 @@
 import * as THREE from "three";
 import type { LevelData, Target } from "../../shared/types.ts";
-import { cutOutOdd, drawOdd } from "../cabin/odd-drawings.ts";
+import { cutOutOdd } from "../cabin/odd-drawings.ts";
 import type { GameAudio } from "../engine/audio.ts";
 import { smoothstep } from "../engine/math.ts";
-import { canvasTexture, FONTS } from "../engine/text.ts";
-import type { Readable } from "../play/hands.ts";
-import { ODD_LINES, ODD_TITLE, ODD_WHERE, type OddWords } from "../story/odd-lines.ts";
+import { canvasTexture } from "../engine/text.ts";
+import { ODD_LINES, type OddWords } from "../story/odd-lines.ts";
 import type { Line } from "../story/script.ts";
 import type { RideId } from "../together/lamp-list.ts";
 import { litByHalls } from "../world/hall-light.ts";
-import { wrap } from "../world/screen.ts";
 import { readable } from "../world/toys.ts";
 import type { Tunnel } from "../world/tunnel.ts";
 import type { Wagon } from "../world/wagon.ts";
@@ -41,10 +39,9 @@ export const ODD_ONES: Record<RideId, Whereabouts> = {
   morning: { signed: "✨ Quasar (quasar.win) ✨" },
 };
 
-const PIXELS = 2000;
-const SCRAP = { width: 0.34, height: 0.19, picture: 0.145 };
-/** Taped to the wagon, facing the driver. Where the picture is narrow, on the other side: the duck is not to be hidden, and a job's slip may hang over it for a while. */
-const TAPED = { wide: new THREE.Vector3(0.385, 1.18, -0.8), narrow: new THREE.Vector3(-0.2, 1.27, -0.84), tilt: -0.24, lean: -0.05 };
+/** Where it goes when it has been seen: down behind the television, on its way to the exercise book. */
+const HOME = new THREE.Vector3(-0.1, 0.85, -0.95);
+const GONE = 0.04;
 /** Before the driver's eyes, while it does whatever it does. */
 const STAGE = new THREE.Vector3(0.05, 1.62, -1.75);
 const SHOW_SIDE = 0.5;
@@ -53,8 +50,6 @@ const SECONDS = { out: 0.7, show: 2.2, home: 0.8 };
 const FOUND = { seconds: 0.4, reach: 10 };
 /** How often it does what it does, at most, while it waits for GM-9 to get to it. */
 const SHOWS = 3;
-const LETTERS = { title: 42, riddle: 92, where: 44 };
-
 interface Pose { x?: number; y?: number; turn?: number; roll?: number; wide?: number; tall?: number }
 const wave = (t: number, times: number): number => Math.sin(t * Math.PI * 2 * times);
 const hop = (t: number, times: number): number => Math.abs(Math.sin(t * Math.PI * times));
@@ -129,19 +124,14 @@ interface OddParts {
   saying: () => Line | null;
   onFound: (words: OddWords) => void;
 }
-/** One thing on each ride that doesn't match the rest: a riddle about it on the wagon, and an empty place where it goes. */
+/** One thing on each ride that doesn't match the rest: the riddle about it, and an empty place where it goes, are in the exercise book. */
 export class OddOne {
   readonly spots: readonly Spot[];
-  /** For whoever leans in to read it. The wagon takes it along, also while they do. */
-  readonly toRead: Readable = { id: "odd one", at: new THREE.Vector3(), radius: SCRAP.width / 2 };
   private readonly ride: RideId;
   private readonly oddTags: ReadonlySet<Target>;
   private readonly sounds: OddParts["sounds"];
   private readonly isStill: boolean;
   private readonly saying: OddParts["saying"];
-  private readonly scrap = new THREE.Group();
-  private readonly canvas = document.createElement("canvas");
-  private readonly sheet: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private readonly cutOut: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private readonly body: THREE.Object3D;
   /** Where it came out of, from the wagon. */
@@ -165,14 +155,9 @@ export class OddOne {
     this.isStill = isStill;
     this.saying = saying;
     this.body = wagon.body;
-    [this.canvas.width, this.canvas.height] = [SCRAP.width * PIXELS, SCRAP.height * PIXELS];
-    this.sheet = paper(this.canvas, SCRAP.width, SCRAP.height);
-    this.cutOut = paper(cutOutOdd(ride), 1, 1);
+    this.cutOut = paper(cutOutOdd(ride));
     this.cutOut.visible = false;
-    this.scrap.rotation.set(TAPED.tilt, 0, TAPED.lean);
-    this.scrap.add(this.sheet);
-    this.body.add(this.scrap, this.cutOut);
-    this.draw(isFound);
+    this.body.add(this.cutOut);
     this.spots = isFound ? [] : places.map((at) => new Spot(at, FOUND.seconds, FOUND.reach));
     for (const spot of this.spots) {
       void spot.lit().then(() => {
@@ -192,13 +177,7 @@ export class OddOne {
     return this.spots.length > 0 && this.since === null && this.oddTags.has(tag) ? FOUND.reach : undefined;
   }
 
-  /** At the end of the line there is nothing left to look for, and the riddle would hang in front of what happens there. */
-  putAway(): void {
-    this.scrap.visible = false;
-  }
-  update(dt: number, isNarrow: boolean): void {
-    this.scrap.position.copy(TAPED[isNarrow ? "narrow" : "wide"]);
-    this.scrap.getWorldPosition(this.toRead.at);
+  update(dt: number): void {
     if (this.since === null) return;
     const before = this.since;
     this.since += dt;
@@ -211,67 +190,28 @@ export class OddOne {
     const { cutOut, since } = this;
     const [left, turn, back] = [smoothstep(0, out, since), since < isDone ? (Math.max(0, since - out) / show) % 1 : 1, smoothstep(isDone, hasLanded, since)];
     const { x = 0, y = 0, turn: yaw = 0, roll = 0, wide = 1, tall = 1 } = this.isStill ? {} : TURNS[this.ride](turn);
-    const slot = new THREE.Vector3((SCRAP.width - SCRAP.picture) / 2 - 0.012, 0, 0.004).applyEuler(this.scrap.rotation).add(this.scrap.position);
     cutOut.visible = since < hasLanded;
-    cutOut.position.lerpVectors(this.from, STAGE, left).add(new THREE.Vector3(x, y, 0)).lerp(slot, back);
-    cutOut.rotation.set(TAPED.tilt * back, yaw, roll * (1 - back) + TAPED.lean * back + (this.isStill ? 0 : (1 - left) * 1.4));
-    const side = THREE.MathUtils.lerp(0.12 + (SHOW_SIDE - 0.12) * left, SCRAP.picture, back);
+    cutOut.position.lerpVectors(this.from, STAGE, left).add(new THREE.Vector3(x, y, 0)).lerp(HOME, back);
+    cutOut.rotation.set(0, yaw, roll * (1 - back) + (this.isStill ? 0 : (1 - left) * 1.4));
+    const side = THREE.MathUtils.lerp(0.12 + (SHOW_SIDE - 0.12) * left, GONE, back);
     cutOut.scale.set(side * wide, side * tall, 1);
-    if (since < hasLanded) return;
-    this.draw(true);
-    this.sounds.plate();
-  }
-
-  private draw(isFound: boolean): void {
-    const { width, height } = this.canvas;
-    const context = this.canvas.getContext("2d")!;
-    context.fillStyle = "#fbf0d6";
-    context.fillRect(0, 0, width, height);
-    const side = SCRAP.picture * PIXELS;
-    const [margin, room] = [30, width - side - 24 - 30 - 14];
-    context.textAlign = "left";
-    context.textBaseline = "alphabetic";
-    context.fillStyle = "#c23f2d";
-    context.font = `400 ${LETTERS.title}px ${FONTS.hand}`;
-    context.fillText(ODD_TITLE, margin, 58);
-    context.fillStyle = "#24407a";
-    const { riddle, where } = ODD_LINES[this.ride];
-    let size = LETTERS.riddle;
-    const fits = () => {
-      context.font = `400 ${size}px ${FONTS.hand}`;
-      return wrap(context, riddle, room);
-    };
-    let lines = fits();
-    while (lines.length * size * 0.96 > height - 92 - LETTERS.where) {
-      size -= 3;
-      lines = fits();
-    }
-    for (const [i, line] of lines.entries()) context.fillText(line, margin, 72 + (i + 0.82) * size * 0.96);
-    context.fillStyle = "#8a5a3c";
-    context.font = `400 ${LETTERS.where}px ${FONTS.hand}`;
-    context.fillText(ODD_WHERE[where], margin, height - 24);
-    drawOdd(context, this.ride, isFound, { x: width - side - 24, y: (height - side) / 2, side });
-    // The tape it hangs by.
-    context.fillStyle = "rgba(238,190,92,.6)";
-    context.fillRect(width * 0.42, 0, 118, 30);
-    this.sheet.material.map!.needsUpdate = true;
+    if (since >= hasLanded) this.sounds.plate();
   }
 
   dispose(): void {
-    for (const { geometry, material } of [this.sheet, this.cutOut]) {
-      geometry.dispose();
-      material.map!.dispose();
-      material.dispose();
-    }
+    const { geometry, material } = this.cutOut;
+    geometry.dispose();
+    material.map!.dispose();
+    material.dispose();
   }
 }
 
-function paper(picture: HTMLCanvasElement, width: number, height: number): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
+function paper(picture: HTMLCanvasElement): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
   const map = canvasTexture(picture);
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, side: THREE.DoubleSide, alphaTest: 0.5, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.34, envMapIntensity: 0.4 });
   litByHalls(material);
   readable(material);
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height, 6, 6), material);
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);
   mesh.castShadow = true;
   return mesh;
 }

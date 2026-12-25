@@ -48,7 +48,7 @@ export const halfTheDogs = scene({
     for (const side of [-1, 1]) bench.add("gloss", put(board(0.16, 2.12, 0.24, 0.04), side * 0.68, 1.06, 0), "#fff6e8");
     bench.add("gloss", put(board(1.62, 0.18, 0.28, 0.04), 0, 2.16, 0), "#fff6e8").add("felt", put(board(1.2, 2.04, 0.04, 0.01), 0, 1.02, -0.5), "#ffd98a").add("gloss", put(board(1.2, 0.06, 0.6, 0.02), 0, 0.03, -0.2), "#c98d5c");
     bench.add("gloss", put(board(1.06, 2, 0.08, 0.03), 0, 0, 0, { turn: -1.2 }).translate(0.8, 1.04, 0.42), "#5fa3b8");
-    const [door, hill, large, one, feet] = await Promise.all([bench.glue(), mountain("mountain of dogs", 64, 0.95, 0.98), coin("dog", 0.3), mountain("one dog more", 1, 0.02, 0.02), slippers()]);
+    const [door, hill, large, one, feet] = await Promise.all([bench.glue(), mountain("mountain of dogs", 48, 0.95, 0.98), coin("dog", 0.3), mountain("one dog more", 1, 0.02, 0.02), slippers()]);
     return { door, hill, large, one, feet };
   },
   pose(stage, { door, hill, large, one, feet }, time) {

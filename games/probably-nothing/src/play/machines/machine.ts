@@ -2,7 +2,6 @@ import * as THREE from "three";
 import type { GameAudio } from "../../engine/audio.ts";
 import { clamp } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
-import type { Cart } from "../../world/cart.ts";
 import { scrap } from "../../world/workshop.ts";
 import type { Grip, Socket } from "../hands.ts";
 
@@ -67,52 +66,3 @@ interface Journey {
 }
 
 export const turned = (x: number, y = 0, z = 0) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, y, z));
-
-/** The coat buttons on the wagon, to be spent on something. A button that is dropped anywhere else goes back in the jar. */
-export class Purse {
-  readonly grips: Grip[];
-  private readonly spent = new Map<THREE.Mesh, { grip: Grip; parent: THREE.Object3D; at: THREE.Vector3; turn: THREE.Quaternion; size: THREE.Vector3 }>();
-  private readonly returning = new Map<THREE.Mesh, { from: THREE.Vector3; seconds: number }>();
-  constructor(cart: Cart, sockets: Socket[], onSpent: (button: THREE.Mesh, socket: Socket) => void) {
-    this.grips = cart.wagon.buttons.map((button, i) => {
-      const home = { parent: button.parent!, at: button.position.clone(), turn: button.quaternion.clone(), size: button.scale.clone() };
-      const grip: Grip = {
-        id: `button-${i}`, on: button.parent!, object: button, radius: 0.05, enabled: true, verb: "carry", mass: 0.05, sockets,
-        onDrop: (socket) => {
-          if (!socket) return;
-          grip.enabled = false;
-          this.spent.set(button, { grip, ...home });
-          onSpent(button, socket);
-        },
-      };
-      return grip;
-    });
-  }
-  /** The next button there is. */
-  get next(): Grip | null {
-    return this.grips.find(({ enabled }) => enabled) ?? null;
-  }
-  /** Everything that was spent hops back into the jar. */
-  giveBack(): void {
-    let wait = 0;
-    for (const [button, { parent }] of this.spent) {
-      parent.attach(button);
-      button.visible = true;
-      this.returning.set(button, { from: button.position.clone(), seconds: -0.09 * wait++ });
-    }
-  }
-  update(dt: number): void {
-    for (const [button, trip] of [...this.returning]) {
-      const { grip, at, turn, size } = this.spent.get(button)!;
-      trip.seconds += dt;
-      const t = clamp(trip.seconds / 0.6, 0, 1);
-      button.position.lerpVectors(trip.from, at, t * t * (3 - 2 * t)).y += Math.sin(t * Math.PI) * 0.5;
-      button.scale.lerp(size, t);
-      if (t < 1) continue;
-      button.quaternion.copy(turn);
-      grip.enabled = true;
-      this.returning.delete(button);
-      this.spent.delete(button);
-    }
-  }
-}

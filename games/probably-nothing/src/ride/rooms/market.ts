@@ -13,10 +13,10 @@ import type { RoomHost } from "./room.ts";
 // One of each is loaded for both halls, or everything here would be drawn twice as often.
 
 /** Metres into the hall. */
-const STRING_AT = 9.6;
-export const PEOPLE_AT = 8.3;
+const STRING_AT = 10.9;
+export const PEOPLE_AT = 9.6;
 /** From the middle of the line. */
-export const TOY_X = 1.55;
+export const TOY_X = 1.85;
 /** A metre of him, on his feet. The bucket is as large for his head as it is under his feet. */
 export const TOY_SIZE = 1.45;
 export const BUCKET = { tall: 0.48, besideX: 0.85 };

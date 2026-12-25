@@ -2,7 +2,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { littleCoin } from "./jar.ts";
-import { BROWN_WOOD, COATS, CREAM_WOOD, HONEY_WOOD, lay, scene } from "./scene.ts";
+import { BROWN_WOOD, COATS, CREAM_WOOD, lay, scene } from "./scene.ts";
 import { cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -54,25 +54,22 @@ export const forSafekeeping = scene({
 });
 
 const GIVES = { every: 3.6, out: 0.9, there: 1.5 };
-/** The same cupboard, nearly empty. Everybody holds up a plate, and gets something on it. */
+/** The same cupboard, nearly empty. Whoever holds up a plate gets something on it. */
 export const givenBack = scene({
   still: 1.8,
   make: async () => {
-    const plate = () => new Workbench("plate for coins").add("gloss", put(turned(0.17, 0.1, 0.035, 24, 0.012), 0, 0, 0), "#ffffff").glue();
-    const [box, first, second, one] = await Promise.all([cupboard(1), plate(), plate(), oneCoin()]);
-    return { box, first, second, one };
+    const [box, plate, one] = await Promise.all([cupboard(1), new Workbench("plate for coins").add("gloss", put(turned(0.17, 0.1, 0.035, 24, 0.012), 0, 0, 0), "#ffffff").glue(), oneCoin()]);
+    return { box, plate, one };
   },
-  pose(stage, { box, first, second, one }, time) {
+  pose(stage, { box, plate, one }, time) {
     lay(box, [0.36, 0, -0.45], { turn: -0.1 });
     const part = time % GIVES.every;
     const gives = smoothstep(0.2, GIVES.out, part) * (1 - smoothstep(1.9, 2.5, part));
     stage.person({ x: 0.52, z: 0.12, size: 1.25, turn: -0.65, tilt: gives * 0.08, nods: 0.15, arms: [{ out: 0.1, fore: 0.4 + gives * 1 }, { out: 0.1, fore: 0.4 }], color: COATS.pink, wood: CREAM_WOOD });
-    for (const [plate, x, z, color, wood, i] of [[first, -0.48, 0.62, COATS.red, HONEY_WOOD, 0], [second, -0.5, 1.3, COATS.teal, BROWN_WOOD, 1]] as const) {
-      const glad = i ? 0 : Math.abs(Math.sin(clamp(part - GIVES.there, 0, 1.2) * Math.PI * 2.5)) * 0.06;
-      const one_: Person = { x, y: glad, z, size: 1.08, turn: i ? 2.1 : 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color, wood };
-      stage.person(one_);
-      stage.pin(plate, one_, [0, 0.46, 0.33]);
-    }
+    const glad = Math.abs(Math.sin(clamp(part - GIVES.there, 0, 1.2) * Math.PI * 2.5)) * 0.06;
+    const they: Person = { x: -0.48, y: glad, z: 0.62, size: 1.08, turn: 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color: COATS.teal, wood: BROWN_WOOD };
+    stage.person(they);
+    stage.pin(plate, they, [0, 0.46, 0.33]);
     const flies = smoothstep(GIVES.out, GIVES.there, part);
     one.visible = part > 0.3;
     lay(one, [0.32 - flies * 0.46, 0.62 + Math.sin(flies * Math.PI) * 0.22 - flies * 0.03, 0.5 + flies * 0.06], { turn: 0.3, tilt: -flies * 1.5 }, 0.9 * smoothstep(0.3, 0.5, part) * (1 - smoothstep(3.3, 3.6, part)));

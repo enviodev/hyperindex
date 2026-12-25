@@ -7,16 +7,15 @@
 <style>body { background: #3a2f27; margin: 24px; } canvas { width: min(100%, 900px); display: block; margin: 0 0 24px; }</style>
 </head>
 <body>
-<!-- Only `pnpm dev` serves this: http://localhost:2140/src/together/cards.html. The first is saved as cover.jpg, by hand. -->
+<!-- Only `pnpm dev` serves this: http://localhost:2140/src/together/cards.html. -->
 <script type="module">
 import "@fontsource/barlow-condensed/600.css";
 import "@fontsource/courier-prime/400.css";
 import "@fontsource/patrick-hand/400.css";
 import { RIDES } from "./lamp-list.ts";
-import { drawCover, drawPostcard } from "./postcard.ts";
+import { drawPostcard } from "./postcard.ts";
 import { wordsFor } from "./postcard-words.ts";
 
-document.body.append(await drawCover());
 for (const ride of RIDES) document.body.append(await drawPostcard({ words: wordsFor(ride), address: "https://example.com/play/" }));
 document.body.dataset.ready = "true";
 </script>

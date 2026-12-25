@@ -1,9 +1,10 @@
 import { OFFICIAL, type Official } from "../toys/official.ts";
 import type { Plaything } from "../toys/plaything.ts";
+import type { WARE_IDS } from "../toys/where.ts";
 
 // What is for sale in the street: one shop for each company, with its name over the window. The scripts read this list without a page, so nothing here may load a picture or a shape.
 
-export type WareId = "sushi" | "judge" | "passenger" | "pieces" | "plane" | "owl" | "curtain";
+export type WareId = (typeof WARE_IDS)[number];
 export interface Ware extends Plaything<WareId> {
   /** Their own pages, or Envio's about them, say so. Where only a logo does, the card doesn't. */
   usesEnvio: boolean;

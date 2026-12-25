@@ -12,8 +12,7 @@ check("the mirror stops the wagon until somebody has a mask on, and goes out of 
   const second = await player.look(1.5);
   await game.picture("with a mask on");
   await player.pressDrawn("Its card");
-  await player.until("the card of the mask", ({ card }) => card !== null);
-  const { card } = await player.look(4);
+  const card = await player.cardInFront();
   await game.pressButton("Close the card");
   await player.pressDrawn("Go on");
   const gone = await player.until("the wagon going on", ({ wagon }) => (wagon?.speed ?? 0) > 1, { seconds: 15 });
@@ -29,8 +28,7 @@ check("a forgotten toy is taken, looked at, put back, taken again and kept", asy
   await player.pressDrawn("Turn it round");
   await player.look(1);
   await player.pressDrawn("Its card");
-  await player.until("the card of the sock", ({ card }) => card === "sock");
-  await player.look(4);
+  const card = await player.cardInFront();
   const unreadable = await game.coveredWords(".note-really, .note button");
   await game.pressButton("Close the card");
   const held = await player.look(1);
@@ -39,7 +37,7 @@ check("a forgotten toy is taken, looked at, put back, taken again and kept", asy
   await game.press("lying-sock");
   await player.pressDrawn("Keep it");
   const kept = await player.until("the wagon going on", ({ wagon, buttons }) => buttons.length === 0 && (wagon?.speed ?? 0) > 1, there);
-  expect({ stoodMeanwhile: held.wagon!.speed, unreadable, whenPutBack: back.saved.toys, whenKept: kept.saved.toys, isStillThere: kept.things.some(({ id }) => id === "lying-sock") }).toEqual({ stoodMeanwhile: 0, unreadable: [], whenPutBack: [], whenKept: ["sock"], isStillThere: false });
+  expect({ card, stoodMeanwhile: held.wagon!.speed, unreadable, whenPutBack: back.saved.toys, whenKept: kept.saved.toys, isStillThere: kept.things.some(({ id }) => id === "lying-sock") }).toEqual({ card: "sock", stoodMeanwhile: 0, unreadable: [], whenPutBack: [], whenKept: ["sock"], isStillThere: false });
 }, { save: savedAtHall("locks", 12), drawOneOf: 60 });
 
 check("something is taken out of a shop window and put back", async (game) => {

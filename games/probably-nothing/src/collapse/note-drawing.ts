@@ -1,14 +1,9 @@
-import { FONTS } from "../engine/text.ts";
-import { WAYS_BACK } from "../story/collapse-lines.ts";
 import { type CardId, CARDS } from "./cards.ts";
 import { drawToy } from "../toys/drawings.ts";
-import { drawFoundForFriend } from "../toys/shared-picture.ts";
 import { drawPicture, isFramed, PICTURE, stampPicture } from "./drawings.ts";
 import { type Icon, iconAt, type Lettering, LINE, MARGIN, type NoteLayout, peepsOut, type WayPlace } from "./note-layout.ts";
-import type { Marked } from "./score.ts";
-import { drawShared, SHARED } from "./shared-picture.ts";
 import { isEnding, type NoteId, toldOn } from "./told.ts";
-import { type Canvas, type Color, contextOf, Sheet, WAX } from "./wax.ts";
+import { type Canvas, type Color, contextOf, Sheet } from "./wax.ts";
 
 // All of it is wax, worked out a dot at a time, and takes the better part of a second. So a worker does it where there can be one.
 
@@ -25,11 +20,6 @@ export interface NotePictures {
   page: Canvas | ImageBitmap;
   words: Canvas | ImageBitmap;
   ways: readonly (Canvas | ImageBitmap)[];
-}
-export interface SharedJob {
-  card: NoteId;
-  address: string;
-  score: Marked | null;
 }
 
 /** The first of the ways is the biggest, and the others are paler. Under the words there is less wax than there could be, so that they can be read. */
@@ -121,19 +111,3 @@ const ICONS: Record<Icon, (sheet: Sheet, height: number) => void> = {
 };
 
 export const drawNote = (job: NoteJob): NotePictures => ({ page: drawPage(job), words: drawWords(job), ways: job.layout.ways.map((place, i) => drawWay(place, i, job.dots, job.card)) });
-
-/** The picture for a friend. On theirs is a small score, which the picture of a link hasn't got. */
-export function drawForFriend({ card, address, score }: SharedJob): Canvas {
-  if (!isEnding(card)) return drawFoundForFriend(card, address);
-  const canvas = drawShared(card, { address });
-  if (!score) return canvas;
-  const context = contextOf(canvas);
-  context.font = `400 34px ${FONTS.hand}`;
-  const text = WAYS_BACK.score(score.score);
-  const wide = context.measureText(text).width;
-  context.fillStyle = "#fbf4e2";
-  context.fillRect(0, SHARED.height - 44, wide + 34, 44);
-  context.fillStyle = WAX.blue;
-  context.fillText(text, 18, SHARED.height - 13);
-  return canvas;
-}

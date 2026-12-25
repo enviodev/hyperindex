@@ -1,7 +1,10 @@
 import * as THREE from "three";
 import { Random } from "../../engine/math.ts";
+import { canvasTexture } from "../../engine/text.ts";
 import { litByHalls } from "../../world/hall-light.ts";
 import { cord, PAINT, plain, put, Workbench } from "../../world/workshop.ts";
+import { duck } from "../drawn-things.ts";
+import { Sheet } from "../wax.ts";
 import { type Bend, hinged, PosedModel } from "./giant.ts";
 import type { Poses } from "./smashes.ts";
 
@@ -12,6 +15,8 @@ const SHEET = { wide: 26, high: 18 };
 const HOLE = { radius: 0.56, corners: 40, petals: 9 };
 /** Where paper has been rubbed twice, it is thin, and the sun comes through. */
 const COLORS = { paper: "#f4ead0", thin: "#ffd873", torn: "#fff6e0", sun: "#ffc84f", finger: "#f0a04e" };
+/** What the room was drawn as, round the hole: how far it goes in metres, and how many units of the drawing are one of them. */
+const DRAWING = { wide: 4.6, high: 2.9, unit: 160 };
 /** What has hardly any size. A size of 0 has no normals. */
 const GONE = 0.001;
 
@@ -21,11 +26,36 @@ function paperColored(color: string): THREE.MeshStandardMaterial {
   litByHalls(material);
   return material;
 }
-const sheet = (geometry: THREE.BufferGeometry, color: string): THREE.Mesh => {
+const sheet = (geometry: THREE.BufferGeometry, color: string): THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial> => {
   const mesh = new THREE.Mesh(geometry, paperColored(color));
   mesh.receiveShadow = true;
   return mesh;
 };
+function drawnOn(paper: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>, drawing: THREE.Texture): THREE.Mesh {
+  paper.material.map = paper.material.emissiveMap = drawing;
+  return paper;
+}
+/** Everything but the duck has been rubbed out, and can still be seen a little. Nobody rubs out the duck. */
+function rubbedDrawing(): THREE.CanvasTexture {
+  const { wide, high, unit } = DRAWING;
+  const sheet = new Sheet({ width: wide * unit, height: high * unit, seed: "the room", paper: COLORS.paper });
+  sheet.within((wide / 2) * unit, (high / 2) * unit, 1, () => {
+    const thin = { width: 5, press: 0.7 };
+    sheet.box(-315, -60, 110, 130, "sky", thin).line([[-260, -60], [-260, 70]], "yellow", 6).line([[-315, 5], [-205, 5]], "yellow", 6).shape([[-322, -68], [-290, -68], [-300, 0], [-325, 60]], "red", thin).shape([[-198, -68], [-230, -68], [-218, 0], [-195, 60]], "red", thin);
+    sheet.line([[-340, 178], [340, 172]], "brown", 9).line([[-300, 180], [-304, 232]], "brown", 8).line([[310, 176], [312, 232]], "brown", 8);
+    sheet.box(-185, 120, 62, 52, "orange", thin).ball(-170, 104, 13, 14, "white", thin).ball(-140, 104, 13, 14, "white", thin).dot(-168, 105, 7).dot(-142, 105, 7).line([[-154, 90], [-150, 66]], "red", 5);
+    sheet.box(-100, 96, 120, 76, "teal", thin).box(-88, 106, 76, 54, "navy", thin).dot(8, 118, 14, "yellow").dot(8, 146, 14, "red");
+    sheet.box(190, 120, 76, 50, "red", thin).line([[180, 112], [228, 98], [276, 112]], "red", 14).ball(228, 145, 15, 15, "cream", thin);
+    sheet.box(190, -70, 90, 74, "cream", thin).write("2140", 235, -22, 32, "red", { align: "center" });
+    for (const [left, top, right, bottom] of [[-335, -80, -185, 80], [-330, 62, -110, 186], [-116, 80, 34, 186], [170, 86, 300, 186], [176, -84, 296, 16], [-345, 165, 345, 186]] as const) sheet.rub([[left, top], [right, top], [right, bottom], [left, bottom]], { hard: 0.72 });
+    duck(sheet, 92, 146, 36);
+  });
+  const texture = canvasTexture(sheet.canvas());
+  // The paper is larger than the drawing.
+  texture.repeat.set(1 / wide, 1 / high);
+  texture.offset.set(0.5, 0.5);
+  return texture;
+}
 /** The flat side of something that was cut from top to bottom. It looks to +x. */
 const cut = (radius: number, from: number, to: number, y: number): THREE.BufferGeometry => {
   const edge = Array.from({ length: 13 }, (_, i) => from + ((to - from) * i) / 12).map((angle) => new THREE.Vector2(Math.sin(angle) * radius, Math.cos(angle) * radius + y));
@@ -63,7 +93,7 @@ export async function paper(): Promise<PosedModel<Poses["paper"]>> {
   });
   const whole = new THREE.Shape([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => new THREE.Vector2((x! * SHEET.wide) / 2, (y! * SHEET.high) / 2)));
   whole.holes.push(new THREE.Path(rim.toReversed()));
-  const object = new THREE.Group().add(sheet(new THREE.ShapeGeometry(whole), COLORS.paper));
+  const object = new THREE.Group().add(drawnOn(sheet(new THREE.ShapeGeometry(whole), "#ffffff"), rubbedDrawing()));
   const sun = new THREE.Mesh(new THREE.PlaneGeometry(9, 9).translate(0, 0, -1.6), new THREE.MeshBasicMaterial({ color: new THREE.Color(COLORS.sun).multiplyScalar(0.95), fog: false }));
   object.add(sun);
 

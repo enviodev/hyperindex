@@ -378,7 +378,8 @@ const spill: Build = (hall) => {
   const part = random.pick(["marble", "coin", "button", "woolBall"] as const);
   for (let i = 0; i < 16; i++) hall.put(part, bay.side * (2.3 - random.next() ** 1.5 * 1.2), 0.05, into + random.range(-0.9, 0.9), { size: random.range(0.6, 1), color: OWN_COLORS[part] ?? random.pick(PAINTBOX) });
 };
-const flags: Build = (hall) => hall.put("bunting", 0, 3.75, hall.random.pick([3.2, 9.6]), { turn: hall.random.range(-0.15, 0.15) });
+/** Right behind the arch: further in it would hang in front of the next year. */
+const flags: Build = (hall) => hall.put("bunting", 0, 3.75, hall.random.pick([1, 1.6]), { turn: hall.random.range(-0.15, 0.15) });
 
 /** What leaves the floor beside the track alone. */
 const OVERHEAD: ReadonlySet<Build> = new Set([rulerBridge, flags, doorway]);
@@ -583,11 +584,11 @@ const curtains = (colors: readonly string[]): Build => (hall) => {
   }
 };
 const mix = (from: string, to: string, t: number) => new THREE.Color(from).lerp(new THREE.Color(to), t);
-const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, color: (hall) => mix("#a8aaea", "#eda3bc", (Math.sin(hall.site.along * Math.PI * 5) + 1) / 2), out: 0.75, roof: 0 });
+const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, color: (hall) => mix("#9fcdd8", "#f3b9a4", (Math.sin(hall.site.along * Math.PI * 5) + 1) / 2), out: 0.75, roof: 0 });
 const cutouts = (near: string, far: string): Build => (hall) => {
   const { random, site } = hall;
   paperSides(hall);
-  for (let i = 0; i < 3; i++) hall.put("paperLid", 0, ROOF + 0.05, (i + 0.5) * PANEL_LENGTH, { color: hall.shade("#c3bdf5") });
+  for (let i = 0; i < 3; i++) hall.put("paperLid", 0, ROOF + 0.05, (i + 0.5) * PANEL_LENGTH, { color: hall.shade("#bfe0e4") });
   for (let i = 0; i < 9; i++) {
     const t = (Math.sin(site.along * Math.PI * 5 + i * 0.45) + 1) / 2;
     const size = i % 2 ? 1 : 1.05;
@@ -666,7 +667,7 @@ export interface Style {
   };
   /** How far from the middle the face of the wall is. */
   wall: number;
-  /** It bulges, so nothing hangs down on it. */
+  /** It bulges or hangs in folds, so nothing grows along it. */
   isRound?: boolean;
   /** 0 to 1. */
   damage: number;
@@ -722,7 +723,7 @@ function place({ floor, track, planted, leaning, events, shelves, holes, walls, 
       return [{ side, bay }, { side: side > 0 ? -1 : 1, bay }, { side, bay: bay - 1 }];
     },
     build: (hall) => {
-      const { open, along } = hall.site;
+      const { open, along, data } = hall.site;
       hall.lean = leaning?.(along) ?? 0;
       for (const lay of floor) lay(hall);
       track(hall);
@@ -731,7 +732,8 @@ function place({ floor, track, planted, leaning, events, shelves, holes, walls, 
         events(hall);
         holes?.(hall);
       }
-      shelve(open ? { ...shelves, spare: 0 } : shelves)(hall);
+      // A drawn day has its scene to look at, and no real things that need a shelf.
+      shelve(open || data.drawn ? { ...shelves, spare: 0 } : shelves)(hall);
       if (!open) {
         // Blocks have their holes by now, and lie flat behind a picture. Other walls are cut as they are put up.
         if (!holes) walls(hall);
@@ -842,6 +844,7 @@ export const STYLES: Record<StyleId, Style> = {
     brightness: 25,
     damage: 0.15,
     wall: 3.02,
+    isRound: true,
     bounce: { walls: "#f5b4b4", floor: "#a9cfb8" },
     strings: { colors: ["#ffd592", "#ffc56e"], waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor"), layFloor("rug", "#a9d6c4", 0.02)],
@@ -882,6 +885,7 @@ export const STYLES: Record<StyleId, Style> = {
     brightness: 21,
     damage: 0.35,
     wall: 3.24,
+    isRound: true,
     clearBays: [1, 3],
     bounce: { walls: "#c9cfec", floor: "#d5dcf0" },
     strings: { colors: ["#cfe0ff", "#ffffff", "#ffb45e", "#a9c8ff"], waiting: 0.11, lit: 0.55 },
@@ -948,28 +952,29 @@ export const STYLES: Record<StyleId, Style> = {
     brightness: 19,
     damage: 0.25,
     wall: 2.9,
-    bounce: { walls: "#f3cfd8", floor: "#cfc0ee" },
+    bounce: { walls: "#f3d9cc", floor: "#c4dedb" },
     strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, lit: 0.55 },
-    floor: [layFloor("paperFloor", (hall) => mix("#b9b6f2", "#eab8dc", hall.site.along))],
+    floor: [layFloor("paperFloor", (hall) => mix("#b5d9d6", "#f0cdb4", hall.site.along))],
     track: woodenTrack("#e9dcc0"),
     quietFrom: 28,
     events: happens(flags, spill, dominoes),
     shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.4, junk: ["box", "smallBook", "marble"] },
     entranceDepth: 0.05,
-    walls: cutouts("#a9a2ea", "#f9b3c4"),
+    walls: cutouts("#8fc3cf", "#f8bfa6"),
     entrance: (hall) => {
       hall.put("paper1", 0, 0, 0, { color: "#f0c987", size: [1.02, 1, 2] });
-      putYear(hall, 3.7, [CREAM, "#f0c987"], -0.3);
+      // Before the last paper hill of the hall in front, which would cover half of it.
+      putYear(hall, 3.2, [CREAM, "#f0c987"], -1.15);
     },
     dressing: [litter(8, ["paperBall", "paperBall", "crayon", "crayon", "button"])],
     lampshade: "#f59bb0",
   }),
   /** As far as anybody has got. The tools are still out. */
   unfinished: place({
-    lamp: "#ffb067",
-    brightness: 21,
+    lamp: "#ffc48c",
+    brightness: 28,
     damage: 0.45,
-    bounce: { walls: "#ecd0b0", floor: "#dcb890" },
+    bounce: { walls: "#ffe3c6", floor: "#efcda6" },
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),

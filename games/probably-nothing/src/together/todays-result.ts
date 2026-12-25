@@ -24,23 +24,16 @@ export function drawMarks(sheet: Sheet, marks: Marks, { x, y, size, step }: { x:
 }
 
 const PICTURE = { width: 1200, height: 630 };
-/** A box with its lid open and three squares on the front. Without `marks` it is still shut: that is the picture of the link itself. */
-export function drawTodaysBox({ today, marks, address }: { today: string | null; marks: Marks; address: string }): HTMLCanvasElement {
+/** A box with its lid open and three squares on the front. */
+export function drawTodaysBox({ today, marks, address }: { today: string; marks: Marks; address: string }): HTMLCanvasElement {
   const sheet = new Sheet({ ...PICTURE, seed: "today's box", paper: "#fbf1d4" });
-  const isOpen = marks.length > 0;
   sheet.fill([[40, 540], [1160, 520], [1160, 575], [40, 590]], "orange", { press: 0.35, gap: 12, width: 18 });
-  if (isOpen) {
-    sheet.sides([[330, 226], [196, 150], [252, 120], [372, 190]], "tan", { width: 9 }).sides([[870, 226], [1004, 150], [948, 120], [828, 190]], "tan", { width: 9 });
-    sheet.sides([[330, 226], [372, 190], [828, 190], [870, 226]], "brown", { width: 9, press: 0.9 });
-  } else {
-    sheet.sides([[330, 226], [392, 168], [808, 168], [870, 226]], "tan", { width: 9, press: 0.75 }).line([[600, 170], [600, 226]], "red", 20, 1);
-    sheet.ball(562, 146, 36, 20, "red", { press: 0.9, isLoose: false }, 0.35).ball(638, 146, 36, 20, "red", { press: 0.9, isLoose: false }, -0.35);
-  }
+  sheet.sides([[330, 226], [196, 150], [252, 120], [372, 190]], "tan", { width: 9 }).sides([[870, 226], [1004, 150], [948, 120], [828, 190]], "tan", { width: 9 });
+  sheet.sides([[330, 226], [372, 190], [828, 190], [870, 226]], "brown", { width: 9, press: 0.9 });
   sheet.box(330, 226, 540, 316, "tan", { width: 10, press: 0.75 });
   sheet.write("TODAY", 600, 322, 92, "black", { align: "center", press: 1 });
-  if (isOpen) drawMarks(sheet, marks, { x: 412, y: 370, size: 112, step: { x: 132, y: 0 } });
-  else sheet.write("?", 600, 508, 176, "red", { align: "center", press: 1 });
-  sheet.write(today ? signsFor(today)[0]! : "One question. Three goes.", 600, 92, 66, "blue", { align: "center" });
+  drawMarks(sheet, marks, { x: 412, y: 370, size: 112, step: { x: 132, y: 0 } });
+  sheet.write(signsFor(today)[0]!, 600, 92, 66, "blue", { align: "center" });
   sheet.write(address, 600, 616, 34, "pencil", { align: "center" });
   return sheet.canvas();
 }

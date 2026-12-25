@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { type Card, type CardId, CARDS } from "../collapse/cards.ts";
-import { drawShared } from "../collapse/shared-picture.ts";
+import { SMALL, smallOf } from "../cards/front.ts";
 import { Sheet } from "../collapse/wax.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -11,18 +11,25 @@ const ROWS = 2;
 const LONG = 2.25;
 const ROW = 0.31;
 const PER_ROW = Math.max(6, Math.ceil(CARDS.length / ROWS));
-const CARD = { width: Math.min(0.37, (LONG / PER_ROW) * 0.97), height: (Math.min(0.37, (LONG / PER_ROW) * 0.97) * 630) / 1200 };
+const HIGH = Math.min(0.25, ((LONG / PER_ROW) * 0.94 * SMALL.height) / SMALL.width);
+const CARD = { width: (HIGH * SMALL.width) / SMALL.height, height: HIGH };
 /** Seconds that a card which has only just been hung up goes on swinging. */
 const NEW_FOR = 4;
 const SLIP = { width: 0.15, height: 0.1 };
 const PEGS = [PAINT.red, PAINT.yellow, PAINT.teal, PAINT.blue, PAINT.orange];
 
-/** Small ones are drawn once for as long as the page is open. */
+/** Fetched once for as long as the page is open. */
 const small = new Map<CardId, THREE.Texture>();
-function smallCard(id: CardId): THREE.Texture {
-  let texture = small.get(id);
-  if (!texture) small.set(id, (texture = canvasTexture(drawShared(id, { address: null, scale: 0.4 }) as HTMLCanvasElement)));
-  return texture;
+async function fetchSmall(id: CardId): Promise<void> {
+  if (small.has(id)) return;
+  try {
+    const texture = await new THREE.TextureLoader().loadAsync(smallOf(id));
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 8;
+    small.set(id, texture);
+  } catch (error) {
+    console.warn(`The card "${id}" hangs there without its picture.`, error);
+  }
 }
 /** The last clip has no year. Somebody has drawn what it is waiting for. */
 function smallSun(): THREE.Mesh {
@@ -53,6 +60,7 @@ export class CardString {
 
   static async load(found: readonly CardId[]): Promise<CardString> {
     const bench = new Workbench("card-string");
+    const pictures = Promise.all(found.map(fetchSmall));
     const places = CARDS.map((card, i) => {
       const [row, along] = [Math.floor(i / PER_ROW), (i % PER_ROW) + 0.5];
       const x = (along / PER_ROW - 0.5) * LONG;
@@ -64,7 +72,9 @@ export class CardString {
       for (const side of [-1, 1]) bench.add("gloss", put(board(0.03, 0.03, 0.024, 0.008), (side * (LONG + 0.2)) / 2, -row * ROW, 0.008), PAINT.navy);
     }
     for (const [i, { x, y }] of places.entries()) bench.add("paint", put(board(0.016, 0.062, 0.02, 0.004), x, y - 0.006, 0.02, { lean: Math.sin(i * 5) * 0.09 }), PEGS[i % PEGS.length]!, 0.9);
-    return new CardString(await bench.glue(), places, found);
+    const strings = await bench.glue();
+    await pictures;
+    return new CardString(strings, places, found);
   }
   private constructor(strings: THREE.Group, places: { card: Card; x: number; y: number }[], found: readonly CardId[]) {
     this.group.add(strings);
@@ -84,7 +94,7 @@ export class CardString {
     }
   }
   private card(id: CardId): THREE.Mesh {
-    const map = smallCard(id);
+    const map = small.get(id) ?? null;
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.42, side: THREE.DoubleSide });
     litByHalls(material);
     return new THREE.Mesh(new THREE.PlaneGeometry(CARD.width, CARD.height), material);

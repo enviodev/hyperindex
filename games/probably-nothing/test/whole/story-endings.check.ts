@@ -1,16 +1,17 @@
 import { expect } from "vitest";
+import { FORKS } from "../../src/collapse/forks.ts";
 import { check } from "./check.ts";
 import type { WholeGame } from "./driver.ts";
 import { Player, type RideId, savedAtHall, savedBefore } from "./story.ts";
 
-/** What brings each ride down, and where it stands. */
-const ON_THE_WAY: readonly { card: string; ride: RideId; hall: number; thing: string }[] = [
-  { card: "cats", ride: "kitties", hall: 27, thing: "bigger" },
-  { card: "yams", ride: "defi", hall: 16, thing: "free-yams" },
-  { card: "twins", ride: "merge", hall: 22, thing: "same-hamster" },
-  { card: "doorman", ride: "letters", hall: 11, thing: "not-today" },
-  { card: "robot", ride: "head", hall: 15, thing: "own-key" },
-  { card: "snooze", ride: "locks", hall: 2, thing: "five-more-minutes" },
+/** What brings each ride down. */
+const ON_THE_WAY: readonly { card: "cats" | "yams" | "twins" | "doorman" | "robot" | "snooze"; thing: string; to?: string }[] = [
+  { card: "cats", thing: "bigger" },
+  { card: "yams", thing: "free-yams" },
+  { card: "twins", thing: "same-hamster" },
+  { card: "doorman", thing: "not-today" },
+  { card: "robot", thing: "own-key", to: "robot-hook" },
+  { card: "snooze", thing: "five-more-minutes" },
 ];
 
 /** Sends the open card to somebody, and tells the link that went off. What a browser does with it then is the browser's. */
@@ -31,7 +32,8 @@ const cardIn = (link: string) => /(?:\/|#card=)([a-z-]+)(?:\.html)?$/.exec(link)
 /** The words that nobody could read on the open card. */
 const covered = (game: WholeGame) => game.coveredWords(".note-really, .note-score, .note button");
 
-for (const { card, ride, hall, thing } of ON_THE_WAY) {
+for (const { card, thing, to } of ON_THE_WAY) {
+  const { ride, hall } = FORKS[card];
   check(`the ending ${card}, with its card, its link and the way back`, async (game) => {
     const player = new Player(game);
     await player.start();
@@ -41,7 +43,9 @@ for (const { card, ride, hall, thing } of ON_THE_WAY) {
       meanwhile: async (seen) => {
         const tempting = seen.things.find(({ id, isInPicture }) => id === thing && isInPicture);
         if (!tempting || seen.second - triedAt < 2) return;
-        await player.use(tempting);
+        // From far away it can be seen, and not yet be taken hold of.
+        if (game.hand === "mouse" && seen.pointedAt !== thing) return game.move(tempting);
+        await player.use(tempting, to);
         triedAt = (await game.state()).second;
       },
     });
@@ -82,9 +86,9 @@ check("the ending rubber, with its card, its link and the way back", async (game
   const rub = async () => {
     const { x, y } = await game.reachFor("rubber");
     await game.down({ x, y });
-    // Over the open book beside it, to and fro.
+    // To and fro over the open book, which lies on its left wherever it has been put down.
     for (let i = 0; i < 60 && (await game.state()).place === "room"; i++) {
-      await game.move({ x: x + Math.sin(i * 1.1) * game.size.width * 0.05, y: y - game.size.height * 0.015 * (1 + Math.cos(i * 0.7)) }, true);
+      await game.move({ x: x + (Math.sin(i * 1.1) * 0.05 - 0.07) * game.size.width, y: y - game.size.height * 0.015 * (1 + Math.cos(i * 0.7)) }, true);
       await game.step(0.1);
     }
     await game.up();

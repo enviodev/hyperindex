@@ -45,11 +45,14 @@ const mouth = (pen: Pen, y: number, wide: number, bend: number) => {
 /** A face for everybody, in felt pen, between 30 and 180 down a picture of 256. */
 const FACES: Record<Saying["who"], (pen: Pen) => void> = {
   gm9(pen) {
-    stroke(pen, 8, [160, 70], [184, 30]);
+    // One block speaks, and the knobs of the other are eyes.
+    stroke(pen, 8, [168, 62], [184, 30]);
     oval(pen, PAINT.red, 186, 30, 9);
-    box(pen, PAINT.orange, 66, 66, 124, 106);
-    oval(pen, "#7a4a2f", 128, 136, 27);
-    eyes(pen, 90, 32, 9);
+    box(pen, PAINT.orange, 70, 118, 116, 58);
+    box(pen, PAINT.orange, 66, 56, 124, 58);
+    for (const side of [-1, 1]) oval(pen, "#fff6df", 128 + side * 30, 85, 21);
+    eyes(pen, 85, 30, 8);
+    oval(pen, "#7a4a2f", 128, 147, 20);
   },
   quorum(pen) {
     // Always on the telephone.

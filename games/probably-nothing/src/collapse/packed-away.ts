@@ -15,6 +15,12 @@ const SEES = { all: 62, duck: 40, sun: 74 };
 /** Metres across, on the desk. */
 const COIN = 0.24;
 
+/** Thick in the middle and nothing at its rim, or it would be a paper cone. Brightest where it comes in, and gone just before the duck. */
+const BEAM = {
+  vertexShader: "varying vec3 vNormalSeen; varying vec3 vSeen; varying vec2 vAlong; void main() { vec4 seen = modelViewMatrix * vec4(position, 1.0); vSeen = seen.xyz; vNormalSeen = normalMatrix * normal; vAlong = uv; gl_Position = projectionMatrix * seen; }",
+  fragmentShader: "uniform float uLight; varying vec3 vNormalSeen; varying vec3 vSeen; varying vec2 vAlong; void main() { float thick = pow(abs(dot(normalize(vNormalSeen), normalize(vSeen))), 2.4); gl_FragColor = vec4(vec3(1.0, 0.8, 0.45) * uLight * thick * smoothstep(0.02, 0.45, vAlong.y) * mix(0.45, 1.0, vAlong.y), 1.0); }",
+};
+
 interface Parts {
   scene: THREE.Scene;
   audio: GameAudio;
@@ -33,7 +39,7 @@ export class PackedAway {
   private readonly smash: Smash;
   private readonly sky = new THREE.HemisphereLight("#ffe9c4", "#dca763", 0);
   private readonly sun: THREE.SpotLight;
-  private readonly beam: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
+  private readonly beam: THREE.Mesh<THREE.CylinderGeometry, THREE.ShaderMaterial>;
   /** How it all was before. */
   private readonly rest: { duck: number; lamp: number; dark: THREE.Color };
   /** Which way the head is turned, once it is. */
@@ -57,12 +63,8 @@ export class PackedAway {
     this.sun = new THREE.SpotLight("#ffe2a4", 0, 4, Math.atan(COIN / high), 0.35, 2);
     this.sun.position.copy(from);
     this.sun.target = duck;
-    const cone = new THREE.ConeGeometry(COIN * 0.9, high, 24, 1, true).translate(0, from.y - high / 2, 0);
-    // Brightest where it comes in.
-    const heights = cone.getAttribute("position");
-    const colors = Array.from({ length: heights.count }, (_, i) => (heights.getY(i) > from.y - 0.1 ? [1, 0.84, 0.5] : [0.25, 0.19, 0.1])).flat();
-    cone.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    this.beam = new THREE.Mesh(cone, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+    const cone = new THREE.CylinderGeometry(COIN * 0.16, COIN * 0.95, high, 48, 1, true).translate(0, from.y - high / 2, 0);
+    this.beam = new THREE.Mesh(cone, new THREE.ShaderMaterial({ ...BEAM, uniforms: { uLight: { value: 0 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
     this.beam.position.set(from.x, 0, from.z);
     this.beam.visible = false;
     scene.add(this.sky, this.sun, this.beam);
@@ -102,7 +104,7 @@ export class PackedAway {
     const shines = smoothstep(SHOEBOX.sun, SHOEBOX.sun + 0.6, now);
     sun.intensity = LIGHT.beam * shines;
     beam.visible = shines > 0;
-    beam.material.opacity = 0.3 * shines;
+    beam.material.uniforms.uLight!.value = 0.34 * shines;
     this.moveDuck(duck, now);
 
     // Every picture is there at once, in the dark between two of them.

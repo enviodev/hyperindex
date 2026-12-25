@@ -1,15 +1,18 @@
 import * as THREE from "three";
+import type { Action } from "../../engine/input.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { scrapWithPictures } from "../../world/workshop.ts";
+import { USUAL_RADIUS } from "../looked-at.ts";
 import type { Ride } from "../ride.ts";
 
 /** What a sight needs of a ride. */
-export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people"> & {
+export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow"> & {
+  glanceAt: Ride["glanceAt"];
   readonly brakes: Pick<Ride["brakes"], "set" | "delete">;
   readonly tunnel: Pick<Ride["tunnel"], "falls">;
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
-  readonly services: { readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
+  readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };
 export interface Spot {
   hall: number;
@@ -30,6 +33,8 @@ const BEHIND = 3;
 const HEARD_WITHIN = 11;
 /** From this many metres before it to as many past it the wagon takes its time. */
 const SLOWS = { before: 13, past: 1 };
+/** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless the player aims. From so many metres before it to so many, and this share of the way to its middle. */
+const GLANCES = { from: 11, to: 3, share: 0.75 };
 
 /**
  * A scene of the story beside the line, seen from a wagon that goes slower for it and doesn't stop. Who, doing what,
@@ -43,6 +48,7 @@ export abstract class Sight {
   protected readonly group = new THREE.Group();
   protected readonly host: SightHost;
   private since: number | null = null;
+  private readonly glance = new THREE.Vector3();
 
   constructor(host: SightHost, { hall, halls = 1, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
     [this.host, this.hall, this.halls] = [host, hall, halls];
@@ -54,6 +60,8 @@ export abstract class Sight {
   }
   /** The middle of it, in line space. */
   protected readonly point: THREE.Vector3;
+  /** Metres from there to its edge. */
+  readonly radius: number = USUAL_RADIUS;
   /** What there is to look at in a hall. Whoever has the lamp near it hears what is said about it. */
   pointIn(hall: number): THREE.Vector3 | null {
     const further = hall - this.hall;
@@ -90,6 +98,7 @@ export abstract class Sight {
     const { host, group, ahead } = this;
     if (!host.fast && ahead < SLOWS.before && ahead > -SLOWS.past) host.brakes.set(this.brake, this.pace);
     else host.brakes.delete(this.brake);
+    this.lookRound();
     group.visible = ahead < IN_SIGHT && ahead > -BEHIND - this.length && !host.tunnel.falls;
     if (!group.visible) this.since = null;
     else if (this.since !== null) this.since += dt;
@@ -99,11 +108,18 @@ export abstract class Sight {
     const { talk, gfx } = host.services;
     if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) this.sounds(this.since - dt, this.since);
   }
+  private lookRound(): void {
+    const { host, ahead, point, glance } = this;
+    const { input, gfx } = host.services;
+    if (host.isNarrow && !gfx.reducedMotion && !host.fast && ahead < GLANCES.from && ahead > GLANCES.to && !input.held.has("press")) host.glanceAt ??= glance.set(point.x * GLANCES.share, point.y, point.z);
+    else if (host.glanceAt === glance) host.glanceAt = null;
+  }
   private get brake(): string {
     return `scene ${this.hall}`;
   }
   dispose(): void {
     this.host.brakes.delete(this.brake);
+    if (this.host.glanceAt === this.glance) this.host.glanceAt = null;
     this.group.removeFromParent();
     scrapWithPictures(this.group);
   }

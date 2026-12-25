@@ -3,10 +3,11 @@ import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import type { Grip } from "../play/hands.ts";
 import { loadModel, place } from "./assets.ts";
+import { Gm9 } from "./gm9.ts";
 import { litByHalls } from "./hall-light.ts";
 import { Screen } from "./screen.ts";
 import { toySurface, readable } from "./toys.ts";
-import { board, buttonShape, cord, crumb, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
+import { board, cord, crumb, cutOut, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
 
 /** The picture on its television. */
 export const TUBE = { width: 0.262, height: 0.197 };
@@ -24,7 +25,6 @@ const ANCHORS = {
   perch: [0.09, 1.155, -0.88],
   /** Where a keepsake rides home. */
   shelf: [0.8, 0.875, -0.76],
-  jar: [-0.42, SHELF, -0.74],
   lever: [-0.67, RIM, -0.58],
   brake: [0.67, RIM, -0.58],
   whistle: [-0.72, 1.06, -1.02],
@@ -37,9 +37,14 @@ const ANCHORS = {
 } satisfies Record<string, [number, number, number]>;
 export type AnchorId = keyof typeof ANCHORS;
 /** An upright picture is too narrow for the sides of the wagon, so the handles stand on its shelf and nobody is left without a brake. */
-const NARROW = { lever: [-0.31, RIM, -0.48], brake: [0.31, RIM, -0.48], whistle: [0.43, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
+const NARROW = { lever: [-0.31, RIM, -0.48], brake: [0.31, RIM, -0.48], whistle: [-0.42, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
 type HandleId = keyof typeof NARROW;
 export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
+
+/** GM-9 stands to the right of the television, where no slip hangs. In an upright picture that, and the duck on it, make room for him. */
+const GM9_AT = { wide: { at: [0.43, SHELF, -0.84], size: 1 }, narrow: { at: [0.265, SHELF, -0.82], size: 0.85 } } as const;
+const TELEVISION_X = 0.02;
+const MAKES_ROOM = 0.1;
 
 /** A dial with a needle, drawn by hand on card. */
 class Gauge {
@@ -227,25 +232,13 @@ export async function television(): Promise<THREE.Group> {
   return bench.glue();
 }
 
-/** A radio made from one block, a yoghurt lid and two buttons. It stands on y = 0 and faces +z. */
-export async function radio(): Promise<THREE.Group> {
-  const bench = new Workbench("radio");
-  bench.add("paint", put(board(0.2, 0.225, 0.12, 0.018), 0, 0.114, 0), PAINT.orange, 0.7);
-  bench.add("paint", put(plain(new THREE.TorusGeometry(0.062, 0.01, 10, 32)), 0, 0.135, 0.061), PAINT.cream);
-  bench.add("knit", put(plain(new THREE.SphereGeometry(0.06, 20, 10).scale(1, 1, 0.24), 0.45), 0, 0.135, 0.058), "#7a4a2f");
-  for (const [side, color] of [[-1, PAINT.navy], [1, PAINT.green]] as const) bench.add("gloss", put(buttonShape().scale(0.042, 0.06, 0.042), side * 0.05, 0.038, 0.06, { tilt: Math.PI / 2 }), color);
-  bench.add("wood", put(board(0.014, 0.2, 0.004, 0.002), 0.075, 0.3, -0.03, { lean: -0.16 }));
-  bench.add("paint", put(turned(0.014, 0.014, 0.024, 12), 0.092, 0.4, -0.03), PAINT.navy);
-  return bench.glue();
-}
-
 export interface WagonControls {
   /** The red lever, pulled down. */
   onLever(): void;
   onBrake(): void;
   onWhistle(): void;
-  /** Whatever is talking has been pressed. */
-  onHush(): void;
+  /** GM-9 has been pressed. */
+  onPoke(): void;
   /** Where the red lever goes back to, and how far it can be pulled now. */
   leverRests(): number;
   leverGoes(): number;
@@ -266,7 +259,7 @@ export class Wagon {
   readonly tillRoll: THREE.Object3D;
   readonly charge = new Gauge("LAMP");
   readonly speed = new Gauge("SPEED");
-  readonly buttons: readonly THREE.Mesh[];
+  readonly gm9: Gm9;
   private readonly lever: THREE.Object3D;
   private readonly brake: THREE.Object3D;
   private readonly whistleCord: THREE.Object3D;
@@ -277,7 +270,10 @@ export class Wagon {
   /** What stands at an anchor and goes along with it. */
   private readonly standing: { object: THREE.Object3D; at: HandleId; above: number }[] = [];
   private isNarrow = false;
-  private readonly talker: THREE.Object3D;
+  /** The television and the cushion on it. */
+  private readonly set = new THREE.Group();
+  private readonly cushion: THREE.Object3D;
+  private readonly keyCard: THREE.Object3D;
   private readonly seat: THREE.MeshStandardMaterial;
   private readonly lens = new THREE.MeshBasicMaterial({ color: "#000" });
   private turnedBy = 0;
@@ -287,16 +283,16 @@ export class Wagon {
 
   static async load(usesTouch: boolean): Promise<Wagon> {
     const pieces = {
-      chassis: chassis(), television: television(), radio: radio(), wheel: woodenWheel(), perfect: woodenWheel(true),
+      chassis: chassis(), television: television(), gm9: Gm9.load({ hasReel: true }), wheel: woodenWheel(), perfect: woodenWheel(true),
       bun: bunWheel(), torch: place("pastic_torch_6v", { scale: 1.72 }),
-      bumper: bumper(), levers: Promise.all([lever(), lever()]), whistle: whistle(), jar: jar(), tillRoll: tillRoll(), plasters: crossedPlasters(),
+      bumper: bumper(), levers: Promise.all([lever(), lever()]), whistle: whistle(), tillRoll: tillRoll(), plasters: crossedPlasters(),
       seat: toySurface("felt", { fuzz: 0.7 }),
     };
     const made = Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> };
     return new Wagon(made, usesTouch);
   }
 
-  private constructor(made: { [Id in "chassis" | "television" | "radio" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; jar: { group: THREE.Group; buttons: THREE.Mesh[] }; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }, usesTouch: boolean) {
+  private constructor(made: { [Id in "chassis" | "television" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; gm9: Gm9; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }, usesTouch: boolean) {
     const { body } = this;
     this.group.add(body);
     this.anchors = Object.fromEntries(Object.entries(ANCHORS).map(([id, at]) => {
@@ -307,8 +303,8 @@ export class Wagon {
     })) as Record<AnchorId, THREE.Object3D>;
     body.add(made.chassis);
 
-    const set = new THREE.Group();
-    set.position.set(0.02, SHELF, -0.77);
+    const { set } = this;
+    set.position.set(TELEVISION_X, SHELF, -0.77);
     // Tipped back, to be looked down on.
     set.rotation.x = -0.2;
     this.screen.mesh.position.set(-0.066, 0.19, 0.001);
@@ -317,25 +313,16 @@ export class Wagon {
     const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: usesTouch ? "PULL A RED BALL DOWN" : "ENTER  PRESS   SPACE  FAST   ESC  STOP", size: 20 }], 0.42, 0.05, 0.25);
     controls.mesh.position.set(-0.005, 0.034, 0.0045);
     controls.mesh.rotation.z = -0.012;
+    this.keyCard = controls.mesh;
     set.add(made.television, this.screen.mesh, this.charge.group, this.speed.group, controls.mesh);
     body.add(set);
 
-    made.radio.position.set(-0.565, SHELF, -0.86);
-    made.radio.rotation.y = 0.42;
-    body.add(made.radio);
     this.tillRoll = made.tillRoll;
-    this.tillRoll.position.set(0.47, SHELF + 0.03, -0.76);
-    this.tillRoll.rotation.y = -0.34;
+    this.tillRoll.position.set(-0.53, SHELF + 0.03, -0.8);
+    this.tillRoll.rotation.y = 0.34;
     body.add(this.tillRoll);
-    this.talker = made.radio;
-
-    made.jar.group.position.set(...ANCHORS.jar);
-    body.add(made.jar.group);
-    this.buttons = made.jar.buttons;
-    const jarLabel = this.label([{ text: "BUTTONS", size: 22, font: FONTS.hand, weight: 400 }], 0.074, 0.03, 0.15);
-    jarLabel.mesh.position.set(0.012, 0.045, 0.0635);
-    jarLabel.mesh.rotation.set(-0.02, 0.18, 0.05);
-    made.jar.group.add(jarLabel.mesh);
+    this.gm9 = made.gm9;
+    body.add(this.gm9.group);
 
     const maker = this.label([{ text: "No. 9", size: 25, font: FONTS.hand, weight: 400 }], 0.16, 0.032, 0.1);
     maker.mesh.position.set(-0.2, SHELF - 0.018, -0.5255);
@@ -369,15 +356,15 @@ export class Wagon {
     const post = new THREE.Group().add(made.whistle.post, toot);
     this.standing.push({ object: post, at: "whistle", above: 0 }, { object: new THREE.Group().add(this.whistleCord), at: "whistle", above: 0.21 });
     for (const { object } of this.standing) body.add(object);
-    this.stand();
 
     this.seat = made.seat;
     this.seat.color.set(PAINT.pink);
     this.seat.emissive.set("#ff8a5c");
     const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.085, 24, 12).scale(1, 0.24, 0.9), this.seat);
-    cushion.position.set(ANCHORS.perch[0], ANCHORS.perch[1] - 0.012, ANCHORS.perch[2]);
     cushion.castShadow = cushion.receiveShadow = true;
     body.add(cushion);
+    this.cushion = cushion;
+    this.stand();
 
     this.wheels = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([side, end]) => {
       const wheel = new THREE.Group();
@@ -431,7 +418,11 @@ export class Wagon {
   wheelModel(state: Exclude<WheelState, "off">): THREE.Object3D {
     return this.wheelModels[state];
   }
-  /** Moves the handles to where an upright picture shows them. */
+  /** What the lamp is for and which key does what, for whoever hasn't been here. */
+  set hasKeyCard(hasKeyCard: boolean) {
+    this.keyCard.visible = hasKeyCard;
+  }
+  /** Moves everything to where an upright picture shows it. */
   set narrow(isNarrow: boolean) {
     if (isNarrow === this.isNarrow) return;
     this.isNarrow = isNarrow;
@@ -441,13 +432,20 @@ export class Wagon {
     const places = handlesAt(this.isNarrow);
     for (const id of ["lever", "brake", "whistle"] as const) this.anchors[id].position.set(...places[id]);
     for (const { object, at, above } of this.standing) object.position.copy(this.anchors[at].position).y += above;
+    const { at, size } = GM9_AT[this.isNarrow ? "narrow" : "wide"];
+    this.gm9.group.position.set(at[0], at[1], at[2]);
+    this.gm9.group.scale.setScalar(size);
+    const aside = this.isNarrow ? MAKES_ROOM : 0;
+    this.set.position.x = TELEVISION_X - aside;
+    this.anchors.perch.position.x = ANCHORS.perch[0] - aside;
+    this.cushion.position.copy(this.anchors.perch.position).y -= 0.012;
   }
   set lensColor(color: THREE.Color) {
     this.lens.color.copy(color);
   }
 
   /** The lever, the brake and the whistle, for the driver's hands, and what can be told to be quiet. */
-  controls({ onLever, onBrake, onWhistle, onHush, leverRests, leverGoes }: WagonControls): Grip[] {
+  controls({ onLever, onBrake, onWhistle, onPoke, leverRests, leverGoes }: WagonControls): Grip[] {
     const handle = (id: "lever" | "brake", stick: THREE.Object3D, onDone: () => void): Extract<Grip, { verb: "pull" }> => ({
       id, on: this.body, object: stick, radius: 0.09, enabled: true, owner: "wagon", verb: "pull", springsBack: true, onDone,
       path: (t) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(ACROSS, leverAngle(t)).add(this.anchors[id].position),
@@ -457,7 +455,7 @@ export class Wagon {
       { ...handle("lever", this.lever, onLever), rest: leverRests, most: leverGoes },
       handle("brake", this.brake, onBrake),
       { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, owner: "wagon", verb: "pull", path: (t) => this.anchors.whistle.position.clone().add(new THREE.Vector3(0, -t * 0.13, 0)), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
-      { id: "radio", on: this.body, object: this.talker, radius: 0.1, enabled: false, owner: "wagon", verb: "press", onPress: onHush },
+      { id: "gm9", on: this.gm9.group, object: this.gm9.group, radius: 0.13, enabled: false, owner: "wagon", verb: "press", onPress: onPoke },
     ];
   }
 
@@ -605,25 +603,4 @@ async function tillRoll(): Promise<THREE.Group> {
   // It eats till rolls.
   bench.add("paper", put(turned(0.045, 0.045, 0.24, 26, 0.004), 0, 0.075, -0.085, { lean: Math.PI / 2 }), "#fbf4e2");
   return bench.glue();
-}
-/** Twelve coat buttons, no two the same, under a lid. */
-async function jar(): Promise<{ group: THREE.Group; buttons: THREE.Mesh[] }> {
-  const group = new THREE.Group();
-  const outline = [[0, 0.004], [0.05, 0.004], [0.06, 0.014], [0.06, 0.098], [0.047, 0.116], [0.049, 0.134], [0.053, 0.136]].map(([x, y]) => new THREE.Vector2(x, y));
-  const bottle = new THREE.Mesh(new THREE.LatheGeometry(outline, 28), glassMaterial());
-  // Glass is drawn last, over what is in it.
-  bottle.renderOrder = 2;
-  const colors = Object.values(PAINT);
-  const buttons: THREE.Mesh[] = [];
-  const random = new Random("buttons");
-  for (let i = 0; i < 12; i++) {
-    const button = (await new Workbench(`button ${i}`).add("gloss", buttonShape().scale(0.056, 0.056, 0.056), colors[i % colors.length]).glue()).children[0] as THREE.Mesh;
-    const angle = i * 2.4;
-    button.position.set(Math.cos(angle) * 0.024, 0.011 + Math.floor(i / 3) * 0.0155 + (i % 3) * 0.004, Math.sin(angle) * 0.024);
-    button.rotation.set(random.range(-0.45, 0.45), random.range(0, 6), random.range(-0.45, 0.45));
-    buttons.push(button);
-  }
-  const lid = await new Workbench("lid").add("paint", put(turned(0.058, 0.058, 0.024, 24), 0, 0.142, 0), PAINT.cream, 0.7).glue();
-  group.add(bottle, lid, ...buttons);
-  return { group, buttons };
 }

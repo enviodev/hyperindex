@@ -9,7 +9,9 @@ export const WAX = {
   // As near as a crayon gets to the colours of the real things that toys and masks are about.
   rose: "#ffb3d6", magenta: "#ff2e8c", teal: "#2f9c95", jade: "#3fb37a", slate: "#638596", violet: "#aba0f3", coral: "#ff8552", flame: "#fc621e", ember: "#d64509", cocoa: "#5a2a1c", butter: "#f8e08a", amber: "#fcc169", cream: "#ffedec", silver: "#c3c8ce", navy: "#2a386b", charcoal: "#3b3a44",
 } as const;
-export type Color = keyof typeof WAX;
+/** A crayon out of the box, or one that was bought by itself. */
+export type Color = keyof typeof WAX | `#${string}`;
+export const colorOf = (color: Color): string => (color.startsWith("#") ? color : WAX[color as keyof typeof WAX]);
 
 const TILE = 256;
 /** How high the paper stands at each point, 0 to 1, with every height as common as any other: pressing half as hard then leaves half of it bare. */
@@ -64,6 +66,8 @@ export class Sheet {
   private readonly rgb: Float32Array;
   /** Wax fills the hollows, so a second coat takes better than the first. */
   private readonly coat: Float32Array;
+  /** 1 wherever something has been put on the paper, for whoever cuts it out. */
+  readonly touched: Uint8Array;
   private readonly scratch: CanvasRenderingContext2D;
   readonly random: Random;
   private origin = { x: 0, y: 0, size: 1 };
@@ -78,6 +82,7 @@ export class Sheet {
     const count = this.dots.width * this.dots.height;
     this.rgb = new Float32Array(count * 3);
     this.coat = new Float32Array(count);
+    this.touched = new Uint8Array(count);
     const [r, g, b] = rgbOf(paper);
     const height0 = paperTooth();
     for (let i = 0; i < count; i++) {
@@ -153,7 +158,7 @@ export class Sheet {
   }
   /** Presses what is on the scratch into the paper round these points, in one colour. */
   private take(points: readonly Point[], margin: number, color: string, { opacity = 0.93, isWax = true } = {}): void {
-    const { scratch, dots, scale, origin, rgb, coat, frame } = this;
+    const { scratch, dots, scale, origin, rgb, coat, touched, frame } = this;
     const xs = points.map(([x]) => (origin.x + x * origin.size) * scale);
     const ys = points.map(([, y]) => (origin.y + y * origin.size) * scale);
     const edge = margin * scale * origin.size + 3;
@@ -175,6 +180,7 @@ export class Sheet {
         const stands = height[(y % TILE) * TILE + (x % TILE)]! + (isWax ? coat[i]! * 0.3 : 0);
         const amount = isWax ? opacity * clamp((stands - (1 - press) + 0.13) / 0.3, 0, 1) * Math.min(1, press * 2.4) : opacity * press;
         if (amount === 0) continue;
+        touched[i] = 1;
         const at = i * 3;
         const underR = rgb[at]!, underG = rgb[at + 1]!, underB = rgb[at + 2]!;
         rgb[at] = underR + (r * (own + shinesThrough * (underR / 251)) - underR) * amount;
@@ -190,7 +196,7 @@ export class Sheet {
   line(points: readonly Point[], color: Color = "black", width = 9, press = 0.82, wobble = 2.2): this {
     const way = this.wander(points, wobble);
     this.go(way, width, press);
-    this.take(way, width, WAX[color]);
+    this.take(way, width, colorOf(color));
     return this;
   }
   /** Coloured in without lifting the crayon: there and back, a bit over the edge, a bit short of it. */
@@ -230,7 +236,7 @@ export class Sheet {
       });
       this.go(way, width, press);
     }
-    this.take(points, width + 6, WAX[color]);
+    this.take(points, width + 6, colorOf(color));
     return this;
   }
   /** Coloured in, and gone round. The colouring slides off to one side, and the line either stops short of where it began or goes on past it. Now and then the colouring is forgotten. */
@@ -278,7 +284,7 @@ export class Sheet {
   dot(x: number, y: number, size: number, color: Color = "black"): this {
     const way: Point[] = Array.from({ length: 29 }, (_, i) => [x + Math.cos(i * 0.45) * size * 0.4, y + Math.sin(i * 0.45) * size * 0.4]);
     this.go(way, size * 1.1, 1);
-    this.take(way, size * 1.4, WAX[color]);
+    this.take(way, size * 1.4, colorOf(color));
     return this;
   }
   /** Big letters, each on its own, none of them quite in line. */
@@ -306,7 +312,7 @@ export class Sheet {
         scratch.restore();
       }
     }
-    this.take([[x + start, y - size], [x + start + Math.cos(tilt) * width, y + Math.sin(tilt) * width + size * 0.35]], size * 0.2, WAX[color]);
+    this.take([[x + start, y - size], [x + start + Math.cos(tilt) * width, y + Math.sin(tilt) * width + size * 0.35]], size * 0.2, colorOf(color));
     return this;
   }
   /** How wide that would be. */

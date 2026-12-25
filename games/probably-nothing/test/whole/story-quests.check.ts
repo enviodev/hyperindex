@@ -1,24 +1,16 @@
 import { expect } from "vitest";
+import { jobsFor } from "../../src/play/jobs/index.ts";
 import { check } from "./check.ts";
 import type { WholeGame } from "./driver.ts";
 import type { Thing } from "./probe.ts";
-import { Player, type RideId, savedAtHall } from "./story.ts";
+import { Player, RIDES, savedAtHall } from "./story.ts";
 
-/** Each quest and the hall that the wagon stands in for it. */
-const QUESTS: readonly { id: string; ride: RideId; hall: number }[] = [
-  { id: "genesis-blocks", ride: "genesis", hall: 10 },
-  { id: "dao-bell", ride: "dao", hall: 12 },
-  { id: "kitties-envelope", ride: "kitties", hall: 24 },
-  { id: "defi-yams", ride: "defi", hall: 13 },
-  { id: "jpegs-stamp", ride: "jpegs", hall: 14 },
-  { id: "peg-coin", ride: "peg", hall: 24 },
-  { id: "merge-engine", ride: "merge", hall: 23 },
-  { id: "halt-duck", ride: "halt", hall: 26 },
-  { id: "weekend-dollar", ride: "weekend", hall: 25 },
-  { id: "letters-bead", ride: "letters", hall: 13 },
-  { id: "head-jack", ride: "head", hall: 20 },
-  { id: "locks-whistle", ride: "locks", hall: 19 },
-];
+/** Each quest and the hall that the wagon stands in for it, as the game itself has them. */
+const QUESTS = RIDES.flatMap((ride) => jobsFor(ride).map((make) => {
+  const { id, hall } = make() as unknown as { id: string; hall: number };
+  return { id, ride, hall };
+}));
+const { ride: BELL_RIDE, hall: BELL_HALL } = QUESTS.find(({ id }) => id === "dao-bell")!;
 /** Seconds that a wagon may stand for somebody who touches nothing, as in scripts/play-jobs.ts. */
 const LONGEST_STAND = 60;
 
@@ -51,11 +43,11 @@ check("a quest left alone with the lever", async (game) => {
   await game.drag("lever");
   const left = await player.until("the wagon going on", ({ wagon }) => wagon?.quest === null && wagon.speed > 1, { seconds: 15 });
   expect(left.saved.byHand).toEqual([]);
-}, { save: savedAtHall("dao", 12), drawOneOf: 60 });
+}, { save: savedAtHall(BELL_RIDE, BELL_HALL), drawOneOf: 60 });
 
 check("a quest that nobody touches rolls on by itself", async (game) => {
   const { player } = await atQuest(game, "dao-bell");
   const { second } = await game.state();
   const left = await player.until("the wagon going on", ({ wagon }) => wagon?.quest === null && wagon.speed > 1, { seconds: 120 });
   expect({ stoodTooLong: left.second - second > LONGEST_STAND ? left.second - second : null, byHand: left.saved.byHand }).toEqual({ stoodTooLong: null, byHand: [] });
-}, { save: savedAtHall("dao", 12), drawOneOf: 60 });
+}, { save: savedAtHall(BELL_RIDE, BELL_HALL), drawOneOf: 60 });

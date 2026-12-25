@@ -29,9 +29,8 @@ interface Stands {
   x: number;
 }
 
-/** Metres ahead at which it is there, at which somebody mentions it, and at which the wagon stands to do it. Any earlier, and nobody can see yet what is meant. */
+/** Metres ahead at which it is there. */
 const IN_SIGHT = 40;
-const MENTIONED = { from: 26, atLast: 18, to: 6 };
 /** Metres ahead at which it moves once by itself, to show that it can be moved. */
 const STIRS_AT = 9;
 const STANDS_BEFORE = { wide: 2.75, narrow: 3.5 };
@@ -62,9 +61,6 @@ export abstract class Temptation {
   /** A ride may have two of these. */
   private readonly brake: string;
   private readonly lines: { offer: Line; once: Line };
-  private hasOffered = false;
-  /** Somebody is still saying what it is, or waits for a turn to. */
-  private isBeingOffered = false;
   private hasStirred = false;
   private isWarned = false;
   private hasWarned = false;
@@ -88,6 +84,10 @@ export abstract class Temptation {
   async prepare(): Promise<this> {
     this.broughtDown = await BroughtDown.load(this.ride, this.card);
     if (this.broughtDown) this.machine.momentAt = this.broughtDown.momentAt;
+    const { x, y, z } = this.lookAt;
+    const hall = Math.floor(-z / HALL_LENGTH);
+    // Whoever tempts them only does that to somebody who looks. Everybody else sees it stir.
+    this.ride.told.add({ hall, about: [x, y, -z - hall * HALL_LENGTH], lines: [this.lines.offer] });
     return this;
   }
   /** What becomes of the ride, every frame from the second go on. Whoever breaks it has moved already. */
@@ -100,7 +100,6 @@ export abstract class Temptation {
     const { ride, machine } = this;
     const ahead = ride.z - this.at.z;
     machine.group.visible = ahead < IN_SIGHT && ahead > -BEHIND;
-    this.mention(ahead);
     this.stir(ahead);
     machine.isOpen = ahead > TOO_CLOSE && (machine.goes === 0 || this.isWarned);
     if (machine.group.visible) machine.update(dt * (this.broughtDown?.paceAt(machine.since ?? 0) ?? 1));
@@ -120,15 +119,6 @@ export abstract class Temptation {
     if (!(this.broughtDown ?? machine).isOver || this.isDown) return;
     this.isDown = true;
     ride.onCollapse?.(this.card);
-  }
-  private mention(ahead: number): void {
-    const { talk } = this.ride.services;
-    // It waits for whoever is talking, until it has to be said now or never.
-    if (this.hasOffered || ahead > MENTIONED.from || ahead < MENTIONED.to || (talk.busy && ahead > MENTIONED.atLast)) return;
-    this.hasOffered = true;
-    // Before whatever else is waiting to be said, or it comes once the wagon is past.
-    this.isBeingOffered = true;
-    void (talk.busy ? talk.interject(this.lines.offer) : talk.say([this.lines.offer])).then(() => (this.isBeingOffered = false));
   }
   private stir(ahead: number): void {
     if (this.hasStirred || ahead > STIRS_AT || ahead < 0) return;
@@ -159,7 +149,7 @@ export abstract class Temptation {
     const isHeld = ahead > 0 && (isFalling || isListening || this.stays > 0);
     const before = ride.services.gfx.camera.aspect < 1 ? STANDS_BEFORE.narrow : STANDS_BEFORE.wide;
     if (isHeld) ride.brakes.set(this.brake, clamp((ahead - before) / BRAKES_OVER, 0, 1));
-    else if (!ride.fast && ahead < ROLLS_PAST.from && ahead > 0) ride.brakes.set(this.brake, this.isBeingOffered ? ROLLS_PAST.whileOffered : ROLLS_PAST.at);
+    else if (!ride.fast && ahead < ROLLS_PAST.from && ahead > 0) ride.brakes.set(this.brake, ride.services.talk.line === this.lines.offer ? ROLLS_PAST.whileOffered : ROLLS_PAST.at);
     else ride.brakes.delete(this.brake);
     const isGlancing = isHeld && ahead < before + BRAKES_OVER;
     if (isGlancing) ride.glanceAt = this.broughtDown?.lookAt ?? this.lookAt;
@@ -175,6 +165,10 @@ export abstract class Temptation {
     if (shines) lamp.position.copy(shines);
     else lamp.position.set(at.x - Math.sign(at.x) * 0.25, 1.75, at.z + 0.8);
     lamp.intensity = approach(lamp.intensity, level, 9, dt);
+  }
+  /** Somebody has done it a second time. */
+  get isFalling(): boolean {
+    return this.hasFallen;
   }
   /** The wagon goes slower for it, or stands before it: no time to talk about anything else. */
   get isNear(): boolean {

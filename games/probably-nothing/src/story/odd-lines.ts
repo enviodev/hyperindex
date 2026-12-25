@@ -2,9 +2,9 @@ import type { RideId } from "../together/lamp-list.ts";
 import type { Line } from "./script.ts";
 
 export interface OddWords {
-  /** On the scrap in the wagon and in the exercise book: at most 12 words. */
+  /** In the exercise book: at most 12 words. */
   riddle: string;
-  /** Where to look for it, under the riddle on the scrap. */
+  /** Where to look for it, after the riddle. */
   where: keyof typeof ODD_WHERE;
   /** Once it has been found. */
   said: Line;
@@ -78,8 +78,6 @@ export const ODD_LINES: Record<RideId, OddWords> = {
     said: ["gm9", "Stars on both sides! Somebody was proud of that box."],
   },
 };
-/** On the first ride, to somebody who has never found one. */
-export const ODD_HELLO: Line = ["gm9", "There's a riddle on the wagon, if you like looking for things."];
-/** Over the riddle, and under it. Whoever makes a box signs it on the card by its arch. */
+/** Over the riddle, and after it. Whoever makes a box signs it on the card by its arch. */
 export const ODD_TITLE = "ODD ONE OUT";
 export const ODD_WHERE = { arches: "(by the arches)", tags: "(on the tags)" } as const;

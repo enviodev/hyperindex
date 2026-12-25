@@ -52,6 +52,8 @@ export interface WagonState {
   isFast: boolean;
   /** Somebody has put the brake on, and looks at the settings. */
   isBraked: boolean;
+  /** Everything is coming down, which is all there is to see. */
+  isFalling: boolean;
   /** The job that it is at, and which step of it. */
   quest: string | null;
   step: string | null;
@@ -61,8 +63,8 @@ export interface WagonState {
   year: { onScreen: number; isRunning: boolean; ofHall: number };
   /** The nearest scene ahead, near enough to be looked at. */
   scene: (Spot & { isInPicture: boolean }) | null;
-  /** Whether what is spoken of is in the picture. Null while nobody speaks of a thing. */
-  isSpokenOfInPicture: boolean | null;
+  /** Whether what was last spoken of was in the picture as it began to be. Null if that wasn't about a thing. */
+  wasInPictureWhenSpokenOf: boolean | null;
 }
 export interface GameState {
   place: "first screen" | "behind the curtain" | "room" | "ride" | "card";
@@ -145,9 +147,12 @@ export function openProbe(game: unknown, services: Services): void {
   const { gfx, talk, save, voices } = services;
   const said: GameState["said"] = [];
   let saying: GameState["saying"] = null;
+  let wasInPictureWhenSpokenOf: boolean | null = null;
   const { onSaying } = talk;
   talk.onSaying = (now) => {
     saying = now && { who: now.who, text: now.text };
+    const { place } = insides;
+    if (saying && place instanceof Ride) wasInPictureWhenSpokenOf = place.speaksOf && spotOf(place.speaksOf).isInPicture;
     if (saying) said.push(saying);
     onSaying?.(now);
   };
@@ -243,11 +248,12 @@ export function openProbe(game: unknown, services: Services): void {
     isFast: ride.fast,
     isBraked: ride.braked,
     quest: ride.quests.current?.job.id ?? null,
+    isFalling: (ride as unknown as { temptations: readonly { isFalling: boolean }[] }).temptations.some(({ isFalling }) => isFalling),
     step: ride.quests.current?.step.id ?? null,
     toLight: ride.spots.filter(({ read }) => !read).map(({ position }) => justSpot(spotOf(position))),
     year: yearsOf(ride),
     scene: sceneAhead(ride),
-    isSpokenOfInPicture: ride.speaksOf && spotOf(ride.speaksOf).isInPicture,
+    wasInPictureWhenSpokenOf,
   });
   const justSpot = ({ x, y }: Spot): Spot => ({ x, y });
   /** Whoever holds up the wooden machine has other hands for it. */
@@ -262,7 +268,7 @@ export function openProbe(game: unknown, services: Services): void {
       isLit: hands.breathing.includes(grip),
       ...spotOf(hands.pointOf(grip)),
       way: grip.verb === "pull" ? Array.from({ length: 11 }, (_, i) => hands.pulled(grip) + ((1 - hands.pulled(grip)) * i) / 10).map((t) => justSpot(spotOf(grip.on.localToWorld(grip.path(t).clone())))) : [],
-      goesTo: grip.verb === "carry" ? grip.sockets.map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })) : [],
+      goesTo: grip.verb === "carry" ? grip.sockets.filter((socket) => socket.accepts(grip)).map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })) : [],
     }));
 
   openLooks(services, () => insides.place);

@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import type { RideId } from "../together/lamp-list.ts";
 import { CARDS, type CardId } from "../collapse/cards.ts";
-import { drawShared } from "../collapse/shared-picture.ts";
-import { cat, duck, face, hamster } from "../collapse/drawn-things.ts";
+import { smallOf } from "../cards/front.ts";
+import { cat, duck, hamster } from "../collapse/drawn-things.ts";
 import { Sheet } from "../collapse/wax.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -58,7 +58,7 @@ const DRAWN: [RideId, (sheet: Sheet) => void][] = [
   ["genesis", (s) => s.box(90, 110, 220, 140, "brown", { width: 11 }).line([[160, 108], [165, 62], [235, 62], [240, 108]], "black", 14).box(90, 160, 220, 30, "yellow", { width: 8 }).dot(200, 176, 20)],
   ["dao", (s) => s.shape([[110, 215], [140, 180], [150, 100], [200, 60], [250, 100], [260, 180], [290, 215]], "yellow", { edge: "orange", width: 12, isLoose: false }).ball(200, 235, 24, 20, "orange").line([[60, 90], [85, 130]], "red", 11).line([[340, 90], [315, 130]], "red", 11)],
   ["kitties", (s) => cat(s, 200, 115, 135, "orange", { stripes: true })],
-  ["defi", (s) => s.shape([[60, 170], [120, 95], [240, 80], [335, 130], [345, 175], [250, 215], [130, 225]], "orange", { edge: "brown", width: 11, isLoose: false }) && face(s, 200, 140, 80)],
+  ["defi", (s) => s.shape([[60, 170], [120, 95], [240, 80], [335, 130], [345, 175], [250, 215], [130, 225]], "orange", { edge: "brown", width: 11, isLoose: false }).line([[332, 128], [372, 92]], "green", 15).line([[334, 130], [382, 124]], "green", 15)],
   ["jpegs", (s) => s.box(80, 45, 240, 210, "yellow", { width: 12 }).box(115, 80, 170, 140, "sky", { width: 7 }).ball(200, 150, 38, 38, "red")],
   ["peg", (s) => s.ball(200, 150, 100, 100, "green", { isLoose: false, width: 12 }).write("1", 200, 200, 150, "white", { align: "center" })],
   ["merge", (s) => hamster(s, 200, 165, 92, "tan", { mood: "asleep" })],
@@ -88,7 +88,7 @@ const BACKS: readonly (readonly [title: string, rest: string])[] = [
 const SIZE = 1024;
 const TALL = 1344;
 const [ACROSS, WIDE, HIGH] = [4, 256, 192];
-const CARD = { across: 6, scale: 0.1375, width: 165, height: 87 };
+const CARD = { width: 97, height: 121 };
 const cellAt = (x: number, y: number, width: number, height: number): Cell => [x / SIZE, y / TALL, (x + width) / SIZE, (y + height) / TALL];
 
 export interface Pages {
@@ -111,9 +111,18 @@ export function drawPages(found: readonly CardId[]): Pages {
     context.drawImage(sheet.canvas(), x, y);
     return cellAt(x, y, WIDE, HIGH);
   });
+  const material = paperMaterial(canvas, 0.14);
   const cards = CARDS.filter(({ id }) => found.includes(id)).map(({ id }, i) => {
-    const [x, y] = [(i % CARD.across) * (CARD.width + 5), 3 * HIGH + 6 + Math.floor(i / CARD.across) * (CARD.height + 5)];
-    context.drawImage(drawShared(id, { address: null, scale: CARD.scale }), x, y, CARD.width, CARD.height);
+    const [x, y] = [i * (CARD.width + 5), 3 * HIGH + 6];
+    context.fillStyle = "#fbf3df";
+    context.fillRect(x, y, CARD.width, CARD.height);
+    // Blank paper until it is there, and for as long as it can't be had.
+    const picture = new Image();
+    picture.onload = () => {
+      context.drawImage(picture, x, y, CARD.width, CARD.height);
+      material.map!.needsUpdate = true;
+    };
+    picture.src = smallOf(id);
     return cellAt(x, y, CARD.width, CARD.height);
   });
   const backs = BACKS.map(([title, rest], i) => {
@@ -128,5 +137,5 @@ export function drawPages(found: readonly CardId[]): Pages {
     }
     return cellAt(x, y, WIDE, HIGH);
   });
-  return { material: paperMaterial(canvas, 0.14), drawings, backs, cards };
+  return { material, drawings, backs, cards };
 }
