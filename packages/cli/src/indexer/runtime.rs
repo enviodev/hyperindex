@@ -20,7 +20,9 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity, WantedRows};
+use crate::engine::host::{
+    Answered, Host, HostAnswer, HostRequest, RowsToRead, RuntimeActivity, WantedRows,
+};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{BATCHES_AHEAD, CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
@@ -402,15 +404,13 @@ impl Indexer {
     }
 
     /// Answers the request `request` names. An error JavaScript ran into
-    /// goes to its own error exit instead, which stops the runtime. The last batch or
-    /// rollback that changed rows, with what the answer led to: `NewestRows` of it are
-    /// the newest until the next answer.
+    /// goes to its own error exit instead, which stops the runtime.
     #[napi]
-    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<f64> {
+    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<Answered> {
         let engine = self.engine()?;
         engine.host.answer(request, answer);
         run_woken(env)?;
-        Ok(engine.last_batch())
+        Ok(engine.answered())
     }
 
     /// Stops every loop for good, dropping what waits for an answer. Does

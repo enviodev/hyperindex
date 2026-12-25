@@ -134,6 +134,16 @@ pub struct ReadTime {
     pub seconds: f64,
 }
 
+/// Where the rows are at once an answer did what it led to.
+#[napi(object, object_from_js = false)]
+pub struct Answered {
+    /// The last batch or rollback that changed rows. `NewestRows` name the one they are
+    /// as of.
+    pub last_batch: f64,
+    /// About how much memory the rows take that the last batch changed.
+    pub changed_bytes: f64,
+}
+
 /// Rows of an entity within one chain scope, by id, that runs ahead of the front
 /// want.
 #[napi(object, object_to_js = false)]

@@ -312,8 +312,8 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       }
     )
 
-  // A row the batch holds, or the read it is to come with. A read nobody awaits can
-  // outlive its batch, and stays with the batch's own table.
+  // The row, or the read it is to come with. A read nobody awaits can outlive its batch,
+  // and leaves the cells alone then.
   let rec rowAtFront = (
     attempt: HandlerAttempt.t,
     ~loader: RowsLoader.t,
@@ -321,23 +321,24 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     ~table: InMemoryTable.Entity.t,
     ~entityKey,
     entityId,
-  ): rowAtFront =>
-    switch table->InMemoryTable.Entity.latestChange(entityKey) {
-    | Some(change) => Held(change->InMemoryTable.Entity.mapChangeToEntity)
-    | None =>
-      let {entityConfig, scope} = table
-      let ahead = rows->RowsAhead.tableOf(~entityConfig, ~scope)
-      switch ahead->RowsAhead.findBrought(entityKey) {
-      | Some(entity) =>
-        let entity = entity->Null.toOption
-        ahead->RowsAhead.forgetBrought(entityKey)
-        table->InMemoryTable.Entity.initValue(~entityId, ~entity)
+  ): rowAtFront => {
+    let cell =
+      rows->RowsAhead.cellOf(rows->RowsAhead.tableOf(~entityConfig, ~scope=table.scope), entityKey)
+    switch cell.row {
+    | Some(row) if loader.stage === BatchRuns => Held(row->Null.toOption)
+    | _ =>
+      switch table->InMemoryTable.Entity.latestChange(entityKey) {
+      | Some(change) =>
+        let entity = change->InMemoryTable.Entity.mapChangeToEntity
+        if loader.stage === BatchRuns {
+          cell.row = Some(entity->RowsAhead.toRow)
+        }
         Held(entity)
       | None =>
         switch loader->RowsLoader.bringRow(~table, ~entityKey, entityId) {
         | AtHand => attempt->rowAtFront(~loader, ~rows, ~table, ~entityKey, entityId)
         | InRead(read) =>
-          if !(ahead->RowsAhead.wasAskedFor(entityKey)) {
+          if cell.askedUntil < 0. {
             attempt->HandlerAttempt.noteUnforeseen
           }
           attempt->HandlerAttempt.noteWait
@@ -345,6 +346,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         }
       }
     }
+  }
 
   let rec loadAtFront = (attempt, ~loader, ~rows, ~table, ~entityKey, entityId) =>
     switch attempt->rowAtFront(~loader, ~rows, ~table, ~entityKey, entityId) {
@@ -362,18 +364,15 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     ~entityKey,
   ): rowAhead => {
     let {scope} = table
-    switch table->RowsAhead.changed(~entityKey, ~position) {
-    | Some({entity}) => Held(entity)
-    | None =>
+    switch table->RowsAhead.findCell(entityKey) {
+    | Some({changedAt, changed}) if changedAt >= 0. && changedAt < position => Held(changed)
+    | Some({row: Some(row)}) => Held(row->Null.toOption)
+    | Some(_) | None =>
       switch params.hostState
       ->InMemoryStore.findInMemTable(~entityConfig, ~scope)
       ->Option.flatMap(table => table->InMemoryTable.Entity.latestChange(entityKey)) {
       | Some(change) => Held(change->InMemoryTable.Entity.mapChangeToEntity)
-      | None =>
-        switch table->RowsAhead.findBrought(entityKey) {
-        | Some(entity) => Held(entity->Null.toOption)
-        | None => Missing
-        }
+      | None => Missing
       }
     }
   }
@@ -648,7 +647,11 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       | Ahead({rows, stopAt}) if stopAt === RunDepth.toEnd =>
         rows
         ->RowsAhead.tableOf(~entityConfig, ~scope=run->scopeOf)
-        ->RowsAhead.change(~entityKey, ~position=attempt.event.position, entity)
+        ->(
+          table =>
+            rows->RowsAhead.change(table, ~entityKey, ~position=attempt.event.position, entity)
+        )
+
       | Ahead(_) | Front(_) => ()
       }
     }

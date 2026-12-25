@@ -354,6 +354,8 @@ pub(crate) struct IndexerState {
     pub(crate) entities: EntityRows<StagedChanges>,
     /// The rows runs ahead of the front ask for.
     pub(super) row_loader: RowLoader<oneshot::Sender<()>>,
+    /// About how much memory the rows take that the last batch changed.
+    pub(super) changed_bytes: usize,
     /// What JavaScript was last told: whether memory has room for rows of more events
     /// ahead.
     pub(super) has_room_ahead: bool,
@@ -398,6 +400,7 @@ impl IndexerState {
             chains,
             entities,
             row_loader: RowLoader::new(connections),
+            changed_bytes: 0,
             has_room_ahead: true,
             row_templates: BTreeMap::new(),
             next_chunk: 0,

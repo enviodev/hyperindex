@@ -298,9 +298,14 @@ let start = (
     dispatch,
   )
 
-// Returns the last batch or rollback that changed rows: `newestRows` of it are the
-// newest until the next answer.
-@send external answer: (t, int, answer) => float = "answer"
+type answered = {
+  // The last batch or rollback that changed rows, with what the answer led to.
+  // `newestRows` name the one they are as of.
+  lastBatch: float,
+  // About how much memory the rows take that the last batch changed.
+  changedBytes: float,
+}
+@send external answer: (t, int, answer) => answered = "answer"
 // The values of the row memory has by id, in field order: undefined where only
 // storage can say, null where there is no row.
 @send

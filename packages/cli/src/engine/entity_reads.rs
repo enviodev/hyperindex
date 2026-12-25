@@ -20,7 +20,8 @@ use super::entity_rows::{
     staged_rollback, write_row,
 };
 use super::host::{
-    BroughtRows, HostRequest, NewestRows, ReadTime, Refusal, RolledBackRows, RowsToRead, WantedRows,
+    Answered, BroughtRows, HostRequest, NewestRows, ReadTime, Refusal, RolledBackRows, RowsToRead,
+    WantedRows,
 };
 use super::row_loader::{FrontRead, Landed, NamedRow, RowsQuery};
 use super::tasks::{Failure, Outcome};
@@ -215,8 +216,10 @@ impl Engine {
     ) -> Result<()> {
         let schema = self.commit.stores.schema().clone();
         let mut changes = Vec::new();
+        let mut changed_bytes = 0;
         for part in staged.iter() {
             if let StagedTable::Changes { entity, chain_id } = part.table {
+                changed_bytes += part.rows.bytes();
                 let rows =
                     StagedChanges::copy(schema.entity(entity)?, &part.rows, schema.chain_id_mode)?;
                 changes.push((Table { entity, chain_id }, Arc::new(rows)));
@@ -257,6 +260,7 @@ impl Engine {
                 }
             }
         }
+        state.changed_bytes = changed_bytes;
         if !changes.is_empty() {
             state.entities.push_batch(frontier, changes)?;
         }
@@ -533,12 +537,17 @@ impl Engine {
         }
     }
 
-    /// The last batch or rollback that changed rows, for JavaScript to tell which rows
-    /// it is handed are still the newest.
-    pub(crate) fn last_batch(&self) -> f64 {
-        #[expect(clippy::cast_precision_loss, reason = "batches are far below 2^53")]
-        let last = self.state().entities.last_batch() as f64;
-        last
+    pub(crate) fn answered(&self) -> Answered {
+        let state = self.state();
+        #[expect(clippy::cast_precision_loss, reason = "both are far below 2^53")]
+        let (last_batch, changed_bytes) = (
+            state.entities.last_batch() as f64,
+            state.changed_bytes as f64,
+        );
+        Answered {
+            last_batch,
+            changed_bytes,
+        }
     }
 
     async fn read_where(

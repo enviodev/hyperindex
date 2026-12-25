@@ -16,6 +16,8 @@ type t = {
   cutNextCommit: (~deliver: bool, ~holdUntil: promise<unit>=?) => unit,
   // Holds every reply this long, in order, as a loaded database does.
   answerAfter: (~millis: int) => unit,
+  // How many replies are held for that.
+  answersHeld: unit => int,
   // From now on reads of `table` are answered in rounds: all of them together, once
   // nothing asks for another. How many rounds it takes is how often the indexer had
   // nothing to do but wait, however fast the machine is.
@@ -33,6 +35,7 @@ let start: (
   let isDown = false;
   let commitCut = null;
   let replyDelay = 0;
+  let answersHeld = 0;
   let readTable = null;
   let rounds = 0;
   // Reads sent and not answered yet, by connection: what the server replied so far.
@@ -91,12 +94,16 @@ let start: (
         return;
       }
       const dueAt = Date.now() + replyDelay;
+      answersHeld++;
       replies = replies
         .then(() => {
           const wait = dueAt - Date.now();
           return wait > 0 ? new Promise((resolve) => setTimeout(resolve, wait)) : undefined;
         })
-        .then(() => isCut || client.write(chunk));
+        .then(() => {
+          answersHeld--;
+          return isCut || client.write(chunk);
+        });
     });
     client.on("data", (chunk) => {
       if (commitCut && chunk.includes(commitMessage)) {
@@ -144,6 +151,7 @@ let start: (
     answerAfter: (millis) => {
       replyDelay = millis;
     },
+    answersHeld: () => answersHeld,
     answerReadsInRounds: (table) => {
       readTable = table;
       rounds = 0;
