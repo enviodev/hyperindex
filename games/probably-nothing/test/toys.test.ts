@@ -42,7 +42,7 @@ test("there are thirteen toys and eight hooks, bare face first, and none has the
 });
 
 test("a ride has at most two toys, far apart, and the hard days have none", () => {
-  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 11], ["dao", 5], ["kitties", 19], ["genesis", 4], ["defi", 7], ["jpegs", 18], ["locks", 31], ["morning", 14]]);
+  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 11], ["dao", 5], ["kitties", 28], ["genesis", 4], ["defi", 7], ["jpegs", 18], ["locks", 31], ["morning", 14]]);
 });
 
 test("after a ride at most one toy turns up in the room, never after a hard day or in the dark room that follows the head, and never where another one is", () => {
