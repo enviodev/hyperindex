@@ -104,6 +104,8 @@ chains:
           - event: "GivesUpInEarnest(uint256 index)"
           - event: "CallsSideBySide(uint256 index)"
           - event: "NeedsNothing(uint256 index)"
+          - event: "BadIdAmongOthers(uint256 index)"
+          - event: "FiltersAfterWrites(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -386,6 +388,34 @@ indexer.onEvent({ contract: "Counter", event: "GivesUpInEarnest" }, async ({ eve
   context.Runs.set({ id: event.params.index.toString(), isPreload: [price, String(row)] });
 });
 
+// Started early, the third reads by an id only right once the first wrote it, among what
+// the others read.
+indexer.onEvent({ contract: "Counter", event: "BadIdAmongOthers" }, async ({ event, context }) => {
+  const { index } = event.params;
+  if (index === 0n) {
+    await pause(20);
+    context.Runs.set({ id: "one", isPreload: ["1"] });
+  } else if (index === 2n) {
+    const one = (await context.Runs.get("one"))?.isPreload[0] ?? "not written yet";
+    await context.Numbered.get(one as unknown as bigint);
+  } else {
+    await context.Runs.get("nothing");
+    const row = await context.Numbered.get(index);
+    context.Result.set({ id: String(index), seen: Number(row?.id ?? -1n) });
+  }
+});
+
+// Every tenth filters on what the ones before it wrote by id, the first time after ten.
+indexer.onEvent({ contract: "Counter", event: "FiltersAfterWrites" }, async ({ event, context }) => {
+  const index = Number(event.params.index);
+  const id = "filtered " + (index % 25);
+  const row = await context.Row.get(id);
+  context.Row.set({ id, bucket: index % 2, value: (row?.value ?? 0) + 1, next: "" });
+  if (index % 10 !== 9) return;
+  const rows = await context.Row.getWhere({ bucket: { _eq: 1 } });
+  context.Result.set({ id: String(index), seen: rows.reduce((sum, { value }) => sum + value, 0) });
+});
+
 const preloads: Record<string, string[]> = {};
 
 // Whatever it reads is at hand.
@@ -599,7 +629,7 @@ ${step}
 
 const process = (
   indexer: ReturnType<typeof createTestIndexer>,
-  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents" | "InEarnest" | "RacesInEarnest" | "GivesUpInEarnest" | "CallsSideBySide" | "NeedsNothing",
+  event: "Step" | "Plain" | "Guarded" | "Late" | "Walk" | "BadId" | "BadFilter" | "StaleEffect" | "CaughtEffect" | "LateWrite" | "BuiltInName" | "Unawaited" | "LeftBehind" | "UnawaitedCreate" | "ReadThenSet" | "OddId" | "CaughtRead" | "Branches" | "Collected" | "NeverAwaited" | "FailsFirst" | "WaitsTogether" | "CaughtRefusal" | "Races" | "Documents" | "InEarnest" | "RacesInEarnest" | "GivesUpInEarnest" | "CallsSideBySide" | "NeedsNothing" | "BadIdAmongOthers" | "FiltersAfterWrites",
   count: number,
   firstIndex = 0
 ) =>
@@ -779,6 +809,31 @@ describe("Handler runs", () => {
       first: ["true", "false"],
       last: ["false"],
     });
+  });
+
+  it("each read their own row beside one that reads by a bad id", async (t) => {
+    const indexer = createTestIndexer();
+    for (let id = 1n; id < 12n; id++) indexer.Numbered.set({ id });
+    await process(indexer, "BadIdAmongOthers", 12);
+
+    t.expect((await indexer.Result.getAll()).map(({ id, seen }) => [id, seen]).sort()).toEqual(
+      [1, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((index) => [String(index), index]).sort()
+    );
+  });
+
+  it("find by a filter what the events before wrote by id", async (t) => {
+    const indexer = createTestIndexer();
+    await process(indexer, "FiltersAfterWrites", 300);
+
+    const rows = new Map<number, { bucket: number; value: number }>();
+    const expected: [string, number][] = [];
+    for (let index = 0; index < 300; index++) {
+      rows.set(index % 25, { bucket: index % 2, value: (rows.get(index % 25)?.value ?? 0) + 1 });
+      if (index % 10 !== 9) continue;
+      const seen = [...rows.values()].filter((row) => row.bucket === 1).reduce((sum, row) => sum + row.value, 0);
+      expected.push([String(index), seen]);
+    }
+    t.expect((await indexer.Result.getAll()).map(({ id, seen }) => [id, seen]).sort()).toEqual(expected.sort());
   });
 
   it("get the output of a call beside one that takes longer", async (t) => {

@@ -354,6 +354,8 @@ pub(crate) struct IndexerState {
     pub(crate) entities: EntityRows<StagedChanges>,
     /// The rows runs ahead of the front ask for.
     pub(super) row_loader: RowLoader<oneshot::Sender<()>>,
+    /// About how much memory the rows take that the last batch changed.
+    pub(super) changed_bytes: usize,
     /// What JavaScript was last told: how many events past the front to run ahead.
     pub(super) events_ahead: u64,
     /// How a read by id of each table those are of is written.
@@ -397,6 +399,7 @@ impl IndexerState {
             chains,
             entities,
             row_loader: RowLoader::new(connections),
+            changed_bytes: 0,
             events_ahead: LEAST_EVENTS_AHEAD,
             row_templates: BTreeMap::new(),
             next_chunk: 0,

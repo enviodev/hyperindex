@@ -389,7 +389,7 @@ let drop = (window: t, isDropped: chunk => bool) => {
 // Every item handed over may be of blocks a rollback took back.
 let dropChunks = (window: t) => {
   window->drop(_ => true)
-  window.rows->RowsAhead.forgetAllBrought
+  window.rows->RowsAhead.startRollback
 }
 
 // The items of a batch of the chain to come, after those of the chunk `follows`

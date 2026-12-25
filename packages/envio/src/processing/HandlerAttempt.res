@@ -493,7 +493,12 @@ let keep = (attempt: t, ~hostState, ~chainId, ~rows: RowsAhead.t) => {
     let table = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
     let ahead = rows->RowsAhead.tableOf(~entityConfig, ~scope)
     changes->Utils.Map.forEach((change, entityKey) => {
-      ahead->RowsAhead.forgetBrought(entityKey)
+      switch ahead->RowsAhead.findCell(entityKey) {
+      | Some(cell) =>
+        cell.row = Some(change->InMemoryTable.Entity.mapChangeToEntity->RowsAhead.toRow)
+      // Whoever asks for it finds it in the table, or in Rust.
+      | None => ()
+      }
       table->InMemoryTable.Entity.set(change)
     })
     rows.loadersAhead->Array.forEach(loader =>

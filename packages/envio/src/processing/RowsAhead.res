@@ -1,9 +1,18 @@
-// The rows the runs ahead of the front work with: what they changed themselves,
-// and what they have read into Rust's memory, for the front to find there. None
-// of it ever reaches a run at the front.
+// The rows runs work with, each in one cell from the first time some run asks for it
+// until there are too many: what it is at the front, what runs ahead of it changed it to
+// and for whom it was asked for. The front never sees what runs ahead changed.
 
-// A change of a run ahead, with its event's position.
-type change = {position: float, entity: option<Internal.entity>}
+type cell = {
+  // The row as the event at the front finds it, null when there is none. None as long
+  // as only Rust or storage knows. Every run that is kept writes its changes here, so
+  // what is here is the newest.
+  mutable row: option<Null.t<Internal.entity>>,
+  // The furthest event it was asked for, -1 when none.
+  mutable askedUntil: float,
+  // The furthest event whose run ahead changed it, -1 when none, and what to.
+  mutable changedAt: float,
+  mutable changed: option<Internal.entity>,
+}
 
 type read = {
   // Settled once its rows are there. Never rejects.
@@ -15,24 +24,16 @@ type read = {
 type table = {
   entityConfig: Internal.entityConfig,
   scope: Internal.chainScope,
-  // By row key.
-  changes: Map.t<string, change>,
+  // By row key. Those nothing asked for in a while are let go: the ones left behind in
+  // `cellsBefore` when `cells` is.
+  mutable cells: Map.t<string, cell>,
+  mutable cellsBefore: Map.t<string, cell>,
   // The ids asked for since they were last sent, for events from `first` to
   // `last`. `read` when some run waits for them.
   mutable wanted: array<string>,
   mutable first: float,
   mutable last: float,
   mutable read: option<read>,
-  // The furthest event each row was asked for, by row key, for no row to be asked
-  // for again before the front got there. Those asked for longest ago are let go.
-  mutable askedFor: Map.t<string, float>,
-  mutable askedForBefore: Map.t<string, float>,
-  // Rows of events ahead by key, null for one there is none of, for the front to have
-  // at hand. They are the newest: each goes once the front takes it over or a run
-  // that is kept changes it. Those brought longest ago go first.
-  mutable brought: Map.t<string, Null.t<Internal.entity>>,
-  mutable broughtBefore: Map.t<string, Null.t<Internal.entity>>,
-  mutable broughtBytes: float,
   // A read by id in this scope, naming none.
   conditions: array<LoadCondition.t>,
 }
@@ -51,8 +52,13 @@ type t = {
   mutable runsAhead: unit => Runtime.runsAhead,
   // The position of the event at the front.
   mutable front: float,
-  // The last batch or rollback Rust knows to have changed rows.
-  mutable lastBatch: float,
+  // Rows read as of an earlier batch than this may be older than what a cell that was let
+  // go held.
+  mutable leastBatch: float,
+  // About how much memory the cells take that were made or filled since some were let
+  // go last.
+  mutable bytes: float,
+  maxBytes: float,
   // Moves on once all that ran by the time a run asked for something waits for the
   // answer: what it asks for after that is another go (RunDepth).
   mutable tick: int,
@@ -67,7 +73,10 @@ let make = (~hostState): t => {
   isSendAsked: false,
   runsAhead: () => AreOver,
   front: 0.,
-  lastBatch: 0.,
+  leastBatch: 0.,
+  bytes: 0.,
+  // 16 MB unless told otherwise.
+  maxBytes: hostState->HostState.inMemoryObjectsTarget *. 160.,
   tick: 0,
   isTickAsked: false,
 }
@@ -96,16 +105,12 @@ let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
     let table = {
       entityConfig,
       scope,
-      changes: Map.make(),
+      cells: Map.make(),
+      cellsBefore: Map.make(),
       wanted: [],
       first: 0.,
       last: 0.,
       read: None,
-      askedFor: Map.make(),
-      askedForBefore: Map.make(),
-      brought: Map.make(),
-      broughtBefore: Map.make(),
-      broughtBytes: 0.,
       conditions: LoadFilter.make(
         ~filter=EntityFilter.byIds([])->EntityFilter.scoped(~table=entityConfig.table, ~scope),
         ~table=entityConfig.table,
@@ -117,99 +122,115 @@ let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
   }
 }
 
-let maxRowsBrought = 32_768
-let maxBytesBrought = 16_000_000.
+// Of a cell, beside its row.
+let bytesPerCell = 200.
 
+let findCell = (table: table, entityKey) =>
+  switch table.cells->Map.get(entityKey) {
+  | Some(_) as found => found
+  | None if table.cellsBefore->Map.size > 0 =>
+    let found = table.cellsBefore->Map.get(entityKey)
+    switch found {
+    | Some(cell) => table.cells->Map.set(entityKey, cell)
+    | None => ()
+    }
+    found
+  | None => None
+  }
+
+let cellOf = (rows: t, table: table, entityKey) =>
+  switch table->findCell(entityKey) {
+  | Some(cell) => cell
+  | None =>
+    let cell = {row: None, askedUntil: -1., changedAt: -1., changed: None}
+    table.cells->Map.set(entityKey, cell)
+    rows.bytes = rows.bytes +. bytesPerCell
+    cell
+  }
+
+let toRow = (entity: option<Internal.entity>) =>
+  switch entity {
+  | Some(entity) => entity->Null.make
+  | None => Null.null
+  }
+
+let forEachTable = (rows: t, f) => rows.tables->Map.forEach(byScope => byScope->Map.forEach(f))
+
+// `lastBatch` changed rows, which take `changedBytes`.
+let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
+  rows.bytes = rows.bytes +. changedBytes
+  if rows.bytes > rows.maxBytes {
+    rows.bytes = 0.
+    rows.leastBatch = lastBatch
+    rows->forEachTable(table => {
+      table.cellsBefore = table.cells
+      table.cells = Map.make()
+    })
+  }
+}
+
+// A rollback changed rows. Nothing read before it is of any use, and as long as it isn't
+// over, nothing read is.
+let startRollback = (rows: t) => {
+  rows.bytes = 0.
+  rows.leastBatch = infinity
+  rows->forEachTable(table => {
+    table.cells = Map.make()
+    table.cellsBefore = Map.make()
+  })
+}
+
+let afterRollback = (rows: t, ~lastBatch) => rows.leastBatch = lastBatch
+
+// Fills the cells that hold no row yet. One that does was changed since, or read as well.
 let receive = (
   rows: t,
   table: table,
   {batch, rows: result, bytes, outdated, missing}: Runtime.newestRows,
 ) => {
   let {hostState} = rows
-  let {entityConfig, scope} = table
+  let {entityConfig} = table
   // Read whether or not they are still the newest, which frees them in Rust.
   let entities =
     hostState
     ->HostState.runtime
     ->Storage.readRowsOrThrow(~entityConfig, ~conditions=table.conditions, result)
-  if batch === rows.lastBatch && !(hostState->HostState.isStopped) {
-    table.broughtBytes = table.broughtBytes +. bytes
-    if table.brought->Map.size > maxRowsBrought || table.broughtBytes > maxBytesBrought {
-      table.broughtBefore = table.brought
-      table.brought = Map.make()
-      table.broughtBytes = bytes
-    }
-    // What the running batch has of a row is newer.
-    let ofBatch = hostState->InMemoryStore.findInMemTable(~entityConfig, ~scope)
-    let {brought} = table
+  if batch >= rows.leastBatch && !(hostState->HostState.isStopped) {
+    rows.bytes = rows.bytes +. bytes
     let {entityIdToKey} = entityConfig.table
-    let add = (entityKey, entity) =>
-      switch ofBatch->Option.flatMap(ofBatch =>
-        ofBatch->InMemoryTable.Entity.latestChange(entityKey)
-      ) {
-      | Some(_) => ()
-      | None => brought->Map.set(entityKey, entity)
+    let fill = (entityKey, row) =>
+      switch table->findCell(entityKey) {
+      | Some({row: None} as cell) => cell.row = Some(row)
+      | Some(_) | None => ()
       }
     let outdated = Set.fromArray(outdated)
     entities->Array.forEachWithIndex((entity, place) =>
       if !(outdated->Set.has(place)) {
-        add(entity.id->EntityId.unsafeOfString->entityIdToKey, entity->Null.make)
+        fill(entity.id->EntityId.unsafeOfString->entityIdToKey, entity->Null.make)
       }
     )
 
     // An id of bytes has another key than its text.
     if entityIdToKey !== Table.bytesEntityIdToKey {
-      missing->Array.forEach(id => add(id, Null.null))
+      missing->Array.forEach(id => fill(id, Null.null))
     }
   }
 }
 
-let findBrought = (table: table, entityKey) =>
-  switch table.brought->Map.size > 0 ? table.brought->Map.get(entityKey) : None {
-  | Some(_) as found => found
-  | None => table.broughtBefore->Map.size > 0 ? table.broughtBefore->Map.get(entityKey) : None
-  }
-
-let forgetBrought = (table: table, entityKey) => {
-  if table.brought->Map.size > 0 {
-    table.brought->Map.delete(entityKey)->ignore
-  }
-  if table.broughtBefore->Map.size > 0 {
-    table.broughtBefore->Map.delete(entityKey)->ignore
+let change = (rows: t, table: table, ~entityKey, ~position, entity) => {
+  let cell = rows->cellOf(table, entityKey)
+  if position >= cell.changedAt {
+    cell.changedAt = position
+    cell.changed = entity
   }
 }
-
-// A rollback took back what they were read with.
-let forgetAllBrought = (rows: t) =>
-  rows.tables->Map.forEach(byScope =>
-    byScope->Map.forEach(table => {
-      table.brought = Map.make()
-      table.broughtBefore = Map.make()
-      table.broughtBytes = 0.
-    })
-  )
-
-let change = (table: table, ~entityKey, ~position, entity) =>
-  switch table.changes->Map.get(entityKey) {
-  | Some({position: latest}) if latest > position => ()
-  | _ => table.changes->Map.set(entityKey, {position, entity})
-  }
-
-// What an event before the one at `position` changed the row to.
-let changed = (table: table, ~entityKey, ~position) =>
-  if table.changes->Map.size === 0 {
-    None
-  } else {
-    switch table.changes->Map.get(entityKey) {
-    | Some(change) if change.position < position => Some(change)
-    | _ => None
-    }
-  }
 
 // The front passed the event that made the change, or it is not to run.
 let forgetChange = (table: table, ~entityKey, ~position) =>
-  switch table.changes->Map.get(entityKey) {
-  | Some({position: latest}) if latest === position => table.changes->Map.delete(entityKey)->ignore
+  switch table->findCell(entityKey) {
+  | Some({changedAt} as cell) if changedAt === position =>
+    cell.changedAt = -1.
+    cell.changed = None
   | _ => ()
   }
 
@@ -240,28 +261,14 @@ let handOver = (rows: t) => {
   }
 }
 
-// Whether some run ahead asked for the row lately.
-let wasAskedFor = (table: table, entityKey) =>
-  table.askedFor->Map.has(entityKey) || table.askedForBefore->Map.has(entityKey)
-
 // Whether some table has `ids` ids to hand over, or some run waits for a row.
 let isWorthHandingOver = (rows: t, ~ids) =>
   rows.asked->Array.some(({wanted, read}) => wanted->Array.length >= ids || read !== None)
 
-let maxRowsAskedFor = 16_384
-
-let isPastFront = (asked, ~front) =>
-  switch asked {
-  | Some(position) => position > front
-  | None => false
-  }
-
-let ask = (rows: t, table: table, ~position, ~entityKey, entityId) => {
-  if table.askedFor->Map.size >= maxRowsAskedFor {
-    table.askedForBefore = table.askedFor
-    table.askedFor = Map.make()
-  }
-  table.askedFor->Map.set(entityKey, position)
+let ask = (rows: t, table: table, ~position, cell, entityId) => {
+  // Throws for an id storage has no such rows by, so before anything changes.
+  let id = entityId->LoadFilter.idTextOrThrow(~table=table.entityConfig.table)
+  cell.askedUntil = position
   if table.wanted->Array.length === 0 {
     rows.asked->Array.push(table)->ignore
     table.first = position
@@ -271,21 +278,16 @@ let ask = (rows: t, table: table, ~position, ~entityKey, entityId) => {
   } else if position > table.last {
     table.last = position
   }
-  table.wanted
-  ->Array.push(entityId->LoadFilter.idTextOrThrow(~table=table.entityConfig.table))
-  ->ignore
+  table.wanted->Array.push(id)->ignore
 }
 
 // Has the row read into Rust's memory, where it stays until the front passed the
 // event at `position`: the one there finds it, and what it leaves of it stays at
 // hand. The caller hands over what it has runs ask for at once.
 let want = (rows: t, table: table, ~position, ~entityKey, entityId) => {
-  let {front} = rows
-  if (
-    !(table.askedFor->Map.get(entityKey)->isPastFront(~front)) &&
-    !(table.askedForBefore->Map.get(entityKey)->isPastFront(~front))
-  ) {
-    rows->ask(table, ~position, ~entityKey, entityId)
+  let cell = rows->cellOf(table, entityKey)
+  if cell.askedUntil <= rows.front {
+    rows->ask(table, ~position, cell, entityId)
   }
 }
 
@@ -306,7 +308,7 @@ let askSend = (rows: t) =>
 // whether storage answered. The row may still be unknown then: Rust keeps no row
 // a batch may have changed meanwhile.
 let bring = (rows: t, table: table, ~position, ~entityKey, entityId) => {
-  rows->ask(table, ~position, ~entityKey, entityId)
+  rows->ask(table, ~position, rows->cellOf(table, entityKey), entityId)
   rows->askSend
   switch table.read {
   | Some({landed}) => landed

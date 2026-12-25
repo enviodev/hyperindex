@@ -178,12 +178,16 @@ let start = (state: HostState.t) => {
     )
 
   // Answers once the work is done. None when the work stopped the indexer.
-  let answerWith = (request, work: unit => promise<option<Runtime.answer>>) =>
+  let answerWith = (
+    request,
+    ~then: Runtime.answered => unit=_ => (),
+    work: unit => promise<option<Runtime.answer>>,
+  ) =>
     work()
     ->Promise.thenResolve(answer =>
       switch answer {
       | Some(answer) if !(state->HostState.isStopped) =>
-        window.rows.lastBatch = runtime->Runtime.answer(request, answer)
+        then(runtime->Runtime.answer(request, answer))
       | _ => ()
       }
     )
@@ -197,7 +201,13 @@ let start = (state: HostState.t) => {
   // request, with nothing to report it.
   state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
-    | RunBatch({request, batch}) => answerWith(request, () => runBatch(state, ~window, ~batch))
+    | RunBatch({request, batch}) =>
+      answerWith(
+        request,
+        ~then=({lastBatch, changedBytes}) =>
+          window.rows->RowsAhead.afterBatch(~lastBatch, ~changedBytes),
+        () => runBatch(state, ~window, ~batch),
+      )
     | HandOverAhead({chunk, ?follows, chainId, items}) =>
       // Read whether or not they are still wanted, which frees them in Rust.
       let items =
@@ -271,16 +281,20 @@ let start = (state: HostState.t) => {
         progressBeforeRollback,
       }) =>
       window->RunAhead.dropChunks
-      answerWith(request, async () => Some(
-        loadRollback(
-          state,
-          ~bounds,
-          ~changed,
-          ~progressedChains,
-          ~committedProgress,
-          ~progressBeforeRollback,
+      answerWith(
+        request,
+        ~then=({lastBatch}) => window.rows->RowsAhead.afterRollback(~lastBatch),
+        async () => Some(
+          loadRollback(
+            state,
+            ~bounds,
+            ~changed,
+            ~progressedChains,
+            ~committedProgress,
+            ~progressBeforeRollback,
+          ),
         ),
-      ))
+      )
     | Committed({frontier, writtenBlocks, ?rollbackBounds}) =>
       state->onCommitted(~frontier, ~writtenBlocks, ~rollbackBounds)
     | ReportMetrics({request, runtime}) =>
