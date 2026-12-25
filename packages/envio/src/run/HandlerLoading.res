@@ -42,14 +42,7 @@ let load = async (~logger, ~indexer, ~autoLoadFiles) => {
 
 // Runs handlers on this thread. The main thread starts the run with it; a worker
 // hands itself to the run the main thread starts.
-let start = (
-  loaded,
-  ~logger,
-  ~indexer,
-  ~isMainThread,
-  ~onError,
-  ~onExit,
-) => {
+let start = (loaded, ~logger, ~indexer, ~isMainThread, ~onError, ~onExit) => {
   NodeRuntime.startCollectors()
   HostState.makeFromDbState(
     ~config=loaded.config,

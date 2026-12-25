@@ -63,13 +63,8 @@ let run = async (~logger, ~indexer) => {
     logger->Logger.info("Exiting with success")
     end.resolve(true)
   }
-  let threads = HandlerThreads.make(
-    ~indexer,
-    ~logger,
-    ~config,
-    ~autoLoadFiles,
-    ~onThreadEnd=code =>
-      code === 1 ? end.resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code),
+  let threads = HandlerThreads.make(~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd=code =>
+    code === 1 ? end.resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code)
   )
   switch await threads->HandlerThreads.start(~onError, ~onExit) {
   | Ok() => ()

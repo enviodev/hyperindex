@@ -59,16 +59,17 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
   )
   // A file can wait forever for what the first thread's copy of it holds, such
   // as a lock, and the run may wait for this thread.
-  let loadTimeout = loadTimeoutMs->Option.map(loadTimeoutMs =>
-    setTimeout(
-      () =>
-        failToLoad(
-          `they were still loading after ${(loadTimeoutMs / 1000)
-              ->Int.toString} seconds. Look for an \`await\` outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
-        ),
-      loadTimeoutMs,
+  let loadTimeout =
+    loadTimeoutMs->Option.map(loadTimeoutMs =>
+      setTimeout(
+        () =>
+          failToLoad(
+            `they were still loading after ${(loadTimeoutMs / 1000)
+                ->Int.toString} seconds. Look for an \`await\` outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
+          ),
+        loadTimeoutMs,
+      )
     )
-  )
   switch {
     HandlerLoading.prepare(~logger, shared->Indexer.sharedConfig)
     let indexer = shared->Indexer.sharedIndexer
