@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { line } from "../../world/line.ts";
 
 // Where all of this stands: the floor of a child's room, a long way down there and full of golden dust.
 // It is only shadows in one colour, but a bear as tall as a church says how small the railway is.
@@ -7,6 +8,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 /** How far away its walls are, and how far below the rails its floor is, in metres. */
 const WALL = 58;
 const FLOOR = -0.4;
+/** Metres: how much of the line behind the driver counts, and how often its height is looked up. */
+const [BEHIND, LOOKS_EVERY] = [12, 2];
 /** Shares of the colour of the dust: what is nearer is darker. */
 const TONES = { floor: 0.83, gap: 0.68, skirting: 0.87, line: 0.72, star: 1.07, bear: 0.7, face: 0.52, muzzle: 0.79, chair: 0.62 };
 
@@ -50,6 +53,15 @@ export class FarRoom {
     const shape = mergeGeometries([toned(new THREE.PlaneGeometry(WALL * 2, WALL * 2).rotateX(-Math.PI / 2).translate(0, FLOOR, 0), TONES.floor), ...boards, ...walls, ...stars, ...placed(bear(), -23, 50, 0.3), ...placed(chair(), 25, 47, -0.35)])!;
     this.object = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }));
     this.object.visible = false;
+    // Its corners are so far away that the line would lift some of them, and the floor with them: over the rails.
+    this.object.userData["unbent"] = true;
+  }
+  /** Round whatever stands at `z` on the line, level, and no higher anywhere than the lowest of the rails. */
+  placeAt(z: number, above: number): void {
+    const { position, turn } = line.at(z);
+    const rails = Array.from({ length: Math.ceil((WALL + BEHIND) / LOOKS_EVERY) + 1 }, (_, i) => line.at(z + BEHIND - i * LOOKS_EVERY).position.y);
+    this.object.position.set(position.x, Math.min(...rails) - above, position.z);
+    this.object.rotation.y = new THREE.Euler().setFromQuaternion(turn, "YXZ").y;
   }
   dispose(): void {
     this.object.removeFromParent();

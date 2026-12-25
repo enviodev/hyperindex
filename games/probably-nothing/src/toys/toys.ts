@@ -160,7 +160,7 @@ export const TOYS: readonly Toy[] = [
     name: "NFT sneakers",
     at: WHERE.shoes,
     weight: "light",
-    looks: "A new pair of high sneakers, white and teal, in an open orange shoebox. A tag says: 1 of 1. The box says: do not wear.",
+    looks: "A new pair of high sneakers, white and teal, in an open orange shoebox. A tag says: NEW. The box says: do not wear.",
     trick: "One of them hops out, takes a step and hops back in.",
     secret: { faces: [0, 0, -1], says: "On the back of the box it says: size: only for looking at." },
     card: {
@@ -170,7 +170,7 @@ export const TOYS: readonly Toy[] = [
     },
     share: [
       "I found sneakers that are only for looking at. I wore them.",
-      "New sneakers, one of one. The box says do not wear.",
+      "New sneakers, still in the box. It says do not wear.",
       "These sneakers have never been outside.",
       "I looked at a pair of sneakers. That's all they're for.",
     ],

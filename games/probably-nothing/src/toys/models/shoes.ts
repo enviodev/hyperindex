@@ -36,7 +36,7 @@ export const make: MakeToy = (_, isStill) => {
   sneaker("right", [0.026, 0.034, 0.026], 1);
   // On a string from the front one.
   toy.on("right").strand([[0, 0.122, 0.05], [-0.024, 0.108, 0.054], [-0.04, 0.094, 0.058]], 0.0013, "#8a5a3c", { segments: 5, sides: 4 });
-  toy.print([0.045, 0.028], [120, 74], writing(["1 of 1"], "#33271d", "#fff3dc"), [-0.058, 0.08, 0.061], { lean: 0.16 });
+  toy.print([0.045, 0.028], [120, 74], writing(["NEW"], "#33271d", "#fff3dc"), [-0.058, 0.08, 0.061], { lean: 0.16 });
 
   return toy.finish((joint, { trick }) => {
     const shoe = joint("right");

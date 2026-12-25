@@ -4,7 +4,7 @@ import type { BackWords } from "./back-words.ts";
 import type { CardClock } from "./card-clock.ts";
 import { frontOf, shineOf, smallOf } from "./front.ts";
 import { Leaning } from "./leaning.ts";
-import { altOf, EDGES, inOneLine, type LinkId, LINKS } from "./words.ts";
+import { altOf, EDGES, inOneLine, isPretend, type LinkId, LINKS } from "./words.ts";
 
 /** Pixels: less is a press, and this much on a wrapper is a pull. */
 const PRESS = { pixels: 10, milliseconds: 500 };
@@ -68,7 +68,7 @@ export class HeldCard {
     this.element.style.setProperty("--edge", EDGES[kind]);
     this.element.style.setProperty("--ground", ground);
     // Until the picture is there, and if it never comes, its words are.
-    this.front = make("div", "card-side card-front", ...(photo ? [] : [make("p", "card-instead", make("b", "", inOneLine(title)), inOneLine(rest))]), this.picture);
+    this.front = make("div", "card-side card-front", ...(photo ? [] : [make("p", "card-instead", make("b", "", inOneLine(title)), inOneLine(rest), ...(isPretend(id) ? [make("i", "", ON_A_CARD.pretend)] : []))]), this.picture);
     this.front.firstElementChild!.ariaHidden = "true";
     Object.assign(this.picture, { alt: photo?.alt ?? altOf(id), width: 1080, height: 1350, draggable: false });
     this.loadPicture();

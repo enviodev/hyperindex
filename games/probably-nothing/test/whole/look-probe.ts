@@ -55,6 +55,10 @@ export interface LookProbe {
   storytellerOutside(): number;
   /** The ride itself turns the view to something, and not the player. */
   isGlancing(): boolean;
+  /** Where the thing of a hall that something is said about is in the window, in pixels: its scene, or a place in it. */
+  spotOf(about: "scene" | readonly [x: number, y: number, into: number], hall: number): { x: number; y: number } | null;
+  /** The wagon stays where it is until it is let go. */
+  hold(isHeld: boolean): void;
 }
 declare global {
   interface Window {
@@ -444,6 +448,14 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     misplacedIn,
     signs,
     isGlancing: () => rideNow().glanceAt !== null,
+    spotOf: (about, hall) => {
+      const { sights } = rideNow() as unknown as { sights: { pointIn(hall: number): THREE.Vector3 | null }[] };
+      const at = about === "scene" ? sights.map((sight) => sight.pointIn(hall)).find((point) => point !== null) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
+      if (!at) return null;
+      const { x, y } = line.toWorld(at.clone()).project(gfx.camera);
+      return { x: ((x + 1) / 2) * innerWidth, y: ((1 - y) / 2) * innerHeight };
+    },
+    hold: (isHeld) => void (isHeld ? rideNow().brakes.set("test", 0) : rideNow().brakes.delete("test")),
     storytellerOutside: () => {
       const { group } = rideNow().cart.wagon.gm9;
       group.updateWorldMatrix(true, true);

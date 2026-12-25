@@ -24,8 +24,7 @@ export function kitten(sheet: Sheet, x: number, foot: number, size: number, { fu
       sheet.ball(side * 50, -212, 32, 34, "white", solid(edge, 7)).ball(side * 47, -209, 17, 19, "orange", { edge: "orange", press: 1, width: 5, isLoose: false }).dot(side * 47, -209, 20).dot(side * 47 - 7, -217, 7, "white");
       for (const [tilt, up] of [[-6, -178], [6, -170]] as const) sheet.line([[side * 40, up], [side * 104, up + tilt]], "black", 3, 0.9, 1);
     }
-    sheet.box(-13, -174, 12, 19, "white", { width: 4, press: 1 }).box(2, -174, 12, 19, "white", { width: 4, press: 1 });
-    sheet.line([[-26, -178], [-12, -172], [0, -182], [12, -172], [26, -178]], "black", 6, 1, 0.8).dot(0, -190, 14, "cocoa");
+    sheet.line([[-24, -174], [-12, -164], [0, -176], [12, -164], [24, -174]], "black", 6, 1, 0.8).sides([[-9, -192], [9, -192], [0, -180]], "pink", { edge: "cocoa", width: 4, press: 1 });
   });
 }
 export const TABBY = { fur: "amber", edge: "brown", stripes: "brown", belly: "cream" } as const;

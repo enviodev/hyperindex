@@ -17,7 +17,6 @@ check("the mirror stops the wagon until somebody has a mask on, and goes out of 
   await player.pressDrawn("Photo, please");
   await game.pressButton("Share");
   await game.step(0.5);
-  await game.picture("a photo from the mirror");
   await game.pressButton("Close");
   await game.pressButton("Back to the mirror");
   await player.pressDrawn("Go on");
@@ -77,6 +76,8 @@ check("the brake, the settings on the wagon and the way home", async (game) => {
   await game.picture("settings on the wagon");
   await press("Go on");
   const rolling = await player.until("the wagon going on", ({ wagon }) => !wagon?.isBraked && (wagon?.speed ?? 0) > 1);
+  // The handle is on its way back.
+  await player.look(2);
   await game.drag("brake");
   await press("Back to the room");
   await player.until("the room", ({ place }) => place === "room", { seconds: 60 });

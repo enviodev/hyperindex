@@ -18,7 +18,7 @@ export interface LinkWords {
   shows: string;
   /** Of the real thing, on a round sticker. */
   year: string | null;
-  /** Beside the picture in a chat. It promises only what the card says on its back: whoever presses it may land in the room, and not beside the thing. */
+  /** Beside the picture in a chat. It says something true from the back of the card, and promises nothing: whoever presses it may land in the room, and not beside the thing. */
   title: string;
   description: string;
   /** On the back of the card: a page of somebody else's. Null where there is nothing more to read. The sock's never leads to the newspaper in its `sources`, which names somebody. */
@@ -45,8 +45,8 @@ export const LINKS: Record<LinkId, LinkWords> = {
     picture: { title: ["It was only", "a biscuit tin."], rest: ["Everything was", "standing on it."] },
     shows: "A toy engine, a house and three cats, all standing on one biscuit tin.",
     year: "2017",
-    title: "It was only a biscuit tin. A card from a toy train",
-    description: "Everything stood on it. See what really happened in 2017, on the back.",
+    title: "It was only a biscuit tin. Everything stood on it",
+    description: "In 2017 somebody really switched off a program that many wallets leaned on.",
     learnMore: { text: "The Guardian, 2017", url: "https://www.theguardian.com/technology/2017/nov/08/cryptocurrency-300m-dollars-stolen-bug-ether" },
   },
   rubber: {
@@ -56,7 +56,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A big pink rubber has rubbed out half a duck.",
     year: "2016",
     title: "I rubbed out a robbery. Then I couldn't stop",
-    description: "Somebody really undid one, once. See when and how, on the back.",
+    description: "In 2016 a blockchain really undid a robbery, once. Not everybody agreed.",
     learnMore: { text: "Ethereum's blog, 2016", url: "https://blog.ethereum.org/2016/07/20/hard-fork-completed" },
   },
   cats: {
@@ -66,7 +66,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A tiny person under a huge box that is full of cats.",
     year: "2017",
     title: "Now all the cats fit. Nobody can lift the box",
-    description: "See how cartoon cats really filled up a blockchain, on the back.",
+    description: "In 2017 cartoon cats really helped to fill up a blockchain.",
     learnMore: { text: "Wikipedia: CryptoKitties", url: "https://en.wikipedia.org/wiki/CryptoKitties" },
   },
   yams: {
@@ -76,7 +76,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A sandwich on top of a hill of yams, with a price tag: 1,000,001.",
     year: "2010",
     title: "Everybody got a million yams. A sandwich costs more",
-    description: "A mistake once made 184 billion bitcoins. See how it ended, on the back.",
+    description: "In 2010 a mistake made 184 billion bitcoins. It was put right by the next day.",
     learnMore: { text: "Bitcoin wiki", url: "https://en.bitcoin.it/wiki/CVE-2010-5139" },
   },
   twins: {
@@ -86,7 +86,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "Five hamsters who look the same hold up FISH. A small odd one holds up a 4.",
     year: "2025",
     title: "We checked each other's homework. It was the same",
-    description: "One mistake, many copies. See what it really did in 2025, on the back.",
+    description: "In 2025 one mistake really made a quarter of Ethereum's checkers miss a turn.",
     learnMore: { text: "The report on it, 2025", url: "https://prysm.offchainlabs.com/docs/resources/mainnet-postmortems/" },
   },
   doorman: {
@@ -96,7 +96,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A doorman with NOT TODAY stamped on his own forehead. A duck and a cat wait.",
     year: "2022",
     title: "Everybody is welcome, except people on the list",
-    description: "The list is everybody. See what was really left out in 2022, on the back.",
+    description: "In 2022 some payments on Ethereum really were left out. Most got on later.",
     learnMore: { text: "The Block, 2023", url: "https://www.theblock.co/post/230179/ethereums-ofac-compliant-blocks-fall-to-27-marking-a-drop-in-protocol-level-censorship" },
   },
   robot: {
@@ -106,7 +106,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A tin robot with a huge thumb up, all its teeth showing. Beside it an empty nail: key was here.",
     year: "2026",
     title: "I told a robot to keep my key. Somebody asked nicely",
-    description: "A hidden order really fooled two robots in 2026. See how, on the back.",
+    description: "In 2026 a hidden order really fooled two robots, and the money left.",
     learnMore: { text: "AI Incident Database, 2026", url: "https://incidentdatabase.ai/cite/1556/" },
   },
   words: {
@@ -116,7 +116,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A computer window with a smile hugs a lamp, a teddy, a duck and a house.",
     year: null,
     title: "It said please. Now it has all our things",
-    description: "See the one thing nobody honest ever asks you for, on the back.",
+    description: "Nobody honest ever needs your secret words. That part is real.",
     learnMore: { text: "ethereum.org: staying safe", url: "https://ethereum.org/security/" },
   },
   snooze: {
@@ -126,7 +126,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "An alarm clock in a nightcap, asleep in bed. A burglar in a striped jumper tiptoes off with a duck.",
     year: null,
     title: "Five more minutes. We had ages to change the locks",
-    description: "New locks are really being chosen now. See why it takes years, on the back.",
+    description: "The real locks still hold. Better ones are being chosen. It takes years.",
     learnMore: { text: "ethereum.org: questions and answers", url: "https://pq.ethereum.org/faq/" },
   },
   "stayed-up": {
@@ -143,10 +143,10 @@ export const LINKS: Record<LinkId, LinkWords> = {
     kind: "toy",
     ground: "#f07ba3",
     picture: { title: ["A lost", "sock"], rest: ["I think I know", "whose it is."] },
-    shows: "A black ankle sock with a big hole at the toes. A bare toe looks out, and a duck looks at it.",
+    shows: "A black ankle sock with a big hole at the toes. Three bare toes look out, and a duck looks at them.",
     year: null,
     title: "I found a lost sock with a hole in it",
-    description: "Somebody gave a very clever talk in it. Turn the card over.",
+    description: "Somebody gave a very clever talk in it. Everybody looked at the hole.",
     learnMore: { text: "ethereum.org: if something got lost", url: "https://ethereum.org/community/support/" },
   },
   fox: {
@@ -156,7 +156,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "An orange fox mask made of flat pieces. A duck holds up a sign that says no.",
     year: "2016",
     title: "Toy: the MetaMask fox. You may say no",
-    description: "It asks before any coin leaves. See the back. Not made by MetaMask.",
+    description: "It carries your coins, and asks you before one leaves. Not made by MetaMask.",
     learnMore: { text: "The website of MetaMask", url: "https://metamask.com/" },
   },
   kitten: {
@@ -166,7 +166,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "An orange kitten and a grey one with very big eyes. Between them a tiny one, orange with grey stripes.",
     year: "2017",
     title: "Toy: CryptoKitties. Put two together, get three",
-    description: "So many came that they made a queue. See the back. Our own drawing.",
+    description: "In 2017 so many people played that Ethereum slowed down. Our own drawing.",
     learnMore: { text: "The website of CryptoKitties", url: "https://www.cryptokitties.co/" },
   },
   pizza: {
@@ -176,7 +176,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "An open pizza box with one slice in it. A duck looks at the slice.",
     year: "2010",
     title: "Toy: a pizza box from 2010, with one slice left",
-    description: "Two pizzas cost ten thousand coins. See the whole story on the back.",
+    description: "Somebody paid ten thousand bitcoins for two pizzas. He was very happy.",
     learnMore: { text: "Guinness World Records", url: "https://www.guinnessworldrecords.com/world-records/696240-first-commercial-bitcoin-transaction" },
   },
   horse: {
@@ -186,7 +186,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A small fat pink unicorn with a long horn. A duck holds out a lemon, and a yam lies behind her.",
     year: "2018",
     title: "Toy: the Uniswap unicorn. Lemon in, yam out",
-    description: "See why the yams get smaller, on the back. Not made by Uniswap.",
+    description: "Give her more lemons, and the yams get smaller. Not made by Uniswap.",
     learnMore: { text: "The website of Uniswap", url: "https://blog.uniswap.org/" },
   },
   shoes: {
@@ -196,7 +196,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "White and teal sneakers in an open orange box that says: do not wear. Muddy footprints lead up to it.",
     year: "2021",
     title: "Toy: sneakers that are only for looking at",
-    description: "I wore them anyway. See what people really bought in 2021, on the back.",
+    description: "I wore them anyway. In 2021 people really collected pictures of sneakers.",
     learnMore: { text: "ethereum.org: what an NFT is", url: "https://ethereum.org/nft/" },
   },
   safe: {
@@ -206,7 +206,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A green safe with two keyholes. A child holds a red key and a duck a blue one.",
     year: "2017",
     title: "Toy: The Safe. It takes two keys, one is the duck's",
-    description: "Nobody opens it alone. See the back. Not made by Safe.",
+    description: "I have one key and the duck has one. Nobody opens it alone. Not made by Safe.",
     learnMore: { text: "The website of Safe", url: "https://safe.global/" },
   },
   mug: {
@@ -216,7 +216,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A thick yellow mug that says gm in big red letters. A duck says gm to it.",
     year: null,
     title: "Toy: a mug that says gm. Say it back",
-    description: "It means good morning. See who says it all day, on the back.",
+    description: "It means good morning. Some people really say it all day long.",
     learnMore: { text: "Ledger's word list", url: "https://ledger.com/academy/glossary/gm" },
   },
   nobody: {
@@ -226,7 +226,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A grey-blue hood with a mirror for a face. A duck looks in and sees a duck.",
     year: "2009",
     title: "Toy: Satoshi's hood. Look in, it could be you",
-    description: "Somebody made Bitcoin and left. See what we know, on the back.",
+    description: "Somebody made Bitcoin and left in 2010. Nobody has proved who it was.",
     learnMore: { text: "bitcoin.org: questions", url: "https://bitcoin.org/en/faq" },
   },
   drive: {
@@ -236,7 +236,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A silver hard disk with an orange coin on it, on a small green bin. A yellow note says: don't throw away.",
     year: null,
     title: "Toy: a hard disk with Bitcoin on it, in a bin",
-    description: "Grandma has a copy. See what to do with yours, on the back.",
+    description: "It was nearly thrown away. Now there is a copy at Grandma's.",
     learnMore: { text: "bitcoin.org: keep it safe", url: "https://bitcoin.org/en/secure-your-wallet" },
   },
   keeper: {
@@ -246,7 +246,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A small dark stick with a metal cover, swung open. Its little screen says no. A thief in a striped jumper looks sad.",
     year: null,
     title: "Toy: the Ledger wallet. It asks first",
-    description: "See what it will never ask you for, on the back. Not made by Ledger.",
+    description: "It never asks for your secret words. Nobody honest does. Not made by Ledger.",
     learnMore: { text: "The website of Ledger", url: "https://www.ledger.com/" },
   },
   cube: {
@@ -256,7 +256,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A small dark grey cube on a broken orange shelf. A duck pulls at it with a rope.",
     year: "2021",
     title: "Toy: a tungsten cube. It broke our shelf",
-    description: "Small as a walnut. See what it weighs, on the back.",
+    description: "As small as a walnut, as heavy as a bag of sugar. People really bought them.",
     learnMore: { text: "Fortune, 2021", url: "https://fortune.com/2021/12/02/crypto-tungsten-cube-nfts-midwest-tungsten-service/" },
   },
   cap: {
@@ -266,7 +266,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A brown monkey in a white captain's cap that is too small for him. A paper boat stands on it.",
     year: null,
     title: "Toy: A.P. Morgan's cap. He's a monkey, and a captain",
-    description: "He lifts it when you say hello. See who he was, on the back.",
+    description: "He lifts it when you say hello. Some of us knew him before Envio.",
     learnMore: { text: "The website of Float Capital", url: "https://float.capital/" },
   },
   me: {
@@ -276,7 +276,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A round mirror on a string with a bare, smiling face in it. A duck looks in too.",
     year: "2021",
     title: "I tried on every mask and came as me",
-    description: "It fits best. See what others wore as a face in 2021, on the back.",
+    description: "It fits best. In 2021 many people used a drawing as their face online.",
     learnMore: { text: "Cointelegraph", url: "https://cointelegraph.com/learn/what-are-nft-profile-pictures" },
   },
   glasses: {
@@ -286,7 +286,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "Large square red glasses, each glass half white and half black, on a duck.",
     year: null,
     title: "Mask: the Nouns glasses. They belong to everybody",
-    description: "So the duck may wear them, too. See the back. Our own drawing.",
+    description: "Nouns gives them to anyone, so the duck may wear them, too. Our own drawing.",
     learnMore: { text: "The website of Nouns", url: "https://nouns.wtf/" },
   },
   squares: {
@@ -296,7 +296,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A small face made of beads, in a red woolly hat, in a gold frame.",
     year: "2017",
     title: "Mask: a CryptoPunk, made out of beads",
-    description: "Ten thousand were given away. See where some hang now. Our own drawing.",
+    description: "In 2017 ten thousand were given away. Some hang in a museum. Not this one.",
     learnMore: { text: "The website of CryptoPunks", url: "https://www.cryptopunks.app/" },
   },
   ghost: {
@@ -306,7 +306,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A big smooth white ghost. Beside it a duck in the same mask.",
     year: "2021",
     title: "I'm the Phantom ghost today. Boo",
-    description: "See what it carries, on the back. Not made by Phantom.",
+    description: "It's friendly, and it carries coins and pictures. Not made by Phantom.",
     learnMore: { text: "The website of Phantom", url: "https://phantom.com/" },
   },
   toad: {
@@ -316,7 +316,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A wide orange toad made of beads, its belly on the ground. A duck croaks back.",
     year: "2021",
     title: "Mask: a CrypToad. Anybody may copy him",
-    description: "So I did. See who gave him away, on the back. Our own drawing.",
+    description: "His artist gave him to everybody in 2021. So I made one, bead by bead.",
     learnMore: { text: "The website of CrypToadz", url: "https://www.cryptoadz.io/" },
   },
   cow: {
@@ -326,7 +326,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A cream cow's head. A duck in the same mask says moo.",
     year: null,
     title: "I'm the CoW Swap cow today. Moo",
-    description: "The duck wanted mine, I wanted hers. See the back. Not made by CoW Swap.",
+    description: "The duck wanted mine and I wanted hers, so we swapped. Not made by CoW Swap.",
     learnMore: { text: "The website of CoW Swap", url: "https://cow.fi/" },
   },
   sushi: {
@@ -336,7 +336,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A toy sword cuts a sushi roll into pieces of the same size.",
     year: "2026",
     title: "Toy shop: Katana. A sword cuts sushi",
-    description: "Every piece is the same size. See what it is, on the back. Our own drawing.",
+    description: "Snip. Every piece is the same size. Katana is a blockchain. Our own drawing.",
     learnMore: { text: "The website of Katana", url: "https://katana.network/" },
   },
   judge: {
@@ -346,7 +346,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A picture of a dog. Three ducks hold up signs: yes, yes, no. A wooden hammer.",
     year: "2018",
     title: "Toy shop: Kleros. Three ducks vote: is this a dog?",
-    description: "People really voted on that once. See when, on the back. Our own drawing.",
+    description: "In 2018 strangers really voted on that, on a blockchain. Our own drawing.",
     learnMore: { text: "The website of Kleros", url: "https://kleros.io/" },
   },
   passenger: {
@@ -356,7 +356,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A duck in a small red car at a violet petrol pump. The pump says PAID.",
     year: null,
     title: "Toy shop: Pimlico. The duck's petrol is paid",
-    description: "The duck never asks. See who pays, on the back. Our own drawing.",
+    description: "The duck just drives. Pimlico lets an app pay the fee. Our own drawing.",
     learnMore: { text: "The website of Pimlico", url: "https://www.pimlico.io/" },
   },
   pieces: {
@@ -366,7 +366,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A toy house in blocks. Two people carry one block each.",
     year: null,
     title: "Toy shop: Blocksquare. A house in pieces",
-    description: "See how many pieces there are, on the back. Our own drawing.",
+    description: "One building, written down as 100,000 pieces. Our own drawing.",
     learnMore: { text: "The website of Blocksquare", url: "https://blocksquare.io/" },
   },
   plane: {
@@ -376,7 +376,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A fat round toy plane with a red and a blue stripe. Two ducks fly it together.",
     year: "2026",
     title: "Toy shop: Aero. One plane, two pilots",
-    description: "It used to be two planes. See which, on the back. Our own drawing.",
+    description: "Aerodrome and Velodrome became one in October 2026. Our own drawing.",
     learnMore: { text: "The website of Aero", url: "https://aero.xyz/" },
   },
   owl: {
@@ -386,7 +386,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "A round dark blue owl with a white brow, wide awake. A small duck looks up at her.",
     year: "2015",
     title: "Toy shop: Gnosis. I looked at an owl, and she won",
-    description: "She never blinks. See what she stands for, on the back. Our own drawing.",
+    description: "She never blinks. She stands for watching carefully. Our own drawing.",
     learnMore: { text: "The website of Gnosis", url: "https://www.gnosis.io/" },
   },
   curtain: {
@@ -396,7 +396,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     shows: "An open passport with sticky tape over the photo and the name. One line is free: over 18, yes.",
     year: null,
     title: "Toy shop: zkPass. My passport says one thing: yes",
-    description: "The rest is under tape. See what for, on the back. Our own drawing.",
+    description: "I'm old enough. The rest stays under the tape. Our own drawing.",
     learnMore: { text: "The website of zkPass", url: "https://zkpass.org/" },
   },
   today: {

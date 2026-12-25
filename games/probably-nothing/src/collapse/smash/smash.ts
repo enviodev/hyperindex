@@ -204,7 +204,7 @@ export class Smash {
     // Under the cloth is the floor of the room.
     const isBare = this.blows.some(({ blow: { how, at } }) => how === "whipped" && pieceSeconds > at);
     farRoom.object.visible = gold > 0 || isBare;
-    farRoom.object.position.set(0, -above, this.middle!);
+    farRoom.placeAt(this.middle!, above);
     farRoom.object.material.color.copy(isBare ? GOLD.color : (scene.background as THREE.Color));
   }
   /** It opens in its own time, from its middle, so that no light comes on at once. */

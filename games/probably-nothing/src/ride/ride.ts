@@ -85,7 +85,7 @@ const SLIP_RADIUS = 0.3;
 /** Somebody who breaks a wall makes a new list of holes, and the old ones are still where they were. */
 const gapId = ({ side, z }: Gap) => `hole ${side} ${z}`;
 
-const LOOKS: Record<DaylightChapter, { style: StyleId; song: SongId; fog: number; lamp?: number }> = {
+export const LOOKS: Record<DaylightChapter, { style: StyleId; song: SongId; fog: number; lamp?: number }> = {
   genesis: { style: "nursery", song: "bright", fog: 0.024 },
   dao: { style: "courthouse", song: "grand", fog: 0.028 },
   kitties: { style: "wool", song: "silly", fog: 0.028 },
@@ -128,9 +128,11 @@ const AFTER_THE_CLOCK: readonly string[] = ["locks", "morning"];
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
-const ANYWHERE: readonly (RideLines & { only?: string })[] = [
+const ANYWHERE: readonly (RideLines & { only?: string; isJoke?: true })[] = [
   { hall: 0, about: "approval", lines: BARKS["approval"]! },
+  { hall: 0, about: "approval", lines: BARKS["approvalAgain"]! },
   { hall: 0, about: "deploy", lines: BARKS["deploy"]! },
+  { hall: 0, about: "deploy", lines: BARKS["deployAgain"]!, isJoke: true },
   { hall: 0, about: "eth", lines: BARKS["firstPayment"]!, only: "genesis" },
 ];
 /** Rides on which people lost what they had, and the hall from which it gets frightening. */
@@ -361,7 +363,7 @@ export class Ride implements Place {
     this.spots.push(...(aboard.oddOne?.spots ?? []));
     this.teaches = trip?.teaches ?? false;
     const lines: RideLines[] = look === "morning" ? MORNING.ride : look === chapter.id ? STORY[chapter.id].ride : [];
-    const anywhere = trip ? [] : ANYWHERE.filter(({ only }) => !only || only === look).map((entry) => ({ ...entry, kind: "remark" as const }));
+    const anywhere = trip ? [] : ANYWHERE.filter(({ only, isJoke }) => (!only || only === look) && !(isJoke && QUIET_RIDES.includes(look))).map((entry) => ({ ...entry, kind: "remark" as const }));
     // On a trip everything is about the day that one is in.
     const entries: Entry[] = trip ? trip.lines.map((entry) => ({ ...entry, kind: "where" })) : entriesOf(lines);
     this.told = new ToldWhenSeen([...entries, ...anywhere], { told: services.save, say: (said, givesWay) => void services.talk.say(said, { givesWay }) });
@@ -394,7 +396,7 @@ export class Ride implements Place {
     line.lay(trip?.way ?? LINES[look] ?? [], { banks: !gfx.reducedMotion });
     line.bendLights(scene);
     daylight.addTo(scene);
-    this.splashes = new SplashLights(tunnel.style.bounce.floor);
+    this.splashes = new SplashLights(tunnel.style.bounce.floor, tunnel.style.bounce.walls);
     scene.add(this.splashes.group);
     this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 });
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);

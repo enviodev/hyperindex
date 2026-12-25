@@ -4,12 +4,13 @@ import type { Gfx, Quality } from "../engine/gfx.ts";
 import { drawnUniforms } from "../engine/raytrace-shaders.ts";
 import { belongsOutside } from "../engine/raytrace-surface.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
-import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, type Moment, momentAt, momentOf, PASSAGES, VIEWS } from "./daylight-hours.ts";
+import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, lightWay, type Moment, momentAt, momentOf, PASSAGES, VIEWS } from "./daylight-hours.ts";
 import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX } from "./daylight-shaders.ts";
 import { ForestForeground } from "./forest-models.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
 import type { Opening } from "./hall-plan.ts";
 import { line, lineUniforms } from "./line.ts";
+import { HALF_HALL, landingOf } from "./sunbeams.ts";
 
 export type { DaylightChapter, HourId } from "./daylight-hours.ts";
 
@@ -23,6 +24,8 @@ export type Gap = Omit<Opening, "side"> & {
 };
 /** Where light lands. It is thrown back from there, in the colour of whatever is there. */
 export interface Splash {
+  /** Whether it is the floor. Otherwise it is a wall, and in both cases what comes back from there has its colour. */
+  isFloor: boolean;
   /** Both in the world. */
   position: THREE.Vector3;
   normal: THREE.Vector3;
@@ -81,7 +84,7 @@ export const daylightUniforms = {
   uSunMatrix: { value: new THREE.Matrix4() },
   uHasSunShadow: { value: 0 },
   uHoleCount: { value: 0 },
-  /** The middle of each hole, and how far its light goes. */
+  /** The middle of each hole, and how far its light goes: 0 where there is none. */
   uHoles: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector4()) },
   /** Half its width, half its height, its side, and 0 where only the sky shines in. For the sun it is 1, and one more for each bar that stands in the hole and eight for each that lies. */
   uHoleSizes: { value: Array.from({ length: NEAR_HOLES }, () => new THREE.Vector4()) },
@@ -175,8 +178,6 @@ const MOST_SPLASHES = 8;
 const SUN_ON_THINGS = 0.95;
 /** In square metres. A hole that is larger than this counts as one of this size for what the light in it does to the air and the room. */
 const ROOMY = 5;
-/** Half the width between the walls of a hall, about. */
-const HALF_HALL = 2.9;
 /** Green gold, which creeps round the edges of a hole and into the halls that the sun doesn't find. */
 const FROM_THE_WOOD = { color: new THREE.Color("#dbe58c"), spill: 0.55, thrown: 9 };
 /** How far the sun shows in what is outside while a cloud goes by. */
@@ -208,8 +209,10 @@ export class Daylight {
   private readonly sunlight: Shafts;
   /** Where the light lands near the cart, the strongest first. New each frame, and the objects in it are used again. */
   readonly splashes: Splash[] = [];
-  private readonly spareSplashes: Splash[] = Array.from({ length: MOST_SPLASHES * 2 }, () => ({ position: new THREE.Vector3(), normal: new THREE.Vector3(), color: new THREE.Color(), power: 0, width: 0, length: 0 }));
+  private readonly spareSplashes: Splash[] = Array.from({ length: MOST_SPLASHES * 2 }, () => ({ isFloor: false, position: new THREE.Vector3(), normal: new THREE.Vector3(), color: new THREE.Color(), power: 0, width: 0, length: 0 }));
   private readonly sunny: Gap[] = [];
+  /** Each hole near the cart keeps its place for as long as it is near, or the motes in its beam would jump into another. */
+  private readonly lit: (Gap | null)[] = Array.from({ length: NEAR_HOLES }, () => null);
   private rooms: readonly THREE.Box3[] = [];
   /** There is no line, only `rooms`. */
   private staysInside = false;
@@ -344,14 +347,16 @@ export class Daylight {
   update(dt: number, z: number, camera: THREE.Object3D): void {
     this.useTier(TIERS[this.gfx.quality]);
     const { shaftUniforms, fill } = this;
-    shaftUniforms.uTime.value += this.gfx.reducedMotion ? dt * 0.4 : dt;
     shaftUniforms.uEye.value.copy(camera.position);
-    if (!this.gfx.reducedMotion) daylightUniforms.uLeafTime.value += dt;
+    if (!this.gfx.reducedMotion) {
+      shaftUniforms.uTime.value += dt;
+      daylightUniforms.uLeafTime.value += dt;
+    }
     this.tellTime(dt);
     const { now } = this;
     // The clouds take their time, and the sun is out for most of it.
     const time = shaftUniforms.uTime.value;
-    const cloud = now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
+    const cloud = this.gfx.reducedMotion ? 0 : now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
     now.power *= 1 - cloud;
     // What is outside gets darker with it.
     now.tint.multiplyScalar(1 - DIMMED * cloud);
@@ -403,9 +408,7 @@ export class Daylight {
     const turned = this.lastHeading === null ? 0 : Math.atan2(Math.sin(heading - this.lastHeading), Math.cos(heading - this.lastHeading));
     this.lastHeading = heading;
     this.lag = approach(SLACK * Math.tanh((this.lag - turned) / SLACK), 0, 0.12, dt);
-    const side = THREE.MathUtils.degToRad(this.sunSide ?? this.now.side) + this.lag;
-    const height = THREE.MathUtils.degToRad(this.now.height);
-    sunWay.set(-Math.sin(side) * Math.cos(height), -Math.sin(height), Math.cos(side) * Math.cos(height)).applyQuaternion(turn);
+    lightWay({ side: (this.sunSide ?? this.now.side) + THREE.MathUtils.radToDeg(this.lag), height: this.now.height }, sunWay).applyQuaternion(turn);
   }
 
   /** The wood stands behind every hole. */
@@ -430,9 +433,11 @@ export class Daylight {
     const all = [shafts, shaftsAroundEye, sunlight];
     this.sunny.length = this.splashes.length = 0;
     for (const each of all) each.begin();
-    let count = 0;
-    // The dust gets the first few: those around the cart, and rather ahead of it than behind.
     const visible = this.openings.filter((hole) => hole.z < z + 9 && hole.z > z - AHEAD).sort((a, b) => Math.abs(a.z - z + 5) - Math.abs(b.z - z + 5));
+    // The dust gets the first few: those around the cart, and rather ahead of it than behind.
+    const near = visible.filter((gap) => gap.z <= z + 5 && gap.z >= z - 24).slice(0, NEAR_HOLES);
+    for (const [i, gap] of this.lit.entries()) if (gap && !near.includes(gap)) this.lit[i] = null;
+    for (const gap of near) if (!this.lit.includes(gap)) this.lit[this.lit.indexOf(null)] = gap;
     for (const gap of visible) {
       const { side, x, y, z: at, width, height } = gap;
       const { hole, size, way, light } = shaft;
@@ -459,13 +464,16 @@ export class Daylight {
       if (!isSun) hole.w = AT_THE_EDGE;
       sunlight.add(shaft);
       if (!isSun) hole.w = reach * 0.8;
-      if (count === NEAR_HOLES || at > z + 5 || at < z - 24) continue;
-      daylightUniforms.uHoles.value[count]!.copy(hole);
-      daylightUniforms.uHoleSizes.value[count]!.copy(size);
-      daylightUniforms.uHoleWays.value[count]!.copy(way);
-      daylightUniforms.uHoleLights.value[count++]!.copy(light);
+      const place = this.lit.indexOf(gap);
+      if (place < 0) continue;
+      daylightUniforms.uHoles.value[place]!.copy(hole);
+      daylightUniforms.uHoleSizes.value[place]!.copy(size);
+      daylightUniforms.uHoleWays.value[place]!.copy(way);
+      daylightUniforms.uHoleLights.value[place]!.copy(light);
     }
-    daylightUniforms.uHoleCount.value = count;
+    // One without a hole has no way for the light to go.
+    for (const [i, gap] of this.lit.entries()) if (!gap) daylightUniforms.uHoles.value[i]!.w = 0;
+    daylightUniforms.uHoleCount.value = this.lit.findLastIndex((gap) => gap !== null) + 1;
     for (const each of all) each.end();
     this.splashes.sort((a, b) => b.power - a.power);
   }
@@ -474,10 +482,10 @@ export class Daylight {
     const splash = this.spareSplashes[this.splashes.length];
     if (!splash) return;
     const wall = room ? (way.x > 0 ? room.max.x : -room.min.x) : HALF_HALL;
-    const [toFloor, toWall] = [(y - (room?.min.y ?? 0)) / -way.y, (wall - Math.sign(way.x) * x) / Math.abs(way.x)];
-    const isFloor = toFloor < toWall;
+    const { at, isFloor } = landingOf({ x, y, z }, way, { low: room?.min.y ?? 0, wall });
     const { position, normal, color } = splash;
-    position.set(x, y, z).addScaledVector(way, Math.min(toFloor, toWall));
+    position.copy(at);
+    splash.isFloor = isFloor;
     normal.set(isFloor ? 0 : -Math.sign(way.x), isFloor ? 1 : 0, 0).applyQuaternion(line.at(position.z, spot).turn);
     line.toWorld(position, position);
     color.copy(this.now.sun);
@@ -497,7 +505,7 @@ export class Daylight {
     normal.set(side === "ahead" ? 0 : -side, 0, side === "ahead" ? 1 : 0).applyQuaternion(line.at(z, spot).turn);
     line.toWorld(position, position);
     color.copy(this.now.sky).multiply(FROM_THE_WOOD.color);
-    Object.assign(splash, { power: FROM_THE_WOOD.thrown * this.now.skyPower * Math.min(ROOMY, width * height), width, length: height });
+    Object.assign(splash, { isFloor: false, power: FROM_THE_WOOD.thrown * this.now.skyPower * Math.min(ROOMY, width * height), width, length: height });
     this.splashes.push(splash);
   }
 

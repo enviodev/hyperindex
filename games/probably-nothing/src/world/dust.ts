@@ -1,13 +1,17 @@
 import * as THREE from "three";
 import { Random } from "../engine/math.ts";
+import { isStill } from "../settings.ts";
 import type { Cart } from "./cart.ts";
 import { daylightUniforms } from "./daylight.ts";
 import { LIGHT_IN_THE_AIR, NEAR_HOLES } from "./daylight-shaders.ts";
 
-/** Specks a few metres off, and then the few that float right before the eye, far out of its focus. */
+/** So many float in the beam of each hole, slide down it with the light, and never leave it. */
+const IN_EACH_BEAM = 260;
+/** Those in the beams, then specks all around that only the lamp finds, and the few that float right before the eye, far out of its focus. */
 const LAYERS = [
-  { count: 4200, box: new THREE.Vector3(7.4, 4.6, 17), near: 0 },
-  { count: 150, box: new THREE.Vector3(3.6, 2.6, 3.4), near: 1 },
+  { of: "beams", count: IN_EACH_BEAM * NEAR_HOLES, box: new THREE.Vector3(1, 1, 1) },
+  { of: "lamp", count: 1000, box: new THREE.Vector3(7.4, 4.6, 17) },
+  { of: "eye", count: 220, box: new THREE.Vector3(3.6, 2.6, 3.4) },
 ] as const;
 
 const VERTEX = /* glsl */ `
@@ -22,13 +26,28 @@ attribute vec4 aSeed;
 varying vec3 vLight;
 varying vec4 vShape;
 void main() {
+  vec3 light = vec3(0.004), p;
+  float sun = -1.0;
+  #ifdef IN_BEAMS
+    // Each has a hole of its own, so it costs one look at that and not at all of them. A room has fewer holes, and two shares of motes for each.
+    int own = uRoomSize.x > 0.0 && gl_VertexID % HOLES < 2 * uHoleCount ? gl_VertexID % HOLES % max(uHoleCount, 1) : gl_VertexID % HOLES;
+    vec4 hole = uHoles[own], size = uHoleSizes[own];
+    vec3 way = uHoleWays[own];
+    vec2 wide = size.xy * 1.05 + 0.1;
+    // Slowly to and fro across the light, and down with it. Where one starts again there is no light yet.
+    vec2 sway = vec2(sin(uTime * 0.23 + aSeed.x * 40.0) * 0.3, cos(uTime * 0.19 + aSeed.y * 40.0) * 0.2 - uTime * 0.012 * (aSeed.x - 0.3));
+    vec2 place = (fract(position.xy + sway / (2.0 * wide)) * 2.0 - 1.0) * wide;
+    float along = fract(position.z + uTime * 0.03 * (0.4 + aSeed.x) / max(hole.w, 0.1)) * hole.w;
+    p = hole.xyz + way * along + fromAcross(place, size.z);
+  #else
   // In a room by itself they fill the room, or are all round the eye.
   bool isRoom = uRoomSize.x > 0.0;
   vec3 box = isRoom && uNear < 0.5 ? uRoomSize : uBox, seed = position * box;
-  vec3 p = seed + vec3(sin(uTime * 0.23 + seed.z * 3.0) * 0.3, uTime * -0.035 * (0.5 + aSeed.x) + sin(uTime * 0.31 + seed.x * 5.0) * 0.12, cos(uTime * 0.19 + seed.y * 4.0) * 0.3);
+  p = seed + vec3(sin(uTime * 0.23 + seed.z * 3.0) * 0.3, uTime * -0.035 * (0.5 + aSeed.x) + sin(uTime * 0.31 + seed.x * 5.0) * 0.12, cos(uTime * 0.19 + seed.y * 4.0) * 0.3);
   // The box of motes travels with the eye, and wraps.
   vec3 corner = isRoom ? (uNear > 0.5 ? uEye - box * 0.5 : uRoomMin) : uNear > 0.5 ? uEye + vec3(-uBox.x * 0.5, -uBox.y * 0.5, -uBox.z - 0.12) : vec3(-uBox.x * 0.5, 0.0, uEye.z - uBox.z + 0.5);
   p = corner + mod(p - corner, box);
+  #endif
 
   // The wagon parts the air, and leaves it turning.
   vec3 off = p - uCart;
@@ -43,9 +62,18 @@ void main() {
   vec3 fromLamp = world - uLampInWorld;
   float reach = length(fromLamp);
   float inside = smoothstep(0.965, 0.992, dot(fromLamp / reach, uBeamInWorld));
-  vec3 light = vec3(1.0, 0.92, 0.78) * (inside * 4.5 / (1.0 + reach * reach * 0.35) * uPower + 0.004);
+  light += vec3(1.0, 0.92, 0.78) * inside * 4.5 / (1.0 + reach * reach * 0.35) * uPower;
   // Outside the light they are as good as gone. That is what makes a shaft.
-  float sun = -1.0;
+  #ifdef IN_BEAMS
+    float lit = behindHole(place / size.xy, size.xy, along) * smoothstep(0.0, 0.6, along) * smoothstep(0.0, 0.3, hole.w - along) * step(0.03, p.y);
+    if (lit > 0.01) {
+      // The leaves outside shade them as they do the light around them.
+      if (size.w > 0.5) lit *= sunReaches(world) * betweenLeaves(place, hole, along);
+      float towards = max(0.0, dot(normalize(world - cameraPosition), -bendDirection(way, p.z)));
+      light += uHoleLights[own] * lit * (0.45 + 1.2 * towards * towards + 1.8 * pow(towards, 8.0));
+    }
+  #endif
+  #ifdef NEAR_EYE
   for (int i = 0; i < HOLES; i++) {
     if (i >= uHoleCount) break;
     vec4 size = uHoleSizes[i];
@@ -62,6 +90,7 @@ void main() {
     float towards = max(0.0, dot(normalize(world - cameraPosition), -bendDirection(way, p.z)));
     light += uHoleLights[i] * lit * (0.45 + 1.2 * towards * towards + 1.8 * pow(towards, 8.0));
   }
+  #endif
 
   float away = max(0.05, -view.z), fromEye = distance(p, uEye);
   // They turn over as they go, once in a few seconds, and glint when they face the light.
@@ -70,9 +99,9 @@ void main() {
   float isLint = step(0.88, aSeed.w);
   float real = uHeight * (0.0022 + aSeed.x * aSeed.x * 0.0052) * (1.0 + isLint * 1.6) / away;
   // As wide as a lens makes it that looks at something further away.
-  float blur = uNear > 0.5 ? uHeight * 0.0125 * (0.75 + aSeed.x * 0.5) * clamp(1.0 / away - 0.22, 0.0, 2.2) : uHeight * 0.0011 * clamp(3.0 / away, 0.0, 2.5);
+  float blur = uNear > 0.5 ? uHeight * 0.0165 * (0.7 + aSeed.x * 0.6) * clamp(1.0 / away - 0.22, 0.0, 2.2) : uHeight * 0.0011 * clamp(3.0 / away, 0.0, 2.5);
   float shown = max(real + blur, 3.0);
-  gl_PointSize = min(shown, uHeight * 0.07);
+  gl_PointSize = min(shown, uHeight * 0.085);
   vShape = vec4(isLint * step(blur, real * 2.4), aSeed.z * 6.28 + uTime * (aSeed.y - 0.5) * 0.8, clamp(blur / shown, 0.0, 1.0), aSeed.y);
   // The same light, spread over the circle it has become. Not quite: a wide one would vanish.
   float spread = pow(clamp((real + 0.6) / shown, 0.0, 1.0), uNear > 0.5 ? 1.15 : 1.4);
@@ -117,11 +146,11 @@ export class Dust {
 
   constructor() {
     const random = new Random("motes");
-    this.layers = LAYERS.map(({ count, box, near }) => {
+    this.layers = LAYERS.map(({ of, count, box }) => {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: count * 3 }, () => random.next()), 3));
       geometry.setAttribute("aSeed", new THREE.BufferAttribute(Float32Array.from({ length: count * 4 }, () => random.next()), 4));
-      const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, uBox: { value: box }, uNear: { value: near } }, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
+      const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, uBox: { value: box }, uNear: { value: of === "eye" ? 1 : 0 } }, defines: of === "beams" ? { IN_BEAMS: "" } : of === "eye" ? { NEAR_EYE: "" } : {}, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
       points.frustumCulled = false;
       points.renderOrder = 30;
       points.userData["unbent"] = true;
@@ -137,10 +166,12 @@ export class Dust {
   /** `eye` is in line space. `height` is the picture's, in pixels. A room needs no cart. */
   update(dt: number, eye: THREE.Vector3, cart: Cart | null, height: number): void {
     const { shared } = this;
-    shared.uTime.value += dt;
+    if (!isStill()) shared.uTime.value += dt;
     shared.uEye.value.copy(eye);
     shared.uHeight.value = height;
     shared.uPower.value = cart?.power ?? 0;
+    // Without a lamp nobody sees its motes.
+    this.layers[1]!.visible = cart !== null;
     if (!cart) return;
     const moved = dt > 0 ? Math.abs(cart.group.position.z - shared.uCart.value.z) / dt : 0;
     this.speed += (Math.min(moved, 14) - this.speed) * (1 - Math.exp(-2 * dt));

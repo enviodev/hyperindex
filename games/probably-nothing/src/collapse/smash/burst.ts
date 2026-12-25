@@ -63,6 +63,8 @@ const DROPS: ReadonlySet<Piece> = new Set<Piece>(["string", "pole"]);
 interface Rest {
   turns: "any" | "halves" | "whole" | "liesDown";
   rest: number;
+  /** Metres from its origin to its far end, if that swings wide of it. */
+  long?: number;
 }
 const STANDS: Rest = { turns: "whole", rest: 0 };
 const RESTS: Partial<Record<Piece, Rest>> = {
@@ -70,7 +72,7 @@ const RESTS: Partial<Record<Piece, Rest>> = {
   shelf: { turns: "halves", rest: 0.04 }, saggingShelf: { turns: "halves", rest: 0.04 }, plank: { turns: "halves", rest: 0.03 }, book: { turns: "halves", rest: 0.5 },
   dowel: { turns: "liesDown", rest: 0.055 }, domino: { turns: "liesDown", rest: 0.05 }, lollyStick: { turns: "liesDown", rest: 0.025 }, standingBook: { turns: "liesDown", rest: 0.08 }, key: { turns: "liesDown", rest: 0.05 },
   feltPatch: { turns: "liesDown", rest: 0.02 }, sticker: { turns: "liesDown", rest: 0.01 }, peeledSticker: { turns: "liesDown", rest: 0.05 }, looseYarn: { turns: "liesDown", rest: 0.05 }, cloud: { turns: "liesDown", rest: 0.05 },
-  tag: { turns: "liesDown", rest: 0.01 }, date: { turns: "liesDown", rest: 0.02 }, lampBulb: { turns: "whole", rest: 0.15 }, bulb: { turns: "whole", rest: 0.05 }, tagBulb: { turns: "whole", rest: 0.03 },
+  tag: { turns: "liesDown", rest: 0.01 }, date: { turns: "liesDown", rest: 0.02 }, lampshade: { turns: "liesDown", rest: 0.3, long: 1.4 }, lampBulb: { turns: "whole", rest: 0.15 }, bulb: { turns: "whole", rest: 0.05 }, tagBulb: { turns: "whole", rest: 0.03 },
   shortPencil: { turns: "whole", rest: 0.11 },
 };
 
@@ -263,7 +265,8 @@ function velocityFor(at: THREE.Vector3, from: THREE.Vector3, how: Way, distance:
 function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, velocity: THREE.Vector3, eye: THREE.Vector3, random: Random): Flight["place"] {
   const [turn, size] = [new THREE.Quaternion(), new THREE.Vector3()];
   start.decompose(new THREE.Vector3(), turn, size);
-  const { turns, rest: high } = RESTS[piece] ?? STANDS;
+  const { turns, rest: high, long = 0 } = RESTS[piece] ?? STANDS;
+  const clear = CLEAR + long;
   const rest = FLOOR + high * (turns === "liesDown" ? size.z : size.y);
   /** When it lands, for the first time and after each hop. */
   const lands = new Float64Array(HOPS + 1);
@@ -290,7 +293,7 @@ function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, velocity
       const t = (look / LOOKS) * lands[HOPS]!;
       const along = gone(t);
       const [x, y, z] = [at.x + velocity.x * along - eye.x, heightAt(t), at.z + velocity.z * along - eye.z];
-      if (Math.hypot(x, y - eye.y, z) < Math.min(CLEAR, before - 0.02) || (Math.abs(x) < WAGON.wide && Math.abs(z) < WAGON.long && y < WAGON.high && at.y > WAGON.high)) return true;
+      if (Math.hypot(x, y - eye.y, z) < Math.min(clear, before - 0.02) || (Math.abs(x) < WAGON.wide && Math.abs(z) < WAGON.long && y < WAGON.high && at.y > WAGON.high)) return true;
     }
     return false;
   };

@@ -11,7 +11,7 @@ import { ONE_NOTEBOOK, TWO_NOTEBOOKS } from "./sights/two-notebooks.ts";
 
 /** July 2016. One notebook becomes two, and both are the real one. */
 export class Fork implements SetPiece {
-  private readonly gentleman = new Spot(new THREE.Vector3(1.25, 1.2, -TWO_NOTEBOOKS * HALL_LENGTH - 5.5), 0.6);
+  private readonly gentleman = new Spot(new THREE.Vector3(1.25, 1.2, -TWO_NOTEBOOKS * HALL_LENGTH - 5.5), 0.6, HALL_LENGTH + 5.5);
   private asked = false;
   start(ride: Ride): void {
     ride.spots.push(this.gentleman);

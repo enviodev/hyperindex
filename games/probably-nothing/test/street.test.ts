@@ -62,7 +62,7 @@ test("a shop that is switched off is shut, and two shops are no street", () => {
   expect([ids(openShops()).length, only(3), only(2)]).toEqual([7, ["sushi", "judge", "passenger"], []]);
 });
 
-test("in the street there is no job, no temptation, no toy and no odd one, and one line that says what it is", () => {
+test("in the street there is no job, no temptation, no toy and no odd one, and only one thing is said, in two versions", () => {
   const isThere = (hall: number) => hall >= STREET[0] && hall <= STREET[1];
   const level = JSON.parse(readFileSync(new URL("../public/data/level-head.json", import.meta.url), "utf8")) as LevelData;
   const oddTags = showTheOddOne(level, "head");
@@ -72,7 +72,7 @@ test("in the street there is no job, no temptation, no toy and no odd one, and o
     lines: STORY.head.ride.filter(({ hall }) => isThere(hall!)).map(({ hall }) => hall),
     toys: TOYS.filter(({ at }) => "ride" in at && at.ride === "head" && isThere(at.hall)),
     odd: "says" in ODD_ONES.head ? level.blocks.flatMap(({ targets }, hall) => (isThere(hall) && targets.some((target) => oddTags.has(target)) ? [hall] : [])) : "signed",
-  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0]], toys: [], odd: [] });
+  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0], STREET[0]], toys: [], odd: [] });
 });
 
 test("all of it together is one mesh a ware and keeps to its budget, and every ware stands on its board", async () => {

@@ -3,6 +3,7 @@ import type { TargetKind } from "../../shared/types.ts";
 import type { ModelId } from "./assets.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
 import { type Bay, bayZ, floorFrom, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import type { Sunbeams } from "./sunbeams.ts";
 import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
 import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, SHELF_THICK, TRACK } from "./toys.ts";
 import { yearOf } from "./year.ts";
@@ -127,9 +128,27 @@ const blockWalls = ({ color, letters, cornice }: Blocks): Build => (hall) => {
   }
 };
 const doorBetweenBlocks = (bay: number) => (Math.round((bayZ(bay) - 0.975) / CUBE) + 1.5) * CUBE;
+/** How many blocks wide the gap is that lets a beam in, two rows under the top. */
+const BEAM_BLOCKS = { broad: 6, usual: 4, narrow: 2 } as const;
+/** Its middle, counted in blocks from the entrance, the best first. The light comes towards the rider as it falls, and lands two metres nearer: in the middle of the hall, where a scene stands if there is one. */
+const BEAM_PLACES = [13, 14, 12, 11, 15, 10, 16, 9, 8, 7, 6, 5] as const;
+const beamThroughBlocks: Build = (hall) => {
+  if (!hall.needsBeam) return;
+  const { sunny } = hall.site;
+  const y = 4 * CUBE;
+  for (const wide of [BEAM_BLOCKS[hall.beams], 2]) {
+    const width = wide * CUBE;
+    const place = BEAM_PLACES.find((column) => !hall.isBehindWriting(sunny, column * CUBE, width) && !hall.isHole(sunny, column * CUBE, y, width / 2 + 0.3));
+    if (place === undefined) continue;
+    hall.cut({ side: sunny, into: place * CUBE, y, width, height: 2 * CUBE });
+    return;
+  }
+  hall.hasTornRoof = true;
+};
 /** Blocks that somebody needed for something else, down to one, and up to six. */
 const blocksOut = (roof: boolean): Build => (hall) => {
   const { random } = hall;
+  beamThroughBlocks(hall);
   for (let i = countHoles(hall, roof ? 0.5 : 0); i > 0; i--) {
     // Above the shelves there is always room. Lower down only where nobody has put any.
     const wall = hall.sideForHole();
@@ -158,7 +177,7 @@ const oneForTheSun: Build = (hall) => {
 function countHoles(hall: HallPlan, roof: number): number {
   const { random, openings, sunshine, site } = hall;
   const wanted = { blazing: 4, ordinary: 2 + Number(random.chance(0.2 + site.data.fullness * 0.2)), calm: 1 }[sunshine];
-  hall.hasTornRoof = roof > 0 && (sunshine === "blazing" || (sunshine === "ordinary" && random.chance(roof)));
+  hall.hasTornRoof ||= roof > 0 && (sunshine === "blazing" || (sunshine === "ordinary" && random.chance(roof)));
   return Math.max(0, wanted - openings.length - Number(hall.hasTornRoof));
 }
 /** Dark cloth, and never black: whoever looks into a gap sees that the wall has a back. */
@@ -227,8 +246,10 @@ const blanket = (parts: readonly (keyof typeof TORN)[], beams: readonly string[]
   const { index } = hall.site;
   hall.layBeams(ROOF, beams);
   const part = parts[index % parts.length]!;
-  hall.put(hall.hasTornRoof ? TORN[part] : part, 0, ROOF + (index % 2) * 0.03, 0, { color: colors[index % colors.length]! });
-  if (hall.hasTornRoof) hall.cutRoof(ROOF_HOLE.x, ROOF, ROOF_HOLE.into, ROOF_HOLE.along * 2, ROOF_HOLE.across * 2);
+  // The tear is on the right. Where the sun is on the left it lies the other way round, or its light would be on the wall beside it.
+  const isTurned = hall.hasTornRoof && hall.site.sunny === -1;
+  hall.put(hall.hasTornRoof ? TORN[part] : part, 0, ROOF + (index % 2) * 0.03, isTurned ? HALL_LENGTH : 0, { turn: isTurned ? Math.PI : 0, color: colors[index % colors.length]! });
+  if (hall.hasTornRoof) hall.cutRoof(isTurned ? -ROOF_HOLE.x : ROOF_HOLE.x, ROOF, isTurned ? HALL_LENGTH - ROOF_HOLE.into : ROOF_HOLE.into, ROOF_HOLE.along * 2, ROOF_HOLE.across * 2);
 };
 
 // ---- Shelves ----
@@ -313,6 +334,8 @@ function doorway(hall: HallPlan): void {
 }
 function furnishDoor(hall: HallPlan, side: number, into: number): void {
   const { random } = hall;
+  // They would come through a curtain.
+  if (hall.isRound) return;
   hall.put("plank", side * (hall.wall + 0.2), 2.64, into, { color: WOOD });
   hall.put("looseCube", side * (hall.wall + 0.5), 0.33, into - 0.6, { turn: random.range(0, 6), color: random.pick(PAINTBOX) });
 }
@@ -432,12 +455,18 @@ const mending: Build = (hall) => {
 
 // ---- Wool ----
 
+const BEAM_BANDS = { broad: [3, 5, 6], usual: [3, 5], narrow: [5] } as const;
 const knitted = (colors: readonly string[]): Build => (hall) => {
   const { random, site } = hall;
   const length = HALL_LENGTH / KNIT.bands;
   const holes = new Map<number, -1 | 0 | 1>();
+  // The sun gets in through one stitch, or through two beside each other.
+  if (hall.needsBeam) for (const band of BEAM_BANDS[hall.beams]) if (!hall.isShown(site.sunny, (band + 0.5) * length)) holes.set(band, site.sunny);
   // Not under the arch.
-  for (let i = countHoles(hall, 0); i > 0; i--) holes.set(random.int(1, KNIT.bands - 2), random.chance(0.2) ? 0 : hall.sideForHole());
+  for (let i = countHoles(hall, 0) - holes.size; i > 0; i--) {
+    const [band, side] = [random.int(1, KNIT.bands - 2), random.chance(0.2) ? 0 : hall.sideForHole()] as const;
+    if (!holes.has(band)) holes.set(band, side);
+  }
   for (let band = 0; band < KNIT.bands; band++) {
     const into = band * length;
     const wanted = holes.get(band);
@@ -501,14 +530,17 @@ interface Panels {
 }
 /** Sides of boxes, with whatever holes somebody has cut in them. */
 const panelWalls = ({ whole, cut, color, out, roof }: Panels): Build => (hall) => {
-  const { random } = hall;
+  const { random, site } = hall;
   const places = random.shuffle([0, 1, 2].flatMap((i) => [-1, 1].map((side) => ({ i, side: side as -1 | 1 })))).filter(({ i, side }) => !hall.doorNear(side, (i + 0.5) * PANEL_LENGTH) && !hall.isShown(side, (i + 0.5) * PANEL_LENGTH));
   // The first of them has the sun behind it.
   const isSunny = ({ side }: { side: -1 | 1 }) => side === hall.site.sunny;
   if (hall.sunshine === "blazing") places.sort((a, b) => Number(isSunny(b)) - Number(isSunny(a)));
-  const first = places.findIndex(isSunny);
+  // Over a scene, if there is one, and otherwise further in: that can be seen for longer.
+  const best = site.scenes?.length ? 1 : 2;
+  const wanted = hall.needsBeam ? places.findIndex((place) => isSunny(place) && place.i === best) : -1;
+  const first = wanted >= 0 ? wanted : places.findIndex(isSunny);
   if (first > 0) places.unshift(...places.splice(first, 1));
-  const holes = new Map(places.slice(0, countHoles(hall, roof)).map(({ i, side }) => [i * side + (side > 0 ? 10 : 0), random.pick(cut)]));
+  const holes = new Map(places.slice(0, Math.max(countHoles(hall, roof), Number(hall.needsBeam))).map(({ i, side }) => [i * side + (side > 0 ? 10 : 0), random.pick(cut)]));
   for (const side of [-1, 1] as const) {
     const x = side * (hall.wall + out);
     for (let i = 0; i < 3; i++) {
@@ -566,11 +598,17 @@ const makeBelieveBank: Build = (hall) => {
 
 // ---- Curtains and paper ----
 
+const cutCurtain = (hall: HallPlan, { side, bay }: Bay) => hall.cut({ side, into: (Math.floor(bayZ(bay) / 1.3) + 0.5) * 1.3 - side * 0.22, y: 1.5, width: 0.92, height: 2 });
 const curtains = (colors: readonly string[]): Build => (hall) => {
-  const { random } = hall;
+  const { random, site: { sunny } } = hall;
+  if (hall.needsBeam) {
+    const beam = hall.freeBays.some(({ side, bay }) => side === sunny && bay >= 2) && hall.takeBay(2, sunny);
+    if (beam) cutCurtain(hall, beam);
+    else hall.hasTornRoof = true;
+  }
   for (let i = countHoles(hall, 0.2); i > 0; i--) {
     const bay = hall.takeBay(0, hall.sideForHole());
-    if (bay) hall.cut({ side: bay.side, into: (Math.floor(bayZ(bay.bay) / 1.3) + 0.5) * 1.3 - bay.side * 0.22, y: 1.5, width: 0.92, height: 2 });
+    if (bay) cutCurtain(hall, bay);
   }
   for (const side of [-1, 1] as const) {
     hall.boardUp(side, hall.wall + 0.36, () => ROOF + 0.2, "#c96a88");
@@ -670,6 +708,8 @@ export interface Style {
   isRound?: boolean;
   /** 0 to 1. */
   damage: number;
+  /** How the sun comes in, if not as usual. */
+  beams?: Sunbeams;
   /** Where in a bay the wall can have a door, in metres into the hall. Null if it can't. */
   doorAt: (bay: number) => number | null;
   /** How far the entrance stands out from where the hall starts, in metres. */
@@ -686,7 +726,7 @@ export interface Style {
   /** What light looks like after the walls and the floor have had it. */
   bounce: { walls: string; floor: string };
 }
-interface Place extends Pick<Style, "lamp" | "brightness" | "strings" | "damage" | "bounce">, Partial<Pick<Style, "wall" | "isRound" | "doorAt" | "entranceDepth" | "dateSide" | "things" | "clearBays" | "quietFrom">> {
+interface Place extends Pick<Style, "lamp" | "brightness" | "strings" | "damage" | "bounce">, Partial<Pick<Style, "wall" | "isRound" | "beams" | "doorAt" | "entranceDepth" | "dateSide" | "things" | "clearBays" | "quietFrom">> {
   floor: readonly Build[];
   track: Build;
   /** What is in one hall and no other, by its number. */
@@ -861,6 +901,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffb067",
     brightness: 19,
     damage: 0.5,
+    beams: "narrow",
     bounce: { walls: "#cbbda4", floor: "#b6b8bf" },
     strings: { colors: WARM_LIGHTS, waiting: 0.07, lit: 0.44 },
     things: { token: [COINS, SUITCASE] },
@@ -904,6 +945,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffe0b8",
     brightness: 20,
     damage: 0.55,
+    beams: "narrow",
     wall: 3.2,
     dateSide: 1,
     bounce: { walls: "#c9b08c", floor: "#c1cbd6" },
@@ -929,6 +971,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffd9a0",
     brightness: 20,
     damage: 0.2,
+    beams: "narrow",
     clearBays: [2],
     bounce: { walls: "#c2bcae", floor: "#93ad8c" },
     strings: { colors: ["#ffe6b8", "#ffd592"], waiting: 0.07, lit: 0.44 },
@@ -950,6 +993,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffdcc0",
     brightness: 19,
     damage: 0.25,
+    beams: "narrow",
     wall: 2.9,
     bounce: { walls: "#f3d9cc", floor: "#c4dedb" },
     strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, lit: 0.55 },
@@ -1031,6 +1075,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffd9a8",
     brightness: 24,
     damage: 0.12,
+    beams: "broad",
     bounce: { walls: "#e6cfae", floor: "#d9b48c" },
     strings: { colors: PARTY_LIGHTS, waiting: 0.15, lit: 0.61 },
     floor: [layFloor("floor"), layFloor("rug", "#f0c9a0", 0.02)],

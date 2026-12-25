@@ -15,6 +15,17 @@ const ABOVE = 0.85;
 /** Nothing further off than this gets one. */
 const FAR = 16;
 
+/** Of white, in what comes back. The rest has the colour of what was hit, so that whatever is beside a patch on a red rug is a little red. */
+const STAYS_WHITE = 0.2;
+const brightness = ({ r, g, b }: THREE.Color): number => r * 0.2126 + g * 0.7152 + b * 0.0722;
+/** The colour of a surface as light has it that comes from there. A strong colour gives back as much light as a pale one, or rooms with a dark rug would be cellars. */
+function tinted(surface: THREE.ColorRepresentation): THREE.Color {
+  const paint = new THREE.Color(surface), white = new THREE.Color("#fff");
+  const pale = brightness(paint.clone().lerp(white, 0.45));
+  const color = paint.lerp(white, STAYS_WHITE);
+  return color.multiplyScalar(pale / brightness(color));
+}
+
 /**
  * Where the sun lands, light goes on from there, in the colour of what it landed on. This does that for
  * the few patches that matter most, whether or not they are on the screen.
@@ -23,10 +34,12 @@ export class SplashLights {
   readonly group = new THREE.Group();
   private readonly lights = Array.from({ length: LIGHTS }, () => new THREE.PointLight("#fff", 0, 9, 1.6));
   private readonly wanted = new THREE.Vector3();
-  private readonly surface: THREE.Color;
+  private readonly floor: THREE.Color;
+  private readonly wall: THREE.Color;
   private isFirst = true;
-  constructor(surface: THREE.ColorRepresentation) {
-    this.surface = new THREE.Color(surface).lerp(new THREE.Color("#fff"), 0.45);
+  /** The colours that the floor and the walls give back. */
+  constructor(floor: THREE.ColorRepresentation, wall = floor) {
+    [this.floor, this.wall] = [tinted(floor), tinted(wall)];
     // The patches are where they are in the world.
     for (const light of this.lights) light.userData["unbent"] = true;
     this.group.add(...this.lights);
@@ -46,7 +59,7 @@ export class SplashLights {
       if (splash) {
         taken.add(match);
         light.position.copy(splash.position).addScaledVector(splash.normal, ABOVE);
-        light.color.copy(splash.color).multiply(this.surface);
+        light.color.copy(splash.color).multiply(splash.isFloor ? this.floor : this.wall);
       }
       const goal = splash ? Math.min(most, (splash.power * share) / Math.PI) : 0;
       light.intensity = this.isFirst ? goal : approach(light.intensity, goal, splash ? 3 : 7, dt);

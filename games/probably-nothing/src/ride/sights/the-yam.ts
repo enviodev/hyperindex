@@ -32,7 +32,7 @@ export function pot(): Promise<THREE.Group> {
   return bench.add("matt", put(turned(0.41, 0.41, 0.04, 28, 0.02), 0, 0.51, 0), "#7a4a3a").glue();
 }
 
-const PLANTS = { every: 5, down: 1.3, gone: 1.9 };
+const PLANTS = { every: 5, down: 1.3, gone: 3.3 };
 /** Somebody plants it. It is as long as a hand. */
 export const yamIsPlanted = scene({
   still: 1.2,

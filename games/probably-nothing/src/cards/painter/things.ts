@@ -166,8 +166,8 @@ const STICKERS: Record<LinkId, Thing> = {
     width: 620, height: 640, peel: [0.7, 52],
     draw: (sheet) => {
       person(sheet, 220, 632, 540, { top: "red", hair: null, mood: "smug", arms: [[-0.3, 0.13], [0.32, 0.1]] });
-      sheet.shape([[106, 118], [112, 62], [220, 26], [328, 62], [334, 118]], "red", solid("black", 12)).sides([[100, 108], [340, 108], [342, 136], [98, 136]], "yellow", { edge: "orange", press: 1, width: 8 });
-      sheet.stamp("NOT TODAY", 220, 168, 52, -0.06);
+      sheet.shape([[106, 72], [112, 16], [220, -20], [328, 16], [334, 72]], "red", solid("black", 12)).sides([[100, 62], [340, 62], [342, 90], [98, 90]], "yellow", { edge: "orange", press: 1, width: 8 });
+      sheet.stamp("NOT TODAY", 220, 126, 52, -0.04);
       sheet.line([[220, 330], [220, 458]], "ember", 9, 1);
       for (const y of [340, 388, 436]) for (const side of [-1, 1]) sheet.ball(220 + side * 32, y, 15, 15, "yellow", solid("orange", 6));
       cat(sheet, 548, 440, 116, "purple", { mood: "worried", tail: 1 });
@@ -259,8 +259,9 @@ const STICKERS: Record<LinkId, Thing> = {
         sheet.shape([[118, 118], [258, 110], [264, 262], [312, 284], [438, 278], [512, 314], [518, 388], [470, 432], [180, 436], [116, 402], [104, 300]], "charcoal", solid("black", 13));
         for (let x = 138; x < 250; x += 20) sheet.line([[x, 128], [x + 1, 178]], "slate", 8, 1);
         sheet.line([[114, 194], [260, 188]], "black", 9, 1).sides([[122, 392], [176, 430], [210, 432], [118, 352]], "slate", { edge: "black", press: 0.95, width: 7 });
-        sheet.ball(462, 348, 56, 54, "cream", solid("pencil"));
-        sheet.shape([[440, 380], [442, 322], [486, 304], [538, 312], [562, 344], [542, 382], [490, 394]], "peach", solid("brown")).shape([[518, 318], [548, 324], [554, 348], [522, 350]], "cream", solid("brown", 6));
+        sheet.ball(452, 348, 66, 62, "cream", solid("pencil"));
+        // Three toes, for one alone is anybody's guess.
+        for (const [x, y, size] of [[474, 296, 25], [506, 318, 28], [508, 370, 44]] as const) sheet.ball(x, y, size * 1.12, size, "peach", solid("brown", 8)).ball(x + size * 0.62, y - size * 0.1, size * 0.36, size * 0.42, "cream", solid("brown", 5));
         duck(sheet, 634, 384, 46, { mood: "oh" });
       });
     },
@@ -436,7 +437,7 @@ const STICKERS: Record<LinkId, Thing> = {
       duck(sheet, 380, 372, 206);
       mask(sheet, "glasses", 214, 218, 208);
     },
-    foil: [{ points: [[0, 130], [432, 130], [432, 300], [0, 300]], on: ["red"], tint: 330, strength: 0.3 }],
+    foil: [{ points: [[0, 130], [432, 130], [432, 300], [0, 300]], on: ["white"], tint: 190, strength: 0.5, isPale: true }],
   },
   squares: {
     width: 520, height: 520, peel: [0.7, 56],

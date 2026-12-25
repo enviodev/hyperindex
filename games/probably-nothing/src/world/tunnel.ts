@@ -10,7 +10,7 @@ import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
 import { HallPaint } from "./hall-paint.ts";
-import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { tagLabel } from "./tag-label.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
@@ -90,8 +90,6 @@ const CLEAR_OF_ENTRANCE = 0.12;
 /** The rest of a hall's bays are for holes, notes and pictures. */
 const MOST_RECORDS = 8;
 const SPARE_BAYS = 2;
-/** What a scene in the middle of a hall is in front of, and what would be in front of the scene. */
-const SCENE_BAYS = [1, 2, 3];
 export const COLD = new THREE.Color("#cfd0ff");
 const UNREAD = new THREE.Color(0.06, 0.03, 0.015);
 const READ = new THREE.Color(6, 2.6, 0.7);
@@ -99,8 +97,9 @@ const TAKEN = new THREE.Color(2.4, 2.8, 2.7);
 /** How bright a bulb of the strings looks, for each candela it gives. */
 const BULB_GLOW = 2.6;
 const LAMP_GLOW = 3.4;
-/** One bulb, in candela, wherever the sun leaves a hall in shade. No ride is a cellar. */
+/** One bulb, in candela, wherever the sun leaves a hall in shade, and beside a beam, which wants some shade around it. No ride is a cellar. */
 const STRINGS_IN_SHADE = 1;
+const STRINGS_BESIDE_BEAM = 0.62;
 /** The sun lights the line. Lamps are what is warm in the dark between two holes, and no more than that. */
 const LAMPLIGHT = 0.13;
 
@@ -423,8 +422,8 @@ export class Tunnel {
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.begin();
     for (const hall of this.visible) {
       const isCold = hall.color.getHex() === COLD.getHex();
-      const { bulbs: strung, sunshine } = this.built.get(hall)?.plan ?? this.build(hall);
-      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : STRINGS_IN_SHADE;
+      const { bulbs: strung, sunshine, needsBeam } = this.built.get(hall)?.plan ?? this.build(hall);
+      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : needsBeam ? STRINGS_BESIDE_BEAM : STRINGS_IN_SHADE;
       const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
       const { paint } = hall;
       const inPaint = (color: THREE.Color, takes = BULBS_TAKE_PAINT): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);

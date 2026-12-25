@@ -13,7 +13,7 @@ export const OTHER_DAYS: Partial<Record<string, readonly OtherDay[]>> = {
   genesis: [day(0, 4, 2010, "May 2010"), day(5, 6, 2011, "May 2011")],
   dao: [day(0, 3, 2016, "April 2016"), day(4, 8, 2016, "June 2016"), day(14, 14, 2016, null), day(34, 34, 2016, null)],
   kitties: [day(38, 43, 2018, "January 2018")],
-  defi: [day(35, 39, 2020, "The next night"), day(40, 43, 2020, "13 August 2020")],
+  defi: [day(35, 39, 2020, "The next night"), day(40, 41, 2020, "13 August 2020"), day(42, 43, 2020, "A few days later")],
   jpegs: [day(0, 4, 2021, "May 2021"), day(5, 6, 2021, "Summer 2021"), day(36, 43, 2022, "2 May 2022")],
   peg: [day(0, 4, 2022, "Spring 2022")],
   merge: [day(40, 43, 2022, "A quarter of an hour later")],

@@ -5,10 +5,10 @@ import type { WholeGame } from "./driver.ts";
 import type { Thing } from "./probe.ts";
 import { Player, RIDES, savedAtHall } from "./story.ts";
 
-/** Each quest and the hall that the wagon stands in for it, as the game itself has them. */
+/** Each quest, and the last hall that is kept clear for it, as the game itself has them. */
 const QUESTS = RIDES.flatMap((ride) => jobsFor(ride).map((make) => {
-  const { id, hall } = make() as unknown as { id: string; hall: number };
-  return { id, ride, hall };
+  const { id, claims } = make();
+  return { id, ride, hall: claims[1] };
 }));
 const { ride: BELL_RIDE, hall: BELL_HALL } = QUESTS.find(({ id }) => id === "dao-bell")!;
 /** Seconds that a wagon may stand for somebody who touches nothing, as in scripts/play-jobs.ts. */

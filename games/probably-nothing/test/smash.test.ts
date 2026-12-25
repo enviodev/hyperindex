@@ -150,6 +150,17 @@ test("a piece is where it was at first, takes the same way every time, and never
   expect([...new Set(faults)]).toEqual([]);
 });
 
+test("a lamp comes to lie on its side, whichever way it is thrown: its cord never stands up like a pole", () => {
+  const lamps = hallsOf("wool").pieces.flatMap(({ part, matrix }, key) => (part === "lampshade" ? [{ matrix, key }] : []));
+  const standing = (["out", "aside", "away"] satisfies Way[]).flatMap((how) => lamps.flatMap(({ matrix, key }) => {
+    const placed = new THREE.Matrix4();
+    flightOf(matrix, "lampshade", key, { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how, spreads: 17, within: Infinity }, EYE, EYE)!.place(9, placed);
+    const cord = new THREE.Vector3().setFromMatrixColumn(placed, 1).normalize();
+    return Math.abs(cord.y) > 0.3 ? [`${how} ${key}`] : [];
+  }));
+  expect({ lamps: lamps.length > 0, standing }).toEqual({ lamps: true, standing: [] });
+});
+
 test("the pace stops and slows but never jumps, and backwards it gets to where it began", () => {
   const hits = [{ at: 1, stop: 0.2 }, { at: 3, stop: 0.1, slow: { share: 0.25, seconds: 1 } }];
   const times = Array.from({ length: 601 }, (_, i) => i / 100);

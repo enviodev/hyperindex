@@ -292,8 +292,8 @@ export function drawPicture(id: PageId, context: CanvasRenderingContext2D): void
   context.drawImage(picture, 54, -24, 571, 823);
 }
 
-/** For the wall at the end of a ride: where one goes from there. 1000 by 850, and see-through where nobody has drawn. */
-export function drawnWayHome(): HTMLCanvasElement {
+/** For the wall at the end of a ride: where one goes from there. The word that is lit hangs on it, so it has none of its own. 1000 by 850, and see-through where nobody has drawn. */
+export function drawnHome(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [1000, 850];
   const crayon = new Crayon(canvas.getContext("2d")!, 77);
@@ -301,7 +301,6 @@ export function drawnWayHome(): HTMLCanvasElement {
   crayon.box(250, 330, 500, 470, "sky").shape([[180, 334], [500, 120], [820, 334]], "red", "black", 11);
   crayon.box(430, 540, 140, 260, "yellow").ball(548, 676, 9, "black");
   for (const x of [282, 612]) crayon.box(x, 560, 106, 110, "yellow", "brown").line([[x + 53, 560], [x + 53, 670]], "brown", 8).line([[x, 615], [x + 106, 615]], "brown", 8);
-  crayon.write("this way home", 250, 84, 62, "black", -0.05).line([[430, 96], [474, 200], [486, 300]], "black", 6).line([[458, 272], [487, 302], [504, 266]], "black", 6);
   crayon.grain(1000, 850);
   return canvas;
 }

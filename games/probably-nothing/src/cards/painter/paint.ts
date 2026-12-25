@@ -19,6 +19,8 @@ const STAMP = { width: 236, height: 84, gap: 16 };
 const PLACE = { left: 545, right: 1062, top: 36, bottom: 512 };
 const NAME = { x: 1068, y: 110, size: 0.92 };
 const YEAR = { x: 1124, y: 224 };
+/** The front has nothing but its name, so that goes from side to side, and the train has the rest. */
+const POSTER = { title: { top: 44, most: 170, width: 1064 }, thing: { left: 384, right: 1150, top: 190, bottom: 522 }, rest: { size: 60, y: 326 } };
 
 const isDarkOn = (ground: string): Color => {
   const [red, green, blue] = [1, 3, 5].map((at) => parseInt(ground.slice(at, at + 2), 16)) as [number, number, number];
@@ -161,12 +163,13 @@ export function wideLayout(id: LinkId): WideLayout {
 
 /** What a chat shows beside the link. */
 export function wide(id: LinkId): HTMLCanvasElement {
+  if (id === "front") return poster(id);
   const { ground, picture, year } = LINKS[id];
   const layout = wideLayout(id);
   const thing = drawnFor(id);
   const { neighbour: name, tilt } = chosenFor(id);
   const small: [Sticker, Lying][] = [];
-  if (id !== "front") small.push([smallOne("game"), { ...NAME, tilt: 0.09 }]);
+  small.push([smallOne("game"), { ...NAME, tilt: 0.09 }]);
   if (year) small.push([yearSticker(year), { ...YEAR, size: 0.94, tilt: 0.1 }]);
   const left = Math.max(PLACE.left, TITLE.left + layout.title.width + 20);
   const upTo = (right: number) => fitted(thing, { ...PLACE, left, right }, tilt);
@@ -185,6 +188,23 @@ export function wide(id: LinkId): HTMLCanvasElement {
   lay(context, title, { x: TITLE.left + title.bounds.width / 2 - 9, y: (layout.title.top + layout.title.bottom) / 2, size: 1, tilt: -0.02 }, 0.8);
   if (layout.stamp !== null) lay(context, smallOne("pretend"), { x: TITLE.left + STAMP.width / 2, y: layout.stamp, size: 1, tilt: -0.05 });
   for (const [sticker, lying] of small) lay(context, sticker, lying);
+  return smaller(canvas, WIDE.width, WIDE.height);
+}
+
+function poster(id: LinkId): HTMLCanvasElement {
+  const { ground, picture } = LINKS[id];
+  const name = inOneLine(picture.title);
+  let size = POSTER.title.most;
+  while (lettersWidth(name, size) > POSTER.title.width) size--;
+  const thing = drawnFor(id);
+  const place = fitted(thing, POSTER.thing, chosenFor(id).tilt);
+  const canvas = page(id, { ...WIDE, rail: 567, light: [place.x, place.y] }, (sheet) => {
+    for (const [i, line] of picture.rest.entries()) chalk(sheet, line, TITLE.left + 6, POSTER.rest.y + i * POSTER.rest.size * REST.line, POSTER.rest.size, isDarkOn(ground));
+  });
+  const context = contextOf(canvas);
+  printedPlace(context, thing, place, ground);
+  lay(context, peeled(thing, ...peelOf(id)), place);
+  lay(context, letters([name], size), { x: WIDE.width / 2, y: POSTER.title.top + size * 0.51, size: 1, tilt: -0.012 }, 0.8);
   return smaller(canvas, WIDE.width, WIDE.height);
 }
 
@@ -282,7 +302,7 @@ export function upright(id: LinkId, address: string): { picture: HTMLCanvasEleme
   Object.assign(context, { strokeStyle: mixed(EDGES[kind], "#ffffff", 0.55), lineWidth: 4 });
   cardShape(context, "inside");
   context.stroke();
-  Object.assign(context, { font: `400 58px ${FONTS.hand}`, textAlign: "center", fillStyle: "#fff6dc", strokeStyle: "#fff6dc", lineWidth: 1.6, shadowColor: "#0006", shadowBlur: 6, shadowOffsetY: 3 });
+  Object.assign(context, { font: `400 58px ${FONTS.hand}`, textAlign: "center", fillStyle: "#fff6dc", strokeStyle: "#fff6dc", lineWidth: 1.6, shadowColor: "#000c", shadowBlur: 14, shadowOffsetY: 3 });
   context.strokeText(address, width / 2, height - 46);
   context.fillText(address, width / 2, height - 46);
   Object.assign(context, { shadowColor: "#0000", shadowBlur: 0, shadowOffsetY: 0 });

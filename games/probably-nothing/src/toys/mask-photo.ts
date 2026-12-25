@@ -55,8 +55,16 @@ export async function photoOf(mask: Mask, picture: HTMLCanvasElement, address: s
     context.fillStyle = color;
     context.fillText(text, PICTURE.x + 6, y, PICTURE.width - 12);
   };
-  if (isThere) context.drawImage(card, 0, 0);
-  else {
+  if (isThere) {
+    context.drawImage(card, 0, 0);
+    // The seal of the card reaches over its right edge. The left one has nothing on it.
+    const edge = UPRIGHT.width - PAPER.x - PAPER.width;
+    context.save();
+    context.translate(UPRIGHT.width, 0);
+    context.scale(-1, 1);
+    context.drawImage(card, 0, PAPER.y, edge, PAPER.height, 0, PAPER.y, edge, PAPER.height);
+    context.restore();
+  } else {
     context.fillStyle = EDGES.mask;
     context.fillRect(0, 0, UPRIGHT.width, UPRIGHT.height);
     write(address, 1300, 58, FONTS.hand, "#fff3dc");

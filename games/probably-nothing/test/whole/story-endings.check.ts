@@ -42,10 +42,13 @@ for (const { card, thing, to } of ON_THE_WAY) {
     const player = new Player(game);
     await player.start();
     let triedAt = -Infinity;
+    let hasSeenIt = false;
     const fallen = await player.until(`the card "${card}", by using "${thing}" twice`, ({ place }) => place === "card", {
       seconds: 150,
       meanwhile: async (seen) => {
-        const tempting = seen.things.find(({ id, isInPicture }) => id === thing && isInPicture);
+        // In an upright window it is soon out of the picture, and the head goes after it.
+        const tempting = seen.things.find(({ id, isInPicture }) => id === thing && (isInPicture || hasSeenIt));
+        hasSeenIt ||= tempting !== undefined;
         if (!tempting || seen.second - triedAt < 2 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
         // From far away it can be seen, and not yet be taken hold of.
         if (game.hand === "mouse" && seen.pointedAt !== thing) return game.move(tempting);
@@ -87,15 +90,12 @@ check("the ending rubber, with its card, its link and the way back", async (game
   await player.start();
   await player.until("the room with the rubber in it", ({ place, things }) => place === "room" && things.some(({ id }) => id === "rubber"));
   await player.look(3);
+  // The open book lies under its rubber at first, and stays where it is when that has been put down somewhere else.
+  const page = await game.reachFor("rubber");
   const rub = async () => {
-    const { x, y } = await game.reachFor("rubber");
-    await game.down({ x, y });
-    // To and fro over the open book, wherever the turning head has it.
-    for (let i = 0; i < 60; i++) {
-      const { place, things } = await game.state();
-      const book = things.find(({ id }) => id === "book");
-      if (place !== "room" || !book) break;
-      await game.move({ x: book.x + Math.sin(i * 1.1) * game.size.width * 0.04, y: book.y + Math.cos(i * 0.7) * game.size.height * 0.01 }, true);
+    await game.down(await game.reachFor("rubber"));
+    for (let i = 0; i < 60 && (await game.state()).place === "room"; i++) {
+      await game.move({ x: page.x + Math.sin(i * 1.1) * game.size.width * 0.05, y: page.y - game.size.height * 0.015 * (1 + Math.cos(i * 0.7)) }, true);
       await game.step(0.1);
     }
     await game.up();

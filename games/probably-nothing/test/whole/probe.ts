@@ -74,7 +74,7 @@ export interface GameState {
   card: string | null;
   things: Thing[];
   buttons: DrawnButton[];
-  /** The words on the wall of the dark room that the lamp hasn't been on, while somebody is to read them. */
+  /** In the dark room, what the lamp is to be on and hasn't been: the words on the wall, or the paper that crawls out of it. */
   darkWords: Spot[];
   wagon: WagonState | null;
   /** What the pointer is on, and what is in the hand. */
@@ -287,7 +287,7 @@ export function openProbe(game: unknown, services: Services): void {
         card: card ? (card as unknown as { shown: { card: string } }).shown.card : null,
         things: hands ? thingsIn(hands) : [],
         buttons: place ? buttonsIn(place) : [],
-        darkWords: place instanceof Cabin && place.onPlateRead ? (place as unknown as { plates: { group: THREE.Object3D; read: number }[] }).plates.filter(({ read }) => read < 1).map(({ group }) => justSpot(spotOf(group.getWorldPosition(new THREE.Vector3())))) : [],
+        darkWords: place instanceof Cabin && place.dark?.isReading ? [justSpot(spotOf(place.dark.list.newest))] : place instanceof Cabin && place.onPlateRead ? (place as unknown as { plates: { group: THREE.Object3D; read: number }[] }).plates.filter(({ read }) => read < 1).map(({ group }) => justSpot(spotOf(group.getWorldPosition(new THREE.Vector3())))) : [],
         wagon: place instanceof Ride ? wagonOf(place) : null,
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,
