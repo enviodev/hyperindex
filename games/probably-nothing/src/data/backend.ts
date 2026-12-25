@@ -154,6 +154,10 @@ export class Backend {
         // No server: this copy of the game is a static page.
       }
     }
+    return Backend.fromTape();
+  }
+  /** Only what was recorded, whatever is running here. */
+  static fromTape(): Backend {
     return new Backend(null);
   }
 

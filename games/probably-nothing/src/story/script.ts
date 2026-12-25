@@ -1,5 +1,6 @@
 import type { ChapterId } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
+import { KITTIES_WRONG } from "./kitties-wrong.ts";
 
 /**
  * Everything anybody says. `pnpm record:voices` turns it into sound, so run that after changing a word.
@@ -108,13 +109,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "It got stuck. Not thieves. Not a bank. Something was having babies."],
       ["quorum", "How many were born?"],
     ],
-    wrong: {
-      "0.0": ["gm9", "{answer}. That's them being put up for sale. But where were they all coming from?"],
-      "0.1": ["gm9", "{answer}. That's sales. One or two went for the price of a house. But who's making them?"],
-      "1.0": ["gm9", "{answer}. That's them changing homes. Go back to the very beginning of a cat."],
-      "1.2": ["gm9", "{answer}. That's pregnancies. Close. Disturbingly close. Wait a bit."],
-      measure: ["gm9", "{answer} different owners. We don't judge. But the door wants the cats. Just count."],
-    },
+    wrong: KITTIES_WRONG,
     right: [
       ["gm9", "{answer} kittens. Cartoon ones. I'd got lift music ready and everything."],
       ["gm9", "The door's open. Mind the cats."],

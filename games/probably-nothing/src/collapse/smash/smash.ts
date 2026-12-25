@@ -25,11 +25,13 @@ export interface Stage {
 /** Of the driver, from the middle of the line at the wagon. See `Cart.eye`. */
 const EYE = new THREE.Vector3(0, 1.72, 0.55);
 /** Pieces whose way is worked out in one frame, as long as nothing has hit them yet. */
-const PLANNED_AT_ONCE = 160;
+const PLANNED_AT_ONCE = 30;
 /** More than this in one step is somebody moving the time about, and not to be heard. */
 const LONGEST_STEP = 0.5;
 /** The dust of a sunny room. It is all that there is to see where the halls have been. */
 const GOLD = { color: new THREE.Color("#f3c27c"), seconds: 0.7 };
+/** Once there is no roof, the hole in it is a window of the room, this many times as far away and as large. It looks the same from the wagon, but nobody's leg ends at it. */
+const WINDOW = { times: 4, from: 0.4, until: 1.4 };
 /** Seconds after the wall round it has gone that a hole goes too. */
 const HOLE_GOES = 0.12;
 /** For whoever wants no motion: how long each picture stands, and how long the view takes to go dark, and to come back. */
@@ -177,21 +179,24 @@ export class Smash {
     if (first) first.model.carries.getWorldPosition(this.hook);
     this.plansLeft = this.blows.length > 0 && paced(moment, hits) < this.blows[0]!.blow.at ? PLANNED_AT_ONCE : Infinity;
     const pieceSeconds = paced(moment, hits);
-    const holes = hits.flatMap(({ at, hole }) => (hole && moment > at ? [this.opened(hole, moment - at)] : []));
+    const bursts = this.blows.find(({ pieces, blow }) => !pieces && blow.how !== "up" && blow.how !== "bulge");
+    const sinceBurst = bursts ? pieceSeconds - bursts.blow.at : 0;
+    const times = lerp(1, WINDOW.times, smoothstep(WINDOW.from, WINDOW.until, sinceBurst));
+    const holes = hits.flatMap(({ at, hole }) => (hole && moment > at ? [this.opened(hole, moment - at, times)] : []));
     const isOpened = holes.length > 0 || this.openings.some(({ goes }) => goes <= pieceSeconds);
     if (isOpened || this.isOpened) railway.daylight.setOpenings([...this.openings.filter(({ goes }) => goes > pieceSeconds).map(({ gap }) => gap), ...holes]);
     this.isOpened = isOpened;
-    const bursts = this.blows.find(({ pieces, blow }) => !pieces && blow.how !== "up");
     if (!before || !bursts) return;
-    const gold = smoothstep(0, GOLD.seconds, pieceSeconds - bursts.blow.at);
+    const gold = smoothstep(0, GOLD.seconds, sinceBurst);
     (scene.background as THREE.Color).lerpColors(before.background, GOLD.color, gold);
     scene.fog!.color.lerpColors(before.fog, GOLD.color, gold);
   }
   /** It opens in its own time, from its middle, so that no light comes on at once. */
-  private opened({ gap, seconds }: NonNullable<Hit["hole"]>, since: number): Gap {
-    const share = smoothstep(0, seconds, since);
-    const z = this.middle! - gap.z;
-    return { ...gap, hall: Math.floor(-z / HALL_LENGTH), z, width: gap.width * share, height: gap.height * share };
+  private opened({ gap, seconds }: NonNullable<Hit["hole"]>, since: number, times: number): Gap {
+    const share = smoothstep(0, seconds, since) * times;
+    const from = (eye: number, at: number) => eye + (at - eye) * times;
+    const z = this.middle! + from(EYE.z, -gap.z);
+    return { ...gap, hall: Math.floor(-z / HALL_LENGTH), x: from(EYE.x, gap.x), y: from(EYE.y, gap.y), z, width: gap.width * share, height: gap.height * share };
   }
   private readonly whereItIs = (matrix: THREE.Matrix4, piece: Piece, key: number): THREE.Matrix4 => {
     let flights = this.flights.get(key);

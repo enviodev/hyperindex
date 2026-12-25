@@ -42,8 +42,6 @@ export interface Hanging {
   object: THREE.Object3D;
   /** Only a year, in pencil: nothing has been hung there yet. */
   isEmpty: boolean;
-  /** Whose it is, when a friend showed it and the player hasn't got it. */
-  from: string | null;
 }
 
 /** A clip for every card there is, on a string across the wall. Its middle is at the origin and it looks along +z. */
@@ -53,7 +51,7 @@ export class CardString {
   private readonly swings: { object: THREE.Object3D; seed: number; newFor: number }[] = [];
   private time = 0;
 
-  static async load({ found, shown }: { found: readonly CardId[]; shown: ReadonlyMap<CardId, string> }): Promise<CardString> {
+  static async load(found: readonly CardId[]): Promise<CardString> {
     const bench = new Workbench("card-string");
     const places = CARDS.map((card, i) => {
       const [row, along] = [Math.floor(i / PER_ROW), (i % PER_ROW) + 0.5];
@@ -66,29 +64,22 @@ export class CardString {
       for (const side of [-1, 1]) bench.add("gloss", put(board(0.03, 0.03, 0.024, 0.008), (side * (LONG + 0.2)) / 2, -row * ROW, 0.008), PAINT.navy);
     }
     for (const [i, { x, y }] of places.entries()) bench.add("paint", put(board(0.016, 0.062, 0.02, 0.004), x, y - 0.006, 0.02, { lean: Math.sin(i * 5) * 0.09 }), PEGS[i % PEGS.length]!, 0.9);
-    return new CardString(await bench.glue(), places, found, shown);
+    return new CardString(await bench.glue(), places, found);
   }
-  private constructor(strings: THREE.Group, places: { card: Card; x: number; y: number }[], found: readonly CardId[], shown: ReadonlyMap<CardId, string>) {
+  private constructor(strings: THREE.Group, places: { card: Card; x: number; y: number }[], found: readonly CardId[]) {
     this.group.add(strings);
     for (const [i, { card, x, y }] of places.entries()) {
       const { id, year } = card;
       const isFound = found.includes(id);
-      const from = isFound ? null : (shown.get(id) ?? null);
       const object = new THREE.Group();
       object.position.set(x, y - 0.012, 0.014);
-      const mesh = isFound || from ? this.card(id) : year ? this.year(year) : smallSun();
+      const mesh = isFound ? this.card(id) : year ? this.year(year) : smallSun();
       const { height } = mesh.geometry instanceof THREE.PlaneGeometry ? mesh.geometry.parameters : SLIP;
       mesh.position.y = -height / 2;
       mesh.castShadow = mesh.receiveShadow = true;
       object.add(mesh);
-      if (from) {
-        const whose = new Label([{ text: `from ${from}`, size: 30, font: FONTS.hand, weight: 400 }], 0.15, 0.042, { background: "#ffe27a", ink: "#33271d" }, 0.1);
-        whose.mesh.position.set(0.1, -height + 0.01, 0.006);
-        whose.mesh.rotation.z = 0.08;
-        object.add(whose.mesh);
-      }
       this.group.add(object);
-      this.hanging.push({ id, object, isEmpty: !isFound && !from, from });
+      this.hanging.push({ id, object, isEmpty: !isFound });
       this.swings.push({ object, seed: i * 1.9, newFor: 0 });
     }
   }

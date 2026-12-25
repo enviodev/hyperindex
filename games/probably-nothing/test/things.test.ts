@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { afterEach, expect, test } from "vitest";
 import { tipping, wheelFor } from "../src/play/damage.ts";
 import { spotsFor } from "../src/play/loose.ts";
-import { boards, stampsOf } from "../src/play/machines.ts";
 import { gravityAt, Physics } from "../src/play/physics.ts";
 import { line } from "../src/world/line.ts";
 import { handlesAt } from "../src/world/wagon.ts";
@@ -52,16 +51,6 @@ test("the wagon carries its mended wheel from ride to ride", () => {
 
 test("a wagon that loses a wheel goes over at once, and bounces once", () => {
   expect([0, 0.175, 0.35, 0.47, 0.6, 3].map((seconds) => Number(tipping(seconds).toFixed(2)))).toEqual([0, 0.25, 1, 0.82, 1, 1]);
-});
-
-test("whoever pays most gets a step, and of two who pay the same the one who was there first", () => {
-  expect(boards([3, 5, 1, 4, 2, 5, 4, 2], 6)).toEqual([1, 5, 3, 6, 0, 4]);
-});
-
-test("a block's picture is another one than its neighbours', in the colour of its real hash", () => {
-  expect(stampsOf(["0x00ab", "0x3cfe", "0x4e11", "0x55aa", "0xa2bb", "0x7700"])).toEqual([
-    { picture: "boot", color: "red" }, { picture: "star", color: "red" }, { picture: "fish", color: "green" }, { picture: "moon", color: "blue" }, { picture: "key", color: "green" }, { picture: "boot", color: "orange" },
-  ]);
 });
 
 test("toys lie beside the track, never in a claimed hall, and no toy is wanted twice in sight", () => {

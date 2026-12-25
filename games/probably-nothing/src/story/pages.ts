@@ -25,7 +25,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-genesis.json: the first block with a transaction in it.
   genesis: {
     title: "The boxes that remember",
-    so: "So nobody can change an old one. All the ones after it would notice.",
+    so: "So only what fits gets in, and nobody gets it out again.",
     word: "blockchain",
     wordMeans: "Lots of boxes in a row, where each one points at the one before.",
     fact: "The first payment anybody made here is in box 46,147. That was on 7 August 2015, and it's still there.",
@@ -34,7 +34,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // dao-dolls.json: nine payouts of 258.06 in one transaction.
   dao: {
     title: "The very obedient machine",
-    so: "So the machine wasn't broken. It followed its rules, and the rules were wrong.",
+    so: "So it paid three times. It did exactly what it was told.",
     word: "smart contract",
     wordMeans: "A machine that does what its rules say, like a vending machine. It isn't actually smart.",
     fact: "In June 2016 one payment went out nine times, 258 ether each time, before the machine wrote it down.",
@@ -43,7 +43,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-kitties.json: `fullness` of 0.95 or more. The box is the first of them.
   kitties: {
     title: "Six places, too many cats",
-    so: "So when there isn't room for everybody, whoever pays most goes first.",
+    so: "So when it's full, whoever pays most goes first.",
     word: "gas",
     wordMeans: "What you pay to have something done here. When lots of people want to, it costs more.",
     fact: "Of the 44 boxes you rode through, 40 were at least 95% full. That was 5 December 2017.",

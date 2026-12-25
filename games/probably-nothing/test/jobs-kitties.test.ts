@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { jobs } from "../src/play/jobs/kitties.ts";
-import { SixPlaces } from "../src/play/machines.ts";
+import { Scales } from "../src/play/machines.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { Cats } from "../src/ride/set-pieces-early.ts";
 import { ENVELOPES, type Line } from "../src/story/script.ts";
@@ -13,58 +13,77 @@ beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 async function machine() {
-  const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof SixPlaces.load>[0];
-  const made = await SixPlaces.load(sounds, 4_680_024);
+  const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof Scales.load>[0];
+  const made = await Scales.load(sounds, 4_680_024);
   const wait = (seconds: number) => {
     for (let i = 0; i < seconds / DT; i++) made.update(DT);
   };
-  /** Puts the next button under the envelope, as hands would. */
-  const pay = () => {
-    const { grip, to } = made.next!;
-    if (grip.verb !== "carry" || !to.accepts(grip)) return;
+  /** Lets go of it over a place, as hands would. */
+  const drop = (id: string, socket: string) => {
+    const grip = made.grips.find((grip) => grip.id === id)!;
+    const to = made.sockets.find(({ id }) => id === socket)!;
+    if (grip.verb !== "carry" || !grip.enabled || !to.accepts(grip)) return false;
     to.on.attach(grip.object);
     grip.object.position.copy(to.at);
     grip.onDrop(to, new THREE.Vector3());
+    return true;
   };
-  const now = () => ({ bid: made.bid, aboard: made.aboard, canPay: made.next !== null });
-  return { made, wait, pay, now };
+  const now = () => ({ bid: made.bid, heavier: made.heavier, aboard: made.aboard, canTake: made.grips.filter(({ enabled }) => enabled).length });
+  return { made, wait, drop, now };
 }
 
-test("the envelope gets the last place once it pays more than the cat in it, and not when it pays as much", async () => {
-  const { made, wait, pay, now } = await machine();
+test("the envelope gets the last place once it has more buttons than the cat, and not when it has as many", async () => {
+  const { made, wait, drop, now } = await machine();
   const seen = [now()];
   made.open();
-  wait(3);
+  for (const id of ["given-1", "given-0"]) {
+    drop(id, "envelope");
+    wait(1);
+    seen.push(now());
+  }
+  wait(5);
   seen.push(now());
-  pay();
-  wait(2);
-  seen.push(now());
-  pay();
-  wait(2);
-  seen.push(now());
-  wait(4);
   expect({ seen, isOver: made.isOver }).toEqual({
     seen: [
-      { bid: 1, aboard: ["cat 5", "cat 4", "cat 4", "cat 3", "cat 3"], canPay: false },
-      { bid: 1, aboard: ["cat 5", "cat 4", "cat 4", "cat 3", "cat 3", "cat 2"], canPay: true },
-      { bid: 2, aboard: ["cat 5", "cat 4", "cat 4", "cat 3", "cat 3", "cat 2"], canPay: true },
-      { bid: 3, aboard: ["cat 5", "cat 4", "cat 4", "cat 3", "cat 3", "envelope 3"], canPay: false },
+      { bid: 1, heavier: "cat", aboard: null, canTake: 0 },
+      { bid: 2, heavier: null, aboard: null, canTake: 1 },
+      { bid: 3, heavier: "envelope", aboard: null, canTake: 0 },
+      { bid: 3, heavier: "envelope", aboard: "envelope", canTake: 0 },
     ],
     isOver: true,
   });
 });
 
+test("a button on the cat's side slides back, and can be given again", async () => {
+  const { made, wait, drop, now } = await machine();
+  made.open();
+  drop("given-0", "envelope");
+  drop("given-1", "cat");
+  const seen = [now()];
+  wait(2);
+  seen.push(now());
+  drop("given-1", "envelope");
+  seen.push(now());
+  expect(seen).toEqual([
+    { bid: 2, heavier: "cat", aboard: null, canTake: 0 },
+    { bid: 2, heavier: null, aboard: null, canTake: 1 },
+    { bid: 3, heavier: "envelope", aboard: null, canTake: 0 },
+  ]);
+});
+
 test("somebody who goes on without it leaves the box gone, whatever was in the air", async () => {
-  const left = async (after: number) => {
-    const { made, wait, now } = await machine();
+  const left = async (where: string, after: number) => {
+    const { made, wait, drop, now } = await machine();
     made.open();
+    drop("given-0", "envelope");
+    drop("given-1", where);
     wait(after);
     made.finish();
     wait(1);
     return { ...now(), isOver: made.isOver };
   };
-  const gone = { bid: 3, aboard: ["cat 5", "cat 4", "cat 4", "cat 3", "cat 3", "envelope 3"], canPay: false, isOver: true };
-  expect([await left(0.4), await left(1.2), await left(3)]).toEqual([gone, gone, gone]);
+  const gone = { bid: 3, heavier: "envelope", aboard: "envelope", canTake: 0, isOver: true };
+  expect([await left("cat", 0.4), await left("cat", 1.1), await left("envelope", 0.6)]).toEqual([gone, gone, gone]);
 });
 
 test("a cat on the line gives way to a wagon whose lamp is not on it", () => {

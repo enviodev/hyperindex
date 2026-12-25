@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { approach } from "../../engine/math.ts";
 import type { Ride } from "../../ride/ride.ts";
-import { JOB_LINES } from "../../story/job-lines.ts";
+import { JOB_LINES, type JobWords } from "../../story/job-lines.ts";
 import { type PageId, PAGES } from "../../story/pages.ts";
 import type { Line } from "../../story/script.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { type Machine, Tray } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
+import type { CertificateWords } from "../slip.ts";
 
 /** Far enough into its hall that the note stands beside the tray, and the lamp hangs over it. */
 const INTO_HALL = 3.4;
@@ -15,7 +16,7 @@ const COMES_DOWN_FROM = 13;
 const LAMP = { working: 1.6, done: 3, over: new THREE.Vector3(0, 1.1, 0.75) };
 
 /** Everything stands as if it were done, in silence. */
-type Finishes = Machine & { finish(): void };
+type Finishes = Machine & { finish(): void; applaud?(): void };
 
 /** A job that is one machine on the tray: it comes down as the wagon stops, and goes up when the job is over. */
 export abstract class TrayJob<M extends Finishes> implements Job {
@@ -23,6 +24,7 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   readonly claims: [number, number];
   readonly stopAt: number;
   readonly slip: Job["slip"];
+  readonly certificate?: CertificateWords;
   readonly ending: Line;
   abstract readonly steps: Step[];
   protected readonly hall: number;
@@ -40,7 +42,9 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     this.trayWords = trayWords;
     this.claims = [hall - 1, hall];
     this.stopAt = -(hall * HALL_LENGTH + intoHall);
-    this.slip = JOB_LINES[id].slip;
+    const words: JobWords = JOB_LINES[id];
+    this.slip = words.slip;
+    if (words.certificate) this.certificate = words.certificate;
     this.ending = ["gm9", PAGES[page]!.so];
   }
   protected abstract build(ride: Ride): Promise<M>;
@@ -63,6 +67,9 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   }
   leave(): void {
     this.machine.finish();
+  }
+  applaud(): void {
+    this.machine.applaud?.();
   }
   update(dt: number): void {
     const { ride, tray, machine, stopAt } = this;

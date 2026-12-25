@@ -24,19 +24,20 @@ export class Screen {
       position.setZ(i, bulge * (1 - (x * x + y * y) / 2));
     }
     const material = new THREE.ShaderMaterial({
-      uniforms: { uMap: { value: this.texture }, uGlow: { value: 1.15 }, uLines: { value: height / 3 } },
+      uniforms: { uMap: { value: this.texture }, uGlow: { value: 1.15 }, uLines: { value: height / 3 }, uFlat: { value: 0 } },
       vertexShader: /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D uMap; uniform float uGlow, uLines; varying vec2 vUv;
+        uniform sampler2D uMap; uniform float uGlow, uLines, uFlat; varying vec2 vUv;
         void main() {
           vec2 p = vUv * 2.0 - 1.0;
           // The corners of a tube are round.
           vec2 c = max(abs(p) - 0.84, 0.0) / 0.16;
-          float inside = 1.0 - smoothstep(0.86, 1.0, length(c));
+          float inside = max(1.0 - smoothstep(0.86, 1.0, length(c)), uFlat);
           vec3 color = texture2D(uMap, vUv).rgb;
-          color *= 0.86 + 0.14 * sin(vUv.y * uLines * 6.2831);
-          color += vec3(0.010, 0.016, 0.012);
-          gl_FragColor = vec4(color * uGlow * (1.0 - dot(p, p) * 0.22) * inside, 1.0);
+          vec3 tube = (color * (0.86 + 0.14 * sin(vUv.y * uLines * 6.2831)) + vec3(0.010, 0.016, 0.012)) * uGlow * (1.0 - dot(p, p) * 0.22);
+          // What the lens will do to the colours, undone as well as two numbers can.
+          vec3 paper = mix(vec3(dot(color, vec3(0.3, 0.59, 0.11))), color, 0.92) * 0.8;
+          gl_FragColor = vec4(mix(tube, paper, uFlat) * inside, 1.0);
         }
       `,
     });
@@ -44,6 +45,12 @@ export class Screen {
   }
   set glow(value: number) {
     this.mesh.material.uniforms["uGlow"]!.value = value;
+  }
+  /** 1 is a sheet of paper in the room, with no more of a tube about it than that. 0 is as it was made. */
+  set flat(value: number) {
+    this.mesh.material.uniforms["uFlat"]!.value = value;
+    // Never quite nothing, or it would have no way to face.
+    this.mesh.scale.z = Math.max(0.001, 1 - value);
   }
   commit(): void {
     this.texture.needsUpdate = true;

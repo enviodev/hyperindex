@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { defineConfig } from "vite";
 import { pageHead } from "./src/together/page-head.ts";
 
@@ -7,5 +8,10 @@ export default defineConfig({
   plugins: [pageHead()],
   // Set by scripts that photograph the game while its source is being edited.
   server: { hmr: !process.env["NO_RELOAD"] },
-  build: { target: "es2022", chunkSizeWarningLimit: 1500 },
+  build: {
+    target: "es2022",
+    chunkSizeWarningLimit: 1500,
+    // The game, and the wooden machine by itself for a frame in somebody else's page.
+    rolldownOptions: { input: ["index.html", "machine.html"].map((page) => join(import.meta.dirname, page)) },
+  },
 });

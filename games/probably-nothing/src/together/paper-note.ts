@@ -1,3 +1,5 @@
+import "./paper-note.css";
+
 /** A sheet of paper over the game, for what has to be copied or followed: links and commands. It opens only when the player pressed for it. */
 export function openNote(label: string, close: string, ...content: HTMLElement[]): void {
   document.querySelector(".paper-note")?.remove();

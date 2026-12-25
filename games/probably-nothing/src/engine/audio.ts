@@ -581,6 +581,16 @@ export class GameAudio {
     this.playToy(this.toys.toot, { volume: volume * 0.36 * (1 - far * 0.8), below });
     if (far) this.playToy(this.toys.toot, { volume: volume * far * 0.45, below, at: this.now + far * 0.09, to: this.hall });
   }
+  /** A kettle that has been told it's a train: two short, one that is much too high, and then it loses its breath. */
+  kettle(volume = 1): void {
+    for (const [at, pitch] of [[0, 1.7], [0.17, 1.7], [0.36, 2.35]] as const) this.playToy(this.toys.toot, { volume: volume * 0.26, pitch, at: this.now + at });
+    this.playToy(this.toys.squeak, { volume: volume * 0.3, pitch: 1.55, at: this.now + 0.86 });
+    this.playToy(this.toys.squeak, { volume: volume * 0.2, pitch: 1.2, at: this.now + 1.08 });
+  }
+  /** Somebody very small with a very small trumpet, for something very easy. */
+  fanfare(): void {
+    for (const [at, pitch] of [[0, 1], [0.15, 1], [0.3, 1], [0.45, 4 / 3], [0.78, 1.122], [0.93, 1.5]] as const) this.playToy(this.toys.toot, { volume: 0.3, pitch, at: this.now + at });
+  }
   /** The wagon comes down on its axle. */
   thump(volume = 1): void {
     this.playToy(this.toys.felt, { volume: 0.9 * volume, pitch: 0.62 });

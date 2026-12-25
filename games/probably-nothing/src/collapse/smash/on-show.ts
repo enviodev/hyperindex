@@ -31,15 +31,15 @@ const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Par
 };
 /** Where each is looked at, from the wagon, and how high the driver looks. */
 const STANDS: Readonly<Record<GiantPart, Place & { eyesAt: number }>> = {
-  leg: { x: 0.2, y: 0, z: 7.4, eyesAt: 1.9 },
-  hand: { x: 0, y: 1.6, z: 6.2, eyesAt: 1.6 },
-  otherHand: { x: 0, y: 1.6, z: 6.2, eyesAt: 1.6 },
+  leg: { x: 0.2, y: 0, z: 7.6, eyesAt: 1.7 },
+  hand: { x: 0, y: 1.3, z: 5.4, eyesAt: 1.5 },
+  otherHand: { x: 0, y: 1.3, z: 5.4, eyesAt: 1.5 },
   finger: { x: 0, y: 1.8, z: 4.4, eyesAt: 1.7 },
-  pigeon: { x: 0, y: 0, z: 5.6, eyesAt: 1.6 },
+  pigeon: { x: 0, y: 0.2, z: 4.6, eyesAt: 1.6 },
   ball: { x: 0, y: 1.25, z: 4.6, eyesAt: 1.4 },
   magnet: { x: 0, y: 1, z: 4.8, eyesAt: 1.8 },
   scoop: { x: 0, y: 2.1, z: 5, eyesAt: 2 },
-  lid: { x: 0, y: 1.2, z: 6, eyesAt: 1.3 },
+  lid: { x: 0, y: 0.5, z: 5.4, eyesAt: 1 },
 };
 /** The hall is taken from this ride, and the wagon stands in the fourth. */
 const HALL = { ride: "kitties", style: "wool", blocks: 8, wagonZ: -3 * HALL_LENGTH - 2 } as const;

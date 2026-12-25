@@ -1,93 +1,83 @@
 import type { RideId } from "../together/lamp-list.ts";
+import { OFFICIAL } from "./official.ts";
+import type { Plaything } from "./plaything.ts";
 
-// Everything the child lost along the line, and every word about it. The scripts read this list without a page, so nothing here may load a picture or a shape.
+// Everything the child left lying about, and every word about it. The scripts read this list without a page, so nothing here may load a picture or a shape.
 
-/** Also its address, so it is never used again for something else. */
-export type ToyId = "sock" | "fox" | "safe" | "horse" | "shoes" | "glasses" | "wool" | "scout" | "mug" | "nobody" | "cube" | "drive" | "cap";
+export type ToyId = "sock" | "fox" | "safe" | "horse" | "shoes" | "glasses" | "wool" | "scout" | "mug" | "nobody" | "drive" | "keeper" | "aeroplane" | "cube" | "cap";
 
-export interface Toy {
-  id: ToyId;
-  name: string;
+export interface Toy extends Plaything<ToyId> {
   /** Halls are counted from the first. In the room it turns up after that ride. */
-  at: { ride: RideId; hall: number; on: "floor" | "nail" | "shelf" | "crate" } | { room: "door" | "cushion" | "rug" | "television"; after: RideId };
+  at: { ride: RideId; hall: number; on: "floor" | "nail" | "shelf" | "crate" } | { room: "door" | "cushion" | "rug" | "television" | "chest" | "ceiling"; after: RideId };
   weight: "light" | "heavy";
   /** `faces` is the way the secret looks, one long, from the middle of a toy that faces +z. `says` is for whoever cannot see it. */
   secret: { faces: readonly [x: number, y: number, z: number]; says: string };
-  /** `drawing` says what to draw, and is read to whoever cannot see it. */
-  card: { title: string; story: string; really: string; drawing: string };
-  /** What goes with the link when somebody shows it. */
-  share: string;
-  isMask?: true;
-  nod: {
-    to: string;
-    kind: "nobody" | "company" | "person";
-    sources: readonly string[];
-    /** The day the sources were last read. */
-    checked: string;
-    /** Who said yes and when, or why nobody has to be asked. Null while a yes is missing. */
-    yes: string | null;
-  };
-  /** Off, it is gone from the ride, the shelf, the pages and the count. */
-  isOn: boolean;
 }
 
-/** True tells the sock's other story, without the person. Two objects would then name one shop, so the horse stops naming it. */
+/** The dressing-up corner: a mirror, and a hook for each of `MASKS`. */
+export const MASK_STOP = { ride: "jpegs", hall: 24 } as const;
+
+/** True tells the sock's other story, without the person. */
 const SOCK_STANDS_IN = false;
 const CHECKED = "2026-12-25";
 
-const SOCK = { id: "sock", at: { ride: "genesis", hall: 12, on: "floor" }, weight: "light", isOn: true } as const;
 const HIS_SOCK: Toy = {
-  ...SOCK,
+  id: "sock",
   name: "the sock with the hole",
-  secret: { faces: [0, 0, -1], says: "Your finger comes out of the hole and waves. A second sock is folded in the top. Its tag says: the same one again." },
+  at: { ride: "genesis", hall: 12, on: "floor" },
+  weight: "light",
+  looks: "A fat grey sock with a red heel, stood up as if a foot were in it. Two button eyes, a stitched smile, and a big round hole in the toe.",
+  trick: "A finger comes out of the hole and waves.",
+  secret: { faces: [0, 0, -1], says: "A second sock is folded in the top. Its tag says: the same one again." },
   card: {
     title: "This sock is finished.",
     story: "Somebody wrote a whole page about packing socks. He said buy lots of the same one, then a hole doesn't matter. This one got a hole. He was right. It doesn't matter.",
     really: "In 2022 one of the inventors of Ethereum wrote a packing guide, with a whole part about socks. In January 2026 he went to a conference with a hole in one.",
     drawing: "A fat grey sock with a red heel, standing up by itself. A finger waves out of a hole in its toe. Beside it is a hill of socks that are all the same.",
   },
-  share: "I found a sock with a hole in it. There's a whole plan behind it.",
+  share: [
+    "I found a sock with a hole in it. There's a whole plan behind it.",
+    "This sock has a hole. It doesn't matter. Somebody worked it out.",
+    "A sock waved at me. With a finger. It was my finger.",
+    "I found one sock. Folded in it was the same one again.",
+  ],
   nod: {
-    to: "Vitalik Buterin",
     kind: "person",
+    to: "Vitalik Buterin",
     sources: ["https://vitalik.eth.limo/general/2022/06/20/backpack.html", "https://www.tribuneindia.com/news/trending/why-did-this-millionaires-sock-draw-more-attention-than-billion-dollar-crypto-conversations-in-thailand/"],
     checked: CHECKED,
     yes: null,
   },
+  isOn: true,
 };
 const SOCK_WITH_A_SLOT: Toy = {
-  ...SOCK,
+  id: "sock",
   name: "the sock with the slot",
-  secret: { faces: [0, 0, -1], says: "The hole in the toe is a slot for coins. A tag in the top says: one of a pair." },
+  at: { ride: "genesis", hall: 12, on: "floor" },
+  weight: "light",
+  looks: "A fat grey sock with a red heel, stood up as if a foot were in it. Two button eyes, and in the toe a slot for coins, like a mouth.",
+  trick: "It swallows a button and hiccups.",
+  secret: { faces: [0, 0, -1], says: "A tag in the top says: one of a pair." },
   card: {
     title: "One of a pair.",
     story: "You could send for these socks with a coin. Then the coin was gone and you had socks. This is one. I don't know who has the other one.",
-    really: "In 2019 Uniswap made 500 coins. Each could be swapped for one real pair of socks, and then the coin was destroyed.",
-    drawing: "One fat grey sock with a red heel and a slot in its toe. A coin is halfway in. Beside it is the dotted shape of another sock, and a question mark.",
+    really: "In 2019 a place for swapping coins made 500 special ones. Each could be swapped for one real pair of socks, and then the coin was destroyed.",
+    drawing: "One fat grey sock with a red heel and a slot in its toe. A button is halfway in. Beside it is the dotted shape of another sock, and a question mark.",
   },
-  share: "I found one sock. It has a slot for coins.",
-  nod: { to: "Uniswap", kind: "company", sources: ["https://defiprime.com/unisocks-explained"], checked: CHECKED, yes: null },
-};
-
-const HORSE: Toy = {
-  id: "horse",
-  name: "the nearly unicorn",
-  at: { ride: "defi", hall: 7, on: "crate" },
-  weight: "light",
-  secret: { faces: [0, 0, -1], says: "On this side there is no wing. There is a dotted line, and: wing goes here." },
-  card: {
-    title: "It couldn't decide.",
-    story: "It was going to be a unicorn and a horse with wings at the same time. They finished one wing. Then somebody thought of a better name, and it was too late.",
-    really: "Uniswap was first going to have another name, half unicorn and half Pegasus. Somebody said it sounded more like a Uniswap. It opened on 2 November 2018.",
-    drawing: "A brown sock horse with button eyes, a carrot tied on for a horn, and one cardboard wing. It is trying to fly, and goes round in a circle.",
+  share: [
+    "I found one sock. It has a slot for coins.",
+    "This sock eats buttons. Then it hiccups.",
+    "One of a pair, it says. If you have the other one, say so.",
+    "I put a button in a sock and it said hic.",
+  ],
+  nod: {
+    kind: "nobody",
+    to: "nobody, on purpose",
+    sources: ["https://defiprime.com/unisocks-explained"],
+    checked: CHECKED,
+    yes: "No person and no shop is named.",
   },
-  share: "This was nearly a unicorn. They ran out of wing.",
-  nod: { to: "Uniswap", kind: "company", sources: ["https://blog.uniswap.org/uniswap-history"], checked: CHECKED, yes: null },
   isOn: true,
-};
-const HORSE_WITHOUT_A_NAME: Toy = {
-  ...HORSE,
-  card: { ...HORSE.card, really: "A place for swapping coins was first going to have another name, half unicorn and half Pegasus. Somebody thought of a better one. It opened on 2 November 2018." },
 };
 
 /** In the order of the line, and then those in the room. */
@@ -98,16 +88,29 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the fox who asks",
     at: { ride: "dao", hall: 8, on: "nail" },
     weight: "light",
+    looks: "A mask. A fat round fox on a paper plate, brown and cream, with cotton wool cheeks and one ear higher than the other. It always looks a bit unsure.",
+    trick: "For a few seconds everything you look at asks: sure?",
     secret: { faces: [0, 0, -1], says: "Inside, where your face goes, it says: me, crossed out. Fox, crossed out. Me." },
     card: {
       title: "Are you sure?",
       story: "I put it on and everything asked me, are you sure? The lamp asked. The duck asked. So I took it off. I wasn't sure.",
       really: "MetaMask, a wallet from 2016, has a fox because foxes are clever and live by themselves. The mask is about identity: one person can have many.",
-      drawing: "Somebody small in a round paper plate fox mask, brown and cream, one ear higher than the other. A lamp, a duck and a chair all ask: sure?",
+      drawing: "Somebody small in a round paper plate fox mask, brown and cream, one ear higher than the other. A duck wears the same one. The lamp, the chair and the duck all ask: sure?",
     },
-    share: "I put on a paper fox and now everything asks if I'm sure.",
-    isMask: true,
-    nod: { to: "MetaMask", kind: "company", sources: ["https://metamask.com/news/how-did-metamask-come-to-life-the-origin-story-revealed"], checked: CHECKED, yes: null },
+    share: [
+      "I put on a paper fox and now everything asks if I'm sure.",
+      "I'm a fox now. I think. The lamp says, are you sure?",
+      "The duck and I are both foxes. Neither of us is sure.",
+      "Are you sure, said the chair. I wasn't.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.metamask,
+      isTagged: true,
+      sources: ["https://metamask.com/news/how-did-metamask-come-to-life-the-origin-story-revealed"],
+      checked: CHECKED,
+      yes: null,
+    },
     isOn: true,
   },
   {
@@ -115,23 +118,68 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the biscuit safe",
     at: { ride: "kitties", hall: 19, on: "floor" },
     weight: "light",
-    secret: { faces: [0, 0, -1], says: "On the back it says: keys: me, my sister, the duck. Any two. Something rattles. It's biscuits." },
+    looks: "A fat cardboard safe the size of a lunchbox, on four stubby feet. Its three keyholes, red, yellow and blue, are two eyes and a surprised mouth. A cat sleeps on top.",
+    trick: "Shake it: biscuits rattle, and it holds its tummy.",
+    secret: { faces: [0, 0, -1], says: "On the back it says: keys: me, my sister, the duck. Any two." },
     card: {
       title: "The duck says no.",
       story: "You need two people to open it. Me and my sister, or me and the duck. My sister's asleep. The duck says no. So there are still biscuits in it.",
       really: "In 2017 the people at Gnosis needed a place for coins that one person alone couldn't open, so one of them wrote it. Safe grew out of that a year later.",
       drawing: "A cardboard safe with an enormous door and three keyholes in three colours. Somebody small holds up one key. A duck stands beside it with another key, looking the other way.",
     },
-    share: "There are biscuits in this safe. The duck won't sign.",
-    nod: { to: "Safe", kind: "company", sources: ["https://safefoundation.org/blog/history-of-safe"], checked: CHECKED, yes: null },
+    share: [
+      "There are biscuits in this safe. The duck won't sign.",
+      "It takes two to open the biscuits. I've got me and a duck.",
+      "I shook a safe. It's full of biscuits. It's staying full.",
+      "My sister's asleep and the duck says no. So, no biscuits.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.safe,
+      isTagged: true,
+      sources: ["https://safefoundation.org/blog/history-of-safe"],
+      checked: CHECKED,
+      yes: null,
+    },
     isOn: true,
   },
-  isSockStandingIn ? HORSE_WITHOUT_A_NAME : HORSE,
+  {
+    id: "horse",
+    name: "the pony with one wing",
+    at: { ride: "defi", hall: 7, on: "crate" },
+    weight: "light",
+    looks: "A small fat pony like a potato, in oatmeal felt with brown stitches, seen from her side. Four stumpy legs of different lengths, two odd button eyes, freckles. An enormous mane in rust, mustard and sea green wool, a cardboard horn stuck on with parcel tape, one cardboard wing, and a bathroom comb with two teeth gone.",
+    trick: "Comb her. Every stroke drops something out of the mane: a carrot, a train ticket, the duck. Then she blows the hair out of her eyes and sees you.",
+    secret: { faces: [0, 0, -1], says: "On this side there is no wing. There is a dotted line, and: wing goes here." },
+    card: {
+      title: "It couldn't decide.",
+      story: "She was going to be a unicorn and a horse with wings, both. They finished one wing. Then somebody thought of a better name. So now she's mostly hair. I comb her on Sundays.",
+      really: "Uniswap was first going to have another name, half unicorn and half Pegasus. Somebody said it sounded more like a Uniswap. It opened on 2 November 2018.",
+      drawing: "A fat oatmeal pony, nearly all of her hair, with a cardboard horn and one wing. She tries to fly and goes round in a circle. A duck falls out of her mane.",
+    },
+    share: [
+      "I combed a pony and a duck fell out.",
+      "She was nearly a unicorn. They ran out of wing.",
+      "This pony is mostly hair. There's a train ticket in it.",
+      "I comb her on Sundays. She has one wing and she's fine.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.uniswap,
+      isTagged: true,
+      sources: ["https://blog.uniswap.org/uniswap-history", "https://patents.google.com/patent/USD269986S/en"],
+      checked: CHECKED,
+      yes: null,
+    },
+    isOn: true,
+  },
   {
     id: "shoes",
     name: "the shoes that had a baby",
-    at: { ride: "jpegs", hall: 23, on: "floor" },
+    at: { ...MASK_STOP, on: "floor" },
     weight: "light",
+    looks: "Two enormous soft left shoes, one orange, one teal, each with button eyes over its laces. One lace is undone. No stripe, no tick, no shape that anybody knows.",
+    trick: "They squeak, one after the other. Then something very small squeaks back.",
     secret: { faces: [0, 0, -1], says: "A very small left shoe looks out of the big one, half orange and half teal. Its sole says: never been outside." },
     card: {
       title: "They had a baby.",
@@ -139,8 +187,19 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "In 2019 a very big shoe company got a patent for shoes that live on a blockchain. It says two of them can have a baby shoe.",
       drawing: "Two enormous left shoes, one orange and one teal, look proudly at a tiny left shoe between them that is half of each.",
     },
-    share: "I had two left shoes. Now I've got three.",
-    nod: { to: "nobody, on purpose", kind: "nobody", sources: ["https://patents.google.com/patent/US10505726B1/en"], checked: CHECKED, yes: "Nobody is named, and it is only a patent." },
+    share: [
+      "I had two left shoes. Now I've got three.",
+      "My shoes had a baby. It's a left one.",
+      "These shoes have never been outside. They had a baby anyway.",
+      "Three left shoes. I don't know who to tell, so I'm telling you.",
+    ],
+    nod: {
+      kind: "nobody",
+      to: "nobody, on purpose",
+      sources: ["https://patents.google.com/patent/US10505726B1/en"],
+      checked: CHECKED,
+      yes: "Nobody is named, and it is only a patent.",
+    },
     isOn: true,
   },
   {
@@ -148,6 +207,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the everybody glasses",
     at: { ride: "merge", hall: 9, on: "shelf" },
     weight: "light",
+    looks: "A mask. Big square red cardboard glasses with fat soft edges, on the nose of a sleeping toy miner.",
+    trick: "For a moment the hall goes to big squares, and then round again.",
     secret: { faces: [0.8, 0, -0.6], says: "Inside the arm it says: belongs to: everybody." },
     card: {
       title: "These are yours.",
@@ -155,9 +216,20 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "The square glasses come from Nouns. Its pictures are given to the public, so anybody may use them for anything.",
       drawing: "A cat, a duck, a house and the moon, all in big square red glasses. Only the cat is cross about it.",
     },
-    share: "These glasses belong to everybody. They look good on the duck.",
-    isMask: true,
-    nod: { to: "Nouns", kind: "company", sources: ["https://opensea.io/blog/articles/nouns", "https://decrypt.co/113076/what-are-nouns-the-nft-dao-building-open-source-ip?amp=1"], checked: CHECKED, yes: "Given to the public (CC0), so nobody has to be asked." },
+    share: [
+      "These glasses belong to everybody. They look good on the duck.",
+      "I found your glasses. They're everybody's, so they're yours.",
+      "I put square glasses on the cat. The cat minded.",
+      "Everything's a bit square today. I like it.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.nouns,
+      isTagged: true,
+      sources: ["https://opensea.io/blog/articles/nouns", "https://decrypt.co/113076/what-are-nouns-the-nft-dao-building-open-source-ip?amp=1", "https://nouns.world/"],
+      checked: CHECKED,
+      yes: "Given to the public (CC0), so nobody has to be asked.",
+    },
     isOn: true,
   },
   {
@@ -165,6 +237,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the ball nobody can guess",
     at: { ride: "letters", hall: 6, on: "floor" },
     weight: "light",
+    looks: "A fat ball of orange wool with cat hair on it, two sleepy button eyes and a tiny lamp inside. One loose end is its tail.",
+    trick: "It rolls once round itself, and another number looks out.",
     secret: { faces: [0, 0, -1], says: "Between the threads is a little window with a number in it. Every turn makes a new one." },
     card: {
       title: "Nobody can guess a cat.",
@@ -172,8 +246,20 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "In 2023 Ethereum collected 141,416 bits of luck for one secret. Some came from cats playing with a knitted ball.",
       drawing: "A cat, very pleased with itself, in a huge tangle of orange wool. Numbers fall out of the wool in every direction.",
     },
-    share: "They needed a secret number. They asked a cat.",
-    nod: { to: "the Ethereum Foundation", kind: "company", sources: ["https://blog.ethereum.org/2023/08/02/kzg-special-contributions", "https://blog.ethereum.org/en/2024/01/23/kzg-wrap"], checked: CHECKED, yes: "Only what they published themselves, about Ethereum and not about them." },
+    share: [
+      "They needed a secret number. They asked a cat.",
+      "Nobody can guess a cat. That's the whole idea.",
+      "I turned a ball of wool and it told me a number. Then another one.",
+      "A cat helped with the sums. Nobody knows how. That's why.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.ethereumFoundation,
+      isTagged: true,
+      sources: ["https://blog.ethereum.org/2023/08/02/kzg-special-contributions", "https://blog.ethereum.org/en/2024/01/23/kzg-wrap"],
+      checked: CHECKED,
+      yes: "Only what they published themselves, about Ethereum and not about them.",
+    },
     isOn: true,
   },
   {
@@ -181,6 +267,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the scout who is a chair",
     at: { ride: "head", hall: 5, on: "shelf" },
     weight: "light",
+    looks: "A round felt capybara like a loaf of bread, with small calm eyes, a scout's hat and a red scarf. Nothing has ever surprised it.",
+    trick: "Press its nose: it breathes out, very slowly.",
     secret: { faces: [0, 0.6, -0.8], says: "A duckling sits on its back, with a ticket: seat taken." },
     card: {
       title: "I call it Chair.",
@@ -188,8 +276,20 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "Blockscout lets anybody look up what happened on a blockchain. Its scout is a capybara. In 2024 they asked people to help choose its name.",
       drawing: "A round brown capybara in a scout's hat and scarf, perfectly calm. A duckling, a cat and a hamster are all sitting on it.",
     },
-    share: "This is a scout. Other animals use it as a chair.",
-    nod: { to: "Blockscout", kind: "company", sources: ["https://www.blog.blockscout.com/legend-blockscout-capybara-nft-badges/"], checked: CHECKED, yes: null },
+    share: [
+      "This is a scout. Other animals use it as a chair.",
+      "I found somebody who is never in a hurry. There's a duckling on it.",
+      "It looks at everything and tells you what it saw. It's also a chair.",
+      "I pressed its nose. It breathed out. I feel better.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.blockscout,
+      isTagged: true,
+      sources: ["https://www.blog.blockscout.com/legend-blockscout-capybara-nft-badges/"],
+      checked: CHECKED,
+      yes: null,
+    },
     isOn: true,
   },
   {
@@ -197,6 +297,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the good morning mug",
     at: { ride: "morning", hall: 7, on: "shelf" },
     weight: "light",
+    looks: "A thick round yellow mug, still warm, with rosy cheeks and two eyes that are just waking up. In crayon: gm.",
+    trick: "It yawns, and the steam makes a small sun.",
     secret: { faces: [0, 0, -1], says: "The other side says gn. A duck is painted on the bottom, inside." },
     card: {
       title: "You say it back.",
@@ -204,8 +306,19 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "People who like crypto say gm to each other. It means good morning, and they say it all day.",
       drawing: "Somebody small in pyjamas holds up a thick yellow mug that says gm. The stove, the sun and a duck all say gm.",
     },
-    share: "gm",
-    nod: { to: "everybody", kind: "nobody", sources: ["https://ledger.com/academy/glossary/gm", "https://changehero.io/blog/gm-in-crypto-meaning/"], checked: CHECKED, yes: "It's a greeting." },
+    share: [
+      "gm",
+      "I said gm to a mug. It yawned.",
+      "gm to you and to the stove.",
+      "The other side of my mug says gn. This side says gm.",
+    ],
+    nod: {
+      kind: "nobody",
+      to: "everybody",
+      sources: ["https://ledger.com/academy/glossary/gm", "https://changehero.io/blog/gm-in-crypto-meaning/"],
+      checked: CHECKED,
+      yes: "It's a greeting.",
+    },
     isOn: true,
   },
   {
@@ -213,6 +326,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the nobody mask",
     at: { room: "door", after: "genesis" },
     weight: "light",
+    looks: "A mask. A soft brown paper bag with two eyeholes that sit a bit crooked, and nothing else. It looks friendly all the same.",
+    trick: "The duck looks everywhere for you, also under the wagon.",
     secret: { faces: [0, 0, -1], says: "Inside is a name tape. It says name, and then there is only a line." },
     card: {
       title: "This one is nobody.",
@@ -220,9 +335,19 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "Bitcoin was made by somebody who used the name Satoshi Nakamoto and left the project in late 2010. Many people have been guessed. None of them is proved.",
       drawing: "A brown paper bag with two eyeholes, waving goodbye. Behind it stands a long row of people and a duck, all in the same paper bag.",
     },
-    share: "I'm wearing a paper bag. It says I'm nobody.",
-    isMask: true,
-    nod: { to: "Satoshi Nakamoto, a pen name", kind: "nobody", sources: ["https://bitcoin.org/en/faq", "https://cointelegraph.com/news/satoshi-nakamoto-final-email-revisited-after-13-years"], checked: CHECKED, yes: "Nobody knows who to ask, and no name is hinted at." },
+    share: [
+      "I'm wearing a paper bag. It says I'm nobody.",
+      "Nobody was here. It was me, in a bag.",
+      "The duck can't find me. I'm in the bag.",
+      "Who made this? Nobody did. He's nice.",
+    ],
+    nod: {
+      kind: "nobody",
+      to: "Satoshi Nakamoto, a pen name",
+      sources: ["https://bitcoin.org/en/faq", "https://cointelegraph.com/news/satoshi-nakamoto-final-email-revisited-after-13-years"],
+      checked: CHECKED,
+      yes: "Nobody knows who to ask, and no name is hinted at.",
+    },
     isOn: true,
   },
   {
@@ -230,6 +355,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the thing not to throw away",
     at: { room: "cushion", after: "dao" },
     weight: "light",
+    looks: "A small box wound in so much brown tape that it is nearly a ball, with two eyes peeping out of the tape. Do not throw away, it says, on every side.",
+    trick: "It hums a bit of its song through the tape.",
     secret: { faces: [0, -1, 0], says: "Through the one gap in the tape it says: there's another one at Grandma's." },
     card: {
       title: "DO NOT THROW AWAY.",
@@ -237,8 +364,79 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "Bitcoin's own website says to keep copies of your wallet in more than one place.",
       drawing: "A small box wound in so much tape that it is nearly a ball, on a cushion like a king. All over it is written: do not throw away. A note comes out of it, singing.",
     },
-    share: "It says DO NOT THROW AWAY ten times. So I didn't.",
-    nod: { to: "nobody", kind: "nobody", sources: ["https://bitcoin.org/en/secure-your-wallet"], checked: CHECKED, yes: "Nobody is meant." },
+    share: [
+      "It says DO NOT THROW AWAY ten times. So I didn't.",
+      "I found a ball of tape. It hums.",
+      "There's a song in here somewhere, under the tape.",
+      "I kept it. There's another one at Grandma's, it says.",
+    ],
+    nod: {
+      kind: "nobody",
+      to: "nobody",
+      sources: ["https://bitcoin.org/en/secure-your-wallet"],
+      checked: CHECKED,
+      yes: "Nobody is meant.",
+    },
+    isOn: true,
+  },
+  {
+    id: "keeper",
+    name: "the secret keeper",
+    at: { room: "chest", after: "kitties" },
+    weight: "light",
+    looks: "A chubby pebble as big as a bun, in soft blue. A small screen is its face, two round ears are its two buttons, it has the legs of a hippo, and on its back is a pocket with a zip.",
+    trick: "Squeeze both ears: it nods, and the test begins.",
+    secret: { faces: [0, 0, -1], says: "In the zip pocket is a folded paper. It says: not in here either." },
+    card: {
+      title: "Not even him.",
+      story: "This is my secret keeper. A telephone asked for my secret, and a window did. I said no, no. Then I told him he could know. He put his paws over his ears.",
+      really: "Ledger makes small boxes that keep the keys to coins. Nobody honest asks for your secret words. Keep them on paper, in two places. This toy never needs your words. Nor does anybody.",
+      drawing: "A chubby blue pebble with its paws over its ears. A telephone, which is a banana, and a cardboard window both lean in and ask. A duck wears a folded paper as a hat.",
+    },
+    share: [
+      "A telephone asked for my secret words. I hung up. It was a banana.",
+      "I have a secret keeper. He doesn't want to know.",
+      "A window told me to type my secret. I shut the window.",
+      "I told him he could know. He put his paws over his ears.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.ledger,
+      isTagged: true,
+      sources: ["https://www.ledger.com/ongoing-phishing-campaigns", "https://www.ledger.com/academy/glossary/recovery-sheet"],
+      checked: CHECKED,
+      yes: null,
+    },
+    isOn: true,
+  },
+  {
+    id: "aeroplane",
+    name: "the aeroplane with pedals",
+    at: { room: "ceiling", after: "defi" },
+    weight: "light",
+    looks: "A fat tin aeroplane with a sleepy smile and stubby cardboard wings, on a string. A wooden spoon is its propeller. It has bicycle pedals, a bell, and the duck in goggles in the seat. On its side: ero, and the A hangs from the tail.",
+    trick: "Pedal: the spoon goes round, it rises a hand's width, rings its bell, and comes down.",
+    secret: { faces: [0, -1, 0], says: "Underneath are two bicycle wheels. They still have their number on: 2." },
+    card: {
+      title: "It goes up a bit.",
+      story: "One was for bicycles that go round and round. One was for aeroplanes. They wanted to be one thing. So now you have to pedal it. It goes up a bit.",
+      really: "A velodrome is a track for bicycles, an aerodrome a small airfield. Velodrome and Aerodrome were two places for swapping coins. In October 2026 they became one, called Aero.",
+      drawing: "A fat aeroplane with pedals and a wooden spoon in front, one hand above the grass. A duck in goggles pedals as hard as it can. Two bicycles wave.",
+    },
+    share: [
+      "I found an aeroplane with pedals. It goes up a bit.",
+      "The duck flew today. As high as a hand.",
+      "It's half bicycle, half aeroplane, and it has a bell.",
+      "You have to pedal it. It's worth it. You go up a bit.",
+    ],
+    nod: {
+      kind: "company",
+      official: OFFICIAL.aero,
+      isTagged: true,
+      sources: ["https://aero.xyz/articles/aero-launches-today/", "https://aero.xyz/aero-upgrade/", "https://dromos.xyz"],
+      checked: CHECKED,
+      yes: null,
+    },
     isOn: true,
   },
   {
@@ -246,6 +444,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the thing you can't lift",
     at: { room: "rug", after: "jpegs" },
     weight: "heavy",
+    looks: "A tiny grey cube with soft corners and two very small eyes, quite content, in a deep dent.",
+    trick: "It doesn't move. Everything round it hops.",
     secret: { faces: [0, -1, 0], says: "Underneath is a mitten, squashed flat, and in crayon: probably nothing." },
     card: {
       title: "It's very small.",
@@ -253,8 +453,19 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "In October 2021 somebody joked that crypto people had caused a shortage of tungsten, a very heavy metal, and wrote \"probably nothing\". One shop's cube sales rose over 300 percent in a week.",
       drawing: "A tiny grey cube in a very deep dent. Somebody small pulls at it with both hands and a rope, and so do a duck, a cat and Mum.",
     },
-    share: "I found a very small thing and I can't lift it. Can you?",
-    nod: { to: "Neeraj Agrawal, Nic Carter and Midwest Tungsten Service", kind: "nobody", sources: ["https://www.coindesk.com/business/2021/10/15/crypto-traders-to-blame-for-300-sales-spike-at-midwest-tungsten-service"], checked: CHECKED, yes: "The card names nobody, neither the people nor the shop." },
+    share: [
+      "I found a very small thing and I can't lift it. Can you?",
+      "It's as big as a biscuit and it's winning.",
+      "There's a dent in our floor. The thing in it looks happy.",
+      "Me, a duck, a cat and Mum. It didn't move.",
+    ],
+    nod: {
+      kind: "nobody",
+      to: "Neeraj Agrawal, Nic Carter and Midwest Tungsten Service",
+      sources: ["https://www.coindesk.com/business/2021/10/15/crypto-traders-to-blame-for-300-sales-spike-at-midwest-tungsten-service"],
+      checked: CHECKED,
+      yes: "The card names nobody, neither the people nor the shop.",
+    },
     isOn: true,
   },
   {
@@ -262,6 +473,8 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
     name: "the cap that's too small",
     at: { room: "television", after: "merge" },
     weight: "light",
+    looks: "A very small white captain's cap with a gold anchor in crayon and two knitted monkey ears sewn to its sides. It sits on a lemon with a proud face. Only ever on a lemon or the duck, never on a person.",
+    trick: "The lemon salutes, and the cap slides over its eyes.",
     secret: { faces: [0, -1, 0], says: "Inside is a name tape: Morgan. Under it: not allowed to give advice." },
     card: {
       title: "It's Morgan's.",
@@ -269,10 +482,16 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
       really: "A.P. Morgan was the monkey of Float Capital, made by people who now make Envio. Float is closed. It has no coin, and there's nothing to buy.",
       drawing: "A very small captain's cap with a gold anchor and two knitted monkey ears, on a lemon. The lemon looks proud.",
     },
-    share: "I found a monkey's cap. He isn't allowed to give advice.",
+    share: [
+      "I found a monkey's cap. He isn't allowed to give advice.",
+      "This cap fits a lemon. The lemon saluted.",
+      "It's Morgan's. He's a monkey. I'm keeping it warm for him.",
+      "The best advice I ever got was from a monkey. He said nothing.",
+    ],
     nod: {
-      to: "Float Capital",
       kind: "company",
+      official: OFFICIAL.float,
+      isTagged: true,
       sources: ["https://raw.githubusercontent.com/Float-Capital/docs-hosting/HEAD/docs/branding/index.html", "https://raw.githubusercontent.com/Float-Capital/docs-hosting/HEAD/blog/intro-ap-morgan-sailing-club/index.html", "https://float.capital"],
       checked: CHECKED,
       yes: null,
@@ -283,4 +502,3 @@ export const toysWith = (isSockStandingIn: boolean): readonly Toy[] => [
 
 export const TOYS = toysWith(SOCK_STANDS_IN);
 export const toyOf = (id: ToyId): Toy => TOYS.find((toy) => toy.id === id)!;
-export const waitsForYes = ({ isOn, nod }: Toy): boolean => isOn && nod.yes === null;

@@ -4,16 +4,14 @@ import type { Line } from "./script.ts";
 import { inParts } from "./spoken-parts.ts";
 
 const PAUSE_SECONDS = 0.28;
-/** How long something stays up that nobody says out loud. */
-const NOTE_SECONDS = 2.6;
 
 interface Turn {
   line: Line;
   done: (() => void) | null;
 }
-/** What the card says now. A lamp is another player's, and has no voice. */
+/** What the card says now. */
 export interface Saying {
-  who: Speaker | "lamp";
+  who: Speaker;
   name: string;
   text: string;
 }
@@ -28,7 +26,6 @@ export class Talk {
   private readonly transcript = document.querySelector<HTMLElement>("#spoken")!;
   private readonly queue: Turn[] = [];
   private current: { turn: Turn; seconds: number; left: number; stop: () => void; parts: string[]; written: number } | null = null;
-  private noteLeft = 0;
   private starting = false;
   /** Whether nothing more belongs to what was started last. */
   private isLastOfItsLines = true;
@@ -63,12 +60,6 @@ export class Talk {
     const after = this.isLastOfItsLines ? 0 : this.queue.findIndex(({ done }) => done !== null) + 1;
     this.queue.splice(after, 0, { line, done: () => {} });
   }
-  /** A word from another player, unless somebody is speaking. */
-  note(name: string, text: string): void {
-    if (this.busy) return;
-    this.noteLeft = NOTE_SECONDS;
-    this.onSaying?.({ who: "lamp", name, text });
-  }
   /** On to the next line. */
   skip(): void {
     this.current?.stop();
@@ -82,16 +73,11 @@ export class Talk {
     this.current?.stop();
     const waiting = [...(this.current ? [this.current.turn] : []), ...this.queue.splice(0)];
     this.current = null;
-    this.noteLeft = 0;
     this.onSaying?.(null);
     for (const turn of waiting) turn.done?.();
   }
 
   update(dt: number): void {
-    if (this.noteLeft > 0) {
-      this.noteLeft -= dt;
-      if (this.noteLeft <= 0) this.onSaying?.(null);
-    }
     if (this.current) {
       this.current.left -= dt;
       if (this.current.left > 0) return this.write();
@@ -126,7 +112,6 @@ export class Talk {
       return turn.done?.();
     }
     this.starting = false;
-    this.noteLeft = 0;
     this.current = { turn, seconds: said.seconds, left: said.seconds + PAUSE_SECONDS, stop: said.stop, parts: inParts(text), written: -1 };
     this.write();
     const entry = document.createElement("p");

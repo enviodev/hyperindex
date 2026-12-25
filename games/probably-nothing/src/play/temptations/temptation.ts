@@ -109,7 +109,9 @@ export abstract class Temptation {
     // It waits for whoever is talking, until it has to be said now or never.
     if (this.hasOffered || ahead > MENTIONED.from || ahead < MENTIONED.to || (talk.busy && ahead > MENTIONED.atLast)) return;
     this.hasOffered = true;
-    void talk.say([this.lines.offer]);
+    // Before whatever else is waiting to be said, or it comes once the wagon is past.
+    if (talk.busy) talk.interject(this.lines.offer);
+    else void talk.say([this.lines.offer]);
   }
   private stir(ahead: number): void {
     if (this.hasStirred || ahead > STIRS_AT || ahead < 0) return;

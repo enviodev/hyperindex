@@ -5,7 +5,7 @@ import type { Actor } from "../../life/life.ts";
 import type { Kind } from "../../life/kinds.ts";
 import type { Ride } from "../../ride/ride.ts";
 import { otherColor, Visitors } from "../../ride/visitors.ts";
-import { BUN_IS_BACK, JOB_LINES } from "../../story/job-lines.ts";
+import { BUN_IS_BACK, JOB_LINES, YOU_HAVE_MET } from "../../story/job-lines.ts";
 import { PAGES } from "../../story/pages.ts";
 import type { Line } from "../../story/script.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
@@ -24,6 +24,8 @@ const CAME = [0, 1, 6, 40] as const;
 const CALLS = CAME.length - 1;
 /** Seconds until there is something to do: the wheel has rolled away, and then each answer has been seen. */
 const LOOKS_FOR = [2, 2.5, 2.8] as const;
+/** Seconds after the second call that somebody says who they are. */
+const FRIENDS_ARE_SEEN = 1.7;
 /** Seconds after the last call. */
 const LIFT = { bun: 1.8, speaks: 2, together: 3, on: 3.3, aside: 4.6, over: 6 } as const;
 /** Each of the halls ahead comes on this long after the one before it. */
@@ -194,6 +196,7 @@ class Whistle implements Job {
       audio.tock(i);
     }
     if (call === 1 && at(NONCE.answers + 0.2)) void talk.say([JOB_LINES[ID].said]);
+    if (call === 2 && at(FRIENDS_ARE_SEEN)) void talk.say([YOU_HAVE_MET]);
     if (call < CALLS) return;
     if (at(0.2)) {
       this.addLights(9);

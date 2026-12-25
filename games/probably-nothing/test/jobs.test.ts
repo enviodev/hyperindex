@@ -47,7 +47,7 @@ class Bench {
     const silent = new Proxy({}, { get: () => () => {} }) as GameAudio;
     this.hands = new Hands({ scene: this.scene, camera: this.camera, input: this.input, audio: silent });
     const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()) };
-    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
+    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), award: ({ can }, isHerOwn) => this.printed.push(`${isHerOwn ? "genius" : "duck"} ${can}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
     this.look();
   }
   look(): void {
@@ -172,6 +172,28 @@ test("a thing on elastic comes only so far, and goes back exactly where it was",
   bench.input.release("press");
   for (let i = 0; i < 60; i++) bench.step();
   expect({ stretched: furthest > 0.5 && furthest < 1.1, dropped, at: rounded(object.position), turn: object.quaternion.toArray() }).toEqual({ stretched: true, dropped: [null], at: [1.5, 1.2, -3], turn: [0, 0, 0, 1] });
+});
+
+test("what is there for a job goes where it goes when it is only tapped, and into a place that snaps while it is still held", () => {
+  const played = (snapsWithin: number | undefined, moves: boolean) => {
+    const bench = new Bench();
+    const object = bench.box(-0.8, 1.2, -3);
+    const { grip, dropped } = bench.carried(object, [{ ...bench.socket(0.6, 1.2, -3), ...(snapsWithin !== undefined && { snapsWithin }) }]);
+    bench.pointAt(object.position);
+    bench.input.press("press");
+    bench.step();
+    for (let i = 0; i < (moves ? 40 : 3); i++) {
+      if (moves) bench.pointAt(new THREE.Vector3(0.6, 1.2, -3));
+      bench.step();
+    }
+    const isHeld = bench.hands.held === grip;
+    bench.input.release("press");
+    for (let i = 0; i < 30; i++) bench.step();
+    return { isHeld, dropped };
+  };
+  expect({ tapped: played(undefined, false), dragged: played(undefined, true), snapped: played(0.06, true) }).toEqual({
+    tapped: { isHeld: true, dropped: ["socket 0.6"] }, dragged: { isHeld: true, dropped: ["socket 0.6"] }, snapped: { isHeld: false, dropped: ["socket 0.6"] },
+  });
 });
 
 test("two misses make every socket twice as wide, and what missed goes home", () => {
@@ -395,6 +417,27 @@ test("somebody who does it themselves gets the credit, and no hints", () => {
     quests.update(DT);
   }
   expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "Put them away."], ["gm9", "The end."]], current: null });
+});
+
+test("everybody claps before it is said what it was for, and whoever let the duck do it can see who that was", () => {
+  const played = (isPlaying: boolean) => {
+    const bench = new Bench();
+    bench.z = -13;
+    const log: string[] = [];
+    const job: Job = { ...threeThings(bench), certificate: { number: 1, can: "count to three." }, applaud: () => log.push("claps") };
+    const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [job] });
+    let clapped = 0;
+    let said = 0;
+    for (; quests.current || bench.time === 0; ) {
+      bench.step(isPlaying ? (quests.current?.step.act() ?? { do: "wait" }) : undefined);
+      quests.update(DT);
+      if (log.length && !clapped) clapped = bench.time;
+      said = bench.time;
+    }
+    return { log, printed: bench.printed.slice(-2), said: bench.said.at(-1), apart: Math.round((said - clapped) * 10) / 10 };
+  };
+  const over = { log: ["claps"], said: ["gm9", "The end."], apart: 2.7 };
+  expect({ own: played(true), duck: played(false) }).toEqual({ own: { ...over, printed: ["genius count to three.", "gone"] }, duck: { ...over, printed: ["duck count to three.", "gone"] } });
 });
 
 test("the duck hops onto what she does for somebody, and back to exactly where she sat", () => {

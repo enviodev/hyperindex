@@ -3,9 +3,8 @@ import type { RideId } from "./lamp-list.ts";
 
 /** The few things worth counting, if anybody ever counts. None of them says who. */
 export type Happening =
-  | { what: "came-in"; through: "front-door" | "lamp" | "party" | "one-ride" | "today" }
+  | { what: "came-in"; through: "front-door" | "one-ride" | "today" }
   | { what: "finished-ride"; ride: RideId }
-  | { what: "lit-lamp" }
   | { what: "kept-postcard" }
   | { what: "took-crate" }
   | { what: "got-card"; card: CardId }

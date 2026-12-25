@@ -12,7 +12,6 @@ import { DiskCache, gate } from "./gate.ts";
 import { chainHeight, readBlocks } from "./hypersync.ts";
 import { buildLevel } from "./level.ts";
 import { listTapes } from "./tapes.ts";
-import { Relay } from "./together.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST = join(ROOT, "dist");
@@ -266,8 +265,6 @@ const server = createServer((request, response) => {
 const vite = dev
   ? await (await import("vite")).createServer({ root: ROOT, server: { middlewareMode: true, hmr: { server } }, appType: "spa" })
   : null;
-
-new Relay().attachTo(server);
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   console.error(error.code === "EADDRINUSE" ? `Port ${PORT} is taken, maybe by another copy of the game. Set PORT to a free one, such as PORT=${PORT + 1}.` : error);

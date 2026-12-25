@@ -2,10 +2,9 @@ import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
 import type { Quality } from "./engine/gfx.ts";
 import { isNoticed, type Noticed } from "./story/quorum-has-read-you.ts";
+import { SAVE_KEY as KEY } from "./together/last-time.ts";
 import { RIDES } from "./together/lamp-list.ts";
 import { GOES } from "./together/todays-question.ts";
-
-const KEY = "probably-nothing-2";
 
 export interface SaveData {
   /** Chapters ridden to the end, in order. */

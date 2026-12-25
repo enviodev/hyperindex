@@ -10,10 +10,11 @@ import { PAINT, plain, Workbench } from "../world/workshop.ts";
 // act and nothing else, so it can be stopped, slowed down and played backwards.
 
 type Triple = readonly [x: number, y: number, z: number];
-const SKIN = "#f0c3a0";
+/** Skin, sock and pyjamas are those of the leg that comes through the ceiling: see `../collapse/smash/giant.ts`. Somebody may notice. */
 const COLORS = {
-  skin: SKIN, hole: "#b8352a", blush: "#ea9484", nose: "#eaa98a", hair: "#7b4527", ink: "#241512", mouth: "#7c2026", teeth: "#fff6e2", tongue: "#e8776f",
-  sock: PAINT.blue, stripe: PAINT.cream, toe: "#d9483b", cuff: PAINT.cream, button: PAINT.red, seam: "#4f83ab",
+  skin: "#fbb98c", hole: "#b8352a", blush: "#ee8470", nose: "#f29d74", hair: "#7b4527", ink: "#241512", mouth: "#7c2026", teeth: "#fff6e2", tongue: "#e8776f",
+  sock: "#4a86c5", stripe: "#f3e3c3", toe: "#d9483b", button: PAINT.red, seam: "#2c4270",
+  cloth: "#3f5c94", star: "#f4c95d", cuff: "#f3e3c3", speck: "#8fa9d6",
 } as const;
 
 // ---- How somebody holds themselves ----
@@ -72,9 +73,10 @@ const CARRIES = held(STANDS, {
   leftHand: [0.2, 1.16, 0.62], rightHand: [-0.24, 1.02, 0.6], leftPoints: [-1, 0.1, 0.25], rightPoints: [1, 0.15, 0.2], leftBack: [0.1, -0.5, 1], rightBack: [-0.1, -0.6, 1],
   leftFingers: [0.55, 0.3, 0.2], rightFingers: [0.55, 0.3, 0.2], leftElbow: [1, -0.6, -0.1], rightElbow: [-1, -0.7, -0.1],
 });
+/** One hand on a knee, and the other arm still full. */
 const BENDS = held(STANDS, {
   hips: [0.04, 0.72, -0.3], pelvis: [0.55, 0.04, 0], chest: [0.92, -0.05, 0.05], head: [0.3, 0.2, 0.02], shrug: [0.1, 0.07],
-  leftHand: [0.36, 0.72, 0.2], rightHand: [-0.35, 0.66, 0.12], leftPoints: [-0.5, -0.6, 0.6], rightPoints: [0.5, -0.6, 0.6], leftBack: [0.5, 0.7, 0.6], rightBack: [-0.5, 0.7, 0.6],
+  leftHand: [0.16, 0.74, 0.46], rightHand: [-0.35, 0.66, 0.12], leftPoints: [-1, 0.05, 0.2], rightPoints: [0.5, -0.6, 0.6], leftBack: [0.1, -0.6, 0.9], rightBack: [-0.5, 0.7, 0.6],
   leftFingers: [0.5, 0.4, 0.4], rightFingers: [0.5, 0.4, 0.4], leftElbow: [1, 0.35, -0.2], rightElbow: [-1, 0.35, -0.2],
   leftFoot: [0.34, ANKLE, 0.04], rightFoot: [-0.31, ANKLE, -0.08], leftKnee: [0.35, 0, 1], rightKnee: [-0.35, 0, 1],
   mouth: [1.05, 0.5, 1.1, 0, 0], brows: [0.8, 0.5, 0], eyes: [1.05, 1.05, 0, 0, -0.1],
@@ -89,15 +91,15 @@ const OPENS = held(STANDS, {
 /** On one knee, with something very small between finger and thumb of the right hand. */
 const KNEELS = held(STANDS, {
   hips: [0.1, 0.46, -0.2], pelvis: [0.3, 0.05, -0.1], chest: [0.62, 0.1, -0.2], head: [0.42, 0.2, -0.28],
-  leftHand: [0.42, 0.66, 0.34], rightHand: [-0.42, 0.52, 0.66], leftPoints: [-0.7, -0.4, 0.4], rightPoints: [-0.2, -0.75, 0.6], leftBack: [0.4, 0.8, 0.5], rightBack: [-0.2, 0.5, 0.8],
+  leftHand: [0.5, 0.66, 0.3], rightHand: [-0.42, 0.52, 0.66], leftPoints: [-0.7, -0.4, 0.4], rightPoints: [-0.2, -0.75, 0.6], leftBack: [0.4, 0.8, 0.5], rightBack: [-0.2, 0.5, 0.8],
   leftFingers: [0.4, 0.3, 0.3], rightFingers: [0.75, 0, 0.9], leftElbow: [1, 0.2, -0.2], rightElbow: [-1, 0.3, -0.3],
-  leftFoot: [0.36, ANKLE, 0.24], rightFoot: [-0.26, 0.19, -0.62], leftSole: [0, 0, 0.3], rightSole: [1.15, 0, -0.1], leftKnee: [0.3, 0.6, 1], rightKnee: [-0.3, -0.5, 1],
+  leftFoot: [0.36, ANKLE, 0.24], rightFoot: [-0.26, 0.47, -0.6], leftSole: [0, 0, 0.3], rightSole: [1.1, 0, -0.1], leftKnee: [0.3, 0.6, 1], rightKnee: [-0.3, -0.5, 1],
   mouth: [0.5, 0, 0.5, 0, 1], eyes: [0.85, 0.85, 0, -0.45, -0.75], brows: [0.5, 0.1, -0.4],
 });
 const HUGS = held(STANDS, {
   hips: [0, 0.84, -0.08], pelvis: [-0.12, 0, 0], chest: [-0.24, 0.05, 0], head: [0.12, -0.14, 0], shrug: [0.08, 0.06],
-  leftHand: [0.22, 1.02, 0.96], rightHand: [-0.2, 0.86, 0.94], leftPoints: [-1, -0.1, 0.1], rightPoints: [1, 0, 0.1], leftBack: [0.1, 0.1, 1], rightBack: [-0.1, -0.1, 1],
-  leftFingers: [0.25, 0.7, 0.2], rightFingers: [0.25, 0.7, 0.2], leftElbow: [1, 0, 0.3], rightElbow: [-1, -0.2, 0.3],
+  leftHand: [0.44, 1.06, 0.72], rightHand: [-0.42, 0.88, 0.72], leftPoints: [-0.45, 0.15, 1], rightPoints: [0.5, 0.1, 1], leftBack: [1, 0, 0.5], rightBack: [-1, -0.3, 0.5],
+  leftFingers: [0.28, 0.7, 0.1], rightFingers: [0.28, 0.7, 0.1], leftElbow: [1, 0, 0.3], rightElbow: [-1, -0.2, 0.3],
   leftFoot: [0.32, ANKLE, 0.04], rightFoot: [-0.3, ANKLE, 0.02], leftSole: [0, 0, 0.5], rightSole: [0, 0, -0.5],
   mouth: [0.55, 0, 0.6, 0, 1], eyes: [1, 1, 0, 0, -0.3], brows: [0.6, 0.6, -0.2],
 });
@@ -128,10 +130,10 @@ const SHOUTS = held(SITS, {
 });
 /** On their tummy, with their head towards us. */
 const LIES = held(STANDS, {
-  hips: [-0.52, 0.3, -0.62], pelvis: [1.5, 0, 0.62], chest: [0.74, 0, 0.42], head: [0.06, 0.16, 0.1], shrug: [0.12, 0.1], stretch: [0.94, 1],
-  leftHand: [0.12, 0.56, 0.26], rightHand: [-0.66, 0.5, 0.2], leftPoints: [0.3, 1, 0.05], rightPoints: [-0.35, 1, 0.05], leftBack: [0.75, 0, 0.6], rightBack: [-0.75, 0, 0.6],
+  hips: [-0.68, 0.34, -0.5], pelvis: [1.48, 0, 0.92], chest: [0.86, 0, 0.55], head: [-0.06, 0.16, 0.1], shrug: [0.12, 0.1], stretch: [0.94, 1],
+  leftHand: [0.13, 0.64, 0.32], rightHand: [-0.52, 0.62, 0.32], leftPoints: [0.35, 1, 0], rightPoints: [-0.4, 1, 0], leftBack: [0.75, 0, 0.6], rightBack: [-0.75, 0, 0.6],
   leftFingers: [0.3, 0.5, 0], rightFingers: [0.3, 0.5, 0], leftElbow: [0.7, -1, 0.5], rightElbow: [-0.7, -1, 0.5],
-  leftFoot: [-0.72, 1.06, -1.05], rightFoot: [-1.12, 0.9, -1.0], leftSole: [-2.7, 0.15, 0.5], rightSole: [-2.4, -0.1, 0.5], leftKnee: [-0.4, -1, -0.6], rightKnee: [-0.7, -1, -0.5],
+  leftFoot: [-1.12, 1.02, -0.86], rightFoot: [-1.36, 0.84, -0.62], leftSole: [3.58, 0.15, 0.85], rightSole: [3.88, -0.1, 0.85], leftKnee: [-0.7, -1, -0.5], rightKnee: [-0.9, -1, -0.4],
   mouth: [1.08, 0.5, 1.1, 0, 0], eyes: [1, 1, 0, 0, 0.12], brows: [0.8, 0.5, 0],
 });
 
@@ -170,7 +172,7 @@ function plus(pose: Pose, more: { [Name in Channel]?: readonly number[] }): Pose
 const mix = (from: Pose, to: Pose, share: number): Pose => poseFrom((channel, part) => lerp(from[channel][part]!, to[channel][part]!, share));
 /** Nobody who is alive is ever quite still. */
 const breathing = (pose: Pose, seconds: number): Pose => plus(pose, { stretch: [Math.sin(seconds * 2.3) * 0.012, 0], head: [0, Math.sin(seconds * 1.1) * 0.02, Math.sin(seconds * 0.7) * 0.03], shrug: [Math.sin(seconds * 2.3) * 0.008, Math.sin(seconds * 2.3) * 0.008] });
-/** Down and back up, more often than not twice in a while, both eyes. */
+/** Both eyes, for a fifth of a second. */
 const blinking = (pose: Pose, seconds: number): Pose => {
   const since = seconds % 3.7;
   const shut = Math.max(0, 1 - Math.abs(since - 2.9) / 0.1);
@@ -190,14 +192,14 @@ function runs(seconds: number): Pose {
   const foot = (side: 1 | -1) => {
     const phase = step + (side < 0 ? Math.PI : 0);
     const lifted = Math.max(0, Math.sin(phase));
-    return { at: there(-Math.cos(phase) * 0.42, ANKLE + lifted * 0.4, side * 0.17), sole: [lifted * 0.9 - Math.max(0, -Math.cos(phase)) * 0.45, 0, turn] as Triple };
+    return { at: there(-Math.cos(phase) * 0.5, ANKLE + lifted * 0.44, side * 0.17), sole: [lifted * 0.9 - Math.max(0, -Math.cos(phase)) * 0.45, 0, turn] as Triple };
   };
   const [left, right] = [foot(1), foot(-1)];
-  const bounce = Math.abs(Math.sin(step)) * 0.13;
-  const load = (ahead: number, up: number, side: number) => there(ahead, up + bounce * 0.7, side);
+  const bounce = Math.abs(Math.sin(step)) * 0.17;
+  const load = (ahead: number, up: number, side: number) => there(ahead + turn * 0.12, up + bounce * 0.7, side);
   const knee = there(1, 0, 0).map((value, i) => value - [x, 0, z][i]!) as unknown as Triple;
   return held(CARRIES, {
-    hips: there(0, 0.8 + bounce, 0), pelvis: [0.12, Math.sin(step) * 0.1, turn + Math.cos(step) * 0.2], chest: [-0.02, -Math.sin(step) * 0.08, turn - Math.cos(step) * 0.16], head: [0.08, Math.sin(step - 0.6) * 0.16, turn * 0.55],
+    hips: there(0, 0.8 + bounce, 0), pelvis: [0.3 * turn, Math.sin(step) * 0.1, turn + Math.cos(step) * 0.2], chest: [0.34 * turn - 0.02, -Math.sin(step) * 0.08, turn - Math.cos(step) * 0.16], head: [0.08, Math.sin(step - 0.6) * 0.16, turn * 0.55],
     leftHand: load(0.62, 1.16, 0.2), rightHand: load(0.6, 1.02, -0.24), leftPoints: [-Math.cos(turn), 0.1, Math.sin(turn)], rightPoints: [Math.cos(turn), 0.15, -Math.sin(turn)],
     leftBack: [Math.sin(turn), -0.4, Math.cos(turn)], rightBack: [Math.sin(turn), -0.5, Math.cos(turn)],
     leftElbow: [Math.cos(turn), -0.6, -Math.sin(turn)], rightElbow: [-Math.cos(turn), -0.7, Math.sin(turn)],
@@ -207,13 +209,15 @@ function runs(seconds: number): Pose {
 }
 /** Two heels, a lean the other way, and everything in their arms goes on for a while. */
 const SKIDS = held(CARRIES, {
-  hips: [0.06, 0.66, -0.16], pelvis: [-0.3, 0, 0], chest: [-0.42, 0.03, 0], head: [0.16, -0.12, 0], stretch: [0.92, 0.95],
+  hips: [0.06, 0.68, -0.14], pelvis: [-0.12, 0, 0], chest: [-0.36, 0.03, 0], head: [0.16, -0.12, 0], stretch: [0.92, 0.95],
   leftFoot: [0.26, ANKLE, 0.34], rightFoot: [-0.26, ANKLE, 0.2], leftSole: [-0.4, 0, 0.35], rightSole: [-0.3, 0, -0.3], eyes: [1.25, 1.25, 0, 0, -0.3], brows: [1.3, 1.1, 0.2],
 });
 
+const stops = along({ at: 0, pose: runs(RUN.seconds) }, { at: 0.2, pose: SKIDS }, { at: 0.72, pose: CARRIES });
+
 /** How far to their left the pigeon goes, and when each of its steps begins. */
 const WADDLE = { from: -0.62, to: 0.5, begins: 0.7, step: 0.42, steps: 5 } as const;
-const tips = along({ at: 0, pose: STANDS }, { at: 0.5, pose: KNEELS }, { at: 10, pose: KNEELS });
+const tips = along({ at: 0, pose: OPENS }, { at: 0.5, pose: KNEELS }, { at: 10, pose: KNEELS });
 function walksPigeon(seconds: number): Pose {
   const gone = clamp((seconds - WADDLE.begins) / WADDLE.step, 0, WADDLE.steps);
   const part = gone % 1;
@@ -236,7 +240,7 @@ function walksPigeon(seconds: number): Pose {
 const WINDS_UP = held(STANDS, {
   hips: [0.1, 0.8, -0.34], pelvis: [0.32, 0.12, -0.5], chest: [0.2, -0.1, 0.35], head: [0.02, -0.1, 0.05], stretch: [1.02, 1],
   leftHand: [0.72, 1.28, 0.42], rightHand: [-0.86, 1.5, -0.4], leftPoints: [0.4, 0.2, 0.8], rightPoints: [-0.8, 0.5, -0.4], leftBack: [0.5, 0.8, 0], rightBack: [0, 1, 0.2], leftFingers: [0.1, 0.9, 0], rightFingers: [0.1, 0.9, 0], leftElbow: [1, -0.4, -0.3], rightElbow: [-0.4, -1, -0.3],
-  leftFoot: [0.16, ANKLE, 0], rightFoot: [-0.4, 0.62, -0.92], leftSole: [0, 0, 0.3], rightSole: [1.3, 0, -0.3], leftKnee: [0.2, 0, 1], rightKnee: [-0.3, -0.6, 0.6],
+  leftFoot: [0.16, ANKLE, 0], rightFoot: [-0.4, 0.62, -0.92], leftSole: [0, 0, 0.3], rightSole: [1.3, 0, -0.3], leftKnee: [0.2, 0, 1], rightKnee: [-0.2, -1, 0.3],
   mouth: [0.6, 0, 0.7, 0, 1], eyes: [0.8, 0.8, 0, -0.1, -0.4], brows: [-0.3, -0.3, -0.7],
 });
 const KICKS = held(STANDS, {
@@ -250,11 +254,11 @@ const SWUNG_THROUGH = held(OPENS, {
   leftFoot: [0.2, ANKLE, 0], rightFoot: [-0.34, 0.5, 0.56], leftSole: [0, 0, 0.3], rightSole: [-0.3, 0, -0.2], eyes: [1.1, 1.1, 0, 0, 0.5],
 });
 /** Seconds into the kick at which the foot goes through the towers, and the sock goes on without it. */
-export const KICK_LANDS = 1.12;
+export const KICK_LANDS = 1.14;
 
 const CROUCHES = held(HUGS, {
   hips: [0, 0.5, -0.42], pelvis: [0.5, 0, 0], chest: [0.86, 0, 0], head: [0.46, 0.06, 0],
-  leftHand: [0.42, 0.52, 0.78], rightHand: [-0.42, 0.48, 0.78], leftPoints: [-0.3, -0.5, 0.8], rightPoints: [0.3, -0.5, 0.8], leftBack: [1, 0.2, 0], rightBack: [-1, 0.2, 0],
+  leftHand: [0.46, 0.52, 0.8], rightHand: [-0.46, 0.46, 0.8], leftPoints: [-0.3, -0.5, 0.8], rightPoints: [0.3, -0.5, 0.8], leftBack: [1, 0.2, 0], rightBack: [-1, 0.2, 0],
   leftFoot: [0.4, ANKLE, -0.06], rightFoot: [-0.38, ANKLE, -0.1], leftKnee: [0.8, 0.1, 1], rightKnee: [-0.8, 0.1, 1], leftElbow: [1, 0.3, 0], rightElbow: [-1, 0.3, 0],
 });
 const OFFERS = held(CROUCHES, {
@@ -271,8 +275,10 @@ const BUMPS = held(SITS, {
   hips: [0, 0.25, -0.3], chest: [0.24, 0, 0], head: [0.22, 0, 0], stretch: [0.8, 0.86], leftFoot: [0.5, 0.62, 0.38], rightFoot: [-0.46, 0.68, 0.4], leftHand: [0.6, 0.34, -0.12], rightHand: [-0.6, 0.34, -0.1],
   mouth: [0.8, 0.3, 0.2, 0.3, 0], eyes: [0.1, 0.1, 0, 0, 0], brows: [0.2, 0.2, 0.4],
 });
-/** Once every so often, which is as fast as laughing goes from the tummy. */
+/** Seconds from one ha to the next. */
 const HA = 0.46;
+const LAUGHS_FOR = 2.4;
+const GRINS = held(SITS, { mouth: [1.12, 0.8, 1, 0, 0] });
 function laughs(seconds: number): Pose {
   const beat = Math.abs(Math.sin((seconds / HA) * Math.PI));
   const roll = Math.sin(seconds * 1.7);
@@ -282,8 +288,8 @@ function laughs(seconds: number): Pose {
   });
 }
 const ON_ALL_FOURS = held(LIES, {
-  hips: [0, 0.62, -0.62], pelvis: [1.2, 0, 0], chest: [1.0, 0, 0], head: [0.2, 0, 0], leftHand: [0.42, 0.2, 0.42], rightHand: [-0.4, 0.2, 0.36], leftPoints: [0.1, -0.1, 1], rightPoints: [-0.1, -0.1, 1], leftBack: [0, 1, 0], rightBack: [0, 1, 0], leftFingers: [0, 0.8, 0], rightFingers: [0, 0.8, 0],
-  leftFoot: [0.24, 0.2, -1.12], rightFoot: [-0.22, 0.2, -1.12], leftSole: [1.4, 0, 0], rightSole: [1.4, 0, 0], leftKnee: [0.1, -1, 0.6], rightKnee: [-0.1, -1, 0.6],
+  hips: [0, 0.62, -0.62], pelvis: [1.2, 0, 0], chest: [1.0, 0, 0], head: [0.2, 0, 0], leftHand: [0.42, 0.16, 0.42], rightHand: [-0.4, 0.16, 0.36], leftPoints: [0.1, 0, 1], rightPoints: [-0.1, -0.1, 1], leftBack: [0, 1, 0], rightBack: [0, 1, 0], leftFingers: [0, 0.8, 0], rightFingers: [0, 0.8, 0],
+  leftFoot: [0.24, 0.52, -1.12], rightFoot: [-0.22, 0.52, -1.12], leftSole: [1.4, 0, 0], rightSole: [1.4, 0, 0], leftKnee: [0.1, -1, 0.6], rightKnee: [-0.1, -1, 0.6],
 });
 /** One foot after the other, in the air, as slowly as the clouds. */
 const dangling = (pose: Pose, seconds: number, share: number): Pose => {
@@ -291,14 +297,16 @@ const dangling = (pose: Pose, seconds: number, share: number): Pose => {
   return plus(pose, { leftFoot: [0, swing(0) * 0.1, swing(0) * 0.22], rightFoot: [0, -swing(0) * 0.1, -swing(0) * 0.22], leftSole: [swing(0.5) * 0.35, 0, 0], rightSole: [-swing(0.5) * 0.35, 0, 0], head: [0, Math.sin(seconds * 1.05) * 0.06 * share, 0] });
 };
 
-const bendsDown = along({ at: 0, pose: STANDS }, { at: 0.24, pose: held(STANDS, { hips: [0.05, 0.9, 0.02], chest: [-0.16, -0.06, 0], head: [-0.08, 0.1, 0], stretch: [1.05, 1.03], leftHand: [0.74, 1.02, 0.1], rightHand: [-0.68, 0.98, 0.1] }), through: true }, { at: 0.62, pose: plus(BENDS, { chest: [0.1, 0, 0], head: [0.14, 0, 0], hips: [0, -0.05, 0] }), through: true }, { at: 0.95, pose: BENDS });
-const throwsOpen = along({ at: 0, pose: CARRIES }, { at: 0.3, pose: held(CARRIES, { hips: [0.03, 0.7, -0.08], chest: [0.24, 0, 0], head: [0.3, 0, 0], stretch: [0.92, 0.96], leftHand: [0.14, 0.98, 0.66], rightHand: [-0.16, 0.9, 0.66], eyes: [0.2, 0.2, 1, 0, 0], shrug: [0.14, 0.14] }) }, { at: 0.56, pose: plus(OPENS, { leftHand: [0.04, 0.14, 0], rightHand: [-0.04, 0.16, 0], hips: [0, 0.07, 0], stretch: [0.06, 0.02] }), through: true }, { at: 0.95, pose: OPENS });
+const bendsDown = along({ at: 0, pose: CARRIES }, { at: 0.24, pose: held(CARRIES, { hips: [0.05, 0.9, 0.02], chest: [-0.28, 0, 0], head: [-0.04, 0, 0], stretch: [1.05, 1.03], leftHand: [0.2, 1.24, 0.6], rightHand: [-0.56, 1.0, 0.36] }), through: true }, { at: 0.62, pose: plus(BENDS, { chest: [0.1, 0, 0], head: [0.14, 0, 0], hips: [0, -0.05, 0] }), through: true }, { at: 0.95, pose: BENDS });
+const throwsOpen = along({ at: 0, pose: BENDS }, { at: 0.3, pose: held(CARRIES, { hips: [0.03, 0.7, -0.08], chest: [0.24, 0, 0], head: [0.3, 0, 0], stretch: [0.92, 0.96], leftHand: [0.14, 0.98, 0.66], rightHand: [-0.16, 0.9, 0.66], eyes: [0.2, 0.2, 1, 0, 0], shrug: [0.14, 0.14] }) }, { at: 0.56, pose: plus(OPENS, { leftHand: [0.04, 0.14, 0], rightHand: [-0.04, 0.16, 0], hips: [0, 0.07, 0], stretch: [0.06, 0.02] }), through: true }, { at: 0.95, pose: OPENS });
 const RUN_UP = held(STANDS, { hips: [0.1, 0.82, -0.62], pelvis: [0.1, 0, 0.1], chest: [0.24, 0, 0], leftHand: [0.6, 1.02, 0.12], rightHand: [-0.62, 1.1, -0.5], leftElbow: [1, -0.2, -1], rightElbow: [-1, -0.2, -1], leftFingers: [0.9, 0, 0.8], rightFingers: [0.9, 0, 0.8], leftFoot: [0.2, 0.42, -0.4], rightFoot: [-0.2, ANKLE, -0.62], leftSole: [-0.2, 0, 0.1], mouth: [0.6, 0, 0.7, 0, 1], brows: [-0.3, -0.3, -0.7] });
-const kicksHard = along({ at: 0, pose: STANDS }, { at: 0.36, pose: held(RUN_UP, { hips: [0.02, 0.76, -0.82], leftFoot: [0.2, ANKLE, -0.7], rightFoot: [-0.24, ANKLE, -0.95], chest: [0.3, 0.06, 0] }) }, { at: 0.6, pose: RUN_UP, through: true }, { at: 0.94, pose: WINDS_UP }, { at: KICK_LANDS, pose: mix(WINDS_UP, KICKS, 0.72), through: true }, { at: 1.28, pose: KICKS }, { at: 1.62, pose: SWUNG_THROUGH, through: true }, { at: 1.95, pose: OPENS });
-const putsDown = along({ at: 0, pose: HUGS }, { at: 0.7, pose: plus(HUGS, { hips: [0.05, 0.02, 0], chest: [-0.06, 0.1, 0], head: [0, -0.1, 0], leftFoot: [0, 0.1, 0.05] }) }, { at: 1.7, pose: CROUCHES }, { at: 2.1, pose: CROUCHES }, { at: 2.7, pose: OFFERS });
+/** The foot goes round below the hip, and only just over the floor. */
+const SWINGS_LOW = held(mix(WINDS_UP, KICKS, 0.4), { rightFoot: [-0.26, 0.26, 0.02], rightSole: [0.25, 0, -0.1], rightKnee: [-0.1, 0, 1] });
+const kicksHard = along({ at: 0, pose: walksPigeon(WADDLE.begins + WADDLE.step * WADDLE.steps) }, { at: 0.36, pose: held(RUN_UP, { hips: [0.02, 0.76, -0.82], leftFoot: [0.2, ANKLE, -0.7], rightFoot: [-0.24, ANKLE, -0.95], chest: [0.3, 0.06, 0] }) }, { at: 0.6, pose: RUN_UP, through: true }, { at: 0.9, pose: WINDS_UP }, { at: 1.03, pose: SWINGS_LOW, through: true }, { at: KICK_LANDS, pose: held(mix(WINDS_UP, KICKS, 0.72), { rightFoot: [-0.2, 0.72, 0.74], rightKnee: [-0.1, 0.5, 0.9] }), through: true }, { at: 1.28, pose: KICKS }, { at: 1.62, pose: SWUNG_THROUGH, through: true }, { at: 1.95, pose: OPENS });
+const putsDown = along({ at: 0, pose: OPENS }, { at: 0.5, pose: HUGS }, { at: 1.2, pose: plus(HUGS, { hips: [0.05, 0.02, 0], chest: [-0.06, 0.1, 0], head: [0, -0.1, 0], leftFoot: [0, 0.1, 0.05] }) }, { at: 2.2, pose: CROUCHES }, { at: 2.6, pose: CROUCHES }, { at: 3.2, pose: OFFERS });
 const sitsDown = along({ at: 0, pose: HOLDS_BREATH }, { at: 0.2, pose: FALLS_BACK, through: true }, { at: 0.42, pose: BUMPS }, { at: 0.68, pose: plus(SITS, { hips: [0, 0.07, 0], stretch: [0.05, 0.04], leftFoot: [0, 0.06, 0] }), through: true }, { at: 1, pose: SITS });
-const callsOut = along({ at: 0, pose: LAUGHS }, { at: 0.26, pose: held(SITS, { chest: [0.3, 0, 0], head: [0.28, 0, 0], stretch: [0.88, 0.94], leftHand: [0.5, 0.72, 0.22], rightHand: [-0.5, 0.7, 0.22], leftFingers: [1, 0, 1], rightFingers: [1, 0, 1], eyes: [0, 0, 1, 0, 0], mouth: [0.8, 0.1, 1, 0, 0] }) }, { at: 0.48, pose: plus(SHOUTS, { stretch: [0.06, 0.03], hips: [0, 0.08, 0], leftHand: [0, 0.1, 0], rightHand: [0, 0.1, 0] }), through: true }, { at: 0.8, pose: SHOUTS }, { at: 1.3, pose: SHOUTS }, { at: 1.8, pose: held(SITS, { mouth: [1.12, 0.8, 1, 0, 0] }) });
-const liesDown = along({ at: 0, pose: SITS }, { at: 0.6, pose: ON_ALL_FOURS, through: true }, { at: 1.15, pose: plus(LIES, { hips: [0, -0.05, 0], chest: [0.12, 0, 0], head: [0.16, 0, 0], stretch: [0, -0.06] }), through: true }, { at: 1.5, pose: LIES });
+const callsOut = along({ at: 0, pose: laughs(LAUGHS_FOR) }, { at: 0.26, pose: held(SITS, { chest: [0.3, 0, 0], head: [0.28, 0, 0], stretch: [0.88, 0.94], leftHand: [0.5, 0.72, 0.22], rightHand: [-0.5, 0.7, 0.22], leftFingers: [1, 0, 1], rightFingers: [1, 0, 1], eyes: [0, 0, 1, 0, 0], mouth: [0.8, 0.1, 1, 0, 0] }) }, { at: 0.48, pose: plus(SHOUTS, { stretch: [0.06, 0.03], hips: [0, 0.08, 0], leftHand: [0, 0.1, 0], rightHand: [0, 0.1, 0] }), through: true }, { at: 0.8, pose: SHOUTS }, { at: 1.3, pose: SHOUTS }, { at: 1.8, pose: GRINS });
+const liesDown = along({ at: 0, pose: GRINS }, { at: 0.6, pose: ON_ALL_FOURS, through: true }, { at: 1.15, pose: plus(LIES, { hips: [0, 0.05, 0], head: [0.16, 0, 0], stretch: [0, -0.06], leftHand: [0, 0.13, 0], rightHand: [0, 0.13, 0] }), through: true }, { at: 1.5, pose: LIES });
 
 interface Act {
   /** Seconds until they have done it. After that they only breathe, or go on for as long as it takes. */
@@ -309,7 +317,7 @@ interface Act {
 /** In the order of the story. */
 export const ACTS = {
   /** Runs in with both arms full, and stops on both heels. */
-  arrives: { lasts: 2.1, pose: (seconds) => (seconds < RUN.seconds ? runs(seconds) : mix(runs(RUN.seconds), along({ at: 0.0, pose: runs(RUN.seconds) }, { at: 0.2, pose: SKIDS }, { at: 0.72, pose: CARRIES })(seconds - RUN.seconds), 1)), isBlinking: true },
+  arrives: { lasts: 2.1, pose: (seconds) => (seconds < RUN.seconds ? runs(seconds) : stops(seconds - RUN.seconds)), isBlinking: true },
   /** Down to whoever is little, with their hands on their knees. */
   bends: { lasts: 0.95, pose: bendsDown, isBlinking: true },
   /** Both arms, and whatever was in them is everywhere. It leaves them at `ARMS_OPEN`. */
@@ -317,19 +325,21 @@ export const ACTS = {
   /** A very small pigeon goes for a walk, between finger and thumb. */
   tips: { lasts: WADDLE.begins + WADDLE.step * WADDLE.steps, pose: walksPigeon, isBlinking: true },
   kicks: { lasts: 1.95, pose: kicksHard },
-  /** Hugs a ball, puts it down in front, and shows whose it is now. It leaves their arms at `BALL_IS_DOWN`. */
-  putsDown: { lasts: 2.7, pose: putsDown, isBlinking: true },
-  holdsBreath: { lasts: 0.5, pose: (seconds) => plus(along({ at: 0, pose: STANDS }, { at: 0.2, pose: held(HOLDS_BREATH, { cheeks: [0], mouth: [0.4, 0.5, 0, 1, 0] }), through: true }, { at: 0.5, pose: HOLDS_BREATH })(seconds), { head: [0, Math.sin((seconds / SHAKES.every) * 2) * SHAKES.by, 0], hips: [Math.sin(seconds * 1.6) * 0.03 * smoothstep(0.5, 1.5, seconds), 0, 0] }) },
+  /** Hugs a ball, puts it down in front, and shows whose it is now. It is in their arms from `BALL_IS_HELD` to `BALL_IS_DOWN`. */
+  putsDown: { lasts: 3.2, pose: putsDown, isBlinking: true },
+  holdsBreath: { lasts: 0.55, pose: (seconds) => plus(along({ at: 0, pose: OFFERS }, { at: 0.24, pose: held(HOLDS_BREATH, { cheeks: [0], mouth: [0.4, 0.5, 0, 1, 0] }), through: true }, { at: 0.55, pose: HOLDS_BREATH })(seconds), { head: [0, Math.sin((seconds / SHAKES.every) * 2) * SHAKES.by, 0], hips: [Math.sin(seconds * 1.6) * 0.03 * smoothstep(0.5, 1.5, seconds), 0, 0] }) },
   /** With a bump, at `BUMP_AT`. */
   sits: { lasts: 1, pose: sitsDown },
-  laughs: { lasts: 2.4, pose: (seconds) => mix(SITS, laughs(seconds), smoothstep(0, 0.3, seconds)) },
+  laughs: { lasts: LAUGHS_FOR, pose: (seconds) => mix(SITS, laughs(seconds), smoothstep(0, 0.3, seconds)) },
   shouts: { lasts: 1.8, pose: callsOut },
   /** On their tummy, chin on their hands, feet in the air. */
   lies: { lasts: 1.5, pose: (seconds) => dangling(liesDown(seconds), seconds, smoothstep(1.2, 2.2, seconds)), isBlinking: true },
 } as const satisfies Record<string, Act>;
 export type ActId = keyof typeof ACTS;
 export const ARMS_OPEN = 0.42;
-export const BALL_IS_DOWN = 1.75;
+/** From here to there they have the ball. */
+export const BALL_IS_HELD = 0.5;
+export const BALL_IS_DOWN = 2.25;
 export const BUMP_AT = 0.42;
 /** Seconds that they take from whatever they did before into what they do next. */
 const TURNS_TO = 0.35;
@@ -532,10 +542,11 @@ class Face {
       this.brows[i]!.write(soft, (along, high) => onFace(side * EYE.apart + along * 0.13, EYE.up + BROW_UP + raised * 0.07 - along * side * worry * 0.09 + 0.035 * (1 - along * along) + high * 0.026 * round(along * 0.92), 0.012, point, facing));
       const puff = cheeks[0];
       this.cheeks[i]!.write(soft, (along, high) => {
-        const [x, y] = [along, high * round(along)];
-        onFace(side * (CHEEK.apart - puff * 0.12) + x * CHEEK.wide * (1 + puff * 0.55), CHEEK.up - puff * 0.03 + y * CHEEK.high * (1 + puff * 0.9), 0.004 + puff * 0.15 * Math.sqrt(Math.max(0, 1 - x * x - y * y)), point, facing);
-        facing.addScaledVector(point.set(Math.cos(side * CHEEK.apart) * x, y, 0), puff * 0.7).normalize();
-        onFace(side * (CHEEK.apart - puff * 0.12) + x * CHEEK.wide * (1 + puff * 0.55), CHEEK.up - puff * 0.03 + y * CHEEK.high * (1 + puff * 0.9), 0.004 + puff * 0.15 * Math.sqrt(Math.max(0, 1 - x * x - y * y)), point, spare);
+        const up = high * round(along);
+        const middle = side * (CHEEK.apart - puff * 0.12);
+        onFace(middle + along * CHEEK.wide * (1 + puff * 0.55), CHEEK.up - puff * 0.03 + up * CHEEK.high * (1 + puff * 0.9), 0.004 + puff * 0.15 * Math.sqrt(Math.max(0, 1 - along * along - up * up)), point, facing);
+        // A cheek with air in it is half a ball.
+        facing.addScaledVector(spare.set(Math.cos(middle) * along, up, 0), puff * 0.7).normalize();
       });
     }
     const half = MOUTH.wide * wide;
@@ -614,10 +625,10 @@ const LOCKS: readonly { points: readonly Triple[]; thick: number }[] = [
   { points: [[0.2, 0.38, -0.2], [0.56, 0.26, -0.14], [0.68, -0.04, -0.1], [0.84, -0.18, -0.1]], thick: 0.2 },
   { points: [[-0.2, 0.38, -0.2], [-0.56, 0.24, -0.16], [-0.68, -0.06, -0.14], [-0.88, -0.14, -0.16]], thick: 0.2 },
   // Straight up, whatever anybody does about it.
-  { points: [[0.02, 0.4, -0.06], [0.1, 0.7, -0.06], [0.24, 0.86, -0.08], [0.46, 0.86, -0.04]], thick: 0.14 },
-  { points: [[-0.02, 0.4, -0.08], [-0.02, 0.74, -0.1], [-0.08, 0.98, -0.14], [-0.28, 1.1, -0.1]], thick: 0.16 },
-  { points: [[-0.12, 0.4, -0.04], [-0.32, 0.64, -0.04], [-0.54, 0.74, -0.04], [-0.76, 0.66, 0.02]], thick: 0.15 },
-  { points: [[0.2, 0.38, -0.08], [0.42, 0.58, -0.08], [0.62, 0.58, -0.08], [0.82, 0.48, -0.02]], thick: 0.15 },
+  { points: [[0.12, 0.4, -0.1], [0.2, 0.66, -0.12], [0.31, 0.76, -0.14], [0.5, 0.78, -0.08]], thick: 0.17 },
+  { points: [[-0.04, 0.36, -0.06], [-0.06, 0.66, -0.06], [-0.13, 0.87, -0.06], [-0.28, 1.02, -0.02]], thick: 0.19 },
+  { points: [[-0.24, 0.36, -0.1], [-0.36, 0.56, -0.1], [-0.52, 0.65, -0.08], [-0.72, 0.6, 0.0]], thick: 0.18 },
+  { points: [[0.3, 0.34, -0.06], [0.5, 0.46, -0.04], [0.66, 0.44, -0.02], [0.86, 0.44, 0.06]], thick: 0.16 },
   // Down the back.
   { points: [[0, 0.4, -0.3], [0.1, 0.3, -0.56], [0.12, -0.1, -0.64], [0.24, -0.36, -0.76]], thick: 0.23 },
   { points: [[0, 0.4, -0.3], [-0.2, 0.3, -0.54], [-0.2, -0.1, -0.62], [-0.32, -0.34, -0.74]], thick: 0.23 },
@@ -686,13 +697,13 @@ const TILE = 0.62;
 const CREAM_AT = [398 / 512, 1 - 92 / 512] as const;
 let pyjamaCloth: THREE.MeshStandardMaterial | undefined;
 /** Stars, moons and crumbs of light, on the blue of an evening in summer. */
-export function pyjamaMaterial(): THREE.MeshStandardMaterial {
+function pyjamaMaterial(): THREE.MeshStandardMaterial {
   if (pyjamaCloth) return pyjamaCloth;
   const side = 512;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = side;
   const pen = canvas.getContext("2d")!;
-  pen.fillStyle = "#6fa8cf";
+  pen.fillStyle = COLORS.cloth;
   pen.fillRect(0, 0, side, side);
   const drawn = (x: number, y: number, draw: () => void) => {
     for (const dx of [-side, 0, side]) for (const dy of [-side, 0, side]) {
@@ -702,7 +713,7 @@ export function pyjamaMaterial(): THREE.MeshStandardMaterial {
       pen.restore();
     }
   };
-  const stars = [[118, 120, 58, 0.1, "#f8cd4d"], [372, 372, 62, -0.25, "#f8cd4d"], [398, 92, 34, 0.4, "#f7ecd0"]] as const;
+  const stars = [[118, 120, 58, 0.1, COLORS.star], [372, 372, 62, -0.25, COLORS.star], [398, 92, 34, 0.4, COLORS.cuff]] as const;
   for (const [x, y, size, turn, color] of stars) drawn(x, y, () => {
     pen.fillStyle = pen.strokeStyle = color;
     [pen.lineWidth, pen.lineJoin] = [size * 0.3, "round"];
@@ -716,14 +727,14 @@ export function pyjamaMaterial(): THREE.MeshStandardMaterial {
     pen.stroke();
   });
   drawn(130, 380, () => {
-    pen.fillStyle = "#f7ecd0";
+    pen.fillStyle = COLORS.cuff;
     pen.beginPath();
     pen.arc(0, 0, 50, 0.7, 5, false);
     pen.quadraticCurveTo(-30, -2, 38, 32);
     pen.fill();
   });
   for (const [x, y] of [[250, 236], [250, 20], [20, 250], [500, 236], [262, 486]] as const) drawn(x, y, () => {
-    pen.fillStyle = "#cfe6f2";
+    pen.fillStyle = COLORS.speck;
     pen.beginPath();
     pen.arc(0, 0, 13, 0, Math.PI * 2);
     pen.fill();
@@ -801,7 +812,7 @@ function onLimb({ start, joint, end }: Limb, share: number, at: THREE.Vector3, o
   at.addScaledVector(on, (share - t) * start.distanceTo(end));
 }
 
-const HAIR_SWINGS = { samples: 9, every: 0.045, dies: 5, speed: 11, by: 0.05, most: 0.16 } as const;
+const HAIR_SWINGS = { samples: 6, every: 0.065, dies: 5, speed: 11, by: 0.05, most: 0.16 } as const;
 
 /** What the outline of a sleeve or a leg is drawn round. */
 const outline = (tube: Tube, limb: Limb, rows: readonly (readonly [share: number, wide: number])[], side: Triple, scale = 1): void => {
@@ -817,8 +828,8 @@ const outline = (tube: Tube, limb: Limb, rows: readonly (readonly [share: number
 
 export class WholeChild {
   readonly object = new THREE.Group();
-  /** What they carry hangs here. In a hand it lies in the palm, and between two fingers at the tips. In both arms it is in front of the chest. */
-  readonly carries: { readonly leftHand: THREE.Object3D; readonly rightHand: THREE.Object3D; readonly rightFingertips: THREE.Object3D; readonly arms: THREE.Object3D };
+  /** What they carry hangs here: the pigeon at `fingertips`, the ball with its middle at `bothHands`, and a heap of toys on the left arm at `armful`. It stays upright, and `armful` turns with the chest. */
+  readonly carries: { readonly fingertips: THREE.Object3D; readonly bothHands: THREE.Object3D; readonly armful: THREE.Object3D };
   private readonly cloth: SoftMesh;
   private readonly skin: SoftMesh;
   private readonly face: Face;
@@ -868,8 +879,7 @@ export class WholeChild {
     this.head.add(skull, mop, this.face.soft.mesh);
     [this.sock, this.bareRight] = [sock, right];
     this.feet = { left, right: new THREE.Group().add(sock, right) };
-    const hold = () => new THREE.Group();
-    this.carries = { leftHand: hold(), rightHand: hold(), rightFingertips: hold(), arms: hold() };
+    this.carries = { fingertips: new THREE.Group(), bothHands: new THREE.Group(), armful: new THREE.Group() };
     this.object.add(this.cloth.mesh, this.skin.mesh, this.head, this.feet.left, this.feet.right);
     markMoving(this.object);
     this.object.add(...Object.values(this.carries));
@@ -962,9 +972,11 @@ export class WholeChild {
       foot.position.copy(leg.end);
       turned(foot.quaternion, pose[`${side}Sole`]);
     }
-    const { arms } = this.carries;
-    arms.position.lerpVectors(this.arms.left.end, this.arms.right.end, 0.5);
-    arms.quaternion.copy(chest);
+    const { bothHands, armful, fingertips } = this.carries;
+    bothHands.position.lerpVectors(this.arms.left.end, this.arms.right.end, 0.5);
+    armful.rotation.y = pose.chest[2];
+    armful.position.set(-0.22, 0.12, -0.05).applyEuler(armful.rotation).add(this.arms.left.end);
+    fingertips.position.copy(this.fingers.right[1]!.slices[FINGER_ROWS.length - 2]!.middle);
     this.cloth.done();
     this.skin.done();
   }
@@ -1021,7 +1033,7 @@ export class WholeChild {
     const arm = new THREE.Vector3();
     onLimb(wrist, 1, point, arm);
     // A wrist doesn't break: it takes some of the way of the arm along.
-    on.lengthSq() < 0.01 ? on.copy(arm) : on.normalize().addScaledVector(arm, 0.35).normalize();
+    on.addScaledVector(arm, lerp(1, 0.35, Math.min(1, on.length()))).normalize();
     up.addScaledVector(on, -up.dot(on)).normalize();
     out.crossVectors(up, on);
     const inward = -SIGN[side];
@@ -1059,13 +1071,6 @@ export class WholeChild {
     for (const [i, tube] of [first, second, third].entries()) digit(tube, FINGERS[i]!.out * FINGER.apart, FINGER.starts - Math.abs(FINGERS[i]!.out) * 0.012, FINGERS[i]!.long, FINGER.thick, FINGERS[i]!.out * (0.06 + spread * 0.36), curl * FIST, 0);
     digit(last, inward * 0.075, 0.06, 0.2, FINGER.thick * 1.08, inward * lerp(1.05, 0.35, thumb), thumb * 1.2, thumb * 0.55);
 
-    const hold = this.carries[`${side}Hand`];
-    at(0, -0.12, 0.2, hold.position);
-    hold.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(out, up, on));
-    if (side === "right") {
-      const tip = this.fingers.right[1]!.slices[FINGER_ROWS.length - 2]!.middle;
-      this.carries.rightFingertips.position.copy(tip);
-    }
   }
   dispose(): void {
     this.object.removeFromParent();

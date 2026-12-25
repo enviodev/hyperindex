@@ -1,13 +1,8 @@
 import { Crayon } from "./crayon.ts";
-import type { Lamp } from "./lamp-code.ts";
-import type { Keepsake } from "./lamp-list.ts";
-import { colorOf, nameOf } from "./lamps.ts";
-import { dateOf, type PostcardWords } from "./postcard-words.ts";
+import { dateOf, type Keepsake, type PostcardWords } from "./postcard-words.ts";
 
 /** The size pages ask for when a link is unfurled, so one picture does for both. */
 export const POSTCARD_SIZE = { width: 1200, height: 630 };
-/** For the front door on a phone that is held upright. */
-const TALL_SIZE = { width: 658, height: 1096 };
 
 const HAND = `"Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive`;
 const TYPED = `"Courier Prime", "Courier New", monospace`;
@@ -110,8 +105,10 @@ const DRAWINGS: Record<Exclude<Keepsake, "nothing">, (crayon: Crayon, x: number,
   },
 };
 
+/** What the wagon shines, and the lamps of the others on the railway, further in. */
+const LAMPS = { own: "#ffd08a", others: ["#f7a8b8", "#9fd6ff", "#b7e3a1", "#ffcf4d", "#d9b8ff"] };
 /** A tunnel with a lamp shining into it, and whatever was found. */
-function drawTunnel({ canvas, seed, glow, keepsake, others }: { canvas: HTMLCanvasElement; seed: number; glow: string; keepsake: Keepsake; others: readonly string[] }): void {
+function drawTunnel(canvas: HTMLCanvasElement, seed: number, keepsake: Keepsake): void {
   const { width, height } = PICTURE;
   const crayon = new Crayon(width, height, seed);
   const floor = height - 118;
@@ -125,7 +122,7 @@ function drawTunnel({ canvas, seed, glow, keepsake, others }: { canvas: HTMLCanv
   crayon.fill(arch(58), "#22304d", { width: 13, alpha: 0.95 });
   crayon.fill(arch(130), "#141c30", { width: 13, alpha: 1 });
   for (const inset of [58, 130]) crayon.line(arch(inset), "#f0c987", 6);
-  for (const [i, color] of others.entries()) {
+  for (const [i, color] of LAMPS.others.entries()) {
     const x = width * (0.33 + ((i * 0.618) % 1) * 0.35);
     const y = 178 + ((i * 47) % 90);
     crayon.round(x, y, 15, color, null);
@@ -133,7 +130,7 @@ function drawTunnel({ canvas, seed, glow, keepsake, others }: { canvas: HTMLCanv
   }
 
   // The light, out of the wagon and onto the shelf.
-  crayon.fill([[126, height - 172], [width - 92, 150], [width - 60, height - 128]], glow, { alpha: 0.6, width: 12, slant: 0.9 });
+  crayon.fill([[126, height - 172], [width - 92, 150], [width - 60, height - 128]], LAMPS.own, { alpha: 0.6, width: 12, slant: 0.9 });
   const shelf = height - 196;
   crayon.box(width - 192, shelf + 9, 246, 20, "#a8703a");
   crayon.line([[width - 290, shelf + 20], [width - 268, shelf + 56]], INK, 6);
@@ -158,7 +155,8 @@ function drawTunnel({ canvas, seed, glow, keepsake, others }: { canvas: HTMLCanv
   crayon.onto(canvas.getContext("2d")!, PICTURE.x, PICTURE.y);
 }
 
-function drawPaper(context: CanvasRenderingContext2D, seed: number, { width, height } = POSTCARD_SIZE): void {
+function drawPaper(context: CanvasRenderingContext2D, seed: number): void {
+  const { width, height } = POSTCARD_SIZE;
   context.fillStyle = "#f6ecd6";
   context.fillRect(0, 0, width, height);
   let state = seed + 7;
@@ -224,13 +222,13 @@ function dot(context: CanvasRenderingContext2D, x: number, y: number, radius: nu
 }
 
 /** The whole card. `address` is written on it, for whoever only gets the picture. */
-export async function drawPostcard({ words, lamp, others = [], address }: { words: PostcardWords; lamp: Lamp; others?: readonly Lamp[]; address: string }): Promise<HTMLCanvasElement> {
+export async function drawPostcard({ words, address }: { words: PostcardWords; address: string }): Promise<HTMLCanvasElement> {
   await lettering();
   const canvas = document.createElement("canvas");
   Object.assign(canvas, POSTCARD_SIZE);
   const context = canvas.getContext("2d")!;
   drawPaper(context, words.block);
-  drawTunnel({ canvas, seed: words.block, glow: colorOf(lamp), keepsake: words.keepsake, others: others.map(colorOf) });
+  drawTunnel(canvas, words.block, words.keepsake);
   drawStamp(context, words.block, 1050, 36);
 
   const left = 664;
@@ -263,10 +261,9 @@ export async function drawPostcard({ words, lamp, others = [], address }: { word
     context.fillText(line, left, y);
     y += 34;
   }
-  const found = words.keepsake === "nothing" ? "" : ` P.S. I brought back ${words.keepsake}.`;
   context.fillStyle = "#7a5b3a";
   context.font = `400 23px ${HAND}`;
-  context.fillText(`${nameOf(lamp)}'s lamp.${found}`, left, 546);
+  if (words.keepsake !== "nothing") context.fillText(`P.S. I brought back ${words.keepsake}.`, left, 546);
   context.font = `400 18px ${TYPED}`;
   let shown = `Probably Nothing, ${address.replace(/^https?:\/\//, "").replace(/\/$/, "")}`;
   while (context.measureText(shown).width > width) shown = `${shown.slice(0, -2)}…`;
@@ -274,21 +271,18 @@ export async function drawPostcard({ words, lamp, others = [], address }: { word
   return canvas;
 }
 
-/** Where the words of a cover go, and how big what isn't its title is. */
-const COVERS = {
-  wide: { size: POSTCARD_SIZE, left: 664, title: 250, about: { y: 434, size: 32, lines: ["A toy railway through things that people", "really did. Bring a lamp. You don't need", "to know anything."] }, small: { y: 584, size: 21 }, stamp: { x: 1050, y: 36 } },
-  tall: { size: TALL_SIZE, left: 40, title: 716, about: { y: 898, size: 43, lines: ["A toy railway through things that", "people really did. Bring a lamp.", "You don't need to know anything."] }, small: { y: 1060, size: 29 }, stamp: { x: 500, y: 622 } },
-} as const;
+/** Where the words of the cover go. */
+const COVER = { left: 664, title: 250, about: { y: 434, size: 32, lines: ["A toy railway through things that people", "really did. Bring a lamp. You don't need", "to know anything."] }, small: { y: 584, size: 21 }, stamp: { x: 1050, y: 36 } };
 
-/** The picture for the page itself: for links to the game, and behind its front door. */
-export async function drawCover(shape: keyof typeof COVERS): Promise<HTMLCanvasElement> {
+/** The picture of the page itself, for links to the game. */
+export async function drawCover(): Promise<HTMLCanvasElement> {
   await lettering();
-  const { size, left, title, about, small, stamp } = COVERS[shape];
+  const { left, title, about, small, stamp } = COVER;
   const canvas = document.createElement("canvas");
-  Object.assign(canvas, size);
+  Object.assign(canvas, POSTCARD_SIZE);
   const context = canvas.getContext("2d")!;
-  drawPaper(context, 2140, size);
-  drawTunnel({ canvas, seed: 2140, glow: "#ffd08a", keepsake: "a wooden block", others: ["#f7a8b8", "#9fd6ff", "#b7e3a1", "#ffcf4d", "#d9b8ff"] });
+  drawPaper(context, 2140);
+  drawTunnel(canvas, 2140, "a wooden block");
   drawStamp(context, 2140, stamp.x, stamp.y);
   context.fillStyle = "#c0392b";
   context.font = `400 98px ${HAND}`;

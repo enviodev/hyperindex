@@ -68,7 +68,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
     ride.hands.held = null;
     return true;
   };
-  return { ride, said, told, seen, roll, go };
+  return { ride, said, told, seen, grips, roll, go };
 }
 
 test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 16, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
@@ -134,4 +134,26 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head
     count();
   }
   expect({ down: seen.down.length, counts: [...counts] }).toEqual({ down: 1, counts: [1] });
+});
+
+test.each([[[0, 1]], [[1, 0]]])("the odd ones of the merge can be swapped in any order, each of them once: %j", async (order) => {
+  const { ride, seen, roll, grips } = await rideOf("merge", 22);
+  while (ride.z > -22.1 * HALL_LENGTH) await roll(DT);
+  const free: boolean[][] = [];
+  for (const i of order) {
+    const grip = grips[0]!;
+    if (grip.verb !== "carry") throw new Error("There is nothing to carry.");
+    free.push(grip.sockets.map((socket) => socket.accepts(grip)));
+    grip.onDrop(grip.sockets[i]!, new THREE.Vector3());
+    await roll(LINE_SECONDS + 7);
+  }
+  expect({ free, down: seen.down }).toEqual({ free: [[true, true], [order[0] !== 0, order[0] !== 1]], down: ["twins"] });
+});
+
+test("what is offered is said before anything else that is waiting", async () => {
+  const { ride, said, roll } = await rideOf("letters", 11);
+  const first: string[] = [];
+  Object.assign(ride.services.talk, { busy: true, interject: ([, text]: Line) => first.push(text) });
+  while (ride.z > -11.1 * HALL_LENGTH) await roll(DT);
+  expect({ first, said }).toEqual({ first: [TEMPTED.doorman.offer[1]], said: [] });
 });

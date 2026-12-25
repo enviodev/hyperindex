@@ -43,9 +43,9 @@ class Snooze extends Temptation {
     doors.update(clock.since, ride.camera.position.z - doors.group.position.z);
     if (!clock.ringsAgain) this.light(doors.dropped > 0 ? 0 : 1, dt);
   }
-  /** It is to be dark under there. */
+  /** It goes out before the roof comes down, or it would burn a hole in that. */
   override get torch(): number {
-    return 1 - smoothstep(0, 0.3, this.doors.dropped);
+    return 1 - smoothstep(1.9, 2.6, this.clock.since ?? 0);
   }
   protected fall(_since: number, dt: number): void {
     const { doors, clock, ride } = this;

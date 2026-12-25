@@ -2,18 +2,25 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as THREE from "three";
 import { build } from "vite";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { viewAt } from "../src/cabin/out-of-glass.ts";
 import { CARDS } from "../src/collapse/cards.ts";
+import { layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
+import { countOf, DESKTOP, ENTRANCES, PAPERS, SLOW, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
+import { entranceFrom } from "../src/together/front-door.ts";
+import { linkToToday } from "../src/together/todays-link.ts";
+import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
 import { pageHead } from "../src/together/page-head.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "front-door-"));
 afterAll(() => rmSync(folder, { recursive: true }));
-writeFileSync(join(folder, "index.html"), '<!DOCTYPE html>\n<html>\n<head>\n<title>x</title>\n</head>\n<body><script type="module" src="./main.js"></script></body>\n</html>\n');
+for (const page of ["index.html", "machine.html"]) writeFileSync(join(folder, page), '<!DOCTYPE html>\n<html>\n<head>\n<title>x</title>\n</head>\n<body><script type="module" src="./main.js"></script></body>\n</html>\n');
 writeFileSync(join(folder, "main.js"), "document.title;\n");
 
 async function pages(address: string): Promise<Record<string, string>> {
-  const { output } = (await build({ root: folder, base: "./", configFile: false, logLevel: "silent", plugins: [pageHead(address)], build: { write: false } })) as { output: { fileName: string; type: string; source?: unknown }[] };
+  const { output } = (await build({ root: folder, base: "./", configFile: false, logLevel: "silent", plugins: [pageHead(address)], build: { write: false, rolldownOptions: { input: ["index.html", "machine.html"].map((page) => join(folder, page)) } } })) as { output: { fileName: string; type: string; source?: unknown }[] };
   return Object.fromEntries(output.filter(({ fileName }) => fileName.endsWith(".html")).map(({ fileName, source }) => [fileName, String(source)]));
 }
 /** The names, and the parts that differ from page to page. */
@@ -29,12 +36,13 @@ const about = (html: string) => ({
 const inHtml = (text: string) => text.replaceAll('"', "&#34;");
 
 describe("the pages of a build", () => {
-  it("are one for the front door, one for today's box and one for every card, and find their files with or without a slash at the end", async () => {
+  it("are one for the front door, one for today's box, one for the wooden machine and one for every card, and find their files with or without a slash at the end", async () => {
     const built = await pages("https://envio.dev/play-blockchain/");
     const front = "Probably Nothing: learn how a blockchain works, by toy train";
     const page = (address: string, title: string, headline: string) => ({ base: "/play-blockchain/", title, canonical: address, url: address, headline, picture: "https://envio.dev/play-blockchain/(picture)", baseComesFirst: true });
     expect(Object.fromEntries(Object.entries(built).map(([name, html]) => [name, about(html)]))).toEqual({
       "index.html": page("https://envio.dev/play-blockchain", front, front),
+      "machine.html": page("https://envio.dev/play-blockchain/machine", "How many kittens were born? Ask a wooden machine. Probably Nothing", "How many kittens were born? Ask a wooden machine"),
       "today.html": page("https://envio.dev/play-blockchain/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
       ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
     });
@@ -42,10 +50,81 @@ describe("the pages of a build", () => {
 
   it("know nothing of where they are without an address, so that they work in any folder", async () => {
     const built = await pages("");
-    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + 2 }, () => [false, true, false]));
+    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + 3 }, () => [false, true, false]));
   });
 
   it("aren't made for half an address", () => {
     expect(() => pageHead("envio.dev/play-blockchain")).toThrow('VITE_PLAY_URL is "envio.dev/play-blockchain". Give the whole address of the game, such as VITE_PLAY_URL=https://envio.dev/play-blockchain');
+  });
+});
+
+describe("the desktop", () => {
+  it("knows by the address who has been sent, and by what", () => {
+    const at = (address: string, completed: string[] = []) => {
+      const { search, hash, pathname } = new URL(address, "https://envio.dev/play-blockchain/");
+      return entranceFrom({ search, hash, pathname }, completed);
+    };
+    expect({
+      front: at(""), today: at("?today"), todaysPage: at(linkToToday("https://envio.dev/play-blockchain", true)), day: at("?day=2021-05-12"), noSuchDay: at("?day=2021-02-31"),
+      card: at("tin"), ride: at("?ride=kitties"), spoils: at("?ride=locks"), beenThere: at("?ride=locks", ["locks"]), nonsense: at("#lamp=!"),
+    }).toEqual({ front: null, today: "today", todaysPage: "today", day: "day", noSuchDay: null, card: "card", ride: "ride", spoils: null, beenThere: "ride", nonsense: null });
+  });
+
+  it("says how far somebody got, and never how many days in a row", () => {
+    const drawer = new Map<string, string>();
+    vi.stubGlobal("localStorage", { getItem: (key: string) => drawer.get(key) ?? null });
+    const after = (stored: string | null) => {
+      if (stored === null) drawer.clear();
+      else drawer.set(SAVE_KEY, stored);
+      const last = lastTime();
+      return last && welcomeBack({ rides: last.completed.length, cards: last.cards, boxes: last.boxes });
+    };
+    const told = [null, "{", "null", JSON.stringify({ heard: ["first-card"] }), JSON.stringify({ heard: ["wake"] }), JSON.stringify({ completed: ["genesis", "dao"], cards: ["tin"], boxes: ["2026-12-24"] })].map(after);
+    vi.unstubAllGlobals();
+    expect(told).toEqual([null, null, null, null, "Welcome back. It's all where you left it.", "Welcome back. 2 rides, 1 card, 1 box."]);
+  });
+
+  it("has a big button in a window of any shape, with nothing in its way", () => {
+    const touch = (a: Spot, b: Spot) => a.x < b.x + b.width - 0.01 && b.x < a.x + a.width - 0.01 && a.y < b.y + b.height && b.y < a.y + a.height;
+    const bad = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640]].flatMap(([width, height]) =>
+      [false, true].flatMap((hasObject) => {
+        const layout = layoutOf(width!, height!, hasObject);
+        const { start, object, icons, tape, train } = layout;
+        const others = [...icons, makerSpot(layout), { x: 0, y: 0, width: width!, height: tape }, { x: 0, y: train.y, width: width!, height: height! - train.y }, ...(object ? [{ ...object, width: object.size, height: object.size }] : [])];
+        const faults = {
+          small: start.height < 64,
+          outside: start.x < 0 || start.x + start.width > width!,
+          covered: others.some((other) => touch(start, other)),
+          thingsOverlap: icons.some((icon, i) => icon.width < 44 || icon.height < 44 || icon.x < 0 || icon.x + icon.width > width! || icons.slice(i + 1).some((other) => touch(icon, other)) || (object !== null && touch(icon, { ...object, width: object.size, height: object.size }))),
+        };
+        return Object.entries(faults).filter(([, isSo]) => isSo).map(([fault]) => `${width}x${height}${hasObject ? " with an object" : ""}: ${fault}`);
+      }));
+    expect(bad).toEqual([]);
+  });
+
+  it("is on the glass just where it was on the page, for a window of any shape", () => {
+    const size = { width: 0.4454, height: 0.3349 };
+    const glass = { center: new THREE.Vector3(-0.08, 1.11, -0.977), turn: new THREE.Quaternion(), size };
+    const rest = { position: new THREE.Vector3(0, 1.5, 0.95), quaternion: new THREE.Quaternion(), fov: 70 };
+    const off = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640], [1000, 1000]].map(([width, height]) => {
+      const { picture } = layoutOf(width!, height!, false);
+      const { position, quaternion, fov } = viewAt(0, glass, width! / height!, rest);
+      const camera = new THREE.PerspectiveCamera(fov, width! / height!, 0.03, 10);
+      camera.position.copy(position);
+      camera.quaternion.copy(quaternion);
+      camera.updateMatrixWorld();
+      const corner = glass.center.clone().add(new THREE.Vector3(size.width / 2, size.height / 2, 0)).project(camera);
+      return Math.max(Math.abs((corner.x * width!) / picture.width - 1), Math.abs((corner.y * height!) / picture.height - 1));
+    });
+    // The glass is not quite 4 to 3.
+    expect(off.filter((share) => share > 0.004)).toEqual([]);
+  });
+
+  it("is written short and plain, and asks for nothing", () => {
+    const texts = [
+      ...Object.values(DESKTOP).flat(), ...Object.values(ENTRANCES).flatMap((words) => Object.values(words)), ...Object.values(PAPERS).flatMap(({ name, says, again }) => [name, ...says, ...(again ? [again] : [])]),
+      ...STEPS.flatMap((step) => [STEP_WORDS[step], countOf(step)]), ...SLOW.map(([, words]) => words),
+    ];
+    expect(texts.filter((text) => text.length > 100 || /[\u2013\u2014]|wallet|password|connect|warning|error/i.test(text))).toEqual([]);
   });
 });

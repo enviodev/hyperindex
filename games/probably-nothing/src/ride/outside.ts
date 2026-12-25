@@ -270,10 +270,14 @@ export class Outside implements Ending {
     const at = this.onBoard(POSTER, 0, 0, tunnel.endZ - INTO);
     this.near = approach(this.near, leaningTo && this.isHere && at.distanceTo(leaningTo) < 0.1 ? 1 : 0, 4, dt);
     if (this.near < 0.002) return;
-    const away = Math.max(BOARD_VIEW.height, BOARD_VIEW.width / camera.aspect) / 2 / Math.tan(THREE.MathUtils.degToRad(17));
+    const half = Math.max(BOARD_VIEW.height, BOARD_VIEW.width / camera.aspect) / 2;
+    const away = half / Math.tan(THREE.MathUtils.degToRad(17));
     const before = at.clone().add(new THREE.Vector3(Math.sin(POSTER.turn), 0, Math.cos(POSTER.turn)).multiplyScalar(away));
     // Never further off than the seat.
     if (before.distanceTo(at) < camera.position.distanceTo(at)) camera.position.lerp(before, this.near);
+    // From the seat a phone held upright would zoom in on the middle of it.
+    camera.fov = Math.max(camera.fov, THREE.MathUtils.radToDeg(Math.atan(half / camera.position.distanceTo(at))) * 2);
+    camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }
 

@@ -15,6 +15,7 @@ import { RIDES } from "../together/lamp-list.ts";
 import { sayRow } from "./rows.ts";
 import { byWagon } from "./by-wagon.ts";
 import { clearScreen, PHOSPHOR, PHOSPHOR_DIM, wrap, write, type Screen } from "../world/screen.ts";
+import { isAddress, pastedAddress, type TypedAddress, typedAddress } from "./typed-address.ts";
 
 const WIDTH = 1024;
 const HEIGHT = 768;
@@ -56,11 +57,15 @@ export interface Picks {
 
 /** What runs on the tubes: a green room's worth of settings, and a machine that builds indexers. */
 export class Console {
-  page: Page = "menu";
+  private shown: Page = "menu";
+  /** Somebody else's picture is on the glass, until there is something to show here. */
+  private isLent = false;
   /** The chapter whose question is open, if it still needs its indexer. */
   chapter: Chapter | null = null;
   /** Words of the phrase, for the window that asks for them. */
   words: string[] = [];
+  /** Any day is chosen on the blanket, so the menu needn't ask. The page is still there, for whoever comes home from one. */
+  hasBlanket = false;
   private readonly services: Services;
   private readonly screen: Screen;
   private readonly events: ConsoleEvents;
@@ -91,6 +96,21 @@ export class Console {
     this.services = services;
     this.screen = screen;
     this.events = events;
+  }
+
+  get page(): Page {
+    return this.shown;
+  }
+  set page(page: Page) {
+    this.shown = page;
+    this.isLent = false;
+  }
+  /** Shows a picture in place of a page, until the next page is opened. */
+  lend(picture: HTMLCanvasElement): void {
+    this.isLent = true;
+    const { context, canvas } = this.screen;
+    context.drawImage(picture, 0, 0, canvas.width, canvas.height);
+    this.screen.commit();
   }
 
   open(page: Page): void {
@@ -144,7 +164,13 @@ export class Console {
     this.drawIn = 0;
   }
   paste(text: string): void {
-    this.address = text.trim().slice(0, 42);
+    this.take(pastedAddress(text));
+  }
+
+  private take({ address, problem }: TypedAddress): void {
+    this.address = address;
+    this.problem = problem;
+    if (problem) this.services.audio.denied();
     this.drawIn = 0;
   }
   key(event: KeyboardEvent): void {
@@ -156,7 +182,7 @@ export class Console {
       if (event.key === "Backspace") this.address = this.address.slice(0, -1);
       else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v") return void navigator.clipboard?.readText().then((text) => this.paste(text), () => {});
       else if (event.key === "Enter") return void this.lookUp(1, this.address);
-      else if (/^[0-9a-fA-FxX]$/.test(event.key) && this.address.length < 42) this.address += event.key;
+      else if (/^[0-9a-fA-FxX]$/.test(event.key) && !event.ctrlKey && !event.metaKey) this.take(typedAddress(this.address, event.key));
       else return;
       this.services.audio.key();
       this.drawIn = 0;
@@ -166,7 +192,7 @@ export class Console {
   update(dt: number): void {
     this.time += dt;
     this.drawIn -= dt;
-    if (this.drawIn > 0) return;
+    if (this.drawIn > 0 || this.isLent) return;
     this.drawIn = 0.12;
     this.draw();
   }
@@ -258,8 +284,8 @@ export class Console {
     }
     // Side by side, or a long question would push the last of them off the glass.
     const half = { y: this.y, width: (RIGHT - LEFT - 10) / 2 };
-    this.button(context, DAY_PAGE.menu, () => this.open("day"), { ...half, hint: DAY_PAGE.hint });
-    this.button(context, "Look up a contract", () => this.open("lookup"), { ...half, x: LEFT + half.width + 10, hint: "Do your own research" });
+    if (!this.hasBlanket) this.button(context, DAY_PAGE.menu, () => this.open("day"), { ...half, hint: DAY_PAGE.hint });
+    this.button(context, "Look up a contract", () => this.open("lookup"), { ...half, ...(!this.hasBlanket && { x: LEFT + half.width + 10 }), hint: "Do your own research" });
     this.button(context, "SETTINGS", () => this.open("settings"), { y: HEIGHT - 104, x: RIGHT - 330, width: 330, numbered: false, dim: true });
     this.footer(context, "ESC  STEP BACK");
   }
@@ -417,7 +443,7 @@ export class Console {
 
   private takeHome(run: IndexerRun): void {
     this.services.backend.takeHome(run).save();
-    this.services.together.tookCrate(run.spec);
+    this.services.together.tookCrate(run.spec, this.services.talk);
   }
 
   // ---- The wooden piece ----
@@ -625,7 +651,7 @@ export class Console {
   private async lookUp(chainId: number, address: string): Promise<void> {
     if (this.busy) return;
     this.problem = "";
-    if (!/^0x[0-9a-fA-F]{40}$/.test(address)) {
+    if (!isAddress(address)) {
       this.problem = "An address is 0x and then 40 characters, each 0 to 9 or a to f.";
       return this.services.audio.denied();
     }

@@ -210,6 +210,7 @@ export class Daylight {
   private staysInside = false;
   private isAimed = false;
   private readonly gfx: Pick<Gfx, "quality" | "reducedMotion">;
+  private readonly showsGarden: boolean;
   private readonly loaded = new Map<PictureId, THREE.Texture>();
   private openings: readonly Gap[] = [];
   private time: DaylightChapter | HourId = "genesis";
@@ -225,8 +226,8 @@ export class Daylight {
   private lastHeading: number | null = null;
   private twigsHungFor = "";
 
-  static async load(gfx: Pick<Gfx, "quality" | "reducedMotion">, time: DaylightChapter | HourId): Promise<Daylight> {
-    const daylight = new Daylight(gfx);
+  static async load(gfx: Pick<Gfx, "quality" | "reducedMotion">, time: DaylightChapter | HourId, showsGarden = true): Promise<Daylight> {
+    const daylight = new Daylight(gfx, showsGarden);
     await daylight.loadPictures(time);
     daylight.setTime(time);
     return daylight;
@@ -234,10 +235,11 @@ export class Daylight {
   /**
    * For a room by itself, with no line through it and nothing bent: the same garden, sun, shafts and splashes
    * through its holes. `room` is the inside of its walls, from the height that the light lands at. It is in the scene once this is done. Each frame wants
-   * `update(dt, 0, camera)`, and a `Dust` with its `room` set shows what floats in the light.
+   * `update(dt, 0, camera)`, and a `Dust` with its `room` set shows what floats in the light. Where nobody can look out
+   * of a hole, `showsGarden` saves the pictures of what is behind it.
    */
-  static async forWindow(gfx: Pick<Gfx, "quality" | "reducedMotion">, scene: THREE.Scene, holes: readonly Omit<Gap, "hall">[], time: DaylightChapter | HourId, room: THREE.Box3): Promise<Daylight> {
-    const daylight = await Daylight.load(gfx, time);
+  static async forWindow(gfx: Pick<Gfx, "quality" | "reducedMotion">, scene: THREE.Scene, holes: readonly Omit<Gap, "hall">[], time: DaylightChapter | HourId, room: THREE.Box3, showsGarden = true): Promise<Daylight> {
+    const daylight = await Daylight.load(gfx, time, showsGarden);
     daylight.staysInside = true;
     // It is a window already.
     daylight.viewUniforms.uIsWindow.value = 1;
@@ -249,8 +251,9 @@ export class Daylight {
     daylight.update(0, 0, new THREE.Object3D());
     return daylight;
   }
-  private constructor(gfx: Pick<Gfx, "quality" | "reducedMotion">) {
+  private constructor(gfx: Pick<Gfx, "quality" | "reducedMotion">, showsGarden: boolean) {
     this.gfx = gfx;
+    this.showsGarden = showsGarden;
     const shape = new THREE.BoxGeometry(1, 1, 1, 1, 1, 4);
     const shaft = { vertexShader: SHAFT_VERTEX, fragmentShader: SHAFT_FRAGMENT, uniforms: this.shaftUniforms };
     this.shafts = new Shafts(shape, { ...shaft, defines: {} }, 20);
@@ -263,6 +266,7 @@ export class Daylight {
   }
 
   private async loadPictures(time: DaylightChapter | HourId): Promise<void> {
+    if (!this.showsGarden) return;
     const hours = isChapter(time) ? [HOURS[PASSAGES[time].from], HOURS[PASSAGES[time].to]] : [HOURS[time]];
     const ids = new Set<PictureId>([...hours.map(({ view }) => `sky-${view}` as const), ...GARDEN]);
     await Promise.all([...ids].map(async (id) => this.loaded.set(id, await loadPicture(id))));
@@ -396,7 +400,7 @@ export class Daylight {
     }
     holes.needsUpdate = sizes.needsUpdate = true;
     geometry.instanceCount = count;
-    this.outside.visible = count > 0;
+    this.outside.visible = this.showsGarden && count > 0;
   }
 
   /** Works out where the light of every hole goes. */

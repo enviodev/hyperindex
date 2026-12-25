@@ -3,7 +3,7 @@ import * as THREE from "three";
 const OTHERS = ["#ffd08a", "#ff9a6b", "#ffe9c4", "#f7a8b8", "#b7e3a1", "#9fd6ff", "#ffcf4d", "#d9b8ff", "#ffb347", "#8fe0c8"];
 export const otherColor = (i: number) => OTHERS[((i % OTHERS.length) + OTHERS.length) % OTHERS.length]!;
 
-/** Lamps that belong to other people: a point, a halo, and the light they leave behind. */
+/** Lamps of the others on the railway: a point, a halo, and the light they leave behind. */
 export class Visitors {
   readonly mesh: THREE.InstancedMesh;
   private readonly people: { x: number; y: number; z: number; speed: number; goal: number; color: THREE.Color; phase: number }[] = [];

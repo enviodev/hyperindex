@@ -20,7 +20,7 @@ export interface Services {
   cueCard: CueCard;
   backend: Backend;
   save: Save;
-  /** Other people: lamps in links, postcards and company on the line. */
+  /** What can be sent to a friend, and where a link leads. */
   together: Together;
   /** Something faint for metal to reflect. */
   environment: THREE.Texture;

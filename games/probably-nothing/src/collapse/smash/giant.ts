@@ -171,8 +171,8 @@ const cover = (bench: Workbench, stuff: "matt" | "knit" | "cloth", limb: Limb, c
   return bench;
 };
 
-const SKIN = "#fbb98c";
-const NAIL = "#fff3ea";
+const SKIN = "#ffcfae";
+const NAIL = "#fff8f2";
 const PYJAMAS = { cloth: "#3f5c94", star: "#f4c95d", cuff: "#f3e3c3" };
 /** The colours of `sock()` in `toys.ts`, from the top down to the toe: the other one of the pair lies in the halls. */
 const SOCK = { blue: "#4a86c5", stripe: "#f3e3c3", toe: "#d9483b" };
@@ -228,7 +228,7 @@ function footShape(): Promise<THREE.Group> {
 }
 function toeShape(): Promise<THREE.Group> {
   const round = (z: number, radius: number, high = radius * 0.94): Slice => ({ at: [0, 0, z], wide: radius, high });
-  const toe = new Limb([round(-0.9, 0.25), round(0, 0.26), round(0.3, 0.32), round(0.56, 0.34), round(0.78, 0.25), round(0.87, 0)]);
+  const toe = new Limb([round(-0.7, 0.25), round(0, 0.26), round(0.3, 0.32), round(0.56, 0.34), round(0.78, 0.25), round(0.87, 0)]);
   return cover(new Workbench("toe"), "matt", toe, [SKIN], { each: 7, sides: 14 }).add("matt", put(plain(new THREE.SphereGeometry(0.22, 12, 6).scale(1, 0.35, 1)), 0, 0.27, 0.6, { tilt: 0.34 }), NAIL).glue();
 }
 /** A right leg, up to above the knee. Its origin is on the floor, under the ankle. */
@@ -263,12 +263,12 @@ const FINGERS = { fore: { lower: 0.66, upper: 0.7, radius: 0.24 }, middle: { low
 const across = (z: number, wide: number, high = wide, x = 0, y = 0): Slice => ({ at: [x, y, z], wide, high });
 const lowerDigit = ({ lower, radius }: Digit) => new Limb([across(-0.25, radius * 0.5), across(-0.1, radius), across(lower * 0.5, radius * 0.94), across(lower, radius * 0.99), across(lower + radius * 0.75, radius * 0.7), across(lower + radius, 0)]);
 const upperDigit = ({ upper, radius }: Digit) => new Limb([across(-radius, 0), across(-radius * 0.7, radius * 0.68), across(0, radius * 0.97), across(upper * 0.55, radius), across(upper - radius * 0.35, radius * 0.86), across(upper - 0.04, radius * 0.45), across(upper, 0)]);
-const nail = ({ upper, radius }: Digit) => put(plain(new THREE.SphereGeometry(radius * 0.62, 10, 5).scale(0.95, 0.3, 1.1)), 0, radius * 0.78, upper - radius * 1.05, { tilt: 0.16 });
+const nail = ({ upper, radius }: Digit) => put(plain(new THREE.SphereGeometry(radius * 0.62, 9, 4).scale(0.95, 0.3, 1.1)), 0, radius * 0.78, upper - radius * 1.05, { tilt: 0.16 });
 function addLower(bench: Workbench, digit: Digit, x = 0): void {
-  for (const skin of lowerDigit(digit).skins(1, { each: 5, sides: 10 })) bench.add("matt", skin.translate(x, 0, 0), SKIN);
+  for (const skin of lowerDigit(digit).skins(1, { each: 4, sides: 10 })) bench.add("matt", skin.translate(x, 0, 0), SKIN);
 }
 function addUpper(bench: Workbench, digit: Digit, x = 0, z = 0): void {
-  for (const skin of upperDigit(digit).skins(1, { each: 6, sides: 10 })) bench.add("matt", skin.translate(x, 0, z), SKIN);
+  for (const skin of upperDigit(digit).skins(1, { each: 5, sides: 10 })) bench.add("matt", skin.translate(x, 0, z), SKIN);
   bench.add("matt", nail(digit).translate(x, 0, z), NAIL);
 }
 /** Stripes, and once round: it has been on for a week. */
@@ -306,16 +306,16 @@ async function otherFingers(thumbAt: -1 | 1): Promise<{ lower: THREE.Group; uppe
 }
 function sleeveShape(): Promise<THREE.Group> {
   const bench = new Workbench("sleeve");
-  pyjamas(bench, new Limb([across(-6.1, 1.28), across(-4, 1.16), across(-2, 1), across(-0.95, 0.92), across(-0.8, 0.85)]), { rows: 4, inRow: 4, size: 0.25 });
-  cover(bench, "cloth", new Limb([across(-1.12, 0.84), across(-1.06, 0.97), across(-0.6, 0.95), across(-0.52, 0.86), across(-0.6, 0.62)]), [PYJAMAS.cuff], { each: 5, sides: 15 });
+  pyjamas(bench, new Limb([across(-6.1, 1.2), across(-4, 1.08), across(-2, 0.92), across(-0.95, 0.82), across(-0.8, 0.76)]), { rows: 4, inRow: 4, size: 0.25 });
+  cover(bench, "cloth", new Limb([across(-1.12, 0.76), across(-1.06, 0.89), across(-0.62, 0.88), across(-0.52, 0.8), across(-0.62, 0.4)]), [PYJAMAS.cuff], { each: 4, sides: 14 });
   return bench.glue();
 }
 function palmShape(thumbAt: -1 | 1): Promise<THREE.Group> {
   const bench = new Workbench("palm");
-  const palm = new Limb([across(-0.9, 0.56, 0.46), across(-0.35, 0.56, 0.44), across(0.1, 0.78, 0.44), across(0.7, 1, 0.42), across(1.25, 1.02, 0.35), across(1.55, 0.92, 0.26), across(1.68, 0.6, 0.12), across(1.7, 0)]);
-  cover(bench, "matt", palm, [SKIN], { each: 9, sides: 16 });
+  const palm = new Limb([across(-0.9, 0.62, 0.52), across(-0.35, 0.62, 0.48), across(0.1, 0.8, 0.46), across(0.7, 1, 0.42), across(1.25, 1.02, 0.35), across(1.55, 0.92, 0.26), across(1.68, 0.6, 0.12), across(1.7, 0)]);
+  cover(bench, "matt", palm, [SKIN], { each: 8, sides: 14 });
   // The ball of the thumb.
-  return bench.add("matt", put(plain(new THREE.SphereGeometry(0.42, 12, 8).scale(0.95, 0.8, 1.35)), thumbAt * 0.6, -0.12, 0.5, { turn: thumbAt * 0.45 }), SKIN).glue();
+  return bench.add("matt", put(plain(new THREE.SphereGeometry(0.42, 10, 7).scale(0.95, 0.8, 1.35)), thumbAt * 0.6, -0.12, 0.5, { turn: thumbAt * 0.45 }), SKIN).glue();
 }
 /** Palm down, fingers to the front. Its origin is the wrist, and the forearm goes back from there. The right one has its thumb at +x, and the plaster. */
 async function hand(thumbAt: -1 | 1): Promise<PosedModel<HandPose>> {

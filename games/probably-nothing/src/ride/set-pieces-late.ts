@@ -238,7 +238,8 @@ export class Withdrawals implements SetPiece {
       const front = new THREE.Mesh(new THREE.PlaneGeometry(1.16, 0.4), face);
       front.position.z = 0.064;
       sign.add(solid(box, this.metal), front);
-      sign.position.set(-1.78, 2.72, -hall * HALL_LENGTH + 0.2);
+      // In front of the arch, which is up to 0.32 deep here.
+      sign.position.set(-1.78, 2.72, -hall * HALL_LENGTH + 0.55);
       sign.rotation.y = 0.22;
       ride.scene.add(sign);
     }

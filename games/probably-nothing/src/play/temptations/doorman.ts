@@ -34,7 +34,7 @@ class Doorman extends Temptation {
   }
   /** Or nobody could read what is on his forehead. */
   override get torch(): number {
-    return 1 - this.near * 0.65;
+    return 1 - this.near * 0.5;
   }
   protected fall(): void {
     const { desk, ride } = this;

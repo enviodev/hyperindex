@@ -12,4 +12,6 @@ export class Speedometer {
   }
 }
 
+/** Of a run that has got this far. */
+export const blocksASecond = ({ block, startBlock, elapsed }: { block: number; startBlock: number; elapsed: number }): number => (elapsed > 0 ? ((block - startBlock) / elapsed) * 1000 : 0);
 export const averageSpeed = (events: number, elapsed: number): number => Math.round((events * 1000) / Math.max(1, elapsed));

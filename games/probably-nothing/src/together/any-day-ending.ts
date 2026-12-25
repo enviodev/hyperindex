@@ -59,8 +59,9 @@ function linesOf(fact: string): string[] {
 function dateAndFact(date: string, fact: string): TextLine[] {
   const style = { font: FONTS.hand, weight: 700 };
   const lines = linesOf(fact);
-  const longest = Math.max(...lines.map((line) => line.length));
-  return [{ text: date, size: lines.length > 2 ? 330 : 400, ...style }, ...lines.map((text) => ({ text, size: Math.min(175, 4900 / longest), color: INK_OF_THE_FACT, ...style }))];
+  // As large as leaves all of it on the board.
+  const size = lines.length > 2 ? { date: 330, fact: 165 } : { date: 400, fact: 195 };
+  return [{ text: date, size: size.date, ...style }, ...lines.map((text) => ({ text, size: size.fact, color: INK_OF_THE_FACT, ...style }))];
 }
 
 /** On two lines, if it needs them. */

@@ -14,29 +14,27 @@ const HALLS_BEFORE_FORK = 8;
 
 const isRide = (id: string | null): id is RideId => (RIDES as readonly string[]).includes(id ?? "");
 
-/** Every card has a page of its own, such as `/play-blockchain/tin`, or `tin.html` on a host that keeps the ending. */
-export function cardFrom(page: string): CardId | null {
+/** Every card has a page of its own, such as `/play-blockchain/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
+export function cardFrom(page: string, hash = ""): CardId | null {
   const name = page.split("/").at(-1)!.replace(/\.html$/, "");
-  return CARDS.find(({ id }) => id === name)?.id ?? null;
+  const inHash = new URLSearchParams(hash.replace(/^#/, "")).get("card");
+  return CARDS.find(({ id }) => id === name || id === inHash)?.id ?? null;
 }
 
 /** From a link to a card to the front page, without loading anything, so that opening it again doesn't start at the same fork. */
 export function leaveCardPage(): void {
-  const parts = location.hash.slice(1).split("&").filter(Boolean);
-  const others = parts.filter((part) => !part.startsWith("card="));
-  if (!cardFrom(location.pathname) && others.length === parts.length) return;
+  if (!cardFrom(location.pathname, location.hash)) return;
   document.title = "Probably Nothing";
   try {
-    history.replaceState(history.state, "", `${new URL(".", document.baseURI).pathname}${location.search}${others.length > 0 ? `#${others.join("&")}` : ""}`);
+    history.replaceState(history.state, "", `${new URL(".", document.baseURI).pathname}${location.search}`);
   } catch {
     // A page in a sandbox may not touch its address.
   }
 }
 
 /** The page of a card and `?ride=kitties` go straight there, and `?ride=kitties&hall=0` to the start of it. Anything else is the ordinary way in. */
-export function visitFrom(search: string, completed: readonly string[], page = globalThis.location?.pathname ?? ""): Visit | null {
+export function visitFrom(search: string, completed: readonly string[], card: CardId | null = null): Visit | null {
   const query = new URLSearchParams(search);
-  const card = cardFrom(page);
   const fork = card && FORKS[card];
   if (fork && "ride" in fork && !spoils(fork.ride, [])) return { ride: fork.ride, hall: Math.max(0, fork.hall - HALLS_BEFORE_FORK) };
   const ride = query.get("ride");

@@ -6,7 +6,7 @@ const INK = "#2a1d14";
 /** Each in the colour of its own card, so that who speaks can be told from the side of an eye. */
 export const COLOR_OF: Record<Saying["who"], string> = {
   gm9: PAINT.orange, quorum: PAINT.red, nonce: PAINT.yellow, max: PAINT.blue, serpent: PAINT.green,
-  limiter: "#8d7bb8", gentleman: PAINT.navy, ines: PAINT.pink, robot: "#7fa3b5", child: PAINT.teal, lamp: PAINT.yellow,
+  limiter: "#8d7bb8", gentleman: PAINT.navy, ines: PAINT.pink, robot: "#7fa3b5", child: PAINT.teal,
 };
 
 type Pen = CanvasRenderingContext2D;
@@ -153,12 +153,6 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
     pen.fillStyle = PAINT.teal;
     pen.font = `700 170px ${FONTS.hand}`;
     pen.fillText("?", 128, 164);
-  },
-  lamp(pen) {
-    box(pen, PAINT.red, 102, 130, 52, 44, 8);
-    oval(pen, "#ffe27a", 128, 92, 48);
-    eyes(pen, 86, 18);
-    mouth(pen, 104, 16, 14);
   },
 };
 

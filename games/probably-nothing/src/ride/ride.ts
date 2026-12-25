@@ -19,7 +19,6 @@ import { Slip } from "../play/slip.ts";
 import { loadTemptations } from "../play/temptations/index.ts";
 import type { Temptation } from "../play/temptations/temptation.ts";
 import type { Place, Services } from "../services.ts";
-import type { Companions } from "../together/companions.ts";
 import { RIDES } from "../together/lamp-list.ts";
 import { BARKS, ENVELOPES, STORY, type Line } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
@@ -191,8 +190,6 @@ export class Ride implements Place {
   private readonly props: THREE.Object3D[];
   private readonly talkers: Grip[];
   private readonly shelves: Shelves;
-  /** Other people's lamps. */
-  private readonly companions: Companions | null;
   private readonly aboard: Aboard;
   /** 1 while the wagon stands for a job, and until it is past it. */
   private atWork = 0;
@@ -323,7 +320,6 @@ export class Ride implements Place {
     for (const grip of controls) hands.add(grip);
     this.talkers = controls.filter(({ verb }) => verb === "press");
     hands.readables = () => this.readables();
-    this.companions = services.together.ride(this, look);
     const before = new Set(scene.children);
     setPiece.start?.(this);
     ending.start(this);
@@ -341,7 +337,8 @@ export class Ride implements Place {
   }
   /** Whether a job, or something that is better left alone, needs this hall for itself. Everybody else keeps out of it. */
   isClaimed(hall: number): boolean {
-    return hall === this.tempted || claimedBy(this.jobs, hall);
+    const { claims } = this.setPiece;
+    return hall === this.tempted || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
   }
   /** Where the job in hand wants the cart to stand, if it does. */
   private get stopAt(): number | null {
@@ -382,7 +379,7 @@ export class Ride implements Place {
   }
 
   pause(): void {
-    if (this.braked || this.left) return;
+    if (this.braked || this.left || this.setPiece.putBack?.()) return;
     this.hands.letGo();
     this.services.input.releaseAll();
     this.braked = true;
@@ -461,7 +458,6 @@ export class Ride implements Place {
       this.result.halls++;
       this.charge = Math.min(1, this.charge + (this.fast ? 0.01 : 0.09));
     }
-    this.companions?.read(record);
     this.setPiece.onRead?.(this, record);
     if (record.data.kind === "envelope") {
       const { line } = ENVELOPES[this.chapter.id]!;
@@ -610,13 +606,8 @@ export class Ride implements Place {
     if (!braked && talk.busy && input.justPressed("skip")) talk.skip();
   }
 
-  /** How many other lamps are here, for whoever counts on them. */
-  get helping(): number {
-    return this.companions?.helping ?? 0;
-  }
   private blowWhistle(): void {
     this.services.audio.toot();
-    this.companions?.whistle();
     this.life.whistle();
     this.onWhistle?.();
   }
@@ -678,8 +669,6 @@ export class Ride implements Place {
       this.useConsole(dt);
       this.cart.update(dt, this.z, this.speed, this.aimPoint);
     } else this.play(dt);
-    // Also while the brake is on: the others are still riding.
-    this.companions?.update(dt, this.aimPoint);
     this.tunnel.update(dt, this.z);
     this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
@@ -785,7 +774,6 @@ export class Ride implements Place {
     this.aboard.souvenir?.dispose();
     this.aboard.oddOne?.dispose();
     this.shelves.dispose();
-    this.companions?.dispose();
     this.damage.dispose();
     this.hands.dispose();
     this.setPiece.dispose?.();

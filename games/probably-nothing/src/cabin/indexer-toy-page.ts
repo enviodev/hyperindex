@@ -10,6 +10,7 @@ import { Gfx, type Quality } from "../engine/gfx.ts";
 import { FONTS } from "../engine/text.ts";
 import { Input } from "../engine/input.ts";
 import { Hands } from "../play/hands.ts";
+import { wrongLine } from "../story/lines.ts";
 import { hallLamps } from "../world/hall-light.ts";
 import { line } from "../world/line.ts";
 import { board, plain, put, Workbench } from "../world/workshop.ts";
@@ -64,6 +65,7 @@ const toy = await IndexerToy.load<IndexerRun>(audio, chapter, {
     return backend.deploy(specFor(chapter, picks, await backend.head()));
   },
   answered: (run, isRight) => answers.push({ answer: run.progress.answer, isRight, seconds: (performance.now() - builtAt) / 1000 }),
+  whyWrong: (picks) => wrongLine(chapter.id, picks),
 }, gfx.reducedMotion);
 scene.add(toy.group);
 toy.isHeld = true;

@@ -1,4 +1,11 @@
-import { type Keepsake, keepsakeFrom, type RideId } from "./lamp-list.ts";
+import type { RideId } from "./lamp-list.ts";
+
+export type Keepsake = "nothing" | "a wooden block" | "a marble" | "a spare button" | "a lemon" | "a square of carpet" | "a hamster" | "a duck ticket" | "a lunch tin" | "a stamp" | "an order card" | "a door key";
+/** What comes home from a ride on which somebody did something themselves. */
+const KEEPSAKE_FROM: Partial<Record<RideId, Keepsake>> = {
+  genesis: "a wooden block", dao: "a marble", kitties: "a spare button", defi: "a lemon", jpegs: "a square of carpet", merge: "a hamster",
+  halt: "a duck ticket", weekend: "a lunch tin", letters: "a stamp", head: "an order card", locks: "a door key",
+};
 
 /** What a postcard says, for somebody who has never owned a coin and never means to. */
 export interface PostcardWords {
@@ -32,7 +39,7 @@ export const POSTCARDS: Record<RideId, Omit<PostcardWords, "keepsake"> & { chain
 /** What a player's own card says. Without a keepsake, nothing is drawn in its place. The head of the chain is wherever it was that day. */
 export function wordsFor(ride: RideId, { byHand = true, block }: { byHand?: boolean; block?: { number: number; time: number } } = {}): PostcardWords {
   const { block: number, time, question, answer, remark } = POSTCARDS[ride];
-  const keepsake = byHand ? keepsakeFrom(ride) : "nothing";
+  const keepsake = (byHand && KEEPSAKE_FROM[ride]) || "nothing";
   // The recorded answer goes with the recorded block, and only there.
   if (ride !== "head" || !block || block.number === number) return { block: number, time, question, answer, remark, keepsake };
   return { block: block.number, time: block.time, question: "I rode to the newest page there was, and read it. How long until there was a newer one?", answer: "12 seconds", remark: "They've never stopped since 2015. I had to come home for tea.", keepsake };

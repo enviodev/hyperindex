@@ -6,7 +6,7 @@ import type { Cart } from "../../world/cart.ts";
 import { scrap } from "../../world/workshop.ts";
 import type { Grip, Socket } from "../hands.ts";
 
-export type MachineSounds = Pick<GameAudio, "tock" | "boing" | "pop" | "rattle" | "creak" | "squeak" | "ratchet" | "bell" | "impact" | "thump" | "meow" | "ring">;
+export type MachineSounds = Pick<GameAudio, "tock" | "boing" | "pop" | "rattle" | "creak" | "squeak" | "ratchet" | "bell" | "impact" | "thump" | "scrape" | "meow" | "ring">;
 
 /** Something that stands on the tray, with things on it to take hold of. Its group's origin is on the tray, in the middle, and it faces +z. */
 export abstract class Machine {

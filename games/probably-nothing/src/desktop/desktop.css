@@ -1,0 +1,36 @@
+.desktop { position: fixed; inset: 0; z-index: 2; overflow: hidden; background: #1f3564; color: #fff3dc; font: 1.15rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+/* The room is behind it now, and only the picture is left. */
+.desktop.is-hanging { background: none; pointer-events: none; }
+/* As much of it as the frame of the television leaves free. */
+.desktop.is-hanging canvas { clip-path: inset(1.5% round 5%); }
+.desktop canvas { position: absolute; display: block; pointer-events: none; transform-origin: 0 0; }
+.desktop .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.desktop button, .desktop a { position: absolute; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 10px; -webkit-tap-highlight-color: transparent; }
+.desktop :focus-visible { outline: 3px solid #ffd08a; outline-offset: 4px; }
+.desktop .start:focus-visible { outline-offset: 7px; }
+.desktop .icon:hover { background: #fff3dc1c; }
+.desktop .start { perspective: 900px; }
+.desktop .start:not(:disabled) .breath { animation: breath 4s ease-in-out infinite; }
+.desktop .start:not(:disabled):hover .sink { transform: translateY(-3px); }
+.desktop .start:not(:disabled):active .sink, .desktop .start:disabled .sink { transform: translateY(6px); }
+.desktop .start:disabled { cursor: default; }
+.desktop .breath, .desktop .sink { position: absolute; inset: 0; display: block; transform-style: preserve-3d; }
+.desktop .sink { transition: transform .12s; }
+.desktop .block { position: absolute; top: 0; left: 0; transform-style: preserve-3d; transform-origin: 0 0; }
+.desktop .under { position: absolute; left: 3%; top: 17%; width: 94%; height: 90%; border-radius: 4px; background: #7d1f16; }
+.desktop .turning { position: absolute; inset: 0; transform-style: preserve-3d; }
+.desktop .turning canvas { backface-visibility: hidden; }
+.desktop .turning .far { transform: rotateX(180deg); transform-origin: 50% 50%; }
+@keyframes breath { 50% { transform: scale(1.035); } }
+.desktop .status { position: absolute; margin: 0; left: 4px; right: 4px; line-height: 1.2; text-align: center; pointer-events: none; text-wrap: balance; text-shadow: 0 0 5px #14234a, 0 1px 3px #14234a; }
+.desktop .status span { display: block; }
+.desktop .paper { position: absolute; box-sizing: border-box; padding: 1.1rem 1.1rem .7rem; background: #fbf1da; color: #2b2320; clip-path: polygon(0 1%, 22% 0, 51% 1%, 79% 0, 100% 1%, 99.4% 32%, 100% 66%, 99% 100%, 70% 99.2%, 38% 100%, .6% 99%, 0 55%); display: grid; grid-template-columns: auto 1fr; align-content: center; column-gap: .9rem; row-gap: .3rem; align-items: center; animation: put-down .22s ease-out; }
+.desktop .paper h2 { grid-column: 1 / -1; margin: 0; font-size: 1.35em; font-weight: 400; line-height: 1.1; justify-self: start; background: #e6cc90; padding: .3rem 1.1rem .25rem 1.3rem; margin-left: -1.4rem; clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 14%, 100% 28%, calc(100% - 7px) 42%, 100% 56%, calc(100% - 7px) 70%, 100% 84%, calc(100% - 5px) 100%, 0 100%); transform: rotate(-1deg); }
+.desktop .paper p { margin: 0; user-select: text; -webkit-user-select: text; }
+.desktop .paper canvas { position: static; }
+.desktop .paper div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; }
+.desktop .paper button { position: static; min-height: 44px; text-decoration: underline; text-underline-offset: .2em; color: #1f5350; }
+.desktop .paper.is-narrow { grid-template-columns: 1fr; }
+@media (max-height: 420px) { .desktop .paper { padding-block: .7rem .2rem; } }
+@keyframes put-down { from { transform: translateY(-14px) rotate(-2deg); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .desktop .start:not(:disabled) .breath, .desktop .paper { animation: none; } .desktop .sink { transition: none; } }

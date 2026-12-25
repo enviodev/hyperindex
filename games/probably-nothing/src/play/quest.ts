@@ -6,7 +6,7 @@ import type { Line } from "../story/script.ts";
 import type { Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import type { Hands, Task } from "./hands.ts";
-import type { Slip, SlipWords } from "./slip.ts";
+import type { CertificateWords, Slip, SlipWords } from "./slip.ts";
 
 /** What there is to do next, for the duck and for a game that plays itself. Points are in line space. */
 export type Act =
@@ -31,7 +31,7 @@ export interface Stage {
   /** Multiplied with the speed of the wagon, by whoever is holding it back: 0 stops it. */
   brakes: Map<string, number>;
   /** The piece of paper that says what to do. */
-  slip?: Pick<Slip, "print" | "tick" | "takeOff">;
+  slip?: Pick<Slip, "print" | "tick" | "takeOff" | "award">;
 }
 export interface Job {
   /** Its chapter first: `dao-lever`. */
@@ -45,6 +45,10 @@ export interface Job {
   slip: SlipWords;
   /** No bell, no ticks and no chord, for what isn't a game. */
   isQuiet?: true;
+  /** What somebody gets for it. Everybody claps, and only then is it said what it was for. */
+  certificate?: CertificateWords;
+  /** Whoever watches on the tray claps. */
+  applaud?(): void;
   steps: Step[];
   ending: Line | null;
   load(ride: Ride): Promise<void>;
@@ -77,6 +81,8 @@ const MAY_LEAVE_AFTER = 2;
 /** The fast gear isn't a way out by accident: whoever held it down when the wagon stopped wants to see what this is. */
 const FAST_IGNORED = 3;
 const HOP_SECONDS = 0.4;
+/** The step in which everybody claps, and how long they do. */
+export const PRAISE = { id: "praise", seconds: 2.7 } as const;
 
 /** What to do for somebody who has touched nothing for this long. */
 export const helpFor = (idle: number, act: Act["do"]): "nothing" | "wiggle" | "hint" | "help" =>
@@ -97,7 +103,8 @@ export class Quests {
   private readonly duck: Helper;
   private readonly remembers: Remembers | undefined;
   private next = 0;
-  private active: { job: Job; index: number; touchesBefore: number; touchesAtStep: number } | null = null;
+  private active: { job: Job; steps: readonly Step[]; index: number; touchesBefore: number; touchesAtStep: number } | null = null;
+  private praisedFor = 0;
   private stood = 0;
   private idle = 0;
   /** Seconds since the slip was printed. Null before that. */
@@ -128,7 +135,7 @@ export class Quests {
   }
 
   get current(): { job: Job; step: Step } | null {
-    return this.active && { job: this.active.job, step: this.active.job.steps[this.active.index]! };
+    return this.active && { job: this.active.job, step: this.active.steps[this.active.index]! };
   }
   /** Where the wagon stands still next, long before it gets there. Null: nowhere. */
   get stopAt(): number | null {
@@ -185,6 +192,7 @@ export class Quests {
     const hall = -z / HALL_LENGTH;
     if (!this.active) this.start(hall);
     if (!this.active) return;
+    this.praisedFor += dt;
     this.advance();
     if (!this.active) return;
     const { job } = this.active;
@@ -198,10 +206,22 @@ export class Quests {
     const job = this.jobs[this.next];
     if (!job || hall < job.claims[0]) return;
     const { touches } = this.stage.hands;
-    this.active = { job, index: 0, touchesBefore: touches, touchesAtStep: touches };
+    this.active = { job, steps: job.certificate ? [...job.steps, this.praise(job, job.certificate)] : job.steps, index: 0, touchesBefore: touches, touchesAtStep: touches };
     this.stood = this.idle = 0;
     this.slipAge = null;
     this.beginStep();
+  }
+  private praise(job: Job, words: CertificateWords): Step {
+    return {
+      id: PRAISE.id,
+      begin: () => {
+        this.praisedFor = 0;
+        this.stage.slip?.award(words, this.byHand.has(job.id));
+        job.applaud?.();
+      },
+      isDone: () => this.praisedFor >= PRAISE.seconds,
+      act: () => ({ do: "wait" }),
+    };
   }
   private beginStep(): void {
     this.hinted = this.hasShownPlace = false;
@@ -214,22 +234,22 @@ export class Quests {
       const { active } = this;
       if (hands.touches > active.touchesAtStep) this.byHand.add(active.job.id);
       active.touchesAtStep = hands.touches;
-      const { steps } = active.job;
+      const { steps } = active;
       if (this.slipAge !== null && steps[active.index]!.tick !== undefined) this.stage.slip?.tick(ticksIn(steps.slice(0, active.index)).length);
-      if (++active.index >= active.job.steps.length) return this.finish(true);
+      if (++active.index >= steps.length) return this.finish(true);
       this.beginStep();
     }
   }
   private finish(says: boolean): void {
-    const { job, index } = this.active!;
+    const { job, steps, index } = this.active!;
     const { hands, slip } = this.stage;
-    const isDone = index >= job.steps.length;
+    const isDone = index >= steps.length;
     if (!isDone) job.leave();
     this.active = null;
     this.next++;
     hands.isWorking = false;
     hands.breathing = [];
-    slip?.takeOff(isDone && !job.isQuiet);
+    slip?.takeOff(isDone && !job.isQuiet && !job.certificate);
     this.onFinished?.(job, this.byHand.has(job.id));
     if (says && job.ending) void this.stage.talk.say([job.ending]);
   }

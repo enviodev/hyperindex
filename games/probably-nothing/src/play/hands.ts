@@ -13,6 +13,8 @@ export interface Socket {
   at: THREE.Vector3;
   /** How it stands there. Upright if absent. */
   turn?: THREE.Quaternion;
+  /** What is held this many metres from it goes in by itself. Without it, somebody has to let go. */
+  snapsWithin?: number;
   accepts(grip: Grip): boolean;
 }
 interface Held {
@@ -93,6 +95,8 @@ const SOMEWHERE_ON_IT = 0.95;
 const TAP = { seconds: 0.35, pixels: 12 };
 /** Metres a second that a tap gives something on elastic. */
 const TUG = 6;
+/** Seconds that a thing has been in the hand before a socket may take it out of there. */
+const SNAPS_AFTER = 0.2;
 const LEAN_SECONDS = 2.5;
 const DIP = 0.014;
 const DIP_SECONDS = 0.14;
@@ -222,6 +226,8 @@ export class Hands {
   private depth = 0;
   private restDepth = 0;
   private heldFor = 0;
+  /** Pixels that the pointer has been away from where it took hold of a thing. */
+  private strayed = 0;
   private eyeZ = 0;
   private pulledFrom = 0;
 
@@ -239,6 +245,10 @@ export class Hands {
     this.scene.add(this.band);
   }
 
+  /** What a finger that has just come down would take hold of. */
+  get under(): Grip | null {
+    return this.pick();
+  }
   find(id: string): Grip | undefined {
     return [...this.states.keys()].find((grip) => grip.id === id);
   }
@@ -257,6 +267,11 @@ export class Hands {
     if (this.claimed === grip) this.claimed = null;
     if (this.hovered === grip) this.hovered = null;
     if (this.shown?.grip === grip) this.shown = null;
+  }
+  /** No edge stays lit while nobody can touch anything. */
+  lookAway(): void {
+    this.hovered = null;
+    this.rim.show(null, this.camera);
   }
   dispose(): void {
     for (const grip of [...this.states.keys()]) this.remove(grip);
@@ -518,6 +533,8 @@ export class Hands {
     const wasReturning = this.motions.some((motion) => motion.grip === grip);
     this.stop(grip);
     if (!wasReturning) this.rememberHome(grip);
+    this.dragFrom.copy(this.fingerPixels());
+    this.strayed = 0;
     this.audio.key();
   }
   private press(grip: Grip): void {
@@ -589,6 +606,12 @@ export class Hands {
     this.at.lerp(goal, 1 - Math.exp(-dt * (10 + Math.min(1, this.heldFor / 0.2) * (50 / (1 + grip.mass * 0.3)))));
     if (dt > 0) this.velocity.lerp(before.sub(this.at).divideScalar(-dt), 1 - Math.exp(-dt * 22));
     this.setOrigin(grip.object, place.copy(this.at).sub(middle));
+    this.strayed = Math.max(this.strayed, this.fingerPixels().distanceTo(this.dragFrom));
+    if (this.heldFor < SNAPS_AFTER || this.strayed < TAP.pixels) return;
+    const taken = grip.sockets.find((socket) => socket.snapsWithin !== undefined && socket.accepts(grip) && socketPoint(socket, place).add(middle).distanceTo(this.at) < socket.snapsWithin);
+    if (!taken) return;
+    this.held = null;
+    this.fly(grip, taken, new THREE.Vector3(), 0, false);
   }
   private middleFromOrigin(grip: Grip): THREE.Vector3 {
     return this.pointOf(grip).sub(new THREE.Vector3().setFromMatrixPosition(grip.object.matrixWorld));
@@ -620,6 +643,8 @@ export class Hands {
     }
     const middle = this.middleFromOrigin(grip);
     const sockets = grip.sockets.filter((socket) => socket.accepts(grip));
+    // Two-year-olds tap. What is there for a job then goes where it goes, by itself.
+    if (!grip.owner && sockets[0] && this.heldFor < TAP.seconds && this.strayed < TAP.pixels) return this.fly(grip, sockets[0], new THREE.Vector3(), 1, false);
     const ends = sockets.map((socket) => ({ id: socket.id, at: socketPoint(socket) }));
     const caught = this.underPointer(ends, middle) ?? catches(this.at.clone().sub(middle), velocity, ends, this.catchRadius);
     const socket = sockets.find(({ id }) => id === caught);

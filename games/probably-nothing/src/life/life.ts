@@ -7,6 +7,7 @@ import { HALL_LENGTH } from "../world/hall-light.ts";
 import { type Bay, bayZ } from "../world/hall-plan.ts";
 import { line } from "../world/line.ts";
 import type { StyleId } from "../world/looks.ts";
+import { PRAISE } from "../play/quest.ts";
 import { blow } from "./air.ts";
 import { type BodyId, posed, Troupe, WOODS, type Looks } from "./bodies.ts";
 import { DominoChain, DuckOnWheels, Furniture, type Happening, Heaps, Ladder, type Now, PaperChain, ParcelChain, Pile, RatString, RunawayMarble } from "./chains.ts";
@@ -392,8 +393,8 @@ export class Life {
     if (!before || (before.job === job && before.step === current?.step.id)) return;
     const onlookers = this.residents.filter(({ isOnlooker }) => isOnlooker);
     // Nobody cheers for a job that was left.
-    if (before.job === job) for (const [i, { toy }] of onlookers.slice(0, 2).entries()) toy.cheerIn = 0.1 + i * 0.16;
-    else if (before.step === before.job.steps.at(-1)?.id) for (const [i, { toy }] of onlookers.entries()) toy.cheerIn = 0.1 + i * 0.13;
+    if (before.job === job && current?.step.id !== PRAISE.id) for (const [i, { toy }] of onlookers.slice(0, 2).entries()) toy.cheerIn = 0.1 + i * 0.16;
+    else if (before.job === job || before.step === before.job.steps.at(-1)?.id) for (const [i, { toy }] of onlookers.entries()) toy.cheerIn = 0.1 + i * 0.13;
   }
   /** A string comes on when he has touched it. If he never does, it does so by itself before anybody has to be in the dark. */
   private lightStrings(): void {

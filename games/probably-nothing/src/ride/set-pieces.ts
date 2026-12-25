@@ -25,6 +25,8 @@ export async function loadSetPiece(look: string): Promise<SetPiece> {
       return new Withdrawals(await loadModel("vintage_suitcase", (material) => material === "vintage_suitcase_02"), toySurface("paint", { color: PAINT.blue }));
     case "letters":
       return new OtherReader();
+    case "head":
+      return (await (await import("./other-train.ts")).OtherTrain.load()) ?? {};
     case "locks":
       return new ManyLamps();
     case "morning":

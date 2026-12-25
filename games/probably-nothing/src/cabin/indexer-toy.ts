@@ -1,14 +1,15 @@
 import * as THREE from "three";
 import { type Chapter, specFor } from "../../shared/chapters.ts";
 import { generateIndexer } from "../../shared/generate.ts";
-import { notesInOne, sayable, STEP_WORDS, TOY_QUESTIONS, type ToyQuestion } from "../../shared/indexer-toy.ts";
+import { JAR_WORDS, notesInOne, sayable, STEP_WORDS, TOY_QUESTIONS, type ToyQuestion } from "../../shared/indexer-toy.ts";
+import { blocksASecond } from "../../shared/speed.ts";
 import type { IndexerProgress, IndexerSpec, Measure } from "../../shared/types.ts";
 import { approach, clamp } from "../engine/math.ts";
 import { FONTS } from "../engine/text.ts";
 import type { Grip, Socket } from "../play/hands.ts";
 import type { MachineSounds } from "../play/machines/machine.ts";
-import { fill, formatAnswer, wrongLine } from "../story/lines.ts";
-import { STORY } from "../story/script.ts";
+import { fill, formatAnswer } from "../story/filled.ts";
+import type { Line } from "../story/script.ts";
 import { byWagon } from "./by-wagon.ts";
 import { BELT, type Choice, contractBlock, DOOR, EYES, JAR, jarPiece, littleDoor, moth, Paper, PIECE, Pictures, sievePiece, SOCKETS, TRAY } from "./indexer-toy-parts.ts";
 import { mostOn } from "./indexer-toy-wheels.ts";
@@ -30,6 +31,10 @@ export interface ToyEvents<Run extends ToyRun> {
   build(picks: ToyPicks): Promise<Run>;
   /** The jar is full, the wheels stand still, and this is what they say. */
   answered(run: Run, isRight: boolean, picks: ToyPicks): void;
+  /** What there is to say to those choices, with a place for the answer in it. */
+  whyWrong(picks: ToyPicks): Line | undefined;
+  /** What it asks or tells now, for whoever can't see its papers. */
+  said?(text: string): void;
 }
 type Step = 0 | 1 | 2;
 const KEYS = ["contract", "event", "measure"] as const;
@@ -232,6 +237,12 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     }
     this.aloneFor = 0;
     this.lip.write([{ text: this.isOnlyOne(this.step) ? "There's only one. In it goes!" : `${this.step + 1}.  ${STEP_WORDS[this.step]}`, size: 33 }], 4);
+    this.events.said?.(`${STEP_WORDS[this.step]} ${turn.map((piece, i) => `${i + 1}: ${this.wordOn(piece)}.`).join(" ")}`);
+  }
+  private wordOn({ step, index, contract }: Piece): string {
+    const { blocks } = this.question;
+    if (step === 2) return JAR_WORDS[this.chapter.question!.measures[index]!.measure.kind];
+    return step === 0 ? blocks[index]!.word : blocks[contract]!.sieves[index]!.word;
   }
   /** Then there is nothing to choose. */
   private isOnlyOne(step: Step): boolean {
@@ -433,7 +444,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     if (!run) return;
     const { progress, settled } = run;
     if (progress.status === "failed") return this.fail(progress.error ?? "It gave no reason.");
-    if (progress.elapsed > 0 && progress.block > progress.startBlock && this.phase === "running") this.blocksPerSecond = ((progress.block - progress.startBlock) / progress.elapsed) * 1000;
+    if (progress.elapsed > 0 && progress.block > progress.startBlock && this.phase === "running") this.blocksPerSecond = blocksASecond(progress);
     this.pour(dt);
     this.countUp(dt);
     if (this.phase !== "running") return;
@@ -453,6 +464,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     this.phase = "telling";
     this.isRight = false;
     this.say([{ text: "It stopped. That's not your fault.", size: 31 }, { text: "Tap it, and it tries again.", size: 31, color: "#14494b" }]);
+    this.events.said?.("It stopped. That's not your fault. Press Enter, and it tries again.");
     console.warn(`The indexer stopped: ${why}`);
     this.sinceTold = 0;
     this.sounds.boing();
@@ -475,9 +487,10 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
         if (!this.isCalm) this.flow.jump();
       }
     } else {
-      const isOnlyMeasure = picks.contract === answer.contract && picks.event === answer.event;
-      const line = isOnlyMeasure ? STORY[chapter.id].wrong["measure"] : wrongLine(chapter.id, picks);
-      this.say([{ text: line ? fill(line, said.length > 24 ? "Far too many" : said)[1] : `${said}. That isn't what was asked.`, size: 31 }, speed]);
+      const line = this.events.whyWrong(picks);
+      const why = line ? fill(line, said.length > 24 ? "Far too many" : said)[1] : `${said}. That isn't what was asked.`;
+      this.say([{ text: why, size: 31 }, speed]);
+      this.events.said?.(why);
       sounds.boing();
       this.moth.visible = run.progress.events === 0;
       if (this.moth.visible) this.lip.write([{ text: "No notes at all", size: 33 }], 4);

@@ -297,7 +297,7 @@ function stampShape(): Promise<THREE.Group> {
 /** Sitting up, and looking at nobody. */
 function catShape(): Promise<THREE.Group> {
   const bench = new Workbench("a cat in a queue");
-  const [fur, pale] = ["#4a4358", "#fbf0d4"];
+  const [fur, pale] = ["#d3cbe0", "#fbf0d4"];
   const ball = (radius: number, x: number, y: number, z: number, [wide, high, deep] = [1, 1, 1]) => put(plain(new THREE.SphereGeometry(radius, 20, 14).scale(wide!, high!, deep!)), x, y, z);
   bench.add("felt", ball(0.15, 0, 0.17, 0, [0.95, 1.2, 1]), fur).add("felt", ball(0.115, 0, 0.42, 0.04, [1.12, 0.95, 0.95]), fur).add("felt", ball(0.09, 0, 0.17, 0.075, [0.9, 1.25, 0.9]), pale);
   for (const side of [-1, 1]) {

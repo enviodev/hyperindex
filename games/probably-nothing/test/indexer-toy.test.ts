@@ -9,6 +9,7 @@ import { noteMeshes, SOCKETS } from "../src/cabin/indexer-toy-parts.ts";
 import { facesOf } from "../src/cabin/indexer-toy-wheels.ts";
 import { IndexerToy, type ToyPicks, type ToyRun } from "../src/cabin/indexer-toy.ts";
 import type { Grip } from "../src/play/hands.ts";
+import { wrongLine } from "../src/story/lines.ts";
 import { paperOnly } from "./paper-only.ts";
 
 // Nobody looks at the drawings here, and each takes a while.
@@ -38,6 +39,7 @@ async function held(id: "kitties" | "dao" | "merge", failsAtFirst = 0) {
       return { spec: specFor(chapter, picks), progress, settled: true } satisfies ToyRun;
     },
     answered: (run, isRight) => answers.push({ answer: run.progress.answer, isRight }),
+    whyWrong: (picks) => wrongLine(id, picks),
   });
   toy.isHeld = true;
   const camera = new THREE.PerspectiveCamera(62, 1.5);

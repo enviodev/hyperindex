@@ -1,27 +1,25 @@
+import { BLANKET } from "./blanket-lines.ts";
 import { BACK_UP, FELL, FIRST_CARD, ON_THE_STRING, TEMPTED } from "./collapse-lines.ts";
 import { DAY_LINES } from "../together/any-day-lines.ts";
-import { TOGETHER } from "./together-lines.ts";
+import { CRATE } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
-import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE } from "./job-lines.ts";
+import { fill, formatAnswer } from "./filled.ts";
+import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_HELLO, ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
 import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOCKED, LOOK, MORNING, NONCE_ZERO, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
 
+export { fill, formatAnswer };
+
 /** What a recorded run of an indexer ended with, by its id. */
 export type Answers = Record<string, string>;
-
-export function formatAnswer(raw: string, decimals = 0): string {
-  const whole = decimals ? raw.slice(0, -decimals) || "0" : raw;
-  return whole.replace(/\B(?=(\d{3})+$)/g, ",");
-}
 
 /** What an indexer's id says about the choices behind it: `dao-010` is contract 0, event 1, measure 0. */
 export function wrongLine(id: string, picks: { contract: number; event: number }): Line | undefined {
   const { wrong } = STORY[id as keyof typeof STORY];
   return wrong[`${picks.contract}.${picks.event}`] ?? wrong["measure"];
 }
-export const fill = ([who, text]: Line, answer: string): Line => [who, text.replaceAll("{answer}", answer)];
 
 export interface Recording {
   /** Which file it goes in. Files load when they are about to be needed. */
@@ -44,7 +42,8 @@ export function everyRecording(answers: Answers): Recording[] {
     if (/[\p{L}\p{N}]/u.test(text)) found.set(voiceKey(who, text), { reel, who, text });
   };
   for (const line of linesIn([WAKE, Object.values(FIRST_CALL), FIRST_SLIP, UNANSWERED, Object.values(LOCKED), LOOK, BARKS])) add("cabin", line);
-  for (const line of linesIn(Object.values(TOGETHER))) add("cabin", line);
+  for (const line of CRATE) add("cabin", line);
+  add("cabin", BLANKET.seen);
   for (const [id, story] of Object.entries(STORY)) {
     for (const line of linesIn([story.debrief, story.briefing, story.ride])) add(id, line);
     const chapter = CHAPTERS.find((entry) => entry.id === id);
@@ -76,6 +75,7 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
   for (const line of linesIn(Object.values(DAY_LINES))) add("day", line);
   add("genesis", DUCK_LANDS);
+  add("locks", YOU_HAVE_MET);
   add("locks", BUN_IS_BACK);
   // These can come up in any ride.
   for (const line of [...Object.values(FIRST_TIMES), LIGHT_THE_PLATE]) add("cabin", line);

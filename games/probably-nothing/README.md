@@ -60,7 +60,7 @@ docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=testing -e POSTGRES_DB=envio-dev
 
 Adding `?recorded` to the address plays without the server, for one tab.
 
-`?day=2021-05-12` opens on a short ride through eight blocks of that day, from about noon UTC. Any day since 30 July 2015 works, on any host: they are in `public/data/days`, a file a month. A day outside the tape gets the one next to it, and is told so. The terminal has it too, under "Any day at all". The preview that a messenger shows for such a link doesn't name the day, because it comes from a page that is the same for all of them. The text that is sent along does.
+`?day=2021-05-12` opens on a short ride through eight blocks of that day, from about noon UTC. Any day since 30 July 2015 works, on any host: they are in `public/data/days`, a file a month. A day outside the tape gets the one next to it, and is told so. The terminal has it too, under "Any day at all", until the blanket of days hangs behind the player, after the second ride: every patch on it is one of those days, coloured by how much was in its eight boxes. It is knitted out of `public/data/days/blanket.json`, which `pnpm record:days` writes with the rest, and `node scripts/pack-blanket.ts` from the files that are there. The preview that a messenger shows for such a link doesn't name the day, because it comes from a page that is the same for all of them. The text that is sent along does.
 
 ### Today's box
 
@@ -101,7 +101,7 @@ They are a valid wallet phrase, and everybody who plays has them. **Never send a
 | --- | --- |
 | `shared/` | Used by the page and the server. `chapters.ts` has the chapters, their blocks and their questions. `generate.ts` writes the indexer project a player put together, and refuses anything that isn't one |
 | `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`), keeps all of that within a budget (`gate.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
-| `src/` | The page, on three.js: `cabin/` and its terminal, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `story/` for every word, `together/` for friends' lamps, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
+| `src/` | The page, on three.js: `cabin/` and its terminal, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `desktop/` for the first screen, `story/` for every word, `together/` for what can be sent to a friend and where links lead, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
 | `public/` | Models, light, voices, and the recordings in `public/data` |
 | `scripts/` | What fills `public/` |
 
@@ -131,6 +131,16 @@ To let a ride come down:
 3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
 `src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned once it can be made out, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`tunnel.falls` moves the halls themselves, `torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
+
+## The first screen
+
+The page opens on a toy computer that runs Envio OS. It is the television on the desk of the room: press START, and once the room has been drawn the view goes back out of the glass into it.
+
+- `src/story/desktop-words.ts` has every word on it, `src/desktop/things.ts` the icons, `src/desktop/layout.ts` where things are in a window of any shape. An icon more is an entry in `PAPERS`, a drawing in `ICONS` and a place in `ICONS_WIDE`.
+- It is one drawing with real buttons over it (`src/desktop/picture.ts`), 4 to 3 like the glass and larger than the window. `src/cabin/out-of-glass.ts` starts the eye where the glass is as large as that, and both take the size from `SEEN`.
+- Each block of the button goes to its wagon when one of the `STEPS` has happened, and `src/game.ts` says when with `desktop.reached`. Never let it say anything that hasn't happened.
+- It loads before anybody has asked for the game. Import nothing there that brings three.js or `src/story/script.ts`.
+- Links to a day, a card, a ride or today's box open on the same screen, with a thing beside the button and words of their own: `entranceFrom` in `src/together/front-door.ts`.
 
 ## How it is drawn
 

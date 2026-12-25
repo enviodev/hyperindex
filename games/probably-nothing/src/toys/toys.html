@@ -5,15 +5,16 @@
 <meta charset="utf-8">
 <title>The toys, by themselves</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<style>body { margin: 0; background: #3a2f27; } main { display: flex; flex-wrap: wrap; } figure { margin: 0; } canvas { display: block; max-width: 100%; } figcaption { color: #f6e6bf; font: 13px sans-serif; padding: 2px 6px 8px; }</style>
+<style>body { margin: 0; background: #3a2f27; } main { display: flex; flex-wrap: wrap; } figure { margin: 0; } canvas { display: block; max-width: 100%; } figure a { display: block; color: #f6e6bf; font: 13px sans-serif; padding: 3px 6px; } figcaption { color: #f6e6bf; font: 13px sans-serif; padding: 2px 6px 8px; }</style>
 </head>
 <body>
-<!-- Only `pnpm dev` serves this. ?toy=sock, or ?all. Then, if wanted:
+<!-- Only `pnpm dev` serves this. ?toy=sock, ?mask=ghost, ?masks, or ?all. Then, if wanted:
      &shape   as a black shape, to see whether it can still be told
      &secret  from the side its secret is on, or &turn=90 and &tilt=30 in degrees
-     &trick=1 that many seconds into its trick
+     &around  from six sides
+     &trick=1 that many seconds into its trick, or several moments with commas between
      &size=64 pixels to a side, 420 if left out
-     &card    its card, and &tall for phones -->
+     &card    its card with its link and its posts, and &tall for phones -->
 <main></main>
 <script type="module" src="src/toys/toys-page.ts"></script>
 </body>

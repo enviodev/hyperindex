@@ -1,5 +1,6 @@
 // Turns the days that scripts/record-days.ts took into a file a month, and decides what is true of each.
 import type { LevelBlock, LevelData, Target } from "../shared/types.ts";
+import { packBlanket } from "./pack-blanket.ts";
 import { DAY_ONE, dayAfter, daysSince, type Fact, FACTS, type PackedBlock, type PackedDay, type PackedMonth, packThing } from "../src/together/any-day.ts";
 
 /** A day as it was taken. */
@@ -165,6 +166,7 @@ export function packDays(all: DayTaken[]): Map<string, string> {
   if (newest) {
     const firsts = Object.fromEntries(Object.values(FIRSTS).flatMap((fact) => all.filter(({ day }) => facts.get(day)!.includes(fact)).map(({ day }) => [fact, day])));
     files.set("calendar.json", JSON.stringify({ from: DAY_ONE, to: newest.day, firsts }));
+    files.set("blanket.json", packBlanket(files));
   }
   return files;
 }
