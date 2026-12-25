@@ -2,6 +2,8 @@
 const ARRIVES = { slides: 0.15, takes: 0.5, /** Whoever was still hammering has seen it by then. */ hears: 0.8, liftsAFlap: 1.4, opensItself: 2, ownedCanBePressed: 0.7 };
 /** Seconds from the moment that it is opened. */
 const OPENS = { drawing: 0.9, each: 0.25, /** Between two folds, at most: one of them may be worth a look. */ apart: 0.55, punchline: 1.4, rest: 2.1, words: 0.25, canBePressed: 2.45 };
+/** Folded once, and asked for: it opens as soon as it lies there. */
+const ONCE = { opensItself: 0.75, canBePressed: 0.3 };
 /** Where nothing should move there are four pictures instead: folded, the drawing, the punchline, and the rest. */
 const STILLS = { punchline: 0.7, rest: 1.4, canBePressed: 1.75 };
 /** Seconds after the press that showed everything at once in which nothing else can be pressed. */
@@ -17,6 +19,7 @@ export class NoteClock {
   /** When each part begins to open. */
   private readonly begins: readonly number[];
   private readonly canBePressed: number;
+  private readonly opensItself: number;
   private since = 0;
   /** Seconds since it was opened. */
   private open: number | null = null;
@@ -24,14 +27,15 @@ export class NoteClock {
   /** How many of the parts have been heard to open. */
   private heard = 0;
 
-  /** `folds` are those of the drawing. An owned one is one that they have seen before: it comes in open. */
-  constructor({ folds, isOwned, isStill }: { folds: number; isOwned: boolean; isStill: boolean }) {
+  /** `folds` are those of the drawing. A whole one hasn't any, and all the words are opened together. An owned one is one that they have seen before: it comes in open. */
+  constructor({ folds, isOwned, isStill, isWhole = false }: { folds: number; isOwned: boolean; isStill: boolean; isWhole?: boolean }) {
     [this.isOwned, this.isStill] = [isOwned, isStill];
     const apart = folds > 1 ? Math.min(OPENS.apart, (OPENS.drawing - OPENS.each) / (folds - 1)) : 0;
     const { punchline, rest, canBePressed } = isStill ? STILLS : OPENS;
-    this.begins = [...Array.from({ length: folds }, (_, i) => (isStill ? 0 : i * apart)), punchline, rest];
-    this.canBePressed = canBePressed;
-    if (isOwned) this.open = canBePressed;
+    this.begins = isWhole ? [0] : [...Array.from({ length: folds }, (_, i) => (isStill ? 0 : i * apart)), punchline, rest];
+    this.canBePressed = isWhole ? ONCE.canBePressed : canBePressed;
+    this.opensItself = isWhole ? ONCE.opensItself : ARRIVES.opensItself;
+    if (isOwned) this.open = this.canBePressed;
   }
 
   /** What has happened since the last time, in its order. */
@@ -40,7 +44,7 @@ export class NoteClock {
     this.since += dt;
     const beats: Beat[] = since < ARRIVES.slides && this.since >= ARRIVES.slides ? [{ what: "slides" }] : [];
     if (this.open !== null) this.open += dt;
-    else if (this.since >= ARRIVES.opensItself) this.open = this.since - ARRIVES.opensItself;
+    else if (this.since >= this.opensItself) this.open = this.since - this.opensItself;
     if (this.isOwned || this.open === null) return beats;
     for (; this.heard < this.begins.length && this.begins[this.heard]! <= this.open; this.heard++) {
       // Several that are open at the same time make one sound.
@@ -62,7 +66,7 @@ export class NoteClock {
   }
   /** Shows all of it now. */
   finish(): void {
-    this.since = Math.max(this.since, ARRIVES.opensItself);
+    this.since = Math.max(this.since, this.opensItself);
     this.open = Math.max(this.open ?? 0, this.canBePressed);
   }
   /** The ways on can be pressed. */

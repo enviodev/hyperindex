@@ -148,7 +148,7 @@ describe("specFor", () => {
 });
 
 describe("assertSafeSpec", () => {
-  it("lets through everything the terminal can build", () => {
+  it("lets through everything the machine and the telephone book can build", () => {
     const specs = CHAPTERS.flatMap((chapter) =>
       (chapter.question?.contracts ?? []).flatMap((option, contract) =>
         option.events.flatMap((_, event) => chapter.question!.measures.map((_, measure) => specFor(chapter, { contract, event, measure }))),

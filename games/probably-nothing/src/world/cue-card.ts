@@ -53,7 +53,7 @@ export class CueCard {
   private readonly face = document.createElement("canvas");
   private readonly wordsMap: THREE.CanvasTexture;
   private readonly faceMap: THREE.CanvasTexture;
-  private readonly isStill: boolean;
+  isStill: boolean;
   private from: CueCardFrom = "below";
   private saying: Saying | null = null;
   private shown: Saying | null = null;

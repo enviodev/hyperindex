@@ -22,6 +22,8 @@ const SECONDS = { comes: 0.65, looksAtIt: 1.7, card: 0.55, goes: 0.7, trick: 1.5
 const PAPER = { background: "#f6e6bf", ink: "#33271d", border: "#b98a52" } as const;
 /** Beside the card it would look past whoever holds it. */
 const LOOKS_AT_YOU = 0.5;
+/** Above its card it would be seen from underneath. */
+const LOOKS_DOWN = 0.4;
 /** Radians for the way across the picture. */
 const TURNS = 4;
 const TAP = { seconds: 0.35, across: 0.03 };
@@ -51,7 +53,7 @@ export function layoutFor(aspect: number): Layout {
   const below = -high / width / 2;
   return {
     shape: "wide",
-    load: { x: -aspect / 2 + (aspect - width) * 0.44, y: 0.02, size: Math.min((aspect - width) * 0.74, 0.62) },
+    load: { x: -aspect / 2 + (aspect - width) * 0.47, y: 0.02, size: Math.min((aspect - width) * 0.68, 0.62) },
     card: { x: aspect / 2 - width / 2 - 0.03, y: 0.06, width },
     tags: [{ x: -0.32, y: below - 0.062, width: 0.32, height: 0.088, letters: 58 }, { x: 0.02, y: below - 0.062, width: 0.32, height: 0.08, letters: 46 }, { x: 0.345, y: below - 0.062, width: 0.29, height: 0.07, letters: 36 }],
   };
@@ -64,7 +66,6 @@ const TRICKS: Record<Load["id"], (t: number, pose: { up: number; turn: number; t
   judge: (t, pose) => (pose.tilt = Math.sin(t * Math.PI) ** 2 * 0.5),
   passenger: (t, pose) => (pose.tilt = -(Math.sin(t * Math.PI) ** 2) * 0.45),
   pieces: (t, pose) => ([pose.tall, pose.wide] = [1 - swing(t, 2) * 0.22, 1 + swing(t, 2) * 0.12]),
-  tortoise: (t, pose) => ([pose.turn, pose.tilt] = [Math.sin(t * Math.PI) * 1.2, swing(t, 1.5) * 0.12]),
   plane: (t, pose) => ([pose.turn, pose.lean, pose.up] = [smoothstep(0, 1, t) * Math.PI * 2, Math.sin(t * Math.PI) * 0.5, Math.sin(t * Math.PI) * 0.12]),
   owl: (t, pose) => (pose.wide = pose.tall = 1 + Math.sin(t * Math.PI) ** 2 * 0.18),
   curtain: (t, pose) => (pose.lean = swing(t, 4) * 0.07),
@@ -93,6 +94,8 @@ export class LoadInHand {
   private goingFor: number | null = null;
   private trickFor: number | null = null;
   private isDisposed = false;
+  /** The share of the picture that is left to whoever speaks. */
+  private speech = 0;
   private readonly turned = { yaw: 0, tilt: 0 };
   private drag: { x: number; y: number; seconds: number; across: number } | null = null;
 
@@ -102,7 +105,8 @@ export class LoadInHand {
     this.cardGroup.visible = false;
     scene.add(this.cardGroup);
     services.audio.pop(1.1);
-    void this.drawTheCard();
+    // Without a card there is no way to put it back, either.
+    this.drawTheCard().catch(() => this.putBack());
   }
 
   private async drawTheCard(): Promise<void> {
@@ -211,11 +215,11 @@ export class LoadInHand {
     const shown = share(this.shownFor, SECONDS.card);
     if (this.goingFor === null && this.age > SECONDS.comes) this.turnIt(dt);
 
-    // Higher and smaller while somebody speaks, so that their words are under the tags.
-    const speech = save.data.cueCard && talk.busy ? cueCardLayout(input.size.width, input.size.height).takes : 0;
+    // Lower and smaller while somebody speaks, so that their words are over it.
+    this.speech = approach(this.speech, save.data.cueCard && talk.busy ? cueCardLayout(input.size.width, input.size.height, "above").takes : 0, 6, dt);
     const high = 2 * Math.tan(THREE.MathUtils.degToRad(this.fov() / 2)) * ARM;
-    const metre = high * (1 - speech);
-    const lifted = (high - metre) / 2;
+    const metre = high * (1 - this.speech);
+    const lifted = (metre - high) / 2;
     const place = (object: THREE.Object3D, x: number, y: number, z: number) => object.position.set(x, y, z).applyQuaternion(eyes.quaternion).add(eyes.position);
 
     const { card, load: beside } = layout;
@@ -239,7 +243,7 @@ export class LoadInHand {
     // First big and in the middle, and then beside its card.
     const size = THREE.MathUtils.lerp(Math.min(0.62, gfx.camera.aspect * 0.86), beside.size, shown) * metre;
     const scale = size / LOAD_SIZE;
-    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16 + this.turned.tilt + pose.tilt, this.turned.yaw + pose.turn + LOOKS_AT_YOU * Number(layout.shape === "wide") * shown + (isStill ? 0 : Math.sin(this.age * 0.8) * 0.12), pose.lean));
+    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.16 + (layout.shape === "tall" ? LOOKS_DOWN * shown : 0) + this.turned.tilt + pose.tilt, this.turned.yaw + pose.turn + LOOKS_AT_YOU * Number(layout.shape === "wide") * shown + (isStill ? 0 : Math.sin(this.age * 0.8) * 0.12), pose.lean));
     const middle = new THREE.Vector3(0, LOAD_SIZE / 2, 0).multiplyScalar(scale).applyQuaternion(turn);
     const inHand = new THREE.Object3D();
     place(inHand, beside.x * shown * metre - middle.x, (beside.y * shown + pose.up) * metre + lifted - middle.y, -ARM - 0.02 - middle.z);

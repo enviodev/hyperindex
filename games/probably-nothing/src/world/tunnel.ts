@@ -9,8 +9,10 @@ import { Crowd, type Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
+import { HallPaint } from "./hall-paint.ts";
 import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
+import { tagLabel } from "./tag-label.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
 
 export { bayZ } from "./hall-plan.ts";
@@ -38,7 +40,7 @@ export interface ThingRecord {
 /** What a hall is made of and what is in it, for whatever brings it down. */
 export type Piece = PartId | "tag" | "thing" | "date";
 /** Which piece of a hall it is, counted from here on for each kind. What the hall is built of comes first. */
-const PLACES = { built: 0, records: 2048, bulbs: 3072, lamp: 4094, date: 4095, each: 4096 } as const;
+const PLACES = { built: 0, records: 2048, bulbs: 3072, notes: 4088, lamp: 4094, date: 4095, each: 4096 } as const;
 /** What there is of one record. */
 const OF_RECORD = { tag: 0, thing: 1, picture: 2, bulb: 3, each: 4 } as const;
 const recordAt = (index: number, what: keyof typeof OF_RECORD): number => PLACES.records + index * OF_RECORD.each + OF_RECORD[what];
@@ -58,6 +60,8 @@ export interface Hall {
   color: THREE.Color;
   /** How bright its lamp can get. */
   bright: number;
+  /** One colour for everything in it. Tags and dates stay as they are. */
+  readonly paint: HallPaint;
   /** Its walls are somewhere else: a set piece has built its own. */
   open: boolean;
   /** Something is going to happen here: see `Tunnel.claim`. */
@@ -96,6 +100,10 @@ const LAMP_GLOW = 3.4;
 const STRINGS_IN_SHADE = 1;
 /** The sun lights the line. Lamps are what is warm in the dark between two holes, and no more than that. */
 const LAMPLIGHT = 0.13;
+
+/** How much of the paint of a hall is on the glass of its bulbs, and in their light: with no white left in that, the paint would be dark. */
+const BULBS_TAKE_PAINT = 0.85;
+const LIGHT_TAKES_PAINT = 0.25;
 
 /** Seconds a lamp takes to come on. It only ever gets brighter on the way: nothing here may flash. */
 const WARM_UP = 1.4;
@@ -185,7 +193,7 @@ export class Tunnel {
   addHall(data: LevelBlock, index = this.halls.length): Hall {
     const random = new Random(`${data.hash}shelves`);
     const { style } = this;
-    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, open: false, claimed: false, walked: false };
+    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, paint: new HallPaint(), open: false, claimed: false, walked: false };
     const kept = style.keptBays(index);
     const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !style.clearBays.includes(bay.bay) && !isAmong(kept, bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 ? 1 : SPARE_BAYS)));
@@ -329,6 +337,7 @@ export class Tunnel {
     const first = Math.floor(-z / HALL_LENGTH) - BEHIND;
     for (const hall of this.halls) {
       hall.since += dt;
+      hall.paint.update(dt);
       hall.level = approach(hall.level, hall.goal * (hall.lit ? warmUp(hall.since) : 1), hall.lit ? 22 : 5, dt);
     }
     if (first !== this.first || this.changed || this.falls || this.visible.some((hall) => this.built.get(hall)?.key !== this.keyOf(hall))) {
@@ -352,7 +361,13 @@ export class Tunnel {
     for (const crowd of crowds) crowd.begin();
     this.tags.begin(halls.flatMap((hall) => hall.records));
     this.dates.begin(halls);
-    for (const [hall, pinned] of this.pins) for (const { mesh } of pinned) mesh.visible = shown.has(hall);
+    for (const [hall, pinned] of this.pins)
+      for (const [i, { mesh }] of pinned.entries()) {
+        mesh.visible = shown.has(hall);
+        if (!this.falls || !mesh.visible) continue;
+        mesh.matrixAutoUpdate = false;
+        mesh.matrix.copy(at(noteMatrix.compose(mesh.position, mesh.quaternion, mesh.scale), "tag", hall, PLACES.notes + i));
+      }
     const isInLamplight = ({ index }: Hall) => index >= this.first + BEHIND - 1 && index <= this.first + BEHIND + IN_LAMPLIGHT;
     const far = halls.filter((hall) => !isInLamplight(hall));
     for (const hall of [...halls.filter(isInLamplight), ...far]) {
@@ -396,14 +411,17 @@ export class Tunnel {
       const { bulbs: strung, sunshine } = this.built.get(hall)?.plan ?? this.build(hall);
       const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : STRINGS_IN_SHADE;
       const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
-      hallLamps.set(hall.index, hall.color, hall.level * brightness * LAMPLIGHT);
-      hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);
+      const { paint } = hall;
+      const inPaint = (color: THREE.Color, takes = BULBS_TAKE_PAINT): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);
+      hallLamps.setPaint(hall.index, paint.color, paint.amount);
+      hallLamps.set(hall.index, inPaint(hall.color, LIGHT_TAKES_PAINT), hall.level * brightness * LAMPLIGHT);
+      hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
       for (const [i, bulb] of strung.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
-        bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb", hall, PLACES.bulbs + i), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
+        bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb", hall, PLACES.bulbs + i), inPaint(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
-      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
+      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), inPaint(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
       for (const [i, { bulb, read, cold }] of hall.records.entries()) tagBulbs?.add(at(bulb, "tagBulb", hall, recordAt(i, "bulb")), read ? READ : cold ? TAKEN : UNREAD);
     }
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();
@@ -426,6 +444,7 @@ const NOTE = { x: 2.12, top: 2.4, turn: 0.42 };
 const NO_PRINT = [-1, 0.2] as const;
 const glow = new THREE.Color();
 const bulbAt = new THREE.Vector3();
+const noteMatrix = new THREE.Matrix4();
 const lampMatrix = new THREE.Matrix4();
 
 function loadThing({ shape }: Thing): Promise<LoadedPart> {
@@ -457,7 +476,7 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.textAlign = "left";
   context.textBaseline = "middle";
   context.font = `400 41px ${FONTS.hand}`;
-  context.fillText(data.label, 14, 40, width - 28);
+  context.fillText(tagLabel(data.label), 14, 40, width - 28);
   context.fillStyle = "#8a5a3c";
   context.font = `400 30px ${FONTS.hand}`;
   context.fillText(TAG_WORDS[data.kind], 14, 83, width - 28 - (data.kind === "envelope" ? 0 : 84));
@@ -511,9 +530,9 @@ function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
     context.fillText("140", 408, 92);
     context.fillStyle = INK;
     context.font = `400 62px ${FONTS.hand}`;
-    context.fillText("0xLUCIA", 140, 210);
+    context.fillText("LUCÍA", 140, 210);
     context.font = `400 34px ${FONTS.hand}`;
-    context.fillText("from 0xINES", 30, 56);
+    context.fillText("from Ines", 30, 56);
   } else {
     context.beginPath();
     context.moveTo(0, 0);

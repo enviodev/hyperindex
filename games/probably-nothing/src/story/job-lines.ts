@@ -12,63 +12,69 @@ export interface JobWords {
 
 export const JOB_LINES = {
   "genesis-blocks": {
-    slip: { what: "Intelligence test. Square block, square hole. Take care.", joke: "There is no hurry. There is a rat." },
+    slip: { what: "Put the square block in the square hole.", joke: "The rat is watching." },
     certificate: { number: 1, can: "put a square in a square." },
   },
   "dao-bell": {
-    slip: { what: "One ball. In the top. No mistakes.", joke: "It only owes you one marble." },
+    slip: { what: "Drop the ball in at the top.", joke: "It might ring." },
     certificate: { number: 2, can: "let go of a ball." },
   },
   "kitties-envelope": {
-    slip: { what: "The scales of justice need two buttons.", joke: "The cat paid two. The envelope paid one." },
+    slip: { what: "Put two buttons beside the envelope.", joke: "The cat has paid two." },
     certificate: { number: 3, can: "count to two." },
   },
   "defi-yams": {
-    slip: { what: "Put the three yams on the pan.", joke: "The first one's a bargain. Enjoy it." },
+    slip: { what: "Hit the yam.", joke: "Lemons will come out." },
+    certificate: { number: 4, can: "hit a yam." },
   },
-  "jpegs-copies": {
-    slip: { what: "Press the button. Make three copies.", joke: "Go on. Everybody does." },
+  "jpegs-stamp": {
+    slip: { what: "Stamp the duck on three things.", joke: "Anything will do." },
+    certificate: { number: 5, can: "use a stamp." },
   },
-  "peg-cupboard": {
-    slip: { what: "Pull the little cupboard open.", joke: "You're allowed to look." },
-    said: ["gm9", "It was like that before you looked. And believing a promise isn't doing anything wrong."],
+  "peg-coin": {
+    slip: { what: "Lift the big coin by its knob.", joke: "You're allowed to look." },
+    said: ["gm9", "It was like that before you looked. You did nothing wrong."],
   },
-  "merge-plug": {
-    slip: { what: "Pull out the big plug.", joke: "Two hamsters would like a nap." },
-    said: ["nonce", "Pull the big plug, kid. I can't. It was mine."],
+  "merge-engine": {
+    slip: { what: "Push the pig's engine against the train.", joke: "The hamsters would like a nap." },
+    certificate: { number: 6, can: "push." },
+    said: ["nonce", "You push it. I can't look."],
   },
-  "head-questions": {
-    slip: { what: "Put the pile of questions in the funnel.", joke: "One request. It never said how big." },
+  "head-jack": {
+    slip: { what: "Turn the handle until something happens.", joke: "Something always does." },
+    certificate: { number: 11, can: "turn a handle." },
     said: ["limiter", "...Next?"],
   },
-  "letters-post": {
-    slip: { what: "Post the three letters.", joke: "There's no name on them. That's the point." },
+  "letters-bead": {
+    slip: { what: "Push the letter along the wire.", joke: "Everybody can see it go." },
+    certificate: { number: 10, can: "push one bead." },
   },
-  "halt-ticket": {
-    slip: { what: "Put the elephant's ticket on the counter.", joke: "He'd like his duck back." },
+  "halt-duck": {
+    slip: { what: "Pull the duck's string.", joke: "The elephant is waiting." },
   },
-  "weekend-blind": {
-    slip: { what: "Pull the cord until the bank opens.", joke: "Banks have weekends." },
+  "weekend-dollar": {
+    slip: { what: "Stand the coin up, please.", joke: "The bank is shut today." },
   },
   "locks-whistle": {
-    slip: { what: "Pull the whistle three times.", joke: "Wheel's off. Nobody for miles. Probably.", isClearOfWhistle: true },
-    said: ["nonce", "Kid? Behind you. That's me. I've got my old helmet on."],
+    slip: { what: "It takes six people to open this. Pull the whistle.", joke: "Your new wheel is in the shed.", isClearOfWhistle: true },
+    certificate: { number: 12, can: "ask for help." },
+    said: ["nonce", "Behind you! It's me!"],
   },
   "morning-box": {
-    slip: { what: "Put one thing in the empty box.", joke: "Any one. You're not losing it. It'll be in there for ever." },
+    slip: { what: "Put one thing in the square hole.", joke: "It stays in there for ever." },
   },
 } satisfies Record<string, JobWords>;
 
 /** They come at the second whistle, one from each of the rides before. */
-export const YOU_HAVE_MET: Line = ["gm9", "That's the postie. And the stoker. You've met this lot."];
+export const YOU_HAVE_MET: Line = ["gm9", "Look who came! You know them all."];
 /** Somebody brings back the wheel that the wagon had two rides before. */
-export const BUN_IS_BACK: Line = ["nonce", "You dropped this. Two rides back."];
+export const BUN_IS_BACK: Line = ["nonce", "Here's your wheel."];
 /** The first thing anybody picks up. */
-export const DUCK_LANDS: Line = ["gm9", "Pick the duck up, would you? Press, and don't let go."];
+export const DUCK_LANDS: Line = ["gm9", "The duck fell down. Press on her, and hold."];
 /** Once in a lifetime each: the first time there is a handle to pull, and the first time a hand is full. */
 export const FIRST_TIMES = {
   pull: ["gm9", "Take hold of the handle and drag it."],
-  carry: ["gm9", "I'll hold the light. You've only the two hands."],
+  carry: ["gm9", "I'll hold the light. You need both hands."],
 } satisfies Record<string, Line>;
 /** At the end of the line, to somebody who hasn't seen the brass plate. */
-export const LIGHT_THE_PLATE: Line = ["gm9", "There's a word on that. Light it."];
+export const LIGHT_THE_PLATE: Line = ["gm9", "There's a word on that plate. Light it."];

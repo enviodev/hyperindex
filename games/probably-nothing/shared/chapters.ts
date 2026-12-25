@@ -68,14 +68,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "dao",
     number: 1,
-    title: "Code Is Law*",
+    title: "The Club With No Boss",
     era: "July 2016",
     chainId: 1,
     fromBlock: 1919976,
     blocks: 44,
     seedWords: ["type"],
     question: {
-      question: "The DAO was a club with a fortune and no boss. Its members ran it by voting. How many votes did it ever get?",
+      question: "The club voted about everything. How many votes?",
       chainId: 1,
       startBlock: 1428757,
       endBlock: 1920000,
@@ -83,18 +83,18 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "TheDAO",
           address: "0xBB9bc244D798123fDe783fCc1C72d3Bb8C189413",
-          hint: "The club itself. One big pot of money that runs on votes.",
+          hint: "The club. It votes.",
           events: [
-            { signature: "Voted(uint256 indexed proposalID, bool position, address indexed voter)", hint: "Somebody said yes or no to an idea, and paid to say it" },
-            { signature: "CreatedToken(address indexed to, uint256 amount)", hint: "Somebody put money in and joined the club" },
-            { signature: "Approval(address indexed _owner, address indexed _spender, uint256 _amount)", hint: "Somebody let somebody else use their share" },
+            { signature: "Voted(uint256 indexed proposalID, bool position, address indexed voter)", hint: "Somebody voted" },
+            { signature: "CreatedToken(address indexed to, uint256 amount)", hint: "Somebody joined" },
+            { signature: "Approval(address indexed _owner, address indexed _spender, uint256 _amount)", hint: "Somebody lent out their coins" },
           ],
         },
         {
           name: "ReplaySafeSplit",
           address: "0xaBbb6bEbFA05aA13e908EaA492Bd7a8343760477",
-          hint: "A tool for sorting out a mix-up that hasn't happened yet.",
-          events: [{ signature: "Transfer(address indexed from, address indexed to, uint256 value)", hint: "Money going through the tool. Optimistic" }],
+          hint: "A tool for later. It's nearly empty.",
+          events: [{ signature: "Transfer(address indexed from, address indexed to, uint256 value)", hint: "Money goes through the tool" }],
         },
       ],
       measures: [COUNT, WALLETS],
@@ -104,14 +104,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "kitties",
     number: 2,
-    title: "The World Computer Is Down",
+    title: "Too Many Cats",
     era: "December 2017",
     chainId: 1,
     fromBlock: 4680000,
     blocks: 44,
     seedWords: ["this"],
     question: {
-      question: "In 2017 something cute kept having babies until the whole world's computer jammed. How many were born?",
+      question: "Cartoon cats were having babies. How many were born?",
       chainId: 1,
       startBlock: 4605167,
       endBlock: 4760000,
@@ -119,20 +119,20 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "SaleClockAuction",
           address: "0xb1690C08E213a35Ed9bAb7B318DE14420FB57d8C",
-          hint: "The market. Prices start high and drop until somebody gives in.",
+          hint: "The cat market.",
           events: [
             { signature: "AuctionCreated(uint256 tokenId, uint256 startingPrice, uint256 endingPrice, uint256 duration)", hint: "One is put up for sale" },
-            { signature: "AuctionSuccessful(uint256 tokenId, uint256 totalPrice, address winner)", hint: "One is sold. Congratulations to the seller" },
+            { signature: "AuctionSuccessful(uint256 tokenId, uint256 totalPrice, address winner)", hint: "One is sold" },
           ],
         },
         {
           name: "CryptoKitties",
           address: "0x06012c8cf97BEaD5deAe237070F9587f8E7A266d",
-          hint: "The cartoon cats themselves. Yes, this was the new technology.",
+          hint: "The cats.",
           events: [
             { signature: "Transfer(address from, address to, uint256 tokenId)", hint: "A cat goes to a new home" },
-            { signature: "Birth(address owner, uint256 kittyId, uint256 matronId, uint256 sireId, uint256 genes)", hint: "A kitten is born. It's a girl. Or 256 bits, anyway" },
-            { signature: "Pregnant(address owner, uint256 matronId, uint256 sireId, uint256 cooldownEndBlock)", hint: "A cat is expecting. Lower your voice" },
+            { signature: "Birth(address owner, uint256 kittyId, uint256 matronId, uint256 sireId, uint256 genes)", hint: "A kitten is born" },
+            { signature: "Pregnant(address owner, uint256 matronId, uint256 sireId, uint256 cooldownEndBlock)", hint: "A cat is waiting for a baby" },
           ],
         },
       ],
@@ -143,14 +143,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "defi",
     number: 3,
-    title: "Food Court",
+    title: "The Yam",
     era: "August 2020",
     chainId: 1,
     fromBlock: 10636540,
     blocks: 44,
     seedWords: ["phrase"],
     question: {
-      question: "Half a billion dollars went into a coin that could change how many of itself there were. How many times did it, in ten days?",
+      question: "A coin called Yam kept changing its size. How often?",
       chainId: 1,
       startBlock: 10636560,
       endBlock: 10700000,
@@ -158,18 +158,18 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "YAMv1",
           address: "0x0e2298E3B3390e3b945a5456fBf59eCc3f55DA16",
-          hint: "The coin, named after a yam. Safety checks: none. It said so itself.",
+          hint: "The yam coin.",
           events: [
             { signature: TRANSFER, hint: "Somebody passes yams to somebody else" },
-            { signature: "Rebase(uint256 epoch, uint256 prevYamsScalingFactor, uint256 newYamsScalingFactor)", hint: "The coin changes how many of itself there are" },
+            { signature: "Rebase(uint256 epoch, uint256 prevYamsScalingFactor, uint256 newYamsScalingFactor)", hint: "The coin changes its size" },
             { signature: "Mint(address to, uint256 amount)", hint: "Somebody is handed brand new yams" },
           ],
         },
         {
           name: "SushiToken",
           address: "0x6B3595068778DD592e39A122f4f5a5cF09C90fE2",
-          hint: "Same summer, different food. It opens in two weeks.",
-          events: [{ signature: TRANSFER, hint: "Somebody passes sushi along, once there is any" }],
+          hint: "The sushi coin. Not open yet.",
+          events: [{ signature: TRANSFER, hint: "Somebody passes sushi on" }],
         },
       ],
       measures: [WALLETS, COUNT],
@@ -179,14 +179,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "jpegs",
     number: 4,
-    title: "Right-Click, Save As",
+    title: "The Picture Shop",
     era: "May 2022",
     chainId: 1,
     fromBlock: 14688868,
     blocks: 44,
     seedWords: ["into", "any"],
     question: {
-      question: "People spent well over 150 million dollars on fees in one night, to buy land that didn't exist yet. How many different wallets received some?",
+      question: "People bought land that wasn't there yet. How many people got some?",
       chainId: 1,
       startBlock: 14672945,
       endBlock: 14690000,
@@ -194,19 +194,19 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "BoredApeYachtClub",
           address: "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
-          hint: "Cartoon apes with a yacht club. No boats. No land, either.",
+          hint: "Cartoon apes.",
           events: [
             { signature: TRANSFER_NFT, hint: "An ape gets a new owner" },
-            { signature: "Approval(address indexed owner, address indexed approved, uint256 indexed tokenId)", hint: "Somebody lets somebody else move their ape" },
+            { signature: "Approval(address indexed owner, address indexed approved, uint256 indexed tokenId)", hint: "Somebody lends out an ape" },
           ],
         },
         {
           name: "Otherdeed",
           address: "0x34d85c9CDeB23FA97cb08333b511ac86E1C4E258",
-          hint: "The land. One deed for each plot of a place not built yet.",
+          hint: "The land.",
           events: [
             { signature: TRANSFER_NFT, hint: "A deed gets a new owner" },
-            { signature: "ApprovalForAll(address indexed owner, address indexed operator, bool approved)", hint: "Somebody hands over the keys to all their deeds at once" },
+            { signature: "ApprovalForAll(address indexed owner, address indexed operator, bool approved)", hint: "Somebody gives away all their keys" },
           ],
         },
       ],
@@ -217,14 +217,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "peg",
     number: 5,
-    title: "Nineteen Percent",
+    title: "The Paper Dollar",
     era: "10 May 2022",
     chainId: 1,
     fromBlock: 14745350,
     blocks: 44,
     seedWords: [],
     question: {
-      question: "A coin promised to stay worth a dollar, and didn't. The way out was a swap shop. How many times was it used in six days?",
+      question: "A swap shop was the way out. How many times was it used?",
       chainId: 1,
       startBlock: 14726564,
       endBlock: 14764083,
@@ -232,18 +232,18 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "WormholeUST",
           address: "0xa693B19d2931d498c5B318dF961919BB4aee87a5",
-          hint: "The coin itself. It said dollar on it.",
+          hint: "The coin.",
           events: [
-            { signature: TRANSFER, hint: "Somebody sends some to somebody else" },
-            { signature: APPROVAL, hint: "Somebody gives permission to move theirs. Nothing moves yet" },
+            { signature: TRANSFER, hint: "Somebody sends some" },
+            { signature: APPROVAL, hint: "Only permission. Nothing moves" },
           ],
         },
         {
           name: "CurveUSTPool",
           address: "0xCEAF7747579696A2F0bb206a14210e3c9e6fB269",
-          hint: "The swap shop, where you could change it for a different dollar.",
+          hint: "The swap shop. The way out.",
           events: [
-            { signature: "TokenExchangeUnderlying(address indexed buyer, int128 sold_id, uint256 tokens_sold, int128 bought_id, uint256 tokens_bought)", hint: "Somebody swaps one kind of dollar for another" },
+            { signature: "TokenExchangeUnderlying(address indexed buyer, int128 sold_id, uint256 tokens_sold, int128 bought_id, uint256 tokens_bought)", hint: "Somebody swaps" },
           ],
         },
       ],
@@ -254,14 +254,14 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "merge",
     number: 6,
-    title: "Please Turn Off the Lights",
+    title: "The New Engine",
     era: "September 2022",
     chainId: 1,
     fromBlock: 15537370,
     blocks: 44,
     seedWords: ["window"],
     question: {
-      question: "Before the noisy machines went quiet, people locked up their coins with no way yet to get them back. How many deposits did they make?",
+      question: "People left deposits for the new engine. How many?",
       chainId: 1,
       startBlock: 11052984,
       endBlock: 15537393,
@@ -269,15 +269,15 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "RocketPoolETH",
           address: "0xae78736Cd615f374D3085123A210448E74Fc6393",
-          hint: "A go-between. It locks yours up for you and hands you a receipt.",
+          hint: "A helper. It gives you a receipt.",
           events: [{ signature: TRANSFER, hint: "A receipt is passed on to somebody else" }],
         },
         {
           name: "DepositContract",
           address: "0x00000000219ab540356cBB839Cbe05303d7705Fa",
-          hint: "The deposit box itself. One way in. The way out was on the to-do list.",
+          hint: "The deposit box.",
           events: [
-            { signature: "DepositEvent(bytes pubkey, bytes withdrawal_credentials, bytes amount, bytes signature, bytes index)", hint: "Somebody locks some coins up. See you in 2023" },
+            { signature: "DepositEvent(bytes pubkey, bytes withdrawal_credentials, bytes amount, bytes signature, bytes index)", hint: "Somebody leaves a deposit" },
           ],
         },
       ],
@@ -288,7 +288,7 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "halt",
     number: 7,
-    title: "Withdrawals Are Processing",
+    title: "The Duck Shop",
     era: "8 November 2022",
     chainId: 1,
     // The last withdrawal is in block 15924870.
@@ -296,7 +296,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 44,
     seedWords: ["that"],
     question: {
-      question: "An exchange printed its own coin to prove it had money. The week that came out, how many wallets sent that coin anywhere?",
+      question: "The shop made its own coin. How many wallets sent it on?",
       chainId: 1,
       startBlock: 15907253,
       endBlock: 15950211,
@@ -304,16 +304,16 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "WETH",
           address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-          hint: "Ethereum's own coins, in a wrapper. Nothing to do with the exchange.",
-          events: [{ signature: "Withdrawal(address indexed src, uint256 wad)", hint: "Somebody unwraps some. That still worked, all week" }],
+          hint: "Other coins. Not the shop's.",
+          events: [{ signature: "Withdrawal(address indexed src, uint256 wad)", hint: "Somebody unwraps some" }],
         },
         {
           name: "FTT",
           address: "0x50D1c9771902476076eCFc8B2A83Ad6b9355a4c9",
-          hint: "The exchange's own home-made coin.",
+          hint: "The shop's own coin.",
           events: [
-            { signature: TRANSFER, hint: "Somebody sends some to somebody else" },
-            { signature: APPROVAL, hint: "Somebody gives permission to move theirs. Nothing moves yet" },
+            { signature: TRANSFER, hint: "Somebody sends some" },
+            { signature: APPROVAL, hint: "Only permission. Nothing moves" },
           ],
         },
       ],
@@ -324,7 +324,7 @@ export const CHAPTERS: Chapter[] = [
   {
     id: "weekend",
     number: 8,
-    title: "Closed on Weekends",
+    title: "Shut Till Monday",
     era: "11 March 2023",
     chainId: 1,
     // A dollar sells for 83.6 cents in block 16803137.
@@ -332,7 +332,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 44,
     seedWords: ["will", "ask"],
     question: {
-      question: "The bank was shut until Monday, but one machine still swapped digital dollars, one for one. How many USDC went in that Saturday?",
+      question: "One machine still swapped dollars. How many went in on Saturday?",
       chainId: 1,
       startBlock: 16801144,
       endBlock: 16808257,
@@ -340,10 +340,10 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "MakerPegStability",
           address: "0x89B78CfA322F6C5dE0aBcEecab66Aee45393cC5A",
-          hint: "One digital dollar in, another kind out. \"Gem\" means USDC. Don't ask.",
+          hint: "The swap machine.",
           events: [
-            { signature: "BuyGem(address indexed owner, uint256 value, uint256 fee)", hint: "Somebody takes USDC out. On that day!" },
-            { signature: "SellGem(address indexed owner, uint256 value, uint256 fee)", hint: "Somebody puts USDC in" },
+            { signature: "BuyGem(address indexed owner, uint256 value, uint256 fee)", hint: "Dollars come out" },
+            { signature: "SellGem(address indexed owner, uint256 value, uint256 fee)", hint: "Dollars go in" },
           ],
         },
       ],
@@ -361,7 +361,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 44,
     seedWords: ["you"],
     question: {
-      question: "People sent money in sealed envelopes, left in public, so that only the receiver could tell whose it was. How many were posted?",
+      question: "People post money in sealed envelopes. How many so far?",
       chainId: 1,
       startBlock: 12460000,
       endBlock: 26690000,
@@ -369,21 +369,21 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "StealthKeyRegistry",
           address: "0x31fe56609C65Cd0C510E7125f051D440424D38f3",
-          hint: "The letterboxes. Each has a picture of its lock on the front.",
+          hint: "The letterboxes.",
           events: [
             {
               signature: "StealthKeyChanged(address indexed registrant, uint256 spendingPubKeyPrefix, uint256 spendingPubKey, uint256 viewingPubKeyPrefix, uint256 viewingPubKey)",
-              hint: "Somebody puts up a letterbox, or changes its lock",
+              hint: "Somebody hangs up a letterbox",
             },
           ],
         },
         {
           name: "Umbra",
           address: "0xFb2dc580Eed955B528407b4d36FfaFe3da685401",
-          hint: "The post office. For paying somebody without telling everybody.",
+          hint: "The post office.",
           events: [
             { signature: "Announcement(address indexed receiver, uint256 amount, address indexed token, bytes32 pkx, bytes32 ciphertext)", hint: "A sealed envelope is posted, with money in it" },
-            { signature: "TokenWithdrawal(address indexed receiver, address indexed acceptor, uint256 amount, address indexed token)", hint: "Somebody collects the coins from one" },
+            { signature: "TokenWithdrawal(address indexed receiver, address indexed acceptor, uint256 amount, address indexed token)", hint: "Somebody opens a letter" },
           ],
         },
       ],
@@ -402,7 +402,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 40,
     seedWords: ["first"],
     question: {
-      question: "Every answer so far was about the past. Build one that doesn't stop: add up every digital dollar as it moves, right now.",
+      question: "This one doesn't stop. Add up every digital dollar as it moves.",
       chainId: 1,
       startBlock: 26694000,
       blocksBehindHead: 5000,
@@ -410,10 +410,10 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "USDC",
           address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-          hint: "The digital dollar. Star of the revolution against the dollar.",
+          hint: "The digital dollar.",
           events: [
-            { signature: TRANSFER, hint: "Somebody sends some to somebody else" },
-            { signature: APPROVAL, hint: "Somebody gives permission to move theirs. Nothing moves yet" },
+            { signature: TRANSFER, hint: "Somebody sends some" },
+            { signature: APPROVAL, hint: "Only permission. Nothing moves" },
           ],
         },
       ],
@@ -434,7 +434,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 40,
     seedWords: [],
     question: {
-      question: "Some accounts are little programs, so they can be taught a new lock. How many different ones did something in two hours?",
+      question: "Some accounts can learn a new lock. How many did something in two hours?",
       chainId: 8453,
       startBlock: 40736527,
       endBlock: 40740127,
@@ -442,13 +442,13 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "WETH",
           address: "0x4200000000000000000000000000000000000006",
-          hint: "Ethereum's own coins in a wrapper, on a cheaper railway next door.",
+          hint: "Coins. Not accounts.",
           events: [{ signature: "Deposit(address indexed dst, uint256 wad)", hint: "Somebody wraps some" }],
         },
         {
           name: "EntryPoint",
           address: "0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789",
-          hint: "The front door for accounts that are little programs.",
+          hint: "The door for those accounts.",
           events: [
             {
               signature: "UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, uint256 nonce, bool success, uint256 actualGasCost, uint256 actualGasUsed)",
@@ -484,7 +484,7 @@ const PEOPLE = /^_?(from|owner|src|voter|winner|to|sender|user)$/i;
 export function walletParam(params: { type: string; name: string }[]): string {
   const addresses = params.filter((param) => param.type === "address");
   const wallet = addresses.find((param) => PEOPLE.test(param.name)) ?? addresses[0] ?? params[0];
-  if (!wallet) throw new Error("This event carries no data, so there are no wallets in it. Count the events instead.");
+  if (!wallet) throw new Error("Nobody's name is on these. Count every one instead.");
   return wallet.name;
 }
 

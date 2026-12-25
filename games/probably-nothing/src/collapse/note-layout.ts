@@ -1,13 +1,14 @@
-import { type Card, type CardId, CARDS } from "./cards.ts";
+import { type CardId, CARDS } from "./cards.ts";
 import { PICTURE } from "./drawings.ts";
 import { WAYS_BACK } from "../story/collapse-lines.ts";
 import type { Marked } from "./score.ts";
+import type { NoteId, Told } from "./told.ts";
 
 /**
  * Where the paper is folded, as heights in the drawing: from the part that is outside to the last one opened.
  * What is outside is half a drawing. What is inside is why it is funny. Going down, the rest of the drawing is above.
  */
-export const FOLDS: Record<CardId, readonly number[]> = {
+const FOLDS: Record<CardId, readonly number[]> = {
   tin: [0, 374, 510],
   rubber: [510, 378, 215, 0],
   cats: [510, 358, 243, 122, 0],
@@ -20,7 +21,10 @@ export const FOLDS: Record<CardId, readonly number[]> = {
   // Two feet, right under the railway. Then whose they are.
   "stayed-up": [0, 206, 300, 510],
 };
-export const opensUp = (id: CardId): boolean => FOLDS[id][0]! > FOLDS[id][1]!;
+/** What was found lay about in the open, so nothing of its drawing is hidden: the paper is folded once, over the words. */
+const ONE_FOLD: readonly number[] = [0, 510];
+export const foldsOf = (id: NoteId): readonly number[] => FOLDS[id as CardId] ?? ONE_FOLD;
+export const opensUp = (id: NoteId): boolean => foldsOf(id)[0]! > foldsOf(id)[1]!;
 
 export interface Size {
   width: number;
@@ -54,17 +58,19 @@ export interface NoteLayout {
   words: Box;
   punchline: Lettering;
   really: Box & { letters: number };
-  /** Where the part with everything else in it is folded, in `words`. */
+  /** Where the part with everything else in it is folded, in `words`. 0 where all of it is opened at once. */
   cut: number;
   strings: readonly { y: number }[];
   places: readonly Box[];
   score: Lettering | null;
+  /** Typed small: who made it. */
+  small: (Box & { letters: number }) | null;
   ways: readonly WayPlace[];
 }
 /** How wide the child's letters are, for letters one pixel high. */
 export type WidthOf = (text: string) => number;
 
-export const LINE = { title: 0.92, /** An apostrophe of the child's stands higher than its line. */ punchline: 1.1, really: 1.16, score: 1.15 };
+export const LINE = { title: 0.92, /** Several lines of a story. */ story: 0.98, small: 1.2, /** An apostrophe of the child's stands higher than its line. */ punchline: 1.1, really: 1.16, score: 1.15 };
 export const MARGIN = 14;
 /** One typed letter, for letters one pixel high. */
 const TYPED = 0.601;
@@ -102,8 +108,18 @@ function linesTyped(text: string, letters: number, width: number): number {
   }
   return count;
 }
-export const reallyOf = (card: Card): string => `${WAYS_BACK.really} ${card.really}`;
+export const reallyOf = (card: Told): string => `${WAYS_BACK.really} ${card.really}`;
 export const scoreLine = ({ score }: Marked): string => (score < 100 ? WAYS_BACK.soFar(score) : WAYS_BACK.score(score));
+
+function wrapped(text: string, most: number, widthOf: WidthOf): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(" ")) {
+    const longer = lines.length ? `${lines.at(-1)} ${word}` : word;
+    if (lines.length && widthOf(longer) <= most) lines[lines.length - 1] = longer;
+    else lines.push(word);
+  }
+  return lines;
+}
 
 interface Sizes {
   really: number;
@@ -113,7 +129,7 @@ interface Sizes {
   strings: 1 | 2;
 }
 interface Asked {
-  card: Card;
+  card: Told;
   score: Marked | null;
   ways: readonly { text: string; icon: Icon | null }[];
   window: Size;
@@ -122,21 +138,25 @@ interface Asked {
 
 function measured({ card, score, widthOf }: Asked, sizes: Sizes, width: number) {
   const inner = width - MARGIN * 2;
+  const isFound = card.smallPrint !== undefined;
   const told = sentences(card.rest);
-  const punchline = biggest(told.length > 1 ? [told] : brokenUp(card.rest, widthOf), { width: inner, height: Infinity, most: sizes.punchline, line: LINE.punchline, widthOf });
+  const punchline = isFound ? { lines: wrapped(card.rest, inner / (sizes.punchline * LOOSE), widthOf), letters: sizes.punchline } : biggest(told.length > 1 ? [told] : brokenUp(card.rest, widthOf), { width: inner, height: Infinity, most: sizes.punchline, line: LINE.punchline, widthOf });
+  const line = isFound ? LINE.story : LINE.punchline;
+  const small = sizes.really * 0.8;
   const cell = (inner * sizes.strings) / CARDS.length;
   const string = cell * 0.8 + 7;
   const [first, mark] = score ? [scoreLine(score), score.mark] : ["", ""];
   const onOne = Math.min(sizes.score, inner / (widthOf(`${first} ${mark}`) * LOOSE));
   const marked = !score ? null : onOne >= Math.min(17, sizes.score) ? { lines: [`${first} ${mark}`], letters: onOne } : { lines: [first, mark], letters: Math.min(sizes.score, ...[first, mark].map((line) => inner / (widthOf(line) * LOOSE))) };
   const heights = {
-    punchline: punchline.lines.length * punchline.letters * LINE.punchline + punchline.letters * 0.1,
+    punchline: punchline.lines.length * punchline.letters * line + punchline.letters * 0.1,
     really: linesTyped(reallyOf(card), sizes.really, inner) * sizes.really * LINE.really,
-    places: string * sizes.strings,
+    places: isFound ? 0 : string * sizes.strings,
+    small: isFound ? linesTyped(card.smallPrint!, small, inner) * small * LINE.small : 0,
     score: marked ? marked.lines.length * marked.letters * LINE.score : 0,
     ways: sizes.rows.first + sizes.rows.gap + sizes.rows.more + 9,
   };
-  return { inner, punchline, cell, string, marked, heights, least: Object.values(heights).reduce((sum, height) => sum + height, 0) + sizes.rows.gap * 4 };
+  return { inner, isFound, small, punchline, cell, string, marked, heights, least: Object.values(heights).reduce((sum, height) => sum + height, 0) + sizes.rows.gap * 4 };
 }
 type Measured = ReturnType<typeof measured>;
 
@@ -165,8 +185,8 @@ export function labelFrom(icon: Icon | null, height: number): number {
   return from + width + height * 0.14;
 }
 
-function put(asked: Asked, sizes: Sizes, words: Box, all: Measured): Pick<NoteLayout, "words" | "punchline" | "really" | "cut" | "strings" | "places" | "score" | "ways"> {
-  const { inner, cell, string, heights } = all;
+function put(asked: Asked, sizes: Sizes, words: Box, all: Measured): Pick<NoteLayout, "words" | "punchline" | "really" | "cut" | "strings" | "places" | "score" | "small" | "ways"> {
+  const { inner, isFound, small, cell, string, heights } = all;
   const gap = sizes.rows.gap + Math.max(0, words.height - all.least) / 5;
   const y = { punchline: gap * 0.6, really: 0, places: 0, score: 0 };
   y.really = y.punchline + heights.punchline + gap;
@@ -177,13 +197,14 @@ function put(asked: Asked, sizes: Sizes, words: Box, all: Measured): Pick<NoteLa
     words,
     punchline: { ...all.punchline, y: y.punchline },
     really: { x: MARGIN, y: y.really, width: inner, height: heights.really, letters: sizes.really },
-    cut: Math.round(y.really - gap / 2),
-    strings: Array.from({ length: sizes.strings }, (_, down) => ({ y: y.places + down * string })),
-    places: CARDS.map((_, i) => {
+    cut: isFound ? 0 : Math.round(y.really - gap / 2),
+    strings: isFound ? [] : Array.from({ length: sizes.strings }, (_, down) => ({ y: y.places + down * string })),
+    places: isFound ? [] : CARDS.map((_, i) => {
       const [along, down] = [i % each, Math.floor(i / each)];
       return { x: MARGIN + (along + 0.06) * cell, y: y.places + down * string + 6 + Math.sin((along / (each - 1)) * Math.PI) * 3, width: cell * 0.88, height: cell * 0.68 };
     }),
     score: all.marked && { ...all.marked, y: y.score },
+    small: isFound ? { x: MARGIN, y: y.really + heights.really + gap * 0.7, width: inner, height: heights.small, letters: small } : null,
     ways: waysAt(asked, sizes, inner, words.height),
   };
 }
@@ -193,10 +214,11 @@ function page({ card, widthOf }: Asked, box: Box, width: number, title: { most: 
   const isUp = opensUp(card.id);
   const height = (width * PICTURE.height) / PICTURE.width;
   const drawing = { x: (box.width - width) / 2, y: isUp ? 6 : box.height - 6 - height, width };
+  // An apostrophe would be over the edge of the paper, were it not for the room below.
   const written = biggest(brokenUp(card.joke, widthOf), { width: box.width - MARGIN * 2, height: title.height, most: title.most, line: LINE.title, widthOf });
   const taken = (written.lines.length * LINE.title + 0.16) * written.letters;
-  const cuts = FOLDS[card.id].map((at, i, { length }) => (i === 0 ? (isUp ? box.height : 0) : i === length - 1 ? (isUp ? 0 : box.height) : Math.round(drawing.y + (at * width) / PICTURE.width)));
-  return { page: box, drawing, title: { ...written, y: (isUp ? drawing.y + height : 0) + Math.max(0, title.height - taken) / 2 }, cuts };
+  const cuts = foldsOf(card.id).map((at, i, { length }) => (i === 0 ? (isUp ? box.height : 0) : i === length - 1 ? (isUp ? 0 : box.height) : Math.round(drawing.y + (at * width) / PICTURE.width)));
+  return { page: box, drawing, title: { ...written, y: (isUp ? drawing.y + height : 0.08 * written.letters) + Math.max(0, title.height - taken) / 2 }, cuts };
 }
 
 function wide(asked: Asked): NoteLayout {

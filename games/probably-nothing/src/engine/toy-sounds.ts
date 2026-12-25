@@ -333,6 +333,17 @@ export function tape(rate: number): Float32Array<ArrayBuffer> {
   return sound.through(push, film).finish(0.75, 0.05);
 }
 
+/** A toy lorry in reverse. Its battery is nearly empty, so it goes flat towards the end. */
+export function beep(rate: number): Float32Array<ArrayBuffer> {
+  let phase = 0;
+  return new Sound(rate, 0.62, "beep")
+    .add((t) => {
+      phase += (2 * Math.PI * 880 * (1 - 0.03 * smoothstep(0.2, 0.6, t))) / rate;
+      return smoothstep(0, 0.02, t) * (1 - smoothstep(0.42, 0.6, t)) * (Math.sin(phase) + 0.22 * Math.sin(phase * 3) + 0.08 * Math.sin(phase * 5));
+    })
+    .finish(0.7);
+}
+
 /** What the child hums behind the blanket, in steps of a scale from E, and the seconds of each. Null is a breath. */
 const HUMMED = { steps: [4, 4, 5, 7, null, 7, 5, 4, 2], seconds: 0.42, from: 330 } as const;
 /** Half of a tune, from the other side of a wall: only the lowest of it gets through, and the wall rings a little. */

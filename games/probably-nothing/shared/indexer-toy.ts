@@ -33,7 +33,7 @@ const block = (picture: ToyPicture, word: string, ...sieves: [ToyPicture, string
 export const TOY_QUESTIONS: Partial<Record<ChapterId, ToyQuestion>> = {
   dao: {
     ask: "How many votes did the club get?",
-    blocks: [block("club", "the club", ["vote", "a vote", 5550, 2057], ["join", "joining", 58713, 26228], ["allow", "permission", 16725, 15938]), block("fork", "mix-up tool", ["pass-on", "sent", 0, 0])],
+    blocks: [block("club", "the club", ["vote", "a vote", 5550, 2057], ["join", "joining", 58713, 26228], ["allow", "permission", 16725, 15938]), block("fork", "tool for later", ["pass-on", "sent", 0, 0])],
   },
   kitties: {
     ask: "How many kittens were born?",
@@ -71,11 +71,11 @@ export const TOY_QUESTIONS: Partial<Record<ChapterId, ToyQuestion>> = {
     blocks: [block("letterbox", "letterboxes", ["new-lock", "a new lock", 12197, 12053]), block("post-office", "post office", ["posted", "posted", 25771, 25767], ["collected", "collected", 1864, 1864])],
   },
   head: {
-    ask: "How many dollars are moving, right now?",
+    ask: "How many dollars are moving now?",
     blocks: [block("dollar", "digital dollar", ["pass-on", "sent", 371444], ["allow", "permission", 32517])],
   },
   locks: {
-    ask: "How many robot accounts did something?",
+    ask: "How many accounts did something?",
     blocks: [block("sweet", "wrapped coins", ["wrap", "wrapped", 34796, 301]), block("front-door", "front door", ["robot", "did something", 26147, 9207], ["new-robot", "brand new", 1172, 1172])],
   },
 };

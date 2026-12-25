@@ -68,5 +68,5 @@ test("coming home and being asked the next question take half a minute at most",
 
 test("what pays off late is said early only once", () => {
   const said = JSON.stringify({ WAKE, FIRST_CALL, FIRST_SLIP, STORY, FORK, DOOR, LOOK, BARKS, darkRoom, morning, ride: MORNING.ride });
-  expect({ hundredYears: said.match(/hundred years/g)?.length, tuesday: said.match(/Tuesday/g)?.length }).toEqual({ hundredYears: 1, tuesday: 2 });
+  expect({ hundredYears: said.match(/hundred years/g)?.length, tuesday: said.match(/Tuesday/g)?.length }).toEqual({ hundredYears: 2, tuesday: 2 });
 });

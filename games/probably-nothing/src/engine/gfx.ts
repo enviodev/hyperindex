@@ -5,6 +5,7 @@ import { Glow } from "./glow.ts";
 import { approach } from "./math.ts";
 import { Focus } from "./raytrace-focus.ts";
 import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
+import { isStill, type Quality, setStill } from "../settings.ts";
 
 /** What a lens, a film and a printer do to the light. The last pass, straight to the screen. */
 const LENS_SHADER = {
@@ -80,7 +81,7 @@ const LENS_SHADER = {
   `,
 };
 
-export type Quality = "low" | "medium" | "high";
+export type { Quality };
 interface Look {
   pixels: number;
   shadows: number;
@@ -127,7 +128,8 @@ export class Gfx {
   private readonly dipped = { amount: 0, seconds: 0 };
   private fadeGoal = 1;
   private fadeRate = 2;
-  reducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Off for whoever wants everything sharp. */
+  hasSoftBackground = true;
   quality: Quality = "high";
   private slowFor = 0;
   private autoQuality = true;
@@ -140,6 +142,13 @@ export class Gfx {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.build();
     addEventListener("resize", () => this.resize());
+  }
+
+  get reducedMotion(): boolean {
+    return isStill();
+  }
+  set reducedMotion(still: boolean) {
+    setStill(still);
   }
 
   get shadowSize(): number {
@@ -166,6 +175,12 @@ export class Gfx {
     if (quality === this.quality) return;
     this.quality = quality;
     this.build();
+  }
+
+  /** Null leaves it to how fast this machine is. */
+  choose(quality: Quality | null): void {
+    if (quality) this.setQuality(quality, true);
+    else this.autoQuality = true;
   }
 
   resize(): void {
@@ -263,7 +278,7 @@ export class Gfx {
   private draw(): void {
     const { renderer, camera, picture } = this;
     this.rays.render(renderer, this.scene, camera, picture);
-    if (this.aperture > 0) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
+    if (this.aperture > 0 && this.hasSoftBackground) this.blur.render(renderer, camera, picture, this.rays.depthTexture, this.shownFocus, this.aperture);
     // It adds itself to the picture. Its other arguments belong to a composer.
     this.bloom?.render(renderer, picture, picture, 0, false);
     if (this.glow) this.lens.uniforms["tGlow"]!.value = this.glow.render(renderer, picture.texture, picture.width, picture.height);

@@ -8,10 +8,10 @@ import { paperOnly } from "./paper-only.ts";
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-const BUILT: readonly ToyId[] = ["sock", "safe", "horse", "shoes", "wool", "scout", "mug", "drive", "keeper", "aeroplane", "cube", "cap"];
+const BUILT: readonly ToyId[] = ["sock", "kitten", "horse", "shoes", "safe", "mug", "drive", "keeper", "cube", "cap"];
 
 /** A machine that is busy with something else still has to build them all. */
-const SLOWEST = 120_000;
+const SLOWEST = 240_000;
 
 /** Every point of it, where it stands. */
 function pointsOf(group: THREE.Group): number[] {
@@ -33,8 +33,7 @@ test("without motion a press shows the best moment of the trick at once, nothing
     const before = pointsOf(group);
     trick!();
     const shown = pointsOf(group);
-    // Hair falls as hair does, so the pony is asked at once.
-    if (id !== "horse") update!(1);
+    update!(1);
     const later = pointsOf(group);
     trick!();
     return [id, furthest(before, shown) > 0.005, furthest(shown, later) < 1e-6, furthest(before, pointsOf(group)) < 1e-6];
@@ -56,11 +55,11 @@ test("a trick is over within six seconds, a press in the middle of it changes no
       isFine &&= one.every(Number.isFinite);
       apart = Math.max(apart, furthest(one, other));
     }
-    // Its own small life goes on, and hair lies as it was combed.
+    // Its own small life goes on.
     const quiet = await loadToy(id, false);
     for (let frame = 0; frame < 60; frame++) quiet.update!(0.1);
     const left = furthest(pointsOf(quiet.group), pointsOf(once.group));
-    return [id, isFine, apart < 1e-6, id === "horse" || left < 1e-5];
+    return [id, isFine, apart < 1e-6, left < 1e-5];
   }));
   expect(seen).toEqual(BUILT.map((id) => [id, true, true, true]));
 }, SLOWEST);

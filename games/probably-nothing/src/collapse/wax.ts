@@ -6,6 +6,8 @@ export type Point = readonly [x: number, y: number];
 export const WAX = {
   red: "#d23a2a", orange: "#ec7f22", yellow: "#f4c01f", green: "#3c9a50", lime: "#8fbf3f", blue: "#2b63b8", sky: "#74b4e0", ice: "#bfe3f2", pink: "#ef8fab", peach: "#f3b98d",
   brown: "#83502b", tan: "#cf9756", grey: "#8b8783", black: "#2f2925", purple: "#7a4c9f", lilac: "#b795d0", white: "#fffdf6", pencil: "#6d6862",
+  // As near as a crayon gets to the colours of the real things that toys and masks are about.
+  rose: "#ffb3d6", magenta: "#ff2e8c", teal: "#2f9c95", jade: "#3fb37a", slate: "#638596", violet: "#aba0f3", coral: "#ff8552", flame: "#fc621e", ember: "#d64509", cocoa: "#5a2a1c", butter: "#f8e08a", amber: "#fcc169", cream: "#ffedec", silver: "#c3c8ce", navy: "#2a386b", charcoal: "#3b3a44",
 } as const;
 export type Color = keyof typeof WAX;
 
@@ -272,7 +274,7 @@ export class Sheet {
   }
   /** A dot is made by turning the crayon on the spot. */
   dot(x: number, y: number, size: number, color: Color = "black"): this {
-    const way: Point[] = Array.from({ length: 15 }, (_, i) => [x + Math.cos(i * 0.9) * size * 0.4, y + Math.sin(i * 0.9) * size * 0.4]);
+    const way: Point[] = Array.from({ length: 29 }, (_, i) => [x + Math.cos(i * 0.45) * size * 0.4, y + Math.sin(i * 0.45) * size * 0.4]);
     this.go(way, size * 1.1, 1);
     this.take(way, size * 1.4, WAX[color]);
     return this;

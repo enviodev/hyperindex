@@ -1,49 +1,42 @@
+import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { isPlugOut } from "../src/play/jobs/merge.ts";
-import { HamsterEngine } from "../src/play/machines/hamster-engine.ts";
-import type { MachineSounds } from "../src/play/machines/machine.ts";
-import type { Quests } from "../src/play/quest.ts";
+import { isNewEngineOn, jobs } from "../src/play/jobs/merge.ts";
+import { MagnetTrain } from "../src/play/machines.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
-const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
-const run = (engine: HamsterEngine, seconds: number) => {
-  for (let time = 0; time < seconds; time += DT) engine.update(DT);
-};
-const pull = (engine: HamsterEngine) => {
-  const [plug] = engine.grips;
-  if (plug?.enabled && plug.verb === "pull") plug.onDone?.();
-};
-const parts = (engine: HamsterEngine) => (engine as unknown as { pieces: { hamsters: { isAsleep: boolean }[]; train: { position: { x: number } }[] } }).pieces;
-const look = (engine: HamsterEngine) => {
-  const [first] = parts(engine).train;
-  const before = first!.position.x;
-  engine.update(DT);
-  return { asleep: parts(engine).hamsters.filter(({ isAsleep }) => isAsleep).length, trainGoes: first!.position.x !== before, isPaid: engine.isPaid, isOver: engine.isOver };
-};
 
-test("the hamsters lie down, the deposits go in, and the train never stops", async () => {
-  const engine = await HamsterEngine.load(silent, false);
-  run(engine, 1);
-  pull(engine);
-  const tooEarly = look(engine);
-  engine.open();
-  pull(engine);
-  const seen = [0.5, 1.2, 2.6, 1.2].map((seconds) => (run(engine, seconds), look(engine)));
-  expect({ tooEarly, seen }).toEqual({
-    tooEarly: { asleep: 0, trainGoes: true, isPaid: false, isOver: false },
-    seen: [
-      { asleep: 0, trainGoes: true, isPaid: false, isOver: false },
-      { asleep: 2, trainGoes: true, isPaid: false, isOver: false },
-      { asleep: 2, trainGoes: true, isPaid: true, isOver: false },
-      { asleep: 2, trainGoes: true, isPaid: true, isOver: true },
-    ],
+test("magnets push the engine away from the wrong end for ever, and click at the other", async () => {
+  const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof MagnetTrain.load>[0];
+  const made = await MagnetTrain.load(sounds);
+  made.open();
+  const wait = (seconds: number) => {
+    for (let i = 0; i < seconds / DT; i++) made.update(DT);
+  };
+  const [engine] = made.grips;
+  if (engine?.verb !== "carry") throw new Error("Nobody can carry it");
+  const home = engine.object.position.x;
+  const seen = ["front", "front", "behind"].map((id) => {
+    const to = made.sockets.find((socket) => socket.id === id)!;
+    engine.object.position.copy(to.at);
+    engine.onDrop(to, new THREE.Vector3());
+    wait(2);
+    return { id, isBackHome: Math.abs(engine.object.position.x - home) < 0.01, canTry: engine.enabled, isOn: made.since !== null };
   });
-});
+  wait(4);
+  expect({ seen, isOver: made.isOver }).toEqual({
+    seen: [
+      { id: "front", isBackHome: true, canTry: true, isOn: false },
+      { id: "front", isBackHome: true, canTry: true, isOn: false },
+      { id: "behind", isBackHome: false, canTry: false, isOn: true },
+    ],
+    isOver: true,
+  });
+}, 30_000);
 
-test("the hall's machines stop with the plug, and not before", () => {
-  const during = (id: string, step: string) => isPlugOut({ current: { job: { id }, step: { id: step } } } as unknown as Pick<Quests, "current">);
-  expect([during("merge-plug", "plug"), during("merge-plug", "see"), during("peg-cupboard", "see"), isPlugOut({ current: null } as Pick<Quests, "current">)]).toEqual([false, true, false, false]);
+test("the machines of the hall stop once the new engine is on, and not when somebody has left", () => {
+  const job = jobs[0]!();
+  expect([null, ...job.steps.map((step) => ({ job, step }))].map((current) => isNewEngineOn({ current } as Parameters<typeof isNewEngineOn>[0]))).toEqual([false, false, true]);
 });

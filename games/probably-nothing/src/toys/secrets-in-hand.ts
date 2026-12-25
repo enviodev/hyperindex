@@ -7,11 +7,11 @@ import { Aloud, BeforeEyes, type Holding, type Spot } from "./before-eyes.ts";
 import { Squeeze } from "./feel.ts";
 import { type PaperTag, PaperTags, type TagPlace } from "./paper-tags.ts";
 import { askingWindow, type Banana, bananaTelephone, HIDING_PLACES, type HidingPlace, paperHat, type PlaceId, secretPaper, theDuck } from "./secret-props.ts";
-import { type Choice, FIRST_WORDS, HONEST_ONE, NOT_NOW, type Situation, SITUATIONS } from "./secrets-test.ts";
+import { type Choice, DONE, FIRST_WORDS, NOT_NOW, type Situation, SITUATIONS } from "./secrets-test.ts";
 import { TOY_SIZE, type ToyModel } from "./toy-model.ts";
 
 /** What is written on its other tags. */
-export const IN_THE_TEST = { begin: "I won't. Go on", squeeze: "Squeeze them", keep: "I'll keep him" } as const;
+export const IN_THE_TEST = { begin: "I won't. Go on", done: "Done" } as const;
 
 /** Where somebody is in the test. Nothing can be failed: after a wrong choice everything is as it was. */
 export class SecretsRun {
@@ -21,8 +21,8 @@ export class SecretsRun {
   get situation(): Situation | null {
     return SITUATIONS[this.at] ?? null;
   }
-  get step(): "first-words" | "situation" | "honest-one" {
-    return this.at < 0 ? "first-words" : this.situation ? "situation" : "honest-one";
+  get step(): "first-words" | "situation" | "over" {
+    return this.at < 0 ? "first-words" : this.situation ? "situation" : "over";
   }
   /** What has been done here already, and is gone. */
   isDone(id: string): boolean {
@@ -77,14 +77,14 @@ export function secretsLayout(aspect: number): SecretsLayout {
     const hide = [-1, 1].flatMap((row) => [-1, 1].map((side) => ({ x: side * aside, y: row < 0 ? 0.235 : -0.135, size: 0.165 })));
     return {
       words: { x: 0, y: 0.405, width: wide, height: 0.155, letters: 0.036 },
-      prop: { x: -wide * 0.08, y: 0.165, size: 0.27 }, keeper: { x: -wide * 0.24, y: -0.1, size: 0.23 }, paper: { x: wide * 0.04, y: -0.15, size: 0.12 }, duck: { x: wide * 0.32, y: -0.2, size: 0.13 },
+      prop: { x: -wide * 0.08, y: 0.165, size: 0.27 }, keeper: { x: -wide * 0.24, y: -0.1, size: 0.23 }, paper: { x: wide * 0.04, y: -0.135, size: 0.12 }, duck: { x: wide * 0.32, y: -0.2, size: 0.13 },
       choices: [{ x: 0, y: -0.275, width: wide * 0.96, height: 0.076, letters: 0.042 }, { x: 0, y: -0.362, width: wide * 0.96, height: 0.076, letters: 0.042 }],
       notNow: { x: 0, y: -0.452, width: wide * 0.5, height: 0.058, letters: 0.03 },
       hiding: {
         places: hide, tags: hide.map(({ x, y }) => ({ x, y: y - 0.127, width: wide * 0.485, height: 0.075, letters: 0.032 })),
-        keeper: { x: -wide * 0.34, y: 0.014, size: 0.095 }, papers: [{ x: -wide * 0.02, y: 0.012, size: 0.1 }, { x: wide * 0.3, y: 0.012, size: 0.1 }], duck: { x: 0, y: -0.42, size: 0.1 },
+        keeper: { x: -wide * 0.34, y: 0.014, size: 0.095 }, papers: [{ x: -wide * 0.02, y: 0.012, size: 0.1 }, { x: wide * 0.3, y: 0.012, size: 0.1 }], duck: { x: wide * 0.38, y: -0.43, size: 0.1 },
       },
-      alone: { x: 0, y: 0.05, size: Math.min(0.42, aspect * 0.85) },
+      alone: { x: 0, y: 0.02, size: Math.min(0.34, aspect * 0.7) },
     };
   }
   // Drawn for a wide screen, and smaller on one that isn't.
@@ -100,7 +100,7 @@ export function secretsLayout(aspect: number): SecretsLayout {
       places: hide, tags: hide.map(({ x }) => ({ x, y: -0.14, width: 0.29 * fits, height: 0.12, letters: 0.042 })),
       keeper: at({ x: 0, y: 0.1, size: 0.26 }), papers: [at({ x: -0.11, y: -0.3, size: 0.2 }), at({ x: 0.11, y: -0.3, size: 0.2 })], duck: at({ x: -0.55, y: -0.44, size: 0.2 }),
     },
-    alone: at({ x: 0, y: 0.03, size: 0.56 }),
+    alone: at({ x: 0, y: -0.04, size: 0.42 }),
   };
 }
 
@@ -114,7 +114,7 @@ export interface SecretProps {
 type Moment = { is: "asking" } | { is: "after"; choice: Choice; isOver: boolean; seconds: number } | { is: "learnt"; seconds: number };
 
 /**
- * The secret keeper is asked for its secret, three times by somebody who mustn't have it. It is played with the paper, the
+ * The Ledger wallet is asked for its secret three times, by somebody who mustn't have it. It is played with the paper, the
  * banana and the window themselves, or by pressing what one wants to do. There is nowhere in it to put a word.
  */
 export class SecretsInHand {
@@ -141,11 +141,8 @@ export class SecretsInHand {
   private bananaSize = 1;
   private hasHat = false;
   private wasEaten = false;
-  private readonly squeezed = { left: false, right: false };
-  private nodsFor: number | null = null;
   private drag: { what: "paper" | "prop"; index: number; from: Spot; by: Spot } | null = null;
   private leaving = false;
-  private isFinished = false;
 
   /** Everything it is tried with. It takes a moment, so not once somebody waits. */
   static async prepare(): Promise<SecretProps> {
@@ -168,7 +165,7 @@ export class SecretsInHand {
     readable(this.words.mesh.material);
     this.words.mesh.position.set(words.x, words.y, 0);
     this.before.group.add(group, this.words.mesh, props.banana.group, props.window.group, props.hat, props.duck, ...Object.values(props.places).map((place) => place.group), ...this.papers, ...this.copies);
-    this.tags = new PaperTags({ before: this.before, input: holding.input, audio: holding.audio, isStill: this.isStill, about: "The secret keeper" });
+    this.tags = new PaperTags({ before: this.before, input: holding.input, audio: holding.audio, isStill: this.isStill, about: "The Ledger wallet" });
     this.write(FIRST_WORDS);
     this.hangTags();
     this.pose();
@@ -187,20 +184,17 @@ export class SecretsInHand {
     const [first, second] = layout.choices as [TagPlace, TagPlace];
     const only = { ...first, x: 0 };
     const notNow: PaperTag = { text: NOT_NOW, at: layout.notNow, press: () => this.leave() };
-    if (this.isFinished) return this.tags.hang([{ text: IN_THE_TEST.keep, at: only, isFirst: true, press: () => this.leave() }]);
+    if (run.step === "over") return this.tags.hang([{ text: IN_THE_TEST.done, at: only, isFirst: true, press: () => this.leave() }]);
     if (moment.is !== "asking") return this.tags.hang([notNow]);
     if (run.step === "first-words") return this.tags.hang([{ text: IN_THE_TEST.begin, at: only, isFirst: true, press: () => this.goOn() }, notNow]);
-    if (run.step === "honest-one") return this.tags.hang([{ text: IN_THE_TEST.squeeze, at: only, press: () => this.squeezeEars(true, true) }, notNow]);
     const { id, choices } = run.situation!;
     // Not always the same side.
     const inOrder = id === "window" ? [...choices].reverse() : choices;
     this.tags.hang([...inOrder.flatMap((choice, i): PaperTag[] => (run.isDone(choice.id) ? [] : [{ text: choice.does, at: id === "paper" ? layout.hiding.tags[i]! : [first, second][i]!, press: () => this.choose(choice.id) }])), notNow]);
   }
   private ask(): void {
-    const { run } = this;
     this.moment = { is: "asking" };
-    const { situation } = run;
-    this.write(situation ? situation.asks : HONEST_ONE.asks);
+    this.write(this.run.situation!.asks);
     this.hangTags();
   }
   private goOn(): void {
@@ -208,10 +202,15 @@ export class SecretsInHand {
     this.hereFor = 0;
     const { audio } = this.holding;
     const { situation } = this.run;
-    if (situation) this.aloud.say(situation.happens);
-    if (situation?.id === "call") audio.ring();
-    if (situation?.id === "window") audio.thump(0.7);
-    if (situation?.id === "paper") audio.pop(1.2);
+    if (!situation) {
+      this.write(DONE);
+      this.hangTags();
+      return audio.fanfare();
+    }
+    this.aloud.say(situation.happens);
+    if (situation.id === "call") audio.ring();
+    if (situation.id === "window") audio.thump(0.7);
+    if (situation.id === "paper") audio.pop(1.2);
     this.ask();
   }
   private choose(id: string): void {
@@ -239,20 +238,6 @@ export class SecretsInHand {
     };
     sounds[id]?.();
   }
-  private squeezeEars(left: boolean, right: boolean): void {
-    if (this.nodsFor !== null) return;
-    this.squeezed.left ||= left;
-    this.squeezed.right ||= right;
-    this.holding.audio.squeak(left ? 1.2 : 1.35);
-    if (!this.isStill) this.squeeze.kick(3);
-    if (!this.squeezed.left || !this.squeezed.right) return;
-    this.nodsFor = 0;
-    this.keeper.trick?.();
-    this.moment = { is: "learnt", seconds: 0 };
-    this.write(HONEST_ONE.then);
-    this.hangTags();
-  }
-
   // ---- The hands ----
 
   /** Where a thing of this situation is now, before anybody has pulled at it. */
@@ -269,11 +254,6 @@ export class SecretsInHand {
     const at = before.pointer;
     const { situation } = run;
     if (input.justPressed("press") && !this.tags.isUnderPointer) {
-      if (run.step === "honest-one") {
-        const { x, y, size } = layout.alone;
-        if (Math.hypot(at.x - x, at.y - y) < size * 0.62) this.squeezeEars(at.x < x, at.x >= x);
-        return;
-      }
       if (!situation) return;
       const paper = this.papers.findIndex((mesh, i) => {
         const home = this.paperHome(i);
@@ -314,10 +294,6 @@ export class SecretsInHand {
   get isGone(): boolean {
     return this.leaving;
   }
-  /** All of it was played, and not only some. */
-  get wasPlayed(): boolean {
-    return this.isFinished;
-  }
 
   // ---- Every frame ----
 
@@ -328,7 +304,6 @@ export class SecretsInHand {
     before.update();
     this.age += dt;
     this.hereFor += dt;
-    if (this.nodsFor !== null) this.nodsFor += dt;
     this.tags.update(dt);
     if (input.justPressed("pause")) this.leave();
     if (moment.is === "asking") this.useHand();
@@ -337,14 +312,12 @@ export class SecretsInHand {
       const isPressedOn = (input.justPressed("skip") || (input.justPressed("press") && !this.tags.isUnderPointer)) && moment.seconds > PRESSABLE;
       if (moment.is === "after") {
         if (moment.seconds > Math.max(GAG, readFor(moment.choice.then)) || (isPressedOn && !moment.isOver)) this.settle(moment);
-      } else if (moment.seconds > readFor(run.situation?.learnt ?? HONEST_ONE.then) || isPressedOn) {
-        if (run.step !== "honest-one") this.goOn();
-        else if (!this.isFinished) this.finish();
+      } else if (run.situation && (moment.seconds > readFor(run.situation.learnt) || isPressedOn)) {
+        this.goOn();
       }
     }
     if (!this.isStill) {
-      const isHeld = run.step === "honest-one" && input.held.has("press") && !this.tags.isUnderPointer;
-      this.squeeze.update(dt, isHeld ? 0.14 : 0);
+      this.squeeze.update(dt, 0);
       this.gulp.update(dt, 0);
     }
     this.keeper.update?.(dt);
@@ -359,21 +332,14 @@ export class SecretsInHand {
     this.write(this.run.situation!.learnt);
     this.hangTags();
     this.holding.audio.bell(0.5);
-    this.keeper.trick?.();
+    this.keeper.refuse?.();
     if (!this.isStill) this.squeeze.kick(1.6);
   }
-  private finish(): void {
-    this.isFinished = true;
-    this.write(HONEST_ONE.learnt);
-    this.hangTags();
-    this.holding.audio.fanfare();
-  }
-
   /** Puts everything where it is just now. All of it follows from the moment, so nothing can be left behind. */
   private pose(): void {
     const { props, run, layout, moment, isStill, keeper, drag } = this;
     const situation = run.situation?.id ?? null;
-    const isHonest = run.step === "honest-one";
+    const isOver = run.step === "over";
     const doing = moment.is === "after" ? moment.choice.id : null;
     /** Of the time that what is done takes. */
     const t = moment.is === "after" ? (isStill ? 0.7 : Math.min(1, moment.seconds / GAG)) : 0;
@@ -383,13 +349,12 @@ export class SecretsInHand {
     const breath = isStill ? 0 : Math.sin(this.age * 1.8);
     const isHiding = situation === "paper";
 
-    const stands = isHonest ? layout.alone : isHiding ? layout.hiding.keeper : run.step === "first-words" ? layout.alone : layout.keeper;
-    // It looks at who asks, and shakes its head at them.
-    const nod = this.nodsFor === null || isStill ? 0 : Math.sin(Math.min(this.nodsFor, 1.4) * 9) * 0.3 * Math.exp(-this.nodsFor * 0.8);
-    const looks = isHonest || isHiding || run.step === "first-words" ? 0 : -0.35;
+    const stands = isOver ? layout.alone : isHiding ? layout.hiding.keeper : run.step === "first-words" ? layout.alone : layout.keeper;
+    // It is turned to who asks.
+    const looks = isOver || isHiding || run.step === "first-words" ? 0 : -0.35;
     const size = (stands.size / TOY_SIZE) * (1 + this.squeeze.in * 0.2);
     const scale = new THREE.Vector3(size * (1 + this.squeeze.in * 0.4), size * (1 - this.squeeze.in), size);
-    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08 + nod, looks + breath * 0.04, 0));
+    const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, looks + breath * 0.04, 0));
     keeper.group.scale.copy(scale);
     keeper.group.quaternion.copy(turn);
     keeper.group.position.set(stands.x, stands.y + breath * 0.003, 0).sub(this.middle.clone().multiply(scale).applyQuaternion(turn));
@@ -464,7 +429,6 @@ export class SecretsInHand {
     const tin = layout.hiding.places[2]!;
     const onTin = isHiding && run.isDone("tin") ? (doing === "tin" ? part(0.45, 0.7) : 1) : 0;
     const onLid = { x: tin.x, y: tin.y + tin.size * 0.17 };
-    duck.visible = hat.visible = !isHonest || this.isFinished;
     duck.position.set(THREE.MathUtils.lerp(floor.x, onLid.x, onTin), THREE.MathUtils.lerp(floor.y, onLid.y, onTin) + (onTin < 1 ? Math.sin(onTin * Math.PI) * 0.14 : 0), 0.02);
     const tall = floor.size * (1 - 0.3 * onTin);
     duck.scale.set(tall * (1 + this.gulp.in * 0.5), tall * (1 - this.gulp.in), tall * (1 + this.gulp.in * 0.5));
@@ -472,7 +436,7 @@ export class SecretsInHand {
     duck.rotation.set(bow, -0.5 + breath * 0.03, 0);
     if (run.step === "first-words") duck.position.set(layout.duck.x, layout.duck.y, 0);
     const falls = doing === "post" ? (isStill ? 1 : part(0.34, 0.5)) : Number(this.hasHat);
-    hat.visible = falls > 0 && duck.visible;
+    hat.visible = falls > 0;
     hat.scale.setScalar(tall * 0.62);
     hat.rotation.copy(duck.rotation);
     const crown = new THREE.Vector3(HEAD.x, HEAD.y, HEAD.z).multiply(duck.scale).applyEuler(duck.rotation).add(duck.position);

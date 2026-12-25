@@ -183,19 +183,6 @@ async function api(request: IncomingMessage, response: ServerResponse, url: URL)
     response.on("close", () => stop?.());
     return;
   }
-  if (resource === "reorg") {
-    if (!forge.hasPostgres) return send(response, 503, { error: "A rollback needs Postgres. The game plays its recording instead." });
-    const emit = openStream(response);
-    try {
-      const { finished, stop } = await forge.reorg(emit);
-      response.on("close", () => void stop());
-      await finished;
-    } catch (error) {
-      console.error(error);
-    }
-    response.end();
-    return;
-  }
   if (resource === "forge" && id) {
     const progress = forge.progress(id);
     return progress ? send(response, 200, progress) : send(response, 404, { error: `No indexer called ${id} is running.` });

@@ -3,10 +3,10 @@ import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { litByHalls } from "./hall-light.ts";
 
 export type ModelId =
-  | "alarm_clock_01" | "bananas" | "baseball_01" | "bronze_whale_statue" | "carved_wooden_elephant" | "CashRegister_01" | "classic_laptop"
-  | "concrete_cat_statue" | "croissant" | "desk_lamp_arm_01" | "exterior_aircon_unit" | "fancy_picture_frame_02" | "garden_gnome" | "hamburger_buns"
+  | "bananas" | "baseball_01" | "bronze_whale_statue" | "carved_wooden_elephant"
+  | "concrete_cat_statue" | "croissant" | "desk_lamp_arm_01" | "exterior_aircon_unit" | "garden_gnome" | "hamburger_buns"
   | "horse_statue_01" | "lemon" | "painted_wooden_stool" | "pastic_torch_6v" | "portable_generator" | "rubber_boots" | "rubber_duck_toy"
-  | "standing_chalkboard_01" | "street_rat" | "sweet_potato" | "throw_pillows_01" | "vintage_suitcase" | "WetFloorSign_01";
+  | "standing_chalkboard_01" | "street_rat" | "sweet_potato" | "throw_pillows_01" | "vintage_suitcase";
 
 /** One drawable piece of a model. */
 export interface Part {
@@ -57,7 +57,10 @@ export function loadModel(id: ModelId, only?: (material: string) => boolean): Pr
     });
     const middle = box.getCenter(new THREE.Vector3());
     for (const { geometry } of parts) geometry.translate(-middle.x, -box.min.y, -middle.z);
-    return { parts, size: box.getSize(new THREE.Vector3()) };
+    const size = box.getSize(new THREE.Vector3());
+    // Loaded here, because what it is made with needs this file.
+    if (id === "rubber_duck_toy") parts.push(await (await import("./face.ts")).duckFace(size.y));
+    return { parts, size };
   });
 }
 

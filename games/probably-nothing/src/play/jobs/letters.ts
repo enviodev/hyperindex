@@ -1,24 +1,20 @@
 import type { Ride } from "../../ride/ride.ts";
-import { LetterStreet } from "../machines.ts";
+import { BeadMaze } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
 
-const HALL = 13;
-const SEALED = /^Sealed\. ([0-9a-f]+)/;
-
-/** Three real letters, five doors, and nothing on the outside that says which. */
-class Letters extends TrayJob<LetterStreet> {
+/** One letter, five doors, and everybody looks. */
+class Letters extends TrayJob<BeadMaze> {
   readonly steps: Step[] = [
-    ...[1, 2, 3].map((count): Step => ({ id: `letter-${count}`, tick: String(count), isDone: () => this.machine.posted >= count, act: () => this.machine.next ?? { do: "wait" } })),
+    { id: "letter", tick: "1", isDone: () => this.machine.isDelivered, act: () => this.machine.next ?? { do: "wait" } },
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
 
   constructor() {
-    super({ id: "letters-post", page: "letters", hall: HALL, trayWords: "no peeking" });
+    super({ id: "letters-bead", page: "letters", hall: 13, trayWords: "no peeking" });
   }
-  protected build({ services: { audio }, level }: Ride): Promise<LetterStreet> {
-    const seals = level.blocks.slice(HALL - 1).flatMap(({ targets }) => targets.flatMap(({ label }) => SEALED.exec(label)?.[1] ?? []));
-    return LetterStreet.load(audio, seals.slice(0, 3));
+  protected build({ services: { audio, gfx } }: Ride): Promise<BeadMaze> {
+    return BeadMaze.load(audio, gfx.reducedMotion);
   }
   protected open(): void {
     this.machine.open();
@@ -30,7 +26,7 @@ class Letters extends TrayJob<LetterStreet> {
     super.update(dt);
     this.shineOnDoor();
   }
-  /** What comes out of a door when it opens. */
+  /** What comes out of the right door when it opens. */
   private shineOnDoor(): void {
     const [, porch] = this.ride.borrowedLights;
     porch.color.set("#ffb65a");

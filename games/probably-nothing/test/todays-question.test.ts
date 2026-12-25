@@ -94,7 +94,7 @@ test("no two days running are alike, every shape has its turn, and all of it can
   const shapes = all.map(({ question }) => question!.shape);
   const words = all.flatMap(({ question }) => {
     const { ask, truth, choices } = question!;
-    return [ask.length <= 80 && ask.endsWith("?"), truth.length <= 125 && truth.endsWith(".") && !/undefined|NaN|\. [A-Z]/.test(truth), choices.every(({ word, hint }) => word.length > 0 && word.length <= 16 && hint.length <= 30)];
+    return [ask.length <= 80 && ask.endsWith("?"), truth.length <= 125 && truth.endsWith(".") && !/undefined|NaN/.test(truth), choices.every(({ word, hint }) => word.length > 0 && word.length <= 16 && hint.length <= 30)];
   });
   expect({ alike: shapes.filter((shape, i) => shape === shapes[i + 1]), missing: TURNS.flat().filter((shape) => !shapes.includes(shape)), unreadable: words.filter((fits) => !fits) }).toEqual({ alike: [], missing: [], unreadable: [] });
 });

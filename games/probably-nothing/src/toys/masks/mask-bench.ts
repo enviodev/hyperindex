@@ -1,16 +1,20 @@
 import * as THREE from "three";
+import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
 import { roundedBox } from "../../world/toys.ts";
-import { cord, crumb, plain, put, Workbench } from "../../world/workshop.ts";
-import { MASK_EYES, type ToyModel } from "../toy-model.ts";
+import { cord, plain, put, Workbench } from "../../world/workshop.ts";
+import type { ToyModel } from "../toy-model.ts";
 
 // Whoever wears one has a head like `HEAD`, on the y axis, so a mask that is only a front stands forward of it.
-// Everything is fat, round and wide-eyed. Measured in metres.
+// Measured in metres.
 
 /** The head every mask is made for. */
 export const HEAD = { y: 0.076, radius: 0.08 };
 export const INK = "#17110d";
-export const WHITE = "#fffaf0";
-export const ROSY = "#f08f8a";
+/** Where the real one is black: the ink of the picture would be lost in anything darker. */
+export const NEARLY_BLACK = "#2b2b2d";
+/** Whiter than paint can be: the lamps in here are warm, and under them plain white is brown. */
+export const WHITE = new THREE.Color(1.12, 1.3, 1.62);
+const ROSY = "#f08f8a";
 
 type Color = THREE.ColorRepresentation;
 export type Where = readonly [x: number, y: number, z: number];
@@ -20,7 +24,7 @@ type Stuff = Parameters<Workbench["add"]>[0];
 export class MaskBench {
   private readonly bench: Workbench;
   /** What the next pieces are made of. */
-  stuff: Stuff = "paint";
+  private stuff: Stuff = "paint";
   constructor(bench: Workbench) {
     this.bench = bench;
   }
@@ -44,8 +48,8 @@ export class MaskBench {
   chip(size: Where, color: Color, at: Where, how?: Turned): this {
     return this.add(plain(new THREE.BoxGeometry(...size)), color, at, how);
   }
-  drum(top: number, bottom: number, height: number, color: Color, at: Where, { sides = 18, isOpen = false, ...how }: Turned & { sides?: number; isOpen?: boolean } = {}): this {
-    return this.add(plain(new THREE.CylinderGeometry(top, bottom, height, sides, 1, isOpen)), color, at, how);
+  drum(top: number, bottom: number, height: number, color: Color, at: Where, { sides = 18, ...how }: Turned & { sides?: number } = {}): this {
+    return this.add(plain(new THREE.CylinderGeometry(top, bottom, height, sides)), color, at, how);
   }
   ring(radius: number, thick: number, color: Color, at: Where, { from = 0, part = 1, sides = 20, ...how }: Turned & { from?: number; part?: number; sides?: number } = {}): this {
     return this.add(plain(new THREE.TorusGeometry(radius, thick, 5, sides, Math.PI * 2 * part).rotateZ(Math.PI * 2 * from)), color, at, how);
@@ -53,23 +57,17 @@ export class MaskBench {
   string(points: readonly Where[], radius: number, color: Color, segments = 12): this {
     return this.add(cord(points, radius, segments), color, [0, 0, 0]);
   }
-  /** Cotton wool, or anything else that isn't quite round. */
-  puff(radius: number, color: Color, at: Where, seed: number): this {
-    return this.add(crumb(radius, seed), color, at);
+  /** Cut out of something thick and soft: its edge is round all the way from the front to the back. */
+  cushion(outline: THREE.Shape, deep: number, color: Color, at: Where, { round = deep / 2, curve = 10, steps = 3, ...how }: Turned & { round?: number; curve?: number; steps?: number } = {}): this {
+    const cut = new THREE.ExtrudeGeometry(outline, { depth: Math.max(0.0005, deep - round * 2), bevelSize: round, bevelOffset: -round, bevelThickness: round, bevelSegments: steps, curveSegments: curve }).translate(0, 0, round);
+    return this.add(plain(toCreasedNormals(cut, 0.7)), color, at, how);
   }
-  /** Large, black and wet, with a light in them. `look` is how far they are turned to a side. */
-  eyes({ z, size = 0.017, look = 0, up = 0, white = 0, apart = MASK_EYES.apart }: { z: number; size?: number; look?: number; up?: number; /** How much larger the white round it is, or none. */ white?: number; apart?: number }): this {
-    const before = this.stuff;
-    this.stuff = "paint";
+  /** Dark, with one light in each. */
+  eyes({ z, size = 0.0125, y = 0.065, apart = 0.068 }: { z: number; size?: number; y?: number; apart?: number }): this {
     for (const side of [-1, 1]) {
-      const [x, y] = [(side * apart) / 2, MASK_EYES.y];
-      if (white) this.ball([size * white, size * white, size * 0.5], WHITE, [x, y, z - size * 0.1], { around: 14 });
-      const [px, py, pz] = [x + look * size * 0.5, y + up * size * 0.5, z + (white ? size * 0.28 : 0)];
-      this.ball([size, size * 1.16, size * 0.42], INK, [px, py, pz], { around: 12 });
-      this.ball([size * 0.36, size * 0.36, size * 0.14], "#fff", [px - size * 0.32, py + size * 0.44, pz + size * 0.37], { around: 7 });
-      this.ball([size * 0.17, size * 0.17, size * 0.1], "#fff", [px + size * 0.34, py - size * 0.42, pz + size * 0.36], { around: 6 });
+      const x = (side * apart) / 2;
+      this.ball([size, size * 1.16, size * 0.42], INK, [x, y, z], { around: 14 }).ball([size * 0.36, size * 0.36, size * 0.14], "#fff", [x - size * 0.32, y + size * 0.44, z + size * 0.37], { around: 8 });
     }
-    this.stuff = before;
     return this;
   }
   rosy(z: number, { apart = 0.104, y = 0.042, size = 0.012 } = {}): this {
@@ -77,19 +75,17 @@ export class MaskBench {
     return this;
   }
   smile([x, y, z]: Where, size: number, color: Color = INK, thick = size * 0.17): this {
-    return this.ring(size, thick, color, [x, y, z], { from: 0.58, part: 0.34, sides: 9 });
+    return this.ring(size, thick, color, [x, y, z], { from: 0.58, part: 0.34, sides: 14 });
   }
-  /** All of it a little smaller, if it came out too wide. */
-  async glue(size = 1): Promise<THREE.Group> {
-    const group = await this.bench.glue();
-    if (size !== 1) group.traverse((part) => part instanceof THREE.Mesh && part.geometry.scale(size, size, size));
-    return group;
+  glue(): Promise<THREE.Group> {
+    return this.bench.glue();
   }
 }
 
-/** What a mask does with itself when it is tapped, unless somebody asked for less motion: `pose` gets 0 to 1 on the way there and back again, and 0 at the end. */
-export function thatDoes(group: THREE.Group, isStill: boolean, seconds: number, pose: (t: number) => void): ToyModel {
+/** To one side, to the other, and still, when it is tapped: unless somebody asked for less motion. */
+export function thatNods(group: THREE.Group, isStill: boolean): ToyModel {
   if (isStill) return { group };
+  const seconds = 0.9;
   let age: number | null = null;
   return {
     group,
@@ -99,9 +95,7 @@ export function thatDoes(group: THREE.Group, isStill: boolean, seconds: number, 
       age += dt;
       const t = Math.min(1, age / seconds);
       if (t === 1) age = null;
-      pose(t % 1);
+      group.rotation.z = Math.sin(t * Math.PI * 3) * 0.16 * (1 - t);
     },
   };
 }
-/** To one side, to the other, and still. */
-export const thatNods = (group: THREE.Group, isStill: boolean): ToyModel => thatDoes(group, isStill, 0.9, (t) => (group.rotation.z = Math.sin(t * Math.PI * 3) * 0.16 * (1 - t)));

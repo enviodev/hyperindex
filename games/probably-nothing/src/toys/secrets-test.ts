@@ -1,9 +1,11 @@
-// What the secret keeper asks: a toy about keeping secrets. It never asks for real words, and nothing here may ever have a field, a list or a microphone for them.
+// The game with the Ledger wallet, about keeping secrets. It never asks for real words, and nothing here may ever have a field, a list or a microphone for them.
 
 /** On its paper and said aloud, before anything else. */
-export const FIRST_WORDS = "This is a game. Never tell me real words. I don't want them and there's nowhere to put them.";
+export const FIRST_WORDS = "This is a game. Never tell anybody your real secret words. Not even me.";
 /** Always there, and it costs nothing. */
 export const NOT_NOW = "Not now";
+/** At the end. */
+export const DONE = "That's it. Whoever asks for them is a thief.";
 
 export interface Choice {
   id: string;
@@ -20,7 +22,7 @@ export interface Situation {
   asks: string;
   /** It is over once every right one has been done, in any order. */
   choices: readonly Choice[];
-  /** What the secret keeper says then. */
+  /** What is said then. */
   learnt: string;
 }
 
@@ -49,7 +51,7 @@ export const SITUATIONS: readonly Situation[] = [
   {
     id: "paper",
     happens: "Now there are two papers, folded, and four places to put them.",
-    asks: "Where shall we live?",
+    asks: "Put one paper in each of two safe places.",
     choices: [
       { id: "telephone", does: "Take a photo of one", isRight: false, then: "Now the picture is everywhere, even on the duck's tummy." },
       { id: "window-sill", does: "Put one in the window", isRight: false, then: "A pigeon reads it out, badly." },
@@ -59,6 +61,3 @@ export const SITUATIONS: readonly Situation[] = [
     learnt: "On paper, in two places. Pictures go for walks.",
   },
 ];
-
-/** Last, somebody who asks for something and may: whoever has only seen cheats is afraid of everything. */
-export const HONEST_ONE = { asks: "Squeeze both my ears if you want me to nod.", then: "It nods. That's all it wanted.", learnt: "Some people may ask. They never need your words." };

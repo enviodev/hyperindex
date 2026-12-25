@@ -1,5 +1,7 @@
 import { type CardId, CARDS } from "../collapse/cards.ts";
 import { FORKS, spoils } from "../collapse/forks.ts";
+import type { PlaythingId } from "../toys/masks.ts";
+import { type Lies, MASK_IDS, MASK_STOP, WHERE } from "../toys/where.ts";
 import { RIDES, type RideId } from "./lamp-list.ts";
 
 /** Halls before the job of a ride, for somebody who came for one ride: about a quarter of a minute, enough to learn the lamp. */
@@ -14,14 +16,30 @@ const HALLS_BEFORE_FORK = 8;
 
 const isRide = (id: string | null): id is RideId => (RIDES as readonly string[]).includes(id ?? "");
 
-/** Every card has a page of its own, such as `/play-blockchain/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
-export function cardFrom(page: string, hash = ""): CardId | null {
+/** What a page is about: a card, a toy or a mask. */
+export type PageOf = CardId | PlaythingId;
+const PAGES: readonly PageOf[] = [...CARDS.map(({ id }) => id), ...(Object.keys(WHERE) as (keyof typeof WHERE)[]), ...MASK_IDS];
+/** Halls before a toy or the mirror, for the same friend. */
+const HALLS_BEFORE_TOY = 3;
+
+/** Every card, toy and mask has a page of its own, such as `/play-blockchain/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
+export function cardFrom(page: string, hash = ""): PageOf | null {
   const name = page.split("/").at(-1)!.replace(/\.html$/, "");
   const inHash = new URLSearchParams(hash.replace(/^#/, "")).get("card");
-  return CARDS.find(({ id }) => id === name || id === inHash)?.id ?? null;
+  return PAGES.find((id) => id === name || id === inHash) ?? null;
+}
+export const isCard = (id: PageOf): id is CardId => CARDS.some((card) => card.id === id);
+/** Where that is on a ride, or null if it is in the room. */
+function visitTo(id: PageOf): Visit | null {
+  if (isCard(id)) {
+    const fork = FORKS[id];
+    return fork && "ride" in fork ? { ride: fork.ride, hall: Math.max(0, fork.hall - HALLS_BEFORE_FORK) } : null;
+  }
+  const at: Lies | typeof MASK_STOP = id in WHERE ? WHERE[id as keyof typeof WHERE] : MASK_STOP;
+  return "ride" in at ? { ride: at.ride, hall: Math.max(0, at.hall - HALLS_BEFORE_TOY) } : null;
 }
 
-/** From a link to a card to the front page, without loading anything, so that opening it again doesn't start at the same fork. */
+/** From a link to a card, a toy or a mask to the front page, without loading anything, so that opening it again doesn't start at the same fork. */
 export function leaveCardPage(): void {
   if (!cardFrom(location.pathname, location.hash)) return;
   document.title = "Probably Nothing";
@@ -33,10 +51,10 @@ export function leaveCardPage(): void {
 }
 
 /** The page of a card and `?ride=kitties` go straight there, and `?ride=kitties&hall=0` to the start of it. Anything else is the ordinary way in. */
-export function visitFrom(search: string, completed: readonly string[], card: CardId | null = null): Visit | null {
+export function visitFrom(search: string, completed: readonly string[], page: PageOf | null = null): Visit | null {
   const query = new URLSearchParams(search);
-  const fork = card && FORKS[card];
-  if (fork && "ride" in fork && !spoils(fork.ride, [])) return { ride: fork.ride, hall: Math.max(0, fork.hall - HALLS_BEFORE_FORK) };
+  const visit = page && visitTo(page);
+  if (visit && !spoils(visit.ride, [])) return visit;
   const ride = query.get("ride");
   if (!isRide(ride) || spoils(ride, completed)) return null;
   const hall = query.get("hall");

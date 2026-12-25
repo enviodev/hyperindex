@@ -291,7 +291,7 @@ export class Life {
         if (posting.loop?.[0]?.do !== "work") this.happenings.push(new DuckOnWheels(toy, posting.loop === undefined));
         return;
       case "stallholder":
-        this.happenings.push(new Furniture("stall", side * 1.56, 0.03, home, { turn: (-side * Math.PI) / 2 }, { shadow: 1.5 }));
+        this.happenings.push(new Furniture("stall", side * 1.56, 0.03, home, { turn: (-side * Math.PI) / 2, size: [1, 0.72, 1] }, { shadow: 1.5 }));
         return;
       case "stoker":
         if (toy.prop === "shovel") this.happenings.push(new Furniture("snow", side * 2.22, 0.03, home + 0.72, { turn: random.range(0, 6), size: 1.35 }, { shadow: 1 }));
@@ -528,7 +528,7 @@ class SharedBlanket implements Happening {
   draw(troupe: Troupe): void {
     const { first, second, shared } = this;
     const z = first.z + ((second.z - first.z) / 2) * shared;
-    troupe.add("blanket", posed(MATRIX, first.x - first.side * 0.17, 0.04, z, { turn: (-first.side * Math.PI) / 2, size: [0.74 + shared * 0.62, 1, 1] }), this.color);
+    troupe.add("blanket", posed(MATRIX, first.x - first.side * 0.17, 0.04, z, { turn: (-first.side * Math.PI) / 2, size: [0.74 + shared * 0.62, 0.72, 1] }), this.color);
   }
 }
 
@@ -592,13 +592,14 @@ export function partsFor(look: StyleId): Set<BodyId> {
     for (const held of [prop, extra, ...loop.map((beat) => (beat.do === "carry" ? beat.prop : null))]) if (held) want(held, ...flameOf(held));
     if (hat) want(hat);
     if (kind === "sweeper" && prop === "broom") want(pile === "mug" ? "mug" : "crumbs");
+    if (loop.some((beat) => beat.do === "work" && beat.as === "sleep")) want("headAsleep");
     if (kind === "mender") want("ladder");
     if (kind === "chaser") want("marble");
     if (kind === "stallholder") want("stall");
     if (kind === "stoker" && prop === "shovel") want("snow");
     if (kind === "sitter") want("blanket");
     if (kind === "elephant") want("string", "duckCart", "duck");
-    if (kind === "queuer" && hat) want("bigParcel");
+    if (kind === "queuer" && hat === "hardHat") want("bigParcel");
   }
   for (const { kind, prop = KINDS[kind].prop } of ONLOOKERS[look] ?? []) want(...bodyOf(kind), ...(prop ? [prop] : []));
   for (const chain of Object.values(chains)) want(...CHAIN_PARTS[chain], ...(chain === "ratString" ? [spills] : []));

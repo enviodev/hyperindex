@@ -82,7 +82,7 @@ const HOUR = 3_600_000;
 const ballots: PieceOf<"ballots"> = {
   id: "ballots",
   name: "The Penny Slot",
-  plain: "Checks what each vote cost to cast. Democracy is free. Delivery is extra.",
+  plain: "Finds out what it cost to send in a vote.",
   feature: "field selection",
   docs: `${DOCS}/event-handlers`,
   snippet: `  {
@@ -136,13 +136,13 @@ indexer.onEvent(
   toRows: (_, found = []) =>
     found.map((ballot) => ({ proposal: Number(ballot["id"]), yes: ballot["yes"], no: ballot["no"], ether: rounded(units(ballot["weiSpent"], 18), 4) })),
   toFact: (_, __, [jar] = []) =>
-    jar ? { value: units(jar["weiSpent"], 18).toFixed(2), says: "ether, spent on postage for having an opinion." } : null,
+    jar ? { value: units(jar["weiSpent"], 18).toFixed(2), says: "ether, just to send the votes in." } : null,
 };
 
 const kittens: PieceOf<"kittens"> = {
   id: "kittens",
   name: "The Family Album",
-  plain: "Remembers every kitten's mother and father. Somebody has to, and the kittens never write.",
+  plain: "Remembers every kitten's mother and father.",
   feature: "entity relationships",
   docs: `${DOCS}/schema`,
   snippet: `type Kitten {
@@ -207,7 +207,7 @@ indexer.onEvent(
 const stalls: PieceOf<"stalls"> = {
   id: "stalls",
   name: "The Market Bell",
-  plain: "Rings when somebody opens a new stall, then follows that stall forever. Nobody told it the address. It listened.",
+  plain: "Rings when a new stall opens. Then it watches that stall, too.",
   feature: "contractRegister",
   docs: `${DOCS}/dynamic-contracts`,
   snippet: `// A new stall is a new contract. From here on, follow it too.
@@ -313,13 +313,13 @@ indexer.onEvent({ contract: "Stall", event: "Swap" }, async ({ event, context })
       address: shortAddress(stall["id"]),
       openedAtBlock: stall["openedAtBlock"],
     })),
-  toFact: (_, __, [market] = []) => (market ? { value: whole(market["stalls"]), says: "new stalls in ten days. Nobody checked the kitchen." } : null),
+  toFact: (_, __, [market] = []) => (market ? { value: whole(market["stalls"]), says: "new stalls in ten days." } : null),
 };
 
 const dollhouses: PieceOf<"dollhouses"> = {
   id: "dollhouses",
   name: "The Dollhouse Key",
-  plain: "Looks in again at the end of the evening, to see who still has their land and who sold it.",
+  plain: "Looks again in the evening: who still has land?",
   feature: "entities",
   docs: `${DOCS}/schema`,
   snippet: `    context.Dollhouse.set({ ...buyer, deeds: buyer.deeds + 1, most: Math.max(buyer.most, buyer.deeds + 1) });
@@ -371,13 +371,13 @@ indexer.onEvent(
       deeds: house["deeds"],
       most: house["most"],
     })),
-  toFact: (_, __, ___, [street] = []) => (street ? { value: whole(street["lightsOn"]), says: "still had some at the end. The others had already moved out." } : null),
+  toFact: (_, __, ___, [street] = []) => (street ? { value: whole(street["lightsOn"]), says: "still had some in the evening." } : null),
 };
 
 const slide: PieceOf<"slide"> = {
   id: "slide",
   name: "The Slide",
-  plain: "Writes the price on the wall every couple of hours, even when nobody is looking. Especially then.",
+  plain: "Writes the price on the wall every two hours.",
   feature: "onBlock",
   docs: `${DOCS}/event-handlers`,
   snippet: `// Every 640th block, whether or not anything happened in it.
@@ -435,14 +435,14 @@ indexer.onBlock(
   toRows: (_, found = []) => found.map((spot) => ({ block: spot["block"], price: rounded(spot["price"], 3), exits: spot["exits"] })),
   toFact: (rows) => {
     if (rows.length === 0) return null;
-    return { value: `$${Math.min(...rows.map((row) => row.price)).toFixed(2)}`, says: "for one dollar, at the lowest the wall ever saw." };
+    return { value: `$${Math.min(...rows.map((row) => row.price)).toFixed(2)}`, says: "was the lowest price for \"one dollar\"." };
   },
 };
 
 const lamps: PieceOf<"lamps"> = {
   id: "lamps",
   name: "The Lamp Board",
-  plain: "Reads who made each block on the last day of mining, before it was switched off. Some signed.",
+  plain: "Reads who made each box on the last day of the old engine.",
   feature: "onBlock with block fields",
   docs: `${DOCS}/event-handlers`,
   snippet: `indexer.onBlock(
@@ -486,13 +486,13 @@ indexer.onBlock(
   reads: [{ entity: "Lamp", orderBy: "blocks", descending: true, limit: MOST_ROWS }],
   toRows: (_, found = []) =>
     found.map((lamp) => ({ name: cleanName(lamp["signature"]), miner: shortAddress(lamp["id"]), blocks: lamp["blocks"], lastBlock: lamp["lastBlock"] })),
-  toFact: (rows) => (rows.length === 0 ? null : { value: whole(rows.length), says: "lamps were still lit that day. Then somebody found the switch." }),
+  toFact: (rows) => (rows.length === 0 ? null : { value: whole(rows.length), says: "lamps were still on that day." }),
 };
 
 const till: PieceOf<"till"> = {
   id: "till",
   name: "The Till Bell",
-  plain: "Dings whenever the exchange pays a customer. Listen for the ding. Keep listening.",
+  plain: "Dings when the shop pays somebody back.",
   feature: "onTransaction",
   docs: `${DOCS}/event-handlers`,
   snippet: `// No contract and no event. Just whatever these two wallets sent.
@@ -542,14 +542,14 @@ indexer.onTransaction(
       .map((hour) => ({ hour: hour["id"], count: hour["count"], reverted: hour["reverted"] })),
   toFact: (rows) => {
     const [last, next] = ["2022-11-08T10", "2022-11-08T11"].map((hour) => rows.find((row) => row.hour === hour)?.count);
-    return last === undefined || next === undefined ? null : { value: `${whole(last)} → ${whole(next)}`, says: "dings an hour, before and after eleven o'clock." };
+    return last === undefined || next === undefined ? null : { value: `${whole(last)} → ${whole(next)}`, says: "dings an hour, before eleven o'clock and after." };
   },
 };
 
 const sieve: PieceOf<"sieve"> = {
   id: "sieve",
   name: "The Sieve",
-  plain: "Shakes every digital dollar and keeps two kinds: brand new ones, and ones being torn up.",
+  plain: "Finds new dollars, and dollars that are torn up.",
   feature: "where filters",
   docs: `${DOCS}/wildcard-indexing`,
   snippet: `  // Dollars from nowhere were just printed. Dollars to nowhere were just torn up.
@@ -595,13 +595,13 @@ indexer.onEvent(
   reads: [{ entity: "Banknote", orderBy: "value", descending: true, limit: MOST_ROWS }, everyOne("Shredder")],
   toRows: (_, found = []) =>
     found.map((note) => ({ kind: note["isNew"] ? "printed" : "shredded", dollars: rounded(units(note["value"], 6), 2), block: note["block"] })),
-  toFact: (_, __, [shredder] = []) => (shredder ? { value: `$${(units(shredder["value"], 6) / 1e9).toFixed(2)} billion`, says: "torn up in one day. On purpose. By the people who print it." } : null),
+  toFact: (_, __, [shredder] = []) => (shredder ? { value: `$${(units(shredder["value"], 6) / 1e9).toFixed(2)} billion`, says: "torn up in one day. The people who made them did it." } : null),
 };
 
 const postman: PieceOf<"postman"> = {
   id: "postman",
   name: "The Postman",
-  plain: "Carries what was found to somebody's door. If nobody opens, the postman comes back. The postman always comes back.",
+  plain: "Brings what it finds to your door. If you're out, it comes back.",
   feature: "durable delivery",
   docs: `${DOCS}/durable-delivery`,
   snippet: `    name: "postman",
@@ -670,7 +670,7 @@ indexer.onEvent(
 `,
   reads: [{ entity: "Letter", orderBy: "block", descending: true, limit: MOST_ROWS }, everyOne("Postbag")],
   toRows: (_, found = []) => found.map((letter) => ({ id: letter["id"], block: letter["block"], seal: letter["seal"] })),
-  toFact: (_, __, [bag] = []) => (bag ? { value: whole(Math.ceil(bag["letters"] / 100)), says: "letters carried to your door. Still sealed. The postman has manners." } : null),
+  toFact: (_, __, [bag] = []) => (bag ? { value: whole(Math.ceil(bag["letters"] / 100)), says: "letters brought to your door. All still shut." } : null),
 };
 
 const OTHER_LINES = [
@@ -683,7 +683,7 @@ const OTHER_LINES = [
 const junction: PieceOf<"junction"> = {
   id: "junction",
   name: "The Junction",
-  plain: "Four more railways arrive at the same station. One machine watches all five. It has not asked for a raise.",
+  plain: "One machine watches five railways.",
   feature: "multichain",
   docs: `${DOCS}/multichain-indexing`,
   snippet: `  - id: 8453
@@ -723,13 +723,13 @@ indexer.onEvent({ contract: "USDC", event: "Transfer" }, async ({ event, context
       dollars: rounded(units(line["value"], 6), 2),
       lastBlock: line["lastBlock"],
     })),
-  toFact: (rows) => (rows.length === 0 ? null : { value: whole(rows.length), says: "railways, one station, one total. The timetable is a mess." }),
+  toFact: (rows) => (rows.length === 0 ? null : { value: whole(rows.length), says: "railways, one total." }),
 };
 
 const doorbells: PieceOf<"doorbells"> = {
   id: "doorbells",
   name: "The Doorbell",
-  plain: "Hears every account that changes its lock, on any door in town. It has no addresses. It just listens.",
+  plain: "Hears every account that changes its lock.",
   feature: "wildcard indexing",
   docs: `${DOCS}/wildcard-indexing`,
   snippet: `indexer.onEvent(
@@ -783,7 +783,7 @@ indexer.onEvent(
     [...faces.filter((door) => door["passkeys"] > 0), ...old.filter((door) => door["passkeys"] === 0)]
       .slice(0, MOST_ROWS)
       .map((door) => ({ account: shortAddress(door["id"]), passkeys: door["passkeys"], keys: door["keys"] })),
-  toFact: (_, __, ___, [town] = []) => (town ? { value: whole(town["withPasskey"]), says: `of ${whole(town["doors"])} doors now open to a face or a finger.` } : null),
+  toFact: (_, __, ___, [town] = []) => (town ? { value: whole(town["withPasskey"]), says: `of ${whole(town["doors"])} doors open to a face or a finger.` } : null),
 };
 
 const CHOIR_BLOCKS = 1000;
@@ -791,7 +791,7 @@ const CHOIR_BLOCKS = 1000;
 const choir: PieceOf<"choir"> = {
   id: "choir",
   name: "The Choir",
-  plain: "Finds everybody else singing the same line as your contract. You thought it was original. So did they.",
+  plain: "Finds other machines that do the same as yours.",
   feature: "wildcard indexing",
   docs: `${DOCS}/wildcard-indexing`,
   snippet: `    wildcard: true,
@@ -836,7 +836,7 @@ indexer.onEvent(
       events: singer["events"],
       isYours: singer["id"].toLowerCase() === spec.contract.address.toLowerCase(),
     })),
-  toFact: (_, __, [all] = []) => ({ value: whole(all?.["singers"] ?? 0), says: "contracts singing the very same line, in the last thousand blocks." }),
+  toFact: (_, __, [all] = []) => ({ value: whole(all?.["singers"] ?? 0), says: "machines did the same thing, in a thousand boxes." }),
 };
 
 export const PIECES: Partial<Record<ChapterId, Piece>> = {

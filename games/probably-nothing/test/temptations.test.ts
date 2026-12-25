@@ -17,11 +17,13 @@ vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<obje
 const DT = 1 / 30;
 const CRUISE = 6.4;
 const LINE_SECONDS = 5;
+/** Nothing that falls takes longer. */
+const FALL_SECONDS = 12;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 /** A ride of nothing but the temptation: a wagon that goes as fast as its brakes allow, and somebody who only does what they are told. */
-async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | "locks", hall: number) {
+async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | "locks", hall: number, owned: CardId[] = []) {
   const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
   const said: string[] = [];
   /** Whole metres before the end of the hall. */
@@ -36,7 +38,8 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   const ride = {
     scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, fast: false, brakes: new Map<string, number>(), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
-    services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {} } },
+    services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
+    daylight: { setOpenings() {} },
     tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
     onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
   };
@@ -87,7 +90,7 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   note(await go());
   await roll(1);
   note(false);
-  await roll(6);
+  await roll(FALL_SECONDS);
   note(await go());
   expect({ states, said, stands }).toEqual({
     states: [
@@ -137,7 +140,7 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head
   await go();
   await roll(LINE_SECONDS + 7);
   await go();
-  for (let time = 0; time < 7; time += DT) {
+  for (let time = 0; time < FALL_SECONDS; time += DT) {
     await roll(DT);
     count();
   }
@@ -153,7 +156,7 @@ test.each([[[0, 1]], [[1, 0]]])("the odd ones of the merge can be swapped in any
     if (grip.verb !== "carry") throw new Error("There is nothing to carry.");
     free.push(grip.sockets.map((socket) => socket.accepts(grip)));
     grip.onDrop(grip.sockets[i]!, new THREE.Vector3());
-    await roll(LINE_SECONDS + 7);
+    await roll(FALL_SECONDS);
   }
   expect({ free, down: seen.down }).toEqual({ free: [[true, true], [order[0] !== 0, order[0] !== 1]], down: ["twins"] });
 });
@@ -164,4 +167,18 @@ test("what is offered is said before anything else that is waiting", async () =>
   Object.assign(ride.services.talk, { busy: true, interject: async ([, text]: Line) => void first.push(text) });
   while (ride.z > -11.1 * HALL_LENGTH) await roll(DT);
   expect({ first, said }).toEqual({ first: [TEMPTED.doorman.offer[1]], said: [] });
+});
+
+test("whoever has the card already is shown the first half three times as fast, and the rest as it is", async () => {
+  const secondsOf = async (owned: CardId[]): Promise<number> => {
+    const { ride, seen, roll, go } = await rideOf("kitties", 27, owned);
+    while (ride.z > -27.1 * HALL_LENGTH) await roll(DT);
+    await go();
+    await roll(LINE_SECONDS + 7);
+    await go();
+    let seconds = 0;
+    for (; !seen.down.length; seconds += DT) await roll(DT);
+    return Math.round(seconds * 10) / 10;
+  };
+  expect([await secondsOf([]), await secondsOf(["cats"])]).toEqual([10, 8]);
 });

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { clamp } from "../engine/math.ts";
+import { isStill } from "../settings.ts";
 
 const cloth = new THREE.ShaderMaterial({
   uniforms: { uDown: { value: 1 }, uTime: { value: 0 }, uSway: { value: 1 }, uDark: { value: 0 }, uSize: { value: new THREE.Vector2(1, 1) } },
@@ -59,7 +60,6 @@ const GRAVITY = 7.5;
  */
 export class Curtain {
   private readonly quad = new FullScreenQuad(cloth);
-  private readonly isStill: boolean;
   /** 1 is right down. It starts down: nothing has been made yet. */
   private down = 1;
   private goal: 0 | 1 = 1;
@@ -70,10 +70,6 @@ export class Curtain {
   private arrived: (() => void)[] = [];
   onLanded: (() => void) | null = null;
 
-  constructor({ isStill }: { isStill: boolean }) {
-    this.isStill = isStill;
-    cloth.uniforms["uSway"]!.value = isStill ? 0 : 1;
-  }
   /** Nothing behind it can be seen. */
   get covers(): boolean {
     return this.down >= 0.98;
@@ -101,12 +97,13 @@ export class Curtain {
   /** Down over somebody's eyes, all at once. Where things shouldn't move much, it is let down. */
   fall(): Promise<void> {
     if (this.isUp) this.isDark = true;
-    this.isFalling = !this.isStill;
+    this.isFalling = !isStill();
     this.speed = 0;
     return this.go(1, 1.4);
   }
   update(dt: number): void {
     cloth.uniforms["uTime"]!.value += dt;
+    cloth.uniforms["uSway"]!.value = isStill() ? 0 : 1;
     if (this.down === this.goal) return;
     if (this.isFalling) {
       this.speed += GRAVITY * dt;

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
 import { type Card, CARDS } from "../collapse/cards.ts";
+import { FOUND } from "../toys/masks.ts";
 
 const NAME = "Probably Nothing";
 /** A chat cuts off whatever is longer than about 80 characters. */
@@ -23,13 +24,21 @@ interface Page {
 
 const FRONT: Page = { path: "", title: `${NAME}: learn how a blockchain works, by toy train`, headline: `${NAME}: learn how a blockchain works, by toy train`, description: ABOUT, ...COVER };
 
-const pictureOf = ({ id }: Card) => `cards/${id}.png`;
-const isDrawn = (card: Card) => existsSync(join(PUBLIC, pictureOf(card)));
+type Pictured = { id: string };
+const pictureOf = ({ id }: Pictured) => `cards/${id}.png`;
+const isDrawn = (card: Pictured) => existsSync(join(PUBLIC, pictureOf(card)));
 
 function pageOf(card: Card): Page {
   const { id, joke, drawing } = card;
   return { path: id, title: `${joke} ${NAME}`, headline: joke, description: "A card from a toy railway. Try not to break yours. Free, made by Envio.", ...(isDrawn(card) ? { picture: pictureOf(card), alt: `A crayon drawing: ${drawing}` } : COVER) };
 }
+
+/** It says "Toy" first, for many are called after somebody's brand, and a preview must not look like theirs. */
+const TOY_PAGES: Page[] = FOUND.filter(({ isOn }) => isOn).map((plaything) => {
+  const { id, card } = plaything;
+  const headline = `Toy: ${card.title}`;
+  return { path: id, title: `${headline} ${NAME}`, headline, description: "A toy from a toy railway. Made by Envio. Nobody asked or paid us to.", ...(isDrawn(plaything) ? { picture: pictureOf(plaything), alt: `A crayon drawing: ${card.drawing}` } : COVER) };
+});
 
 /** The same address every day, so it can't say which day it is. */
 const TODAY: Page = { path: "today", title: `Today's box: one question, three goes. ${NAME}`, headline: "Today's box: one question, three goes", description: "The same for everybody, out of real blocks. You can know nothing and get it.", picture: "cards/today.png", alt: "A crayon drawing: a cardboard box with TODAY and a question mark on it, tied up with red ribbon." };
@@ -92,9 +101,9 @@ export function pageHead(given = process.env["VITE_PLAY_URL"]): Plugin {
         const machine = bundle["machine.html"];
         if (machine?.type !== "asset") return this.error("The build has no machine.html. It is one of the pages in vite.config.ts.");
         machine.source = write(String(machine.source), MACHINE, address);
-        for (const page of [TODAY, ...CARDS.map(pageOf)]) this.emitFile({ type: "asset", fileName: `${page.path}.html`, source: write(html, page, address) });
-        const undrawn = CARDS.filter((card) => !isDrawn(card)).map(pictureOf);
-        if (undrawn.length > 0) this.warn(`Links to some cards show the cover, because these aren't in public/: ${undrawn.join(", ")}. Draw them, and build again.`);
+        for (const page of [TODAY, ...CARDS.map(pageOf), ...TOY_PAGES]) this.emitFile({ type: "asset", fileName: `${page.path}.html`, source: write(html, page, address) });
+        const undrawn = [...CARDS, ...FOUND.filter(({ isOn }) => isOn)].filter((card) => !isDrawn(card)).map(pictureOf);
+        if (undrawn.length > 0) this.warn(`Links to some cards and toys show the cover, because these aren't in public/: ${undrawn.join(", ")}. Draw them, and build again.`);
       },
     },
   };

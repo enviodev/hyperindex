@@ -4,10 +4,8 @@ import { type Color, Sheet } from "../collapse/wax.ts";
 import { FONTS } from "../engine/text.ts";
 import { WAYS_BACK } from "../story/collapse-lines.ts";
 import { wrap } from "../world/screen.ts";
-import { drawToy } from "./drawings.ts";
-import type { PlaythingId } from "./masks.ts";
 import type { Official } from "./official.ts";
-import type { Nod, Plaything } from "./plaything.ts";
+import type { Plaything } from "./plaything.ts";
 
 export interface ShownCard {
   picture: HTMLCanvasElement;
@@ -16,7 +14,6 @@ export interface ShownCard {
   /** Goes beside the picture, small and away from the buttons, so that nobody presses it by mistake. Null where there is nobody to visit. */
   whoIsThisAbout: HTMLAnchorElement | null;
 }
-const whoMadeIt = (nod: Nod): string => `Made by us at Envio${nod.kind === "company" ? `, not by ${nod.official.name}` : ""}. Nobody asked or paid us to.`;
 /** In a tab of its own, since this one would lose the ride. It says where it leads before anybody presses it. */
 function linkTo({ website }: Official): HTMLAnchorElement {
   const link = document.createElement("a");
@@ -34,10 +31,7 @@ const LAYOUT = {
 } as const satisfies Record<CardShape, object>;
 const LINE = 0.94;
 
-/** The one place that knows how the card of a toy or a mask is shown: whoever holds one calls this and nothing else. `address` is written at its foot. */
-export const showThisCard = (plaything: Plaything<PlaythingId>, shape: CardShape, address: string): Promise<ShownCard> => showCardOf(plaything, { shape, address, draw: (sheet) => drawToy(sheet, plaything), smallPrint: whoMadeIt(plaything.nod) });
-
-/** The same for what has its drawing and its small print somewhere else, such as a load of the other train. */
+/** The card of a load of the other train, with whatever is said of it in small print. */
 export async function showCardOf({ id, card, nod }: Plaything, { shape, address, draw, smallPrint }: { shape: CardShape; address: string; draw: (sheet: Sheet) => void; smallPrint: string }): Promise<ShownCard> {
   // The straight ones are so thin that the grain of the paper eats them.
   const [heading, told] = [card.title, card.story].map((words) => words.replaceAll("'", "’")) as [string, string];

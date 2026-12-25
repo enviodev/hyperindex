@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -12,6 +13,8 @@ import { TOY_BUDGET, TOY_SIZE, type ToyModel } from "./toy-model.ts";
 type Color = THREE.ColorRepresentation;
 type Stuff = "felt" | "knit" | "plush" | "matt" | "gloss" | "card" | "wood" | "paper";
 export const INK = "#2b1d18";
+/** What these look like in the sun, which turns greys into browns. engine/cartoon.ts lifts whatever is a little brighter than nearly black, so the dark ones have to be this dark. */
+export const SUNLIT = { white: new THREE.Color(1.15, 1.25, 1.6), silver: new THREE.Color(0.5, 0.62, 0.86), steel: new THREE.Color(0.027, 0.031, 0.039), black: new THREE.Color(0.017, 0.02, 0.027) } as const;
 /** How many metres one drawing of the stuff covers. */
 const WEAVE: Record<Stuff, number> = { felt: 0.2, knit: 0.11, plush: 0.14, matt: 1, gloss: 1, card: 0.24, wood: 0.2, paper: 1 };
 
@@ -109,20 +112,23 @@ export class SoftToy {
     }
     return this.add(tube, color, undefined, how);
   }
+  /** A box with round edges. */
+  box([width, height, deep]: Where, round: number, color: Color, at: Where, how?: How): this {
+    return this.add(new RoundedBoxGeometry(width, height, deep, 1, round), color, at, how);
+  }
   /** A thick flat shape, facing +z, with round edges. */
   slab(shape: THREE.Shape, thick: number, color: Color, at: Where, { round = Math.min(0.004, thick * 0.4), curves = 8, ...how }: How & { round?: number; curves?: number } = {}): this {
-    return this.add(new THREE.ExtrudeGeometry(shape, { depth: thick - round * 2, bevelSize: round, bevelThickness: round, bevelOffset: -round, bevelSegments: 2, curveSegments: curves }).translate(0, 0, round - thick / 2), color, at, how);
+    return this.add(new THREE.ExtrudeGeometry(shape, { depth: thick - round * 2, bevelSize: round, bevelThickness: round, bevelOffset: -round, bevelSegments: round < 0.0035 ? 1 : 2, curveSegments: curves }).translate(0, 0, round - thick / 2), color, at, how);
   }
   /** On the skin of something, looking out of it. `sunk` metres deep. */
   stick(source: THREE.BufferGeometry, color: Color, { at, out }: Spot, { sunk = 0, roll = 0, ...how }: How & { sunk?: number; roll?: number } = {}): this {
     const geometry = (source.index ? source.toNonIndexed() : source).rotateZ(roll).applyMatrix4(lookingOut(out)).translate(...at.clone().addScaledVector(out, -sunk).toArray());
     return this.add(geometry, color, undefined, how);
   }
-  /** A shiny bead with two lights in it. Each eye is a joint of its own if `joint` is given for it. */
-  eye(spot: Spot, size: number, { color = INK, tall = 1.18, how = {} }: { color?: Color; tall?: number; how?: How } = {}): this {
-    const beads = { stuff: "gloss", ...how } satisfies How;
-    const light = (x: number, y: number, share: number) => new THREE.SphereGeometry(size * share, 6, 4).scale(1, 1.1, 0.5).translate(x * size, y * size, size * 0.5);
-    return this.stick(new THREE.SphereGeometry(size, 13, 8).scale(1, tall, 0.55), color, spot, beads).stick(light(-0.3, 0.42, 0.34), "#ffffff", spot, beads).stick(light(0.32, -0.42, 0.17), "#ffffff", spot, beads);
+  /** A dark bead with one light in it, upper left. Each eye is a joint of its own if `joint` is given for it. */
+  eye(spot: Spot, size: number, how: How = {}): this {
+    const bead = { stuff: "gloss", ...how } satisfies How;
+    return this.stick(new THREE.SphereGeometry(size, 14, 8).scale(1, 1.18, 0.55), INK, spot, bead).stick(new THREE.SphereGeometry(size * 0.32, 8, 5).scale(1, 1.1, 0.5).translate(-0.3 * size, 0.42 * size, size * 0.5), "#ffffff", spot, bead);
   }
   /** A smile, or a mouth turned the other way with `roll`. */
   smile(spot: Spot, size: number, color: Color = INK, { bend = 0.8, thick = 0.2, ...how }: How & { roll?: number; bend?: number; thick?: number } = {}): this {

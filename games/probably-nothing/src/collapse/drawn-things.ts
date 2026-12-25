@@ -1,7 +1,7 @@
 import { Sheet, type Color, type Point } from "./wax.ts";
 
-// Whatever turns up in more than one drawing, the way the same child draws it every time.
-// Everything has a face, and what matters is drawn biggest.
+// Whatever turns up in more than one drawing, the way the same child draws it every time. What matters is drawn biggest.
+// Only people, animals and robots have a face, as in the world.
 
 export type Mood = "pleased" | "worried" | "asleep" | "oh" | "smug" | "proud";
 
@@ -57,9 +57,9 @@ export function cat(sheet: Sheet, x: number, y: number, size: number, color: Col
 /** Facing left, unless `way` is -1. `size` is half as long as it is. */
 export function duck(sheet: Sheet, x: number, y: number, size: number, { mood = "pleased" as Mood, way = 1 } = {}): void {
   const at = (dx: number, dy: number): Point => [x + dx * size * way, y + dy * size];
-  sheet.shape([at(-0.78, -0.12), at(-0.2, -0.2), at(0.5, -0.22), at(1.12, -0.62), at(1.02, 0.1), at(0.62, 0.55), at(-0.1, 0.66), at(-0.7, 0.46), at(-0.95, 0.14)], "yellow", { edge: "orange", press: 0.85, width: Math.max(4, size * 0.07) });
+  sheet.shape([at(-0.78, -0.12), at(-0.2, -0.2), at(0.5, -0.22), at(1.12, -0.62), at(1.02, 0.1), at(0.62, 0.55), at(-0.1, 0.66), at(-0.7, 0.46), at(-0.95, 0.14)], "yellow", { edge: "orange", press: 0.85, isLoose: false, width: Math.max(4, size * 0.07) });
   sheet.sides([at(-1.02, -0.78), at(-1.62, -0.6), at(-1.04, -0.42)], "orange", { edge: "red", width: Math.max(4, size * 0.06), press: 0.95 });
-  sheet.ball(...at(-0.62, -0.62), size * 0.52, size * 0.5, "yellow", { edge: "orange", press: 0.85, width: Math.max(4, size * 0.07) });
+  sheet.ball(...at(-0.62, -0.62), size * 0.52, size * 0.5, "yellow", { edge: "orange", press: 0.85, isLoose: false, width: Math.max(4, size * 0.07) });
   const eye = at(-0.76, -0.74);
   if (mood === "asleep") sheet.line([[eye[0] - size * 0.14, eye[1]], [eye[0], eye[1] + size * 0.09], [eye[0] + size * 0.14, eye[1]]], "black", size * 0.07, 1, 0.6);
   else if (mood === "worried" || mood === "oh") sheet.ball(eye[0], eye[1], size * 0.15, size * 0.17, "white", { press: 1, width: size * 0.05 }).dot(eye[0] + size * 0.05 * way, eye[1] + size * 0.02, size * 0.11);
@@ -120,7 +120,7 @@ export function bobbleHat(sheet: Sheet, x: number, y: number, size: number, colo
   sheet.ball(x, y - size * 1.14, size * 0.24, size * 0.22, band, { press: 0.9, width: 5 });
 }
 
-export function house(sheet: Sheet, x: number, foot: number, size: number, { wall = "yellow" as Color, roof = "blue" as Color, mood = "pleased" as Mood, tilt = 0 } = {}): void {
+export function house(sheet: Sheet, x: number, foot: number, size: number, { wall = "yellow" as Color, roof = "blue" as Color, tilt = 0 } = {}): void {
   const [c, s] = [Math.cos(tilt), Math.sin(tilt)];
   const at = (dx: number, up: number): Point => [x + dx * size * c + up * size * s, foot - up * size * c + dx * size * s];
   sheet.sides([at(-0.5, 0), at(-0.5, 0.66), at(0.5, 0.66), at(0.5, 0)], wall, { edge: round(wall), press: 0.75 });
@@ -128,12 +128,11 @@ export function house(sheet: Sheet, x: number, foot: number, size: number, { wal
   // A chimney stands square on the roof, whichever way the roof goes.
   sheet.sides([at(0.24, 0.98), at(0.36, 1.16), at(0.5, 1.02), at(0.4, 0.84)], "red", { width: 6, press: 0.8 });
   sheet.sides([at(-0.12, 0), at(-0.12, 0.3), at(0.12, 0.3), at(0.12, 0)], "red", { width: 6, press: 0.8 });
-  const middle = at(0, 0.5);
-  face(sheet, middle[0], middle[1], size * 0.4, mood);
+  for (const side of [-1, 1]) sheet.sides([at(side * 0.3 - 0.11, 0.36), at(side * 0.3 - 0.11, 0.56), at(side * 0.3 + 0.11, 0.56), at(side * 0.3 + 0.11, 0.36)], "ice", { edge: round(wall), width: Math.max(4, size * 0.045), press: 0.9 });
 }
 
 /** The sun lives in a corner. */
-export function cornerSun(sheet: Sheet, x: number, y: number, size: number, mood: Mood = "pleased"): void {
+export function cornerSun(sheet: Sheet, x: number, y: number, size: number): void {
   const toLeft = x > 200 ? -1 : 1;
   for (let i = 0; i < 6; i++) {
     const angle = 0.1 + i * 0.27;
@@ -141,7 +140,6 @@ export function cornerSun(sheet: Sheet, x: number, y: number, size: number, mood
     sheet.line([[x + dx * size * 1.16, y + dy * size * 1.16], [x + dx * size * (i % 2 ? 1.45 : 1.62), y + dy * size * (i % 2 ? 1.45 : 1.62)]], i % 2 ? "yellow" : "orange", 11, 0.9);
   }
   sheet.ball(x, y, size, size, "yellow", { edge: "orange", press: 0.85 });
-  face(sheet, x + toLeft * size * 0.42, y + size * 0.38, size * 0.36, mood);
 }
 
 export function cloud(sheet: Sheet, x: number, y: number, size: number, color: Color = "sky"): void {
@@ -182,9 +180,8 @@ export function dashes(sheet: Sheet, points: readonly Point[], color: Color, { w
   }
 }
 
-export function yam(sheet: Sheet, x: number, y: number, size: number, color: Color, turn: number, hasFace = false): void {
+export function yam(sheet: Sheet, x: number, y: number, size: number, color: Color, turn: number): void {
   const [c, s] = [Math.cos(turn), Math.sin(turn)];
   sheet.shape(([[-1, 0.05], [-0.62, -0.42], [0, -0.5], [0.6, -0.34], [1.06, 0.02], [0.55, 0.4], [-0.1, 0.52], [-0.66, 0.4]] as const).map(([dx, dy]) => [x + (dx * c - dy * s) * size, y + (dx * s + dy * c) * size] as const), color, { edge: round(color), press: 0.8, width: 6, lean: turn - 0.7 });
-  if (hasFace) face(sheet, x, y - size * 0.08, size * 0.5, "pleased");
-  else for (const dx of [-0.35, 0.3]) sheet.line([[x + (dx * c - 0.1 * s) * size, y + (dx * s + 0.1 * c) * size], [x + ((dx + 0.2) * c - 0.1 * s) * size, y + ((dx + 0.2) * s + 0.1 * c) * size]], "brown", 4);
+  for (const dx of [-0.35, 0.3]) sheet.line([[x + (dx * c - 0.1 * s) * size, y + (dx * s + 0.1 * c) * size], [x + ((dx + 0.2) * c - 0.1 * s) * size, y + ((dx + 0.2) * s + 0.1 * c) * size]], "brown", 4);
 }

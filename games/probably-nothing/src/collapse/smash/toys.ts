@@ -1,9 +1,12 @@
 import * as THREE from "three";
 import { canvasTexture, FONTS } from "../../engine/text.ts";
+import { capShape } from "../../life/bodies.ts";
 import { litByHalls } from "../../world/hall-light.ts";
 import { cord, cutOut, Label, PAINT, plain, put, Workbench } from "../../world/workshop.ts";
-import { hinged, PosedModel } from "./giant.ts";
-import type { Poses } from "./smashes.ts";
+import { type Bend, hinged, PosedModel } from "./giant.ts";
+import { paper } from "./paper.ts";
+import { pins } from "./pins.ts";
+import { HOLE_IN_LID, type Poses } from "./smashes.ts";
 
 // What the somebody plays with. A toy that is held in the hand there is as big as a hall here.
 
@@ -111,8 +114,14 @@ const ring = (z: number, y: number, wide: number, high: number, tilt = 0, sides 
   const angle = (i / sides) * Math.PI * 2;
   return new THREE.Vector3(Math.cos(angle) * wide, Math.sin(angle) * high, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), -tilt).add(new THREE.Vector3(0, y, z));
 });
+/** What the doorman thinks of it. */
+async function refusal(): Promise<THREE.Mesh> {
+  await document.fonts.load(`400 40px ${FONTS.hand}`);
+  const red = "#c4302a";
+  return new Label([{ text: "NOT", size: 250, font: FONTS.hand, weight: 400 }, { text: "TODAY", size: 250, font: FONTS.hand, weight: 400 }], 0.86, 0.56, { background: "#fff4d8", ink: red, border: red }, 0.35).mesh;
+}
 /** Stands on the floor and looks to the front, or to both sides. Three metres long, and as good as three high. */
-function pigeon(): Promise<PosedModel<Poses["pigeon"]>> {
+async function pigeon(): Promise<PosedModel<Poses["pigeon"]>> {
   const toy = new CheapToy();
   const tail = ring(-1.7, 0.72, 0.46, 0.06, 0.35);
   toy.face([...tail].reverse());
@@ -146,7 +155,12 @@ function pigeon(): Promise<PosedModel<Poses["pigeon"]>> {
     }
   }
   const object = new THREE.Group().add(toy.mesh());
-  return Promise.resolve(new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 3.1, 0.6), joints: {}, poses: { stands: {} } }));
+  const [stamp, cap] = await Promise.all([refusal(), capShape(PAINT.red)]);
+  hinged(object, stamp, 0, 1.28, 1.1).rotation.x = 0.13;
+  hinged(object, cap, 0.06, 2.8, 0.5).rotation.set(-0.42, 0.2, -0.16);
+  cap.scale.setScalar(1.22);
+  const nothing: Bend = { size: [0.001, 0.001, 0.001] };
+  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 3.1, 0.6), joints: { stamp, cap }, poses: { stands: { stamp: nothing, cap: nothing }, stamped: { cap: nothing }, wearsCap: {} } });
 }
 
 // ---- The others ----
@@ -250,7 +264,7 @@ async function scoop(): Promise<PosedModel<Poses["scoop"]>> {
   const [tray, under, number] = await Promise.all([tub.glue(), chassis.glue(), plateLabel()]);
   const object = new THREE.Group().add(tray, under);
   hinged(under, number, 0, -0.36, -0.21);
-  return new PosedModel({ object, carries: hinged(tray, new THREE.Group(), 0, thick, -length / 2), joints: { tray }, poses: { level: {}, tipped: { tray: { tilt: 0.95 } } } });
+  return new PosedModel({ object, carries: hinged(tray, new THREE.Group(), 0, thick, -length / 2), joints: { tray }, poses: { level: {}, tippedABit: { tray: { tilt: 0.3 } }, tippedHalf: { tray: { tilt: 0.62 } }, tipped: { tray: { tilt: 0.95 } } } });
 }
 
 /** A little more than the room is wide and deep: see `floor-plan.ts`. */
@@ -275,9 +289,25 @@ async function lid(): Promise<PosedModel<Poses["lid"]>> {
   for (const side of [-1, 1]) strip.add("matt", put(plank(0.62, height * 0.86, 0.02), 0, -height * 0.43, side * (length / 2 + 0.02)), sticky);
   const [object, tape, label] = await Promise.all([bench.glue(), strip.glue(), shopLabel()]);
   hinged(object, tape, 0, height, 0);
+  // It has been there all the time, and only gets in the light once there is a pencil through it.
+  const hole = new THREE.Mesh(new THREE.CircleGeometry(PENCIL.radius * 1.15, 9).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 3.1, 1.7) }));
+  hinged(object, hole, HOLE_IN_LID.x, height - thick - 0.012, -HOLE_IN_LID.z);
+  const shut: Bend = { size: [0.001, 0.001, 0.001] };
   hinged(object, label, -1.35, height / 2 + 0.05, length / 2 + 0.012);
   // Not quite nothing: a size of 0 has no normals.
-  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, height, 0), joints: { tape }, poses: { loose: { tape: { size: [1, 1, 0.001] } }, taped: {} } });
+  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, height, 0), joints: { tape, hole }, poses: { loose: { tape: { size: [1, 1, 0.001] }, hole: shut }, taped: { hole: shut }, holed: {} } });
 }
 
-export const TOYS = { pigeon, ball, magnet, scoop, lid };
+const PENCIL = { radius: 0.13, tip: 0.42, long: 7 };
+/** It points down. Its origin is the tip. */
+async function pencil(): Promise<PosedModel<Poses["pencil"]>> {
+  const { radius, tip, long } = PENCIL;
+  const bench = new Workbench("pencil")
+    .add("gloss", plain(new THREE.CylinderGeometry(radius, radius, long, 6).translate(0, tip + long / 2, 0)), PAINT.yellow)
+    .add("matt", plain(new THREE.CylinderGeometry(radius * 0.98, radius * 0.3, tip * 0.7, 9).translate(0, tip * 0.65, 0)), "#f1cf9c")
+    .add("matt", plain(new THREE.CylinderGeometry(radius * 0.3, 0.008, tip * 0.3, 9).translate(0, tip * 0.15, 0)), PAINT.red);
+  const object = await bench.glue();
+  return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, long, 0), joints: {}, poses: { whole: {} } });
+}
+
+export const TOYS = { pencil, pigeon, ball, magnet, scoop, lid, pins, paper };

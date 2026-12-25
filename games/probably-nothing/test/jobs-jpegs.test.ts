@@ -1,52 +1,31 @@
+import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { MachineSounds } from "../src/play/machines/machine.ts";
-import { PictureCopier } from "../src/play/machines/picture-copier.ts";
+import { PictureStamp } from "../src/play/machines.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
-const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-const run = (copier: PictureCopier, seconds: number) => {
-  for (let time = 0; time < seconds; time += DT) copier.update(DT);
-};
-const press = (copier: PictureCopier) => {
-  const grip = copier.next?.grip;
-  if (grip?.verb === "press") grip.onPress();
-};
-
-test("three presses make three copies, a fourth makes none, and then it shows who had the first one", async () => {
-  const copier = await PictureCopier.load(silent, false);
-  press(copier);
-  const goes = [copier.goes];
-  copier.open();
-  for (let i = 0; i < 4; i++) {
-    press(copier);
-    run(copier, 0.6);
-    goes.push(copier.goes);
-  }
-  const wasSettled = copier.isSettled;
-  run(copier, 3);
-  expect({ goes, wasSettled, isSettled: copier.isSettled, next: copier.next }).toEqual({ goes: [0, 1, 2, 3, 3], wasSettled: false, isSettled: true, next: null });
-});
-
-test("whoever leaves halfway finds every copy where whoever stayed has them", async () => {
-  const [stayed, left] = [await PictureCopier.load(silent, true), await PictureCopier.load(silent, true)];
-  for (const copier of [stayed, left]) {
-    copier.open();
-    press(copier);
-    run(copier, 0.6);
-  }
-  for (let i = 0; i < 2; i++) {
-    press(stayed);
-    run(stayed, 0.6);
-  }
-  left.finish();
-  for (const copier of [stayed, left]) run(copier, 5);
-  const copiesOf = (copier: PictureCopier) => [0, 1, 2].map((i) => {
-    const { visible, position, scale } = copier.give(i);
-    return { visible, at: [...position.toArray(), scale.y].map((value) => Math.round(value * 1000) / 1000) };
+test("any three places will do, each of them once, and the gold label takes no picture", async () => {
+  const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof PictureStamp.load>[0];
+  const made = await PictureStamp.load(sounds);
+  made.open();
+  const wait = (seconds: number) => {
+    for (let i = 0; i < seconds / DT; i++) made.update(DT);
+  };
+  const [stamp] = made.grips;
+  const seen = ["label", "folded", "folded", "tummy", "label", "sheet", "corner"].map((id) => {
+    const to = made.sockets.find((socket) => socket.id === id)!;
+    const isTaken = stamp!.enabled && to.accepts(stamp!);
+    if (isTaken && stamp!.verb === "carry") stamp!.onDrop(to, new THREE.Vector3());
+    wait(3.5);
+    return [id, isTaken, made.goes];
   });
-  expect(copiesOf(left)).toEqual(copiesOf(stayed));
-});
+  wait(4);
+  expect({ seen, stamped: made.stamped, isOver: made.isOver }).toEqual({
+    seen: [["label", true, 0], ["folded", true, 1], ["folded", false, 1], ["tummy", true, 2], ["label", true, 2], ["sheet", true, 3], ["corner", false, 3]],
+    stamped: ["folded", "tummy", "sheet"],
+    isOver: true,
+  });
+}, 30_000);

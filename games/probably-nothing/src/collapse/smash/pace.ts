@@ -1,5 +1,7 @@
 import { clamp, smoothstep } from "../../engine/math.ts";
-import type { Hit } from "./smashes.ts";
+import type { Ease, Hit } from "./smashes.ts";
+
+export const EASES: Record<Ease, (t: number) => number> = { heavy: (t) => t ** 2.6, quick: (t) => 1 - (1 - t) ** 3, drift: (t) => t * t * (3 - 2 * t), even: (t) => t };
 
 /** Pieces jump apart first and then hang there. If they stopped at once, it would only look late. */
 const JUMPS_FOR = 0.06;

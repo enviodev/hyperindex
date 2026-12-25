@@ -1,5 +1,5 @@
-import type { Entrance, PaperId } from "../story/desktop-words.ts";
-import { type Drawing, type Hand, INK, ring } from "./hand.ts";
+import type { Entrance } from "../story/desktop-words.ts";
+import { type Drawing, type Hand, INK } from "./hand.ts";
 
 function cube(hand: Hand, x: number, y: number, size: number, color: string, side: string, top: string): void {
   const deep = size * 0.24;
@@ -13,52 +13,6 @@ const duck: Drawing = (hand) => {
   hand.shape([[79, 30], [97, 36], [79, 43]], INK.orange, INK.ink, 3.5);
   hand.round(66, 30, 2.6, INK.ink, null);
   hand.line([[34, 66], [46, 74], [60, 68]], INK.ink, 3);
-};
-
-export const ICONS: Record<PaperId, Drawing> = {
-  explorer(hand) {
-    cube(hand, 14, 34, 42, INK.wood, INK.woodDark, "#f0cd92");
-    hand.line([[74, 72], [92, 92]], INK.ink, 11);
-    hand.line([[75, 73], [90, 90]], INK.orange, 6);
-    hand.context.globalAlpha = 0.55;
-    hand.round(60, 54, 23, INK.sky, null);
-    hand.context.globalAlpha = 1;
-    hand.line(ring(60, 54, 23), INK.cream, 7);
-    hand.line([[48, 48], [53, 41], [60, 39]], "#fff", 4);
-  },
-  cold(hand) {
-    hand.box(24, 6, 52, 86, "#d8edf5");
-    hand.line([[24, 38], [76, 38]], INK.ink, 4);
-    hand.line([[33, 18], [33, 29]], INK.ink, 5).line([[33, 48], [33, 64]], INK.ink, 5);
-    hand.box(48, 48, 18, 20, INK.paper, INK.ink, 2.5);
-    hand.round(57, 55, 3, INK.yellow, INK.ink, 2).line([[57, 58], [57, 65]], INK.ink, 2);
-    hand.round(57, 47, 2.5, INK.green, null);
-    for (const [x, y] of [[62, 20], [51, 27], [68, 30]] as const) hand.line([[x - 5, y], [x + 5, y]], INK.blue, 2.5).line([[x, y - 5], [x, y + 5]], INK.blue, 2.5);
-    hand.line([[30, 92], [30, 97]], INK.ink, 5).line([[70, 92], [70, 97]], INK.ink, 5);
-  },
-  socks(hand) {
-    hand.box(8, 44, 84, 46, INK.wood);
-    hand.shape([[40, 6], [64, 4], [64, 34], [84, 46], [80, 58], [40, 50]], INK.teal);
-    hand.line([[40, 14], [64, 12]], INK.cream, 5).line([[41, 23], [64, 21]], INK.cream, 5);
-    hand.round(72, 46, 4.5, INK.pink, INK.ink, 2.5);
-    hand.box(4, 52, 92, 38, "#e9bd7e");
-    hand.round(50, 70, 6, INK.woodDark, INK.ink, 3.5);
-  },
-  solitaire(hand) {
-    hand.shape([[26, 10], [78, 6], [84, 86], [30, 92]], INK.paper);
-    hand.at(32, 24, 46, duck);
-    hand.words("1", 34, 30, 20).words("1", 75, 84, 20);
-  },
-  press(hand) {
-    hand.shape([[12, 66], [88, 66], [94, 90], [6, 90]], INK.teal);
-    hand.shape([[24, 48], [76, 48], [76, 66], [66, 71], [34, 71], [24, 66]], "#c08d18");
-    hand.round(50, 47, 26, INK.yellow, INK.ink, 4.5, 0.5);
-    hand.line([[36, 43], [48, 39]], "#fff", 4);
-  },
-  /** A thumb with jam on it was here. */
-  system(hand) {
-    for (const radius of [40, 31, 22, 13]) hand.line(ring(50, 50, radius * 0.72, radius), INK.pink, 5);
-  },
 };
 
 /** What stands beside the button. `day` is written on the leaf of the calendar. */
@@ -115,9 +69,4 @@ export const moon: Drawing = (hand) => {
   hand.round(50, 50, 46, "#f3dfa2", INK.ink, 3.5).round(50, 50, 35, "#ecd28a", "#b8944f", 3);
   for (const [x, y] of [[40, 40], [60, 40], [40, 60], [60, 60]] as const) hand.round(x, y, 5, "#1f3564", INK.ink, 2);
   hand.line([[40, 40], [60, 60]], INK.pink, 4).line([[60, 40], [40, 60]], INK.pink, 4);
-};
-/** A crayon card that somebody has found, no bigger than a stamp. */
-export const smallCard = (color: string): Drawing => (hand) => {
-  hand.box(18, 6, 64, 88, INK.paper, INK.ink, 6).box(29, 18, 42, 38, color, INK.ink, 3);
-  hand.line([[30, 70], [70, 70]], INK.brown, 5).line([[30, 82], [56, 82]], INK.brown, 5);
 };

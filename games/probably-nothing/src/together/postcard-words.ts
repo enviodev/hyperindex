@@ -21,19 +21,19 @@ export interface PostcardWords {
 
 /** Every number is what an indexer counted, or stands in the block itself. The tests hold them against the recordings. */
 export const POSTCARDS: Record<RideId, Omit<PostcardWords, "keepsake"> & { chain: "Ethereum" | "Base" }> = {
-  genesis: { chain: "Ethereum", block: 46147, time: 1438918233, question: "I went back to 2015 to see the first payment anybody made here. How big was it?", answer: "0.000000000000031337", remark: "Of one coin. Everybody starts somewhere." },
-  dao: { chain: "Ethereum", block: 1920000, time: 1469020840, question: "A club with a fortune and no boss did everything by voting. How many votes did it get?", answer: "5,550", remark: "Then somebody found a hole in the rules. There's no vote for that." },
-  kitties: { chain: "Ethereum", block: 4680024, time: 1512482627, question: "In 2017, cartoon cats jammed a computer the size of the world. How many were born?", answer: "370,788", remark: "Nobody had to feed them. That was the innovation." },
-  defi: { chain: "Ethereum", block: 10636559, time: 1597121227, question: "Half a billion dollars went into a coin named after a vegetable. How often did it change its mind about how much of it there was?", answer: "16 times", remark: "The second one broke it. It did fourteen more." },
-  jpegs: { chain: "Ethereum", block: 14688909, time: 1651367274, question: "One night, a crowd paid a fortune in fees for land that didn't exist yet. How many got some?", answer: "32,477", remark: "That's a small town. With no roads, and no town." },
-  peg: { chain: "Ethereum", block: 14745374, time: 1652141187, question: "A coin promised to stay worth a dollar, and didn't. How many times did somebody use the way out?", answer: "18,574", remark: "In six days. Whoever left made it worth less for the next." },
-  merge: { chain: "Ethereum", block: 15537394, time: 1663224179, question: "They changed the engine of a moving train. Before that, how many deposits did people put down to run the new one?", answer: "435,746", remark: "\"When do we get it back?\" they asked. \"Yes,\" said the plan." },
-  halt: { chain: "Ethereum", block: 15924870, time: 1667905175, question: "A shop that minded other people's money used a coin it had printed itself. How many wallets sent that coin on, that week?", answer: "9,475", remark: "I looked at the last one that got out. Mind your own duck." },
+  genesis: { chain: "Ethereum", block: 46147, time: 1438918233, question: "I went back to 2015 to see the first payment anybody made here. How big was it?", answer: "0.000000000000031337", remark: "That's much less than one penny." },
+  dao: { chain: "Ethereum", block: 1920000, time: 1469020840, question: "A club had no boss, so everybody voted. How many votes did it get?", answer: "5,550", remark: "Then somebody robbed the club." },
+  kitties: { chain: "Ethereum", block: 4680024, time: 1512482627, question: "In 2017, so many cartoon cats were born that everybody else had to queue. How many were born?", answer: "370,788", remark: "Nobody had to feed them." },
+  defi: { chain: "Ethereum", block: 10636559, time: 1597121227, question: "There was a coin called Yam. How often did it change its size?", answer: "16 times", remark: "The second time broke it." },
+  jpegs: { chain: "Ethereum", block: 14688909, time: 1651367274, question: "One night, everybody bought land that wasn't there yet. How many got some?", answer: "32,477", remark: "That's a small town. With no houses." },
+  peg: { chain: "Ethereum", block: 14745374, time: 1652141187, question: "A coin promised to stay worth a dollar, and didn't. How many times did somebody use the way out?", answer: "18,574", remark: "In six days." },
+  merge: { chain: "Ethereum", block: 15537394, time: 1663224179, question: "They changed the engine of a moving train. How many deposits did people leave first?", answer: "435,746", remark: "They got them back the next spring." },
+  halt: { chain: "Ethereum", block: 15924870, time: 1667905175, question: "A shop looked after people's money. It had made its own coin. How many wallets sent that coin on?", answer: "9,475", remark: "Look after your own duck." },
   weekend: { chain: "Ethereum", block: 16803137, time: 1678517039, question: "The bank was shut until Monday. How many digital dollars went through one small door on the Saturday?", answer: "1,388,364,922", remark: "On Monday, a dollar was a dollar again." },
-  letters: { chain: "Ethereum", block: 17660727, time: 1688961275, question: "People post money in sealed envelopes, in public, and only the right person can tell it's theirs. How many so far?", answer: "25,771", remark: "Everybody else just sees a letter." },
-  head: { chain: "Ethereum", block: 26700172, time: 1798114535, question: "I rode to the newest page there was. How many digital dollars had changed hands in the few thousand before it?", answer: "17,599,725,844", remark: "Then they made another page. They make one every twelve seconds." },
-  locks: { chain: "Base", block: 40736527, time: 1768262401, question: "How many little accounts, the kind that can be taught a new lock, were up and about in two hours?", answer: "9,207", remark: "One lamp was never going to do it. You only had to ask." },
-  morning: { chain: "Ethereum", block: 26700172, time: 1798114535, question: "Anybody can read the whole notebook. How many people do you need for that?", answer: "One more", remark: "Good morning." },
+  letters: { chain: "Ethereum", block: 17660727, time: 1688961275, question: "People post money in sealed envelopes. How many so far?", answer: "25,771", remark: "Nobody else can see who they're for." },
+  head: { chain: "Ethereum", block: 26700172, time: 1798114535, question: "I rode to the newest box there is. How many digital dollars moved just before it?", answer: "17,599,725,844", remark: "Twelve seconds later there was another box." },
+  locks: { chain: "Base", block: 40736527, time: 1768262401, question: "Some accounts can learn a new lock. How many did something in two hours?", answer: "9,207", remark: "And nobody is in charge of them." },
+  morning: { chain: "Ethereum", block: 26700172, time: 1798114535, question: "Anybody can read the notebook. How many people do you need for that?", answer: "One more", remark: "Good morning." },
 };
 
 /** What a player's own card says. Without a keepsake, nothing is drawn in its place. The head of the chain is wherever it was that day. */
@@ -42,7 +42,7 @@ export function wordsFor(ride: RideId, { byHand = true, block }: { byHand?: bool
   const keepsake = (byHand && KEEPSAKE_FROM[ride]) || "nothing";
   // The recorded answer goes with the recorded block, and only there.
   if (ride !== "head" || !block || block.number === number) return { block: number, time, question, answer, remark, keepsake };
-  return { block: block.number, time: block.time, question: "I rode to the newest page there was, and read it. How long until there was a newer one?", answer: "12 seconds", remark: "They've never stopped since 2015. I had to come home for tea.", keepsake };
+  return { block: block.number, time: block.time, question: "I rode to the newest box there is. How long until there was a newer one?", answer: "12 seconds", remark: "I had to come home for tea.", keepsake };
 }
 
 export const dateOf = (time: number): string => new Date(time * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });

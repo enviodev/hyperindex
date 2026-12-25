@@ -32,7 +32,7 @@ async function stand() {
     borrowedLights: [new THREE.PointLight("#fff", 0), new THREE.PointLight("#fff", 0)],
     quests: { current: { job } },
     onWhistle: null,
-    hands: { find: (id: string) => ({ id }), pointOf: (_: unknown, into: THREE.Vector3) => into },
+    hands: { add: () => {}, find: (id: string) => ({ id }), pointOf: (_: unknown, into: THREE.Vector3) => into },
     services: { audio: quiet, talk: { say: (lines: Line[]) => (happened.push(...lines.map((line) => line.join(": "))), Promise.resolve()) } },
     damage: { lose: () => happened.push("wheel off"), sendMend: () => happened.push("bun"), putOn: () => happened.push("wheel on") },
     tunnel: { halls: Array.from({ length: 40 }, (_, index) => ({ index, lit: false })), switchOn: (hall: { index: number }) => happened.push(`hall ${hall.index}`), switchOff: () => {} },
@@ -68,7 +68,7 @@ test("each call is answered by more than the one before, and with the last one t
       { here: 6, done: [true, true, false, false], act: "pull" },
       { here: 20, done: [true, true, true, true], act: "wait" },
     ],
-    happened: ["wheel off", "nonce: Kid? Behind you. That's me. I've got my old helmet on.", "gm9: That's the postie. And the stoker. You've met this lot.", "hall 19", "hall 20", "hall 21", "hall 22", "bun", "nonce: You dropped this. Two rides back.", "wheel on"],
+    happened: ["wheel off", "nonce: Behind you! It's me!", "gm9: Look who came! You know them all.", "hall 19", "hall 20", "hall 21", "hall 22", "bun", "nonce: Here's your wheel.", "wheel on"],
   });
 });
 

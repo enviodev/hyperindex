@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CHAPTERS, type ChapterId } from "../../shared/chapters.ts";
+import { CHAPTERS } from "../../shared/chapters.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { markMoving, movingMaterial } from "../engine/raytrace-surface.ts";
 import { FONTS } from "../engine/text.ts";
@@ -77,11 +77,9 @@ export class Outside implements Ending {
   private near = 0;
   private home: (() => void) | null = null;
 
-  static async load(kept: readonly ChapterId[]): Promise<Outside> {
-    // Any of the player's own will do. A block is what everybody has.
-    const ids = [...new Set<ChapterId>([...kept, "genesis"])].slice(0, 3);
+  static async load(): Promise<Outside> {
     const [room, track, front, boards, row, duck, gift, troupe] = await Promise.all([
-      den(), placePart("track"), Outside.front(), Outside.boards(), NextBox.make(ids), place("rubber_duck_toy", { height: 0.62 }), Outside.gift(), DenPeople.load(),
+      den(), placePart("track"), Outside.front(), Outside.boards(), NextBox.make(), place("rubber_duck_toy", { height: 0.62 }), Outside.gift(), DenPeople.load(),
     ]);
     return new Outside({ room, track, front, boards, row, duck, gift, troupe });
   }
@@ -300,20 +298,11 @@ export class Outside implements Ending {
     await talk.say([...lines.built, ...lines.why]);
     ride.glanceAt = at(room.hook.x, room.hook.y - 0.5, room.hook.z);
     await talk.say(lines.lampshade);
-    ride.glanceAt = at(0.65, 2.6, -25);
-    await talk.say(lines.house);
-    ride.glanceAt = this.nextBox!.group.localToWorld(new THREE.Vector3(-0.3, 1.2, 0));
-    await talk.say(lines.next);
     await this.goFirst(ride);
     const stop = ride.tunnel.endZ - INTO;
-    ride.glanceAt = this.made.duck.position.clone();
-    await wait(1);
-    await talk.say(MORNING.chair);
     ride.glanceAt = this.onBoard(POSTER, 0, 0, stop);
-    await wait(1);
-    await talk.say(MORNING.board);
     // Time to read it.
-    await wait(4);
+    await wait(5);
     ride.glanceAt = this.onBoard(PLAQUE, 0, 0, stop);
     await wait(1);
     await talk.say(MORNING.plaque);
@@ -365,6 +354,10 @@ export class Outside implements Ending {
     slip.tick(0);
     while (!nextBox!.hasNext) await wait(0.1);
     slip.takeOff(true);
+    // The next in the queue has seen how it is done.
+    while (!nextBox!.isHoleBigger) await wait(0.1);
+    await wait(0.6);
+    await talk.say(MORNING.bigger);
     await talk.say([["gm9", PAGES.morning!.so]]);
     await wait(1.2);
   }

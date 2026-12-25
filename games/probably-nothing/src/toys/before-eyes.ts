@@ -2,6 +2,7 @@ import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Gfx } from "../engine/gfx.ts";
 import type { Input } from "../engine/input.ts";
+import type { PlaythingId } from "./masks.ts";
 
 /** Metres from the eyes. Nothing on the wagon and nothing on the desk comes as near. */
 export const ARM = 0.72;
@@ -18,8 +19,12 @@ export interface Holding {
   fov(): number;
   /** The share of the picture at the bottom that is wanted for what somebody says just now. */
   speech(): number;
-  /** For the foot of a card. */
+  /** And from which edge. From below if absent. */
+  wordsFrom?: "above" | "below";
+  /** For the corner of a picture. */
   address: string;
+  /** The page of a toy or a mask. */
+  linkTo(id: PlaythingId): string;
 }
 export interface Spot {
   x: number;
@@ -40,11 +45,15 @@ export class BeforeEyes {
   get aspect(): number {
     return this.holding.gfx.camera.aspect;
   }
+  /** Up, out of the way of words from below, or down. */
+  private get lift(): number {
+    return (this.speech.share / 2) * (this.holding.wordsFrom === "above" ? -1 : 1);
+  }
   /** Where the pointer is in here. */
   get pointer(): Spot {
     const { finger } = this.holding.input;
     const { share } = this.speech;
-    return { x: (finger.x * this.aspect) / 2 / (1 - share), y: (finger.y / 2 - share / 2) / (1 - share) };
+    return { x: (finger.x * this.aspect) / 2 / (1 - share), y: (finger.y / 2 - this.lift) / (1 - share) };
   }
   /** Something that stands in the scene, as seen from in here. */
   fromScene(matrix: THREE.Matrix4): THREE.Matrix4 {
@@ -58,7 +67,7 @@ export class BeforeEyes {
     const high = 2 * Math.tan(THREE.MathUtils.degToRad(fov() / 2)) * ARM;
     this.group.scale.setScalar(high * (1 - share));
     this.group.quaternion.copy(eyes.quaternion);
-    this.group.position.set(0, (high * share) / 2, -ARM).applyQuaternion(eyes.quaternion).add(eyes.position);
+    this.group.position.set(0, high * this.lift, -ARM).applyQuaternion(eyes.quaternion).add(eyes.position);
     this.group.updateMatrixWorld();
     gfx.focus = ARM;
   }

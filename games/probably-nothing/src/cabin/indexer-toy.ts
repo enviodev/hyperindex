@@ -31,6 +31,8 @@ export interface ToyEvents<Run extends ToyRun> {
   build(picks: ToyPicks): Promise<Run>;
   /** The jar is full, the wheels stand still, and this is what they say. */
   answered(run: Run, isRight: boolean, picks: ToyPicks): void;
+  /** They want to keep the machine that gave the right answer. Without this it isn't offered. */
+  takeHome?(run: Run): void;
   /** What there is to say to those choices, with a place for the answer in it. */
   whyWrong(picks: ToyPicks): Line | undefined;
   /** What it asks or tells now, for whoever can't see its papers. */
@@ -79,6 +81,8 @@ const LEANT_BACK = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, 0,
 const UPRIGHT = new THREE.Quaternion();
 const turnOnTray = ({ step }: Piece) => (step === 1 ? LEANT_BACK : UPRIGHT);
 const SHEET = { width: 0.43, height: 0.66 };
+/** On the last page behind the little door. */
+const TAKE_HOME = { width: 0.24, height: 0.075, y: 0.21, says: "Take it home", went: "It's in your downloads" };
 
 /**
  * A toy that is an indexer: blocks go by, a machine is picked, one kind of its notes falls through a sieve, and a
@@ -92,6 +96,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
   private readonly pictures: Pictures;
   private readonly door: THREE.Group;
   private readonly moth: THREE.Group;
+  private readonly takeHome = new Paper(TAKE_HOME.width, TAKE_HOME.height, { paper: "#efb52f", edge: "#33271d" }, 512);
   private readonly sheet = new Paper(SHEET.width, SHEET.height, { paper: "#fdf6e3", edge: "#b98a52" });
   private phase: "choosing" | "running" | "telling" | "over" = "choosing";
   private picks: Partial<ToyPicks> = {};
@@ -155,6 +160,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     for (const object of [this.door, this.moth]) object.traverse((node) => (node.castShadow = false));
     this.flow.onEnd = (ending) => this.end(ending);
     this.moving(this.sheet.mesh, 0, 0.45, 0.02).visible = false;
+    this.moving(this.takeHome.mesh, 0, TAKE_HOME.y, 0.028).visible = false;
     this.ask.write([{ text: question.ask, size: 42 }], 7);
 
     const socketsOf = SOCKETS.map((at, step): Socket => ({ id: `toy-${step}`, on: this.group, at, accepts: (grip) => this.pieces.some((piece) => piece.grip === grip && piece.step === step && this.isTurnOf(piece)) }));
@@ -183,6 +189,17 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
       },
       onPress: () => this.turnPage(),
     });
+    const isOffered = () => this.takeHome.mesh.visible;
+    this.grips.push({
+      id: "toy-take-home", verb: "press", on: this.group, object: this.takeHome.mesh, radius: 0.09,
+      get enabled() {
+        return isOffered();
+      },
+      onPress: () => {
+        this.takeHome.write([{ text: TAKE_HOME.went, size: 24 }], 6);
+        this.events.takeHome!(this.run!);
+      },
+    });
     this.offer();
   }
 
@@ -192,7 +209,8 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
   }
   protected resize(size: number): void {
     for (const piece of this.pieces) piece.grip.radius = PIECE.width * 0.52 * size;
-    this.grips.at(-1)!.radius = 0.055 * size;
+    this.grips.at(-2)!.radius = 0.055 * size;
+    this.grips.at(-1)!.radius = 0.09 * size;
   }
 
   // ---- Choosing ----
@@ -449,7 +467,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     this.countUp(dt);
     if (this.phase !== "running") return;
     if (this.blocksPerSecond === 0 && this.age > 0.9) this.say([{ text: "Reading and reading...", size: 37 }]);
-    if (this.blocksPerSecond > 0) this.say([{ text: settled ? `It read ${sayable(this.blocksPerSecond)} blocks a second!` : `Reading ${sayable(this.blocksPerSecond)} blocks a second...`, size: 37 }]);
+    if (this.blocksPerSecond > 0) this.say([{ text: settled ? `It read ${sayable(this.blocksPerSecond)} boxes a second!` : `Reading ${sayable(this.blocksPerSecond)} boxes a second...`, size: 37 }]);
     if (settled && this.out >= this.due && this.flow.isQuiet && this.wheels.value >= Math.min(this.wholeAnswer, mostOn(this.measure === "sum" ? 11 : 7)) && this.wheels.isStill && this.age > 1.6) this.tell(run);
   }
   /** Only what is new, and not more than twice a second. */
@@ -477,7 +495,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     this.isRight = KEYS.every((key) => picks[key] === answer[key]);
     this.phase = this.isRight ? "over" : "telling";
     const said = formatAnswer(run.progress.answer, measure.kind === "sum" ? measure.decimals : 0);
-    const speed = { text: `It read ${sayable(this.blocksPerSecond)} blocks a second.`, size: this.isRight ? 37 : 22, color: "#14494b" };
+    const speed = { text: `It read ${sayable(this.blocksPerSecond)} boxes a second.`, size: this.isRight ? 37 : 22, color: "#14494b" };
     if (this.isRight) {
       const wagon = byWagon(run);
       this.say([speed, ...(wagon ? [{ text: wagon, size: 27 }] : [])]);
@@ -575,23 +593,30 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     this.sounds.creak(0.4);
     const pages = this.pages();
     this.page++;
+    this.takeHome.mesh.visible = this.canTakeHome && this.page === pages.length - 1;
+    if (this.takeHome.mesh.visible) this.takeHome.write([{ text: TAKE_HOME.says, size: 34 }], 6);
     if (this.page >= pages.length) return this.closeDoor();
     const { title, text, isCode } = pages[this.page]!;
     this.sheet.write([{ text: title, size: 27, color: "#b3261c", align: "left" }, { text: " ", size: 8 }, { text, size: isCode ? 16.5 : 28, align: "left", ...(isCode && { font: FONTS.screen }) }, { text: `\n${this.page < pages.length - 1 ? "Tap to turn the page." : "Tap to close it."}`, size: 22, color: "#14494b", align: "left" }], 20);
   }
+  private get canTakeHome(): boolean {
+    return this.events.takeHome !== undefined && this.isAnswered && this.run !== null;
+  }
   private closeDoor(): void {
     this.page = -1;
+    this.takeHome.mesh.visible = false;
     this.sounds.impact(0.2, 2);
   }
   private pages(): { title: string; text: string; isCode: boolean }[] {
     const { contract, event, measure } = this.picks;
-    if (contract === undefined || event === undefined || measure === undefined) return [{ title: "How it works", text: "It's empty in here!\n\nPut your three things in. Then look again: they turn into real code.", isCode: false }];
+    if (contract === undefined || event === undefined || measure === undefined) return [{ title: "How it works", text: "It's empty in here! Put your three things in.", isCode: false }];
     const files = generateIndexer(this.run?.spec ?? specFor(this.chapter, { contract, event, measure }));
     const plain = (code: string) => code.split("\n").filter((line) => !line.startsWith("#")).join("\n").trim();
     return [
       { title: "1. What to read", text: `config.yaml\n\n${plain(files["config.yaml"])}`, isCode: true },
       { title: "2. What to remember", text: `schema.graphql\n\n${plain(files["schema.graphql"])}`, isCode: true },
       { title: "3. What to do with each note", text: `src/handlers/handlers.ts\n\n${plain(files["src/handlers/handlers.ts"])}`, isCode: true },
+      ...(this.canTakeHome ? [{ title: "It's yours", text: "This is a real machine. It works at home, too.", isCode: false }] : []),
     ];
   }
 

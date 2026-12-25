@@ -50,21 +50,10 @@ export async function makeBehind(): Promise<THREE.Group> {
 }
 const flag = () => plain(new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-0.055, 0), new THREE.Vector2(0.055, 0), new THREE.Vector2(0, -0.12)]), { depth: 0.008, bevelEnabled: false }));
 
-/** A small one with a key in its back, who has smelled honey. It faces +z and stands on y = 0. */
-export const makeRobot = (): Promise<THREE.Group> => bench("robot")
-  .slab([0.062, 0.05, 0.046], "#7fb6d6", [0, 0.041, 0], {}, 0.012).slab([0.05, 0.036, 0.04], "#a9d3e8", [0, 0.085, 0.002], {}, 0.012)
-  .ball([0.0085, 0.0085, 0.004], INK, [-0.012, 0.087, 0.0225], { around: 9 }).ball([0.0085, 0.0085, 0.004], INK, [0.012, 0.087, 0.0225], { around: 9 }).ball(0.003, "#fff", [-0.0145, 0.0905, 0.026], { around: 5 }).ball(0.003, "#fff", [0.0095, 0.0905, 0.026], { around: 5 })
-  .string([[0, 0.1, 0], [0.004, 0.122, 0]], 0.0022, INK, 2).ball(0.008, PAINT.red, [0.004, 0.126, 0], { around: 8 })
-  .slab([0.02, 0.018, 0.034], PAINT.yellow, [-0.016, 0.009, 0.004], {}, 0.006).slab([0.02, 0.018, 0.034], PAINT.yellow, [0.016, 0.009, 0.004], {}, 0.006)
-  .ball(0.0115, PAINT.yellow, [-0.038, 0.046, 0.012], { around: 8 }).ball(0.0115, PAINT.yellow, [0.038, 0.046, 0.012], { around: 8 }).ring(0.012, 0.0042, PAINT.orange, [0.034, 0.05, -0.024], { sides: 9 })
-  .glue();
-
-/** Crayon on the glass. It faces out of the mirror. */
-export const makeSmile = (): Promise<THREE.Group> => bench("smile on the glass")
-  .smile([0, 0.02, 0], 0.19, PAINT.red, 0.014).ball([0.02, 0.03, 0.006], PAINT.red, [-0.12, 0.13, 0], { around: 10 }).ball([0.02, 0.03, 0.006], PAINT.red, [0.12, 0.13, 0], { around: 10 }).glue();
-
-/** A square of cereal box, as large as one in the mirror looks through that mask. */
-export const makeSquare = (): Promise<THREE.Group> => bench("one square").slab([0.12, 0.12, 0.012], PAINT.yellow, [0, 0, 0], {}, 0.005).glue();
+/** A duck's face, as she sees it in the glass of a hood. In the space of the mask, and flat against it. */
+export const makeDuckInHood = (): Promise<THREE.Group> => bench("duck in a hood")
+  .ball([0.036, 0.04, 0.003], "#f5c32e", [0, 0.087, 0.0845], { around: 24 }).ball([0.0165, 0.0085, 0.006], PAINT.orange, [0, 0.076, 0.087], { around: 16 })
+  .eyes({ z: 0.087, y: 0.094, apart: 0.032, size: 0.0052 }).glue();
 
 export interface BoardSize {
   width: number;

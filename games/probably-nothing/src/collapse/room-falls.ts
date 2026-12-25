@@ -1,15 +1,19 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
+import type { Gfx } from "../engine/gfx.ts";
 import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
 import { BACK, CEILING, DESK } from "../cabin/floor-plan.ts";
 import { Physics } from "../play/physics.ts";
 import { board, PAINT, put, Workbench } from "../world/workshop.ts";
+import { EYE, HURRIES, Smash } from "./smash/smash.ts";
+import { SMASHES } from "./smash/smashes.ts";
 
 /** One way for the room to come down. It is there from the start, out of sight, so that nothing has to be made when it goes. */
 export interface RoomFall {
   start(): void;
   /** True once there is nothing left to see but the cloth. */
   update(dt: number): boolean;
+  dispose?(): void;
 }
 
 const SLATS = 7;
@@ -85,55 +89,78 @@ export class TinFall implements RoomFall {
   }
 }
 
-const CRUMBS = 24;
+const CRUMBS = 48;
 const PAPER = new THREE.Color("#f4ead0");
+/** In seconds. Each stroke takes longer than the one before, and takes more with it. */
+const STROKES = { count: 12, from: 0.15, last: 3.9, slower: 1.4, wider: 1.7 };
 
-/** What the rubber is let loose on goes, a thing at a time. It turns out to have been drawn. */
+/** Everything in the room goes, the smallest first. It turns out to have been drawn, and then the paper turns out to be thin. */
 export class RubberFall implements RoomFall {
-  private readonly things: readonly THREE.Object3D[];
+  private readonly parts: Parameters<typeof RubberFall.load>[0];
+  private readonly smash: Smash;
   private readonly crumbs: { object: THREE.Object3D; velocity: THREE.Vector3 }[];
-  private readonly audio: GameAudio;
-  private readonly scene: THREE.Scene;
+  /** In the order that they go. */
+  private things: readonly THREE.Object3D[] = [];
   private age = -1;
+  private strokes = 0;
   private gone = 0;
   private next = 0;
 
-  /** `things` in the order that they go. */
-  static async load({ scene, things, audio }: { scene: THREE.Scene; things: readonly THREE.Object3D[]; audio: GameAudio }): Promise<RubberFall> {
-    const crumb = await new Workbench("crumb").add("felt", put(board(0.05, 0.02, 0.022, 0.006), 0, 0, 0), PAINT.pink).glue();
+  /** `half` is what is left half there, and `eyesAt` where the eyes are, along the room. */
+  static async load(parts: { scene: THREE.Scene; half: THREE.Object3D; audio: GameAudio; gfx: Pick<Gfx, "dip" | "fadeTo" | "reducedMotion">; eyesAt: number; hasSeenIt: boolean }): Promise<RubberFall> {
+    const { scene, audio, gfx } = parts;
+    const [smash, crumb] = await Promise.all([Smash.load(SMASHES.rubber!, { scene, audio, gfx, railway: null }), new Workbench("crumb").add("felt", put(board(0.05, 0.02, 0.022, 0.006), 0, 0, 0), PAINT.pink).glue()]);
     const crumbs = Array.from({ length: CRUMBS }, () => {
       const object = crumb.clone();
       object.visible = false;
       scene.add(object);
       return { object, velocity: new THREE.Vector3() };
     });
-    return new RubberFall(scene, things, crumbs, audio);
+    return new RubberFall(parts, smash, crumbs);
   }
-  private constructor(scene: THREE.Scene, things: readonly THREE.Object3D[], crumbs: RubberFall["crumbs"], audio: GameAudio) {
-    [this.scene, this.things, this.crumbs, this.audio] = [scene, things, crumbs, audio];
+  private constructor(parts: RubberFall["parts"], smash: Smash, crumbs: RubberFall["crumbs"]) {
+    [this.parts, this.smash, this.crumbs] = [parts, smash, crumbs];
   }
   start(): void {
     this.age = 0;
+    const { scene, half } = this.parts;
+    // Light has to stay, or nobody would see the paper.
+    const drawn = scene.children.filter((thing) => thing.visible && thing !== half && !(thing instanceof THREE.Light) && !(thing instanceof THREE.Camera));
+    const size = new Map(drawn.map((thing) => [thing, new THREE.Box3().setFromObject(thing).getSize(new THREE.Vector3()).length()]));
+    this.things = drawn.sort((a, b) => size.get(a)! - size.get(b)!);
   }
-  private rubOut(thing: THREE.Object3D): void {
+  /** One stroke. Its crumbs come from the largest thing in it. */
+  private rub(): void {
+    const { things } = this;
+    const share = ++this.strokes / STROKES.count;
+    this.gone = Math.ceil(things.length * share ** STROKES.wider);
+    const thing = things[this.gone - 1];
+    if (!thing) return;
     const middle = new THREE.Box3().setFromObject(thing).getCenter(new THREE.Vector3());
     // Those of the walls would be in the middle of the room.
     middle.z = clamp(middle.z, BACK, -0.3);
-    thing.visible = false;
-    this.audio.scrape();
-    for (let i = 0; i < 4; i++) {
+    this.parts.audio.scrape(0.6 + share * 0.6);
+    const count = 4 + Math.round(share * 6);
+    for (let i = 0; i < count; i++) {
       const { object, velocity } = this.crumbs[this.next++ % CRUMBS]!;
+      const aside = (i - (count - 1) / 2) * (1 + share);
       object.visible = true;
-      object.position.copy(middle).add(new THREE.Vector3((i - 1.5) * 0.09, (i % 2) * 0.08, 0.05));
+      object.position.copy(middle).add(new THREE.Vector3(aside * 0.09, (i % 2) * 0.08, 0.05));
       object.rotation.set(i, i * 2, 0);
-      velocity.set((i - 1.5) * 0.4, 0.7, 0.4);
+      velocity.set(aside * 0.4, 0.7, 0.4);
     }
   }
   update(dt: number): boolean {
     if (this.age < 0) return false;
-    this.age += dt;
-    const each = 2.5 / this.things.length;
-    while (this.gone < this.things.length && this.age > 0.15 + this.gone * each) this.rubOut(this.things[this.gone++]!);
+    const { smash, things, parts: { half, scene, eyesAt, hasSeenIt } } = this;
+    const { begins, beginsAgain } = SMASHES.rubber!;
+    this.age += dt * (hasSeenIt && this.age < beginsAgain ? HURRIES : 1);
+    const { age } = this;
+    const { count, from, last, slower } = STROKES;
+    while (this.strokes < count && age > from + (last - from) * (this.strokes / (count - 1)) ** slower) this.rub();
+    // The room still thinks that some of them come and go.
+    for (const thing of things.slice(0, this.gone)) thing.visible = false;
+    if (age >= begins) half.visible = false;
     for (const { object, velocity } of this.crumbs) {
       if (!object.visible) continue;
       velocity.y -= 5 * dt;
@@ -141,7 +168,11 @@ export class RubberFall implements RoomFall {
       if (object.position.y < 0) object.visible = false;
     }
     // Behind the last of it is the paper.
-    if (this.gone === this.things.length) this.scene.background = PAPER;
-    return this.age > 3;
+    if (this.gone === things.length) scene.background = PAPER;
+    smash.update(age, eyesAt - EYE.z);
+    return smash.isOver;
+  }
+  dispose(): void {
+    this.smash.dispose();
   }
 }

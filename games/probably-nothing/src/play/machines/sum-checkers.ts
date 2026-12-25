@@ -4,8 +4,10 @@ import { markMoving, movingMaterial } from "../../engine/raytrace-surface.ts";
 import { Crowd } from "../../world/assets.ts";
 import { board, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
 import { posed } from "../../life/bodies.ts";
+import { TRICK } from "../../collapse/smash/smashes.ts";
 import type { Socket } from "../hands.ts";
 import { addBody, addEyes, FUR } from "./hamster.ts";
+import { besideTheWagon } from "./flood.ts";
 import { Machine, type MachineSounds, turned } from "./machine.ts";
 import { type Notice, Notices } from "./notices.ts";
 
@@ -32,7 +34,11 @@ const FISH_SIGN: Notice = { ...SIGN, lines: [{ text: "FISH", size: 150 }] };
 const FISH_PRICE: Notice = { ...PRICE, lines: [{ text: "FISH", size: 150 }] };
 
 /** Seconds from the second swap on. They all look at the one that says it for as long as it takes to read. */
-const WHEN = { hiccup: 0.9, allHiccup: 1.45, fish: 2.05, allFish: 2.95, everySign: 3.4, wallsGo: 4.0, wallsDown: 4.55, over: 5.6 } as const;
+const WHEN = { hiccup: 0.9, allHiccup: 1.45, fish: 2.05, allFish: 2.95, everySign: 3.4 } as const;
+/** Seconds in which everything lies down, and how long it bounces. */
+const DOWN = { seconds: 0.5, bounces: 0.34 } as const;
+/** One that wasn't swapped for a cheaper one in time. It gets off before it all lies down, and stands on the line, from the wagon. */
+const LEFT_OVER = { at: new THREE.Vector3(-0.42, 0.12, -4.6), size: 7, leaves: TRICK.falls - 0.15, seconds: 0.75, hop: 0.9 } as const;
 /** Seconds between two hops when everybody does as they like, and when nearly everybody does the same. */
 const HOP = { own: 1.3, together: 0.62 };
 const HIC = 0.32;
@@ -41,6 +47,10 @@ const HIC = 0.32;
 export class SumCheckers extends Machine {
   since: number | null = null;
   isOpen = false;
+  momentAt = (since: number): number => since;
+  /** Everything but whoever stays. It lies down with the rest. */
+  private readonly stall = new THREE.Group();
+  private frame = new THREE.Matrix4();
   private readonly copies: Crowd;
   private readonly hats: Crowd;
   private readonly notices = new Notices([SUM, FISH, SIGN, PRICE, FISH_SIGN, FISH_PRICE]);
@@ -71,7 +81,8 @@ export class SumCheckers extends Machine {
     this.isStill = isStill;
     this.copies = crowdOf(hamster, SEATS.length + ODD.length);
     this.hats = crowdOf(hat, ODD.length);
-    this.group.add(stand, this.copies.group, this.hats.group, this.notices.group);
+    this.stall.add(stand);
+    this.group.add(this.stall, this.copies.group, this.hats.group, this.notices.group);
     this.spare = this.moving(spare);
     for (const small of [spare, this.hats.group, this.notices.group]) small.traverse((part) => void (part.castShadow = false));
     this.sockets.push(...ODD.map(({ seat }, i): Socket => ({ id: `odd-${i}`, on: this.group, at: SEATS[seat]!.clone(), turn: turned(0, FACING), accepts: () => !this.replaced.includes(i) })));
@@ -97,20 +108,20 @@ export class SumCheckers extends Machine {
     this.sounds.bell(0.4);
     if (this.goes === ODD.length) this.since = 0;
   }
-  get isOver(): boolean {
-    return this.since !== null && this.since >= WHEN.over;
+  /** The wagon is here, and there is one place in front of it. */
+  standBefore(z: number): void {
+    this.frame = besideTheWagon(this.group, z);
   }
   /** Every sign on the line has begun to say it. */
   get isEverywhere(): boolean {
     return this.since !== null && this.since >= WHEN.everySign;
   }
   /** 0 while everything stands, and 1 once all of it lies down. */
-  get lying(): number {
+  private get lying(): number {
     if (this.since === null) return 0;
-    const t = clamp((this.since - WHEN.wallsGo) / (WHEN.wallsDown - WHEN.wallsGo), 0, 1);
+    const since = this.momentAt(this.since) - TRICK.falls;
     // As things fall: hardly at all, and then all at once. It bounces a little.
-    const bounce = Math.sin(clamp((this.since - WHEN.wallsDown) / 0.22, 0, 1) * Math.PI) * 0.045;
-    return t ** 2.6 - bounce;
+    return clamp(since / DOWN.seconds, 0, 1) ** 2.6 - Math.sin(clamp((since - DOWN.seconds) / DOWN.bounces, 0, 1) * Math.PI) * 0.045;
   }
   /** Which of the seats has a copy in it. */
   isCopy(seat: number): boolean {
@@ -151,11 +162,6 @@ export class SumCheckers extends Machine {
     if (at(WHEN.fish)) sounds.pop(1);
     if (at(WHEN.allFish)) sounds.boing();
     if (at(WHEN.everySign)) sounds.rattle(9, 0.4, "wood");
-    if (at(WHEN.wallsGo)) sounds.creak(0.5);
-    if (at(WHEN.wallsDown)) {
-      sounds.impact(30, 6, "felt");
-      sounds.thump();
-    }
   }
   /** One knock for every time that they land together. The more of a kind, the louder. */
   private keepTime(): void {
@@ -180,22 +186,24 @@ export class SumCheckers extends Machine {
     copies.begin();
     hats.begin();
     notices.begin();
-    notices.show(this.isEverywhere ? FISH_SIGN : SIGN, posed(new THREE.Matrix4(), 0, 1.88, -0.33));
-    notices.show(this.isEverywhere ? FISH_PRICE : PRICE, posed(new THREE.Matrix4(), CRATE.x, CRATE.y - 0.13, CRATE.z + CRATE.deep / 2 + 0.012));
-    const down = Math.max(0, this.lying);
+    this.stall.rotation.x = -this.lying * (Math.PI / 2 - 0.05);
+    this.stall.updateMatrix();
+    notices.show(this.isEverywhere ? FISH_SIGN : SIGN, posed(new THREE.Matrix4(), 0, 1.88, -0.33).premultiply(this.stall.matrix));
+    notices.show(this.isEverywhere ? FISH_PRICE : PRICE, posed(new THREE.Matrix4(), CRATE.x, CRATE.y - 0.13, CRATE.z + CRATE.deep / 2 + 0.012).premultiply(this.stall.matrix));
     for (const [seat, at] of SEATS.entries()) {
       const odd = ODD.find((one) => one.seat === seat);
       const { fur, size } = this.isCopy(seat) ? COPY : odd!;
       // They all look at the one that said it.
       const looks = this.since !== null && seat !== 1 && this.since > WHEN.hiccup && this.since < WHEN.allFish ? Math.sign(at.x || 0.5) * -0.45 : 0;
-      const nods = this.since !== null && this.since > WHEN.allFish && this.since < WHEN.wallsGo ? Math.abs(Math.sin((this.since - WHEN.allFish) * Math.PI * 2.6)) * 0.3 : 0;
-      this.stand({ at, size, fur, hop: this.hop(seat), turn: looks, tilt: nods - down * 1.5, notice: this.answerOf(seat) === "fish" ? FISH : SUM });
+      const nods = this.since !== null && this.since > WHEN.allFish && this.since < WHEN.allFish + 1 ? Math.abs(Math.sin((this.since - WHEN.allFish) * Math.PI * 2.6)) * 0.3 : 0;
+      this.stand({ at, size, fur, hop: this.hop(seat), turn: looks, tilt: nods, notice: this.answerOf(seat) === "fish" ? FISH : SUM });
       if (!this.isCopy(seat)) this.dress(odd!.hat, at, size, this.hop(seat));
     }
     for (const i of this.replaced) {
       const { fur, hat, size, seat } = ODD[i]!;
       const isLast = i === this.replaced.at(-1);
       const t = isLast ? clamp(this.swapped / 0.5, 0, 1) : 1;
+      if (i === 0 && this.staysBehind()) continue;
       const at = SEATS[seat]!.clone().lerp(SPARE[i]!, t);
       at.y += Math.sin(t * Math.PI) * 0.35;
       // Only these two haven't changed their minds, and nobody asks them.
@@ -206,15 +214,33 @@ export class SumCheckers extends Machine {
     for (const crowd of [copies, hats]) crowd.end();
     notices.end();
   }
+  /** It coughs, and holds up what two and two are. */
+  private staysBehind(): boolean {
+    const moment = this.since === null ? 0 : this.momentAt(this.since);
+    if (moment < LEFT_OVER.leaves) return false;
+    const t = clamp((moment - LEFT_OVER.leaves) / LEFT_OVER.seconds, 0, 1);
+    const [{ fur, hat }] = ODD;
+    const from = SPARE[0]!.clone().applyMatrix4(this.frame.clone().invert());
+    const at = from.lerp(LEFT_OVER.at, t);
+    at.y += Math.sin(t * Math.PI) * LEFT_OVER.hop;
+    const coughs = [0, 0.2].reduce((most, late) => Math.max(most, Math.sin(clamp((moment - TRICK.coughs - late) / 0.18, 0, 1) * Math.PI)), 0);
+    const up = smoothstep(TRICK.holdsUp - 0.2, TRICK.holdsUp, moment);
+    const size = LEFT_OVER.size * (1 - 0.06 * coughs);
+    const body = this.frame.clone().multiply(posed(new THREE.Matrix4(), at.x, at.y, at.z, { tilt: coughs * 0.3 }));
+    this.copies.add(body.clone().multiply(posed(new THREE.Matrix4(), 0, 0, 0, { turn: FACING, size })), color.set(fur));
+    this.hats.add(body.clone().multiply(posed(new THREE.Matrix4(), 0, 0.135 * size, 0.05 * size, { tilt: -0.12, size })), color.set(hat));
+    if (up > 0) this.notices.show(SUM, body.multiply(posed(new THREE.Matrix4(), 0, (0.1 + 0.13 * up) * size, 0.06 * size, { tilt: 0.05, size: 2.8 * up })));
+    return true;
+  }
   private stand({ at, size, fur, hop, turn, tilt, notice }: { at: THREE.Vector3; size: number; fur: string; hop: number; turn: number; tilt: number; notice: Notice }): void {
     const y = at.y + hop * 0.12;
     const wide = 1 / Math.sqrt(1 + hop * 0.12);
-    const body = posed(new THREE.Matrix4(), at.x, y, at.z, { tilt, turn });
+    const body = posed(new THREE.Matrix4(), at.x, y, at.z, { tilt, turn }).premultiply(this.stall.matrix);
     this.copies.add(body.clone().multiply(posed(new THREE.Matrix4(), 0, 0, 0, { turn: FACING, size: [size * wide, size * (1 + hop * 0.12), size * wide] })), color.set(fur));
     this.notices.show(notice, body.multiply(posed(new THREE.Matrix4(), 0, 0.06, 0.2 * (size / COPY.size) + 0.02, { tilt: -0.16 })));
   }
   private dress(hat: string, at: THREE.Vector3, size: number, hop: number): void {
-    this.hats.add(posed(new THREE.Matrix4(), at.x, at.y + hop * 0.12 + 0.135 * size, at.z + 0.05 * size, { tilt: -0.12, size }), color.set(hat));
+    this.hats.add(posed(new THREE.Matrix4(), at.x, at.y + hop * 0.12 + 0.135 * size, at.z + 0.05 * size, { tilt: -0.12, size }).premultiply(this.stall.matrix), color.set(hat));
   }
   override dispose(): void {
     for (const crowd of [this.copies, this.hats]) crowd.dispose();

@@ -9,9 +9,10 @@ import { readable } from "../world/toys.ts";
 import { board, cord, PAINT, plain, put, scrap, scrapWithPictures, turned, Workbench } from "../world/workshop.ts";
 import { Aloud, BeforeEyes, type Holding } from "./before-eyes.ts";
 import type { MaskId, PlaythingId } from "./masks.ts";
+import { HOLE } from "./models/sock.ts";
 import { PaperTags } from "./paper-tags.ts";
 import { theDuck } from "./secret-props.ts";
-import { loadToy, MASK_EYES, TOY_SIZE, type ToyModel } from "./toy-model.ts";
+import { loadToy, MASK_EYES, type ToyModel } from "./toy-model.ts";
 import { type ToyId, TOYS } from "./toys.ts";
 
 /** Whether to play it. Nobody is told that there is such a thing: it is for whoever has them all anyway. A toy that is switched off isn't missed. */
@@ -74,7 +75,11 @@ export class FullSet {
     duck.add(mask.group);
     const riders = toys.map(({ id }, i): Rider => ({ id, model: models[i] as ToyModel, wagon: wagons[i]!, tall: new THREE.Box3().setFromObject((models[i] as ToyModel).group).max.y }));
     const sock = riders.find(({ id }) => id === "sock");
-    if (sock) mend(sock.model.group, wool);
+    if (sock) {
+      wool.position.set(...HOLE.at);
+      wool.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), HOLE.faces);
+      sock.model.group.add(wool);
+    }
     return new FullSet(holding, [{ id: "duck", model: { group: new THREE.Group().add(duck) }, wagon: engine, tall: 0.2 }, ...riders], room);
   }
   private constructor(holding: Holding, riders: readonly Rider[], room: readonly THREE.Object3D[]) {
@@ -110,9 +115,9 @@ export class FullSet {
     const isTall = camera.aspect < 0.8;
     // High enough for a photograph an arm's length away not to be in the rug.
     camera.position.set(0, isTall ? 0.58 : 0.45, isTall ? 0.38 : 0.12);
-    camera.lookAt(0, 0.15, TRACK.z);
+    camera.lookAt(0, isTall ? 0.27 : 0.19, TRACK.z);
     // Everybody has to fit in.
-    camera.fov = clamp(2 * THREE.MathUtils.radToDeg(Math.atan((isTall ? 0.31 : 0.76) / camera.aspect / (camera.position.z - TRACK.z))), 30, 54);
+    camera.fov = clamp(2 * THREE.MathUtils.radToDeg(Math.atan((isTall ? 0.31 : 0.71) / camera.aspect / (camera.position.z - TRACK.z))), 30, 54);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
     this.age += dt;
@@ -186,8 +191,10 @@ export class FullSet {
     const sheet = new Sheet({ width, height, seed: "everybody" });
     const window = { x: 46, y: 46, width: width - 92, height: height - 190 };
     const { x, y } = window;
-    sheet.line([[x, y], [x + window.width, y + 4], [x + window.width - 3, y + window.height], [x + 2, y + window.height + 3], [x, y]], "red", 12);
-    sheet.write(ON_THE_PHOTO.title, width / 2, height - 46, 92, "blue", { align: "center", press: 1 });
+    const corners: [number, number][] = [[x, y], [x + window.width, y + 4], [x + window.width - 3, y + window.height], [x + 2, y + window.height + 3]];
+    for (const [i, corner] of corners.entries()) sheet.line([corner, corners[(i + 1) % 4]!], "red", 14);
+    sheet.write(ON_THE_PHOTO.title, width / 2, height - 58, 92, "blue", { align: "center", press: 1 });
+    sheet.write(this.holding.address, width / 2, height - 18, 28, "black", { align: "center", press: 1 });
     const picture = sheet.canvas();
     // As much of the picture as has that shape, from its middle.
     const share = Math.min(canvas.width / window.width, canvas.height / window.height);
@@ -243,7 +250,7 @@ export class FullSet {
   }
 }
 
-/** Orange wool from the cat's ball, over and under, as somebody does who has never done it before. */
+/** Orange wool, over and under, as somebody does who has never done it before. */
 async function darn(): Promise<THREE.Group> {
   const bench = new Workbench("darn");
   for (let i = 0; i < 5; i++) {
@@ -252,27 +259,6 @@ async function darn(): Promise<THREE.Group> {
     bench.add("knit", cord([[at, -0.025, 0.002], [at + 0.002, -0.008, 0.003], [at - 0.001, 0.01, 0.007], [at, 0.024, 0.001]], 0.0036, 8), "#ef9447");
   }
   return bench.add("knit", cord([[0.024, 0.017, 0], [0.036, 0.026, 0.008], [0.04, 0.014, 0.012]], 0.0032, 8), PAINT.orange).glue();
-}
-/** Put where the toe is, wherever the hole of this sock is: on what is furthest out at the height of a foot. */
-function mend(sock: THREE.Group, wool: THREE.Group): void {
-  sock.updateMatrixWorld(true);
-  const [out, corner] = [new THREE.Vector3(0, 0.05, -Infinity), new THREE.Vector3()];
-  let furthest = 0;
-  sock.traverse((node) => {
-    if (!(node instanceof THREE.Mesh)) return;
-    const position = node.geometry.getAttribute("position");
-    for (let i = 0; i < position.count; i++) {
-      corner.fromBufferAttribute(position, i).applyMatrix4(node.matrixWorld);
-      const reach = Math.hypot(corner.x, Math.max(0, corner.z));
-      if (corner.z <= 0 || corner.y > TOY_SIZE * 0.4 || reach <= furthest) continue;
-      furthest = reach;
-      out.copy(corner);
-    }
-  });
-  if (furthest === 0) return;
-  wool.position.set(out.x * 0.97, Math.max(0.03, out.y), out.z * 0.97);
-  wool.rotation.y = Math.atan2(out.x, out.z);
-  sock.add(wool);
 }
 async function wheels(bench: Workbench): Promise<void> {
   for (const x of [-0.08, 0.08]) for (const z of [-0.07, 0.07]) bench.add("paint", put(turned(0.028, 0.028, 0.018, 18, 0.005), x, 0.028, z, { tilt: Math.PI / 2 }), PAINT.yellow, 0.3);
@@ -292,9 +278,9 @@ async function locomotive(): Promise<THREE.Group> {
 }
 /** A rug, a wall and the steps to stand on. */
 async function nursery(): Promise<readonly THREE.Object3D[]> {
-  const room = new Workbench("nursery").add("rug", put(board(4, 0.03, 1.6, 0.01), 0, 0.0, -1.2), "#e08d6d").add("paint", put(plain(new THREE.PlaneGeometry(8, 4)), 0, 1.2, -2.1), "#f6d9a3", 0).add("paint", put(board(8, 0.16, 0.05, 0.02), 0, 0.07, -2.06), PAINT.cream, 0.3);
+  const room = new Workbench("nursery").add("rug", put(board(4, 0.03, 1.6, 0.01), 0, 0, -1.2), "#e08d6d").add("paint", put(plain(new THREE.PlaneGeometry(8, 4)), 0, 1.2, -2.1), "#f6d9a3", 0).add("paint", put(board(8, 0.16, 0.05, 0.02), 0, 0.07, -2.06), PAINT.cream, 0.3);
   for (let i = 0; i < 46; i++) room.add("wood", put(board(0.03, 0.012, 0.2, 0.004), -2.2 + i * 0.1, 0.018, TRACK.z));
-  for (const [i, color] of [PAINT.pink, PAINT.teal, PAINT.yellow, PAINT.red].entries()) room.add("paint", put(board(0.2, 0.2, 0.2, 0.025), [-0.95, -0.72, 0.78, 1.02][i]!, 0.115 + (i === 1 ? 0 : 0), -1.75, { turn: i * 0.5 }), color, 0.3);
+  for (const [i, color] of [PAINT.pink, PAINT.teal, PAINT.yellow, PAINT.red].entries()) room.add("paint", put(board(0.2, 0.2, 0.2, 0.025), [-0.95, -0.72, 0.78, 1.02][i]!, 0.115, -1.75, { turn: i * 0.5 }), color, 0.3);
   const steps = await Promise.all([1, 2, 3].map(async (row) => {
     const step = await new Workbench(`step-${row}`).add("paint", put(board(1.7, row * 0.105, 0.14, 0.012), 0, (row * 0.105) / 2, TRACK.z - 0.02 - row * 0.13), [PAINT.blue, PAINT.yellow, PAINT.pink][row - 1]!, 0.3).glue();
     [step.name, step.visible] = [`step-${row}`, false];

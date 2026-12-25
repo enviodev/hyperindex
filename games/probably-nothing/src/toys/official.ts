@@ -18,8 +18,8 @@ export const OFFICIAL = {
   // Aerodrome and Velodrome until October 2026. The older accounts are not theirs to use any more.
   aero: { name: "Aero", website: "https://aero.xyz/", account: "@aeroxyz" },
   nouns: { name: "Nouns", website: "https://nouns.wtf/", account: "@nounsdao" },
-  ethereumFoundation: { name: "the Ethereum Foundation", website: "https://ethereum.foundation/", account: "@ethereumfndn" },
-  blockscout: { name: "Blockscout", website: "https://www.blockscout.com/", account: "@blockscout" },
+  // Its page names @CryptoKitties only where nobody sees it.
+  cryptoKitties: { name: "CryptoKitties", website: "https://www.cryptokitties.co/", account: null },
   // Its page links @float_shipping, which looks asleep: only its founders can say.
   float: { name: "Float Capital", website: "https://float.capital/", account: null },
   cryptopunks: { name: "CryptoPunks", website: "https://www.cryptopunks.app/", account: "@cryptopunks" },
@@ -32,4 +32,11 @@ export const OFFICIAL = {
   cowSwap: { name: "CoW Swap", website: "https://cow.fi/", account: "@CoWSwap" },
   gnosis: { name: "Gnosis", website: "https://www.gnosis.io/", account: "@gnosis_" },
   ethDenver: { name: "ETHDenver", website: "https://ethdenver.com/", account: "@EthereumDenver" },
+  // Whose loads are on the other train.
+  katana: { name: "Katana", website: "https://katana.network/", account: "@katana" },
+  kleros: { name: "Kleros", website: "https://kleros.io/", account: "@kleros_io" },
+  pimlico: { name: "Pimlico", website: "https://www.pimlico.io/", account: "@pimlicoHQ" },
+  blocksquare: { name: "Blocksquare", website: "https://blocksquare.io/", account: "@blocksquare_io" },
+  revert: { name: "Revert Finance", website: "https://revert.finance/", account: "@revertfinance" },
+  zkPass: { name: "zkPass", website: "https://zkpass.org/", account: "@zkPass" },
 } as const satisfies Record<string, Official>;

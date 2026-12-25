@@ -31,6 +31,8 @@ const ROCKS = { every: 1.4, by: 0.025 };
 /** How far a load turns on its stand after whoever passes: enough to be seen, not so far that it hangs over the line. */
 const LOOKS_ROUND = { least: 0.25, most: 1.25 };
 const PAINTS = ["#d9483b", "#efb52f", "#5fa364", "#4a86c5", "#e79aa2", "#f4ead2", "#e27a34", "#2f8a8c"];
+/** Held upright, a picture is too narrow to see the wagons go by, so the driver looks round at them. Metres to the side, up, and ahead. */
+const GLANCE = { x: 1.5, y: 1.05, ahead: 4 };
 const TAP = { seconds: 0.35, pixels: 14 };
 
 interface Aboard {
@@ -54,6 +56,7 @@ export class OtherTrain implements SetPiece {
   private hasTooted = false;
   private nodding = 0;
   private hand: LoadInHand | null = null;
+  private readonly glance = new THREE.Vector3();
   /** A finger on a load, which may still turn out to be aiming the lamp. */
   private touch: { on: Aboard; x: number; y: number; seconds: number } | null = null;
   private ride: Ride | null = null;
@@ -136,6 +139,11 @@ export class OtherTrain implements SetPiece {
     if (isPassing) ride.onWhistle ??= this.answer;
     else if (ride.onWhistle === this.answer) ride.onWhistle = null;
 
+    const isLooking = isPassing && gap < GLANCE.ahead + 2 && ride.z > this.tail + GLANCE.ahead && ride.isNarrow && !isStill && !this.hand && !this.isAiming(ride);
+    if (isLooking) ride.glanceAt ??= this.glance;
+    else if (ride.glanceAt === this.glance) ride.glanceAt = null;
+    this.glance.set(GLANCE.x, GLANCE.y, ride.z - GLANCE.ahead);
+
     this.nodding = Math.max(0, this.nodding - dt);
     this.pose(dt);
     this.lookAtEachOther(ride, gap);
@@ -173,6 +181,10 @@ export class OtherTrain implements SetPiece {
     const { input } = ride.services;
     if (!input.byTouch) return this.take(aboard);
     this.touch ??= { on: aboard, x: input.finger.x, y: input.finger.y, seconds: 0 };
+  }
+  /** A finger that isn't on a load is pointing the lamp, and the driver looks where it points. */
+  private isAiming({ services: { input } }: Ride): boolean {
+    return input.held.has("press") && !this.touch;
   }
   private waitForTap({ services: { input } }: Ride, dt: number): void {
     const { touch } = this;
@@ -254,6 +266,7 @@ export class OtherTrain implements SetPiece {
     if (duck && this.duckAtHome) duck.quaternion.slerp(this.duckAtHome, share);
     this.duckAtHome = null;
     if (this.ride?.onWhistle === this.answer) this.ride.onWhistle = null;
+    if (this.ride?.glanceAt === this.glance) this.ride.glanceAt = null;
   }
 
   dispose(): void {

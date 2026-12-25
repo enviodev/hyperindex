@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { FORKS } from "../../collapse/forks.ts";
-import { approach, clamp } from "../../engine/math.ts";
+import { approach, clamp, lerp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { posed } from "../../life/bodies.ts";
 import type { Ride } from "../../ride/ride.ts";
 import { TEMPTED } from "../../story/collapse-lines.ts";
-import type { Piece } from "../../world/tunnel.ts";
+import type { Tunnel } from "../../world/tunnel.ts";
 import { PAINT, plain, scrap, Workbench } from "../../world/workshop.ts";
-import { HelpfulRobot, pegShape, STAGE } from "../machines/helpful-robot.ts";
+import { HelpfulRobot, pegShape, STAGE, TAKEN } from "../machines/helpful-robot.ts";
 import { Temptation } from "./temptation.ts";
 
 const STANDS = { hall: FORKS.robot.hall, into: 6.4, side: 1, x: 1.5 } as const;
@@ -17,19 +17,24 @@ const PEG = { x: 0.42, y: CLOTH.y - 0.06 };
 /** Metres in front of the wagon that there is room for it to hang. */
 const CLEARS = 1.45;
 /** Where the track goes away from, how fast, and how much of it there is: the end has to be seen to come. The last metres of the way are up into the pipe. */
+const RAILS_FROM = 1.98;
 const REELS = { ahead: 1.2, metresPerSecond: 34, metres: 26, rises: 4.5 };
+/** Up it goes with him, and once he has let go of it, down. */
+const FLAPS = { up: 1.2, falls: 9.62, lands: 10.05 } as const;
 /** From the middle of the track to the mouth of the pipe. */
 const TO_PIPE = { x: 2, y: 1.3, z: -1 };
 
+type Falls = Tunnel["falls"];
 /** A robot who can hold that for you. */
 class Robot extends Temptation {
   private readonly robot: HelpfulRobot;
   private readonly cloth: THREE.Group;
   private readonly peg: THREE.Group;
-  /** Seconds since there was a track, and since there was a peg. */
-  private trackless = 0;
-  private pegless = 0;
-  private hasSlammed = false;
+  /** Metres of track that have gone, and whoever has hold of everything else. */
+  private reeled = 0;
+  private others: Falls = null;
+  /** Metres that the cloth is further off, for a wagon that stands closer than usual. */
+  private staysBack = 0;
   constructor(ride: Ride, robot: HelpfulRobot, { cloth, peg }: { cloth: THREE.Group; peg: THREE.Group }) {
     super({ ride, machine: robot, card: "robot", lines: TEMPTED.robot, stands: STANDS });
     [this.robot, this.cloth, this.peg] = [robot, cloth, peg];
@@ -42,8 +47,7 @@ class Robot extends Temptation {
     robot.whereIs = (what) => local(what === "lamp" ? lamp.getWorldPosition(new THREE.Vector3()) : what === "wheel" ? wheels[1]!.getWorldPosition(new THREE.Vector3()) : what === "rails" ? new THREE.Vector3(0, 0.15, this.at.z - 0.4) : peg.getWorldPosition(new THREE.Vector3()));
   }
   protected get lookAt(): THREE.Vector3 {
-    const { robot, at, ride } = this;
-    if (robot.hasTaken("peg")) return new THREE.Vector3(0.3, 1.5, ride.z - 4);
+    const { robot, at } = this;
     if (robot.hasTaken("rails")) return new THREE.Vector3(0.75, 1.65, at.z);
     return new THREE.Vector3(at.x - (robot.since === null ? 0.25 : 0.55), robot.since === null ? 1.45 : 1.3, at.z);
   }
@@ -53,18 +57,20 @@ class Robot extends Temptation {
     super.update(dt);
     cloth.visible = robot.group.visible;
     peg.visible = cloth.visible && !robot.hasTaken("peg");
-    // From the driver's side of the cloth, once that hangs there.
-    this.light(robot.hasTaken("lamp") ? 0.45 : 1, dt, robot.hasTaken("peg") ? new THREE.Vector3(0.2, 2.1, ride.z - 0.2) : undefined);
+    // It goes with him, and stays a little in front of him.
+    const { magnet, since } = robot;
+    const isGone = magnet && since !== null && robot.momentAt(since) > TAKEN.arrives;
+    this.light(robot.hasTaken("lamp") ? 0.45 : 1, dt, isGone ? new THREE.Vector3().setFromMatrixPosition(magnet).add(new THREE.Vector3(0.2, 0.3, 1.5)) : undefined);
   }
   /** Any more, and nobody could see him smile. */
   override get torch(): number {
     return this.robot.hasTaken("lamp") ? 0 : 1 - this.near * 0.65;
   }
-  protected fall(_since: number, dt: number): void {
+  protected fall(since: number, dt: number): void {
     const { robot, ride, cloth } = this;
     const { wagon, tip } = ride.cart;
-    robot.staysBack = approach(robot.staysBack, Math.max(0, this.at.z + CLOTH.from + CLEARS - ride.z), 3, dt);
-    cloth.position.z = this.at.z + CLOTH.from - robot.staysBack;
+    this.staysBack = approach(this.staysBack, Math.max(0, this.at.z + CLOTH.from + CLEARS - ride.z), 3, dt);
+    cloth.position.z = this.at.z + CLOTH.from - this.staysBack;
     this.peg.position.z = cloth.position.z - CLOTH.long;
     if (robot.hasTaken("lamp")) {
       // Its light stays where it is, at nothing: with one light fewer, every shader would be compiled again.
@@ -73,22 +79,27 @@ class Robot extends Temptation {
     if (robot.hasTaken("wheel")) {
       if (wagon.wheels[1]!.visible) {
         ride.services.audio.thump();
-        ride.services.gfx.addShake(0.4);
+        ride.services.gfx.dip(0.4);
       }
       wagon.wheels[1]!.visible = false;
       [tip.forward, tip.left] = [0.07, -0.11];
     }
-    if (robot.hasTaken("rails")) this.trackless += dt;
-    if (robot.hasTaken("peg")) this.pegless += dt;
-    if (this.trackless > 0) ride.tunnel.falls = takeApart({ from: this.at.z + REELS.ahead, reeled: this.trackless * REELS.metresPerSecond });
-    // It swings about the edge that is sewn on, past where it hangs, and back.
-    const swing = clamp(this.pegless / 0.5, 0, 1);
-    cloth.rotation.x = -(Math.PI / 2) * (swing < 1 ? swing ** 2 : 1 + Math.sin((this.pegless - 0.5) * 7) * 0.22 * Math.exp(-(this.pegless - 0.5) * 3));
-    if (swing < 1 || this.hasSlammed) return;
-    this.hasSlammed = true;
-    ride.services.audio.impact(12, 5, "felt");
-    ride.services.gfx.addShake(0.5);
+    if (robot.hasTaken("rails")) {
+      this.reeled = (since - RAILS_FROM) * REELS.metresPerSecond;
+      // Whoever breaks the halls has everything from some moment on, but not this.
+      if (ride.tunnel.falls !== this.withoutTrack) this.others = ride.tunnel.falls;
+      ride.tunnel.falls = this.withoutTrack;
+    }
+    const magnet = this.broughtDown?.partOf("magnet");
+    if (!magnet) return;
+    magnet.object.updateMatrixWorld();
+    robot.magnet = magnet.carries.matrixWorld;
+    const moment = robot.momentAt(since);
+    const up = smoothstep(TAKEN.leaves, TAKEN.arrives + 0.1, moment) * FLAPS.up;
+    const down = clamp((moment - FLAPS.falls) / (FLAPS.lands - FLAPS.falls), 0, 1) ** 2;
+    cloth.rotation.x = lerp(up, -Math.PI / 2, down);
   }
+  private readonly withoutTrack: NonNullable<Falls> = (matrix, piece, key) => (piece === "track" ? takenIn(matrix, this.at.z + REELS.ahead, this.reeled) : (this.others?.(matrix, piece, key) ?? matrix));
   override dispose(): void {
     super.dispose();
     for (const thing of [this.cloth, this.peg]) {
@@ -99,9 +110,9 @@ class Robot extends Temptation {
 }
 const moved = new THREE.Matrix4();
 /** The track goes into the pipe like a noodle, a plank at a time. */
-const takeApart = ({ from, reeled }: { from: number; reeled: number }) => (matrix: THREE.Matrix4, piece: Piece): THREE.Matrix4 => {
+const takenIn = (matrix: THREE.Matrix4, from: number, reeled: number): THREE.Matrix4 => {
   const away = from - matrix.elements[14]!;
-  if (piece !== "track" || away < 0) return matrix;
+  if (away < 0) return matrix;
   const left = away - reeled;
   if (left < 0 || away > REELS.metres) return NOWHERE;
   // Whatever lay close by already has to set off from the floor as well.

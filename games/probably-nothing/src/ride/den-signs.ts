@@ -32,8 +32,8 @@ const RED = "#b8372a";
 const NIGHT = "#1d2436";
 /** What the big board says first, about the indexers with the right answer. */
 export function headline(built: number): readonly [string, string] {
-  if (built === 0) return ["No indexers yet.", "You can build one."];
-  return built === 1 ? ["You built 1 indexer.", "It's real."] : [`You built ${built} indexers.`, "They're real."];
+  if (built === 0) return ["No machine yet.", "You can build one."];
+  return built === 1 ? ["You built 1 machine.", "It's real."] : [`You built ${built} machines.`, "They're real."];
 }
 
 export function drawSigns(built: number): THREE.MeshStandardMaterial {
@@ -66,15 +66,13 @@ export function drawSigns(built: number): THREE.MeshStandardMaterial {
   write(why, middle, 580, 290, { room, align: "center", color: RED });
   context.fillStyle = NIGHT;
   context.fillRect(60, 690, 1800, 300);
-  write("pnpx envio init", middle, 897, 200, { font: FONTS.screen, weight: 600, color: "#9be3b4", room: 1700, align: "center" });
+  write("You can have one at home.", middle, 897, 200, { color: "#9be3b4", room: 1700, align: "center" });
   write("envio.dev", middle, 1310, 400, { room, align: "center" });
 
   const chair = paper("chair", "#e8cf9a");
-  write("THE BOSS'S CHAIR", chair.x + 275, chair.y + 88, 76, { room: 500, align: "center" });
-  write("Nobody needed one.", chair.x + 275, chair.y + 156, 56, { room: 500, align: "center" });
+  write("THE DUCK'S CHAIR", chair.x + 275, chair.y + 122, 76, { room: 500, align: "center" });
   const ticket = paper("duck", "#ffd9cf");
-  write("ONE DUCK. PAID IN FULL,", ticket.x + 275, ticket.y + 84, 60, { room: 500, align: "center" });
-  write("at the price on the day we filed.", ticket.x + 275, ticket.y + 146, 42, { room: 500, align: "center" });
+  write("ONE DUCK. HOME AGAIN.", ticket.x + 275, ticket.y + 116, 60, { room: 500, align: "center" });
 
   const asleep = paper("asleep", "#cfe3ee");
   write("Zzz", asleep.x + 128, asleep.y + 122, 130, { room: 220, align: "center", color: "#33518c" });

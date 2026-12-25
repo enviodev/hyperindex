@@ -14,31 +14,30 @@ interface Paper {
 type Draw = (sheet: Sheet, paper: Paper) => void;
 
 const DRAWINGS: Record<CardId, Draw> = {
-  /** Everything there is, in a pile, on one small tin with a worried face. */
+  /** Everything there is, in a pile, on one small biscuit tin. */
   tin: (sheet, { right, top }) => {
-    cornerSun(sheet, right - 4, top + 2, 78, "oh");
+    cornerSun(sheet, right - 4, top + 2, 78);
     cloud(sheet, 84, 92, 56);
     ground(sheet, 462);
     // The tin, holding it all up.
     sheet.sides([[272, 396], [384, 394], [380, 470], [276, 471]], "red", { edge: "brown", press: 0.95, width: 9 });
     sheet.ball(328, 395, 60, 13, "red", { edge: "brown", press: 0.95, width: 8 });
-    face(sheet, 312, 422, 32, "worried");
     // Whose it is.
     sheet.line([[362, 402], [390, 424]], "brown", 4).sides([[392, 412], [506, 404], [510, 454], [396, 460]], "white", { press: 1, width: 6 });
     sheet.write("owner:", 402, 430, 25, "black", { tilt: -0.06 }).write("nobody", 418, 452, 27, "red", { tilt: -0.06 });
-    sheet.line([[272, 440], [236, 420], [244, 384]], "black", 8).line([[384, 414], [420, 396], [418, 366]], "black", 8);
-    drops(sheet, [[240, 412], [226, 440], [212, 414]]);
+    // It gives way.
+    sheet.line([[290, 408], [300, 432], [290, 446], [302, 466]], "black", 6, 1, 1);
+    wobbles(sheet, 252, 432, 40, -1);
     // The plank, and what stands on it. It leans more the higher it gets.
     sheet.sides([[96, 372], [560, 338], [562, 358], [98, 392]], "tan", { edge: "brown", width: 8 });
     // The train.
     sheet.within(214, 292, 1, () => {
       sheet.box(-96, -44, 132, 66, "red", { press: 0.85 }, -0.07).box(-100, -104, 62, 62, "blue", { press: 0.8 }, -0.07).box(-86, -90, 32, 28, "ice", { width: 5 }, -0.07);
       sheet.box(6, -84, 22, 38, "black", { press: 0.9 }, -0.07);
-      face(sheet, -6, -22, 34, "worried");
       for (const [x, y] of [[-72, 40], [-14, 36], [34, 30]] as const) sheet.ball(x, y, 24, 24, "yellow", { width: 8 }).dot(x, y, 9);
       for (const [x, y, size] of [[18, -108, 12], [2, -134, 17], [24, -166, 23]] as const) sheet.ball(x, y, size, size * 0.85, "grey", { edge: "grey", press: 0.4, width: 5 });
     });
-    house(sheet, 420, 340, 116, { mood: "oh", tilt: 0.09 });
+    house(sheet, 420, 340, 116, { tilt: 0.09 });
     // Three cats, on the chimney pot of all this.
     cat(sheet, 398, 158, 52, "orange", { stripes: true, tail: -1 });
     cat(sheet, 458, 172, 48, "grey", { mood: "asleep" });
@@ -55,8 +54,8 @@ const DRAWINGS: Record<CardId, Draw> = {
   /** A duck that is half gone, and what did it. */
   rubber: (sheet, { left, top }) => {
     ground(sheet, 440);
-    cornerSun(sheet, left + 4, top + 2, 82, "oh");
-    house(sheet, 584, 446, 122, { wall: "pink", roof: "red", mood: "worried" });
+    cornerSun(sheet, left + 4, top + 2, 82);
+    house(sheet, 584, 446, 122, { wall: "pink", roof: "red" });
     for (const x of [470, 505]) sheet.line([[x, 442], [x, 398]], "green", 7).ball(x, 388, 13, 13, x > 500 ? "purple" : "red", { width: 5 });
     duck(sheet, 284, 318, 160, { mood: "worried" });
     for (const x of [236, 310]) sheet.line([[x, 424], [x + 3, 458], [x - 22, 464]], "orange", 10);
@@ -69,10 +68,9 @@ const DRAWINGS: Record<CardId, Draw> = {
     for (const y of [222, 246, 274]) sheet.flat([[414, y], [482, y + 2], [482, y + 4], [414, y + 3]], "#5d4129", 0.8);
         arrow(sheet, [[196, 118], [280, 82], [366, 120], [402, 188]], "red");
     sheet.write("oops", 104, 132, 54, "red", { tilt: -0.08 });
-    // The rubber, very pleased with itself, and its crumbs.
+    // The rubber, and its crumbs.
     sheet.within(560, 150, 1, () => {
       sheet.sides([[-76, -44], [40, -72], [74, 24], [-44, 56]], "pink", { press: 0.95, width: 9, lean: -0.25 }).sides([[40, -72], [86, -80], [112, 8], [74, 24]], "blue", { press: 0.9, width: 8 });
-      face(sheet, -6, -14, 46, "smug");
       for (const y of [-34, 6, 44]) sheet.line([[-128 - y * 0.1, y + 10], [-92, y]], "black", 5);
     });
     for (let i = 0; i < 22; i++) {
@@ -122,15 +120,15 @@ const DRAWINGS: Record<CardId, Draw> = {
     const colors: Color[] = ["purple", "orange", "lilac", "brown", "orange", "purple"];
     for (let row = 0; row < 6; row++) {
       const count = 3 + row * 2;
-      for (let k = 0; k < count; k++) yam(sheet, 340 + (k - (count - 1) / 2) * 62 + (sheet.random.next() - 0.5) * 14, 236 + row * 46 + Math.abs(k - (count - 1) / 2) * 5, 38 + sheet.random.next() * 8, colors[(k * 5 + row * 3) % 6]!, (sheet.random.next() - 0.5) * 1.1, (k * 3 + row) % 7 === 0);
+      for (let k = 0; k < count; k++) yam(sheet, 340 + (k - (count - 1) / 2) * 62 + (sheet.random.next() - 0.5) * 14, 236 + row * 46 + Math.abs(k - (count - 1) / 2) * 5, 38 + sheet.random.next() * 8, colors[(k * 5 + row * 3) % 6]!, (sheet.random.next() - 0.5) * 1.1);
     }
-    // A cushion, and a sandwich that knows.
+    // A cushion, and a sandwich.
     sheet.shape([[262, 192], [340, 180], [418, 192], [430, 214], [340, 222], [250, 214]], "red", { press: 0.95 });
     for (const x of [248, 432]) sheet.ball(x, 206, 9, 9, "yellow", { width: 5 });
     sheet.sides([[274, 176], [406, 172], [400, 186], [280, 190]], "tan", { press: 0.7 });
     sheet.line([[266, 172], [290, 180], [314, 168], [338, 180], [362, 168], [386, 179], [414, 168]], "green", 13, 0.95).line([[272, 160], [406, 157]], "red", 11, 0.95).line([[270, 149], [350, 147], [372, 164], [392, 146], [410, 146]], "yellow", 11, 0.95);
     sheet.shape([[270, 142], [276, 106], [312, 90], [370, 88], [404, 104], [410, 138]], "tan", { press: 0.75 });
-    face(sheet, 340, 112, 44, "smug");
+    for (const [x, y] of [[306, 106], [340, 100], [374, 106], [324, 122], [358, 121]] as const) sheet.line([[x - 5, y], [x + 5, y - 2]], "white", 6, 1, 0.5);
     // Guards. They have hats.
     for (const side of [-1, 1]) {
       const x = 340 + side * 152;
@@ -179,7 +177,6 @@ const DRAWINGS: Record<CardId, Draw> = {
     sheet.line([[676, 206], [520, 176], [300, 190], [120, 172], [40, 210], [70, 262], [200, 268]], "tan", 20, 0.5);
     sheet.within(620, 80, 1, () => {
       sheet.shape([[14, -52], [-28, -38], [-46, 4], [-26, 44], [18, 54], [-6, 26], [-12, 0], [-6, -26]], "yellow", { press: 0.95, edge: "orange" });
-      sheet.dot(-26, -8, 7).line([[-34, 16], [-24, 22], [-14, 16]], "black", 5);
       for (const x of [-22, 2]) sheet.line([[x, 50], [x - 2, 82]], "black", 5);
     });
     cat(sheet, 528, 124, 46, "purple", { mood: "asleep" });
@@ -187,7 +184,6 @@ const DRAWINGS: Record<CardId, Draw> = {
     duck(sheet, 366, 160, 30);
     sheet.within(290, 178, 1, () => {
       sheet.box(-4, -62, 8, 50, "grey", { width: 5 }).sides([[-16, -60], [18, -60], [32, -20 - 74], [-28, -20 - 74]], "yellow", { press: 0.95, width: 6 }).ball(0, -8, 22, 8, "grey", { width: 5 });
-      face(sheet, 2, -80, 18, "pleased");
     });
     hamster(sheet, 214, 146, 28, "orange");
     person(sheet, 140, 172, 76, { top: "orange", mood: "pleased" });
@@ -329,7 +325,8 @@ const DRAWINGS: Record<CardId, Draw> = {
       const angle = (i / 12) * Math.PI * 2;
       sheet.line([[118 + Math.cos(angle) * 43, 386 + Math.sin(angle) * 40], [118 + Math.cos(angle) * 50, 386 + Math.sin(angle) * 47]], "black", 5);
     }
-    face(sheet, 118, 382, 44, "asleep");
+    // Both hands down.
+    sheet.line([[118, 386], [104, 408]], "black", 10, 1, 0.8).line([[118, 386], [124, 424]], "black", 7, 1, 0.8).dot(118, 386, 11, "red");
     sheet.shape([[50, 346], [72, 308], [120, 290], [178, 300], [214, 340], [186, 336], [178, 356], [118, 330]], "blue", { edge: "blue", press: 0.9 }).ball(220, 348, 13, 13, "white", { edge: "blue", press: 1, width: 5 });
     sheet.shape([[36, 440], [110, 428], [196, 414], [280, 424], [346, 430], [346, 486], [36, 490]], "lime", { edge: "green", press: 0.8, lean: 0.3, isLoose: false });
     for (const [x, y] of [[80, 462], [146, 450], [212, 462], [276, 448], [316, 468]] as const) sheet.dot(x, y, 14, "pink");

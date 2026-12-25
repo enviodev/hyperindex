@@ -1,34 +1,51 @@
 import * as THREE from "three";
 import { plain } from "../../world/workshop.ts";
 import type { MakeToy } from "../toy-model.ts";
-import { INK, MaskBench, thatNods, WHITE } from "./mask-bench.ts";
+import { MaskBench, NEARLY_BLACK, thatNods, WHITE, type Where } from "./mask-bench.ts";
 
-const FUR = "#d07a34";
-const DARK = "#8a4f27";
-/** Round, brown and cream, on a paper plate. It asks. */
+const [LIGHT, MIDDLE, DEEP, DARK, GREY] = ["#ff8a55", "#fb661f", "#dd4a0c", "#5c1c08", "#d3dcea"];
+
+/** The right half, in thousandths of a metre: the left is the same, turned over. */
+const AT = {
+  crown: [21, 127, 70], tip: [76, 187, 44], ear: [92, 136, 38], temple: [86, 100, 46], brow: [45, 100, 74], bridge: [24, 100, 86],
+  corner: [21, 66, 92], lid: [37, 80, 83], outer: [62, 70, 70], cheek: [95, 56, 40], jaw: [76, 17, 48], pad: [45, 33, 82], nose: [10, 43, 112], chin: [18, 5, 92], under: [9, 1, 94], tooth: [9, 21, 110],
+} as const satisfies Record<string, Where>;
+type Corner = keyof typeof AT;
+const FACETS: readonly (readonly [color: THREE.ColorRepresentation, ...corners: Corner[]])[] = [
+  [MIDDLE, "crown", "tip", "brow"], [MIDDLE, "crown", "brow", "bridge"], [DARK, "tip", "ear", "temple", "brow"],
+  [MIDDLE, "bridge", "brow", "lid", "corner"], [DEEP, "brow", "temple", "outer", "lid"],
+  [LIGHT, "temple", "cheek", "outer"], [LIGHT, "outer", "cheek", "pad"], [MIDDLE, "corner", "outer", "pad"], [DEEP, "cheek", "jaw", "pad"],
+  // One looks through the dark ones.
+  [NEARLY_BLACK, "corner", "lid", "outer"], [MIDDLE, "bridge", "corner", "nose"], [MIDDLE, "corner", "pad", "nose"], [WHITE, "nose", "pad", "chin"], [WHITE, "nose", "chin", "under", "tooth"],
+];
+const ROUND: readonly Corner[] = ["crown", "tip", "ear", "temple", "cheek", "jaw", "pad", "chin", "under"];
+const at = (corner: Corner, side: number, back = 0): Where => [(AT[corner][0] * side) / 1000, AT[corner][1] / 1000, AT[corner][2] / 1000 - back];
+
+/** An orange fox out of large flat pieces of painted wood. The dark ones are its eyes. */
 export const make: MakeToy = async (bench, isStill) => {
   const mask = new MaskBench(bench);
-  // The plate, a bit larger than the fox.
-  mask.drum(0.09, 0.083, 0.01, "#fff2d6", [0, 0.0905, 0.046], { tilt: Math.PI / 2, sides: 28 });
-  // One ear is higher than the other.
-  for (const [x, y, lean, size] of [[-0.06, 0.143, 0.34, 0.96], [0.054, 0.154, -0.2, 1.06]] as const) {
-    const up = (far: number, z: number) => [x - Math.sin(lean) * far * size, y + Math.cos(lean) * far * size, z] as const;
-    mask.add(plain(new THREE.ConeGeometry(0.036 * size, 0.062 * size, 14).scale(1, 1, 0.42)), FUR, up(0, 0.054), { lean }).ball([0.0105 * size, 0.0125 * size, 0.009], DARK, up(0.0265, 0.054), { lean, around: 9 });
-    mask.add(plain(new THREE.ConeGeometry(0.02 * size, 0.036 * size, 12).scale(1, 1, 0.42)), "#ffc4b0", up(-0.004, 0.0645), { lean });
+  const facet = (color: THREE.ColorRepresentation, corners: readonly Where[]) => {
+    const points = corners.slice(2).flatMap((corner, i) => [corners[0]!, corners[i + 1]!, corner]);
+    const geometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(points.flat(), 3));
+    geometry.computeVertexNormals();
+    mask.add(plain(geometry), color, [0, 0, 0]);
+  };
+  for (const side of [1, -1]) {
+    /** Every facet is named clockwise as it is on the right. */
+    const facing = (corners: readonly Where[]) => (side > 0 ? corners.toReversed() : corners);
+    for (const [color, ...corners] of FACETS) facet(color, facing(corners.map((corner) => at(corner, side))));
+    for (const [i, corner] of ROUND.slice(0, -1).entries()) {
+      const next = ROUND[i + 1]!;
+      facet(DEEP, facing([at(corner, side), at(corner, side, 0.016), at(next, side, 0.016), at(next, side)]));
+    }
+    // As thick as a finger, and dark behind.
+    facet(DARK, facing([...ROUND.map((corner) => at(corner, side, 0.016)), [0, 0.001, 0.078], [0, 0.127, 0.054]]).toReversed());
   }
-  mask.ball([0.086, 0.068, 0.036], FUR, [0, 0.088, 0.056], { around: 20 });
-  // Cotton wool, in two fat tufts that come to a point outside.
-  for (const side of [-1, 1]) {
-    mask.ball([0.04, 0.031, 0.022], WHITE, [side * 0.046, 0.044, 0.078], { lean: side * 0.35, around: 14 });
-    for (const [x, y, size] of [[0.078, 0.063, 0.02], [0.07, 0.041, 0.019], [0.05, 0.026, 0.0185]] as const) mask.ball([size, size * 0.8, size * 0.7], WHITE, [side * x, y, 0.074], { lean: side * 0.5, around: 10 });
-  }
-  // A long nose, for a paper plate.
-  mask.ball([0.027, 0.02, 0.034], FUR, [0, 0.0555, 0.096], { around: 13 }).ball([0.024, 0.0135, 0.029], WHITE, [0, 0.0435, 0.098], { around: 12 });
-  mask.ball([0.0115, 0.009, 0.009], INK, [0, 0.058, 0.1275], { around: 10 }).ball([0.0038, 0.003, 0.002], "#fff", [-0.0035, 0.062, 0.135], { around: 6 });
-  mask.eyes({ z: 0.091, size: 0.0165, look: 0.35, up: 0.3, white: 1.34 });
-  // Up in the middle: are you sure?
-  for (const side of [-1, 1]) mask.slab([0.03, 0.0065, 0.006], "#5a3218", [side * 0.034, 0.098 + (side + 1) * 0.0035, 0.091], { lean: -side * 0.38 }, 0.003);
-  // A mouth that goes up and down.
-  mask.string([[-0.014, 0.031, 0.118], [-0.006, 0.0345, 0.1235], [0.003, 0.0305, 0.1245], [0.012, 0.034, 0.119]], 0.0018, INK, 8);
+  facet(LIGHT, [at("crown", 1), at("crown", -1), at("bridge", -1), at("nose", -1), at("nose", 1), at("bridge", 1)]);
+  facet(DEEP, [at("crown", -1), at("crown", 1), at("crown", 1, 0.016), at("crown", -1, 0.016)]);
+  facet(GREY, [at("tooth", 1), at("tooth", -1), at("under", -1), at("under", 1)]);
+  facet(DEEP, [at("under", 1), at("under", -1), at("under", -1, 0.016), at("under", 1, 0.016)]);
+  // Its nose.
+  mask.add(plain(new THREE.ExtrudeGeometry(new THREE.Shape([[-0.0095, 0.012], [-0.0145, 0], [-0.009, -0.0105], [0.009, -0.0105], [0.0145, 0], [0.0095, 0.012]].map(([x, y]) => new THREE.Vector2(x, y))), { depth: 0.006, bevelSize: 0.0012, bevelThickness: 0.0012, bevelSegments: 1 })), DARK, [0, 0.034, 0.109]);
   return thatNods(await mask.glue(), isStill);
 };

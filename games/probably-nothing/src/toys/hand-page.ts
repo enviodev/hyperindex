@@ -13,7 +13,7 @@ import { line } from "../world/line.ts";
 import { board, PAINT, plain, put, Workbench } from "../world/workshop.ts";
 import type { Holding } from "./before-eyes.ts";
 import { FullSet } from "./full-set.ts";
-import { maskOf, type MaskId, MASKS, type PlaythingId } from "./masks.ts";
+import type { MaskId } from "./masks.ts";
 import { PlayWith } from "./play-with.ts";
 import { type ToyId, TOYS, toyOf } from "./toys.ts";
 import { ToyTray } from "./tray.ts";
@@ -69,9 +69,9 @@ const setLens = () => {
 };
 setLens();
 
-const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => Number(query.get("speech") ?? 0), address: "envio.dev/play-blockchain" };
+const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => Number(query.get("speech") ?? 0), address: "envio.dev/play-blockchain", linkTo: (id) => `https://envio.dev/play-blockchain/${id}` };
 const list = (name: string) => query.get(name)?.split(",").filter(Boolean);
-const everything = new Set<PlaythingId>([...TOYS, ...MASKS].map(({ id }) => id));
+const everything = new Set(TOYS.map(({ id }) => id));
 let tray: ToyTray | null = null;
 let play: PlayWith | null = null;
 /** On the bench behind, where a toy might lie. */
@@ -84,12 +84,11 @@ function start(): void {
       gfx.setScene(set.scene);
     });
   } else if (query.has("tray")) {
-    tray = new ToyTray({ holding, found: query.has("found") ? new Set(list("found") as PlaythingId[]) : everything });
+    tray = new ToyTray({ holding, found: query.has("found") ? new Set(list("found") as ToyId[]) : everything });
     tray.onTake = (toy, model, home) => (play = new PlayWith({ holding, toy, model, home }));
   } else {
     const id = (query.get("hand") === "ledger" ? "keeper" : query.get("hand")) as ToyId;
-    const mask = query.get("mask") as MaskId | null;
-    void PlayWith.take({ holding, toy: mask ? maskOf(mask) : toyOf(id), home: lies, startsWith: query.get("hand") === "ledger" ? "test" : "toy" }).then((made) => (play = made));
+    void PlayWith.take({ holding, toy: toyOf(id), home: lies, canBeKept: query.has("lies"), startsWith: query.get("hand") === "ledger" ? "test" : "toy" }).then((made) => (play = made));
   }
 }
 start();

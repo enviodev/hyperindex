@@ -47,10 +47,8 @@ export function moveAddress(day: string | null): void {
     // A page in a sandbox may not touch its address.
   }
 }
-/** What the terminal says about it, and the front door. Here and not with the other words, because the front door is to stay light. */
+/** What is said about it where a day is chosen, and at the front door. Here and not with the other words, because the front door is to stay light. */
 export const DAY_PAGE = {
-  menu: "Any day at all",
-  hint: "The day you were born into this",
   title: "WHICH DAY?",
   year: "Which year?",
   /** After the year, where there is a keyboard. */
@@ -58,7 +56,7 @@ export const DAY_PAGE = {
   month: "Which month?",
   day: "And which day?",
   tooEarly: "The railway opened on 30 July 2015. Before that it's just a hill.",
-  tooLate: "That one hasn't been put on tape yet.",
+  tooLate: "That day isn't here yet.",
   stuck: "The calendar is stuck. Check your connection, and try again.",
   noSuchDay: "The calendar hasn't got that one.",
 } as const;

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { STRIKE } from "../../collapse/smash/smashes.ts";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { posed } from "../../life/bodies.ts";
@@ -17,12 +18,10 @@ const RING_EVERY = 1.7;
 const RINGS_FOR = 1.1;
 /** Seconds that it is quiet for after the first go. */
 const SLEEPS = 5.6;
-/** Seconds from the second go on until it rings once more, whatever has become of everything else. */
-const RINGS_AGAIN = 4;
 
 const sign = (text: string, second: string): Notice => ({ lines: [{ text, size: 138 }, { text: second, size: 170 }], width: 0.94, height: 0.36, paper: "#fff4d8", ink: "#c4302a", frame: "#efb52f" });
 const SNORE: Notice = { lines: [{ text: "Z Z Z", size: 90 }], width: 0.3, height: 0.15, paper: "#d5e4f7", ink: "#31508a" };
-const BUTTON: Notice = { lines: [{ text: "5 MORE MINUTES", size: 72 }], width: 0.6, height: 0.13, paper: "#efb52f", ink: "#3a2f28" };
+const BUTTON: Notice = { lines: [{ text: "5 MORE MINUTES", size: 100 }], width: 0.6, height: 0.13, paper: "#efb52f", ink: "#3a2f28" };
 
 /** An alarm clock for something that has to be done one day, with a button for another time. */
 export class SoonClock extends Machine {
@@ -66,15 +65,10 @@ export class SoonClock extends Machine {
     this.sounds.squeak(0.7);
     if (this.goes === this.most) this.since = 0;
   }
-  get isOver(): boolean {
-    return this.since !== null && this.since >= RINGS_AGAIN + 0.9;
-  }
-  /** It has started again, and there is nobody left to put it off. */
-  get ringsAgain(): boolean {
-    return this.since !== null && this.since >= RINGS_AGAIN;
-  }
+  momentAt = (since: number): number => since;
   private get isRinging(): boolean {
-    if (this.since !== null) return this.ringsAgain;
+    // It starts again, whatever has become of everything else, and there is one left to be woken.
+    if (this.since !== null) return this.momentAt(this.since) >= STRIKE.wakes;
     return (this.goes === 0 || this.pressed > SLEEPS) && this.time % RING_EVERY < RINGS_FOR;
   }
 
@@ -84,7 +78,7 @@ export class SoonClock extends Machine {
     this.time += dt;
     this.pressed += dt;
     if (this.since !== null) this.since += dt;
-    if (this.isRinging && !wasRinging) this.sounds.ring();
+    if (this.isRinging && !wasRinging && this.since === null) this.sounds.ring();
     this.grips[0]!.enabled = this.isOpen && this.goes < this.most && (this.goes === 0 || this.pressed > SLEEPS);
     this.arrange();
   }

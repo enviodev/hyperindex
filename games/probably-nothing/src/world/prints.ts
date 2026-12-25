@@ -127,7 +127,7 @@ const DRAWINGS = {
     c.person(RED, 500, 380, 1);
     c.person(GREEN, 770, 480, 0.7);
     c.fill("#7cb84a", 90, 790, 830, 40);
-    c.words("MUM DAD VALIDATOR", 510, 950, 100, INK);
+    c.words("MUM DAD ME", 510, 950, 100, INK);
   },
   eth(c: Crayon) {
     c.line(PURPLE, [[512, 80], [760, 460], [512, 600], [264, 460], [512, 80], [512, 600]], 22);
@@ -141,7 +141,7 @@ const DRAWINGS = {
     c.circle(INK, 260, 500, 14, 14);
     c.line("#3f7fc4", [[400, 320], [400, 200], [330, 150]]);
     c.line("#3f7fc4", [[400, 200], [470, 150]]);
-    c.words("HE BOUGHT THE DIP", 512, 920, 112, RED);
+    c.words("HE ATE IT ALL", 512, 920, 112, RED);
   },
   sun(c: Crayon) {
     c.circle("#f0b429", 512, 512, 190, 26);
@@ -168,7 +168,7 @@ const DRAWINGS = {
     c.line(INK, [[512, 200], [512, 110]]);
     c.circle(RED, 512, 90, 22);
     c.circle(YELLOW, 512, 640, 80);
-    c.words("DOES WHAT IT SAYS", 512, 945, 114, BLUE);
+    c.words("MY ROBOT", 512, 945, 114, BLUE);
   },
   wizard(c: Crayon) {
     c.line(BLUE, [[330, 420], [540, 70], [690, 420], [330, 420]], 22);
@@ -180,7 +180,7 @@ const DRAWINGS = {
     c.line("#8a5a2c", [[770, 850], [800, 360]], 22);
     c.circle(YELLOW, 803, 320, 34, 24);
     for (const x of [480, 545]) c.circle(INK, x, 470, 6, 11);
-    c.words("MAGIC INTERNET MONEY", 512, 960, 102, RED);
+    c.words("MAGIC!", 512, 960, 102, RED);
   },
   bearNo(c: Crayon) {
     c.line(INK, [[40, 700], [980, 700]]);
@@ -222,7 +222,7 @@ const DRAWINGS = {
     c.circle(BLUE, 520, 330, 56);
     c.line(BLUE, [[520, 390], [520, 620]]);
     c.line(INK, [[470, 600], [480, 560], [560, 560], [600, 535]], 16);
-    c.words("SHOULD WE BUY SOME?", 512, 955, 108, INK);
+    c.words("DINNER TIME", 512, 955, 108, INK);
   },
   sitStill(c: Crayon) {
     for (const [i, color] of [RED, GREEN, BLUE, YELLOW].entries()) c.person(color, 170 + i * 220, 330, 0.95);
@@ -243,7 +243,7 @@ const DRAWINGS = {
     for (const [x, y] of [[150, 620], [380, 700], [640, 700]] as const) {
       c.line(INK, [[512, 470], [x, y - 90]], 13);
       c.line(RED, [[x - 110, y - 80], [x + 110, y - 80], [x + 110, y + 40], [x - 110, y + 40], [x - 110, y - 80]], 12);
-      c.words("A LIST", x, y + 10, 70, RED);
+      c.words("NO", x, y + 10, 70, RED);
     }
     c.line(GREEN, [[560, 440], [800, 520], [700, 610], [900, 780], [870, 760], [900, 780], [915, 740]], 20);
     c.words("YES", 880, 900, 130, GREEN);
@@ -251,7 +251,7 @@ const DRAWINGS = {
   /** The front of a bank, for a cardboard box to pretend with. */
   front(c: Crayon) {
     c.line(INK, [[40, 330], [512, 60], [984, 330], [40, 330]], 20);
-    c.words("VERY REAL EXCHANGE", 512, 300, 92, INK);
+    c.words("VERY REAL SHOP", 512, 300, 92, INK);
     for (const x of [110, 300, 660, 850]) {
       c.line(INK, [[x, 350], [x, 930]], 16);
       c.line(INK, [[x + 70, 350], [x + 70, 930]], 16);
@@ -280,23 +280,23 @@ const PINK = "#f0a0a8";
 
 const PRINTS = {
   up: ["THIS WAY UP", "(PLEASE)"],
-  fragile: ["FRAGILE:", "YIELD"],
-  leverage: ["HANDLE WITH", "LEVERAGE"],
-  trust: ["TRUST ME BRO", "LOGISTICS"],
-  safu: ["FUNDS ARE SAFU", "(EMPTY)"],
-  shake: ["DO NOT SHAKE", "THE MARKET"],
-  vibes: ["CONTENTS:", "VIBES. 1 KG"],
-  batteries: ["VALUE", "NOT INCLUDED"],
-  codeIsLaw: ["CODE IS LAW", "(TERMS APPLY)"],
+  fragile: ["CAREFUL:", "CAKE"],
+  leverage: ["CONTENTS:", "ONE SOCK"],
+  trust: ["DO NOT ASK", "WHAT'S IN IT"],
+  safu: ["FULL OF GOLD", "(EMPTY)"],
+  shake: ["DO NOT SHAKE", "THE DUCK"],
+  vibes: ["CONTENTS:", "1 KG OF AIR"],
+  batteries: ["DUCK", "NOT INCLUDED"],
+  codeIsLaw: ["THE OTHER", "WAY UP"],
   openSlowly: ["OPEN SLOWLY", "NOBODY'S CHASING"],
-  sourceFrog: ["SOURCE:", "A FROG"],
-  toastMachine: ["TWO WEEKS", "(2012)"],
+  sourceFrog: ["IT'S TRUE.", "A FROG TOLD ME"],
+  toastMachine: ["READY SOON", "(SINCE 2012)"],
 } satisfies Record<string, [string, string]>;
 
 export const BOOK_TITLES = [
-  "GOODNIGHT, LIQUIDITY", "THE LITTLE NODE THAT COULD", "ARE YOU MY VALIDATOR?",
-  "CYPHERPUNKS WRITE CODE (BEDTIME NOW)", "CARD SWAPS (ALSO COINS)", "FORTY PAGES, NO SHOP YET", "TWO HAMSTERS PLAY SHOP", "WHO HAS THE KEYS TO THE BRIDGE?",
-  "WHO DREW ON THE MONEY?", "1,000 GOLD STARS: A MYSTERY", "ONE ALARM CLOCK, FOUR DOORS", "WILL IT RAIN? YES. NO.", "MY FIRST TREASURY BILL",
+  "GOODNIGHT, LEMON", "THE LITTLE TRAIN THAT COULD NOT STOP", "ARE YOU MY DUCK?",
+  "GOOD ROBOTS GO TO BED", "THE DUCK WHO SAID NO", "FORTY PAGES, NO SHOP YET", "TWO HAMSTERS PLAY SHOP", "WHO HAS THE KEYS TO THE BRIDGE?",
+  "WHO DREW ON THE MONEY?", "1,000 GOLD STARS: A MYSTERY", "ONE ALARM CLOCK, FOUR DOORS", "WILL IT RAIN? YES. NO.", "MY FIRST BIG BORING BOOK",
 ] as const;
 
 interface CardText {
@@ -315,45 +315,45 @@ const [KRAFT, BRASS, BLUSH, SKY] = ["#e2c08a", "#c9a24e", "#ffdcd8", "#dcecfb"];
 const CARDS = {
   niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], small: "love, Grandad" },
   fiveEach: { lines: ["FREE.", "FIVE EACH."], small: "hats don't count", paper: SKY },
-  pizza: { lines: ["2 PIZZAS", "10,000 COINS"], small: "is that too low?", paper: KRAFT },
-  dearAll: { lines: ["DEAR ALL.", "THE RULES SAID", "I COULD."], small: "yours, a member" },
-  marbles: { lines: ["ANY MEMBER", "MAY TAKE THEIR", "MARBLES OUT"], small: "ONCE!!", paper: KRAFT },
+  pizza: { lines: ["2 PIZZAS", "10,000 COINS"], small: "with cheese", paper: KRAFT },
+  dearAll: { lines: ["I TOOK IT.", "THE RULES SAID", "I COULD."], small: "yours, a member" },
+  marbles: { lines: ["TAKE YOUR", "MARBLE OUT"], small: "ONCE!!", paper: KRAFT },
   realOne: { lines: ["THE REAL ONE", "IS HERE"], paper: SKY },
-  lemonade: { lines: ["LEMONADE", "CHAIN"], small: "was £1, now £3", paper: "#fff09a" },
-  hodl: { lines: ["HODL"], small: "it's spelled wrong. he KNOWS", paper: BLUSH },
+  lemonade: { lines: ["LEMONADE"], small: "was £1, now £3", paper: "#fff09a" },
+  hodl: { lines: ["DON'T LET GO"], small: "of the duck", paper: BLUSH },
   emptyBox: { lines: ["THIS BOX", "IS EMPTY"], small: "please queue", paper: KRAFT },
   sorryYam: { lines: ["SORRY", "EVERYONE"], small: "it was only meant to be a yam" },
-  moreFish: { lines: ["SAME AS", "OPPOSITE.", "MORE FISH."], paper: SKY },
-  keysMinded: { lines: ["KEYS MINDED,", "FREE."], small: "WITH THANKS", paper: BRASS },
+  moreFish: { lines: ["TODAY: FISH.", "TOMORROW:", "MORE FISH."], paper: SKY },
+  keysMinded: { lines: ["I'LL LOOK AFTER", "YOUR KEYS"], small: "free!", paper: BRASS },
   notTheSame: { lines: ["NOT THE SAME."], small: "(it is quite similar)" },
-  sorryLights: { lines: ["SORRY ABOUT", "THE LIGHTS"], small: "it does show demand", paper: BLUSH },
+  sorryLights: { lines: ["SORRY ABOUT", "THE LIGHTS"], small: "too many of you", paper: BLUSH },
   somebodysUp: { lines: ["SOMEBODY'S UP.", "COME AND SIT."], paper: "#ffd873" },
-  byHand: { lines: ["BY HAND.", "0.67 A DAY"], paper: KRAFT },
-  soon: { lines: ["SOON"], small: "(every page says it)" },
+  byHand: { lines: ["I DID IT", "BY HAND."], small: "it took all day", paper: KRAFT },
+  soon: { lines: ["SOON"], small: "(it said that last year)" },
   fine: { lines: ["EVERYTHING", "IS FINE"], underlined: 1 },
   finer: { lines: ["EVERYTHING", "IS FINE"], underlined: 2 },
   finest: { lines: ["EVERYTHING", "IS FINE"], underlined: 3 },
-  frog: { lines: ["AMOUNT:", "FROG"], small: "paid, with thanks", paper: "#d9efc4" },
+  frog: { lines: ["PRICE:", "ONE FROG"], small: "thank you", paper: "#d9efc4" },
   refunds: { lines: ["ALWAYS OPEN"], small: "refunds: Monday" },
-  steady: { lines: ["STEADY"], small: "(ISH)", paper: KRAFT },
+  steady: { lines: ["STANDS STILL"], small: "(nearly)", paper: KRAFT },
   outLoud: { lines: ["PLEASE DO NOT", "SAY YOUR PLAN", "OUT LOUD"] },
   outLoudTicked: { lines: ["PLEASE DO NOT", "SAY YOUR PLAN", "OUT LOUD"], ticked: true },
   needDoor: { lines: ["I NEED", "A DOOR."] },
-  robbedThroughIt: { lines: ["I WAS ROBBED", "THROUGH IT."] },
-  tapGently: { lines: ["FEAR   GREED"], small: "tap gently. it might be stuck", paper: BRASS },
+  robbedThroughIt: { lines: ["THEY CAME IN", "BY THE DOOR."] },
+  dontLean: { lines: ["PLEASE DON'T LEAN", "ON THE WALL"], small: "it's only blocks", paper: BRASS },
   allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
-  weldIt: { lines: ["WELD IT"], paper: KRAFT },
-  leaveIt: { lines: ["LEAVE IT"], paper: KRAFT },
-  bornIn2009: { lines: ["BORN 2009"], small: "sleeps ten minutes at a time", paper: BLUSH },
-  withADog: { lines: ["LIKE BITCOIN,", "BUT WITH A DOG"], paper: "#ffe7a8" },
-  land: { lines: ["LAND."], small: "bring your own sea", paper: "#d9efc4" },
-  nothingToDo: { lines: ["NOTHING", "TO DO."], small: "nobody needs your words", paper: BLUSH },
-  oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], small: "later somebody made it a law", paper: SKY },
+  shutTheDoor: { lines: ["SHUT", "THE DOOR"], paper: KRAFT },
+  openTheDoor: { lines: ["OPEN", "THE DOOR"], paper: KRAFT },
+  bornIn2009: { lines: ["BORN 2009"], small: "do not wake", paper: BLUSH },
+  withADog: { lines: ["THE SAME COIN,", "WITH A DOG"], paper: "#ffe7a8" },
+  land: { lines: ["LAND."], small: "(not here yet)", paper: "#d9efc4" },
+  nothingToDo: { lines: ["NOTHING", "TO DO."], small: "sit down", paper: BLUSH },
+  oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], paper: SKY },
   nicerBox: { lines: ["SAME COIN.", "NICER BOX."], paper: "#ffe7a8" },
-  perCrumb: { lines: ["ROBOTS:", "PAY PER CRUMB"], paper: SKY },
+  perCrumb: { lines: ["ROBOTS PAY", "BY THE CRUMB"], paper: SKY },
   nearlyAlways: { lines: ["OPEN", "NEARLY ALWAYS"], small: "shut for tea" },
   bringYourWords: { lines: ["NEW LOCKS!", "BRING YOUR WORDS."], crossedOut: "NO. NEVER.", paper: SKY },
-  bitADay: { lines: ["A BIT A DAY"], paper: KRAFT },
+  askTheDuck: { lines: ["ASK THE DUCK"], paper: KRAFT },
 } satisfies Record<string, CardText>;
 
 /** Everything else, by the size of its place in the picture, in units of 128 pixels. */
@@ -516,7 +516,7 @@ function stencil(g: CanvasRenderingContext2D): void {
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.font = `600 250px ${FONTS.sign}`;
-  g.fillText("WAGMI", 384, 136, 740);
+  g.fillText("ME FIRST", 384, 136, 740);
   g.fillStyle = paper;
   for (let x = 60; x < 740; x += 74) g.fillRect(x, 0, 9, 256);
 }

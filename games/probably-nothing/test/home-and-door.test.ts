@@ -3,13 +3,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { chapterById, specFor } from "../shared/chapters.ts";
 import { researchSpec } from "../shared/presets.ts";
 import { Speedometer } from "../shared/speed.ts";
-import type { ReorgEvent } from "../shared/types.ts";
 import { Doorstep } from "../server/doorstep.ts";
-import { inOrder, ToyChain } from "../server/toy-chain.ts";
 import { byWagon } from "../src/cabin/by-wagon.ts";
 import type { IndexerProgress } from "../shared/types.ts";
 import { initCommand, projectToTakeHome } from "../src/data/take-home.ts";
@@ -74,39 +72,12 @@ it("a door answers only at its own address, and only while it is open", async ()
   expect({ statuses, brought }).toEqual({ statuses: [200, 404, 404, 400, 503, 404], brought: [{ id: "1" }] });
 });
 
-describe("the toy chain", () => {
-  afterEach(() => void vi.useRealTimers());
-
-  it("takes back four blocks once, and puts others in their place", () => {
-    vi.useFakeTimers();
-    const chain = new ToyChain();
-    const hashes = () => (chain.answer("eth_getLogs", [{ fromBlock: "0x0", toBlock: "0xff" }]) as { blockHash: string }[]).map(({ blockHash }) => blockHash);
-    chain.beginAddingBlocks();
-    vi.advanceTimersByTime(900 * 9);
-    const before = hashes();
-    vi.advanceTimersByTime(900);
-    const after = hashes();
-    vi.advanceTimersByTime(900 * 50);
-    chain.stop();
-    expect({ before: before.length, kept: after.filter((hash) => before.includes(hash)).length, after: after.length, finalHeight: chain.height }).toEqual({
-      before: 12, kept: 8, after: 13, finalHeight: 17,
-    });
-  });
-
-  it("builds from the bottom, however the bricks arrive", () => {
-    const events: ReorgEvent[] = [];
-    const take = inOrder((event) => events.push(event));
-    for (const [kind, block] of [["brick", 2], ["brick", 1], ["brick", 4], ["topple", 1], ["brick", 3], ["brick", 2], ["brick", 2]] as const) take({ kind, block });
-    expect(events).toEqual([{ kind: "brick", n: 1 }, { kind: "brick", n: 2 }, { kind: "topple", to: 1 }, { kind: "brick", n: 2 }, { kind: "brick", n: 3 }]);
-  });
-});
-
 it("the speedometer forgets what was more than five seconds ago", () => {
   const speedometer = new Speedometer();
   expect([speedometer.read(0, 0), speedometer.read(1000, 100), speedometer.read(6000, 5100), speedometer.read(12_000, 5100)]).toEqual([0, 100, 1000, 0]);
 });
 
-it("the terminal says how long the same blocks take by wagon, except where people lost savings", () => {
+it("the wooden machine says how long the same blocks take by wagon, except where people lost savings", () => {
   const run = (id: string, startBlock: number, endBlock: number, elapsed: number, status: IndexerProgress["status"] = "done") => {
     const chapter = chapterById(id)!;
     return byWagon({ spec: specFor(chapter, chapter.question!.answer), progress: { startBlock, endBlock, elapsed, status } as IndexerProgress });

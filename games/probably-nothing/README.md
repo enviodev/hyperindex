@@ -24,7 +24,7 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | Enter | Skip a line |
 | Arrows or WASD | Aim without a mouse |
 
-Progress is kept in your browser. What anybody says comes up on a card, a little at a time; press it to go on. The terminal in the den has the settings, and can turn that card off. If your system asks for less motion, nothing sways or flickers.
+Progress is kept in your browser. What anybody says comes up on a card, a little at a time; press it to go on. The settings are on the first screen, on the computer in the room (Esc opens them there), and on the wagon's screen while the brake is on: sounds, voices, picture, less movement, blur far things, subtitles. If your system asks for less motion, nothing sways or flickers until you say otherwise.
 
 ## With and without a token
 
@@ -36,7 +36,7 @@ If you already have one, put it in a file called `.env` in this folder, before o
 ENVIO_API_TOKEN=<your token>
 ```
 
-Then push the plug in, on the wall by the desk. While it is in, the levels come from the live chain, the head of the chain is the actual head, the lookup page takes any contract address on six chains, and the indexers you build ask HyperSync. The token stays in the server on your computer. The page never asks for it and never sees it, and neither do the indexers.
+Then push the plug in, on the wall by the desk. While it is in, the levels come from the live chain, the head of the chain is the actual head, the telephone book in the room takes any contract address on Ethereum, and the indexers you build ask HyperSync. The token stays in the server on your computer. The page never asks for it and never sees it, and neither do the indexers.
 
 Everything live goes through one gate in that server (`server/gate.ts`). It asks at most 30 questions a minute, keeps the answers about old blocks in `.cache/`, and makes everybody wait when HyperSync says so. A big indexer, such as the kittens, then takes a few minutes. When the token goes stale, or the chain is silent for 20 seconds, the recording takes over.
 
@@ -60,7 +60,7 @@ docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=testing -e POSTGRES_DB=envio-dev
 
 Adding `?recorded` to the address plays without the server, for one tab.
 
-`?day=2021-05-12` opens on a short ride through eight blocks of that day, from about noon UTC. Any day since 30 July 2015 works, on any host: they are in `public/data/days`, a file a month. A day outside the tape gets the one next to it, and is told so. The terminal has it too, under "Any day at all", until the blanket of days hangs behind the player, after the second ride: every patch on it is one of those days, coloured by how much was in its eight boxes. It is knitted out of `public/data/days/blanket.json`, which `pnpm record:days` writes with the rest, and `node scripts/pack-blanket.ts` from the files that are there. The preview that a messenger shows for such a link doesn't name the day, because it comes from a page that is the same for all of them. The text that is sent along does.
+`?day=2021-05-12` opens on a short ride through eight blocks of that day, from about noon UTC. Any day since 30 July 2015 works, on any host: they are in `public/data/days`, a file a month. A day outside the tape gets the one next to it, and is told so. After the second ride the blanket of days hangs behind the player: every patch on it is one of those days, coloured by how much was in its eight boxes. It is knitted out of `public/data/days/blanket.json`, which `pnpm record:days` writes with the rest, and `node scripts/pack-blanket.ts` from the files that are there. The preview that a messenger shows for such a link doesn't name the day, because it comes from a page that is the same for all of them. The text that is sent along does.
 
 ### Today's box
 
@@ -68,7 +68,7 @@ Adding `?recorded` to the address plays without the server, for one tab.
 
 ## Take an indexer home
 
-What you build on the terminal is an ordinary HyperIndex project in `indexers/<id>`. Copy it out of the game and it is yours:
+What you build on the wooden machine is an ordinary HyperIndex project. Behind its little door, once it has the answer, is a button that downloads it. When the game runs on your own computer, it is also in `indexers/<id>`: copy it out of the game and it is yours:
 
 ```sh
 cp -r indexers/kitties-110 ~/kitties
@@ -89,6 +89,7 @@ ENVIO_API_TOKEN=<your token> pnpm dev
 ## What is made up
 
 - The railway, the year and everyone who talks.
+- The red hall and the green one after it. Nothing fell or rose in those two blocks.
 - Ines, Lucía and the envelopes. No transfer on the chain is theirs.
 
 ## The twelve words
@@ -101,7 +102,7 @@ They are a valid wallet phrase, and everybody who plays has them. **Never send a
 | --- | --- |
 | `shared/` | Used by the page and the server. `chapters.ts` has the chapters, their blocks and their questions. `generate.ts` writes the indexer project a player put together, and refuses anything that isn't one |
 | `server/` | One local process: serves the page, reads blocks from HyperSync (`hypersync.ts`, `level.ts`), looks up contracts (`dyor.ts`), keeps all of that within a budget (`gate.ts`) and runs indexers with the `envio` CLI (`forge.ts`) |
-| `src/` | The page, on three.js: `cabin/` and its terminal, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `desktop/` for the first screen, `machine/` for the wooden indexer on a page by itself, `story/` for every word, `together/` for what can be sent to a friend and where links lead, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
+| `src/` | The page, on three.js: `cabin/` for the room, `collapse/` for the ways it all falls down and the crayon cards, `ride/`, `play/` for hands, jobs and the machines they work, `life/` for the toys that live there, `world/` for what things look like, `toys/` for the forgotten toys and the masks, `desktop/` for the first screen, `machine/` for the wooden indexer on a page by itself, `story/` for every word, `together/` for what can be sent to a friend and where links lead, `engine/` for picture, sound and input, `data/backend.ts` for where the data comes from |
 | `public/` | Models, light, voices, and the recordings in `public/data` |
 | `scripts/` | What fills `public/` |
 
@@ -113,11 +114,17 @@ A level is a range of blocks. `server/level.ts` turns it into halls and the thin
 
 Every ride has one thing in it that doesn't match the rest, with a riddle about it on the wagon: `ODD_ONES` in `src/ride/odd-one.ts` says where it is, `src/story/odd-lines.ts` what is said about it, and `src/cabin/odd-drawings.ts` draws it. All of them happened, and `test/odd-one.test.ts` finds them in the recordings. When a ride is recorded again, that test says which one has to be chosen again. Choose by hand: strangers wrote these.
 
+## Rooms that break the look
+
+Everything here is warm and cosy, but for three halls that aren't, because that is the joke: a market that goes red, the next one that goes green, and an office. `ROOMS` in `src/ride/rooms/index.ts` says where they are, and there won't be a fourth. A room sets `hall.paint.wanted` and `src/world/hall-paint.ts` decides how fast the paint comes and goes, so that nothing flashes. Tags and dates keep their colours (`keepsItsColors`), and so does whoever has nothing to do with it. Red means up in some countries, so arrows, slopes and people say it, too.
+
 ## How it falls down
 
 `src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and somebody pushes a folded crayon note in under its hem. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
 
 The note (`src/collapse/note.ts`) is a part of the page over the picture, not a thing in a room. `note-layout.ts` says where everything on it is in a window of any shape and `note-clock.ts` when it opens and when it can be pressed. `note-drawing.ts` draws it, in a worker (`note-studio.ts`), while everything is still coming down. The picture that is sent to a friend is another one: `shared-picture.ts`, one drawing from edge to edge.
+
+A toy or a mask has the same note, with one fold and a line about who made it: `src/toys/note-about.ts`.
 
 To add a card:
 
@@ -131,20 +138,48 @@ To add a card:
 To let a ride come down:
 
 1. The first go does something small, and somebody says a line. Both lines go into `TEMPTED` in `src/story/collapse-lines.ts`.
-2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the ride's own fall, two or three seconds of it.
+2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the joke of the ending itself, three seconds or so. From `begins` on somebody enormous breaks the rest: an entry in `src/collapse/smash/smashes.ts`, which is only data. All of it is over within 11 seconds.
 3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the note, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
-`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned once it can be made out, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`tunnel.falls` moves the halls themselves, `torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
+`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned once it can be made out, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
+
+`src/ride/brought-down.ts` is where the ride hands over to that somebody, for every card that has an entry. Whatever the machine shows after `begins` comes from `momentAt(since)` and not from adding up: whoever wants no motion is shown four pictures of the same smash. Whatever rides on what came hangs from `partOf("leg").carries`. `http://localhost:5199/src/collapse/gallery.html?smash=cats` plays one with a slider, without the machine.
+
+## Forgotten toys and masks
+
+Toys lie about, one a ride at most and a few in the room. Each is a nod to something real. Nobody speaks about them, nothing counts them, and the game is whole without them. One press takes one: the wagon stops, it can be turned round, has something on its other side and a card, and is kept or put back. Kept ones look out of the toy chest in the room.
+
+- `src/toys/toys.ts` and `masks.ts` have every word, and `isOn: false` takes one out of everything. `where.ts` says where each is. The first screen reads that file to know where a link leads, so no words go into it.
+- `src/ride/lying-toys.ts` puts the toy into its hall, `src/cabin/forgotten-toys.ts` those of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
+- In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first, and the wagon goes on by a press or after a few seconds. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
+- `src/toys/play-with.ts` is a toy in the hand, from being taken until it is gone. While `isBusy` or `isHeld` is true, the place leaves its own hands alone.
+- `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?note=sock` shows its card.
+
+To add one: its id in `where.ts`, its words, its shape in `src/toys/models` or `masks` and in `toy-model.ts`, its feel in `feel.ts`, its drawing in `drawings.ts` or `drawn-masks.ts`, then `pnpm draw:cards` for the picture of its link.
 
 ## The first screen
 
-The page opens on a toy computer that runs Envio OS. It is the television on the desk of the room: press START, and once the room has been drawn the view goes back out of the glass into it.
+The page opens on a toy computer that runs Envio OS. It is the television on the desk of the room: press START, and once the room has been drawn the view goes back out of the glass into it. Envio OS starts the game and has its settings, and nothing else: no jokes and no story. Those belong to the room and the line.
 
-- `src/story/desktop-words.ts` has every word on it, `src/desktop/things.ts` the icons, `src/desktop/layout.ts` where things are in a window of any shape. An icon more is an entry in `PAPERS`, a drawing in `ICONS` and a place in `ICONS_WIDE`.
+- `src/story/desktop-words.ts` has every word on it, `src/desktop/layout.ts` where things are in a window of any shape.
+- `src/desktop/pages.ts` says what is on the settings and where each press goes. The first screen lays real buttons over it, and the televisions in the room and on the wagon look up where a press landed (`src/desktop/page-held-up.ts`). A setting more is a field in `src/settings.ts`, a row there, and a line in `applySettings` in `src/services.ts`.
 - It is one drawing with real buttons over it (`src/desktop/picture.ts`), 4 to 3 like the glass and larger than the window. `src/cabin/out-of-glass.ts` starts the eye where the glass is as large as that, and both take the size from `SEEN`.
 - Each block of the button goes to its wagon when one of the `STEPS` has happened, and `src/game.ts` says when with `desktop.reached`. Never let it say anything that hasn't happened.
 - It loads before anybody has asked for the game. Import nothing there that brings three.js or `src/story/script.ts`.
 - Links to a day, a card, a ride or today's box open on the same screen, with a thing beside the button and words of their own: `entranceFrom` in `src/together/front-door.ts`.
+
+## The first minute
+
+Somebody who has never been in the room is offered the biscuit tin before the telephone rings (`offerTin` in `src/story/tin-first.ts`). It glows, the radio on top of it says not to move it, and the second go brings everything down: the first card. The telephone rings 8 seconds after their last go at the tin, 2 seconds after they touch anything else, or once they are back from the fall. Until it is picked up, the tin can still be pulled. Whoever has a card, has ridden, or comes by a link isn't offered it.
+
+## Things in the room
+
+Whatever can be done between two rides is a thing to touch:
+
+- The wooden machine answers the story's question, and today's.
+- The exercise book has a page for each ride, with a ticket for riding it again.
+- The blanket has every day, and the telephone book beside the telephone has every contract: nine to pick from, or any address.
+- Four things only do something silly (`src/cabin/room-surprises.ts`): a mouse asleep in the top drawer, a yellow button, a small fridge with a penguin in it, and a calendar. They say nothing, nobody needs them, and with less movement they only show how it ends. One more is a class there with a `pose` for every moment, and a place in `src/cabin/cabin.ts`.
 
 ## How it is drawn
 
@@ -161,7 +196,7 @@ Only after changing something. The results are committed.
 | --- | --- | --- |
 | `pnpm record:levels [chapter...]` | A chapter's blocks or `server/level.ts` changed | A token |
 | `pnpm record:indexers [id...]` | A question changed. `dyor` records the listed contracts that have no recording yet | A token and Postgres |
-| `pnpm record:pieces [piece...]` | A piece in `shared/pieces.ts` changed. `reorg` is the toy chain, `new-choirs` the new look-ups | A token and Postgres |
+| `pnpm record:pieces [piece...]` | A piece in `shared/pieces.ts` changed. `new-choirs` is only the new look-ups | A token and Postgres |
 | `pnpm record:tapes [id...]` | One of the small indexers changed | A token and Postgres |
 | `pnpm record:days` | Days have passed since the last time. It only asks for the ones that `.cache/days` hasn't got, slowly: all of them take two hours. `--pack` writes the files again without asking. Keep a copy of `.cache/days`: it isn't in git, and `public/data/days` can only be made again from all of it | A token |
 | `pnpm record:dolls` | Never, probably | A token |

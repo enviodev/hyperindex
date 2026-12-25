@@ -1,92 +1,73 @@
 import * as THREE from "three";
-import { SoftBody, type Where } from "../soft-body.ts";
-import { blink, breathe, hold, INK, SoftToy, writing } from "../soft-toy.ts";
+import { roundedShape } from "../../world/workshop.ts";
+import type { Where } from "../soft-body.ts";
+import { hold, SoftToy, SUNLIT, writing } from "../soft-toy.ts";
 import type { MakeToy } from "../toy-model.ts";
 
-const TAPES = ["#d9974f", "#e8ac62", "#c98440", "#f0bb74"];
-const PAPER = "#fff3d2";
-const RED = "#cf3a2c";
-const MIDDLE: Where = [0, 0.077, 0];
+const [SILVER, LID, DARK, BIN, NOTE] = [SUNLIT.silver, new THREE.Color(0.66, 0.8, 1.08), SUNLIT.steel, "#57995a", "#ffd84a"] as const;
+/** Its middle in the bin. As wide, high and deep as a real one, and a bit deeper. */
+const AT: Where = [0, 0.122, 0];
+const [WIDE, HIGH, DEEP] = [0.122, 0.172, 0.034];
 
 export const make: MakeToy = (_, isStill) => {
-  const toy = new SoftToy("felt");
-  const size: Where = [0.078, 0.068, 0.066];
-  const box = new SoftBody([{ at: MIDDLE, size, boxy: 0.14 }], 0.0185, TAPES[0]!);
-  toy.on("ball", [0, 0, 0]).body(box);
-  // Tape, and then more tape. Each piece lies on the last one.
-  const [along, out] = [new THREE.Vector3(), new THREE.Vector3()];
-  const tape = (axis: Where, off: number, wide: number, color: string, over: number, from = 0, to = 1) => {
-    const [normal, side] = [new THREE.Vector3(...axis).normalize(), new THREE.Vector3()];
-    side.crossVectors(normal, Math.abs(normal.y) > 0.8 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0)).normalize();
-    const up = new THREE.Vector3().crossVectors(side, normal);
-    const [positions, normals, index, uv] = [[] as number[], [] as number[], [] as number[], [] as number[]];
-    const count = 26;
-    for (let i = 0; i <= count; i++) {
-      const angle = (from + (to - from) * (i / count)) * Math.PI * 2;
-      out.copy(side).multiplyScalar(Math.cos(angle)).addScaledVector(up, Math.sin(angle));
-      for (const edge of [-1, 1]) {
-        const way = along.copy(out).multiplyScalar(0.08).addScaledVector(normal, off + edge * wide / 2).normalize().toArray() as unknown as Where;
-        const spot = box.touch(MIDDLE, way);
-        positions.push(...spot.at.addScaledVector(spot.out, over).toArray());
-        normals.push(...spot.out.toArray());
-        uv.push(i, edge);
-      }
-      if (i < count) index.push(i * 2, i * 2 + 1, i * 2 + 2, i * 2 + 1, i * 2 + 3, i * 2 + 2);
-    }
-    toy.add(new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)).setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3)).setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2)).setIndex(index), color);
-  };
-  for (const [i, [axis, off, wide]] of ([[[1, 0.25, 0.1], 0.03, 0.036], [[0.2, 1, -0.3], 0.038, 0.034], [[1, -0.9, 0.2], -0.034, 0.036], [[0.9, 1, 0.3], 0.035, 0.034], [[-0.2, 1, 0.35], -0.041, 0.034], [[1, 0.1, 0.1], -0.058, 0.032]] as const).entries()) tape(axis, off, wide, TAPES[(i + 1) % 4]!, 0.0016 + i * 0.0011);
-  // An end that has come loose. It always does.
-  toy.on("end", [0.05, 0.128, 0.03], "ball").strand([[0.04, 0.128, 0.03], [0.056, 0.14, 0.031], [0.071, 0.139, 0.029], [0.074, 0.127, 0.028], [0.065, 0.123, 0.028]], (t) => 0.0068 - t * 0.0015, TAPES[3]!, { segments: 9, sides: 4 });
-
-  // Out of a gap in it somebody looks.
-  toy.on("ball");
-  const gap = box.touch([0, 0.074, 0]);
-  toy.stick(new THREE.SphereGeometry(1, 16, 6, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(Math.PI / 2).scale(0.0415, 0.0175, 0.0098), "#4a3148", gap, { sunk: 0.001 });
-  const inside = { at: gap.at.clone().add(new THREE.Vector3(0, 0, 0.0085)), out: gap.out };
-  toy.on("eyes", inside.at.toArray(), "ball");
-  for (const side of [-1, 1]) {
-    const spot = { at: inside.at.clone().add(new THREE.Vector3(side * 0.0185, 0, -0.0008)), out: inside.out };
-    toy.stick(new THREE.SphereGeometry(0.0125, 12, 8).scale(1, 1.05, 0.36), "#fffaf0", spot, { stuff: "gloss" });
-    toy.eye({ at: spot.at.clone().add(new THREE.Vector3(-side * 0.0015, 0, 0.0035)), out: spot.out }, 0.0082, { tall: 1.1 });
+  const toy = new SoftToy("matt");
+  toy.on("bin", [0, 0, 0]).lathe([[0, 0], [0.058, 0], [0.063, 0.004], [0.075, 0.062], [0.081, 0.064], [0.082, 0.071], [0.077, 0.074], [0.0715, 0.071], [0.06, 0.01], [0, 0.009]], BIN, [0, 0, 0], { around: 40 });
+  // What else is thrown away: a banana skin and a ball of paper.
+  const [px, py, pz]: Where = [0.066, 0.086, 0.034];
+  for (const angle of [-1.5, -0.2, 1.1, 2.6]) {
+    const to = (far: number, down: number): Where => [px + Math.sin(angle) * far, py - down, pz + Math.cos(angle) * far];
+    toy.strand([[px, py + 0.006, pz], to(0.013, 0.001), to(0.024, 0.012), to(0.03, 0.03)], (along) => 0.0085 * (1 - along * 0.6), "#ffd84a", { segments: 6, sides: 7 });
   }
+  toy.strand([[px, py + 0.004, pz], [px + 0.004, py + 0.024, pz]], 0.0045, "#8a6a3a", { segments: 1, sides: 7 });
+  toy.add(new THREE.IcosahedronGeometry(0.0185, 1), SUNLIT.white, [-0.06, 0.079, 0.028]);
 
-  const sheet = (lines: readonly string[]) => writing(lines, RED, PAPER);
-  const label = (wide: number, high: number, dots: readonly [number, number], lines: readonly string[], through: Where, from: Where, lean: number) => {
-    const spot = box.touch(through, from);
-    const at = spot.at.addScaledVector(new THREE.Vector3(...from), 0.0102);
-    toy.print([wide, high], dots, sheet(lines), at.toArray(), { turn: Math.atan2(from[0], from[2]), tilt: from[1] ? -from[1] * Math.PI / 2 : 0, lean, round: 0.105, isBall: true });
-  };
-  toy.on("ball");
-  const warning = ["DO NOT", "throw away"];
-  label(0.072, 0.034, [152, 72], warning, [0, 0.114, 0], [0, 0, 1], 0.07);
-  label(0.07, 0.046, [104, 68], warning, [0, 0.082, 0], [0, 0, -1], -0.08);
-  label(0.06, 0.044, [104, 76], warning, [0, 0.08, 0], [1, 0, 0], 0.06);
-  label(0.06, 0.044, [104, 76], warning, [0, 0.08, 0], [-1, 0, 0], -0.1);
-  label(0.068, 0.05, [104, 84], warning, [0, 0.1, 0], [0, 1, 0], 0);
-  toy.print([0.076, 0.052], [152, 104], writing(["there's another", "at Grandma's"], "#fff3d2", "#6a4560"), [0, box.touch(MIDDLE, [0, -1, 0]).at.y - 0.0125, 0], { tilt: Math.PI / 2, round: 0.11, isBall: true });
+  toy.on("disk", AT);
+  const [x, y, z] = AT;
+  const front = z + DEEP / 2;
+  toy.slab(roundedShape(WIDE, HIGH, 0.01), DEEP, SILVER, AT, { round: 0.004, curves: 6 }).slab(roundedShape(WIDE - 0.012, HIGH - 0.012, 0.012), 0.004, LID, [x, y, front + 0.001], { round: 0.0015, curves: 6 });
+  // Under the lid a round plate turns, and a small arm: that is the shape everybody knows.
+  toy.lathe([[0, 0], [0.05, 0], [0.0495, 0.003], [0.047, 0.0045], [0, 0.0045]], SILVER, [x, y + 0.026, front + 0.0025], { tilt: Math.PI / 2, around: 40 });
+  toy.lathe([[0, 0], [0.0125, 0], [0.012, 0.003], [0, 0.0035]], DARK, [x, y + 0.026, front + 0.0065], { tilt: Math.PI / 2, around: 20 });
+  toy.lathe([[0, 0], [0.024, 0], [0.0235, 0.003], [0.021, 0.0045], [0, 0.0045]], SILVER, [x + 0.028, y - 0.044, front + 0.0025], { tilt: Math.PI / 2, around: 26 });
+  for (const side of [-1, 1]) for (const up of [-0.076, 0.002, 0.076]) toy.lathe([[0, 0], [0.0045, 0], [0.004, 0.0018], [0, 0.002]], DARK, [x + side * 0.0525, y + up + (up === 0.002 ? -0.03 : 0), front + 0.003], { tilt: Math.PI / 2, around: 10 });
+  toy.slab(roundedShape(0.072, 0.03, 0.003), 0.002, SUNLIT.white, [x, y + 0.057, front + 0.0078], { round: 0.0006, curves: 3 }).lathe([[0, 0], [0.0125, 0], [0.012, 0.002], [0, 0.0022]], "#f7931a", [x - 0.02, y + 0.057, front + 0.0088], { tilt: Math.PI / 2, around: 24 });
+  toy.print([0.02, 0.02], [40, 40], bitcoin, [x - 0.02, y + 0.057, front + 0.0114]);
+  for (const [i, long] of [0.03, 0.022, 0.026].entries()) toy.add(new THREE.BoxGeometry(long, 0.0028, 0.001), DARK, [x - 0.002 + long / 2, y + 0.064 - i * 0.0072, front + 0.0091]);
+  toy.print([0.083, 0.043], [250, 106], writing(["do not", "throw away"], "#33271d", NOTE), [x - 0.01, y - 0.021, front + 0.0092], { lean: 0.07 });
+  toy.print([0.092, 0.05], [230, 108], writing(["Copy:", "at Grandma's"], "#33271d", NOTE), [x, y + 0.03, z - DEEP / 2 - 0.0006], { turn: Math.PI, lean: 0.06 });
 
-  // Its song, which gets out all the same.
-  for (const [i, [x, color]] of ([[-0.036, "#e2453b"], [0.034, "#2f8fbf"], [0.002, "#49a35e"]] as const).entries()) {
-    const at: Where = [x, 0.128, 0.018];
-    toy.on(`note ${i}`, at).ball([0.0078, 0.006, 0.0045], color, at, { lean: 0.35, around: 8 }).strand([[x + 0.0062, 0.129, 0.018], [x + 0.0062, 0.152, 0.018], [x + 0.015, 0.145, 0.018]], 0.0019, color, { segments: 4, sides: 4 });
-  }
-  toy.on("ball").add(new THREE.TorusGeometry(0.0055, 0.0013, 4, 7, Math.PI * 0.8).rotateZ(Math.PI * 1.1), INK, [0, gap.at.y - 0.0205, gap.at.z + 0.008]);
-
-  return toy.finish((joint, { life, trick }) => {
-    const sings = hold(trick, 0, 4, 0.3);
-    const beat = Math.sin(trick * Math.PI * 2 * 0.9);
-    joint("ball").rotation.z = beat * 0.075 * sings;
-    joint("ball").scale.set(1 + breathe(life, 0.005) + sings * 0.02 * Math.abs(beat), 1 + breathe(life, 0.007) - sings * 0.035 * Math.abs(beat), 1 + breathe(life, 0.005));
-    joint("eyes").position.x += breathe(life, 0.0018, 6.4) * (1 - sings);
-    joint("eyes").scale.y = Math.min(blink(life, 5), 1 - 0.8 * hold(trick, 0.4, 3.6));
-    joint("end").rotation.z = breathe(life, 0.12, 2.9) + beat * 0.25 * sings;
-    for (let i = 0; i < 3; i++) {
-      const gone = Math.min(1, Math.max(0, (trick - 0.25 - i * 0.75) / 1.9));
-      const note = joint(`note ${i}`);
-      note.scale.setScalar(Math.max(0.001, Math.sin(Math.PI * gone) ** 0.5 * 1.25));
-      note.position.add(new THREE.Vector3(Math.sin(gone * 5 + i * 2) * 0.012, gone * 0.062, 0));
-      note.rotation.z = Math.sin(gone * 6 + i) * 0.25;
-    }
-  }, { seconds: 4.2, still: 1.55, isStill });
+  return toy.finish((joint, { trick }) => {
+    const disk = joint("disk");
+    const out = hold(trick, 0.05, 2.9, 0.45);
+    disk.position.y += 0.085 * out;
+    disk.rotation.set(-0.1 * (1 - out), Math.PI * hold(trick, 0.55, 2.5, 0.45), 0.08 * (1 - out), "YXZ");
+    disk.rotation.z += 0.1 * Math.sin(trick * 40) * hold(trick, 0.35, 0.6, 0.08);
+  }, { seconds: 2.95, still: 1.5, isStill });
 };
+
+/** The two-stroke B that stands for one. */
+function bitcoin(context: CanvasRenderingContext2D, width: number, height: number): void {
+  context.translate(width / 2, height / 2);
+  context.rotate(0.22);
+  context.strokeStyle = "#ffffff";
+  context.lineWidth = width * 0.11;
+  const line = (...points: [number, number][]) => {
+    context.beginPath();
+    for (const [x, y] of points) context.lineTo(x * width, y * height);
+    context.stroke();
+  };
+  line([-0.12, -0.27], [-0.12, 0.27]);
+  context.beginPath();
+  context.moveTo(-0.2 * width, -0.27 * height);
+  context.lineTo(0.04 * width, -0.27 * height);
+  context.arc(0.04 * width, -0.135 * height, 0.135 * height, -Math.PI / 2, Math.PI / 2);
+  context.lineTo(-0.12 * width, 0);
+  context.moveTo(0.05 * width, 0);
+  context.arc(0.06 * width, 0.135 * height, 0.135 * height, -Math.PI / 2, Math.PI / 2);
+  context.lineTo(-0.2 * width, 0.27 * height);
+  context.stroke();
+  for (const x of [-0.05, 0.06]) {
+    line([x, -0.4], [x, -0.27]);
+    line([x, 0.27], [x, 0.4]);
+  }
+}

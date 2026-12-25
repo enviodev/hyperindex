@@ -1,6 +1,8 @@
 import * as THREE from "three";
+import { paced } from "../../collapse/smash/pace.ts";
+import { SMASHES } from "../../collapse/smash/smashes.ts";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
-import { posed, Troupe, WOODS } from "../../life/bodies.ts";
+import { HEAD_TALL, NECK, posed, Troupe, WOODS } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { board, cord, cutOut, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
@@ -28,24 +30,45 @@ const size = (text: string): Notice => ({ lines: [{ text, size: 118 }], width: 0
 const LETTERS = [size("SIZE S"), size("SIZE M"), size("SIZE XXXXL")] as const;
 
 /** Seconds from the second go on. It swells, and then for a moment nothing happens at all. */
-const WHEN = { swollen: 0.75, meows: 1.05, bursts: 1.45, poured: 2.6, lifts: 1.95, lifted: 2.95, looks: 3.2, last: 3.35, over: 4.3 } as const;
-const LIFT = 1.7;
-/** Metres in front of the wagon at which the hill of cats begins. */
-const HILL = { from: 1.95, rows: 11, deep: 0.44, across: 0.42, up: 0.3, wide: 2.95 };
+const WHEN = { swollen: 0.75, meows: 1.05, bursts: 1.45, poured: 2.6 } as const;
+/** What they hear, and what comes of it: they look up, twice, and are thrown up with everything else. */
+const HEARS = { thud: 3.2, louder: 4.2, stomp: 5.4, lands: 6.9, toe: 7.55, goes: 8.8, turnsIn: 0.25 } as const;
+/** Two hills of cats, up both walls like people at a show. What is left free in the middle looks as if somebody had kept it for a foot. */
+const HILL = { from: 2.1, rows: 16, deep: 0.5, aisle: [-1.4, 1.75], across: 0.42, columns: 5, up: 0.36, wall: 3.05 } as const;
+/** Metres that they land further out, for each metre up the hill that they sat. */
+const SPREADS = 1.5;
+/** They go up as high as this, and the nearest to the foot first. */
+const POPCORN = { high: [0.9, 2.1], spreads: 15 } as const;
+const FOOT_AT = new THREE.Vector3(0.2, 0, -6.3);
 const CAT = 2;
 
-function hillOfCats(mouth: THREE.Vector3): Drop[] {
+/** One of the hill, and what the stomp does to it. */
+interface Seated extends Drop {
+  lands: THREE.Vector3;
+  high: number;
+  /** Seconds until it knows about anything. */
+  late: number;
+  flips: number;
+}
+function hillOfCats(mouth: THREE.Vector3): Seated[] {
   const random = new Random("room for every cat");
-  const drops: Drop[] = [];
+  const seats: Seated[] = [];
   for (let row = 0; row < HILL.rows; row++) {
-    const half = HILL.wide - Math.max(0, row - 5) * 0.1;
-    for (let x = -half + (row % 2) * 0.21; x <= half; x += HILL.across) {
-      const to = new THREE.Vector3(x + random.range(-0.06, 0.06), 0.08 + row * HILL.up + random.range(-0.05, 0.08), -(HILL.from + row * HILL.deep) + random.range(-0.06, 0.06));
-      const leaves = (row / HILL.rows) * 0.75 + random.range(0, 0.3);
-      drops.push({ from: mouth, to, turn: { tilt: 0, turn: random.range(-2.6, 2.6), lean: random.range(-0.16, 0.16) }, leaves, seconds: random.range(0.42, 0.62), hop: random.range(0.5, 1), size: CAT * random.range(0.86, 1.12), color: random.pick(COATS) });
+    for (const [i, edge] of HILL.aisle.entries()) {
+      const side = i ? 1 : -1;
+      for (let column = 0; column < HILL.columns; column++) {
+        const x = edge + side * (column * HILL.across + (row % 2) * 0.16);
+        if (Math.abs(x) > HILL.wall) continue;
+        const to = new THREE.Vector3(x + random.range(-0.06, 0.06), 0.08 + column * HILL.up + random.range(-0.04, 0.08), -(HILL.from + row * HILL.deep) + random.range(-0.08, 0.08));
+        const lands = new THREE.Vector3(to.x + side * column * HILL.across * SPREADS * random.range(0.7, 1.1), 0.08, to.z + random.range(-0.5, 0.2));
+        seats.push({
+          from: mouth, to, turn: { tilt: 0, turn: random.range(-2.6, 2.6), lean: random.range(-0.1, 0.1) }, leaves: (row / HILL.rows) * 0.6 + column * 0.1 + random.range(0, 0.3), seconds: random.range(0.42, 0.62), hop: random.range(0.5, 1),
+          size: CAT * random.range(0.86, 1.12), color: random.pick(COATS), lands, high: random.range(...POPCORN.high), late: random.range(0, 0.22), flips: random.pick([0, 0, 1, -1]),
+        });
+      }
     }
   }
-  return drops;
+  return seats;
 }
 
 /** A box with three cats in it, and a handle that makes it bigger. */
@@ -53,6 +76,9 @@ export class CatBox extends Machine {
   goes = 0;
   since: number | null = null;
   isOpen = false;
+  momentAt = (since: number): number => since;
+  /** Everything but the cats that have come out of it. It falls over with the rest. */
+  private readonly stall = new THREE.Group();
   private readonly boxes: Crowd;
   private readonly cats: Crowd;
   private readonly troupe: Troupe;
@@ -61,8 +87,6 @@ export class CatBox extends Machine {
   private readonly isStill: boolean;
   private readonly mouth = new THREE.Vector3();
   private readonly drops = hillOfCats(this.mouth);
-  /** It wasn't in a hurry. There is still room on the wagon's television, next to the duck. */
-  private readonly last: Drop = { from: new THREE.Vector3(-0.06, 2.9, -0.87), to: new THREE.Vector3(-0.06, 1.15, -0.87), turn: { tilt: 0, turn: 0.1, lean: 0 }, leaves: 0, seconds: 0.5, hop: 0, size: 0.78, color: COATS[0]! };
   private frame = new THREE.Matrix4();
   private time = 0;
   /** Seconds since the last go. */
@@ -79,8 +103,9 @@ export class CatBox extends Machine {
     [this.isStill, this.troupe] = [isStill, troupe];
     this.boxes = crowdOf(box, 1 + CARRIERS.length);
     this.cats = crowdOf(cat, this.drops.length + 32);
-    this.group.add(stand, this.boxes.group, this.cats.group, troupe.group, this.notices.group);
+    this.stall.add(stand, this.boxes.group, troupe.group, this.notices.group);
     this.knob = this.moving(knob, LEVER.x, LEVER.up, LEVER.z);
+    this.group.add(this.stall, this.cats.group);
     this.grips.push({
       id: "bigger", on: this.group, object: this.knob, radius: 0.16, enabled: false, verb: "pull", springsBack: true,
       path: (t) => new THREE.Vector3(LEVER.x, LEVER.up + (LEVER.down - LEVER.up) * t, LEVER.z),
@@ -100,19 +125,8 @@ export class CatBox extends Machine {
     this.frame = besideTheWagon(this.group, z);
     this.mouth.set(BOX.x, BOX.y + 0.4, BOX.z).applyMatrix4(this.frame.clone().invert());
   }
-  get isOver(): boolean {
-    return this.since !== null && this.since >= WHEN.over;
-  }
   get hasBurst(): boolean {
     return this.since !== null && this.since >= WHEN.bursts;
-  }
-  /** Metres that the cats have pushed the blanket up. */
-  get lifted(): number {
-    if (this.since === null || this.since < WHEN.lifts) return 0;
-    const t = clamp((this.since - WHEN.lifts) / (WHEN.lifted - WHEN.lifts), 0, 1);
-    // In three shoves.
-    const shoves = this.isStill ? 0 : Math.sin(t * Math.PI * 6) * 0.035;
-    return LIFT * (smoothstep(0, 1, t) + shoves);
   }
 
   override update(dt: number): void {
@@ -135,11 +149,6 @@ export class CatBox extends Machine {
     }
     for (const [i, moment] of [1.65, 1.9, 2.1, 2.35, 2.6].entries()) if (at(moment)) sounds.impact(3, 3, "felt", i % 2 ? 0.4 : -0.4);
     if (at(1.8) || at(2.45)) sounds.meow();
-    if (at(WHEN.lifts)) sounds.creak(0.9);
-    if (at(WHEN.last + this.last.seconds)) {
-      sounds.squeak(1.5);
-      sounds.meow();
-    }
   }
   /** Of the box, and with it of every copy. */
   private get grown(): number {
@@ -168,12 +177,38 @@ export class CatBox extends Machine {
     this.drawBox(posed(new THREE.Matrix4(), BOX.x, BOX.y, BOX.z), grown, flat, true);
     for (const [i, carrier] of CARRIERS.entries()) this.drawCarrier(i, carrier, grown, flat);
     if (this.hasBurst) {
-      const looks = smoothstep(WHEN.looks, WHEN.looks + 0.22, since!);
-      // All of them, at the same moment, at whoever pulled the handle.
-      pour(cats, this.drops, since! - WHEN.bursts, this.frame, this.isStill, ({ to, turn }) => turn.turn + (Math.atan2(-to.x, 0.55 - to.z) - turn.turn) * looks);
-      pour(cats, [this.last], since! - WHEN.last, this.frame, this.isStill);
+      const moment = this.momentAt(since!);
+      if (moment < HEARS.thud) pour(cats, this.drops, since! - WHEN.bursts, this.frame, this.isStill);
+      else for (const cat of this.drops) this.watch(cat, moment);
+      this.fallOver(moment);
     }
     for (const crowd of [boxes, cats, troupe, notices]) crowd.end();
+  }
+  /** They all look at the same thing, each a little later than the next. */
+  private watch({ to, lands, turn, high, late, flips, size, color }: Seated, moment: number): void {
+    const heard = (at: number, seconds: number = HEARS.turnsIn) => smoothstep(at + late, at + late + seconds, moment);
+    const distance = Math.hypot(to.x - FOOT_AT.x, to.z - FOOT_AT.z);
+    const leaves = HEARS.stomp + distance / POPCORN.spreads;
+    // It hangs in the air exactly as long as what the halls were made of.
+    const age = paced(moment, HITS) - paced(leaves, HITS);
+    const up = Math.sqrt((2 * high) / GRAVITY);
+    const seconds = up + Math.sqrt((2 * (to.y + high - lands.y)) / GRAVITY);
+    const t = clamp(age / seconds, 0, 1);
+    const flown = Math.min(Math.max(age, 0), seconds);
+    seat.lerpVectors(to, lands, t).y = to.y + GRAVITY * up * flown - (GRAVITY / 2) * flown * flown;
+    const landed = clamp((age - seconds) / 0.3, 0, 1);
+    const flat = Math.sin(landed * Math.PI) * 0.3 * (1 - landed);
+    const starts = moment < HEARS.stomp ? Math.sin(clamp((moment - HEARS.louder - late) / 0.3, 0, 1) * Math.PI) * 0.12 : 0;
+    // First up at the roof, all of them. Then at the toe, and after the leg when it goes.
+    const away = Math.atan2(FOOT_AT.x - seat.x, FOOT_AT.z - seat.z);
+    const turns = turn.turn + shortest(away - turn.turn) * heard(HEARS.thud);
+    const looksUp = heard(HEARS.thud) * (0.28 + 0.2 * heard(HEARS.louder)) * (1 - heard(HEARS.stomp, 0.1)) + 0.5 * heard(HEARS.goes, 0.7);
+    this.cats.add(this.matrix.multiplyMatrices(this.frame, posed(new THREE.Matrix4(), seat.x, seat.y + starts, seat.z, { tilt: -looksUp + flips * t * Math.PI * 2, lean: turn.lean * (1 - t), turn: turns, size: [size * (1 + flat * 0.6), size * (1 - flat), size * (1 + flat * 0.6)] })), color);
+  }
+  private fallOver(moment: number): void {
+    const t = clamp((paced(moment, HITS) - HEARS.stomp - 0.1) / 0.7, 0, 1);
+    this.stall.rotation.x = -(Math.PI / 2 - 0.06) * t ** 2.4;
+    this.knob.visible = t === 0;
   }
   private drawBox(at: THREE.Matrix4, grown: number, flat: number, isTheBox: boolean): void {
     this.boxes.add(at.clone().multiply(posed(this.matrix, 0, 0, 0, { size: [grown * (1 + flat * 0.12), grown * (1 - flat * 0.92), grown * (1 + flat * 0.12)] })), this.color.set("#fff"));
@@ -195,9 +230,9 @@ export class CatBox extends Machine {
     const sways = this.isStill ? 0 : Math.sin(this.time * 1.6 + i * 2) * 0.03 * grown;
     const root = posed(new THREE.Matrix4(), x, 0, z, { lean: sways, turn: -0.1, size: [CARRIER * (1 + sinks * 0.4), CARRIER * (1 - sinks), CARRIER * (1 + sinks * 0.4)] });
     troupe.add("body", root, this.color.set(color));
-    const head = root.multiply(posed(this.matrix, 0, 0.68, 0));
+    const head = root.multiply(posed(this.matrix, 0, NECK, 0));
     troupe.add("head", head, this.color.set(WOODS[(i + 1) % WOODS.length]!));
-    const top = new THREE.Vector3(0, 0.33, 0).applyMatrix4(head);
+    const top = new THREE.Vector3(0, HEAD_TALL - 0.025, 0).applyMatrix4(head);
     this.drawBox(posed(new THREE.Matrix4(), top.x, top.y, top.z, { lean: sways * 1.5, size: COPY }), grown, flat, false);
   }
   override dispose(): void {
@@ -205,6 +240,11 @@ export class CatBox extends Machine {
     super.dispose();
   }
 }
+
+const GRAVITY = 9.82;
+const HITS = SMASHES.cats!.hits;
+const seat = new THREE.Vector3();
+const shortest = (angle: number): number => Math.atan2(Math.sin(angle), Math.cos(angle));
 
 async function standShape(): Promise<THREE.Group> {
   const bench = new Workbench("room for every cat");
@@ -234,16 +274,16 @@ function boxShape(): Promise<THREE.Group> {
   }
   return bench.add("card", put(board(width * 0.96, 0.13, 0.014, 0.004), 0, height - 0.03, deep / 2 + 0.045, { tilt: -0.6 })).glue();
 }
-/** A quarter of a metre tall, sits on y = 0, and faces +z. White wherever it takes the colour of its coat. */
-function catShape(): Promise<THREE.Group> {
+/** A quarter of a metre tall, sits on y = 0, and faces +z. Nearly white where a crowd gives each a coat of its own. */
+export function catShape(coat = "#e6e0dc"): Promise<THREE.Group> {
   const bench = new Workbench("one of very many cats");
   const ball = (radius: number, x: number, y: number, z: number, [wide, high, deep] = [1, 1, 1], round = 12) => put(plain(new THREE.SphereGeometry(radius, round, Math.round(round * 0.7)).scale(wide!, high!, deep!)), x, y, z);
-  bench.add("paint", ball(0.074, 0, 0.066, 0, [0.95, 1.05, 0.95]), "#e6e0dc", 0).add("paint", ball(0.074, 0, 0.165, 0.008, [1.1, 0.9, 0.92], 14), "#e6e0dc", 0);
+  bench.add("paint", ball(0.074, 0, 0.066, 0, [0.95, 1.05, 0.95]), coat, 0).add("paint", ball(0.074, 0, 0.165, 0.008, [1.1, 0.9, 0.92], 14), coat, 0);
   bench.add("paint", ball(0.046, 0, 0.066, 0.036, [0.9, 1.15, 0.8]), "#ffffff", 0);
   for (const side of [-1, 1]) {
-    bench.add("paint", put(plain(new THREE.ConeGeometry(0.03, 0.062, 7)), side * 0.047, 0.24, 0.002, { lean: -side * 0.24 }), "#e6e0dc", 0);
+    bench.add("paint", put(plain(new THREE.ConeGeometry(0.03, 0.062, 7)), side * 0.047, 0.24, 0.002, { lean: -side * 0.24 }), coat, 0);
     bench.add("paint", ball(0.02, side * 0.03, 0.013, 0.062, [1, 0.75, 1.3], 8), "#ffffff", 0).add("paint", ball(0.021, side * 0.015, 0.148, 0.066, [1, 0.8, 0.7], 8), "#ffffff", 0);
     bench.add("gloss", ball(0.0135, side * 0.03, 0.178, 0.067, [1, 1.35, 0.6], 8), "#17120f");
   }
-  return bench.add("gloss", ball(0.01, 0, 0.162, 0.08, [1.2, 0.8, 0.8], 7), "#a3303f").add("paint", cord([[0.03, 0.015, -0.055], [0.085, 0.02, -0.035], [0.1, 0.055, 0.0], [0.088, 0.09, 0.012]], 0.0135, 8), "#e6e0dc", 0).glue();
+  return bench.add("gloss", ball(0.01, 0, 0.162, 0.08, [1.2, 0.8, 0.8], 7), "#a3303f").add("paint", cord([[0.03, 0.015, -0.055], [0.085, 0.02, -0.035], [0.1, 0.055, 0.0], [0.088, 0.09, 0.012]], 0.0135, 8), coat, 0).glue();
 }

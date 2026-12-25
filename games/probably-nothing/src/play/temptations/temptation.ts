@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { CardId } from "../../collapse/cards.ts";
 import { approach, clamp, smoothstep } from "../../engine/math.ts";
+import { BroughtDown } from "../../ride/brought-down.ts";
 import type { Ride } from "../../ride/ride.ts";
 import type { Line } from "../../story/script.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
@@ -12,10 +13,12 @@ export interface Tempting extends Machine {
   readonly goes: number;
   /** Seconds since the second time. Null: not yet. */
   readonly since: number | null;
-  /** There is nothing left to see but the cloth. */
-  readonly isOver: boolean;
+  /** There is nothing left to see but the cloth. Only for an ending without an entry in `smashes.ts`. */
+  readonly isOver?: boolean;
   /** Whether it may be done now. */
   isOpen: boolean;
+  /** The second to show for a second gone by, once somebody else sets the pace. */
+  momentAt?: (since: number) => number;
 }
 interface Stands {
   hall: number;
@@ -51,6 +54,8 @@ const BRAKE = "temptation";
 export abstract class Temptation {
   protected readonly ride: Ride;
   protected readonly machine: Tempting;
+  /** Who breaks it. Null: the ending falls by itself. */
+  protected broughtDown: BroughtDown | null = null;
   /** Where it stands, in line space. */
   protected readonly at: THREE.Vector3;
   private readonly card: CardId;
@@ -79,7 +84,13 @@ export abstract class Temptation {
     for (const grip of machine.grips) ride.hands.add(grip);
   }
 
-  /** What becomes of the ride, every frame from the second go on. */
+  /** While the ride loads. */
+  async prepare(): Promise<this> {
+    this.broughtDown = await BroughtDown.load(this.ride, this.card);
+    if (this.broughtDown) this.machine.momentAt = this.broughtDown.momentAt;
+    return this;
+  }
+  /** What becomes of the ride, every frame from the second go on. Whoever breaks it has moved already. */
   protected abstract fall(since: number, dt: number): void;
   /** What the driver turns to, in line space. */
   protected abstract get lookAt(): THREE.Vector3;
@@ -92,19 +103,21 @@ export abstract class Temptation {
     this.mention(ahead);
     this.stir(ahead);
     machine.isOpen = ahead > TOO_CLOSE && (machine.goes === 0 || this.isWarned);
-    if (machine.group.visible) machine.update(dt);
+    if (machine.group.visible) machine.update(dt * (this.broughtDown?.paceAt(machine.since ?? 0) ?? 1));
     this.warn();
     this.hold(ahead, dt);
     if (machine.since === null) return;
     if (!this.hasFallen) {
       this.hasFallen = true;
       ride.services.talk.hush();
+      this.broughtDown?.remember(this.card);
       ride.onFalling?.(this.card);
     }
     // Nobody else has anything to say while it comes down.
     if (ride.services.talk.busy) ride.services.talk.hush();
+    this.broughtDown?.update(machine.since);
     this.fall(machine.since, dt);
-    if (!machine.isOver || this.isDown) return;
+    if (!(this.broughtDown ?? machine).isOver || this.isDown) return;
     this.isDown = true;
     ride.onCollapse?.(this.card);
   }
@@ -149,7 +162,7 @@ export abstract class Temptation {
     else if (!ride.fast && ahead < ROLLS_PAST.from && ahead > 0) ride.brakes.set(this.brake, this.isBeingOffered ? ROLLS_PAST.whileOffered : ROLLS_PAST.at);
     else ride.brakes.delete(this.brake);
     const isGlancing = isHeld && ahead < before + BRAKES_OVER;
-    if (isGlancing) ride.glanceAt = this.lookAt;
+    if (isGlancing) ride.glanceAt = this.broughtDown?.lookAt ?? this.lookAt;
     else if (this.isGlancing) ride.glanceAt = null;
     this.isGlancing = isGlancing;
   }
@@ -181,6 +194,7 @@ export abstract class Temptation {
     return null;
   }
   dispose(): void {
+    this.broughtDown?.dispose();
     this.machine.dispose();
   }
 }

@@ -33,9 +33,8 @@ const envelope = (sheet: Sheet, x: number, y: number, wide: number, color: Color
   sheet.line([[x - wide / 2, y - wide * 0.28], [x, y + wide * 0.08], [x + wide / 2, y - wide * 0.34]], "black", 7).dot(x, y + wide * 0.08, wide * 0.14, "red");
 };
 const chest = (sheet: Sheet, x: number, y: number, wide: number, color: Color) => sheet.box(x - wide / 2, y, wide, wide * 0.52, color, { press: 0.85 }).box(x - wide * 0.24, y - 8, wide * 0.48, 18, "black", { press: 0.95 });
-const yam = (sheet: Sheet, x: number, y: number, size: number, hasFace = true) => {
+const yam = (sheet: Sheet, x: number, y: number, size: number) => {
   sheet.shape(([[-1, 0.05], [-0.62, -0.42], [0, -0.5], [0.6, -0.34], [1.06, 0.02], [0.55, 0.4], [-0.1, 0.52], [-0.66, 0.4]] as const).map(([dx, dy]) => [x + dx * size, y + dy * size] as const), "orange", { press: 0.9, width: 7 });
-  if (hasFace) face(sheet, x, y - size * 0.08, size * 0.5);
 };
 const robot = (sheet: Sheet, x: number, y: number, size: number, color: Color) => {
   sheet.line([[x, y - size * 0.6], [x, y - size]], "black", 6).dot(x, y - size, size * 0.24, "red").box(x - size * 0.62, y - size * 0.6, size * 1.24, size * 0.95, color, { press: 0.85 });
@@ -81,7 +80,6 @@ const PICTURES: Record<ToyPicture, Draw> = {
   sushi: (sheet) => {
     sheet.shape([[56, 170], [66, 122], [160, 108], [262, 122], [276, 170], [240, 196], [90, 196]], "white", { press: 1 });
     sheet.shape([[46, 132], [80, 74], [170, 56], [264, 78], [286, 132], [170, 122]], "orange", { press: 0.9 });
-    face(sheet, 166, 142, 50, "asleep");
     for (const x of [110, 170, 226]) sheet.line([[x, 74], [x - 14, 110]], "peach", 8);
   },
   ape: (sheet) => {
@@ -124,7 +122,6 @@ const PICTURES: Record<ToyPicture, Draw> = {
   },
   "swap-machine": (sheet) => {
     sheet.box(92, 14, 146, 192, "blue", { press: 0.85 });
-    face(sheet, 165, 62, 66);
     sheet.box(116, 130, 36, 48, "black", { press: 1 }).box(178, 130, 36, 48, "black", { press: 1 });
     coin(sheet, 42, 152, 27);
     coin(sheet, 290, 152, 27, "$", "lime");
@@ -195,7 +192,7 @@ const PICTURES: Record<ToyPicture, Draw> = {
     arrow(sheet, [[92, 84], [164, 40], [242, 82]], "red", 11);
   },
   resize: (sheet) => {
-    yam(sheet, 72, 138, 48, false);
+    yam(sheet, 72, 138, 48);
     yam(sheet, 236, 124, 86);
     arrow(sheet, [[92, 74], [132, 46], [176, 60]], "red", 10);
   },

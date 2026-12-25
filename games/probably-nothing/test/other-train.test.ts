@@ -5,7 +5,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { CARD_SIZES } from "../src/collapse/draw-card.ts";
 import { FORKS } from "../src/collapse/forks.ts";
-import type { Grip } from "../src/play/hands.ts";
+import type { GameAudio } from "../src/engine/audio.ts";
+import { Input } from "../src/engine/input.ts";
+import { type Grip, Hands } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
 import { layoutFor } from "../src/ride/other-train-hand.ts";
@@ -18,6 +20,7 @@ import { waitsForYes } from "../src/toys/plaything.ts";
 import { postOnX } from "../src/toys/post.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
+import { line } from "../src/world/line.ts";
 import { paperOnly } from "./paper-only.ts";
 
 beforeEach(paperOnly);
@@ -43,7 +46,6 @@ test("every load names one company, waits for its yes, has sources that can be o
     ["judge", true, "@kleros_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["passenger", true, "@pimlicoHQ", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["pieces", true, "@blocksquare_io", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
-    ["tortoise", true, "@revertfinance", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
     ["plane", true, "@aeroxyz", true, "They didn't ask for this, and didn't pay for it."],
     ["owl", true, "@gnosis_", true, "They didn't ask for this, and didn't pay for it."],
     ["curtain", true, "@zkPass", true, "They use Envio. They didn't ask for this, and didn't pay for it."],
@@ -57,7 +59,7 @@ test("a ready-made post fits, and its one account is never first", () => {
 
 test("a load that is switched off is left at home, and two wagons are no train", () => {
   const only = (count: number) => ids(loadsOnTheTrain(LOADS.map((load, i) => ({ ...load, isOn: i < count }))));
-  expect([ids(loadsOnTheTrain()).length, only(3), only(2)]).toEqual([8, ["sushi", "judge", "passenger"], []]);
+  expect([ids(loadsOnTheTrain()).length, only(3), only(2)]).toEqual([7, ["sushi", "judge", "passenger"], []]);
 });
 
 test("where it passes there is no job, no temptation, no line, no toy and no odd one", () => {
@@ -104,7 +106,7 @@ function emptyRide(reducedMotion: boolean) {
   const grips: Grip[] = [];
   return {
     grips,
-    z: -88, fast: false, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), brakes: new Map<string, number>(), onWhistle: null,
+    z: -88, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), brakes: new Map<string, number>(), onWhistle: null,
     tunnel: { halls: Array.from({ length: 40 }), walk: () => {}, hallAt: () => null },
     hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null as Grip | null, hovered: null, under: null, breathing: [] },
     services: {
@@ -142,5 +144,48 @@ test.each([false, true])("both trains wait while something is taken off, go on w
   seen.stands = load.position.distanceTo(engine.position) < 3 * 1.5 + 1;
   while (ride.brakes.size > 0) wait(0.05);
   seen.isClear = -ride.z / HALL_LENGTH < 11;
+  train.dispose();
   expect(seen).toEqual({ held: [false, false], takesEscape: [true, "went home", false], after: [true, !reducedMotion], stands: true, isClear: true });
+});
+
+test.each([
+  { how: "a click", pointerType: "mouse", heldFor: 0.1, across: 0, isTaken: true },
+  { how: "a tap", pointerType: "touch", heldFor: 0.1, across: 0, isTaken: true },
+  { how: "a finger that points the lamp", pointerType: "touch", heldFor: 0.8, across: 60, isTaken: false },
+])("$how on a load: taken off is $isTaken", async ({ pointerType, heldFor, across, isTaken }) => {
+  vi.stubGlobal("addEventListener", () => {});
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  const size = { width: 1280, height: 720 };
+  const canvas = Object.assign(new EventTarget(), { clientWidth: size.width, clientHeight: size.height, setPointerCapture: () => {}, getBoundingClientRect: () => ({ left: 0, top: 0, ...size }) });
+  const input = new Input(canvas as unknown as HTMLCanvasElement);
+  const stub = emptyRide(false);
+  const camera = new THREE.PerspectiveCamera(62, size.width / size.height, 0.03, 900);
+  const hands = new Hands({ scene: stub.scene, camera, input, audio: new Proxy({}, { get: () => () => {} }) as GameAudio });
+  const ride = { ...stub, hands, z: -114, services: { ...stub.services, input } };
+  const train = (await OtherTrain.load())!;
+  train.start(ride as unknown as Ride);
+  const load = ride.scene.children.at(-1)!.children[4 + 1]!;
+  const step = (seconds: number) => {
+    for (let t = 0; t < seconds; t += 0.05) {
+      ride.camera.position.set(0, 1.72, ride.z + 0.55);
+      ride.camera.updateMatrixWorld();
+      line.seeThrough(ride.camera, camera);
+      ride.scene.updateMatrixWorld(true);
+      hands.update(0.05);
+      train.update(ride as unknown as Ride, 0.05);
+      input.endFrame();
+    }
+  };
+  while (load.position.z < ride.z - 3) step(0.05);
+  const { x, y } = line.toWorld(load.position.clone().add(new THREE.Vector3(0, 0.25, 0))).project(camera);
+  const point = (type: string, dx = 0) => canvas.dispatchEvent(Object.assign(new Event(type), { isPrimary: true, pointerId: 1, pointerType, button: 0, clientX: ((x + 1) / 2) * size.width + dx, clientY: ((1 - y) / 2) * size.height }));
+  point("pointerdown");
+  step(heldFor / 2);
+  point("pointermove", across);
+  step(heldFor / 2);
+  point("pointerup", across);
+  step(0.3);
+  const wasTaken = train.putBack();
+  train.dispose();
+  expect(wasTaken).toBe(isTaken);
 });

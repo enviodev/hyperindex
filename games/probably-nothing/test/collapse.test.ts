@@ -43,7 +43,7 @@ test("a save that is broken, or that a newer version wrote, still opens, with wh
   expect(opened).toEqual([{ ...begun, cards: ["tin"] }, begun, begun, begun, start, start, start]);
 });
 
-test("two tabs keep each other's cards, a card from a newer version stays, and only erasing takes any away", () => {
+test("two tabs keep each other's cards, a card from a newer version stays, and starting again takes none away", () => {
   localStorage.setItem(KEY, JSON.stringify({ completed: ["genesis"], cards: ["nope"] }));
   const [first, second] = [new Save(), new Save()];
   first.data.cards.push("tin");
@@ -55,10 +55,7 @@ test("two tabs keep each other's cards, a card from a newer version stays, and o
   first.startAgain();
   second.write();
   const restarted = new Save().data;
-  first.reset();
-  second.write();
-  const erased = new Save().data;
-  expect([kept.cards, kept.cueCard, restarted.cards, restarted.completed, erased.cards]).toEqual([["nope", "tin", "cats"], false, ["tin", "cats"], [], []]);
+  expect([kept.cards, kept.cueCard, restarted.cards, restarted.completed]).toEqual([["nope", "tin", "cats"], false, ["tin", "cats"], []]);
 });
 
 test("a friend's link alone hasn't started anybody's story", () => {
@@ -79,4 +76,13 @@ test("a card on the string leads back to a ride without counting as having ridde
     { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 25", false], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
     { cats: ["kitties 25", false], yams: ["defi 14", false], twins: ["merge 20", false], doorman: ["letters 9", false], robot: ["head 13", false], snooze: ["locks 0", false] },
   ]);
+});
+
+test("toys that were kept and the mask that is on come back, and a mask that nobody knows doesn't", () => {
+  const keep = (data: object) => {
+    localStorage.setItem(KEY, JSON.stringify(data));
+    const { toys, worn } = new Save().data;
+    return { toys, worn };
+  };
+  expect([keep({ toys: ["sock", "fox"], worn: "fox" }), keep({ toys: ["sock", 3], worn: "nonsense" }), keep({})]).toEqual([{ toys: ["sock", "fox"], worn: "fox" }, { toys: ["sock"], worn: null }, { toys: [], worn: null }]);
 });

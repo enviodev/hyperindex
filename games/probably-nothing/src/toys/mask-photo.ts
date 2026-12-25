@@ -66,7 +66,7 @@ export async function photoOf(mask: Mask, picture: HTMLCanvasElement, address: s
     context.fillText(text, edge + 6, y, wide - 12);
   };
   write(AT_THE_STOP.meAndTheDuck, 1040, 118, FONTS.hand, "#c9382b");
-  write(mask.id === "me" ? "We came as we are." : `We came as ${nowYouAre(mask)}.`, 1126, 62, FONTS.hand, "#33271d");
+  write(mask.id === "me" ? "We came as we are." : `We came as ${nowYouAre(mask).replace(/^(The|A) /, (word) => word.toLowerCase())}.`, 1126, 62, FONTS.hand, "#33271d");
   write(AT_THE_STOP.smallPrint, 1218, 26, FONTS.typed, "#5b4a3a");
   write(address, 1286, 40, FONTS.typed, "#33271d");
   return paper;

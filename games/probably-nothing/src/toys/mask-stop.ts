@@ -7,13 +7,14 @@ import { line } from "../world/line.ts";
 import { readable } from "../world/toys.ts";
 import { Label, scrapWithPictures } from "../world/workshop.ts";
 import { Aloud, BeforeEyes, type Holding } from "./before-eyes.ts";
-import { BigSquares, type Part } from "./big-squares.ts";
+import { BigBeads, type Part } from "./big-beads.ts";
 import { photoOf, takePicture } from "./mask-photo.ts";
 import { type Mask, type MaskId, maskOf, MASKS } from "./masks.ts";
 import { Mirror } from "./mirror.ts";
 import { type BoardSize, makeBoard } from "./mirror-models.ts";
+import type { FoldedNote } from "../collapse/note.ts";
+import { noteAbout } from "./note-about.ts";
 import { type PaperTag, PaperTags, type TagPlace } from "./paper-tags.ts";
-import { PlayWith } from "./play-with.ts";
 import { postOnX, sentenceAbout } from "./post.ts";
 import { AT_THE_STOP, inTheMirror, nowYouAre } from "./stop-words.ts";
 import { loadToy, type ToyModel } from "./toy-model.ts";
@@ -30,13 +31,13 @@ export function stopLayout(isTall: boolean, count: number): StopLayout {
   if (isTall) {
     const across = 4;
     return {
-      width: 1.76, height: 2.42, mirror: { width: 1.36, height: 1.08, up: -0.4 }, masks: 1.48, sign: { y: -1.09, width: 1.1, height: 0.15 },
-      pegs: Array.from({ length: count }, (_, i) => ({ x: ((i % across) - (across - 1) / 2) * 0.42, y: 1.12 - Math.floor(i / across) * 0.345 })),
+      width: 1.76, height: 2.42, mirror: { width: 1.36, height: 1.08, up: -0.4 }, masks: 1.9, sign: { y: -1.09, width: 1.1, height: 0.15 },
+      pegs: Array.from({ length: count }, (_, i) => ({ x: ((i % across) - (across - 1) / 2) * 0.42, y: 1.1 - Math.floor(i / across) * 0.46 })),
     };
   }
   return {
-    width: 3.36, height: 1.62, mirror: { width: 1.44, height: 1.15, up: 0.105 }, masks: 1.78, sign: { y: -0.665, width: 1.3, height: 0.17 },
-    pegs: Array.from({ length: count }, (_, i) => ({ x: [-1.4, -1, 1, 1.4][i % 4]!, y: 0.72 - Math.floor(i / 4) * 0.5 })),
+    width: 3.36, height: 1.62, mirror: { width: 1.44, height: 1.15, up: 0.105 }, masks: 1.9, sign: { y: -0.665, width: 1.3, height: 0.17 },
+    pegs: Array.from({ length: count }, (_, i) => ({ x: [-1.43, -1.02, 1.02, 1.43][i % 4]!, y: 0.56 - Math.floor(i / 4) * 0.68 })),
   };
 }
 /** Metres above the floor that its lowest edge is, and that somebody's eyes should be in front of it. In front of a wagon nothing lower is seen. */
@@ -44,7 +45,7 @@ const STANDS = { up: 0.98, before: 2.55 };
 export const STOPS_BEFORE = STANDS.before;
 /** In heights of the picture. */
 const BEHIND_CARDS = 0.14;
-const SECONDS = { flies: 0.42, opens: 1.5, comes: 0.45, photo: 0.4 };
+const SECONDS = { /** In a hall whoever has picked one and does nothing else goes on by itself. */ goesOnAfter: 6, flies: 0.42, opens: 1.5, comes: 0.45, photo: 0.4 };
 /** On its hook nobody is in it. */
 const FLAT = 0.6;
 /** Pixels: a finger is wide. */
@@ -84,7 +85,7 @@ export class MaskStop {
   private readonly tags: PaperTags;
   private readonly buttons = document.createElement("div");
   private readonly aloud = new Aloud();
-  private readonly squares: BigSquares;
+  private readonly beads: BigBeads;
   private isWatched = false;
   private shown = 0;
   private opened: number | null = null;
@@ -92,9 +93,14 @@ export class MaskStop {
   private focused: Hook | null = null;
   private pointed: Hook | null = null;
   private written = "";
-  private card: PlayWith | null = null;
+  private card: FoldedNote | null = null;
+  private isFetchingCard = false;
+  /** Seconds since anything was touched, with a mask on. */
+  private untouched = 0;
   private photo: { paper: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>; file: File | null; age: number; mask: Mask } | null = null;
   private wantsPhoto = false;
+  /** Somebody came with one on, and hasn't picked another yet: they may want to look round. */
+  private wasWorn: boolean;
   private isDisposed = false;
 
   static async load({ holding, worn = null, isInHand = false }: { holding: Holding; /** What somebody has on already. */ worn?: MaskId | null; isInHand?: boolean }): Promise<MaskStop> {
@@ -111,8 +117,8 @@ export class MaskStop {
     this.tags = new PaperTags({ before: this.before, input: holding.input, audio: holding.audio, isStill: this.isStill, about: AT_THE_STOP.ask });
     this.buttons.setAttribute("role", "group");
     this.buttons.setAttribute("aria-label", AT_THE_STOP.ask);
-    this.squares = new BigSquares(holding.gfx.renderer.domElement);
-    mirror.onSquares = (where, seconds) => this.squares.begin(seconds, where === "mirror" ? () => this.mirrorOnPage() : null);
+    this.beads = new BigBeads(holding.gfx.renderer.domElement);
+    mirror.onBeads = (seconds) => this.beads.begin(seconds, () => this.mirrorOnPage());
     this.hooks = hooks.map(({ mask, model }, i) => this.hang(mask, model, layout.pegs[i]!));
     mirror.group.position.set(0, layout.mirror.up, -0.012);
     mirror.group.scale.setScalar(layout.mirror.height);
@@ -127,6 +133,7 @@ export class MaskStop {
       this.group.add(this.board);
       this.shown = 1;
     }
+    this.wasWorn = worn !== null;
     if (worn) this.putOn(worn, true);
     this.pose();
   }
@@ -149,6 +156,15 @@ export class MaskStop {
   /** Out of the way, or put down. */
   get isOver(): boolean {
     return this.opened !== null && this.opened >= 1;
+  }
+  /** A card or a photograph is held up. */
+  get isBusy(): boolean {
+    return this.card !== null || this.photo !== null || this.isFetchingCard;
+  }
+  /** While somebody is busy with something else, such as the settings. */
+  hide(isHidden: boolean): void {
+    this.before.group.visible = !isHidden;
+    this.buttons.hidden = isHidden;
   }
   /** Somebody stands before it now. Until then it is only something at the end of the hall. */
   begin(): void {
@@ -173,23 +189,20 @@ export class MaskStop {
       const { mask, file } = this.photo;
       this.tags.hang([
         { text: AT_THE_STOP.show, at: first, isFirst: true, press: () => this.show(mask, file) },
-        { text: AT_THE_STOP.keep, at: left, press: () => void (file && sharePicture({ file, url: this.link, text: sentenceAbout(mask, 0) })) },
+        { text: AT_THE_STOP.keep, at: left, press: () => void (file && sharePicture({ file, url: this.holding.linkTo(mask.id), text: sentenceAbout(mask, 0) })) },
         { text: AT_THE_STOP.back, at: right, press: () => this.putPhotoAway() },
       ]);
       return;
     }
     const goOn = { text: this.isInHand ? AT_THE_STOP.done : AT_THE_STOP.goOn, at: first, isFirst: true, press: () => this.goOn() } satisfies PaperTag;
     if (!this.worn) return this.tags.hang(this.isInHand ? [goOn] : []);
-    this.tags.hang([goOn, { text: AT_THE_STOP.card, at: left, press: () => this.lookAtCard() }, { text: AT_THE_STOP.photo, at: right, press: () => (this.wantsPhoto = true) }]);
-  }
-  private get link(): string {
-    return new URL(`https://${this.holding.address}`).href;
+    this.tags.hang([goOn, { text: AT_THE_STOP.card, at: left, press: () => void this.lookAtCard() }, { text: AT_THE_STOP.photo, at: right, press: () => (this.wantsPhoto = true) }]);
   }
   /** On a phone, the picture and a sentence for wherever they like. On a computer, a post to change before it is sent. */
   private show(mask: Mask, file: File | null): void {
     const turn = Math.floor(Math.random() * mask.share.length);
-    if (this.holding.input.usesTouch && file) void sharePicture({ file, url: this.link, text: sentenceAbout(mask, turn) });
-    else window.open(postOnX(mask, this.link, turn), "_blank", "noopener,noreferrer");
+    if (this.holding.input.usesTouch && file) void sharePicture({ file, url: this.holding.linkTo(mask.id), text: sentenceAbout(mask, turn) });
+    else window.open(postOnX(mask, this.holding.linkTo(mask.id), turn), "_blank", "noopener,noreferrer");
   }
 
   private choose(hook: Hook): void {
@@ -201,6 +214,8 @@ export class MaskStop {
   private putOn(id: MaskId, isAtOnce: boolean): void {
     const { audio } = this.holding;
     const isFirst = this.worn === null;
+    this.untouched = 0;
+    if (!isAtOnce) this.wasWorn = false;
     this.worn = id;
     this.mirror.bare();
     for (const hook of this.hooks) {
@@ -239,15 +254,18 @@ export class MaskStop {
     this.goOn();
   }
 
-  private lookAtCard(): void {
-    const mask = maskOf(this.worn!);
-    const home = () => this.board.matrixWorld.clone().multiply(this.hooks.find((hook) => hook.mask === mask)!.hangs);
-    void PlayWith.take({ holding: this.holding, toy: mask, home }).then((play) => {
-      if (this.isDisposed || this.opened !== null || this.card) return play.dispose();
-      this.card = play;
-      play.askForCard();
-      this.tags.hang([]);
-    });
+  private async lookAtCard(): Promise<void> {
+    if (this.isFetchingCard) return;
+    this.isFetchingCard = true;
+    const { holding } = this;
+    const note = await noteAbout(this.worn!, holding);
+    if (this.isDisposed || this.opened !== null) return;
+    this.card = note;
+    await note.open();
+    this.card = null;
+    this.isFetchingCard = false;
+    this.untouched = 0;
+    holding.input.releaseAll();
   }
 
   private async develop(): Promise<void> {
@@ -346,16 +364,10 @@ export class MaskStop {
     if (!this.isInHand && !this.card && !this.photo) holding.gfx.focus = STANDS.before;
     this.shown = clamp(this.shown + (isStill ? 1 : dt / SECONDS.comes), 0, 1);
     if (this.opened !== null) this.opened = clamp(this.opened + (isStill ? 1 : dt / (this.isInHand ? SECONDS.comes : SECONDS.opens)), 0, 1);
-    if (this.card) {
-      this.card.update(dt);
-      if (this.card.isGone) {
-        this.card.dispose();
-        this.card = null;
-        this.hangTags();
-      }
-    } else {
-      if (this.isWatched) this.tags.update(dt);
-      if (this.isWatched && this.opened === null && !this.photo) this.useHand();
+    if (!this.card && this.isWatched) {
+      this.tags.update(dt);
+      if (this.opened === null && !this.photo) this.useHand();
+      this.goOnByItself(dt);
     }
     for (const hook of this.hooks) {
       const was = hook.gone;
@@ -371,6 +383,12 @@ export class MaskStop {
       this.wantsPhoto = false;
       void this.develop();
     }
+  }
+  private goOnByItself(dt: number): void {
+    const { worn, isInHand, photo, focused, isFetchingCard, holding: { input } } = this;
+    const isWaiting = worn !== null && !isInHand && !photo && !focused && !isFetchingCard && input.held.size === 0 && !this.wasWorn;
+    this.untouched = isWaiting ? this.untouched + dt : 0;
+    if (this.untouched > SECONDS.goesOnAfter) this.goOn();
   }
   private pose(): void {
     const { board, layout, isInHand, isStill, before, photo } = this;
@@ -421,12 +439,12 @@ export class MaskStop {
 
   /** Right after each picture, in the same turn. */
   afterPicture(dt: number): void {
-    this.squares.afterPicture(dt);
+    this.beads.afterPicture(dt);
   }
   dispose(): void {
     this.isDisposed = true;
-    this.squares.dispose();
-    this.card?.dispose();
+    this.beads.dispose();
+    this.card?.remove();
     this.putPhotoAway();
     this.mirror.dispose();
     this.tags.dispose();

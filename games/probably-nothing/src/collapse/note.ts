@@ -2,26 +2,29 @@ import "./note.css";
 import type { GameAudio } from "../engine/audio.ts";
 import { FONTS } from "../engine/text.ts";
 import { POST_STAYED_UP, WAYS_BACK } from "../story/collapse-lines.ts";
+import { isStill } from "../settings.ts";
 import { measure } from "../together/measure.ts";
 import { postOnX, shareLink, sharePicture, sharesPictures } from "../together/sharing.ts";
 import type { CardId } from "./cards.ts";
-import { cardLettering, cardOf } from "./draw-card.ts";
+import { cardLettering } from "./draw-card.ts";
 import { NoteClock } from "./note-clock.ts";
 import type { NotePictures } from "./note-drawing.ts";
-import { FOLDS, type Icon, labelFrom, labelSize, LINE, MARGIN, noteLayout, type NoteLayout, opensUp, reallyOf, type WayPlace, type WidthOf } from "./note-layout.ts";
+import { foldsOf, type Icon, labelFrom, labelSize, LINE, MARGIN, noteLayout, type NoteLayout, opensUp, reallyOf, type WayPlace, type WidthOf } from "./note-layout.ts";
 import { noteDrawn, sharedDrawn } from "./note-studio.ts";
 import type { Marked } from "./score.ts";
+import { isEnding, type NoteId, toldOn } from "./told.ts";
 import { contextOf, placesOf } from "./wax.ts";
 
-/** Back to shortly before, to a friend, from the beginning, on with their own story, or back onto the string. */
-export type Way = "back" | "show" | "again" | "home" | "close";
+/** Back to shortly before, to a friend, from the beginning, on with their own story, back to where it was, or to whoever it is about. */
+export type Way = "back" | "show" | "again" | "home" | "close" | "visit";
 export interface WayOn {
   way: Way;
   text: string;
 }
 export interface NoteShown {
-  card: CardId;
-  score: Marked;
+  card: NoteId;
+  /** Of an ending. */
+  score: Marked | null;
   found: readonly CardId[];
   /** They have had it in their hands before: it comes in open. */
   isOwned: boolean;
@@ -30,6 +33,10 @@ export interface NoteShown {
   /** Over a room that goes on behind it, and not over the cloth. */
   isOverRoom?: boolean;
   url: string;
+  /** What goes with it, and the whole post on X. The joke, if left out. */
+  words?: { text: string; post: string };
+  /** Where "visit" leads, in a tab of its own. */
+  official?: string;
   /** Written in a corner of the picture. */
   address: string;
   audio: Pick<GameAudio, "scrape" | "unfold" | "key" | "tear">;
@@ -49,7 +56,6 @@ const SAYS_FOR = 2.6;
 const LONGEST_STEP = 0.1;
 
 const ICONS: Partial<Record<Way, Icon>> = { back: "back", home: "back", show: "dart" };
-const isStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const between = (at: number) => Math.min(1, Math.max(0, at));
 const eased = (at: number) => 1 - (1 - between(at)) ** 2;
 const px = (length: number) => `${length}px`;
@@ -127,8 +133,8 @@ export class FoldedNote {
   }
   private constructor(shown: NoteShown) {
     this.shown = shown;
-    this.clock = new NoteClock({ folds: FOLDS[shown.card].length - 2, isOwned: shown.isOwned, isStill: isStill() });
-    const card = cardOf(shown.card);
+    this.clock = new NoteClock({ folds: foldsOf(shown.card).length - 2, isWhole: !isEnding(shown.card), isOwned: shown.isOwned, isStill: isStill() });
+    const card = toldOn(shown.card);
     this.element.className = shown.isOverRoom ? "note is-over-room" : "note";
     this.title = make("h1", this.element, { className: "note-unseen", id: "note-title", tabIndex: -1, textContent: card.joke });
     make("p", this.element, { className: "note-unseen", id: "note-rest", textContent: card.rest });
@@ -148,12 +154,12 @@ export class FoldedNote {
     const { card, score, found, isOwned, ways } = this.shown;
     const size = this.windowSize;
     const dots = Math.min(2, devicePixelRatio);
-    const layout = noteLayout({ card: cardOf(card), score, ways: ways.map(({ way, text }) => ({ text, icon: ICONS[way] ?? null })), window: size, widthOf });
+    const layout = noteLayout({ card: toldOn(card), score, ways: ways.map(({ way, text }) => ({ text, icon: ICONS[way] ?? null })), window: size, widthOf });
     return this.putTogether(layout, await noteDrawn({ card, layout, dots, found, isNew: !isOwned }), size, dots);
   }
   private putTogether(layout: NoteLayout, pictures: NotePictures, size: Paper["size"], dots: number): Paper {
     const { card, score } = this.shown;
-    const { paper, page, words, cuts, cut, really, isWide } = layout;
+    const { paper, page, words, cuts, cut, really, small, isWide } = layout;
     const sheet = document.createElement("div");
     sheet.className = "note-sheet";
     Object.assign(sheet.style, { left: px(paper.x), top: px(paper.y), width: px(paper.width), height: px(paper.height) });
@@ -173,16 +179,19 @@ export class FoldedNote {
         panels.push({ element, held: isUp ? "bottom" : "top" });
       }
     }
-    const [told, inside] = ([[0, cut], [cut, words.height]] as const).map(([from, to], i) => {
+    const parts = (cut === 0 ? [[0, words.height]] : [[0, cut], [cut, words.height]]) as [number, number][];
+    const pages = parts.map(([from, to], i) => {
       const element = panel(words.x, words.y, words.width, from, to, pictures.words);
       if (isWide) make("i", element, { className: "note-crease is-down" });
-      if (i === 1 || !isWide) make("i", element, { className: "note-crease is-across" }, { top: "0" });
+      if (i > 0 || !isWide) make("i", element, { className: "note-crease is-across" }, { top: "0" });
       panels.push({ element, held: isWide && i === 0 ? "left" : "top" });
       return element;
-    }) as HTMLElement[] as [HTMLElement, HTMLElement];
-    told.ariaHidden = "true";
-    make("p", inside, { className: "note-really", id: "note-really", textContent: reallyOf(cardOf(card)) }, { left: px(MARGIN), top: px(really.y - cut), width: px(really.width), fontSize: px(really.letters), lineHeight: String(LINE.really) });
-    make("p", inside, { className: "note-unseen", id: "note-found", textContent: WAYS_BACK.cards(score.cards, score.of) });
+    });
+    const inside = pages.at(-1)!;
+    if (pages[1]) pages[0]!.ariaHidden = "true";
+    make("p", inside, { className: "note-really", id: "note-really", textContent: reallyOf(toldOn(card)) }, { left: px(MARGIN), top: px(really.y - cut), width: px(really.width), fontSize: px(really.letters), lineHeight: String(LINE.really) });
+    if (small) make("p", inside, { className: "note-small", id: "note-found", textContent: toldOn(card).smallPrint! }, { left: px(MARGIN), top: px(small.y), width: px(small.width), fontSize: px(small.letters), lineHeight: String(LINE.small) });
+    if (score) make("p", inside, { className: "note-unseen", id: "note-found", textContent: WAYS_BACK.cards(score.cards, score.of) });
     if (layout.score) make("p", inside, { className: "note-score", textContent: layout.score.lines.join("\n") }, { left: px(MARGIN), top: px(layout.score.y - cut), fontSize: px(layout.score.letters), lineHeight: String(LINE.score) });
     const buttons = this.shown.ways.map(({ way, text }, i): Button => {
       const place = layout.ways[i]!;
@@ -305,6 +314,7 @@ export class FoldedNote {
     const { audio } = this.shown;
     audio.key();
     if (button.way === "show") return this.showSomebody(button);
+    if (button.way === "visit") return void window.open(this.shown.official, "_blank", "noopener,noreferrer");
     if (button.way === "again" && !this.asked) return this.ask(button);
     if (button.way === "again" && this.asked!.since < ASKS.deafFor) return;
     this.taken = button.way;
@@ -341,13 +351,13 @@ export class FoldedNote {
   }
   private showSomebody(button: Button): void {
     const { card, url } = this.shown;
-    const text = card === "stayed-up" ? POST_STAYED_UP : cardOf(card).joke;
+    const text = this.shown.words?.text ?? (card === "stayed-up" ? POST_STAYED_UP : toldOn(card).joke);
     if (this.offersX) {
       this.offersX = false;
-      window.open(postOnX({ text, url }), "_blank", "noopener,noreferrer");
+      window.open(this.shown.words?.post ?? postOnX({ text, url }), "_blank", "noopener,noreferrer");
       return this.write(button, [button.text]);
     }
-    measure({ what: "shared-card", card });
+    if (isEnding(card)) measure({ what: "shared-card", card });
     const sent = this.picture ? sharePicture({ file: this.picture, url, text }) : shareLink({ url, text });
     void sent.then((outcome) => {
       if (outcome === "cancelled" || outcome === "shown") return;
@@ -380,7 +390,7 @@ export class FoldedNote {
     for (const beat of clock.advance(dt)) {
       if (beat.what === "slides") audio.scrape(0.7);
       else {
-        const ofDrawing = this.paper.panels.length - 2;
+        const ofDrawing = foldsOf(this.shown.card).length - 2;
         if (beat.fold < ofDrawing) audio.unfold(1 + beat.fold * 0.28);
         else audio.unfold(beat.fold === ofDrawing ? 0.7 : 0.55, 0.6);
       }

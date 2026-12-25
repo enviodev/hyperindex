@@ -21,7 +21,7 @@ describe("the dressing-up corner", () => {
       fits: layout.width * metre <= width && layout.height * metre <= height,
       isAsWideAsAFinger: closest(layout) * metre >= 44,
       isOnTheBoard: layout.pegs.every(({ x, y }) => Math.abs(x) < layout.width / 2 && Math.abs(y) < layout.height / 2),
-    }).toEqual({ hooks: 12, fits: true, isAsWideAsAFinger: true, isOnTheBoard: true });
+    }).toEqual({ hooks: 8, fits: true, isAsWideAsAFinger: true, isOnTheBoard: true });
   });
 
   it("tells whoever can't see the mirror what is in it, without a long dash", () => {

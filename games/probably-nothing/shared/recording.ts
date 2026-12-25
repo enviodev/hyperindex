@@ -1,6 +1,6 @@
 // What public/data holds of runs that really happened, for playing without the game's server.
 import type { PieceFact, PieceRow } from "./pieces.ts";
-import type { ChainProgress, Delivery, IndexerProgress, ReorgEvent } from "./types.ts";
+import type { ChainProgress, Delivery, IndexerProgress } from "./types.ts";
 
 /** Times are the real ones, in milliseconds since deploy. How fast it is played back is up to the player. */
 export type Frame = [elapsed: number, events: number, block: number, answer: string, status: IndexerProgress["status"]];
@@ -18,11 +18,6 @@ export interface RecordedRun {
   /** What the piece had found by then. */
   rows?: [elapsed: number, rows: PieceRow[], fact: PieceFact | null][];
   deliveries?: Delivery[];
-}
-
-export interface RecordedReorg {
-  recordedAt: string;
-  events: [elapsed: number, event: ReorgEvent][];
 }
 
 /** The transaction that emptied The DAO, which was paid again and again from inside its own payout. */

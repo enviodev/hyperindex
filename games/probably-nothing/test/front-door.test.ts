@@ -8,8 +8,11 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { OutOfGlass, viewAt } from "../src/cabin/out-of-glass.ts";
 import { CARDS } from "../src/collapse/cards.ts";
 import { layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
-import { countOf, DESKTOP, ENTRANCES, PAPERS, SLOW, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
+import { type Page, settingsPage, startAgainPage } from "../src/desktop/pages.ts";
+import { type Settings, USUAL } from "../src/settings.ts";
+import { countOf, DESKTOP, ENTRANCES, SETTINGS, SLOW, START_AGAIN, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
 import { entranceFrom } from "../src/together/front-door.ts";
+import { FOUND } from "../src/toys/masks.ts";
 import { linkToToday } from "../src/together/todays-link.ts";
 import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
 import { pageHead } from "../src/together/page-head.ts";
@@ -37,7 +40,8 @@ const about = (html: string) => ({
 const inHtml = (text: string) => text.replaceAll('"', "&#34;");
 
 describe("the pages of a build", () => {
-  it("are one for the front door, one for today's box, one for the wooden machine and one for every card, and find their files with or without a slash at the end", async () => {
+  const found = FOUND.filter(({ isOn }) => isOn);
+  it("are one for the front door, one for today's box, one for the wooden machine and one for every card, toy and mask, and find their files with or without a slash at the end", async () => {
     const built = await pages("https://envio.dev/play-blockchain/");
     const front = "Probably Nothing: learn how a blockchain works, by toy train";
     const page = (address: string, title: string, headline: string) => ({ base: "/play-blockchain/", title, canonical: address, url: address, headline, picture: "https://envio.dev/play-blockchain/(picture)", baseComesFirst: true });
@@ -46,12 +50,13 @@ describe("the pages of a build", () => {
       "machine.html": page("https://envio.dev/play-blockchain/machine", "How many kittens were born? Ask a wooden machine. Probably Nothing", "How many kittens were born? Ask a wooden machine"),
       "today.html": page("https://envio.dev/play-blockchain/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
       ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
+      ...Object.fromEntries(found.map(({ id, card: { title } }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${title} Probably Nothing`), inHtml(title))])),
     });
   });
 
   it("know nothing of where they are without an address, so that they work in any folder", async () => {
     const built = await pages("");
-    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + 3 }, () => [false, true, false]));
+    expect(Object.values(built).map((html) => [html.includes("<base"), html.includes('src="./assets/'), /og:url|canonical|https?:/.test(html)])).toEqual(Array.from({ length: CARDS.length + found.length + 3 }, () => [false, true, false]));
   });
 
   it("aren't made for half an address", () => {
@@ -67,8 +72,8 @@ describe("the desktop", () => {
     };
     expect({
       front: at(""), today: at("?today"), todaysPage: at(linkToToday("https://envio.dev/play-blockchain", true)), day: at("?day=2021-05-12"), noSuchDay: at("?day=2021-02-31"),
-      card: at("tin"), ride: at("?ride=kitties"), spoils: at("?ride=locks"), beenThere: at("?ride=locks", ["locks"]), nonsense: at("#lamp=!"),
-    }).toEqual({ front: null, today: "today", todaysPage: "today", day: "day", noSuchDay: null, card: "card", ride: "ride", spoils: null, beenThere: "ride", nonsense: null });
+      card: at("tin"), toy: at("horse"), toyInTheRoom: at("cube"), ride: at("?ride=kitties"), spoils: at("?ride=locks"), beenThere: at("?ride=locks", ["locks"]), nonsense: at("#lamp=!"),
+    }).toEqual({ front: null, today: "today", todaysPage: "today", day: "day", noSuchDay: null, card: "card", toy: "ride", toyInTheRoom: null, ride: "ride", spoils: null, beenThere: "ride", nonsense: null });
   });
 
   it("says how far somebody got, and never how many days in a row", () => {
@@ -88,19 +93,40 @@ describe("the desktop", () => {
   it("has a big button in a window of any shape, with nothing in its way", () => {
     const touch = (a: Spot, b: Spot) => a.x < b.x + b.width - 0.01 && b.x < a.x + a.width - 0.01 && a.y < b.y + b.height && b.y < a.y + a.height;
     const bad = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640]].flatMap(([width, height]) =>
-      [false, true].flatMap((hasObject) => {
-        const layout = layoutOf(width!, height!, hasObject);
-        const { start, object, icons, tape, train } = layout;
-        const others = [...icons, makerSpot(layout), { x: 0, y: 0, width: width!, height: tape }, { x: 0, y: train.y, width: width!, height: height! - train.y }, ...(object ? [{ ...object, width: object.size, height: object.size }] : [])];
+      [{ hasObject: true }, { isBack: true }, {}].flatMap((kind) => {
+        const layout = layoutOf(width!, height!, kind);
+        const { start, again, object, tape, train } = layout;
+        const others = [...(again ? [again] : []), makerSpot(layout), { x: 0, y: 0, width: width!, height: tape }, { x: 0, y: train.y, width: width!, height: height! - train.y }, ...(object ? [{ ...object, width: object.size, height: object.size }] : [])];
         const faults = {
           small: start.height < 64,
           outside: start.x < 0 || start.x + start.width > width!,
           covered: others.some((other) => touch(start, other)),
-          thingsOverlap: icons.some((icon, i) => icon.width < 44 || icon.height < 44 || icon.x < 0 || icon.x + icon.width > width! || icons.slice(i + 1).some((other) => touch(icon, other)) || (object !== null && touch(icon, { ...object, width: object.size, height: object.size }))),
+          againIsCovered: again !== null && (again.height < 44 || others.some((other) => other !== again && touch(again, other))),
         };
-        return Object.entries(faults).filter(([, isSo]) => isSo).map(([fault]) => `${width}x${height}${hasObject ? " with an object" : ""}: ${fault}`);
+        return Object.entries(faults).filter(([, isSo]) => isSo).map(([fault]) => `${width}x${height}${JSON.stringify(kind)}: ${fault}`);
       }));
     expect(bad).toEqual([]);
+  });
+
+  it("has settings that say what is chosen, in a window of any shape and on the glass of a television", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: false }));
+    const settings: Settings = { ...USUAL };
+    const isFine = ({ presses }: Page, width: number, height: number) =>
+      presses.every(({ x, y, width: wide, height: tall }) => tall >= 36 && wide >= 30 && x >= 0 && y >= 0 && x + wide <= width && y + tall <= height) &&
+      presses.every((one, i) => presses.slice(i + 1).every((other) => one.x + one.width <= other.x + 0.01 || other.x + other.width <= one.x + 0.01 || one.y + one.height <= other.y + 0.01 || other.y + other.height <= one.y + 0.01));
+    const shapes = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640], [640, 480]].filter(([width, height]) => {
+      const size = { width: width!, height: height! };
+      return ![settingsPage(size, settings, () => {}, [{ text: "a", press() {} }, { text: "b", press() {} }]), startAgainPage(size, () => {}, () => {})].every((page) => isFine(page, width!, height!));
+    });
+    const chosen = () => settingsPage({ width: 640, height: 480 }, settings, (change) => Object.assign(settings, change), []).presses;
+    for (const name of ["Music: off", "Voices: 5 of 5", "Picture: Best", "Less movement: Yes", "Blur far things: No", "Subtitles: No"]) chosen().find((press) => press.name === name)!.press();
+    const on = chosen().filter(({ look, isOn }) => look === "choice" && isOn).map(({ name }) => name);
+    vi.unstubAllGlobals();
+    expect({ shapes, settings, on }).toEqual({
+      shapes: [],
+      settings: { music: 0, effects: 0.8, voices: 1, quality: "high", isStill: true, hasSoftBackground: false, cueCard: false },
+      on: ["Music: off", "Picture: Best", "Less movement: Yes", "Blur far things: No", "Subtitles: No"],
+    });
   });
 
   it("is on the glass just where it was on the page, for a window of any shape", () => {
@@ -108,7 +134,7 @@ describe("the desktop", () => {
     const glass = { center: new THREE.Vector3(-0.08, 1.11, -0.977), turn: new THREE.Quaternion(), size };
     const rest = { position: new THREE.Vector3(0, 1.5, 0.95), quaternion: new THREE.Quaternion(), fov: 70 };
     const off = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640], [1000, 1000]].map(([width, height]) => {
-      const { picture } = layoutOf(width!, height!, false);
+      const { picture } = layoutOf(width!, height!);
       const { position, quaternion, fov } = viewAt(0, glass, width! / height!, rest);
       const camera = new THREE.PerspectiveCamera(fov, width! / height!, 0.03, 10);
       camera.position.copy(position);
@@ -144,9 +170,10 @@ describe("the desktop", () => {
 
   it("is written short and plain, and asks for nothing", () => {
     const texts = [
-      ...Object.values(DESKTOP).flat(), ...Object.values(ENTRANCES).flatMap((words) => Object.values(words)), ...Object.values(PAPERS).flatMap(({ name, says, again }) => [name, ...says, ...(again ? [again] : [])]),
+      ...Object.values(DESKTOP).flat(), ...Object.values(ENTRANCES).flatMap((words) => Object.values(words)), ...Object.values(SETTINGS).flatMap((words) => (typeof words === "string" ? [words] : Object.values(words))), ...Object.values(START_AGAIN).flat(),
       ...STEPS.flatMap((step) => [STEP_WORDS[step], countOf(step)]), ...SLOW.map(([, words]) => words),
     ];
-    expect(texts.filter((text) => text.length > 100 || /[\u2013\u2014]|wallet|password|connect|warning|error/i.test(text))).toEqual([]);
+    // It says itself that it asks for none of that.
+    expect(texts.filter((text) => text !== DESKTOP.promise).filter((text) => text.length > 100 || /[\u2013\u2014]|wallet|password|connect|warning|error/i.test(text))).toEqual([]);
   });
 });

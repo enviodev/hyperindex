@@ -37,7 +37,7 @@ test("Quorum says something true to anybody, however they got there", () => {
     careful: [
       { said: first.listed, paper: ["1. Block reward"] },
       { said: longest.listed, paper: ["Block reward", "FOR 2 SECONDS."] },
-      { said: passed.none, paper: ["THINGS MISSED: 0.", "YOU MAY BLINK."] },
+      { said: passed.none, paper: ["THINGS MISSED: 0.", "NOT ONE."] },
       { said: last.right, paper: ["2 ANSWERS.", "WRONG ONES: 0."] },
     ],
     inAHurry: [
@@ -48,8 +48,8 @@ test("Quorum says something true to anybody, however they got there", () => {
     ],
     fromBeforeThereWasAList: [
       { said: first.counted, paper: ["412 THINGS.", "I COUNTED TWICE."] },
-      { said: longest.older, paper: ["3 RIDES.", "NOBODY MADE YOU."] },
-      { said: last.answered, paper: ["1 ANSWER FROM YOU.", "VOTES FROM ANYBODY: 0."] },
+      { said: longest.older, paper: ["3 RIDES.", "SO MANY."] },
+      { said: last.answered, paper: ["1 ANSWER FROM YOU.", "MY FAVOURITE."] },
     ],
     jumped: [
       { said: first.nothing, paper: ["1. NOTHING.", "END OF LIST."] },
@@ -77,13 +77,13 @@ test("what somebody lit, stayed with and rode past is noticed, and a halt isn't 
   shineOn(kitty, 30);
   Object.assign(ride, { isStanding: false, hallIndex: 2 });
   shineOn(sent, 1);
-  expect(noticed).toEqual({ isWhole: true, first: ["Wages for making a block", "A cartoon kitten was born, #88,624", "Somebody sent somebody money, 5.04 ETH"], read: 3, longest: { label: "A cartoon kitten was born, #88,624", seconds: 2 }, passed: 2, passedLast: "Permission to take somebody's coins", wrongs: 0, wrong: null });
+  expect(noticed).toEqual({ isWhole: true, first: ["Pay for making a box", "A cartoon kitten was born, #88,624", "Somebody sent somebody money, 5.04 ETH"], read: 3, longest: { label: "A cartoon kitten was born, #88,624", seconds: 2 }, passed: 2, passedLast: "Permission to take somebody's coins", wrongs: 0, wrong: null });
 });
 
 test("a wrong answer is kept in words that anybody knows", () => {
   const dao = CHAPTERS.find(({ id }) => id === "dao")!;
   const said = [{ contract: 0, event: 1, measure: 0 }, { contract: 0, event: 0, measure: 1 }].map((picks) => wrongAnswer(dao, picks));
-  expect(said).toEqual([{ about: "How many votes did it ever get?", said: "Somebody put money in and joined the club" }, { about: "How many votes did it ever get?", said: "Count different wallets, once each" }]);
+  expect(said).toEqual([{ about: "How many votes?", said: "Somebody joined" }, { about: "How many votes?", said: "Count different wallets, once each" }]);
 });
 
 test("a list that somebody has written themselves is only read if it could have been ours", () => {

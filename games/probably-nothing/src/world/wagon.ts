@@ -337,11 +337,11 @@ export class Wagon {
     jarLabel.mesh.rotation.set(-0.02, 0.18, 0.05);
     made.jar.group.add(jarLabel.mesh);
 
-    const maker = this.label([{ text: "ENVOY No. 9", size: 25, font: FONTS.hand, weight: 400 }], 0.16, 0.032, 0.1);
+    const maker = this.label([{ text: "No. 9", size: 25, font: FONTS.hand, weight: 400 }], 0.16, 0.032, 0.1);
     maker.mesh.position.set(-0.2, SHELF - 0.018, -0.5255);
     body.add(maker.mesh);
     for (const side of [-1, 1]) {
-      const name = this.label([{ text: "ENVOY No. 9", size: 104, font: FONTS.hand, weight: 400 }], 0.62, 0.115, 0.05);
+      const name = this.label([{ text: "No. 9", size: 104, font: FONTS.hand, weight: 400 }], 0.62, 0.115, 0.05);
       name.mesh.position.set(side * 0.683, 0.585, 0.24);
       name.mesh.rotation.y = (side * Math.PI) / 2;
       body.add(name.mesh);

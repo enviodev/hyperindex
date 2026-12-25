@@ -5,6 +5,7 @@ import type { Gfx } from "./engine/gfx.ts";
 import type { Input } from "./engine/input.ts";
 import type { Voices } from "./engine/voices.ts";
 import type { Save } from "./save.ts";
+import { isStill, setStill, type Settings } from "./settings.ts";
 import type { Talk } from "./story/talk.ts";
 import type { Together } from "./together/together.ts";
 import type { CueCard } from "./world/cue-card.ts";
@@ -26,9 +27,21 @@ export interface Services {
   environment: THREE.Texture;
 }
 
+/** Everything sounds and looks as somebody has just chosen, or as they did before. */
+export function applySettings({ gfx, audio, cueCard, save: { data } }: Pick<Services, "gfx" | "audio" | "cueCard" | "save">, change: Partial<Settings>): void {
+  audio.setVolume(data.music, data.effects, data.voices);
+  // Only then: a picture that has been chosen by hand is never made plainer by itself.
+  if (change.quality !== undefined) gfx.choose(change.quality);
+  gfx.hasSoftBackground = data.hasSoftBackground;
+  setStill(data.isStill);
+  cueCard.isStill = isStill();
+}
+
 /** One place: a ride, the cabin, or outside. */
 export interface Place {
   readonly scene: THREE.Scene;
   update(dt: number): void;
+  /** Right after each picture, for whoever draws on it or keeps it. */
+  afterPicture?(dt: number): void;
   dispose(): void;
 }

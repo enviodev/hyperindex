@@ -1,39 +1,30 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { MachineSounds } from "../src/play/machines/machine.ts";
-import { COINS_PROMISED, COINS_THERE, PromiseCupboard } from "../src/play/machines/promise-cupboard.ts";
+import { KnobPuzzle } from "../src/play/machines.ts";
 import { paperOnly } from "./paper-only.ts";
 
-const DT = 1 / 30;
-const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-const run = (cupboard: PromiseCupboard, seconds: number) => {
-  for (let time = 0; time < seconds; time += DT) cupboard.update(DT);
-};
-const pull = (cupboard: PromiseCupboard) => {
-  const [door] = cupboard.grips;
-  if (!door?.enabled || door.verb !== "pull") return;
-  door.onMove?.(1);
-  door.onDone?.();
-};
-
-test("the door can be pulled once the tray hangs still, stays open, and shows far less than was promised", async () => {
-  const cupboard = await PromiseCupboard.load(silent);
-  pull(cupboard);
-  const tooEarly = cupboard.isOpen;
-  cupboard.open();
-  pull(cupboard);
-  run(cupboard, 3);
-  cupboard.open();
-  expect({ tooEarly, isOpen: cupboard.isOpen, shown: cupboard.shown, mayPullAgain: cupboard.grips[0]!.enabled, coins: [COINS_THERE, COINS_PROMISED] }).toEqual({ tooEarly: false, isOpen: true, shown: 1, mayPullAgain: false, coins: [3, 15] });
-});
-
-test("the ball stays on the door all the way round", async () => {
-  const cupboard = await PromiseCupboard.load(silent);
-  const [door] = cupboard.grips;
-  if (door?.verb !== "pull") throw new Error("There is no door.");
-  const ends = [0, 1].map((t) => door.path(t).distanceTo(new THREE.Vector3(...door.object.parent!.position)));
-  expect(ends[1]).toBeCloseTo(ends[0]!);
-});
+test("the coin comes off and fits back on, as often as somebody likes, and it has been looked under once", async () => {
+  const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof KnobPuzzle.load>[0];
+  const made = await KnobPuzzle.load(sounds);
+  made.open();
+  const [coin] = made.grips;
+  const now = (where: string) => ({ where, isLifted: made.isLifted, goesTo: made.sockets.filter((socket) => socket.accepts(coin!)).map(({ id }) => id) });
+  const seen = [now("at first")];
+  for (const id of ["beside", "place", "beside"]) {
+    const to = made.sockets.find((socket) => socket.id === id)!;
+    if (coin!.verb !== "carry") throw new Error("Nobody can carry it");
+    coin!.object.position.copy(to.at);
+    coin!.onDrop(to, new THREE.Vector3());
+    made.update(1 / 30);
+    seen.push(now(id));
+  }
+  expect(seen).toEqual([
+    { where: "at first", isLifted: false, goesTo: ["beside"] },
+    { where: "beside", isLifted: true, goesTo: ["place"] },
+    { where: "place", isLifted: true, goesTo: ["beside"] },
+    { where: "beside", isLifted: true, goesTo: ["place"] },
+  ]);
+}, 30_000);

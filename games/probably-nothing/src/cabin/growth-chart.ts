@@ -6,11 +6,11 @@ import { litByHalls } from "../world/hall-light.ts";
 /** In the order that they happened, which isn't the order they are ridden in. */
 export const MARKS: readonly { ride: ChapterId; year: string; says: string }[] = [
   { ride: "genesis", year: "2015", says: "the first payment" },
-  { ride: "dao", year: "2016", says: "the marble robbery" },
+  { ride: "dao", year: "2016", says: "somebody stole marbles" },
   { ride: "kitties", year: "2017", says: "so many cats" },
   { ride: "defi", year: "2020", says: "lemons go up" },
-  { ride: "jpegs", year: "2022", says: "pictures. May" },
-  { ride: "peg", year: "2022", says: "the paper dollar. still May" },
+  { ride: "jpegs", year: "2022", says: "so many pictures" },
+  { ride: "peg", year: "2022", says: "the paper dollar" },
   { ride: "merge", year: "2022", says: "hamsters asleep" },
   { ride: "halt", year: "2022", says: "he wants his duck" },
   { ride: "weekend", year: "2023", says: "the bank was shut" },

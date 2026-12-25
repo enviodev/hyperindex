@@ -99,7 +99,7 @@ export class DayBlanket {
   private readonly ray = new THREE.Raycaster();
   private readonly spoken = document.createElement("p");
 
-  /** Null when it can't be had. Then nobody misses it, and the terminal still asks for a date. */
+  /** Null when it can't be had. Then nobody misses it. */
   static async load(services: Services, ride: (day: string) => Promise<boolean>): Promise<DayBlanket | null> {
     const cloth = await blanketCloth();
     return cloth && new DayBlanket(services, cloth, await props(cloth.blanket), ride);

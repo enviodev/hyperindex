@@ -1,53 +1,47 @@
-import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { DuckShop } from "../src/play/machines/duck-shop.ts";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
+import { PullAlongDuck } from "../src/play/machines/pull-along-duck.ts";
 import { paperOnly } from "./paper-only.ts";
-
-vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), place: async () => new THREE.Group() }));
 
 const DT = 1 / 30;
 const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-const run = (shop: DuckShop, seconds: number) => {
-  for (let time = 0; time < seconds; time += DT) shop.update(DT);
+const run = (duck: PullAlongDuck, seconds: number) => {
+  for (let time = 0; time < seconds; time += DT) duck.update(DT);
 };
-/** Puts the ticket on the counter, if anybody lets you. */
-const handIn = (shop: DuckShop) => {
-  const [grip] = shop.grips;
-  if (!grip?.enabled || grip.verb !== "carry") return;
-  const [counter] = shop.sockets;
-  grip.object.position.copy(counter!.at);
-  grip.onDrop(counter!, new THREE.Vector3());
+/** Pulls the string as far as it goes, if anybody lets you. */
+const pull = (duck: PullAlongDuck) => {
+  const [string] = duck.grips;
+  if (!string?.enabled || string.verb !== "pull") return;
+  string.onMove?.(1);
+  string.object.position.copy(string.path(1));
+  string.onDone();
 };
+const poseOf = (duck: PullAlongDuck) => ({ things: duck.group.children.map(({ position, visible }) => ({ at: position.toArray().map((metres) => metres.toFixed(3)), visible })), isPulled: duck.isPulled, isOver: duck.isOver });
 
-test("the ticket goes in once, and comes back to where a duck ought to be", async () => {
-  const shop = await DuckShop.load(silent);
-  const [grip] = shop.grips;
-  const start = grip!.object.position.clone();
-  handIn(shop);
-  const tooEarly = shop.isGiven;
-  shop.open();
-  handIn(shop);
-  run(shop, 2);
-  const wasTaken = grip!.object.position.z < -0.3;
-  run(shop, 4.9);
-  shop.open();
-  expect({ tooEarly, wasTaken, isOver: shop.isOver, mayTryAgain: grip!.enabled, isBack: grip!.object.position.distanceTo(start) < 1e-6 }).toEqual({ tooEarly: false, wasTaken: true, isOver: true, mayTryAgain: false, isBack: true });
+test("nothing comes out before anybody may pull, knocking brings nobody, and the string brings a ticket", async () => {
+  const duck = await PullAlongDuck.load(silent);
+  pull(duck);
+  const tooEarly = duck.isPulled;
+  duck.open();
+  const shutter = duck.grips[1]!;
+  if (shutter.verb === "press") shutter.onPress();
+  run(duck, 1);
+  const knocked = duck.isPulled;
+  pull(duck);
+  const pulled = duck.isPulled;
+  run(duck, 4);
+  expect({ tooEarly, knocked, pulled, isOver: duck.isOver }).toEqual({ tooEarly: false, knocked: false, pulled: true, isOver: true });
 });
 
-test("left alone, it stands as if he had been", async () => {
-  const [asked, left] = [await DuckShop.load(silent), await DuckShop.load(silent)];
+test("left alone, it stands as if the string had been pulled", async () => {
+  const [asked, left] = [await PullAlongDuck.load(silent), await PullAlongDuck.load(silent)];
   asked.open();
-  handIn(asked);
-  run(asked, 12);
+  pull(asked);
+  run(asked, 14);
   left.finish();
-  run(left, 6);
-  const pose = (shop: DuckShop) => {
-    const { position, visible } = shop.grips[0]!.object;
-    return { ticket: position.toArray().map((metres) => metres.toFixed(6)), visible, isOver: shop.isOver, isGiven: shop.isGiven, isEnabled: shop.grips[0]!.enabled };
-  };
-  expect(pose(left)).toEqual(pose(asked));
+  run(left, 10);
+  expect(poseOf(left)).toEqual(poseOf(asked));
 });

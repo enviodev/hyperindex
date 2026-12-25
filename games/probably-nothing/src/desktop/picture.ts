@@ -1,7 +1,8 @@
-import { DESKTOP, type Entrance, PAPERS, type PaperId } from "../story/desktop-words.ts";
+import { DESKTOP, type Entrance, ENTRANCES } from "../story/desktop-words.ts";
 import { grain, Hand, INK, type Point } from "./hand.ts";
-import { type Layout, makerSpot, seatOf } from "./layout.ts";
-import { drawObject, engine, ICONS, letterBlock, moon, smallCard, wagon } from "./things.ts";
+import { type Layout, makerSpot, seatOf, type Spot, tapeOf } from "./layout.ts";
+import type { Page } from "./pages.ts";
+import { drawObject, engine, letterBlock, moon, wagon } from "./things.ts";
 
 export const CARGO = [["E", INK.blue], ["N", INK.green], ["V", INK.purple], ["I", INK.orange], ["O", INK.teal]] as const;
 
@@ -12,13 +13,15 @@ export interface OnShow {
   promise: string;
   entrance: Entrance | null;
   day: { number: string; rest: string };
-  /** Cards that somebody has found, on the strip of tape. */
-  cards: number;
+  /** Somebody who has been here goes on from where they were. */
+  isBack: boolean;
 }
+/** The five letters of the button. */
+export const lettersOf = ({ entrance, isBack }: Pick<OnShow, "entrance" | "isBack">): string => (entrance ? ENTRANCES[entrance].start : isBack && DESKTOP.goOn) || DESKTOP.start;
 
 /** The desktop as a picture of 4 to 3, drawn once for the window. `isLast` is the one that goes onto the glass of the television: everything is on the train. */
 export function paint(canvas: HTMLCanvasElement, layout: Layout, onShow: OnShow, isLast: boolean): void {
-  const { width, height, picture, titleSize, small } = layout;
+  const { width, height, picture } = layout;
   const dots = dotsPerPixel();
   const beyond = { x: (picture.width - width) / 2, y: (picture.height - height) / 2 };
   Object.assign(canvas, { width: Math.round(picture.width * dots), height: Math.round(picture.height * dots) });
@@ -26,9 +29,18 @@ export function paint(canvas: HTMLCanvasElement, layout: Layout, onShow: OnShow,
   const context = canvas.getContext("2d")!;
   context.scale(dots, dots);
   context.translate(beyond.x, beyond.y);
+  drawDesktop(context, layout, onShow, dots, { left: -beyond.x, right: width + beyond.x, top: -beyond.y, bottom: height + beyond.y }, isLast);
+}
+/** The same with the button on it, for a glass that `layout` fills. */
+export function paintOnGlass(context: CanvasRenderingContext2D, layout: Layout, onShow: OnShow, dots: number): void {
+  drawDesktop(context, layout, onShow, dots, { left: 0, right: layout.width, top: 0, bottom: layout.height }, false);
+  const { start: { x, y }, block } = layout;
+  const hand = new Hand(context, 7);
+  for (const [i, letter] of [...lettersOf(onShow)].entries()) hand.at(x + i * block, y, block, letterBlock(letter, INK.red));
+}
+function drawDesktop(context: CanvasRenderingContext2D, layout: Layout, onShow: OnShow, dots: number, edges: Edges, isLast: boolean): void {
+  const { width, height, titleSize, small } = layout;
   const hand = new Hand(context, 2140);
-  const edges = { left: -beyond.x, right: width + beyond.x, top: -beyond.y, bottom: height + beyond.y };
-
   drawScenery(hand, layout, edges);
   const { train, pitch } = layout;
   for (const i of CARGO.keys()) hand.at(train.x + i * pitch, train.y, pitch, wagon);
@@ -37,10 +49,9 @@ export function paint(canvas: HTMLCanvasElement, layout: Layout, onShow: OnShow,
     const { x, y, size } = seatOf(layout, i);
     hand.at(x, y, size, letterBlock(letter, color));
   }
-  for (const { id, x, y, width: cell } of layout.icons) hand.at(x + (cell - layout.icon) / 2, y, layout.icon, ICONS[id], hand.off(0.05));
   drawBeyond(hand, layout, edges);
   if (layout.object && onShow.entrance) hand.at(layout.object.x, layout.object.y, layout.object.size, () => drawObject(hand, onShow.entrance!, onShow.day), -0.08);
-  drawTape(hand, layout, edges);
+  drawTape(hand, width, layout.tape, edges);
   grain(context, dots);
 
   // Letters go on last, without the grain, so that they stay sharp.
@@ -50,20 +61,45 @@ export function paint(canvas: HTMLCanvasElement, layout: Layout, onShow: OnShow,
     bigLetters(DESKTOP.title[0], layout.title + titleSize * 0.76, -0.02);
     bigLetters(DESKTOP.title[1], layout.title + titleSize * 1.56, 0.012);
   } else bigLetters(DESKTOP.title.join(" "), layout.title + titleSize * 0.72, -0.01);
-  const fitting = (text: string, size: number, room: number) => Math.min(size, (size * room) / hand.width(text, size));
-  hand.words(onShow.about, width / 2, layout.about + small, fitting(onShow.about, small * 1.12, width - 20), INK.cream);
-  const nameOf = (id: PaperId, x: number, y: number) => hand.words(PAPERS[id].name, x, y, Math.max(17, Math.min(23, height * 0.026)), INK.cream, { rim: INK.rim });
-  for (const { id, x, y, width: cell } of layout.icons) nameOf(id, x + cell / 2, y + layout.icon + 19);
-  drawTapeWords(hand, layout, onShow.cards);
-  const maker = makerSpot(layout);
-  const size = fitting(DESKTOP.maker, Math.max(17, Math.min(21, height * 0.026)), width - 16);
-  const line = maker.y + 28;
-  hand.words(DESKTOP.maker, width / 2, line, size, INK.cream);
-  const long = hand.width(DESKTOP.maker, size);
-  context.fillStyle = INK.cream;
-  context.fillRect(width / 2 - long / 2, line + 4, long, 1);
-  if (isLast) for (const [i, words] of DESKTOP.stepBack.entries()) hand.words(words, width / 2, layout.start.y + layout.block * 0.45 + i * small * 1.7, small * 1.45, INK.yellow);
+  hand.words(onShow.about, width / 2, layout.about + small, fitting(hand, onShow.about, small * 1.12, width - 20), INK.cream);
+  drawTapeWords(hand, width, height, DESKTOP.settings, { isButton: true });
+  if (layout.again && !isLast) underlined(hand, DESKTOP.fromTheStart, layout.again, small);
+  underlined(hand, DESKTOP.maker, makerSpot(layout), Math.max(18, Math.min(23, height * 0.028)));
+  if (isLast) hand.words(DESKTOP.ready, width / 2, layout.start.y + layout.block * 0.6, small * 1.8, INK.yellow);
 }
+const underlined = (hand: Hand, words: string, { x, y, width, height }: Spot, size: number) => {
+  const long = hand.width(words, size);
+  hand.words(words, x + width / 2, y + height * 0.62, size, INK.cream);
+  hand.context.fillStyle = INK.cream;
+  hand.context.fillRect(x + (width - long) / 2, y + height * 0.62 + 4, long, 1);
+};
+
+/** A page of Envio OS. */
+export const paintPage = (context: CanvasRenderingContext2D, size: { width: number; height: number }, page: Page, dots: number): void => paintSheet(context, size, page, dots, DESKTOP.system);
+/** A sheet of paper under a strip of tape, which says whose it is on the left, and on the right what is on it. */
+export function paintSheet(context: CanvasRenderingContext2D, { width, height }: { width: number; height: number }, { title, words, presses }: Page, dots: number, whose: string): void {
+  const hand = new Hand(context, 55);
+  hand.fill([[0, 0], [width, 0], [width, height], [0, height]], INK.paper, { step: 11, streak: "#e9d3a6", strength: 0.04 });
+  drawTape(hand, width, tapeOf(height), { left: 0, right: width });
+  for (const { look, isOn, x, y, width: wide, height: tall } of presses) {
+    if (look === "bar") {
+      const share = (x - presses.find((other) => other.y === y)!.x) / wide / 5;
+      const high = tall * (0.28 + 0.6 * share);
+      hand.box(x + wide * 0.16, y + tall * 0.94 - high, wide * 0.68, high, isOn ? INK.teal : "#efe0bd", isOn ? INK.ink : "#b9a57c", 2.5);
+    } else if (look === "button") hand.box(x + 2, y + 2, wide - 4, tall - 4, INK.yellow, INK.ink, 3);
+    else if (isOn) hand.box(x + 2, y + 3, wide - 4, tall - 6, INK.teal, INK.ink, 3);
+    else hand.line([[x + 2, y + 3], [x + wide - 2, y + 3], [x + wide - 2, y + tall - 3], [x + 2, y + tall - 3], [x + 2, y + 3]], "#b9a57c", 2.5);
+  }
+  grain(context, dots);
+  drawTapeWords(hand, width, height, title === whose ? "" : title, { whose });
+  for (const { text, x, y, size, align, room } of words) hand.words(text, x, y, fitting(hand, text, size, room ?? width - 24), INK.ink, { align });
+  for (const { text, look, isOn, x, y, width: wide, height: tall } of presses) {
+    const size = fitting(hand, text, Math.min(26, tall * 0.52), wide - 10);
+    if (text) hand.words(text, x + wide / 2, y + tall / 2 + size * 0.34, size, look === "choice" && isOn ? INK.cream : INK.ink);
+  }
+}
+const fitting = (hand: Hand, text: string, size: number, room: number) => Math.min(size, (size * room) / Math.max(1, hand.width(text, size)));
+
 export const dotsPerPixel = () => Math.min(2, devicePixelRatio);
 
 interface Edges {
@@ -74,7 +110,7 @@ interface Edges {
 }
 
 function drawScenery(hand: Hand, layout: Layout, { left, right, top, bottom }: Edges): void {
-  const { width, height, rail, pitch, isTall, title, status, small, icons } = layout;
+  const { width, height, rail, pitch, isTall, title, status, small } = layout;
   const { context } = hand;
   const unit = Math.min(width, height) / 100;
   const strip = (from: number, to: number): Point[] => [[left, from], [right, from], [right, to], [left, to]];
@@ -86,7 +122,7 @@ function drawScenery(hand: Hand, layout: Layout, { left, right, top, bottom }: E
   context.fillStyle = night;
   context.fillRect(left, top, right - left, bottom - top);
   const isOnWords = (x: number, y: number) =>
-    (Math.abs(x - width / 2) < width * (isTall ? 0.5 : 0.31) && y > title && y < status + small * 3) || icons.some((icon) => x > icon.x - 6 && x < icon.x + icon.width + 6 && y > icon.y - 6 && y < icon.y + icon.height + 6);
+    Math.abs(x - width / 2) < width * (isTall ? 0.5 : 0.31) && y > title && y < status + small * 3;
   for (let i = 0; i < 70; i++) {
     const [x, y, size] = [left + hand.random() * (right - left), top + hand.random() * (rail - top) * 0.66, unit * (0.5 + hand.random() * 0.7)];
     if (!isOnWords(x, y)) hand.line([[x - size, y], [x + size, y]], "#cfdcf2", size * 0.4).line([[x, y - size], [x, y + size]], "#cfdcf2", size * 0.4);
@@ -119,14 +155,8 @@ function drawScenery(hand: Hand, layout: Layout, { left, right, top, bottom }: E
 }
 
 /** Only seen once the view goes back: what didn't fit on a phone, and what the rails lie on. */
-function drawBeyond(hand: Hand, { width, height, isTall, icon, pitch, rail }: Layout, { left, right, top, bottom }: Edges): void {
+function drawBeyond(hand: Hand, { width, height, isTall, pitch, rail }: Layout, { left, right, top, bottom }: Edges): void {
   if (isTall) {
-    const size = Math.min(-left * 0.42, icon * 1.7);
-    for (const [i, id] of (["socks", "solitaire"] as const).entries()) {
-      const y = height * (0.24 + i * 0.27);
-      hand.at(left * 0.55 - size / 2, y, size, ICONS[id], 0.04 - i * 0.1);
-      hand.words(PAPERS[id].name, left * 0.55, y + size + 24, 22, INK.cream, { rim: INK.rim });
-    }
     // Whoever was measured here is growing.
     const [x, wide, from, tall] = [right - width * 0.13, width * 0.09, height * 0.3, rail - height * 0.3];
     hand.box(x, from, wide, tall, INK.yellow, INK.ink, 2.5);
@@ -143,7 +173,7 @@ function drawBeyond(hand: Hand, { width, height, isTall, icon, pitch, rail }: La
 }
 
 /** Two goes with the roll, because the first one came out crooked. */
-function drawTape(hand: Hand, { width, tape }: Layout, { left, right }: Edges): void {
+function drawTape(hand: Hand, width: number, tape: number, { left, right }: Pick<Edges, "left" | "right">): void {
   const { context } = hand;
   const tall = tape - 9;
   const torn = (x: number, way: number): Point[] => Array.from({ length: 11 }, (_, i): Point => [x + (i % 2 ? way * 6 : 0) + hand.off(2), (tall * i) / 10]);
@@ -175,17 +205,11 @@ function drawTape(hand: Hand, { width, tape }: Layout, { left, right }: Edges): 
   strip(left - 9, width * 0.56, 2, 0.004, [[left - 9, 0], [left - 9, tall], ...torn(width * 0.56, 1).reverse()]);
 }
 
-function drawTapeWords(hand: Hand, { width, tape, isTall }: Layout, cards: number): void {
+/** The name on the left. On the right, where one is, or the way to somewhere else. */
+function drawTapeWords(hand: Hand, width: number, height: number, right: string, { whose = DESKTOP.system as string, isButton = false } = {}): void {
+  const tape = tapeOf(height);
   const large = Math.max(21, Math.min(27, tape * 0.46));
-  hand.words(DESKTOP.system, 14, tape * 0.64, large, INK.ink, { align: "left", bold: 0.03 });
-  hand.words(DESKTOP.clock, width - 14, tape * 0.64, large * 0.92, INK.ink, { align: "right" });
-  if (cards === 0) {
-    if (!isTall) hand.words(DESKTOP.motto, width / 2, tape * 0.62, large * 0.92, INK.ink);
-    return;
-  }
-  // Between the two words, closer together the more there are.
-  const room = width - 2 * (28 + hand.width(DESKTOP.clock, large * 0.92));
-  const stamp = tape * 0.72;
-  const step = Math.min(stamp * 0.78, (room - stamp) / Math.max(1, cards - 1));
-  for (let i = 0; i < cards; i++) hand.at(width / 2 - stamp / 2 + (i - (cards - 1) / 2) * step, tape * 0.05, stamp, smallCard(CARGO[i % CARGO.length]![1]), hand.off(0.09));
+  const long = hand.width(right, large);
+  if (isButton) hand.box(width - long - 24, 7, long + 18, tape - 16, INK.yellow, INK.ink, 3);
+  hand.words(whose, 14, tape * 0.64, large, INK.ink, { align: "left", bold: 0.03 }).words(right, width - 14, tape * 0.64, large, INK.ink, { align: "right" });
 }

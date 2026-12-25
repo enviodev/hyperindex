@@ -13,7 +13,7 @@ const hand = (text: string, size: number) => ({ text, size, font: FONTS.hand, we
 
 // ---- The room itself ----
 
-/** Floor, walls and skirting, and the bed that is the roof: its slats, with the mattress sagging between them. */
+/** Floor, walls and skirting. */
 export async function shell(): Promise<THREE.Group> {
   const bench = new Workbench("room");
   const depth = FRONT - BACK;
@@ -57,7 +57,13 @@ export async function shell(): Promise<THREE.Group> {
     bench.add("paint", put(board(length, 0.055, 0.03, 0.01), x + inward[0]!, 0.94, z + inward[1]!, { turn }), PAINT.cream, 0.6);
     bench.add("paint", put(board(length, 0.12, 0.03, 0.01), x + inward[0]!, 0.06, z + inward[1]!, { turn }), PAINT.navy, 0.6);
   }
-
+  return bench.glue();
+}
+/** The bed that is the roof: its slats, with the mattress sagging between them. */
+export async function ceiling(): Promise<THREE.Group> {
+  const bench = new Workbench("ceiling");
+  const depth = FRONT - BACK;
+  const middle = (FRONT + BACK) / 2;
   const slat = (from: number, to: number, i: number, lean = 0) => bench.add("wood", put(board(to - from, 0.045, 0.24, 0.012, 1.1), (from + to) / 2, CEILING + 0.02, BACK + ((i + 0.5) * depth) / 11, { turn: Math.sin(i * 5) * 0.006, lean }));
   for (let i = 0; i < 11; i++) {
     if (i !== 1) {
@@ -69,7 +75,7 @@ export async function shell(): Promise<THREE.Group> {
     slat(TEAR.x + TEAR.along / 2, HALF, i, 0.012);
   }
   for (const x of [-1.6, 1.6]) bench.add("paint", put(board(0.14, 0.15, depth, 0.02), x, CEILING - 0.075, middle), PAINT.red, 0.7);
-  const room = await bench.glue();
+  const bed = await bench.glue();
   const mattress = new THREE.PlaneGeometry(HALF * 2, depth, 30, 88).rotateX(Math.PI / 2);
   const position = mattress.getAttribute("position");
   for (let i = 0; i < position.count; i++) position.setY(i, -0.035 * Math.max(0, Math.cos(((position.getZ(i) + depth / 2) / depth) * 11 * Math.PI * 2)) + 0.01 * Math.sin(position.getX(i) * 4));
@@ -80,8 +86,8 @@ export async function shell(): Promise<THREE.Group> {
   const ticking = new THREE.Mesh(plain(mattress, 0.5), await toyMaterial("gingham"));
   ticking.position.set(0, CEILING + 0.085, middle);
   ticking.castShadow = ticking.receiveShadow = true;
-  room.add(ticking);
-  return room;
+  bed.add(ticking, roofLining());
+  return bed;
 }
 
 /** Plaited out of old jumpers, from the middle outwards. */
@@ -95,26 +101,31 @@ export async function rug(): Promise<THREE.Group> {
   return bench.glue();
 }
 
+const LINED = { thick: 0.03, behind: 0.07, wide: HALF * 2 + 0.6, deep: FRONT - BACK + 0.6, middle: (FRONT + BACK) / 2, top: CEILING + 0.16 };
+function lined(parts: THREE.BufferGeometry[]): THREE.Mesh {
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ color: "#3b2530", roughness: 1 }));
+  mesh.castShadow = true;
+  return mesh;
+}
 /** What is behind the planks. They never meet quite, and without it the sun would come in between them. */
 export function lining(): THREE.Mesh {
-  const [thick, behind] = [0.03, 0.07];
-  const [wide, deep, middle] = [HALF * 2 + 0.6, FRONT - BACK + 0.6, (FRONT + BACK) / 2];
+  const { thick, behind, wide, deep, middle, top } = LINED;
   const hole = { left: WINDOW.x - WINDOW.width / 2 - 0.12, right: WINDOW.x + WINDOW.width / 2 + 0.05, low: WINDOW.y - WINDOW.height / 2 - 0.05, high: WINDOW.y + WINDOW.height / 2 + 0.12 };
-  const top = CEILING + 0.16;
   const back = (left: number, right: number, low: number, high: number) => new THREE.BoxGeometry(right - left, high - low, thick).translate((left + right) / 2, (low + high) / 2, BACK - behind - thick / 2);
+  return lined([
+    back(-wide / 2, hole.left, 0, top), back(hole.right, wide / 2, 0, top), back(hole.left, hole.right, 0, hole.low), back(hole.left, hole.right, hole.high, top),
+    new THREE.BoxGeometry(wide, top, thick).translate(0, top / 2, FRONT + behind + thick / 2),
+    ...[-1, 1].map((side) => new THREE.BoxGeometry(thick, top, deep).translate(side * (HALF + behind + thick / 2), top / 2, middle)),
+  ]);
+}
+/** And over the slats, but for the tear. */
+function roofLining(): THREE.Mesh {
+  const { thick, wide, deep, middle, top } = LINED;
   const roof = (left: number, right: number, far: number, near: number) => new THREE.BoxGeometry(right - left, thick, near - far).translate((left + right) / 2, top, (far + near) / 2);
   const roofRound = (left: number, right: number, far: number, near: number) => [
     roof(-wide / 2, left, middle - deep / 2, middle + deep / 2), roof(right, wide / 2, middle - deep / 2, middle + deep / 2), roof(left, right, middle - deep / 2, far), roof(left, right, near, middle + deep / 2),
   ];
-  const parts = [
-    back(-wide / 2, hole.left, 0, top), back(hole.right, wide / 2, 0, top), back(hole.left, hole.right, 0, hole.low), back(hole.left, hole.right, hole.high, top),
-    new THREE.BoxGeometry(wide, top, thick).translate(0, top / 2, FRONT + behind + thick / 2),
-    ...[-1, 1].map((side) => new THREE.BoxGeometry(thick, top, deep).translate(side * (HALF + behind + thick / 2), top / 2, middle)),
-    ...roofRound(TEAR.x - TEAR.along / 2 - 0.1, TEAR.x + TEAR.along / 2 + 0.1, TEAR.z - TEAR.deep / 2 - 0.1, TEAR.z + TEAR.deep / 2 + 0.1),
-  ];
-  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ color: "#3b2530", roughness: 1 }));
-  mesh.castShadow = true;
-  return mesh;
+  return lined(roofRound(TEAR.x - TEAR.along / 2 - 0.1, TEAR.x + TEAR.along / 2 + 0.1, TEAR.z - TEAR.deep / 2 - 0.1, TEAR.z + TEAR.deep / 2 + 0.1));
 }
 
 /** The window. What is behind its glass is the garden. */
@@ -145,6 +156,8 @@ export async function windowFrame(width: number, height: number): Promise<THREE.
 
 // ---- What stands in it ----
 
+/** Where the top drawer on the right goes, from the middle of the desk. */
+export const SOCK_DRAWER_AT = { x: 0.74, y: 0.61 };
 /** A plank on two chests of drawers. It stands on y = 0, with its top at `height`. */
 export async function desk(height: number): Promise<THREE.Group> {
   const bench = new Workbench("desk");
@@ -153,11 +166,11 @@ export async function desk(height: number): Promise<THREE.Group> {
   for (const [c, side] of [-1, 1].entries()) {
     bench.add("paint", put(board(0.46, height - 0.1, 0.84, 0.014), side * 0.74, (height - 0.04) / 2 + 0.03, 0), side < 0 ? PAINT.red : PAINT.blue, 0.6);
     for (let i = 0; i < 3; i++) {
+      // That one moves, and somebody lives in it.
+      if (side > 0 && i === 2) continue;
       const y = 0.18 + i * 0.215;
-      // One of them has never shut.
-      const out = side > 0 && i === 2 ? 0.035 : 0;
-      bench.add("paint", put(board(0.4, 0.19, 0.03 + out, 0.012), side * 0.74, y, 0.425 + out / 2), colors[c]![i]!, 0.55);
-      bench.add("gloss", put(buttonShape().scale(0.06, 0.09, 0.06), side * 0.74, y, 0.44 + out, { tilt: Math.PI / 2 }), [PAINT.teal, PAINT.red, PAINT.navy][(i + c) % 3]!);
+      bench.add("paint", put(board(0.4, 0.19, 0.03, 0.012), side * 0.74, y, 0.425), colors[c]![i]!, 0.55);
+      bench.add("gloss", put(buttonShape().scale(0.06, 0.09, 0.06), side * 0.74, y, 0.44, { tilt: Math.PI / 2 }), [PAINT.teal, PAINT.red, PAINT.navy][(i + c) % 3]!);
     }
     for (const z of [-0.36, 0.36]) for (const x of [-0.17, 0.17]) bench.add("wood", put(turned(0.03, 0.024, 0.06, 14), side * 0.74 + x, 0.03, z));
   }
@@ -230,7 +243,7 @@ export async function miningRig(glow: THREE.Material): Promise<{ group: THREE.Gr
     return made;
   }));
   group.add(...fans);
-  const sign = new Label([hand("MINING RIG", 44)], 0.24, 0.055, PAPER);
+  const sign = new Label([hand("STOVE", 44)], 0.24, 0.055, PAPER);
   sign.mesh.position.set(-0.02, 0.69, 0.2325);
   sign.mesh.rotation.z = 0.02;
   group.add(sign.mesh);
@@ -282,7 +295,7 @@ export async function sendButton(outOfGas: boolean): Promise<{ group: THREE.Grou
   label.mesh.position.set(0, 0.0555, 0.062);
   group.add(label.mesh);
   if (outOfGas) {
-    const tape = new Label([hand("OUT OF GAS", 40)], 0.17, 0.04, { background: "#e9d9a6", ink: "#5b2413" });
+    const tape = new Label([hand("NO INK", 40)], 0.17, 0.04, { background: "#e9d9a6", ink: "#5b2413" });
     tape.mesh.rotation.set(-Math.PI / 2 + 0.05, 0, 0.18);
     tape.mesh.position.set(0.004, 0.113, -0.016);
     group.add(tape.mesh);
@@ -328,7 +341,7 @@ export async function coats(): Promise<{ group: THREE.Group; plate: THREE.Group 
   const bench = new Workbench("coats");
   bench.add("paint", put(board(1.02, 0.12, 0.03, 0.012), 0, 0, 0.015), PAINT.cream, 0.6);
   const group = new THREE.Group();
-  for (const [i, [name, color, stuff]] of ([["NONCE", PAINT.yellow, "matt"], ["MAX", PAINT.teal, "felt"], ["SER", PAINT.red, "felt"], ["", "", "felt"]] as const).entries()) {
+  for (const [i, [name, color, stuff]] of ([["CLANK", PAINT.yellow, "matt"], ["MAX", PAINT.teal, "felt"], ["SER_PENT", PAINT.red, "felt"], ["", "", "felt"]] as const).entries()) {
     const x = -0.37 + i * 0.245;
     bench.add("wood", put(turned(0.013, 0.016, 0.1, 14), x, 0, 0.07, { tilt: Math.PI / 2 - 0.2 }));
     if (!name) continue;
@@ -411,7 +424,7 @@ export async function socketBoard(): Promise<{ group: THREE.Group; plug: THREE.G
     label.mesh.position.set(x, 0.118, 0.0165);
     group.add(label.mesh);
   }
-  const says = new Label([hand("from the tape", 27)], 0.3, 0.045, PAPER);
+  const says = new Label([hand("a recording", 27)], 0.3, 0.045, PAPER);
   says.mesh.position.set(0, -0.1, 0.0165);
   group.add(says.mesh);
   const bulb = new THREE.MeshBasicMaterial({ color: "#221" });
@@ -443,12 +456,6 @@ export async function pieceBlock(name: string): Promise<THREE.Group> {
   const label = new Label([hand(name, Math.min(34, 330 / name.length))], 0.17, 0.06, PAPER, 0.2);
   label.mesh.position.set(0, 0.05, 0.0605);
   return group.add(label.mesh);
-}
-/** The hollow, dashed edge of something this big: it goes here. */
-export function dashedBox(width: number, height: number, depth: number): THREE.LineSegments<THREE.BufferGeometry, THREE.LineDashedMaterial> {
-  const outline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(width, height, depth)), new THREE.LineDashedMaterial({ color: new THREE.Color(2.6, 1.25, 0.38), dashSize: 0.022, gapSize: 0.014 }));
-  outline.computeLineDistances();
-  return outline;
 }
 
 // ---- Proof of work ----

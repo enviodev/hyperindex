@@ -48,7 +48,7 @@ interface Thing {
 /** For somebody who doesn't know the words: what sort of thing it is, and how much of it or which one. */
 export function plainName({ kind, label }: Thing["data"]): string {
   const which = /#\d[\d,]*|\d[\d,.]* [A-Z]{3,}/.exec(label)?.[0];
-  return `${kind === "reward" ? "Wages for making a block" : TAG_WORDS[kind]}${which ? `, ${which}` : ""}`;
+  return `${kind === "reward" ? "Pay for making a box" : TAG_WORDS[kind]}${which ? `, ${which}` : ""}`;
 }
 interface Ridden {
   hallIndex: number;
@@ -143,15 +143,15 @@ export function whatQuorumKnows({ noticed, read, completed, answered }: Player):
   if (noticed?.longest && noticed.longest.seconds >= LONG) facts.push({ said: longest.listed, paper: [noticed.longest.label, `FOR ${many(Math.round(noticed.longest.seconds), "SECOND")}.`] });
   else if (noticed && noticed.read + noticed.passed > 0) facts.push({ said: longest.never, paper: ["YOUR LONGEST LOOK:", noticed.longest ? "UNDER TWO SECONDS." : "NONE."] });
   else if (hasRead === 0) facts.push({ said: longest.unseen, paper: [`RIDES TICKED OFF: ${completed.length}.`, "THINGS LIT: 0."] });
-  else facts.push({ said: longest.older, paper: [`${many(completed.length, "RIDE")}.`, "NOBODY MADE YOU."] });
+  else facts.push({ said: longest.older, paper: [`${many(completed.length, "RIDE")}.`, "SO MANY."] });
 
   if (noticed && noticed.passed > 0) facts.push({ said: passed.some, paper: [`${many(noticed.passed, "THING")}.`, ...(noticed.passedLast ? [`ONE WAS: ${noticed.passedLast}`] : ["ALL OF THEM WERE SOMEBODY'S."])] });
-  else if (noticed?.isWhole && noticed.read > 0) facts.push({ said: passed.none, paper: ["THINGS MISSED: 0.", "YOU MAY BLINK."] });
+  else if (noticed?.isWhole && noticed.read > 0) facts.push({ said: passed.none, paper: ["THINGS MISSED: 0.", "NOT ONE."] });
 
   if (noticed?.wrong) facts.push({ said: last.wrong, paper: [`ASKED: ${noticed.wrong.about}`, `YOU SAID: ${noticed.wrong.said}`, noticed.wrongs > 1 ? `WRONG ${noticed.wrongs} TIMES. I'M NOT CROSS.` : "NO."] });
   else if (answered.length === 0) facts.push({ said: last.silent, paper: ["QUESTIONS ANSWERED: 0."] });
   else if (noticed?.isWhole) facts.push({ said: last.right, paper: [`${many(answered.length, "ANSWER")}.`, "WRONG ONES: 0."] });
-  else facts.push({ said: last.answered, paper: [`${many(answered.length, "ANSWER")} FROM YOU.`, "VOTES FROM ANYBODY: 0."] });
+  else facts.push({ said: last.answered, paper: [`${many(answered.length, "ANSWER")} FROM YOU.`, "MY FAVOURITE."] });
   return facts;
 }
 /** The last thing on the paper. It is true: see `Noticed`. */

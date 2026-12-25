@@ -1,24 +1,14 @@
 import * as THREE from "three";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { place } from "../world/assets.ts";
+import { eggFront, face } from "../world/face.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { readable } from "../world/toys.ts";
 import { board, cord, cutOut, PAINT, plain, put, roundedShape, turned, Workbench } from "../world/workshop.ts";
 
-// What the secret keeper is tried with. Each fits in a cube of one, with its middle at the origin, and faces +z.
+// What the Ledger wallet is tried with. Each fits in a cube of one, with its middle at the origin, and faces +z.
 
 const ball = (bench: Workbench, [wide, high, deep]: readonly [number, number, number], color: string, x: number, y: number, z: number, around = 18) => bench.add("paint", put(plain(new THREE.SphereGeometry(1, around, Math.round(around * 0.7)).scale(wide, high, deep)), x, y, z), color, 0);
-/** Two shiny eyes, a smile and red cheeks. `round` is how far in front of its middle it is on something round, which it follows. */
-function face(bench: Workbench, x: number, y: number, z: number, size: number, isSmiling = true, round = 0): void {
-  const back = (aside: number) => (round ? round - Math.sqrt(Math.max(0, round * round - aside * aside)) : 0);
-  for (const side of [-1, 1]) {
-    ball(bench, [size * 0.17, size * 0.21, size * 0.08], "#2b2430", x + side * size * 0.42, y, z - back(size * 0.42));
-    ball(bench, [size * 0.055, size * 0.065, size * 0.04], "#ffffff", x + side * size * 0.42 - size * 0.05, y + size * 0.08, z + size * 0.07 - back(size * 0.42), 10);
-    ball(bench, [size * (round ? 0.12 : 0.15), size * 0.09, size * (round ? 0.1 : 0.04)], "#f0938c", x + side * size * (round ? 0.68 : 0.78), y - size * 0.27, z - size * 0.03 - back(size * 0.68), 12);
-  }
-  const lips: [number, number, number][] = isSmiling ? [[-0.16, -0.2, 0], [0, -0.32, 0.02], [0.16, -0.2, 0]] : [[-0.1, -0.27, 0], [0, -0.25, 0.02], [0.1, -0.27, 0]];
-  bench.add("matt", cord(lips.map(([dx, dy, dz]) => [x + dx * size, y + dy * size, z + dz * size]), size * 0.035, 10), "#2b2430");
-}
 const PEEL = "#f7ce46";
 const FRUIT = "#fff1c4";
 /** Along the banana, from its stalk to its tip. */
@@ -48,7 +38,6 @@ export async function bananaTelephone(): Promise<Banana> {
   const [skin, inside] = [new Workbench("banana").add("paint", fat(0.155), PEEL, 0), new Workbench("banana-in").add("paint", fat(0.118, 0.02), FRUIT, 0)];
   skin.add("paint", put(turned(0.035, 0.05, 0.1, 10), -0.235, 0.47, 0, { lean: 0.75 }), "#8a6a3a", 0);
   ball(skin, [0.04, 0.03, 0.04], "#6d5230", -0.25, -0.455, 0, 10);
-  face(skin, 0, 0.05, 0.15, 0.17, true, 0.155);
   // Buttons, such as a telephone has.
   for (let i = 0; i < 6; i++) ball(skin, [0.017, 0.017, 0.012], [PAINT.red, PAINT.teal, PAINT.navy][i % 3]!, -0.055 + (i % 2) * 0.06 - Math.floor(i / 2) * 0.022, -0.1 - Math.floor(i / 2) * 0.055, 0.147 - Math.floor(i / 2) * 0.009, 10);
   const group = new THREE.Group();
@@ -75,18 +64,16 @@ export async function bananaTelephone(): Promise<Banana> {
   return { group, peel };
 }
 
-/** A cardboard window with a slot and something in it that worries. `shutter` comes down over it. */
+/** A cardboard window with a slot in it. `shutter` comes down over it. */
 export async function askingWindow(): Promise<{ group: THREE.Group; shutter: THREE.Group; wall: THREE.Group; slot: THREE.Vector3 }> {
   const bench = new Workbench("asking-window").add("card", put(board(0.98, 0.86, 0.05, 0.03), 0, 0, 0)).add("paint", put(board(0.98, 0.13, 0.065, 0.025), 0, 0.37, 0.005), PAINT.red, 0.2).add("paint", put(board(0.84, 0.55, 0.02, 0.02), 0, 0.01, 0.028), "#fff6df", 0);
   for (const [i, color] of ["#ffd35c", "#8fd0a8", "#f4a9a0"].entries()) ball(bench, [0.03, 0.03, 0.02], color, -0.4 + i * 0.085, 0.37, 0.045, 14);
-  face(bench, 0, 0.09, 0.045, 0.22, false);
   bench.add("paint", put(board(0.5, 0.1, 0.03, 0.02), 0, -0.16, 0.04), PAINT.yellow, 0).add("matt", put(board(0.4, 0.034, 0.012, 0.005), 0, -0.16, 0.056), "#4a3a34");
   const flap = new Workbench("shutter");
   for (let i = 0; i < 5; i++) flap.add("paint", put(board(0.9, 0.158, 0.035, 0.03), 0, -0.08 - i * 0.15, 0), i % 2 ? "#6fb6b0" : "#83c7bf", 0.2);
   flap.add("paint", put(board(0.3, 0.05, 0.05, 0.024), 0, -0.7, 0.03), PAINT.orange, 0.2);
   const behind = new Workbench("wall");
   for (let row = 0; row < 5; row++) for (let i = 0; i < 4; i++) behind.add("paint", put(board(0.215, 0.15, 0.06, 0.03), (i - 1.5) * 0.225 + (row % 2 ? 0.05 : -0.05), (row - 2) * 0.16, 0), ["#e79a7a", "#eea98a", "#dd8c70"][(row + i) % 3]!, 0.2);
-  face(behind, 0, 0.02, 0.045, 0.2);
   const [group, shutter, wall] = [await bench.glue(), await flap.glue(), await behind.glue()];
   shutter.position.set(0, 0.36, 0.075);
   wall.visible = false;
@@ -142,7 +129,6 @@ const still = () => {};
 export const HIDING_PLACES: Record<PlaceId, () => Promise<HidingPlace>> = {
   telephone: async () => {
     const bench = new Workbench("telephone").add("paint", put(board(0.5, 0.82, 0.12, 0.09), 0, 0, 0), PAINT.pink, 0.1).add("paint", put(board(0.4, 0.58, 0.02, 0.04), 0, 0.03, 0.058), "#bfe6ee", 0);
-    face(bench, 0, 0.05, 0.07, 0.2);
     ball(bench, [0.04, 0.04, 0.02], PAINT.cream, 0, -0.33, 0.06, 14);
     bench.add("paint", put(turned(0.085, 0.085, 0.07, 20), 0.16, 0.42, 0.02, { tilt: Math.PI / 2 }), PAINT.navy, 0).add("gloss", put(plain(new THREE.SphereGeometry(0.052, 16, 10)), 0.16, 0.42, 0.045), "#a9d8f0");
     return { group: await bench.glue(), mouth: new THREE.Vector3(0, 0, 0.2), move: still };
@@ -157,7 +143,7 @@ export const HIDING_PLACES: Record<PlaceId, () => Promise<HidingPlace>> = {
     ball(bird, [0.17, 0.16, 0.13], "#93a7c4", 0, 0, 0);
     ball(bird, [0.12, 0.115, 0.11], "#a9bbd4", 0.03, 0.17, 0.02);
     ball(bird, [0.1, 0.035, 0.09], "#7fc2a8", 0.02, 0.09, 0.03, 14);
-    face(bird, 0.03, 0.19, 0.12, 0.105);
+    face(bird, "gloss", { at: [0.03, 0.17, 0.02], width: 0.24, front: eggFront(0.12, 0.115, 0.11), eyes: 0.025, hasCheeks: false });
     bird.add("paint", put(plain(new THREE.ConeGeometry(0.026, 0.07, 10)), 0.03, 0.165, 0.15, { tilt: Math.PI / 2 }), PAINT.orange, 0);
     const pigeon = await bird.glue();
     pigeon.position.set(0.12, -0.9, 0.1);
@@ -175,7 +161,6 @@ export const HIDING_PLACES: Record<PlaceId, () => Promise<HidingPlace>> = {
   },
   tin: async () => {
     const bench = new Workbench("tin").add("paint", put(turned(0.36, 0.34, 0.42, 34, 0.05), 0, -0.13, 0), PAINT.red, 0.1).add("paint", put(plain(new THREE.TorusGeometry(0.352, 0.022, 8, 34)), 0, 0.06, 0, { tilt: Math.PI / 2 }), PAINT.cream, 0).add("matt", put(turned(0.31, 0.31, 0.02, 30), 0, 0.079, 0), "#7d3a30");
-    face(bench, 0, -0.1, 0.345, 0.2);
     const lid = await new Workbench("lid").add("paint", put(turned(0.375, 0.385, 0.09, 34, 0.035), 0, 0, 0), PAINT.yellow, 0.1).add("paint", put(plain(new THREE.SphereGeometry(0.06, 16, 12)), 0, 0.07, 0), PAINT.red, 0).glue();
     const group = new THREE.Group().add(await bench.glue(), lid);
     const move = (share: number) => {
@@ -194,7 +179,7 @@ export const HIDING_PLACES: Record<PlaceId, () => Promise<HidingPlace>> = {
     ball(bench, [0.2, 0.19, 0.17], "#f3c7a2", 0, 0.24, 0);
     ball(bench, [0.215, 0.14, 0.17], "#f1ede6", 0, 0.33, -0.05);
     ball(bench, [0.09, 0.08, 0.08], "#f1ede6", 0, 0.46, -0.04, 14);
-    face(bench, 0, 0.23, 0.165, 0.17);
+    face(bench, "gloss", { at: [0, 0.24, 0], width: 0.4, front: eggFront(0.2, 0.19, 0.17), eyes: -0.008, apart: 0.071, hasCheeks: false });
     for (const side of [-1, 1]) bench.add("gold", put(plain(new THREE.TorusGeometry(0.056, 0.009, 7, 20)), side * 0.071, 0.232, 0.18), "#e0b23c");
     const drawer = await new Workbench("drawer").add("paint", put(board(0.7, 0.15, 0.03, 0.02), 0, 0, 0.16), PAINT.yellow, 0.2).add("paint", put(plain(new THREE.SphereGeometry(0.032, 12, 10)), 0, 0, 0.19), PAINT.orange, 0).add("wood", put(board(0.64, 0.02, 0.3, 0.005), 0, -0.05, 0)).glue();
     drawer.position.y = -0.18;

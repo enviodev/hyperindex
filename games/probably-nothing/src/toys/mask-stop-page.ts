@@ -83,9 +83,9 @@ const look = () => {
 };
 look();
 
-const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => 0, address: "envio.dev/play-blockchain" };
+const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => 0, address: "envio.dev/play-blockchain", linkTo: (id) => `https://envio.dev/play-blockchain/${id}` };
 const worn = query.get("mask") as MaskId | null;
-const mask = new MaskOn({ holding, worn: query.has("stop") ? null : worn, duck, onWear: () => {} });
+const mask = new MaskOn({ holding, worn: query.has("stop") ? null : worn, duck });
 let stop: MaskStop | null = null;
 let isRolling = false;
 if (query.has("stop")) {
@@ -103,16 +103,16 @@ function step(dt: number): void {
   if (isRolling && stop!.isOver) rolled = Math.min(1, rolled + dt / 5);
   look();
   stop?.update(dt);
+  mask.isAtMirror = stop !== null && !stop.isOver;
   mask.update(dt);
   // Anywhere on the ride: a press does what the mask does.
-  if (!mask.isBusy && (stop === null || stop.isOver) && (input.justReleased("press") || input.justPressed("fast"))) mask.trick();
+  if ((stop === null || stop.isOver) && (input.justReleased("press") || input.justPressed("fast"))) mask.trick();
   gfx.advance(dt);
   input.endFrame();
 }
 function draw(dt: number): void {
   gfx.render(dt);
   stop?.afterPicture(dt);
-  mask.afterPicture(dt);
 }
 let last = performance.now();
 /** Whoever takes pictures of it lets the time go by himself: a slow machine can't show how long things take. */

@@ -143,12 +143,6 @@ export interface Delivery {
   at: number;
 }
 
-/** The toy chain: a staged chain, a real rollback. */
-export type ReorgEvent =
-  | { kind: "brick"; n: number }
-  /** Every brick above `to` never happened. */
-  | { kind: "topple"; to: number };
-
 export interface IndexerProgress {
   id: string;
   status: "starting" | "indexing" | "realtime" | "done" | "failed";

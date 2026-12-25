@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { type Chapter, specFor } from "../../shared/chapters.ts";
-import type { IndexerRun, LiveAccess } from "../data/backend.ts";
+import type { IndexerRun, LiveAccess, Research } from "../data/backend.ts";
 import type { CardId } from "../collapse/cards.ts";
 import { FoldedNote, type WayOn } from "../collapse/note.ts";
 import { type WayBack, wayBackTo } from "../collapse/forks.ts";
+import { PackedAway } from "../collapse/packed-away.ts";
 import { type RoomFall, RubberFall, TinFall } from "../collapse/room-falls.ts";
 import type { Marked } from "../collapse/score.ts";
 import { approach, clamp, lerp, smoothstep } from "../engine/math.ts";
@@ -32,7 +33,8 @@ import { OutOfGlass } from "./out-of-glass.ts";
 import { Console, standBefore, type ConsoleEvents } from "./console.ts";
 import { BOOK_DISTANCE, ExerciseBook, isTall } from "./exercise-book.ts";
 import { growthChart } from "./growth-chart.ts";
-import { IndexerToy } from "./indexer-toy.ts";
+import { IndexerToy, type ToyPicks } from "./indexer-toy.ts";
+import { PHONE_BOOK_DISTANCE, PhoneBook } from "./phone-book.ts";
 import { Daylight, type HourId } from "../world/daylight.ts";
 import { Dust } from "../world/dust.ts";
 import { line } from "../world/line.ts";
@@ -43,8 +45,10 @@ import { LIST_IN_VIEW, wallInView } from "./dark-list.ts";
 import { DayBlanket } from "./day-blanket.ts";
 import { TinThings } from "./tin-things.ts";
 import { TodaysCorner } from "./todays-corner.ts";
+import { ForgottenToys } from "./forgotten-toys.ts";
+import { roomSurprises } from "./room-surprises.ts";
 import type { WoodenIndexer } from "./wooden-indexer.ts";
-import { biscuitTin, coats, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
+import { biscuitTin, ceiling, coats, desk, doorBolt, doorFrame, doorPanel, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, sendButton, shell, slipSpike, SOCK_DRAWER_AT, socketBoard, telephone, toyChest, windowFrame, wordTile } from "./furniture.ts";
 
 export type ThingId = "terminal" | "toy" | "today" | "blanket" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "spike" | "send" | "poster" | "lamp" | "plates" | "plug" | "shelf" | "peg" | DarkThing | InTheTin;
 /** Seconds that a thing which knows its own place lies about first, for anybody who would like to carry it there. */
@@ -80,6 +84,15 @@ const PHONE_REACH = { still: 0.2, rings: 0.55 };
 /** How far a pointer goes, of half the picture, before it may turn the head away again from what it has just been turned to. */
 const STIRRED = 0.06;
 
+/** What the room can bring about. */
+export interface CabinEvents extends Omit<ConsoleEvents, "leave"> {
+  /** The right question got the right indexer, or didn't. */
+  answered(chapter: Chapter, run: IndexerRun, isRight: boolean, picks: ToyPicks): void;
+  /** Once more on a ride that has been ridden. */
+  ride(ride: PageId): void;
+  /** To a machine out of the telephone book. */
+  rideResearch(found: Research, run: IndexerRun): void;
+}
 export interface CabinState {
   /** Chapters ridden, and how many. */
   completed: readonly string[];
@@ -109,6 +122,8 @@ export interface CabinState {
   hasTodaysBox: boolean;
   /** The blanket of days hangs behind the player. */
   hasBlanket: boolean;
+  /** The telephone book hangs beside the telephone. */
+  hasPhoneBook: boolean;
   /** A friend's link has led here, for this one thing. Until it has been done, nothing else in reach can be mistaken for it. */
   sentFor: RoomCard | null;
   score: Marked;
@@ -118,14 +133,22 @@ type RoomCard = "tin" | "rubber";
 /** How far the tin comes out before anybody has said anything about it, and how far of that counts as a go: a tap is one, too. */
 const TIN_STICKS_AT = 0.35;
 const TIN_TRIED_AT = 0.15;
-/** Taps, after which it is clear what somebody wants. */
-const TIN_TAPS = 4;
+/** On the tin. A go at that makes it hop, so that anybody can see who is speaking and why. */
+const RADIO_STANDS = DESK + 0.122;
+const HOP = { seconds: 0.55, high: 0.07 };
+/** Goes, after which it comes out: a tap can't pull it all the way. */
+const TIN_GOES = 2;
+/** Seconds after the first in which another is still the same one: a double click hasn't been warned. */
+const SAME_GO = 1.2;
 /** Pixels that a finger has gone with the tin in its hand and the tin hasn't: it went some other way, and meant this one. */
 const TIN_STRAYS_AT = 40;
 /** Seconds of nothing, before the thing somebody was sent for moves by itself, and before a word is said about it. */
 const IDLES = { moves: 12, said: 30 };
-/** How the head turns when everything goes, so that none of it happens beside the picture: between the radio and the telephone. */
-const WATCHES = { wide: { yaw: -0.1, fov: 72 }, tall: { yaw: -0.2, fov: 100 } };
+/** How the head turns when everything goes, so that none of it happens beside the picture: between the radio and the telephone, or to the middle of the paper. An upright phone has no room for the telephone: the tin is why it falls. */
+const WATCHES = {
+  tin: { wide: { yaw: -0.1, fov: 72 }, tall: { yaw: 0, fov: 100 } },
+  rubber: { wide: { yaw: 0.05, fov: 62 }, tall: { yaw: 0.14, fov: 100 } },
+} satisfies Record<RoomCard, object>;
 /** Where the string is, and how far up. */
 const STRING_AT = new THREE.Vector3(-HALF + 0.012, 2.2, 0.72);
 /** Goes of the rubber: before a line stays out, and before the rest goes after it. */
@@ -139,15 +162,16 @@ interface Note {
 }
 
 /** What the room is furnished with. */
-async function furnish(state: CabinState) {
+async function furnish(state: CabinState, { audio, gfx }: Services) {
   const embers = new THREE.MeshBasicMaterial({ color: "#000" });
   const pieces = {
-    shell: shell(), rug: rug(), window: windowFrame(WINDOW.width, WINDOW.height), desk: desk(DESK), television: television(), radio: radio(), tin: biscuitTin(), telephone: telephone(), rig: miningRig(embers),
+    shell: shell(), ceiling: ceiling(), rug: rug(), window: windowFrame(WINDOW.width, WINDOW.height), desk: desk(DESK), television: television(), radio: radio(), tin: biscuitTin(), telephone: telephone(), rig: miningRig(embers),
     chest: toyChest(), clock: plateClock(), send: sendButton(state.progress < 11), spike: slipSpike(Math.min(16, 5 + state.slips)), coats: coats(), doorFrame: doorFrame(),
-    door: doorPanel(state.mood === "morning" ? state.isOver ? ["WHERE TO?", "ask the terminal"] : ["OUT", "mind the step"] : ["THE RAILWAY", "this way down"]), sockets: socketBoard(), shelf: keepsakeShelf(state.kept), fresh: state.fresh ? KEEPSAKES[state.fresh]!.make() : null,
+    door: doorPanel(state.mood === "morning" ? state.isOver ? ["WHERE TO?", "look in the book"] : ["OUT", "mind the step"] : ["THE RAILWAY", "this way down"]), sockets: socketBoard(), shelf: keepsakeShelf(state.kept), fresh: state.fresh ? KEEPSAKES[state.fresh]!.make() : null,
     tiles: Promise.all(state.words.map((word, i) => wordTile(word, i))), printerPaint: toySurface("paint", { color: PAINT.green, rough: 0.7 }), card: toyMaterial("card"),
     lamp: place("desk_lamp_arm_01", { scale: 0.85 }), board: place("standing_chalkboard_01", { scale: 1.05 }), boots: place("rubber_boots", { scale: 0.95 }), stool: place("painted_wooden_stool", { height: 0.48 }),
     torch: place("pastic_torch_6v", { scale: 1.72 }), book: ExerciseBook.load(), bolt: doorBolt(), duck: place("rubber_duck_toy", { height: 0.17 }), pillow: place("throw_pillows_01", { height: 0.2 }), hanging: hangingLamp(), shelfBrackets: phoneShelf(),
+    surprises: roomSurprises(audio, () => gfx.reducedMotion),
   };
   return { embers, ...(Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> }) };
 }
@@ -197,7 +221,7 @@ export class Cabin implements Place {
   private turn = 0;
   /** On the way out of the first screen, which is the one on the desk. */
   private comingOut: OutOfGlass | null = null;
-  /** At the terminal. */
+  /** At the television. */
   private seated = false;
   private lean = 0;
   private readonly doorHinge = new THREE.Group();
@@ -217,6 +241,7 @@ export class Cabin implements Place {
   private readonly daylight: Daylight;
   /** After the head ride, and never again. */
   dark: DarkRoom | null = null;
+  private packedAway: PackedAway | null = null;
   /** What the story waits for. */
   private asked: string | null = null;
   private readonly dust = new Dust();
@@ -233,6 +258,8 @@ export class Cabin implements Place {
   /** 0 on the hook, 1 lying beside the telephone with somebody talking out of it. */
   private receiverOff = 0;
   isAnswered = false;
+  /** Beside the telephone, for whoever has questions of their own. */
+  private readonly phoneBook: PhoneBook | null;
   private plateFlip = 0;
   private onRubbed: (() => void) | null = null;
   /** The keepsake that hops where it belongs by itself, if nobody carries it. */
@@ -241,6 +268,7 @@ export class Cabin implements Place {
   /** A page has been turned to. */
   onPage: ((id: PageId) => void) | null = null;
   private isLeafing = false;
+  private readonly onRideAgain: (ride: PageId) => void;
   private stopWatching = () => {};
   private readonly postcards: PostcardShelf;
   private readonly string: CardString;
@@ -256,7 +284,9 @@ export class Cabin implements Place {
   /** It has come down, and the cloth is next. */
   onCollapse: ((card: RoomCard) => void) | null = null;
   onGoBackTo: ((way: WayBack) => void) | null = null;
-  private readonly tin = { goes: 0, isOut: false, comesDown: false, from: null as { x: number; y: number } | null };
+  /** The tin can be pulled before anybody has rung, and means everything that is pressed near it. */
+  isTinOffered = false;
+  private readonly tin = { goes: 0, triedAt: -Infinity, isOut: false, comesDown: false, from: null as { x: number; y: number } | null };
   private readonly biscuits: Grip;
   /** Seconds that nobody has touched anything, for somebody who was sent for one thing. */
   private idle = { for: 0, moves: 0, touches: 0 };
@@ -266,6 +296,8 @@ export class Cabin implements Place {
   /** The head is tilted up, for something on the wall. */
   private isLookingUp = false;
   private isFetchingCard = false;
+  /** What the child left lying about. Not in the dark, nor before somebody who was sent for one thing. */
+  private forgottenToys: ForgottenToys | null = null;
   private isDisposed = false;
   private readonly rubbing = { isOn: false, from: 0, mayFinish: false };
   /** Nothing is being told any more: the player may go where they like. */
@@ -281,7 +313,7 @@ export class Cabin implements Place {
   private readonly blanket: DayBlanket | null;
   /** What the room has of the lamp, wherever that shines. */
   private readonly lampAtRest = new THREE.SpotLight(LAMP.color, LAMP.intensity);
-  /** Whoever was busy with the toy or the terminal has the room before them again. */
+  /** Whoever was busy with the toy or the television has the room before them again. */
   private onBackInRoom: (() => void) | null = null;
   /** What GM-9 has been sitting on, once he has been lifted off it. */
   private tinThings: TinThings | null = null;
@@ -292,17 +324,17 @@ export class Cabin implements Place {
   private time = 0;
   unlocked = false;
 
-  static async load(services: Services, state: CabinState, events: ConsoleEvents): Promise<Cabin> {
+  static async load(services: Services, state: CabinState, events: CabinEvents): Promise<Cabin> {
     const scene = new THREE.Scene();
     line.off();
     const [furniture, string, daylight] = await Promise.all([
-      furnish(state), CardString.load(state.cards), Daylight.forWindow(services.gfx, scene, state.mood === "dark" ? [SLIT] : HOLES, HOUR[state.mood], OVER_THE_DESK), hubBounce.load(), services.voices.prepare("cabin"),
+      furnish(state, services), CardString.load(state.cards), Daylight.forWindow(services.gfx, scene, state.mood === "dark" ? [SLIT] : HOLES, HOUR[state.mood], OVER_THE_DESK), hubBounce.load(), services.voices.prepare("cabin"),
     ]);
     // From the left, over the desk and into the room.
     daylight.sunSide = SUN_FROM[state.mood === "dark" ? "slit" : "window"];
     const { audio, gfx } = services;
     const outside = lining();
-    const drawn = [furniture.spike, furniture.send.group, furniture.clock, furniture.lamp, furniture.tin, furniture.radio, furniture.telephone.group, furniture.window, furniture.rig.group, furniture.door, furniture.television, furniture.desk, furniture.rug, outside, furniture.shell];
+    furniture.shell.add(furniture.ceiling);
     scene.add(outside);
     // It only runs once the room is there.
     let cabin: Cabin | null = null;
@@ -311,31 +343,33 @@ export class Cabin implements Place {
         const run = await services.backend.deploy(specFor(state.asks!, picks, await services.backend.head()));
         services.save.data.indexers++;
         services.save.write();
-        cabin!.console.follow(run, picks);
         return run;
       },
-      answered: (run, isRight, picks) => {
-        cabin!.console.tellToo();
-        events.answered?.(state.asks!, run, isRight, picks);
+      answered: (run, isRight, picks) => events.answered(state.asks!, run, isRight, picks),
+      takeHome: (run) => {
+        services.backend.takeHome(run).save();
+        services.together.tookCrate(run.spec, services.talk);
       },
       whyWrong: (picks) => wrongLine(state.asks!.id, picks),
     }, gfx.reducedMotion));
-    const [tin, rubber, today, blanket] = await Promise.all([
+    const [tin, rubber, today, blanket, phoneBook] = await Promise.all([
       TinFall.load({ scene, radio: furniture.radio, shelf: furniture.shelfBrackets, onShelf: furniture.telephone.group, lamp: furniture.hanging, audio, isStill: gfx.reducedMotion }),
-      RubberFall.load({ scene, things: drawn, audio }),
+      RubberFall.load({ scene, half: furniture.hanging, audio, gfx, eyesAt: EYE.z, hasSeenIt: state.cards.includes("rubber") }),
       state.hasTodaysBox ? TodaysCorner.load(services) : null,
       state.hasBlanket ? DayBlanket.load(services, async (day) => {
         const isThere = (await events.rideDay?.(day)) ?? false;
         if (isThere) void cabin!.openDoor();
         return isThere;
       }) : null,
+      state.hasPhoneBook ? PhoneBook.load(services, (found, run) => events.rideResearch(found, run)) : null,
     ]);
-    cabin = new Cabin({ services, state, events, furniture, string, toy, today, blanket, scene, daylight, falls: { tin, rubber } });
+    cabin = new Cabin({ services, state, events, furniture, string, toy, today, blanket, phoneBook, scene, daylight, falls: { tin, rubber } });
     if (state.mood === "dark") await cabin.goDark();
+    else if (!state.sentFor) await cabin.layToysAbout();
     return cabin;
   }
 
-  private constructor({ services, state, events, furniture, string, toy, today, blanket, scene, daylight, falls }: { services: Services; state: CabinState; events: ConsoleEvents; furniture: Furniture; string: CardString; toy: IndexerToy<IndexerRun> | null; today: TodaysCorner | null; blanket: DayBlanket | null; scene: THREE.Scene; daylight: Daylight; falls: Record<RoomCard, RoomFall> }) {
+  private constructor({ services, state, events, furniture, string, toy, today, blanket, phoneBook, scene, daylight, falls }: { services: Services; state: CabinState; events: CabinEvents; phoneBook: PhoneBook | null; furniture: Furniture; string: CardString; toy: IndexerToy<IndexerRun> | null; today: TodaysCorner | null; blanket: DayBlanket | null; scene: THREE.Scene; daylight: Daylight; falls: Record<RoomCard, RoomFall> }) {
     this.services = services;
     this.state = state;
     this.furniture = furniture;
@@ -344,6 +378,7 @@ export class Cabin implements Place {
     this.toy = toy;
     this.today = today;
     this.blanket = blanket;
+    this.phoneBook = phoneBook;
     this.scene = scene;
     this.daylight = daylight;
     hallLamps.on = false;
@@ -361,6 +396,7 @@ export class Cabin implements Place {
     };
     /** In front of the list, only the list answers: whoever presses on it means the paper, and not what hangs behind it. */
     const isReadingList = () => this.dark?.isReading === true;
+    const isTinOffered = () => this.isTinOffered;
     /** Everything that does something shows a warm edge under the pointer, here as on the railway. */
     const touch = (id: ThingId, object: THREE.Object3D, radius: number | (() => number), isWhole = false) => {
       const grip: Grip = {
@@ -369,7 +405,7 @@ export class Cabin implements Place {
           return typeof radius === "number" ? radius : radius();
         },
         get enabled() {
-          return !isReadingList();
+          return !isReadingList() && !(id === "tin" && isTinOffered());
         },
         onPress: () => {
           this.swinging.set(object, { turn: this.swinging.get(object)?.turn ?? object.rotation.clone(), since: this.time });
@@ -382,7 +418,7 @@ export class Cabin implements Place {
     };
 
     /** Not while anything is being told, and not once it is on its way down. */
-    const isTempting = (card: RoomCard) => this.isTold && !this.falling && !this.fallen && state.tempts.has(card);
+    const isTempting = (card: RoomCard) => (this.isTold || (card === "tin" && this.isTinOffered)) && !this.falling && !this.fallen && state.tempts.has(card);
 
     /** Pulled any sooner, it would be out before anybody had said why. */
     const isAsked = (id: string) => this.asked === id;
@@ -413,19 +449,22 @@ export class Cabin implements Place {
     scene.add(this.tube);
     this.console = new Console(services, this.screen, { ...events, leave: () => this.stand() });
     this.console.words = state.words;
-    this.console.hasBlanket = blanket !== null;
-    const plate = new Label([{ text: "HyperIndex", size: 34, font: FONTS.sign }, { text: "by Envio", size: 17, font: FONTS.sign, weight: 500 }], 0.2, 0.062, { background: "#f3e2bf", ink: "#33271d", border: "#b98a52" }, 0.1);
+    this.onRideAgain = (ride) => events.ride(ride);
+    const plate = new Label([{ text: "Envio OS", size: 38, font: FONTS.sign }], 0.2, 0.062, { background: "#f3e2bf", ink: "#33271d", border: "#b98a52" }, 0.1);
     plate.mesh.position.set(-0.066 * TELEVISION, 0.053 * TELEVISION, 0.022 * TELEVISION);
     set1.add(plate.mesh);
     touch("terminal", set1, 0.36);
 
     set(furniture.tin, -0.74, DESK, -1.04, 0.42);
     furniture.radio.scale.setScalar(1.25);
-    set(furniture.radio, -0.74, DESK + 0.122, -1.04, 0.42);
+    set(furniture.radio, -0.74, RADIO_STANDS, -1.04, 0.42);
     if (!state.sentFor) touch("tin", furniture.radio, 0.18);
     const tinAt = furniture.tin.position.clone();
     this.biscuits = {
-      id: "biscuits", verb: "pull", on: scene, object: furniture.tin, radius: state.sentFor === "tin" ? 0.3 : 0.16, springsBack: true,
+      id: "biscuits", verb: "pull", on: scene, object: furniture.tin, springsBack: true,
+      get radius() {
+        return state.sentFor === "tin" || isTinOffered() ? 0.3 : 0.16;
+      },
       get enabled() {
         return isTempting("tin");
       },
@@ -491,7 +530,7 @@ export class Cabin implements Place {
     const { book } = furniture;
     set(book.group, -0.41, DESK, -0.665, 0.16);
     book.rest();
-    book.has(state.pages, state.oddOnes, state.pages.length - (state.hasNewPage ? 1 : 0));
+    book.has(state.pages, state.oddOnes, state.pages.length - (state.hasNewPage ? 1 : 0), state.mood !== "dark" && !state.sentFor);
     book.onTurn = (id) => id && this.onPage?.(id);
     if (!state.sentFor) this.hands.add({ id: "book", verb: "press", on: scene, object: book.group, radius: 0.15, get enabled() { return !isReadingList(); }, onPress: () => this.openBook() });
     set(book.rubber, -0.13, DESK, -0.6, 0.6);
@@ -530,6 +569,17 @@ export class Cabin implements Place {
     const lampOnPhone = new THREE.Mesh(new THREE.SphereGeometry(0.02, 14, 10), this.phoneLamp);
     lampOnPhone.position.set(0, 0.255, 0.012);
     furniture.telephone.group.add(lampOnPhone);
+    if (phoneBook) {
+      phoneBook.hangIn(scene, new THREE.Vector3(1.66, 1.58, BACK + 0.012));
+      const isFree = () => !isReadingList() && !this.ringing;
+      this.hands.add({
+        id: "phone-book", verb: "press", on: scene, object: phoneBook.group, radius: 0.13,
+        get enabled() {
+          return isFree();
+        },
+        onPress: () => this.openPhoneBook(phoneBook),
+      });
+    }
     touch("phone", furniture.telephone.group, () => (this.ringing ? PHONE_REACH.rings : PHONE_REACH.still));
     /** From the telephone through the floor, by way of wherever somebody has pulled it to. */
     const cable = (by: THREE.Vector3) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[2.0, 1.04, -1.42], [2.14, 0.95, -1.47], [2.2, 0.7, -1.47], by.toArray(), [2.24, -0.05, -1.45]].map(([x, y, z]) => new THREE.Vector3(x, y, z))), 30, 0.009, 8);
@@ -556,6 +606,25 @@ export class Cabin implements Place {
           this.dark!.dropWire(ball.position);
           this.onTouch?.("wire");
         },
+      });
+    }
+
+    // ---- What does something silly ----
+    const { drawer, button, fridge, calendar } = furniture.surprises;
+    drawer.group.position.set(SOCK_DRAWER_AT.x, SOCK_DRAWER_AT.y, drawer.group.position.z);
+    furniture.desk.add(drawer.group);
+    set(button.group, 2.34, 1.5, BACK + 0.005);
+    set(fridge.group, 1.76, 0.045, BACK + 0.29, -0.35);
+    set(calendar.group, 1.3, 1.84, BACK + 0.005);
+    const isInTheWay = () => isReadingList() || this.ringing;
+    for (const [id, surprise, radius] of [["drawer", drawer, 0.14], ["button", button, 0.12], ["fridge", fridge, 0.24], ["calendar", calendar, 0.15]] as const) {
+      if (state.sentFor || state.mood === "dark") break;
+      this.hands.add({
+        id, verb: "press", on: scene, object: surprise.handle, radius,
+        get enabled() {
+          return !isInTheWay() && surprise.isResting;
+        },
+        onPress: () => surprise.press(),
       });
     }
 
@@ -600,7 +669,7 @@ export class Cabin implements Place {
     touch("stove", furniture.rig.group, 0.42);
     set(furniture.chest, -2.3, 0, 0.55, 1.5);
     const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.46), litMaterial("#fff"));
-    poster.material.map = plateTexture([{ text: "HAVE YOU TRIED", size: 96, font: FONTS.hand, weight: 400 }, { text: "RESYNCING?", size: 170, font: FONTS.hand, weight: 400 }, { text: "it fixes everything", size: 76, font: FONTS.hand, weight: 400 }], 930, 690, { background: "#ffe27a", ink: "#b8331f", border: "#b8331f", wear: 0.2 }, 5);
+    poster.material.map = plateTexture([{ text: "HAVE YOU TRIED", size: 96, font: FONTS.hand, weight: 400 }, { text: "TURNING IT OFF?", size: 122, font: FONTS.hand, weight: 400 }, { text: "and on again", size: 76, font: FONTS.hand, weight: 400 }], 930, 690, { background: "#ffe27a", ink: "#b8331f", border: "#b8331f", wear: 0.2 }, 5);
     poster.position.set(-HALF + 0.012, 1.36, 0.55);
     poster.rotation.set(0, Math.PI / 2, 0.03, "YXZ");
     scene.add(poster);
@@ -620,8 +689,8 @@ export class Cabin implements Place {
 
     // ---- The notes ----
     const pinned: [keyof typeof ROOM_NOTES, number, number, number, number][] = [
-      ["terminal", -0.57, DESK + 0.5, BACK + 0.012, 0], ["phone", 2.02, 1.72, BACK + 0.012, 0], ["window", -1.17, 1.6, BACK + 0.012, 0], ["send", 0.93, DESK + 0.98, BACK + 0.012, 0], ["clock", 0.36, 2.52, BACK + 0.012, 0],
-      ["door", HALF - 0.012, 2.12, 0.86, -Math.PI / 2], ["coats", HALF - 0.012, 2.18, -0.98, -Math.PI / 2], ["stove", -HALF + 0.012, 1.5, -0.38, Math.PI / 2], ["board", -HALF + 0.012, 1.42, 1.06, Math.PI / 2],
+      ["window", -1.17, 1.6, BACK + 0.012, 0], ["send", 0.93, DESK + 0.98, BACK + 0.012, 0],
+      ["stove", -HALF + 0.012, 1.5, -0.38, Math.PI / 2], ["board", -HALF + 0.012, 1.42, 1.06, Math.PI / 2],
       ["tin", -0.86, 1.6, BACK + 0.012, 0], ["notebook", -0.57, DESK + 0.74, BACK + 0.012, 0],
     ];
     // It would be where the list crawls up.
@@ -636,8 +705,7 @@ export class Cabin implements Place {
       const note: Note = { mesh, home: { position: mesh.position.clone(), turn: mesh.quaternion.clone(), scale }, lifted: 0 };
       this.notes.push(note);
       // Whoever presses there while the telephone rings means the telephone.
-      const isInTheWay = () => id === "phone" && this.ringing;
-      if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, get enabled() { return !isReadingList() && !isInTheWay(); }, onPress: () => this.read(note) });
+      if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, get enabled() { return !isReadingList(); }, onPress: () => this.read(note) });
     }
 
     // ---- The light ----
@@ -700,12 +768,24 @@ export class Cabin implements Place {
       tin.isOut = false;
       // Let go of, it has gone back, and now they have been told.
       this.warned.add("tin");
-      tin.comesDown = tin.goes >= TIN_TAPS;
+      tin.comesDown = tin.goes >= TIN_GOES;
     }
+  }
+  get tinGoes(): number {
+    return this.tin.goes;
+  }
+  get isAtTin(): boolean {
+    return this.hands.held === this.biscuits;
+  }
+  /** How many things in the room have been touched. */
+  get touches(): number {
+    return this.hands.touches;
   }
   private tugged(): void {
     const { tin, services } = this;
     services.audio.creak(0.4 + tin.goes * 0.15);
+    if (this.time - tin.triedAt < SAME_GO) return;
+    tin.triedAt = this.time;
     if (tin.goes++ === 0) this.onWarned?.("tin");
   }
   /** Whichever way a finger goes with the tin, it has had a go at it. */
@@ -762,14 +842,13 @@ export class Cabin implements Place {
     if (this.falling || this.fallen) return;
     this.services.talk.hush();
     this.suggest(null);
+    this.ringing = false;
     this.hands.letGo();
     this.fallen = card;
     this.falling = this.falls[card];
     this.falling.start();
-    if (card === "tin") {
-      this.turn = this.watches.yaw;
-      if (this.services.gfx.reducedMotion) this.look.yaw = this.turn;
-    }
+    this.turn = this.watches.yaw;
+    if (this.services.gfx.reducedMotion) this.look.yaw = this.turn;
     this.onFalling?.(card);
   }
 
@@ -809,9 +888,18 @@ export class Cabin implements Place {
 
   // ---- What the story asks of it ----
 
-  private openBook(): void {
+  openBook(): void {
     this.furniture.book.open();
     this.services.audio.scrape();
+  }
+  private openPhoneBook(book: PhoneBook): void {
+    book.open();
+    this.services.audio.scrape();
+    this.services.input.onKey = (event) => book.key(event);
+  }
+  private closePhoneBook(): void {
+    this.services.input.onKey = null;
+    this.services.audio.clunk(0.3);
   }
   /** Holds the exercise book up and turns to the page that has just come home. */
   async showNewPage(): Promise<void> {
@@ -821,6 +909,10 @@ export class Cabin implements Place {
     book.turn(1);
     this.services.audio.scrape();
     await seconds(1);
+    if (!isTall(this.services.gfx.camera)) return;
+    // Only one side of it is on an upright phone, and the word that is about to be said is on the other.
+    await seconds(1.2);
+    book.turn(1, true);
   }
   get isReadingBook(): boolean {
     return this.furniture.book.isOpen;
@@ -831,7 +923,7 @@ export class Cabin implements Place {
   }
 
   /** This is what to do next: its edge breathes, and the player's head turns to it, once. */
-  suggest(id: ThingId | "biscuits" | "rubber" | "wire-plug" | null): void {
+  suggest(id: ThingId | "biscuits" | "rubber" | "book" | "wire-plug" | null): void {
     this.asked = id;
     const grip = id && !this.fallen && this.hands.find(id);
     this.hands.breathing = grip ? [grip] : [];
@@ -991,11 +1083,11 @@ export class Cabin implements Place {
     services.input.onKey = null;
     this.onBackInRoom?.();
   }
-  /** Resolves once neither the toy, the terminal nor the blanket is in front of whoever plays. */
+  /** Resolves once neither the toy, the television nor the blanket is in front of whoever plays. */
   whenBackInRoom(): Promise<void> {
     return this.seated || this.machine?.isHeld || this.blanket?.isOpen ? new Promise((done) => (this.onBackInRoom = done)) : Promise.resolve();
   }
-  /** Somebody asked the terminal instead: the toy says the same. */
+  /** For whoever has got the answer without it: the toy says the same. */
   finishToy(run: IndexerRun): void {
     if (this.toy && !this.toy.isAnswered) this.toy.finish(run);
   }
@@ -1023,7 +1115,7 @@ export class Cabin implements Place {
     return this.blanket ? TURNS.toBlanket : TURNS.right;
   }
 
-  /** Sits down at the terminal. */
+  /** Sits down at the television. */
   sit(): void {
     if (this.seated) return;
     this.seated = true;
@@ -1033,9 +1125,6 @@ export class Cabin implements Place {
     this.seated = false;
     this.services.input.onKey = null;
     this.onBackInRoom?.();
-  }
-  get atTerminal(): boolean {
-    return this.seated;
   }
   openDoor(): Promise<void> {
     this.doorGoal = 1.35;
@@ -1065,9 +1154,23 @@ export class Cabin implements Place {
     this.tinThings.putBack();
     this.services.audio.key();
   }
+  private async layToysAbout(): Promise<void> {
+    const { services, scene, hands, furniture, state } = this;
+    this.forgottenToys = await ForgottenToys.load({ services, scene, hands, chest: furniture.chest, completed: state.completed, isFree: () => !this.ringing && this.dark?.isReading !== true && !this.fallen });
+  }
   private async goDark(): Promise<void> {
     const { scene, services, hands, daylight, furniture } = this;
     this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, input: services.input, lamp: furniture.hanging, receiver: furniture.telephone.receiver, isStill: services.gfx.reducedMotion, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
+    this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, duck: furniture.duck, eyesAt: EYE.z });
+  }
+  /** Whoever has given the words away is put somewhere very safe. */
+  packAway(): Promise<void> {
+    this.stand();
+    this.suggest(null);
+    // It doesn't go out, whatever else does.
+    this.torchHeld = true;
+    this.furniture.torch.visible = false;
+    return this.packedAway!.start();
   }
   /** The blanket is down, and the room is what it always was. */
   letSunIn(): void {
@@ -1086,11 +1189,12 @@ export class Cabin implements Place {
   update(dt: number): void {
     const { input, audio, gfx, talk } = this.services;
     const { furniture } = this;
+    if (this.forgottenToys?.isShowing) return this.forgottenToys.update(dt);
     this.time += dt;
     this.moveCamera(dt);
     const canvas = gfx.renderer.domElement;
     // A press lands where the finger is. The torch shines a little above it.
-    const at = this.seated ? input.finger : input.aim;
+    const at = this.seated || this.phoneBook?.isOpen || furniture.book.isOpen ? input.finger : input.aim;
     this.ray.setFromCamera(new THREE.Vector2(at.x, at.y), gfx.camera);
     let pointer = "default";
     if (this.falling) {
@@ -1101,6 +1205,7 @@ export class Cabin implements Place {
         this.onCollapse?.(this.fallen!);
       }
     } else if (this.fallen || this.comingOut || this.cardOpen) pointer = "default";
+    else if (this.forgottenToys?.isBusy) this.forgottenToys.update(dt);
     else if (this.machine?.isHeld) {
       const { machine: toy, toyHands } = this;
       const { touches } = toyHands;
@@ -1126,12 +1231,23 @@ export class Cabin implements Place {
     } else if (this.reading) {
       if (this.reading.lifted > 0.5 && (input.justPressed("press") || input.justPressed("pause") || input.justPressed("skip"))) this.reading = null;
       pointer = "pointer";
+    } else if (this.phoneBook?.isOpen) {
+      const { phoneBook } = this;
+      if (phoneBook.point(this.ray)) pointer = "pointer";
+      if (input.justPressed("pause") || (phoneBook.lifted === 1 && input.justPressed("press") && !phoneBook.press(this.ray))) phoneBook.back();
+      if (!phoneBook.isOpen) this.closePhoneBook();
     } else if (furniture.book.isOpen) {
       pointer = "pointer";
       const isWayOut = input.justPressed("pause") || input.justPressed("skip");
       if (isWayOut) furniture.book.close();
       else if (furniture.book.lifted === 1 && input.justPressed("press")) {
         this.isLeafing = true;
+        const ride = furniture.book.ticketUnder(this.ray);
+        if (ride) {
+          furniture.book.close();
+          audio.clunk(0.6);
+          return void this.openDoor().then(() => this.onRideAgain(ride));
+        }
         audio.scrape();
         furniture.book.turn(input.aim.x < -0.1 ? -1 : 1, isTall(gfx.camera));
       }
@@ -1161,11 +1277,13 @@ export class Cabin implements Place {
     this.moveNotes(dt);
     this.tinThings?.update(dt, gfx.camera, this.keptForWords);
     this.postcards.update(dt);
+    for (const surprise of Object.values(furniture.surprises)) surprise.update(dt);
     this.runErrands(dt);
     this.rub();
     if (!this.isRubbing && furniture.book.rubs > 8) this.onRubbed?.();
     this.string.update(dt, gfx.reducedMotion);
     furniture.book.update(dt, gfx.camera);
+    this.phoneBook?.update(dt, gfx.camera);
     if (!furniture.book.isOpen) this.isLeafing = false;
     for (const [object, { turn, since }] of this.swinging) {
       const age = this.time - since;
@@ -1185,6 +1303,7 @@ export class Cabin implements Place {
     else this.doorLamp.color.setRGB(2, 0.16, 0.08);
     this.doorLight.color.set(this.unlocked ? "#58ff8c" : "#ff4020");
     if (dark) this.dim(dark);
+    this.packedAway?.update(dt);
     this.doorRattle = Math.max(0, this.doorRattle - dt / 0.5);
     this.doorHinge.rotation.y = approach(this.doorHinge.rotation.y, -this.doorGoal, 2.4, dt);
     furniture.door.rotation.y = -0.012 * Math.abs(Math.sin(this.doorRattle * 14)) * this.doorRattle;
@@ -1208,6 +1327,11 @@ export class Cabin implements Place {
     const { plug } = furniture.sockets;
     plug.position.set(approach(plug.position.x, -0.08 + this.plugAt * 0.16, 7, dt), 0.035, 0);
     plug.position.z = Math.abs(plug.position.x + 0.08 - this.plugAt * 0.16) > 0.012 ? 0.06 : 0;
+    if (!this.fallen && !this.radioLift && !gfx.reducedMotion) {
+      const hopping = Math.min(1, (this.time - this.tin.triedAt) / HOP.seconds);
+      // Twice, and the second time not so high.
+      furniture.radio.position.y = RADIO_STANDS + Math.abs(Math.sin(hopping * Math.PI * 2)) * HOP.high * (1 - hopping);
+    }
     if (this.radioLift) {
       const { position } = furniture.radio;
       position.x = approach(position.x, -1.0, 2.5, dt);
@@ -1223,8 +1347,8 @@ export class Cabin implements Place {
     this.lightBlanket();
     hubBounce.follow({ overhead: this.overhead, desk: machine || this.blanket ? this.lampAtRest : this.deskLight, stove: this.fire, window: this.pane, tube: this.tube });
     // A page that is held at an angle has to be sharp all over.
-    gfx.aperture = furniture.book.isOpen || this.reading || this.tinThings?.isHeld || this.cardOpen || machine?.isHeld || this.blanket?.isOpen ? 0.12 : 0.45;
-    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.tinThings?.isHeld ? this.tinThings.distance : this.reading ? NOTE_HOLD.distance : this.cardOpen ? BOOK_DISTANCE : machine?.isHeld ? machine.distance : this.blanket?.isOpen ? this.blanket.distance : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : dark?.isReading ? LIST_IN_VIEW.away : 3;
+    gfx.aperture = furniture.book.isOpen || this.phoneBook?.isOpen || this.reading || this.tinThings?.isHeld || this.cardOpen || machine?.isHeld || this.blanket?.isOpen ? 0.12 : 0.45;
+    gfx.focus = furniture.book.isOpen ? BOOK_DISTANCE : this.phoneBook?.isOpen ? PHONE_BOOK_DISTANCE : this.tinThings?.isHeld ? this.tinThings.distance : this.reading ? NOTE_HOLD.distance : this.cardOpen ? BOOK_DISTANCE : machine?.isHeld ? machine.distance : this.blanket?.isOpen ? this.blanket.distance : this.seated ? this.screen.mesh.getWorldPosition(new THREE.Vector3()).distanceTo(gfx.camera.position) : dark?.isReading ? LIST_IN_VIEW.away : 3;
     if (this.comingOut) gfx.aperture *= smoothstep(0.6, 1, this.comingOut.share);
   }
 
@@ -1319,7 +1443,7 @@ export class Cabin implements Place {
   }
 
   private get watches() {
-    return WATCHES[isTall(this.services.gfx.camera) ? "tall" : "wide"];
+    return WATCHES[this.fallen ?? "tin"][isTall(this.services.gfx.camera) ? "tall" : "wide"];
   }
   /** 1 in front of the list that hangs in the dark. */
   private reach = 0;
@@ -1333,7 +1457,7 @@ export class Cabin implements Place {
     if (Math.hypot(input.aim.x - pointedWas.x, input.aim.y - pointedWas.y) > STIRRED) pointedWas.x = pointedWas.y = Infinity;
     // Not while it is only still lying where it last pressed on something.
     const push = pointedWas.x === Infinity ? Math.sign(input.aim.x) * Math.max(0, Math.abs(input.aim.x) - 0.5) * 2 : 0;
-    const turning = this.seated || this.reading || this.tinThings?.isHeld || this.cardOpen || this.machine?.isHeld || this.blanket?.isOpen || this.falling || this.furniture.book.isOpen || (this.hands.hovered && !this.hands.held) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
+    const turning = this.seated || this.reading || this.tinThings?.isHeld || this.cardOpen || this.machine?.isHeld || this.blanket?.isOpen || this.falling || this.furniture.book.isOpen || this.phoneBook?.isOpen || this.forgottenToys?.isBusy || (this.hands.hovered && !this.hands.held) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
     this.turn = clamp(this.turn - turning * dt * 1.9, this.turnsRight, TURNS.left);
     // What is held up goes along with the head. A small thing is easier to hit when it keeps still, and the lamp over the table would be in the way.
     const sway = this.machine?.isHeld ? 0.1 : 1;
@@ -1342,7 +1466,7 @@ export class Cabin implements Place {
     this.lean = approach(this.lean, this.seated ? 1 : 0, 4.5, dt);
     if (this.seated && this.lean > 0.995) this.lean = 1;
     const wide = clamp(62 + (1.5 - camera.aspect) * 14, 62, 78);
-    if (this.fallen === "tin") this.widened = this.services.gfx.reducedMotion ? 1 : approach(this.widened, 1, 5, dt);
+    if (this.fallen) this.widened = this.services.gfx.reducedMotion ? 1 : approach(this.widened, 1, 5, dt);
     // Nearer, too: they are small.
     this.nearing = approach(this.nearing, this.isLookingUp ? 1 : 0, 3, dt);
     camera.fov = wide - 20 * this.nearing + (40 - wide) * this.lean + Math.max(0, this.watches.fov - wide) * this.widened;
@@ -1372,6 +1496,7 @@ export class Cabin implements Place {
     }
     if (this.comingOut) return this.comingOut.move(camera, { position, quaternion, fov: camera.fov });
     this.blanket?.leadEyes(camera, position, quaternion);
+    this.packedAway?.leadEyes(camera, position, quaternion, dt);
     camera.position.copy(position);
     camera.quaternion.copy(quaternion);
     camera.updateMatrixWorld();
@@ -1382,6 +1507,10 @@ export class Cabin implements Place {
     this.turn = yaw;
   }
 
+  /** Right after each picture. */
+  afterPicture(dt: number): void {
+    this.forgottenToys?.afterPicture(dt);
+  }
   dispose(): void {
     const { gfx, input } = this.services;
     gfx.onQuality = null;
@@ -1390,19 +1519,24 @@ export class Cabin implements Place {
     this.stopWatching();
     this.postcards.dispose();
     this.dark?.dispose();
+    this.packedAway?.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
     this.isDisposed = true;
+    for (const fall of Object.values(this.falls)) fall.dispose?.();
     this.cardOpen?.remove();
+    this.forgottenToys?.dispose();
     this.toyHands.dispose();
     this.toy?.dispose();
     this.today?.dispose();
     this.blanket?.dispose();
+    this.phoneBook?.dispose();
     this.string.dispose();
     this.hands.dispose();
     this.screen.dispose();
     this.printer.dispose();
     this.furniture.book.dispose();
+    this.furniture.surprises.calendar.dispose();
     hubBounce.on = false;
     for (const light of [this.overhead, this.deskLight, this.torch]) light.shadow.map?.dispose();
     scrapWithPictures(this.scene);

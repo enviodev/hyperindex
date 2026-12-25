@@ -16,7 +16,7 @@ test("the clock that is only for an engine can be put off for ever, and the one 
       const [grip] = clock.grips;
       if (grip!.enabled && grip!.verb === "press") grip!.onPress();
     }
-    return { goes: clock.goes, isOver: clock.isOver };
+    return { goes: clock.goes, isFalling: clock.since !== null };
   };
-  expect([await putOff(Infinity), await putOff(2)]).toEqual([{ goes: 11, isOver: false }, { goes: 2, isOver: true }]);
+  expect([await putOff(Infinity), await putOff(2)]).toEqual([{ goes: 11, isFalling: false }, { goes: 2, isFalling: true }]);
 });

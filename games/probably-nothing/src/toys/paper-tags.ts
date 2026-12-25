@@ -42,7 +42,9 @@ const LETTER = 0.43;
 export function linesFor(text: string, { width, height, letters }: Pick<TagPlace, "width" | "height" | "letters">): { lines: string[]; size: number } {
   const words = text.split(" ");
   const sizeOf = (lines: string[]) => Math.min(letters, (height * 0.8) / lines.length / 1.16, ...lines.map((line) => (width * 0.86) / (line.length * LETTER)));
-  const ways = [[text], ...words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")])].map((lines) => ({ lines, size: sizeOf(lines) }));
+  // After a question is the best place for a break.
+  const [asked, rest] = text.split(/(?<=\?) /);
+  const ways = rest ? [[text], [asked!, rest]].map((lines) => ({ lines, size: sizeOf(lines) })) : [[text], ...words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")])].map((lines) => ({ lines, size: sizeOf(lines) }));
   const longest = (way: { lines: string[] }) => Math.max(...way.lines.map((line) => line.length));
   return ways.reduce((best, way) => (way.size > best.size * 1.15 || (best.lines.length > 1 && way.size >= best.size && longest(way) < longest(best)) ? way : best));
 }

@@ -1,4 +1,3 @@
-import type { CardId } from "../collapse/cards.ts";
 import type { IndexerSpec } from "../../shared/types.ts";
 import type { Talk } from "../story/talk.ts";
 import { CRATE } from "../story/together-lines.ts";
@@ -9,7 +8,7 @@ import { showNextSteps } from "./next-step.ts";
 import { PostcardShelf, type Ridden } from "./postcard-shelf.ts";
 import { shareLink, type Outcome } from "./sharing.ts";
 import { linkToToday } from "./todays-link.ts";
-import { cardFrom, type Visit, visitFrom } from "./visit.ts";
+import { cardFrom, type PageOf, type Visit, visitFrom } from "./visit.ts";
 
 /** Built in with `VITE_PLAY_URL`: where the game is, for the links it gives out. Without it they lead to wherever this page is. */
 const env = import.meta.env as Record<string, string | undefined>;
@@ -20,8 +19,8 @@ export class Together {
   private readonly hasCardPages: boolean;
   private hasTakenCrate = false;
   private ridden: Ridden | null;
-  /** The card that this page was opened from, and until somebody has been where it leads. */
-  arrivedFrom: CardId | null;
+  /** The card, toy or mask that this page was opened from, and until somebody has been where it leads. */
+  arrivedFrom: PageOf | null;
 
   constructor({ ridden, page = location.href, address = env["VITE_PLAY_URL"] }: { /** The last ride before the page was opened. */ ridden: Ridden | null; page?: string; address?: string }) {
     this.ridden = ridden;
@@ -46,7 +45,7 @@ export class Together {
   // ---- Links ----
 
   /** Under a page of its own, if this copy has those, so that the picture of the link is the picture of the card. */
-  cardLink(card: CardId): string {
+  cardLink(card: PageOf): string {
     return this.hasCardPages ? `${this.address.replace(/\/$/, "")}/${card}` : `${this.address}#card=${card}`;
   }
   /** One day of the chain, to somebody whose day it was. */

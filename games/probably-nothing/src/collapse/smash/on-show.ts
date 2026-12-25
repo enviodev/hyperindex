@@ -3,12 +3,15 @@ import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { Backend } from "../../data/backend.ts";
 import { GameAudio } from "../../engine/audio.ts";
 import { Gfx, type Quality } from "../../engine/gfx.ts";
+import { DoormanDesk } from "../../play/machines/doorman-desk.ts";
 import { Cart } from "../../world/cart.ts";
 import { Daylight } from "../../world/daylight.ts";
 import { sunnySide } from "../../world/daylight-hours.ts";
 import { Dust } from "../../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH } from "../../world/hall-light.ts";
 import { SplashLights } from "../../world/splash-lights.ts";
+import type { StyleId } from "../../world/looks.ts";
+import type { RideId } from "../../together/lamp-list.ts";
 import { type Piece, Tunnel } from "../../world/tunnel.ts";
 import { GIANT, type PosedModel } from "./giant.ts";
 import { Smash } from "./smash.ts";
@@ -26,8 +29,11 @@ const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Par
   pigeon: ["stands"],
   ball: ["round"],
   magnet: ["hangs"],
-  scoop: ["level", "tipped"],
-  lid: ["loose", "taped"],
+  scoop: ["level", "tippedABit", "tippedHalf", "tipped"],
+  lid: ["loose", "taped", "holed"],
+  pencil: ["whole"],
+  pins: ["stand", "struck"],
+  paper: ["whole", "rubbed", "thin", "bulges", "torn", "plinks", "empty"],
 };
 /** Where each is looked at, from the wagon, and how high the driver looks. */
 const STANDS: Readonly<Record<GiantPart, Place & { eyesAt: number }>> = {
@@ -40,9 +46,21 @@ const STANDS: Readonly<Record<GiantPart, Place & { eyesAt: number }>> = {
   magnet: { x: 0, y: 1, z: 4.8, eyesAt: 1.8 },
   scoop: { x: 0, y: 2.1, z: 5, eyesAt: 2 },
   lid: { x: 0, y: 0.5, z: 5.4, eyesAt: 1 },
+  pencil: { x: 0, y: 0.6, z: 4, eyesAt: 1.6 },
+  pins: { x: 0, y: 0.1, z: 4.6, eyesAt: 1.2 },
+  paper: { x: 0, y: 1.7, z: 2, eyesAt: 1.7 },
 };
-/** The hall is taken from this ride, and the wagon stands in the fourth. */
-const HALL = { ride: "kitties", style: "wool", blocks: 8, wagonZ: -3 * HALL_LENGTH - 2 } as const;
+/** The wagon stands in the fourth hall. */
+const HALL = { blocks: 8, wagonZ: -3 * HALL_LENGTH - 2 } as const;
+type Look = { ride: Exclude<RideId, "morning">; style: StyleId };
+const WOOL: Look = { ride: "kitties", style: "wool" };
+/** Where each of them happens. The shoebox has no halls, and neither has the paper. */
+const HALLS: Record<Exclude<SmashId, "words" | "rubber">, Look> = {
+  cats: WOOL, yams: { ride: "defi", style: "market" }, twins: { ride: "merge", style: "winter" },
+  doorman: { ride: "letters", style: "cutouts" }, robot: { ride: "head", style: "unfinished" }, snooze: { ride: "locks", style: "lightsOn" },
+};
+/** How high the eyes are of whoever sits there. */
+const IN_THE_ROOM = 1.5;
 /** Above whatever is looked at, the blanket is open. */
 const HOLE = { width: 3.4, height: 3.4, y: 4.2 };
 const ROOF: ReadonlySet<Piece> = new Set<Piece>(["knitBand", "knitBandWallHole", "knitBandRoofHole", "string"]);
@@ -53,14 +71,14 @@ const isPart = (name: string): name is GiantPart => name in POSES;
 const isSmash = (name: string): name is SmashId => name in SMASHES;
 
 /** Everything of a ride but the ride. */
-async function stage() {
+async function stage({ ride, style }: Look) {
   const canvas = document.createElement("canvas");
   canvas.style.cssText = "position: fixed; inset: 0; margin: 0; width: 100vw; height: 100vh";
   document.body.append(canvas);
   const gfx = new Gfx(canvas);
   gfx.setQuality((new URLSearchParams(location.search).get("quality") ?? "high") as Quality, true);
-  const { blocks } = await (await Backend.connect()).level(HALL.ride);
-  const [tunnel, cart, daylight] = await Promise.all([Tunnel.load(blocks.slice(0, HALL.blocks), HALL.style, sunnySide(HALL.ride)), Cart.load(gfx.shadowSize, false), Daylight.load(gfx, HALL.ride)]);
+  const { blocks } = await (await Backend.connect()).level(ride);
+  const [tunnel, cart, daylight] = await Promise.all([Tunnel.load(blocks.slice(0, HALL.blocks), style, sunnySide(ride)), Cart.load(gfx.shadowSize, false), Daylight.load(gfx, ride)]);
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2("#2b1a2c", 0.028);
   scene.background = new THREE.Color("#ffd99a");
@@ -81,6 +99,7 @@ async function stage() {
   const show = (lookAt: THREE.Vector3): void => {
     const dt = 1 / 20;
     camera.position.copy(cart.eye).setZ(cart.eye.z + HALL.wagonZ);
+    if (!tunnel.group.visible) camera.position.y = IN_THE_ROOM;
     camera.lookAt(lookAt);
     cart.update(dt, HALL.wagonZ, 0, lookAt);
     tunnel.update(dt, HALL.wagonZ);
@@ -90,7 +109,13 @@ async function stage() {
     gfx.advance(dt);
     gfx.render(dt);
   };
-  return { gfx, scene, tunnel, daylight, show };
+  /** Everything has been rubbed out. */
+  const rubOut = () => {
+    tunnel.group.visible = cart.group.visible = cart.light.visible = dust.points.visible = false;
+    scene.background = new THREE.Color("#f4ead0");
+    scene.environmentIntensity = 0.2;
+  };
+  return { gfx, scene, tunnel, daylight, show, rubOut };
 }
 type Stage = Awaited<ReturnType<typeof stage>>;
 
@@ -156,15 +181,28 @@ async function showPart({ scene, tunnel, daylight, show }: Stage, part: GiantPar
   poses.oninput = turn.oninput = share.oninput = redraw;
   redraw();
 }
-async function showSmash({ gfx, scene, tunnel, daylight, show }: Stage, id: SmashId, query: URLSearchParams): Promise<void> {
+async function showSmash({ gfx, scene, tunnel, daylight, show, rubOut }: Stage, id: SmashId, query: URLSearchParams): Promise<void> {
   const entry = SMASHES[id];
   if (!entry) return;
-  const smash = await Smash.load(entry, { scene, audio: new GameAudio(new AudioContext()), gfx, railway: { tunnel, daylight } });
+  const audio = new GameAudio(new AudioContext());
+  const smash = await Smash.load(entry, { scene, audio, gfx, railway: id === "rubber" ? null : { tunnel, daylight } });
+  if (id === "rubber") rubOut();
+  const desk = id === "doorman" ? await DoormanDesk.load(audio, false) : null;
+  if (desk) {
+    desk.group.position.set(1.62, 0, HALL.wagonZ - 2.75);
+    desk.group.rotation.y = -0.32;
+    scene.add(desk.group);
+  }
   const [ids, time] = [choice("smash", Object.keys(SMASHES), id), slider("seconds", entry.over, 0.05, Number(query.get("at") ?? entry.begins))];
   const says = controls(ids, time);
   const ahead = new THREE.Vector3(0, 1.8, HALL.wagonZ - 5);
   const redraw = keepDrawing(() => {
     smash.update(Number(time.value), HALL.wagonZ);
+    if (desk) {
+      desk.since = Number(time.value);
+      desk.standBefore(HALL.wagonZ);
+      desk.update(0);
+    }
     says.value = `${Number(time.value).toFixed(2)} s`;
     show(smash.lookAt ?? ahead);
   });
@@ -176,8 +214,8 @@ async function showSmash({ gfx, scene, tunnel, daylight, show }: Stage, id: Smas
 /** Whether the address asks for any of this. */
 export async function putOnShow(query: URLSearchParams): Promise<boolean> {
   const [part, smash] = [query.get("part"), query.get("smash")];
-  if (part !== null && isPart(part)) await showPart(await stage(), part, query);
-  else if (smash !== null && isSmash(smash)) await showSmash(await stage(), smash, query);
+  if (part !== null && isPart(part)) await showPart(await stage(WOOL), part, query);
+  else if (smash !== null && isSmash(smash)) await showSmash(await stage(smash === "words" || smash === "rubber" ? WOOL : HALLS[smash]), smash, query);
   else if (part !== null || smash !== null) document.body.append(Object.assign(document.createElement("p"), { style: "color: #fff; font: 22px 'Patrick Hand', cursive", textContent: `There is no "${part ?? smash}". Parts: ${Object.keys(POSES).join(", ")}. Smashes that have an entry in smashes.ts: ${Object.keys(SMASHES).join(", ") || "none yet"}.` }));
   else return false;
   return true;

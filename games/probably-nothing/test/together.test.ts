@@ -12,6 +12,7 @@ import { RIDES } from "../src/together/lamp-list.ts";
 import { POSTCARDS } from "../src/together/postcard-words.ts";
 import { Together } from "../src/together/together.ts";
 import { cardFrom, visitFrom } from "../src/together/visit.ts";
+import { MASK_IDS, MASK_STOP, WHERE } from "../src/toys/where.ts";
 
 const read = <T>(name: string): T => JSON.parse(readFileSync(new URL(`../public/data/${name}.json`, import.meta.url), "utf8"));
 
@@ -56,6 +57,11 @@ test("a link to a card starts shortly before the thing on it, unless that is in 
     }),
     ["/games/tin.html", "tin", null], ["/play-blockchain/", null, null], ["/play-blockchain/tins", null, null], ["/tin/", null, null],
   ]);
+});
+
+test("a link to a toy or a mask starts three halls before it, unless that is in the room or gives the story away", () => {
+  const places = [...Object.entries(WHERE), ...MASK_IDS.filter((id) => !(id in WHERE)).map((id) => [id, MASK_STOP] as const)];
+  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/play-blockchain/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: at.hall - 3 } : null]));
 });
 
 test("a link to a card leads to it with a page of its own or without one, and says nothing about whoever sent it", () => {

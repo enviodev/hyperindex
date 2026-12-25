@@ -5,7 +5,7 @@ import { CHAPTERS, specFor, type Chapter } from "../shared/chapters.ts";
 import { PRESETS, researchSpec } from "../shared/presets.ts";
 import type { IndexerSpec, LevelData } from "../shared/types.ts";
 import { PIECES } from "../shared/pieces.ts";
-import type { DaoDolls, RecordedReorg, RecordedRun } from "../shared/recording.ts";
+import type { DaoDolls, RecordedRun } from "../shared/recording.ts";
 import type { Research } from "../server/dyor.ts";
 import { everyRecording, voiceKey } from "../src/story/lines.ts";
 
@@ -121,12 +121,6 @@ describe("pieces", () => {
   it("brings at most 60 rows, and nobody's whole address", () => {
     const sets = Object.values(pieceRuns).flatMap(({ rows = [] }) => rows.map(([, set]) => set));
     expect({ most: Math.max(...sets.map((set) => set.length)), addresses: JSON.stringify(sets).match(/0x[0-9a-fA-F]{40}/g) }).toEqual({ most: 60, addresses: null });
-  });
-
-  it("the toy chain is recorded taking four bricks back", () => {
-    const { events } = read<RecordedReorg>("data/reorg.json");
-    const upTo = (first: number, end: number) => countingFrom(first, end - first + 1).map((n) => ({ kind: "brick", n }));
-    expect(events.map(([, event]) => event)).toEqual([...upTo(1, 12), { kind: "topple", to: 8 }, ...upTo(9, 17)]);
   });
 
   it("The DAO paid nine times from inside its own payout", () => {

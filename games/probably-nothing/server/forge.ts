@@ -10,12 +10,11 @@ import postgres from "postgres";
 import { answerColumn, generateIndexer } from "../shared/generate.ts";
 import { readPiece, type PieceEntity, type PieceRead } from "../shared/pieces.ts";
 import { averageSpeed, Speedometer } from "../shared/speed.ts";
-import type { Delivery, IndexerProgress, IndexerSpec, ReorgEvent } from "../shared/types.ts";
+import type { Delivery, IndexerProgress, IndexerSpec } from "../shared/types.ts";
 import { Doorstep } from "./doorstep.ts";
 import { DUMMY_TOKEN, gate, gateVariable, KNOWN_CHAINS, type Line } from "./gate.ts";
 import { chainHeight } from "./hypersync.ts";
 import { tapeFolder, tapeRecordedAt } from "./tapes.ts";
-import { inOrder, LAST_BRICK, ToyChain, toyIndexer } from "./toy-chain.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const PROJECTS = join(ROOT, "indexers");
@@ -114,7 +113,6 @@ const withoutColours = (line: string) => line.replace(/\u001b\[[0-9;]*m/g, "").t
 
 export class Forge {
   private doorstep = new Doorstep();
-  private stopToyChain: (() => Promise<void>) | null = null;
   private runs = new Map<string, Run>();
   private sql: postgres.Sql | null = null;
   private lastDeploy: Promise<unknown> = Promise.resolve();
@@ -330,47 +328,8 @@ export class Forge {
     return () => run.listeners.delete(listener);
   }
 
-  // ---- The toy chain ----
-
-  /** Builds a tower on a staged chain that then takes some of it back. Needs Postgres: that is what gets rolled back. */
-  async reorg(emit: (event: ReorgEvent) => void): Promise<{ finished: Promise<void>; stop(): Promise<void> }> {
-    if (!this.sql) throw new Error("A rollback needs a database to roll back, and there is no Postgres.");
-    await this.stopToyChain?.();
-    const chain = new ToyChain();
-    const directory = writeProject("toy-chain", toyIndexer(await chain.start()));
-    let finish = () => {};
-    let giveUp = (_: Error) => {};
-    const finished = new Promise<void>((done, fail) => ([finish, giveUp] = [done, fail]));
-    const door = await this.doorstep.open(
-      inOrder((event) => {
-        chain.beginAddingBlocks();
-        emit(event);
-        if (event.kind === "brick" && event.n === LAST_BRICK) finish();
-      }),
-    );
-    const child = spawn(ENVIO, ["start", "--restart"], { cwd: directory, env: await environmentFor("pn_toy_chain", door, null) });
-    const log: string[] = [];
-    for (const input of [child.stdout, child.stderr]) createInterface({ input }).on("line", (line) => log.push(withoutColours(line)));
-    child.on("error", giveUp);
-    child.on("close", () => giveUp(new Error(`The toy chain's indexer stopped:\n${log.slice(-12).join("\n")}`)));
-    const tooLate = setTimeout(() => giveUp(new Error("The toy chain took too long.")), 60_000);
-    const stop = async () => {
-      if (this.stopToyChain === stop) this.stopToyChain = null;
-      clearTimeout(tooLate);
-      finish();
-      this.doorstep.close(door);
-      chain.stop();
-      if (!isRunning(child)) return;
-      child.kill("SIGTERM");
-      await once(child, "exit");
-    };
-    this.stopToyChain = stop;
-    return { finished: finished.finally(stop), stop };
-  }
-
   stopAll(): void {
     for (const id of [...this.runs.keys()]) this.stop(id);
-    void this.stopToyChain?.();
     void this.sql?.end({ timeout: 1 });
   }
 

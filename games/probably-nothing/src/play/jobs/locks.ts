@@ -11,6 +11,7 @@ import type { Line } from "../../story/script.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { board, cord, Label, PAINT, put, scrapWithPictures, turned, Workbench } from "../../world/workshop.ts";
 import type { Grip } from "../hands.ts";
+import { LatchShed } from "../machines.ts";
 import type { Job, Quests, Step } from "../quest.ts";
 
 const ID = "locks-whistle";
@@ -27,7 +28,11 @@ const LOOKS_FOR = [2, 2.5, 2.8] as const;
 /** Seconds after the second call that somebody says who they are. */
 const FRIENDS_ARE_SEEN = 1.7;
 /** Seconds after the last call. */
-const LIFT = { bun: 1.8, speaks: 2, together: 3, on: 3.3, aside: 4.6, over: 6 } as const;
+const LIFT = { doors: 1.2, bun: 1.8, speaks: 2, together: 3, on: 3.3, aside: 4.6, over: 6 } as const;
+/** Metres ahead of the stop, within reach of whoever sits there. */
+const SHED_AHEAD = 3.75;
+/** Seconds from the edge of the dark to a latch. */
+const GETS_HOLD_AFTER = 1.1;
 /** Each of the halls ahead comes on this long after the one before it. */
 const HALL_EVERY = 0.45;
 const HALLS_LIT = 4;
@@ -49,22 +54,22 @@ interface Helper {
   /** Seconds after the call that they answer. */
   answers: number;
 }
-/** He comes from behind, past the wagon, and has a look at it from the front. */
-const NONCE: Helper = { kind: "mender", at: [0.5, 5.2], from: [1.72, 0], answers: 0.7 };
+/** He comes from behind, past the wagon, and gets hold of the first latch. */
+const NONCE: Helper = { kind: "mender", at: [1.22, 3.3], from: [1.72, 0], answers: 0.7 };
 /** One from each of the rides before, who has met you. */
 const FRIENDS: readonly Helper[] = [
-  { kind: "postie", at: [1.95, 5.7], from: [1.42, 13.5], answers: 0.5 },
-  { kind: "stallholder", at: [-1, 7.8], from: [-1.42, 14], answers: 0.8 },
-  { kind: "stoker", at: [-1.35, 6.2], from: [-1.42, 15.5], answers: 1.1 },
-  { kind: "queuer", at: [1.25, 7.3], from: [1.42, 15], answers: 1.35 },
-  { kind: "porter", at: [0.95, 9.1], from: [1.42, 16], answers: 1.6 },
+  { kind: "postie", at: [-1.22, 3.3], from: [-1.8, -0.5], answers: 0.5 },
+  { kind: "stallholder", at: [1.62, 3.1], from: [1.8, -1], answers: 0.8 },
+  { kind: "stoker", at: [-1.62, 3.0], from: [-1.8, -1], answers: 1.1 },
+  { kind: "queuer", at: [1.42, 2.5], from: [1.8, -1.5], answers: 1.35 },
+  { kind: "porter", at: [-1.44, 2.4], from: [-1.8, -1.5], answers: 1.6 },
 ];
 const CROWD_KINDS: readonly Kind[] = ["queuer", "sweeper", "lamplighter", "queuer", "stallholder", "queuer"];
-/** Both sides of the line and the line itself, as far as anybody can make out who it is. */
+/** Behind the doors, on both sides of the line and on the line itself. */
 const CROWD: readonly Helper[] = Array.from({ length: 14 }, (_, i) => {
   const lane = [-1, 0, 1][i % 3]!;
   const row = Math.floor(i / 3);
-  const ahead = 9.6 + row * 1.25 + (lane === 0 ? 0.7 : lane * 0.25);
+  const ahead = 5.5 + row * 1.25 + (lane === 0 ? 0.7 : lane * 0.25);
   return { kind: CROWD_KINDS[i % CROWD_KINDS.length]!, at: [lane === 0 ? (row % 2 ? 0.3 : -0.25) : lane * (1.3 + (row % 2) * 0.35), ahead], from: [lane * 1.42, ahead + 5], answers: 0.35 + i * 0.11 };
 });
 /** Where they stand once the wagon has its wheel. Nobody stays in its way. */
@@ -74,14 +79,15 @@ const HELPERS: readonly (readonly Helper[])[] = [[], [NONCE], FRIENDS, CROWD];
 const LIGHTS = CAME[3] - CAME[2] - CROWD.length;
 
 const COLORS = { whistle: "#ffb866", lamp: "#ffb35c" } as const;
-const GLOW = { whistle: 0.9, few: 1.6, many: 13 } as const;
+const GLOW = { whistle: 0.9, few: [1.6, 2.4, 3.6], many: 13 } as const;
 
-/** The wheel is off, in the dark, and the only one who could mend it is everybody. */
+/** The wheel is off, the new one is behind six latches, and nobody has six hands. */
 class Whistle implements Job {
   readonly id = ID;
   readonly claims: [number, number] = [HALL - 1, HALL];
   readonly stopAt = STOP_AT;
   readonly slip = JOB_LINES[ID].slip;
+  readonly certificate = JOB_LINES[ID].certificate;
   readonly ending: Line = ["gm9", PAGES.locks!.so];
   readonly steps: Step[] = [
     ...[1, 2, 3].map((call): Step => ({
@@ -97,11 +103,12 @@ class Whistle implements Job {
   private brake!: Grip;
   private chair!: THREE.Group;
   private actors: readonly (readonly Actor[])[] = [];
+  private shed!: LatchShed;
   private readonly lights = new Visitors(LIGHTS);
   /** Seconds since the wheel came off, and then since each call. A call may come before the last one has been answered. */
   private readonly since: number[] = [];
   private hasLeft = false;
-  /** Among whoever has come, where their lamps are. */
+  /** Where the lamps of whoever has come are. */
   private readonly between = new THREE.Vector3();
 
   async load(ride: Ride): Promise<void> {
@@ -117,7 +124,10 @@ class Whistle implements Job {
     this.chair = await emptyChair();
     this.chair.position.set(-2.05, 0.03, STOP_AT - 6.3);
     this.chair.rotation.y = 0.5;
-    ride.scene.add(this.chair, this.lights.mesh);
+    this.shed = await LatchShed.load(ride.services.audio);
+    this.shed.group.position.z = STOP_AT - SHED_AHEAD;
+    for (const grip of this.shed.grips) ride.hands.add(grip);
+    ride.scene.add(this.chair, this.lights.mesh, this.shed.group);
   }
   /** Nobody is on the way, so there is somebody left to ask. */
   private get canCall(): boolean {
@@ -145,6 +155,7 @@ class Whistle implements Job {
     this.addLights(0);
     for (let i = 0; i < HALLS_LIT; i++) this.lightHall(i);
     this.hasLeft = true;
+    this.shed.finish();
     ride.charge = 1;
     ride.damage.putOn();
   }
@@ -178,6 +189,8 @@ class Whistle implements Job {
       const now = (this.since[call] = before + dt);
       if (call > 0) this.answer(call, (moment) => before <= moment && now > moment);
     }
+    if (this.isHere && this.calls < CALLS && this.since[0]! > LOOKS_FOR[0]) this.shed.open();
+    this.shed.update(dt);
     // In an upright picture it stands right beside the whistle, and there is nothing to stop.
     this.brake.enabled = !this.isHere;
     this.lights.update(dt, ride.camera);
@@ -195,6 +208,7 @@ class Whistle implements Job {
       if (call < CALLS || i % 4 === 0) audio.toot(0.8, 0.3 + ((i * 0.23) % 0.5));
       audio.tock(i);
     }
+    if (call < CALLS) for (const { answers } of HELPERS[call]!) if (at(answers + GETS_HOLD_AFTER)) this.shed.hold();
     if (call === 1 && at(NONCE.answers + 0.2)) void talk.say([JOB_LINES[ID].said]);
     if (call === 2 && at(FRIENDS_ARE_SEEN)) void talk.say([YOU_HAVE_MET]);
     if (call < CALLS) return;
@@ -203,6 +217,7 @@ class Whistle implements Job {
       audio.gateMusic(0.6, 1.5);
     }
     for (let i = 0; i < HALLS_LIT; i++) if (at(0.4 + i * HALL_EVERY)) this.lightHall(i);
+    if (at(LIFT.doors)) this.shed.openDoors();
     if (at(LIFT.bun)) ride.damage.sendMend();
     if (at(LIFT.speaks)) void talk.say([BUN_IS_BACK]);
     if (at(LIFT.together)) for (const actor of this.actors.flat()) actor.do("wave");
@@ -223,18 +238,18 @@ class Whistle implements Job {
       onWhistle.color.set(COLORS.whistle);
       ride.hands.pointOf(this.whistle, onWhistle.position).add(TO_THE_SIDE);
       lamps.color.set(COLORS.lamp);
-      const nonce = this.actors[1]![0]!.at;
-      if (calls <= 1) this.between.set(nonce.x + 0.15, 0.62, nonce.z + 0.75);
-      else this.between.set(0, 1.5, STOP_AT - 5.4);
+      // In front of the doors, and then behind them, where everybody is.
+      this.between.set(0, 1.5, STOP_AT - (calls < CALLS || this.since[CALLS]! < LIFT.doors ? 2.3 : 5.4));
       lamps.position.lerp(this.between, calls === 0 ? 1 : 1 - Math.exp(-4 * dt));
     }
     dim(onWhistle, isHere && calls < CALLS ? GLOW.whistle : 0, 3);
-    dim(lamps, !isHere || calls === 0 ? 0 : calls === CALLS ? GLOW.many : GLOW.few * calls, 2.2);
+    dim(lamps, !isHere ? 0 : GLOW.few[calls] ?? GLOW.many, 2.2);
   }
 
   dispose(): void {
     this.ride.onWhistle = null;
     scrapWithPictures(this.chair);
+    this.shed.dispose();
     this.lights.dispose();
   }
 }

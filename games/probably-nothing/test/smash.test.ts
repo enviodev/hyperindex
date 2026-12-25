@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
 import { type Blow, type Flight, flightOf } from "../src/collapse/smash/burst.ts";
 import { backwards, paced } from "../src/collapse/smash/pace.ts";
+import { RubberFall } from "../src/collapse/room-falls.ts";
 import { Smash, type Stage } from "../src/collapse/smash/smash.ts";
 import { SMASHES, type SmashId, type Way } from "../src/collapse/smash/smashes.ts";
 import type { GameAudio } from "../src/engine/audio.ts";
@@ -19,11 +20,13 @@ import { paperOnly } from "./paper-only.ts";
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-/** The halls each of them breaks. The phone in the room has none. */
-const HALLS: Record<SmashId, StyleId | null> = { rubber: "courthouse", cats: "wool", yams: "market", twins: "winter", doorman: "cutouts", robot: "unfinished", snooze: "lightsOn", words: null };
+/** The halls each of them breaks. What happens in the room has none. */
+const HALLS: Record<SmashId, StyleId | null> = { rubber: null, cats: "wool", yams: "market", twins: "winter", doorman: "cutouts", robot: "unfinished", snooze: "lightsOn", words: null };
 const FIRST_HALL = 24;
 const WAGON_Z = -27 * HALL_LENGTH - 5.25;
 const EYE = new THREE.Vector3(0, 1.72, WAGON_Z + 0.55);
+/** In the room, nobody sits in a wagon. */
+const EYE_IN_ROOM = EYE.clone().setY(1.5);
 const DT = 1 / 30;
 
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
@@ -83,15 +86,15 @@ test.each(entries)("%s: neither a piece nor anybody's foot comes within 0.6 m of
   const { pieces } = HALLS[id] ? hallsOf(HALLS[id]) : { pieces: [] };
   const shapes = new Map(await Promise.all([...new Set(pieces.map(({ part }) => part))].map(async (part) => [part, await shapeOf(part)] as const)));
   const hits: string[] = [];
+  const eye = HALLS[id] ? EYE : EYE_IN_ROOM;
   await play(id, {
     frame({ since, falls, scene }) {
-      if (!falls) return;
-      for (const [key, { part, matrix }] of pieces.entries()) if (nearest(shapes.get(part)!, falls(matrix, part, key), EYE) < 0.6) hits.push(`${part} ${key} at ${since.toFixed(1)}`);
+      if (falls) for (const [key, { part, matrix }] of pieces.entries()) if (nearest(shapes.get(part)!, falls(matrix, part, key), eye) < 0.6) hits.push(`${part} ${key} at ${since.toFixed(1)}`);
       scene.updateMatrixWorld();
       scene.traverseVisible((node) => {
         if (!(node instanceof THREE.Mesh) || node instanceof THREE.InstancedMesh) return;
         node.geometry.computeBoundingSphere();
-        if (nearest({ ball: node.geometry.boundingSphere, corners: node.geometry.getAttribute("position") }, node.matrixWorld, EYE) < 0.6) hits.push(`somebody at ${since.toFixed(1)}`);
+        if (nearest({ ball: node.geometry.boundingSphere, corners: node.geometry.getAttribute("position") }, node.matrixWorld, eye) < 0.6) hits.push(`somebody at ${since.toFixed(1)}`);
       });
     },
   });
@@ -157,4 +160,38 @@ test("the pace stops and slows but never jumps, and backwards it gets to where i
     before: paced(1, hits), stands: least(1.1, 1.2), between: least(1.4, 2.9), slow: least(3.3, 4), after: least(5, 6), fastest: Number(Math.max(...steps).toFixed(3)), slowest: least(0, 6) >= 0,
     undone: [undone[0], undone.at(-1)], isEverForwards: undone.some((at, i) => i > 0 && at > undone[i - 1]!),
   }).toEqual({ before: 1, stands: 0, between: 1, slow: 0.25, after: 1, fastest: 1, slowest: true, undone: [6, 0], isEverForwards: false });
+});
+
+test("the child's room is there and lit once the halls have gone, and gone again when the time goes back", async () => {
+  const scene = Object.assign(new THREE.Scene(), { background: new THREE.Color("#ffd99a"), fog: new THREE.FogExp2("#2b1a2c", 0.028), environmentIntensity: 0.05 });
+  const tunnel = { falls: null, openings: [] } as NonNullable<Stage["railway"]>["tunnel"];
+  const audio = new Proxy({}, { get: () => () => undefined }) as GameAudio;
+  const smash = await Smash.load(SMASHES.cats!, { scene, audio, gfx: { reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight: { setOpenings: () => undefined } } });
+  const room = () => scene.children.some((child) => child.visible && child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial);
+  const seen = [5, 8, 5].map((since) => (smash.update(since, WAGON_Z), { room: room(), light: Number(scene.environmentIntensity.toFixed(2)), fog: (scene.fog as THREE.FogExp2).color.getHexString() }));
+  smash.dispose();
+  expect({ seen, left: scene.children.length }).toEqual({ seen: [{ room: false, light: 0.05, fog: "2b1a2c" }, { room: true, light: 0.42, fog: "f3c27c" }, { room: false, light: 0.05, fog: "2b1a2c" }], left: 0 });
+});
+
+test("the rubber takes everything in the room, the small things first, and leaves only the light", async () => {
+  const scene = Object.assign(new THREE.Scene(), { background: new THREE.Color() });
+  const audio = new Proxy({}, { get: () => () => undefined }) as GameAudio;
+  const thing = (size: number) => new THREE.Mesh(new THREE.BoxGeometry(size, size, size));
+  const [room, spoon, half, light] = [thing(6), thing(0.1), thing(0.3), new THREE.SpotLight()] as const;
+  scene.add(room, spoon, half, light);
+  const fall = await RubberFall.load({ scene, half, audio, gfx: { reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, eyesAt: 0.95, hasSeenIt: false });
+  fall.start();
+  const seen: object[] = [];
+  let age = 0;
+  for (const until of [2, 4, SMASHES.rubber!.over + 0.1]) {
+    let isOver = false;
+    for (; age < until; age += DT) isOver = fall.update(DT);
+    seen.push({ room: room.visible, spoon: spoon.visible, half: half.visible, light: light.visible, isOver });
+  }
+  fall.dispose();
+  expect(seen).toEqual([
+    { room: true, spoon: false, half: true, light: true, isOver: false },
+    { room: false, spoon: false, half: false, light: true, isOver: false },
+    { room: false, spoon: false, half: false, light: true, isOver: true },
+  ]);
 });

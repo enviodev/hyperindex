@@ -115,7 +115,7 @@ describe("readPiece", () => {
     const progress = { piece: "dollhouses" as const, rows: found!.rows };
     expect({ asked, fact: found!.fact, rows: rowsOf(progress, "dollhouses"), others: rowsOf(progress, "stalls") }).toEqual({
       asked: ["Dollhouse by deeds", "Dollhouse by most", "Street by id"],
-      fact: { value: "25,743", says: "still had some at the end. The others had already moved out." },
+      fact: { value: "25,743", says: "still had some in the evening." },
       rows: [{ wallet: "0xaaaa…aaaa", deeds: 9, most: 12 }, { wallet: "0xbbbb…bbbb", deeds: 0, most: 7 }],
       others: [],
     });

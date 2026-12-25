@@ -1,33 +1,32 @@
 import * as THREE from "three";
 import { plain } from "../../world/workshop.ts";
-import { MASK_EYES, type MakeToy } from "../toy-model.ts";
-import { INK, MaskBench, thatNods } from "./mask-bench.ts";
+import type { MakeToy } from "../toy-model.ts";
+import { MaskBench, thatNods, WHITE } from "./mask-bench.ts";
 
-const BAG = "#e3b57c";
-/** A paper bag with two holes that sit a bit crooked. It looks friendly all the same. */
+const [HOOD, SEAM] = ["#56699a", "#6d82b4"];
+const FACE = { y: 0.092, z: 0.076, wide: 0.047, high: 0.055 };
+
+/** A hood with a mirror where the face should be. Nobody knows it, so whoever looks in sees their own. */
 export const make: MakeToy = async (bench, isStill) => {
-  const mask = new MaskBench(bench);
-  // Square, but somebody has had their head in it: it bulges in the middle and goes in at the top.
-  const bag = new THREE.BoxGeometry(0.17, 0.17, 0.15, 6, 7, 5).toNonIndexed();
-  const at = bag.getAttribute("position");
-  for (let i = 0; i < at.count; i++) {
-    const [x, y, z] = [at.getX(i), at.getY(i), at.getZ(i)];
-    const up = y / 0.085;
-    const out = 1 + 0.09 * Math.cos(up * 1.4) - 0.1 * Math.max(0, up) ** 3;
-    const round = 1 - 0.13 * (Math.abs(x) / 0.085) ** 2 * (Math.abs(z) / 0.075) ** 2;
-    at.setXYZ(i, x * out * round, y + (up > 0.9 ? 0.006 * Math.sin(x * 60) : 0), z * out * round);
-  }
-  bag.computeVertexNormals();
-  mask.add(plain(bag), BAG, [0, 0.086, 0]);
-  // Folded over at the top, and at the bottom.
-  mask.slab([0.166, 0.028, 0.03], "#edc48e", [0, 0.172, 0], { lean: 0.03 }, 0.009).slab([0.178, 0.018, 0.158], "#edc48e", [0, 0.0095, 0], {}, 0.008);
-  for (const [x, up, size] of [[-1, -0.003, 0.0185], [1, 0.005, 0.0165]] as const) {
-    const [ex, ey] = [(x * MASK_EYES.apart) / 2, MASK_EYES.y + 0.012 + up];
-    mask.ball([size, size * 1.12, 0.004], INK, [ex, ey, 0.082], { around: 13 }).ring(size * 1.02, 0.0022, "#a4713c", [ex, ey, 0.0825], { sides: 12 });
-    mask.ball([size * 0.3, size * 0.3, 0.002], "#fff", [ex - size * 0.3, ey + size * 0.42, 0.0855], { around: 7 });
-  }
-  // A crease that happens to look pleased.
-  mask.ring(0.024, 0.0016, "#a4713c", [0.003, 0.05, 0.0835], { from: 0.6, part: 0.3, sides: 9 });
-  mask.rosy(0.081, { apart: 0.118, y: 0.052, size: 0.011 });
+  const mask = new MaskBench(bench).of("felt");
+  // Up to a soft point a little behind the middle, and out again over the shoulders.
+  const outline = [[0.098, 0], [0.099, 0.012], [0.09, 0.026], [0.081, 0.04], [0.082, 0.064], [0.083, 0.092], [0.078, 0.122], [0.064, 0.15], [0.044, 0.171], [0.022, 0.186], [0.006, 0.193], [0.0001, 0.194]] as const;
+  const hood = new THREE.LatheGeometry(new THREE.SplineCurve(outline.map(([x, y]) => new THREE.Vector2(x, y))).getPoints(18), 30).scale(1, 1, 0.86);
+  const at = hood.getAttribute("position");
+  for (let i = 0; i < at.count; i++) at.setZ(i, at.getZ(i) - Math.max(0, at.getY(i) - 0.13) * 0.35);
+  hood.computeVertexNormals();
+  mask.add(plain(hood), HOOD, [0, 0, 0]);
+  // The edge of the hood, rolled over.
+  mask.add(plain(new THREE.TorusGeometry(1, 0.17, 7, 36).scale(FACE.wide + 0.006, FACE.high + 0.006, 0.09)), SEAM, [0, FACE.y, FACE.z]);
+  for (const side of [-1, 1]) mask.string([[side * 0.02, 0.034, 0.076], [side * 0.023, 0.026, 0.088], [side * 0.023, 0.008, 0.094]], 0.0032, WHITE, 6).ball([0.0048, 0.0062, 0.0048], WHITE, [side * 0.023, 0.0065, 0.094], { around: 10 });
+  mask.of("gloss").ball([FACE.wide, FACE.high, 0.011], "#dcebf5", [0, FACE.y, FACE.z - 0.001], { around: 32 });
+  // Glass has light on it.
+  for (const [x, long, wide] of [[-0.02, 0.052, 0.0085], [-0.002, 0.034, 0.005]] as const) mask.slab([wide, long, 0.002], WHITE, [x, FACE.y + 0.013, FACE.z + 0.0095], { lean: -0.6, tilt: -0.06 }, 0.0009);
+  // The one thing that everybody knows of him.
+  const [x, y, z] = [0.047, 0.044, 0.094];
+  mask.of("paint").drum(0.0205, 0.0205, 0.007, "#f7931a", [x, y, z], { tilt: Math.PI / 2, sides: 32 });
+  mask.chip([0.0034, 0.0205, 0.002], WHITE, [x - 0.0045, y, z + 0.004]);
+  for (const side of [-1, 1]) mask.ring(0.0048, 0.0016, WHITE, [x + 0.0005, y + side * 0.0048, z + 0.004], { from: 0.75, part: 0.5, sides: 10 });
+  for (const dx of [-0.0025, 0.0025]) for (const dy of [-0.0125, 0.0125]) mask.chip([0.0022, 0.005, 0.002], WHITE, [x + dx, y + dy, z + 0.004]);
   return thatNods(await mask.glue(), isStill);
 };

@@ -32,7 +32,7 @@ it("ends with what the recorded run really counted, and how fast", () => {
   const { startBlock, endBlock, frames } = (JSON.parse(readFileSync(join(ROOT, "public/data/indexers.json"), "utf8")) as Record<string, RecordedRun>)[`kitties-${answer.contract}${answer.event}${answer.measure}`]!;
   const [elapsed, , block, counted] = frames.at(-1)!;
   expect([MACHINE.counted(formatAnswer(counted)), MACHINE.speed(formatAnswer(String(endBlock - startBlock + 1)), sayable(blocksASecond({ block, startBlock, elapsed }))), MACHINE.behind]).toEqual([
-    "370,788 kittens!", "Really counted, out of 154,834 blocks, at 47,000 blocks a second.", "There's a whole railway behind this.",
+    "370,788 kittens!", "It read 154,834 boxes, 47,000 a second.", "There's a toy railway behind this door.",
   ]);
 });
 

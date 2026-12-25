@@ -16,8 +16,8 @@ export interface ToyModel {
   trick?(): void;
   /** Seconds. Only for a toy that moves. */
   update?(dt: number): void;
-  /** For one that is combed and not turned where it is touched: the comb is at `at` and has moved by `by`, both in the space of `group`. `Mane` in mane.ts takes it as it is. */
-  stroke?(at: THREE.Vector3, by: THREE.Vector3): void;
+  /** Only the wallet: its cover shuts, and opens again. */
+  refuse?(): void;
 }
 /** `isStill` for whoever asked for less motion: a trick then goes straight to how it ends. */
 export type MakeToy = (bench: Workbench, isStill: boolean) => Promise<ToyModel>;
@@ -26,28 +26,22 @@ export type MakeToy = (bench: Workbench, isStill: boolean) => Promise<ToyModel>;
 const MODELS: Record<PlaythingId, () => Promise<{ make: MakeToy }>> = {
   sock: () => import("./models/sock.ts"),
   fox: () => import("./masks/fox.ts"),
+  kitten: () => import("./models/kitten.ts"),
   safe: () => import("./models/safe.ts"),
   horse: () => import("./models/horse.ts"),
   shoes: () => import("./models/shoes.ts"),
   glasses: () => import("./masks/glasses.ts"),
-  wool: () => import("./models/wool.ts"),
-  scout: () => import("./models/scout.ts"),
   mug: () => import("./models/mug.ts"),
   nobody: () => import("./masks/nobody.ts"),
   cube: () => import("./models/cube.ts"),
   drive: () => import("./models/drive.ts"),
   cap: () => import("./models/cap.ts"),
   keeper: () => import("./models/keeper.ts"),
-  aeroplane: () => import("./models/aeroplane.ts"),
   me: () => import("./masks/me.ts"),
   squares: () => import("./masks/squares.ts"),
   ghost: () => import("./masks/ghost.ts"),
-  honey: () => import("./masks/honey.ts"),
-  dinosaur: () => import("./masks/dinosaur.ts"),
   toad: () => import("./masks/toad.ts"),
   cow: () => import("./masks/cow.ts"),
-  owl: () => import("./masks/owl.ts"),
-  horn: () => import("./masks/horn.ts"),
 };
 export async function loadToy(id: PlaythingId, isStill: boolean): Promise<ToyModel> {
   const { make } = await MODELS[id]();

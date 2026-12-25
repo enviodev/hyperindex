@@ -1,7 +1,7 @@
 import type { Line } from "./script.ts";
 
 /** Beside the crate with the player's own indexer in it. */
-export const CRATE: Line[] = [["gm9", "That's yours, you know. Not a model of one. It'll run on your own table, with nobody's name on it but yours."]];
+export const CRATE: Line[] = [["gm9", "That's your machine. It really works. You can take it home."]];
 
 /** On the note under the postcard, and what it says once somebody has pressed it. */
 export const SLIPS = {

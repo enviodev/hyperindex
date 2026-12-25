@@ -3,46 +3,51 @@ import type { Line } from "./script.ts";
 // Nobody in here says who built this. That is kept for the last scene.
 
 /** Every time it has fallen down, except in the dark room: once they have been given the note about it, and are back. */
-export const FELL: Line[] = [["gm9", "Good morning. It fell down. The notebook's fine. It's only the railway."]];
+export const FELL: Line[] = [["gm9", "It all fell down. Nobody's hurt. We'll build it again."]];
 /** Once ever: the first time that somebody goes back. */
-export const BACK_UP: Line[] = [["gm9", "Right. From just before. It always goes back up."]];
+export const BACK_UP: Line[] = [["gm9", "There. It's standing again."]];
 
 /** Once ever: the first time that somebody is back in the room with a card. */
-export const ON_THE_STRING: Line[] = [["gm9", "Somebody's drawn this. They seem to know what happened."], ["gm9", "That's gone on the string. There's room for more, I'm sorry to say."]];
+export const ON_THE_STRING: Line[] = [["gm9", "Somebody drew this for you. I'll hang it up."], ["gm9", "That's on the string now. There's room for more."]];
+
+/** In place of all that, when it was the tin before anybody had rung: about the tin with everything standing on it again, and then about the string. The telephone is waiting. */
+export const AFTER_THE_TIN = { back: ["gm9", "I did say. Don't move the tin."], card: ["gm9", "That's your card. There's room for more."] } satisfies Record<string, Line>;
 
 /** What is said when the wrong thing is there to be done, and after the first go, which only does something small. */
 export const TEMPTED = {
   tin: {
-    once: ["gm9", "Don't move the tin. It's structural."],
+    offer: ["gm9", "Don't move the tin. It holds everything up."],
+    /** He stands on it. */
+    once: ["gm9", "I felt that. I'm standing on it."],
     /** To a friend who has only looked at it for a while. */
-    idle: ["gm9", "Nobody's ever pulled it out. I'd like to keep it that way."],
+    idle: ["gm9", "Nobody has ever pulled it out. Please don't start."],
   },
   rubber: {
-    offer: ["gm9", "The rubber works now, by the way. Enough people agreed to it. It's meant to be once."],
-    once: ["gm9", "That's stayed out. That was the once. Put it down, would you?"],
+    offer: ["gm9", "Everybody agreed: the rubber may work once. Once!"],
+    once: ["gm9", "That was the once. Put it down, please."],
   },
-  cats: { offer: ["serpent", "ser make the box bigger. room for every cat"], once: ["gm9", "That's a size up. Everybody has to carry a copy of that, mind."] },
-  yams: { offer: ["serpent", "ser press it. a million yams each. free"], once: ["gm9", "Now everybody's got twice as many. So everything costs twice as much."] },
+  cats: { offer: ["serpent", "make the box bigger. then every cat fits"], once: ["gm9", "Bigger! But everybody has to carry one of those."] },
+  yams: { offer: ["serpent", "press it. a million yams for everybody. free"], once: ["gm9", "Now everybody has twice as many yams. So a sandwich costs twice as many."] },
   twins: {
-    offer: ["nonce", "They check each other's sums, that lot. Swap the odd ones for the same, kid. It's cheaper."],
-    once: ["gm9", "Lovely. Nearly all the same now. But if one's wrong, they're all wrong. Leave the last odd one in, would you?"],
+    offer: ["nonce", "They check each other's sums. Make them all the same. It's cheaper."],
+    once: ["gm9", "If they're all the same, they all make the same mistake. Leave the odd one, please."],
   },
   doorman: {
-    offer: ["quorum", "You needn't let every letter on, you know. There's a stamp for that. Nobody would notice one."],
-    once: ["gm9", "That one's not going anywhere, and nobody told it why. Don't let him get a taste for it."],
+    offer: ["quorum", "You don't have to let everybody in. Here's a stamp. Nobody will notice."],
+    once: ["gm9", "He can't go in, and nobody told him why. Please don't do that again."],
   },
   robot: {
     offer: ["robot", "Hello! That looks heavy. I can hold that for you."],
-    once: ["gm9", "The pipe asked for your lemon, and he gave it away. He does what anybody asks him. Hold on to your own key, would you?"],
+    once: ["gm9", "You gave it your lemon. It gave your lemon away. Don't give it your key."],
   },
   snooze: {
-    offer: ["nonce", "That's the alarm for changing the locks, kid. Button's on top. Five more minutes never hurt anybody."],
-    once: ["gm9", "They always put the other one off, and it was all right last time. This isn't last time."],
+    offer: ["nonce", "That alarm says: change the locks! There's a button on top. Five more minutes?"],
+    once: ["gm9", "You turned it off. Please don't do that again."],
   },
   /** The other one. Nothing comes of it. */
   engine: {
-    offer: ["nonce", "Hear that? New engine soon, it says. It's been saying that for years. Button's on top."],
-    once: ["gm9", "They put that off six times, and nothing fell down. It was only an engine."],
+    offer: ["nonce", "That clock says: new engine! It always says that. Press the button."],
+    once: ["gm9", "They've pressed it six times before. Nothing has ever fallen down."],
   },
 } satisfies Record<string, { offer?: Line; once: Line; idle?: Line }>;
 
@@ -61,6 +66,8 @@ export const WAYS_BACK = {
   /** A page isn't told whether that worked. */
   saved: "Look in your downloads",
   close: "Put it back",
+  /** Of a toy or a mask, which is still there behind it. */
+  closeCard: "Close the card",
   score: (score: number) => `${score} out of 100.`,
   soFar: (score: number) => `${score} out of 100, so far.`,
   /** For somebody who can't see the places. */

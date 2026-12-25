@@ -1,18 +1,15 @@
 // A toy in the hand, the tray it lies in, the test about secrets, and what happens once all of them are found.
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { CARD_SIZES } from "../src/collapse/draw-card.ts";
 import { FEELS, facing, Turning } from "../src/toys/feel.ts";
 import { hasThemAll, rowsFor } from "../src/toys/full-set.ts";
 import { MASKS } from "../src/toys/masks.ts";
-import { Mane } from "../src/toys/mane.ts";
 import { linesFor, type TagPlace } from "../src/toys/paper-tags.ts";
 import { secretsLayout, SecretsRun, wrapped } from "../src/toys/secrets-in-hand.ts";
-import { FIRST_WORDS, HONEST_ONE, SITUATIONS } from "../src/toys/secrets-test.ts";
+import { DONE, FIRST_WORDS, SITUATIONS } from "../src/toys/secrets-test.ts";
 import { handLayout } from "../src/toys/toy-in-hand.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { trayLayout } from "../src/toys/tray.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import * as THREE from "three";
 import { paperOnly } from "./paper-only.ts";
 
 beforeEach(paperOnly);
@@ -71,17 +68,15 @@ test("with less motion a toy is where it is turned to at once, and never runs on
   expect([at, turning.yaw]).toEqual([1, 1]);
 });
 
-test("whatever is pressed is on the picture, big enough and by itself on every screen, and the card with it", () => {
+test("whatever is pressed is on the picture, big enough and by itself on every screen", () => {
   const wrong = SCREENS.flatMap((screen) => {
     const aspect = screen[0] / screen[1];
-    const { tagsAlone, tagsBeside, card, shape } = handLayout(aspect);
-    const paper = { ...card, height: (card.width * CARD_SIZES[shape].height) / CARD_SIZES[shape].width, letters: 0 };
     const test = secretsLayout(aspect);
     return [
-      ...wrongWith(tagsAlone, screen), ...wrongWith([paper, ...tagsBeside], screen), ...wrongWith([test.words, ...test.choices, test.notNow], screen), ...wrongWith([test.words, ...test.hiding.tags, test.notNow], screen),
+      ...wrongWith(handLayout(aspect).tags, screen), ...wrongWith([test.words, ...test.choices, test.notNow], screen), ...wrongWith([test.words, ...test.hiding.tags, test.notNow], screen),
       ...[1, 5, TOYS.length].flatMap((count) => {
-        const { places, words, tags } = trayLayout(aspect, count);
-        return wrongWith([...places.map(({ x, y, size }) => ({ x, y, width: size, height: size, letters: 0 })), words, ...tags], screen);
+        const { places, words, shut } = trayLayout(aspect, count);
+        return wrongWith([...places.map(({ x, y, size }) => ({ x, y, width: size, height: size, letters: 0 })), words, shut], screen);
       }),
     ];
   });
@@ -109,15 +104,15 @@ test("the test is over after each right choice, wrong ones change nothing, and n
     ["situation", "read", false], ["situation", "read", false], ["situation", "hang-up", true],
     ["situation", "post", false], ["situation", "shut", true],
     ["situation", "telephone", false], ["situation", "tin", false], ["situation", "tin", null], ["situation", "window-sill", false], ["situation", "grandma", true],
-    "honest-one",
+    "over",
   ]);
 });
 
-test("everything the test says can be read on a phone, and is over in a minute", () => {
+test("everything the test says can be read on a phone, and is over in half a minute", () => {
   const { words } = secretsLayout(390 / 844);
-  const said = [FIRST_WORDS, ...SITUATIONS.flatMap(({ asks, learnt, choices }) => [asks, learnt, ...choices.map(({ then }) => then)]), ...Object.values(HONEST_ONE)];
-  const seconds = [FIRST_WORDS, ...SITUATIONS.flatMap(({ asks, learnt, choices }) => [asks, learnt, ...choices.filter(({ isRight }) => isRight).map(({ then }) => then)]), ...Object.values(HONEST_ONE)].reduce((sum, text) => sum + Math.max(2, text.length / 19), 0);
-  expect({ tooSmall: said.filter((text) => wrapped(text, words.width, words.height, words.letters).size * 844 < 18), isUnderAMinute: seconds < 60 }).toEqual({ tooSmall: [], isUnderAMinute: true });
+  const said = [FIRST_WORDS, ...SITUATIONS.flatMap(({ asks, learnt, choices }) => [asks, learnt, ...choices.map(({ then }) => then)]), DONE];
+  const seconds = [FIRST_WORDS, ...SITUATIONS.flatMap(({ asks, learnt, choices }) => [asks, learnt, ...choices.filter(({ isRight }) => isRight).map(({ then }) => then)]), DONE].reduce((sum, text) => sum + Math.max(2, text.length / 19), 0);
+  expect({ tooSmall: said.filter((text) => wrapped(text, words.width, words.height, words.letters).size * 844 < 18), isUnderHalfAMinute: seconds < 30 }).toEqual({ tooSmall: [], isUnderHalfAMinute: true });
 });
 
 test("nothing among the toys can be typed or spoken into", () => {
@@ -133,17 +128,4 @@ test("a tray has a place for each toy that is there, and none for one that isn't
 test("everybody rides once every toy is found, with or without the masks, and everybody is on the photograph", () => {
   const ids = TOYS.map(({ id }) => id);
   expect([hasThemAll(new Set(ids)), hasThemAll(new Set([...ids.slice(1), ...MASKS.map(({ id }) => id)])), rowsFor(16, false), rowsFor(16, true)]).toEqual([true, false, [6, 5, 5], [4, 4, 4, 4]]);
-});
-
-test("hair goes with the comb, falls back, and is tidier afterwards", () => {
-  const mane = new Mane([{ root: [0, 0.1, 0], out: [1, 0.4, 0], long: 0.1, thick: 0.01, color: "#b5553a" }], [{ at: [0, 0.04, 0], radius: 0.04 }], "test");
-  const tip = () => new THREE.Vector3().fromBufferAttribute(mane.mesh.geometry.getAttribute("position"), mane.mesh.geometry.getAttribute("position").count - 1);
-  for (let i = 0; i < 120; i++) mane.update(FRAME);
-  const [rest, by] = [tip(), new THREE.Vector3(0.004, -0.001, 0)];
-  let went = 0;
-  for (let i = 0; i < 12; i++) went += mane.stroke(tip(), by);
-  mane.update(FRAME);
-  const pulled = tip().distanceTo(rest);
-  for (let i = 0; i < 240; i++) mane.update(FRAME);
-  expect({ went, isPulled: pulled > 0.02, isBack: tip().distanceTo(rest) < pulled, isTidier: mane.tidiness > 0.1 }).toEqual({ went: 12, isPulled: true, isBack: true, isTidier: true });
 });

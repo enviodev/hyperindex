@@ -3,7 +3,7 @@ import type { CardId } from "./cards.ts";
 import { cardOf } from "./draw-card.ts";
 import { drawPicture, PICTURE, stampPicture } from "./drawings.ts";
 import { burglar, bobbleHat, cat, cloud, dashes, duck, hamster, house, person, yam } from "./drawn-things.ts";
-import { biggest, brokenUp, FOLDS, LINE, type WidthOf } from "./note-layout.ts";
+import { biggest, brokenUp, foldsOf, LINE, type WidthOf } from "./note-layout.ts";
 import { type Canvas, type Color, contextOf, type Point, Sheet } from "./wax.ts";
 
 /** What pages ask for when a link is unfurled. */
@@ -55,7 +55,7 @@ const BESIDE: Record<CardId, { behind(sheet: Sheet, left: number, right: number)
       cat(sheet, -90, 366, 84, "purple", { mood: "oh", tail: -1 });
       person(sheet, -240, 452, 176, { top: "blue", mood: "worried", arms: [[-0.2, 0.1], [0.3, -0.24]] });
       sheet.rub([[-330, 260], [-250, 250], [-246, 470], [-330, 474]], { hard: 0.86 });
-      house(sheet, 800, 446, 130, { wall: "lime", roof: "purple", mood: "worried" });
+      house(sheet, 800, 446, 130, { wall: "lime", roof: "purple" });
       sheet.rub([[800, 270], [900, 270], [900, 470], [812, 470]], { hard: 0.86 });
       person(sheet, 960, 452, 170, { top: "orange", hair: "yellow", mood: "oh", arms: [[-0.12, -0.2], [0.12, -0.2]] });
     },
@@ -76,7 +76,7 @@ const BESIDE: Record<CardId, { behind(sheet: Sheet, left: number, right: number)
     behind: (sheet) => {
       const colors: readonly Color[] = ["purple", "orange", "lilac", "brown", "orange", "purple"];
       for (let row = 0; row < 3; row++) {
-        for (let k = 0; k < 7; k++) for (const side of [-1, 1]) yam(sheet, 340 + side * (396 + k * 62 - row * 22), 392 + row * 46 + k * 5, 40 + sheet.random.next() * 8, colors[(k * 5 + row * 3) % 6]!, (sheet.random.next() - 0.5) * 1.1, (k + row) % 5 === 1);
+        for (let k = 0; k < 7; k++) for (const side of [-1, 1]) yam(sheet, 340 + side * (396 + k * 62 - row * 22), 392 + row * 46 + k * 5, 40 + sheet.random.next() * 8, colors[(k * 5 + row * 3) % 6]!, (sheet.random.next() - 0.5) * 1.1);
       }
     },
     before: (sheet) => {
@@ -148,7 +148,7 @@ const BESIDE: Record<CardId, { behind(sheet: Sheet, left: number, right: number)
       arm([[578, 236], [740, 262], [842, 214], [856, 150]]);
       arm([[578, 268], [760, 330], [866, 356], [900, 402]]);
       cat(sheet, 862, 74, 66, "purple", { mood: "oh", tail: 1 });
-      house(sheet, 916, 470, 86, { wall: "pink", roof: "green", mood: "worried" });
+      house(sheet, 916, 470, 86, { wall: "pink", roof: "green" });
       person(sheet, 1010, 486, 150, { top: "green", hair: "black", mood: "worried", arms: WAVES });
       person(sheet, -110, 486, 164, { top: "orange", hair: "black", mood: "oh", arms: [[-0.2, 0.2], [0.36, -0.04]] });
       person(sheet, -250, 486, 150, { top: "blue", mood: "worried", arms: [[-0.24, 0.2], [0.36, 0]] });
@@ -218,7 +218,7 @@ export function sharedLayout(id: CardId, widthOf: WidthOf): SharedLayout {
 /** One drawing from edge to edge, that can be understood when it is small. `address` is in a corner that may be cut off: the link says it as well. */
 export function drawShared(id: CardId, { address, scale = 1 }: { address: string | null; scale?: number }): Canvas {
   const card = cardOf(id);
-  const { width, height } = SHARED;
+  const { width } = SHARED;
   const sheet = new Sheet({ ...SHARED, scale, seed: id });
   const { title, punchline, drawing: { x, y, size } } = sharedLayout(id, (text) => sheet.widthOf(text, 100) / 100);
   const [left, right] = [-x / size - 6, (width - x) / size + 6];
@@ -242,20 +242,24 @@ export function drawShared(id: CardId, { address, scale = 1 }: { address: string
   const context = contextOf(canvas);
   context.scale(scale, scale);
   // It has been folded, and still says so.
-  for (const cut of FOLDS[id].slice(1, -1)) {
+  for (const cut of foldsOf(id).slice(1, -1)) {
     const fold = Math.round(y + cut * size);
     const crease = context.createLinearGradient(0, fold - 5, 0, fold + 5);
     for (const [stop, color] of [[0, "#a8895f00"], [0.45, "#a8895f55"], [0.55, "#ffffffaa"], [1, "#ffffff00"]] as const) crease.addColorStop(stop, color);
     context.fillStyle = crease;
     context.fillRect(0, fold - 5, width, 10);
   }
-  if (address) {
-    context.font = `700 20px ${FONTS.typed}`;
-    const wide = context.measureText(address).width;
-    context.fillStyle = PAPER;
-    context.fillRect(width - wide - 34, height - 44, wide + 34, 44);
-    context.fillStyle = INK;
-    context.fillText(address, width - wide - 18, height - 15);
-  }
+  if (address) signAddress(canvas, address);
   return canvas;
+}
+/** In the corner at the bottom right of a whole picture, in its own units. */
+export function signAddress(canvas: Canvas, address: string): void {
+  const context = contextOf(canvas);
+  const { width, height } = SHARED;
+  context.font = `700 20px ${FONTS.typed}`;
+  const wide = context.measureText(address).width;
+  context.fillStyle = PAPER;
+  context.fillRect(width - wide - 34, height - 44, wide + 34, 44);
+  context.fillStyle = INK;
+  context.fillText(address, width - wide - 18, height - 15);
 }

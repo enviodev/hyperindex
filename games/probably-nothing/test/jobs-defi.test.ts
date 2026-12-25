@@ -1,67 +1,35 @@
-import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { Grip } from "../src/play/hands.ts";
-import { LemonPool, lemonsFor } from "../src/play/machines/lemon-pool.ts";
-import type { MachineSounds } from "../src/play/machines/machine.ts";
+import { HammerBench } from "../src/play/machines.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
-const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-const run = (pool: LemonPool, seconds: number) => {
-  for (let time = 0; time < seconds; time += DT) pool.update(DT);
-};
-/** What hands do with a yam that is let go over the pan. */
-const drop = (grip: Grip) => {
-  if (grip.verb !== "carry") return;
-  const [pan] = grip.sockets;
-  pan!.on.attach(grip.object);
-  grip.object.position.copy(pan!.at);
-  grip.onDrop(pan!, new THREE.Vector3());
-};
-const placesOf = (pool: LemonPool) => pool.group.children.map(({ position }) => position.toArray().map((value) => Math.round(value * 100) / 100 + 0));
-
-test("the same yam buys fewer lemons every time", () => {
-  expect([0, 1, 2].map(lemonsFor)).toEqual([4, 2, 1]);
-});
-
-test("nothing can be bought while it is paying, and it is over by itself", async () => {
-  const pool = await LemonPool.load(silent, false);
-  const log: { mayBuy: boolean; whileItPays: boolean; seconds: number }[] = [];
-  pool.open();
-  for (let go = 0; go < 3; go++) {
-    const task = pool.next;
-    if (task) drop(task.grip);
-    const whileItPays = pool.next !== null;
-    let seconds = 0;
-    while (!pool.next && !pool.isSettled && seconds < 20) {
-      run(pool, DT / 2);
-      seconds += DT;
-    }
-    log.push({ mayBuy: task !== null, whileItPays, seconds: Math.round(seconds) });
+async function hammered(...pressed: string[]) {
+  const heard: string[] = [];
+  const sounds = new Proxy({}, { get: (_, name) => () => void heard.push(String(name)) }) as Parameters<typeof HammerBench.load>[0];
+  const made = await HammerBench.load(sounds);
+  made.open();
+  const wait = (seconds: number) => {
+    for (let i = 0; i < seconds / DT; i++) made.update(DT);
+  };
+  heard.length = 0;
+  for (const id of pressed) {
+    const grip = made.grips.find((grip) => grip.id === id)!;
+    if (grip.verb !== "press" || !grip.enabled) throw new Error(`Nobody can press ${id}`);
+    grip.onPress();
+    wait(0.2);
   }
-  expect({ log, goes: pool.goes, isSettled: pool.isSettled }).toEqual({
-    log: [{ mayBuy: true, whileItPays: false, seconds: 1 }, { mayBuy: true, whileItPays: false, seconds: 1 }, { mayBuy: true, whileItPays: false, seconds: 4 }],
-    goes: 3,
-    isSettled: true,
-  });
-});
+  wait(8);
+  return { goes: made.goes, isOver: made.isOver, next: made.next?.do ?? null, hasHonked: heard.includes("squeak") };
+}
 
-test("whoever leaves halfway, and whoever doesn't wait for a lemon to land, finds as many of each in every place as whoever took their time", async () => {
-  const [patient, quick, left] = [await LemonPool.load(silent, true), await LemonPool.load(silent, true), await LemonPool.load(silent, true)];
-  for (const pool of [patient, quick, left]) pool.open();
-  for (let go = 0; go < 3; go++) {
-    drop(patient.next!.grip);
-    run(patient, 5);
-    drop(quick.next!.grip);
-    while (!quick.next && !quick.isSettled) quick.update(DT);
-  }
-  drop(left.next!.grip);
-  run(left, 1.2);
-  left.finish();
-  run(left, 3);
-  const sorted = (pool: LemonPool) => placesOf(pool).map(String).sort();
-  expect([sorted(quick), sorted(left)]).toEqual([sorted(patient), sorted(patient)]);
-});
+test("each yam that is hit counts once, however quick somebody is, and nothing else does", async () => {
+  expect([await hammered("yam-2", "yam-0", "yam-1"), await hammered("hammer", "hammer", "hammer"), await hammered("lemon-3"), await hammered("bench", "yam-0")]).toEqual([
+    { goes: 3, isOver: true, next: null, hasHonked: false },
+    { goes: 3, isOver: true, next: null, hasHonked: false },
+    { goes: 0, isOver: false, next: "press", hasHonked: true },
+    { goes: 1, isOver: false, next: "press", hasHonked: false },
+  ]);
+}, 30_000);

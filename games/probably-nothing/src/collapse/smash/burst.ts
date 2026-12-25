@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
+import { EASES } from "./pace.ts";
 import { KNIT } from "../../world/toys.ts";
 import type { Piece } from "../../world/tunnel.ts";
-import type { Way } from "./smashes.ts";
+import { type Way, WHIP } from "./smashes.ts";
 
 // Where every piece of the halls is while they come down. Each is given its whole way once, before it
 // goes. After that its place depends on nothing but the time, so it can be shown forwards, backwards or
@@ -22,6 +23,8 @@ export interface Blow {
 }
 export interface Flight {
   leaves: number;
+  /** Something has it, and nothing else can. */
+  isTaken?: true;
   /** `t` is the seconds since it left. */
   place(t: number, into: THREE.Matrix4): void;
 }
@@ -87,19 +90,62 @@ export const leavesAt = (matrix: THREE.Matrix4, blow: Blow): number => blow.at +
 export function flightOf(matrix: THREE.Matrix4, piece: Piece, key: number, blow: Blow, eye: THREE.Vector3, hook: Hook): Flight | null {
   const { from, how, within } = blow;
   const at = new THREE.Vector3().setFromMatrixPosition(matrix);
+  if (how === "down") return { leaves: leavesAt(matrix, blow), place: LIES.has(piece) && at.y < 0.3 ? swingOpen(matrix.clone()) : dropThrough(matrix.clone(), new Random(key * 7919 + 13)) };
+  if (how === "whipped") return CLOTH.has(piece) ? { leaves: blow.at, place: whipAway(matrix.clone(), new Random(key).range(0, 3)) } : null;
   if (LIES.has(piece) && at.y < 0.3 && (how !== "up" || piece === "track")) return null;
   const distance = distanceTo(blow, at);
   if (distance > within) return null;
+  // What is beside the driver, or behind, would go through them.
+  if (how === "up" && at.z > eye.z - CLEAR) return null;
   const random = new Random(key * 7919 + 13);
   const leaves = leavesAt(matrix, blow);
   const start = matrix.clone();
-  if (how === "bulge") return at.y > HANGS || TOPPLES.has(piece) || SAILS.has(piece) ? { leaves, place: bulge(start, at, from) } : null;
-  if (how === "up") return { leaves, place: goUp(start, piece, hook, random) };
+  if (how === "bulge") return at.y > HANGS || KNITTED.has(piece) || SAILS.has(piece) ? { leaves, place: bulge(start, at, from) } : null;
+  if (how === "up") return { leaves, isTaken: true, place: goUp(start, piece, hook, random) };
   if (DROPS.has(piece)) return { leaves, place: drop(start, at) };
   const hangs = Math.abs(at.x) < 1 && at.y > HANGS;
   if (TOPPLES.has(piece) || (how === "together" && !hangs)) return { leaves, place: topple(start, at, piece, how, from, eye, random) };
   if (SAILS.has(piece)) return { leaves, place: sail(start, at, piece, from, eye) };
   return { leaves, place: throwIt(start, at, piece, velocityFor(at, from, how, distance, random), eye, random) };
+}
+
+/** What lies under everything else, as a cloth does on a table. */
+const CLOTH: ReadonlySet<Piece> = new Set<Piece>(["feltFloor", "drift"]);
+const WAVES = 0.16;
+/** From under everything, along the line. */
+function whipAway(start: THREE.Matrix4, late: number): Flight["place"] {
+  const z = start.elements[14]!;
+  return (t, into) => {
+    const share = Math.min(1, t / WHIP.seconds);
+    into.copy(start).elements[14] = z - WHIP.metres * EASES.heavy(share);
+    into.elements[13]! += WAVES * Math.sin(share * Math.PI) * (0.5 + 0.5 * Math.sin(late + t * 9));
+  };
+}
+
+const TRAPDOOR = { seconds: 0.5, opensBy: 1.45 };
+/** The floor of every hall is one trapdoor, with its hinge at the far end. */
+function swingOpen(start: THREE.Matrix4): Flight["place"] {
+  const hinge = -Math.ceil(-start.elements[14]! / HALL_LENGTH + 1e-3) * HALL_LENGTH;
+  const [turn, back] = [new THREE.Matrix4(), new THREE.Matrix4().makeTranslation(0, 0, -hinge)];
+  return (t, into) => {
+    turn.makeRotationX(TRAPDOOR.opensBy * Math.min(1, t / TRAPDOOR.seconds) ** 2).multiply(back);
+    into.makeTranslation(0, 0, hinge).multiply(turn).multiply(start);
+  };
+}
+/** By then it is under the floor of the room, wherever that is. */
+const LOWEST = -40;
+/** For a moment it hasn't looked down yet. */
+function dropThrough(start: THREE.Matrix4, random: Random): Flight["place"] {
+  const [at, turn, size] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+  start.decompose(at, turn, size);
+  const axis = new THREE.Vector3(random.range(-1, 1), random.range(-0.3, 0.3), random.range(-1, 1)).normalize();
+  const [late, spins] = [random.range(0.08, 0.3), random.range(0.4, 1.6)];
+  const [place, turned] = [new THREE.Vector3(), new THREE.Quaternion()];
+  return (t, into) => {
+    const falls = Math.max(0, t - late);
+    place.copy(at).setY(Math.max(LOWEST, at.y - (GRAVITY / 2) * falls * falls));
+    into.compose(place, turned.setFromAxisAngle(axis, spins * falls).multiply(turn), size);
+  };
 }
 
 /** Metres. Higher than this, it hangs from the roof. */

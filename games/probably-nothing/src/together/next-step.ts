@@ -13,7 +13,7 @@ export interface NextStep {
 
 /** What the paper says about the machine that was taken home. */
 export const nextSteps = (spec: IndexerSpec): { title: string; steps: NextStep[]; after: { title: string; steps: NextStep[] } } => ({
-  title: "It's in your downloads. It is a real indexer: it reads a public blockchain and keeps what it finds in a database of your own.",
+  title: "It's in your downloads. It really works.",
   steps: [
     { text: "Unzip it. Open a terminal in that folder. On Windows, use WSL." },
     { text: "A free token works for 14 days, so get it when you're ready. Paste it into the file called .env. Never into a window that asks for twelve words.", link: "https://envio.dev/app/api-tokens" },

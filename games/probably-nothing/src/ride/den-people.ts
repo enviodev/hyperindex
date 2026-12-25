@@ -187,7 +187,7 @@ export class DenPeople {
     const shows = part < 0.5 ? sitter.before : this.onPage(i);
     const turn = (part < 0.5 ? part : part - 1) * Math.PI;
     posed(this.matrix, toy.x, toy.y, toy.z, { turn: toy.yaw });
-    this.matrix.multiply(posed(this.spare, 0, 0.36, 0.31, { tilt: -0.2, turn }));
+    this.matrix.multiply(posed(this.spare, 0, 0.3, 0.36, { tilt: -0.3, turn }));
     this.pages.set(i, { cell: this.drawings[shows] ?? this.backs[shows - PEOPLE.length]!, matrix: this.matrix.scale(PAGE) });
   }
   /** A lamp on one side, and on the other what they brought. */

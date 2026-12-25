@@ -1,12 +1,13 @@
 import "@fontsource/patrick-hand/400.css";
 import { Desktop } from "../desktop/desktop.ts";
 import { knock } from "../desktop/knock.ts";
+import { setStill, settingsHere } from "../settings.ts";
 import { DESKTOP, type Entrance, ENTRANCES, welcomeBack } from "../story/desktop-words.ts";
 import { DAY_PAGE, dayFrom, inWords, loadCalendar, nearestOnTape } from "./any-day.ts";
 import { lastTime } from "./last-time.ts";
 import { measure } from "./measure.ts";
 import { isForToday } from "./todays-link.ts";
-import { cardFrom, leaveCardPage, visitFrom } from "./visit.ts";
+import { cardFrom, isCard, leaveCardPage, visitFrom } from "./visit.ts";
 
 /** Scripts that play the game by themselves have nobody to press a button. */
 const PLAYS_ITSELF = ["autopilot", "skip", "play", "quick"];
@@ -19,6 +20,8 @@ export interface WayIn {
   sound: AudioContext;
   /** They have been here before, and needn't be shown everything at length. */
   isBack: boolean;
+  /** All the rides are to begin again. */
+  isFromTheStart: boolean;
   onFirstFrame(): void;
 }
 interface GameModule {
@@ -30,8 +33,9 @@ interface GameModule {
 export function entranceFrom({ search, hash, pathname }: Pick<Location, "search" | "hash" | "pathname">, completed: readonly string[]): Entrance | null {
   if (isForToday(search, pathname)) return "today";
   if (dayFrom(search)) return "day";
-  if (cardFrom(pathname, hash)) return "card";
-  return visitFrom(search, completed) ? "ride" : null;
+  const page = cardFrom(pathname, hash);
+  if (page && isCard(page)) return "card";
+  return visitFrom(search, completed, page) ? "ride" : null;
 }
 const COMES_THROUGH = { today: "today", day: "one-ride", card: "one-ride", ride: "one-ride" } as const;
 const isReachable = () => fetch(location.href, { cache: "no-store" }).then(({ ok }) => ok, () => false);
@@ -47,16 +51,17 @@ const leafOf = (day: string) => {
  * so a page may have it in a frame at no cost. That press also lets the browser play sound.
  */
 export async function frontDoor(load: () => Promise<GameModule>): Promise<void> {
+  setStill(settingsHere().isStill);
   const query = new URLSearchParams(location.search);
   if (PLAYS_ITSELF.some((name) => query.has(name))) {
-    document.querySelector("#caption")!.textContent = await (await load()).boot({ desktop: null, sound: makeSound(), isBack: true, onFirstFrame: leaveCardPage });
+    document.querySelector("#caption")!.textContent = await (await load()).boot({ desktop: null, sound: makeSound(), isBack: true, isFromTheStart: false, onFirstFrame: leaveCardPage });
     return;
   }
   const before = lastTime();
   const entrance = entranceFrom(location, before?.completed ?? []);
   const day = entrance === "day" ? dayFrom(location.search) : null;
   const { about, promise = DESKTOP.promise } = entrance ? ENTRANCES[entrance] : { about: before ? welcomeBack({ rides: before.completed.length, cards: before.cards, boxes: before.boxes }) : DESKTOP.about };
-  const desktop = new Desktop({ entrance, promise, about: day ? `${about} ${inWords(day)}.` : about, day: day ? leafOf(day) : { number: "", rest: "" }, cards: before?.cards ?? 0 });
+  const desktop = new Desktop({ entrance, promise, about: day ? `${about} ${inWords(day)}.` : about, day: day ? leafOf(day) : { number: "", rest: "" }, isBack: before !== null && entrance === null });
   await desktop.open();
   // In a frame, the page around it has the focus, and somebody may be reading there.
   if (window.parent === window) desktop.focus();
@@ -89,7 +94,7 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
       hasBooted = true;
       measure({ what: "came-in", through: entrance ? COMES_THROUGH[entrance] : "front-door" });
       return desktop.giveUp(await boot({
-        desktop, sound: sound!, isBack: before !== null,
+        desktop, sound: sound!, isBack: before !== null, isFromTheStart: desktop.isFromTheStart,
         onFirstFrame: () => {
           isIn = true;
           leaveCardPage();

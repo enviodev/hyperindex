@@ -32,12 +32,12 @@ It also lists every website that a card links to and every account that a ready-
 
 ## Addresses
 
-`dist/` has a page for the front door, `index.html`, and one for every card, such as `tin.html`. A card's page is the same game with a title, a description and a picture of its own, because chats that draw a preview run no scripts. The list comes from `src/collapse/cards.ts`, and the pictures from `public/cards/`. The build says which pictures are missing.
+`dist/` has a page for the front door, `index.html`, and one for every card, toy and mask, such as `tin.html` or `sock.html`. Such a page is the same game with a title, a description and a picture of its own, because chats that draw a preview run no scripts. The lists come from `src/collapse/cards.ts`, `src/toys/toys.ts` and `src/toys/masks.ts`, and the pictures from `public/cards/`. The build says which pictures are missing.
 
 | Address | Answer |
 | --- | --- |
 | `/play-blockchain` and `/play-blockchain/` | `index.html`, or a redirect from one to the other. Either is fine |
-| `/play-blockchain/tin` | `tin.html`, and so on for every card |
+| `/play-blockchain/tin` | `tin.html`, and so on for every card, toy and mask |
 | `/play-blockchain/machine` | `machine.html`, the wooden machine alone (below) |
 | `/play/...` and `/learn-play-blockchain/...` | A permanent redirect to the same place under `/play-blockchain` |
 | anything else | The file, or a 404 |
@@ -137,6 +137,7 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsa
 
 - `/play-blockchain` is the front door.
 - `/play-blockchain/tin` and the other cards say what fell down, and take a friend to where it happened: beside the thing in the room, or on a ride eight halls before it. Those that would give the story away open the front door.
+- `/play-blockchain/sock` and the other toys and masks have a picture of their own, and start three halls before it. Those of the room, and those that would give the story away, open the front door.
 - `/play-blockchain?ride=kitties` starts shortly before the best moment of one ride, for somebody with 90 seconds. The rides: `genesis`, `dao`, `kitties`, `defi`, `jpegs`, `peg`, `merge`, `halt`, `weekend`, `letters`. The last two chapters would give the story away and open only for people who have been there. Such a ride doesn't count as progress.
 
 ## Counting

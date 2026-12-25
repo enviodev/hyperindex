@@ -1,27 +1,26 @@
 import type * as THREE from "three";
 import { scrapWithPictures } from "../world/workshop.ts";
 import type { Holding } from "./before-eyes.ts";
-import type { Mask } from "./masks.ts";
 import { scrapProps, SecretsInHand } from "./secrets-in-hand.ts";
 import { ToyInHand } from "./toy-in-hand.ts";
 import { loadToy, type ToyModel } from "./toy-model.ts";
 import type { Toy } from "./toys.ts";
 
 /** On the one that has more to do than its trick. */
-const TEST = "Can he keep a secret?";
+const TEST = "Play the secrets game";
 
 interface Parts {
   holding: Holding;
-  toy: Toy | Mask;
+  toy: Toy;
   /** Where it lies, in the space of the scene. */
   home: () => THREE.Matrix4;
-  /** What can be done with a mask, such as putting it on. */
-  alsoDo?: { text: string; press(): void };
+  /** It lay about, and can be taken along. */
+  canBeKept?: boolean;
 }
 
 /** One toy, from being taken until it is home again. This is all that a ride, the room or the tray has to know. */
 export class PlayWith {
-  readonly toy: Toy | Mask;
+  readonly toy: Toy;
   private readonly parts: Parts;
   private readonly model: ToyModel;
   private readonly isOurs: boolean;
@@ -43,7 +42,7 @@ export class PlayWith {
   }
   private hold(): void {
     const { parts, model, toy } = this;
-    const alsoDo = toy.id === "keeper" ? { text: TEST, press: () => void this.beginTest() } : parts.alsoDo;
+    const alsoDo = toy.id === "keeper" ? { text: TEST, press: () => void this.beginTest() } : null;
     this.hand = new ToyInHand({ ...parts, model, ...(alsoDo ? { alsoDo } : {}) });
   }
   private async beginTest(): Promise<void> {
@@ -56,12 +55,12 @@ export class PlayWith {
     this.hand = null;
     this.test = new SecretsInHand(this.parts.holding, this.model, test);
   }
-  /** For whoever wants nothing else of it. */
-  askForCard(): void {
-    this.hand?.askForCard();
-  }
   get isGone(): boolean {
     return this.hand?.isGone ?? false;
+  }
+  /** Somebody has taken it along, and not put it back. */
+  get isKept(): boolean {
+    return this.hand?.isKept ?? false;
   }
   /** Once the eyes are where they will look from. */
   update(dt: number): void {
@@ -69,11 +68,9 @@ export class PlayWith {
     if (!this.test) return;
     this.test.update(dt);
     if (!this.test.isGone) return;
-    const { wasPlayed } = this.test;
     this.test.dispose();
     this.test = null;
     this.hold();
-    if (wasPlayed) this.hand!.askForCard();
   }
   dispose(): void {
     this.isDisposed = true;

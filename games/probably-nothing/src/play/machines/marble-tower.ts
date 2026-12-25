@@ -104,7 +104,9 @@ export class MarbleTower extends Machine {
   private isOpen = false;
   private time = 0;
   private sinceRing = 9;
+  /** How much of the 1 is there, and for how long it has been at it. */
   private written = 0;
+  private wroteFor = -WRITES.from;
   /** Seconds since the ball knocked on the lid. */
   private sinceKnock: number | null = null;
   /** How far things shake, squash and swing: 0 for whoever asked for less of that. */
@@ -400,8 +402,6 @@ export class MarbleTower extends Machine {
     marble.hasLanded = true;
     this.sounds.impact(0.05, 3, "glass");
   }
-  /** Seconds since the first bell, or less than nothing. */
-  private wroteFor = -WRITES.from;
   private keepBooks(dt: number): void {
     if (this.rung === 0 || this.paid === OWED) return;
     this.wroteFor += dt;

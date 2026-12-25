@@ -12,69 +12,48 @@ export interface BeforeAsking {
 
 export const BEFORE_ASKING: Partial<Record<PlaythingId, BeforeAsking>> = {
   sock: {
-    caution: "He is a person, so it takes his yes in writing. Without it, SOCK_STANDS_IN tells the other story.",
+    caution: "He is a person, so it takes his yes in writing. Without it, SOCK_STANDS_IN leaves him out.",
   },
   fox: {
-    keepClearOf: "Their fox: flat orange planes, sharp corners. Ours is round and scribbled on a paper plate. Never beside a box to type in.",
-    caution: "It is leaving Consensys by the end of 2026, so ask who can say yes.",
+    keepClearOf: "Their drawing itself: the facets are ours, not traced. Never beside a box to type in.",
+    caution: "The flat orange facets are their mark, and they want to be asked in writing: https://metamask.com/terms-of-use . It is leaving Consensys by the end of 2026, so ask who can say yes.",
+  },
+  kitten: {
+    keepClearOf: "Any one of their cats: ours have stripes of their own. Each of theirs belongs to somebody.",
+    caution: "Their terms would not open. Look at the account @CryptoKitties before naming it.",
   },
   safe: {
-    keepClearOf: "Their square mark, and green on black. Never \"unbreakable\", and nothing about thefts.",
+    keepClearOf: "Their black brackets with a dot, and their lettering: https://safefoundation.org/trademark . Never \"unbreakable\", and nothing about thefts.",
   },
   horse: {
-    keepClearOf: "Any pony that is for sale: names, colours, hip pictures, lettering, a pink or rainbow mane. Also their pink unicorn. Never write its first name, which is a coin now.",
-    caution: "Their terms are strict: say that she is oatmeal and has one wing.",
+    keepClearOf: "Their sign: the head by itself from the side, and the star in the mane. Also any pony that is for sale: no lashes, no picture on the hip, no comb, and never the word pony. Never write its first name, which is a coin now.",
+    caution: "She is pink like theirs, on purpose, so it needs their yes. Their page about it would not open.",
   },
   glasses: {
     keepClearOf: "Nothing of theirs: the pictures are for everybody. Never write \"one a day\", which stopped in 2026.",
   },
-  wool: {
-    keepClearOf: "The Ethereum diamond.",
-  },
-  scout: {
-    keepClearOf: "Their own drawing of their capybara.",
-    caution: "The likeliest yes, so ask them first. Ask whether it has a name now.",
-  },
   keeper: {
-    keepClearOf: "Their name in letters, their corner brackets, and a long stick with a steel cover that swings.",
-    caution: "Cheats write to people in their name just now. Ask them before anybody else sees it, and don't post about this toy until it is quiet.",
-  },
-  aeroplane: {
-    keepClearOf: "Their blue circle and their wing. Nothing about rewards, votes, or changing old coins for new.",
+    keepClearOf: "Their name and their corner brackets on the toy itself.",
+    caution: "It is recognised as theirs, and their terms forbid that without a yes: https://shop.ledger.com/pages/website-terms-of-use . If they say no: isOn: false, and nothing that looks like it. Cheats write to people in their name just now, so never a picture of it by itself in our own posts.",
   },
   cap: {
     caution: "Its founders are close by. Ask them which account to name, if any.",
   },
   squares: {
-    keepClearOf: "Any of theirs: 24 by 24 dots, a mohawk, a cap, a pipe, 3D glasses, blue or green skin, turned a bit to the side.",
-    caution: "\"Free\" is their own word: there was a fee for the network. The licence was only seen in a search.",
+    keepClearOf: "Every one of theirs: this face was compared with all 10,000, and the nearest differs in 86 dots.",
+    caution: "Each owner has the rights to his own. The licence would not open: https://licenseterms.cryptopunks.app/ .",
   },
   ghost: {
-    keepClearOf: "Their ghost: purple, one smooth drop, two bare oval eyes.",
-  },
-  honey: {
-    keepClearOf: "Their portraits, and their own post about it, which has a rude word. Never a sum of money. Never spell it the way a certain bear does.",
-    caution: "Its page names two accounts, so press both and choose. How they were doing in autumn 2026 was only searched for, not read.",
-  },
-  dinosaur: {
-    keepClearOf: "Their own four, their shapes and their names.",
-    caution: "Likely to enjoy it. Ask early.",
+    keepClearOf: "Their drawing: theirs leans to one side and trails off, ours stands upright. Never their lettering.",
+    caution: "They count the name, the ghost and the colours as their marks: https://phantom.com/terms . It takes their yes.",
   },
   toad: {
-    keepClearOf: "A certain sad green frog: no heavy eyelids, no red lips. Draw our own toad all the same.",
+    keepClearOf: "Nothing of theirs: the pictures are for everybody. Never number 1, which smokes.",
     caution: "Its page names no account. Bankless gave @cryptoadzNFT in 2021: look before putting it in.",
   },
   cow: {
-    keepClearOf: "Their cow's head in blue.",
-    caution: "Its address was taken over for some hours in April 2026: open the link on the day.",
-  },
-  owl: {
-    keepClearOf: "Their owl: round like an O, and purple.",
-    caution: "Customers of its cards had their details stolen in November 2026, so an owl that never blinks may be the wrong joke just now. isOn: false takes it away.",
-  },
-  horn: {
-    keepClearOf: "The whole animal. Only ever its horn.",
-    caution: "Ask by early February: the festival is on 24 and 25 March 2027.",
+    keepClearOf: "Their drawing itself: the outline is ours, with round horns and a nose.",
+    caution: "Their kit is on https://cow.fi/ . Its address was taken over for some hours in April 2026: open the link on the day.",
   },
 };
 
@@ -87,23 +66,19 @@ export const BEFORE_ASKING_FOR_LOADS: Record<LoadId, BeforeAsking> = {
     keepClearOf: "Their K of triangles, and the dog from the internet.",
   },
   passenger: {
-    keepClearOf: "Their purple, and their P.",
+    keepClearOf: "Their P. The violet is close to theirs, on purpose.",
   },
   pieces: {
     keepClearOf: "Their square mark. Never a word on what it earns.",
   },
-  tortoise: {
-    keepClearOf: "Their mark. Never name the older machine.",
-    caution: "The wagon that is most like an advert, so the first to drop.",
-  },
   plane: {
-    keepClearOf: "Their A, and their red and blue together.",
+    keepClearOf: "Their A. The red and the blue are theirs, on purpose.",
   },
   owl: {
-    keepClearOf: "Their drawn owl: ours is round, brown and knitted.",
-    caution: "The owl is their mark, so this one needs a yes in any case. What it says for the owl mask goes for her, too.",
+    keepClearOf: "Their owl in the letter O: ours is a whole one, and stands beside the name.",
+    caution: "The owl is their mark, so it needs their yes: https://www.gnosis.io/press . Customers of its cards had their details stolen in November 2026, so \"she sees everything\" may be the wrong joke just now. isOn: false takes it away.",
   },
   curtain: {
-    keepClearOf: "Their mark, and their green on black.",
+    keepClearOf: "Their mark, and their lettering. The green on black is theirs, on purpose. Never like a real passport of any country.",
   },
 };

@@ -1,69 +1,50 @@
 import * as THREE from "three";
 import { SoftBody, type Where } from "../soft-body.ts";
-import { blink, breathe, hold, INK, SoftToy, wobble, writing } from "../soft-toy.ts";
+import { hold, SoftToy, SUNLIT, writing } from "../soft-toy.ts";
 import type { MakeToy } from "../toy-model.ts";
 
-const [ORANGE, TEAL, RUBBER] = ["#f5853a", "#2fb3a6", "#fff1d6"];
+const [WHITE, TEAL, SOLE, BOX, INSIDE] = [SUNLIT.white, "#2f9c95", "#ffe2ac", "#ee8a34", "#c9671f"];
+/** A sole from below, the toe at +x. The inner side of it is straighter. */
+const sole = (inner: number) => new THREE.Shape().moveTo(-0.052, 0).bezierCurveTo(-0.054, 0.027, -0.026, 0.026, 0, 0.021 * (inner < 0 ? 1.12 : 0.9)).bezierCurveTo(0.03, 0.03, 0.066, 0.031, 0.067, inner * 0.004).bezierCurveTo(0.066, -0.031, 0.03, -0.03, 0, -0.021 * (inner > 0 ? 1.12 : 0.9)).bezierCurveTo(-0.026, -0.026, -0.054, -0.027, -0.052, 0);
 
 export const make: MakeToy = (_, isStill) => {
-  const toy = new SoftToy("felt");
-  for (const [name, x, turn, color, dark] of [["orange", -0.049, -0.12, ORANGE, "#c65a1e"], ["teal", 0.049, -0.02, TEAL, "#1f7f78"]] as const) {
-    // Left, both of them: the big toe is on the same side.
-    const at = (across: number, up: number, front: number): Where => [x + Math.cos(turn) * across + Math.sin(turn) * front, up, Math.cos(turn) * front - Math.sin(turn) * across];
-    const shoe = new SoftBody([
-      { at: at(0.003, 0.034, 0.034), size: [0.041, 0.031, 0.042], turn },
-      { at: at(0, 0.046, -0.026), size: [0.034, 0.041, 0.036], turn, melt: 0.03, boxy: 0.1 },
-      { at: at(0, 0.09, -0.03), size: [0.021, 0.034, 0.022], turn, melt: 0.008, isHole: true, color: dark },
-    ], 0.0158, color);
-    toy.on(name, [x, 0, 0]).body(shoe);
-    const sole = new THREE.Shape().moveTo(-0.03, -0.06).bezierCurveTo(-0.036, -0.02, -0.043, 0.01, -0.043, 0.04).bezierCurveTo(-0.042, 0.075, -0.012, 0.083, 0.015, 0.083).bezierCurveTo(0.045, 0.081, 0.051, 0.055, 0.046, 0.025).bezierCurveTo(0.042, 0, 0.036, -0.03, 0.031, -0.058).bezierCurveTo(0.024, -0.071, -0.024, -0.071, -0.03, -0.06);
-    toy.slab(sole, 0.019, RUBBER, at(0, 0.0095, 0), { tilt: Math.PI / 2, turn, round: 0.005, curves: 5 });
-    toy.ball([0.0165, 0.021, 0.006], dark, at(0, 0.086, 0.007), { turn, tilt: -0.2, around: 10 });
-    for (const [row, front] of [0.012, 0.0245].entries()) {
-      const on = (across: number) => {
-        const { at: spot, out } = shoe.touch(at(across, 0, front), [0, 1, 0]);
-        return spot.addScaledVector(out, 0.0018).toArray();
-      };
-      const [from, over, to] = [on(-0.021), on(0), on(0.021)];
-      toy.strand([from, over, to], 0.0034, RUBBER, { segments: 5, sides: 4 });
-      if (row === 0 && name === "teal") toy.strand([over, at(0.005, 0.09, 0.03), at(0.022, 0.086, 0.034), at(0.012, 0.073, 0.034), over], 0.0026, RUBBER, { segments: 9, sides: 4 }).strand([over, at(-0.02, 0.082, 0.037), at(-0.017, 0.074, 0.039), at(-0.006, 0.076, 0.03)], 0.0026, RUBBER, { segments: 7, sides: 4 });
-    }
-    // One lace of the other is undone, and it is happy that way.
-    if (name === "orange") toy.strand([at(0.018, 0.072, 0.022), at(0.034, 0.064, 0.044), at(0.027, 0.042, 0.073), at(0.034, 0.022, 0.09), at(0.018, 0.008, 0.095)], 0.0026, RUBBER, { segments: 9, sides: 4 });
-    const front: Where = [Math.sin(turn), 0.35, Math.cos(turn)];
-    toy.on(`${name} eyes`, at(0.002, 0.048, 0.062), name).eye(shoe.touch(at(-0.0165, 0.045, 0.03), front), 0.0098).eye(shoe.touch(at(0.0215, 0.045, 0.03), front), 0.0098);
-    toy.on(name).smile(shoe.touch(at(0.0025, 0.034, 0.03), front), 0.0062, INK);
-    for (const across of [-0.0275, 0.0325]) toy.stick(new THREE.SphereGeometry(1, 7, 4).scale(0.0062, 0.004, 0.001), "#ffb09a", shoe.touch(at(across, 0.034, 0.03), front));
-  }
+  const toy = new SoftToy("matt");
+  const [wide, high, deep, thick] = [0.19, 0.042, 0.125, 0.006];
+  toy.on("box", [0, 0, 0]).box([wide, thick, deep], 0.002, INSIDE, [0, thick / 2, 0]);
+  for (const side of [-1, 1]) toy.box([wide, high, thick], 0.0025, BOX, [0, high / 2, side * (deep - thick) / 2]).box([thick, high, deep], 0.0025, BOX, [side * (wide - thick) / 2, high / 2, 0]);
+  toy.box([wide - 0.014, 0.012, deep - 0.014], 0.004, SUNLIT.white, [0, 0.03, 0]);
+  toy.print([0.12, 0.03], [240, 68], writing(["do not wear"], "#ffffff"), [0, 0.021, deep / 2 + 0.0005]);
+  toy.print([0.13, 0.038], [240, 82], writing(["size: only for", "looking at"], "#ffffff"), [0, 0.021, -deep / 2 - 0.0005], { turn: Math.PI });
 
-  // The small one looks out behind, over the edge. Half of it is after one, and half after the other.
-  const baby: Where = [0.049, 0.097, -0.041];
-  toy.on("baby", baby, "teal");
-  const [bx, by, bz] = baby;
-  const small = new SoftBody([
-    { at: [bx - 0.0065, by + 0.004, bz], size: [0.0125, 0.021, 0.0125], color: ORANGE },
-    { at: [bx + 0.0065, by + 0.004, bz], size: [0.0125, 0.021, 0.0125], color: TEAL, melt: 0.004 },
-    { at: [bx, by - 0.012, bz + 0.009], size: [0.0135, 0.012, 0.015], color: TEAL, melt: 0.008 },
-  ], 0.0092, ORANGE);
-  toy.body(small);
-  for (const side of [-1, 1]) toy.stick(new THREE.SphereGeometry(0.0036, 7, 5).scale(1, 1.15, 0.5), INK, small.touch([bx + side * 0.0068, by + 0.0125, 0], [0, 0, -1]), { stuff: "gloss" }).stick(new THREE.SphereGeometry(0.0013, 5, 3), "#ffffff", { at: small.touch([bx + side * 0.0068 + 0.001, by + 0.0145, 0], [0, 0, -1]).at.add(new THREE.Vector3(0, 0, -0.0016)), out: new THREE.Vector3(0, 0, -1) }, { stuff: "gloss" });
-  // Its sole hangs over the edge, clean.
-  const sole = new THREE.Shape().moveTo(-0.021, -0.012).bezierCurveTo(-0.022, 0.006, -0.012, 0.016, 0.004, 0.0155).bezierCurveTo(0.022, 0.014, 0.023, 0.002, 0.021, -0.012).bezierCurveTo(0.016, -0.0175, -0.016, -0.0175, -0.021, -0.012);
-  toy.slab(sole, 0.007, RUBBER, [bx, by - 0.016, bz - 0.0145], { round: 0.0025, curves: 4 });
-  toy.print([0.036, 0.021], [250, 146], writing(["never been", "outside"], "#1f7f78"), [bx, by - 0.0165, bz - 0.0183], { turn: Math.PI });
+  const sneaker = (name: string, [x, y, z]: Where, side: number) => {
+    toy.on(name, [x, y, z]);
+    const put = ([dx, dy, dz]: Where): Where => [x + dx, y + dy, z + dz];
+    toy.slab(sole(side), 0.019, SOLE, put([0, 0.0095, 0]), { tilt: -Math.PI / 2, round: 0.0034, curves: 6 }).slab(sole(side), 0.004, TEAL, put([0, 0.02, 0]), { tilt: -Math.PI / 2, round: 0.001, curves: 6 });
+    toy.body(new SoftBody([
+      { from: put([-0.026, 0.034, 0]), to: put([0.036, 0.029, 0]), fat: [0.0225, 0.0215] },
+      { at: put([-0.026, 0.062, 0]), size: [0.0235, 0.034, 0.0205], boxy: 0.25, melt: 0.02 },
+      { at: put([-0.026, 0.1, 0]), size: [0.0165, 0.02, 0.0145], melt: 0.004, isHole: true },
+    ], 0.0118, WHITE));
+    toy.lathe([[0.0215, 0], [0.0245, 0.002], [0.0245, 0.0085], [0.0215, 0.011], [0.017, 0.009], [0.0165, 0]], TEAL, put([-0.026, 0.08, 0]), { around: 14 });
+    toy.ball([0.0215, 0.0175, 0.0245], TEAL, put([0.0405, 0.026, 0]), { around: 12 }).ball([0.012, 0.024, 0.0175], TEAL, put([-0.0415, 0.042, 0]), { around: 10 });
+    // The tongue, and laces across it that are tied.
+    toy.ball([0.0055, 0.018, 0.013], TEAL, put([-0.002, 0.079, 0]), { lean: -0.35, around: 9 });
+    for (const [dx, dy, wideness] of [[0.021, 0.051, 0.0155], [0.011, 0.059, 0.0165], [0.0025, 0.07, 0.017]] as const) toy.strand([put([dx - 0.007, dy - 0.006, wideness]), put([dx, dy + 0.001, wideness * 0.55]), put([dx, dy + 0.001, -wideness * 0.55]), put([dx - 0.007, dy - 0.006, -wideness])], 0.0026, TEAL, { segments: 5, sides: 4 });
+    for (const turn of [0.65, -0.5]) toy.add(new THREE.TorusGeometry(0.0072, 0.0019, 4, 10).scale(1.25, 0.8, 1), TEAL, put([0.012 + turn * 0.003, 0.073, 0.0075 * Math.sign(turn)]), { turn: -Math.PI / 2 + turn, lean: 0 });
+  };
+  sneaker("left", [-0.038, 0.034, -0.03], -1);
+  sneaker("right", [0.026, 0.034, 0.026], 1);
+  // On a string from the front one.
+  toy.on("right").strand([[0, 0.122, 0.05], [-0.024, 0.108, 0.054], [-0.04, 0.094, 0.058]], 0.0013, "#8a5a3c", { segments: 5, sides: 4 });
+  toy.print([0.045, 0.028], [120, 74], writing(["1 of 1"], "#33271d", "#fff3dc"), [-0.058, 0.08, 0.061], { lean: 0.16 });
 
-  return toy.finish((joint, { life, trick }) => {
-    // One, the other, and then somebody much smaller.
-    const press = (from: number) => hold(trick, from, from + 0.42, 0.14);
-    for (const [name, from, every] of [["orange", 0, 4.3], ["teal", 0.6, 5.1]] as const) {
-      const flat = press(from) * 0.24 - wobble(trick, from + 0.4) * 0.09;
-      joint(name).scale.set(1 + flat * 0.35, 1 - flat + breathe(life, 0.01, every), 1 + flat * 0.35);
-      joint(`${name} eyes`).scale.y = Math.min(blink(life, every), 1 - 0.9 * press(from));
-    }
-    joint("orange").rotation.z = -0.1 * hold(trick, 1.35, 2.7, 0.3);
-    joint("teal").rotation.z = 0.02 * hold(trick, 1.35, 2.7, 0.3);
-    const hop = Math.max(0, Math.sin((trick - 1.3) * Math.PI * 2)) * (trick > 1.3 && trick < 2.8 ? 1 : 0);
-    joint("baby").position.y += hop * 0.02 + breathe(life, 0.0015, 2.3);
-    joint("baby").rotation.z = Math.sin((trick - 1.3) * Math.PI) * 0.16 * hold(trick, 1.3, 2.8);
-  }, { seconds: 3, still: 1.55, isStill, turn: 0.55 });
+  return toy.finish((joint, { trick }) => {
+    const shoe = joint("right");
+    // Out of the box, one step, and in again.
+    const out = hold(trick, 0.05, 2.6, 0.55);
+    const steps = hold(trick, 0.75, 1.9, 0.3);
+    shoe.position.add(new THREE.Vector3(0.012 * out, -0.012 * out + Math.sin(out * Math.PI) * 0.06, 0.09 * out));
+    shoe.rotation.z = 0.35 * Math.sin(trick * Math.PI * 3.2) * steps;
+    joint("left").rotation.z = 0.06 * Math.sin(trick * 9) * steps;
+  }, { seconds: 2.7, still: 1.12, isStill });
 };

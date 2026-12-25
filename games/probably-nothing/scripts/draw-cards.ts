@@ -1,6 +1,6 @@
 /**
- * Draws every card, and today's box, as the picture that a link to it shows: public/cards/<id>.png, 1200 by 630, without anybody's score.
- * Run it again when something in src/collapse/ or a card's words change.
+ * Draws every card, toy and mask, and today's box, as the picture that a link to it shows: public/cards/<id>.png, 1200 by 630, without anybody's score.
+ * Run it again when something in src/collapse/ or src/toys/ changes, or the words of a card.
  *
  *   pnpm dev                (in another window)
  *   pnpm draw:cards [address of the game, http://localhost:5199 if left out]
@@ -28,7 +28,7 @@ try {
   await page.goto(`${address}/src/collapse/gallery.html?quiet`);
   await page.waitForFunction("document.body.dataset.ready");
   const crayons = Object.values(await page.evaluate(() => window.gallery.WAX));
-  const ids = await page.evaluate(() => window.gallery.CARDS.map(({ id }) => id));
+  const ids = await page.evaluate(() => window.gallery.PICTURED);
   await mkdir(FOLDER, { recursive: true });
   const pictures = [
     ...ids.map((id) => ({ id: id as string, draw: () => page.evaluate((card) => window.gallery.pictureOf(card).toDataURL("image/png"), id) })),

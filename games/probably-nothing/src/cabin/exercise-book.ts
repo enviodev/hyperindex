@@ -19,6 +19,8 @@ const LIFT_SECONDS = 0.45;
 /** How far from the eyes it is read. */
 export const BOOK_DISTANCE = 0.62;
 const ODD_PLACE = { top: 716, left: 64, side: 224 };
+/** On the foot of a page: the way back onto that ride. */
+const TICKET = { left: HALF_PAGE + 72, top: 862, width: 330, height: 88, says: "Ride it again" };
 const LEDGER = ["Ada gave Sam 3", "Sam gave Bo 1", "Bo gave Ada 2", "everybody has a copy"];
 
 interface Smear { x: number; y: number; at: number }
@@ -71,8 +73,28 @@ function writePage(context: CanvasRenderingContext2D, id: PageId): void {
     return y;
   };
   let scale = 1;
-  while (scale > 0.6 && lay(scale, false) > SHEET.height - 60) scale -= 0.03;
+  while (scale > 0.6 && lay(scale, false) > TICKET.top - 14) scale -= 0.03;
   lay(scale, true);
+}
+
+function drawTicket(context: CanvasRenderingContext2D): void {
+  const { left, top, width, height, says } = TICKET;
+  context.fillStyle = "#c93c2c";
+  context.beginPath();
+  context.roundRect(left, top, width, height, 16);
+  context.fill();
+  context.strokeStyle = "#f3e2bf";
+  context.lineWidth = 4;
+  context.setLineDash([12, 9]);
+  context.beginPath();
+  context.roundRect(left + 9, top + 9, width - 18, height - 18, 10);
+  context.stroke();
+  context.setLineDash([]);
+  context.fillStyle = "#fff3dc";
+  context.font = `400 46px ${FONTS.hand}`;
+  context.textAlign = "center";
+  context.fillText(says, left + width / 2, top + height / 2 + 15);
+  context.textAlign = "left";
 }
 
 /** At the foot of the picture: what didn't match on that ride, or the place that is kept for it. */
@@ -99,6 +121,8 @@ export class ExerciseBook {
   /** On a tall screen one side is read at a time. */
   private side: 0 | 1 = 0;
   private slide = 0;
+  /** How much larger it is in the hand. Null until it has been there. */
+  private scale: number | null = null;
   isOpen = false;
   /** 0 on the desk, 1 before the eyes. */
   lifted = 0;
@@ -120,6 +144,8 @@ export class ExerciseBook {
   /** How often rubbing it out has been tried. */
   rubs = 0;
   onTurn: ((page: PageId | null) => void) | null = null;
+  /** Each page has a ticket for its ride, while anybody may go. */
+  private hasTickets = false;
 
   static async load(): Promise<ExerciseBook> {
     return new ExerciseBook(
@@ -165,7 +191,8 @@ export class ExerciseBook {
     this.home.position.copy(this.group.position);
     this.home.turn.copy(this.group.quaternion);
   }
-  has(pages: readonly PageId[], oddOnes: readonly string[], spread: number): void {
+  has(pages: readonly PageId[], oddOnes: readonly string[], spread: number, hasTickets: boolean): void {
+    this.hasTickets = hasTickets;
     this.pages = pages;
     this.oddOnes = oddOnes;
     this.spread = spread;
@@ -178,6 +205,13 @@ export class ExerciseBook {
     return this.pages[this.spread - 1] ?? null;
   }
 
+  /** The ride whose ticket the finger is on. */
+  ticketUnder(ray: THREE.Raycaster): PageId | null {
+    const uv = this.hasTickets && this.isOpen && !this.turning ? ray.intersectObject(this.page)[0]?.uv : undefined;
+    if (!uv) return null;
+    const [x, y] = [uv.x * SHEET.width - TICKET.left, (1 - uv.y) * SHEET.height - TICKET.top];
+    return x > -10 && x < TICKET.width + 10 && y > -10 && y < TICKET.height + 10 ? this.current : null;
+  }
   open(): void {
     this.isOpen = true;
     this.side = 0;
@@ -272,9 +306,12 @@ export class ExerciseBook {
     this.lifted = Math.min(1, Math.max(0, this.lifted + (goal ? dt : -dt) / LIFT_SECONDS));
     const t = smoothstep(0, 1, this.lifted);
     const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * BOOK_DISTANCE;
-    const isNarrow = isTall(camera);
-    const scale = Math.min((half * 1.72) / SIZE.depth, (half * camera.aspect * (isNarrow ? 3.8 : 1.86)) / SIZE.width);
-    this.slide = approach(this.slide, isNarrow ? (this.side ? -1 : 1) * HALF * 0.5 * scale : 0, 9, dt);
+    // On an upright phone it is held one page at a time, except where the writing goes across both.
+    const isOnePage = isTall(camera) && (this.turning?.to ?? this.spread) > 0;
+    const wanted = Math.min((half * 1.72) / SIZE.depth, (half * camera.aspect * (isOnePage ? 3.8 : 1.86)) / SIZE.width);
+    this.scale = this.scale === null || this.lifted === 0 ? wanted : approach(this.scale, wanted, 9, dt);
+    const { scale } = this;
+    this.slide = approach(this.slide, isOnePage ? (this.side ? -1 : 1) * HALF * 0.5 * scale : 0, 9, dt);
     const held = new THREE.Vector3(this.slide, 0, -BOOK_DISTANCE).applyQuaternion(camera.quaternion).add(camera.position);
     const facing = camera.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2));
     this.group.position.lerpVectors(this.home.position, held, t);
@@ -290,6 +327,7 @@ export class ExerciseBook {
     if (id) {
       drawPicture(id, context);
       writePage(context, id);
+      if (this.hasTickets) drawTicket(context);
       const ride = RIDES.find((entry) => entry === id);
       if (ride) writeOdd(context, ride, this.oddOnes.includes(ride));
       return;

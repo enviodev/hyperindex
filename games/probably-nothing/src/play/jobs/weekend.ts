@@ -1,31 +1,28 @@
 import type { Ride } from "../../ride/ride.ts";
-import { WeekendBank } from "../machines.ts";
+import { RolyPoly } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
 
 /** The lamp over the tray. */
-const LAMP = { shut: 1.6, open: 2.6 };
+const LAMP = { leaning: 1.9, standing: 2.6 };
 
-/** A bank that is shut until Monday, and what a dollar in it was worth to people until then. */
-class Blind extends TrayJob<WeekendBank> {
+/** A dollar that can't stay upright until somebody can look in the bank again. */
+class LeaningDollar extends TrayJob<RolyPoly> {
   readonly isQuiet = true;
   readonly steps: Step[] = [
-    ...["saturday", "sunday", "monday"].map((id, i): Step => ({
+    ...["saturday", "sunday"].map((id, i): Step => ({
       id,
-      isDone: () => this.machine.daysSeen > i,
-      act: () => (this.cord.enabled ? { do: "pull", grip: this.cord } : { do: "wait" }),
+      isDone: () => this.machine.stoodUp > i,
+      act: () => (this.machine.grips[0]!.enabled ? { do: "pull", grip: this.machine.grips[0]! } : { do: "wait" }),
     })),
     { id: "see", hint: null, isDone: () => this.isDone, act: () => ({ do: "wait" }) },
   ];
 
   constructor() {
-    super({ id: "weekend-blind", page: "weekend", hall: 25, trayWords: "back on monday" });
+    super({ id: "weekend-dollar", page: "weekend", hall: 25, trayWords: "back on monday" });
   }
-  private get cord() {
-    return this.machine.grips[0]!;
-  }
-  protected build({ services }: Ride): Promise<WeekendBank> {
-    return WeekendBank.load(services.audio);
+  protected build({ services: { audio, gfx } }: Ride): Promise<RolyPoly> {
+    return RolyPoly.load(audio, gfx.reducedMotion);
   }
   protected open(): void {
     this.machine.open();
@@ -34,8 +31,8 @@ class Blind extends TrayJob<WeekendBank> {
     return this.machine.isOver;
   }
   protected override get lampLevel(): number {
-    return this.isDone ? LAMP.open : LAMP.shut;
+    return this.isDone ? LAMP.standing : LAMP.leaning;
   }
 }
 
-export const jobs: (() => Job)[] = [() => new Blind()];
+export const jobs: (() => Job)[] = [() => new LeaningDollar()];

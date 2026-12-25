@@ -8,9 +8,9 @@ import type { Piece, Tunnel } from "../../world/tunnel.ts";
 import { type Blow, type Flight, flightOf, leavesAt } from "./burst.ts";
 import { FarRoom } from "./far-room.ts";
 import { GIANT, type PosedModel } from "./giant.ts";
-import { paced } from "./pace.ts";
+import { EASES, paced } from "./pace.ts";
 import { Puffs } from "./puffs.ts";
-import type { Ease, GiantPart, Hit, Move, Place, Poses, SmashEntry, SoundId } from "./smashes.ts";
+import type { GiantPart, Hit, Move, Place, Poses, SmashEntry, SoundId } from "./smashes.ts";
 import { TOYS } from "./toys.ts";
 
 const MAKES: { readonly [Part in GiantPart]: () => Promise<PosedModel<Poses[Part]>> } = { ...GIANT, ...TOYS };
@@ -24,7 +24,9 @@ export interface Stage {
 }
 
 /** Of the driver, from the middle of the line at the wagon. See `Cart.eye`. */
-const EYE = new THREE.Vector3(0, 1.72, 0.55);
+export const EYE = new THREE.Vector3(0, 1.72, 0.55);
+/** Whoever has the card already sees the first half this many times as fast. */
+export const HURRIES = 3;
 /** Pieces whose way is worked out in one frame, as long as nothing has hit them yet. */
 const PLANNED_AT_ONCE = 30;
 /** More than this in one step is somebody moving the time about, and not to be heard. */
@@ -38,7 +40,6 @@ const HOLE_GOES = 0.12;
 /** For whoever wants no motion: how long each picture stands, and how long the view takes to go dark, and to come back. */
 const STILL = { stands: 1.8, fade: 0.5, period: 2.8 };
 
-const EASES: Record<Ease, (t: number) => number> = { heavy: (t) => t ** 2.6, quick: (t) => 1 - (1 - t) ** 3, drift: (t) => t * t * (3 - 2 * t) };
 /** What a volume and a pitch mean to each. */
 const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) => void> = {
   stomp: (audio, volume, pitch) => audio.stomp(volume, pitch),
@@ -46,6 +47,7 @@ const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) =
   tear: (audio, volume, pitch) => audio.tear(volume, pitch),
   tape: (audio, volume, pitch) => audio.tape(volume, pitch),
   humThroughWall: (audio, volume, pitch) => audio.humThroughWall(volume, pitch),
+  beep: (audio, volume, pitch) => audio.beep(volume, pitch),
   bell: (audio, volume) => audio.bell(volume),
   boing: (audio, volume, pitch) => audio.boing(volume, pitch),
   clunk: (audio, volume) => audio.clunk(volume),
@@ -61,6 +63,10 @@ const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) =
   tock: (audio, volume, pitch) => audio.tock(Math.round(Math.log2(pitch) * 5), volume),
   toot: (audio, volume) => audio.toot(volume),
 };
+
+/** After some hits the halls still stand. */
+const LEAVES_WALLS: ReadonlySet<Hit["how"]> = new Set<Hit["how"]>(["up", "bulge", "whipped"]);
+const bringsAllDown = ({ blow, pieces }: { blow: Blow; pieces: ReadonlySet<Piece> | undefined }): boolean => !pieces && !LEAVES_WALLS.has(blow.how);
 
 interface Part {
   id: GiantPart;
@@ -85,7 +91,7 @@ export class Smash {
   private openings: readonly { gap: Gap; goes: number }[] = [];
   private isOpened = false;
   /** What was behind the halls before, and how thick the air is with it. */
-  private readonly before: { background: THREE.Color; fog: THREE.Color; light: number } | null;
+  private before: { background: THREE.Color; fog: THREE.Color; light: number } | null = null;
   private readonly farRoom: FarRoom | null;
 
   /** Before the ride starts: everything is in the scene from then on, out of sight, so that nothing has to be made when it goes. */
@@ -97,8 +103,7 @@ export class Smash {
   private constructor(entry: SmashEntry, stage: Stage, parts: readonly Part[], puffs: Puffs) {
     [this.entry, this.stage, this.parts, this.puffs] = [entry, stage, parts, puffs];
     const { scene, railway } = stage;
-    this.before = railway && scene.background instanceof THREE.Color && scene.fog ? { background: scene.background.clone(), fog: scene.fog.color.clone(), light: scene.environmentIntensity } : null;
-    this.farRoom = this.before && new FarRoom();
+    this.farRoom = railway && new FarRoom();
     if (this.farRoom) scene.add(this.farRoom.object);
     for (const { model } of parts) {
       model.object.visible = false;
@@ -113,7 +118,7 @@ export class Smash {
     this.since = since;
     if (since < this.entry.begins) return;
     if (this.middle === null) this.begin(wagonZ);
-    const moment = this.shown(since);
+    const moment = this.momentAt(since);
     for (const part of this.parts) this.hold(part, moment);
     this.breakHalls(moment);
     this.puffs.show(this.entry.hits.flatMap(({ at, from, puffs = 0 }) => (puffs > 0 ? [{ at, from: this.onLine(from), puffs }] : [])), moment);
@@ -123,11 +128,12 @@ export class Smash {
     this.middle = wagonZ;
     const { hits } = this.entry;
     this.blows = hits.flatMap(({ at, from, how, spreads = Infinity, within = Infinity, pieces }) => (pieces?.size === 0 ? [] : [{ blow: { at: paced(at, hits), from: this.onLine(from), how, spreads, within }, pieces }]));
-    const { railway } = this.stage;
+    const { railway, scene } = this.stage;
     if (!railway) return;
+    if (scene.background instanceof THREE.Color && scene.fog) this.before = { background: scene.background.clone(), fog: scene.fog.color.clone(), light: scene.environmentIntensity };
     railway.tunnel.falls = this.whereItIs;
     // A hole is nothing without its wall.
-    const all = this.blows.filter(({ pieces, blow }) => !pieces && blow.how !== "bulge" && blow.how !== "up");
+    const all = this.blows.filter(bringsAllDown);
     this.openings = railway.tunnel.openings.map((gap) => ({ gap, goes: HOLE_GOES + Math.min(...all.map(({ blow }) => blow.at + Math.abs(gap.z - blow.from.z) / blow.spreads)) }));
   }
   private onLine([x, y, z]: readonly [number, number, number]): THREE.Vector3 {
@@ -144,8 +150,8 @@ export class Smash {
     return clamp(Math.floor((since - this.entry.begins + STILL.fade) / STILL.period), 0, 3);
   }
   /** The second of the smash that is to be seen now. */
-  private shown(since: number): number {
-    return this.isStill ? this.entry.pictures[this.pictureAt(since)]! : since;
+  momentAt(since: number): number {
+    return this.isStill && since >= this.entry.begins ? this.entry.pictures[this.pictureAt(since)]! : since;
   }
   /** The second of the smash that is to be heard now: during a picture, everything from there up to the next one. */
   private heard(since: number): number {
@@ -177,13 +183,13 @@ export class Smash {
   }
 
   private breakHalls(moment: number): void {
-    const { stage: { scene, railway }, entry: { hits }, before, farRoom } = this;
+    const { stage: { scene, railway }, entry: { hits, above = 0 }, before, farRoom } = this;
     if (!railway) return;
     const [first] = this.parts;
     if (first) first.model.carries.getWorldPosition(this.hook);
     this.plansLeft = this.blows.length > 0 && paced(moment, hits) < this.blows[0]!.blow.at ? PLANNED_AT_ONCE : Infinity;
     const pieceSeconds = paced(moment, hits);
-    const bursts = this.blows.find(({ pieces, blow }) => !pieces && blow.how !== "up" && blow.how !== "bulge");
+    const bursts = this.blows.find(bringsAllDown);
     const sinceBurst = bursts ? pieceSeconds - bursts.blow.at : 0;
     const times = lerp(1, WINDOW.times, smoothstep(WINDOW.from, WINDOW.until, sinceBurst));
     const holes = hits.flatMap(({ at, hole }) => (hole && moment > at ? [this.opened(hole, moment - at, times)] : []));
@@ -195,9 +201,11 @@ export class Smash {
     (scene.background as THREE.Color).lerpColors(before.background, GOLD.color, gold);
     scene.fog!.color.lerpColors(before.fog, GOLD.color, gold);
     scene.environmentIntensity = lerp(before.light, GOLD.light, gold);
-    farRoom.object.visible = gold > 0;
-    farRoom.object.position.z = this.middle!;
-    farRoom.object.material.color.copy(scene.background as THREE.Color);
+    // Under the cloth is the floor of the room.
+    const isBare = this.blows.some(({ blow: { how, at } }) => how === "whipped" && pieceSeconds > at);
+    farRoom.object.visible = gold > 0 || isBare;
+    farRoom.object.position.set(0, -above, this.middle!);
+    farRoom.object.material.color.copy(isBare ? GOLD.color : (scene.background as THREE.Color));
   }
   /** It opens in its own time, from its middle, so that no light comes on at once. */
   private opened({ gap, seconds }: NonNullable<Hit["hole"]>, since: number, times: number): Gap {
@@ -213,7 +221,7 @@ export class Smash {
       this.plansLeft--;
       this.flights.set(key, (flights = this.plan(matrix, piece, key)));
     }
-    const now = paced(this.shown(this.since), this.entry.hits);
+    const now = paced(this.momentAt(this.since), this.entry.hits);
     for (let i = flights.length - 1; i >= 0; i--) {
       const flight = flights[i]!;
       if (now < flight.leaves) continue;
@@ -229,6 +237,8 @@ export class Smash {
     for (const { blow, pieces } of this.blows) {
       if (pieces && !pieces.has(piece)) continue;
       const last = flights.at(-1);
+      // What has been taken along isn't there any more.
+      if (last?.isTaken) break;
       const from = matrix.clone();
       last?.place(Math.max(0, blow.at - last.leaves), from);
       const leaves = leavesAt(from, blow);
@@ -237,6 +247,11 @@ export class Smash {
       if (flight) flights.push(flight);
     }
     return flights;
+  }
+
+  /** What came, where it is by now. */
+  partOf(id: GiantPart): PosedModel<string> {
+    return this.parts.find((part) => part.id === id)!.model;
   }
 
   // ---- What happens once ----
@@ -259,7 +274,7 @@ export class Smash {
   /** What the driver turns to, in line space. Null: whatever the ending itself says. */
   get lookAt(): THREE.Vector3 | null {
     if (this.middle === null) return null;
-    const moment = this.shown(this.since);
+    const moment = this.momentAt(this.since);
     const look = this.entry.looks.findLast(({ at }) => at <= moment);
     return look ? this.onLine(look.to) : null;
   }
@@ -274,4 +289,4 @@ export class Smash {
   }
 }
 
-const FIRST_POSE: { readonly [Part in GiantPart]: Poses[Part] } = { leg: "stands", hand: "flat", otherHand: "flat", finger: "straight", pigeon: "stands", ball: "round", magnet: "hangs", scoop: "level", lid: "loose" };
+const FIRST_POSE: { readonly [Part in GiantPart]: Poses[Part] } = { leg: "stands", hand: "flat", otherHand: "flat", finger: "straight", pigeon: "stands", ball: "round", magnet: "hangs", scoop: "level", lid: "loose", pencil: "whole", paper: "whole", pins: "stand" };

@@ -1,7 +1,7 @@
 /** The box takes at most the 0x and 40 digits of an address. Anything longer may be a private key, so it is dropped whole, never cut to fit. */
 const LENGTH = 42;
 
-export const NOT_AN_ADDRESS = "That's not an address, so I threw it away. If it was a secret, never put it in a window. Not even mine.";
+export const NOT_AN_ADDRESS = "That's not an address. I threw it away. Never type a secret in a window. Not even mine.";
 
 export interface TypedAddress {
   address: string;

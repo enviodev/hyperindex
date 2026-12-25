@@ -5,6 +5,7 @@ import { JAR_WORDS } from "../../shared/indexer-toy.ts";
 import type { Measure } from "../../shared/types.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
+import { eggFront, face } from "../world/face.ts";
 import { patch, readable } from "../world/toys.ts";
 import { board, cord, cutOut, glassMaterial, PAINT, plain, put, roundedShape, turned, Workbench } from "../world/workshop.ts";
 import { drawChoice, drawJar, JAR_PAPER, PAPER } from "./indexer-toy-pictures.ts";
@@ -26,7 +27,7 @@ const CARD = { width: 0.112, height: 0.148, thick: 0.01, picture: 0.1 };
 export const PIECE = { width: 0.128, height: 0.12, thick: 0.02 };
 export const SOCKETS = [new THREE.Vector3(-0.128, 0.59, 0.058), new THREE.Vector3(-0.03, 0.39, -0.018), new THREE.Vector3(JAR.x, JAR.base, JAR.z)] as const;
 export const DOOR = { x: -0.163, y: 0.24, width: 0.082, height: 0.14, z: 0.008 };
-export const EYES = { x: 0.078, y: 0.662, z: 0.07, apart: 0.051, white: 0.043, black: 0.02 };
+export const EYES = { x: 0.078, y: 0.662, z: 0.07, apart: 0.051, white: 0.043, black: 0.025 };
 /** Each kind of note has its own shape and its own colour, so either is enough to tell them apart. */
 export const SHAPES = [{ color: PAINT.red }, { color: "#2f86dd" }, { color: PAINT.yellow }] as const;
 
@@ -166,7 +167,7 @@ export async function jarPiece(kind: Measure["kind"]): Promise<Choice> {
     bench.add("paint", put(board(0.036, y, 0.05, 0.005), x, y / 2, 0), PAINT.pink, 0.4);
     bench.add("paint", put(turned(0.0085, 0.015, 0.036, 18, 0.004), x, y + 0.018, 0.004), PAINT.navy, 0.2).add("paint", put(plain(new THREE.SphereGeometry(0.0165, 18, 14)), x, y + 0.048, 0.004), "#f1c9a0");
     bench.add("paint", put(turned(0.0135, 0.0152, 0.013, 18, 0.002), x, y + 0.065, 0.004), PAINT.red, 0.1).add("paint", put(turned(0.02, 0.02, 0.003, 18, 0.001), x, y + 0.059, 0.007), PAINT.red, 0.1);
-    for (const side of [-1, 1]) bench.add("paint", put(plain(new THREE.SphereGeometry(0.0028, 8, 8)), x + side * 0.006, y + 0.049, 0.0198), "#17120f");
+    face(bench, "paint", { at: [x, y + 0.048, 0.004], width: 0.033, front: eggFront(0.0165, 0.0165, 0.0165), isPlain: true });
     // A finger, up.
     bench.add("paint", cord([[x - 0.008, y + 0.026, 0.012], [x - 0.019, y + 0.034, 0.016], [x - 0.02, y + 0.052, 0.016]], 0.003, 10), "#f1c9a0");
   }
@@ -248,7 +249,7 @@ export async function hungryBucket(): Promise<THREE.Group> {
   const outline = [[0, 0], [0.034, 0], [0.038, 0.004], [0.049, high], [0.0525, high], [0.0525, high + 0.007], [0.046, high + 0.007], [0.036, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
   bench.add("paint", plain(new THREE.LatheGeometry(outline, 34)), PAINT.green, 0.2).add("paint", put(turned(0.044, 0.044, 0.002, 30, 0.0005), 0, high - 0.012, 0), "#1c2a1c");
   const out = (y: number) => 0.038 + (y / high) * 0.0115;
-  for (const side of [-1, 1]) bench.add("paint", put(plain(new THREE.SphereGeometry(0.0125, 18, 14)), side * 0.0155, 0.108, out(0.108) - 0.004), "#fffaf0").add("paint", put(plain(new THREE.SphereGeometry(0.0058, 12, 10)), side * 0.0155 - 0.002, 0.112, out(0.108) + 0.0065), "#17120f");
+  for (const side of [-1, 1]) bench.add("paint", put(plain(new THREE.SphereGeometry(0.0125, 18, 14)), side * 0.0155, 0.108, out(0.108) - 0.004), "#fffaf0").add("paint", put(plain(new THREE.SphereGeometry(0.0074, 12, 10)), side * 0.0155, 0.109, out(0.108) + 0.0048), "#2a1a1c").add("paint", put(plain(new THREE.SphereGeometry(0.0024, 8, 6)), side * 0.0155 - 0.0026, 0.1125, out(0.108) + 0.0112), "#ffffff");
   bench.add("paint", put(cutOut(roundedShape(0.046, 0.026, 0.0125), 0.008, 0.002), 0, 0.066, out(0.066) - 0.0055, { tilt: -0.08 }), "#2c1412").add("paint", put(cutOut(roundedShape(0.028, 0.01, 0.0045), 0.004, 0.001), 0, 0.06, out(0.066) + 0.001, { tilt: -0.08 }), PAINT.pink, 0.1);
   for (const x of [-0.009, 0.007]) bench.add("paint", put(board(0.011, 0.008, 0.003, 0.0012), x, 0.0745, out(0.066) + 0.0025), "#fff8e4", 0.05);
   return bench.glue();
@@ -259,7 +260,7 @@ export async function eyes(): Promise<{ whites: THREE.Group; pupils: THREE.Group
   const pupils = new Workbench("indexer pupils");
   for (const side of [-1, 1]) {
     whites.add("gloss", put(plain(new THREE.SphereGeometry(EYES.white, 28, 20).scale(1, 1, 0.3)), side * EYES.apart, 0, 0), "#fffaf0");
-    pupils.add("gloss", put(plain(new THREE.SphereGeometry(EYES.black, 20, 14).scale(1, 1, 0.3)), side * EYES.apart, 0, 0), "#17120f").add("gloss", put(plain(new THREE.SphereGeometry(0.0058, 10, 8).scale(1, 1, 0.4)), side * EYES.apart + 0.007, 0.007, 0.006), "#ffffff");
+    pupils.add("gloss", put(plain(new THREE.SphereGeometry(EYES.black, 20, 14).scale(1, 1, 0.3)), side * EYES.apart, 0, 0), "#2a1a1c").add("gloss", put(plain(new THREE.SphereGeometry(0.0078, 12, 9).scale(1, 1, 0.4)), side * EYES.apart - 0.0085, 0.0095, 0.0072), "#ffffff");
   }
   return { whites: await whites.glue(), pupils: await pupils.glue() };
 }

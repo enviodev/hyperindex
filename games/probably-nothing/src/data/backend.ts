@@ -1,8 +1,8 @@
 import type { ChapterId, EventOption } from "../../shared/chapters.ts";
 import { chapterOfPiece, PIECES, type PieceFact, type PieceId, type PieceRow } from "../../shared/pieces.ts";
-import type { DaoDolls, Frame, RecordedReorg, RecordedRun } from "../../shared/recording.ts";
+import type { DaoDolls, Frame, RecordedRun } from "../../shared/recording.ts";
 import { averageSpeed, Speedometer } from "../../shared/speed.ts";
-import type { Access, Delivery, IndexerProgress, IndexerSpec, LevelBlock, LevelData, ReorgEvent } from "../../shared/types.ts";
+import type { Access, Delivery, IndexerProgress, IndexerSpec, LevelBlock, LevelData } from "../../shared/types.ts";
 import { projectToTakeHome } from "./take-home.ts";
 import { zip } from "./zip.ts";
 
@@ -29,14 +29,6 @@ export interface Found {
   source: "yours" | "recorded";
 }
 
-export interface ReorgDemo {
-  label: "staged chain, real rollback";
-  source: "live" | "recorded";
-  /** Resolves after the last brick, or once stopped. */
-  finished: Promise<void>;
-  stop(): void;
-}
-
 export interface TakeHome {
   fileName: string;
   files: Record<string, string>;
@@ -59,7 +51,7 @@ export interface LiveAccess {
 const WITHOUT_SERVER: Access = {
   code: "switched-off",
   isPossible: false,
-  reason: "This copy came without its own server, so everything is from the tape. Nothing is missing.",
+  reason: "This copy plays everything from a recording. Nothing is missing.",
   marbles: { left: 0, of: 0, backIn: 0, isOut: false },
 };
 
@@ -187,7 +179,7 @@ export class Backend {
       this.serverAccess = access;
       this.tellAccess();
     } catch (error) {
-      console.warn("The socket doesn't answer.", error);
+      console.warn("There's no answer. Is the internet on?", error);
     }
     return this.access;
   }
@@ -223,7 +215,7 @@ export class Backend {
       try {
         return await getJson<LevelData>(`./api/level/${id}`);
       } catch (error) {
-        console.warn("Playing the recorded level instead.", error);
+        console.warn("Playing the recording.", error);
       }
     }
     return getJson<LevelData>(`./data/level-${id}.json`);
@@ -285,7 +277,7 @@ export class Backend {
       const run = await this.deployToServer(spec, "live");
       if (run) return run;
     } else if (this.tapes.has(spec.id)) {
-      const run = await this.deployToServer(spec, "tape").catch((error) => (console.warn("The tape is stuck. Playing the recording instead.", error), null));
+      const run = await this.deployToServer(spec, "tape").catch((error) => (console.warn("It stopped. Playing the recording.", error), null));
       if (run) return run;
     }
     return this.deployRecorded(spec, this.live ? (this.access.reason ?? undefined) : undefined);
@@ -302,40 +294,6 @@ export class Backend {
     const recordings = await this.recorded("pieces");
     const [, rows, fact] = Object.entries(recordings).find(([id]) => id.endsWith(`-${piece.id}`))?.[1].rows?.at(-1) ?? [];
     return rows ? { piece: piece.id, rows, fact: fact ?? null, source: "recorded" } : null;
-  }
-
-  /** Builds a tower on a chain that then changes its mind. Without Postgres there is nothing to roll back, so then it is the recording. */
-  async reorg(onEvent: (event: ReorgEvent) => void): Promise<ReorgDemo> {
-    const label = "staged chain, real rollback";
-    let isStopped = false;
-    let finish = () => {};
-    const finished = new Promise<void>((done) => (finish = done));
-    const replay = async () => {
-      const { events } = await getJson<RecordedReorg>("./data/reorg.json");
-      const [first = 0] = events[0] ?? [];
-      const started = performance.now();
-      for (const [at, event] of events) {
-        await wait(at - first - (performance.now() - started));
-        if (isStopped) return;
-        onEvent(event);
-      }
-      finish();
-    };
-    if (!this.postgres) {
-      void replay().catch((error) => {
-        console.warn("The toy chain didn't load.", error);
-        finish();
-      });
-      return { label, source: "recorded", finished, stop: () => ((isStopped = true), finish()) };
-    }
-    const events = new EventSource("./api/reorg");
-    // The server hangs up after the last brick.
-    events.onerror = () => {
-      events.close();
-      finish();
-    };
-    events.onmessage = (message) => onEvent(JSON.parse(message.data));
-    return { label, source: "live", finished, stop: () => events.onerror!(new Event("stopped")) };
   }
 
   /** The payouts inside payouts that emptied The DAO. */
@@ -381,7 +339,7 @@ export class Backend {
         if (progress.lostLine) return await this.goOnFromTape(run, progress);
         run.update(progress);
       } catch (error) {
-        console.warn("Lost sight of the indexer for a moment.", error);
+        console.warn("I can't see the machine for a moment.", error);
       }
       if (run.progress.status !== "done" && run.progress.status !== "failed") setTimeout(poll, run.progress.status === "realtime" ? 1000 : 250);
     };
@@ -397,7 +355,7 @@ export class Backend {
     if (run.settled) return run.update({ ...run.progress, lostLine });
     const recording = await this.findRecording(run.spec);
     if (recording) this.play(run, recording, lostLine);
-    else run.update({ ...lost, error: `${lostLine} There is no tape of this one either. The cassettes on the list have theirs.` });
+    else run.update({ ...lost, error: "There's no recording of this one. Pick one from the list." });
   }
 
   private waitForPostman(run: IndexerRun): void {
@@ -410,7 +368,7 @@ export class Backend {
     // By the time it is done he has brought everything, and the page has it a moment later.
     run.whenSettled(() => setTimeout(() => letters.close(), 1000));
     run.onDoor = (isShut) =>
-      void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ isShut }) }).catch((error) => console.warn("The door is stuck.", error));
+      void fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ isShut }) }).catch((error) => console.warn("The door won't open. Try again.", error));
   }
 
   private async findRecording(spec: IndexerSpec): Promise<RecordedRun | undefined> {
@@ -419,7 +377,7 @@ export class Backend {
 
   private async deployRecorded(spec: IndexerSpec, lostLine?: string): Promise<IndexerRun> {
     const recording = await this.findRecording(spec);
-    if (!recording) throw new Error(`${lostLine ? `${lostLine} ` : ""}There is no tape of that one. The cassettes on the list have theirs.`);
+    if (!recording) throw new Error("There's no recording of that one. Pick one from the list.");
     const run = new IndexerRun(spec, { ...NOTHING_YET, id: spec.id, startBlock: recording.startBlock, endBlock: recording.endBlock, block: recording.startBlock });
     this.play(run, recording, lostLine);
     return run;
@@ -488,7 +446,7 @@ export class Backend {
     if (!this.live) {
       const found = await known();
       if (found) return found;
-      throw new Error("There is no tape of that one. Pick one from the list, or run the game on your own computer with a key of your own: the README knows how.");
+      throw new Error("There's no recording of that one. Pick one from the list.");
     }
     // The ones on the list are the same live and recorded, so they cost nothing.
     const found = await known().catch(() => undefined);
@@ -530,5 +488,3 @@ async function getJson<T>(url: string): Promise<T> {
   if (!response.ok) throw new Error(body?.error ?? `${response.status} from ${url}`);
   return body as T;
 }
-
-const wait = (milliseconds: number) => new Promise((done) => setTimeout(done, Math.max(0, milliseconds)));

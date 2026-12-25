@@ -61,6 +61,8 @@ const QUEUEING: readonly Beat[] = [{ do: "wait", until: "served", as: "stand", f
 /** Out of a hole in the wall, with a lamp on it that isn't his. */
 const ANSWERING_THE_DOOR: readonly Beat[] = [{ do: "wait", until: "lit", facing: "track" }, walk(0, "trot"), work("show", 1.6, "track"), walk(0, "trot", "door"), ...staying("stand", "track")];
 const HIDING: readonly Beat[] = [{ do: "wait", until: "near", as: "stand", facing: "back" }, work("stand", 0.7, "back"), walk(1.1, "trot", "door"), { do: "leave" }];
+/** Looks at the wall, and then has an opinion about it. */
+const COMPARING: readonly Beat[] = [work("stand", 3, "wall"), work("argue", 2.8, "track")];
 /** One runs, and that is enough. */
 const PANIC: readonly Beat[] = [{ do: "wait", until: "near", as: "stand", facing: "ahead" }, walk(-1.2, "trot"), work("stand", 0.3, "back"), walk(far(2), "run")];
 /** The last one of the round goes on the floor, and he stays with it. */
@@ -182,8 +184,9 @@ export const LIFE: Record<StyleId, RideLife> = {
   bank: {
     postings: [
       { kind: "elephant", halls: [20, 20], count: 1, isLead: true, into: 6.5, loop: staying("sit", "track"), isQuiet: true },
-      { kind: "queuer", halls: [14, 14], side: 0, count: 3, formation: "queue", loop: PANIC, into: 6.4 },
-      { kind: "queuer", halls: [2, 23], side: 0, count: { most: 4 }, loop: tryingTheBlind },
+      { kind: "queuer", halls: [14, 14], side: 0, count: 3, formation: "queue", loop: PANIC, into: 6.4, hat: "bowler" },
+      // The first grown-ups on the line.
+      { kind: "queuer", halls: [2, 23], side: 0, count: { most: 4 }, loop: tryingTheBlind, hat: "bowler" },
       { kind: "sitter", halls: [27, 43], count: 2, formation: "queue", into: 6, isQuiet: true },
     ],
     chains: { 7: "papers" },
@@ -205,15 +208,17 @@ export const LIFE: Record<StyleId, RideLife> = {
   /** The head. A building site, in hats. */
   unfinished: {
     postings: [
-      { kind: "queuer", halls: [36, 36], count: 1, isLead: true, loop: staying("sleep", "track"), into: 6.5, hat: "hardHat" },
       { kind: "porter", halls: [1, 39], side: 0, count: 1, hat: "hardHat" },
       { kind: "mender", halls: [4, 4], count: 1, isLead: true, into: 7.6 },
       { kind: "mender", halls: [13, 13], count: 1, isLead: true, into: 7.6 },
       { kind: "mender", halls: [26, 26], count: 1, isLead: true, into: 7.6 },
       { kind: "mender", halls: [33, 33], count: 1, isLead: true, into: 7.6 },
-      { kind: "queuer", halls: [1, 39], side: 0, count: { most: 2 }, loop: [work("stand", 3, "wall"), work("argue", 2.8, "track")], into: 9.3, hat: "hardHat" },
+      { kind: "queuer", halls: [1, 22], side: 0, count: { most: 2 }, loop: COMPARING, into: 9.3, hat: "hardHat" },
+      // The grown-ups arrive, and one of them has brought something.
+      { kind: "queuer", halls: [23, 23], count: 1, isLead: true, prop: "coin", loop: [work("show", 2, "track"), work("stand", 1.5, "track")], into: 6, hat: "bowler" },
+      { kind: "queuer", halls: [23, 39], side: 0, count: { most: 2 }, loop: COMPARING, into: 9.3, hat: "bowler" },
     ],
-    chains: { 15: "ratString", 24: "parcel", 30: "dominoes" },
+    chains: { 5: "parcel", 15: "ratString", 31: "dominoes" },
     calm: [[11, 11], [21, 21], [38, 39]],
   },
   /** Locks. Indoors, until somebody asks, in hall 19. Those who come to that belong to the job. Then everybody you have met. */

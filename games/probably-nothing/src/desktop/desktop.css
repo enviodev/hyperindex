@@ -9,7 +9,10 @@
 .desktop button, .desktop a { position: absolute; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 10px; -webkit-tap-highlight-color: transparent; }
 .desktop :focus-visible { outline: 3px solid #ffd08a; outline-offset: 4px; }
 .desktop .start:focus-visible { outline-offset: 7px; }
-.desktop .icon:hover { background: #fff3dc1c; }
+.desktop .drawn { color: transparent; }
+.desktop .drawn:hover { background: #fff3dc1c; }
+.desktop .drawn:disabled { cursor: default; }
+.desktop [hidden] { display: none; }
 .desktop .start { perspective: 900px; }
 .desktop .start:not(:disabled) .breath { animation: breath 4s ease-in-out infinite; }
 .desktop .start:not(:disabled):hover .sink { transform: translateY(-3px); }
@@ -25,13 +28,8 @@
 @keyframes breath { 50% { transform: scale(1.035); } }
 .desktop .status { position: absolute; margin: 0; left: 4px; right: 4px; line-height: 1.2; text-align: center; pointer-events: none; text-wrap: balance; text-shadow: 0 0 5px #14234a, 0 1px 3px #14234a; }
 .desktop .status span { display: block; }
-.desktop .paper { position: absolute; box-sizing: border-box; padding: 1.1rem 1.1rem .7rem; background: #fbf1da; color: #2b2320; clip-path: polygon(0 1%, 22% 0, 51% 1%, 79% 0, 100% 1%, 99.4% 32%, 100% 66%, 99% 100%, 70% 99.2%, 38% 100%, .6% 99%, 0 55%); display: grid; grid-template-columns: auto 1fr; align-content: center; column-gap: .9rem; row-gap: .3rem; align-items: center; animation: put-down .22s ease-out; }
-.desktop .paper h2 { grid-column: 1 / -1; margin: 0; font-size: 1.35em; font-weight: 400; line-height: 1.1; justify-self: start; background: #e6cc90; padding: .3rem 1.1rem .25rem 1.3rem; margin-left: -1.4rem; clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 14%, 100% 28%, calc(100% - 7px) 42%, 100% 56%, calc(100% - 7px) 70%, 100% 84%, calc(100% - 5px) 100%, 0 100%); transform: rotate(-1deg); }
-.desktop .paper p { margin: 0; user-select: text; -webkit-user-select: text; }
-.desktop .paper canvas { position: static; }
-.desktop .paper div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; }
-.desktop .paper button { position: static; min-height: 44px; text-decoration: underline; text-underline-offset: .2em; color: #1f5350; }
-.desktop .paper.is-narrow { grid-template-columns: 1fr; }
-@media (max-height: 420px) { .desktop .paper { padding-block: .7rem .2rem; } }
-@keyframes put-down { from { transform: translateY(-14px) rotate(-2deg); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .desktop .start:not(:disabled) .breath, .desktop .paper { animation: none; } .desktop .sink { transition: none; } }
+.desktop .page { position: absolute; inset: 0; z-index: 1; }
+.desktop .page button:hover { background: #2b23200d; }
+.desktop .page :focus-visible { outline-color: #2b63b8; outline-offset: 0; }
+.is-still .desktop .breath { animation: none !important; }
+.is-still .desktop .sink { transition: none; }

@@ -1,17 +1,19 @@
 import { FONTS } from "../engine/text.ts";
 import { WAYS_BACK } from "../story/collapse-lines.ts";
 import { type CardId, CARDS } from "./cards.ts";
-import { cardOf } from "./draw-card.ts";
+import { drawToy } from "../toys/drawings.ts";
+import { drawFoundForFriend } from "../toys/shared-picture.ts";
 import { drawPicture, isFramed, PICTURE, stampPicture } from "./drawings.ts";
 import { type Icon, iconAt, type Lettering, LINE, MARGIN, type NoteLayout, peepsOut, type WayPlace } from "./note-layout.ts";
 import type { Marked } from "./score.ts";
 import { drawShared, SHARED } from "./shared-picture.ts";
+import { isEnding, type NoteId, toldOn } from "./told.ts";
 import { type Canvas, type Color, contextOf, Sheet, WAX } from "./wax.ts";
 
 // All of it is wax, worked out a dot at a time, and takes the better part of a second. So a worker does it where there can be one.
 
 export interface NoteJob {
-  card: CardId;
+  card: NoteId;
   layout: NoteLayout;
   /** In a pixel of the window. */
   dots: number;
@@ -25,7 +27,7 @@ export interface NotePictures {
   ways: readonly (Canvas | ImageBitmap)[];
 }
 export interface SharedJob {
-  card: CardId;
+  card: NoteId;
   address: string;
   score: Marked | null;
 }
@@ -41,8 +43,9 @@ function write(sheet: Sheet, { lines, letters, y }: Lettering, line: number, col
 function drawPage({ card, layout: { page, drawing, title }, dots }: NoteJob): Canvas {
   const sheet = new Sheet({ ...page, scale: dots, seed: card });
   sheet.within(drawing.x, drawing.y, drawing.width / PICTURE.width, () => {
+    if (!isEnding(card)) return drawToy(sheet, card);
     drawPicture(sheet, card);
-    if (cardOf(card).isPretend) stampPicture(sheet, card);
+    if (toldOn(card).isPretend) stampPicture(sheet, card);
     if (isFramed(card)) for (const side of [[[2, 2], [678, 3]], [[678, 2], [677, 508]], [[678, 508], [2, 507]], [[2, 508], [3, 2]]] as const) sheet.line(side, "black", 5);
   }, PICTURE);
   write(sheet, title, LINE.title, "red");
@@ -52,7 +55,7 @@ function drawPage({ card, layout: { page, drawing, title }, dots }: NoteJob): Ca
 /** What is beside the drawing or under it, except what is typed and what can be pressed: those are in the page itself. */
 function drawWords({ card, layout: { words, punchline, strings, places }, dots, found, isNew }: NoteJob): Canvas {
   const sheet = new Sheet({ ...words, scale: dots, seed: `${card} words` });
-  write(sheet, punchline, LINE.punchline, "black");
+  write(sheet, punchline, isEnding(card) ? LINE.punchline : LINE.story, "black");
   for (const { y } of strings) sheet.line(Array.from({ length: 11 }, (_, i) => [6 + (i * (words.width - 12)) / 10, y + Math.sin((i / 10) * Math.PI) * 4]), "pencil", 2.2, 0.9, 0.8);
   const peeps = peepsOut(found);
   for (const [i, { x, y, width, height }] of places.entries()) {
@@ -121,6 +124,7 @@ export const drawNote = (job: NoteJob): NotePictures => ({ page: drawPage(job), 
 
 /** The picture for a friend. On theirs is a small score, which the picture of a link hasn't got. */
 export function drawForFriend({ card, address, score }: SharedJob): Canvas {
+  if (!isEnding(card)) return drawFoundForFriend(card, address);
   const canvas = drawShared(card, { address });
   if (!score) return canvas;
   const context = contextOf(canvas);

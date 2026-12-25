@@ -1,8 +1,8 @@
 // Who works on the railway: small wooden toys, each with one job and one thing as big as itself that says which.
 
 export type Kind = "porter" | "sweeper" | "lamplighter" | "mender" | "queuer" | "stallholder" | "postie" | "stoker" | "chaser" | "sitter" | "rat" | "elephant";
-export type PropId = "parcel" | "case" | "broom" | "pole" | "ladder" | "bulb" | "lemon" | "yam" | "envelope" | "satchel" | "shovel" | "blanket" | "mug" | "lamp" | "paper" | "frame" | "tin" | "key";
-export type HatId = "cap" | "hardHat";
+export type PropId = "parcel" | "case" | "broom" | "pole" | "ladder" | "bulb" | "lemon" | "yam" | "envelope" | "satchel" | "shovel" | "blanket" | "mug" | "lamp" | "paper" | "frame" | "tin" | "key" | "coin" | "bond";
+export type HatId = "cap" | "hardHat" | "nightcap" | "bowler";
 
 /** Metres from the middle of the line: `near` fits under every entrance, `wall` is for standing. */
 export const LANES = { near: 1.42, wall: 1.92 } as const;

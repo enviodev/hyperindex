@@ -1,11 +1,10 @@
-// Records every machine with its piece clicked in, and the toy chain changing its mind, into
-// public/data. Needs ENVIO_API_TOKEN and Postgres. Names of pieces, or `reorg`, record only those,
-// and `new-choirs` the look-ups that have none yet.
+// Records every machine with its piece clicked in, into public/data. Needs ENVIO_API_TOKEN and Postgres.
+// Names of pieces record only those, and `new-choirs` the look-ups that have none yet.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { CHAPTERS, specFor } from "../shared/chapters.ts";
 import { PIECES } from "../shared/pieces.ts";
 import { researchSpec } from "../shared/presets.ts";
-import type { RecordedReorg, RecordedRun } from "../shared/recording.ts";
+import type { RecordedRun } from "../shared/recording.ts";
 import { Forge } from "../server/forge.ts";
 import { chainHeight } from "../server/hypersync.ts";
 import { recordRun } from "./recorder.ts";
@@ -35,14 +34,6 @@ if (wants("choir") || only.has("new-choirs")) {
       save();
     }
   }
-}
-if (wants("reorg")) {
-  const started = Date.now();
-  const recording: RecordedReorg = { recordedAt: new Date().toISOString(), events: [] };
-  const { finished } = await forge.reorg((event) => recording.events.push([Date.now() - started, event]));
-  await finished;
-  writeFileSync("public/data/reorg.json", JSON.stringify(recording));
-  console.log("reorg", recording.events.map(([, event]) => (event.kind === "brick" ? event.n : `topple to ${event.to}`)).join(" "));
 }
 forge.stopAll();
 process.exit(0);

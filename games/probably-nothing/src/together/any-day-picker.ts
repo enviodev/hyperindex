@@ -1,4 +1,4 @@
-// Choosing a day on the terminal: three presses, for whoever has no keyboard, or typed as 27 3 2019.
+// Choosing another day on the wagon's television: three presses, for whoever has no keyboard, or typed as 27 3 2019.
 import { DAY_ONE, DAY_PAGE } from "./any-day.ts";
 
 export interface Cell {

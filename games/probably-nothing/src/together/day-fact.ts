@@ -15,19 +15,15 @@ const HARD: Record<Hardship, string> = {
 const HAPPENED: Record<string, string> = {
   "2015-07-30": "The railway's very first day. All eight boxes were empty.",
   "2015-08-07": "The first day that anybody could send anything.",
-  "2016-03-14": "The day they took down the sign that said it might not work.",
+  "2016-03-14": "They took down a sign. It said: this might not work.",
   "2016-07-20": "The day most people agreed to undo a robbery.",
   "2017-10-16": "The day the pay for making a box fell from 5 ETH to 3.",
-  "2017-12-05": "So many cartoon kittens were being born that everybody else had to queue.",
+  "2017-12-05": "So many cartoon kittens were born that everybody else had to queue.",
   "2019-02-28": "The day the pay for making a box fell from 3 ETH to 2.",
-  "2019-12-08": "The day the rules changed, and the boxes never stopped.",
-  "2020-12-01": "The day a second railway opened next door, to practise.",
   "2021-08-05": "The first day that part of every fare was burned, on purpose.",
   "2022-09-15": "The day they changed the engine while it was moving.",
-  "2023-04-12": "The day the people who keep watch could have their deposits back.",
+  "2023-04-12": "People got their deposits back.",
   "2024-03-13": "The first day of parcels that throw themselves away after 18 days.",
-  "2025-05-07": "The day the rules changed, and nobody had to get off.",
-  "2025-12-03": "The day the rules changed again, and the boxes kept coming.",
 };
 const FIRSTS: Partial<Record<Fact, string>> = {
   firstFailed: "thing to go wrong",
@@ -72,9 +68,9 @@ export function bestFactOf({ day, facts, counted: { sent, fee }, level: { blocks
   if (is("dearestOfYear")) return `The dearest lunchtime of all ${year}. Sending money cost ${fareIn(fee)}.`;
   if (is("cheapestOfYear")) return `The cheapest lunchtime of all ${year}. Sending money cost next to nothing.`;
   if (is("busiestOfYear")) return `The busiest lunchtime of all ${year}: ${exactly(transactions)} things in eight boxes.`;
-  if (transactions === 0) return "Eight boxes went out with nothing in them. They went anyway.";
+  if (transactions === 0) return "Eight empty boxes. They went anyway.";
   if (is("quietestOfYear")) return `The quietest lunchtime of all ${year}. You could hear the wheels.`;
-  if (whale && whale.ether >= A_WHALE) return `Somebody sent ${number.format(whale.ether)} ETH, all in one go. That's money.`;
+  if (whale && whale.ether >= A_WHALE) return `Somebody sent ${number.format(whale.ether)} ETH in one go.`;
   if (is("kittens")) return "A whole litter of cartoon kittens was born at lunchtime.";
   if (is("newMachines")) return "At least 20 new machines were built over lunch.";
   if (is("pileUp")) return "More than 1 in 10 things went wrong at lunch. They had to pay all the same.";

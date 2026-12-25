@@ -3,8 +3,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CHAPTERS, chapterById, specFor } from "../shared/chapters.ts";
 import { PIECES, rowsOf } from "../shared/pieces.ts";
-import type { RecordedReorg } from "../shared/recording.ts";
-import type { Delivery, ReorgEvent } from "../shared/types.ts";
+import type { Delivery } from "../shared/types.ts";
 import { Backend } from "../src/data/backend.ts";
 
 const publicFile = (url: string) => readFileSync(new URL(`../public/${url.replace("./", "")}`, import.meta.url), "utf8");
@@ -89,15 +88,6 @@ it("the postman waits at a shut door, and the run with him", async () => {
   expect({ whileShut, letters: letters.length, different: new Set(letters.map(({ id }) => id)).size, status: run.progress.status }).toEqual({
     whileShut: { letters: 0, status: "indexing" }, letters: 258, different: 258, status: "done",
   });
-});
-
-it("replays the toy chain changing its mind", async () => {
-  const events: ReorgEvent[] = [];
-  const demo = await backend.reorg((event) => events.push(event));
-  await vi.advanceTimersByTimeAsync(60_000);
-  await demo.finished;
-  const recording = JSON.parse(publicFile("data/reorg.json")) as RecordedReorg;
-  expect({ label: demo.label, source: demo.source, events }).toEqual({ label: "staged chain, real rollback", source: "recorded", events: recording.events.map(([, event]) => event) });
 });
 
 it("gives the machine to take home", async () => {

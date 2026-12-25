@@ -39,6 +39,8 @@ interface Break {
   /** Where the wagon stands, or will. */
   z: number;
   seconds: number;
+  /** The bun comes from the front, down the line. Otherwise it comes from the side. */
+  isMendAhead: boolean;
   /** Since the bun set off. Null: somebody has to send for it. */
   coming: number | null;
   /** Since it was put on. */
@@ -98,13 +100,13 @@ export class Damage {
 
   /**
    * The wheel comes off now. `standsAt` is where the wagon will have stopped, if it is still rolling: the wheel
-   * stops in view of there. With `waits`, no bun comes before `sendMend`.
+   * stops in view of there. With `waits`, no bun comes before `sendMend`, and then it comes from the front.
    */
   lose({ standsAt = this.parts.cart.group.position.z, waits = false }: { standsAt?: number; waits?: boolean } = {}): void {
     const { cart, sounds } = this.parts;
     const before = cart.wagon.wheel;
     if (this.current || before === "off") return;
-    this.current = { lost: this.copies[before], z: standsAt, seconds: 0, coming: waits ? null : -BUN.setsOff, mending: null };
+    this.current = { lost: this.copies[before], z: standsAt, seconds: 0, isMendAhead: waits, coming: waits ? null : -BUN.setsOff, mending: null };
     this.set("off");
     this.copies[before].visible = true;
     this.puffSeconds = 0;
@@ -123,7 +125,7 @@ export class Damage {
     const { current } = this;
     if (!current || current.mending) return;
     const { bun } = this.copies;
-    if (!bun.visible) rollIn(bun, current.z, BUN.rolls);
+    if (!bun.visible) rollIn(bun, current, BUN.rolls);
     current.mending = { seconds: 0, from: bun.position.clone(), turn: bun.quaternion.clone(), lean: bun.children[0]!.rotation.z };
   }
 
@@ -157,7 +159,7 @@ export class Damage {
     } else if (current.coming !== null) {
       const before = current.coming;
       current.coming += dt;
-      if (current.coming > 0 && before < BUN.rolls) rollIn(bun, current.z, Math.min(current.coming, BUN.rolls));
+      if (current.coming > 0 && before < BUN.rolls) rollIn(bun, current, Math.min(current.coming, BUN.rolls));
     }
     cart.tip.forward = TIP.forward * down;
     cart.tip.left = TIP.left * down;
@@ -211,16 +213,17 @@ export class Damage {
   }
 }
 
-/** The bun rolls in from the side, and falls over. */
-function rollIn(bun: THREE.Object3D, z: number, seconds: number): void {
+/** The bun rolls in, and falls over. */
+function rollIn(bun: THREE.Object3D, { z, isMendAhead }: Break, seconds: number): void {
   const arrived = seconds / BUN.rolls;
   const rolled = 1 - (1 - arrived) ** 2;
   const fallen = smoothstep(0.72, 1, arrived);
   bun.visible = true;
-  bun.position.set(WAITING.x + (1 - rolled) * 1.5, lerp(0.42, WAITING.y, fallen), z - WAITING.ahead);
+  const far = (1 - rolled) * 1.5;
+  bun.position.set(isMendAhead ? WAITING.x * rolled : WAITING.x + far, lerp(0.42, WAITING.y, fallen), z - WAITING.ahead - (isMendAhead ? far * 2.2 : 0));
   bun.quaternion.identity();
   // Turned on its axle first, then laid down, then faced the way it rolls.
-  bun.children[0]!.rotation.set(-(1 - rolled) * 5, ((1 - fallen) * Math.PI) / 2, (fallen * Math.PI) / 2, "YZX");
+  bun.children[0]!.rotation.set((isMendAhead ? -2.2 : -1) * (1 - rolled) * 5, isMendAhead ? 0 : ((1 - fallen) * Math.PI) / 2, (fallen * Math.PI) / 2, "YZX");
 }
 /** A wheel rolls on by itself, turns away and falls over like a coin. */
 function rollAway(wheel: THREE.Object3D, seconds: number, z: number): void {

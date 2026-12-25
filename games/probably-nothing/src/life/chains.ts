@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import { clamp, Random, smoothstep } from "../engine/math.ts";
-import { posed, type BodyId, type Troupe } from "./bodies.ts";
+import { posed, TAIL, type BodyId, type Troupe } from "./bodies.ts";
 import { LANES, work, walk } from "./kinds.ts";
 import { mayCross, type Toy } from "./moves.ts";
 
@@ -252,9 +252,9 @@ export class DuckOnWheels implements Happening {
   draw(troupe: Troupe): void {
     const { toy, at, yaw } = this;
     // It is tied to his tail.
-    const behind = { x: toy.x - Math.sin(toy.yaw) * 0.42, z: toy.z - Math.cos(toy.yaw) * 0.42 };
-    const front = this.hasDuck ? { x: at.x + Math.sin(yaw) * 0.22, y: FLOOR + 0.16, z: at.z + Math.cos(yaw) * 0.22 } : { x: behind.x - Math.sin(toy.yaw) * 0.95, y: 0.44, z: behind.z - Math.cos(toy.yaw) * 0.95 };
-    const [dx, dy, dz] = [behind.x - front.x, 0.52 - front.y, behind.z - front.z];
+    const behind = { x: toy.x + Math.sin(toy.yaw) * TAIL * toy.data.height, z: toy.z + Math.cos(toy.yaw) * TAIL * toy.data.height };
+    const front = this.hasDuck ? { x: at.x + Math.sin(yaw) * 0.22, y: FLOOR + 0.16, z: at.z + Math.cos(yaw) * 0.22 } : { x: behind.x - Math.sin(toy.yaw) * 0.95, y: 0.38, z: behind.z - Math.cos(toy.yaw) * 0.95 };
+    const [dx, dy, dz] = [behind.x - front.x, 0.46 - front.y, behind.z - front.z];
     const long = Math.hypot(dx, dy, dz);
     troupe.add("string", posed(matrix, front.x, front.y, front.z, { tilt: -Math.asin(dy / long), turn: Math.atan2(dx, dz), size: [1, 1, long] }));
     if (!this.hasDuck) return;
@@ -536,8 +536,8 @@ export class RatString implements Happening {
       const rolled = (speed * (1 - Math.exp(-friction * time))) / friction;
       const radius = 0.18 * size;
       const drop = Math.max(0, 0.45 - 4.9 * time * time);
-      posed(matrix, rat.side * out, FLOOR + radius + drop, end + z - rolled, { tilt: -rolled / radius, turn: size * 5, size: this.what === "marble" ? size : size * 3 });
-      troupe.add(this.what, fromMiddle(matrix, this.what === "marble" ? 0.18 : 0.035), this.what === "marble" ? color : undefined);
+      posed(matrix, rat.side * out, FLOOR + radius + drop, end + z - rolled, { tilt: -rolled / radius, turn: size * 5, size: this.what === "marble" ? size : size * 5 });
+      troupe.add(this.what, fromMiddle(matrix, this.what === "marble" ? 0.18 : 0.036), this.what === "marble" ? color : undefined);
     }
   }
 }

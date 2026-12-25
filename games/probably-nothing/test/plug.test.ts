@@ -90,5 +90,5 @@ it("a look-up nobody recorded fails with where to go instead", async () => {
   const run = await backend.deploy({ ...defi, id: "dyor-1-12345678-0" });
   progress = { ...running, status: "failed", lostLine: "Stale." };
   await vi.advanceTimersByTimeAsync(1000);
-  expect([run.progress.status, run.progress.error]).toEqual(["failed", "Stale. There is no tape of this one either. The cassettes on the list have theirs."]);
+  expect([run.progress.status, run.progress.error]).toEqual(["failed", "There's no recording of this one. Pick one from the list."]);
 });

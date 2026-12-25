@@ -1,7 +1,7 @@
 import * as THREE from "three";
-import { approach, clamp } from "../../engine/math.ts";
+import { clamp } from "../../engine/math.ts";
 import { FONTS, type TextLine } from "../../engine/text.ts";
-import { board, cutOut, Label, PAINT, plain, put, roundedShape, turned, Workbench } from "../../world/workshop.ts";
+import { board, cutOut, Label, PAINT, put, roundedShape, turned, Workbench } from "../../world/workshop.ts";
 import { Machine, type MachineSounds } from "./machine.ts";
 
 const TRIM = PAINT.cream;
@@ -14,23 +14,16 @@ const SLATS = 7;
 const SLAT = { width: HOLE.width + 0.02, height: HOLE.height / SLATS, thick: 0.014 };
 const WINDOW_TOP = HOLE.y + HOLE.height / 2;
 const SIGN_FLIPS_IN = 0.36;
-/** What whoever is behind it does with their eyes, and where those are then. */
-const GAZES = { about: { x: 0, y: 0 }, down: { x: 0, y: -0.035 }, away: { x: 0.13, y: 0.01 }, hiding: { x: 0.02, y: -0.24 } };
-type Gaze = keyof typeof GAZES;
 
-/** A window with a counter, a shutter, and somebody behind it who would rather you came back later. */
+/** A window with a counter and a shutter. */
 export class Hatch extends Machine {
-  /** Null: there is nobody there. */
-  gaze: Gaze | null = "about";
   private readonly slats: THREE.Object3D[];
-  private readonly eyes: THREE.Object3D;
   private readonly sign: Label;
   private readonly lettering: Label;
   private nextSign: { words: TextLine[]; age: number; isWritten: boolean } | null = null;
   private shut = 0;
   private goal = 0;
   private seconds = 1;
-  private time = 0;
 
   static async load(sounds: MachineSounds, front: string, sign: TextLine[]): Promise<Hatch> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
@@ -50,15 +43,12 @@ export class Hatch extends Machine {
     // A striped awning made of card.
     for (let i = 0; i < 9; i++) bench.add("paint", put(board(0.142, 0.012, 0.2, 0.005), (i - 4) * 0.142, 0.905, FRONT.z + 0.07, { tilt: 0.5 }), i % 2 ? PAINT.cream : front, 0.5).add("paint", put(turned(0.07, 0.07, 0.012, 22, 0.004), (i - 4) * 0.142, 0.862, FRONT.z + 0.158, { tilt: Math.PI / 2 }), i % 2 ? PAINT.cream : front, 0.5);
     const slat = (i: number) => new Workbench(`slat ${i}`).add("paint", put(board(SLAT.width, SLAT.height + 0.004, SLAT.thick, 0.005), 0, 0, 0), SHUTTER.stripes[i % 2], 0.4).glue();
-    const eyes = new Workbench("eyes");
-    for (const side of [-1, 1]) eyes.add("gloss", put(plain(new THREE.SphereGeometry(0.04, 18, 12).scale(1, 1, 0.5)), side * 0.048, 0, 0), "#fffaf0").add("gloss", put(plain(new THREE.SphereGeometry(0.019, 12, 10).scale(1, 1, 0.4)), side * 0.048, -0.006, 0.018), "#17120f");
-    return new Hatch(sounds, await bench.glue(), await Promise.all(Array.from({ length: SLATS }, (_, i) => slat(i))), await eyes.glue(), sign);
+    return new Hatch(sounds, await bench.glue(), await Promise.all(Array.from({ length: SLATS }, (_, i) => slat(i))), sign);
   }
-  private constructor(sounds: MachineSounds, frame: THREE.Group, slats: THREE.Group[], eyes: THREE.Group, sign: TextLine[]) {
+  private constructor(sounds: MachineSounds, frame: THREE.Group, slats: THREE.Group[], sign: TextLine[]) {
     super(sounds);
     this.group.add(frame);
     this.slats = slats.map((slat) => this.moving(slat, 0, 0, FRONT.z - 0.045));
-    this.eyes = this.moving(eyes, 0, HOLE.y + 0.03, FRONT.z - 0.19);
     this.sign = new Label(sign, 0.98, 0.17, { background: "#f6ecd2", ink: "#3a2a1c", border: "#3a2a1c", wear: 0.3 }, 0.14);
     this.sign.mesh.position.set(0, 0.715, FRONT.z + 0.003);
     this.group.add(this.sign.mesh);
@@ -81,10 +71,6 @@ export class Hatch extends Machine {
   say(words: TextLine[]): void {
     this.nextSign = { words, age: 0, isWritten: false };
   }
-  close(taking = 0.35): void {
-    this.goal = 1;
-    this.seconds = taking;
-  }
   /** Lifts it this far by hand, from 0 to 1. */
   lift(part: number): void {
     this.shut = this.goal = 1 - part;
@@ -92,9 +78,6 @@ export class Hatch extends Machine {
   open(taking = 0.8): void {
     this.goal = 0;
     this.seconds = taking;
-  }
-  get isShut(): boolean {
-    return this.shut === 1;
   }
   private placeSlats(): void {
     for (const [i, slat] of this.slats.entries()) {
@@ -105,20 +88,11 @@ export class Hatch extends Machine {
   }
   override update(dt: number): void {
     super.update(dt);
-    this.time += dt;
     const before = this.shut;
     this.shut = before + clamp(this.goal - before, -dt / this.seconds, dt / this.seconds);
     if (Math.floor(this.shut * SLATS) !== Math.floor(before * SLATS)) this.sounds.ratchet(1 - this.shut);
-    if (before < 1 && this.shut === 1) this.sounds.impact(0.6, 3, "box");
     this.placeSlats();
     this.turnSign(dt);
-    const { eyes, gaze } = this;
-    eyes.visible = gaze !== null;
-    const { x, y } = GAZES[gaze ?? "hiding"];
-    const look = x + (gaze === "about" ? Math.sin(this.time * 0.7) * 0.05 : 0);
-    eyes.position.x = approach(eyes.position.x, look, 5, dt);
-    eyes.position.y = approach(eyes.position.y, HOLE.y + 0.03 + y, 4, dt);
-    eyes.scale.y = this.time % 3.7 > 3.55 ? 0.1 : 1;
   }
   private turnSign(dt: number): void {
     const { nextSign, sign } = this;

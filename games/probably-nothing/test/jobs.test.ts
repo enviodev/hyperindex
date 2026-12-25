@@ -5,12 +5,26 @@ import { Input } from "../src/engine/input.ts";
 import { approach } from "../src/engine/math.ts";
 import { catches, type Grip, Hands, type Socket } from "../src/play/hands.ts";
 import { type Act, helpFor, type Job, Quests, rollsOn, type Stage, type Step } from "../src/play/quest.ts";
+import { jobs as daoJobs } from "../src/play/jobs/dao.ts";
+import { jobs as defiJobs } from "../src/play/jobs/defi.ts";
+import { jobs as genesisJobs } from "../src/play/jobs/genesis.ts";
+import { jobs as haltJobs } from "../src/play/jobs/halt.ts";
+import { jobs as headJobs } from "../src/play/jobs/head.ts";
+import { jobs as jpegsJobs } from "../src/play/jobs/jpegs.ts";
+import { jobs as kittiesJobs } from "../src/play/jobs/kitties.ts";
+import { jobs as lettersJobs } from "../src/play/jobs/letters.ts";
+import { jobs as mergeJobs } from "../src/play/jobs/merge.ts";
+import { jobs as pegJobs } from "../src/play/jobs/peg.ts";
+import { jobs as weekendJobs } from "../src/play/jobs/weekend.ts";
 import { LastLight, Spot } from "../src/ride/spot.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { FIRST_TIMES, LIGHT_THE_PLATE } from "../src/story/job-lines.ts";
 import type { Line } from "../src/story/script.ts";
 import type { Talk } from "../src/story/talk.ts";
 import { line } from "../src/world/line.ts";
+import { paperOnly } from "./paper-only.ts";
+
+vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), place: () => Promise.resolve(new THREE.Group()) }));
 
 const DT = 1 / 30;
 const SIZE = { width: 1280, height: 720 };
@@ -560,4 +574,81 @@ test("the end of the line asks for its light, and then lights itself", () => {
     if (spot.read) once("lit", time);
   }
   expect(log).toEqual(["glint 12", `${LIGHT_THE_PLATE[1]} 22`, "lamp 40", "lit 47"]);
+});
+
+/** A real toy on its tray, and somebody in front of it: seconds until the wagon goes on, and what the last slip says. */
+async function playedWith(make: () => Job, plays: "well" | "not at all" | "like a baby" | "until the flag is up") {
+  paperOnly();
+  vi.stubGlobal("addEventListener", () => {});
+  const bench = new Bench();
+  const audio = new Proxy({}, { get: () => () => {} });
+  const lights = [new THREE.PointLight(), new THREE.PointLight()] as const;
+  const job = make();
+  const ride = {
+    scene: bench.scene, hands: bench.hands, slip: bench.stage.slip, services: { audio, gfx: { reducedMotion: false }, talk: bench.stage.talk }, borrowedLights: lights, quests: {} as Quests,
+    level: { blocks: Array.from({ length: 70 }, (_, number) => ({ number })) }, get isStanding() { return bench.speed === 0; }, get z() { return bench.z; },
+    life: { cast: () => ({ at: new THREE.Vector3(), isThere: true, put: () => {}, go: () => {}, turnTo: () => {}, act: () => {}, hold: () => {}, hide: () => {} }) }, tunnel: { openings: [] },
+  };
+  bench.z = job.stopAt! + 6;
+  bench.speed = 3;
+  await job.load(ride as unknown as Ride);
+  const quests = (ride.quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [job] }));
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const { input } = bench;
+  do {
+    if (bench.z - bench.speed * DT < job.stopAt!) [bench.z, bench.speed] = [job.stopAt!, 0];
+    if (plays === "like a baby") {
+      if (random() < 0.2) Object.assign(input.finger, Object.assign(input.aim, { x: random() * 2 - 1, y: random() * 2 - 1 }));
+      if (random() < 0.12) input.held.has("press") ? input.release("press") : input.press("press");
+    }
+    if (plays === "until the flag is up" && quests.mayLeave) quests.leave();
+    bench.step(plays === "well" ? (quests.current?.step.act() ?? { do: "wait" }) : undefined);
+    quests.update(DT);
+    // Whatever waits for a line to be said.
+    await null;
+  } while (quests.current && bench.time < 200);
+  const certificate = bench.printed.filter((text) => /^(genius|duck) /.test(text));
+  return { certificate, isSoon: bench.time < { well: 20, "not at all": 60, "like a baby": 130, "until the flag is up": 8 }[plays] };
+}
+
+test("each toy lets the wagon go again, whether it is played well, not at all, like a baby, or left", async () => {
+  const seen: Record<string, unknown> = {};
+  for (const [id, [make]] of Object.entries({ genesis: genesisJobs, dao: daoJobs, kitties: kittiesJobs, defi: defiJobs, jpegs: jpegsJobs, peg: pegJobs, merge: mergeJobs, halt: haltJobs, weekend: weekendJobs, letters: lettersJobs, head: headJobs })) {
+    const [well, not, baby, left] = [await playedWith(make!, "well"), await playedWith(make!, "not at all"), await playedWith(make!, "like a baby"), await playedWith(make!, "until the flag is up")];
+    seen[id] = { well, not, baby: baby.isSoon, left };
+  }
+  const ends = (can: string) => ({ well: { certificate: [`genius ${can}`], isSoon: true }, not: { certificate: [`duck ${can}`], isSoon: true }, baby: true, left: { certificate: [], isSoon: true } });
+  const quiet = { well: { certificate: [], isSoon: true }, not: { certificate: [], isSoon: true }, baby: true, left: { certificate: [], isSoon: true } };
+  expect(seen).toEqual({
+    genesis: ends("put a square in a square."), dao: ends("let go of a ball."), kitties: ends("count to two."),
+    defi: ends("hit a yam."), jpegs: ends("use a stamp."), peg: quiet, merge: ends("push."),
+    halt: quiet, weekend: quiet, letters: ends("push one bead."), head: ends("turn a handle."),
+  });
+}, 120_000);
+
+test("a handle on a ring follows a pointer all the way round, and one that goes by itself needs only a tap", () => {
+  const played = (gesture: "round" | "halfway" | "tap") => {
+    const bench = new Bench();
+    const done: number[] = [];
+    const path = (t: number) => new THREE.Vector3(Math.sin(t * Math.PI * 2) * 0.3, 1.4 + Math.cos(t * Math.PI * 2) * 0.3, -3);
+    const grip: Grip = { id: "crank", on: bench.scene, object: new THREE.Object3D(), radius: 0.12, enabled: true, verb: "pull", springsBack: false, isTrack: true, byItself: 1, path, onDone: () => done.push(1) };
+    bench.hands.add(grip);
+    bench.look();
+    bench.pointAt(path(0));
+    bench.input.press("press");
+    bench.step();
+    const goes = { round: 1, halfway: 0.5, tap: 0 }[gesture];
+    for (let i = 0; i <= 60 * goes; i++) {
+      bench.pointAt(path(i / 60));
+      bench.step();
+    }
+    bench.input.release("press");
+    const at = Math.round(bench.hands.pulled(grip) * 10) / 10;
+    for (let i = 0; i < 90; i++) bench.step();
+    return { at, done: done.length, ends: Math.round(bench.hands.pulled(grip) * 10) / 10 };
+  };
+  expect({ round: played("round"), halfway: played("halfway"), tap: played("tap") }).toEqual({
+    round: { at: 1, done: 1, ends: 1 }, halfway: { at: 0.5, done: 0, ends: 0.5 }, tap: { at: 0, done: 1, ends: 1 },
+  });
 });

@@ -11,6 +11,7 @@
 .note-crease.is-across { left: 0; right: 0; height: 9px; margin-block: -4px; background: linear-gradient(#0000, #a8895f3d 45%, #a8895f66 50%, #fffc 58%, #fff0); }
 .note-crease.is-down { top: 0; bottom: 0; left: 0; width: 9px; margin-left: -4px; background: linear-gradient(90deg, #0000, #a8895f3d 45%, #a8895f66 50%, #fffc 58%, #fff0); }
 .note-really { position: absolute; margin: 0; font-family: "Courier Prime", "Courier New", monospace; font-weight: 700; color: #120c08; user-select: text; -webkit-user-select: text; }
+.note-small { position: absolute; margin: 0; font-family: "Courier Prime", "Courier New", monospace; color: #4a3a2c; }
 .note-score { position: absolute; margin: 0; font-family: "Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive; color: #1f4c92; white-space: pre; }
 .note button { position: absolute; isolation: isolate; border: 0; margin: 0; background: none; font-family: "Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive; line-height: 1.05; color: #241812; cursor: pointer; white-space: pre-line; -webkit-tap-highlight-color: transparent; }
 .note button > canvas { position: absolute; inset: 0; z-index: -1; }
@@ -21,4 +22,4 @@
 .note-finger { position: absolute; left: 0; top: 0; pointer-events: none; }
 .note-dart { position: absolute; left: 0; top: 0; pointer-events: none; visibility: hidden; }
 .note-unseen { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; outline: none; }
-@media (prefers-reduced-motion: reduce) { .note button:enabled:hover, .note button:enabled:active { transform: none; } }
+.is-still .note button:enabled:hover, .is-still .note button:enabled:active { transform: none; }

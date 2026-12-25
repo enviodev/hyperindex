@@ -1,20 +1,21 @@
-/** Everything written on the first screen: a silly old computer that runs Envio OS. */
+/** Everything written on Envio OS: the first screen, and the settings. No jokes: those live in the room and on the line. */
 export const DESKTOP = {
   title: ["Probably", "Nothing"],
   start: "START",
+  /** For somebody who has been here. */
+  goOn: "GO ON",
+  fromTheStart: "From the start",
   about: "A toy train through real history.",
-  promise: "No coins, no sign-in.",
-  maker: "Made by Envio, who read blockchains for a living.",
+  promise: "Free. No coins, no wallet, no sign-in, ever.",
+  maker: "Made by Envio",
   system: "Envio OS",
-  motto: "It reads, so you don't have to.",
-  clock: "Nearly tea",
-  close: "Put it away",
+  settings: "Settings",
   /** While a day is being looked up, which isn't on the tape. */
-  elsewhere: "Come in. There's always",
-  lineIsDown: "The line went quiet. Trying it again.",
-  failed: "The line went quiet. Nothing is lost. Press the button again.",
+  elsewhere: "Come in. You could also ride",
+  lineIsDown: "It stopped for a moment. Trying again.",
+  failed: "It stopped. Nothing is lost. Press the button again.",
   /** On the last flat picture, and so on the glass while the view goes back. */
-  stepBack: ["That's everything.", "Now step back a bit."],
+  ready: "Ready.",
   back: "Welcome back.",
   untouched: "It's all where you left it.",
 } as const;
@@ -23,40 +24,49 @@ export const DESKTOP = {
 export const STEPS = ["code", "typefaces", "room", "paint", "frames"] as const;
 export type Step = (typeof STEPS)[number];
 export const STEP_WORDS: Record<Step, string> = {
-  code: "Fetching the railway.",
-  typefaces: "Teaching it to write.",
+  code: "Fetching the train.",
+  typefaces: "Fetching the letters.",
   room: "Carrying in the furniture.",
-  paint: "Painting it. Don't touch the walls.",
+  paint: "Painting the walls.",
   frames: "Opening the curtains.",
 };
-export const countOf = (step: Step): string => `Block ${STEPS.indexOf(step) + 1} of ${STEPS.length}.`;
+export const countOf = (step: Step): string => `${STEPS.indexOf(step) + 1} of ${STEPS.length}.`;
 /** In place of that count, after so many seconds. */
 export const SLOW: readonly (readonly [seconds: number, words: string])[] = [
   [10, "Taking its time. Still coming."],
-  [22, "Have a biscuit while it works."],
-  [40, "You could make tea. A small one."],
+  [22, "It's still loading. Nothing is wrong."],
+  [40, "This can take a minute."],
 ];
 
 /** Who has been sent here by a link. Each has a thing of its own beside the button. */
 export type Entrance = "card" | "day" | "today" | "ride";
 export const ENTRANCES: Record<Entrance, { about: string; start?: string; promise?: string }> = {
-  card: { about: "Come in. Don't touch anything." },
+  card: { about: "Come in. Your friend's railway fell down." },
   /** The day goes after it. */
-  day: { about: "It's still going on:" },
-  today: { about: "Today's box. The same for everybody.", start: "OPEN!", promise: "One question. Three goes." },
-  ride: { about: "One ride. A short one. Mind your head." },
+  day: { about: "A real day:" },
+  today: { about: "Today's box.", start: "OPEN!", promise: "One question. Three goes." },
+  ride: { about: "One short ride." },
 };
 
-export type PaperId = "explorer" | "cold" | "press" | "socks" | "solitaire" | "system";
-/** What lies about on the desktop. `again` is a button that brings the next line, and stays on the last. */
-export const PAPERS: Record<PaperId, { name: string; says: readonly [string, ...string[]]; again?: string }> = {
-  explorer: { name: "Block explorer", says: ["It's a block. You've explored it."] },
-  cold: { name: "Cold storage", says: ["Contents: two ice lollies and you. Best before 2140."] },
-  press: { name: "Do not press", says: ["It said not to.", "Nothing happened. That was lucky.", "Lucky again. Signs are worth reading."], again: "Press it again" },
-  socks: { name: "Sock drawer", says: ["One sock. The other one is on another chain."] },
-  solitaire: { name: "Solitaire", says: ["You've won.", "You've won again.", "You're very good at this."], again: "Another game" },
-  system: { name: "Envio OS 2140", says: ["Last used: 100 years ago, by somebody sticky. Free space: under the bed.", "No. It's a blockchain. It doesn't do that."], again: "Shut down" },
-};
+export const SETTINGS = {
+  music: "Music",
+  effects: "Sounds",
+  voices: "Voices",
+  quality: "Picture",
+  isStill: "Less movement",
+  hasSoftBackground: "Blur far things",
+  cueCard: "Subtitles",
+  off: "off",
+  qualities: { auto: "Auto", low: "Simple", medium: "Good", high: "Best" },
+  yes: "Yes",
+  no: "No",
+  back: "Back",
+  /** While the train stands. */
+  pause: "Pause",
+  goOn: "Go on",
+  toTheRoom: "Back to the room",
+} as const;
+export const START_AGAIN = { title: "From the start?", says: ["All the rides begin again.", "You keep your cards."], yes: "Yes, from the start", no: "No, go back" } as const;
 
 const many = (count: number, one: string): string[] => (count > 0 ? [`${count} ${one}${count === 1 ? "" : "s"}`] : []);
 /** Under the title, for somebody who has been here. Boxes are only counted: a day missed is nobody's business. */

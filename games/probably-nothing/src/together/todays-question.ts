@@ -123,7 +123,7 @@ const LONG_BEFORE = 180;
 const SHAPES = {
   boxesInADay({ day: { counted: { sinceYesterday } }, random }) {
     if (sinceYesterday === 0) return null;
-    return { ask: "How many boxes set off in one whole day?", ...sizes(sinceYesterday, random), number: sinceYesterday, truth: `${exactly(sinceYesterday)} in a day, about one every ${Math.round(86_400 / sinceYesterday)} seconds, and there has never been a day without any.` };
+    return { ask: "How many boxes set off in one whole day?", ...sizes(sinceYesterday, random), number: sinceYesterday, truth: `${exactly(sinceYesterday)} in a day. That's one every ${Math.round(86_400 / sinceYesterday)} seconds.` };
   },
   async whichYear({ day, years, random }) {
     const { transactions } = day.level;
@@ -133,7 +133,7 @@ const SHAPES = {
     if (others.length < 3) return null;
     const choices = someOf(all.filter((one) => one.day === day.day || others.includes(one)).map(yearOf), yearOf(day), 4, random);
     const things = transactions === 1 ? "1 thing" : `${exactly(transactions)} things`;
-    return { about: signsFor(day.day)[0]!, ask: `Lunchtime. Eight boxes had ${things} in them. Which year was it?`, ...inOrder(choices.map(String), choices.indexOf(yearOf(day)), { more: "Later than that.", less: "Earlier than that." }), number: yearOf(day), truth: `It was ${yearOf(day)}, and anybody can still look up everything that was in those boxes, because no box is ever thrown away.` };
+    return { about: signsFor(day.day)[0]!, ask: `Lunchtime. Eight boxes had ${things} in them. Which year was it?`, ...inOrder(choices.map(String), choices.indexOf(yearOf(day)), { more: "Later than that.", less: "Earlier than that." }), number: yearOf(day), truth: `It was ${yearOf(day)}. Anybody can look it up.` };
   },
   async dearestLunch(found) {
     const four = await yearWithMost(found, ({ counted: { fee } }) => fee);
@@ -143,21 +143,21 @@ const SHAPES = {
     const cheapest = choices.reduce((least, one) => (one.counted.fee < least.counted.fee ? one : least));
     const times = Math.round(dearest.counted.fee / cheapest.counted.fee);
     if (times < 2) return null;
-    return { about: signsFor(found.day.day)[0]!, ask: "The same lunch in four years. When did a seat cost the most?", choices: choices.map((one) => ({ word: String(yearOf(one)), hint: "It was cheaper then." })), right, number: yearOf(dearest), truth: `In ${yearOf(dearest)} a seat cost ${exactly(times)} times as much as in ${yearOf(cheapest)}: the more people want to go, the dearer it gets.` };
+    return { about: signsFor(found.day.day)[0]!, ask: "Lunchtime in four years. When did it cost the most to send something?", choices: choices.map((one) => ({ word: String(yearOf(one)), hint: "It was cheaper then." })), right, number: yearOf(dearest), truth: `In ${yearOf(dearest)} it cost ${exactly(times)} times as much. When more people want to go, it costs more.` };
   },
   howFull({ day: { day, level: { blocks } } }) {
     const full = Math.round((blocks.reduce((sum, { fullness }) => sum + fullness, 0) / blocks.length) * 100);
     const words = ["Nearly empty", "A quarter full", "Half full", "Full to the lid"];
     const right = [0, 25, 50, 100].findIndex((mark) => Math.abs(full - mark) <= 9);
     if (right < 0 || full === 0) return null;
-    const truth = day >= FARES_CHANGED ? `${full} out of 100, and that's on purpose: with room to spare, hardly anybody has to wait.` : right === 3 ? `${full} out of 100, and when no more fits in, whoever pays the most goes first.` : `${full} out of 100, because hardly anybody had heard of it yet.`;
+    const truth = day >= FARES_CHANGED ? `${full} out of 100. They leave room on purpose.` : right === 3 ? `${full} out of 100. When it's full, whoever pays most goes first.` : `${full} out of 100. Hardly anybody knew about it yet.`;
     if (day < FARES_CHANGED && right > 0 && right < 3) return null;
     return { ask: "How full were the boxes at lunch?", ...inOrder(words, right, { more: "Fuller than that.", less: "Emptier than that." }), number: full, truth };
   },
   coinsAtLunch({ day, random }) {
     const sent = Math.round(day.counted.sent);
     if (sent < 10) return null;
-    return { ask: "ETH is the railway's own coin. How many went by in eight boxes?", ...sizes(sent, random), number: sent, truth: `${exactly(sent)} ETH in about ${secondsFor(day)} seconds, and it would have been the same on a Sunday, or at night.` };
+    return { ask: "ETH is the railway's own coin. How many went by in eight boxes?", ...sizes(sent, random), number: sent, truth: `${exactly(sent)} ETH in about ${secondsFor(day)} seconds.` };
   },
   notThereYet({ day: { day }, firsts, random }) {
     const kinds = Object.keys(KINDS) as (keyof typeof KINDS)[];
@@ -168,11 +168,11 @@ const SHAPES = {
     const choices = someOf([...someOf(there, there[random.int(0, there.length - 1)]!, 3, random), kind], kind, 4, random);
     // The newest is always last in the list, and that would tell.
     choices.splice(random.int(0, 3), 0, choices.pop()!);
-    return { ask: "One of these hadn't turned up on our tape yet. Which one?", choices: choices.map((one) => ({ word: KINDS[one].word, picture: KINDS[one].picture, hint: "We had those already." })), right: choices.indexOf(kind), number: Number(firsts[kind].slice(0, 4)), truth: `Our first ${KINDS[kind].one} is from ${inWords(firsts[kind])}: people keep finding new things to put in a box.` };
+    return { ask: "One of these wasn't there yet. Which one?", choices: choices.map((one) => ({ word: KINDS[one].word, picture: KINDS[one].picture, hint: "We had those already." })), right: choices.indexOf(kind), number: Number(firsts[kind].slice(0, 4)), truth: `Our first ${KINDS[kind].one} is from ${inWords(firsts[kind])}.` };
   },
   boxNumber({ day: { level: { blocks: [first] } }, random }) {
     const { number } = first!;
-    return { ask: "How many boxes had ever set off by then?", ...sizes(number, random), number, truth: `It was number ${exactly(number)}, and each box is tied to the one before, so nobody can slip one in later.` };
+    return { ask: "How many boxes were there by then?", ...sizes(number, random), number, truth: `It was number ${exactly(number)}. Each box is tied to the one before.` };
   },
 
   secondsApart({ day: { day, counted: { pace } }, random }) {
@@ -180,43 +180,43 @@ const SHAPES = {
     // Some of the first were quicker than anybody could say.
     if (seconds < 5) return null;
     const words = someOf(["1 second", `${seconds} seconds`, "3 minutes", "20 minutes", "1 hour", "1 day"], `${seconds} seconds`, 4, random);
-    const truth = day > CLOCK_STARTED ? `About ${seconds} seconds, by the clock: each time somebody's name is drawn, and it's their turn to send one.` : `About ${seconds} seconds, but never quite: computers all over the world raced to guess a number, and the winner sent it.`;
-    return { ask: "How long did it take for the next box to set off?", ...inOrder(words, words.indexOf(`${seconds} seconds`), { more: "Longer than that.", less: "Quicker than that." }), number: seconds, truth };
+    const truth = day > CLOCK_STARTED ? `About ${seconds} seconds. Everybody takes turns.` : `About ${seconds} seconds. All over the world, computers raced to guess a number.`;
+    return { ask: "How long until the next box came?", ...inOrder(words, words.indexOf(`${seconds} seconds`), { more: "Longer than that.", less: "Quicker than that." }), number: seconds, truth };
   },
   async busiestLunch(found) {
     const four = await yearWithMost(found, ({ level }) => level.transactions);
     if (!four) return null;
     const { choices, right } = four;
     const { transactions } = choices[right]!.level;
-    return { about: signsFor(found.day.day)[0]!, ask: "The same lunch in four years. Which was the busiest?", choices: choices.map((one) => ({ word: String(yearOf(one)), hint: `Only ${exactly(one.level.transactions)} things that year.` })), right, number: transactions, truth: `${exactly(transactions)} things in eight boxes in ${yearOf(choices[right]!)}, and every computer that keeps a copy checked each of them.` };
+    return { about: signsFor(found.day.day)[0]!, ask: "Lunchtime in four years. Which was the busiest?", choices: choices.map((one) => ({ word: String(yearOf(one)), hint: `Only ${exactly(one.level.transactions)} things that year.` })), right, number: transactions, truth: `${exactly(transactions)} things in eight boxes in ${yearOf(choices[right]!)}.` };
   },
   thingsAtLunch({ day, random }) {
     const { transactions } = day.level;
     if (transactions < 10) return null;
-    return { ask: "How many things did people do in eight boxes?", ...sizes(transactions, random), number: transactions, truth: `${exactly(transactions)} things in about ${secondsFor(day)} seconds, all in one order, so nobody can spend the same coin twice.` };
+    return { ask: "How many things did people do in eight boxes?", ...sizes(transactions, random), number: transactions, truth: `${exactly(transactions)} things in about ${secondsFor(day)} seconds.` };
   },
   emptyBoxes({ day: { level: { blocks } }, random }) {
     const empty = blocks.filter(({ transactions }) => transactions === 0).length;
     if (empty === 0) return null;
     const words = someOf([0, 1, 2, 3, 4, 5, 6, 7, 8].filter((count) => count % 2 === empty % 2), empty, 4, random);
-    return { ask: "Eight boxes set off. How many had nothing in them?", ...inOrder(words.map((count) => (count === 0 ? "None" : count === 8 ? "All 8" : String(count))), words.indexOf(empty), NUMBERS), number: empty, truth: `${empty} of 8 ${empty === 1 ? "was" : "were"} empty and went anyway, because every box makes the ones before it harder to change.` };
+    return { ask: "Eight boxes set off. How many had nothing in them?", ...inOrder(words.map((count) => (count === 0 ? "None" : count === 8 ? "All 8" : String(count))), words.indexOf(empty), NUMBERS), number: empty, truth: `${empty} of 8. The boxes go out anyway.` };
   },
   wages({ day: { day, level: { blocks: [first] } } }) {
     const paid = wagesFor(first!.number);
     if (paid === null || day >= CLOCK_STARTED) return null;
     const coins = [2, 3, 5, 50];
-    return { ask: "ETH is the railway's own coin. How many did somebody get for making one box?", ...inOrder(coins.map((count) => `${count} ETH`), coins.indexOf(paid), NUMBERS), number: paid, truth: `${paid} ETH, brand new each time: that's how new coins come into the world, and the pay has got smaller since.` };
+    return { ask: "ETH is the railway's own coin. How many did somebody get for making one box?", ...inOrder(coins.map((count) => `${count} ETH`), coins.indexOf(paid), NUMBERS), number: paid, truth: `${paid} ETH. That's how new coins are made.` };
   },
   biggestSend({ day: { level: { whale } }, random }) {
     if (!whale) return null;
-    return { ask: "ETH is the railway's own coin. How many did somebody send in one go?", ...sizes(whale.ether, random), number: whale.ether, truth: `${exactly(whale.ether)} ETH: everybody can see that it went, and nobody can see from a box who sent it, or why.` };
+    return { ask: "ETH is the railway's own coin. How many did somebody send in one go?", ...sizes(whale.ether, random), number: whale.ether, truth: `${exactly(whale.ether)} ETH. Everybody can see that it went. The box doesn't say why.` };
   },
   async timesDearer({ day, years, random }) {
     const all = (await years()).filter(({ counted: { fee } }) => fee > 0);
     const [dearest, cheapest] = [-1, 1].map((way) => all.toSorted((a, b) => way * (a.counted.fee - b.counted.fee))[0]);
     const times = dearest && cheapest ? Math.round(dearest.counted.fee / cheapest.counted.fee) : 0;
     if (times < 3) return null;
-    return { about: signsFor(day.day)[0]!, ask: `A seat cost more in ${yearOf(dearest!)} than in ${yearOf(cheapest!)}. How many times as much?`, ...sizes(times, random, (count) => `${exactly(count)} times`), number: times, truth: `${exactly(times)} times as much: nobody sets the price, it goes up when boxes are crowded and down when they aren't.` };
+    return { about: signsFor(day.day)[0]!, ask: `Sending something cost more in ${yearOf(dearest!)} than in ${yearOf(cheapest!)}. How many times as much?`, ...sizes(times, random, (count) => `${exactly(count)} times`), number: times, truth: `${exactly(times)} times as much. When the boxes are crowded, it costs more.` };
   },
 } satisfies Record<string, Shape>;
 export type ShapeId = keyof typeof SHAPES;

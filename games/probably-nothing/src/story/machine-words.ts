@@ -5,9 +5,9 @@ import type { Line } from "./script.ts";
 export const MACHINE = {
   counted: (answer: string) => `${answer} kittens!`,
   /** Both numbers are from the run that was recorded. */
-  speed: (blocks: string, speed: string) => `Really counted, out of ${blocks} blocks, at ${speed} blocks a second.`,
-  behind: "There's a whole railway behind this.",
+  speed: (blocks: string, speed: string) => `It read ${blocks} boxes, ${speed} a second.`,
+  behind: "There's a toy railway behind this door.",
   goIn: "Go in",
   /** As in the game, except that no door is waiting here. */
-  wrong: { ...KITTIES_WRONG, measure: ["gm9", "{answer} different owners. We don't judge. But we wanted the cats. Just count."] } as Record<string, Line>,
+  wrong: { ...KITTIES_WRONG, measure: ["gm9", "{answer} owners. We want the cats. Count every one."] } as Record<string, Line>,
 } as const;

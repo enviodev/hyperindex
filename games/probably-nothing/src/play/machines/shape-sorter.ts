@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../../engine/math.ts";
-import { place } from "../../world/assets.ts";
+import { animalShape, RAT_NOSE } from "../../life/bodies.ts";
 import { board, cutOut, PAINT, plain, put, roundedShape, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Grip, Socket } from "../hands.ts";
 import { Jury, JUROR_TALL } from "./jury.ts";
@@ -17,7 +17,7 @@ const IN = FRONT + 0.03 - BLOCK.depth / 2;
 const BEFORE = FRONT + BLOCK.depth / 2 + 0.035;
 /** How wide the frame of the hole is. */
 const FRAME = 0.027;
-const ROUND = 0.235;
+export const ROUND = 0.235;
 const TRIANGLE = 0.225;
 /** Those that were there before anybody came, from the oldest on. The hole is after them. */
 const OLD = [PAINT.teal, PAINT.navy, PAINT.green] as const;
@@ -28,18 +28,15 @@ const HOLE = new THREE.Vector3(cellX(OLD.length), CELL.y, BEFORE);
 const HOMES = { square: new THREE.Vector3(-0.9, BLOCK.side / 2, 0.16), triangle: new THREE.Vector3(-0.47, TRIANGLE / 2, 0.17), round: new THREE.Vector3(0.02, ROUND, 0.16) };
 const JURY = [-0.5, 0.06, HOLE.x].map((x) => new THREE.Vector3(x, BOARD.height, BOARD.z));
 const BULBS = 8;
-const RAT_SCALE = 6.6;
-/** The street rat is nearly black, and here he has to be seen from three metres away. */
-const RAT_LIGHTER = 3.2;
 const LAMP = new THREE.Color("#ffb65a");
 
-export type ShapeId = keyof typeof HOMES;
+type ShapeId = keyof typeof HOMES;
 /** Seconds after a shape has come to the hole. */
 const ROUND_TRIES = { bonk: 0.1, again: 0.42, puzzled: 0.62, up: 0.85, sits: 1.25, rolls: 2.25, over: 2.3 };
 const TRIANGLE_TRIES = { turns: 0.12, turn: 0.24, pokes: 0.98, stuck: 1.1, falls: 1.95, over: 2 };
 /** Long enough for everybody to have heard it, before anything else happens. */
 const SQUARE_GOES = { in: 0.12, light: 0.55, lit: 1.75 };
-const RAT = { comes: 1.35, there: 2.05, pulls: 2.2, letsGo: 3.5, lands: 3.72, leaves: 4.05, gone: 4.75, settled: 4.3 };
+const RAT = { tall: 0.25, comes: 1.35, there: 2.05, pulls: 2.2, letsGo: 3.5, lands: 3.72, leaves: 4.05, gone: 4.75, settled: 4.3 };
 const ALONG = { from: 1.75, stands: HOLE.x + 0.24, out: FRONT + 0.2 };
 /** What he gets hold of: the edge on his side, which stands out a little. */
 const EDGE = new THREE.Vector3(HOLE.x + BLOCK.side / 2 - 0.03, CELL.y - 0.06, IN + BLOCK.depth / 2 + 0.05);
@@ -85,8 +82,6 @@ export class ShapeSorter extends Machine {
   /** Where the light is that runs through the blocks once the new one is in, from 0 to 1. Null: nowhere. */
   light: number | null = null;
   isIn = false;
-  /** Whoever has been tried, in the order they were tried in. */
-  readonly tried: ShapeId[] = [];
   private readonly wall: THREE.Group;
   private readonly old: THREE.Group[];
   private readonly shapes: Record<ShapeId, Shape>;
@@ -115,7 +110,7 @@ export class ShapeSorter extends Machine {
     frame.holes.push(hole(0, 0));
     wall.add("paint", put(cutOut(frame, 0.026, 0.006), HOLE.x, CELL.y, FRONT - 0.004), PAINT.orange, 0.3);
     for (const side of [-1, 1]) wall.add("paint", put(board(0.12, 0.09, 0.34, 0.02), side * 0.74, 0.045, BOARD.z), PAINT.navy, 0.5);
-    const [made, rat, jury, old, ...shapes] = await Promise.all([wall.glue(), place("street_rat", { scale: RAT_SCALE }), Jury.load(JURY, isCalm), Promise.all(OLD.map(square)), square(PAINT.orange), triangle(), roundBlock()]);
+    const [made, rat, jury, old, ...shapes] = await Promise.all([wall.glue(), animalShape("rat"), Jury.load(JURY, isCalm), Promise.all(OLD.map(square)), square(PAINT.orange), triangle(), roundBlock()]);
     return new ShapeSorter(sounds, isCalm, { wall: made, rat, jury, old, square: shapes[0], triangle: shapes[1], round: shapes[2] });
   }
   private constructor(sounds: MachineSounds, isCalm: boolean, { wall, rat, jury, old, ...shapes }: Parts) {
@@ -130,18 +125,12 @@ export class ShapeSorter extends Machine {
     this.shapes = { square: this.shape("square", shapes.square), triangle: this.shape("triangle", shapes.triangle), round: this.shape("round", shapes.round) };
 
     // He is turned round the tip of his nose, which is what holds him.
-    const box = new THREE.Box3().setFromObject(rat);
     this.ratBody = rat;
-    if (!box.isEmpty()) rat.position.set(0, -(box.min.y + box.max.y) / 2, -box.max.z);
+    rat.scale.setScalar(RAT.tall);
+    rat.position.set(0, -RAT_NOSE.y * RAT.tall, -RAT_NOSE.z * RAT.tall);
     this.rat = this.moving(new THREE.Group().add(rat));
     this.rat.visible = false;
     this.rat.rotation.set(0, -Math.PI / 2, 0, "YXZ");
-    rat.traverse((node) => {
-      if (!(node instanceof THREE.Mesh)) return;
-      const material = (node.material as THREE.MeshStandardMaterial).clone();
-      material.color.multiplyScalar(RAT_LIGHTER);
-      node.material = material;
-    });
 
     this.bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.017, 14, 10), new THREE.MeshBasicMaterial(), BULBS);
     const matrix = new THREE.Matrix4();
@@ -192,7 +181,6 @@ export class ShapeSorter extends Machine {
   private try(id: ShapeId): void {
     // Whoever is still trying makes room.
     if (this.trying) this.giveUp(this.trying);
-    this.tried.push(id);
     this.trying = id;
     this.since = 0;
     if (id === "square") this.isIn = true;
@@ -347,7 +335,7 @@ export class ShapeSorter extends Machine {
     if (!rat.visible) return;
     const [inward, outward] = [smoothstep(RAT.comes, RAT.there, since), smoothstep(RAT.leaves, RAT.gone, since)];
     const isRunning = since < RAT.there || since > RAT.leaves;
-    const floor = 0.1;
+    const floor = RAT_NOSE.y * RAT.tall;
     const holds = smoothstep(RAT.there, RAT.pulls, since) * (1 - smoothstep(RAT.letsGo, RAT.lands, since));
     const pulls = smoothstep(RAT.pulls, RAT.pulls + 0.45, since) * (1 - smoothstep(RAT.letsGo, RAT.lands, since));
     const runs = isRunning ? Math.abs(Math.sin(since * 24)) * 0.02 * sway : 0;
@@ -356,7 +344,7 @@ export class ShapeSorter extends Machine {
     // Level with the ground, and then some.
     rat.rotation.x = holds * -1.15 + pulls * (1.2 + Math.sin(since * 13) * 0.12 * sway);
     rat.rotation.z = pulls * Math.sin(since * 11) * 0.2 * sway;
-    this.ratBody.scale.z = RAT_SCALE * (1 + pulls * 0.22);
+    this.ratBody.scale.z = RAT.tall * (1 + pulls * 0.22);
     if (at(RAT.comes + 0.1)) this.sounds.squeak(1.6);
     if (at(RAT.pulls)) this.sounds.creak(1.2);
     if (at(RAT.pulls + 0.7)) this.sounds.squeak(1.9);

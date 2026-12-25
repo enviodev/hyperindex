@@ -3,8 +3,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { FONTS, plateTexture } from "../engine/text.ts";
 import { helpersIn } from "../play/jobs/locks.ts";
-import { isPlugOut } from "../play/jobs/merge.ts";
-import { LAMPS_BACK_AFTER } from "../play/machines/hamster-engine.ts";
+import { isNewEngineOn } from "../play/jobs/merge.ts";
+import { LAMPS_BACK_AFTER } from "../play/machines/magnet-train.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
 import { write } from "../world/screen.ts";
@@ -50,7 +50,7 @@ export class Dials implements SetPiece {
     context.font = `600 38px ${FONTS.sign}`;
     context.fillText("ONE DOLLAR", 0, 96);
     context.font = `500 27px ${FONTS.sign}`;
-    context.fillText("LAST SALE", 0, 136);
+    context.fillText("NOW", 0, 136);
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
     const face = new THREE.MeshStandardMaterial({ map, roughness: 0.55, emissiveMap: map, emissive: "#ffcf92", emissiveIntensity: 0.34 });
@@ -187,7 +187,7 @@ export class Rigs implements SetPiece {
   }
   update(ride: Ride, dt: number): void {
     const { audio, gfx } = ride.services;
-    if (!this.off && isPlugOut(ride.quests)) {
+    if (!this.off && isNewEngineOn(ride.quests)) {
       this.switchOff(ride);
       this.arrange(ride);
     }
@@ -230,7 +230,7 @@ export class Withdrawals implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.suitcases.group);
-    const map = plateTexture([{ text: "WITHDRAWALS ARE", size: 74 }, { text: "PROCESSING", size: 104 }], 720, 250, { background: "#d9f0c8", ink: "#0c2a1c" });
+    const map = plateTexture([{ text: "YOUR MONEY IS", size: 74 }, { text: "ON ITS WAY", size: 104 }], 720, 250, { background: "#d9f0c8", ink: "#0c2a1c" });
     const face = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.45, roughness: 0.4 });
     const box = beam(1.24, 0.46, 0.12);
     for (let hall = 2; hall < ride.tunnel.halls.length; hall += 3) {

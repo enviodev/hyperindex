@@ -87,6 +87,7 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     if (this.hasArrived && !isCurrent && ride.z <= stopAt + 0.1 && !tray.isAway && !this.isLeaving) {
       this.isLeaving = true;
       tray.leave();
+      for (const grip of machine.grips) grip.enabled = false;
     }
     this.shine(dt);
   }

@@ -16,10 +16,14 @@ import { Physics } from "../play/physics.ts";
 import { type Job, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
 import { Slip } from "../play/slip.ts";
+import { littleHall, loadLittleThing, type LittleThing } from "../play/little-things.ts";
 import { loadTemptations } from "../play/temptations/index.ts";
 import type { Temptation } from "../play/temptations/temptation.ts";
 import type { Place, Services } from "../services.ts";
 import { RIDES } from "../together/lamp-list.ts";
+import { holdingIn } from "../toys/holding.ts";
+import { MaskOn } from "../toys/mask-on.ts";
+import type { MaskId } from "../toys/masks.ts";
 import { BARKS, ENVELOPES, STORY, type Line } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
 import { ODD_HELLO } from "../story/odd-lines.ts";
@@ -35,12 +39,19 @@ import { line, type Stretch } from "../world/line.ts";
 import { drive } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { clearScreen, PHOSPHOR_DIM, write } from "../world/screen.ts";
+import { mayTakeAll } from "../world/tag-label.ts";
 import { bayZ, COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
 import type { Ending } from "./endings.ts";
 import { loadEnding } from "./endings.ts";
 import type { SetPiece } from "./set-piece.ts";
 import { loadSetPiece } from "./set-pieces.ts";
+import { DressingUp, mirrorHall } from "./dressing-up.ts";
+import { LyingToy, lyingHall } from "./lying-toys.ts";
 import { OddOne, showTheOddOne } from "./odd-one.ts";
+import { loadRooms, roomHalls } from "./rooms/index.ts";
+import type { Room } from "./rooms/room.ts";
+import { loadSights, sightHalls } from "./sights/index.ts";
+import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
 
 const REACH = 23;
@@ -113,6 +124,8 @@ export interface Trip {
 
 /** The hall in which this can be brought down, if there is one. */
 const temptedIn = (look: string): number | undefined => Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look ? [fork.hall] : []))[0];
+/** Halls with a toy that somebody forgot, or with the mirror. */
+const toyHalls = (look: string): number[] => [lyingHall(look), mirrorHall(look)].filter((hall) => hall !== null);
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
 /** Down the mine and as far as the chapter goes. */
@@ -202,6 +215,20 @@ export class Ride implements Place {
   /** What is better left alone. */
   private temptations: readonly Temptation[] = [];
   private readonly tempted: number | undefined;
+  /** Halls that break the look of the ride, for a joke. */
+  private rooms: readonly Room[] = [];
+  private readonly roomHalls: readonly number[];
+  /** What says which year it is, and nobody stops for. */
+  private sights: readonly Sight[] = [];
+  private readonly sightHalls: readonly number[];
+  /** Something to touch, for a laugh. */
+  private littleThing: LittleThing | null = null;
+  private readonly littleHall: number | null;
+  private lyingToy: LyingToy | null = null;
+  private dressingUp: DressingUp | null = null;
+  private readonly toyHalls: readonly number[];
+  /** What the driver has on, and the duck with them. */
+  private readonly maskOn: MaskOn;
   /** Where the lamp waits while a hand is full, and how far it has got there. */
   private readonly parked = { share: 0, at: new THREE.Vector3() };
 
@@ -214,12 +241,12 @@ export class Ride implements Place {
     const jobs = jobsFor(look).map((make) => make());
     const envelope = look === chapter.id ? ENVELOPES[chapter.id] : undefined;
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
-    if (block) block.targets = [{ kind: "envelope", label: "0xINES to 0xLUCIA  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
+    if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
       Tunnel.load(level.blocks, style, sunnySide(sun)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
-      trip?.ending ?? loadEnding(look, chapter, services.save.data.keepsakes as ChapterId[]),
+      trip?.ending ?? loadEnding(look, chapter),
       Daylight.load(services.gfx, sun),
       services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : [])),
     ]);
@@ -240,11 +267,15 @@ export class Ride implements Place {
     for (const { claims } of jobs) tunnel.claim(...claims);
     const tempted = trip ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
+    if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look)]) tunnel.claim(hall);
+    const little = trip ? null : littleHall(look);
+    if (little !== null) tunnel.claim(little);
+    if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);
     const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir, oddOne }, trip });
     ride.life = await Life.load(ride, style);
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
-    if (!trip) ride.temptations = await loadTemptations(look, ride);
+    if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToy, ride.dressingUp, ride.sights] = await Promise.all([loadTemptations(look, ride), loadRooms(look, ride), loadLittleThing(look, ride), LyingToy.load(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride)]);
     await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
     scene.add(services.cueCard.group);
@@ -264,6 +295,10 @@ export class Ride implements Place {
     this.jobs = jobs;
     this.chapterLook = look;
     this.tempted = trip ? undefined : temptedIn(look);
+    this.roomHalls = trip ? [] : roomHalls(look);
+    this.sightHalls = trip ? [] : sightHalls(look);
+    this.littleHall = trip ? null : littleHall(look);
+    this.toyHalls = trip ? [] : toyHalls(look);
     this.scene = scene;
     this.hands = hands;
     this.damage = damage;
@@ -313,6 +348,7 @@ export class Ride implements Place {
       if (byHand) aboard.souvenir?.comeAboard();
     };
     const { duck } = aboard;
+    this.maskOn = new MaskOn({ holding: holdingIn(services, { scene, eyes: this.camera, wordsFrom: "above" }), worn: services.save.data.worn, duck: duck.object });
     // Before she has sat down there is nobody to help.
     duck.onSeated = () => (this.quests.helper = duck.object);
     if (look !== "genesis") duck.sit();
@@ -338,7 +374,14 @@ export class Ride implements Place {
   /** Whether a job, or something that is better left alone, needs this hall for itself. Everybody else keeps out of it. */
   isClaimed(hall: number): boolean {
     const { claims } = this.setPiece;
-    return hall === this.tempted || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
+    return hall === this.tempted || hall === this.littleHall || this.toyHalls.includes(hall) || this.roomHalls.includes(hall) || this.sightHalls.includes(hall) || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
+  }
+  /** A toy is in the hand, or the wagon stands before the mirror: the hands belong to that. */
+  private get isHolding(): boolean {
+    return this.lyingToy?.isHeld === true || this.dressingUp?.isBefore === true;
+  }
+  wear(id: MaskId): void {
+    this.maskOn.wear(id);
   }
   /** Where the job in hand wants the cart to stand, if it does. */
   private get stopAt(): number | null {
@@ -346,7 +389,7 @@ export class Ride implements Place {
     // Behind it already: somebody has skipped ahead.
     return stopAt === null || this.z < stopAt - 0.5 ? null : stopAt;
   }
-  private get isNarrow(): boolean {
+  get isNarrow(): boolean {
     return this.services.gfx.camera.aspect < 1;
   }
   /** The piece of paper that says what to do. */
@@ -361,6 +404,7 @@ export class Ride implements Place {
   /** Goes straight to the start of a hall. For tests, and for jumping. */
   skipTo(hall: number): void {
     this.hands.letGo();
+    this.lyingToy?.drop();
     this.z = -clamp(hall, 0, this.tunnel.halls.length - 1) * HALL_LENGTH - 0.01;
     while (this.lines[0] && this.lines[0].hall < hall) this.lines.shift();
     this.lastHall = -1;
@@ -379,7 +423,8 @@ export class Ride implements Place {
   }
 
   pause(): void {
-    if (this.braked || this.left || this.setPiece.putBack?.()) return;
+    if (this.braked || this.left || this.lyingToy?.isHeld || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
+    this.dressingUp?.hide(true);
     this.hands.letGo();
     this.services.input.releaseAll();
     this.braked = true;
@@ -406,6 +451,7 @@ export class Ride implements Place {
     this.onDay?.(null);
     this.onDay = null;
     this.braked = false;
+    this.dressingUp?.hide(false);
     this.services.input.onKey = null;
     this.services.input.releaseAll();
     this.services.gfx.renderer.domElement.style.cursor = "";
@@ -465,7 +511,7 @@ export class Ride implements Place {
       if (!save.data.stamps.includes(this.chapter.id)) save.data.stamps.push(this.chapter.id);
       save.write();
       void this.services.talk.say([line]);
-    } else if (record.data.kind === "approval" && record.data.label.startsWith("Approved unlimited")) this.bark("approval");
+    } else if (record.data.kind === "approval" && mayTakeAll(record.data.label)) this.bark("approval");
     else if (record.data.kind === "deploy") this.bark("deploy");
     this.screenIn = 0;
   }
@@ -577,9 +623,12 @@ export class Ride implements Place {
   private drive(dt: number): void {
     const { input, audio, talk } = this.services;
     // With the brake on, the keys are the console's.
-    if (!this.braked && input.justPressed("fast")) this.changeGear(true);
+    if (!this.braked && input.justPressed("fast")) {
+      if (this.dressingUp?.isBefore) this.dressingUp.goOn();
+      else if (!this.isHolding) this.changeGear(true);
+    }
     const isFlat = this.charge < 0.03;
-    const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity);
+    const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
     const { braked, isStanding } = this;
     Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isReaching: this.hands.reaching, brakes: this.brakes.values() }, dt));
     if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
@@ -609,7 +658,9 @@ export class Ride implements Place {
   private blowWhistle(): void {
     this.services.audio.toot();
     this.life.whistle();
-    this.onWhistle?.();
+    for (const room of this.rooms) room.whistle();
+    if (this.onWhistle) this.onWhistle();
+    else this.maskOn.trick();
   }
   private finish(): void {
     if (this.left) return;
@@ -688,9 +739,16 @@ export class Ride implements Place {
     if (this.quests.current) this.aboard.duck.settle();
     this.aboard.duck.update(dt);
     for (const grip of this.talkers) grip.enabled = talk.busy;
-    this.hands.update(dt);
+    if (!this.isHolding) this.hands.update(dt);
     this.quests.update(dt);
     for (const temptation of this.temptations) temptation.update(dt);
+    for (const room of this.rooms) room.update(dt);
+    for (const sight of this.sights) sight.update(dt);
+    this.littleThing?.update(dt);
+    this.lyingToy?.update(dt);
+    this.dressingUp?.update(dt);
+    this.maskOn.isAtMirror = this.dressingUp?.isBefore === true;
+    this.maskOn.update(dt);
     this.looseToys?.update(dt, this.z);
     this.physics.update(dt, this.z);
     this.life.update(dt);
@@ -698,7 +756,7 @@ export class Ride implements Place {
     this.aboard.slip.update(dt, this.quests, this.isNarrow);
     this.aboard.souvenir?.update(dt);
     this.aboard.oddOne?.update(dt, this.isNarrow);
-    this.services.gfx.focus = Math.max(0.3, this.hands.focus ?? ORDINARY_FOCUS);
+    if (!this.isHolding) this.services.gfx.focus = Math.max(0.3, this.hands.focus ?? ORDINARY_FOCUS);
     this.lightTheJob(dt);
     this.readByLight(dt);
     const index = this.hallIndex;
@@ -721,6 +779,15 @@ export class Ride implements Place {
       this.drawScreen();
     }
     if (input.justPressed("pause")) this.pause();
+  }
+
+  /** Right after each picture. */
+  afterPicture(dt: number): void {
+    this.dressingUp?.afterPicture(dt);
+  }
+  /** For whoever plays by himself, and wants no mask. */
+  goOnFromMirror(): void {
+    this.dressingUp?.goOn();
   }
 
   private drawScreen(): void {
@@ -749,11 +816,11 @@ export class Ride implements Place {
     const { run } = this.services.backend;
     if (run) {
       const { progress, spec } = run;
-      write(context, `indexer ${spec.contract.name}`, 34, 252, 24, PHOSPHOR_DIM, 500, width);
-      write(context, progress.status === "realtime" ? "following the head" : progress.status, 34, 284, 24, PHOSPHOR_DIM);
+      write(context, `reading ${spec.contract.name}`, 34, 252, 24, PHOSPHOR_DIM, 500, width);
+      write(context, progress.status === "realtime" ? "and still going" : progress.status, 34, 284, 24, PHOSPHOR_DIM);
       const decimals = spec.measure.kind === "sum" ? spec.measure.decimals : 0;
       write(context, formatAnswer(progress.answer, decimals), 32, 340, 44, undefined, 600, width);
-    } else if (data.baseFee) write(context, `base fee ${data.baseFee < 1 ? data.baseFee : Math.round(data.baseFee).toLocaleString("en-US")} gwei`, 34, 252, 26, PHOSPHOR_DIM);
+    } else if (data.baseFee) write(context, `to get in: ${data.baseFee < 1 ? data.baseFee : Math.round(data.baseFee).toLocaleString("en-US")} gwei`, 34, 252, 26, PHOSPHOR_DIM);
     this.setPiece.screen?.(this, context);
     context.restore();
     screen.commit();
@@ -768,6 +835,12 @@ export class Ride implements Place {
     this.life.dispose();
     this.looseToys?.dispose();
     for (const temptation of this.temptations) temptation.dispose();
+    for (const room of this.rooms) room.dispose();
+    for (const sight of this.sights) sight.dispose();
+    this.littleThing?.dispose();
+    this.lyingToy?.dispose();
+    this.dressingUp?.dispose();
+    this.maskOn.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
     this.aboard.slip.dispose();

@@ -58,6 +58,10 @@ interface PullGrip {
   springsBack: boolean;
   /** Where it goes back to, if that isn't always 0. At 1 it stays down, and is pushed up to be done. */
   rest?(): number;
+  /** It goes round bends, or in a circle: it stays by the pointer, on its way. Let go of, it rolls to where `rest` says, if there is that. */
+  isTrack?: true;
+  /** Seconds it takes to go all the way by itself. With it, a tap is enough. */
+  byItself?: number;
   /** How far it can be pulled now, if something is in its way: it knocks there. */
   most?(): number;
   onMove?(t: number): void;
@@ -65,6 +69,8 @@ interface PullGrip {
 }
 interface PressGrip {
   verb: "press";
+  /** A finger on it may be pointing the lamp: only one that lets go where it came down has pressed it. */
+  needsTap?: true;
   onPress(): void;
 }
 export type Grip = Held & (CarryGrip | PullGrip | PressGrip);
@@ -80,6 +86,12 @@ const CLAIM = 10;
 const NEAR_ENOUGH_PIXELS = 48;
 const MOST_THROW = 9;
 const SNAPS_OVER_AT = 0.7;
+/** The same on a track, where somebody wants to see where they are going. */
+const TRACK_ENDS_AT = 0.88;
+/** How much of a track is looked at on both sides of a handle for where the pointer is, in how many steps. Enough to get round a loop, too little to jump over half a circle. */
+const TRACK_AHEAD = { share: 0.13, steps: 40 };
+/** Whoever cuts a corner and gets this many pixels away has it come after them, along the way that it has to go. */
+const CUTS_CORNER = 45;
 /** Pixels that a pointer moves to pull a handle all the way, however long its path looks, and what is too short to follow. */
 const FULL_PULL_PIXELS = 85;
 const LEAST_PULL_PIXELS = 24;
@@ -146,7 +158,9 @@ const picked = new THREE.Vector3();
 
 const restOf = (grip: Pull): number => grip.rest?.() ?? 0;
 /** Which end of its path a handle is pulled to. */
-const endOf = (grip: Pull): 0 | 1 => (restOf(grip) < 0.5 ? 1 : 0);
+const endOf = (grip: Pull): 0 | 1 => (grip.isTrack || restOf(grip) < 0.5 ? 1 : 0);
+/** How much of its way it goes in a second when nobody holds it. */
+const paceOf = (grip: Pull, usual: number): number => (grip.byItself ? 1 / grip.byItself : usual);
 
 /** In line space: scene graphs are straight, and only shaders bend them. */
 export const socketPoint = ({ on, at }: Socket, into = new THREE.Vector3()) => on.localToWorld(into.copy(at));
@@ -213,7 +227,7 @@ export class Hands {
   /** What the driver leans in to, and for how much longer. */
   private lean: { to: Readable; left: number } | null = null;
   /** A finger that may turn out to be a tap. It holds nothing until then: a drag is the lamp's. */
-  private touch: { on: Carry | Readable; x: number; y: number; seconds: number } | null = null;
+  private touch: { on: Carry | (Held & PressGrip) | Readable; x: number; y: number; seconds: number } | null = null;
   private slowFor = 0;
   private misses = 0;
   private time = 0;
@@ -222,6 +236,8 @@ export class Hands {
   private readonly velocity = new THREE.Vector3();
   /** Where the pointer took hold of a handle, in pixels from the middle of the picture. */
   private readonly dragFrom = new THREE.Vector2();
+  /** And how far beside it that was. */
+  private readonly heldBeside = new THREE.Vector2();
   private hasKnocked = false;
   private depth = 0;
   private restDepth = 0;
@@ -342,7 +358,7 @@ export class Hands {
     if (task.do === "press") this.press(grip);
     else if (task.do === "pull" && grip.verb === "pull") {
       this.stop(grip);
-      this.motions.push({ kind: "pull", grip, goal: 1, rate: 1.2, acts: true, byHelper: true });
+      this.motions.push({ kind: "pull", grip, goal: 1, rate: paceOf(grip, 1.2), acts: true, byHelper: true });
     } else if (task.do === "carry" && grip.verb === "carry") {
       this.stop(grip);
       this.rememberHome(grip);
@@ -392,7 +408,7 @@ export class Hands {
     }
     const reachedFor = this.held ?? this.claimed;
     this.slowFor = reachedFor && !reachedFor.owner ? 1 : Math.max(0, this.slowFor - dt);
-    for (const [grip, state] of this.states) if (grip.verb === "pull" && grip.rest && grip !== this.held && Math.abs(state.t - grip.rest()) > 1e-3 && !this.isMoving(grip)) this.motions.push({ kind: "pull", grip, goal: grip.rest(), rate: 2.2 });
+    for (const [grip, state] of this.states) if (grip.verb === "pull" && grip.rest && grip !== this.held && Math.abs(state.t - grip.rest()) > 1e-3 && !this.isMoving(grip)) this.motions.push({ kind: "pull", grip, goal: grip.rest(), rate: paceOf(grip, 2.2) });
 
     for (const motion of [...this.motions]) if (this.motions.includes(motion) && this.move(motion, dt)) this.motions = this.motions.filter((other) => other !== motion);
     const canHover = !isDown && !(input.byTouch || this.held);
@@ -417,9 +433,9 @@ export class Hands {
     const { finger, byTouch } = this.input;
     const readable = this.pickReadable(grip);
     this.lean = null;
-    if (byTouch && (readable || grip?.owner === "nobody")) {
+    if (byTouch && (readable || grip?.owner === "nobody" || (grip?.verb === "press" && grip.needsTap))) {
       const on = readable ?? grip;
-      this.touch = on && ("at" in on || on.verb === "carry") ? { on, ...finger, seconds: 0 } : null;
+      this.touch = on && ("at" in on || on.verb !== "pull") ? { on, ...finger, seconds: 0 } : null;
     } else if (readable) this.lean = { to: readable, left: LEAN_SECONDS };
     else this.claimed = grip;
   }
@@ -434,7 +450,8 @@ export class Hands {
     this.touch = null;
     if (isDrag) return;
     if ("at" in touch.on) this.lean = { to: touch.on, left: LEAN_SECONDS };
-    else this.tap(touch.on);
+    else if (touch.on.verb === "carry") this.tap(touch.on);
+    else if (this.states.has(touch.on) && touch.on.enabled) this.press(touch.on);
   }
   /** One tug at something on elastic. Anything else is flicked by whoever owns it. */
   private tap(grip: Carry): void {
@@ -527,6 +544,7 @@ export class Hands {
       this.pulledFrom = state.t;
       this.hasKnocked = false;
       this.dragFrom.copy(this.fingerPixels());
+      this.heldBeside.copy(this.dragFrom).sub(this.pixelsAt(grip, state.t));
       this.audio.strike();
       return;
     }
@@ -631,7 +649,9 @@ export class Hands {
     if (grip?.verb === "pull") {
       const { t } = this.states.get(grip)!;
       const back = grip.springsBack ? restOf(grip) : t;
-      if (this.heldFor < TAP.seconds && Math.abs(t - this.pulledFrom) < HINT_OF_A_PULL) this.motions.push({ kind: "pull", grip, goal: clamp(this.pulledFrom + (endOf(grip) ? 1 : -1) * HINT_OF_A_PULL, 0, 1), rate: 3, then: back });
+      const isTap = this.heldFor < TAP.seconds && Math.abs(t - this.pulledFrom) < HINT_OF_A_PULL;
+      if (isTap && grip.byItself) this.motions.push({ kind: "pull", grip, goal: endOf(grip), rate: paceOf(grip, 1), acts: true });
+      else if (isTap) this.motions.push({ kind: "pull", grip, goal: clamp(this.pulledFrom + (endOf(grip) ? 1 : -1) * HINT_OF_A_PULL, 0, 1), rate: 3, then: back });
       else if (grip.springsBack) this.motions.push({ kind: "pull", grip, goal: back, rate: 4 });
       return;
     }
@@ -700,8 +720,33 @@ export class Hands {
   pointerAt(t: number): { x: number; y: number } {
     const { held, input, dragFrom } = this;
     if (held?.verb !== "pull") return input.finger;
+    if (held.isTrack) {
+      const { x, y } = this.pixelsAt(held, t).add(this.heldBeside);
+      return { x: (x * 2) / input.size.width, y: (y * 2) / input.size.height };
+    }
     const { x, y } = this.pullPixels(held).multiplyScalar(t - this.pulledFrom).add(dragFrom);
     return { x: (x * 2) / input.size.width, y: (y * 2) / input.size.height };
+  }
+  /** Where a handle is on the picture when it is `t` of the way, in pixels from the middle. */
+  private pixelsAt(grip: Pull, t: number): THREE.Vector2 {
+    const { width, height } = this.input.size;
+    const { x, y } = line.toWorld(grip.on.localToWorld(grip.path(t).clone())).project(this.camera);
+    return new THREE.Vector2((x * width) / 2, (y * height) / 2);
+  }
+  /** The place on a track that is nearest to the pointer, not far from where the handle is. */
+  private nearestOnTrack(grip: Pull, t: number, dt: number): number {
+    const pointer = this.fingerPixels().sub(this.heldBeside);
+    const { share, steps } = TRACK_AHEAD;
+    let [best, least] = [t, this.pixelsAt(grip, t).distanceTo(pointer)];
+    for (let i = -steps; i <= steps; i++) {
+      const at = clamp(t + (i / steps) * share, 0, 1);
+      const distance = this.pixelsAt(grip, at).distanceTo(pointer);
+      if (distance < least) [best, least] = [at, distance];
+    }
+    if (least < CUTS_CORNER) return best;
+    const all = Array.from({ length: 101 }, (_, i) => ({ at: i / 100, off: this.pixelsAt(grip, i / 100).distanceTo(pointer) }));
+    const wanted = all.reduce((nearest, place) => (place.off < nearest.off ? place : nearest));
+    return wanted.off < least * 0.6 ? t + Math.sign(wanted.at - t) * dt * paceOf(grip, 0.5) * 1.5 : best;
   }
   /** Follows the pointer along the way the handle goes, and only that: what is dragged roughly along it counts. */
   private drag(grip: Pull, dt: number): void {
@@ -713,7 +758,7 @@ export class Hands {
     const length = moved.length();
     const straightness = length > 0 ? moved.dot(way) / (length * way.length()) : 0;
     const wanted = this.pulledFrom + (length / way.length()) * clamp(straightness / ROUGHLY_ALONG, -1, 1);
-    const goal = clamp(wanted, 0, Math.max(most, this.pulledFrom));
+    const goal = grip.isTrack ? this.nearestOnTrack(grip, state.t, dt) : clamp(wanted, 0, Math.max(most, this.pulledFrom));
     if (wanted > most && most < 1 && !this.hasKnocked && state.t > most - 0.02) {
       this.hasKnocked = true;
       this.audio.denied();
@@ -722,9 +767,9 @@ export class Hands {
     this.setPull(grip, before + clamp(goal - before, -dt * 6, dt * 6));
     if (Math.abs(state.t - before) > 0.002) this.untouchedFor = 0;
     const end = endOf(grip);
-    if (Math.abs(end - state.t) > 1 - SNAPS_OVER_AT) return;
+    if (Math.abs(end - state.t) > 1 - (grip.isTrack ? TRACK_ENDS_AT : SNAPS_OVER_AT)) return;
     this.held = null;
-    this.motions.push({ kind: "pull", grip, goal: end, rate: 6, acts: true });
+    this.motions.push({ kind: "pull", grip, goal: end, rate: grip.isTrack ? paceOf(grip, 6) : 6, acts: true });
   }
   private setPull(grip: Pull, t: number): void {
     const state = this.states.get(grip)!;

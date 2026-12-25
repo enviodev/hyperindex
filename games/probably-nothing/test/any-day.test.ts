@@ -100,8 +100,8 @@ test("GM-9 says what day it was, the rarest thing about it, and goodbye", () => 
   expect(said).toEqual([
     { hall: 0, lines: [DAY_LINES.arrives[turn % 2], DAY_LINES.holidays["12-25"]![0]] },
     { hall: 2, lines: [DAY_LINES.facts.firstKitty[0]] },
-    { hall: 4, lines: [DAY_LINES.facts.steady[turn % 5]] },
-    { hall: 6, lines: [DAY_LINES.leaves[turn % 3]] },
+    { hall: 4, lines: [DAY_LINES.facts.steady[turn % 2]] },
+    { hall: 6, lines: [DAY_LINES.leaves[0]] },
   ]);
 });
 
@@ -126,7 +126,7 @@ test("the first day of all opens in the afternoon, and somebody new is taught th
   const lesson = DAY_LINES.lost[0]!;
   expect([saidOn("2015-07-30", []).map(({ lines }) => lines[0]), saidOn("2018-03-07", ["steady", "cheap"], { miss: "tooLate", lesson }).slice(0, -1)]).toEqual([
     [firstOfAll.arrives[0], changes["2015-07-30"]![0], expect.anything(), firstOfAll.leaves[0]],
-    [{ hall: 0, lines: [instead.tooLate[0], lesson] }, { hall: 3, lines: [DAY_LINES.facts.cheap[daysSince("2018-03-07") % 2]] }],
+    [{ hall: 0, lines: [instead.tooLate[0], lesson] }, { hall: 3, lines: [DAY_LINES.facts.cheap[0]] }],
   ]);
 });
 
@@ -149,7 +149,7 @@ test("a day can be pressed or typed, and one that isn't there is refused in word
   const problems = ["12052021", "3/5/2021", "31022021", "29072015", "24122026"].map(type);
   expect({ chosen, problems }).toEqual({
     chosen: ["2015-07-30", "2021-05-12", "2021-05-03"],
-    problems: ["", "", "The calendar hasn't got that one.", "The railway opened on 30 July 2015. Before that it's just a hill.", "That one hasn't been put on tape yet."],
+    problems: ["", "", "The calendar hasn't got that one.", "The railway opened on 30 July 2015. Before that it's just a hill.", "That day isn't here yet."],
   });
 });
 

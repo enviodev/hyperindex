@@ -1,10 +1,12 @@
 import "./desktop.css";
-import { countOf, DESKTOP, ENTRANCES, PAPERS, type PaperId, SLOW, type Step, STEP_WORDS, STEPS } from "../story/desktop-words.ts";
+import { isStill, keepSettings, setStill, settingsHere } from "../settings.ts";
+import { countOf, DESKTOP, SETTINGS, SLOW, type Step, STEP_WORDS, STEPS } from "../story/desktop-words.ts";
 import { type Corners, transformOnto } from "./corners.ts";
 import { type Drawing, grain, Hand, INK } from "./hand.ts";
 import { type Layout, layoutOf, makerSpot, seatOf, type Spot } from "./layout.ts";
-import { CARGO, dotsPerPixel, type OnShow, paint } from "./picture.ts";
-import { ICONS, letterBlock } from "./things.ts";
+import { type Page, settingsPage, startAgainPage } from "./pages.ts";
+import { CARGO, dotsPerPixel, lettersOf, type OnShow, paint, paintPage } from "./picture.ts";
+import { letterBlock } from "./things.ts";
 
 /** Milliseconds that a block is in the air. The next may set off a little later than the one before. */
 const FLIGHT = 400;
@@ -15,7 +17,6 @@ const READABLE = 900;
 const SETTLES = 160;
 const FADES = 600;
 
-const isStill = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const wait = (milliseconds: number) => new Promise<void>((done) => setTimeout(done, milliseconds));
 
 function element<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, properties: Partial<HTMLElementTagNameMap[Tag]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[Tag] {
@@ -23,7 +24,10 @@ function element<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, properties: 
   made.append(...children);
   return made;
 }
-const put = (made: HTMLElement, { x, y, width, height }: Spot) => Object.assign(made.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+const put = <T extends HTMLElement>(made: T, { x, y, width, height }: Spot): T => {
+  Object.assign(made.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });
+  return made;
+};
 const named = <T extends HTMLElement>(made: T, label: string): T => {
   made.setAttribute("aria-label", label);
   return made;
@@ -45,20 +49,23 @@ export class Desktop {
   /** Runs inside the press itself, because only there may sound be switched on. */
   onStart: () => void = () => {};
   onLanding: (index: number) => void = () => {};
+  /** They have asked for all the rides from the beginning. */
+  isFromTheStart = false;
   private readonly onShow: OnShow;
   private readonly picture = element("canvas");
   private readonly sink = element("span", { className: "sink" });
   private readonly start = element("button", { type: "button", className: "start" }, element("span", { className: "breath" }, this.sink));
   private readonly status = element("p", { className: "status" });
   private readonly about = element("p", { className: "unseen" });
-  private readonly icons = named(element("nav"), "On this computer");
+  private readonly again = element("button", { type: "button", textContent: DESKTOP.fromTheStart, className: "drawn", onclick: () => this.show("startAgain") });
+  private readonly settings = element("button", { type: "button", textContent: DESKTOP.settings, className: "drawn", onclick: () => this.show("settings") });
   private readonly maker = named(element("a", { href: "https://envio.dev", target: "_blank", rel: "noopener" }), DESKTOP.maker);
-  private readonly system: HTMLButtonElement;
   private layout!: Layout;
   private blocks: Block[] = [];
   private arrived = 0;
   private flights = Promise.resolve();
-  private paper: { id: PaperId; sheet: HTMLElement; next: () => void } | null = null;
+  private page: { which: PageName; sheet: HTMLElement } | null = null;
+  private chosen = settingsHere();
   private patience: ReturnType<typeof setTimeout>[] = [];
   private saying: ReturnType<typeof setTimeout> | undefined;
   private saidAt = 0;
@@ -69,14 +76,10 @@ export class Desktop {
   constructor(onShow: OnShow) {
     this.onShow = onShow;
     this.status.setAttribute("role", "status");
-    this.system = this.icon("system");
     this.start.onclick = () => this.press();
-    this.element.append(this.picture, element("h1", { className: "unseen", textContent: DESKTOP.title.join(" ") }), this.about, this.start, this.status, this.icons, this.maker, this.system);
-    this.element.addEventListener("pointerdown", ({ target }) => {
-      if (!(target as Element).closest(".paper, .icon")) this.putAway();
-    });
+    this.element.append(this.picture, element("h1", { className: "unseen", textContent: DESKTOP.title.join(" ") }), this.about, this.start, this.again, this.status, this.maker, this.settings);
     this.element.addEventListener("keydown", ({ key }) => {
-      if (key === "Escape") this.putAway();
+      if (key === "Escape") this.page?.sheet.querySelector<HTMLButtonElement>("button:last-of-type")!.click();
     });
   }
   async open(): Promise<void> {
@@ -98,29 +101,21 @@ export class Desktop {
     this.arrange();
   }
 
-  private icon(id: PaperId): HTMLButtonElement {
-    const button = named(element("button", { type: "button", className: "icon" }), PAPERS[id].name);
-    button.onclick = () => this.unfold(id, button);
-    return button;
-  }
   private readonly arrange = (): void => {
     const { onShow } = this;
-    const letters = (onShow.entrance && ENTRANCES[onShow.entrance].start) ?? DESKTOP.start;
-    const layout = (this.layout = layoutOf(innerWidth, innerHeight, onShow.entrance !== null));
-    this.putAway();
+    const letters = lettersOf(onShow);
+    const layout = (this.layout = layoutOf(innerWidth, innerHeight, { hasObject: onShow.entrance !== null, isBack: onShow.isBack }));
+    if (this.page) this.show(this.page.which);
     paint(this.picture, layout, onShow, false);
     if (this.last) paint(this.last, layout, onShow, true);
     this.about.textContent = onShow.about;
     named(this.start, `${letters} ${onShow.about}`);
     put(this.start, layout.start);
     Object.assign(this.status.style, { top: `${layout.status}px`, fontSize: `${layout.small}px` });
-    put(this.system, { x: 4, y: 0, width: 130, height: layout.tape });
+    put(this.settings, layout.settings);
+    this.again.hidden = layout.again === null || this.start.disabled;
+    if (layout.again) put(this.again, layout.again);
     put(this.maker, makerSpot(layout));
-    this.icons.replaceChildren(...layout.icons.map((spot) => {
-      const button = this.icon(spot.id);
-      put(button, spot);
-      return button;
-    }));
     this.blocks = CARGO.map(([letter, color], i) => {
       const near = sprite(layout.block, letterBlock(letters[i]!, INK.red), i);
       const far = sprite(layout.block, letterBlock(letter, color), i + 9);
@@ -139,7 +134,8 @@ export class Desktop {
 
   private press(): void {
     if (this.start.disabled) return;
-    this.start.disabled = true;
+    this.start.disabled = this.settings.disabled = true;
+    this.again.hidden = true;
     this.putAway();
     this.onStart();
     this.say(STEPS[0], true);
@@ -198,11 +194,11 @@ export class Desktop {
     if (!isStill()) await wait(FLIGHT);
     const { lastPicture } = this;
     this.element.append(lastPicture);
-    this.status.replaceChildren(DESKTOP.stepBack.join(" "));
+    this.status.replaceChildren(DESKTOP.ready);
     this.status.className = "unseen";
     await lastPicture.animate({ opacity: [0, 1] }, isStill() ? 0 : SETTLES).finished;
     removeEventListener("resize", this.arrange);
-    for (const other of [this.picture, this.start, this.icons, this.maker, this.system]) other.remove();
+    for (const other of [this.picture, this.start, this.again, this.maker, this.settings]) other.remove();
   }
   /** Hangs the last picture in the room, with its corners there, in the pixels of the window. */
   hangOn(corners: Corners, opacity: number): void {
@@ -224,8 +220,8 @@ export class Desktop {
     this.stopTalking();
     this.arrived = 0;
     this.flights = Promise.resolve();
+    this.start.disabled = this.settings.disabled = false;
     this.arrange();
-    this.start.disabled = false;
     this.status.textContent = DESKTOP.failed;
     this.focus();
   }
@@ -239,36 +235,52 @@ export class Desktop {
     this.slowly = null;
   }
 
-  // ---- The papers ----
+  // ---- The pages ----
 
-  private unfold(id: PaperId, from: HTMLElement): void {
-    if (this.paper?.id === id) return this.paper.next();
+  private show(which: PageName): void {
+    const pressed = this.page ? [...this.page.sheet.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
     this.putAway();
-    const { name, says, again } = PAPERS[id];
-    const { isTall, width, tape, about, start, train, small, block } = this.layout;
-    const room = start.x - 20;
-    let turn = 0;
-    const text = element("p", { textContent: says[0] });
-    text.setAttribute("aria-live", "polite");
-    const next = () => (text.textContent = says[Math.min(++turn, says.length - 1)]!);
-    const close = element("button", { type: "button", textContent: DESKTOP.close, onclick: () => (this.putAway(), from.focus()) });
-    const buttons = element("div", {}, ...(again ? [element("button", { type: "button", textContent: again, onclick: next })] : []), close);
-    const isNarrow = !isTall && room < 290;
-    const sheet = named(element("section", { className: isNarrow ? "paper is-narrow" : "paper" }, element("h2", { textContent: name }), sprite(isTall ? 84 : isNarrow ? 58 : Math.max(64, Math.min(110, block)), ICONS[id], 5), text, buttons), name);
+    const size = { width: innerWidth, height: innerHeight };
+    const goBack = () => {
+      this.putAway();
+      (which === "settings" ? this.settings : this.again).focus({ preventScroll: true });
+    };
+    const page: Page =
+      which === "settings"
+        ? settingsPage(size, this.chosen, (change) => {
+            Object.assign(this.chosen, change);
+            keepSettings(change);
+            setStill(this.chosen.isStill);
+            this.show(which);
+          }, [{ text: SETTINGS.back, press: goBack }])
+        : startAgainPage(size, () => {
+            this.putAway();
+            this.isFromTheStart = true;
+            this.press();
+          }, goBack);
+    const dots = dotsPerPixel();
+    const drawing = element("canvas", { width: Math.round(size.width * dots), height: Math.round(size.height * dots) });
+    const context = drawing.getContext("2d")!;
+    context.scale(dots, dots);
+    paintPage(context, size, page, dots);
+    const buttons = page.presses.map((press) => {
+      const button = put(element("button", { type: "button", onclick: press.press }), press);
+      if (press.isOn !== undefined) button.setAttribute("aria-pressed", String(press.isOn));
+      return named(button, press.name);
+    });
+    const sheet = named(element("section", { className: "page" }, drawing, ...page.words.filter(({ align }) => align === "center").map(({ text }) => element("p", { className: "unseen", textContent: text })), ...buttons), page.title);
     sheet.setAttribute("role", "dialog");
-    // Never over the button, and never over the train that shows how far it is.
-    if (isTall) Object.assign(sheet.style, { left: "12px", right: "12px", top: `${tape + 8}px`, minHeight: `${Math.min(about + small * 1.7, start.y - 12) - tape - 8}px` });
-    else Object.assign(sheet.style, { [from.offsetLeft < width / 2 ? "left" : "right"]: "10px", width: `${Math.min(room, 400)}px`, top: `${tape + 8}px`, maxHeight: `${train.y - tape - 14}px` });
-    sheet.style.fontSize = `${Math.max(18, Math.min(24, small * 0.95))}px`;
+    sheet.setAttribute("aria-modal", "true");
     this.element.append(sheet);
-    this.paper = { id, sheet, next };
-    close.focus({ preventScroll: true });
+    this.page = { which, sheet };
+    (buttons[pressed] ?? buttons.at(-1)!).focus({ preventScroll: true });
   }
   private putAway(): void {
-    this.paper?.sheet.remove();
-    this.paper = null;
+    this.page?.sheet.remove();
+    this.page = null;
   }
 }
+type PageName = "settings" | "startAgain";
 
 function sprite(size: number, draw: Drawing, seed: number): HTMLCanvasElement {
   const dots = dotsPerPixel();

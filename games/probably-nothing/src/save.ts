@@ -1,12 +1,14 @@
 import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
-import type { Quality } from "./engine/gfx.ts";
 import { isNoticed, type Noticed } from "./story/quorum-has-read-you.ts";
+import { SETTING_LOOKS_RIGHT, type Settings, USUAL } from "./settings.ts";
 import { SAVE_KEY as KEY } from "./together/last-time.ts";
 import { RIDES } from "./together/lamp-list.ts";
 import { GOES } from "./together/todays-question.ts";
+import type { MaskId } from "./toys/masks.ts";
+import { MASK_IDS } from "./toys/where.ts";
 
-export interface SaveData {
+export interface SaveData extends Settings {
   /** Chapters ridden to the end, in order. */
   completed: string[];
   /** Chapters whose question has the right indexer on it. */
@@ -18,12 +20,6 @@ export interface SaveData {
   indexers: number;
   eventsIndexed: number;
   finished: boolean;
-  music: number;
-  effects: number;
-  voices: number;
-  /** What is said comes up on a card as well. */
-  cueCard: boolean;
-  quality: Quality | null;
   /** Metres from a socket that count as in it. */
   catchRadius: number;
   /** Jobs in which the player did something themselves. */
@@ -46,13 +42,18 @@ export interface SaveData {
   box: { day: string; tries: number[] } | null;
   /** What Quorum reads out in the dark. It is never sent anywhere, and is gone once the player has torn it up. */
   noticed: Noticed | null;
+  /** What lay about and was kept, in that order. */
+  toys: string[];
+  /** The mask that is on, or null for whoever hasn't been at the mirror. */
+  worn: MaskId | null;
 }
 
 const EMPTY: SaveData = {
+  ...USUAL,
   completed: [], answered: [], heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
-  finished: false, music: 0.7, effects: 0.8, voices: 0.9, cueCard: true, quality: null,
-  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, boxes: [], box: null, noticed: null,
+  finished: false,
+  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, boxes: [], box: null, noticed: null, toys: [], worn: null,
 };
 
 /** Said once, however often somebody starts again. "first-card" is in older saves. */
@@ -66,9 +67,10 @@ const isWayBack = (value: unknown): value is WayBack => {
 };
 /** What a field has to look like, where it is more than being of the same kind as in an empty save. */
 const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
-  quality: (value) => value === null || value === "low" || value === "medium" || value === "high",
+  ...SETTING_LOOKS_RIGHT,
   box: (value) => value === null || isBox(value),
   noticed: (value) => value === null || isNoticed(value),
+  worn: (value) => value === null || (MASK_IDS as readonly unknown[]).includes(value),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
 };
 const isBox = (value: unknown): boolean => {
@@ -129,17 +131,6 @@ export class Save {
     }
     Object.assign(data, understood(next));
     this.known = structuredClone(data);
-  }
-  /** Forgets the story and keeps the settings. */
-  reset(): void {
-    const { music, effects, voices, cueCard, quality } = this.data;
-    Object.assign(this.data, structuredClone(EMPTY), { music, effects, voices, cueCard, quality });
-    try {
-      localStorage.removeItem(KEY);
-    } catch {
-      // As above.
-    }
-    this.write();
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf and their settings stay. */
   startAgain(): void {

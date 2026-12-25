@@ -9,12 +9,16 @@ const SLOTS = 128;
 /** What keeps the darkest corner of a ride plum and warm. It is no more than that, or a hall looks like paper and the sun has nothing left to do. */
 export const cornerLight = (): THREE.HemisphereLight => new THREE.HemisphereLight("#d8ccff", "#e8b088", 0.28);
 
-/** The lamps in the first row, the fairy lights in the second. */
-const levels = new Float32Array(SLOTS * 4 * 2);
-const texture = new THREE.DataTexture(levels, SLOTS, 2, THREE.RGBAFormat, THREE.FloatType);
+/** The lamps in the first row, the fairy lights in the second, and in the third the paint of a hall that has one. */
+const ROWS = 3;
+const levels = new Float32Array(SLOTS * 4 * ROWS);
+const texture = new THREE.DataTexture(levels, SLOTS, ROWS, THREE.RGBAFormat, THREE.FloatType);
 texture.needsUpdate = true;
 /** Turned off outside the mine. */
 const uHallsOn = { value: 0 };
+/** Only a ride with a painted hall in sight pays for looking its paint up. */
+const uPaintOn = { value: 0 };
+const painted = new Set<number>();
 
 function setLevel(row: number, hall: number, color: THREE.Color, level: number): void {
   const at = (row * SLOTS + (((hall % SLOTS) + SLOTS) % SLOTS)) * 4;
@@ -34,8 +38,18 @@ export const hallLamps = {
   setFairyLights(hall: number, color: THREE.Color, level: number): void {
     setLevel(1, hall, color, level);
   },
+  /** Everything in this hall is this colour, from 0 for not at all to 1. Light things stay lighter than dark ones. */
+  setPaint(hall: number, color: THREE.Color, amount: number): void {
+    if (amount > 0) painted.add(hall);
+    else if (!painted.delete(hall)) return;
+    uPaintOn.value = painted.size > 0 ? 1 : 0;
+    levels.set([color.r, color.g, color.b, amount], (2 * SLOTS + (hall % SLOTS)) * 4);
+    texture.needsUpdate = true;
+  },
   clear(): void {
     levels.fill(0);
+    painted.clear();
+    uPaintOn.value = 0;
     texture.needsUpdate = true;
   },
   set on(value: boolean) {
@@ -54,6 +68,7 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms["uHalls"] = { value: texture };
     shader.uniforms["uHallsOn"] = uHallsOn;
+    shader.uniforms["uPaintOn"] = uPaintOn;
     Object.assign(shader.uniforms, bounceUniforms, lineUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vHallPosition;")
@@ -67,7 +82,18 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
         vHallPosition = (modelMatrix * hallPosition).xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;${BOUNCE_DECLARATIONS}`)
+      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;\nuniform float uPaintOn;${BOUNCE_DECLARATIONS}`)
+      .replace(
+        "#include <lights_physical_fragment>",
+        /* glsl */ `#ifndef KEEPS_ITS_COLORS
+        if (uPaintOn > 0.5) {
+          vec4 hallPaint = texelFetch(uHalls, ivec2(int(mod(floor(-vHallPosition.z / ${HALL_LENGTH.toFixed(1)}), ${SLOTS}.0)), 2), 0);
+          float tone = sqrt(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, hallPaint.rgb * mix(0.15, 1.5, tone), hallPaint.a);
+        }
+        #endif
+        #include <lights_physical_fragment>`,
+      )
       .replace(
         "#include <lights_fragment_begin>",
         /* glsl */ `#include <lights_fragment_begin>
@@ -110,4 +136,19 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
       );
   };
   material.customProgramCacheKey = () => "lit-by-halls";
+}
+
+const ownCopies = new WeakMap<THREE.Material, THREE.Material>();
+/** The copy of a material for what no paint gets on, whatever becomes of the hall it is in. */
+export function keepsItsColors<T extends THREE.Material>(material: T): T {
+  let copy = ownCopies.get(material);
+  if (!copy) {
+    copy = material.clone();
+    copy.defines = { ...material.defines, KEEPS_ITS_COLORS: "" };
+    // Three leaves these behind when it copies.
+    copy.onBeforeCompile = material.onBeforeCompile;
+    if (Object.hasOwn(material, "customProgramCacheKey")) copy.customProgramCacheKey = material.customProgramCacheKey;
+    ownCopies.set(material, copy);
+  }
+  return copy as T;
 }

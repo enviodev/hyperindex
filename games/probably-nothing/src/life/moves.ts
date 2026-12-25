@@ -85,7 +85,8 @@ const REST = atRest();
 
 const wave = (time: number, hertz: number) => Math.sin(time * hertz * Math.PI * 2);
 /** Up quickly, a while there, and down again. */
-const held = (time: number, seconds: number, ease = 0.22) => smoothstep(0, ease, time) * (1 - smoothstep(seconds - ease, seconds, time));
+/** Up, and down again before it ends, if it ever does. */
+const held = (time: number, seconds: number, ease = 0.22) => smoothstep(0, ease, time) * (seconds === Infinity ? 1 : 1 - smoothstep(seconds - ease, seconds, time));
 const hop = (time: number, height = HOP_HEIGHT) => Math.abs(Math.sin(time * HOPS_A_SECOND * Math.PI)) * height;
 
 /** Long while it is off the floor, and flat for a moment when it lands. That is all the weight a wooden toy has. */
@@ -115,12 +116,12 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
   },
   // Nobody has legs: it sinks into the carpet a little, and leans on the wall.
   sit: (time, _, pose) => {
-    pose.up = -0.2;
+    pose.up = -0.14;
     pose.tilt = -0.2;
     pose.nod = 0.12 + wave(time, 0.16) * 0.03;
   },
   sleep: (time, _, pose) => {
-    pose.up = -0.2;
+    pose.up = -0.14;
     pose.tilt = -0.16;
     pose.lean = 0.14 + wave(time, 0.2) * 0.025;
     pose.nod = 0.5 + wave(time, 0.2) * 0.05;
@@ -151,7 +152,7 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
     pose.turn = -0.75 + swing * 1.35;
     pose.tilt = dig * 0.3 - flick * 0.14;
     pose.propTilt = dig * 0.42 - swing * 0.35 - flick * 0.7;
-    pose.propUp = swing * 0.24 - dig * 0.08;
+    pose.propUp = swing * 0.24 + dig * 0.22;
     pose.up = flick * 0.06;
     pose.nod = dig * 0.2;
   },
@@ -164,15 +165,15 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
   },
   hug: (time, _, pose) => {
     const tight = smoothstep(0, 0.25, time);
-    pose.propUp = -0.5 * tight;
-    pose.propOut = 0.36 * tight;
+    pose.propUp = -0.76 * tight;
+    pose.propOut = 0.5 * tight;
     pose.tilt = -0.1 * tight;
     pose.nod = 0.1;
     pose.attention = 1;
   },
   hide: (time, _, pose) => {
     const away = smoothstep(0.1, 0.45, time);
-    pose.propOut = -0.62 * away;
+    pose.propOut = -0.74 * away;
     pose.propUp = -0.12 * away;
     pose.lean = 0.08 * away;
     pose.tip = 0.2 * away;
