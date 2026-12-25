@@ -13,11 +13,11 @@ ${LINE_GLSL}
 uniform highp sampler2DShadow uSunShadow;
 uniform mat4 uSunMatrix;
 uniform float uHasSunShadow;
-/** Whether the sun gets to a place in the world, whatever the hole it came through looks like. */
+/** Whether the sun gets past what stands between a hole and a place in the world. Walls aren't in it: a beam already has the shape of its hole. */
 float sunReaches(vec3 world) {
   if (uHasSunShadow < 0.5) return 1.0;
   vec3 at = (uSunMatrix * vec4(world, 1.0)).xyz;
-  if (any(greaterThan(abs(at - 0.5), vec3(0.5)))) return 0.0;
+  if (any(greaterThan(abs(at - 0.5), vec3(0.5)))) return 1.0;
   return texture(uSunShadow, vec3(at.xy, at.z - 0.0012));
 }
 /** A hole is in a wall, in the roof where its \`side\` is 0, or straight ahead where it is 2. This is how far something goes through it. */
@@ -31,7 +31,7 @@ float behindHole(vec2 from, vec2 halfSize, float along) {
   vec2 inside = 1.0 - smoothstep(1.0 - soft, 1.0 + soft * 0.6, abs(from));
   return inside.x * inside.y * step(0.0, along);
 }
-/** Leaves in the way, for when nothing has a shadow. */
+/** Leaves in the way. */
 float betweenLeaves(sampler3D noise, vec2 from, vec4 hole) {
   return 0.25 + 0.75 * smoothstep(0.36, 0.56, texture(noise, vec3(from * 0.32 + hole.z * 0.37, hole.y * 0.3)).r);
 }
@@ -310,37 +310,23 @@ void main() {
   for (int i = 0; i < STEPS; i++) {
     float t = enters + (float(i) + jitter) * step2;
     vec3 here = low + by * t;
-    #ifdef SEES_SHADOWS
-      float light = behindHole(here.xy, vSize.xy, here.z);
-    #else
-      // Nothing here knows the shape of the hole, so it has no corners and hardly an edge.
-      vec2 off = here.xy * here.xy;
-      float light = (1.0 - smoothstep(0.3, 1.1, dot(off, off))) * step(0.0, here.z);
-    #endif
+    // No corners and hardly an edge: a shaft is air, and a slab of it looks like glass.
+    vec2 off = here.xy * here.xy;
+    float light = (1.0 - smoothstep(0.3, 1.1, dot(off, off))) * step(0.0, here.z);
     if (light < 0.004) continue;
     // Smoke of dust, drifting. Brightest where it comes in.
     light *= 0.5 + 1.1 * smoothstep(0.2, 0.9, texture(uNoise, (vOnLine + way * t) * vec3(0.11, 0.16, 0.09) + vec3(uTime * 0.006, -uTime * 0.005, 0.0)).r);
     // A quilt sags, so a hole in it has no edge to start from. And what is outside can be seen better this way.
     light *= side == 0.0 ? smoothstep(0.0, 0.7, here.z) : mix(0.5, 1.0, smoothstep(0.0, 1.2, here.z));
     light *= mix(1.0, 0.42, smoothstep(0.0, vHole.w, here.z)) * smoothstep(0.4 * uNear, 4.6 * uNear, fromEye + t);
-    #ifdef SEES_SHADOWS
-      // In a room there are too few holes for the leaves before them to part the light.
-      if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t) * mix(1.25 * betweenLeaves(uNoise, here.xy, vHole), 1.0, uNear);
-    #else
-      if (vSize.w > 0.5) light *= mix(1.0, betweenLeaves(uNoise, here.xy, vHole), smoothstep(0.2, 1.4, here.z));
-    #endif
+    if (vSize.w > 0.5) light *= sunReaches(vWorld + wayInWorld * t) * mix(1.0, betweenLeaves(uNoise, here.xy, vHole), smoothstep(0.2, 1.4, here.z));
     sum += light;
   }
   // Dust throws light on, more than back.
   float towards = max(0.0, dot(way, -vWay));
   float thrown = 0.45 + 0.75 * towards * towards + 1.1 * pow(towards, 8.0);
   // The sun is what it lands on. What it does to the air always costs contrast, so there is just enough to see its way.
-  #ifdef SEES_SHADOWS
-    const float DUSTY = 0.033;
-  #else
-    // With nothing to cut pieces out of it a shaft is much more of a slab.
-    const float DUSTY = 0.026;
-  #endif
+  const float DUSTY = 0.026;
   vec3 seen = vLight * sum * step2 * thrown * uHaze * DUSTY * exp(-fromEye * 0.028);
   #ifdef EYE_INSIDE
     // It is drawn over the wagon, too, which is before most of it.
@@ -374,11 +360,13 @@ void main() {
   gl_Position = projectionMatrix * viewMatrix * vec4(vMiddle + lineTurned(turn, local), 1.0);
 }
 `;
-/** Lights what has been drawn already, from its paint. Where the sun has a shadow map it is there by itself, and this is only what has come past the wood around the hole. */
+/** Lights what has been drawn already, from its paint. This is all of the sun there is, so none of it can get in where there isn't a hole. */
 export const SUNLIGHT_FRAGMENT = /* glsl */ `
 precision highp sampler3D;
 ${DRAWN}${LIGHT_IN_THE_AIR}${SUNLIT_PAINT}
 uniform vec3 uSunlight;
+/** Metres from a surface that its shadow is looked up at, or it would shade itself. */
+uniform float uOffSurface;
 uniform sampler3D uNoise;
 flat varying vec4 vHole, vSize, vBack;
 flat varying vec3 vWay, vMiddle, vToSun;
@@ -388,6 +376,18 @@ float betweenBars(float x, float count, float halfSize, float thick, float soft)
   float place = (x + 1.0) * 0.5 * (count + 1.0), off = abs(place - clamp(floor(place + 0.5), 1.0, count));
   return smoothstep(thick - soft, thick + soft, off * 2.0 / (count + 1.0) * halfSize);
 }
+#ifdef SEES_SHADOWS
+/** How much of the sun gets to a surface. Its edge is as crisp as every other shadow in the drawing. */
+float unshadedAt(vec3 world) {
+  if (uHasSunShadow < 0.5) return 1.0;
+  vec3 at = (uSunMatrix * vec4(world, 1.0)).xyz;
+  if (any(greaterThan(abs(at - 0.5), vec3(0.49)))) return 1.0;
+  vec2 texel = 1.0 / vec2(textureSize(uSunShadow, 0));
+  float sum = 0.0;
+  for (int i = 0; i < 4; i++) sum += texture(uSunShadow, vec3(at.xy + vec2(i < 2 ? -0.75 : 0.75, (i & 1) == 0 ? -0.75 : 0.75) * texel, at.z - 0.0006));
+  return smoothstep(0.3, 0.7, sum * 0.25);
+}
+#else
 /** 0 where something that can be seen stands between a place and the sun. */
 float unshaded(vec3 from, float depth) {
   float slack = 0.02 + depth * 0.006;
@@ -399,6 +399,7 @@ float unshaded(vec3 from, float depth) {
   }
   return 1.0;
 }
+#endif
 void main() {
   ivec2 pixel = ivec2(gl_FragCoord.xy);
   vec2 uv = gl_FragCoord.xy / vec2(textureSize(tDrawnDepth, 0));
@@ -419,19 +420,21 @@ void main() {
   float facing = dot(normal, vToSun), lit = 0.5 * smoothstep(0.0, 0.07, facing) + 0.4 * smoothstep(0.4, 0.5, facing);
   // Outside its edge a patch is golden: that light has come past the wood around the hole.
   vec3 light = exp(-dot(past, past) * 22.0) * (1.0 - smoothstep(0.3, 0.5, max(past.x, past.y))) * step(0.0, along) * vec3(0.1, 0.05, 0.012);
-  #ifndef SEES_SHADOWS
-    vec2 at = from / vSize.xy;
-    float sun = behindHole(at, vSize.xy, max(along, 0.0));
-    if (sun > 0.01 && lit > 0.0) {
-      float bars = vSize.w - 1.0, soft = 0.02 + max(along, 0.0) * 0.008, thick = 0.05 * min(vSize.x, vSize.y);
-      sun *= betweenBars(at.x, mod(bars, 8.0), vSize.x, thick, soft) * betweenBars(at.y, floor(bars / 8.0), vSize.y, thick, soft);
+  vec2 at = from / vSize.xy;
+  float sun = behindHole(at, vSize.xy, max(along, 0.0));
+  if (sun > 0.01 && lit > 0.0) {
+    float bars = vSize.w - 1.0, soft = 0.02 + max(along, 0.0) * 0.008, thick = 0.05 * min(vSize.x, vSize.y);
+    sun *= betweenBars(at.x, mod(bars, 8.0), vSize.x, thick, soft) * betweenBars(at.y, floor(bars / 8.0), vSize.y, thick, soft);
+    #ifdef SEES_SHADOWS
+      light += sun * unshadedAt(cameraPosition + toWorld * (view + normal * uOffSurface));
+    #else
       // Two leaves deep it is still brighter than anything in the shade.
       float leaves = texture(uNoise, vec3(from * 0.11 + vHole.z * 0.37, vHole.y * 0.3)).r;
       sun *= mix(1.0, 0.3 + 0.7 * smoothstep(0.4, 0.46, leaves), smoothstep(0.0, 1.0, along));
       // Further off its shadows are smaller than a pixel or two, and each beam would pay for them.
       if (sun > 0.01) light += depth > 14.0 ? sun : sun * mix(unshaded(view + normal * 0.02, depth), 1.0, smoothstep(10.0, 14.0, depth));
-    }
-  #endif
+    #endif
+  }
   gl_FragColor = vec4(withoutGlare(sunlitPaint(paint) * uSunlight * lit * light) * throughFog(depth), 1.0);
 }
 `;

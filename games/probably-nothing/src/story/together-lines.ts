@@ -45,7 +45,7 @@ export const COPY_NOTE = { title: "A link for a friend", copy: "Copy the link", 
 export const DOOR = {
   tagline: "A toy railway through things that people really did.",
   /** Under the button. */
-  promise: "Free. No coins, no sign-in. Best with sound.",
+  promise: "Free. Best with sound.",
   play: "Play",
   playLamp: "Come in. Somebody lit you a lamp",
   playParty: "Come in. Your friend is on the line",

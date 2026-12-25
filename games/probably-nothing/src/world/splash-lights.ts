@@ -6,13 +6,13 @@ import type { Daylight } from "./daylight.ts";
 const LIGHTS = 3;
 /**
  * Share of the sun on a patch that goes on from it. More than would be fair, so a room is lit by its patches.
- * And the most that is, in candela: however big a patch, whoever stands beside it isn't blinded. Where no rays
- * are traced these lamps are all the light that is thrown back.
+ * And the most that is, in candela: however big a patch, whoever stands beside it isn't blinded. No ray finds
+ * the patches, so these lamps are all the light that is thrown back.
  */
-const PASSED_ON = { traced: { share: 0.32, most: 2.2 }, untraced: { share: 0.8, most: 5 } } as const;
+const PASSED_ON = { share: 0.8, most: 5 } as const;
 /** Metres above the patch that its light seems to come from. */
 const ABOVE = 0.85;
-/** Nothing further off than this gets one: rays find what is on the screen. */
+/** Nothing further off than this gets one. */
 const FAR = 16;
 
 /**
@@ -31,8 +31,8 @@ export class SplashLights {
     for (const light of this.lights) light.userData["unbent"] = true;
     this.group.add(...this.lights);
   }
-  update(dt: number, { splashes, isTraced }: Pick<Daylight, "splashes" | "isTraced">, eye: THREE.Vector3): void {
-    const { share, most } = PASSED_ON[isTraced ? "traced" : "untraced"];
+  update(dt: number, { splashes }: Pick<Daylight, "splashes">, eye: THREE.Vector3): void {
+    const { share, most } = PASSED_ON;
     const near = splashes.filter(({ position }) => position.distanceTo(eye) < FAR);
     const taken = new Set<number>();
     for (const light of this.lights) {

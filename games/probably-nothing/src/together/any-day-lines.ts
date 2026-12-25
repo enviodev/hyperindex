@@ -187,8 +187,8 @@ export function linesFor({ day, facts, level }: AnyDay, { miss = null, lesson = 
 }
 /** What GM-9 says once the wagon has stopped. */
 export const farewellFor = (day: string, isSomebodyElses: boolean): Line[] => (isSomebodyElses ? DAY_LINES.yours : famousRide(day) || wasHard(day) ? [] : DAY_LINES.signs);
-/** What goes with a link, for whoever gets it. */
-export const textWithDay = (day: string): string => `${inWords(day)}, on a toy railway. All of it really happened:`;
+/** What goes with a link, for whoever gets it. `fact` is from day-fact.ts. */
+export const textWithDay = (day: string, fact: string): string => (wasHard(day) ? `${inWords(day)}. ${fact} It's all still written down:` : `${inWords(day)}, on a toy railway. ${fact} All of it really happened:`);
 
 /** Which way the line goes: once round a bend, a little down, and up again. */
 export const DAY_WAY: Stretch[] = [{ halls: 1, turn: 0, climb: 0 }, { halls: 2, turn: 35, climb: -2 }, { halls: 3, turn: -45, climb: 1 }, { halls: 2, turn: 0, climb: 0 }];

@@ -21,7 +21,7 @@ test("a card that nobody has answered is still there after the page is loaded ag
 test("starting again forgets the story, and keeps the cards and everything that the score is made of", () => {
   const save = new Save();
   const before = structuredClone(save.data);
-  const kept = { cards: ["tin" as const, "words" as const], stamps: ["defi"], hasAsked: true, byHand: ["dao-lever"], keepsakes: ["dao"], music: 0.1 };
+  const kept = { cards: ["tin" as const, "words" as const], stamps: ["defi"], oddOnes: ["dao"], hasAsked: true, byHand: ["dao-lever"], keepsakes: ["dao"], music: 0.1 };
   Object.assign(save.data, { ...kept, completed: ["genesis", "dao"], answered: ["dao"], heard: ["wake", "first-card", "back-up"], finished: true, showing: { card: "tin", back: { to: "room", beside: "tin" } } });
   save.startAgain();
   expect([save.data, new Save().data]).toEqual([1, 2].map(() => ({ ...before, ...kept, heard: ["first-card", "back-up"] })));
@@ -75,8 +75,8 @@ test("a card on the string leads back to a ride without counting as having ridde
   const ways = (who: Been) => Object.fromEntries(CARDS.map(({ id }) => [id, ((way) => way && [way.to === "room" ? way.beside : way.to === "ride" ? `${way.ride} ${way.hall}` : null, "isVisit" in way])(wayBackTo(id, who))]).filter(([, way]) => way));
   const tempts = { nobody: new Set(["tin"] as const), halfway: new Set(["tin", "rubber"] as const) };
   expect([ways({ completed: been.nobody, tempts: tempts.nobody }), ways({ completed: been.halfway, tempts: tempts.halfway }), ways({ completed: been.everywhere, tempts: new Set() })]).toEqual([
-    { tin: ["tin", false], cats: ["kitties 22", true], yams: ["defi 11", true], twins: ["merge 21", true], doorman: ["letters 11", true] },
-    { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 22", false], yams: ["defi 11", true], twins: ["merge 21", true], doorman: ["letters 11", true] },
-    { cats: ["kitties 22", false], yams: ["defi 11", false], twins: ["merge 21", false], doorman: ["letters 11", false], robot: ["head 27", false], snooze: ["locks 0", false] },
+    { tin: ["tin", false], cats: ["kitties 25", true], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
+    { tin: ["tin", false], rubber: ["rubber", false], cats: ["kitties 25", false], yams: ["defi 14", true], twins: ["merge 20", true], doorman: ["letters 9", true] },
+    { cats: ["kitties 25", false], yams: ["defi 14", false], twins: ["merge 20", false], doorman: ["letters 9", false], robot: ["head 13", false], snooze: ["locks 0", false] },
   ]);
 });

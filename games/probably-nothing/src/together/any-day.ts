@@ -223,15 +223,21 @@ export const famousRide = (day: string): RideId | null => FAMOUS[day] ?? null;
  * other line may say that a day was small, dull or good.
  */
 const HARD_FOR_THE_WORLD = ["2015-11-13", "2019-03-15", "2020-03-11", "2022-02-24", "2023-02-06", "2023-10-07"];
-const HARD_ON_THE_RAILWAY = [
-  // The DAO is emptied, the wallets of Parity are robbed, and then frozen for good.
-  ...["2016-06-17", "2017-07-19", "2017-11-06"],
+export type Hardship = "world" | "theft" | "accident" | "fall" | "dollar" | "shut" | "bank";
+const HARD_ON_THE_RAILWAY: [Hardship, string[]][] = [
+  // The DAO is emptied and the wallets of Parity are robbed. Then the largest thefts: Poly Network, Wormhole, Ronin, Nomad, Euler, WazirX, Bybit, Balancer, KelpDAO.
+  ["theft", ["2016-06-17", "2017-07-19", "2021-08-10", "2022-02-02", "2022-03-23", "2022-08-01", "2023-03-13", "2024-07-18", "2025-02-21", "2025-11-03", "2026-04-18"]],
+  // The wallets of Parity are frozen for good.
+  ["accident", ["2017-11-06"]],
   // Prices fall within hours, and take people's savings with them.
-  ...["2020-03-12", "2020-03-13", "2021-05-19", "2025-10-10"],
-  // Terra, Celsius, FTX, and the weekend of the bank.
-  ...["2022-05-09", "2022-05-10", "2022-05-11", "2022-05-12", "2022-05-13", "2022-06-12", "2022-06-13", "2022-11-08", "2022-11-11", "2023-03-11"],
-  // The largest thefts: Poly Network, Wormhole, Ronin, Nomad, Euler, WazirX, Bybit, Balancer, KelpDAO.
-  ...["2021-08-10", "2022-02-02", "2022-03-23", "2022-08-01", "2023-03-13", "2024-07-18", "2025-02-21", "2025-11-03", "2026-04-18"],
+  ["fall", ["2020-03-12", "2020-03-13", "2021-05-19", "2022-06-12", "2025-10-10"]],
+  // Terra.
+  ["dollar", ["2022-05-09", "2022-05-10", "2022-05-11", "2022-05-12", "2022-05-13"]],
+  // Celsius and FTX.
+  ["shut", ["2022-06-13", "2022-11-08", "2022-11-11"]],
+  // The weekend of the bank.
+  ["bank", ["2023-03-11"]],
 ];
-const HARD = new Set([...HARD_FOR_THE_WORLD, ...HARD_ON_THE_RAILWAY]);
-export const wasHard = (day: string): boolean => HARD.has(day);
+/** Each of them, and what made it one. */
+export const HARD_DAYS: Readonly<Record<string, Hardship>> = Object.fromEntries([["world", HARD_FOR_THE_WORLD] as const, ...HARD_ON_THE_RAILWAY].flatMap(([why, days]) => days.map((day) => [day, why])));
+export const wasHard = (day: string): boolean => day in HARD_DAYS;

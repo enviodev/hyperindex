@@ -19,8 +19,8 @@ export const createHotContext = () => ({ accept() {}, dispose() {}, prune() {}, 
 export const updateStyle = (_, css) => document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
 export const removeStyle = () => {};
 export const injectQuery = (url) => url;`;
-/** Game seconds the wagon may stand still for one job. */
-const LONGEST_STAND: Record<Play, number> = { act: 20, idle: 45, mash: 130, leave: 10 };
+/** Game seconds the wagon may stand still for one job. Nobody is driven away from what is being shown to them, so an idle one is longer than what `quest.ts` waits. */
+const LONGEST_STAND: Record<Play, number> = { act: 20, idle: 60, mash: 130, leave: 10 };
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,

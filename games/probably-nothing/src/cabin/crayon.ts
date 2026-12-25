@@ -7,7 +7,7 @@ const WAX = { red: "#d8432f", orange: "#ee8a2c", yellow: "#f3c32f", green: "#3f9
 type Color = keyof typeof WAX;
 
 /** Somebody small, with a box of crayons, taking care. Pictures are 600 wide and 760 high. */
-class Crayon {
+export class Crayon {
   private seed: number;
   private readonly context: CanvasRenderingContext2D;
   constructor(context: CanvasRenderingContext2D, seed: number) {
@@ -108,11 +108,11 @@ class Crayon {
     return this;
   }
   /** Wax only takes on the high parts of the paper. */
-  grain(width: number, height: number): void {
+  grain(width: number, height: number, specks = 26000): void {
     const { context } = this;
     context.save();
     context.globalCompositeOperation = "destination-out";
-    for (let i = 0; i < 26000; i++) {
+    for (let i = 0; i < specks; i++) {
       context.globalAlpha = 0.2 + this.random() * 0.6;
       context.fillRect(this.random() * width, this.random() * height, 1 + this.random() * 2.4, 1 + this.random() * 1.6);
     }
@@ -289,7 +289,8 @@ export function drawPicture(id: PageId, context: CanvasRenderingContext2D): void
   DRAWINGS[id]?.(crayon);
   mine.setTransform(1, 0, 0, 1, 0, 0);
   crayon.grain(680, 980);
-  context.drawImage(picture, 0, 0);
+  // Smaller than it was drawn, for there is something else at the foot of the page.
+  context.drawImage(picture, 54, -24, 571, 823);
 }
 
 /** The end of the line, with a line on it that goes on. 1000 by 850, and see-through where nobody has drawn. */

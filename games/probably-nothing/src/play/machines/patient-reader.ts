@@ -47,10 +47,10 @@ const TRAVELS = { boxes: 26, turn: 15 };
 const ASKS = { every: 1.05, there: 0.3, bang: 0.42, back: 0.62, up: 0.72 };
 /** Then their cards go on the pile, one after another. */
 const GIVES = { first: ASKERS * ASKS.every + 0.15, next: 0.2, over: ASKERS * ASKS.every + 1.05 };
-/** Seconds after the pile is in the funnel. */
-const READS = { from: 0.7, to: 4.9, writes: 5.15, knows: 5.6 };
+/** Seconds after the pile is in the funnel. What was asked is up there for long enough to be read. */
+const READS = { asked: 0.35, from: 1.5, to: 5.4, writes: 5.6, knows: 6 };
 /** Nobody waits any more. */
-const TELLS = { first: 6, every: 0.42, goes: 0.17, home: 0.26 };
+const TELLS = { first: 6.35, every: 0.42, goes: 0.17, home: 0.26 };
 const LONELY = { looks: TELLS.first + ASKERS * TELLS.every + 0.55, over: TELLS.first + ASKERS * TELLS.every + 2.6 };
 /** A figure that changes faster than this can't be read, and is drawn anew each time. */
 const WRITES_EVERY = 0.17;
@@ -149,7 +149,7 @@ export class PatientReader extends Machine {
           label([hand("?", 126)], [CARD.width - 0.012, CARD.height - 0.014], card, [0, 0, CARD.thick / 2 + 0.001]),
           label([hand(ANSWER, 62)], [CARD.width - 0.012, CARD.height - 0.014], answer, [0, 0, CARD.thick / 2 + 0.001], { background: PAINT.yellow, ink: "#33241a" }),
         ]),
-        label([hand(ANSWER, 160), hand("secret letters", 62)], [0.47, 0.245], this.flag, [0, 0.2, 0.0085], { background: PAINT.yellow, ink: "#33241a" }),
+        label([hand(ANSWER, 160), hand("secret letters", 76)], [0.47, 0.245], this.flag, [0, 0.2, 0.0085], { background: PAINT.yellow, ink: "#33241a" }),
       ],
     };
 
@@ -222,7 +222,7 @@ export class PatientReader extends Machine {
   /** What is written under the paper. */
   private get words(): TextLine[] {
     const { share } = this;
-    if (share === 0) return [hand("the whole notebook", 80)];
+    if (share === 0) return [hand(this.isAsked ? "how many secret letters?" : "the whole notebook", 80)];
     return [hand(`${share === 1 ? "read once: " : ""}${readBy(share).boxes.toLocaleString("en-US")} boxes`, 80)];
   }
 
@@ -255,6 +255,7 @@ export class PatientReader extends Machine {
     if (at(GIVES.over)) this.begin("asking");
   }
   private answer(at: (moment: number) => boolean, dt: number): void {
+    if (at(READS.asked)) this.labels.screen.write(this.words);
     if (at(READS.from)) this.sounds.creak(0.6);
     const { since, share } = this;
     if (since > READS.from && since < READS.to + WRITES_EVERY && (this.writeIn -= dt) <= 0) {

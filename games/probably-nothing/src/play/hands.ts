@@ -21,6 +21,8 @@ interface Held {
   object: THREE.Object3D;
   /** Metres from its middle to its edge, roughly. */
   radius: number;
+  /** A door is a door up to its corners: wherever a pointer is on the box round it, it is on the thing. */
+  isWhole?: boolean;
   enabled: boolean;
   /**
    * Whose it is, unless it is there for a job. The wagon's comes along with it, so nobody has to slow down for it.
@@ -83,6 +85,10 @@ const LEAST_PULL_PIXELS = 24;
 const ROUGHLY_ALONG = 0.6;
 /** A handle that is only tapped moves this much and goes back, to show which way it goes. */
 const HINT_OF_A_PULL = 0.2;
+/** And this much when nobody has touched it. */
+const STIRS = 0.35;
+/** As near as a pointer counts that is on a whole thing, but not close to its middle: a small thing in front of it goes first. */
+const SOMEWHERE_ON_IT = 0.95;
 /** A touch is a tap for this long, and until it has moved this far. */
 const TAP = { seconds: 0.35, pixels: 12 };
 /** Metres a second that a tap gives something on elastic. */
@@ -293,6 +299,13 @@ export class Hands {
     const state = this.states.get(grip);
     if (state) state.wiggleLeft = WIGGLE_SECONDS;
   }
+  /** The same for somebody who has been told what to do with it: a handle goes a bit of its way, and comes back. */
+  stir(grip: Grip): void {
+    const state = this.states.get(grip);
+    if (!state || grip === this.held || this.isMoving(grip)) return;
+    if (grip.verb === "pull") this.motions.push({ kind: "pull", grip, goal: clamp(state.t + (endOf(grip) ? 1 : -1) * STIRS, 0, 1), rate: 2.4, then: state.t });
+    else this.wiggle(grip);
+  }
   /** Draws the edge of a thing where it goes, for a moment, before anybody has picked it up. */
   showPlace(task: Task, seconds: number): void {
     if (task.do === "carry" && task.grip.verb === "carry") this.shown = { grip: task.grip, to: task.to, left: seconds };
@@ -455,7 +468,8 @@ export class Hands {
       const there = this.onScreen(this.pointOf(grip, picked));
       if (!there || there.distance > (isPlaything ? REACH : CLAIM)) continue;
       const { distance } = there;
-      const score = there.pixels / Math.max(grip.radius * there.metre, NEAR_ENOUGH_PIXELS);
+      const near = there.pixels / Math.max(grip.radius * there.metre, NEAR_ENOUGH_PIXELS);
+      const score = near > SOMEWHERE_ON_IT && grip.isWhole && this.isOn(grip) ? SOMEWHERE_ON_IT : near;
       if (score > 1) continue;
       // What can be had now comes before what is behind it.
       const rank = score * (distance > REACH ? 1 : 0.5);
@@ -464,6 +478,12 @@ export class Hands {
       best = grip;
     }
     return best;
+  }
+  /** Whether the pointer is on the box round a thing. */
+  private isOn({ object }: Grip): boolean {
+    const { caster, camera, input: { finger } } = this;
+    caster.setFromCamera(new THREE.Vector2(finger.x, finger.y), camera);
+    return caster.ray.applyMatrix4(object.matrixWorld.clone().invert()).intersectsBox(boxOf(object));
   }
   private distanceTo(grip: Grip): number {
     return line.toWorld(this.pointOf(grip)).distanceTo(this.camera.position);

@@ -2,8 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { type DayTaken, packDays, SIGNED_AS, signatureOf } from "../scripts/pack-days.ts";
 import type { Target } from "../shared/types.ts";
-import { type AnyDay, dayAfter, dayFrom, daysSince, dressOf, famousRide, FACTS, linkToDay, nearestOnTape, packThing, type PackedMonth, signsFor, unpackDay, wasHard } from "../src/together/any-day.ts";
+import { type AnyDay, dayAfter, dayFrom, daysSince, dressOf, famousRide, FACTS, linkToDay, nearestOnTape, packThing, type PackedMonth, unpackDay, wasHard } from "../src/together/any-day.ts";
 import { DAY_LINES, linesFor, notesFor, textWithDay } from "../src/together/any-day-lines.ts";
+import { bestFactOf } from "../src/together/day-fact.ts";
 import { DayPicker } from "../src/together/any-day-picker.ts";
 
 const HASH = `0x${"ab12cd34".repeat(8)}`;
@@ -29,7 +30,10 @@ test("a link to a day has the day in it and nothing else about whoever sent it",
 });
 
 test("whoever gets a link is told which day it is before they open it", () => {
-  expect(textWithDay("2021-05-12")).toBe("12 May 2021, on a toy railway. All of it really happened:");
+  expect([textWithDay("2021-05-12", "A cartoon kitten was born at lunchtime."), textWithDay("2022-05-12", "Many people lost their savings.")]).toEqual([
+    "12 May 2021, on a toy railway. A cartoon kitten was born at lunchtime. All of it really happened:",
+    "12 May 2022. Many people lost their savings. It's all still written down:",
+  ]);
 });
 
 test("a day comes off the tape as the halls it went on as, without what a stranger wrote", () => {
@@ -165,12 +169,50 @@ test("every day on the tape has eight halls, nothing strange on a tag, and somet
       const day = `${name.slice(0, 7)}-${date}`;
       const found = unpackDay(month, day)!;
       days.push(day);
-      const isWhole = found.level.blocks.length === 8 && notesFor(found).length >= 4 && new Set(linesFor(found).flatMap(({ lines }) => lines)).size === linesFor(found).flatMap(({ lines }) => lines).length && found.facts.every((fact) => FACTS.includes(fact)) && linesFor(found).length >= 3 && signsFor(day).length === 2 && !!dressOf(day).look;
+      const isWhole = found.level.blocks.length === 8 && notesFor(found).length >= 4 && new Set(linesFor(found).flatMap(({ lines }) => lines)).size === linesFor(found).flatMap(({ lines }) => lines).length && found.facts.every((fact) => FACTS.includes(fact)) && linesFor(found).length >= 3 && !!dressOf(day).look;
       const isPlain = found.level.blocks.every(({ targets }) => targets.every(({ label }) => !/https?:|www\.|\.(com|org|io|xyz|net)\b|undefined/i.test(label)));
       if (!isWhole || !isPlain || !found.level.blocks[0]!.time.toString().match(/^\d{10}$/) || new Date(found.level.blocks[0]!.time * 1e3).toISOString().slice(0, 10) !== day) wrong.push(day);
     }
   }
   expect({ wrong, days: days.length, last: days.at(-1), isSmall: bytes < 12e6, unread: [...signatures].filter((name) => !SIGNED_AS.has(name)), famous: days.filter(famousRide).length, hard: days.filter(wasHard).length }).toEqual({
     wrong: [], days: daysSince(calendar.to) + 1, last: calendar.to, isSmall: true, unread: [], famous: 10, hard: 32,
+  });
+});
+
+/** Every day there is, off the tape. */
+function* everyDay(): Generator<AnyDay> {
+  const folder = new URL("../public/data/days/", import.meta.url);
+  for (const name of readdirSync(folder).filter((file) => /^\d/.test(file)).sort()) {
+    const month = JSON.parse(readFileSync(new URL(name, folder), "utf8")) as PackedMonth;
+    for (const date of Object.keys(month.days).sort()) yield unpackDay(month, `${name.slice(0, 7)}-${date}`)!;
+  }
+}
+
+test("under every date stands one thing that fits on the board, and on the hard days it is plain", () => {
+  const wrong: string[] = [];
+  const kinds = new Map<string, number>();
+  const hard = new Set<string>();
+  for (const found of everyDay()) {
+    const fact = bestFactOf(found);
+    const isHard = wasHard(found.day);
+    if (isHard) hard.add(fact);
+    if (!/^[A-Z0-9].{15,88}\.$/.test(fact) || /undefined|NaN|\b0 /.test(fact) || /[\u2014]/.test(fact) || !textWithDay(found.day, fact).includes(fact)) wrong.push(`${found.day} ${fact}`);
+    const kind = isHard ? "hard" : fact.replace(/[\d.,]+/g, "#");
+    kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+  }
+  const days = [...kinds.values()].reduce((sum, count) => sum + count, 0);
+  // No sentence is on more than a third of them, or two friends would compare theirs and find the same.
+  const isMixed = [...kinds.values()].every((count) => count < days / 3);
+  expect({ wrong, days, isMixed, hard: [...hard].sort() }).toEqual({
+    wrong: [], days: daysSince((JSON.parse(readFileSync(new URL("../public/data/days/calendar.json", import.meta.url), "utf8")) as { to: string }).to) + 1, isMixed: true,
+    hard: [
+      "A bank had shut. People had to wait all weekend to hear about their money.",
+      "A coin that was meant to stay worth one dollar didn't. Many people lost their savings.",
+      "A company that looked after people's money stopped giving it back.",
+      "A great deal of money was stolen. The people who lost it had done nothing wrong.",
+      "A hard day for a great many people, all over the world.",
+      "By accident, a lot of people's money got locked in for good.",
+      "Prices fell very fast, and many people lost their savings.",
+    ],
   });
 });

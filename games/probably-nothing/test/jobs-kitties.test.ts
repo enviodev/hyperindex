@@ -1,8 +1,10 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { jobs } from "../src/play/jobs/kitties.ts";
 import { SixPlaces } from "../src/play/machines.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { Cats } from "../src/ride/set-pieces-early.ts";
+import { ENVELOPES, type Line } from "../src/story/script.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { paperOnly } from "./paper-only.ts";
 
@@ -82,4 +84,20 @@ test("a cat on the line gives way to a wagon whose lamp is not on it", () => {
     longest = Math.max(longest, standing);
   }
   expect({ isThrough: ride.z <= end, standsUnderFiveSeconds: longest < 5 }).toEqual({ isThrough: true, standsUnderFiveSeconds: true });
+});
+
+test("gm-9 only wonders about the envelope for somebody who hasn't gone past it yet", async () => {
+  const said = await Promise.all([24, 25].map(async (hall) => {
+    const lines: Line[] = [];
+    const audio = new Proxy({}, { get: () => () => {} });
+    const ride = {
+      z: -hall * HALL_LENGTH, scene: new THREE.Scene(), hands: { add() {} }, quests: { current: null }, isStanding: false, borrowedLights: [new THREE.PointLight(), new THREE.PointLight()], brakes: new Map(),
+      level: { blocks: Array.from({ length: 30 }, () => ({ number: 1 })) }, services: { audio, gfx: { reducedMotion: false }, talk: { say: (said: Line[]) => (lines.push(...said), Promise.resolve()) } },
+    };
+    const job = jobs[0]!();
+    await job.load(ride as unknown as Ride);
+    job.update(1 / 30);
+    return lines;
+  }));
+  expect(said).toEqual([[ENVELOPES.kitties!.line], []]);
 });

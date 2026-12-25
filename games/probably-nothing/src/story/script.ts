@@ -7,6 +7,11 @@ import type { Speaker } from "./cast.ts";
  */
 export type Line = readonly [who: Speaker, text: string];
 
+/** One thing to do, said twice, for somebody who doesn't find it. */
+export type Nudges = readonly [Line, Line];
+/** What GM-9 has been sitting on. */
+export type InTheTin = "gingerbread" | "card" | "letter";
+
 export interface ChapterStory {
   /** On the way back in, before the next question. */
   debrief: Line[];
@@ -27,14 +32,14 @@ export const WAKE: Line[] = [
 ];
 /** The door is open all the while. `notebook` is said with the rubber in reach, and `way` with the door in sight. */
 export const FIRST_CALL: { hello: Line[]; notebook: Line[]; way: Line[] } = {
-  hello: [["quorum", "Ah! You're up. After a hundred years! Delegate Quorum. Nobody's in charge, and there are three of us."]],
+  hello: [["quorum", "Ah! You're up. Delegate Quorum. Nobody's in charge, and there are three of us."]],
   notebook: [["quorum", "This notebook says who paid whom. Everybody has a copy. Nobody can rub anything out. That's a blockchain."]],
   way: [
-    ["quorum", "There's a hundred years of it, down that railway. Nobody has ever read it. So it's you."],
+    ["quorum", "There's miles of it, down that railway. Nobody has ever read it. So it's you."],
     ["gm9", "Through the door. Point the lamp at things. That's you fully trained."],
   ],
 };
-export const FIRST_SLIP: Line[] = [["gm9", "\"Did it arrive?\" That'll be about a parcel. Put it on the spike."]];
+export const FIRST_SLIP: Line[] = [["gm9", "\"Did it arrive?\" That'll be junk. That goes on the spike."]];
 
 const NOTHING: ChapterStory = { debrief: [], briefing: [], wrong: {}, right: [], ride: [] };
 
@@ -55,7 +60,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 0, lines: [["gm9", "Hold the light on a thing until its little lamp comes on. That's it read. That's the whole job."]] },
       { hall: 2, lines: [["gm9", "August 2015. Every hall is a block. A block's a box of things people did."]] },
       { hall: 6, lines: [["gm9", "That suitcase is the first payment anybody ever made here."]] },
-      { hall: 10, lines: [["gm9", "You've been in cold storage for a hundred years, by the way. It's 2140. The last bitcoin has been mined. It felt like a Tuesday."]] },
+      { hall: 10, lines: [["gm9", "It's 2140, by the way. I ought to have mentioned that."]] },
       { hall: 14, lines: [["gm9", "Somebody's been sticking up notes about the long words. I don't know who. The spelling's very brave."]] },
       { hall: 19, lines: [["gm9", "The gnomes are wages. Dig a hall, get a gnome. Five ether each. That's the local money. Enough, at the time, for a sandwich. Don't work it out. It was a good sandwich."]] },
       { hall: 25, lines: [["gm9", "Listen to that. No queues. No traders. No opinions."]] },
@@ -67,26 +72,22 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 
   dao: {
     debrief: [
-      ["gm9", "One word. \"Never.\" Hang it on the nail."],
+      ["gm9", "One word, on that plate. \"Never.\""],
       ["quorum", "Never! Never what? Never give up, I expect. He was very positive."],
-      ["quorum", "We did put it to a vote, whether anybody should read the notebook. We're still waiting on four billion signatures, and Greg."],
     ],
     briefing: [
-      ["quorum", "Now. The next door has a lock, and it opens with an answer. Just a number. It's been sitting in the notebook, in public, the whole time."],
-      ["gm9", "Which means nobody's looked."],
-      ["gm9", "That's what the terminal's for. It builds an indexer. That's a very patient friend who reads the whole notebook for you."],
-      ["gm9", "Three questions. Which machine? Which of its notes? And count them how? If it's wrong, we just try again."],
-      ["quorum", "It's 2016. The DAO. A club with no boss. Its members put in a hundred and fifty million dollars, to be run by voting. How many votes did it ever get?"],
+      ["quorum", "It's 2016. The DAO, a club with no boss. A hundred and fifty million dollars, run by voting. How many votes did it ever get? The door wants to know."],
+      ["gm9", "It's all in the notebook. That's what the wooden machine's for. It's called an indexer. It reads the whole thing for you."],
     ],
     wrong: {
       "0.1": ["gm9", "{answer}. That's people paying to join. They were very keen to own the club. Voting in it was the other thing."],
-      "0.2": ["gm9", "{answer}. An approval's when you tell somebody else they may use your coins. That's trust, counted. We want votes."],
+      "0.2": ["gm9", "{answer}. That's people telling somebody else they may use their coins. That's trust, counted. We want votes."],
       "1.0": ["gm9", "{answer}. That's for when there are two copies of the railway. So far there's one. Give it a day. Try the club itself."],
       measure: ["gm9", "{answer} different voters. Some of them voted more than once, and the lock wants every vote. So just count."],
     },
     right: [
       ["gm9", "Half a million blocks. Settle in, this usually tak... no. It's done."],
-      ["gm9", "{answer} votes, to look after a hundred and fifty million dollars. Our own vote has one so far. It's from Greg's cat."],
+      ["gm9", "{answer} votes, to look after a hundred and fifty million dollars. Ours is about whether anybody may read the notebook. It needs four billion, and Greg. So far, we've got Greg's cat."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "July 2016. The club was robbed in its seventh week. Nobody broke in. There was a mistake in the rules, and somebody followed them very carefully."]] },
@@ -106,7 +107,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     briefing: [
       ["quorum", "December 2017. We had promised a computer that the whole world could share. That month, the world tried to share it."],
       ["gm9", "It got stuck. It wasn't thieves. It wasn't a bank. Something was having babies."],
-      ["quorum", "They were arriving faster than anybody could write them down. Find out how many were born."],
+      ["quorum", "Faster than anybody could write them down. How many were born?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's them being put up for sale. But where were they all coming from?"],
@@ -134,11 +135,10 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["quorum", "Some sort of poem!"],
     ],
     briefing: [
-      ["serpent", "gm ser. summer 2020. they are giving money away. you put money in, you get money. the money is a vegetable"],
-      ["quorum", "It was a coin called Yam. Half a billion dollars went in, in a day and a half. It could make more or less of itself, to keep its price steady."],
-      ["quorum", "The second time, it made so many that its owners could never again gather enough votes to stop it."],
-      ["gm9", "That's called losing quorum. For ever. You sound moved, Delegate."],
-      ["quorum", "It speaks to me. How many times did it adjust itself, in those first ten days?"],
+      ["serpent", "gm ser. summer 2020. you put money in, you get money. the money is a vegetable"],
+      ["quorum", "A coin called Yam. It could make more of itself. Once it made so many that nobody could ever vote to stop it."],
+      ["gm9", "That's called losing quorum. You sound moved, Delegate."],
+      ["quorum", "It speaks to me. How often did it change its size?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's people passing yams to each other, at speed. Nobody was eating them."],
@@ -165,8 +165,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ],
     briefing: [
       ["quorum", "May 2022. A grand sale of land. The land was in a video game that hadn't been made yet."],
-      ["gm9", "Everybody came at once, so the fee for standing in the queue went up a hundredfold. Some people paid more for the queue than for the land."],
-      ["quorum", "How many different wallets ended up receiving a bit of it? This time, I feel, it was a community."],
+      ["gm9", "Everybody came at once. Some people paid more for standing in the queue than for the land."],
+      ["quorum", "How many different wallets were given a bit of it? This time, I feel, it was a community."],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. Those are cartoon apes. The apes were invited to buy the land. We want the land."],
@@ -176,7 +176,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     },
     right: [
       ["gm9", "{answer} wallets. That's a small town. With no roads, no water and no town."],
-      ["gm9", "What you built to find that out is real code, by the way. It's yours. Take it home, and it still works. Which is more than the town did."],
+      ["gm9", "What you built to find that out is real code, by the way. It's yours. The terminal has a button for taking it home. It still works there. Which is more than the town did."],
     ],
     ride: [
       { hall: 1, lines: [["gm9", "The gallery. Every one of these is one of a kind, and there are ten thousand of them."]] },
@@ -194,11 +194,10 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "The next stop has no plate in it. There's nothing to fetch. I'd like to go anyway."],
     ],
     briefing: [
-      ["gm9", "Some coins promise to always be worth one dollar. They're called stablecoins. This one paid people nineteen and a half percent a year to save with it."],
-      ["gm9", "There weren't nearly enough dollars behind it. There was another coin behind it. And behind that one, there was people liking it."],
+      ["gm9", "This coin promised to be worth one dollar. Behind it there was another coin. And behind that one, there was people liking it."],
       ["quorum", "Surely nobody put their savings in it."],
-      ["gm9", "Some of it was gambling. Some of it was rent. In the notebook they look exactly the same."],
-      ["gm9", "The way out was a swap shop, where you could change it for a better dollar. I'd like to know how many times it was used."],
+      ["gm9", "Some of it was gambling. Some of it was rent. You can't tell which from here."],
+      ["gm9", "The way out was a swap shop. How many times was it used?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's the coin being sent about, anywhere at all. I meant the way out. The swap shop."],
@@ -221,22 +220,17 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   merge: {
     debrief: [
       ["serpent", "gm."],
-      ["gm9", "You didn't say ser."],
-      ["serpent", "Didn't I."],
-      ["gm9", "Somebody down there sends a hundred and forty dollars home every month. She skipped May. I looked up where May went. I was only passing."],
-      ["serpent", "Into the dollar that wasn't one. I told people it was safe. I had a slide about it."],
-      ["serpent", "I wasn't lying. That's the part nobody likes. I had mine in there too."],
-      ["gm9", "She sent again in June, you know. A Tuesday. She didn't stop."],
-      ["serpent", "She say anything?"],
-      ["gm9", "Same as always. \"Did it arrive?\" I've got it filed as junk."],
+      ["gm9", "Somebody sends a hundred and forty dollars home every month. She skipped May."],
+      ["serpent", "Into the dollar that wasn't one. I said it was safe. I had mine in there too."],
+      ["gm9", "She sent again in June. \"Did it arrive?\" I've got it filed as junk."],
       ["serpent", "Maybe unfile it, ser."],
     ],
     briefing: [
-      ["nonce", "Is this on? Nonce. I was a miner. Forty machines in a shed, all guessing one enormous number. Get it first, and you add the next block. It heated a village."],
-      ["nonce", "Then one Thursday in September they changed the engine with the plane in the air. And I was the engine."],
-      ["quorum", "It uses more than ninety-nine percent less electricity now, Nonce."],
+      ["nonce", "Is this on? Nonce. I was a miner. Forty machines in a shed, all guessing one number. It heated a village."],
+      ["nonce", "Then they changed the engine, in the air. I was the engine."],
+      ["quorum", "It uses ninety-nine percent less electricity now."],
       ["nonce", "So do I."],
-      ["quorum", "Now people leave a deposit, and lose some if they cheat. That's staking. They began before anybody could get it back. How many deposits did they make, on trust?"],
+      ["quorum", "Now people leave a deposit instead. How many did they make, on trust?"],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. Those are receipts for deposits, passed about by people who didn't want to be locked in. Find the deposits themselves."],
@@ -264,13 +258,12 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "Mm."],
     ],
     briefing: [
-      ["max", "Hello? They said I could use this channel. Maximilian. I hold one coin. I look out of one window. It's served me very well."],
-      ["max", "I had a friend who kept his with an exchange. That's a shop that minds your coins for you. It had its name on a stadium. You'd think, if it has a stadium."],
-      ["gm9", "The shop had printed a coin of its own, and pointed at that to show it was good for the money. One week in November, everybody asked at once."],
-      ["quorum", "How many wallets sent that coin anywhere, that week?"],
+      ["max", "Hello? Maximilian. One coin. One window. It's served me very well."],
+      ["max", "My friend kept his with an exchange. That's a shop that minds your coins. It had its name on a stadium."],
+      ["gm9", "It had printed a coin of its own. One week, everybody wanted out at once. How many wallets sent that coin anywhere?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's ordinary ether being unwrapped. It worked perfectly well all week. Look at the shop's own coin."],
+      "0.0": ["gm9", "{answer}. That's ordinary coins being unwrapped. It worked perfectly well all week. Look at the shop's own coin."],
       "1.1": ["gm9", "{answer}. That's giving permission to move it. Nothing's moved yet. Count the ones that were sent."],
       measure: ["gm9", "{answer} times. The question was how many wallets. Count each of them once."],
     },
@@ -295,10 +288,10 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       ["gm9", "I'm reading, Delegate."],
     ],
     briefing: [
-      ["quorum", "March 2023. A proper bank, this time. With carpets."],
-      ["gm9", "It failed on a Friday. A digital dollar had about eight percent of its real dollars in there. The bank was shut until Monday. The notebook doesn't shut."],
-      ["quorum", "One machine had promised to swap that dollar for another, one for one, and it couldn't change its mind. How many did people push into it, that Saturday?"],
-      ["quorum", "It does make one think. All those people, all that worry. Imagine one careful person, looking after everything."],
+      ["quorum", "March 2023. A proper bank, this time. With carpets. It failed on a Friday."],
+      ["gm9", "Some of a digital dollar's real dollars were in there, until Monday. The notebook doesn't shut."],
+      ["quorum", "One machine still swapped it for another dollar. How many went in, that Saturday?"],
+      ["quorum", "Imagine one careful person, looking after it all."],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. That's the brave ones, going the other way. We want what went in."],
@@ -318,17 +311,16 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 
   letters: {
     debrief: [
-      ["gm9", "On the Sunday night, they promised the bank's money was safe. This time it was. You try waiting to find out, with wages due."],
+      ["gm9", "On the Sunday, they promised the money was safe. It was."],
       ["gm9", "\"Will\" and \"ask\". Never type this phrase into any window that will ask."],
       ["quorum", "I'm on the edge of my seat."],
       ["gm9", "I'm on the edge of a conclusion."],
       ["gm9", "Was that lamp already on? Down the line. Before you went in."],
     ],
     briefing: [
-      ["quorum", "A delicate one. A notebook that anybody can read is marvellous, until it's your rent. So some clever people made envelopes."],
-      ["gm9", "You could pay someone, and only they could tell. People with landlords liked that. So did thieves. One sort was banned for a while. They're still arguing."],
-      ["gm9", "There's a picture of the lock on the outside of every one. That was all right. Nobody could cut a key from a picture of a lock."],
-      ["quorum", "Not then. How many letters were posted, down there? I should so like to know."],
+      ["quorum", "A notebook that anybody can read is marvellous, until it's your rent. So some clever people made envelopes."],
+      ["gm9", "People with landlords liked that. So did thieves. Every one has a picture of its lock on. Nobody could cut a key from a picture."],
+      ["quorum", "Not then. How many letters were posted? I should so like to know."],
     ],
     wrong: {
       "0.0": ["gm9", "{answer}. Those are the letterboxes. I asked about the letters."],
@@ -355,15 +347,15 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   head: {
     debrief: [
       ["gm9", "\"You.\" That's eleven. One to go."],
-      ["gm9", "There was a slip on the printer when you were out. \"Did it arrive?\" The same as ever. Only it's dated a Thursday."],
+      ["gm9", "There was a slip while you were out. Only it's dated a Thursday."],
       ["gm9", "She only ever wrote on Tuesdays."],
-      ["quorum", "Somebody ought to answer the poor woman. There's a key for it, just there."],
-      ["gm9", "The tape's come off that. Leave it alone, please."],
+      ["quorum", "Somebody ought to answer the poor woman. There's a key for it."],
+      ["gm9", "The tape's come off that. Leave it, please."],
     ],
     briefing: [
-      ["quorum", "The newest hall. They're still digging it. Something down there guards the door, and it's had one answer for a hundred years. It's called the Rate Limiter."],
-      ["gm9", "It's a doorman. Its whole job is saying \"too many\". You can't argue with it. You can only show it that you keep up."],
-      ["gm9", "So build one that doesn't stop. Add up every digital dollar, as it moves. When it's caught up with now, let it run."],
+      ["quorum", "The newest hall. They're still digging it. Something down there guards the door. It's called the Rate Limiter."],
+      ["gm9", "It's a doorman. Its whole job is saying \"too many\". You can only show it that you keep up."],
+      ["gm9", "So build one that doesn't stop. Add up every digital dollar, as it moves."],
     ],
     wrong: {
       "0.1": ["gm9", "Those are permission slips. Plenty say \"take as much as you like\". Added up, that's more dollars than there are atoms in the sun. Look at the dollars that moved."],
@@ -385,17 +377,17 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   locks: {
     debrief: [],
     briefing: [
-      ["gm9", "It can copy any of the old locks. So everybody needs a new one before it gets to them. We can only tell them, in time."],
-      ["nonce", "Tell them what? \"Good morning, change your locks\"?"],
-      ["gm9", "More or less. Some accounts are little programs now. You can teach one a new lock, and it keeps its name and its history. How many of those are out and about?"],
+      ["gm9", "It can copy any of the old locks. So everybody needs a new one before it gets to them."],
+      ["nonce", "So we tell them what? \"Good morning, change your locks\"?"],
+      ["gm9", "More or less. Some accounts are little programs now. You can teach one a new lock. How many of those are out and about?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's ether being put in a wrapper. I don't know why either. We're after accounts."],
+      "0.0": ["gm9", "{answer}. That's coins being put in a wrapper. I don't know why either. We're after accounts."],
       "1.1": ["gm9", "{answer}. Those are brand new. I meant everybody who was already up."],
       measure: ["gm9", "{answer} things they did. But how many of them were there? Count each one once."],
     },
     right: [
-      ["gm9", "{answer} accounts, in two hours of one Tuesday. So it can be done. It's being done."],
+      ["gm9", "{answer} accounts, in two hours. So it can be done. It's being done."],
       ["max", "Then read it out. On every channel. Not just down one telephone."],
       ["nonce", "It's on the air, kid. Every channel."],
     ],
@@ -448,12 +440,17 @@ export const DOOR: { opening: Line[]; limiter: Line[]; date: Line[]; after: Line
   after: [["gm9", "Then it was keeping something in. And we've just opened its door. Home. Now, please."]],
 };
 
-/** Said when the door is tried before it has its answer. */
-export const LOCKED: Line = ["gm9", "It wants a number. Ask the terminal."];
+/** While the telephone rings and nobody goes. */
+export const UNANSWERED: Nudges = [["gm9", "That's the telephone. On the desk, on the right."], ["gm9", "Press on the telephone. I'd get it, but I've no arms."]];
+/** Said when the door is tried before it has its answer: once the machine can be asked, and while the telephone still rings. */
+export const LOCKED = {
+  asked: ["gm9", "It wants a number. Ask the wooden machine."],
+  ringing: ["gm9", "It's locked. That'll be what the telephone's about."],
+} satisfies Record<string, Line>;
 
 /**
  * The room with the blanket over its window. Never more than three lines before there is something to do. `nudges` are
- * only for somebody who has done nothing for a while.
+ * only for somebody who has done nothing for a while: the same thing twice, in other words.
  */
 export const NONCE_ZERO = {
   lights: [["gm9", "Somebody's covered the window. It wasn't me. I haven't got arms. Take the lamp, would you?"]],
@@ -495,17 +492,20 @@ export const NONCE_ZERO = {
     ["gm9", "Hang up on him."],
   ],
   nudges: {
-    lamp: ["gm9", "The lamp's on the desk. The big yellow one."],
-    wire: ["gm9", "The red ball, under the telephone. Pull it."],
-    hold: ["gm9", "Press on it, and don't let go."],
-    paper: ["gm9", "Point the lamp at the paper."],
-    next: ["gm9", "There's more of it. Pull the paper up."],
-    tear: ["gm9", "Pull the red ball. It all comes down."],
-    peg: ["gm9", "There's a fourth peg, by the coats. Its name's been turned to the wall. Turn it round."],
-    wall: ["gm9", "The words on the wall. Put the lamp on every one."],
-    blanket: ["gm9", "The blanket. Pull it down."],
+    lamp: [["gm9", "The lamp's on the desk. The big yellow one."], ["gm9", "Yellow. With a handle. Press on it, and it's yours."]],
+    wire: [["gm9", "The red ball, under the telephone. Pull it."], ["gm9", "It's on the end of the wire. Take hold of it, and pull it towards you."]],
+    pickUp: [["gm9", "It won't stop by itself. Pick it up."], ["gm9", "I'd get it myself. But, you know. Arms."]],
+    hangUp: [["gm9", "Press on the telephone. That hangs up."], ["gm9", "The whole telephone. One press, and he's gone."]],
+    hold: [["gm9", "Press on it, and don't let go."], ["gm9", "Press the telephone, keep pressing, and count to two."]],
+    paper: [["gm9", "Point the lamp at the paper."], ["gm9", "Put the light in the middle of it, and keep it there."]],
+    next: [["gm9", "There's more of it. Pull the paper up."], ["gm9", "Take hold of the bit that's sticking out, and pull it up the wall."]],
+    tear: [["gm9", "Pull the red ball. It all comes down."], ["gm9", "The little red ball, on the left of the paper. Downwards."]],
+    stove: [["gm9", "The stove's on your left. Press on it."], ["gm9", "In the stove. It's been waiting years for something to do."]],
+    peg: [["gm9", "There's a fourth peg, by the coats. Its name's been turned to the wall. Turn it round."], ["gm9", "On the right, after the red coat. Press the little plate."]],
+    wall: [["gm9", "The words on the wall. Put the lamp on every one."], ["gm9", "Some of them are still dark. Light those."]],
+    blanket: [["gm9", "The blanket. Pull it down."], ["gm9", "There's a red ball on the corner of it. Pull that."]],
   },
-} satisfies Record<string, Line[] | Record<string, Line>>;
+} satisfies Record<string, Line[] | Record<string, Nudges>>;
 
 /** What Quorum says while the paper says the rest: one of each, and hardly ever the same for two people. */
 export const READ_YOU = {
@@ -532,68 +532,80 @@ export const READ_YOU = {
   },
 } satisfies Record<string, Record<string, Line>>;
 
-export const MORNING: { room: Line[]; vote: Line[]; tin: Line[]; send: Line[]; sent: Line[]; ride: { hall: number; lines: Line[] }[]; outside: Line[]; first: Line[]; chair: Line[]; board: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; gift: Line[] } = {
+export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: { hall: number; lines: Line[] }[]; outside: Record<"built" | "why" | "lampshade" | "house" | "next", Line[]>; first: Line[]; chair: Line[]; board: Line[]; plaque: Line[]; last: Line[]; reply: Line[]; gift: Line[] } = {
   room: [
     ["gm9", "Two weeks, it's been. Everybody who was going to change their lock has had time to."],
+  ],
+  /** The Delegate, on the telephone. */
+  call: [
     ["quorum", "There goes another. I knew that key by heart, and it doesn't open anything."],
     ["gm9", "Does it hurt?"],
-    ["quorum", "It's like putting down something you've carried a long way. I keep reaching for it."],
-    ["gm9", "Post for you, Delegate. It's that vote. Should everybody be able to read the notebook?"],
+    ["quorum", "It's like putting down something you've carried a long way."],
+    ["gm9", "It's that vote, Delegate. May everybody read the notebook?"],
   ],
   vote: [
-    ["quorum", "None of these are mine. I didn't sign any of these."],
-    ["quorum", "And one against."],
+    ["quorum", "None of these are mine. And one against."],
     ["gentleman", "On principle."],
-    ["quorum", "Somebody disagreed. Oh, that's wonderful. I'd never have thought of that."],
+    ["quorum", "Somebody disagreed. Oh, that's wonderful."],
+  ],
+  /** The first of it is all that somebody has to hear: the rest is for whoever stays where they are. */
+  lift: [
+    ["gm9", "Would somebody lift me up? I've been sitting on a tin."],
     ["nonce", "I rang my sister. She's still angry about the shed. Best telling-off of my life."],
     ["max", "I went outside. There's more of it than I was told."],
-    ["gm9", "There's the matter of the junk. Nonce has propped the shelf. Would somebody lift me up? I've been sitting on a tin."],
   ],
-  tin: [
-    ["gm9", "One ginger biscuit, and a card. \"Lucía's. Not ours. Keep it safe till she asks.\""],
-    ["gm9", "I said don't move the tin. I'd no idea what was in it."],
-    ["quorum", "Then that's the treasury. Eighty-three payments, a hundred and forty dollars each, nothing ever taken out. It isn't a treasury. It's somebody's mother."],
+  gingerbread: [["gm9", "One ginger biscuit. And I said don't move the tin. I'd no idea what was in it."]],
+  card: [
+    ["quorum", "Then that's the treasury. Eighty-three payments, a hundred and forty dollars each. It isn't a treasury. It's somebody's mother."],
     ["serpent", "eighty four, ser. check it. i sent may"],
     ["gm9", "So he did."],
-    ["limiter", "I have one more. It was in the queue. I said no to it. I am sorry. We were busy."],
-    ["gm9", "Go on. Read it out. You've earned one."],
-    ["ines", "Mamá rang. It arrived. They all arrived. She won't spend it. She says it's for my flight home."],
-    ["ines", "I said, Mamá, I've bought the ticket. She said good, then it's for the next one."],
-    ["gm9", "So they were fine. They never needed me at all."],
-    ["gm9", "Still. It was a good question, and it's on the record that nobody answered it. What day is it?"],
-    ["max", "Tuesday."],
   ],
-  send: [["gm9", "Then it's safe to answer. Press the key, would you? I'd only say good morning."]],
+  letter: [
+    ["limiter", "That was in my queue. I said no to it. I am sorry. We were busy."],
+    ["ines", "Mamá rang. It arrived. They all arrived. She won't spend it. She says it's for my flight home."],
+    ["gm9", "Then it's a good question that nobody ever answered. What day is it?"],
+    ["max", "Tuesday."],
+    ["gm9", "Then it's safe. Press the key, would you?"],
+  ],
   sent: [
     ["gm9", "There."],
-    ["quorum", "It's morning, by the way."],
-    ["gm9", "Is it?"],
-    ["quorum", "I'm told so. I've never seen one."],
+    ["quorum", "It's morning, by the way. I've never seen one."],
     ["gm9", "The cart's facing the other way. I've not seen it do that."],
   ],
+  nudges: {
+    tin: [["gm9", "I'm the radio. On the desk, on the left. Lift me up."], ["gm9", "Press on me. I'm not as heavy as I sound."]],
+    gingerbread: [["gm9", "There's a biscuit sticking out of that tin. Take it out."], ["gm9", "The round one, with a face. Press on it."]],
+    card: [["gm9", "There's a card in there as well. Take it out."], ["gm9", "The yellow card, in the tin. Press on it."]],
+    letter: [["gm9", "And there's a letter. Take that out, too."], ["gm9", "The one with a stamp on it. Press on it."]],
+    send: [["gm9", "The red button on the desk. It says send."], ["gm9", "Press it. Two words, and she can stop asking."]],
+  },
   ride: [
     { hall: 1, lines: [["gm9", "All of these are read. Look at the colours. None of those are ours."]] },
     { hall: 6, lines: [["gm9", "The dark ones are the ones we didn't get to in time. We left them in. You don't get to rub things out."]] },
     { hall: 11, lines: [["quorum", "There are still old locks out there, and I can tell which. I thought I might knock. And then go away again."], ["limiter", "Not too many."], ["quorum", "No. One each."]] },
     { hall: 17, lines: [["gm9", "Oh. Now, that's something. Can anybody else smell toast?"]] },
   ],
-  outside: [
-    ["gm9", "That isn't the sky. That's a blanket. Somebody has built all of this."],
-    ["nonce", "I told my sister it was a mine."],
-    ["child", "It is a mine. I made it out of blocks."],
-    ["gm9", "All of it?"],
-    ["child", "Not the things on the shelves. Those are real. People really did those."],
-    ["quorum", "May one ask why?"],
-    ["child", "The grown-ups said anybody could read it. So I asked who had. And they all looked at their phones."],
-    ["child", "So I made a train. Then somebody would come and look at everybody's things carefully. And you did."],
-    ["quorum", "And am I really a quantum computer?"],
-    ["child", "You're a lampshade."],
-    ["quorum", "Oh, thank goodness."],
-    ["max", "And what's that, through the gap?"],
-    ["child", "That's the house. It's real too. I'm only allowed to build up to here."],
-    ["nonce", "What's in the next hall?"],
-    ["child", "Nothing yet. Somebody has to do something first."],
-  ],
+  outside: {
+    built: [
+      ["gm9", "That isn't the sky. That's a blanket. Somebody has built all of this."],
+      ["nonce", "I told my sister it was a mine."],
+      ["child", "It is a mine. I made it out of blocks. But the things on the shelves are real."],
+    ],
+    why: [
+      ["child", "The grown-ups said anybody could read it. So I asked who had. And they all looked at their phones."],
+      ["child", "So I made a train. Then somebody would come and look. And you did."],
+    ],
+    lampshade: [
+      ["quorum", "And am I really a quantum computer?"],
+      ["child", "You're a lampshade."],
+      ["quorum", "Oh, thank goodness."],
+    ],
+    house: [["child", "That's the house, through the gap. I'm only allowed to build up to here."]],
+    next: [
+      ["nonce", "What's in the next hall?"],
+      ["child", "Nothing yet. Somebody has to do something first."],
+    ],
+  },
   first: [["child", "I'll go first, if you like."]],
   chair: [
     ["quorum", "And whose is the big chair?"],
@@ -625,15 +637,15 @@ export const ENVELOPES: Partial<Record<ChapterId, { hall: number; line: Line }>>
   kitties: { hall: 24, line: ["gm9", "What's that, under the cats? A hundred and forty dollars, to somebody's mother. Today. Through this. Bless."] },
   defi: { hall: 34, line: ["gm9", "The yellow stamp again. Queued behind a yam. It's the same amount every month. Must be a machine."] },
   halt: { hall: 17, line: ["gm9", "Yellow stamp. She didn't use the shop with the stadium. She just sent it herself. It took twelve seconds."] },
-  weekend: { hall: 28, line: ["gm9", "She'd sent hers on the Tuesday before. It's worth a hundred and seventeen dollars tonight. It'll be a hundred and forty again by the time her mother looks."] },
-  locks: { hall: 30, line: ["gm9", "Yellow stamp. It's a Tuesday. Sending it cost her less than a cent. All that. The forks, the cats, the yams. So she could keep the change."] },
+  weekend: { hall: 28, line: ["gm9", "She'd already sent hers. It's worth a hundred and seventeen dollars tonight. It'll be a hundred and forty again by the time her mother looks."] },
+  locks: { hall: 30, line: ["gm9", "Yellow stamp. Sending it cost her less than a cent. All that. The forks, the cats, the yams. So she could keep the change."] },
 };
 
 /** Touching things. The later ones come as the game darkens. */
 export const LOOK: Record<string, { from: number; line: Line }[]> = {
   stove: [
     { from: 0, line: ["gm9", "That's the stove. It used to be a mining machine. They got terribly hot, guessing. Now it just gets hot."] },
-    { from: 8, line: ["gm9", "Keep that going, would you? It's got colder."] },
+    { from: 8, line: ["gm9", "That's still going. I'm glad of it. It's got colder."] },
   ],
   coats: [
     { from: 0, line: ["gm9", "Those belonged to the last lot. Leave them. We'd need a vote to move a coat."] },
@@ -675,7 +687,7 @@ export const BARKS: Record<string, Line[]> = {
     ["gm9", "Lamp's low. Read a hall, it picks up."],
   ],
   whale: [["gm9", "That's a whale. Somebody moving a great deal of money. Don't make eye contact. Don't copy what it does."]],
-  approval: [["gm9", "An unlimited approval. That's telling a machine to take as much as it likes. Somebody clicked that to save time."]],
+  approval: [["gm9", "Somebody's told a machine it may take as much as it likes. For ever. They clicked that to save time."]],
   deploy: [["gm9", "A new contract. A little machine, fresh out of the box. Hopeful. Nobody's checked it yet."]],
   tug: [["gm9", "You can't take that. It's already happened."]],
   brake: [["gm9", "Brake's on. Take your time. None of it can be changed anyway."]],

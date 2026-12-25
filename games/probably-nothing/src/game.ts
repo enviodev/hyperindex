@@ -31,23 +31,27 @@ import { darkStory, PAPER_TORN } from "./story/dark-story.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
 import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/quorum-has-read-you.ts";
 import { BACK_UP, FELL, FIRST_CARD, LINE_IS_DOWN, ON_THE_STRING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
-import { FIRST_SLIP, LOCKED, LOOK, MORNING, STORY, type Line } from "./story/script.ts";
+import { nudge } from "./story/nudge.ts";
+import { FIRST_SLIP, LOCKED, LOOK, MORNING, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
 import type { RideId } from "./together/lamp-list.ts";
-import { type AnyDay, dayFrom, dressOf, famousRide, loadCalendar, loadDay, moveAddress, nearestOnTape, signsFor } from "./together/any-day.ts";
+import { type AnyDay, dayFrom, dressOf, famousRide, inWords, loadCalendar, loadDay, moveAddress, nearestOnTape } from "./together/any-day.ts";
 import { DayEnding } from "./together/any-day-ending.ts";
+import { bestFactOf } from "./together/day-fact.ts";
 import { DAY_LINES, DAY_WAY, farewellFor, linesFor, notesFor } from "./together/any-day-lines.ts";
 import { Together } from "./together/together.ts";
 
 /** Where the player goes from the cabin. */
-type Touched = (id: ThingId, breathing?: Parameters<Cabin["suggest"]>[0]) => Promise<void>;
+type Act = (id: ThingId, words: Nudges, breathing?: ThingId | "wire-plug") => Promise<void>;
 type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean; /** A short line of its own: one day. */ trip?: Trip & { ending: DayEnding; after: RideId | null } };
 /** Seconds between two goes at a place that couldn't be fetched. */
 const TRY_AGAIN_IN = 4;
 /** Seconds that the head stays with a card that has only just been hung up. */
 const LOOKS_AT_STRING_FOR = 2.6;
+/** Seconds that somebody has the answer to themselves, before the block for it comes down. */
+const BLOCK_AFTER = 1.6;
 /** What happens next, wherever that is. */
 type Next =
   /** Through the way in, and into their own story from wherever it has got to. */
@@ -307,10 +311,11 @@ class Game {
     if (!found) return null;
     const { level } = found;
     const ride = famousRide(day);
-    const ending = new DayEnding({ date: signsFor(day), isFamous: ride !== null, isSomebodyElses: isSent, farewell: farewellFor(day, isSent), send: () => together.sendDay(day) });
+    const fact = bestFactOf(found);
+    const ending = new DayEnding({ date: inWords(day), fact, isFamous: ride !== null, isSomebodyElses: isSent, farewell: farewellFor(day, isSent), send: () => together.sendDay(day, fact) });
     const teaches = isSent && !save.started;
     const lesson = teaches ? STORY.genesis.ride[0]!.lines[0]! : null;
-    const chapter: Chapter = { id: "dyor", number: 99, title: signsFor(day).join(" "), era: "", chainId: 1, fromBlock: level.blocks[0]!.number, blocks: level.blocks.length, seedWords: [], question: null };
+    const chapter: Chapter = { id: "dyor", number: 99, title: inWords(day), era: "", chainId: 1, fromBlock: level.blocks[0]!.number, blocks: level.blocks.length, seedWords: [], question: null };
     return { chapter, level: Promise.resolve(level), look: "day", isVisit: true, trip: { ...dressOf(day), lines: linesFor(found, { miss, lesson }), notes: notesFor(found), way: DAY_WAY, ending, after: ride, teaches } };
   }
   private visitTo({ ride, hall }: Visit): Destination {
@@ -381,7 +386,7 @@ class Game {
     together.mine = this.marked;
     void voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: next?.question && !this.isReady(next) ? next : null, pages: this.pages, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, words: this.words, slips: progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, asks: next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, hasNewPage: next !== undefined && !this.heard(`brief-${next.id}`) && progress > 0, cards: data.cards, tempts, sentFor, score: this.marked }, {
         leave: () => {},
         ride: (chapter) => to(chapter),
         rideDay: async (day) => {
@@ -395,7 +400,7 @@ class Game {
           location.reload();
         },
         typePhrase: () => typed?.(),
-        pieceDone: () => audio.confirm(),
+        pieceDone: () => cabin.atTerminal && audio.confirm(),
         answered: (chapter, run, isRight, picks) => void this.answered(cabin, chapter, run, isRight, picks),
       }),
     );
@@ -431,6 +436,13 @@ class Game {
           done();
         });
       });
+    /** Waits for one thing, and helps whoever doesn't find it. */
+    const act: Act = (id, words, breathing = id) => {
+      let isDone = false;
+      const done = touched(id, breathing).then(() => void (isDone = true));
+      void nudge({ words, talk, stir: () => cabin.stir(breathing), isOver: () => isDone || this.place !== cabin, wait });
+      return done;
+    };
     cabin.onTouch = (id) => {
       if (id === "toy") return cabin.holdToy();
       const waiting = wanted.get(id);
@@ -444,7 +456,7 @@ class Game {
         if (!cabin.unlocked) {
           cabin.rattleDoor();
           audio.denied();
-          if (next && !this.isReady(next) && !talk.busy) void talk.say([LOCKED]);
+          if (next && !this.isReady(next) && !talk.busy) void talk.say([cabin.ringing ? LOCKED.ringing : LOCKED.asked]);
           return;
         }
         if (next && this.isReady(next)) return void cabin.openDoor().then(() => to(next));
@@ -455,7 +467,7 @@ class Game {
       if (id === "terminal") {
         if (cabin.console.page === "wall" || cabin.console.page === "phrase") return cabin.sit();
         if (next?.question && this.heard(`brief-${next.id}`) && !this.isReady(next)) cabin.console.chapter = next;
-        if (cabin.console.page !== "running") cabin.console.open("menu");
+        if (cabin.console.page !== "running" && cabin.console.page !== "piece") cabin.console.open("menu");
         return cabin.sit();
       }
       if (id === "plug") {
@@ -489,13 +501,12 @@ class Game {
       void wait(1.2).then(() => (this.place === cabin ? talk.say([...this.takeWelcome(), ...(warning ?? [])]) : undefined));
       return this.leaving(destination);
     }
-    if (cabin.dark && (await darkStory({ services: this.services, cabin, room: cabin.dark, words: this.words, isAtTheWall: way.to === "wall", touched, onTyped: (resolver) => (typed = resolver), isHere: () => this.place === cabin, heard: (scene) => this.heard(scene), remember: (scene) => this.remember(scene) })) === "typed") {
+    if (cabin.dark && (await darkStory({ services: this.services, cabin, room: cabin.dark, words: this.words, isAtTheWall: way.to === "wall", act, onTyped: (resolver) => (typed = resolver), heard: (scene) => this.heard(scene), remember: (scene) => this.remember(scene) })) === "typed") {
       this.autoCabin = null;
       return { go: "down", card: "words", back: { to: "wall" } };
     }
     if (morning) {
-      await this.morning(cabin, touched);
-      cabin.unlocked = true;
+      await this.morning(cabin, act);
       return this.leaving(destination);
     }
     if (!next) {
@@ -508,12 +519,20 @@ class Game {
     }
 
     const scene = `brief-${next.id}`;
+    /** From here on there is something to do, whoever is still speaking. */
+    const ask = () => {
+      const isReady = this.isReady(next);
+      cabin.console.chapter = isReady ? null : next;
+      if (isReady) cabin.unlocked = true;
+      cabin.isAsked = !isReady;
+      cabin.suggest(isReady ? "door" : "toy");
+    };
     if (this.heard(scene)) void talk.say([...this.takeWelcome(), ...this.aboutLamps()]);
     else if (next.id === "genesis") {
       this.remember("wake");
       let hasLeft = false;
       void destination.then(() => (hasLeft = true));
-      void firstCall({ room: cabin, talk, audio, pickedUp: () => touched("phone"), hasLeft: () => hasLeft, wait }).then((hasHeard) => {
+      void firstCall({ room: cabin, talk, audio, pickedUp: () => act("phone", UNANSWERED), hasLeft: () => hasLeft, wait }).then((hasHeard) => {
         if (!hasHeard) return;
         this.remember(scene);
         cabin.isTold = true;
@@ -532,32 +551,36 @@ class Game {
         cabin.onPage = null;
         await cabin.showNewPage();
         await talk.say([grownUpWord(fresh)]);
-        await wait(3);
+        await wait(1.5);
         cabin.onPage = onPage;
         cabin.putBookDown();
         while (cabin.isReadingBook) await wait(0.2);
       }
-      await talk.say([...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : []), ...this.aboutLamps()]);
+      await talk.say([...(next.id === "dao" ? FIRST_SLIP : []), ...STORY[next.id].debrief, ...(next.id === "kitties" ? [TEMPTED.rubber.offer] : [])]);
       const { briefing } = STORY[next.id];
-      if (briefing.length > 0) {
-        // They have only just hung up on somebody.
-        if (!dark) {
-          cabin.ringing = true;
-          await touched("phone");
-          cabin.ringing = false;
-          audio.pickUp();
-          cabin.isAnswered = true;
-          await wait(0.5);
-        }
-        await talk.say(briefing);
-        cabin.isAnswered = false;
+      // They have only just hung up on somebody.
+      if (!dark && briefing.length > 0) {
+        cabin.ringing = true;
+        await act("phone", UNANSWERED);
+        cabin.ringing = false;
+        talk.hush();
+        audio.pickUp();
+        cabin.isAnswered = true;
       }
-      this.remember(scene);
+      ask();
+      void (async () => {
+        await wait(0.5);
+        if (this.place !== cabin) return;
+        // Whoever has the answer already needn't be asked.
+        if (!next.question || !this.isReady(next)) await talk.say(briefing);
+        if (this.place !== cabin) return;
+        cabin.isAnswered = false;
+        this.remember(scene);
+        cabin.isTold = true;
+      })();
+      return this.whereTo(destination);
     }
-    cabin.console.chapter = this.isReady(next) ? null : next;
-    if (this.isReady(next)) cabin.unlocked = true;
-    cabin.isAsked = !cabin.unlocked;
-    cabin.suggest(cabin.unlocked ? "door" : "toy");
+    ask();
     if (beside) cabin.lookAt(beside);
     return this.leaving(destination);
   }
@@ -584,6 +607,8 @@ class Game {
     save.data.eventsIndexed += run.progress.events;
     save.write();
     if (run.progress.status === "failed") return audio.denied();
+    // Whoever is still telling them the question has been overtaken.
+    if (this.place === cabin) talk.hush();
     const { measure } = run.spec;
     const answer = formatAnswer(run.progress.answer, measure.kind === "sum" ? measure.decimals : 0);
     const story = STORY[chapter.id];
@@ -608,20 +633,20 @@ class Game {
       return;
     }
     cabin.finishToy(run);
-    await talk.say(lines);
-    if (this.place !== cabin) return;
-    cabin.putToyDown();
-    cabin.suggest(null);
     cabin.console.chapter = null;
     cabin.unlocked = true;
+    cabin.suggest(null);
     audio.clunk(0.7);
+    const told = talk.say(lines);
     const piece = PIECES[chapter.id];
-    if (!piece) return cabin.suggest("door");
-    cabin.stand();
-    await cabin.offerPiece(piece.name, () => {
-      void cabin.console.addPiece(chapter);
-      cabin.sit();
-    });
+    if (piece) void wait(BLOCK_AFTER).then(() => cabin.dropPiece(piece.name));
+    await cabin.whenBackInRoom();
+    if (this.place !== cabin) return;
+    cabin.suggest("door");
+    // The same machine with the block in it, for whoever wants to look.
+    if (piece) void cabin.console.addPiece(chapter);
+    await told;
+    if (this.place === cabin) await talk.say(this.aboutLamps());
   }
 
   private research(found: Research, run: IndexerRun): Destination {
@@ -686,26 +711,43 @@ class Game {
     return look === "morning" && data.finished && !isVisit ? { go: "down", card: "stayed-up", back: { to: "room", beside: null } } : HOME;
   }
 
-  private async morning(cabin: Cabin, touched: Touched): Promise<void> {
+  private async morning(cabin: Cabin, act: Act): Promise<void> {
     const { talk, audio } = this.services;
     audio.play("together");
     audio.gateMusic(0.6, 3);
     await wait(1.5);
     await talk.say(MORNING.room);
+    cabin.ringing = true;
+    await act("phone", UNANSWERED);
+    cabin.ringing = false;
+    audio.pickUp();
+    cabin.isAnswered = true;
+    await wait(0.5);
+    await talk.say(MORNING.call);
     cabin.printer.print("VOTES", "FOR 9,207  AGAINST 1");
-    await wait(2.2);
+    await wait(1.6);
     await talk.say(MORNING.vote);
-    await touched("tin");
-    cabin.liftRadio();
+    cabin.isAnswered = false;
+    void talk.say(MORNING.lift);
+    await act("tin", MORNING.nudges.tin);
+    talk.hush();
     audio.scrape();
-    await wait(1.2);
-    await talk.say(MORNING.tin);
-    await talk.say(MORNING.send);
-    await touched("send");
+    await cabin.liftRadio();
+    await wait(0.8);
+    for (const id of ["gingerbread", "card", "letter"] as const) {
+      await act(id, MORNING.nudges[id]);
+      talk.hush();
+      const told = talk.say(MORNING[id]);
+      // It may stay up for as long as they like, or be put back while somebody still speaks.
+      await Promise.all([told, cabin.lookAtOneOf(id)]);
+    }
+    await act("send", MORNING.nudges.send);
     cabin.pressSend();
     cabin.printer.print("TO 0xINES", "it arrived");
     await wait(2.4);
-    await talk.say(MORNING.sent);
+    cabin.unlocked = true;
+    cabin.suggest("door");
+    void talk.say(MORNING.sent);
   }
 
   // ---- For tests ----
@@ -737,6 +779,7 @@ class Game {
     if (!this.autoCabin || this.autoIn > 0) return;
     this.autoIn = 0.4;
     const { cabin, next, wanted } = this.autoCabin;
+    cabin.putBackInTin();
     const waiting = [...wanted.values()][0];
     if (waiting) return waiting();
     if (cabin.unlocked) {

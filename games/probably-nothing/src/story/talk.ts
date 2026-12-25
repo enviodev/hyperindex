@@ -30,6 +30,8 @@ export class Talk {
   private current: { turn: Turn; seconds: number; left: number; stop: () => void; parts: string[]; written: number } | null = null;
   private noteLeft = 0;
   private starting = false;
+  /** Whether nothing more belongs to what was started last. */
+  private isLastOfItsLines = true;
   private round = 0;
 
   constructor(voices: Voices) {
@@ -44,12 +46,22 @@ export class Talk {
     return this.current?.turn.line[0] ?? null;
   }
 
+  /** What is being said now. */
+  get line(): Line | null {
+    return this.current?.turn.line ?? null;
+  }
+
   /** Resolves when the last of them has been said, or skipped. */
   say(lines: Line[]): Promise<void> {
     if (lines.length === 0) return Promise.resolve();
     return new Promise((done) => {
       for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null });
     });
+  }
+  /** Before anything else that is waiting, but not in the middle of what somebody is telling. */
+  interject(line: Line): void {
+    const after = this.isLastOfItsLines ? 0 : this.queue.findIndex(({ done }) => done !== null) + 1;
+    this.queue.splice(after, 0, { line, done: () => {} });
   }
   /** A word from another player, unless somebody is speaking. */
   note(name: string, text: string): void {
@@ -66,6 +78,7 @@ export class Talk {
   hush(): void {
     this.round++;
     this.starting = false;
+    this.isLastOfItsLines = true;
     this.current?.stop();
     const waiting = [...(this.current ? [this.current.turn] : []), ...this.queue.splice(0)];
     this.current = null;
@@ -104,6 +117,7 @@ export class Talk {
   private async start(turn: Turn): Promise<void> {
     const { round } = this;
     this.starting = true;
+    this.isLastOfItsLines = turn.done !== null;
     const [who, text] = turn.line;
     const { name, device } = CAST[who];
     const said = await this.voices.say(turn.line, this.pan[device]);

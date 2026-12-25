@@ -3,6 +3,7 @@
 .front-door > div { display: grid; justify-items: center; gap: .75rem; width: min(46rem, 100%, 130vh); text-align: center; }
 .front-door h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .front-door img { width: 100%; height: auto; border-radius: 4px; box-shadow: 0 10px 40px #0008; }
+.front-door picture { display: contents; }
 .front-door p { margin: 0; text-wrap: balance; }
 .front-door button, .paper-note button { font: inherit; color: #fff8e8; background: #a93226; border: 0; border-radius: .5rem; padding: .55rem 1.6rem; min-height: 2.75rem; cursor: pointer; }
 .front-door button { font-size: 1.6rem; box-shadow: 0 4px 0 #6d1d15; }
@@ -17,6 +18,11 @@
 .front-door .maker { font-size: 1rem; }
 .front-door .maker a { display: inline-block; padding: .5rem; color: #d8c7a6; text-underline-offset: .2em; }
 .front-door :focus-visible, .paper-note :focus-visible { outline: 3px solid #ffd08a; outline-offset: 3px; }
+/* As much of the screen as there is, and the button is under the thumb. */
+@media (max-aspect-ratio: 3/4) {
+  .front-door img { width: auto; max-width: 100%; max-height: calc(100svh - 14rem); }
+  .front-door button { font-size: 1.9rem; padding-inline: 2.6rem; }
+}
 @media (max-height: 420px) { .front-door > div { width: min(100%, 85vh); gap: .35rem; } }
 @media (prefers-reduced-motion: reduce) { .front-door, .front-door .one-of-two > * { transition: none; } }
 

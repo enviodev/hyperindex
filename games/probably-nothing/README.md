@@ -105,6 +105,10 @@ A level is a range of blocks. `server/level.ts` turns it into halls and the thin
 
 `pnpm dev` plays straight from source. `pnpm test` is fast and needs no network.
 
+## The odd one out
+
+Every ride has one thing in it that doesn't match the rest, with a riddle about it on the wagon: `ODD_ONES` in `src/ride/odd-one.ts` says where it is, `src/story/odd-lines.ts` what is said about it, and `src/cabin/odd-drawings.ts` draws it. All of them happened, and `test/odd-one.test.ts` finds them in the recordings. When a ride is recorded again, that test says which one has to be chosen again. Choose by hand: strangers wrote these.
+
 ## How it falls down
 
 `src/collapse/cards.ts` lists every ending. All but one are something that could have gone wrong: doing the wrong thing twice brings the railway down, a cloth falls over the player's eyes, and there is a crayon card under it. From there they go back to shortly before, show somebody, or start again. Cards and score stay.
@@ -121,6 +125,8 @@ To let a ride come down:
 1. The first go does something small, and somebody says a line. Both lines go into `TEMPTED` in `src/story/collapse-lines.ts`.
 2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the ride's own fall, two or three seconds of it.
 3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
+
+`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is mentioned, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`tunnel.falls` moves the halls themselves), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 
 ## How it is drawn
 

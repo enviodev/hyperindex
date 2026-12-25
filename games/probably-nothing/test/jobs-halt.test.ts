@@ -33,7 +33,7 @@ test("the ticket goes in once, and comes back to where a duck ought to be", asyn
   handIn(shop);
   run(shop, 2);
   const wasTaken = grip!.object.position.z < -0.3;
-  run(shop, 4.1);
+  run(shop, 4.9);
   shop.open();
   expect({ tooEarly, wasTaken, isOver: shop.isOver, mayTryAgain: grip!.enabled, isBack: grip!.object.position.distanceTo(start) < 1e-6 }).toEqual({ tooEarly: false, wasTaken: true, isOver: true, mayTryAgain: false, isBack: true });
 });

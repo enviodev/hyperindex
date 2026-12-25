@@ -1,10 +1,13 @@
 import * as THREE from "three";
 import { approach, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
+import { ODD_LINES, ODD_TITLE } from "../story/odd-lines.ts";
 import { PAGES, type PageId } from "../story/pages.ts";
+import { type RideId, RIDES } from "../together/lamp-list.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { board, PAINT, put, Workbench } from "../world/workshop.ts";
 import { drawPicture } from "./crayon.ts";
+import { drawOdd } from "./odd-drawings.ts";
 
 /** Both pages of an open book, in dots and in metres. */
 const SHEET = { width: 1360, height: 980 };
@@ -15,6 +18,7 @@ const TURN_SECONDS = 0.8;
 const LIFT_SECONDS = 0.45;
 /** How far from the eyes it is read. */
 export const BOOK_DISTANCE = 0.62;
+const ODD_PLACE = { top: 716, left: 64, side: 224 };
 const LEDGER = ["Ada gave Sam 3", "Sam gave Bo 1", "Bo gave Ada 2", "everybody has a copy"];
 
 interface Smear { x: number; y: number; at: number }
@@ -71,12 +75,26 @@ function writePage(context: CanvasRenderingContext2D, id: PageId): void {
   lay(scale, true);
 }
 
+/** At the foot of the picture: what didn't match on that ride, or the place that is kept for it. */
+function writeOdd(context: CanvasRenderingContext2D, ride: RideId, isFound: boolean): void {
+  const { top, left, side } = ODD_PLACE;
+  drawOdd(context, ride, isFound, { x: HALF_PAGE - side - 56, y: top, side });
+  context.fillStyle = "#c23f2d";
+  context.font = `400 34px ${FONTS.hand}`;
+  context.fillText(ODD_TITLE, left, top + 46);
+  context.fillStyle = isFound ? "#8b7c69" : "#24407a";
+  context.font = `400 42px ${FONTS.hand}`;
+  for (const [i, line] of wrapped(context, ODD_LINES[ride].riddle, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
+}
+
 /** An exercise book, and a rubber. Whatever is rubbed out comes back, and each ride leaves a page in it. */
 export class ExerciseBook {
   readonly group = new THREE.Group();
   readonly rubber: THREE.Group;
   /** Which rides have a page, in the order they were ridden. The first two sides are somebody's sums. */
   private pages: readonly PageId[] = [];
+  /** Rides on which the odd one out was found. */
+  private oddOnes: readonly string[] = [];
   private spread = 0;
   /** On a tall screen one side is read at a time. */
   private side: 0 | 1 = 0;
@@ -147,8 +165,9 @@ export class ExerciseBook {
     this.home.position.copy(this.group.position);
     this.home.turn.copy(this.group.quaternion);
   }
-  has(pages: readonly PageId[], spread: number): void {
+  has(pages: readonly PageId[], oddOnes: readonly string[], spread: number): void {
     this.pages = pages;
+    this.oddOnes = oddOnes;
     this.spread = spread;
     this.settle();
   }
@@ -271,6 +290,8 @@ export class ExerciseBook {
     if (id) {
       drawPicture(id, context);
       writePage(context, id);
+      const ride = RIDES.find((entry) => entry === id);
+      if (ride) writeOdd(context, ride, this.oddOnes.includes(ride));
       return;
     }
     context.fillStyle = "#24407a";

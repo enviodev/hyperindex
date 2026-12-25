@@ -444,6 +444,30 @@ test("a job that never gets ready keeps nobody for 45 seconds either", () => {
   expect({ left: Math.round(left), printed: bench.printed }).toEqual({ left: 44, printed: ["gone"] });
 });
 
+test("whoever only watches sees all of what comes of it, however late the slip was", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const log: string[] = [];
+  let shown = 0;
+  let isDone = false;
+  const button: Grip = { id: "button", on: bench.scene, object: bench.box(0, 1.2, -16), radius: 0.2, enabled: true, verb: "press", onPress: () => (isDone = true) };
+  bench.hands.add(button);
+  const job: Job = {
+    ...threeThings(bench), opening: [0], leave: () => log.push("left"),
+    steps: [{ id: "press", isDone: () => isDone, act: () => ({ do: "press", grip: button }) }, { id: "see", isDone: () => shown > 12, act: () => ({ do: "wait" }) }],
+    update: (dt) => void (shown += isDone ? dt : 0),
+  };
+  const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [job] });
+  quests.onFinished = () => log.push(`finished ${Math.round(bench.time)}`);
+  while (bench.time < 80) {
+    Object.assign(bench.stage.talk, { busy: bench.time < 17 });
+    bench.step();
+    quests.update(DT);
+  }
+  // 17 seconds of talk, 30 until somebody helps, and 12 to watch.
+  expect(log).toEqual(["finished 59"]);
+});
+
 test("the first thing anybody ever carries is told how, and never again", () => {
   const data = { catchRadius: 0.35, byHand: [], heard: [] as string[] };
   const play = () => {

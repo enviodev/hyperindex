@@ -130,8 +130,8 @@ export class Together {
     return this.hasCardPages ? `${this.address.replace(/\/$/, "")}/${card}#card=${code}` : `${this.address}#card=${code}`;
   }
   /** One day of the chain, to somebody whose day it was. */
-  sendDay(day: string): Promise<Outcome> {
-    return shareLink({ url: linkToDay(this.address, day), text: textWithDay(day) });
+  sendDay(day: string, fact: string): Promise<Outcome> {
+    return shareLink({ url: linkToDay(this.address, day), text: textWithDay(day, fact) });
   }
   /** As somebody would write it down: what is at the foot of a card. */
   get addressToRead(): string {

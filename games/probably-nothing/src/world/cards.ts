@@ -67,6 +67,10 @@ export class Cards<Owner extends object> {
     if (this.drew) this.texture.needsUpdate = true;
     this.drew = false;
   }
+  /** What is written on them has changed. */
+  redraw(): void {
+    this.owners.fill(null);
+  }
   dispose(): void {
     this.crowd.dispose();
     this.texture.dispose();

@@ -28,6 +28,8 @@ vec3 sunlitPaint( vec3 paint ) {
 }
 `;
 change("lights_pars_begin", "uniform vec3 ambientLightColor;", `uniform vec3 ambientLightColor;${SUNLIT_PAINT}`);
+// The sun of a ride has shadows and no light: daylight.ts lays that over the picture, in the shape of the holes. Nobody should pay for looking those shadows up.
+change("lights_pars_begin", "light.direction = directionalLight.direction;\n\t\tlight.visible = true;", "light.direction = directionalLight.direction;\n\t\tlight.visible = light.color != vec3( 0.0 );");
 // The sun is the only directional light there is.
 change("lights_fragment_begin", "#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )", `#if ( NUM_DIR_LIGHTS > 0 ) && defined( STANDARD )
 	vec3 paintInShade = material.diffuseContribution;

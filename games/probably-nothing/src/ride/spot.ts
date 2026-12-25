@@ -10,14 +10,17 @@ export class Spot {
   /** Lit for long enough. Also stops the aim from leaning towards it. */
   read = false;
   private readonly seconds: number;
+  /** Metres from which it can be made out. */
+  private readonly reach: number;
   private waiting: (() => void)[] = [];
-  constructor(position: THREE.Vector3, seconds = 0.5) {
+  constructor(position: THREE.Vector3, seconds = 0.5, reach = Infinity) {
     this.position = position;
     this.seconds = seconds;
+    this.reach = reach;
   }
   update(ride: Ride, dt: number): void {
     if (this.read) return;
-    if (ride.cart.power > 0.15 && ride.cart.lights(this.position) > 0.12) this.held += dt;
+    if (ride.cart.power > 0.15 && ride.z - this.position.z < this.reach && ride.cart.lights(this.position) > 0.12) this.held += dt;
     else this.held = Math.max(0, this.held - dt * 0.5);
     if (this.held < this.seconds) return;
     this.light();

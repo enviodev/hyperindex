@@ -66,7 +66,8 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   }
   update(dt: number): void {
     const { ride, tray, machine, stopAt } = this;
-    if (!this.hasArrived && ride.z - stopAt < COMES_DOWN_FROM) {
+    // Whoever has come back to a place further on has nothing to do here.
+    if (!this.hasArrived && ride.z - stopAt < COMES_DOWN_FROM && ride.z > stopAt - 1) {
       this.hasArrived = true;
       tray.arrive(stopAt);
       this.arrive();

@@ -5,7 +5,7 @@ import { Random } from "../engine/math.ts";
 import { plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
 import { drawnSurface } from "./drawn-surfaces.ts";
 import { litByHalls } from "./hall-light.ts";
-import { metreUv, PALE_EDGES, patch, toyMaterial, type MaterialId } from "./toys.ts";
+import { metreUv, PALE_EDGES, patch, readable, toyMaterial, type MaterialId } from "./toys.ts";
 
 // Where the wagon and the machines are made. Whatever moves as one is glued into one mesh for each
 // material it has, so a machine of eighty pieces is drawn in a few calls.
@@ -161,6 +161,7 @@ export class Label {
     const map = this.draw(lines);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.85, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     litByHalls(material);
+    readable(material);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
     this.mesh.receiveShadow = true;
   }

@@ -11,6 +11,7 @@ import { formatAnswer } from "../story/lines.ts";
 import { TERMINAL_WORDS } from "../story/notes.ts";
 import { DAY_PAGE, loadCalendar } from "../together/any-day.ts";
 import { DayPicker } from "../together/any-day-picker.ts";
+import { RIDES } from "../together/lamp-list.ts";
 import { sayRow } from "./rows.ts";
 import { byWagon } from "./by-wagon.ts";
 import { clearScreen, PHOSPHOR, PHOSPHOR_DIM, wrap, write, type Screen } from "../world/screen.ts";
@@ -510,15 +511,35 @@ export class Console {
 
   private timetablePage(context: CanvasRenderingContext2D): void {
     this.title(context, "TIMETABLE", "ALWAYS ON TIME. IT'S A CHAIN.");
-    const { completed } = this.services.save.data;
+    const { completed, oddOnes } = this.services.save.data;
     for (const [i, chapter] of CHAPTERS.entries()) {
       const column = i % 2;
       const y = this.y + Math.floor(i / 2) * 84;
       const known = completed.includes(chapter.id);
       if (known) this.button(context, chapter.title, () => this.events.ride?.(chapter), { hint: chapter.era, x: LEFT + column * 456, y, width: 444, numbered: false, isCompact: true });
-      else write(context, "NOT YET", LEFT + column * 456 + 18, y + 50, 26, "#4a3115");
+      const isFound = oddOnes.includes(chapter.id);
+      if (known && RIDES.some((ride) => ride === chapter.id)) this.star(context, LEFT + column * 456 + 414, y + 54, isFound);
+      if (!known) write(context, "NOT YET", LEFT + column * 456 + 18, y + 50, 26, "#4a3115");
     }
+    this.star(context, LEFT + 474, HEIGHT - 66, true);
+    write(context, `ODD ONES OUT: ${RIDES.filter((ride) => oddOnes.includes(ride)).length} OF ${RIDES.length}`, LEFT + 500, HEIGHT - 57, 26, PHOSPHOR_DIM);
     this.footer(context);
+  }
+  /** What didn't match on a ride: filled in once it has been found. */
+  private star(context: CanvasRenderingContext2D, x: number, y: number, isFound: boolean): void {
+    context.save();
+    context.translate(x, y);
+    context.beginPath();
+    for (let i = 0; i < 10; i++) context.lineTo(Math.sin((i * Math.PI) / 5) * (i % 2 ? 7 : 15), -Math.cos((i * Math.PI) / 5) * (i % 2 ? 7 : 15));
+    context.closePath();
+    context.fillStyle = context.strokeStyle = isFound ? BRIGHT : PHOSPHOR_DIM;
+    context.lineWidth = 2;
+    if (isFound) context.fill();
+    else {
+      context.setLineDash([4, 4]);
+      context.stroke();
+    }
+    context.restore();
   }
 
   private async openCalendar(): Promise<void> {

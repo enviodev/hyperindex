@@ -2,12 +2,10 @@ import type { Cabin } from "../cabin/cabin.ts";
 import type { DarkRoom } from "../cabin/dark-room.ts";
 import type { Services } from "../services.ts";
 import { NEVER_LEFT, whatQuorumKnows } from "./quorum-has-read-you.ts";
-import { type Line, NONCE_ZERO } from "./script.ts";
+import { type Nudges, NONCE_ZERO } from "./script.ts";
 
 /** The list has been torn up. Nothing is written down about anybody after that. */
 export const PAPER_TORN = "paper-torn";
-/** Seconds that somebody may look around before they are told again, each time. After that they have left the room, or know. */
-const NUDGES_AFTER = [9, 22, 40];
 const seconds = (many: number) => new Promise<void>((done) => setTimeout(done, many * 1000));
 
 type Touch = Parameters<Cabin["suggest"]>[0];
@@ -18,34 +16,18 @@ interface Dark {
   words: string[];
   /** Somebody typed the words, has seen what comes of it, and is put back before they did. */
   isAtTheWall: boolean;
-  /** Resolves once a thing has been done. Its edge breathes until then, or that of `breathing`. */
-  touched(id: Exclude<Touch, null | "biscuits" | "rubber" | "wire-plug">, breathing?: Touch): Promise<void>;
+  /** Resolves once a thing has been done. Its edge breathes until then, or that of `breathing`, and somebody who doesn't find it is told so in `words`. */
+  act(id: Exclude<Touch, null | "biscuits" | "rubber" | "wire-plug">, words: Nudges, breathing?: Touch): Promise<void>;
   /** Told how to be told that the words are being typed. */
   onTyped(resolve: () => void): void;
-  /** Nobody has left for somewhere else in the meantime. */
-  isHere(): boolean;
   heard(scene: string): boolean;
   remember(scene: string): void;
 }
 
 /** The room with the blanket over its window. Nobody says more than three lines before there is something to do. */
-export async function darkStory({ services, cabin, room, words, isAtTheWall, touched, onTyped, isHere, heard, remember }: Dark): Promise<"typed" | "read"> {
+export async function darkStory({ services, cabin, room, words, isAtTheWall, act, onTyped, heard, remember }: Dark): Promise<"typed" | "read"> {
   const { talk, audio, gfx, save } = services;
   const { nudges } = NONCE_ZERO;
-  /** Waits for one thing, and says so again to somebody who doesn't find it. */
-  const act = async (id: Parameters<Dark["touched"]>[0], nudge?: Line, breathing?: Touch): Promise<void> => {
-    let isDone = false;
-    const done = touched(id, breathing).then(() => (isDone = true));
-    if (nudge)
-      void (async () => {
-        for (const after of NUDGES_AFTER) {
-          await seconds(after);
-          if (isDone || !isHere()) return;
-          if (!talk.busy) void talk.say([nudge]);
-        }
-      })();
-    await done;
-  };
   const takeLamp = async () => {
     await act("lamp", nudges.lamp);
     cabin.takeTorch();
@@ -56,7 +38,7 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, tou
     room.breathes(1);
   };
   const hangUp = async () => {
-    await act("phone");
+    await act("phone", nudges.hangUp);
     cabin.isAnswered = false;
     audio.clunk(0.6);
     room.breathes(0);
@@ -80,7 +62,7 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, tou
     await seconds(1.4);
     cabin.ringing = true;
     await talk.say(NONCE_ZERO.unplugged);
-    await act("phone");
+    await act("phone", nudges.pickUp);
     cabin.ringing = false;
     answer();
     await seconds(1.8);
@@ -169,7 +151,7 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, tou
     remember(PAPER_TORN);
     await seconds(1);
     await talk.say(NONCE_ZERO.torn);
-    await act("stove");
+    await act("stove", nudges.stove);
     await room.burn();
     audio.thump();
     await seconds(1.4);

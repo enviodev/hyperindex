@@ -305,14 +305,13 @@ export class Outside implements Ending {
     } else await wait(2.2);
     ride.glanceAt = at(0.6, 6.4, -20);
     await wait(2);
-    await talk.say(lines.slice(0, 3));
-    await talk.say(lines.slice(3, 8));
+    await talk.say([...lines.built, ...lines.why]);
     ride.glanceAt = at(room.hook.x, room.hook.y - 0.5, room.hook.z);
-    await talk.say(lines.slice(8, 11));
+    await talk.say(lines.lampshade);
     ride.glanceAt = at(0.65, 2.6, -25);
-    await talk.say(lines.slice(11, 13));
+    await talk.say(lines.house);
     ride.glanceAt = this.nextBox!.group.localToWorld(new THREE.Vector3(-0.3, 1.2, 0));
-    await talk.say(lines.slice(13));
+    await talk.say(lines.next);
     await this.goFirst(ride);
     const stop = ride.tunnel.endZ - INTO;
     ride.glanceAt = this.made.duck.position.clone();

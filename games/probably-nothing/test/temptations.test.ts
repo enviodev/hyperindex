@@ -1,0 +1,107 @@
+// What is better left alone: once is answered with a warning, and only the second time comes down.
+import * as THREE from "three";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { CardId } from "../src/collapse/cards.ts";
+import type { Hands } from "../src/play/hands.ts";
+import type { MachineSounds } from "../src/play/machines/machine.ts";
+import { loadTemptation } from "../src/play/temptations/index.ts";
+import type { Ride } from "../src/ride/ride.ts";
+import type { Line } from "../src/story/script.ts";
+import { TEMPTED } from "../src/story/collapse-lines.ts";
+import { HALL_LENGTH } from "../src/world/hall-light.ts";
+import { paperOnly } from "./paper-only.ts";
+
+const model = () => ({ parts: [{ geometry: new THREE.BoxGeometry(), material: new THREE.MeshStandardMaterial() }], size: new THREE.Vector3(1, 1, 1) });
+vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), loadModel: async () => model() }));
+
+const DT = 1 / 30;
+const CRUISE = 6.4;
+const LINE_SECONDS = 5;
+beforeEach(paperOnly);
+afterEach(() => vi.unstubAllGlobals());
+
+/** A ride of nothing but the temptation: a wagon that goes as fast as its brakes allow, and somebody who only does what they are told. */
+async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | "locks", hall: number) {
+  const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
+  const said: string[] = [];
+  const speaking: { left: number; done(): void }[] = [];
+  const seen: { falling: CardId[]; down: CardId[] } = { falling: [], down: [] };
+  const grips: Hands["held"][] = [];
+  const talk = { busy: false, hush() {}, say: (lines: Line[]) => (said.push(...lines.map(([, text]) => text)), new Promise<void>((done) => speaking.push({ left: LINE_SECONDS, done }))) };
+  const light = () => new THREE.PointLight();
+  const ride = {
+    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, fast: false, brakes: new Map<string, number>(), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
+    hands: { held: null, claimed: null, add: (grip: Hands["held"]) => grips.push(grip) },
+    services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {} } },
+    tunnel: { falls: null, makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp: new THREE.Group(), wheels: [new THREE.Group(), new THREE.Group()] } },
+    onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
+  };
+  const temptation = (await loadTemptation(look, ride as unknown as Ride))!;
+  const roll = async (seconds: number) => {
+    for (let time = 0; time < seconds; time += DT) {
+      ride.z -= CRUISE * [...ride.brakes.values()].reduce((share, brake) => share * brake, 1) * DT;
+      temptation.update(DT);
+      for (const line of speaking) if ((line.left -= DT) < 0) line.done();
+      await Promise.resolve();
+    }
+  };
+  /** What hands do with it, whenever it can be taken hold of. */
+  const go = async (): Promise<boolean> => {
+    const grip = grips.find((one) => one!.enabled);
+    if (!grip) return false;
+    ride.hands.held = grip as never;
+    await roll(DT);
+    if (grip.verb === "pull") grip.onDone();
+    if (grip.verb === "press") grip.onPress();
+    if (grip.verb === "carry") {
+      const socket = grip.sockets.find((one) => one.accepts(grip))!;
+      grip.onDrop(socket, new THREE.Vector3());
+      ride.hands.held = null;
+      // What has been given away has to be taken back before it can be given away again.
+      if (socket.id === "own-hook") return go();
+    }
+    ride.hands.held = null;
+    return true;
+  };
+  return { ride, said, seen, roll, go };
+}
+
+test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 16, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
+  const { ride, said, seen, roll, go } = await rideOf(look, hall);
+  while (ride.z > -(hall + 0.1) * HALL_LENGTH) await roll(DT);
+  const states: object[] = [];
+  const note = (did: boolean) => states.push({ did, falling: [...seen.falling], down: [...seen.down] });
+  note(await go());
+  // Nobody can do it again before they have been told.
+  await roll(LINE_SECONDS - 1);
+  note(await go());
+  await roll(3);
+  const stands = ride.brakes.get("temptation")! < 0.001;
+  note(await go());
+  await roll(1);
+  note(false);
+  await roll(5);
+  note(await go());
+  expect({ states, said, stands }).toEqual({
+    states: [
+      { did: true, falling: [], down: [] },
+      { did: false, falling: [], down: [] },
+      { did: true, falling: [], down: [] },
+      { did: false, falling: [card], down: [] },
+      { did: false, falling: [card], down: [card] },
+    ],
+    said: [TEMPTED[card].offer[1], TEMPTED[card].once[1]],
+    stands: true,
+  });
+});
+
+test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 16], ["head", 15], ["locks", 2]] as const)("whoever leaves it alone rolls past in %s, and whoever stops at one is let go again", async (look, hall) => {
+  const [kind, curious] = [await rideOf(look, hall), await rideOf(look, hall)];
+  await kind.roll(16);
+  while (curious.ride.z > -(hall + 0.1) * HALL_LENGTH) await curious.roll(DT);
+  await curious.go();
+  await curious.roll(24);
+  const end = ({ ride, seen }: typeof kind) => ({ isPast: ride.z < -(hall + 1) * HALL_LENGTH, brakes: ride.brakes.size, glances: ride.glanceAt !== null, seen });
+  const untouched = { isPast: true, brakes: 0, glances: false, seen: { falling: [], down: [] } };
+  expect([end(kind), end(curious)]).toEqual([untouched, untouched]);
+});

@@ -4,18 +4,18 @@ import type { CardId } from "./cards.ts";
 /** Where a card was got, for anybody who would like to go and get it. */
 export type Fork = { room: "tin" | "rubber" } | { ride: RideId; hall: number };
 /** Null: there is no going back to it from its clip, or it would never be over. */
-export const FORKS: Record<CardId, Fork | null> = {
+export const FORKS = {
   tin: { room: "tin" },
   rubber: { room: "rubber" },
-  cats: { ride: "kitties", hall: 24 },
-  yams: { ride: "defi", hall: 13 },
-  twins: { ride: "merge", hall: 23 },
-  doorman: { ride: "letters", hall: 13 },
-  robot: { ride: "head", hall: 29 },
+  cats: { ride: "kitties", hall: 27 },
+  yams: { ride: "defi", hall: 16 },
+  twins: { ride: "merge", hall: 22 },
+  doorman: { ride: "letters", hall: 11 },
+  robot: { ride: "head", hall: 15 },
   words: null,
-  snooze: { ride: "locks", hall: 0 },
+  snooze: { ride: "locks", hall: 2 },
   "stayed-up": null,
-};
+} satisfies Record<CardId, Fork | null>;
 
 /** Where the biggest tag on a card leads. Saved, so nothing in it may change its name. */
 export type WayBack =
@@ -39,7 +39,7 @@ export interface Been {
 }
 /** Where a card on the string leads, or null when it can't lead anywhere yet. A ride that hasn't had its turn is only visited. */
 export function wayBackTo(card: CardId, { completed, tempts }: Been): WayBack | null {
-  const fork = FORKS[card];
+  const fork: Fork | null = FORKS[card];
   if (!fork) return null;
   if ("room" in fork) return tempts.has(card) ? { to: "room", beside: fork.room } : null;
   if (spoils(fork.ride, completed)) return null;

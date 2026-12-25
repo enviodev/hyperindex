@@ -21,10 +21,10 @@ const LYING = turned(-Math.PI / 2 + 0.05);
 const INSIDE = new THREE.Vector3(SHOP.x, 0.235, -0.32);
 const ELEPHANT = { at: new THREE.Vector3(0.97, 0, -0.06), height: 0.56, turn: 0.4, bow: 0.2 };
 /** The carved one is nearly black under a roof, and here he is who it is about. */
-const ELEPHANT_LIGHTER = 2.5;
+const ELEPHANT_LIGHTER = 2;
 
 /** When things happen once the ticket is on the counter, in seconds. */
-const VISIT = { taken: 0.35, processing: 0.95, dot: 0.6, hides: 2.7, back: 3, hops: 3.7, shuts: 4, bows: 4.7, over: 6 };
+const VISIT = { taken: 0.35, processing: 0.95, dot: 0.6, hides: 2.7, back: 3, hops: 3.7, shuts: 4, bows: 4.7, over: 6.8 };
 
 /** A duck from the side, looking left, on y = 0. */
 function duckShape(size: number): { body: THREE.Shape; beak: THREE.Shape } {

@@ -9,11 +9,20 @@ import { BACK } from "./floor-plan.ts";
 const WIDTH = 0.4;
 /** Dots of its picture, across. */
 const DOTS = 640;
-const [SIZE, LINE, MARGIN] = [35, 40, 30];
+const [SIZE, LINE, MARGIN] = [45, 51, 30];
+/** Dots between the edge of the paper and the lettering: the holes are in there. */
+const INDENT = 38;
+/** How tall the lettering is on the wall, in metres. */
+export const LIST_LETTER = (SIZE / DOTS) * WIDTH;
 /** Where it comes out: from behind the rail along the wall, over the desk. */
 const AT = { x: 0.88, y: 0.965, z: BACK + 0.016 };
-/** What to look at while it does. Any further away, and the paper in the printer is before it, and before what is being said. */
-export const LIST_IN_VIEW = { at: new THREE.Vector3(AT.x - 0.02, AT.y + 0.27, AT.z), away: 0.5, width: 0.52, height: 0.62 };
+/**
+ * What to look at while it does: the newest piece, and what it is pulled down by. The lettering is as large in the
+ * picture then as on the card with what is being said. Any further away, and the paper in the printer is before it, and before that card.
+ */
+export const LIST_IN_VIEW = { at: new THREE.Vector3(AT.x - 0.01, AT.y + 0.185, AT.z), away: 0.5, width: 0.43, height: 0.47 };
+/** Metres of the wall that a picture of this shape shows from top to bottom, with the share that the card with what is being said `takes` kept clear. */
+export const wallInView = (aspect: number, takes: number): number => Math.max(LIST_IN_VIEW.height / (1 - takes), LIST_IN_VIEW.width / aspect);
 /** Seconds that a piece takes to come up, and that the lamp has to stay on it. */
 const [CRAWLS, LIT] = [1.5, 0.9];
 /** Metres between the middle of the light and a piece that it is on: not so many that it is there without being asked. */
@@ -144,7 +153,7 @@ export class List {
     const context = canvas.getContext("2d")!;
     const font = `700 ${SIZE}px ${FONTS.typed}`;
     context.font = font;
-    const wrapped = lines.flatMap((line) => wrap(context, line, DOTS - 90));
+    const wrapped = lines.flatMap((line) => wrap(context, line, DOTS - INDENT * 2));
     canvas.height = Math.max(3, wrapped.length) * LINE + MARGIN * 2;
     context.fillStyle = "#e4dabd";
     context.fillRect(0, 0, DOTS, canvas.height);
@@ -159,7 +168,7 @@ export class List {
     context.fillStyle = "#1e1813";
     context.font = font;
     const top = (canvas.height - wrapped.length * LINE) / 2;
-    for (const [i, line] of wrapped.entries()) context.fillText(line, 45, top + i * LINE + SIZE * 0.82);
+    for (const [i, line] of wrapped.entries()) context.fillText(line, INDENT, top + i * LINE + SIZE * 0.82);
     const map = canvasTexture(canvas);
     const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, side: THREE.DoubleSide, emissive: "#ffe9c8", emissiveMap: map, emissiveIntensity: 0 });
     litByHalls(material);
@@ -173,6 +182,11 @@ export class List {
   get newest(): THREE.Vector3 {
     return new THREE.Vector3(AT.x, AT.y + (this.pieces.at(-1)?.height ?? 0) / 2, AT.z);
   }
+  /** It moves on its wall, so that nobody can miss it. */
+  flutter(): void {
+    this.flutteredAt = this.time;
+  }
+  private flutteredAt = -9;
   /** Something to pull it down by. */
   offerHandle(): void {
     this.handle.visible = true;
@@ -245,7 +259,8 @@ export class List {
     this.strip.position.y = AT.y - this.below;
     this.cutOff();
     // Nothing holds the top of it.
-    this.strip.rotation.x = 0.012 + 0.008 * Math.sin(this.time * 0.9);
+    const since = this.time - this.flutteredAt;
+    this.strip.rotation.x = 0.012 + 0.008 * Math.sin(this.time * 0.9) + 0.16 * Math.abs(Math.sin(since * 9)) * Math.exp(-since * 2.5);
     const newest = this.pieces.at(-1);
     for (const piece of this.pieces) {
       const isDone = piece.lit >= LIT;

@@ -157,7 +157,11 @@ export class Quests {
   /** Seconds until the wagon goes on by itself, as things are now. */
   get rollsOnIn(): number {
     if (!this.active || this.active.job.stopAt === null || this.stage.hands.held) return Infinity;
-    return Math.min(ROLL_ON_IDLE - this.idle, (this.wasTouched ? ROLL_ON : ROLL_ON_IDLE) - this.stood);
+    return Math.min(this.isShowing ? Infinity : ROLL_ON_IDLE - this.idle, ROLL_ON - this.stood);
+  }
+  /** Something comes of what has just been done, whoever did it. Whoever watches that isn't idle. */
+  private get isShowing(): boolean {
+    return this.active !== null && this.active.index > 0 && this.current!.step.act().do === "wait";
   }
   /** Goes on without it. With the fast gear, not at once. */
   leave(byKey = false): void {
@@ -266,8 +270,8 @@ export class Quests {
     if (act.do === "pull" && !hands.held && !this.byHand.has(job.id)) this.sayOnce("pull");
     if (hands.held?.verb === "carry") this.sayOnce("carry");
     this.idle = hands.untouchedFor === 0 || hands.held ? 0 : this.idle + dt;
-    const { wasTouched } = this;
-    if (job.stopAt !== null && rollsOn({ idle: this.idle, stood: this.stood, wasTouched, isHolding: hands.held !== null })) return this.finish(true);
+    // From here on nobody has touched anything for `idle`, however long the slip had to wait.
+    if (job.stopAt !== null && rollsOn({ idle: this.isShowing ? 0 : this.idle, stood: this.stood, wasTouched: true, isHolding: hands.held !== null })) return this.finish(true);
 
     hands.breathing = "grip" in act ? [act.grip] : [];
     if (act.do === "carry" && !this.hasShownPlace) {

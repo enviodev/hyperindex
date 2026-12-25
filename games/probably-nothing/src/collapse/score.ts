@@ -9,6 +9,9 @@ export interface Deeds {
   /** Ines's envelopes that were read. */
   stamps: number;
   ofStamps: number;
+  /** Things that didn't match the rest, one on each ride. */
+  oddOnes: number;
+  ofOddOnes: number;
   /** Asked the machine something that wasn't on anybody's list. */
   hasAsked: boolean;
 }
@@ -19,7 +22,7 @@ export interface Marked {
   of: number;
 }
 
-const WORTH = { jobs: 52, cards: 28, stamps: 15, asked: 5 };
+const WORTH = { jobs: 47, cards: 28, stamps: 12, oddOnes: 10, asked: 3 };
 const MARKS: readonly [from: number, mark: string][] = [
   [100, "All of it. Even the tin."],
   [80, "The best one. Don't tell the duck."],
@@ -30,10 +33,10 @@ const MARKS: readonly [from: number, mark: string][] = [
 ];
 
 export const markOf = (score: number): string => MARKS.find(([from]) => score >= from)![1];
-export function scoreOf({ jobs, ofJobs, cards, stamps, ofStamps, hasAsked }: Deeds): Marked {
+export function scoreOf({ jobs, ofJobs, cards, stamps, ofStamps, oddOnes, ofOddOnes, hasAsked }: Deeds): Marked {
   const found = CARDS.filter(({ id }) => cards.includes(id)).length;
   const share = (done: number, of: number) => (of ? Math.min(1, done / of) : 1);
   // Rounded down, so only somebody who has done everything gets all of it.
-  const score = Math.floor(WORTH.jobs * share(jobs, ofJobs) + WORTH.cards * share(found, CARDS.length) + WORTH.stamps * share(stamps, ofStamps) + (hasAsked ? WORTH.asked : 0) + 1e-9);
+  const score = Math.floor(WORTH.jobs * share(jobs, ofJobs) + WORTH.cards * share(found, CARDS.length) + WORTH.stamps * share(stamps, ofStamps) + WORTH.oddOnes * share(oddOnes, ofOddOnes) + (hasAsked ? WORTH.asked : 0) + 1e-9);
   return { score, mark: markOf(score), cards: found, of: CARDS.length };
 }

@@ -24,6 +24,27 @@ export const TEMPTED = {
   },
   cats: { offer: ["serpent", "ser make the box bigger. room for every cat"], once: ["gm9", "That's a size up. Everybody has to carry a copy of that, mind."] },
   yams: { offer: ["serpent", "ser press it. a million yams each. free"], once: ["gm9", "Now everybody's got twice as many. So everything costs twice as much."] },
+  twins: {
+    offer: ["nonce", "They check each other's sums, that lot. There's a crate of the same one, kid. Cheaper."],
+    once: ["gm9", "Lovely. Nearly all the same now. But if one's wrong, they're all wrong. Leave the last odd one in, would you?"],
+  },
+  doorman: {
+    offer: ["quorum", "You needn't let every letter on, you know. There's a stamp for that. Nobody would notice one."],
+    once: ["gm9", "That one's not going anywhere, and nobody told it why. Don't let him get a taste for it."],
+  },
+  robot: {
+    offer: ["robot", "Hello! That looks heavy. I can hold that for you."],
+    once: ["gm9", "The pipe asked for your lemon, and he gave it away. He does what anybody asks him. Hold on to your own key, would you?"],
+  },
+  snooze: {
+    offer: ["nonce", "That's the alarm for changing the locks, kid. Button's on top. Five more minutes never hurt anybody."],
+    once: ["gm9", "They always put the other one off, and it was all right last time. This isn't last time."],
+  },
+  /** The other one. Nothing comes of it. */
+  engine: {
+    offer: ["nonce", "Hear that? New engine soon, it says. It's been saying that for years. Button's on top."],
+    once: ["gm9", "They put that off six times, and nothing fell down. It was only an engine."],
+  },
 } satisfies Record<string, { offer?: Line; once: Line; idle?: Line }>;
 
 /** What is written on a card, on the tags that hang from it, and beside its clip. Nobody says these out loud. */

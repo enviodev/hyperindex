@@ -1,6 +1,7 @@
 import "@fontsource/patrick-hand/400.css";
 import { DOOR } from "../story/together-lines.ts";
 import cover from "./cover.jpg";
+import tallCover from "./cover-tall.jpg";
 import "./front-door.css";
 import { DAY_PAGE, dayFrom, inWords, loadCalendar, nearestOnTape } from "./any-day.ts";
 import { readFragment } from "./lamp-code.ts";
@@ -10,6 +11,9 @@ import { WaitingWagon } from "./waiting-wagon.ts";
 
 /** Scripts that play the game by themselves have nobody to press a button. */
 const PLAYS_ITSELF = ["autopilot", "skip", "play", "quick"];
+
+/** A wide card would be a stamp on it. */
+const UPRIGHT = "(max-aspect-ratio: 3/4)";
 
 /** Long enough to wonder whether it is broken. */
 const STILL_LOADING_AFTER = 10_000;
@@ -38,7 +42,8 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
   const door = element("main", { className: "front-door" });
   const inside = document.createElement("div");
   const title = element("h1", { textContent: "Probably Nothing" });
-  const picture = element("img", { src: cover, width: 1200, height: 630, alt: "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf." });
+  const picture = document.createElement("picture");
+  picture.append(element("source", { media: UPRIGHT, srcset: tallCover, width: 658, height: 1096 }), element("img", { src: cover, width: 1200, height: 630, alt: "A crayon drawing: a duck in a toy wagon shines a lamp into a tunnel, at a wooden block on a shelf." }));
   const button = element("button", { type: "button", textContent: day ? `${DOOR.playDay} ${inWords(day)}` : party ? DOOR.playParty : lamps ? DOOR.playLamp : card ? DOOR.playCard : DOOR.play });
   const promise = element("p", { className: "promise", textContent: DOOR.promise });
   const status = element("p", { className: "status" });

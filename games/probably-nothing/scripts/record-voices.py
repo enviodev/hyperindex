@@ -26,6 +26,7 @@ CAST = {
     "limiter": ("am_onyx", 0.8, "en-us", 0.8),
     "gentleman": ("bm_lewis", 0.9, "en-gb", 1.0),
     "ines": ("ef_dora", 0.92, "en-us", 1.0),
+    "robot": ("am_puck", 0.92, "en-us", 1.18),
     "child": ("af_nicole", 1.0, "en-us", 1.22),
 }
 SAY = [

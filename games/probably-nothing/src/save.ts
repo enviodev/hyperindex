@@ -48,6 +48,8 @@ export interface SaveData {
   cards: CardId[];
   /** Rides on which Ines's envelope was read. */
   stamps: string[];
+  /** Rides on which the thing that doesn't match the rest was found. */
+  oddOnes: string[];
   /** Asked the machine something that wasn't on anybody's list. */
   hasAsked: boolean;
   /** A card that nobody has answered yet: a closed tab comes back to it, and so to the way back. */
@@ -60,7 +62,7 @@ const EMPTY: SaveData = {
   completed: [], answered: [], found: {}, heard: [],
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false, music: 0.7, effects: 0.8, voices: 0.9, cueCard: true, quality: null,
-  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], hasAsked: false, showing: null, noticed: null,
+  catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, noticed: null,
 };
 
 /** Said once, however often somebody starts again. */

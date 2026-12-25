@@ -52,6 +52,9 @@ const BEHIND = 2 * HALL_LENGTH;
 const AHEAD = 7.5 * HALL_LENGTH;
 /** The sun may lag behind the line this much in a bend, in radians, before it is taken along. */
 const SLACK = 0.26;
+/** And how much of that has shadows in its light. Further off nobody can tell, and the nearer ones are twice as sharp for it. */
+const SHADED_BEHIND = HALL_LENGTH;
+const SHADED_AHEAD = 3.5 * HALL_LENGTH;
 /** Metres between the places where the line is measured for the shadow. */
 const SHADOW_STEP = 6;
 /** Where the house is in the pictures, in degrees. */
@@ -153,12 +156,9 @@ class Shafts {
 }
 const perInstance = (size: number, count = MOST_SHAFTS) => new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
 
-/** Holes with something in the way of the sun, and leaves for each. */
+/** Holes with a twig in the corner, and leaves for each. More of them would leave crumbs of a patch. */
 const TWIGS = 10;
-const LEAVES_PER_TWIG = 34;
-const BARS = 84;
-/** Where the walls of a hall meet the floor and the roof, they are too thin to keep the sun out. Boards stand outside, each this long, and only their shadow is there. */
-const BOARD = 2.6;
+const LEAVES_PER_TWIG = 12;
 const MOST_SPLASHES = 8;
 /** The sun on a thing, for each of it in the air. A shaft that is as bright as what it lands on is fog. */
 const SUN_ON_THINGS = 1.8;
@@ -166,9 +166,9 @@ const SUN_ON_THINGS = 1.8;
 const ROOMY = 5;
 /** Half the width between the walls of a hall, about. */
 const HALF_HALL = 2.9;
-/** What nobody sees and the sun does: leaves and window bars, for the light on the floor to have a shape. */
-function shadowsOf(shape: THREE.BufferGeometry, count: number): THREE.InstancedMesh {
-  const mesh = new THREE.InstancedMesh(shape, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), count);
+/** What nobody sees and the sun does. */
+function twigs(): THREE.InstancedMesh {
+  const mesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.085, 6).scale(1, 0.55, 1), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide }), TWIGS * LEAVES_PER_TWIG);
   mesh.castShadow = true;
   mesh.frustumCulled = false;
   return mesh;
@@ -181,13 +181,14 @@ function shadowsOf(shape: THREE.BufferGeometry, count: number): THREE.InstancedM
 export class Daylight {
   /** 0 at the start of the ride and 1 at its end: how far the hour has got. */
   along = 0;
+  /** Lights nothing by itself: a patch has the shape of its hole, and this only knows what stands in the way. */
   readonly sun = new THREE.DirectionalLight("#fff", 0);
   /** Where the sun stands, in degrees to the right of straight ahead, for a window that its hour has it miss. */
   sunSide: number | null = null;
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
   private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
-  private readonly sunlightUniforms = { ...daylightUniforms, ...drawnUniforms, uNoise: { value: this.noise }, uSunlight: { value: new THREE.Color() } };
+  private readonly sunlightUniforms = { ...daylightUniforms, ...drawnUniforms, uNoise: { value: this.noise }, uSunlight: { value: new THREE.Color() }, uOffSurface: { value: 0.05 } };
   private readonly viewUniforms = {
     ...lineUniforms,
     ...{ uSky: picture(), uNextSky: picture(), uFar: picture(), uHouse: picture(), uShrubs: picture(), uNear: picture(), uWindowView: picture(), uLampView: picture(), uMix: { value: 0 }, uTint: { value: new THREE.Color() }, uBright: { value: 1 } },
@@ -199,8 +200,7 @@ export class Daylight {
   private readonly shafts: Shafts;
   private readonly shaftsAroundEye: Shafts;
   private readonly sunlight: Shafts;
-  private readonly leaves = shadowsOf(new THREE.CircleGeometry(0.085, 6).scale(1, 0.55, 1), TWIGS * LEAVES_PER_TWIG);
-  private readonly bars = shadowsOf(new THREE.BoxGeometry(1, 1, 1), BARS);
+  private readonly leaves = twigs();
   /** Where the light lands near the cart, the strongest first. New each frame, and the objects in it are used again. */
   readonly splashes: Splash[] = [];
   private readonly spareSplashes: Splash[] = Array.from({ length: MOST_SPLASHES * 2 }, () => ({ position: new THREE.Vector3(), normal: new THREE.Vector3(), color: new THREE.Color(), power: 0, width: 0, length: 0 }));
@@ -243,7 +243,7 @@ export class Daylight {
     daylight.viewUniforms.uIsWindow.value = 1;
     daylight.shaftUniforms.uNear.value = 0.08;
     // Things in a room are smaller than on the line.
-    daylight.sun.shadow.normalBias = 0.015;
+    daylight.sunlightUniforms.uOffSurface.value = 0.015;
     daylight.setOpenings(holes.map((hole) => ({ hall: 0, ...hole })), [room]);
     daylight.addTo(scene);
     daylight.update(0, 0, new THREE.Object3D());
@@ -258,8 +258,6 @@ export class Daylight {
     // From behind, so that it is there when the eye is in it, and only where something stands before its far side.
     this.sunlight = new Shafts(shape, { vertexShader: SUNLIGHT_VERTEX, fragmentShader: SUNLIGHT_FRAGMENT, uniforms: this.sunlightUniforms, side: THREE.BackSide, depthFunc: THREE.GreaterDepth, defines: {}, blending: THREE.CustomBlending, blendSrc: THREE.DstAlphaFactor, blendDst: THREE.OneFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor }, -1);
     this.sun.userData["unbent"] = true;
-    this.sun.shadow.normalBias = 0.05;
-    this.sun.shadow.radius = 1.2;
     // Before anything is compiled: the shafts can't be without it.
     this.useTier(TIERS[gfx.quality]);
   }
@@ -297,13 +295,13 @@ export class Daylight {
   }
 
   addTo(scene: THREE.Scene): void {
-    scene.add(this.sun, this.sun.target, this.fill, this.outside, this.shafts.mesh, this.shaftsAroundEye.mesh, this.sunlight.mesh, this.leaves, this.bars);
+    scene.add(this.sun, this.sun.target, this.fill, this.outside, this.shafts.mesh, this.shaftsAroundEye.mesh, this.sunlight.mesh, this.leaves);
   }
 
   /** `camera` is where the driver's eyes are in line space. Before anything is drawn, and after the cart has moved. */
   update(dt: number, z: number, camera: THREE.Object3D): void {
     this.useTier(TIERS[this.gfx.quality]);
-    const { shaftUniforms, fill, sun } = this;
+    const { shaftUniforms, fill } = this;
     shaftUniforms.uTime.value += this.gfx.reducedMotion ? dt * 0.4 : dt;
     shaftUniforms.uEye.value.copy(camera.position);
     this.tellTime(dt);
@@ -312,10 +310,8 @@ export class Daylight {
     const time = shaftUniforms.uTime.value;
     now.power *= 1 - now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
     shaftUniforms.uHaze.value = now.haze;
-    sun.color.copy(now.sun);
     // A room by itself is small, and its window is all of its light already.
-    sun.intensity = now.power * (this.staysInside ? 1 : SUN_ON_THINGS);
-    this.sunlightUniforms.uSunlight.value.copy(now.sun).multiplyScalar(sun.intensity / Math.PI);
+    this.sunlightUniforms.uSunlight.value.copy(now.sun).multiplyScalar((now.power * (this.staysInside ? 1 : SUN_ON_THINGS)) / Math.PI);
     fill.color.copy(now.sky);
     fill.groundColor.copy(now.sun).lerp(WARM, 0.5);
     // A room by itself is lit by what lands in it, or it looks flat.
@@ -334,7 +330,7 @@ export class Daylight {
     this.shine(z, camera.position);
     if (this.tier!.shadow) {
       this.fitShadow(z);
-      this.hangTwigs(z);
+      this.hangTwigs();
     }
   }
 
@@ -464,11 +460,11 @@ export class Daylight {
     this.splashes.push(splash);
   }
 
-  /** One shadow map, long and narrow, over as much of the line as can be seen. Whatever it doesn't cover would be in full sun. */
+  /** One shadow map, long and narrow, over the line around the cart. */
   private fitShadow(z: number): void {
     const { shadow, target } = this.sun;
     const [first] = this.rooms;
-    const [start, end] = this.staysInside && first ? [first.max.z, first.min.z] : [z + BEHIND, z - AHEAD];
+    const [start, end] = this.staysInside && first ? [first.max.z, first.min.z] : [z + SHADED_BEHIND, z - SHADED_AHEAD];
     const from = line.toWorld(scratch.set(0, 2, start), new THREE.Vector3());
     const chord = line.toWorld(scratch.set(0, 2, end), new THREE.Vector3()).sub(from);
     toLight.lookAt(ORIGIN, sunWay, chord.cross(sunWay).normalize());
@@ -489,8 +485,6 @@ export class Daylight {
     corner.y = Math.round((corner.y * mapSize.y) / high) * (high / mapSize.y);
     corner.applyMatrix4(toLight);
     Object.assign(camera, { left: -wide / 2, right: wide / 2, bottom: -high / 2, top: high / 2, near: 1, far: deep * 2 });
-    // In metres. More than a wall is thick would let the sun through it.
-    shadow.bias = -0.02 / camera.far;
     camera.up.setFromMatrixColumn(toLight, 1);
     camera.updateProjectionMatrix();
     target.position.copy(corner);
@@ -500,16 +494,16 @@ export class Daylight {
     daylightUniforms.uSunMatrix.value = shadow.matrix;
   }
 
-  /** Twigs before the holes next to the cart, and bars in the big ones. They sway in a wind that takes its time. */
-  private hangTwigs(z: number): void {
-    const { leaves, bars, sunny } = this;
+  /** A twig before each hole next to the cart. They sway in a wind that takes its time. */
+  private hangTwigs(): void {
+    const { leaves, sunny } = this;
     const time = this.shaftUniforms.uTime.value;
     leaves.position.set(Math.sin(time * 0.5) * 0.05, Math.sin(time * 0.37 + 1) * 0.04, Math.sin(time * 0.43 + 2) * 0.07);
     const near = sunny.slice(0, TWIGS);
-    const hung = `${Math.round(this.now.side / 10)} ${Math.round(z / BOARD)} ${near.map((gap) => gap.z.toFixed(1) + gap.side).join()}`;
+    const hung = `${Math.round(this.now.side / 10)} ${near.map((gap) => gap.z.toFixed(1) + gap.side).join()}`;
     if (this.twigsHungFor === hung) return;
     this.twigsHungFor = hung;
-    let [leaf, bar] = [0, 0];
+    let leaf = 0;
     for (const gap of near) {
       const { side, x, y, z: at, width, height } = gap;
       const random = new Random(Math.round(at * 100) + sideInShader(side));
@@ -520,50 +514,24 @@ export class Daylight {
         return corner.set(x, y, at).add(side === "ahead" ? scratch.set(across, up, 0) : side === 0 ? scratch.set(up, 0, across) : scratch.set(0, up, across)).addScaledVector(way, -before);
       };
       const area = width * height;
-      // One twig hangs into the hole from the side, and leaves most of it free.
-      const [from, lean] = [random.range(-1, 1), random.range(-0.5, 0.5)];
+      // It hangs into a corner, and leaves the rest of the hole free.
+      const [from, lean] = [random.pick([-1, 1]) * random.range(0.6, 0.95), random.range(-0.3, 0.3)];
       const size = Math.min(1, Math.sqrt(area) / 1.6);
       for (let i = 0; i < LEAVES_PER_TWIG * size; i++) {
         const down = i / LEAVES_PER_TWIG;
         const place = inTheWay(from + lean * down + random.range(-0.32, 0.32) / size, 1.25 - down * 1.3 + random.range(-0.16, 0.16), 0.75 + random.next() * 0.9);
         leaves.setMatrixAt(leaf++, leafMatrix.compose(place, leafTurn.setFromEuler(euler.set(random.range(0, 6), random.range(0, 6), random.range(0, 6))), scratch.setScalar(random.range(0.55, 1.5) * size)));
       }
-      const [standing, lying] = barsOf(gap);
-      const thick = 0.05 * Math.min(width, height);
-      for (let i = 0; i < standing + lying && bar < BARS; i++) {
-        const stands = i < standing;
-        const share = stands ? ((i + 1) / (standing + 1)) * 2 - 1 : ((i - standing + 1) / (lying + 1)) * 2 - 1;
-        const place = inTheWay(stands ? share : 0, stands ? 0 : share, 0.4);
-        const [long, tall] = [stands ? thick : width * 1.3, stands ? height * 1.3 : thick];
-        bars.setMatrixAt(bar++, leafMatrix.compose(place, leafTurn.identity(), side === "ahead" ? scratch.set(long, tall, thick) : side === 0 ? scratch.set(tall, thick, long) : scratch.set(thick, tall, long)));
-      }
     }
-    if (!this.staysInside) bar = this.boardEdges(Math.round(z / BOARD) * BOARD, bar);
     leaves.count = leaf;
-    bars.count = bar;
-    leaves.instanceMatrix.needsUpdate = bars.instanceMatrix.needsUpdate = true;
-  }
-
-  private boardEdges(from: number, bar: number): number {
-    const towardsSun = sunWay.x > 0 ? -1 : 1;
-    for (let at = from + BOARD * 2; at > from - AHEAD && bar < BARS - 1; at -= BOARD) {
-      const isFree = (side: Gap["side"], above: number) => !this.openings.some((gap) => gap.side === side && gap.y - gap.height / 2 < above && Math.abs(gap.z - at) < (gap.width + BOARD) / 2);
-      if (isFree(towardsSun, 0.6)) this.bars.setMatrixAt(bar++, leafMatrix.compose(corner.set(towardsSun * 3.9, 0, at), leafTurn.identity(), scratch.set(0.08, 1.5, BOARD * 1.05)));
-      if (isFree(0, Infinity)) this.bars.setMatrixAt(bar++, leafMatrix.compose(corner.set(-towardsSun * 3.2, 5, at), leafTurn.identity(), scratch.set(1.6, 0.08, BOARD * 1.05)));
-    }
-    return bar;
-  }
-
-  /** Whether rays carry the light on from where it lands. */
-  get isTraced(): boolean {
-    return this.gfx.quality !== "low";
+    leaves.instanceMatrix.needsUpdate = true;
   }
 
   private useTier(tier: Tier): void {
     if (tier === this.tier) return;
     this.tier = tier;
     const { shadow } = this.sun;
-    this.sun.visible = this.sun.castShadow = this.leaves.visible = this.bars.visible = tier.shadow !== null;
+    this.sun.visible = this.sun.castShadow = this.leaves.visible = tier.shadow !== null;
     if (tier.shadow) shadow.mapSize.set(...tier.shadow);
     daylightUniforms.uHasSunShadow.value = 0;
     for (const { mesh } of [this.shafts, this.shaftsAroundEye, this.sunlight]) {
@@ -577,12 +545,11 @@ export class Daylight {
 
   dispose(): void {
     for (const shafts of [this.shafts, this.shaftsAroundEye, this.sunlight]) shafts.dispose();
-    for (const mesh of [this.outside, this.leaves, this.bars]) {
+    for (const mesh of [this.outside, this.leaves]) {
       mesh.geometry.dispose();
       (mesh.material as THREE.Material).dispose();
     }
     this.leaves.dispose();
-    this.bars.dispose();
     this.noise.dispose();
     this.sun.dispose();
     daylightUniforms.uSunShadow.value = null;

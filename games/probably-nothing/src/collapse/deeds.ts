@@ -16,7 +16,7 @@ function workOnTheLine(): NonNullable<typeof work> {
 }
 
 /** Everything in a save that counts towards the score. */
-export function deedsOf({ byHand, cards, stamps, hasAsked }: Pick<SaveData, "byHand" | "cards" | "stamps" | "hasAsked">, { rides, envelopes } = workOnTheLine()): Deeds {
+export function deedsOf({ byHand, cards, stamps, oddOnes, hasAsked }: Pick<SaveData, "byHand" | "cards" | "stamps" | "oddOnes" | "hasAsked">, { rides, envelopes } = workOnTheLine()): Deeds {
   // A job is named after its ride first: `dao-lever`.
   const helped = new Set(byHand.map((job) => job.split("-")[0]!));
   const all = Object.keys(ENVELOPES);
@@ -26,6 +26,8 @@ export function deedsOf({ byHand, cards, stamps, hasAsked }: Pick<SaveData, "byH
     cards,
     stamps: all.filter((ride) => stamps.includes(ride) || (envelopes.has(ride) && helped.has(ride))).length,
     ofStamps: all.length,
+    oddOnes: RIDES.filter((ride) => oddOnes.includes(ride)).length,
+    ofOddOnes: RIDES.length,
     hasAsked,
   };
 }

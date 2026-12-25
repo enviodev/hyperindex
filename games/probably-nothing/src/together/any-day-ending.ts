@@ -19,23 +19,49 @@ export type AfterDay = { to: "home" } | { to: "whole ride" } | { to: "another da
 
 /** The last hall opens into a cardboard box on its side. In metres, `depth` along the line. */
 const BOX = { half: 2.45, height: 3.6, depth: 5 };
-/** What was cut out of its lid: `into` the box, `along` the line and `across` it. The sun comes through onto the date. Any nearer to the mouth, and the roof of the last hall is in its way. */
-const HOLE = { x: 0.92, into: 1.5, along: 1.7, across: 2.7 };
+/** What was cut out of its lid: `into` the box, `along` the line and `across` it. It is behind the signs: the sun comes down onto the drawing at the back, and nothing that has to be read stands in it. */
+const HOLE = { x: 0.45, into: 4.45, along: 0.85, across: 3.6 };
+/** The same in its right side: this sun lands beside the signs, as low as they hang. */
+const WINDOW = { into: 4.3, along: 1.05, y: 2.4, high: 1.5 };
 /** Degrees to the right of straight ahead. For the sun to be on what faces the wagon it has to be behind it, and it goes round over these metres before the box. */
 const SUN = { from: 60, to: 150, starts: 20, ends: 3 };
 /**
  * A post with the date on it, and what can be pressed below. `before` is how far it is from the back of the box: a hand
  * reaches 4.5 m. All of it is no wider than a phone held upright shows from the wagon.
  */
-const POST = { before: 1.5, width: 2.86, date: { y: 2.55, height: 0.98 }, sign: { height: 0.44, rows: [1.77, 1.28], gap: 0.12 } };
+const POST = { before: 1.5, width: 2.86, date: { y: 2.35, height: 0.98 }, sign: { height: 0.44, rows: [1.57, 1.08], gap: 0.12 } };
+/** How high the player's eyes rest. What is said hangs in the top of the picture, and the date stays below it. */
+const LOOK_AT = 1.45;
 const STOPS_BEFORE = 5.2;
 /** Eight halls would be over before anybody had read one: a share of the usual speed. */
 const PACE = 0.4;
 /** Seconds a sign says what became of the link before it can be sent again. */
 const ANSWER_SECONDS = 8;
-const PAPER = { background: "#e9d5a8", ink: "#1c0c08", wear: 0.08 };
-/** Blackboards for the date and for what is right under it: all of the sun is on them, and letters on paper would fade in that much light. */
-const SLATE = { background: "#102626", ink: "#fff6dc", wear: 0.12 };
+const PAPER = { background: "#f1e2bd", ink: "#1c0c08" };
+const INK_OF_THE_FACT = "#5a1409";
+/** Share of their own light that the papers bring, so that they can be read in the shade. */
+const GLOW = 0.3;
+
+/** What there is to tell about a day, on as few lines as leave it large, and all of them about as long. */
+function linesOf(fact: string): string[] {
+  const words = fact.split(" ");
+  const most = Math.ceil(fact.length / 31);
+  for (let width = Math.ceil(fact.length / most); ; width++) {
+    const lines = [words[0]!];
+    for (const word of words.slice(1)) {
+      const longer = `${lines.at(-1)} ${word}`;
+      if (longer.length <= width) lines[lines.length - 1] = longer;
+      else lines.push(word);
+    }
+    if (lines.length <= most) return lines;
+  }
+}
+function dateAndFact(date: string, fact: string): TextLine[] {
+  const style = { font: FONTS.hand, weight: 700 };
+  const lines = linesOf(fact);
+  const longest = Math.max(...lines.map((line) => line.length));
+  return [{ text: date, size: lines.length > 2 ? 330 : 400, ...style }, ...lines.map((text) => ({ text, size: Math.min(175, 4900 / longest), color: INK_OF_THE_FACT, ...style }))];
+}
 
 /** On two lines, if it needs them. */
 function lettering(text: string): TextLine[] {
@@ -51,8 +77,9 @@ interface Sign {
   grip: Grip;
 }
 export interface DayEndingOptions {
-  /** On two lines. */
-  date: string[];
+  date: string;
+  /** What there is to tell about it. */
+  fact: string;
   isFamous: boolean;
   /** Somebody came by a friend's link, and hasn't had a day of their own. */
   isSomebodyElses: boolean;
@@ -60,7 +87,7 @@ export interface DayEndingOptions {
   send: () => Promise<Outcome>;
 }
 
-/** The end of a day's line: the date in the sun, and signs to press under it. */
+/** The end of a day's line: the date, what there is to tell about it, and signs to press under it. */
 export class DayEnding implements Ending {
   readonly stopShort = STOPS_BEFORE - BOX.depth;
   readonly depth = BOX.depth;
@@ -84,7 +111,8 @@ export class DayEnding implements Ending {
     this.buildPost(ride, endZ - BOX.depth + POST.before);
     ride.scene.add(this.group);
     const hole: Gap = { hall: ride.tunnel.halls.length, side: 0, x: HOLE.x, y: BOX.height, z: endZ - HOLE.into, width: HOLE.along, height: HOLE.across, bars: [0, 0] };
-    ride.daylight.setOpenings([...openings, hole]);
+    const window: Gap = { hall: hole.hall, side: 1, x: BOX.half, y: WINDOW.y, z: endZ - WINDOW.into, width: WINDOW.along, height: WINDOW.high, bars: [0, 0] };
+    ride.daylight.setOpenings([...openings, hole, window]);
     ride.brakes.set("a short line", PACE);
     this.onRemoved = () => ride.brakes.delete("a short line");
   }
@@ -99,7 +127,10 @@ export class DayEnding implements Ending {
     const [left, right] = [HOLE.x - HOLE.across / 2, HOLE.x + HOLE.across / 2];
     const [near, far] = [endZ - HOLE.into + HOLE.along / 2, endZ - HOLE.into - HOLE.along / 2];
     const lid = (x0: number, x1: number, z0: number, z1: number) => beam(x1 - x0, 0.07, z0 - z1, (x0 + x1) / 2, height + 0.035, (z0 + z1) / 2);
-    const walls = [-1, 1].map((side) => beam(0.07, height, depth, side * (half + 0.035), height / 2, endZ - depth / 2));
+    const wall = (side: number, from: number, to: number, y0: number, y1: number) => beam(0.07, y1 - y0, to - from, side * (half + 0.035), (y0 + y1) / 2, endZ - (from + to) / 2);
+    const [sill, top] = [WINDOW.y - WINDOW.high / 2, WINDOW.y + WINDOW.high / 2];
+    const [opens, closes] = [WINDOW.into - WINDOW.along / 2, WINDOW.into + WINDOW.along / 2];
+    const walls = [wall(-1, 0, depth, 0, height), wall(1, 0, opens, 0, height), wall(1, closes, depth, 0, height), wall(1, opens, closes, 0, sill), wall(1, opens, closes, top, height)];
     const flap = beam(0.3, 0.05, HOLE.along * 0.96, -0.15, 0, 0).rotateZ(0.9).translate(left, height, endZ - HOLE.into);
     const front = endWall(card, endZ, mouth);
     // It goes up past the lid, and would stand between the sun and the hole.
@@ -122,11 +153,10 @@ export class DayEnding implements Ending {
     const top = date.y + date.height / 2;
     this.group.add(
       solid(mergeGeometries([-1, 1].map((side) => beam(0.1, top + 0.16, 0.1, side * (width / 2 - 0.3), (top + 0.16) / 2, z - 0.09))), wood),
-      solid(mergeGeometries([beam(1.9, 0.3, 0.34, 0, 0.78, z + 0.35), beam(0.24, 1, 0.24, -0.6, 0.45, z + 0.25), beam(0.24, 1, 0.24, 0.6, 0.45, z + 0.25)]), wood),
+      solid(mergeGeometries([beam(1.9, 0.3, 0.34, 0, 0.5, z + 0.35), beam(0.24, 0.7, 0.24, -0.6, 0.3, z + 0.25), beam(0.24, 0.7, 0.24, 0.6, 0.3, z + 0.25)]), wood),
       solid(beam(width, date.height + 0.08, 0.06, 0, date.y, z), toySurface("paint", { color: PAINT.orange })),
     );
-    const { date: words } = this.options;
-    const board = new Label(words.map((text) => ({ text, size: 460, font: FONTS.hand, weight: 700 })), width - 0.1, date.height, SLATE, 0);
+    const board = new Label(dateAndFact(this.options.date, this.options.fact), width - 0.1, date.height, PAPER, GLOW);
     board.mesh.position.set(0, date.y, z + 0.034);
     this.group.add(board.mesh);
 
@@ -146,7 +176,7 @@ export class DayEnding implements Ending {
   private hang(ride: Ride, text: string, color: THREE.ColorRepresentation, { x, y, z, width }: { x: number; y: number; z: number; width: number }, press: () => void): Sign {
     const { height } = POST.sign;
     const board = new THREE.Group();
-    const label = new Label(lettering(text), width - 0.1, height - 0.09, y === POST.sign.rows[0] ? SLATE : PAPER, 0.04);
+    const label = new Label(lettering(text), width - 0.1, height - 0.09, PAPER, GLOW);
     label.mesh.position.z = 0.034;
     board.add(solid(beam(width, height, 0.06), toySurface("paint", { color })), label.mesh);
     board.position.set(x, y, z);
@@ -185,6 +215,7 @@ export class DayEnding implements Ending {
     for (const { grip } of this.signs) grip.enabled = true;
     ride.hands.breathing = this.signs.slice(0, 3).map(({ grip }) => grip);
     ride.onLever = () => this.choose();
+    ride.glanceAt = new THREE.Vector3(0, LOOK_AT, ride.tunnel.endZ - BOX.depth + POST.before);
     void ride.services.talk.say(this.options.farewell);
     await this.chosen;
   }

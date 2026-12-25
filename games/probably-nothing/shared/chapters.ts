@@ -261,7 +261,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 44,
     seedWords: ["window"],
     question: {
-      question: "Before the noisy machines went quiet, people locked up ether with no way yet to get it back. How many deposits did they make?",
+      question: "Before the noisy machines went quiet, people locked up their coins with no way yet to get them back. How many deposits did they make?",
       chainId: 1,
       startBlock: 11052984,
       endBlock: 15537393,
@@ -277,7 +277,7 @@ export const CHAPTERS: Chapter[] = [
           address: "0x00000000219ab540356cBB839Cbe05303d7705Fa",
           hint: "The deposit box itself. One way in. The way out was on the to-do list.",
           events: [
-            { signature: "DepositEvent(bytes pubkey, bytes withdrawal_credentials, bytes amount, bytes signature, bytes index)", hint: "Somebody locks some ether up. See you in 2023" },
+            { signature: "DepositEvent(bytes pubkey, bytes withdrawal_credentials, bytes amount, bytes signature, bytes index)", hint: "Somebody locks some coins up. See you in 2023" },
           ],
         },
       ],
@@ -304,8 +304,8 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "WETH",
           address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-          hint: "Plain ether in a wrapper. Nothing to do with the exchange.",
-          events: [{ signature: "Withdrawal(address indexed src, uint256 wad)", hint: "Somebody unwraps some ether. That still worked, all week" }],
+          hint: "Ethereum's own coins, in a wrapper. Nothing to do with the exchange.",
+          events: [{ signature: "Withdrawal(address indexed src, uint256 wad)", hint: "Somebody unwraps some. That still worked, all week" }],
         },
         {
           name: "FTT",
@@ -434,7 +434,7 @@ export const CHAPTERS: Chapter[] = [
     blocks: 40,
     seedWords: [],
     question: {
-      question: "Some accounts are little programs, so they can be taught a new lock. How many different ones did something in two hours of one Tuesday?",
+      question: "Some accounts are little programs, so they can be taught a new lock. How many different ones did something in two hours?",
       chainId: 8453,
       startBlock: 40736527,
       endBlock: 40740127,
@@ -442,8 +442,8 @@ export const CHAPTERS: Chapter[] = [
         {
           name: "WETH",
           address: "0x4200000000000000000000000000000000000006",
-          hint: "Ether in a wrapper, on a cheaper railway next door.",
-          events: [{ signature: "Deposit(address indexed dst, uint256 wad)", hint: "Somebody wraps some ether" }],
+          hint: "Ethereum's own coins in a wrapper, on a cheaper railway next door.",
+          events: [{ signature: "Deposit(address indexed dst, uint256 wad)", hint: "Somebody wraps some" }],
         },
         {
           name: "EntryPoint",

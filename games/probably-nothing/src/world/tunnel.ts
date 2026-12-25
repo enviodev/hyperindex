@@ -35,6 +35,8 @@ export interface ThingRecord {
   /** Taken by the other reader. */
   cold: boolean;
 }
+/** What a hall is made of and what is in it, for whatever brings it down. */
+export type Piece = PartId | "tag" | "thing" | "date";
 export interface Hall {
   data: LevelBlock;
   index: number;
@@ -73,6 +75,8 @@ const AHEAD = 7;
 const BEHIND = 2;
 /** Halls ahead, and one behind, that are near enough for the lamp's shadows to be seen. */
 const IN_LAMPLIGHT = 2;
+/** Metres. The card and the entrance are both turned a little, and what is written at one end of it mustn't end up in the wood. */
+const CLEAR_OF_ENTRANCE = 0.12;
 /** The rest of a hall's bays are for holes, notes and pictures. */
 const MOST_RECORDS = 8;
 const SPARE_BAYS = 2;
@@ -112,6 +116,10 @@ export class Tunnel {
   private disposed = false;
   private time = 0;
   onLit: ((hall: Hall) => void) | null = null;
+  /** Moves every piece of the halls, every frame, while they come down. What it gets is where a piece belongs, and is not to be written on. Nothing puts them up again but another ride. */
+  falls: ((matrix: THREE.Matrix4, piece: Piece) => THREE.Matrix4) | null = null;
+  /** What is written on every tag and every date, in place of what they say. */
+  private everySign: string | null = null;
 
   static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1): Promise<Tunnel> {
     // Everything with writing on it is drawn once, so its letters have to be there.
@@ -129,8 +137,8 @@ export class Tunnel {
     this.length = blocks.length;
     for (const color of style.strings.colors) this.stringColor.add(new THREE.Color(color));
     this.stringColor.multiplyScalar(1 / style.strings.colors.length);
-    this.tags = new Cards({ pixels: [340, 112], size: [0.6, 0.198], columns: 6, rows: 13 }, drawTag);
-    this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, drawDate);
+    this.tags = new Cards({ pixels: [340, 112], size: [0.6, 0.198], columns: 6, rows: 13 }, (context, record, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawTag(context, record, width, height)));
+    this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, (context, hall, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawDate(context, hall, width, height)));
     this.group.add(this.tags.crowd.group, this.dates.crowd.group);
     for (const [index, data] of blocks.entries()) this.addHall(data, index);
   }
@@ -260,6 +268,11 @@ export class Tunnel {
     return plan;
   }
 
+  /** The card on the arch of a hall. */
+  dateAt(hall: number): THREE.Vector3 {
+    const { dateSide, entranceDepth } = this.style;
+    return new THREE.Vector3(dateSide * 2.42, 2.74, -hall * HALL_LENGTH + entranceDepth + CLEAR_OF_ENTRANCE);
+  }
   /** Every hole to the outside, for whatever shines in. */
   get openings(): Opening[] {
     return this.halls.flatMap((hall) => this.build(hall).openings);
@@ -299,6 +312,14 @@ export class Tunnel {
     hall.goal = 0;
   }
 
+  /** Every sign in sight says this from now on. */
+  makeEverySignSay(word: string): void {
+    this.everySign = word;
+    this.tags.redraw();
+    this.dates.redraw();
+    this.changed = true;
+  }
+
   update(dt: number, z: number): void {
     this.time += dt;
     const first = Math.floor(-z / HALL_LENGTH) - BEHIND;
@@ -306,7 +327,7 @@ export class Tunnel {
       hall.since += dt;
       hall.level = approach(hall.level, hall.goal * (hall.lit ? warmUp(hall.since) : 1), hall.lit ? 22 : 5, dt);
     }
-    if (first !== this.first || this.changed || this.visible.some((hall) => this.built.get(hall)?.key !== this.keyOf(hall))) {
+    if (first !== this.first || this.changed || this.falls || this.visible.some((hall) => this.built.get(hall)?.key !== this.keyOf(hall))) {
       this.first = first;
       this.changed = false;
       this.arrange();
@@ -320,6 +341,7 @@ export class Tunnel {
 
   /** Puts everything where it belongs. Runs when a hall comes into sight. */
   private arrange(): void {
+    const at = this.whereItIs;
     const halls = this.visible;
     const shown = new Set(halls);
     const crowds = [...this.crowds.values(), ...this.frames.values()];
@@ -333,32 +355,35 @@ export class Tunnel {
       if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
       for (const { part, matrix, color, extra } of this.build(hall).placed) {
         const crowd = this.crowds.get(part);
-        if (crowd) crowd.add(matrix, color, extra);
+        if (crowd) crowd.add(at(matrix, part), color, extra);
         else void this.load(part);
       }
       for (const record of hall.records) {
-        this.tags.add(record, record.tag);
+        this.tags.add(record, at(record.tag, "tag"));
         if (record.thing) {
           const crowd = this.crowds.get(record.thing);
-          if (crowd) crowd.add(record.matrix, record.color, NO_PRINT);
+          if (crowd) crowd.add(at(record.matrix, "thing"), record.color, NO_PRINT);
           else void this.load(record.thing);
           continue;
         }
         const { side } = record.bay;
         const { x, y, z } = record.position;
-        this.frames.get("frame")?.add(record.matrix);
-        this.frames.get("picture")?.add(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
+        this.frames.get("frame")?.add(at(record.matrix, "thing"));
+        this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing"), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
       }
-      const { dateSide, entranceDepth } = this.style;
-      this.dates.add(hall, poseMatrix(dateSide * 2.42, 2.74, -hall.index * HALL_LENGTH + entranceDepth + 0.02, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -dateSide * 0.12 }));
+      const { x, y, z } = this.dateAt(hall.index);
+      this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date"));
     }
     for (const crowd of crowds) crowd.end();
     this.tags.end();
     this.dates.end();
   }
 
+  private readonly whereItIs = (matrix: THREE.Matrix4, piece: Piece): THREE.Matrix4 => this.falls?.(matrix, piece) ?? matrix;
+
   /** How bright everything that gives light is, every frame. */
   private shine(): void {
+    const at = this.whereItIs;
     const [bulbs, lamps, tagBulbs] = [this.crowds.get("bulb"), this.crowds.get("lampBulb"), this.crowds.get("tagBulb")];
     const { strings, brightness } = this.style;
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.begin();
@@ -371,11 +396,11 @@ export class Tunnel {
       hallLamps.setFairyLights(hall.index, isCold ? COLD : this.stringColor, candela * LAMPLIGHT);
       for (const [i, bulb] of strung.entries()) {
         const flicker = 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
-        bulbs?.add(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
+        bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb"), glow.copy(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
-      lamps?.add(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
-      for (const { bulb, read, cold } of hall.records) tagBulbs?.add(bulb, read ? READ : cold ? TAKEN : UNREAD);
+      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb"), glow.copy(hall.color).multiplyScalar(0.05 + hall.level * LAMP_GLOW));
+      for (const { bulb, read, cold } of hall.records) tagBulbs?.add(at(bulb, "tagBulb"), read ? READ : cold ? TAKEN : UNREAD);
     }
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();
   }
@@ -408,6 +433,16 @@ function loadThing({ shape }: Thing): Promise<LoadedPart> {
 }
 
 const INK = "#3a2f28";
+/** One word, as large as it goes. */
+function drawWord(context: CanvasRenderingContext2D, word: string, width: number, height: number): void {
+  context.fillStyle = "#fbf0d6";
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#c4473a";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = `400 ${Math.round(height * 0.8)}px ${FONTS.hand}`;
+  context.fillText(word, width / 2, height * 0.54, width * 0.92);
+}
 /** On the shelf: the label it has once indexed, and what that means. */
 function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width: number, height: number): void {
   context.fillStyle = "#fbf0d6";

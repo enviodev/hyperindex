@@ -36,6 +36,10 @@ type Step = 0 | 1 | 2;
 const KEYS = ["contract", "event", "measure"] as const;
 /** Nobody cheers there: people lost their savings. */
 const QUIET = ["peg", "halt", "weekend"];
+/** Where the block that a right answer earns comes down: on the blocks of the belt, before the question. */
+const HEAD = { at: new THREE.Vector3(0, BELT.y + BELT.size, 0.05), falls: 0.55, seconds: 0.42, high: 0.08 };
+/** The question on its sign: its middle, how high that is above its foot, and how far it tips over when it is hit. */
+const SIGN = { y: 0.842, z: -0.018, half: 0.047, tips: -1.5, seconds: 0.3 };
 
 interface Piece {
   grip: Extract<Grip, { verb: "carry" }>;
@@ -137,6 +141,8 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
   private slipAt = 0;
   private pointed = -1;
   private aloneFor = 0;
+  /** What has come down on its head, and since when. */
+  private worn: { block: THREE.Object3D; age: number; onLanded: (() => void) | null } | null = null;
   private readonly glance = new THREE.Vector2();
   /** Which way the player is, for its eyes, while it stands there. */
   private readonly player = new THREE.Vector2();
@@ -184,7 +190,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     this.flow = new NoteFlow(parts.notes);
     this.flow.onEnd = (ending) => this.end(ending);
     this.flow.onBump = () => this.sinceBump > 0.12 && this.bump();
-    this.moving(this.ask.mesh, 0, 0.842, -0.018).rotation.z = 0.006;
+    this.moving(this.ask.mesh, 0, SIGN.y, SIGN.z).rotation.z = 0.006;
     this.moving(this.lip.mesh, 0, 0.02, 0.1325);
     this.moving(this.slip.mesh, 0, -0.1, 0.118);
     this.moving(this.sheet.mesh, 0, 0.45, 0.02).visible = false;
@@ -232,9 +238,15 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     const { distance, share } = HELD;
     const high = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * share;
     const front = FRONT * high;
-    const size = Math.min((2 * high * (1 - kept) * distance) / (TOY.height + front), (high * camera.aspect * distance) / (TOY.width / 2 + front * camera.aspect));
-    const middle = (TOY.height + front) / 2 - front;
-    const at = new THREE.Vector3(0, high * kept * distance - middle * size, -distance).applyQuaternion(camera.quaternion).add(camera.position);
+    // It is held a little further away for the block on its head.
+    const worn = HEAD.high * Math.min(1, (this.worn?.age ?? 0) / HEAD.seconds);
+    const fits = (height: number) => {
+      const size = Math.min((2 * high * (1 - kept) * distance) / (height + front), (high * camera.aspect * distance) / (TOY.width / 2 + front * camera.aspect));
+      return { size, foot: ((height + front) / 2 - front) * size };
+    };
+    const { size } = fits(TOY.height + worn);
+    // Its foot stays where it was, clear of the words.
+    const at = new THREE.Vector3(0, high * kept * distance - fits(TOY.height).foot, -distance).applyQuaternion(camera.quaternion).add(camera.position);
     const { group, home } = this;
     group.position.lerpVectors(home.at, at, t).y += Math.sin(t * Math.PI) * 0.12;
     group.quaternion.slerpQuaternions(home.turn, camera.quaternion, t);
@@ -588,6 +600,29 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     this.takeOut(...wrong);
     if (this.picks.contract !== undefined) this.showNotes();
   }
+  /** Drops the block that a right answer earns onto its head. That knocks the question over, which has been answered. Resolves once it has landed. */
+  wear(block: THREE.Object3D): Promise<void> {
+    this.moving(block, HEAD.at.x, HEAD.at.y + HEAD.falls, HEAD.at.z);
+    return new Promise((onLanded) => (this.worn = { block, age: 0, onLanded }));
+  }
+  private moveWorn(dt: number): void {
+    const { worn } = this;
+    if (!worn) return;
+    worn.age += dt;
+    const fallen = Math.min(1, worn.age / HEAD.seconds);
+    worn.block.position.y = HEAD.at.y + HEAD.falls * (1 - fallen * fallen);
+    if (fallen < 1) return;
+    if (worn.onLanded) {
+      this.lip.write([{ text: "The door's open. Tap to put me down.", size: 31 }], 4);
+      worn.onLanded();
+      worn.onLanded = null;
+    }
+    const tip = SIGN.tips * Math.min(1, (worn.age - HEAD.seconds) / SIGN.seconds) ** 2;
+    const { mesh } = this.ask;
+    mesh.rotation.x = tip;
+    mesh.position.set(0, SIGN.y - SIGN.half + Math.cos(tip) * SIGN.half, SIGN.z + Math.sin(tip) * SIGN.half);
+    if (!this.isCalm) worn.block.rotation.z = 0.05 * Math.sin(worn.age * 26) * Math.exp(-(worn.age - HEAD.seconds) * 7);
+  }
   get isAnswered(): boolean {
     return this.phase === "over";
   }
@@ -659,6 +694,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
     this.flow.update(dt);
     this.wheels.update(dt);
     this.moveBelt(dt);
+    this.moveWorn(dt);
     this.look(dt);
     this.moveRest(dt);
   }
@@ -722,7 +758,8 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends Machine {
       return [line < 0.82 ? -0.9 + (line / 0.82) * 1.8 : 0.9 - ((line - 0.82) / 0.18) * 1.8, 0.62];
     }
     if (phase === "telling") return this.sinceTold < 1.2 ? [-0.2, -0.9] : [0, 0];
-    if (phase === "over") return [0, 0.1];
+    // Whatever was that?
+    if (phase === "over") return this.worn && this.worn.age < 1.6 ? [-0.3, 0.95] : [0, 0.1];
     const pointed = this.offered[this.pointed];
     if (pointed) return [clamp((pointed.at.x - EYES.x) * 5, -1, 1), -0.9];
     return time % 7 < 4.6 ? [-0.35, -0.85] : [0, 0];

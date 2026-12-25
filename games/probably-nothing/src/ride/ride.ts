@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CardId } from "../collapse/cards.ts";
+import { FORKS } from "../collapse/forks.ts";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import type { SongId } from "../engine/audio.ts";
@@ -15,10 +16,14 @@ import { Physics } from "../play/physics.ts";
 import { type Job, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
 import { Slip } from "../play/slip.ts";
+import { loadTemptations } from "../play/temptations/index.ts";
+import type { Temptation } from "../play/temptations/temptation.ts";
 import type { Place, Services } from "../services.ts";
 import type { Companions } from "../together/companions.ts";
+import { RIDES } from "../together/lamp-list.ts";
 import { BARKS, ENVELOPES, STORY, type Line } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
+import { ODD_HELLO } from "../story/odd-lines.ts";
 import { type Note, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
@@ -36,6 +41,7 @@ import type { Ending } from "./endings.ts";
 import { loadEnding } from "./endings.ts";
 import type { SetPiece } from "./set-piece.ts";
 import { loadSetPiece } from "./set-pieces.ts";
+import { OddOne, showTheOddOne } from "./odd-one.ts";
 import type { Spot } from "./spot.ts";
 
 const REACH = 23;
@@ -78,9 +84,12 @@ interface Aboard {
   duck: Duck;
   slip: Slip;
   souvenir: Souvenir | null;
+  oddOne: OddOne | null;
 }
 /** The hall of the first ride in which the duck turns up. */
 const DUCK_LANDS_IN = 1;
+/** The hall of the first ride in which the riddle on the wagon is pointed out: the lamp has been learned by then. */
+const ODD_HELLO_IN = 8;
 /** Until the first thing of all has been read, the wagon goes at this share of its speed, and no further than the first hall. */
 const FIRST_LIGHT = 0.3;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
@@ -103,6 +112,8 @@ export interface Trip {
   teaches: boolean;
 }
 
+/** The hall in which this can be brought down, if there is one. */
+const temptedIn = (look: string): number | undefined => Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look ? [fork.hall] : []))[0];
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
 /** Down the mine and as far as the chapter goes. */
@@ -191,6 +202,9 @@ export class Ride implements Place {
   life!: Life;
   /** For no reason at all. */
   private looseToys: LooseToys | null = null;
+  /** What is better left alone. */
+  private temptations: readonly Temptation[] = [];
+  private readonly tempted: number | undefined;
   /** Where the lamp waits while a hand is full, and how far it has got there. */
   private readonly parked = { share: 0, at: new THREE.Vector3() };
 
@@ -198,6 +212,8 @@ export class Ride implements Place {
     const sun = (trip?.sun ?? look) as DaylightChapter;
     const { style } = LOOKS[(trip?.look ?? look) as DaylightChapter];
     const level = structuredClone(source);
+    const odd = trip ? undefined : RIDES.find((ride) => ride === look);
+    const oddTags = odd && showTheOddOne(level, odd);
     const jobs = jobsFor(look).map((make) => make());
     const envelope = look === chapter.id ? ENVELOPES[chapter.id] : undefined;
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
@@ -208,7 +224,7 @@ export class Ride implements Place {
       loadSetPiece(look),
       trip?.ending ?? loadEnding(look, chapter, services.save.data.keepsakes as ChapterId[]),
       Daylight.load(services.gfx, sun),
-      services.voices.prepare("cabin", look, ...(trip?.teaches ? ["genesis"] : [])),
+      services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : [])),
     ]);
     const scene = new THREE.Scene();
     const { gfx, input, audio } = services;
@@ -217,12 +233,21 @@ export class Ride implements Place {
     damage.set(wheelFor(chapter.id));
     const { wagon } = cart;
     const [duck, slip, souvenir] = await Promise.all([Duck.load({ wagon, hands, sounds: audio, say: (line) => services.talk.say([line]) }), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
+    const { save, talk } = services;
+    const oddOne = odd && oddTags ? OddOne.make({ ride: odd, oddTags, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
+      save.data.oddOnes.push(odd);
+      save.write();
+      talk.interject(said);
+    } }) : null;
     for (const { hall, note } of trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : [])) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
-    const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir }, trip });
+    const tempted = trip ? undefined : temptedIn(look);
+    if (tempted !== undefined) tunnel.claim(tempted);
+    const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir, oddOne }, trip });
     ride.life = await Life.load(ride, style);
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
+    if (!trip) ride.temptations = await loadTemptations(look, ride);
     await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
     scene.add(services.cueCard.group);
@@ -241,13 +266,16 @@ export class Ride implements Place {
     this.ending = ending;
     this.jobs = jobs;
     this.chapterLook = look;
+    this.tempted = trip ? undefined : temptedIn(look);
     this.scene = scene;
     this.hands = hands;
     this.damage = damage;
     this.daylight = daylight;
     this.aboard = aboard;
+    this.spots.push(...(aboard.oddOne?.spots ?? []));
     this.teaches = trip?.teaches ?? false;
     this.lines = trip ? [...trip.lines] : look === chapter.id ? [...STORY[chapter.id].ride] : [];
+    if (look === "genesis" && services.save.data.oddOnes.length === 0) this.lines.splice(this.lines.findIndex(({ hall }) => hall > ODD_HELLO_IN), 0, { hall: ODD_HELLO_IN, lines: [ODD_HELLO] });
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
     const { song, fog } = LOOKS[(trip?.look ?? look) as DaylightChapter];
     scene.fog = new THREE.FogExp2("#2b1a2c", fog);
@@ -311,9 +339,9 @@ export class Ride implements Place {
   get hall(): Hall {
     return this.tunnel.halls[this.hallIndex]!;
   }
-  /** Whether a job needs this hall for itself. Set pieces keep out of it. */
+  /** Whether a job, or something that is better left alone, needs this hall for itself. Everybody else keeps out of it. */
   isClaimed(hall: number): boolean {
-    return claimedBy(this.jobs, hall);
+    return hall === this.tempted || claimedBy(this.jobs, hall);
   }
   /** Where the job in hand wants the cart to stand, if it does. */
   private get stopAt(): number | null {
@@ -499,6 +527,7 @@ export class Ride implements Place {
       if (this.tunnel.halls[hall]) for (const { side, bay } of this.tunnel.notesIn(hall)) yield { at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
     }
     for (const { tag } of this.targets()) yield { at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
+    if (this.aboard.oddOne) yield this.aboard.oddOne.toRead;
   }
   /** Nobody knows yet what a lamp is for here: the first thing glows, and the wagon takes its time until it is lit. */
   private teachTheLamp(): void {
@@ -671,12 +700,14 @@ export class Ride implements Place {
     for (const grip of this.talkers) grip.enabled = talk.busy;
     this.hands.update(dt);
     this.quests.update(dt);
+    for (const temptation of this.temptations) temptation.update(dt);
     this.looseToys?.update(dt, this.z);
     this.physics.update(dt, this.z);
     this.life.update(dt);
     this.damage.update(dt, this.speed);
     this.aboard.slip.update(dt, this.quests, this.isNarrow);
     this.aboard.souvenir?.update(dt);
+    this.aboard.oddOne?.update(dt, this.isNarrow);
     this.services.gfx.focus = Math.max(0.3, this.hands.focus ?? ORDINARY_FOCUS);
     this.lightTheJob(dt);
     this.readByLight(dt);
@@ -706,6 +737,11 @@ export class Ride implements Place {
     const { screen } = this.cart;
     const { data } = this.hall;
     const context = clearScreen(screen);
+    const word = this.temptations.find(({ everySign }) => everySign)?.everySign;
+    if (word) {
+      write(context, word, screen.canvas.width * 0.12, screen.canvas.height * 0.62, screen.canvas.height * 0.36, undefined, 600, screen.canvas.width * 0.76);
+      return screen.commit();
+    }
     context.save();
     context.scale(screen.canvas.width / 512, screen.canvas.height / 384);
     write(context, this.level.chainName.toUpperCase(), 34, 52, 24, PHOSPHOR_DIM);
@@ -741,10 +777,12 @@ export class Ride implements Place {
     for (const job of this.jobs) job.dispose();
     this.life.dispose();
     this.looseToys?.dispose();
+    for (const temptation of this.temptations) temptation.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
     this.aboard.slip.dispose();
     this.aboard.souvenir?.dispose();
+    this.aboard.oddOne?.dispose();
     this.shelves.dispose();
     this.companions?.dispose();
     this.damage.dispose();

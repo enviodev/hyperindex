@@ -6,6 +6,8 @@ import { dateOf, type PostcardWords } from "./postcard-words.ts";
 
 /** The size pages ask for when a link is unfurled, so one picture does for both. */
 export const POSTCARD_SIZE = { width: 1200, height: 630 };
+/** For the front door on a phone that is held upright. */
+const TALL_SIZE = { width: 658, height: 1096 };
 
 const HAND = `"Patrick Hand", "Chalkboard SE", "Comic Sans MS", cursive`;
 const TYPED = `"Courier Prime", "Courier New", monospace`;
@@ -156,8 +158,7 @@ function drawTunnel({ canvas, seed, glow, keepsake, others }: { canvas: HTMLCanv
   crayon.onto(canvas.getContext("2d")!, PICTURE.x, PICTURE.y);
 }
 
-function drawPaper(context: CanvasRenderingContext2D, seed: number): void {
-  const { width, height } = POSTCARD_SIZE;
+function drawPaper(context: CanvasRenderingContext2D, seed: number, { width, height } = POSTCARD_SIZE): void {
   context.fillStyle = "#f6ecd6";
   context.fillRect(0, 0, width, height);
   let state = seed + 7;
@@ -273,28 +274,34 @@ export async function drawPostcard({ words, lamp, others = [], address }: { word
   return canvas;
 }
 
+/** Where the words of a cover go, and how big what isn't its title is. */
+const COVERS = {
+  wide: { size: POSTCARD_SIZE, left: 664, title: 250, about: { y: 434, size: 32, lines: ["A toy railway through things that people", "really did. Bring a lamp. You don't need", "to know anything."] }, small: { y: 584, size: 21 }, stamp: { x: 1050, y: 36 } },
+  tall: { size: TALL_SIZE, left: 40, title: 716, about: { y: 898, size: 43, lines: ["A toy railway through things that", "people really did. Bring a lamp.", "You don't need to know anything."] }, small: { y: 1060, size: 29 }, stamp: { x: 500, y: 622 } },
+} as const;
+
 /** The picture for the page itself: for links to the game, and behind its front door. */
-export async function drawCover(): Promise<HTMLCanvasElement> {
+export async function drawCover(shape: keyof typeof COVERS): Promise<HTMLCanvasElement> {
   await lettering();
+  const { size, left, title, about, small, stamp } = COVERS[shape];
   const canvas = document.createElement("canvas");
-  Object.assign(canvas, POSTCARD_SIZE);
+  Object.assign(canvas, size);
   const context = canvas.getContext("2d")!;
-  drawPaper(context, 2140);
+  drawPaper(context, 2140, size);
   drawTunnel({ canvas, seed: 2140, glow: "#ffd08a", keepsake: "a wooden block", others: ["#f7a8b8", "#9fd6ff", "#b7e3a1", "#ffcf4d", "#d9b8ff"] });
-  drawStamp(context, 2140, 1050, 36);
-  const left = 664;
+  drawStamp(context, 2140, stamp.x, stamp.y);
   context.fillStyle = "#c0392b";
   context.font = `400 98px ${HAND}`;
-  context.fillText("Probably", left, 250);
-  context.fillText("Nothing", left, 340);
+  context.fillText("Probably", left, title);
+  context.fillText("Nothing", left, title + 90);
   const underline = new Crayon(400, 24, 21);
   underline.line([[6, 14], [310, 9]], "#f5a623", 8);
-  underline.onto(context, left - 6, 356);
+  underline.onto(context, left - 6, title + 106);
   context.fillStyle = INK;
-  context.font = `400 32px ${HAND}`;
-  for (const [i, line] of ["A toy railway through things that people", "really did. Bring a lamp. You don't need", "to know anything."].entries()) context.fillText(line, left, 434 + i * 38);
+  context.font = `400 ${about.size}px ${HAND}`;
+  for (const [i, line] of about.lines.entries()) context.fillText(line, left, about.y + i * (about.size + 6));
   context.fillStyle = "#7a5b3a";
-  context.font = `400 21px ${TYPED}`;
-  context.fillText("No coins. No sign-in. One duck.", left, 584);
+  context.font = `400 ${small.size}px ${TYPED}`;
+  context.fillText("No coins. No sign-in. One duck.", left, small.y);
   return canvas;
 }

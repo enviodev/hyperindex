@@ -33,7 +33,7 @@ const block = (picture: ToyPicture, word: string, ...sieves: [ToyPicture, string
 export const TOY_QUESTIONS: Partial<Record<ChapterId, ToyQuestion>> = {
   dao: {
     ask: "How many votes did the club get?",
-    blocks: [block("club", "the club", ["vote", "a vote", 5550, 2057], ["join", "joining", 58713, 26228], ["allow", "approval", 16725, 15938]), block("fork", "mix-up tool", ["pass-on", "sent", 0, 0])],
+    blocks: [block("club", "the club", ["vote", "a vote", 5550, 2057], ["join", "joining", 58713, 26228], ["allow", "permission", 16725, 15938]), block("fork", "mix-up tool", ["pass-on", "sent", 0, 0])],
   },
   kitties: {
     ask: "How many kittens were born?",
@@ -55,12 +55,12 @@ export const TOY_QUESTIONS: Partial<Record<ChapterId, ToyQuestion>> = {
     blocks: [block("cracked-coin", "the coin", ["pass-on", "sent", 97974, 5978], ["allow", "permission", 44732, 5655]), block("swap-shop", "swap shop", ["swap", "a swap", 18574, 1018])],
   },
   merge: {
-    ask: "How often did people lock ether up?",
+    ask: "How often did people lock coins up?",
     blocks: [block("rocket", "go-between", ["pass-on", "passed on", 35871, 6215]), block("deposit-box", "deposit box", ["lock-up", "locked up", 435746, 428439])],
   },
   halt: {
     ask: "How many people sent the shop's coin?",
-    blocks: [block("sweet", "wrapped ether", ["unwrap", "unwrapped", 292026, 26304]), block("home-made-coin", "shop's coin", ["pass-on", "sent", 48415, 9475], ["allow", "permission", 11621, 2854])],
+    blocks: [block("sweet", "wrapped coins", ["unwrap", "unwrapped", 292026, 26304]), block("home-made-coin", "shop's coin", ["pass-on", "sent", 48415, 9475], ["allow", "permission", 11621, 2854])],
   },
   weekend: {
     ask: "How many dollars went in?",
@@ -76,7 +76,7 @@ export const TOY_QUESTIONS: Partial<Record<ChapterId, ToyQuestion>> = {
   },
   locks: {
     ask: "How many robot accounts did something?",
-    blocks: [block("sweet", "wrapped ether", ["wrap", "wrapped", 34796, 301]), block("front-door", "front door", ["robot", "did something", 26147, 9207], ["new-robot", "brand new", 1172, 1172])],
+    blocks: [block("sweet", "wrapped coins", ["wrap", "wrapped", 34796, 301]), block("front-door", "front door", ["robot", "did something", 26147, 9207], ["new-robot", "brand new", 1172, 1172])],
   },
 };
 

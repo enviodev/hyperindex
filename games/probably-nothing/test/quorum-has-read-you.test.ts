@@ -3,7 +3,8 @@ import { expect, test, vi } from "vitest";
 import { CHAPTERS } from "../shared/chapters.ts";
 import type { TargetKind } from "../shared/types.ts";
 import { breathing } from "../src/cabin/dark-breathing.ts";
-import { List, LIST_IN_VIEW } from "../src/cabin/dark-list.ts";
+import { List, LIST_IN_VIEW, LIST_LETTER, wallInView } from "../src/cabin/dark-list.ts";
+import { cueCardLayout } from "../src/world/cue-card.ts";
 import { isNoticed, nothingNoticed, Noticing, type Noticed, whatQuorumKnows, wrongAnswer } from "../src/story/quorum-has-read-you.ts";
 import { darkStory } from "../src/story/dark-story.ts";
 import { type Line, READ_YOU } from "../src/story/script.ts";
@@ -102,7 +103,7 @@ test("in the dark nobody hears more than three lines without having done somethi
     const told = darkStory({
       services: { talk: { busy: false, hush: () => {}, say: async (lines: Line[]) => void happened.push(...lines.map(([, text]) => text)) }, audio: idle({}), gfx: {}, save: { data: { noticed, read: 3, completed: RIDDEN, answered: ["dao"] } } } as never,
       cabin: idle(cabin), room: idle({ list: idle({}) }), words: ["never"], isAtTheWall: false,
-      touched: async (id) => void happened.push(`(${id})`), onTyped: () => {}, isHere: () => true, heard: (scene) => heard.has(scene), remember: (scene) => heard.add(scene),
+      act: async (id) => void happened.push(`(${id})`), onTyped: () => {}, heard: (scene) => heard.has(scene), remember: (scene) => heard.add(scene),
     });
     await vi.runAllTimersAsync();
     await told;
@@ -123,6 +124,11 @@ test("the lamp is on whatever part of the paper somebody points at", () => {
   const paper = new THREE.Vector3(0.95, 1.1, LIST_IN_VIEW.at.z);
   const at = List.prototype.pointedAt(new THREE.Ray(eye, paper.clone().sub(eye).normalize()));
   expect(at.distanceTo(paper)).toBeCloseTo(0);
+});
+
+test("the lettering on the paper is as big as is asked of subtitles, or as a finger's width asks of a phone", () => {
+  const letter = ([width, height]: readonly [number, number]) => (LIST_LETTER / wallInView(width / height, cueCardLayout(width, height).takes)) * height;
+  expect(([[1280, 720], [1920, 1080], [390, 844]] as const).map((size) => Math.round(letter(size)))).toEqual([36, 54, 25]);
 });
 
 test("a breath comes back to silence, so it can go round, and never clips", () => {

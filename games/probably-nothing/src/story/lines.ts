@@ -4,8 +4,9 @@ import { TOGETHER } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
 import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE } from "./job-lines.ts";
+import { ODD_HELLO, ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
-import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOOK, MORNING, NONCE_ZERO, READ_YOU, STORY, WAKE, type Line } from "./script.ts";
+import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOCKED, LOOK, MORNING, NONCE_ZERO, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
 
 /** What a recorded run of an indexer ended with, by its id. */
 export type Answers = Record<string, string>;
@@ -42,7 +43,7 @@ export function everyRecording(answers: Answers): Recording[] {
     const [who, text] = line;
     if (/[\p{L}\p{N}]/u.test(text)) found.set(voiceKey(who, text), { reel, who, text });
   };
-  for (const line of linesIn([WAKE, Object.values(FIRST_CALL), FIRST_SLIP, LOOK, BARKS])) add("cabin", line);
+  for (const line of linesIn([WAKE, Object.values(FIRST_CALL), FIRST_SLIP, UNANSWERED, Object.values(LOCKED), LOOK, BARKS])) add("cabin", line);
   for (const line of linesIn(Object.values(TOGETHER))) add("cabin", line);
   for (const [id, story] of Object.entries(STORY)) {
     for (const line of linesIn([story.debrief, story.briefing, story.ride])) add(id, line);
@@ -70,6 +71,8 @@ export function everyRecording(answers: Answers): Recording[] {
   }
   for (const [id, { line }] of Object.entries(ENVELOPES)) add(id, line);
   for (const [id, { slip, said }] of Object.entries<JobWords>(JOB_LINES)) for (const line of [["gm9", slip.what] satisfies Line, ...(said ? [said] : [])]) add(id.split("-")[0]!, line);
+  for (const [id, { said }] of Object.entries(ODD_LINES)) add(id, said);
+  add("genesis", ODD_HELLO);
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
   for (const line of linesIn(Object.values(DAY_LINES))) add("day", line);
   add("genesis", DUCK_LANDS);
