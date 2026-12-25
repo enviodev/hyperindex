@@ -1,3 +1,4 @@
+use crate::config_parsing::older_versions::EnvioVersion;
 use crate::constants::project_paths::DEFAULT_CONFIG_PATH;
 
 use clap::{Args, Parser, Subcommand};
@@ -84,7 +85,11 @@ pub(crate) enum CommandType {
 #[derive(Debug, Subcommand)]
 pub(crate) enum ConfigSubcommand {
     ///Print the config record as JSON: everything in config.yaml and schema.graphql that the stored data and the API depend on
-    View,
+    View {
+        ///The envio version the project is written for, such as 2.32.12. The files are read by the rules of that version, and the record is the same as one read from an up-to-date project. Defaults to the version of this command.
+        #[arg(long)]
+        envio_version: Option<EnvioVersion>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

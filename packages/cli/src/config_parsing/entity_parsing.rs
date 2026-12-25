@@ -1,6 +1,7 @@
 use super::{
     field_types::{Field as PGField, Primitive as PGPrimitive},
     numeric::{Precision, Scale},
+    older_versions::{EnvioVersion, upgrade_schema},
     validation::{check_names_from_schema_for_reserved_words, is_valid_postgres_db_name},
 };
 use crate::{
@@ -116,6 +117,7 @@ impl Schema {
         maybe_custom_path: Option<&str>,
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
+        written_for: Option<EnvioVersion>,
     ) -> anyhow::Result<Self> {
         let configured_path = schema_source_label(maybe_custom_path);
 
@@ -140,7 +142,13 @@ impl Schema {
             .map(|relative| relative.display().to_string())
             .unwrap_or(configured_path);
 
-        Self::from_string_at(&schema_string, default_scope, bytes_type, &source)
+        Self::from_string_at(
+            &schema_string,
+            default_scope,
+            bytes_type,
+            &source,
+            written_for,
+        )
     }
 
     #[cfg(test)]
@@ -154,6 +162,7 @@ impl Schema {
             default_scope,
             bytes_type,
             DEFAULT_SCHEMA_PATH,
+            None,
         )
     }
 
@@ -162,6 +171,7 @@ impl Schema {
         default_scope: DefaultChainScope,
         bytes_type: BytesType,
         source: &str,
+        written_for: Option<EnvioVersion>,
     ) -> anyhow::Result<Self> {
         // graphql_parser counts a comment line's `\r` and its `\n` as two line
         // breaks, so a CRLF schema with comments reports positions past where
@@ -171,8 +181,11 @@ impl Schema {
         } else {
             Cow::Borrowed(schema_string)
         };
-        let schema_doc = graphql_parser::parse_schema::<String>(&schema_string)
+        let mut schema_doc = graphql_parser::parse_schema::<String>(&schema_string)
             .context("Failed to parse schema as document")?;
+        if let Some(written_for) = written_for {
+            upgrade_schema(&mut schema_doc, written_for);
+        }
 
         Self::from_document(schema_doc, default_scope, bytes_type, source)
     }

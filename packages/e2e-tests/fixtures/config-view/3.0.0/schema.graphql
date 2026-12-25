@@ -1,0 +1,16 @@
+enum Kind {
+  MINT
+  BURN
+}
+
+type Transfer @index(fields: ["db_write_timestamp"]) @index(fields: ["from", "amount"]) {
+  id: ID
+  from: Account!
+  amount: BigInt!
+  kind: Kind
+}
+
+type Account {
+  id: ID!
+  sent: [Transfer!]! @derivedFrom(field: "from")
+}

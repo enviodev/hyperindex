@@ -479,7 +479,11 @@ Inspect the indexer config
 
 Print the config record as JSON: everything in config.yaml and schema.graphql that the stored data and the API depend on
 
-**Usage:** `envio config view`
+**Usage:** `envio config view [OPTIONS]`
+
+###### **Options:**
+
+* `--envio-version <ENVIO_VERSION>`: The envio version the project is written for, such as 2.32.12. The files are read by the rules of that version, and the record is the same as one read from an up-to-date project. Defaults to the version of this command
 
 
 

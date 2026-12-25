@@ -1,0 +1,22 @@
+name: token
+rollback_on_reorg: true
+full_batch_size: 1000
+contracts:
+  - name: Token
+    events:
+      - event: "Transfer(address indexed from, address indexed to, uint256 value)"
+chains:
+  - id: 1
+    start_block: 100
+    end_block: 200
+    max_reorg_depth: 64
+    contracts:
+      - name: Token
+        address:
+          - "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+          - "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+          - "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984"
+  - id: 17000
+    start_block: 0
+    contracts:
+      - name: Token

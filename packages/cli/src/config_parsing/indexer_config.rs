@@ -16,6 +16,7 @@ use super::{
     },
     hypersync_endpoints,
     numeric::Precision,
+    older_versions::{EnvioVersion, upgrade_config},
     validation::{self, validate_names_are_identifiers},
 };
 use crate::address_store::normalize_evm_address;
@@ -38,6 +39,7 @@ use itertools::Itertools;
 
 use super::abi_compat::{EventParam, expand_type_aliases};
 use regex::Regex;
+use serde::de::DeserializeOwned;
 use std::{
     collections::{BTreeMap, HashMap},
     env, fs,
@@ -129,18 +131,48 @@ trait ConfigSource {
         bytes_type: BytesType,
     ) -> Result<Schema>;
     fn read_config_relative_file(&self, path: &str) -> Result<ResolvedConfigFile>;
+    /// The envio version the project is written for, when it isn't this one.
+    fn written_for(&self) -> Option<EnvioVersion>;
+}
+
+/// config.yaml, ready to read. The text is kept when nothing rewrote it, since
+/// an error raised on it names the line.
+enum ConfigDocument {
+    AsWritten(String),
+    Upgraded(serde_yaml::Value),
+}
+
+impl ConfigDocument {
+    fn new(yaml: String, written_for: Option<EnvioVersion>) -> Result<Self> {
+        let Some(written_for) = written_for else {
+            return Ok(Self::AsWritten(yaml));
+        };
+        let mut document =
+            serde_yaml::from_str(&yaml).context("config.yaml is not a valid YAML file")?;
+        upgrade_config(&mut document, written_for)?;
+        Ok(Self::Upgraded(document))
+    }
+
+    fn deserialize<T: DeserializeOwned>(&self) -> serde_yaml::Result<T> {
+        match self {
+            Self::AsWritten(yaml) => serde_yaml::from_str(yaml),
+            Self::Upgraded(document) => serde_yaml::from_value(document.clone()),
+        }
+    }
 }
 
 struct FilesystemConfigSource<'a> {
     project_paths: &'a ParsedProjectPaths,
     env: ProjectEnv,
+    written_for: Option<EnvioVersion>,
 }
 
 impl<'a> FilesystemConfigSource<'a> {
-    fn new(project_paths: &'a ParsedProjectPaths) -> Self {
+    fn new(project_paths: &'a ParsedProjectPaths, written_for: Option<EnvioVersion>) -> Self {
         Self {
             project_paths,
             env: ProjectEnv::new(&project_paths.project_root),
+            written_for,
         }
     }
 
@@ -183,8 +215,13 @@ impl ConfigSource for FilesystemConfigSource<'_> {
             configured_path,
             default_scope,
             bytes_type,
+            self.written_for,
         )
         .context("Parsing schema file for config")
+    }
+
+    fn written_for(&self) -> Option<EnvioVersion> {
+        self.written_for
     }
 
     fn read_config_relative_file(&self, path: &str) -> Result<ResolvedConfigFile> {
@@ -205,6 +242,7 @@ struct MemoryConfigSource<'a> {
     schema: Option<&'a str>,
     env: &'a HashMap<String, String>,
     files: &'a HashMap<String, String>,
+    written_for: Option<EnvioVersion>,
 }
 
 impl<'a> MemoryConfigSource<'a> {
@@ -212,12 +250,14 @@ impl<'a> MemoryConfigSource<'a> {
         schema: Option<&'a str>,
         env: &'a HashMap<String, String>,
         files: &'a HashMap<String, String>,
+        written_for: Option<EnvioVersion>,
     ) -> Self {
         Self {
             project_paths: ParsedProjectPaths::default(),
             schema,
             env,
             files,
+            written_for,
         }
     }
 
@@ -270,9 +310,14 @@ impl ConfigSource for MemoryConfigSource<'_> {
                 default_scope,
                 bytes_type,
                 &schema_source_label(configured_path),
+                self.written_for,
             ),
             _ => Ok(Schema::empty()),
         }
+    }
+
+    fn written_for(&self) -> Option<EnvioVersion> {
+        self.written_for
     }
 
     fn read_config_relative_file(&self, path: &str) -> Result<ResolvedConfigFile> {
@@ -1002,7 +1047,7 @@ impl IndexerConfig {
         schema: Schema,
         project_paths: &ParsedProjectPaths,
     ) -> Result<Self> {
-        let source = FilesystemConfigSource::new(project_paths);
+        let source = FilesystemConfigSource::new(project_paths, None);
         Self::from_human_config_with_source(human_config, schema, &source)
     }
 
@@ -1025,7 +1070,12 @@ impl IndexerConfig {
         validate_internal_relationships(&schema)?;
         validate_clickhouse_nullable_arrays(storage, &schema)?;
 
-        validate_db_column_names(storage, &schema)?;
+        if !source
+            .written_for()
+            .is_some_and(EnvioVersion::takes_any_column_name)
+        {
+            validate_db_column_names(storage, &schema)?;
+        }
         validate_clickhouse_sorting_key_scalars(storage, &schema)?;
 
         let final_project_paths = source.project_paths().clone();
@@ -1456,6 +1506,15 @@ impl IndexerConfig {
     }
 
     pub(crate) fn parse_from_project_files(project_paths: &ParsedProjectPaths) -> Result<Self> {
+        Self::parse_project_written_for(None, project_paths)
+    }
+
+    /// Only the config record may come from a project written for another
+    /// version: running one takes that version.
+    pub(crate) fn parse_project_written_for(
+        written_for: Option<EnvioVersion>,
+        project_paths: &ParsedProjectPaths,
+    ) -> Result<Self> {
         let human_config_string =
             std::fs::read_to_string(&project_paths.config).context(format!(
                 "Failed to resolve config path {0} (--config {1} resolved relative to --directory \
@@ -1466,8 +1525,10 @@ impl IndexerConfig {
                 project_paths.project_root.display(),
             ))?;
 
-        let mut source = FilesystemConfigSource::new(project_paths);
-        source.refuse_rescript_project()?;
+        let mut source = FilesystemConfigSource::new(project_paths, written_for);
+        if !written_for.is_some_and(EnvioVersion::supports_rescript) {
+            source.refuse_rescript_project()?;
+        }
         Self::parse_yaml_with_source(human_config_string, &mut source)
     }
 
@@ -1480,7 +1541,19 @@ impl IndexerConfig {
         env: &HashMap<String, String>,
         files: &HashMap<String, String>,
     ) -> Result<Self> {
-        let mut source = MemoryConfigSource::new(schema, env, files);
+        let mut source = MemoryConfigSource::new(schema, env, files, None);
+        Self::parse_yaml_with_source(yaml.to_string(), &mut source)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parse_yaml_written_for(
+        written_for: EnvioVersion,
+        yaml: &str,
+        schema: &str,
+    ) -> Result<Self> {
+        let no_files = HashMap::new();
+        let mut source =
+            MemoryConfigSource::new(Some(schema), &no_files, &no_files, Some(written_for));
         Self::parse_yaml_with_source(yaml.to_string(), &mut source)
     }
 
@@ -1490,9 +1563,10 @@ impl IndexerConfig {
     ) -> Result<Self> {
         let human_config_string =
             interpolate_config_variables(human_config_string, |name| source.env_var(name))?;
+        let document = ConfigDocument::new(human_config_string, source.written_for())?;
 
         let config_discriminant: human_config::ConfigDiscriminant =
-            serde_yaml::from_str(&human_config_string).context(
+            document.deserialize().context(
                 "Failed to deserialize config. The config.yaml file is either not a valid yaml or \
                  the \"ecosystem\" field is not a string.",
             )?;
@@ -1512,24 +1586,22 @@ impl IndexerConfig {
 
         let human_config = match ecosystem {
             Ecosystem::Evm => {
-                let evm_config: EvmConfig =
-                    serde_yaml::from_str(&human_config_string).context(format!(
-                        "Failed to deserialize config. Visit the docs for more information {}",
-                        links::DOC_CONFIGURATION_FILE
-                    ))?;
+                let evm_config: EvmConfig = document.deserialize().context(format!(
+                    "Failed to deserialize config. Visit the docs for more information {}",
+                    links::DOC_CONFIGURATION_FILE
+                ))?;
                 HumanConfig::Evm(evm_config)
             }
             Ecosystem::Fuel => {
-                let fuel_config: FuelConfig =
-                    serde_yaml::from_str(&human_config_string).context(format!(
-                        "Failed to deserialize config. Visit the docs for more information {}",
-                        links::DOC_CONFIGURATION_FILE
-                    ))?;
+                let fuel_config: FuelConfig = document.deserialize().context(format!(
+                    "Failed to deserialize config. Visit the docs for more information {}",
+                    links::DOC_CONFIGURATION_FILE
+                ))?;
                 HumanConfig::Fuel(fuel_config)
             }
             Ecosystem::Svm => {
                 let svm_config: human_config::svm::HumanConfig =
-                    serde_yaml::from_str(&human_config_string).context(format!(
+                    document.deserialize().context(format!(
                         "Failed to deserialize config. Visit the docs for more information {}",
                         links::DOC_CONFIGURATION_FILE
                     ))?;

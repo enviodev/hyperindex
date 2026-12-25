@@ -169,8 +169,8 @@ async fn execute_command(
             Ok(None)
         }
 
-        CommandType::Config(ConfigSubcommand::View) => {
-            config::run_view(&parsed_project_paths)?;
+        CommandType::Config(ConfigSubcommand::View { envio_version }) => {
+            config::run_view(envio_version, &parsed_project_paths)?;
             Ok(None)
         }
 

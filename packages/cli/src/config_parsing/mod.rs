@@ -12,6 +12,7 @@ pub(crate) mod human_config;
 pub(crate) mod hypersync_endpoints;
 pub(crate) mod indexer_config;
 pub(crate) mod numeric;
+pub(crate) mod older_versions;
 pub(crate) mod process_env;
 pub(crate) mod project_env;
 pub(crate) mod public_config;

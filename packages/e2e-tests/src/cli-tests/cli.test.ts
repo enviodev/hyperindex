@@ -79,6 +79,38 @@ describe("envio config view", () => {
   });
 });
 
+// The same indexer, written the way each of these envio releases takes it. Every
+// release accepted its own directory when it was added: run its `envio codegen`
+// on a directory you add or change.
+describe("envio config view --envio-version", () => {
+  const FIXTURES_DIR = path.join(config.rootDir, "packages/e2e-tests/fixtures/config-view");
+  const viewConfig = (directory: string, ...args: string[]) =>
+    runEnvio(["config", "view", ...args], undefined, path.join(FIXTURES_DIR, directory));
+
+  it("prints one record whatever version the project is written for", async () => {
+    const latest = await viewConfig("latest");
+    const record = JSON.parse(latest.stdout);
+    const records: Record<string, unknown> = {};
+    for (const version of ["2.21.5", "2.32.12", "3.0.0"]) {
+      const result = await viewConfig(version, "--envio-version", version);
+      records[version] = JSON.parse(result.stdout);
+    }
+
+    expect(records).toEqual({ "2.21.5": record, "2.32.12": record, "3.0.0": record });
+  });
+
+  it("refuses a config written for another version", async () => {
+    const result = await viewConfig("latest", "--envio-version", "2.32.12");
+
+    expect({ exitCode: result.exitCode, output: result.stdout + result.stderr }).toEqual({
+      exitCode: 1,
+      output: expect.stringContaining(
+        "config.yaml sets `chains`, which envio 2.32.12 doesn't have: it was added in 3.0.0. Use `networks` instead"
+      ),
+    });
+  });
+});
+
 // Regression test for db-migrate setup/down hanging after the postgres pool's
 // idle TCP sockets kept Node's event loop alive. The commands must exit on
 // their own, well within the timeout.
