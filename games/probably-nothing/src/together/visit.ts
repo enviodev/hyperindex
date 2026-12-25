@@ -22,7 +22,7 @@ const PAGES: readonly PageOf[] = [...CARDS.map(({ id }) => id), ...(Object.keys(
 /** Halls before a toy or the mirror, for the same friend. */
 const HALLS_BEFORE_TOY = 3;
 
-/** Every card, toy and mask has a page of its own, such as `/play-blockchain/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
+/** Every card, toy and mask has a page of its own, such as `/probably-nothing/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
 export function cardFrom(page: string, hash = ""): PageOf | null {
   const name = page.split("/").at(-1)!.replace(/\.html$/, "");
   const inHash = new URLSearchParams(hash.replace(/^#/, "")).get("card");

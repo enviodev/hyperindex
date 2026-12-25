@@ -23,8 +23,8 @@ test("what is sent along says how it went, in signs and in words, and nothing ab
 });
 
 test("the link leads to today's box, wherever the game is", () => {
-  const links = [linkToToday("https://envio.dev/play-blockchain/", true), linkToToday("http://localhost:5199/?skip#x", false)];
-  expect([links, links.map((link) => isForToday(new URL(link).search, new URL(link).pathname)), isForToday("?day=2021-05-12", "/play-blockchain/tin")]).toEqual([["https://envio.dev/play-blockchain/today", "http://localhost:5199/?today"], [true, true], false]);
+  const links = [linkToToday("https://envio.dev/probably-nothing/", true), linkToToday("http://localhost:5199/?skip#x", false)];
+  expect([links, links.map((link) => isForToday(new URL(link).search, new URL(link).pathname)), isForToday("?day=2021-05-12", "/probably-nothing/tin")]).toEqual([["https://envio.dev/probably-nothing/today", "http://localhost:5199/?today"], [true, true], false]);
 });
 
 test("boxes are kept when somebody starts again, tabs add theirs up, and a box that makes no sense is left out", () => {

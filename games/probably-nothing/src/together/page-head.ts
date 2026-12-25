@@ -22,7 +22,7 @@ interface Page {
   alt: string;
 }
 
-const FRONT: Page = { path: "", title: `${NAME}: learn how a blockchain works, by toy train`, headline: `${NAME}: learn how a blockchain works, by toy train`, description: ABOUT, ...COVER };
+const FRONT: Page = { path: "", title: `${NAME}: a blockchain history game, by toy train`, headline: `${NAME}: a blockchain history game, by toy train`, description: ABOUT, ...COVER };
 
 type Pictured = { id: string };
 const pictureOf = ({ id }: Pictured) => `cards/${id}.png`;
@@ -74,13 +74,13 @@ function write(html: string, page: Page, address: string | null): string {
 }
 
 function wholeAddress(address: string): string {
-  if (!/^https?:\/\/[^/]/.test(address)) throw new Error(`VITE_PLAY_URL is "${address}". Give the whole address of the game, such as VITE_PLAY_URL=https://envio.dev/play-blockchain`);
+  if (!/^https?:\/\/[^/]/.test(address)) throw new Error(`VITE_PLAY_URL is "${address}". Give the whole address of the game, such as VITE_PLAY_URL=https://envio.dev/probably-nothing`);
   return address.replace(/[?#].*$/, "").replace(/\/*$/, "/");
 }
 
 /**
  * What a link to the game looks like in a chat or a search result, with a page for every card. Set `VITE_PLAY_URL`
- * to where the game will be, such as https://envio.dev/play-blockchain, when you build.
+ * to where the game will be, such as https://envio.dev/probably-nothing, when you build.
  */
 export function pageHead(given = process.env["VITE_PLAY_URL"]): Plugin {
   const address = given ? wholeAddress(given) : null;

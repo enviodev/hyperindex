@@ -83,7 +83,7 @@ const look = () => {
 };
 look();
 
-const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => 0, address: "envio.dev/play-blockchain", linkTo: (id) => `https://envio.dev/play-blockchain/${id}` };
+const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => 0, address: "envio.dev/probably-nothing", linkTo: (id) => `https://envio.dev/probably-nothing/${id}` };
 const worn = query.get("mask") as MaskId | null;
 const mask = new MaskOn({ holding, worn: query.has("stop") ? null : worn, duck });
 let stop: MaskStop | null = null;

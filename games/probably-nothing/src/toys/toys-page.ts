@@ -124,10 +124,10 @@ async function photograph(toys: readonly (Toy | Mask)[]): Promise<void> {
 await cardLettering();
 if (chosen.length === 0) document.querySelector("main")!.textContent = `?toy= one of ${TOYS.map(({ id }) => id).join(", ")}, or ?mask= one of ${MASKS.map(({ id }) => id).join(", ")}, or ?masks, or ?all`;
 else if (query.has("card")) for (const toy of chosen) {
-  const picture = drawFoundForFriend(toy.id, "envio.dev/play-blockchain") as HTMLCanvasElement;
+  const picture = drawFoundForFriend(toy.id, "envio.dev/probably-nothing") as HTMLCanvasElement;
   const posts = toy.share.map((_, turn) => {
     const post = document.createElement("a");
-    post.href = postOnX(toy, `https://envio.dev/play-blockchain/${toy.id}`, turn);
+    post.href = postOnX(toy, `https://envio.dev/probably-nothing/${toy.id}`, turn);
     post.target = "_blank";
     post.rel = "noopener noreferrer";
     post.textContent = new URL(post.href).searchParams.get("text");

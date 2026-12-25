@@ -35,22 +35,22 @@ const about = (html: string) => ({
   url: html.match(/og:url" content="([^"]*)"/)?.[1],
   headline: html.match(/og:title" content="([^"]*)"/)?.[1],
   picture: html.match(/og:image" content="([^"]*)"/)?.[1]?.replace(/(cards\/[\w-]+\.png|cover\.jpg)$/, "(picture)"),
-  baseComesFirst: !html.includes("<base") || html.indexOf("<base") < html.search(/ (src|href)="(?!\/play-blockchain\/")/),
+  baseComesFirst: !html.includes("<base") || html.indexOf("<base") < html.search(/ (src|href)="(?!\/probably-nothing\/")/),
 });
 const inHtml = (text: string) => text.replaceAll('"', "&#34;");
 
 describe("the pages of a build", () => {
   const found = FOUND.filter(({ isOn }) => isOn);
   it("are one for the front door, one for today's box, one for the wooden machine and one for every card, toy and mask, and find their files with or without a slash at the end", async () => {
-    const built = await pages("https://envio.dev/play-blockchain/");
-    const front = "Probably Nothing: learn how a blockchain works, by toy train";
-    const page = (address: string, title: string, headline: string) => ({ base: "/play-blockchain/", title, canonical: address, url: address, headline, picture: "https://envio.dev/play-blockchain/(picture)", baseComesFirst: true });
+    const built = await pages("https://envio.dev/probably-nothing/");
+    const front = "Probably Nothing: a blockchain history game, by toy train";
+    const page = (address: string, title: string, headline: string) => ({ base: "/probably-nothing/", title, canonical: address, url: address, headline, picture: "https://envio.dev/probably-nothing/(picture)", baseComesFirst: true });
     expect(Object.fromEntries(Object.entries(built).map(([name, html]) => [name, about(html)]))).toEqual({
-      "index.html": page("https://envio.dev/play-blockchain", front, front),
-      "machine.html": page("https://envio.dev/play-blockchain/machine", "How many kittens were born? Ask a wooden machine. Probably Nothing", "How many kittens were born? Ask a wooden machine"),
-      "today.html": page("https://envio.dev/play-blockchain/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
-      ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
-      ...Object.fromEntries(found.map(({ id, card: { title } }) => [`${id}.html`, page(`https://envio.dev/play-blockchain/${id}`, inHtml(`Toy: ${title} Probably Nothing`), inHtml(`Toy: ${title}`))])),
+      "index.html": page("https://envio.dev/probably-nothing", front, front),
+      "machine.html": page("https://envio.dev/probably-nothing/machine", "How many kittens were born? Ask a wooden machine. Probably Nothing", "How many kittens were born? Ask a wooden machine"),
+      "today.html": page("https://envio.dev/probably-nothing/today", "Today's box: one question, three goes. Probably Nothing", "Today's box: one question, three goes"),
+      ...Object.fromEntries(CARDS.map(({ id, joke }) => [`${id}.html`, page(`https://envio.dev/probably-nothing/${id}`, inHtml(`${joke} Probably Nothing`), inHtml(joke))])),
+      ...Object.fromEntries(found.map(({ id, card: { title } }) => [`${id}.html`, page(`https://envio.dev/probably-nothing/${id}`, inHtml(`Toy: ${title} Probably Nothing`), inHtml(`Toy: ${title}`))])),
     });
   });
 
@@ -60,18 +60,18 @@ describe("the pages of a build", () => {
   });
 
   it("aren't made for half an address", () => {
-    expect(() => pageHead("envio.dev/play-blockchain")).toThrow('VITE_PLAY_URL is "envio.dev/play-blockchain". Give the whole address of the game, such as VITE_PLAY_URL=https://envio.dev/play-blockchain');
+    expect(() => pageHead("envio.dev/probably-nothing")).toThrow('VITE_PLAY_URL is "envio.dev/probably-nothing". Give the whole address of the game, such as VITE_PLAY_URL=https://envio.dev/probably-nothing');
   });
 });
 
 describe("the desktop", () => {
   it("knows by the address who has been sent, and by what", () => {
     const at = (address: string, completed: string[] = []) => {
-      const { search, hash, pathname } = new URL(address, "https://envio.dev/play-blockchain/");
+      const { search, hash, pathname } = new URL(address, "https://envio.dev/probably-nothing/");
       return entranceFrom({ search, hash, pathname }, completed);
     };
     expect({
-      front: at(""), today: at("?today"), todaysPage: at(linkToToday("https://envio.dev/play-blockchain", true)), day: at("?day=2021-05-12"), noSuchDay: at("?day=2021-02-31"),
+      front: at(""), today: at("?today"), todaysPage: at(linkToToday("https://envio.dev/probably-nothing", true)), day: at("?day=2021-05-12"), noSuchDay: at("?day=2021-02-31"),
       card: at("tin"), toy: at("horse"), toyInTheRoom: at("cube"), ride: at("?ride=kitties"), spoils: at("?ride=locks"), beenThere: at("?ride=locks", ["locks"]), nonsense: at("#lamp=!"),
     }).toEqual({ front: null, today: "today", todaysPage: "today", day: "day", noSuchDay: null, card: "card", toy: "ride", toyInTheRoom: null, ride: "ride", spoils: null, beenThere: "ride", nonsense: null });
   });

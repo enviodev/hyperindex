@@ -83,7 +83,7 @@ test("the office is grey until everybody admits to a train, sooner if somebody b
   };
   const [late, soon] = [until(quiet), until(whistled)];
   quiet.rollTo(29);
-  expect({ grey, isSooner: soon < late, insideTheHall: late < 27.95, left: quiet.left() }).toEqual({ grey: { 27: "#dde2dc" }, isSooner: true, insideTheHall: true, left: { painted: [], brakes: 0, music: "music 1" } });
+  expect({ grey, isSooner: soon < late, insideTheHall: late < 27.95, left: quiet.left() }).toEqual({ grey: { 27: "#d4e0d5" }, isSooner: true, insideTheHall: true, left: { painted: [], brakes: 0, music: "music 1" } });
 });
 
 test("whoever skips ahead leaves no brake, no silence and no paint behind", async () => {

@@ -19,7 +19,7 @@ const MOST_BYTES = 150_000;
 const CLOSE = 14;
 const LEAST_PIXELS = 500;
 const PATCH = 90;
-const PRINTED = "envio.dev/play-blockchain";
+const PRINTED = "envio.dev/probably-nothing";
 const address = process.argv[2] ?? "http://localhost:5199";
 
 const browser = await chromium.launch(process.env["BROWSER"] ? { executablePath: process.env["BROWSER"] } : { channel: "chrome" });

@@ -15,7 +15,7 @@ import { drawShared } from "./shared-picture.ts";
 import { WAX } from "./wax.ts";
 
 await cardLettering();
-const ADDRESS = "envio.dev/play-blockchain";
+const ADDRESS = "envio.dev/probably-nothing";
 const PLAYTHINGS = FOUND.filter(({ isOn }) => isOn).map(({ id }) => id);
 const PICTURED: readonly (CardId | PlaythingId)[] = [...CARDS.map(({ id }) => id), ...PLAYTHINGS];
 const isPlaything = (id: string | null): id is PlaythingId => (PLAYTHINGS as readonly (string | null)[]).includes(id);

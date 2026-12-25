@@ -130,7 +130,7 @@ export const MASKS: readonly Mask[] = [
   {
     id: "cow",
     name: "The CoW Swap cow",
-    looks: "A cream cow's head, wide at the ears and horns and narrow at the nose, with two dark dots for eyes.",
+    looks: "A cream cow's head on a dark disc, with two horns, two ears and two dark dots for eyes. It is narrow at the nose.",
     trick: "You and the duck swap masks. Moo.",
     card: {
       title: "The CoW Swap cow",

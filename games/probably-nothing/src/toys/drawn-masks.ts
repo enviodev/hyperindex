@@ -61,8 +61,8 @@ export const MASK_PICTURES: Record<"fox" | "glasses" | "squares" | "toad" | "gho
   },
   cow: (sheet) => {
     both((side) => {
-      sheet.shape(flipped([[40, -52], [38, -92], [58, -84], [70, -54]], side), "cream", { edge: "pencil", press: 1, gap: 5, width: 7, isLoose: false });
-      sheet.shape(flipped([[44, -52], [104, -58], [98, -22], [56, -10]], side), "cream", { edge: "pencil", press: 1, gap: 5, width: 7, isLoose: false });
+      sheet.shape(flipped([[34, -54], [74, -72], [84, -112], [100, -100], [92, -62], [62, -42]], side), "cream", { edge: "pencil", press: 1, gap: 5, width: 7, isLoose: false });
+      sheet.shape(flipped([[54, -42], [92, -50], [114, -34], [98, -16], [54, -20]], side), "cream", { edge: "pencil", press: 1, gap: 5, width: 7, isLoose: false });
     });
     sheet.sides([[-62, -56], [62, -56], [48, 24], [54, 42], [44, 82], [-44, 82], [-54, 42], [-48, 24]], "cream", { edge: "pencil", press: 1, gap: 4, width: 7 });
     both((side) => void sheet.dot(side * 28, -14, 17, "charcoal").dot(side * 18, 54, 13, "charcoal"));
@@ -71,8 +71,8 @@ export const MASK_PICTURES: Record<"fox" | "glasses" | "squares" | "toad" | "gho
     sheet.shape([[-100, 104], [-96, 20], [-78, -66], [-30, -112], [10, -120], [44, -104], [82, -58], [96, 20], [100, 104]], "slate", { edge: "charcoal", press: 0.95, width: 9, isLoose: false });
     sheet.fill(Sheet.ring(0, 0, 60, 76), "silver", { press: 1, lean: -0.9 }).line([...Sheet.ring(0, 0, 60, 76), Sheet.ring(0, 0, 60, 76)[0]!], "charcoal", 8, 0.9, 1);
     sheet.line([[-34, -4], [-6, -46]], "white", 11, 1).line([[-22, 26], [28, -44]], "white", 7, 1);
-    both((side) => void sheet.line([[side * 24, 80], [side * 26, 122]], "white", 8, 1).dot(side * 26, 126, 11, "white"));
-    sheet.ball(72, 74, 20, 20, "orange", { edge: "ember", press: 1, width: 5, isLoose: false });
+    both((side) => void sheet.line([[side * 20, 76], [side * 22, 98]], "white", 7, 1).dot(side * 22, 98, 8, "white"));
+    sheet.ball(70, 72, 25, 25, "orange", { edge: "ember", press: 1, width: 5, isLoose: false }).write("₿", 70, 86, 40, "white", { align: "center", press: 1, loose: 0 });
   },
 };
 export type DrawnMask = keyof typeof MASK_PICTURES;

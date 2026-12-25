@@ -7,7 +7,7 @@ The game is a folder of files. Any static host can serve it, under any path. It 
 ```bash
 cd games/probably-nothing
 pnpm install
-VITE_PLAY_URL=https://envio.dev/play-blockchain pnpm build
+VITE_PLAY_URL=https://envio.dev/probably-nothing pnpm build
 ```
 
 Upload `dist/`. The variable is read when you build, and isn't a secret.
@@ -16,7 +16,7 @@ Upload `dist/`. The variable is read when you build, and isn't a secret.
 | --- | --- | --- |
 | `VITE_PLAY_URL` | The whole address where `dist/` will be. Shared links lead there, the previews of links get the full addresses they need, and the pages find their files whether or not the address ends with a slash. | The build works from any folder. Links lead to the address the game is open at, a link to a card opens without its own preview, and previews may lack the picture. |
 
-A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/play-blockchain/">`. For another path, build again.
+A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/probably-nothing/">`. For another path, build again.
 
 ## Before it goes public
 
@@ -36,29 +36,29 @@ It also lists every website that a card links to and every account that a ready-
 
 | Address | Answer |
 | --- | --- |
-| `/play-blockchain` and `/play-blockchain/` | `index.html`, or a redirect from one to the other. Either is fine |
-| `/play-blockchain/tin` | `tin.html`, and so on for every card, toy and mask |
-| `/play-blockchain/machine` | `machine.html`, the wooden machine alone (below) |
-| `/play/...` and `/learn-play-blockchain/...` | A permanent redirect to the same place under `/play-blockchain` |
+| `/probably-nothing` and `/probably-nothing/` | `index.html`, or a redirect from one to the other. Either is fine |
+| `/probably-nothing/tin` | `tin.html`, and so on for every card, toy and mask |
+| `/probably-nothing/machine` | `machine.html`, the wooden machine alone (below) |
+| `/play/...` and `/play-blockchain/...` | A permanent redirect to the same place under `/probably-nothing` |
 | anything else | The file, or a 404 |
 
 Choose the address before the first link is shared. Links are kept for years, and another host would lose everybody's saved game.
 
-In a Next.js site, with `dist/` copied to `public/play-blockchain/`:
+In a Next.js site, with `dist/` copied to `public/probably-nothing/`:
 
 ```js
 // next.config.mjs
 export default {
   async redirects() {
     return [
-      { source: "/play/:path*", destination: "/play-blockchain/:path*", permanent: true },
-      { source: "/learn-play-blockchain/:path*", destination: "/play-blockchain/:path*", permanent: true },
+      { source: "/play/:path*", destination: "/probably-nothing/:path*", permanent: true },
+      { source: "/play-blockchain/:path*", destination: "/probably-nothing/:path*", permanent: true },
     ];
   },
   async rewrites() {
     return [
-      { source: "/play-blockchain", destination: "/play-blockchain/index.html" },
-      { source: "/play-blockchain/:card([a-z-]+)", destination: "/play-blockchain/:card.html" },
+      { source: "/probably-nothing", destination: "/probably-nothing/index.html" },
+      { source: "/probably-nothing/:card([a-z-]+)", destination: "/probably-nothing/:card.html" },
     ];
   },
 };
@@ -79,7 +79,7 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 ></iframe>
 <script>
   // "?ride=kitties" is in the address of this page, and the game is in the frame.
-  document.getElementById("probably-nothing").src = "/play-blockchain/" + location.search + location.hash;
+  document.getElementById("probably-nothing").src = "/probably-nothing/" + location.search + location.hash;
 </script>
 ```
 
@@ -91,12 +91,12 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 
 ## The machine alone
 
-`machine.html`, at `/play-blockchain/machine`, is one question on the wooden indexer, for a page about something else. It takes about a minute, and ends with one way in: to the game, in the whole window.
+`machine.html`, at `/probably-nothing/machine`, is one question on the wooden indexer, for a page about something else. It takes about a minute, and ends with one way in: to the game, in the whole window.
 
 ```html
 <iframe
   title="How many kittens were born? Ask a wooden machine."
-  src="/play-blockchain/machine"
+  src="/probably-nothing/machine"
   loading="lazy"
   style="width: 100%; height: min(500px, 80vh); border: 0"
 ></iframe>
@@ -135,10 +135,10 @@ default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsa
 
 ## Links worth posting
 
-- `/play-blockchain` is the front door.
-- `/play-blockchain/tin` and the other cards say what fell down, and take a friend to where it happened: beside the thing in the room, or on a ride eight halls before it. Those that would give the story away open the front door.
-- `/play-blockchain/sock` and the other toys and masks have a picture of their own, and start three halls before it. Those of the room, and those that would give the story away, open the front door.
-- `/play-blockchain?ride=kitties` starts shortly before the best moment of one ride, for somebody with 90 seconds. The rides: `genesis`, `dao`, `kitties`, `defi`, `jpegs`, `peg`, `merge`, `halt`, `weekend`, `letters`. The last two chapters would give the story away and open only for people who have been there. Such a ride doesn't count as progress.
+- `/probably-nothing` is the front door.
+- `/probably-nothing/tin` and the other cards say what fell down, and take a friend to where it happened: beside the thing in the room, or on a ride eight halls before it. Those that would give the story away open the front door.
+- `/probably-nothing/sock` and the other toys and masks have a picture of their own, and start three halls before it. Those of the room, and those that would give the story away, open the front door.
+- `/probably-nothing?ride=kitties` starts shortly before the best moment of one ride, for somebody with 90 seconds. The rides: `genesis`, `dao`, `kitties`, `defi`, `jpegs`, `peg`, `merge`, `halt`, `weekend`, `letters`. The last two chapters would give the story away and open only for people who have been there. Such a ride doesn't count as progress.
 
 ## Counting
 

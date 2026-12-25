@@ -69,7 +69,7 @@ const setLens = () => {
 };
 setLens();
 
-const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => Number(query.get("speech") ?? 0), address: "envio.dev/play-blockchain", linkTo: (id) => `https://envio.dev/play-blockchain/${id}` };
+const holding: Holding = { gfx, input, audio, scene, eyes: camera, fov: () => camera.fov, speech: () => Number(query.get("speech") ?? 0), address: "envio.dev/probably-nothing", linkTo: (id) => `https://envio.dev/probably-nothing/${id}` };
 const list = (name: string) => query.get(name)?.split(",").filter(Boolean);
 const everything = new Set(TOYS.map(({ id }) => id));
 let tray: ToyTray | null = null;

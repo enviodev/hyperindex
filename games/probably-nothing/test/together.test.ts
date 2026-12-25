@@ -48,33 +48,33 @@ test("a link to a ride goes straight there, unless that would give the story awa
 });
 
 test("a link to a card starts shortly before the thing on it, unless that is in the room or gives the story away", () => {
-  const pages = [...CARDS.map(({ id }) => `/play-blockchain/${id}`), "/games/tin.html", "/play-blockchain/", "/play-blockchain/tins", "/tin/"];
+  const pages = [...CARDS.map(({ id }) => `/probably-nothing/${id}`), "/games/tin.html", "/probably-nothing/", "/probably-nothing/tins", "/tin/"];
   expect(pages.map((page) => [page, cardFrom(page), visitFrom("", [], cardFrom(page))])).toEqual([
     ...CARDS.map(({ id }) => {
       const fork = FORKS[id];
       const starts = fork && "ride" in fork && !["head", "locks"].includes(fork.ride) ? { ride: fork.ride, hall: Math.max(0, fork.hall - 8) } : null;
-      return [`/play-blockchain/${id}`, id, starts];
+      return [`/probably-nothing/${id}`, id, starts];
     }),
-    ["/games/tin.html", "tin", null], ["/play-blockchain/", null, null], ["/play-blockchain/tins", null, null], ["/tin/", null, null],
+    ["/games/tin.html", "tin", null], ["/probably-nothing/", null, null], ["/probably-nothing/tins", null, null], ["/tin/", null, null],
   ]);
 });
 
 test("a link to a toy or a mask starts three halls before it, unless that is in the room or gives the story away", () => {
   const places = [...Object.entries(WHERE), ...MASK_IDS.filter((id) => !(id in WHERE)).map((id) => [id, MASK_STOP] as const)];
-  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/play-blockchain/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: at.hall - 3 } : null]));
+  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/probably-nothing/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: at.hall - 3 } : null]));
 });
 
 test("a link to a card leads to it with a page of its own or without one, and says nothing about whoever sent it", () => {
-  const page = "https://envio.dev/play-blockchain/";
+  const page = "https://envio.dev/probably-nothing/";
   const links = [{ page, address: page }, { page }].map((where) => new Together({ ridden: null, ...where }).cardLink("cats"));
   expect(links.map((link) => [link, new Together({ ridden: null, page: link }).firstVisit([], "")])).toEqual([
-    ["https://envio.dev/play-blockchain/cats", { ride: "kitties", hall: 19 }],
-    ["https://envio.dev/play-blockchain/#card=cats", { ride: "kitties", hall: 19 }],
+    ["https://envio.dev/probably-nothing/cats", { ride: "kitties", hall: 19 }],
+    ["https://envio.dev/probably-nothing/#card=cats", { ride: "kitties", hall: 19 }],
   ]);
 });
 
 test("a link from when others could come along, or one that was scribbled on, opens the game the ordinary way", () => {
   const old = ["#lamp=EVAjkOGF2xSiwe0", "#party=AAAAAAAAAAAAAAAAAAAAAA", "#party=AAAAAAAAAAAAAAAAAAAAAA&lamp=EVAjkOGF2xSiwe0", "#card=QlAjkOFAA1xy", "#card", "#%E0%A4%A", "#__proto__=1", "#<script>"];
-  const pathname = "/play-blockchain/";
+  const pathname = "/probably-nothing/";
   expect(old.map((hash) => [entranceFrom({ search: "", hash, pathname }, []), new Together({ ridden: null, page: `https://envio.dev${pathname}${hash}` }).firstVisit([], "")])).toEqual(old.map(() => [null, null]));
 });
