@@ -66,6 +66,20 @@ impl From<String> for CaseOptions {
     }
 }
 
+/// A word of a command printed for the user to paste, quoted when the shell
+/// would interpret it.
+pub(crate) fn shell_quote(word: &str) -> String {
+    let is_safe = !word.is_empty()
+        && word
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
+    if is_safe {
+        word.to_string()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

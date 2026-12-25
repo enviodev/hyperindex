@@ -13,7 +13,7 @@ use crate::{
     },
     project_paths::ParsedProjectPaths,
     template_dirs::TemplateDirs,
-    utils::file_system,
+    utils::{file_system, text::shell_quote},
 };
 use anyhow::{Context, Result};
 
@@ -504,21 +504,6 @@ fn agentic_init_prompt(has_api_token: bool) -> String {
          the user's goal is met.\n",
     );
     out
-}
-
-/// Leave alphanumeric paths unquoted; single-quote anything containing chars
-/// the shell would interpret (spaces, `$`, backticks, `&`, `;`, etc.) so the
-/// printed `cd <path>` is safe to paste. Folder name validation rejects `'`,
-/// so a plain single-quote wrap is sufficient.
-fn shell_quote(s: &str) -> String {
-    let safe = !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'));
-    if safe {
-        s.to_string()
-    } else {
-        format!("'{s}'")
-    }
 }
 
 #[cfg(test)]

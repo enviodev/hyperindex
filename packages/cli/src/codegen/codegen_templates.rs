@@ -7,15 +7,19 @@ use crate::{
         indexer_config::{self, Ecosystem, IndexerConfig, SelectedField},
     },
     constants::{
-        project_paths::{ENVIO_ENV_DTS_FILE, ENVIO_TYPES_FILE},
+        project_paths::{
+            DEFAULT_CONFIG_PATH, DEFAULT_PROJECT_ROOT_PATH, ENVIO_DIR, ENVIO_ENV_DTS_FILE,
+            ENVIO_TYPES_FILE,
+        },
         reserved_keywords::{ENVIO_TYPE_EXPORTS, GENERATED_GLOBAL_TYPE_REFERENCES},
     },
-    project_paths::ParsedProjectPaths,
+    project_paths::{ParsedProjectPaths, path_utils::normalize_path},
     type_schema::TypeIdent,
-    utils::text::{Capitalize, CapitalizedOptions, CaseOptions},
+    utils::text::{Capitalize, CapitalizedOptions, CaseOptions, shell_quote},
 };
 use anyhow::{Context, Result};
 use convert_case::{Case, Casing};
+use std::path::Path;
 
 // ============== Template Types ==============
 
@@ -190,13 +194,39 @@ pub(crate) struct ProjectTemplate {
 /// Write `contents` to `path` only when it differs from what's on disk.
 /// Saves an mtime bump on every codegen run when nothing has changed, so
 /// downstream watchers (tsc --watch) won't see spurious invalidations.
-fn write_if_changed(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+/// Whether it wrote.
+fn write_if_changed(path: &Path, contents: &str) -> std::io::Result<bool> {
     if let Ok(existing) = std::fs::read_to_string(path)
         && existing == contents
     {
-        return Ok(());
+        return Ok(false);
     }
-    std::fs::write(path, contents)
+    std::fs::write(path, contents)?;
+    Ok(true)
+}
+
+/// What to tell a user whose project has a config.yaml when its types were
+/// generated from another config: every config of a project shares one
+/// `.envio/types.d.ts`.
+fn types_from_other_config_warning(project_paths: &ParsedProjectPaths) -> Option<String> {
+    let default_config = normalize_path(project_paths.project_root.join(DEFAULT_CONFIG_PATH));
+    if project_paths.config == default_config || !default_config.exists() {
+        return None;
+    }
+    let directory_flag = if project_paths.project_root == Path::new(DEFAULT_PROJECT_ROOT_PATH) {
+        String::new()
+    } else {
+        format!(
+            " --directory {}",
+            shell_quote(&project_paths.project_root.display().to_string())
+        )
+    };
+    Some(format!(
+        "The types in {ENVIO_DIR}/{ENVIO_TYPES_FILE} now come from {}, so code written for \
+         {DEFAULT_CONFIG_PATH} may no longer type-check. To restore them, run `envio \
+         codegen{directory_flag} --config {DEFAULT_CONFIG_PATH}`.",
+        project_paths.config_relative_to_root().display(),
+    ))
 }
 
 impl ProjectTemplate {
@@ -211,8 +241,12 @@ impl ProjectTemplate {
         //    chains/contracts/entities/enums.
         std::fs::create_dir_all(&project_paths.envio_dir)
             .context("Failed to create .envio directory")?;
-        write_if_changed(&project_paths.envio_types_dts(), &self.envio_types_dts)
-            .context("Failed writing .envio/types.d.ts")?;
+        let types_changed =
+            write_if_changed(&project_paths.envio_types_dts(), &self.envio_types_dts)
+                .context("Failed writing .envio/types.d.ts")?;
+        if types_changed && let Some(warning) = types_from_other_config_warning(project_paths) {
+            eprintln!("Warning: {warning}");
+        }
 
         // 2. `.envio/.gitignore`: keeps `types.d.ts` out of git while leaving
         //    sibling artifacts (like cache/) tracked. Written once; never
@@ -236,8 +270,7 @@ impl ProjectTemplate {
              If your project's types look out of date, run `envio codegen`\n * (or your package \
              manager's `codegen` script, e.g. `pnpm codegen`).\n */\n/// <reference \
              path=\"./{}/{}\" />\n",
-            crate::constants::project_paths::ENVIO_DIR,
-            ENVIO_TYPES_FILE,
+            ENVIO_DIR, ENVIO_TYPES_FILE,
         );
         write_if_changed(&project_paths.envio_env_dts(), &envio_env)
             .with_context(|| format!("Failed writing {ENVIO_ENV_DTS_FILE} to project root"))?;
