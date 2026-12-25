@@ -182,8 +182,9 @@ impl Storage {
         self.postgres.rollback_progress_diff(bounds).await
     }
 
-    /// What the chains resume from. Only reads, so a resume refused on what it
-    /// finds leaves every store as it was.
+    /// What the chains resume from. Only reads, but for a table an older envio
+    /// didn't create, so a resume refused on what it finds leaves what every
+    /// store holds as it was.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         self.postgres.resume(chain_ids).await
     }
@@ -200,11 +201,11 @@ impl Storage {
 
     pub(crate) async fn end_running_batches(
         &self,
-        chain_ids: &[i64],
+        ended_chain_ids: &[i64],
         chain_ids_on_hold: &[i64],
     ) -> Result<()> {
         self.postgres
-            .end_running_batches(chain_ids, chain_ids_on_hold)
+            .end_running_batches(ended_chain_ids, chain_ids_on_hold)
             .await
     }
 

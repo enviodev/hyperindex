@@ -58,13 +58,13 @@ impl Stores {
 
     pub(crate) async fn end_running_batches(
         &self,
-        chain_ids: &[i64],
+        ended_chain_ids: &[i64],
         chain_ids_on_hold: &[i64],
     ) -> Result<()> {
         match self {
             Stores::Database(storage) => {
                 storage
-                    .end_running_batches(chain_ids, chain_ids_on_hold)
+                    .end_running_batches(ended_chain_ids, chain_ids_on_hold)
                     .await
             }
             Stores::Memory(_) => Ok(()),

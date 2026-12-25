@@ -320,7 +320,8 @@ pub(crate) fn guard_worker(
     })?;
     let mut watched = WATCHED.lock();
     watched.workers.push(guard);
-    if !watched.has_thread {
+    // Elsewhere what the process uses can't be read.
+    if cfg!(target_os = "linux") && !watched.has_thread {
         watched.has_thread = std::thread::Builder::new()
             .name("envio-memory".to_string())
             .spawn(watch)
@@ -346,9 +347,9 @@ fn watch() {
             return;
         };
         let memory_bytes = first.memory_bytes;
-        // What the process uses can't be read.
+        // The process may have no file left to open for it.
         let Some(used) = used_memory_part(memory_bytes) else {
-            return;
+            continue;
         };
         interval = if used < WATCH_CLOSELY_FROM_MEMORY {
             WATCH_INTERVAL

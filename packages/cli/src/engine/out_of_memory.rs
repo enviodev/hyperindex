@@ -56,10 +56,16 @@ fn block_message(chain_state: &ChainState, block_number: i64) -> String {
 }
 
 impl ChainState {
+    /// Something among the blocks it is at had the process killed, and it
+    /// isn't known yet which one.
+    pub(super) fn is_looking_for_a_block(&self) -> bool {
+        self.killed_around.is_some() && self.on_hold_at_block.is_none()
+    }
+
     fn has_ended_the_process(&self) -> bool {
-        self.killed_around.as_ref().is_some_and(|killed| {
-            killed.item_limit == 1 && killed.starts_on_its_own >= STARTS_ON_ITS_OWN
-        })
+        self.killed_around
+            .as_ref()
+            .is_some_and(|killed| killed.starts_on_its_own >= STARTS_ON_ITS_OWN)
     }
 }
 
@@ -117,10 +123,7 @@ impl IndexerState {
         if !lent.settings.saves_running_batches {
             return None;
         }
-        let is_looking_for_a_block = self
-            .chains
-            .iter()
-            .any(|chain| chain.killed_around.is_some());
+        let is_looking_for_a_block = self.chains.iter().any(ChainState::is_looking_for_a_block);
         let is_worth_saving = batch.chains.iter().any(|chain_items| {
             lent.chain_index(chain_items.chain_id)
                 .is_some_and(|chain_index| {
@@ -147,27 +150,31 @@ impl IndexerState {
             let starts_before = chain_state
                 .killed_around
                 .as_ref()
-                .filter(|killed| {
-                    killed.item_limit == 1
-                        && (killed.from_block, killed.to_block) == (from_block, to_block)
-                })
+                .filter(|killed| (killed.from_block, killed.to_block) == (from_block, to_block))
                 .map_or(0, |killed| killed.starts_on_its_own);
+            let item_limit = chain_state.item_limit.unwrap_or(lent.settings.batch_size);
             running.push(RunningBatch {
                 chain_id: u64_to_js(chain_items.chain_id),
                 from_block,
                 to_block,
-                item_limit: chain_state
-                    .item_limit
-                    .unwrap_or(lent.settings.batch_size)
-                    .into(),
-                starts_on_its_own: starts_before + 1,
+                item_limit: item_limit.into(),
+                starts_on_its_own: if item_limit == 1 {
+                    starts_before + 1
+                } else {
+                    0
+                },
             });
         }
-        let thread = &mut self.handler_threads[thread_index];
-        let chain_ids: Vec<i64> = running.iter().map(|batch| batch.chain_id).collect();
-        let mut ended_chain_ids =
-            std::mem::replace(&mut thread.saved_running_chain_ids, chain_ids.clone());
-        ended_chain_ids.retain(|chain_id| !chain_ids.contains(chain_id));
+        let ended_chain_ids = self.handler_threads[thread_index]
+            .chain_indexes
+            .iter()
+            .filter(|&&chain_index| {
+                let chain_state = &self.chains[chain_index];
+                chain_state.has_saved_running_batch && chain_state.on_hold_at_block.is_none()
+            })
+            .map(|&chain_index| u64_to_js(lent.chains[chain_index].config.chain_id))
+            .filter(|&chain_id| running.iter().all(|batch| batch.chain_id != chain_id))
+            .collect();
         Some(SavedAsRunning {
             ended_chain_ids,
             running,
@@ -353,11 +360,12 @@ impl IndexerState {
                     && self.chains[other].on_hold_at_block.is_none()
                     && !self.has_nothing_left_without_others(lent, other)
             });
+        // Also when the run ends with it, so that the next start knows the block.
+        self.chains[chain_index].on_hold_at_block = Some(block_number);
         if !can_others_go_on {
             self.fail_on_block(lent, chain_index, block_number);
             return;
         }
-        self.chains[chain_index].on_hold_at_block = Some(block_number);
         lent.chains[chain_index].logger.log(
             Level::ERROR,
             &format!(

@@ -46,6 +46,8 @@ let typeCheck = async (~logger) =>
     false
   }
 
+type runEnd = Finished | FailedAndLogged | HandlerExited(int)
+
 // Runs `indexer` on worker threads, which load the user's handler files, as many
 // as its chains and the machine are good for. Settles once the run ends: true
 // once it has finished, false once it failed, which is logged with the chain it
@@ -57,14 +59,14 @@ let run = async (~logger, ~indexer) => {
   // The run's one fatal-error handler, invoked once.
   let onError = errHandler => {
     errHandler->ErrorHandling.log
-    end.resolve(false)
+    end.resolve(FailedAndLogged)
   }
   let onExit = () => {
     logger->Logger.info("Exiting with success")
-    end.resolve(true)
+    end.resolve(Finished)
   }
   let threads = HandlerThreads.make(~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd=code =>
-    code === 1 ? end.resolve(false) : NodeJs.process->NodeJs.exitWithRawCode(code)
+    end.resolve(HandlerExited(code))
   )
   switch await threads->HandlerThreads.start(~onError, ~onExit) {
   | Ok() => ()
@@ -78,7 +80,13 @@ let run = async (~logger, ~indexer) => {
     )
     loaded->HandlerLoading.start(~logger, ~indexer, ~isMainThread=true, ~onError, ~onExit)
   }
-  await end.promise
+  let runEnd = await end.promise
+  await threads->HandlerThreads.end
+  switch runEnd {
+  | Finished => true
+  | FailedAndLogged => false
+  | HandlerExited(code) => NodeJs.process->NodeJs.exitWithRawCode(code)
+  }
 }
 
 let startIndexer = async (~logger, indexer) =>

@@ -48,7 +48,7 @@ impl ProcessResources {
         }
     }
 
-    pub(crate) fn has_memory_limit(&self) -> bool {
+    fn has_memory_limit(&self) -> bool {
         self.memory_limit_bytes > 0.
     }
 

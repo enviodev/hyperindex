@@ -62,8 +62,6 @@ pub(crate) struct HandlerThread {
     /// Its last batch is saved as running before it is handed over, which one
     /// that isn't would overtake.
     pub(crate) saves_batch_first: bool,
-    /// The chains whose `RunningBatch` is of this thread.
-    pub(crate) saved_running_chain_ids: Vec<i64>,
     /// Whether it goes on.
     pub(crate) lifetime: Lifetime,
 }
@@ -110,7 +108,6 @@ impl HandlerThread {
             is_repeating_rollback: false,
             lost_work: BTreeMap::new(),
             saves_batch_first: false,
-            saved_running_chain_ids: Vec::new(),
             lifetime: Lifetime::Running,
         }
     }

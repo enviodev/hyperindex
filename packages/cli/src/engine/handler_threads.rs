@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::out_of_memory::CANNOT_MOVE_MESSAGE;
 use super::process::{HandlerThread, Lifetime, NextBatch};
-use super::state::IndexerState;
+use super::state::{ChainState, IndexerState};
 use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 use crate::process_resources::{FULL_MEMORY, ResourceUse};
@@ -203,7 +203,7 @@ impl IndexerState {
         let plan = &self.thread_plan;
         lent.now_ms >= plan.no_start_before_ms
             // What had the process killed shows with one thing at a time.
-            && self.chains.iter().all(|chain| chain.killed_around.is_none())
+            && !self.chains.iter().any(ChainState::is_looking_for_a_block)
             && self
                 .handler_threads
                 .iter()

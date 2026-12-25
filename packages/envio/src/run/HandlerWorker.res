@@ -9,6 +9,9 @@ type workerData = {
   loadTimeoutMs?: int,
 }
 
+// Told by the main thread.
+@tag("kind") type toWorker = RunIsOver({})
+
 // Told to the main thread.
 @tag("kind")
 type message =
@@ -26,11 +29,13 @@ type message =
 type port
 @module("node:worker_threads") external parentPort: port = "parentPort"
 @send external postMessage: (port, message) => unit = "postMessage"
-// Holds the thread open: nothing else does while its handlers wait for a batch.
-@send external holdOpen: port => unit = "ref"
+// Also holds the thread open: nothing else does while its handlers wait for a
+// batch.
+@send external onMessage: (port, @as("message") _, toWorker => unit) => unit = "on"
 
 // What a handler file starts without awaiting it, such as a server on a port the
-// first thread already listens on, fails a moment after the file has loaded.
+// first thread already listens on, fails a moment after the file has loaded. The
+// first thread doesn't wait for it, which every start would.
 let failsSoonAfterLoadingMs = 500
 
 let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
@@ -38,6 +43,10 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
   let shared = Core.getAddon()->Indexer.openSharedRun(runId)
   let logger = shared->Indexer.sharedLogger->Logger.flushedOnExit
   let isReady = ref(false)
+  let finish = () => {
+    logger->Logger.flush
+    NodeJs.process->NodeJs.exitWithCode(Success)
+  }
   // Ends this thread, which ends the run.
   let fail = () => {
     parentPort->postMessage(Failed({}))
@@ -95,15 +104,14 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
       },
       ~onExit=() => {
         parentPort->postMessage(Ended({}))
-        logger->Logger.flush
-        NodeJs.process->NodeJs.exitWithCode(Success)
+        finish()
       },
     )
     loadedInMs
   } {
   | loadedInMs =>
     isReady := true
-    parentPort->holdOpen
+    parentPort->onMessage((RunIsOver(_)) => finish())
     parentPort->postMessage(Ready({loadedInMs: loadedInMs}))
   | exception exn => failToLoad(exn->HandlerLoader.failureMessage)
   }

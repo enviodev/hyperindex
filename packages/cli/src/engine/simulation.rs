@@ -506,6 +506,8 @@ struct Simulation {
     out_of_memory: BTreeSet<usize>,
     /// The chains each thread loaded a rollback of, for its next batch.
     loaded_rollbacks: BTreeMap<usize, BTreeSet<u64>>,
+    /// By chain id, as storage has them.
+    saved_as_running: BTreeMap<i64, RunningBatch>,
     outstanding: Vec<Outstanding>,
     now_ms: f64,
     resources: ResourceUse,
@@ -809,6 +811,7 @@ impl Simulation {
             resources: ResourceUse::default(),
             heap_use: 0.,
             wake_at_ms: None,
+            saved_as_running: BTreeMap::new(),
             exits: 0,
             moved_chains: 0,
             failures: 0,
@@ -1077,6 +1080,15 @@ impl Simulation {
                         if other.thread_index == run.thread_index
                             && other.saved_as_running.is_some())
                 });
+                if let Some(saved) = &run.saved_as_running {
+                    for chain_id in &saved.ended_chain_ids {
+                        self.saved_as_running.remove(chain_id);
+                    }
+                    for running in &saved.running {
+                        self.saved_as_running
+                            .insert(running.chain_id, running.clone());
+                    }
+                }
                 self.start_run(&run);
                 Outstanding::RunBatch(run)
             }
@@ -2056,7 +2068,7 @@ fn a_full_thread_goes_on_when_handlers_load_on_no_other() {
 
 /// The only thing the handlers can't do is run block 10 of the second chain.
 /// The others still run when that is settled.
-fn settle_with_a_block_that_never_fits(simulation: &mut Simulation) {
+fn put_a_chain_on_hold(simulation: &mut Simulation) {
     let has_block = |task: &Outstanding| {
         matches!(task, Outstanding::RunBatch(run) if run.batch.chains.iter().any(|items|
             items.chain_id == 2 && items.items.meta.iter().any(|meta| meta.block_number == 10)))
@@ -2072,6 +2084,10 @@ fn settle_with_a_block_that_never_fits(simulation: &mut Simulation) {
         simulation.run_out_of_memory(run.thread_index);
         simulation.answer(position, How::Fully);
     }
+}
+
+fn settle_with_a_block_that_never_fits(simulation: &mut Simulation) {
+    put_a_chain_on_hold(simulation);
     simulation.settle();
 }
 
@@ -2111,7 +2127,7 @@ fn a_block_that_never_fits_fails_the_run_of_chains_that_read_each_other() {
             simulation.failures,
             simulation.exits,
         ),
-        (None, 1, 0)
+        (Some(10), 1, 0)
     );
 }
 
@@ -2601,7 +2617,6 @@ fn a_rollback_that_never_fits_fails_the_run() {
     );
 }
 
-// The thread may have been full of something else, or full before it got to it.
 // What had the process killed is among chain 2's blocks 1 to 20.
 #[test]
 fn after_a_kill_nothing_runs_beside_the_blocks_that_ran_then() {
@@ -2663,6 +2678,80 @@ fn after_a_kill_nothing_runs_beside_the_blocks_that_ran_then() {
     );
 }
 
+// The third start on chain 2's block 7: it is known by then.
+#[test]
+fn a_block_known_to_end_the_process_holds_only_its_chain_back() {
+    let mut simulation = Simulation::new(Setup {
+        saves_running_batches: true,
+        ..three_chains().setup
+    });
+    simulation.state.chains[1].killed_around = Some(RunningBatch {
+        chain_id: 2,
+        from_block: 7,
+        to_block: 7,
+        item_limit: 1,
+        starts_on_its_own: 2,
+    });
+    // Once the other chains are done.
+    simulation.expects_failure = true;
+    simulation.tell(Outcome::Started);
+    let mut saves = 0;
+    let mut batches = 0;
+    let mut is_settled = false;
+    while !is_settled {
+        for task in &simulation.outstanding {
+            if let Outstanding::RunBatch(run) = task {
+                batches += 1;
+                saves += usize::from(run.saved_as_running.is_some());
+            }
+        }
+        is_settled = !simulation.step(|_| false);
+    }
+    assert_eq!(
+        (
+            simulation.state.chains[1].on_hold_at_block,
+            saves < batches,
+            (0..3).map(|index| simulation.held(index).0).collect(),
+        ),
+        // The blocks after are inside the window the chains enter together.
+        (Some(7), true, vec![38, -1, 38])
+    );
+}
+
+// What the next start finds of it says which block, and how often it ran.
+#[test]
+fn a_chain_put_on_hold_stays_saved_as_running() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![400, 40, 400],
+        saves_running_batches: true,
+        handler_threads: 1,
+        batch_size: 32,
+        ..three_chains().setup
+    });
+    simulation.expects_failure = true;
+    put_a_chain_on_hold(&mut simulation);
+    // The chains that go on beside it are saved after it.
+    simulation.state.chains[2].item_limit = Some(1);
+    simulation.settle();
+    assert_eq!(
+        (
+            simulation.state.chains[1].on_hold_at_block,
+            simulation.saved_as_running.get(&2),
+        ),
+        (
+            Some(10),
+            Some(&RunningBatch {
+                chain_id: 2,
+                from_block: 10,
+                to_block: 10,
+                item_limit: 1,
+                starts_on_its_own: 1,
+            })
+        )
+    );
+}
+
+// The thread may have been full of something else, or full before it got to it.
 #[test]
 fn a_block_lost_on_its_own_once_gets_another_try() {
     let mut simulation = three_chains();

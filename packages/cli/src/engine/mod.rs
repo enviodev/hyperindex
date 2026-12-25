@@ -218,7 +218,7 @@ impl Engine {
             }
         }
         state.mark_caught_up_on_resume(&chains);
-        if resources.has_memory_limit() {
+        if config.saves_running_batches {
             state.resume_with_small_batches(&chains, &config, left_running);
         }
         let prunable_entities = (0u32..)
@@ -288,25 +288,24 @@ impl Engine {
     /// The process ends, and not because of what the handlers ran. Waits for
     /// storage to know, for a moment at most.
     pub(crate) fn end_running_batches(&self) {
-        if !self.resources.has_memory_limit() {
+        if !self.config.saves_running_batches {
             return;
         }
-        let chain_ids = |is_wanted: &dyn Fn(&ChainState) -> bool| -> Vec<i64> {
-            let state = self.state();
-            self.chains
-                .iter()
-                .zip(&state.chains)
-                .filter(|(_, chain_state)| is_wanted(chain_state))
-                .map(|(chain, _)| u64_to_js(chain.config.chain_id))
-                .collect()
-        };
-        let all = chain_ids(&|_| true);
-        let on_hold = chain_ids(&|chain_state| chain_state.on_hold_at_block.is_some());
-        let (stores, clock) = (self.commit.stores.clone(), self.clock.clone());
+        let (mut on_hold, mut ended) = (Vec::new(), Vec::new());
+        for (chain, chain_state) in self.chains.iter().zip(&self.state().chains) {
+            let chain_ids = if chain_state.on_hold_at_block.is_some() {
+                &mut on_hold
+            } else {
+                &mut ended
+            };
+            chain_ids.push(u64_to_js(chain.config.chain_id));
+        }
         // What isn't deleted only makes the next start more careful.
-        crate::addon_runtime::handle().block_on(async move {
-            let ended = std::pin::pin!(stores.end_running_batches(&all, &on_hold));
-            let is_late = clock.sleep("endRunningBatches", END_RUNNING_BATCHES_WITHIN_MS);
+        crate::addon_runtime::handle().block_on(async {
+            let ended = std::pin::pin!(self.commit.stores.end_running_batches(&ended, &on_hold));
+            let is_late = self
+                .clock
+                .sleep("endRunningBatches", END_RUNNING_BATCHES_WITHIN_MS);
             futures_util::future::select(ended, is_late).await;
         });
     }
@@ -317,10 +316,11 @@ impl Engine {
     }
 
     fn stop_hosts(&self) {
+        // First: a run that stops while it waits for the others has not finished.
+        self.main_host.stop();
         for host in self.hosts() {
             host.stop();
         }
-        self.main_host.stop();
     }
 
     /// The run's state. Taken only at entry points: the lock is not
@@ -538,10 +538,8 @@ impl Engine {
                 .map(|host| host.ask(|request| HostRequest::FinishBeforeExit { request }));
             // One that ends meanwhile answers nothing, and wrote its lines.
             let _ = futures_util::future::join_all(running).await;
-            // A delivery that can't be sent fails the run.
-            if !engine.main_host.has_stopped() {
-                engine.main_host.tell(HostRequest::Exit);
-            }
+            // Not heard when a delivery couldn't be sent: the run has failed.
+            engine.main_host.tell(HostRequest::Exit);
         });
     }
 

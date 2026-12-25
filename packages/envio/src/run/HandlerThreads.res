@@ -19,6 +19,7 @@ external makeWorker: (NodeJs.Url.t, workerOptions) => worker = "Worker"
 @send external onMessage: (worker, @as("message") _, HandlerWorker.message => unit) => unit = "on"
 @send external onError: (worker, @as("error") _, exn => unit) => unit = "on"
 @send external onExit: (worker, @as("exit") _, int => unit) => unit = "on"
+@send external postMessage: (worker, HandlerWorker.toWorker) => unit = "postMessage"
 
 @new external makeUrl: (string, string) => NodeJs.Url.t = "URL"
 @val external importMetaUrl: string = "import.meta.url"
@@ -41,6 +42,10 @@ let memoryLimit = () =>
 
 let minLoadTimeoutMs = 10_000.
 
+// A thread in the middle of a handler that never ends doesn't hear that the run
+// is over.
+let endsWithinMs = 1_000
+
 type t = {
   indexer: Indexer.t,
   logger: Logger.t,
@@ -50,6 +55,9 @@ type t = {
   // Called when a thread ends that the run still needs, after its reason is
   // logged, with its exit code.
   onThreadEnd: int => unit,
+  // Those that run handlers.
+  running: Utils.Set.t<worker>,
+  mutable isRunOver: bool,
 }
 
 // Settles once the thread is ready, with how long it took to load the handlers,
@@ -75,21 +83,20 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
       resourceLimits: {maxYoungGenerationSizeMb: NodeRuntime.maxYoungGenerationMb},
     },
   )
-  let isRunning = ref(false)
   let hasLoggedWhy = ref(false)
   Promise.make((resolve, _) => {
     worker->onMessage(message =>
       switch message {
       | Ready({loadedInMs}) =>
-        isRunning := true
+        self.running->Utils.Set.add(worker)->ignore
         resolve(Ok(loadedInMs))
       | FailedToLoad({reason}) => resolve(Error(reason))
       | Failed(_) => hasLoggedWhy := true
-      | Ended(_) => isRunning := false
+      | Ended(_) => self.running->Utils.Set.delete(worker)->ignore
       }
     )
     worker->onError(exn => {
-      if isRunning.contents {
+      if self.running->Utils.Set.has(worker) {
         self.logger->Logger.errorWithExn(
           (exn->(Utils.magic: exn => {"code": option<string>}))["code"] ===
             Some("ERR_WORKER_OUT_OF_MEMORY")
@@ -102,7 +109,8 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
       resolve(Error(exn->HandlerLoader.failureMessage))
     })
     worker->onExit(code => {
-      if isRunning.contents && !(self.indexer->Indexer.hasRunOutOfMemory(~threadIndex)) {
+      let isRunning = self.running->Utils.Set.delete(worker)
+      if isRunning && !self.isRunOver && !(self.indexer->Indexer.hasRunOutOfMemory(~threadIndex)) {
         if !hasLoggedWhy.contents {
           self.logger->Logger.warn(
             `Stopping the indexer: a handler called process.exit(${code->Int.toString}).`,
@@ -133,6 +141,25 @@ let make = (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
   autoLoadFiles,
   heapBytes: indexer->Indexer.allowHandlerThreads(memoryLimit()),
   onThreadEnd,
+  running: Utils.Set.make(),
+  isRunOver: false,
+}
+
+// Ends the threads before the process, which would end them without calling what
+// the handler files listen for the exit with.
+let end = async (self: t) => {
+  self.isRunOver = true
+  let ended =
+    self.running
+    ->Utils.Set.toArray
+    ->Array.map(worker =>
+      Promise.make((resolve, _) => {
+        worker->onExit(_ => resolve())
+        worker->postMessage(RunIsOver({}))
+      })
+    )
+    ->Promise.all
+  await Promise.race([ended->Promise.thenResolve(_ => ()), Utils.delay(endsWithinMs)])
 }
 
 // Starts the run on a first worker, and settles once it runs, or with why the

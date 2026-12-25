@@ -1,6 +1,7 @@
 import { spawn } from "child_process";
 import { createServer, type Server } from "http";
-import { totalmem } from "os";
+import { mkdtempSync, readdirSync, rmSync } from "fs";
+import { tmpdir, totalmem } from "os";
 import path from "path";
 import { strict as assert } from "assert";
 import { describe, it, vi } from "vitest";
@@ -118,7 +119,11 @@ const MOST_STARTS = 10;
 
 // Starts the project again each time the process is killed, as whoever runs the
 // container does.
-const runUntilNotKilledAndRead = async (env: Record<string, string>, args: string[] = []) => {
+const runUntilNotKilledAndRead = async (
+  env: Record<string, string>,
+  args: string[] = [],
+  orderlyEnds = 1,
+) => {
   const { server, url } = await startRpc();
   const port = await freePort();
   const pgSchema = TestPgSchema.make();
@@ -137,7 +142,10 @@ const runUntilNotKilledAndRead = async (env: Record<string, string>, args: strin
           [...(runs.length === 0 ? ["-r"] : []), ...args],
         ),
       );
-    } while (wasKilled(runs.at(-1)!) && runs.length < MOST_STARTS);
+    } while (
+      runs.filter((run) => !wasKilled(run)).length < orderlyEnds &&
+      runs.length < MOST_STARTS
+    );
     const counts: { chain: string | null; blocks: number }[] = await Sql.queryForTests(
       sql,
       // Null for a config with cross-chain entities, whose tables have no such
@@ -458,6 +466,63 @@ describe("A block that has the process killed on every start", () => {
       },
       last.output,
     );
+  });
+});
+
+describe("A block that has the process killed, of the only chain", () => {
+  it("is named, and gets one more start after that", async () => {
+    const { runs, counts } = await runUntilNotKilledAndRead(
+      { TEST_GREEDY_BLOCK: "1:15", TEST_GREEDY_HOW: "until the process is killed" },
+      ["--config", "config.greedy.yaml"],
+      2,
+    );
+    assert.deepEqual(
+      {
+        ends: runs.map((run) =>
+          wasKilled(run)
+            ? "killed"
+            : /Block 15 ended the process each time it ran/.test(run.output) && run.exitCode,
+        ),
+        counts,
+      },
+      {
+        ends: ["killed", "killed", "killed", "killed", 1, "killed", 1],
+        counts: [{ chain: "1", blocks: 14 }],
+      },
+      runs.at(-1)!.output,
+    );
+  });
+});
+
+describe("Exit listeners of handler files", () => {
+  it.each([
+    ["finishes", {}, 0],
+    ["fails", { TEST_WORKER_FAILURE: "handler" }, 1],
+    ["ends with a handler's process.exit", { TEST_WORKER_FAILURE: "one exits" }, 3],
+  ])("run on every thread when the run %s", async (_, env, expected) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "envio-exit-"));
+    try {
+      const { exitCode, output } = await runAndRead({
+        ...env,
+        ENVIO_DEV_HANDLER_THREADS: "2",
+        TEST_EXIT_DIRECTORY: directory,
+      });
+      assert.deepEqual(
+        {
+          exitCode,
+          exited: readdirSync(directory).length,
+          lines: output.match(/closed connection \d/g)?.toSorted(),
+        },
+        {
+          exitCode: expected,
+          exited: 2,
+          lines: ["closed connection 1", "closed connection 1", "closed connection 2", "closed connection 2"],
+        },
+        output,
+      );
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

@@ -333,6 +333,9 @@ pub(crate) struct Storage {
     /// The effect caches the schema holds, by table name: those a run resumed,
     /// and those it has written since.
     stored_caches: Mutex<HashSet<String>>,
+    /// Held while they are saved. A save after they ended would read as a kill
+    /// to the next start.
+    have_running_batches_ended: tokio::sync::Mutex<bool>,
 }
 
 /// The rows to upsert out of an effect cache's: handler threads can make the
@@ -430,6 +433,7 @@ impl Storage {
             deliveries: Table::deliveries(),
             caches: Mutex::new(HashMap::new()),
             stored_caches: Mutex::new(HashSet::new()),
+            have_running_batches_ended: tokio::sync::Mutex::new(false),
         })
     }
 
@@ -951,9 +955,16 @@ impl Storage {
 
     /// For a schema an envio without the table created.
     async fn create_running_batches_table(&self) -> Result<()> {
-        self.client
+        let created = self
+            .client
             .batch(&self.create_table(&internal::running_batches()))
-            .await
+            .await;
+        match created {
+            // Another process that indexes other chains created it meanwhile,
+            // which `IF NOT EXISTS` doesn't see.
+            Err(error) if matches!(sql_state(&error), Some("42P07" | "23505")) => Ok(()),
+            created => created,
+        }
     }
 
     /// Saves what a handler thread runs now, in place of what it ran before on
@@ -963,6 +974,10 @@ impl Storage {
         ended_chain_ids: &[i64],
         running: &[RunningBatch],
     ) -> Result<()> {
+        let have_ended = self.have_running_batches_ended.lock().await;
+        if *have_ended {
+            return Ok(());
+        }
         let column = |value: fn(&RunningBatch) -> i64| {
             array_literal(running.iter().map(|batch| Some(value(batch).to_string())))
         };
@@ -987,23 +1002,22 @@ impl Storage {
     /// what stopped it.
     pub(crate) async fn end_running_batches(
         &self,
-        chain_ids: &[i64],
+        ended_chain_ids: &[i64],
         chain_ids_on_hold: &[i64],
     ) -> Result<()> {
+        // Handlers still run, so this waits for the save under way.
+        *self.have_running_batches_ended.lock().await = true;
         let schema = self.schema();
-        let (on_hold, others): (Vec<i64>, Vec<i64>) = chain_ids
-            .iter()
-            .partition(|&id| chain_ids_on_hold.contains(id));
         self.client
             .execute(
                 &internal::delete_running_batches(schema),
-                &[chain_ids_param(&others)],
+                &[chain_ids_param(ended_chain_ids)],
             )
             .await?;
         self.client
             .execute(
                 &internal::give_running_batches_another_start(schema),
-                &[chain_ids_param(&on_hold)],
+                &[chain_ids_param(chain_ids_on_hold)],
             )
             .await?;
         Ok(())

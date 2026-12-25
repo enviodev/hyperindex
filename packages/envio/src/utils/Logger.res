@@ -79,6 +79,8 @@ type output = {
   mutable lines: int,
   mutable isFlushScheduled: bool,
   mutable lastFlushTime: float,
+  // No scheduled flush comes any more.
+  mutable isProcessEnding: bool,
 }
 
 let bufferSize = 1048576
@@ -106,6 +108,7 @@ let makeOutput = native => {
     lines: 0,
     isFlushScheduled: false,
     lastFlushTime: 0.,
+    isProcessEnding: false,
   }
 }
 
@@ -200,7 +203,12 @@ let loggers: array<t> = []
 let flushedOnExit = native => {
   let logger = native->wrapNative
   if loggers->Array.length === 0 {
-    Core.getAddon().finishOnProcessEnd(() => loggers->Array.forEach(flush))
+    Core.getAddon().finishOnProcessEnd(() =>
+      loggers->Array.forEach(logger => {
+        logger.output.isProcessEnding = true
+        logger->flush
+      })
+    )
   }
   loggers->Array.push(logger)
   logger
@@ -338,7 +346,11 @@ let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
       | None => Null.Null
       },
     )
-    if output.lines >= maxPendingLines || time -. output.lastFlushTime >= maxPendingMs {
+    if (
+      output.isProcessEnding ||
+      output.lines >= maxPendingLines ||
+      time -. output.lastFlushTime >= maxPendingMs
+    ) {
       output.lastFlushTime = time
       output->handOver
     } else if !output.isFlushScheduled {

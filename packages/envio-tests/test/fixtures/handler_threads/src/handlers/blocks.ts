@@ -1,3 +1,5 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isMainThread, threadId } from "node:worker_threads";
 import { createEffect, indexer, S } from "envio";
 
@@ -23,6 +25,15 @@ if (failure === "after loading" && !isFirstWorker) {
   setTimeout(() => {
     throw new Error("the port is taken");
   }, 100);
+}
+
+const exitDirectory = process.env.TEST_EXIT_DIRECTORY;
+if (exitDirectory) {
+  process.on("exit", () => {
+    writeFileSync(join(exitDirectory, `${threadId}`), "");
+    console.log("closed connection 1");
+    console.log("closed connection 2");
+  });
 }
 
 // Takes memory until there is none left: at once, or with reads in between.
@@ -56,11 +67,12 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
     if (failure === "handler") {
       throw new Error("block 5 is bad");
     }
+    // What logs in a preload is silent, its exit listeners too.
+    if (failure === "one exits" && isFirstWorker && !context.isPreload) {
+      process.exit(3);
+    }
     if (failure?.startsWith("exit ")) {
       process.exit(Number(failure.slice("exit ".length)));
-    }
-    if (failure === "memory") {
-      await takeAllMemory();
     }
   }
   if (context.chain.id === greedyChain && block.number === greedyBlock) {
