@@ -2,9 +2,9 @@ import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { movingMaterial } from "../engine/raytrace-surface.ts";
 import { Crowd, type Model } from "../world/assets.ts";
-import { eggFront, face, flatFront } from "../world/face.ts";
+import { eggFront, face } from "../world/face.ts";
 import { loadPart, loadToyModel, metreUv } from "../world/toys.ts";
-import { board, cord, crumb, plain, put, turned, Workbench } from "../world/workshop.ts";
+import { board, cord, crumb, plain, put, tapered, turned, Workbench } from "../world/workshop.ts";
 import type { HatId, PropId } from "./kinds.ts";
 import { atRest, pose, type Point, type Pose, type Toy } from "./moves.ts";
 
@@ -41,20 +41,6 @@ function lathe(outline: readonly (readonly [out: number, up: number])[], sides: 
 }
 const ball = (radius: number, x: number, y: number, z: number, across = 10, up = 7) => plain(new THREE.SphereGeometry(radius, across, up).translate(x, y, z), 0.5);
 const egg = ([across, high, deep]: readonly [number, number, number], x: number, y: number, z: number, sides = 14, up = 10) => plain(new THREE.SphereGeometry(1, sides, up).scale(across, high, deep).translate(x, y, z), 0.5);
-/** A cord that gets thinner, from the first number to the second: a trunk, a tail, the end of a nightcap. */
-function tapered(points: readonly (readonly [number, number, number])[], from: number, to: number, { along = 12, sides = 8 } = {}): THREE.BufferGeometry {
-  const curve = new THREE.CatmullRomCurve3(points.map((point) => new THREE.Vector3(...point)));
-  const tube = new THREE.TubeGeometry(curve, along, 1, sides);
-  const position = tube.getAttribute("position");
-  const [middle, at] = [new THREE.Vector3(), new THREE.Vector3()];
-  for (let i = 0; i < position.count; i++) {
-    const part = Math.floor(i / (sides + 1)) / along;
-    curve.getPointAt(part, middle);
-    at.fromBufferAttribute(position, i).sub(middle).multiplyScalar(from + (to - from) * part).add(middle);
-    position.setXYZ(i, at.x, at.y, at.z);
-  }
-  return plain(tube, 0.4);
-}
 /** What it holds a thing with. */
 const fist = (x: number, y: number, z: number) => ball(0.066, x, y, z, 8, 6);
 const rod = (radius: number, length: number, y = 0) => put(turned(radius, radius, length, 8), 0, y, 0);
@@ -225,11 +211,10 @@ const SHAPES = {
     bench.add("gold", rod(0.036, 0.52, 0.04), BRASS);
     for (const [y, width] of [[-0.13, 0.16], [-0.03, 0.11]] as const) bench.add("gold", put(board(width, 0.06, 0.04, 0.008), width / 2, y, 0), BRASS);
   },
-  /** Fat, and so pleased with itself that it can't sleep. */
   coin: (bench) => {
     bench.add("gloss", put(turned(0.2, 0.2, 0.075, 26, 0.026), 0, 0.2, 0, { tilt: Math.PI / 2 }), "#f5a13c");
     bench.add("gloss", plain(new THREE.TorusGeometry(0.168, 0.02, 6, 26).translate(0, 0.2, 0.034)), "#ffc46a");
-    face(bench, "gloss", { at: [0, 0.2, 0], width: 0.3, front: flatFront(0.036) });
+    bench.add("gloss", put(board(0.04, 0.17, 0.02, 0.006), 0, 0.2, 0.04), "#ffc46a").add("gloss", put(board(0.06, 0.036, 0.02, 0.006), -0.028, 0.262, 0.04, { lean: 0.6 }), "#ffc46a");
   },
   /** A very small paper on a very large cushion. */
   bond: (bench) => {
@@ -242,12 +227,10 @@ const SHAPES = {
   lemon: (bench) => {
     bench.add("gloss", egg([0.034, 0.033, 0.034], 0, 0.036, 0, 16, 12), YELLOW).add("gloss", ball(0.011, 0, 0.069, 0, 10, 6), YELLOW).add("gloss", ball(0.009, 0, 0.004, 0, 8, 5), YELLOW);
     bench.add("gloss", egg([0.017, 0.004, 0.009], 0.015, 0.078, 0, 8, 5), "#7fb58a");
-    face(bench, "gloss", { at: [0, 0.036, 0], width: 0.068, front: eggFront(0.034, 0.033, 0.034), isPlain: true });
   },
   yam: (bench) => {
     bench.add("gloss", egg([0.062, 0.04, 0.041], 0, 0.04, 0, 18, 12), "#ef8f4c");
     for (const side of [-1, 1]) bench.add("gloss", ball(0.012, side * 0.06, 0.044, 0, 8, 6), "#dd7d5c");
-    face(bench, "gloss", { at: [0, 0.04, 0], width: 0.085, front: eggFront(0.062, 0.04, 0.041), isPlain: true });
   },
 
   /** Round, and made of felt. A metre tall like everybody, which is a lot for him. */

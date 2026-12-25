@@ -9,7 +9,7 @@ import { colors, People, several, springs } from "./people.ts";
 import { Room, type RoomHost } from "./room.ts";
 
 /** Bright, and not gloomy: it is only that nobody has thought of a colour. */
-const GREY = new THREE.Color("#dde2dc");
+const GREY = new THREE.Color("#d4e0d5");
 /** Metres into the hall of the three desks on each side, and from the middle of the line. */
 const DESKS = [6.2, 8.5, 10.8] as const;
 const DESK_X = 1.42;

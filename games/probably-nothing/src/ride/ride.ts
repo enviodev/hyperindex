@@ -268,6 +268,7 @@ export class Ride implements Place {
     const tempted = trip ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
     if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look)]) tunnel.claim(hall);
+    if (!trip) tunnel.walk(sightHalls(look));
     const little = trip ? null : littleHall(look);
     if (little !== null) tunnel.claim(little);
     if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);

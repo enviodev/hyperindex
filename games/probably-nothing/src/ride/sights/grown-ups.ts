@@ -9,9 +9,9 @@ import { comesRound, Sight, type SightHost, type Spot, sway } from "./sight.ts";
 
 // The second half of the ride of today: whoever wears a bowler has come to stay, and is serious about it.
 
-const SUITS = colors(["#6a7fc0", "#8a6fb0", "#5f9ab0", "#b0708f"]);
-const FACES = colors(["#ffe2bd", "#d9a478", "#fff6e6", "#f2c08c"]);
-const BOWLER = new THREE.Color("#7a5a92");
+const SUITS = colors(["#9db4ff", "#c9a6f5", "#8fd6dc", "#f7a8c4"]);
+const FACES = colors(["#ffe2bd", "#ffd0a0", "#fff6e6", "#fbd3a8"]);
+const BOWLER = new THREE.Color("#a67fc8");
 const TOMATO = "#e2523f";
 
 /** The people of a sight, who all wear the same hat. */

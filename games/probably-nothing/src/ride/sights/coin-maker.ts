@@ -215,7 +215,7 @@ export class FoodCoins extends CoinMaker {
 export class DogCoins extends CoinMaker {
   private readonly dogs: readonly THREE.Group[];
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const [made, ...dogs] = await Promise.all([madeFor(["dog", "dog", "dogInAHat"]), framedDog("#f7cf7a"), framedDog("#8fd6b0"), framedDog("#ee8a7a", "#f79ab5")]);
+    const [made, ...dogs] = await Promise.all([madeFor(["dog", "dog", "dogInAHat"]), framedDog("#f7cf7a"), framedDog("#8fd6b0"), framedDog("#8dbdf5", "#ff9fc0")]);
     return new DogCoins(host, spot, made, dogs);
   }
   private constructor(host: SightHost, spot: Spot, made: Made, dogs: THREE.Group[]) {

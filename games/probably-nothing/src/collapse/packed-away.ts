@@ -10,8 +10,8 @@ const LIFTS = { from: 0.25, until: 1.05, high: 7 };
 const ABOVE = new THREE.Color("#f3c27c");
 /** In the dark, and with the ceiling off. */
 const LIGHT = { room: [0.004, 0.3], exposure: [0.5, 0.8], sky: 1.5, beam: 26 } as const;
-/** Degrees that the eye sees: all of it, and the duck. */
-const SEES = { all: 62, duck: 40 };
+/** Degrees that the eye sees: all of it, the duck, and the duck with a hole over it. */
+const SEES = { all: 62, duck: 40, sun: 74 };
 /** Metres across, on the desk. */
 const COIN = 0.24;
 
@@ -36,7 +36,8 @@ export class PackedAway {
   private readonly beam: THREE.Mesh<THREE.ConeGeometry, THREE.MeshBasicMaterial>;
   /** How it all was before. */
   private readonly rest: { duck: number; lamp: number; dark: THREE.Color };
-  private readonly turn = new THREE.Quaternion();
+  /** Which way the head is turned, once it is. */
+  private turn: THREE.Quaternion | null = null;
   private age = -1;
   private turned = 0;
   private fov = SEES.all;
@@ -101,8 +102,8 @@ export class PackedAway {
 
     // Every picture is there at once, in the dark between two of them.
     this.turned = isStill ? 1 : approach(this.turned, 1, 2.2, dt);
-    const isNear = now > SHOEBOX.lands - 0.35 && now < SHOEBOX.closes;
-    this.fov = isStill ? (isNear ? SEES.duck : SEES.all) : approach(this.fov, isNear ? SEES.duck : SEES.all, 3.5, dt);
+    const sees = now > SHOEBOX.shut + 0.6 ? SEES.sun : now > SHOEBOX.lands - 0.35 && now < SHOEBOX.closes ? SEES.duck : SEES.all;
+    this.fov = isStill ? sees : approach(this.fov, sees, 3.5, dt);
     if (smash.isOver) this.onOver?.();
   }
   /** It is made of rubber. */
@@ -123,7 +124,7 @@ export class PackedAway {
     const { lookAt } = this.smash;
     if (this.age < 0 || !lookAt) return;
     const goal = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(position, lookAt, new THREE.Vector3(0, 1, 0)));
-    if (this.turned < 0.01) this.turn.copy(quaternion);
+    this.turn ??= quaternion.clone();
     this.turn.slerp(goal, this.parts.gfx.reducedMotion ? 1 : 1 - Math.exp(-3.2 * dt));
     quaternion.copy(this.turn);
     camera.fov = lerp(camera.fov, camera.fov + this.fov - SEES.all, this.turned);

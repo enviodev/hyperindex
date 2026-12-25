@@ -1,10 +1,9 @@
 import * as THREE from "three";
 import { approach, clamp } from "../engine/math.ts";
-import { markMoving } from "../engine/raytrace-surface.ts";
 import { Machine, type MachineSounds } from "../play/machines/machine.ts";
 import type { Grip } from "../play/hands.ts";
 import { NoteFlow } from "./indexer-toy-notes.ts";
-import { BELT, BUCKET, cabinet, chainBlocks, EYES, eyes, hungryBucket, noteMeshes, Paper, silhouette, TOY } from "./indexer-toy-parts.ts";
+import { BELT, bin, BUCKET, cabinet, chainBlocks, noteMeshes, Paper, REELS, reels, silhouette, TOY } from "./indexer-toy-parts.ts";
 import { Wheels } from "./indexer-toy-wheels.ts";
 
 /** The question on its sign: its middle, how high that is above its foot, and how far it tips over when it is hit. */
@@ -17,19 +16,18 @@ const SLIP_IN = 0.45;
 
 export type Body = Awaited<ReturnType<typeof makeBody>>;
 export async function makeBody() {
-  const [still, belt, eye, bucket, notes] = await Promise.all([cabinet(), chainBlocks(), eyes(), hungryBucket(), noteMeshes(110)]);
-  return { still, belt, eye, bucket, notes };
+  const [still, belt, pair, bucket, notes] = await Promise.all([cabinet(), chainBlocks(), reels(), bin(), noteMeshes(110)]);
+  return { still, belt, pair, bucket, notes };
 }
 
-/** The machine itself: a face, a belt of blocks, a ramp, a hungry bin and wheels that count. What it is asked, and with what, is for those that extend it. */
+/** The machine itself: two reels, a belt of blocks, a ramp, a bin and wheels that count. What it is asked, and with what, is for those that extend it. */
 export abstract class WoodenIndexer extends Machine {
   protected readonly flow: NoteFlow;
   protected readonly wheels = new Wheels();
   /** Its outer edge, for whoever wants to light it up from outside. */
   readonly silhouette = silhouette();
   private readonly belt: THREE.InstancedMesh;
-  private readonly whites: THREE.Group;
-  private readonly pupils: THREE.Group;
+  private readonly reels: readonly THREE.Group[];
   private readonly bucket: THREE.Group;
   protected readonly ask = new Paper(0.375, 0.094, { paper: "#fbf1d4", edge: "#c9a46a" });
   protected readonly lip = new Paper(0.43, 0.036, { paper: "#f3e2bf" });
@@ -42,27 +40,23 @@ export abstract class WoodenIndexer extends Machine {
   protected time = 0;
   protected sinceEaten = 9;
   private sinceBump = 9;
-  private readonly glance = new THREE.Vector2();
-  /** Which way the player is, for its eyes, while it stands there. */
-  private readonly player = new THREE.Vector2();
+  /** Turns of its reels in a second. */
+  private reelSpeed = 0;
   /** Where it stands when nobody plays with it, and how far it has been taken from there: 0 to 1. */
   readonly home = { at: new THREE.Vector3(), turn: new THREE.Quaternion(), size: 0.6 };
   lifted = 0;
   isHeld = false;
 
-  constructor(sounds: MachineSounds, isCalm: boolean, { still, belt, eye, bucket, notes }: Body, slip = { width: 0.42, height: 0.122, x: 0 }) {
+  constructor(sounds: MachineSounds, isCalm: boolean, { still, belt, pair, bucket, notes }: Body, slip = { width: 0.42, height: 0.122, x: 0 }) {
     super(sounds);
     this.isCalm = isCalm;
     this.moving(still);
     this.belt = this.moving(belt);
-    this.whites = this.moving(eye.whites, EYES.x, EYES.y, EYES.z - 0.018);
-    this.pupils = eye.pupils;
-    markMoving(this.pupils);
-    this.whites.add(this.pupils);
+    this.reels = pair.map((reel, i) => this.moving(reel, REELS.x + (i ? 1 : -1) * REELS.apart, REELS.y, REELS.z - 0.018));
     this.bucket = this.moving(bucket, BUCKET.x, BUCKET.base, BUCKET.z);
     for (const mesh of [...notes, this.wheels.mesh, this.silhouette]) this.moving(mesh);
     // They stand right before something: each shadow is another draw call, and nobody would miss these.
-    for (const object of [this.belt, this.whites, this.wheels.mesh, ...notes]) object.traverse((node) => (node.castShadow = false));
+    for (const object of [this.belt, ...this.reels, this.wheels.mesh, ...notes]) object.traverse((node) => (node.castShadow = false));
     this.flow = new NoteFlow(notes);
     this.flow.onBump = () => {
       if (this.sinceBump <= 0.12) return;
@@ -115,8 +109,6 @@ export abstract class WoodenIndexer extends Machine {
     group.quaternion.slerpQuaternions(home.turn, camera.quaternion, t);
     group.scale.setScalar(home.size + (size - home.size) * t);
     group.updateMatrixWorld();
-    const { x, y, z } = group.worldToLocal(camera.position.clone());
-    this.player.set((x - EYES.x) / z, (y - EYES.y) / z).multiplyScalar(1.4).clampLength(0, 1);
     this.resize(group.scale.x);
   }
   /** Metres from the eye to its front, for the lens. */
@@ -158,19 +150,10 @@ export abstract class WoodenIndexer extends Machine {
     for (let i = 0; i < BELT.count; i++) this.belt.setMatrixAt(i, matrix.makeTranslation(-BELT.half + i * apart + this.belted, BELT.y + 0.001, BELT.z));
     this.belt.instanceMatrix.needsUpdate = true;
   }
-  /** Along the line, and back to the start of the next. */
-  protected get readingGlance(): readonly [x: number, y: number] {
-    if (this.isCalm) return [0, 0.7];
-    const line = (this.time * 1.5) % 1;
-    return [line < 0.82 ? -0.9 + (line / 0.82) * 1.8 : 0.9 - ((line - 0.82) / 0.18) * 1.8, 0.62];
-  }
-  /** On the desk it looks at whoever is there. */
-  protected look(dt: number, wanted: readonly [x: number, y: number], isGlad: boolean): void {
-    const [x, y] = this.lifted < 0.5 ? [this.player.x, this.player.y] : wanted;
-    this.glance.set(approach(this.glance.x, x, 13, dt), approach(this.glance.y, y, 13, dt));
-    this.pupils.position.set(this.glance.x * 0.017, this.glance.y * 0.017, 0.0105);
-    const isBlinking = this.time % 4.3 > 4.18;
-    this.whites.scale.y = approach(this.whites.scale.y, isBlinking ? 0.1 : isGlad ? 0.55 : 1, 30, dt);
+  /** Its two reels turn while it reads. */
+  protected turnReels(dt: number, isReading: boolean): void {
+    this.reelSpeed = approach(this.reelSpeed, isReading ? (this.isCalm ? 0.15 : 0.9) : 0, 4, dt);
+    for (const reel of this.reels) reel.rotation.z -= this.reelSpeed * Math.PI * 2 * dt;
   }
   /** The bin swallows, and the paper comes up out of the lip, in front of the tray that is empty then. */
   protected swallowAndSay(dt: number, isPaperOut: boolean): void {

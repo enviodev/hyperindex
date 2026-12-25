@@ -27,7 +27,7 @@ const CARD = { width: 0.112, height: 0.148, thick: 0.01, picture: 0.1 };
 export const PIECE = { width: 0.128, height: 0.12, thick: 0.02 };
 export const SOCKETS = [new THREE.Vector3(-0.128, 0.59, 0.058), new THREE.Vector3(-0.03, 0.39, -0.018), new THREE.Vector3(JAR.x, JAR.base, JAR.z)] as const;
 export const DOOR = { x: -0.163, y: 0.24, width: 0.082, height: 0.14, z: 0.008 };
-export const EYES = { x: 0.078, y: 0.662, z: 0.07, apart: 0.051, white: 0.043, black: 0.025 };
+export const REELS = { x: 0.078, y: 0.662, z: 0.07, apart: 0.051, radius: 0.043 };
 /** Each kind of note has its own shape and its own colour, so either is enough to tell them apart. */
 export const SHAPES = [{ color: PAINT.red }, { color: "#2f86dd" }, { color: PAINT.yellow }] as const;
 
@@ -195,10 +195,8 @@ export function cabinet(): Promise<THREE.Group> {
   bench.add("paint", put(board(PIECE.width + 0.006, PIECE.height + 0.006, 0.004, 0.004), RAMP.mouth.x, 0.65, 0.0435), "#1d3f3c");
   for (const side of [-1, 1]) bench.add("paint", put(board(0.008, PIECE.height + 0.02, 0.02, 0.003), RAMP.mouth.x + side * 0.0705, 0.65, 0.05), PAINT.yellow, 0.4).add("paint", put(turned(0.0095, 0.0095, 0.004, 16, 0.001), RAMP.mouth.x + side * 0.034, 0.65, 0.0452, { tilt: Math.PI / 2 }), "#0d1d1c");
   bench.add("paint", put(board(0.149, 0.009, 0.026, 0.003), RAMP.mouth.x, 0.5845, 0.05), PAINT.yellow, 0.4);
-  // Reading glasses, for somebody who reads everything, and a mouth that is always a bit pleased.
-  for (const side of [-1, 1]) bench.add("paint", put(plain(new THREE.TorusGeometry(EYES.white + 0.003, 0.0052, 10, 40)), EYES.x + side * EYES.apart, EYES.y, EYES.z - 0.012), PAINT.red, 0.2);
-  bench.add("paint", put(board(0.014, 0.009, 0.01, 0.003), EYES.x, EYES.y + 0.01, EYES.z - 0.01), PAINT.red, 0.2);
-  bench.add("paint", cord([[EYES.x - 0.026, 0.603, 0.045], [EYES.x, 0.594, 0.046], [EYES.x + 0.03, 0.606, 0.045]], 0.0028, 14), "#0f2422");
+  // The rims of its two reels.
+  for (const side of [-1, 1]) bench.add("paint", put(plain(new THREE.TorusGeometry(REELS.radius + 0.003, 0.0052, 10, 40)), REELS.x + side * REELS.apart, REELS.y, REELS.z - 0.012), PAINT.red, 0.2);
   // The rails the blocks go by on, out of one tunnel and into the other.
   bench.add("wood", put(board(0.45, 0.01, 0.05, 0.003), 0, BELT.y - 0.004, BELT.z));
   for (const side of [-1, 1]) bench.add("paint", put(board(0.052, 0.066, 0.068, 0.012), side * (BELT.half + 0.004), BELT.y + 0.03, BELT.z), PAINT.orange, 0.5).add("paint", put(cutOut(roundedShape(0.042, 0.046, 0.012), 0.002, 0.0004), side * (BELT.half - 0.0225), BELT.y + 0.024, BELT.z, { turn: -side * (Math.PI / 2) }), "#20130d");
@@ -242,27 +240,22 @@ export async function littleDoor(): Promise<THREE.Group> {
   return bench.glue();
 }
 
-/** It eats whatever nobody asked for. Its origin is under it. */
-export async function hungryBucket(): Promise<THREE.Group> {
+/** For whatever nobody asked for. Its origin is under it. */
+export async function bin(): Promise<THREE.Group> {
   const { high } = BUCKET;
-  const bench = new Workbench("hungry bucket");
+  const bench = new Workbench("indexer bin");
   const outline = [[0, 0], [0.034, 0], [0.038, 0.004], [0.049, high], [0.0525, high], [0.0525, high + 0.007], [0.046, high + 0.007], [0.036, 0.012], [0, 0.012]].map(([x, y]) => new THREE.Vector2(x, y));
   bench.add("paint", plain(new THREE.LatheGeometry(outline, 34)), PAINT.green, 0.2).add("paint", put(turned(0.044, 0.044, 0.002, 30, 0.0005), 0, high - 0.012, 0), "#1c2a1c");
-  const out = (y: number) => 0.038 + (y / high) * 0.0115;
-  for (const side of [-1, 1]) bench.add("paint", put(plain(new THREE.SphereGeometry(0.0125, 18, 14)), side * 0.0155, 0.108, out(0.108) - 0.004), "#fffaf0").add("paint", put(plain(new THREE.SphereGeometry(0.0074, 12, 10)), side * 0.0155, 0.109, out(0.108) + 0.0048), "#2a1a1c").add("paint", put(plain(new THREE.SphereGeometry(0.0024, 8, 6)), side * 0.0155 - 0.0026, 0.1125, out(0.108) + 0.0112), "#ffffff");
-  bench.add("paint", put(cutOut(roundedShape(0.046, 0.026, 0.0125), 0.008, 0.002), 0, 0.066, out(0.066) - 0.0055, { tilt: -0.08 }), "#2c1412").add("paint", put(cutOut(roundedShape(0.028, 0.01, 0.0045), 0.004, 0.001), 0, 0.06, out(0.066) + 0.001, { tilt: -0.08 }), PAINT.pink, 0.1);
-  for (const x of [-0.009, 0.007]) bench.add("paint", put(board(0.011, 0.008, 0.003, 0.0012), x, 0.0745, out(0.066) + 0.0025), "#fff8e4", 0.05);
   return bench.glue();
 }
 
-export async function eyes(): Promise<{ whites: THREE.Group; pupils: THREE.Group }> {
-  const whites = new Workbench("indexer eyes");
-  const pupils = new Workbench("indexer pupils");
-  for (const side of [-1, 1]) {
-    whites.add("gloss", put(plain(new THREE.SphereGeometry(EYES.white, 28, 20).scale(1, 1, 0.3)), side * EYES.apart, 0, 0), "#fffaf0");
-    pupils.add("gloss", put(plain(new THREE.SphereGeometry(EYES.black, 20, 14).scale(1, 1, 0.3)), side * EYES.apart, 0, 0), "#2a1a1c").add("gloss", put(plain(new THREE.SphereGeometry(0.0078, 12, 9).scale(1, 1, 0.4)), side * EYES.apart - 0.0085, 0.0095, 0.0072), "#ffffff");
-  }
-  return { whites: await whites.glue(), pupils: await pupils.glue() };
+/** They turn while it reads, like the reels of a tape. Each turns about its own middle. */
+export async function reels(): Promise<readonly THREE.Group[]> {
+  return Promise.all([-1, 1].map((side) => {
+    const bench = new Workbench(`indexer reel ${side}`).add("paint", put(turned(REELS.radius, REELS.radius, 0.008, 40, 0.002), 0, 0, 0, { tilt: Math.PI / 2 }), PAINT.cream, 0.2);
+    for (let i = 0; i < 5; i++) bench.add("paint", put(turned(0.0085, 0.0085, 0.003, 20, 0.001), Math.sin((i * Math.PI * 2) / 5) * 0.026, Math.cos((i * Math.PI * 2) / 5) * 0.026, 0.0045, { tilt: Math.PI / 2 }), "#2a1a1c");
+    return bench.add("paint", put(turned(0.0085, 0.0085, 0.006, 20, 0.002), 0, 0, 0.006, { tilt: Math.PI / 2 }), PAINT.red).glue();
+  }));
 }
 
 export async function chainBlocks(): Promise<THREE.InstancedMesh> {

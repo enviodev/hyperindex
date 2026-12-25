@@ -47,11 +47,11 @@ export const THINGS: Record<ShelfKind, readonly Thing[]> = {
   reward: [{ shape: { part: "gnome" }, scale: 1, colors: ["#e8705f", "#7fc4ae", "#f7cf5a"] }],
   eth: [SUITCASE],
   token: [COINS],
-  approval: [{ shape: { part: "sleepyClam" }, scale: 1 }],
+  approval: [{ shape: { part: "laptop" }, scale: 1 }],
   swap: [{ shape: { part: "till" }, scale: 1 }],
   kitty: [{ shape: { model: "concrete_cat_statue", madeOf: "plush" }, scale: 1.4, colors: ["#f0a35c", CREAM, "#a9a3b8", "#c98a5a", PINK] }],
   deploy: [{ shape: { part: "standingBook" }, scale: 1, colors: [RED, NAVY, GREEN, TEAL] }],
-  failed: [{ shape: { part: "ducklingSign" }, scale: 1 }],
+  failed: [{ shape: { part: "wetFloorSign" }, scale: 1 }],
   stake: [{ shape: { part: "alarmClock" }, scale: 1 }],
   vote: [{ shape: { model: "rubber_duck_toy" }, scale: 1.1 }],
   blob: [{ shape: { model: "bronze_whale_statue", madeOf: "knit" }, scale: 0.38, colors: ["#6fa8d0", "#7f86b8", "#6fa8a0"] }],
@@ -98,11 +98,10 @@ const blockWalls = ({ color, letters, cornice }: Blocks): Build => (hall) => {
         const paint = hall.shade(color(hall, row, column));
         const flat = hall.isFlat(side, into);
         const roll = random.next();
-        if (!flat && row > 0 && row < ROWS - 1 && gaps < 3 && !hall.isShown(side, into) && roll < 0.016 + damage * 0.03) {
+        if (!flat && row > 0 && row < ROWS - 1 && gaps < 2 && !hall.isShown(side, into) && roll < 0.016 + damage * 0.03 && random.chance(0.6)) {
           gaps++;
-          // One block's worth of sun, or somebody who lives in there.
-          if (random.chance(0.6)) hall.cut({ side, into, y, width: CUBE, height: CUBE });
-          else hall.put("eyes", x + side * 0.1, y, into, { turn: (-side * Math.PI) / 2 + random.range(-0.3, 0.3) });
+          // One block's worth of sun.
+          hall.cut({ side, into, y, width: CUBE, height: CUBE });
           continue;
         }
         const long = !isEmpty(row, column + 1) && random.chance(0.28);
@@ -304,7 +303,6 @@ const litter = (count: number, parts: readonly PartId[] = LOST): Build => (hall)
   if (random.chance(0.14)) for (let step = 0; step < 4; step++) hall.stickOnFloor("paws", 1.4 + step * 0.05, 0.09, 2 + step * 0.95, 0.42, Math.PI / 2);
 };
 
-/** Sometimes there is somebody in it. */
 function doorway(hall: HallPlan): void {
   const door = hall.cutDoor();
   if (door) furnishDoor(hall, door.side, door.into);
@@ -313,7 +311,6 @@ function furnishDoor(hall: HallPlan, side: number, into: number): void {
   const { random } = hall;
   hall.put("plank", side * (hall.wall + 0.2), 2.64, into, { color: WOOD });
   hall.put("looseCube", side * (hall.wall + 0.5), 0.33, into - 0.6, { turn: random.range(0, 6), color: random.pick(PAINTBOX) });
-  if (random.chance(0.4)) hall.put("eyes", side * (hall.wall + 0.45), random.range(0.9, 1.4), into + random.range(-0.4, 0.6), { turn: (-side * Math.PI) / 2, size: random.range(0.9, 1.6) });
 }
 /** Another line, going somewhere that isn't in the story. */
 const crossing: Build = (hall) => {

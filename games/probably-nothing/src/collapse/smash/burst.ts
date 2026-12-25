@@ -70,7 +70,7 @@ const RESTS: Partial<Record<Piece, Rest>> = {
   shelf: { turns: "halves", rest: 0.04 }, saggingShelf: { turns: "halves", rest: 0.04 }, plank: { turns: "halves", rest: 0.03 }, book: { turns: "halves", rest: 0.5 },
   dowel: { turns: "liesDown", rest: 0.055 }, domino: { turns: "liesDown", rest: 0.05 }, lollyStick: { turns: "liesDown", rest: 0.025 }, standingBook: { turns: "liesDown", rest: 0.08 }, key: { turns: "liesDown", rest: 0.05 },
   feltPatch: { turns: "liesDown", rest: 0.02 }, sticker: { turns: "liesDown", rest: 0.01 }, peeledSticker: { turns: "liesDown", rest: 0.05 }, looseYarn: { turns: "liesDown", rest: 0.05 }, cloud: { turns: "liesDown", rest: 0.05 },
-  tag: { turns: "liesDown", rest: 0.01 }, date: { turns: "liesDown", rest: 0.02 }, eyes: { turns: "whole", rest: 0.11 }, lampBulb: { turns: "whole", rest: 0.15 }, bulb: { turns: "whole", rest: 0.05 }, tagBulb: { turns: "whole", rest: 0.03 },
+  tag: { turns: "liesDown", rest: 0.01 }, date: { turns: "liesDown", rest: 0.02 }, lampBulb: { turns: "whole", rest: 0.15 }, bulb: { turns: "whole", rest: 0.05 }, tagBulb: { turns: "whole", rest: 0.03 },
   shortPencil: { turns: "whole", rest: 0.11 },
 };
 

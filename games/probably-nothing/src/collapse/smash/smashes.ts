@@ -338,7 +338,7 @@ const RUBBER: SmashEntry = {
 };
 
 /** What is small enough to follow a magnet, whatever it is made of. */
-const SMALL: ReadonlySet<Piece> = new Set<Piece>(["looseCube", "digit", "smallBook", "standingBook", "domino", "key", "doorKey", "hook", "lampBulb", "bulb", "tagBulb", "coin", "button", "marble", "crayon", "shortPencil", "lollyStick", "eyes", "tag", "date", "mug", "parcel", "box", "thing"]);
+const SMALL: ReadonlySet<Piece> = new Set<Piece>(["looseCube", "digit", "smallBook", "standingBook", "domino", "key", "doorKey", "hook", "lampBulb", "bulb", "tagBulb", "coin", "button", "marble", "crayon", "shortPencil", "lollyStick", "tag", "date", "mug", "parcel", "box", "thing"]);
 /** Where the magnet hangs, and how high its two ends are when he sticks to them. */
 const MAGNET = { x: 0.3, z: 4.7, low: 1.3 };
 /** He holds on to everything, so everything goes with him. The nails too. */
@@ -550,9 +550,9 @@ const WORDS: SmashEntry = {
     otherHand: holdingLid(LID.filter(({ at }) => at <= SHOEBOX.shut), -1),
     pencil: [
       { at: 5.9, to: { ...HOLE_IN_LID, y: 5 }, ease: "drift" },
-      { at: SHOEBOX.pokes, to: { ...HOLE_IN_LID, y: 2.2 }, ease: "heavy" },
-      { at: 6.4, to: { ...HOLE_IN_LID, y: 2.27 }, ease: "quick" },
-      { at: 6.65, to: { ...HOLE_IN_LID, y: 2.27, turn: 1.2 }, ease: "drift" },
+      { at: SHOEBOX.pokes, to: { ...HOLE_IN_LID, y: 1.95 }, ease: "heavy" },
+      { at: 6.4, to: { ...HOLE_IN_LID, y: 2.02 }, ease: "quick" },
+      { at: 6.65, to: { ...HOLE_IN_LID, y: 2.02, turn: 1.2 }, ease: "drift" },
       { at: 7, to: { ...HOLE_IN_LID, y: 4, turn: 1.2 }, ease: "heavy" },
     ],
   },
@@ -578,8 +578,8 @@ const WORDS: SmashEntry = {
     { at: 0, to: [0.1, 2.9, 2.2] },
     { at: 1.5, to: [0.2, 1.7, 1.8] },
     { at: 1.8, to: [0.2, 1.05, 1.05] },
-    { at: SHOEBOX.closes, to: [0.2, 1.75, 1.9] },
-    { at: 5.6, to: [0.25, 1.62, 1.2] },
+    { at: SHOEBOX.closes, to: [0.2, 1.6, 1.9] },
+    { at: 5.6, to: [0.22, 1.47, 1.2] },
   ],
   pictures: [1.4, 2.7, 6.4, 8],
   over: 8.6,

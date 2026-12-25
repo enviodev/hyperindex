@@ -11,7 +11,7 @@ import type { MachineSounds } from "../play/machines/machine.ts";
 import { fill, formatAnswer } from "../story/filled.ts";
 import type { Line } from "../story/script.ts";
 import { byWagon } from "./by-wagon.ts";
-import { BELT, type Choice, contractBlock, DOOR, EYES, JAR, jarPiece, littleDoor, moth, Paper, PIECE, Pictures, sievePiece, SOCKETS, TRAY } from "./indexer-toy-parts.ts";
+import { BELT, type Choice, contractBlock, DOOR, JAR, jarPiece, littleDoor, moth, Paper, PIECE, Pictures, sievePiece, SOCKETS, TRAY } from "./indexer-toy-parts.ts";
 import { mostOn } from "./indexer-toy-wheels.ts";
 import { type Body, makeBody, SIGN, WoodenIndexer } from "./wooden-indexer.ts";
 
@@ -638,7 +638,7 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
     this.wheels.update(dt);
     this.moveBelt(dt, this.phase === "running", this.blocksPerSecond);
     this.moveWorn(dt);
-    this.look(dt, this.wantedGlance, this.phase === "over" && this.sinceTold < 2.2 && !QUIET.includes(this.chapter.id));
+    this.turnReels(dt, this.phase === "running");
     this.moveRest(dt);
   }
   private hopInAlone(dt: number): void {
@@ -668,16 +668,6 @@ export class IndexerToy<Run extends ToyRun = ToyRun> extends WoodenIndexer {
       const shake = this.isCalm ? 0 : Math.sin(this.sinceDoorman * 30) * 0.03 * Math.exp(-this.sinceDoorman * 7);
       object.rotation.y = this.measure === "unique" ? shake : 0;
     }
-  }
-  private get wantedGlance(): readonly [x: number, y: number] {
-    const { phase, time } = this;
-    if (phase === "running") return this.readingGlance;
-    if (phase === "telling") return this.sinceTold < 1.2 ? [-0.2, -0.9] : [0, 0];
-    // Whatever was that?
-    if (phase === "over") return this.worn && this.worn.age < 1.6 ? [-0.3, 0.95] : [0, 0.1];
-    const pointed = this.offered[this.pointed];
-    if (pointed) return [clamp((pointed.at.x - EYES.x) * 5, -1, 1), -0.9];
-    return time % 7 < 4.6 ? [-0.35, -0.85] : [0, 0];
   }
   private moveRest(dt: number): void {
     const { moth, isCalm, time } = this;

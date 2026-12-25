@@ -24,20 +24,20 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
     draw.cat(66, 132, 46, "orange").cat(234, 132, 46, "orange").write("88688", 150, 182, 44, "black");
   },
   defi: (draw) => {
-    draw.box(66, 130, 150, 126, "tan").face(141, 196, 92, 1).line([[216, 176], [252, 132], [246, 84]], "black", 9).ball(246, 74, 17, "tan");
-    draw.line([[272, 52], [284, 74]], "red", 6).line([[220, 50], [210, 72]], "red", 6).write("hello", 128, 98, 72, "blue", -0.07);
+    draw.shape([[60, 128], [28, 92], [116, 96], [130, 128]], "tan").shape([[240, 128], [272, 92], [184, 96], [170, 128]], "tan").box(60, 128, 180, 128, "tan").write("hello", 150, 212, 74, "blue", -0.05);
   },
   jpegs: (draw) => {
-    draw.ball(150, 166, 62, "pink").face(150, 164, 96, 1).line([[92, 190], [40, 176], [34, 116]], "black", 9).line([[208, 190], [260, 176], [266, 128]], "black", 9);
-    draw.line([[44, 94], [84, 42], [150, 26], [216, 42], [256, 96]], "blue", 9).line([[256, 100], [226, 92]], "blue", 9).line([[256, 100], [262, 70]], "blue", 9).ball(150, 40, 25, "yellow", 1, "orange").write("$", 150, 54, 40, "green");
+    draw.ball(150, 104, 44, "tan").dot(134, 98, 5).dot(166, 98, 5).line([[134, 118], [150, 126], [166, 118]], "red", 7).shape([[112, 152], [188, 152], [204, 254], [96, 254]], "blue");
+    // One hand gives, and the other one of the same person takes.
+    draw.line([[112, 166], [58, 190], [54, 236]], "black", 10).line([[188, 166], [242, 190], [246, 236]], "black", 10).ball(54, 250, 24, "yellow", 1, "orange").ball(246, 250, 24, "yellow", 1, "orange").line([[74, 272], [150, 288], [226, 272]], "red", 8).line([[226, 272], [206, 264]], "red", 8).line([[226, 272], [212, 288]], "red", 8);
   },
   peg: (draw) => {
     draw.line([[150, 60], [150, 268]], "brown", 18).shape([[44, 62], [214, 62], [256, 94], [214, 126], [44, 126]], "yellow").write("DUBAI", 134, 114, 56, "red");
     draw.shape([[238, 146], [86, 146], [44, 176], [86, 206], [238, 206]], "sky").write("U.S.A.", 160, 194, 50, "blue").write("?", 270, 60, 70, "red", 0.2);
   },
   merge: (draw) => {
-    draw.ball(150, 160, 92, "yellow", 1, "orange").face(150, 176, 130, 1).line([[88, 92], [146, 124]], "tan", 30).line([[90, 126], [144, 90]], "tan", 30);
-    draw.line([[226, 74], [252, 46]], "sky", 9).line([[246, 104], [280, 92]], "sky", 9).write("phew", 214, 280, 54, "blue", -0.06);
+    // The name on its door.
+    draw.box(20, 84, 260, 140, "tan", "brown").dot(42, 106, 7, "grey").dot(258, 106, 7, "grey").dot(42, 202, 7, "grey").dot(258, 202, 7, "grey").write("we", 150, 138, 56, "blue").write("survived", 150, 198, 68, "red", -0.03);
   },
   halt: (draw) => {
     draw.box(30, 84, 240, 150, "white", "brown").write("SP LING", 150, 160, 62, "blue").line([[112, 170], [106, 192]], "red", 6).line([[106, 192], [122, 184]], "red", 6);
@@ -62,7 +62,7 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
   },
   morning: (draw) => {
     const star = (x: number, y: number, size: number) => draw.shape(Array.from({ length: 10 }, (_, i) => [x + Math.sin((i * Math.PI) / 5) * size * (i % 2 ? 0.46 : 1), y - Math.cos((i * Math.PI) / 5) * size * (i % 2 ? 0.46 : 1)] as const), "yellow", "orange", 7);
-    draw.box(72, 124, 156, 126, "red").face(150, 188, 92, 1);
+    draw.box(72, 124, 156, 126, "red").line([[72, 164], [228, 164]], "yellow", 16);
     star(58, 90, 44);
     star(242, 90, 44);
   },

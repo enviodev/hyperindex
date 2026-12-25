@@ -5,6 +5,9 @@ import { GameAudio } from "../../engine/audio.ts";
 import { Gfx, type Quality } from "../../engine/gfx.ts";
 import { DoormanDesk } from "../../play/machines/doorman-desk.ts";
 import { Cart } from "../../world/cart.ts";
+import { DESK } from "../../cabin/floor-plan.ts";
+import { ceiling, desk, shell } from "../../cabin/furniture.ts";
+import { place } from "../../world/assets.ts";
 import { Daylight } from "../../world/daylight.ts";
 import { sunnySide } from "../../world/daylight-hours.ts";
 import { Dust } from "../../world/dust.ts";
@@ -14,7 +17,8 @@ import type { StyleId } from "../../world/looks.ts";
 import type { RideId } from "../../together/lamp-list.ts";
 import { type Piece, Tunnel } from "../../world/tunnel.ts";
 import { GIANT, type PosedModel } from "./giant.ts";
-import { Smash } from "./smash.ts";
+import { PackedAway } from "../packed-away.ts";
+import { EYE, Smash } from "./smash.ts";
 import { type GiantPart, type Place, type Poses, SMASHES, type SmashId } from "./smashes.ts";
 import { TOYS } from "./toys.ts";
 
@@ -61,6 +65,9 @@ const HALLS: Record<Exclude<SmashId, "words" | "rubber">, Look> = {
 };
 /** How high the eyes are of whoever sits there. */
 const IN_THE_ROOM = 1.5;
+const EYES_IN_ROOM = { z: 0.95 };
+/** Seconds after which every head has turned. */
+const LONG_ENOUGH = 9;
 /** Above whatever is looked at, the blanket is open. */
 const HOLE = { width: 3.4, height: 3.4, y: 4.2 };
 const ROOF: ReadonlySet<Piece> = new Set<Piece>(["knitBand", "knitBandWallHole", "knitBandRoofHole", "string"]);
@@ -96,11 +103,12 @@ async function stage({ ride, style }: Look) {
   gfx.aperture = 0;
   const { camera } = gfx;
   /** Moves nothing by itself: it is drawn until it has settled, and then again when something changes. */
-  const show = (lookAt: THREE.Vector3): void => {
+  const show = (lookAt: THREE.Vector3, leadEyes?: () => void): void => {
     const dt = 1 / 20;
     camera.position.copy(cart.eye).setZ(cart.eye.z + HALL.wagonZ);
     if (!tunnel.group.visible) camera.position.y = IN_THE_ROOM;
     camera.lookAt(lookAt);
+    leadEyes?.();
     cart.update(dt, HALL.wagonZ, 0, lookAt);
     tunnel.update(dt, HALL.wagonZ);
     daylight.update(dt, HALL.wagonZ, camera);
@@ -211,11 +219,45 @@ async function showSmash({ gfx, scene, tunnel, daylight, show, rubOut }: Stage, 
   redraw();
 }
 
+/** The room, with no more in it than what there is to see of it. */
+async function showShoebox({ gfx, scene, show, rubOut }: Stage, query: URLSearchParams): Promise<void> {
+  const eyesAt = HALL.wagonZ + EYE.z;
+  const [walls, above, table, duck] = await Promise.all([shell(), ceiling(), desk(DESK), place("rubber_duck_toy", { height: 0.17 })]);
+  rubOut();
+  scene.background = new THREE.Color("#0b0806");
+  const room = new THREE.Group().add(walls, above, table, duck);
+  room.position.z = eyesAt - EYES_IN_ROOM.z;
+  table.position.set(0, 0, -0.98);
+  duck.position.set(0.27, DESK, -0.6);
+  duck.rotation.y = 0.5;
+  const lamp = new THREE.SpotLight("#fff0d6", 46, 14, 0.24, 0.55, 2);
+  lamp.position.set(0.22, IN_THE_ROOM - 0.2, eyesAt);
+  lamp.target = duck;
+  scene.add(room, lamp);
+  const packed = await PackedAway.load({ scene, audio: new GameAudio(new AudioContext()), gfx, ceiling: above, lamp: new THREE.Object3D(), duck, eyesAt });
+  const time = slider("seconds", SMASHES.words!.over, 0.05, Number(query.get("at") ?? 0));
+  const says = controls(time);
+  const { camera } = gfx;
+  const { fov } = camera;
+  const redraw = keepDrawing(() => {
+    void packed.start();
+    packed.update(Number(time.value));
+    says.value = `${Number(time.value).toFixed(2)} s`;
+    show(new THREE.Vector3(0, IN_THE_ROOM, eyesAt - 1), () => {
+      camera.fov = fov;
+      packed.leadEyes(camera, camera.position, camera.quaternion, LONG_ENOUGH);
+    });
+  });
+  time.oninput = redraw;
+  redraw();
+}
+
 /** Whether the address asks for any of this. */
 export async function putOnShow(query: URLSearchParams): Promise<boolean> {
   const [part, smash] = [query.get("part"), query.get("smash")];
   if (part !== null && isPart(part)) await showPart(await stage(WOOL), part, query);
-  else if (smash !== null && isSmash(smash)) await showSmash(await stage(smash === "words" || smash === "rubber" ? WOOL : HALLS[smash]), smash, query);
+  else if (smash === "words") await showShoebox(await stage(WOOL), query);
+  else if (smash !== null && isSmash(smash)) await showSmash(await stage(smash === "rubber" || smash === "words" ? WOOL : HALLS[smash]), smash, query);
   else if (part !== null || smash !== null) document.body.append(Object.assign(document.createElement("p"), { style: "color: #fff; font: 22px 'Patrick Hand', cursive", textContent: `There is no "${part ?? smash}". Parts: ${Object.keys(POSES).join(", ")}. Smashes that have an entry in smashes.ts: ${Object.keys(SMASHES).join(", ") || "none yet"}.` }));
   else return false;
   return true;

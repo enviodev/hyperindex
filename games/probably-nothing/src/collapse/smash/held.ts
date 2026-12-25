@@ -18,7 +18,7 @@ export const holdingPigeon = (moves: readonly Move<"pigeon">[]): Move<"hand">[] 
 });
 
 /** Half as wide as the lid of the shoebox, and how high it is held. */
-const RIM = { x: 2.75, y: 0.3, z: 0.4 };
+const RIM = { x: 2.75, y: 0.3, z: -1.5 };
 /** A hand on one side of the lid, thumb inside. 1 is the right one. */
 export const holdingLid = (moves: readonly Move<"lid">[], side: 1 | -1): (Omit<Move<"lid">, "pose"> & { pose: "pinches" })[] => moves.map(({ at, to, ease }) => {
   const held = { tilt: 0.95, turn: side * 0.5, lean: 0 };

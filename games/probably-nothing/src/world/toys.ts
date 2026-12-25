@@ -562,13 +562,6 @@ function domino(): THREE.BufferGeometry {
   const dots = [[-0.07, 0.14], [0.07, 0.26], [0, 0.2], [-0.07, 0.42], [0.07, 0.54]] as const;
   return merged([roundedBox(0.3, 0.66, 0.1, 0.045).translate(0, 0.33, 0), ...[-1, 1].flatMap((side) => dots.map(([x, y]) => painted(new THREE.CylinderGeometry(0.03, 0.03, 0.006, 10).rotateX(Math.PI / 2).translate(x, y, side * 0.052), "#f3e3c3")))]);
 }
-/** Glued on with too much glue. They look down the line. */
-function googlyEyes(): THREE.BufferGeometry {
-  return merged([-1, 1].flatMap((side) => [
-    painted(new THREE.SphereGeometry(0.11, 14, 10).scale(1, 1, 0.5).translate(side * 0.12, 0, 0), "#fffaf0"),
-    painted(new THREE.SphereGeometry(0.055, 10, 8).scale(1, 1, 0.4).translate(side * 0.12 + 0.02, -0.03, 0.045), "#17120f"),
-  ]));
-}
 /** A lampshade: half a ping-pong ball that somebody painted, on a cord from the ceiling. */
 function lampshade(): THREE.BufferGeometry {
   const shade = new THREE.SphereGeometry(0.3, 26, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
@@ -671,13 +664,10 @@ function tinKey(): THREE.BufferGeometry {
 const ball = (radius: number, x: number, y: number, z: number, [wide, tall, deep]: readonly [number, number, number] = [1, 1, 1]) => new THREE.SphereGeometry(radius, 16, 11).scale(wide, tall, deep).translate(x, y, z);
 const [FACE_INK, FACE_LIGHT, CHEEK] = ["#2a1a1c", "#fff6e4", "#f2a0a0"];
 /** Low and large, with one light in each eye, always on the same side. `wide` is how wide the head is. */
-function face(wide: number, y: number, z: number, isAsleep = false): THREE.BufferGeometry[] {
+function face(wide: number, y: number, z: number): THREE.BufferGeometry[] {
   return [-1, 1].flatMap((side) => {
     const x = side * wide * 0.23;
-    const eye = isAsleep
-      ? [painted(new THREE.TorusGeometry(wide * 0.085, wide * 0.02, 5, 12, Math.PI).rotateZ(Math.PI).translate(x, y, z), FACE_INK)]
-      : [painted(ball(wide * 0.085, x, y, z, [1, 1.2, 0.5]), FACE_INK), painted(ball(wide * 0.03, x - wide * 0.025, y + wide * 0.04, z + wide * 0.038, [1, 1, 0.5]), FACE_LIGHT)];
-    return [...eye, painted(ball(wide * 0.07, side * wide * 0.36, y - wide * 0.12, z - wide * 0.01, [1.15, 0.8, 0.4]), CHEEK)];
+    return [painted(ball(wide * 0.085, x, y, z, [1, 1.2, 0.5]), FACE_INK), painted(ball(wide * 0.03, x - wide * 0.025, y + wide * 0.04, z + wide * 0.038, [1, 1, 0.5]), FACE_LIGHT), painted(ball(wide * 0.07, side * wide * 0.36, y - wide * 0.12, z - wide * 0.01, [1.15, 0.8, 0.4]), CHEEK)];
   });
 }
 const stitched = (parts: THREE.BufferGeometry[]) => metreUv(merged(parts), 0.8);
@@ -686,18 +676,16 @@ const disc = (radius: number, thick: number, x: number, y: number, z: number) =>
 
 const till = () => stitched([
   painted(softBox(0.46, 0.24, 0.36, 0, 0.13, 0, 0.07), "#f7cf5a"), painted(softBox(0.38, 0.05, 0.03, 0, 0.07, 0.175), "#f3e3c3"), painted(ball(0.022, 0, 0.07, 0.2), "#ee7f6d"),
-  painted(softBox(0.34, 0.2, 0.15, 0, 0.32, -0.07, 0.06), "#f3e3c3"), ...face(0.32, 0.31, 0.003), painted(disc(0.055, 0.05, 0, 0.17, 0.185), "#ee7f6d"), painted(ball(0.05, 0.27, 0.25, -0.02), "#7fc4ae"),
+  painted(softBox(0.34, 0.2, 0.15, 0, 0.32, -0.07, 0.06), "#f3e3c3"), painted(softBox(0.27, 0.12, 0.02, 0, 0.33, 0.008), "#3f6f62"), ...[-0.075, 0, 0.075].map((x) => painted(softBox(0.04, 0.065, 0.012, x, 0.33, 0.02), "#fff6e4")), painted(disc(0.055, 0.05, 0, 0.17, 0.185), "#ee7f6d"), painted(ball(0.05, 0.27, 0.25, -0.02), "#7fc4ae"),
 ]);
-/** A laptop, near enough, that has nodded off. */
-const sleepyClam = () => stitched([
+const laptop = () => stitched([
   painted(softBox(0.46, 0.08, 0.32, 0, 0.04, 0.03, 0.036), "#8fd0bd"), painted(softBox(0.36, 0.03, 0.2, 0, 0.078, 0.05), "#f3e3c3"),
-  ...[painted(softBox(0.46, 0.34, 0.08, 0, 0.17, 0, 0.036), "#a9dccb"), painted(softBox(0.38, 0.25, 0.03, 0, 0.175, 0.034), "#fff3da"), ...face(0.34, 0.17, 0.052, true)].map((part) => part.rotateX(-0.28).translate(0, 0.06, -0.12)),
+  ...[painted(softBox(0.46, 0.34, 0.08, 0, 0.17, 0, 0.036), "#a9dccb"), painted(softBox(0.38, 0.25, 0.03, 0, 0.175, 0.034), "#fff3da"), ...[0.235, 0.185, 0.135].map((y, i) => painted(softBox(0.26 - i * 0.07, 0.022, 0.012, i * -0.035, y, 0.052), "#7fa99c"))].map((part) => part.rotateX(-0.28).translate(0, 0.06, -0.12)),
 ]);
-/** The yellow sign for a floor that is wet. It would rather have a pond. */
-const ducklingSign = () => stitched([
-  ...[painted(softBox(0.32, 0.34, 0.07, 0, 0.19, 0, 0.032), "#f7cf4a"), painted(ball(0.17, 0, 0.35, 0, [1, 0.92, 0.45]), "#f7cf4a"), painted(ball(0.05, 0, 0.32, 0.075, [1.3, 0.6, 1]), "#ee8a35"), painted(ball(0.026, 0, 0.08, 0.036, [1, 1, 0.5]), "#dd5f4c"), painted(ball(0.028, 0, 0.17, 0.036, [1, 2, 0.5]), "#dd5f4c"), ...face(0.33, 0.37, 0.062)].map((part) => part.rotateX(-0.2).translate(0, 0, 0.07)),
-  painted(softBox(0.32, 0.36, 0.06, 0, 0.19, 0, 0.028).rotateX(0.24).translate(0, 0, -0.1), "#efb93c"),
-  ...[-1, 1].map((side) => painted(ball(0.055, side * 0.09, 0.02, 0.12, [1, 0.45, 1.3]), "#ee8a35")),
+/** The yellow sign for a floor that is wet. */
+const wetFloorSign = () => stitched([
+  ...[painted(softBox(0.36, 0.5, 0.06, 0, 0.26, 0, 0.028), "#f7cf4a"), painted(softBox(0.055, 0.2, 0.02, 0, 0.32, 0.032), "#dd5f4c"), painted(ball(0.034, 0, 0.16, 0.034, [1, 1, 0.5]), "#dd5f4c")].map((part) => part.rotateX(-0.2).translate(0, 0, 0.09)),
+  painted(softBox(0.36, 0.5, 0.06, 0, 0.26, 0, 0.028).rotateX(0.2).translate(0, 0, -0.09), "#efb93c"),
 ]);
 /** Its cloth is the colour of the instance. */
 const trunk = () => stitched([
@@ -712,8 +700,9 @@ const gnome = () => stitched([
   new THREE.LatheGeometry([[0, 0.27], [0.165, 0.27], [0.168, 0.3], [0.13, 0.35], [0.075, 0.43], [0.045, 0.475], [0.02, 0.49], [0, 0.493]].map(([x, y]) => new THREE.Vector2(x, y)), 18),
 ]);
 const alarmClock = () => stitched([
-  painted(disc(0.19, 0.15, 0, 0.22, 0), "#7fb8dc"), painted(new THREE.TorusGeometry(0.18, 0.035, 8, 26).translate(0, 0.22, 0.06), "#7fb8dc"), painted(disc(0.16, 0.02, 0, 0.22, 0.078), "#fff3da"), ...face(0.32, 0.19, 0.088),
-  painted(softBox(0.02, 0.075, 0.015, 0, 0.3, 0.09), "#dd5f4c"), painted(softBox(0.055, 0.02, 0.015, 0.024, 0.268, 0.09), "#dd5f4c"),
+  painted(disc(0.19, 0.15, 0, 0.22, 0), "#7fb8dc"), painted(new THREE.TorusGeometry(0.18, 0.035, 8, 26).translate(0, 0.22, 0.06), "#7fb8dc"), painted(disc(0.16, 0.02, 0, 0.22, 0.078), "#fff3da"),
+  painted(softBox(0.022, 0.1, 0.015, 0, 0.262, 0.09), "#dd5f4c"), painted(softBox(0.075, 0.022, 0.015, 0.03, 0.22, 0.09), "#dd5f4c"), painted(ball(0.018, 0, 0.22, 0.095), FACE_INK),
+  ...[[0, 0.125], [0, -0.125], [0.125, 0], [-0.125, 0]].map(([x, y]) => painted(ball(0.012, x!, 0.22 + y!, 0.088), FACE_INK)),
   ...[-1, 1].flatMap((side) => [painted(ball(0.075, side * 0.12, 0.415, 0, [1, 0.75, 1]).rotateZ(side * -0.12), "#f7cf5a"), painted(ball(0.045, side * 0.11, 0.03, 0.02), "#c98d5c")]),
 ]);
 /** Four fat rolls round a picture, 0.42 m by 0.52 with its middle 0.38 m up. */
@@ -841,7 +830,6 @@ const PARTS = {
   crumb: shaded("matt", () => lump(0.13, 1, 0.15, 7)),
   fluff: flat("matt", () => lump(0.2, 3, 0.2, 9)),
   domino: shaded("gloss", domino),
-  eyes: flat("gloss", googlyEyes),
   bunting: flat("matt", bunting),
   key: shaded("gold", tinKey),
   doorKey: shaded("gold", () => merged([new THREE.TorusGeometry(0.06, 0.018, 8, 18), new THREE.BoxGeometry(0.03, 0.22, 0.02).translate(0, -0.17, 0), new THREE.BoxGeometry(0.07, 0.03, 0.02).translate(0.035, -0.25, 0), new THREE.BoxGeometry(0.055, 0.03, 0.02).translate(0.03, -0.2, 0)])),
@@ -850,8 +838,8 @@ const PARTS = {
   mug: shaded("gloss", mug),
   // Toys that stand for a record
   till: shaded("felt", till),
-  sleepyClam: shaded("felt", sleepyClam),
-  ducklingSign: shaded("felt", ducklingSign),
+  laptop: shaded("felt", laptop),
+  wetFloorSign: shaded("felt", wetFloorSign),
   trunk: shaded("felt", trunk),
   gnome: shaded("felt", gnome),
   alarmClock: shaded("felt", alarmClock),

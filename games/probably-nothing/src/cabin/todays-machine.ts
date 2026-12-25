@@ -298,7 +298,7 @@ export class TodaysMachine extends WoodenIndexer {
     this.wheels.update(dt);
     const isReading = this.phase === "reading" || this.phase === "counting";
     this.moveBelt(dt, isReading, SPEED);
-    this.look(dt, isReading ? this.readingGlance : this.phase === "over" ? [0, 0.1] : this.time % 7 < 4.6 ? [-0.35, -0.85] : [0, 0], this.phase === "over" && this.age < 2.2 && this.marks.at(-1) === true);
+    this.turnReels(dt, isReading);
     this.swallowAndSay(dt, this.phase === "over");
     for (const { paper } of this.tags) paper.mesh.visible = this.phase === "over" && this.age > 0.3;
   }

@@ -52,22 +52,32 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
     eyes(pen, 90, 32, 9);
   },
   quorum(pen) {
-    // A telephone with a moustache.
-    shape(pen, PAINT.red, () => {
-      pen.moveTo(84, 88);
-      pen.lineTo(172, 88);
-      pen.lineTo(198, 172);
-      pen.lineTo(58, 172);
+    // Always on the telephone.
+    oval(pen, "#e8b48c", 128, 118, 48, 54);
+    shape(pen, "#5a4238", () => {
+      pen.arc(128, 98, 50, Math.PI, 0);
       pen.closePath();
     });
-    box(pen, PAINT.blue, 54, 50, 148, 34, 17);
-    eyes(pen, 112);
-    pen.fillStyle = INK;
+    eyes(pen, 118);
+    pen.fillStyle = "#5a4238";
     for (const side of [-1, 1]) {
       pen.beginPath();
-      pen.ellipse(128 + side * 21, 144, 25, 10, side * 0.35, 0, Math.PI * 2);
+      pen.ellipse(128 + side * 15, 144, 18, 8, side * 0.35, 0, Math.PI * 2);
       pen.fill();
     }
+    pen.lineWidth = 34;
+    pen.strokeStyle = INK;
+    const receiver = () => {
+      pen.beginPath();
+      pen.moveTo(176, 84);
+      pen.quadraticCurveTo(212, 122, 178, 160);
+      pen.stroke();
+    };
+    receiver();
+    pen.lineWidth = 20;
+    pen.strokeStyle = PAINT.red;
+    receiver();
+    pen.strokeStyle = INK;
   },
   rig(pen) {
     // A miner, helmet and all.
@@ -113,14 +123,16 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
     pen.strokeStyle = INK;
   },
   limiter(pen) {
-    // A door that has been told not to.
-    box(pen, "#8d7bb8", 76, 36, 104, 138, 10);
-    eyes(pen, 76);
-    stroke(pen, 7, [104, 104], [152, 104]);
-    box(pen, "#fff7e2", 88, 122, 80, 32, 6);
+    // Stands at the door, and lets nobody in.
+    oval(pen, "#c98f68", 128, 112, 46, 50);
+    box(pen, "#8d7bb8", 82, 42, 92, 34, 12);
+    stroke(pen, 11, [76, 78], [180, 78]);
+    eyes(pen, 106, 19);
+    stroke(pen, 7, [112, 126], [144, 126]);
+    box(pen, "#fff7e2", 92, 142, 72, 30, 6);
     pen.fillStyle = INK;
     pen.font = `700 28px ${FONTS.sign}`;
-    pen.fillText("NO", 128, 148);
+    pen.fillText("NO", 128, 167);
   },
   gentleman(pen) {
     oval(pen, "#f4dcc0", 128, 126, 48, 50);
@@ -134,11 +146,13 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
     mouth(pen, 154, 14, 0);
   },
   ines(pen) {
-    // An envelope, smiling a little.
-    box(pen, "#fff7e2", 58, 64, 140, 102, 8);
-    stroke(pen, 7, [60, 68], [128, 116], [196, 68]);
-    eyes(pen, 128, 26);
-    mouth(pen, 144, 15, 12);
+    // She brings a letter.
+    oval(pen, "#4a3328", 128, 100, 58, 62);
+    oval(pen, "#f0c9a0", 128, 104, 42, 48);
+    eyes(pen, 94, 17);
+    mouth(pen, 113, 12, 8);
+    box(pen, "#fff7e2", 78, 128, 100, 44, 6);
+    stroke(pen, 6, [80, 131], [128, 154], [176, 131]);
   },
   robot(pen) {
     // A biscuit tin with a hook on, and very good manners.

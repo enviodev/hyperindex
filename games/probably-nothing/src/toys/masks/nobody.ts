@@ -3,7 +3,7 @@ import { plain } from "../../world/workshop.ts";
 import type { MakeToy } from "../toy-model.ts";
 import { MaskBench, thatNods, WHITE } from "./mask-bench.ts";
 
-const [HOOD, SEAM] = ["#56699a", "#6d82b4"];
+const [HOOD, SEAM] = ["#56699a", "#465786"];
 const FACE = { y: 0.092, z: 0.076, wide: 0.047, high: 0.055 };
 
 /** A hood with a mirror where the face should be. Nobody knows it, so whoever looks in sees their own. */
@@ -17,8 +17,8 @@ export const make: MakeToy = async (bench, isStill) => {
   hood.computeVertexNormals();
   mask.add(plain(hood), HOOD, [0, 0, 0]);
   // The edge of the hood, rolled over.
-  mask.add(plain(new THREE.TorusGeometry(1, 0.17, 7, 36).scale(FACE.wide + 0.006, FACE.high + 0.006, 0.09)), SEAM, [0, FACE.y, FACE.z]);
-  for (const side of [-1, 1]) mask.string([[side * 0.02, 0.034, 0.076], [side * 0.023, 0.026, 0.088], [side * 0.023, 0.008, 0.094]], 0.0032, WHITE, 6).ball([0.0048, 0.0062, 0.0048], WHITE, [side * 0.023, 0.0065, 0.094], { around: 10 });
+  mask.add(plain(new THREE.TorusGeometry(1, 0.11, 7, 36).scale(FACE.wide + 0.006, FACE.high + 0.006, 0.09)), SEAM, [0, FACE.y, FACE.z]);
+  for (const side of [-1, 1]) mask.string([[side * 0.02, 0.034, 0.076], [side * 0.0225, 0.029, 0.086], [side * 0.0225, 0.019, 0.089]], 0.0032, WHITE, 6).ball([0.0048, 0.0062, 0.0048], WHITE, [side * 0.0225, 0.0175, 0.089], { around: 10 });
   mask.of("gloss").ball([FACE.wide, FACE.high, 0.011], "#dcebf5", [0, FACE.y, FACE.z - 0.001], { around: 32 });
   // Glass has light on it.
   for (const [x, long, wide] of [[-0.02, 0.052, 0.0085], [-0.002, 0.034, 0.005]] as const) mask.slab([wide, long, 0.002], WHITE, [x, FACE.y + 0.013, FACE.z + 0.0095], { lean: -0.6, tilt: -0.06 }, 0.0009);

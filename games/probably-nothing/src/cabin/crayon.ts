@@ -89,9 +89,6 @@ export class Crayon {
     this.dot(x - size * 0.36, y - size * 0.14, size * 0.08).dot(x + size * 0.36, y - size * 0.14, size * 0.08);
     return this.line([[x - size * 0.3, y + size * (0.26 - 0.08 * mood)], [x, y + size * (0.26 + 0.14 * mood)], [x + size * 0.3, y + size * (0.26 - 0.08 * mood)]], "black", Math.max(3, size * 0.07));
   }
-  frown(x: number, y: number, size: number): this {
-    return this.line([[x - size * 0.52, y - size * 0.36], [x - size * 0.2, y - size * 0.22]], "black", size * 0.07).line([[x + size * 0.52, y - size * 0.36], [x + size * 0.2, y - size * 0.22]], "black", size * 0.07);
-  }
   write(text: string, x: number, y: number, size: number, color: Color = "black", turn = 0): this {
     const { context } = this;
     context.save();
@@ -129,7 +126,7 @@ export class Crayon {
       const [c, s] = [Math.cos(i * 0.571), Math.sin(i * 0.571)];
       this.line([[x + c * size * 1.3, y + s * size * 1.3], [x + c * size * (1.75 + (i % 2) * 0.25), y + s * size * (1.75 + (i % 2) * 0.25)]], "orange", 9);
     }
-    return this.ball(x, y, size, "yellow", 1, "orange").face(x, y, size * 0.9, 1);
+    return this.ball(x, y, size, "yellow", 1, "orange");
   }
   rat(x: number, y: number, size: number): this {
     this.line([[x + size * 0.8, y + size * 0.3], [x + size * 1.5, y + size * 0.5], [x + size * 1.7, y - size * 0.1]], "pink", 7);
@@ -167,7 +164,7 @@ const DRAWINGS: Partial<Record<PageId, (draw: Crayon) => void>> = {
     for (const [i, color] of (["red", "yellow", "sky", "green"] as const).entries()) {
       const x = 40 + i * 136;
       if (i) draw.hands([x - 34, 470], [x + 2, 470]);
-      draw.box(x, 400 - (i % 2) * 12, 102, 150, color).face(x + 51, 470 - (i % 2) * 12, 62, -1).frown(x + 51, 462 - (i % 2) * 12, 62);
+      draw.box(x, 400 - (i % 2) * 12, 102, 150, color);
       draw.line([[x + 28, 552], [x + 26, 584], [x + 12, 588]]).line([[x + 76, 552], [x + 78, 584], [x + 92, 588]]);
     }
     draw.rat(450, 280, 74).write("no.", 130, 340, 62, "red", -0.12).write("no.", 285, 330, 62, "red", 0.06);
@@ -184,7 +181,7 @@ const DRAWINGS: Partial<Record<PageId, (draw: Crayon) => void>> = {
     draw.ground(600);
     const cats = ["orange", "grey", "pink", "tan", "purple"] as const;
     for (const [i, color] of cats.entries()) draw.cat(110 + (i % 3) * 178 + (i > 2 ? 86 : 0), i > 2 ? 380 : 270, 74, color);
-    draw.box(420, 356, 120, 92, "brown").line([[420, 356], [480, 410], [540, 356]], "black", 6).face(480, 420, 50, 1);
+    draw.box(420, 356, 120, 92, "brown").line([[420, 356], [480, 410], [540, 356]], "black", 6);
     draw.box(30, 440, 540, 150, "red").write("6 PLACES", 300, 532, 68, "white");
     draw.write("full!!", 470, 140, 64, "red", 0.14);
   },
@@ -248,7 +245,6 @@ const DRAWINGS: Partial<Record<PageId, (draw: Crayon) => void>> = {
     for (const [i, color] of (["green", "green", "green", "green", "green"] as const).entries()) {
       const x = 22 + i * 114;
       draw.shape([[x, 552], [x, 380], [x + 48, 330], [x + 96, 380], [x + 96, 552]], color).dot(x + 78, 470, 8, "yellow").line([[x + 24, 500], [x + 72, 500]], "black", 7);
-      if (i === 3) draw.face(x + 48, 420, 62, 1);
     }
     draw.box(180, 130, 168, 108, "yellow").line([[180, 130], [264, 196], [348, 130]], "black", 6).write("?", 264, 290, 0.1);
     draw.line([[356, 210], [410, 246], [412, 304]], "red", 8).line([[412, 304], [396, 284]], "red", 8).line([[412, 304], [430, 286]], "red", 8);
@@ -265,7 +261,7 @@ const DRAWINGS: Partial<Record<PageId, (draw: Crayon) => void>> = {
   locks: (draw) => {
     draw.fill([[10, 90], [590, 90], [590, 640], [10, 640]], "blue", 0.4);
     draw.box(200, 440, 220, 100, "red").ball(250, 560, 36, "grey").ball(376, 560, 38, "tan").line([[350, 548], [362, 536]], "brown", 6).line([[376, 540], [388, 530]], "brown", 6).line([[384, 566], [398, 554]], "brown", 6);
-    draw.face(310, 480, 74, 1).write("TOOT", 310, 410, 92, "white", -0.05);
+    draw.write("TOOT", 310, 410, 92, "white", -0.05);
     const lamps = Array.from({ length: 21 }, (_, i) => [44 + ((i * 97) % 520), 124 + ((i * 53) % 130) + (i % 3) * 14] as const);
     for (const [x, y] of lamps) draw.ball(x, y, 15, "yellow", 1.1, "orange").line([[x, y + 18], [x, y + 46]], "yellow", 5);
     for (const x of [70, 130, 490, 548]) draw.ball(x, 500, 18, "yellow", 1.1, "orange").line([[x, 520], [x, 600]], "yellow", 6);

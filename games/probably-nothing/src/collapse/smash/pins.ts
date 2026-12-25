@@ -5,11 +5,11 @@ import { hinged, PosedModel } from "./giant.ts";
 import { paced } from "./pace.ts";
 import { type Poses, STRIKE } from "./smashes.ts";
 
-// Ten fat skittles, fast asleep. Nine of them fly, and one comes all the way back and lands on its foot.
+// Ten fat skittles. Nine of them fly, and one comes all the way back and lands on its foot.
 // Where they are depends only on how long ago the ball came: see `burst.ts`, which does the same for the halls.
 
 /** Metres. Everything of a pin is measured from the middle of its foot. */
-const PIN = { foot: 0.27, high: 2.1, middle: 0.84, belly: 0.47, eyes: 1.64, head: 0.43 };
+const PIN = { foot: 0.27, high: 2.1, middle: 0.84, belly: 0.47, head: 0.43 };
 /** From one to the next in a row, and from row to row. */
 const APART = { across: 1.02, along: 0.86 };
 const GRAVITY = 9.82;
@@ -50,14 +50,12 @@ function flightOf(at: THREE.Vector3, i: number): Flies {
 class Pins extends PosedModel<Poses["pins"]> {
   private readonly pins: readonly THREE.Group[];
   private readonly flights = from.map(flightOf);
-  private readonly awake: THREE.Object3D;
-  private readonly asleep: THREE.Object3D;
   private readonly turn = new THREE.Quaternion();
   private readonly middle = new THREE.Vector3();
 
-  constructor(object: THREE.Group, pins: readonly THREE.Group[], { awake, asleep }: { awake: THREE.Object3D; asleep: THREE.Object3D }) {
+  constructor(object: THREE.Group, pins: readonly THREE.Group[]) {
     super({ object, carries: hinged(object, new THREE.Group(), 0, 0, 0), joints: {}, poses: { stand: {}, struck: {} } });
-    [this.pins, this.awake, this.asleep] = [pins, awake, asleep];
+    this.pins = pins;
     this.show(0);
   }
   override blend(before: Poses["pins"], after: Poses["pins"], share: number): void {
@@ -89,8 +87,6 @@ class Pins extends PosedModel<Poses["pins"]> {
     const start = from[LAST]!;
     const wakes = STRIKE.wakes - STRIKE.at;
     const isAwake = since > wakes;
-    this.awake.visible = isAwake;
-    this.asleep.visible = !isAwake;
     if (t < COMES_BACK) {
       const share = t / COMES_BACK;
       this.middle.set(start.x + (LANDS.x - start.x) * share, PIN.middle + (GRAVITY / 2) * t * (COMES_BACK - t), start.z + (LANDS.z - start.z) * share);
@@ -102,7 +98,7 @@ class Pins extends PosedModel<Poses["pins"]> {
     pin.quaternion.setFromEuler(new THREE.Euler(tilt, 0, -lean));
     pin.position.set(LANDS.x + Math.sign(lean) * PIN.foot * (1 - Math.cos(lean)), Math.sin(Math.abs(lean)) * PIN.foot, LANDS.z);
     if (!isAwake) return;
-    // One look, one small jump, and over it goes, with its face to us.
+    // One small jump, and over it goes, towards us.
     const age = since - wakes;
     const jump = clamp((age - 0.05) / 0.26, 0, 1);
     const over = clamp((age - STRIKE.looks) / STRIKE.goesOver, 0, 1) ** 2.4;
@@ -129,53 +125,13 @@ const radiusAt = (y: number): number => {
   const [[r0, y0], [r1, y1]] = [OUTLINE[i - 1]!, OUTLINE[i]!];
   return r0 + ((r1 - r0) * (y - y0)) / (y1 - y0);
 };
-/** Something flat, put on its face. */
-const onFace = (geometry: THREE.BufferGeometry, x: number, y: number, above = 0.012) => put(geometry, x, y, Math.sqrt(radiusAt(y) ** 2 - x * x) + above, { turn: Math.asin(x / radiusAt(y)) });
 function pinShape(color: string): Workbench {
   const bench = new Workbench("skittle").add("gloss", plain(new THREE.LatheGeometry(OUTLINE.map(([x, y]) => new THREE.Vector2(x, y)), 16)), "#fff1d6");
   for (const y of [1.13, 1.27]) bench.add("gloss", put(plain(new THREE.CylinderGeometry(radiusAt(y + 0.045) + 0.012, radiusAt(y - 0.045) + 0.012, 0.09, 16, 1, true)), 0, y, 0), color);
-  for (const side of [-1, 1]) bench.add("matt", onFace(plain(new THREE.CircleGeometry(0.075, 9).scale(1, 0.8, 1)), side * 0.26, PIN.eyes - 0.13), "#ff9d92");
   return bench;
 }
-const INK = "#3a2a3f";
-/** A lid that has come right down: half a ring. */
-const shut = (x: number) => onFace(plain(new THREE.TorusGeometry(0.075, 0.018, 4, 6, Math.PI).rotateZ(Math.PI)), x, PIN.eyes + 0.03, 0.002);
-async function eyes(bench: Workbench, isAwake: boolean): Promise<THREE.Group> {
-  for (const side of [-1, 1]) {
-    if (!isAwake) {
-      bench.add("matt", shut(side * 0.15), INK);
-      continue;
-    }
-    bench.add("matt", onFace(plain(new THREE.CircleGeometry(0.115, 18)), side * 0.15, PIN.eyes + 0.03, 0.014), "#fffaf0").add("matt", onFace(plain(new THREE.CircleGeometry(0.06, 14)), side * 0.14, PIN.eyes + 0.03, 0.024), INK);
-  }
-  return bench.glue();
-}
-/** It was a present, and has a bobble. Only one of them would wear it. */
-function addNightcap(bench: Workbench, color: string): void {
-  const cap = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 1.84, 0), new THREE.Vector3(0.03, 2.12, -0.02), new THREE.Vector3(0.2, 2.34, -0.02), new THREE.Vector3(0.46, 2.3, 0.04), new THREE.Vector3(0.56, 2.06, 0.1)]);
-  const tube = new THREE.TubeGeometry(cap, 9, 1, 12);
-  const position = tube.getAttribute("position");
-  const middle = new THREE.Vector3();
-  const point = new THREE.Vector3();
-  for (let i = 0; i < position.count; i++) {
-    const share = Math.floor(i / 13) / 9;
-    cap.getPointAt(share, middle);
-    position.setXYZ(i, ...point.fromBufferAttribute(position, i).sub(middle).multiplyScalar(0.42 * (1 - share) ** 0.75 + 0.035).add(middle).toArray());
-  }
-  tube.computeVertexNormals();
-  bench.add("knit", plain(tube, 1), color).add("knit", put(plain(new THREE.TorusGeometry(0.4, 0.07, 6, 16), 1), 0, 1.86, 0, { tilt: Math.PI / 2 }), PAINT.cream).add("knit", put(plain(new THREE.SphereGeometry(0.12, 9, 6), 1), 0.57, 1.99, 0.1), PAINT.cream);
-}
-
 /** They stand in a triangle, the first one nearest. Its foot is their origin. */
 export async function pins(): Promise<PosedModel<Poses["pins"]>> {
-  const made = await Promise.all(COLORS.map(async (color, i) => {
-    const bench = pinShape(color);
-    if (i === LAST) addNightcap(bench, PAINT.blue);
-    else for (const side of [-1, 1]) bench.add("matt", shut(side * 0.15), INK);
-    return bench.glue();
-  }));
-  const last = made[LAST]!;
-  const [awake, asleep] = await Promise.all([eyes(new Workbench("awake"), true), eyes(new Workbench("asleep"), false)]);
-  last.add(awake, asleep);
-  return new Pins(new THREE.Group().add(...made), made, { awake, asleep });
+  const made = await Promise.all(COLORS.map((color) => pinShape(color).glue()));
+  return new Pins(new THREE.Group().add(...made), made);
 }

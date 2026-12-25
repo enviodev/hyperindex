@@ -254,7 +254,7 @@ export class Tunnel {
   claim(from: number, to = from): void {
     for (const hall of this.halls.slice(from, to + 1)) hall.claimed = true;
   }
-  /** Keeps the floor of these halls clear, for whoever walks there. */
+  /** Keeps the floor of these halls clear, for whoever walks or stands there. */
   walk(halls: readonly number[]): void {
     for (const index of halls) this.halls[index]!.walked = true;
   }
@@ -414,7 +414,7 @@ export class Tunnel {
       const { paint } = hall;
       const inPaint = (color: THREE.Color, takes = BULBS_TAKE_PAINT): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);
       hallLamps.setPaint(hall.index, paint.color, paint.amount);
-      const level = Math.max(hall.level, paint.lamp * paint.amount);
+      const level = Math.max(hall.level, paint.lampLevel);
       hallLamps.set(hall.index, inPaint(hall.color, LIGHT_TAKES_PAINT), level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
       for (const [i, bulb] of strung.entries()) {
