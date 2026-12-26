@@ -132,7 +132,7 @@ class SteelDoor implements Ending {
     const slabs = [beam(3, 3, 0.16, 0, 1.5, 0)];
     for (const x of [-1.2, -0.4, 0.4, 1.2]) slabs.push(beam(0.12, 2.9, 0.12, x, 1.5, 0.12));
     for (const y of [0.35, 1.05, 2.6]) slabs.push(beam(2.9, 0.12, 0.14, 0, y, 0.12));
-    const label = new Label([{ text: "THE HELPLINE", size: 150, font: FONTS.sign, weight: 700 }, { text: "please don't knock", size: 80, font: FONTS.hand, weight: 400 }], 1.7, 0.62, { background: "#f3e7c9", ink: "#8f2a20", border: "#8f2a20" }, 0.1);
+    const label = new Label([{ text: "THE HELPLINE", size: 224, font: FONTS.sign, weight: 700 }, { text: "please don't knock", size: 120, font: FONTS.hand, weight: 400 }], 2.5, 0.92, { background: "#f3e7c9", ink: "#8f2a20", border: "#8f2a20" }, 0.1);
     label.mesh.position.set(0, 1.78, 0.21);
     this.door.add(solid(mergeGeometries(slabs), green), label.mesh);
     this.door.position.z = z - 0.2;

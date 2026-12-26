@@ -25,7 +25,7 @@ const COATS = ["#f0913f", "#8d93a8", "#f7ead2", "#5a5168", "#eba3a8", "#b98350",
 
 const SIGN: Notice = { lines: [{ text: "ROOM FOR EVERY CAT", size: 112 }], width: 1.24, height: 0.24, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" };
 const LARGER: Notice = { lines: [{ text: "BIGGER", size: 82 }], width: 0.3, height: 0.12, paper: "#efb52f", ink: "#3a2f28" };
-const COPIES: Notice = { lines: [{ text: "EVERYBODY", size: 124 }, { text: "KEEPS A COPY", size: 124 }], width: 0.76, height: 0.31, paper: "#fff4d8", ink: "#3a2f28" };
+const COPIES: Notice = { lines: [{ text: "EVERYBODY", size: 130 }, { text: "KEEPS A COPY", size: 130 }], width: 0.76, height: 0.31, paper: "#fff4d8", ink: "#3a2f28" };
 const size = (text: string): Notice => ({ lines: [{ text, size: 118 }], width: 0.56, height: 0.17, paper: "#fff4d8", ink: "#c4302a" });
 const LETTERS = [size("SIZE S"), size("SIZE M"), size("SIZE XXXXL")] as const;
 

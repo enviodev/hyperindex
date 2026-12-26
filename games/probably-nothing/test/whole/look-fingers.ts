@@ -6,6 +6,9 @@ const { finger } = LOOK_LIMITS;
 /** The handles that a passenger wants again and again. */
 const HANDLES = ["go", "stop"];
 
+/** A loose toy on the floor is somewhere else a moment later. */
+const ROLLS_BY = /^toy-\d+$/;
+
 /** Which handles are out of a finger's reach now. It reaches further than it is wide, so that half of one beside the edge still gets hold of it. */
 export const handlesAway = ({ things, wagon }: Seen, { size }: WholeGame): Thing[] =>
   !wagon || wagon.isPaused ? [] : things.filter(({ id, x }) => HANDLES.includes(id) && (x < -finger / 2 || x > size.width + finger / 2));
@@ -29,7 +32,7 @@ export class Fingers {
     const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
     const seen = things.filter(({ isInPicture }) => isInPicture);
     for (const thing of seen.filter(({ isLit }) => isLit)) {
-      const near = seen.find((other) => !other.isLit && other !== thing && apart(other, thing) < finger);
+      const near = seen.find((other) => !other.isLit && !ROLLS_BY.test(other.id) && other !== thing && apart(other, thing) < finger);
       if (near) note(`${thing.id} ${near.id}`, `"${thing.id}" is lit, and "${near.id}" is only ${Math.round(apart(near, thing))} pixels away from it. A finger needs ${finger}.`, thing);
     }
     for (const [i, button] of buttons.entries()) {

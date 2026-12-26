@@ -118,7 +118,7 @@ export class JackInTheBox extends Machine {
     };
     const onCard = (text: string, on: THREE.Object3D, background: string) => label([hand(text, 118)], [CARD.width - 0.024, CARD.height - 0.022], on, [0, 0, CARD.thick / 2 + 0.001], { background, ink: CREAM.ink });
     this.askers = made.pegs.map((peg, i) => ({ object: this.moving(peg, ...homeOf(i).toArray()), question: this.moving(made.questions[i]!, ...overhead(i).toArray()), answer: this.moving(made.answers[i]!) }));
-    this.count = label(this.countWords, [0.5, 0.075], this.group, [BOX.x, 0.075, FRONT + 0.0135], { background: "#fbeecb", ink: "#7d1d16" });
+    this.count = label(this.countWords, [0.6, 0.091], this.group, [BOX.x, 0.075, FRONT + 0.0135], { background: "#fbeecb", ink: "#7d1d16" });
     this.sign = label([hand("ONE AT A TIME", 78)], [0.56, 0.095], this.group, [WINDOW.x, 0.79, WINDOW.z + 0.036]);
     this.labels = [this.count, this.sign, ...this.askers.flatMap(({ question, answer }, i) => [onCard("?", question, CREAM.background), onCard(ANSWERS[i]!, answer, PAINT.yellow)])];
 
@@ -137,7 +137,7 @@ export class JackInTheBox extends Machine {
     this.place(0);
   }
   private get countWords(): TextLine[] {
-    return [hand(this.turnedBy === 0 ? "THE WHOLE NOTEBOOK" : `${boxesBy(this.turnedBy).toLocaleString("en-US")} boxes`, 62)];
+    return [hand(this.turnedBy === 0 ? "THE WHOLE NOTEBOOK" : `${boxesBy(this.turnedBy).toLocaleString("en-US")} boxes`, 75)];
   }
 
   open(): void {

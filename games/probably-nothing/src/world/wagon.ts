@@ -48,7 +48,7 @@ export type LeverId = Exclude<HandleId, "whistle">;
 export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
 
 /** GM-9 stands to the right of the television, where no slip hangs. In an upright picture that, and the duck on it, make room for him. */
-const GM9_AT = { wide: { at: [0.43, SHELF, -0.84], size: 1 }, narrow: { at: [0.265, SHELF, -0.82], size: 0.85 } } as const;
+const GM9_AT = { wide: { at: [0.43, SHELF, -0.84], size: 1 }, narrow: { at: [0.25, SHELF, -0.82], size: 0.85 } } as const;
 const TELEVISION_X = 0.02;
 const MAKES_ROOM = 0.1;
 

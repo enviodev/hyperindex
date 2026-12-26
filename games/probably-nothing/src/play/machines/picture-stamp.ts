@@ -133,7 +133,7 @@ function drawFold(isInside: boolean): THREE.CanvasTexture {
     }
     return canvasTexture(canvas);
   }
-  write("STAMP HERE", 98, 94);
+  write("STAMP HERE", 98, 100);
   c.strokeStyle = "#c93c2c";
   c.lineWidth = 12;
   c.setLineDash([34, 24]);

@@ -129,13 +129,13 @@ export class Outside implements Ending {
     bench.add("wood", cord([[pole, top - 0.05, z], [pole - 0.35, top + 0.12, z], [x, top - 0.08, z]], 0.03, 24)).add("knit", cord([[x, top - 0.08, z], [x, y + 0.2, z]], 0.012, 6), PAINT.navy);
     const [from, to] = [CARDS_ON.from, CARDS_ON.to];
     for (const row of [0, 1]) bench.add("knit", cord(Array.from({ length: 9 }, (_, i) => [from[0], from[1] - row * CARDS_ON.apart - 0.02 - Math.sin((i / 8) * Math.PI) * 0.12, from[2] + ((to[2] - from[2]) * i) / 8] as const), 0.012, 32), "#f3e2bf");
-    bench.add("paint", put(board(2.2, 1.18, 0.09, 0.03), PLAQUE.x, PLAQUE.y, PLAQUE.z, { turn: PLAQUE.turn }), PAINT.navy, 0.9);
+    bench.add("paint", put(board(2.56, 1.37, 0.09, 0.03), PLAQUE.x, PLAQUE.y, PLAQUE.z, { turn: PLAQUE.turn }), PAINT.navy, 0.9);
     const brass = new Label(
       [
-        { text: "Nobody owns it.", size: 230 },
-        { text: "Anybody can read it.", size: 230 },
+        { text: "Nobody owns it.", size: 270 },
+        { text: "Anybody can read it.", size: 270 },
       ],
-      2, 0.977, { background: "#e3bd68", ink: "#241806", border: "#3b290c", wear: 0.1 }, 0.16,
+      2.35, 1.148, { background: "#e3bd68", ink: "#241806", border: "#3b290c", wear: 0.1 }, 0.16,
     );
     brass.mesh.position.set(PLAQUE.x + Math.sin(PLAQUE.turn) * 0.05, PLAQUE.y, PLAQUE.z + Math.cos(PLAQUE.turn) * 0.05);
     brass.mesh.rotation.y = PLAQUE.turn;

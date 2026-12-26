@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { Cabin } from "../../src/cabin/cabin.ts";
 import { Ride } from "../../src/ride/ride.ts";
-import type { Hands } from "../../src/play/hands.ts";
+import type { Hands, Readable } from "../../src/play/hands.ts";
 import type { Place, Services } from "../../src/services.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { line } from "../../src/world/line.ts";
@@ -507,8 +507,9 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
         const isOut = pixels.map(({ x, y }) => x < -1 || y < -1 || x > width + 1 || y > height + 1);
         if (isOut.some(Boolean)) outside += length;
       }
-      const leansTo = letters > 0 && readables.some(({ at, radius }) => at.distanceTo(middle.clone().divideScalar(letters)) < Math.max(radius, 0.3));
-      const leans = leansTo ? Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(LEANING_IN / 2)) : 1;
+      const leansTo = letters > 0 ? readables.find(({ at, radius }) => at.distanceTo(middle.clone().divideScalar(letters)) < Math.max(radius, 0.3)) : undefined;
+      const leaning = leansTo && place instanceof Ride ? (place as unknown as { viewOf(readable: Readable): number }).viewOf(leansTo) : camera.fov;
+      const leans = Math.max(1, Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.tan(THREE.MathUtils.degToRad(leaning / 2)));
       if (largest * leans >= least && outside === 0) for (const [i, [a, b, c, d]] of pictured.entries()) {
         for (const share of [0.12, 0.5, 0.88]) {
           const hit = inFrontOf(a!.clone().lerp(b!, share).lerp(d!.clone().lerp(c!, share), 0.5), unbent, mesh);
@@ -596,5 +597,3 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     },
   };
 }
-/** Degrees that are seen while leaning in, as VIEW.leaningIn of src/ride/ride.ts. */
-const LEANING_IN = 34;
