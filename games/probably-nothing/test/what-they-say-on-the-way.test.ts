@@ -111,5 +111,5 @@ test("nobody says a long dash, and nothing on the way is written twice", () => {
   const runs = read<Record<string, RecordedRun>>("indexers");
   const answers = Object.fromEntries(Object.entries(runs).map(([id, { frames }]) => [id, frames.at(-1)![3]]));
   const texts = remarks.map(([, text]) => text).filter((text) => text !== "...");
-  expect([everyRecording(answers).filter(({ text }) => /[—–]/.test(text)), texts.filter((text, i) => texts.indexOf(text) !== i)]).toEqual([[], []]);
+  expect([everyRecording(answers).filter(({ text }) => /[\u2013\u2014]/.test(text)), texts.filter((text, i) => texts.indexOf(text) !== i)]).toEqual([[], []]);
 });
