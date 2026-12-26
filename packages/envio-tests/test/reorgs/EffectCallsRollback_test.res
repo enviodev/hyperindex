@@ -90,19 +90,19 @@ describe("A reorg", () => {
         ~message="the calls of the events ahead to queue",
       )
 
+      source.reorg(~fromBlock=102)
       source.resolveGetHeightOrThrow(301)
       await source.expectItemsQueries([
         {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
       await Scenario.waitUntil(() => indexer.isResolvingReorg(), ~message="the reorg to be found")
       landHeld()
-      await Scenario.driveRollback(~indexer, ~source, ~validUpTo=101)
+      await Scenario.driveRollback(~indexer, ~source)
       source.resolveGetHeightOrThrow(302)
       await source.expectItemsQueries([
         {

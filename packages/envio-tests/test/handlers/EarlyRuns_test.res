@@ -676,10 +676,12 @@ indexer.onEvent({ contract: "Pool", event: "Try" }, async ({ event, context }) =
           ~message="the block to be stored",
         )
 
-        t.expect((control.count("endless"), (await indexer.query("Seen"): array<seen>))).toEqual((
-          0,
-          [{id: "0", value: 7}, {id: "1", value: 7}, {id: "2", value: 7}],
-        ))
+        t.expect((
+          control.count("endless"),
+          (await indexer.query("Seen"): array<seen>)->Array.toSorted(
+            (a, b) => String.compare(a.id, b.id),
+          ),
+        )).toEqual((0, [{id: "0", value: 7}, {id: "1", value: 7}, {id: "2", value: 7}]))
       },
     )
   )
@@ -775,10 +777,12 @@ indexer.onEvent({ contract: "Pool", event: "Walk" }, async ({ context }) => {
       ~message="the block to be stored",
     )
 
-    t.expect((control.count("endless"), (await indexer.query("Path"): array<path>))).toEqual((
-      0,
-      [{id: "head", nodes: "d"}, {id: "walked", nodes: "dbac"}],
-    ))
+    t.expect((
+      control.count("endless"),
+      (await indexer.query("Path"): array<path>)->Array.toSorted(
+        (a, b) => String.compare(a.id, b.id),
+      ),
+    )).toEqual((0, [{id: "head", nodes: "d"}, {id: "walked", nodes: "dbac"}]))
   })
 })
 

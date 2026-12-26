@@ -22,7 +22,7 @@ let log = (~blockNumber, ~logIndex, ~signature, ~value): ServedEvmChain.log => {
   data: value->BigInt.fromInt->ServedEvmChain.uintTopic,
 }
 
-let logsOf = (~signature) =>
+let logsOf = (~signature, ~events) =>
   Array.concat(
     [log(~blockNumber=1, ~logIndex=0, ~signature="Seed", ~value=events)],
     Array.fromInitializer(~length=events, index =>
@@ -202,7 +202,7 @@ type tally = {id: string, count: int}
 
 // Creates the rows, restarts and handles the events. What the rows count then, and
 // how often the indexer had nothing to do but wait for reads, where `countsRounds`.
-let readRows = async (~signature, ~countsRounds=false, assert_) => {
+let readRows = async (~signature, ~blocks=blocks, ~countsRounds=false, assert_) => {
   let proxy = proxy.contents->Option.getOrThrow
   await scenario->Scenario.run(
     ~yamlSources=true,
@@ -213,7 +213,7 @@ let readRows = async (~signature, ~countsRounds=false, assert_) => {
     ~interceptStorage=async _ =>
       await Promise.make((resolve, _) => setTimeout(() => resolve(), 5)->ignore),
     async (~indexer, ~source as _) => {
-      logs := logsOf(~signature)
+      logs := logsOf(~signature, ~events=blocks * eventsPerBlock)
       height := 1
       await indexer->waitForBlock(1)
       let indexer = await indexer.restart()
@@ -261,6 +261,8 @@ describe("The rows of many events", () => {
 })
 
 describe("Handlers that run ahead on rows only storage has", () => {
+  // Those that read one at a time ask storage once per event.
+  let blocks = 20
   [
     ("read isPreload and wait for the row the front reads", "PreloadsShared"),
     ("keep the promise of a read for other events", "KeepsPromise"),
@@ -270,7 +272,12 @@ describe("Handlers that run ahead on rows only storage has", () => {
   ]->Array.forEach(((what, signature)) =>
     Async.it(
       `handle every event when they ${what}`,
-      async t => await readRows(~signature, result => t.expect(result["counted"]).toEqual(events)),
+      async t =>
+        await readRows(
+          ~signature,
+          ~blocks,
+          result => t.expect(result["counted"]).toEqual(blocks * eventsPerBlock),
+        ),
     )
   )
 })

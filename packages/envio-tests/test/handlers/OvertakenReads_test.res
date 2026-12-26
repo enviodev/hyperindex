@@ -21,6 +21,8 @@ let scenario = Scenario.make(
 name: overtaken-reads
 full_batch_size: 1
 rollback_on_reorg: true
+storage:
+  postgres: true
 contracts:
   - name: Pool
     events:

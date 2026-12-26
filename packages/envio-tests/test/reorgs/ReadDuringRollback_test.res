@@ -120,13 +120,13 @@ describe("A rollback", () => {
       )
       proxy.answerAfter(~millis=0)
 
+      source.reorg(~fromBlock=151)
       source.resolveGetHeightOrThrow(311)
       await source.expectItemsQueries([
         {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 311,
-            prevRangeLastBlock: {blockNumber: 310, blockHash: "0x310a"},
           }),
         },
       ])
@@ -135,7 +135,6 @@ describe("A rollback", () => {
       await Scenario.driveRollback(
         ~indexer,
         ~source,
-        ~validUpTo=150,
         ~head=311,
         ~refetched=[item(~block=205, "Copy")],
       )
