@@ -34,11 +34,11 @@ rpc:
 
 ## Handlers
 
-Envio starts handlers for many events early, so their rows and effects load together, and handles an event from its early run where nothing it read changed. To keep it fast:
+Envio starts handlers for many events early (`indexer-handlers`), so their rows and effects load together. To keep it fast:
 
 - Read entities that don't depend on each other together: `await Promise.all([context.Token.get(a), context.Pool.get(b)])`.
 - Derive ids from the event (`${chainId}_${address}`) or from fields of an entity read before. A random id, or one from a variable outside the handler, can't be loaded early: every event waits for storage.
-- Don't use `context.isPreload`. Where any file in `src` names it, no early run is kept, whichever handler it is of.
+- Don't use `context.isPreload` (`indexer-handlers`).
 
 ## Database Indexes
 
