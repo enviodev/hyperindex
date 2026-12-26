@@ -7,7 +7,7 @@ import { type Way, WHIP } from "./smashes.ts";
 
 // Where every piece of the halls is while they come down. Each is given its whole way once, before it
 // goes. After that its place depends on nothing but the time, so it can be shown forwards, backwards or
-// standing still. Nothing here works out what bumps into what: `tumble.ts` does, where that is switched on.
+// standing still. Nobody works out what bumps into what.
 
 /** Something that sends pieces off, in line space. */
 export interface Blow {
@@ -19,44 +19,49 @@ export interface Blow {
   spreads: number;
   /** In line space. What is nearer to the wagon than that stays. */
   beyond: number;
+  /** Seconds after which whatever is thrown lies still. */
+  settles: number;
 }
 export interface Flight {
   leaves: number;
-  /** It is thrown: how it goes at first, and how it turns, a second. What it would knock into is in `tumble.ts`. */
-  thrown?: { speed: THREE.Vector3; spin: THREE.Vector3 };
-  /** It falls over where it stands, and pushes others away. */
-  topples?: true;
   /** `t` is the seconds since it left. */
   place(t: number, into: THREE.Matrix4): void;
 }
 const GRAVITY = 9.82;
 /** The top of a rug. */
-export const FLOOR = 0.09;
+const FLOOR = 0.09;
 const HOPS = 2;
 /** What is left of its speed upwards, and of its speed along, each time that something lands. */
 const BOUNCE = 0.28;
 const SLIDE = 0.5;
 
 /** What lies down already, as long as it isn't up on something. */
-const LIES: ReadonlySet<Piece> = new Set<Piece>(["yarnRails", "sleepers", "track", "floor", "rug", "feltFloor", "paperFloor", "runner", "denimRunner", "drift", "sticker", "peeledSticker"]);
+const LIES: ReadonlySet<Piece> = new Set<Piece>(["yarnRails", "sleepers", "track", "floor", "rug", "feltFloor", "paperFloor", "runner", "denimRunner", "drift", "sticker", "peeledSticker", "ink"]);
 const KNITTED: ReadonlySet<Piece> = new Set<Piece>(["knitBand", "knitBandWallHole", "knitBandRoofHole"]);
 /** What goes from wall to wall, or lies across them: metres from its middle to its side. It is lifted over the driver and laid down beside the line. */
-const ACROSS: Partial<Record<Piece, number>> = {
+export const ACROSS: Partial<Record<Piece, number>> = {
   ...Object.fromEntries([...KNITTED].map((piece) => [piece, 2.95])), arch: 3.3, plushArch: 3.3, paper0: 6, paper1: 6, paper2: 6, paper3: 6,
   ...Object.fromEntries((["quilt", "tornQuilt", "mintBlanket", "tornMintBlanket", "tartanBlanket", "tornTartanBlanket", "denimSheet", "tornDenimSheet", "awning", "tornAwning", "plainSheet", "tornPlainSheet", "lid", "paperLid", "pencil", "lintel", "pediment", "bunting"] satisfies Piece[]).map((piece) => [piece, 3])),
   quiltCorner: 0.6, mintCorner: 0.6, ginghamCorner: 0.6, clothCorner: 0.6, flap: 0.6, longBook: 0.8, ruler: 3, string: 0.3, pole: 0.3,
 };
 /** Of those, what stands upright and has to lie down. */
-const FALLS_FLAT: ReadonlySet<Piece> = new Set<Piece>(["arch", "plushArch", "paper0", "paper1", "paper2", "paper3"]);
+const FALLS_FLAT: ReadonlySet<Piece> = new Set<Piece>(["arch", "plushArch"]);
 /** What stands beside the line, and falls over outwards. */
-const TOPPLES: ReadonlySet<Piece> = new Set<Piece>([
+export const TOPPLES: ReadonlySet<Piece> = new Set<Piece>([
   "column", "curtain", "tiedCurtain", "board", "doorFlap",
-  "panel", "panelStar", "panelHoles", "panelDoor", "panelTorn", "panelWindow", "paperPanel", "paperPanelStar", "paperPanelWindow",
+  "panel", "panelStar", "panelHoles", "panelDoor", "panelTorn", "panelWindow",
 ]);
+/** Paper that is as large as a wall. It is folded up on its way down, or nothing else could be seen: metres from its middle to its end once it is small, whether it stands, and how high up it lies in the pile. */
+export const FOLDS: ReadonlyMap<Piece, { half: number; stands: "across" | "along" | null; layer: number }> = new Map<Piece, { half: number; stands: "across" | "along" | null; layer: number }>([
+  ...(["paper0", "paper1", "paper2", "paper3"] satisfies Piece[]).map((piece, i) => [piece, { half: 1.8, stands: "across", layer: i }] as const),
+  ["paperLid", { half: 1.35, stands: null, layer: 4 }],
+  ...(["paperPanel", "paperPanelStar", "paperPanelWindow"] satisfies Piece[]).map((piece, i) => [piece, { half: 0.7, stands: "along", layer: 5 + i }] as const),
+]);
+const FOLDED = { size: 0.3, seconds: 0.95, /** Metres from one layer to the next. */ layer: 0.055, /** What stands still where it was, as a share of the time. */ waits: 0.3 } as const;
 /** The largest of what is thrown. These are what a heap is made of, and the rest lies on top. */
 const HEAVY: ReadonlySet<Piece> = new Set<Piece>(["cube", "brick", "slab", "shelf", "saggingShelf", "plank", "book"]);
 /** One heap on each side of a hall, in metres: where it begins beside the middle of the line, how wide and how long it is, and how high. Between them the ground is clear. */
-export const HEAP = { from: 2.4, wide: 3.8, long: 9.6, high: 1.15 } as const;
+const HEAP = { from: 2.4, wide: 3.8, long: 9.6, high: 1.15 } as const;
 
 /**
  * How something small comes to rest, so that nothing ends up on a corner. `turns` are quarters: a cube may stop
@@ -86,7 +91,7 @@ const WAGON = { wide: 1.1, long: 2.2, high: 1.6 };
 /** Another way is looked for this often. */
 const TRIES = 7;
 /** Seconds after which all of it lies still. What had to go high over the driver falls that much faster. */
-const LIES_AFTER = 1.75;
+export const LIES_AFTER = 1.75;
 const LOOKS = 26;
 
 const distanceTo = ({ from }: Blow, at: THREE.Vector3): number => Math.hypot(at.x - from.x, at.z - from.z);
@@ -95,6 +100,7 @@ export const leavesAt = (matrix: THREE.Matrix4, blow: Blow): number => blow.at +
 
 /** An earlier blow has laid it down beside the line. Another one would put a wall up again. */
 function isLaidDown({ elements }: THREE.Matrix4, piece: Piece): boolean {
+  if (FOLDS.has(piece)) return Math.hypot(elements[0]!, elements[1]!, elements[2]!) < 0.9;
   const wide = ACROSS[piece];
   if (wide) return Math.abs(elements[12]!) >= HEAP.from + wide - 0.01;
   return TOPPLES.has(piece) && Math.abs(elements[5]!) < 0.5 * Math.hypot(elements[4]!, elements[5]!, elements[6]!);
@@ -103,7 +109,8 @@ function isLaidDown({ elements }: THREE.Matrix4, piece: Piece): boolean {
 export function flightOf(matrix: THREE.Matrix4, piece: Piece, key: number, blow: Blow, eye: THREE.Vector3): Flight | null {
   const { from, how } = blow;
   const at = new THREE.Vector3().setFromMatrixPosition(matrix);
-  if (how === "down") return { leaves: leavesAt(matrix, blow), place: LIES.has(piece) && at.y < 0.3 ? swingOpen(matrix.clone()) : dropThrough(matrix.clone(), new Random(key * 7919 + 13), { turns: ACROSS[piece] ? 0.15 : 1, waits: at.y > eye.y && Math.abs(at.z - eye.z) < HALL_LENGTH / 2 && Math.abs(at.x) < (ACROSS[piece] ?? 0) + 2 ? OVERHEAD_WAITS : 0 }) };
+  if (piece === "ink" && at.y >= 0.3 && (how === "down" || (how === "aside" && at.z <= blow.beyond))) return { leaves: leavesAt(matrix, blow), place: vanish };
+  if (how === "down") return { leaves: leavesAt(matrix, blow), place: LIES.has(piece) && at.y < 0.3 ? swingOpen(matrix.clone()) : dropThrough(matrix.clone(), new Random(key * 7919 + 13), { turns: ACROSS[piece] ? 0.15 : 1, waits: !FOLDS.has(piece) && at.y > eye.y && Math.abs(at.z - eye.z) < HALL_LENGTH / 2 && Math.abs(at.x) < (ACROSS[piece] ?? 0) + 2 ? OVERHEAD_WAITS : 0 }) };
   if (how === "whipped") return CLOTH.has(piece) ? { leaves: blow.at, place: whipAway(matrix.clone(), new Random(key).range(0, 3)) } : null;
   if ((LIES.has(piece) && at.y < 0.3) || at.z > blow.beyond) return null;
   if (how === "aside" && isLaidDown(matrix, piece)) return null;
@@ -112,10 +119,14 @@ export function flightOf(matrix: THREE.Matrix4, piece: Piece, key: number, blow:
   const start = matrix.clone();
   const wide = ACROSS[piece];
   if (how === "bulge") return at.y > HANGS || wide ? { leaves, place: bulge(start, at, from) } : null;
+  if (FOLDS.has(piece)) return { leaves, place: foldUp(start, at, piece, key, eye, random) };
   if (wide) return { leaves, place: layAside(start, at, piece, wide, key % 2 ? 1 : -1, eye, random) };
-  if (TOPPLES.has(piece)) return { leaves, topples: true, place: topple(start, at, random) };
-  return { leaves, ...throwIt(start, at, piece, onHeap(at, piece, key, random), eye, random) };
+  if (TOPPLES.has(piece)) return { leaves, place: topple(start, at, random) };
+  return { leaves, place: throwIt(start, at, piece, onHeap(at, piece, key, random), eye, blow.settles, random) };
 }
+
+/** With what it was written on. */
+const vanish: Flight["place"] = (_, into) => void into.makeScale(0, 0, 0);
 
 /** What lies under everything else, as a cloth does on a table. */
 const CLOTH: ReadonlySet<Piece> = new Set<Piece>(["feltFloor", "drift"]);
@@ -191,6 +202,30 @@ function layAside(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, wide: n
   };
 }
 
+/** To its own side, over whoever sits there, smaller and smaller, and flat onto the pile of its hall. */
+function foldUp(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, key: number, eye: THREE.Vector3, random: Random): Flight["place"] {
+  const [turn, size] = [new THREE.Quaternion(), new THREE.Vector3()];
+  start.decompose(new THREE.Vector3(), turn, size);
+  const { half, stands, layer } = FOLDS.get(piece)!;
+  const side = Math.abs(at.x) > 1 ? Math.sign(at.x) : key % 2 ? 1 : -1;
+  const hall = (Math.floor(at.z / HALL_LENGTH) + 0.5) * HALL_LENGTH;
+  // What stands along the line lies down outwards, from its foot. What stands across it lies down from there too, away from the driver.
+  const away = hall < eye.z ? -1 : 1;
+  const lies = new THREE.Vector3(side * (HEAP.from + 0.2 + (stands === "along" ? 0 : half)), FLOOR + (layer + 0.5) * FOLDED.layer, hall + (stands === "across" ? -away * 0.85 : 0) + random.range(-0.12, 0.12));
+  const flat = new THREE.Quaternion().setFromAxisAngle(stands === "along" ? ALONG_Z : ALONG_X, stands === "along" ? -side * QUARTER : stands === "across" ? away * QUARTER : 0);
+  const skewed = new THREE.Quaternion().setFromAxisAngle(ALONG_Y, random.range(-0.14, 0.14)).multiply(flat);
+  const nearness = 1 - smoothstep(HALL_LENGTH / 2, LIFTED.near, Math.abs(at.z - eye.z));
+  const high = LIFTED.high + (LIFTED.overTheEyes - LIFTED.high) * nearness * (stands === "along" ? 0 : 1);
+  const seconds = FOLDED.seconds * random.range(0.95, 1.1);
+  const [place, turned, sized] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+  return (t, into) => {
+    const share = Math.min(1, t / seconds);
+    const goes = smoothstep(FOLDED.waits * nearness, 1, share);
+    place.lerpVectors(at, lies, goes).setY(at.y + (lies.y - at.y) * share ** 2.4 + high * 4 * share * (1 - share));
+    into.compose(place, turned.identity().slerp(skewed, share ** 2).multiply(turn), sized.copy(size).multiplyScalar(1 - (1 - FOLDED.size) * smoothstep(0, 1, share)));
+  };
+}
+
 const FALLS_OVER = { seconds: 0.8, flat: Math.PI / 2, back: 0.055, backSeconds: 0.34 };
 /** What stands beside the line falls outwards. */
 function topple(start: THREE.Matrix4, { x }: THREE.Vector3, random: Random): Flight["place"] {
@@ -214,12 +249,12 @@ function onHeap(at: THREE.Vector3, piece: Piece, key: number, random: Random): T
 }
 
 /** Up in an arc, down where it is to lie, and a few hops on the way, each lower and shorter than the one before. */
-function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, lies: THREE.Vector3, eye: THREE.Vector3, random: Random): Required<Pick<Flight, "thrown" | "place">> {
+function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, lies: THREE.Vector3, eye: THREE.Vector3, settles: number, random: Random): Flight["place"] {
   const [turn, size] = [new THREE.Quaternion(), new THREE.Vector3()];
   start.decompose(new THREE.Vector3(), turn, size);
   const { turns, rest: high, long = 0 } = RESTS[piece] ?? STANDS;
   const clear = CLEAR + long;
-  const velocity = new THREE.Vector3(0, random.range(1, 2.2), 0);
+  const velocity = new THREE.Vector3(0, random.range(1, 2.2) * Math.min(1, settles / LIES_AFTER) ** 2, 0);
   const rest = FLOOR + lies.y + high * (turns === "liesDown" ? size.z : size.y);
   /** When it lands, for the first time and after each hop. */
   const lands = new Float64Array(HOPS + 1);
@@ -263,16 +298,13 @@ function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, lies: TH
   }
   const { axis, angle } = spinOf(turn, velocity, turns, random);
   const all = gone(Infinity);
-  const hurry = Math.max(1, lands[HOPS]! / LIES_AFTER);
+  const hurry = Math.max(1, lands[HOPS]! / settles);
   const [place, turned] = [new THREE.Vector3(), new THREE.Quaternion()];
-  return {
-    thrown: { speed: velocity.clone().multiplyScalar(hurry), spin: axis.clone().multiplyScalar((angle / all) * hurry) },
-    place(since, into) {
-      const t = since * hurry;
-      const along = gone(t);
-      place.set(at.x + velocity.x * along, heightAt(t), at.z + velocity.z * along);
-      into.compose(place, turned.setFromAxisAngle(axis, (angle * along) / all).multiply(turn), size);
-    },
+  return (since, into) => {
+    const t = since * hurry;
+    const along = gone(t);
+    place.set(at.x + velocity.x * along, heightAt(t), at.z + velocity.z * along);
+    into.compose(place, turned.setFromAxisAngle(axis, (angle * along) / all).multiply(turn), size);
   };
 }
 const QUARTER = Math.PI / 2;
@@ -285,4 +317,4 @@ function spinOf(turn: THREE.Quaternion, velocity: THREE.Vector3, turns: Rest["tu
   const quarters = { any: random.int(1, 5), halves: random.pick([2, 2, 4]), whole: random.pick([4, 4, 0]), liesDown: random.pick([1, 5]) }[turns];
   return { axis, angle: quarters * QUARTER };
 }
-const ALONG_X = new THREE.Vector3(1, 0, 0);
+const [ALONG_X, ALONG_Y, ALONG_Z] = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];

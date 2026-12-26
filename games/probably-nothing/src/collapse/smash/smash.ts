@@ -1,19 +1,18 @@
 import * as THREE from "three";
 import type { GameAudio } from "../../engine/audio.ts";
-import type { Gfx, Quality } from "../../engine/gfx.ts";
+import type { Gfx } from "../../engine/gfx.ts";
 import { clamp, lerp, smoothstep } from "../../engine/math.ts";
 import type { Daylight, Gap } from "../../world/daylight.ts";
 import type { ForestAllRound } from "../../world/forest-all-round.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import type { Piece, Tunnel } from "../../world/tunnel.ts";
-import { type Blow, type Flight, FLOOR, flightOf, leavesAt } from "./burst.ts";
+import { type Blow, type Flight, flightOf, leavesAt, LIES_AFTER } from "./burst.ts";
 import type { PosedModel } from "./posed-model.ts";
 import { movedBy, paced } from "./pace.ts";
 import { Puffs } from "./puffs.ts";
 import type { GiantPart, Hit, Move, Poses, SmashEntry, SoundId, Way } from "./smashes.ts";
 import { shadeAt, THE_GIANT } from "./the-giant.ts";
 import { TOYS } from "./toys.ts";
-import { type Going, isSwitchedOn, mostPieces, Tumble, type Tumbled } from "./tumble.ts";
 
 const MAKES: { readonly [Part in GiantPart]: () => Promise<PosedModel<Poses[Part]>> } = { ...THE_GIANT, ...TOYS };
 
@@ -85,10 +84,7 @@ export class Smash {
   private isUpright = false;
   private since = 0;
   private blows: readonly Blow[] = [];
-  private readonly planned = new Map<number, { piece: Piece; matrix: THREE.Matrix4; flights: readonly Flight[] }>();
-  private tumble: Tumble | null = null;
-  /** How the thrown pieces go: into each other, or as `burst.ts` says. Settled when the halls burst, once and for all. */
-  private tumbled: Tumbled | "notYet" | "never" = "notYet";
+  private readonly planned = new Map<number, readonly Flight[]>();
   /** The one that brings all down. */
   private bursts: Blow | null = null;
   private plansLeft = 0;
@@ -124,15 +120,6 @@ export class Smash {
   get objects(): readonly THREE.Object3D[] {
     return [...this.parts.map(({ model }) => model.object), this.puffs.group];
   }
-  /** Somebody has had the first go: there may be a second. Whatever takes long to fetch is fetched now. */
-  getReady(quality: Quality): void {
-    if (this.tumble || !this.entry.tumbles || !this.stage.railway || !isSwitchedOn()) return;
-    this.tumble = Tumble.start(mostPieces(quality, matchMedia("(pointer: coarse)").matches));
-  }
-  /** Whether thrown pieces knock into each other, or will. */
-  get collides(): boolean {
-    return this.tumbled === "notYet" ? !!this.tumble?.by(this.middle ?? NaN) : this.tumbled !== "never";
-  }
   /** Every frame from the second wrong go on, before the tunnel's own. `since` is the machine's seconds, `wagonZ` where the wagon is in line space. */
   update(since: number, wagonZ: number): void {
     const before = this.since;
@@ -141,7 +128,7 @@ export class Smash {
     if (this.middle === null) this.begin(wagonZ);
     const moment = this.momentAt(since);
     for (const part of this.parts) this.hold(part, moment);
-    this.breakHalls(moment, wagonZ);
+    this.breakHalls(moment);
     this.puffs.show(this.entry.hits.flatMap(({ at, from, puffs = 0 }) => (puffs > 0 ? [{ at, from: this.onLine(from), puffs }] : [])), moment);
     if (since > before && since - before < LONGEST_STEP) this.happen(before, since);
   }
@@ -149,7 +136,7 @@ export class Smash {
     this.middle = wagonZ;
     const { hits } = this.entry;
     this.isUpright = this.stage.gfx.camera.aspect < 1;
-    this.blows = hits.flatMap(({ at, from, how, spreads = Infinity, beyond = -Infinity }) => (how ? [{ at: paced(at, hits), from: this.onLine(from), how, spreads, beyond: this.middle! - beyond }] : []));
+    this.blows = hits.flatMap(({ at, from, how, spreads = Infinity, beyond = -Infinity, settles = LIES_AFTER }) => (how ? [{ at: paced(at, hits), from: this.onLine(from), how, spreads, beyond: this.middle! - beyond, settles }] : []));
     this.bursts = this.blows.findLast(bringsAllDown) ?? null;
     const { railway, scene } = this.stage;
     if (!railway) return;
@@ -205,14 +192,11 @@ export class Smash {
     model.blend(from, to, share);
   }
 
-  private breakHalls(moment: number, wagonZ: number): void {
+  private breakHalls(moment: number): void {
     const { stage: { scene, railway }, entry: { hits, shade, sunSide }, before, forest, bursts } = this;
     if (!railway) return;
-    // The last frame had time to spare.
-    const hasPlanned = this.planned.size > 0 && this.plansLeft > 0;
     this.plansLeft = this.blows.length > 0 && paced(moment, hits) < this.blows[0]!.at ? PLANNED_AT_ONCE : Infinity;
     const pieceSeconds = paced(moment, hits);
-    if (bursts) this.letTumble(pieceSeconds, bursts.at, wagonZ, hasPlanned);
     const sinceBurst = bursts ? pieceSeconds - bursts.at : 0;
     railway.daylight.shade = shade ? shadeAt(moment, shade.from, shade.until) : 0;
     railway.daylight.sunSide = sinceBurst > 0 ? (sunSide ?? this.sunSide) : this.sunSide;
@@ -225,14 +209,6 @@ export class Smash {
     scene.fog!.color.lerpColors(before.fog, forest.air, isOut);
     scene.environmentIntensity = lerp(before.light, forest.lightOnThings(railway.daylight.shade), isOut);
   }
-  /** As soon as every piece has its way, the worker is asked for a better one. If it has none by the time that the halls burst, that was that. */
-  private letTumble(now: number, bursts: number, wagonZ: number, hasPlanned: boolean): void {
-    if (this.tumbled !== "notYet") return;
-    if (now >= bursts) this.tumbled = this.tumble?.by(wagonZ) ?? "never";
-    if (now >= bursts || !hasPlanned) return;
-    const going = () => [...this.planned].map(([key, { piece, matrix, flights }]): Going => ({ key, piece, matrix, flight: flights.findLast(({ leaves }) => leaves >= bursts) ?? null }));
-    this.tumble?.ask(going, bursts, this.middle!, this.eye, FLOOR);
-  }
   /** It opens in its own time, from its middle, so that no light comes on at once. Without a wall round it, it goes the same way. */
   private opened({ gap, seconds }: NonNullable<Hit["hole"]>, since: number, hasNoWall: boolean, left: number): Gap {
     const share = smoothstep(0, seconds, since) * left;
@@ -240,15 +216,13 @@ export class Smash {
     return { ...gap, hall: Math.floor(-z / HALL_LENGTH), z, width: gap.width * share, height: gap.height * share, ...(hasNoWall ? { hasNoWall } : {}) };
   }
   private readonly whereItIs = (matrix: THREE.Matrix4, piece: Piece, key: number): THREE.Matrix4 => {
-    let planned = this.planned.get(key);
-    if (!planned) {
+    let flights = this.planned.get(key);
+    if (!flights) {
       if (this.plansLeft <= 0) return matrix;
       this.plansLeft--;
-      this.planned.set(key, (planned = { piece, matrix: matrix.clone(), flights: this.plan(matrix, piece, key) }));
+      this.planned.set(key, (flights = this.plan(matrix, piece, key)));
     }
-    const { flights } = planned;
     const now = paced(this.momentAt(this.since), this.entry.hits);
-    if (typeof this.tumbled === "object" && this.tumbled.place(key, now - this.bursts!.at, this.moved)) return this.moved;
     for (let i = flights.length - 1; i >= 0; i--) {
       const flight = flights[i]!;
       if (now < flight.leaves) continue;
@@ -311,7 +285,6 @@ export class Smash {
     return this.since >= this.ends;
   }
   dispose(): void {
-    this.tumble?.dispose();
     for (const { model } of this.parts) model.dispose();
     this.puffs.dispose();
     this.forest?.dispose();

@@ -31,10 +31,11 @@ export type CueCardFrom = "below" | "above";
 /** Which way round, and how big, for a picture of this size. */
 export function cueCardLayout(width: number, height: number, from: CueCardFrom = "below") {
   // Held upright there is only room for the card, and the plate looks over the edge of it: over the top down to its name, and under the bottom with all of its face.
+  // It is smaller over the top, where the toys of the room lie, and what is to be pressed.
   const isTall = width < height * 0.8;
   const across = isTall ? CARD.width : CARD.width + PLATE * 2 - 0.5;
   const letter = Math.min(Math.max(height * LETTERING.share, LETTERING.least), (width * 0.965) / across);
-  const plate = isTall ? { x: -CARD.width / 2 + PLATE * 0.8, y: from === "below" ? CARD.height / 2 + PLATE * 0.68 : -CARD.height / 2 - PLATE * 0.76, scale: 0.8 } : { x: -CARD.width / 2 - PLATE + 0.5, y: 0.12, scale: 1 };
+  const plate = isTall ? { x: -CARD.width / 2 + PLATE * 0.8, ...(from === "below" ? { y: CARD.height / 2 + PLATE * 0.55, scale: 0.66 } : { y: -CARD.height / 2 - PLATE * 0.76, scale: 0.8 }) } : { x: -CARD.width / 2 - PLATE + 0.5, y: 0.12, scale: 1 };
   /** The share of the picture that it takes up, from the edge that it comes in at. */
   const takes = ((FOOT + CARD.height / 2 + Math.abs(plate.y) + PLATE * plate.scale) * letter) / height;
   return { letter, isTall, cardAt: isTall ? 0 : PLATE - 0.25, plate, takes };

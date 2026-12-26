@@ -10,10 +10,10 @@ import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
 import { HallPaint } from "./hall-paint.ts";
-import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
+import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { tagLabel } from "./tag-label.ts";
-import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, type StickyNote, stickyNote } from "./toys.ts";
+import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, SHELF_DEEP, type StickyNote, stickyNote } from "./toys.ts";
 import { isStill } from "../settings.ts";
 import { startsAnotherYear } from "./year.ts";
 
@@ -40,7 +40,7 @@ export interface ThingRecord {
   cold: boolean;
 }
 /** What a hall is made of and what is in it, for whatever brings it down. */
-export type Piece = PartId | "tag" | "thing" | "date";
+export type Piece = PartId | "tag" | "thing" | "date" | "ink";
 /** Which piece of a hall it is, counted from here on for each kind. What the hall is built of comes first. */
 const PLACES = { built: 0, records: 2048, bulbs: 3072, notes: 4088, lamp: 4094, date: 4095, each: 4096 } as const;
 /** What there is of one record. */
@@ -156,7 +156,7 @@ export class Tunnel {
     this.length = blocks.length;
     for (const color of style.strings.colors) this.stringColor.add(new THREE.Color(color));
     this.stringColor.multiplyScalar(1 / style.strings.colors.length);
-    this.tags = new Cards({ pixels: [340, 112], size: [0.6, 0.198], columns: 6, rows: 13 }, (context, record, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawTag(context, record, width, height)));
+    this.tags = new Cards({ pixels: [340, 112], size: [TAG.width, TAG.height], columns: 6, rows: 13 }, (context, record, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawTag(context, record, width, height)));
     this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, (context, hall, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawDate(context, hall, width, height)));
     this.group.add(this.tags.crowd.group, this.dates.crowd.group);
     for (const [index, data] of blocks.entries()) this.addHall(data, index);
@@ -221,14 +221,11 @@ export class Tunnel {
     const z = -(hall.index * HALL_LENGTH) - bayZ(bay.bay);
     const facing = (-side * Math.PI) / 2;
     const common = { data, hall: hall.index, bay, picture: random.int(0, ATLAS_SIDE ** 2 - 1), progress: 0, read: false, cold: false };
-    const tagAt = (x: number, y: number) => ({
-      tag: poseMatrix(x, y, z, { turn: -side * (Math.PI / 2 - 0.62), tilt: -0.18, lean: random.range(-0.06, 0.06) }),
-      bulb: poseMatrix(x - side * 0.02, y + 0.13, z + 0.22),
-    });
+    const tagAt = (front: number, y: number) => tagBefore(front, side, y, z, random.range(-0.06, 0.06));
     if (data.kind === "mint" || data.kind === "nft") {
       const x = side * (this.style.wall - 0.03);
       const y = 1.72 + random.range(-0.15, 0.15);
-      return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(x - side * 0.08, y - 0.58) };
+      return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(this.style.wall - 0.06, y - 0.6) };
     }
     const thing = random.pick(this.style.things[data.kind] ?? THINGS[data.kind]);
     const top = random.chance(0.6) ? SHELF_TOPS[1] : SHELF_TOPS[2];
@@ -240,7 +237,7 @@ export class Tunnel {
       position: new THREE.Vector3(x, top + 0.12, z),
       // Turned a little towards whoever is coming.
       matrix: poseMatrix(x, top + 0.004, z, { turn: facing + side * (0.5 + (thing.turn ?? 0)), size: thing.scale }),
-      ...tagAt(side * (SHELF_X - 0.31), top - 0.1),
+      ...tagAt(SHELF_X - SHELF_DEEP / 2, top - 0.1),
     };
   }
 
@@ -299,7 +296,7 @@ export class Tunnel {
   /** The card on the arch of a hall. */
   dateAt(hall: number): THREE.Vector3 {
     const { dateSide, entranceDepth } = this.style;
-    return new THREE.Vector3(dateSide * 2.42, 2.74, -hall * HALL_LENGTH + entranceDepth + CLEAR_OF_ENTRANCE);
+    return new THREE.Vector3(dateSide * 2.2, 2.74, -hall * HALL_LENGTH + entranceDepth + CLEAR_OF_ENTRANCE);
   }
   /** Every hole to the outside, for whatever shines in. */
   get openings(): Opening[] {
@@ -388,9 +385,9 @@ export class Tunnel {
     const far = halls.filter((hall) => !isInLamplight(hall));
     for (const hall of [...halls.filter(isInLamplight), ...far]) {
       if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
-      for (const [i, { part, matrix, color, extra }] of this.build(hall).placed.entries()) {
+      for (const [i, { part, matrix, color, extra, isOnlyInk }] of this.build(hall).placed.entries()) {
         const crowd = this.crowds.get(part);
-        if (crowd) crowd.add(at(matrix, part, hall, PLACES.built + i), color, extra);
+        if (crowd) crowd.add(at(matrix, isOnlyInk ? "ink" : part, hall, PLACES.built + i), color, extra);
         else void this.load(part);
       }
       for (const [i, record] of hall.records.entries()) {
@@ -493,14 +490,14 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.fillStyle = INK;
   context.textAlign = "left";
   context.textBaseline = "middle";
-  context.font = `400 41px ${FONTS.hand}`;
-  context.fillText(tagLabel(data.label), 14, 40, width - 28);
+  context.font = `400 57px ${FONTS.hand}`;
+  context.fillText(tagLabel(data.label), 14, 43, width - 28);
   context.fillStyle = "#8a5a3c";
   context.font = `400 30px ${FONTS.hand}`;
-  context.fillText(TAG_WORDS[data.kind], 14, 83, width - 28 - (data.kind === "envelope" ? 0 : 84));
+  context.fillText(TAG_WORDS[data.kind], 14, 89, width - 28 - (data.kind === "envelope" ? 0 : 84));
   // Everything on these shelves happened, except the envelopes from Ines, who we made up.
   if (data.kind === "envelope") return;
-  context.translate(width - 48, 78);
+  context.translate(width - 48, 87);
   context.rotate(-0.12);
   context.strokeStyle = context.fillStyle = "#2f7d4f";
   context.lineWidth = 4;
@@ -509,7 +506,7 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.fillText("REAL", 0, 1);
 }
 const CARD_PAPER = ["#fff3cf", "#ffe0dc", "#dff0ff", "#e3f3d3"] as const;
-const DAY = { size: 88, least: 60 };
+const DAY = { size: 118, least: 72 };
 /** On the entrance, beside its year: the day, and for a real box the time, its number and whatever its maker wrote in the margin. */
 function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, number, graffiti, fullness }, index }: Hall, width: number, height: number): void {
   context.fillStyle = CARD_PAPER[index % CARD_PAPER.length]!;
@@ -532,8 +529,8 @@ function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, numb
     return;
   }
   line(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }), 68, DAY.size, "#31508a");
-  line(`${date.toISOString().slice(11, 16)}   box ${number.toLocaleString("en-GB")}`, 134, 42, INK);
-  line(graffiti ? `"${graffiti}"` : `${Math.round(fullness * 100)}% full`, 187, 42, "#c4473a");
+  line(`${date.toISOString().slice(11, 16)}   box ${number.toLocaleString("en-GB")}`, 144, 42, INK);
+  line(graffiti ? `"${graffiti}"` : `${Math.round(fullness * 100)}% full`, 194, 42, "#c4473a");
 }
 
 /** Drawn once, however many rides have them. */
@@ -550,15 +547,15 @@ function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
   context.lineWidth = 4;
   if (kind === "envelope") {
     context.fillStyle = "#f2bd3c";
-    context.fillRect(400, 26, 82, 98);
+    context.fillRect(380, 22, 108, 112);
     context.fillStyle = "#7a5200";
-    context.font = `400 48px ${FONTS.hand}`;
-    context.fillText("140", 408, 92);
+    context.font = `400 72px ${FONTS.hand}`;
+    context.fillText("140", 386, 102, 96);
     context.fillStyle = INK;
-    context.font = `400 62px ${FONTS.hand}`;
-    context.fillText("LUCÍA", 140, 210);
-    context.font = `400 34px ${FONTS.hand}`;
-    context.fillText("from Ines", 30, 56);
+    context.font = `400 144px ${FONTS.hand}`;
+    context.fillText("LUCÍA", 60, 286, 400);
+    context.font = `400 66px ${FONTS.hand}`;
+    context.fillText("from Ines", 28, 84, 330);
   } else {
     context.beginPath();
     context.moveTo(0, 0);

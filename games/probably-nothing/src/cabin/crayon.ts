@@ -255,7 +255,7 @@ const DRAWINGS: Partial<Record<PageId, (draw: Crayon) => void>> = {
     draw.write("shh", 412, 690, 60, "blue", -0.08);
   },
   head: (draw) => {
-    draw.box(196, 200, 210, 190, "tan").face(300, 280, 130, 0.25).fill([[196, 196], [406, 196], [396, 164], [210, 164]], "blue").line([[180, 200], [430, 200]], "blue", 14);
+    draw.box(196, 200, 210, 190, "grey").face(300, 280, 130, 0.25).fill([[196, 196], [406, 196], [396, 164], [210, 164]], "blue").line([[180, 200], [430, 200]], "blue", 14);
     draw.box(30, 392, 540, 210, "brown").write("NEXT", 170, 520, 74, "white");
     draw.box(330, 440, 200, 140, "yellow").write("ANSWERS", 430, 524, 44, "red");
     for (const [x, turn] of [[354, -0.2], [420, 0.06], [488, 0.22]] as const) draw.box(x - 26, 392, 52, 60, "sky").write("yes", x, 432, 26, "black", turn);

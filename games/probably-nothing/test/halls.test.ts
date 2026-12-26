@@ -2,9 +2,9 @@ import { Vector3 } from "three";
 import { describe, expect, test } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
-import { bayZ, HallPlan, type HallSite } from "../src/world/hall-plan.ts";
+import { bayZ, HallPlan, type HallSite, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
 import { STYLES, type StyleId } from "../src/world/looks.ts";
-import { RULER_THICK, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
+import { RULER_THICK, SHELF_DEEP, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
 
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
 function build(styleId: StyleId, index: number, more: Partial<HallSite> = {}): HallPlan {
@@ -74,4 +74,15 @@ describe.each(styles)("%s", (style) => {
 test("the bank's walls are dark, so the sun has a way into every hall of it, and not behind a counter", () => {
   const dark = Array.from({ length: 40 }, (_, index) => build("bank", index, { taken: [{ side: -1, bay: 2 }, { side: 1, bay: 2 }] })).filter(({ openings, site }) => !openings.some(({ side, z }) => side === 0 || (side === site.sunny && Math.abs(z + site.index * HALL_LENGTH + bayZ(2)) > 1)));
   expect(dark.map(({ site }) => site.index)).toEqual([]);
+});
+
+test("no word on a tag is inside of its shelf, or under the bulb beside it", () => {
+  const front = SHELF_X - SHELF_DEEP / 2;
+  const wrong = ([-1, 1] as const).flatMap((side) => [-0.06, 0, 0.06].flatMap((lean) => {
+    const { tag, bulb } = tagBefore(front, side, 1, 0, lean);
+    const deepest = Math.max(...[-1, 1].flatMap((right) => [-1, 1].map((up) => side * new Vector3((right * TAG.width) / 2, (up * TAG.height) / 2, 0).applyMatrix4(tag).x)));
+    const { y } = new Vector3().setFromMatrixPosition(bulb).applyMatrix4(tag.clone().invert());
+    return deepest < front && y - TAG.bulb > TAG.height / 2 - 0.02 ? [] : [{ side, lean, deepest, y }];
+  }));
+  expect(wrong).toEqual([]);
 });

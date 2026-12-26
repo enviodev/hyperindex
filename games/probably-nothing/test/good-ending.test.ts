@@ -7,6 +7,7 @@ import { FRIENDS } from "../src/ride/den-people.ts";
 import { GiantVisit } from "../src/ride/good-ending/giant-visit.ts";
 import { ASKS_AT, GONE_AT, momentAt, STANDS_AT } from "../src/ride/good-ending/visit-film.ts";
 import type { Ride } from "../src/ride/ride.ts";
+import { HALF_WIDTH } from "../src/world/surfaces.ts";
 import { MORNING } from "../src/story/script.ts";
 import { paperOnly } from "./paper-only.ts";
 
@@ -20,8 +21,8 @@ const every = (from: number, to: number, step = 0.05) => Array.from({ length: Ma
 
 test("nothing in the picture jumps, the finger waits, no box goes through the next, and the row stands in the end", () => {
   const numbers = (now: number) => {
-    const { near, shade, lid, holds, fingers, head, aside, crooked, lampsUp, leans } = momentAt(now);
-    return [near, shade, lid, holds, ...fingers, head, aside, crooked * 5, lampsUp, leans(0) / 26, leans(8) / 26];
+    const { near, shade, lid, holds, fingers, head, aside, leansIn, stoops, crooked, lampsUp, leans } = momentAt(now);
+    return [near, shade, lid, holds, ...fingers, head, aside, leansIn, stoops, crooked * 5, lampsUp, leans(0) / 26, leans(8) / 26];
   };
   const jumps = every(-1, GONE_AT).filter((now) => numbers(now).some((value, i) => Math.abs(value - numbers(now - 0.05)[i]!) > 0.12));
   const through = every(ASKS_AT, STANDS_AT).filter((now) => every(0, 7, 1).some((along) => momentAt(now).leans(along) - momentAt(now).leans(along + 1) < -26));
@@ -50,9 +51,12 @@ interface Player {
   /** Seconds at which they pull the lever. */
   levers?: readonly number[];
   reducedMotion?: boolean;
+  isUpright?: boolean;
+  /** After every frame. */
+  frame?(now: number, scene: THREE.Scene): void;
 }
 /** What somebody hears and does, until it has gone. */
-async function played({ shinesAfter = Infinity, levers = [], reducedMotion = false }: Player) {
+async function played({ shinesAfter = Infinity, levers = [], reducedMotion = false, isUpright = false, frame }: Player) {
   const row = new NextBox(silent as MachineSounds, await NextBox.make());
   row.group.position.set(1.9, 0, -20);
   const visit = await GiantVisit.load();
@@ -63,7 +67,7 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
   const [body, duck] = [new THREE.Group(), new THREE.Group()];
   const perch = new THREE.Object3D();
   const ride = {
-    scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, 16 / 9), duck: { object: duck },
+    scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, isUpright ? 9 / 19 : 16 / 9), duck: { object: duck },
     cart: { lights: () => (aim.x ? 1 : 0), wagon: { body, anchors: { perch }, gm9: { group: new THREE.Group() } } },
     services: { audio, talk: { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) }, input: { aim }, gfx: { reducedMotion, fadeTo: async () => {} } },
   } as unknown as Ride;
@@ -81,6 +85,7 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
     if (waited >= shinesAfter) aim.x = 0.5;
     visit.update(ride, DT);
     row.update(DT);
+    frame?.(visit.now, ride.scene);
     [duckLow, duckHigh] = [Math.min(duckLow, duck.position.y), Math.max(duckHigh, duck.position.y)];
     mostLean = Math.max(mostLean, ...boxes());
   }
@@ -104,4 +109,24 @@ test("it pushes the row, which stays up, and adds a box: with a lamp on the row,
     twice: { said: [], steps: 1, seconds: 6, ...ends, leant: 0, duckBobs: 8 },
     still: { said: [nothing], steps: 3, seconds: 20, ...ends, duckBobs: 0 },
   });
+}, 120_000);
+
+/** At the end of the hall, up to a metre under its top: it leans over that, and its own chin hides where it lies on it. */
+const WALL = new THREE.Box3(new THREE.Vector3(-HALF_WIDTH, 0, -25.2), new THREE.Vector3(HALF_WIDTH, 3.55, -24.8));
+test.each([["wide", false], ["upright", true]] as const)("its head comes and goes behind the wall, and never through it, in a picture that is %s", async (_, isUpright) => {
+  const through = new Set<number>();
+  const at = new THREE.Vector3();
+  await played({
+    shinesAfter: 0.5, isUpright,
+    frame(now, scene) {
+      scene.updateMatrixWorld();
+      scene.traverseVisible((part) => {
+        // Its hands may come in, and they are of other bark.
+        if (!(part instanceof THREE.Mesh) || !part.userData["unbent"]) return;
+        const corners = part.geometry.getAttribute("position");
+        for (let i = 0; i < corners.count; i++) if (WALL.containsPoint(at.fromBufferAttribute(corners, i).applyMatrix4(part.matrixWorld))) return void through.add(Math.round(now * 10) / 10);
+      });
+    },
+  });
+  expect([...through]).toEqual([]);
 }, 120_000);

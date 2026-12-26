@@ -28,7 +28,7 @@ const FACING = -Math.PI / 2;
 const slate = (text: string, size: number, ink = "#f7f1dc"): Notice => ({ lines: [{ text, size }], width: 0.27, height: 0.155, paper: "#2c4a44", ink, frame: "#b98350" });
 const SUM = slate("2+2=4", 82);
 const FISH = slate("FISH", 96, "#ffd34d");
-const SIGN: Notice = { lines: [{ text: "WE CHECK EACH OTHER'S SUMS", size: 74 }], width: 1.12, height: 0.17, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" };
+const SIGN: Notice = { lines: [{ text: "WE CHECK EACH OTHER'S SUMS", size: 84 }], width: 1.12, height: 0.17, paper: "#fff4d8", ink: "#31508a", frame: "#c93c2c" };
 const PRICE: Notice = { lines: [{ text: "SAME ONE,", size: 64 }, { text: "CHEAPER", size: 78 }], width: 0.38, height: 0.19, paper: "#efb52f", ink: "#3a2f28" };
 const FISH_SIGN: Notice = { ...SIGN, lines: [{ text: "FISH", size: 150 }] };
 const FISH_PRICE: Notice = { ...PRICE, lines: [{ text: "FISH", size: 150 }] };

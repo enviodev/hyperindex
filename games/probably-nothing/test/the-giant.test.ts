@@ -12,7 +12,7 @@ beforeEach(paperOnly);
 afterEach(() => (line.off(), vi.unstubAllGlobals()));
 
 const HAND = ["flat", "open", "pinches", "hooks", "scoops", "fist", "pushes"] as const;
-const POSES: { [Part in keyof GiantPoses]: readonly GiantPoses[Part][] } = { foot: ["stands", "toesUp"], rightHand: HAND, leftHand: HAND, rightHandInRoom: HAND, leftHandInRoom: [...HAND, "noThumb", "drawnThumb"], figure: ["over", "low"] };
+const POSES: { [Part in keyof GiantPoses]: readonly GiantPoses[Part][] } = { foot: ["stands", "toesUp"], rightHand: HAND, leftHand: HAND, rightHandInRoom: HAND, leftHandInRoom: [...HAND, "noThumb", "drawnThumb"], figure: ["over", "low", "stoops"] };
 const PARTS = Object.keys(THE_GIANT) as (keyof GiantPoses)[];
 const made = async (part: keyof GiantPoses) => (await THE_GIANT[part]()) as PosedModel<string>;
 
@@ -37,8 +37,9 @@ test("every part is as large as the rest of the body in each of its poses", asyn
   }
   expect(reaches).toMatchInlineSnapshot(`
     {
-      "figure low": "x -6.8 to 6.9, y 0.0 to 6.1, z -3.7 to 4.2",
-      "figure over": "x -6.8 to 6.9, y 0.0 to 7.3, z -3.7 to 3.3",
+      "figure low": "x -6.8 to 6.9, y 0.0 to 6.8, z -3.7 to 4.7",
+      "figure over": "x -6.8 to 6.9, y 0.0 to 6.8, z -3.7 to 4.7",
+      "figure stoops": "x -6.8 to 6.9, y 0.0 to 4.8, z -3.7 to 4.9",
       "foot stands": "x -1.6 to 1.7, y -0.1 to 3.0, z -1.6 to 5.6",
       "foot toesUp": "x -1.6 to 1.7, y -0.1 to 3.0, z -1.6 to 5.5",
       "leftHand fist": "x -1.9 to 1.8, y -2.4 to 0.9, z 0.0 to 2.8",

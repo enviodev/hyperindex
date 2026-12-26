@@ -522,6 +522,7 @@ function book(): THREE.BufferGeometry {
 }
 /** How thick a shelf is. The tops of the shelves are where they are, whatever this says. */
 export const SHELF_THICK = 0.1;
+export const SHELF_DEEP = 0.52;
 /** How far a board that has had enough hangs down, so many metres beside its middle. */
 export const shelfSag = (along: number): number => 0.09 * (1 - (along / 0.75) ** 2);
 export const RULER_THICK = 0.07;
@@ -773,9 +774,9 @@ const PARTS = {
   board: shell("matt", () => new THREE.BoxGeometry(0.04, 1, 1, 1, 1, 4)),
   // Wood
   track: flat("wood", trackPiece),
-  shelf: shaded("wood", () => roundedBox(1.5, SHELF_THICK, 0.52, 0.04)),
+  shelf: shaded("wood", () => roundedBox(1.5, SHELF_THICK, SHELF_DEEP, 0.04)),
   saggingShelf: shaded("wood", () => {
-    const board = bendable(roundedBox(1.5, SHELF_THICK, 0.52, 0.04), 0.3);
+    const board = bendable(roundedBox(1.5, SHELF_THICK, SHELF_DEEP, 0.04), 0.3);
     const position = board.getAttribute("position");
     for (let i = 0; i < position.count; i++) position.setY(i, position.getY(i) - shelfSag(position.getX(i)));
     board.computeVertexNormals();
@@ -901,13 +902,15 @@ export async function loadPart(id: PartId): Promise<LoadedPart> {
   if (!geometry) shapes.set(id, (geometry = shape()));
   return { parts: [{ geometry, material: (await toyMaterial(material)) as THREE.MeshStandardMaterial }], shadow, extra: EXTRAS[material] ?? 0 };
 }
+const remadeModels = new Map<string, THREE.BufferGeometry>();
 /** One of the models, made of something else. */
 export async function loadToyModel(id: ModelId, material?: MaterialId, only?: (material: string) => boolean): Promise<LoadedPart> {
   const model = await loadModel(id, only);
   if (!material) return { parts: model.parts, shadow: true, extra: 0 };
   const made = (await toyMaterial(material)) as THREE.MeshStandardMaterial;
-  const [first] = model.parts;
-  const geometry = metreUv(first!.geometry, Math.max(model.size.y, 0.1) * 1.6);
+  const name = `${id} of ${material}`;
+  let geometry = remadeModels.get(name);
+  if (!geometry) remadeModels.set(name, (geometry = metreUv(model.parts[0]!.geometry, Math.max(model.size.y, 0.1) * 1.6)));
   return { parts: [{ geometry, material: made }], shadow: true, extra: 0 };
 }
 /** One of something, for a place that has no crowds of it. */

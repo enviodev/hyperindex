@@ -8,6 +8,8 @@ import type { Sign } from "./look-probe.ts";
 const { words } = LOOK_LIMITS;
 /** Shares of the picture where the pointer is, and so the way that the head turns. */
 const LOOKS = [0.5, 0.03, 0.97];
+/** Halls before a sign from which it gets another look, and the seconds of it: a scene begins when somebody comes, and a tray takes a while to come down. */
+const SECOND_LOOK = { from: [1, 0.7, 0.4], seconds: 7 };
 /** Words that are a pattern, as on a tape. */
 const PATTERN = /^(.{4,}?)( \1){2}/;
 /** Seen well is all of it, uncovered and large. The better of two views of a sign is the one with more of that. */
@@ -52,8 +54,24 @@ for (const ride of LOOKED_AT) {
       }
       if (game.hand === "touch" && look !== 0.5) await game.up();
     }
-    const unread = [...best.values()].filter(({ sign }) => sign.outside > 0 || sign.covered > words.covered || sign.largest * sign.leans < least);
-    for (const { sign, from, look } of unread) {
+    const isUnread = (sign: Sign) => sign.outside > 0 || sign.covered > words.covered || sign.largest * sign.leans < least;
+    const isReadLater = async (text: string, hall: number): Promise<boolean> => {
+      if (game.hand === "mouse") await game.move({ x: width / 2, y: height * 0.45 });
+      for (const before of SECOND_LOOK.from) {
+        await goToHall(game, Math.max(0, hall - before));
+        await game.page.evaluate(() => window.wholeLooks!.hold(true));
+        let isRead = false;
+        for (let second = 0; second < SECOND_LOOK.seconds && !isRead; second++) {
+          await game.step(1);
+          isRead = (await signsNow()).some((sign) => sign.text === text && !isUnread(sign));
+        }
+        await game.page.evaluate(() => window.wholeLooks!.hold(false));
+        if (isRead) return true;
+      }
+      return false;
+    };
+    for (const { sign, from, look } of [...best.values()].filter(({ sign }) => isUnread(sign))) {
+      if (await isReadLater(sign.text, -sign.at[2] / 13)) continue;
       const why = sign.largest * sign.leans < least ? `its largest letters are ${(sign.largest * sign.leans).toFixed(1)} pixels high, and need ${least}` : sign.outside > 0 ? `${Math.round(sign.outside * 100)}% of it is outside of the picture` : `${Math.round(sign.covered * 100)}% of it is behind "${sign.by}"`;
       game.log(`unread: ${JSON.stringify({ ...sign, from, look })}`);
       const hall = -sign.at[2] / 13;

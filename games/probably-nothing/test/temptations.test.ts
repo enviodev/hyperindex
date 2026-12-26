@@ -46,7 +46,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
     daylight: { setOpenings() {}, shade: 0, sunSide: null, forestAllRound: () => new ForestAllRound({ ...daylightUniforms }, false) }, told: { add: (offer: RideLines) => offers.push(offer) },
     tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { group: new THREE.Group(), body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
-    onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
+    endIsHidden: false, hideEndOfLine: () => void (ride.endIsHidden = true), onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
   };
   ride.scene.add(lamp);
   const temptation = (await loadTemptation(look, ride as unknown as Ride))!;
@@ -97,7 +97,8 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   note(false);
   await roll(FALL_SECONDS);
   note(await go());
-  expect({ states, said, stands }).toEqual({
+  expect({ states, said, stands, endIsHidden: ride.endIsHidden }).toEqual({
+    endIsHidden: true,
     states: [
       { did: true, falling: [], down: [] },
       { did: false, falling: [], down: [] },

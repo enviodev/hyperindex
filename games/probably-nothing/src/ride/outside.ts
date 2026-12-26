@@ -59,7 +59,7 @@ const BRIGHT = { lamp: [0.5, 4.4], glow: [0, 0.12] } as const;
 /** What the sun adds once nobody stands before it. */
 const SUN = 1.7;
 /** How far the lid opens, and where the sun stands then, in degrees to the right of straight ahead: behind whoever looks over the wall. */
-const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 12 } as const;
+const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 4 } as const;
 /** Seconds: how long the board turns up, and has the picture to itself, until the next card is hung up, and with less talk when somebody comes back. */
 const QUIET = { turns: 1.4, board: 6, card: 0.7, visit: 14 } as const;
 /** Something to say about a thing, for whoever holds the lamp on it this long. */

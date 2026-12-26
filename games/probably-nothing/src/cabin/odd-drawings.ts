@@ -27,9 +27,9 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
     draw.shape([[60, 128], [28, 92], [116, 96], [130, 128]], "tan").shape([[240, 128], [272, 92], [184, 96], [170, 128]], "tan").box(60, 128, 180, 128, "tan").write("hello", 150, 212, 74, "blue", -0.05);
   },
   jpegs: (draw) => {
-    draw.ball(150, 104, 44, "tan").dot(134, 98, 5).dot(166, 98, 5).line([[134, 118], [150, 126], [166, 118]], "red", 7).shape([[112, 152], [188, 152], [204, 254], [96, 254]], "blue");
-    // One hand gives, and the other one of the same person takes.
-    draw.line([[112, 166], [58, 190], [54, 236]], "black", 10).line([[188, 166], [242, 190], [246, 236]], "black", 10).ball(54, 250, 24, "yellow", 1, "orange").ball(246, 250, 24, "yellow", 1, "orange").line([[74, 272], [150, 288], [226, 272]], "red", 8).line([[226, 272], [206, 264]], "red", 8).line([[226, 272], [212, 288]], "red", 8);
+    // The coin that goes out in front comes back to the same duck.
+    draw.duck(164, 150, 74).ball(48, 222, 26, "yellow", 1, "orange").ball(252, 222, 26, "yellow", 1, "orange");
+    draw.line([[60, 256], [150, 284], [234, 260]], "red", 9).line([[234, 260], [210, 254]], "red", 9).line([[234, 260], [218, 280]], "red", 9);
   },
   peg: (draw) => {
     draw.line([[150, 60], [150, 268]], "brown", 18).shape([[44, 62], [214, 62], [256, 94], [214, 126], [44, 126]], "yellow").write("DUBAI", 134, 114, 56, "red");

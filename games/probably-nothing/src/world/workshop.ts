@@ -191,6 +191,8 @@ export function glassMaterial(): THREE.MeshStandardMaterial {
   return glass;
 }
 
+/** By what is drawn of each, for `scrap`. */
+const labels = new WeakMap<THREE.Object3D, Label>();
 /** Lettering on paper, card or tin, that faces +z. Sizes are in thousandths of a metre. `glow` keeps it readable in the dark. */
 export class Label {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
@@ -205,6 +207,7 @@ export class Label {
     readable(material);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
     this.mesh.receiveShadow = true;
+    labels.set(this.mesh, this);
   }
   private draw(lines: TextLine[]): THREE.Texture {
     const scale = Math.min(2600, 1024 / Math.max(this.width, this.height));
@@ -222,9 +225,11 @@ export class Label {
   }
 }
 
-/** Frees the shapes a thing was made of. Its materials belong to everybody. So do the shapes of a model, but those come back by themselves when they are next drawn. */
+/** Frees the shapes a thing was made of, and its labels. Its materials belong to everybody. So do the shapes of a model, but those come back by themselves when they are next drawn. */
 export function scrap(root: THREE.Object3D): void {
   root.traverse((node) => {
+    const label = labels.get(node);
+    if (label) return label.dispose();
     if (node instanceof THREE.Mesh || node instanceof THREE.Line || node instanceof THREE.Points) node.geometry.dispose();
     if (node instanceof THREE.SkinnedMesh) node.skeleton.dispose();
   });

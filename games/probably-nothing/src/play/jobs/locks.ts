@@ -269,7 +269,7 @@ async function emptyChair(): Promise<THREE.Group> {
   // A cobweb, from the arm to the back.
   for (let i = 1; i < 5; i++) bench.add("matt", cord([[0.34 - i * 0.075, 0.79, -0.23], [0.3 - i * 0.05, 0.8 + i * 0.05, -0.16], [0.34, 0.79 + i * 0.08, -0.23 + 0.005 * i]], 0.003, 10), "#efe9dc");
   const chair = await bench.glue();
-  const label = new Label([{ text: "WHOEVER'S", size: 92, font: FONTS.hand, weight: 400 }, { text: "IN CHARGE", size: 92, font: FONTS.hand, weight: 400 }], 0.56, 0.26, { background: "#fbf0d4", ink: "#33271d" }, 0.2);
+  const label = new Label([{ text: "WHOEVER'S", size: 114, font: FONTS.hand, weight: 400 }, { text: "IN CHARGE", size: 114, font: FONTS.hand, weight: 400 }], 0.66, 0.3, { background: "#fbf0d4", ink: "#33271d" }, 0.2);
   label.mesh.position.set(0, 1.16, -0.235);
   label.mesh.rotation.z = -0.04;
   return chair.add(label.mesh);

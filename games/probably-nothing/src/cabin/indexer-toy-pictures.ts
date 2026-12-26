@@ -1,6 +1,6 @@
 import type { ToyPicture } from "../../shared/indexer-toy.ts";
 import type { Measure } from "../../shared/types.ts";
-import { arrow, cat, drops, face, house, person } from "../collapse/drawn-things.ts";
+import { arrow, cat, drops, duck, face, house } from "../collapse/drawn-things.ts";
 import { Sheet, type Color, type Point } from "../collapse/wax.ts";
 
 /** The paper on a block or a sieve, in the units it is drawn in: a picture, and a word under it. */
@@ -13,9 +13,9 @@ const coin = (sheet: Sheet, x: number, y: number, size: number, says = "$", colo
   sheet.ball(x, y, size, size, color, { press: 0.9, width: 8 });
   if (says) sheet.write(says, x, y + size * 0.42, size * 1.25, "black", { align: "center" });
 };
+/** A doll's: a sleeve, and a ball of wood at the end of it. */
 const hand = (sheet: Sheet, x: number, y: number, way: 1 | -1) => {
-  sheet.line([[x - way * 62, y + 14], [x - way * 30, y + 6], [x, y]], "peach", 26, 0.95).line([[x - way * 62, y + 28], [x - way * 26, y + 20], [x + way * 8, y + 12]], "black", 6);
-  for (const dy of [-10, 0, 11]) sheet.line([[x - way * 4, y + dy], [x + way * 20, y + dy - 2]], "peach", 11, 0.95);
+  sheet.line([[x - way * 66, y + 22], [x - way * 14, y + 6]], "blue", 30, 0.95).ball(x, y + 4, 22, 21, "tan", { press: 0.9, width: 7 });
 };
 const key = (sheet: Sheet, x: number, y: number, size: number, color: Color = "yellow", tilt = 0) => {
   const at = (dx: number, dy: number): Point => [x + (dx * Math.cos(tilt) - dy * Math.sin(tilt)) * size, y + (dx * Math.sin(tilt) + dy * Math.cos(tilt)) * size];
@@ -58,7 +58,7 @@ const stall = (sheet: Sheet, color: Color) => {
 
 const PICTURES: Record<ToyPicture, Draw> = {
   club: (sheet) => {
-    for (const [x, color, skin] of [[74, "red", "brown"], [258, "blue", "peach"], [166, "green", "tan"]] as const) person(sheet, x, 214, 190, { top: color, skin, arms: [[-0.24, -0.3], [0.24, -0.3]] });
+    for (const [x, y, size] of [[84, 128, 62], [250, 124, 62], [166, 168, 70]] as const) duck(sheet, x, y, size);
     coin(sheet, 120, 30, 23, "");
     coin(sheet, 212, 26, 23, "");
   },
@@ -277,10 +277,7 @@ const JARS: Record<Measure["kind"], Draw> = {
     for (const [i, color] of (["red", "blue", "green", "orange", "purple"] as const).entries()) sheet.line(i === 4 ? [[62, 70], [268, 22]] : [[90 + i * 48, 14], [88 + i * 48, 76]], color, 14, 1);
   },
   unique: (sheet) => {
-    for (const [i, skin] of (["peach", "brown", "tan"] as const).entries()) {
-      sheet.ball(70 + i * 94, 46, 36, 36, skin, { press: 0.85 });
-      face(sheet, 70 + i * 94, 42, 30, (["pleased", "smug", "oh"] as const)[i]!);
-    }
+    for (const [i, color] of (["orange", "grey", "purple"] as const).entries()) cat(sheet, 68 + i * 97, 52, 72, color, { body: false, mood: (["pleased", "smug", "oh"] as const)[i]! });
   },
   sum: (sheet) => {
     for (const [i, x] of [50, 126, 126, 202, 202, 202].entries()) coin(sheet, x, 58 - [0, 0, 17, 0, 17, 34][i]!, 21, "");

@@ -115,8 +115,8 @@ function drawFold(isInside: boolean): THREE.CanvasTexture {
     c.fillText(text, 256, y);
   };
   if (isInside) {
-    write("...and I get", 120, 84);
-    write("all your hats", 210, 84);
+    write("...and I get", 120, 92);
+    write("all your hats", 214, 92);
     c.strokeStyle = "#6a5a86";
     c.lineWidth = 16;
     c.lineJoin = c.lineCap = "round";
@@ -133,7 +133,7 @@ function drawFold(isInside: boolean): THREE.CanvasTexture {
     }
     return canvasTexture(canvas);
   }
-  write("STAMP HERE", 98, 88);
+  write("STAMP HERE", 98, 94);
   c.strokeStyle = "#c93c2c";
   c.lineWidth = 12;
   c.setLineDash([34, 24]);

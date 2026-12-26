@@ -61,6 +61,8 @@ export interface Hit {
   beyond?: number;
   /** Seconds that the pieces hang there, just after they have jumped. Whoever has hit them goes on. */
   stop?: number;
+  /** Seconds after which all that is thrown lies still: less than usual where there are many small things, or the air is full of them. */
+  settles?: number;
   slow?: { share: number; seconds: number };
   /** 0 to 1: how far the view goes down and back, once. */
   dip?: number;
@@ -94,15 +96,13 @@ export interface SmashEntry {
   pictures: readonly [sign: number, arrival: number, after: number, last: number];
   /** Metres from the rails down to the floor of the room, for whatever has further to fall. */
   above?: number;
-  /** What is thrown may knock into other things, once that is switched on: see `tumble.ts`. */
-  tumbles?: true;
   over: number;
 }
 
 /** Metres ahead: far enough off for all of it to be in the picture, if somebody looks up. */
 const STANDS = 92;
 /** It is there from the moment that the halls come down, `x` metres beside the line, and doesn't move. */
-const watches = (from: number, x: number): readonly Move<"figure">[] => [{ at: from, to: { x, y: CHIN_AT, z: STANDS }, ease: "even", pose: "low" }];
+const watches = (from: number, x: number, z = STANDS): readonly Move<"figure">[] => [{ at: from, to: { x, y: CHIN_AT, z }, ease: "even", pose: "low" }];
 /** The tin keeps its own fall, and what stays up has a scene of its own. */
 export type SmashId = Exclude<CardId, "tin" | "stayed-up">;
 /** Where it ends up: in the middle between its toes and its ankle there would be room for a hall. */
@@ -238,11 +238,11 @@ const DOORMAN: SmashEntry = {
   begins: 3.8,
   beginsAgain: 3.6,
   shade: { from: 3.8 },
-  sunSide: -20,
+  sunSide: 22,
   moves: {
     pigeon: PIGEON_WALKS,
-    // It has put a hat on somebody. From up there it looks how it suits them.
-    figure: watches(PIGEON.drops, -12),
+    // It has put a hat on somebody, and bends down to see how it suits them. The pigeon would hide it if it stood ahead.
+    figure: watches(PIGEON.walksOn, 14, 62),
     rightHand: [
       ...holdingPigeon(PIGEON_WALKS.filter(({ at }) => at < PIGEON.capOn)).filter(({ at }) => at < PIGEON.letGo),
       ...holdingPigeon([{ at: PIGEON.letGo - 0.25, to: LOOKED_AT, ease: "drift" }]),
@@ -253,7 +253,8 @@ const DOORMAN: SmashEntry = {
       reachesFor(PIGEON.walksOn - 0.15, { ...ON_ITS_HEAD, y: ON_ITS_HEAD.y + 0.33, z: ON_ITS_HEAD.z - 0.4 }, "quick", "pinches"),
       reachesFor(PIGEON.walksOn, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z - 0.7 }, "heavy", "pinches"),
       reachesFor(PIGEON.walksOn + 0.3, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z + 0.6, y: 4.2 }, "drift", "open"),
-      reachesFor(PIGEON.drops, { x: 0.5, y: 26, z: 26 }, "heavy", "open"),
+      // Also out of an upright picture: whoever stands there now has two arms already.
+      reachesFor(PIGEON.drops, { x: 0.5, y: 44, z: 22 }, "heavy", "open"),
     ],
   },
   hits: [
@@ -277,7 +278,7 @@ const DOORMAN: SmashEntry = {
   looks: [
     { at: 3.8, to: [0.1, 1.8, 8] },
     { at: 5.9, to: [0.2, 1.8, 5] },
-    { at: PIGEON.walksOn, to: [0, 1.7, 5] },
+    { at: PIGEON.walksOn, to: [0.5, 2.6, 5], upright: [0.9, 2.6, 5] },
   ],
   pictures: [5, 7, 9.85, 10.95],
   above: 16,
@@ -288,16 +289,22 @@ const DOORMAN: SmashEntry = {
 export const PAPER_AT = 0.7;
 export interface Stroke {
   y: number;
+  /** Metres to either side that it leaves clean. */
+  half: number;
   from: number;
   to: number;
   starts: number;
   ends: number;
 }
-/** One after the other, there and back. An upright picture is narrow and has more of them. */
+/** Seconds of each stroke. A dark hand goes over white paper with every one of them: more of them in the time would be flashes. */
+const STROKES_LAST = [{ starts: 0.7, ends: 1.55 }, { starts: 1.72, ends: 2.6 }, { starts: 2.77, ends: 3.7 }];
+/** One after the other, there and back. An upright picture is narrow and high, and has broader ones. */
 export const STROKES: { readonly wide: readonly Stroke[]; readonly tall: readonly Stroke[] } = {
-  wide: [{ y: 1.86, from: 1.3, to: -1.45, starts: 0.7, ends: 1.55 }, { y: 1.33, from: -1.45, to: 1.4, starts: 1.72, ends: 2.6 }, { y: 0.8, from: 1.4, to: -1.45, starts: 2.77, ends: 3.7 }],
-  tall: [2.6, 2.09, 1.58, 1.07, 0.56, 0.05].map((y, i) => ({ y, from: i % 2 ? -0.85 : 0.85, to: i % 2 ? 0.85 : -0.85, starts: 0.7 + i * 0.52, ends: 1.1 + i * 0.52 })),
+  wide: [{ half: 0.285, y: 1.86, from: 1.3, to: -1.45 }, { half: 0.285, y: 1.33, from: -1.45, to: 1.4 }, { half: 0.285, y: 0.8, from: 1.4, to: -1.45 }].map((stroke, i) => ({ ...stroke, ...STROKES_LAST[i]! })),
+  tall: [{ half: 0.53, y: 2.3, from: 0.85, to: -0.85 }, { half: 0.53, y: 1.27, from: -0.85, to: 0.85 }, { half: 0.53, y: 0.24, from: 0.85, to: -0.85 }].map((stroke, i) => ({ ...stroke, ...STROKES_LAST[i]! })),
 };
+/** Metres from the middle of the rubber to its end. */
+const RUBBER_REACHES = 0.36;
 /** The other hand is laid on the paper to hold it still. Then it is in the way. */
 export const SLIP = { laid: 4.35, rubs: 5.05, seen: 5.55, lets: 6.6, draws: 7.35, drawn: 8.35, up: 9.2 } as const;
 /** Once there is only paper, nobody can tell how far off it is, and there is room before it for both hands: everything is this many times as far from the eyes. */
@@ -311,13 +318,24 @@ const THUMB_IS = { x: -0.14, y: 1.3, z: 0.6 };
 const LAID = having(LEFT_THUMB, furtherOff(THUMB_IS), reaching([-0.3, -0.95, 0.05], [0, 0.1, 1]));
 const PROUD = furtherOff({ x: 0.72, y: 1.75, z: 0.66, lean: 1.1 });
 const BEFORE_THUMB = furtherOff({ ...THUMB_IS, z: 0.44, lean: 0.75 });
+/** Seconds and places that nobody sees: out to the left, over the top, and in again from the right. Straight across the white paper, its dark hand would be a flash. */
+const ROUND_THE_PICTURE: readonly Move<"eraser">[] = [
+  { at: 3.92, to: { x: -2.7, y: 0.9, z: PAPER_AT, lean: 1.45 }, ease: "drift" },
+  { at: 4.05, to: furtherOff({ x: -2.4, y: 3.6, z: 0.66, lean: 1.1 }), ease: "drift" },
+  { at: 4.18, to: furtherOff({ x: 1.5, y: 3.6, z: 0.66, lean: 1.1 }), ease: "drift" },
+];
 const rubbing = (strokes: readonly Stroke[]): readonly Move<"eraser">[] => [
   { at: 0.3, to: { x: 1.7, y: 3, z: 0.5, lean: 0.8 }, ease: "drift" },
-  ...strokes.flatMap(({ y, from, to, starts, ends }): Move<"eraser">[] => [
-    { at: starts, to: { x: from, y, z: PAPER_AT, lean: 1.32 }, ease: "drift" },
-    { at: ends, to: { x: to, y, z: PAPER_AT, lean: 1.45 }, ease: "drift" },
-  ]),
-  { at: SLIP.laid, to: PROUD, ease: "drift" },
+  ...strokes.flatMap(({ y: middle, half, from, to, starts, ends }): Move<"eraser">[] => {
+    // At the lower edge of a stroke that is broader than it: the hand above it covers the rest.
+    const y = middle - Math.max(0, half - RUBBER_REACHES);
+    return [
+      { at: starts, to: { x: from, y, z: PAPER_AT, lean: 1.32 }, ease: "drift" },
+      { at: ends, to: { x: to, y, z: PAPER_AT, lean: 1.45 }, ease: "drift" },
+    ];
+  }),
+  ...ROUND_THE_PICTURE,
+  { at: 4.55, to: PROUD, ease: "drift" },
   // There is one more spot.
   { at: 4.65, to: PROUD, ease: "drift" },
   { at: SLIP.rubs, to: BEFORE_THUMB, ease: "drift" },
@@ -409,7 +427,7 @@ const MAGNET_MOVES: readonly Move<"magnet">[] = [
   { at: 10.2, to: { x: 0.2, y: 4.1, z: 8.6, lean: 0.03 }, ease: "drift" },
 ];
 /** Seconds: what is written about him comes down without him. */
-export const WELCOMES = { lets: 9.1, stands: 9.6 } as const;
+export const WELCOMES = { lets: 9.65, stands: 10.15 } as const;
 /** He holds on to everything, so everything goes with him. The nails too. */
 const ROBOT: SmashEntry = {
   brings: ["magnet", "rightHand"],
@@ -425,7 +443,7 @@ const ROBOT: SmashEntry = {
   hits: [
     { at: 4.2, from: [MAGNET.x, 4, MAGNET.z], puffs: 4, hole: { gap: { side: 0, x: MAGNET.x, y: 4.35, z: MAGNET.z, width: 2.6, height: 2.6 }, seconds: 0.6 } },
     { at: 5.8, from: [MAGNET.x, 2.6, MAGNET.z], dip: 0.3 },
-    { at: 8.75, from: [MAGNET.x, 0, MAGNET.z], how: "aside", spreads: 40, stop: 0.12, dip: 0.8, puffs: 8 },
+    { at: 8.75, from: [MAGNET.x, 0, MAGNET.z], how: "aside", settles: 0.75, spreads: 40, stop: 0.12, dip: 0.8, puffs: 4 },
   ],
   sounds: [
     { at: 3.7, plays: "giantStep", volume: 0.5 },
@@ -452,19 +470,19 @@ const ROBOT: SmashEntry = {
 /** Seconds: yams run off the palm to the left and to the right, it turns over, and one had been stuck to it. */
 export const ONE_MORE = { left: 5.45, right: 6.05, turns: 6.5, falls: 7.3, lands: 7.65, bursts: 8.1, tag: 9.4 } as const;
 const PALM = { x: 0, y: 3.2, z: 11, tilt: -0.42, lean: Math.PI };
-/** With its little finger over the sandwich. */
-const TURNED_OVER = { x: 1.9, y: 3.2, z: 8.4, tilt: 0.12, lean: 0 };
+/** With its little finger over the sandwich, and its fingers hanging down: seen from their tips, a hand is five stones. */
+const TURNED_OVER = { x: 1.9, y: 5.4, z: 8.8, tilt: 0.75, lean: 0 };
 /** Everybody has a million. Somebody much larger brings them one more. */
 const YAMS: SmashEntry = {
   brings: ["rightHand", "figure"],
   begins: 3.1,
   beginsAgain: 3.1,
   shade: { from: 3.1 },
-  sunSide: 14,
+  sunSide: 11,
   furtherIfUpright: 2,
   moves: {
     // It wants to see whether there are enough now.
-    figure: watches(9, -4),
+    figure: watches(9, -10),
     rightHand: [
       { at: 3.7, to: { ...PALM, z: 24 }, ease: "drift", pose: "scoops" },
       { at: 5.3, to: PALM, ease: "drift" },
@@ -497,7 +515,6 @@ const YAMS: SmashEntry = {
     { at: 8.3, to: [0, 1.7, 5] },
   ],
   pictures: [5.3, 7.2, 8, 9.8],
-  tumbles: true,
   over: 10.7,
 };
 
@@ -516,7 +533,7 @@ const pulling = <Hand extends "rightHand" | "leftHand">(hand: Hand): readonly Mo
     at(TRICK.pulls, CORNER, "drift", "pinches"),
     at(TRICK.pulls + WHIP.seconds, HELD_UP, "heavy", "pinches"),
     // Nobody moves. It has worked.
-    at(8.3, HELD_UP, "drift", "pinches"),
+    at(8.7, HELD_UP, "drift", "pinches"),
     at(10, { ...HELD_UP, y: 26, z: 27 }, "drift", "pinches"),
   ] as readonly Move<Hand>[];
 };
@@ -530,12 +547,12 @@ const TWINS: SmashEntry = {
   moves: {
     leftHand: pulling("leftHand"),
     rightHand: pulling("rightHand"),
-    cloth: [{ at: TRICK.pulls + WHIP.seconds * 0.6, to: { x: 0, y: 3.4, z: 17 }, ease: "even" }, { at: TRICK.pulls + WHIP.seconds, to: { ...HELD_UP, x: 0 }, ease: "quick" }, { at: 8.3, to: { ...HELD_UP, x: 0 }, ease: "drift" }, { at: 10, to: { x: 0, y: 26, z: 27 }, ease: "drift" }],
+    cloth: [{ at: TRICK.pulls + WHIP.seconds * 0.6, to: { x: 0, y: 3.4, z: 17 }, ease: "even" }, { at: TRICK.pulls + WHIP.seconds, to: { ...HELD_UP, x: 0 }, ease: "quick" }, { at: 8.7, to: { ...HELD_UP, x: 0 }, ease: "drift" }, { at: 10, to: { x: 0, y: 26, z: 27 }, ease: "drift" }],
   },
   hits: [
     { at: 3.9, from: [0, 0, 26], how: "aside", beyond: 10.6, spreads: 30, dip: 0.3 },
     { at: TRICK.pulls, from: [0, 0, CORNER.z], how: "whipped" },
-    { at: TRICK.falls, from: [0, 0, 7], how: "aside", dip: 0.8, puffs: 8 },
+    { at: TRICK.falls, from: [0, 0, 7], how: "aside", settles: 0.75, dip: 0.8, puffs: 4 },
   ],
   sounds: [
     { at: 3.6, plays: "giantStep", volume: 0.5 },

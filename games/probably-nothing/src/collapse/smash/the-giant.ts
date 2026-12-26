@@ -24,7 +24,7 @@ export interface GiantPoses {
   /** The one that rubs out its own thumb, and is drawn a blue one. */
   leftHandInRoom: HandPose | "noThumb" | "drawnThumb";
   /** Seen over a wall, or from so far away that all of it is there. */
-  figure: "low" | "over";
+  figure: "low" | "over" | "stoops";
 }
 
 // ---- What it is made of ----
@@ -100,11 +100,14 @@ const farBarkMaterial = (): THREE.ShaderMaterial => (farBark ??= belongsOutside(
     uniform vec3 uForestAir;
     void main() {
       vec3 facing = normalize(vFacing), toEye = normalize(cameraPosition - vWorld);
+      float near = exp(-pow(distance(cameraPosition, vWorld) / 40.0, 2.0));
       // Some of the sky from above, and next to nothing from below.
-      vec3 seen = vPaint * barkGrain(vGrain) * mix(vec3(0.045, 0.04, 0.035), vec3(0.46, 0.42, 0.34), pow(facing.y * 0.5 + 0.5, 2.0));
+      vec3 seen = vPaint * barkGrain(vGrain) * mix(vec3(0.045, 0.04, 0.035), vec3(0.46, 0.42, 0.34) * (1.0 - 0.55 * near), pow(facing.y * 0.5 + 0.5, 2.0));
       // And a little of the hall's own light, for whatever looks down into it.
       seen += vPaint * vec3(0.15, 0.125, 0.09) * pow(max(dot(facing, toEye), 0.0), 2.0) * (0.7 + 0.3 * facing.y);
-      seen += EDGE_COLOR * 3.4 * pow(1.0 - clamp(dot(facing, toEye), 0.0, 1.0), 2.0) * smoothstep(-0.1, 0.7, dot(facing, uSunFrom));
+      // Right behind a wall it has the lamps under its chin, and the sun all round its edge.
+      seen += vPaint * vec3(0.22, 0.15, 0.085) * near * pow(max(dot(facing, normalize(toEye + vec3(-0.5, -0.35, 0.0))), 0.0), 1.5);
+      seen += EDGE_COLOR * 3.4 * pow(1.0 - clamp(dot(facing, toEye), 0.0, 1.0), 2.0) * smoothstep(-0.1 - 0.5 * near, 0.7, dot(facing, uSunFrom)) * smoothstep(0.012, 0.03, vPaint.g);
       gl_FragColor = vec4(mix(seen, uForestAir, 1.0 - exp(-pow(distance(cameraPosition, vWorld) / 130.0, 2.0))), 1.0);
     }
   `,
@@ -314,29 +317,30 @@ async function inRoom<Pose extends string>(making: Promise<PosedModel<Pose>>): P
 
 /** Under the chin, over the ground. */
 export const CHIN_AT = 38.6;
-/** Where the shade lies under the brow. There is nothing in it. */
-const HOLLOWS = ([[-1.12, 2.78, 2.5], [1.12, 2.78, 2.5]] as const).map((at) => egg(at, [0.52, 0.3, 1.2]));
+/** Where the shade lies under the brow, from one temple to the other: two that go into each other. There is nothing in it. */
+const HOLLOWS = ([[-0.95, 2.72, 2.55], [0.95, 2.72, 2.55]] as const).map((at) => egg(at, [1.08, 0.46, 1.5]));
 /** Its head has broken off like an old trunk. One branch is left of what grew there, and stumps. */
 const SNAGS = [
-  [[-0.7, 4.3, -0.4], [-1.7, 7.2, -0.8], 0.95, 0.4],
-  [[-1.4, 5.9, -0.6], [-0.3, 7.3, -0.9], 0.5, 0.25],
-  [[0.6, 4.4, -0.4], [0.9, 5.5, -0.8], 0.9, 0.6],
-  [[1.4, 4, -0.6], [2, 4.8, -1], 0.75, 0.5],
+  [[-0.7, 4.5, -0.4], [-1.9, 7.9, -0.8], 0.95, 0.38],
+  [[-1.35, 6.2, -0.6], [-0.2, 8, -0.9], 0.5, 0.22],
+  [[-1.6, 6.9, -0.7], [-3, 7.7, -0.9], 0.36, 0.16],
+  [[0.6, 4.7, -0.4], [1, 6, -0.8], 0.9, 0.5],
+  [[1.4, 4.2, -0.6], [2.2, 5.3, -1], 0.75, 0.4],
 ] as const;
 /** A brow, a shade under it, and a jaw like the foot of a cliff: no eyes, no nose and no mouth. Everything it is hangs forward, for it is always looking down. */
 const SKULL = {
   bones: [
-    { melts: 0, distance: egg([0, 3.35, -0.5], [2.15, 1.75, 2.7]) },
+    { melts: 0, distance: egg([0, 3.5, -0.5], [2.2, 2, 2.7]) },
     { melts: 0.8, distance: egg([0, 1.95, 0.75], [1.95, 1.9, 1.75]) },
-    { melts: 0.5, distance: egg([-1.45, 2.15, 1.2], [0.75, 0.6, 0.85]) },
-    { melts: 0.5, distance: egg([1.45, 2.15, 1.2], [0.75, 0.6, 0.85]) },
+    { melts: 0.5, distance: egg([-1.4, 1.75, 1.15], [0.85, 0.75, 0.95]) },
+    { melts: 0.5, distance: egg([1.4, 1.75, 1.15], [0.85, 0.75, 0.95]) },
   ],
   over: [
-    { melts: 0.8, distance: limb([-1.75, 3.7, 1], [-0.2, 3.3, 2.1], 0.5, 0.6) },
-    { melts: 0.8, distance: limb([0.2, 3.3, 2.1], [1.75, 3.7, 1], 0.6, 0.5) },
-    { melts: 1, distance: limb([-2.15, 1.35, -0.1], [-0.95, 0.4, 1.75], 0.8, 0.66) },
-    { melts: 1, distance: limb([2.15, 1.35, -0.1], [0.95, 0.4, 1.75], 0.8, 0.66) },
-    { melts: 1, distance: limb([-0.7, 0.5, 1.75], [0.7, 0.5, 1.75], 0.62, 0.62) },
+    { melts: 0.8, distance: limb([-2.05, 3.55, 0.9], [-0.2, 3.3, 2.5], 0.6, 0.72) },
+    { melts: 0.8, distance: limb([0.2, 3.3, 2.5], [2.05, 3.55, 0.9], 0.72, 0.6) },
+    { melts: 1, distance: limb([-1.95, 1.35, -0.1], [-1.25, 0.35, 1.8], 0.8, 0.7) },
+    { melts: 1, distance: limb([1.95, 1.35, -0.1], [1.25, 0.35, 1.8], 0.8, 0.7) },
+    { melts: 1, distance: limb([-1.1, 0.35, 1.9], [1.1, 0.35, 1.9], 0.7, 0.7) },
   ],
 } as const;
 /**
@@ -388,7 +392,7 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
       }),
     ]),
     joined([
-      skinOf({ parts: skull, hangsFrom, folds: 1, mesh: [[[-3.2, 0.3], [3.2, 0.3]], [[-0.5, 0.28], [4.6, 0.3], [8, 0.36]], [[-3.7, 0.4], [0, 0.27], [3.2, 0.24]]], colorAt: shaded }, joints),
+      skinOf({ parts: skull, hangsFrom, folds: 1, mesh: [[[-3.6, 0.32], [3.2, 0.32]], [[-0.5, 0.3], [4.6, 0.32], [8.6, 0.36]], [[-3.7, 0.46], [0, 0.33], [3.9, 0.27]]], colorAt: shaded }, joints),
       // Moss only down its back: its jaw and its neck have to stand against the light.
       ...Array.from({ length: 36 }, (_, i) => {
         const [around, up] = [(i * 0.618034) % 1, 0.04 + 0.9 * ((i * 0.381966 + 0.2) % 1)];
@@ -412,7 +416,7 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
   object.add(neck);
   const carries = new THREE.Group();
   neck.add(carries);
-  return new PosedModel({ object, carries, joints: { head: neck }, poses: { over: { head: { tilt: 0.16, lean: 0.07, turn: -0.12 } }, low: { head: { tilt: 0.5, by: [0, -0.5, 0.4] } } } });
+  return new PosedModel({ object, carries, joints: { head: neck }, poses: { over: { head: { tilt: 0.52, lean: 0.07, turn: -0.12, by: [0, -0.3, 0.5] } }, low: { head: { tilt: 0.5, by: [0, -0.5, 0.4] } }, stoops: { head: { tilt: 0.4, lean: 0.05, turn: 0.1, by: [0, -2.7, 1.4] } } } });
 }
 
 /** All there is of it. */

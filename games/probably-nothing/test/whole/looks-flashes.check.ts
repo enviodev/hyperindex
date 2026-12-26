@@ -3,7 +3,7 @@ import { roomHalls } from "../../src/ride/rooms/index.ts";
 import { check } from "./check.ts";
 import { boardRide, goToHall, LOOKED_AT, onto } from "./look-around.ts";
 import { LOOK_LIMITS } from "./look-limits.ts";
-import { flashesIn, quartersOf } from "./measure.ts";
+import { flashesIn, QUARTERS, quartersOf } from "./measure.ts";
 
 /** Seconds that are looked at in a hall that changes, in any other, and between two pictures: fast enough to see something go to and fro four times a second. */
 const WATCHES = { room: 3, other: 1.2, every: 0.1 };
@@ -13,7 +13,6 @@ const SMALL = { width: 640, height: 360 };
 const STOPS_IN = 2.5;
 /** From each of these the next two are seen as well. */
 const EVERY = 3;
-const QUARTERS = ["upper left", "upper right", "lower left", "lower right"];
 
 for (const ride of LOOKED_AT) {
   check(`nothing flashes in the ride ${ride}`, async (game) => {

@@ -38,17 +38,19 @@ interface Pose {
   rightY: number;
   rightZ: number;
   rightTurn: number;
+  /** 0 for a hand that can point, 1 for one that is laid flat on something. */
+  flat: number;
   lean: number;
   nearer: number;
 }
 const HANDS_DOWN = { leftX: -0.135, leftY: 0.06, leftZ: 0.03, leftTurn: Math.PI, rightX: 0.135, rightY: 0.06, rightZ: 0.03, rightTurn: Math.PI };
-const LISTENS: Pose = { turn: 0, back: 0, tip: 0, eyesX: 0, eyesY: 0, lids: 0, aerial: -0.1, ...HANDS_DOWN, lean: 0, nearer: 0 };
+const LISTENS: Pose = { turn: 0, back: 0, tip: 0, eyesX: 0, eyesY: 0, lids: 0, aerial: -0.1, ...HANDS_DOWN, flat: 0, lean: 0, nearer: 0 };
 const both = (x: number, y: number, z: number, turn: number) => ({ leftX: -x, leftY: y, leftZ: z, leftTurn: turn, rightX: x, rightY: y, rightZ: z, rightTurn: -turn });
 const POSES: Record<Move, Partial<Pose>> = {
   listens: {},
   explains: {},
   deadpan: { eyesY: -0.1, lids: 0.5, aerial: 0 },
-  covers: { ...both(0.05, 0.228, 0.12, 0.15), back: 0.1, aerial: 0.7 },
+  covers: { ...both(0.0525, 0.2355, 0.118, -0.06), flat: 1, back: 0.05, aerial: 0.7 },
   shrugs: { ...both(0.195, 0.215, 0.05, 1.3), tip: 0.2, eyesY: 0.7 },
   sleeps: { tip: -0.22, back: 0.16, lids: 1, aerial: 1.2 },
   claps: { ...both(0.022, 0.15, 0.13, 0.2), eyesY: 0.4 },
@@ -115,6 +117,14 @@ async function makeParts(hasReel: boolean) {
     halfShut: glued("gm9 lids", eyes(() => lid(Math.PI / 2, Math.PI))),
     shut: glued("gm9 lids", eyes(() => lid(0, Math.PI * 2))),
     hand: glued("gm9 hand", (bench) => bench.add("paint", ball(0.026), PAINT.cream).add("paint", put(plain(new THREE.CapsuleGeometry(0.0105, 0.03, 4, 10)), 0, 0.034, 0), PAINT.cream)),
+    // As wide as a whole eye with its rim, or somebody would look out beside it.
+    mitten: glued("gm9 mitten", (bench) => {
+      bench.add("paint", put(plain(new THREE.SphereGeometry(1, 28, 18).scale(0.0495, 0.056, 0.014)), 0, 0.006, 0), PAINT.cream);
+      bench.add("paint", put(plain(new THREE.SphereGeometry(1, 18, 12).scale(0.015, 0.027, 0.0125)), 0.047, -0.016, 0.002, { lean: -0.75 }), PAINT.cream);
+      bench.add("knit", put(turned(0.027, 0.03, 0.024, 24, 0.006), 0, -0.053, 0), PAINT.navy);
+      // Three seams on its back, or two pale rounds would be taken for two blind eyes. Either side may be its back.
+      for (const side of [-1, 1]) for (const seam of [-1, 0, 1]) bench.add("paint", put(plain(new THREE.CapsuleGeometry(0.0024, 0.03, 3, 8)), seam * 0.0165, 0.012 - Math.abs(seam) * 0.004, side * 0.0135, { lean: -seam * 0.16 }), PAINT.navy);
+    }),
     arm: glued("gm9 arm", (bench) => bench.add("paint", bentArm(), "#33271d", 0)),
   };
   return Object.fromEntries(await Promise.all(Object.entries(parts).map(async ([id, part]) => [id, await part]))) as { [Id in keyof typeof parts]: Awaited<(typeof parts)[Id]> };
@@ -129,6 +139,8 @@ export class Gm9 {
   private readonly pupils: THREE.Object3D;
   private readonly lids: { half: THREE.Object3D; shut: THREE.Object3D };
   private readonly hands: readonly [THREE.Object3D, THREE.Object3D];
+  /** Instead of the hands, while they are flat. */
+  private readonly mittens: readonly [THREE.Object3D, THREE.Object3D];
   private readonly arms: readonly [THREE.Object3D, THREE.Object3D];
   private readonly body = new THREE.Group();
   private readonly now: Pose = { ...LISTENS };
@@ -138,17 +150,20 @@ export class Gm9 {
   static async load({ hasReel }: { hasReel: boolean }): Promise<Gm9> {
     return new Gm9(await makeParts(hasReel));
   }
-  private constructor({ reel, lower, upper, aerial, pupils, halfShut, shut, hand, arm }: Awaited<ReturnType<typeof makeParts>>) {
+  private constructor({ reel, lower, upper, aerial, pupils, halfShut, shut, hand, mitten, arm }: Awaited<ReturnType<typeof makeParts>>) {
     this.lower = lower;
     this.aerial = aerial;
     this.pupils = pupils;
     this.lids = { half: halfShut, shut };
     this.hands = [hand, hand.clone()];
+    this.mittens = [mitten.clone(), mitten];
+    // Its thumb is on the outside.
+    this.mittens[0].rotation.set(0, Math.PI, 0, "ZYX");
     this.arms = [arm, arm.clone()];
     aerial.position.set(AERIAL.x, AERIAL.y, AERIAL.z);
     this.head.add(upper, aerial, pupils, halfShut, shut);
     this.head.position.y = NECK;
-    this.body.add(lower, this.head, ...this.hands, ...this.arms);
+    this.body.add(lower, this.head, ...this.hands, ...this.mittens, ...this.arms);
     this.body.rotation.y = FACES;
     this.body.position.y = reel ? REEL : 0;
     this.group.add(this.body);
@@ -185,7 +200,7 @@ export class Gm9 {
   }
 
   private show(): void {
-    const { now, head, aerial, pupils, lids, body, hands, arms } = this;
+    const { now, head, aerial, pupils, lids, body, hands, mittens, arms } = this;
     head.rotation.set(now.back, now.turn, now.tip);
     aerial.rotation.z = now.aerial;
     pupils.position.set(now.eyesX * EYE.travels, now.eyesY * EYE.travels, 0);
@@ -197,6 +212,11 @@ export class Gm9 {
       const side = i ? 1 : -1;
       hand.position.set(...(i ? ([now.rightX, now.rightY, now.rightZ] as const) : ([now.leftX, now.leftY, now.leftZ] as const)));
       hand.rotation.z = i ? now.rightTurn : now.leftTurn;
+      hand.visible = now.flat < 0.5;
+      const mitten = mittens[i]!;
+      mitten.visible = !hand.visible;
+      mitten.position.copy(hand.position);
+      mitten.rotation.z = hand.rotation.z;
       stretch(arms[i]!, new THREE.Vector3(side * SHOULDER.x, SHOULDER.y, 0), hand.position, side);
     }
   }

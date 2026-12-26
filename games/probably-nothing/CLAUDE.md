@@ -5,7 +5,7 @@ The guide for whoever changes this game, people and agents. What it is and how t
 ## Rules of the game
 
 - Nobody is left confused: what is there to do can be seen, and every word is plain. Jokes live in the world, not in explanations.
-- It is a cosy toy world made by a child. A thing gets a face only when it needs one.
+- It is a cosy world of toys. Nobody in it is alive, and no person is drawn in it either: who speaks, acts or hangs on a wall is a doll, a robot or an animal. A thing gets a face only when it needs one.
 - What it says about the real world is true, and has a source. Look it up, don't remember it.
 - Companies are nodded to with our own drawings, never with their logos. A living person is never named.
 - It asks for no wallet, coin, account or sign-in, counts nothing, and loads nothing from another host.

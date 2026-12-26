@@ -75,7 +75,7 @@ export class KnobPuzzle extends Machine {
     body.position.set(BOARD.x, BOARD.y, BOARD.z);
     body.quaternion.copy(lean);
     this.group.add(body);
-    this.label = new Label([{ text: "ALWAYS ONE", size: 60, font: FONTS.hand, weight: 400 }, { text: "DOLLAR", size: 60, font: FONTS.hand, weight: 400 }], 0.34, 0.145, { background: "#f8edcf", ink: "#3a2a1c", wear: 0.1 }, 0.14);
+    this.label = new Label([{ text: "ALWAYS ONE", size: 72, font: FONTS.hand, weight: 400 }, { text: "DOLLAR", size: 72, font: FONTS.hand, weight: 400 }], 0.4, 0.165, { background: "#f8edcf", ink: "#3a2a1c", wear: 0.1 }, 0.14);
     this.label.mesh.position.set(0, -0.155, COIN.thick / 2 + 0.013);
     coin.add(this.label.mesh);
     this.home = new THREE.Vector3(0, 0, FLOOR + COIN.thick / 2).applyQuaternion(lean).add(body.position);

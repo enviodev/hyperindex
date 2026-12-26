@@ -16,7 +16,14 @@ export function thingsIn(scene: THREE.Scene, except: readonly THREE.Object3D[]):
     let hasShape = false;
     object.traverseVisible((node) => void (hasShape ||= isLit(node)));
     if (!hasShape) return [];
-    const box = new THREE.Box3().setFromObject(object);
+    // A leaf that has been torn off a calendar is still down there, out of sight, and would make it as tall as the wall.
+    const box = new THREE.Box3();
+    object.traverseVisible((node) => {
+      if (!(node instanceof THREE.Mesh)) return;
+      const shape = node instanceof THREE.InstancedMesh || node instanceof THREE.SkinnedMesh ? node : node.geometry;
+      shape.computeBoundingBox();
+      box.union(shape.boundingBox!.clone().applyMatrix4(node.matrixWorld));
+    });
     return [{ object, box, middle: box.getCenter(new THREE.Vector3()) }];
   });
 }

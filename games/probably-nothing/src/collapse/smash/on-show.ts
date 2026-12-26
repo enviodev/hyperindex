@@ -214,7 +214,6 @@ async function showSmash({ gfx, scene, tunnel, daylight, show, rubOut }: Stage, 
   if (!entry) return;
   const audio = new GameAudio(new AudioContext());
   const smash = await Smash.load(entry, { scene, audio, gfx, railway: id === "rubber" ? null : { tunnel, daylight } });
-  smash.getReady(gfx.quality);
   if (id === "rubber") rubOut();
   const desk = id === "doorman" ? await DoormanDesk.load(audio, false) : null;
   if (desk) {
@@ -232,7 +231,7 @@ async function showSmash({ gfx, scene, tunnel, daylight, show, rubOut }: Stage, 
       desk.standBefore(HALL.wagonZ);
       desk.update(0);
     }
-    says.value = `${Number(time.value).toFixed(2)} s${smash.collides ? ", colliding" : ""}`;
+    says.value = `${Number(time.value).toFixed(2)} s`;
     if (query.get("without") === "giant") for (const part of entry.brings) if (part in THE_GIANT) smash.partOf(part).object.visible = false;
     show(smash.lookAt ?? ahead);
   });

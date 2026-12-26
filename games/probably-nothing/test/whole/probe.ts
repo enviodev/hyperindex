@@ -364,7 +364,7 @@ export function openProbe(game: unknown, services: Services): void {
         place: card ? "card" : desktop ? "first screen" : !place || curtain.covers ? "behind the curtain" : place instanceof Cabin ? "room" : "ride",
         ride: place instanceof Ride ? place.chapter.id : null,
         hall: place instanceof Ride ? place.hallIndex : null,
-        isFalling: place instanceof Ride ? (place as unknown as { temptations: readonly { isFalling: boolean }[] }).temptations.some(({ isFalling }) => isFalling) || (place as unknown as { ending: { made?: { giant?: { isPlaying: boolean } } } }).ending.made?.giant?.isPlaying === true : (place as unknown as { falling: object | null } | null)?.falling != null,
+        isFalling: place instanceof Ride ? (place as unknown as { temptations: readonly { isFalling: boolean }[] }).temptations.some(({ isFalling }) => isFalling) || (place as unknown as { ending: { made?: { giant?: { isPlaying: boolean } } } }).ending.made?.giant?.isPlaying === true : (place as unknown as { falling: object | null } | null)?.falling != null || (place instanceof Cabin && place.isPackedAway),
         card: card ? (card as unknown as { shown: { card: string } }).shown.card : null,
         things: hands ? thingsIn(hands) : [],
         buttons: place ? buttonsIn(place) : [],

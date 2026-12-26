@@ -9,7 +9,8 @@ export type WornId = "whiteHat" | "catCap" | "strawHat" | "diamondMitten" | "min
 const TAU = Math.PI * 2;
 /** The middle of the head. */
 const Y = 0.2;
-const [RED, YELLOW, WHITE, CREAM, GOLD] = ["#e2604e", "#f5b92e", "#fffdf6", "#fff0d8", "#f2b93c"] as const;
+// No lighter: in a sunbeam a white cloth is one glowing patch, without its creases.
+const [RED, YELLOW, WHITE, CREAM, GOLD] = ["#e2604e", "#f5b92e", "#dcd4c8", "#e2c8a2", "#f2b93c"] as const;
 type Outline = readonly (readonly [out: number, up: number])[];
 const ball = (radius: number, x: number, y: number, z: number, [wide, high, deep]: readonly [number, number, number], round = 18) => put(plain(new THREE.SphereGeometry(radius, round, Math.round(round * 0.7)).scale(wide, high, deep), 0.4), x, y, z);
 const ring = (radius: number, thick: number, y: number) => plain(new THREE.TorusGeometry(radius, thick, 8, 28).rotateX(Math.PI / 2).translate(0, y, 0), 0.4);
@@ -36,7 +37,7 @@ function feltHat(outline: Outline): THREE.BufferGeometry {
 }
 /** A lump of ice, every facet flat and of its own blue. */
 function ice(bench: Workbench, [wide, high, deep]: readonly [number, number, number], [x, y, z]: readonly [number, number, number], lean = 0): void {
-  const BLUES = ["#e4fbff", "#8fdcfa", "#bdf0ff", "#6cc8f4", "#ffffff", "#a6e6fd"] as const;
+  const BLUES = ["#8fe0ff", "#2fa4ec", "#5cc4f8", "#1f86d8", "#b4ecff", "#46b4f2"] as const;
   const corners = new THREE.IcosahedronGeometry(1, 1).getAttribute("position");
   for (let i = 0; i < corners.count; i += 3) {
     const facet = new THREE.BufferGeometry().setFromPoints([0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(corners, i + k).multiply(new THREE.Vector3(wide, high, deep))));
@@ -63,18 +64,18 @@ export const WORN: Record<WornId, (bench: Workbench) => void> = {
   /** Breaks in to rescue. Soft, with a crease along its crown: a round one is what explorers wore in the colonies. */
   whiteHat: (bench) => {
     bench.add("felt", feltHat([[0, 0.37], [0.03, 0.37], [0.06, 0.37], [0.09, 0.37], [0.12, 0.367], [0.15, 0.355], [0.175, 0.33], [0.192, 0.29], [0.21, 0.23], [0.232, 0.16], [0.24, 0.11], [0.3, 0.1], [0.35, 0.095], [0.375, 0.09], [0.375, 0.075], [0.35, 0.07], [0.29, 0.075], [0.2, 0.085]]), WHITE);
-    bench.add("felt", feltHat([[0.21, 0.195], [0.238, 0.19], [0.252, 0.15], [0.254, 0.108]]), "#d3cddf");
+    bench.add("felt", feltHat([[0.21, 0.195], [0.238, 0.19], [0.252, 0.15], [0.254, 0.108]]), "#9d93b8");
   },
   /** Collects cats. As cream as they are: a pink one with ears was the sign of a march that year. */
   catCap: (bench) => {
-    knitted(bench, CREAM, "#fffaf2");
+    knitted(bench, CREAM, "#cfa877");
     for (const side of [-1, 1]) bench.add("knit", put(cutOut(ear(0.115, 0.22), 0.07, 0.025), side * 0.155, Y + 0.19, -0.035, { lean: -side * 0.42 }), CREAM).add("felt", put(cutOut(ear(0.07, 0.14), 0.02, 0.006), side * 0.158, Y + 0.2, 0.03, { lean: -side * 0.42 }), "#f2b3b0");
   },
   /** Farms money. Low, or it hides what grows. */
   strawHat: (bench) => {
-    bench.add("felt", spun([[0, Y + 0.33], [0.13, Y + 0.32], [0.2, Y + 0.27], [0.225, Y + 0.12], [0.3, Y + 0.1], [0.355, Y + 0.065], [0.36, Y + 0.05], [0.345, Y + 0.045], [0.28, Y + 0.075], [0.2, Y + 0.08]]), "#f3cf74");
-    bench.add("felt", ring(0.352, 0.014, Y + 0.057), "#d9a848").add("felt", ring(0.29, 0.008, Y + 0.105), "#d9a848");
-    bench.add("felt", spun([[0.23, Y + 0.115], [0.238, Y + 0.13], [0.228, Y + 0.2], [0.21, Y + 0.2]]), "#d2523f");
+    bench.add("felt", spun([[0, Y + 0.33], [0.13, Y + 0.32], [0.2, Y + 0.27], [0.225, Y + 0.12], [0.3, Y + 0.1], [0.355, Y + 0.065], [0.36, Y + 0.05], [0.345, Y + 0.045], [0.28, Y + 0.075], [0.2, Y + 0.08]]), "#b47f2c");
+    bench.add("felt", ring(0.352, 0.014, Y + 0.057), "#8f5f1f").add("felt", ring(0.29, 0.008, Y + 0.105), "#8f5f1f");
+    bench.add("felt", spun([[0.23, Y + 0.115], [0.238, Y + 0.13], [0.228, Y + 0.2], [0.21, Y + 0.2]]), "#a83629");
   },
   /** Won't let go. It is round the end of an arm, which is the origin, with its cuff up. A palm and a thumb, or it is a kite. */
   diamondMitten: (bench) => {

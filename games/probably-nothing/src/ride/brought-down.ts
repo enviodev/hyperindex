@@ -29,10 +29,6 @@ export class BroughtDown {
     [this.ride, this.entry, this.smash] = [ride, entry, smash];
   }
 
-  /** After the first go. */
-  getReady(): void {
-    this.smash.getReady(this.ride.services.gfx.quality);
-  }
   /** Before `onFalling`, which gives them the card. */
   remember(card: CardId): void {
     this.hasSeenIt = this.ride.services.save.data.cards.includes(card);
@@ -49,6 +45,7 @@ export class BroughtDown {
     if (since >= entry.begins && !this.hasBegun) {
       this.hasBegun = true;
       ride.services.audio.gateMusic(0, HUSHED_IN);
+      ride.hideEndOfLine();
     }
     smash.update(since, ride.z);
   }

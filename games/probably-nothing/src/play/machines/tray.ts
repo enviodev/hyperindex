@@ -42,7 +42,7 @@ export class Tray extends Machine {
     super(sounds);
     this.top.add(lid);
     // On the side that faces the wagon, in marker pen.
-    this.label = new Label([{ text: words, size: 66, font: FONTS.hand, weight: 400 }], 1.2, 0.086, { background: "#cfa76c", ink: "#3a2a1c" }, 0.06);
+    this.label = new Label([{ text: words, size: 79, font: FONTS.hand, weight: 400 }], 1.2, 0.086, { background: "#cfa76c", ink: "#3a2a1c" }, 0.06);
     this.label.mesh.position.set(-0.49, 0.022, TRAY.depth / 2 + 0.0105);
     this.label.mesh.rotation.z = 0.008;
     this.top.add(this.label.mesh);
@@ -77,6 +77,8 @@ export class Tray extends Machine {
     // It hangs, so it swings a little until it has settled.
     this.top.rotation.z = Math.sin(this.sway * 2.3) * (0.004 + 0.03 * height);
     this.top.visible = this.goal === 1 || this.lowered > 0;
+    // Right under the roof nobody can read it.
+    this.label.mesh.visible = this.lowered > 0.1;
   }
   override dispose(): void {
     super.dispose();

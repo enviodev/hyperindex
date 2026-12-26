@@ -208,7 +208,6 @@ const CONTENT_TYPES: Record<string, string> = {
   ".webp": "image/webp",
   ".mp3": "audio/mpeg",
   ".glb": "model/gltf-binary",
-  ".wasm": "application/wasm",
 };
 
 function serveBuild(response: ServerResponse, pathname: string): void {

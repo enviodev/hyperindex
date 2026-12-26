@@ -93,10 +93,14 @@ class Crayon {
     this.circle(patches ?? color, x, y + 175 * s, 100 * s, 22 * s);
     this.line(color === INK ? "#fff" : INK, [[x - 18 * s, y + 34 * s], [x, y + 42 * s], [x + 18 * s, y + 34 * s]], 9 * s);
   }
-  person(color: string, x: number, y: number, s: number): void {
-    this.circle(color, x, y, 55 * s);
-    this.line(color, [[x, y + 55 * s], [x, y + 230 * s], [x - 60 * s, y + 340 * s], [x, y + 230 * s], [x + 60 * s, y + 340 * s]]);
-    this.line(color, [[x - 95 * s, y + 160 * s], [x, y + 110 * s], [x + 95 * s, y + 160 * s]]);
+  /** From the side, looking left. `x` is the middle of it and `y` that of its body. */
+  duck(color: string, x: number, y: number, s: number): void {
+    this.fill(color, x - 62 * s, y - 30 * s, 130 * s, 70 * s, 20 * s);
+    this.line(color, [[-115, -10], [-40, -50], [50, -50], [150, -105], [125, 40], [60, 95], [-50, 95], [-105, 50], [-115, -10]].map(([dx, dy]) => [x + dx! * s, y + dy! * s]), 20 * s);
+    this.circle(color, x - 62 * s, y - 115 * s, 62 * s, 20 * s);
+    this.line("#ef8b2c", [[-120, -132], [-185, -108], [-122, -88], [-120, -132]].map(([dx, dy]) => [x + dx! * s, y + dy! * s]), 20 * s);
+    this.circle(INK, x - 80 * s, y - 128 * s, 7 * s, 12 * s);
+    for (const dx of [-25, 40]) this.line("#ef8b2c", [[x + dx * s, y + 100 * s], [x + dx * s, y + 165 * s], [x + (dx - 45) * s, y + 170 * s]], 17 * s);
   }
 }
 const INK = "#3d3a44";
@@ -123,11 +127,11 @@ const DRAWINGS = {
     c.words("(money is napping)", 510, 930, 110, PURPLE);
   },
   family(c: Crayon) {
-    c.person(BLUE, 210, 330, 1.15);
-    c.person(RED, 500, 380, 1);
-    c.person(GREEN, 770, 480, 0.7);
+    c.duck(BLUE, 210, 560, 1.15);
+    c.duck(RED, 530, 590, 1);
+    c.duck(GREEN, 800, 660, 0.7);
     c.fill("#7cb84a", 90, 790, 830, 40);
-    c.words("MUM DAD ME", 510, 950, 100, INK);
+    c.words("MUM DAD ME", 510, 955, 128, INK);
   },
   eth(c: Crayon) {
     c.line(PURPLE, [[512, 80], [760, 460], [512, 600], [264, 460], [512, 80], [512, 600]], 22);
@@ -304,6 +308,9 @@ export function decalCell(decal: Decal): Cell {
   const [[x, y], { size }] = [places.get(decal)!, ALL.get(decal)!];
   return [x / COLUMNS, 1 - (y + size[1]) / ROWS, size[0] / COLUMNS, size[1] / ROWS];
 }
+const INK_ON_ITS_OWN: ReadonlySet<Decal> = new Set<Decal>(["crack", "scuff", "crumbs", "ring", "paws", "arrow", "tally", "screwHoles", ...(Object.keys(DRAWINGS) as Drawing[]), ...(Object.keys(PRINTS) as (keyof typeof PRINTS)[]), ...BOOK_TITLES.map((_, i): Decal => `title${i}`)]);
+/** It has no paper: without what it is on, it would hang in the air. */
+export const isOnlyInk = (decal: Decal): boolean => INK_ON_ITS_OWN.has(decal);
 /** Width over height. */
 export function decalShape(decal: Decal): number {
   const { size } = ALL.get(decal)!;
@@ -390,7 +397,7 @@ function bookTitle(g: CanvasRenderingContext2D, title: string): void {
   for (const x of [28, 42, 976, 990]) g.fillRect(x, 0, 6, 128);
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.font = "700 66px Georgia, 'DejaVu Serif', serif";
+  g.font = "700 76px Georgia, 'DejaVu Serif', serif";
   g.fillText(title, 512, 68, 880);
 }
 function plaster(g: CanvasRenderingContext2D, skin: string, pad: string): void {

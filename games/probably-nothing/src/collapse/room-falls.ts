@@ -39,14 +39,16 @@ const TIN = { drops: 0.72, tips: 0.86, wall: 1.3, down: 1.66, gates: 1.56, reach
 const DUCK_FALLS = 0.2;
 /** From left to right along the desk: seconds after `tips`, and that each thing takes to go over. */
 const TOPPLES = { from: -0.75, metres: 2.1, seconds: 0.42, each: 0.26 };
+/** They lean on the wall, so they go after it: seconds, metres back, and metres down to where the desk hides them. After that only the duck is left to look at. */
+const FOLLOWS = { from: 1.38, until: 1.95, back: 0.85, down: 1.25, tilt: 1.1 };
 /** For whoever wants no motion: two pictures, and the dark between them. */
 const TIN_STILL = { first: 0.5, dark: 1.05, last: 3.3, fade: 0.35 };
-/** One fingertip of the left hand, from below on the right, with its soft side up: before the desk there is nothing that it could go through. */
-const HELD = reaching([0.8, -0.6, 0], [-0.6, -0.8, 0]);
-/** On top of that fingertip, from the wrist. */
-const SEAT = [-0.99, -0.36, 2.48] as const;
-/** Where the top of the fingertip is, in the scene: where the duck comes off the edge of the desk, and before everybody's eyes. */
-const [CAUGHT, SAVED] = [[0.28, 0.66, -0.32], [0.12, 1.16, -0.32]] as const;
+/** One finger of the left hand, with its back to us: up from below on the right, so that the rest of the hand is under the picture and there is only the duck to look at. */
+const HELD = reaching([0.5, -0.7, 0.5], [-0.3, 0.2, 0.9]);
+/** On the very tip of that finger, from the wrist. */
+const SEAT = [-1.06, -0.064, 2.527] as const;
+/** Where the top of the fingertip is, in the scene: where the duck comes off the edge of the desk, and before everybody's eyes, beside the railway and not before it: so near that where its arm comes out of the floor is under the edge of the picture. */
+const [CAUGHT, SAVED] = [[0.28, 0.66, -0.32], [0.21, 1.2, -0.1]] as const;
 /** Where the tin ends up: in front of everything, and quite all right. */
 const TIN_STANDS = { at: new THREE.Vector3(-0.3, DESK + 0.012, -0.56), seconds: 0.38 };
 
@@ -102,7 +104,8 @@ export class TinFall implements RoomFall {
     this.things = thingsIn(scene, [shell, lining, lamp, gm9, tin, duck, this.behind.group, this.hand.object]).flatMap((thing): Toppling[] => {
       const { box, object } = thing;
       const isOnWall = box.min.z < BACK + 0.1 && box.min.y > DESK + 0.05 && Math.abs(thing.middle.x) < 2.5;
-      const stoodOnDesk = box.min.y > DESK - 0.05 && box.max.z < 0 && box.max.y - box.min.y > 0.25 && Math.abs(thing.middle.x) < 1.25;
+      // Also the leaf of the desk, which hangs on its edge.
+      const stoodOnDesk = box.min.y > DESK - 0.2 && box.max.z < 0 && box.max.y - box.min.y > 0.25 && Math.abs(thing.middle.x) < 1.25;
       return isOnWall || stoodOnDesk ? [{ ...thing, isOnWall, rest: { position: object.position.clone(), quaternion: object.quaternion.clone() } }] : [];
     });
     const at = (when: number, seat: readonly [number, number, number], ease: Move<"leftHandInRoom">["ease"]): Move<"leftHandInRoom"> => ({ at: when, ease, pose: "pushes", to: having(SEAT, { x: seat[0], y: seat[1], z: -seat[2] }, HELD) });
@@ -145,7 +148,6 @@ export class TinFall implements RoomFall {
     backWall.matrixAutoUpdate = false;
     backWall.matrix.copy(wall);
     lining.visible = falls === 0;
-    for (const thing of this.things) this.topple(thing, now, wall);
 
     const isOpen = falls > 0;
     if (isOpen && !this.behind.group.visible) shutHoles();
@@ -163,10 +165,16 @@ export class TinFall implements RoomFall {
       this.hand.object.position.set(x, y, -z);
       this.hand.object.rotation.set(tilt, turn, lean, "YZX");
       this.hand.blend(from, to, share);
-const falls = clamp((now - TIN.takes + DUCK_FALLS) / DUCK_FALLS, 0, 1);
+      const falls = clamp((now - TIN.takes + DUCK_FALLS) / DUCK_FALLS, 0, 1);
       if (falls > 0) duck.position.copy(rest.duck).lerp(new THREE.Vector3(...SEAT).applyEuler(this.hand.object.rotation).add(this.hand.object.position), falls).y += 0.12 * Math.sin(falls * Math.PI);
     }
     return this.age > TIN.over;
+  }
+  /** After whatever puts itself back to its place in every frame, as the wooden machine does. */
+  keepGone(): void {
+    if (this.age < 0) return;
+    const now = this.momentAt(this.age);
+    for (const thing of this.things) this.topple(thing, now, this.parts.backWall.matrix);
   }
   /** Over the edge that it stands on to the right. */
   private tip(object: THREE.Object3D, edge: THREE.Vector3, angle: number): void {
@@ -184,6 +192,12 @@ const falls = clamp((now - TIN.takes + DUCK_FALLS) / DUCK_FALLS, 0, 1);
     const share = clamp((now - begins) / TOPPLES.each, 0, 1) ** 2;
     this.tip(object, new THREE.Vector3(box.max.x, box.min.y, middle.z), share * 1.42);
     object.position.x += share * 0.06;
+    const follows = clamp((now - FOLLOWS.from) / (FOLLOWS.until - FOLLOWS.from), 0, 1);
+    if (follows === 0) return;
+    object.updateMatrix();
+    about(new THREE.Vector3(middle.x, box.min.y, middle.z), "x", -follows * FOLLOWS.tilt).multiply(object.matrix).decompose(object.position, object.quaternion, scale);
+    object.position.z -= FOLLOWS.back * follows;
+    object.position.y -= FOLLOWS.down * follows ** 2;
   }
   private happen(before: number): void {
     const { age, parts: { audio, gfx } } = this;
@@ -211,14 +225,14 @@ const scale = new THREE.Vector3();
 
 /** Where the eyes are, in metres from the floor. */
 const EYES_UP = 1.5;
-/** The paper is before all that is in the room, and behind whoever draws on it: it is laid over everything there is, this many times as far from the eyes as where the room ends, and further once there is no room. */
-const PAPER_IS = { overRoom: 1.8, alone: 3.6, drawn: 3 } as const;
+/** The paper is before all that is in the room, and behind whoever draws on it: it is laid over everything there is, this many times as far from the eyes as where the room ends, and further once there is no room. `drawn` is after the leaves that hang in at the window. */
+const PAPER_IS = { overRoom: 1.8, alone: 3.6, drawn: 10 } as const;
 /** Clean paper: it shines a little by itself, or it would be grey against the light. Shadows are still seen on it. */
 const PAPER = "#fff6df";
 /** Seconds until nothing is left of the room, at any edge. */
 const ALL_GONE = 3.85;
-/** Metres: half as wide as the rubber is long, and how far off each strip is from the one below it, so that none shines through. */
-const STRIP = { half: 0.285, above: 0.0015, steps: 40 };
+/** Metres that each strip is off the one below it, so that none shines through. */
+const STRIP = { above: 0.0015, steps: 40 };
 const CRUMBS = { each: 0.05, seconds: 1.5 };
 /** What nobody rubs out, in metres on the paper, and in units of the drawing. */
 const DUCK = { wide: 0.6, high: 0.44, y: 0.97, unit: 540 };
@@ -254,7 +268,7 @@ class Strip {
     const points: number[] = [];
     for (let i = 0; i <= STRIP.steps; i++) {
       const along = i / STRIP.steps;
-      const half = STRIP.half * Math.sqrt(clamp(along * 7, 0.02, 1));
+      const half = stroke.half * Math.sqrt(clamp(along * 7, 0.02, 1));
       for (const side of [-1, 1]) points.push(way * along * this.long, side * (half + wobble(i, side)), 0);
     }
     const index = Array.from({ length: STRIP.steps }, (_, i) => (way > 0 ? [0, 2, 1, 1, 2, 3] : [0, 1, 2, 1, 3, 2]).map((k) => k + i * 2)).flat();
@@ -265,7 +279,7 @@ class Strip {
     this.mesh.visible = false;
   }
   private get long(): number {
-    return Math.abs(this.stroke.to - this.stroke.from) + STRIP.half * 0.6;
+    return Math.abs(this.stroke.to - this.stroke.from) + this.stroke.half * 0.6;
   }
   /** As one end of it is under the rubber, it is only ever pulled longer. */
   show(share: number): void {
@@ -303,14 +317,17 @@ export class RubberFall implements RoomFall {
     const { scene } = parts;
     const [paper, at] = [clean(), this.middle - PAPER_AT];
     this.strips = this.strokes.map((stroke, i) => new Strip(stroke, paper, i));
-    for (const [i, { mesh }] of this.strips.entries()) mesh.position.set(this.strokes[i]!.from - Math.sign(this.strokes[i]!.to - this.strokes[i]!.from) * STRIP.half * 0.3, this.strokes[i]!.y, at - 0.012 + i * STRIP.above);
+    for (const [i, { mesh }] of this.strips.entries()) mesh.position.set(this.strokes[i]!.from - Math.sign(this.strokes[i]!.to - this.strokes[i]!.from) * this.strokes[i]!.half * 0.3, this.strokes[i]!.y, at - 0.012 + i * STRIP.above);
     this.all = new THREE.Mesh(new THREE.PlaneGeometry(26, 18), paper);
     this.all.position.set(0, 1.4, at - 0.016);
     this.all.receiveShadow = true;
     this.duck = drawnDuck();
     this.duck.position.set(0.3, DUCK.y, at - 0.001);
     // Or its tail would be off the edge.
-    if (parts.isUpright) this.duck.scale.setScalar(0.8);
+    if (parts.isUpright) {
+      this.duck.scale.setScalar(0.62);
+      this.duck.position.x = 0.235;
+    }
     this.all.visible = this.duck.visible = false;
     // They come off all along every stroke, and off the thumb.
     const falls = [...this.strokes.map(({ y, from, to, starts, ends }) => ({ y, from, to, starts, ends })), { y: 1.4, from: -0.3, to: 0, starts: SLIP.rubs - 0.2, ends: SLIP.rubs + 0.4 }];
@@ -358,8 +375,15 @@ export class RubberFall implements RoomFall {
     const eye = new THREE.Vector3(0, EYES_UP, this.parts.eyesAt);
     const seen = box.getCenter(new THREE.Vector3()).sub(eye);
     if (seen.z > -0.1) return ALL_GONE;
-    const y = eye.y + (seen.y * (eye.z - this.middle + PAPER_AT)) / -seen.z;
-    return this.strokes.find((stroke) => stroke.y - STRIP.half < y - 0.1)?.ends ?? ALL_GONE;
+    const onPaper = (eye.z - this.middle + PAPER_AT) / -seen.z;
+    const y = eye.y + seen.y * onPaper;
+    const stroke = this.strokes.find((stroke) => stroke.y - stroke.half < y - 0.1);
+    if (!stroke) return ALL_GONE;
+    // As soon as the rubber is past its far side: glass is drawn after the paper, and would still be seen on it.
+    const { from, to, starts, ends } = stroke;
+    const farSide = (to > from ? box.max.x : box.min.x) * onPaper;
+    const passed = clamp((farSide - from) / (to - from), 0, 1);
+    return lerp(starts, ends, 0.5 - Math.sin(Math.asin(1 - 2 * passed) / 3));
   }
   update(dt: number): boolean {
     if (this.age < 0) return false;
@@ -371,7 +395,7 @@ export class RubberFall implements RoomFall {
       const share = clamp((now - starts) / (ends - starts), 0, 1);
       strips[i]!.show(share * share * (3 - 2 * share));
     }
-    const passed = strokes.find(({ y }) => y - STRIP.half < DUCK.y)!;
+    const passed = strokes.find(({ y, half }) => y - half < DUCK.y)!;
     this.duck.visible = now > lerp(passed.starts, passed.ends, 0.45);
     this.all.visible = now >= ALL_GONE;
     if (this.all.visible) scene.background = new THREE.Color(PAPER);

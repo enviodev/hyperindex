@@ -65,6 +65,8 @@ const lightOf = (red: number, green: number, blue: number): number => {
   const [r, g, b] = [red, green, blue].map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+/** In the order of `quartersOf`. */
+export const QUARTERS = ["upper left", "upper right", "lower left", "lower right"] as const;
 /** How bright each quarter of a picture is, 0 to 1. */
 export async function quartersOf(picture: Buffer | string): Promise<number[]> {
   const { data, info } = await sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true });

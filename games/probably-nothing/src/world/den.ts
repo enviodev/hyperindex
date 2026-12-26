@@ -13,17 +13,17 @@ const DEN_LENGTH = 25;
 const BLOCK = 0.65;
 const ROWS = 7;
 const WALL = ROWS * BLOCK;
-/** Where blankets are held up from below. The first is what the line comes out next to, and the second goes with the blankets. */
-const MASTS = [{ x: 2.7, z: -8.2, high: 8 }, { x: -3.1, z: -17.6, high: 7.2 }] as const;
+/** Where the blankets have their tops. The first has a mast, which the line comes out next to. The second has none: it would hang from the open lid before the giant's hand. */
+const TOPS = [{ x: 2.7, z: -8.2, high: 8 }, { x: -3.1, z: -17.6, high: 7.2 }] as const;
 /** The last blanket is the one with a stitch for every day: it hangs before whoever sits in the wagon. */
 const DAYS_FROM = -16.4;
 /** Blocks that are missing on the left. The sun comes in there, and lands on the rug. */
 const LEFT_HOLE = { y: 4 * 0.65, z: -12.2, along: 2.6, high: 1.3 } as const;
 
-/** How high the blankets hang. They are up on two brooms. */
+/** How high the blankets hang. They are up highest at two places. */
 function roofAt(x: number, z: number): number {
   let high = WALL + 0.12;
-  for (const mast of MASTS) high += (mast.high - WALL) * Math.exp(-Math.hypot(x - mast.x, (z - mast.z) * 0.8) / 2.9);
+  for (const top of TOPS) high += (top.high - WALL) * Math.exp(-Math.hypot(x - top.x, (z - top.z) * 0.8) / 2.9);
   const edge = Math.min(1, (HALF + 0.4 - Math.abs(x)) / 1.6, -z / 1.6, (z + DEN_LENGTH) / 1.6);
   return WALL + 0.12 + (high - WALL - 0.12) * Math.max(0, edge) + 0.05 * Math.sin(x * 2.1 + z) - 0.16 * Math.max(0, edge) * Math.sin(z * 0.9) ** 2;
 }
@@ -89,18 +89,16 @@ function walls(random: Random): Promise<THREE.InstancedMesh> {
   return blockwork(places, random);
 }
 
-/** What stands in it stands at the edges, and most of the floor is empty. `roof` is what holds the blankets up, and on to each other. */
+/** What stands in it stands at the edges, and most of the floor is empty. `roof` is what holds the blankets down, and on to each other. */
 function furnish(bench: Workbench, roof: Workbench, random: Random): void {
   bench.add("oak", metreUv(new THREE.BoxGeometry(HALF * 2 + 1.4, 0.1, DEN_LENGTH + 1).translate(0, -0.052, -DEN_LENGTH / 2), 3.4));
   bench.add("rug", metreUv(new THREE.CylinderGeometry(5.1, 5.1, 0.05, 64), 2.4).translate(0.4, 0.004, -15.5), PAINT.cream);
   bench.add("rug", metreUv(new THREE.CylinderGeometry(4.2, 4.2, 0.05, 64), 2.4).translate(0.4, 0.014, -15.5), "#d9705f");
   bench.add("rug", metreUv(new THREE.CylinderGeometry(3, 3, 0.05, 64), 2.4).translate(0.4, 0.024, -15.5), PAINT.cream);
-  for (const [i, { x, z, high }] of MASTS.entries()) {
-    (i === 0 ? bench : roof).add("wood", put(turned(0.09, 0.09, high, 18, 0.02), x, high / 2, z)).add("paint", put(turned(0.13, 0.16, 0.5, 18, 0.04), x, high - 0.1, z), PAINT.red, 0.4);
-    if (i > 0) continue;
-    // It stands in a bucket of sand, or it wouldn't.
-    bench.add("paint", put(turned(0.52, 0.4, 0.8, 32, 0.04), x, 0.4, z), PAINT.blue, 0.5).add("paint", put(turned(0.46, 0.46, 0.06, 28, 0.01), x, 0.78, z), "#e4c48a");
-  }
+  const { x, z, high } = TOPS[0];
+  bench.add("wood", put(turned(0.09, 0.09, high, 18, 0.02), x, high / 2, z)).add("paint", put(turned(0.13, 0.16, 0.5, 18, 0.04), x, high - 0.1, z), PAINT.red, 0.4);
+  // It stands in a bucket of sand, or it wouldn't.
+  bench.add("paint", put(turned(0.52, 0.4, 0.8, 32, 0.04), x, 0.4, z), PAINT.blue, 0.5).add("paint", put(turned(0.46, 0.46, 0.06, 28, 0.01), x, 0.78, z), "#e4c48a");
   const cushions = [["velvet", -4.65, -14.6, 1.9], ["gingham", -5.5, -20.6, 1.9], ["gingham", 4.65, -14.6, 1.9]] as const;
   for (const [stuff, x, z, wide] of cushions) {
     const cushion = roundedBox(wide, 0.62, 1.6, 0.28, 1.6, 4);
@@ -118,9 +116,9 @@ function furnish(bench: Workbench, roof: Workbench, random: Random): void {
   }
 }
 
-/** Bulbs on a wire, from one mast to the next and on to the walls. */
+/** Bulbs on a wire, from one top to the next and on to the walls. */
 function lights(bench: Workbench): THREE.InstancedMesh {
-  const hooks = [new THREE.Vector3(-HALF, WALL - 0.3, -2), new THREE.Vector3(MASTS[0].x, 6.1, MASTS[0].z), new THREE.Vector3(MASTS[1].x, 5.7, MASTS[1].z), new THREE.Vector3(HALF, WALL - 0.3, -DEN_LENGTH + 1.2)];
+  const hooks = [new THREE.Vector3(-HALF, WALL - 0.3, -2), new THREE.Vector3(TOPS[0].x, 6.1, TOPS[0].z), new THREE.Vector3(TOPS[1].x, 5.7, TOPS[1].z), new THREE.Vector3(HALF, WALL - 0.3, -DEN_LENGTH + 1.2)];
   const spots: THREE.Vector3[] = [];
   for (let i = 0; i + 1 < hooks.length; i++) {
     const [from, to] = [hooks[i]!, hooks[i + 1]!];

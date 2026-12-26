@@ -27,7 +27,6 @@
     "fetch:forest": "node scripts/fetch-forest.ts"
   },
   "dependencies": {
-    "@dimforge/rapier3d-simd": "^0.21.0",
     "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/courier-prime": "^5.3.1",
     "@fontsource/ibm-plex-mono": "^5.3.2",

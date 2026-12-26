@@ -130,7 +130,6 @@ export abstract class Temptation {
   private warn(): void {
     if (this.hasWarned || this.machine.goes !== 1) return;
     this.hasWarned = true;
-    this.broughtDown?.getReady();
     const { talk } = this.ride.services;
     talk.hush();
     void talk.say([this.lines.once]).then(() => {

@@ -50,6 +50,10 @@ export interface Moment {
   /** How far the head is over the wall, and how far it has gone aside after that. */
   head: number;
   aside: number;
+  /** How far it has come up to the wall: it does that after it has come up, and draws back before it goes. */
+  leansIn: number;
+  /** How far it has bent down to the row. */
+  stoops: number;
   /** The other hand goes from one place to another. */
   hand: { from: HandAt; to: HandAt; share: number };
   /** Degrees that a box leans, the last one to be pushed first: `along` is how many are between it and the finger. */
@@ -88,7 +92,9 @@ export function momentAt(now: number): Moment {
     holds: heavy(FINGERS_FROM - 0.4, FINGERS_FROM + 1.6, now) * (1 - heavy(43.8, 46, now)),
     fingers: [0, 1, 2, 3].map((i) => heavy(FINGERS_FROM + 1.1 + i * 0.25, FINGERS_FROM + 2 + i * 0.25, now) * (1 - heavy(42.9 + i * 0.25, 43.7 + i * 0.25, now))) as unknown as Moment["fingers"],
     head: heavy(17.6, 21.4, now),
-    aside: heavy(43.6, 47.6, now),
+    aside: heavy(44, 48, now),
+    leansIn: heavy(18.8, 21.8, now) * (1 - heavy(43, 45.8, now)),
+    stoops: heavy(22.6, 25.8, now),
     hand: { from: last[2], to: last[3], share: heavy(last[0], last[1], now) },
     leans: (along) => leanAt(now, along),
     tenth: now < TAKES_TENTH_AT ? "nowhere" : now < SETS_DOWN_AT ? "held" : "stands",

@@ -198,7 +198,7 @@ export class MarbleTower extends Machine {
     };
     this.labels = [
       label([{ text: "Rule 1", size: 62, color: "#b3261c" }, { text: "Bell? Give", size: 88 }, { text: "one marble.", size: 88 }], 0.51, 0.29, [-0.82, 0.62, -0.138]),
-      label([{ text: "Rule 2", size: 62, color: "#b3261c" }, { text: "Write it down.", size: 80 }], 0.5, 0.2, [PAGE.x, 0.71, PAGE.z - 0.005]),
+      label([{ text: "Rule 2", size: 62, color: "#b3261c" }, { text: "Write it down.", size: 87 }], 0.5, 0.2, [PAGE.x, 0.71, PAGE.z - 0.005]),
       label([{ text: `Owed  ${OWED}`, size: 130 }, { text: "Paid", size: 130 }], 0.46, 0.38, [PAGE.x, PAGE.y - 0.01, PAGE.z - 0.004], "left"),
     ];
     this.moveArm(9);

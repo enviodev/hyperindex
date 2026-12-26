@@ -64,7 +64,7 @@ export async function pizzaBoxes(): Promise<THREE.Group> {
   bench.add("card", put(board(wide, wide, 0.04, 0.012), 0, 0.42, -0.36, { tilt: -0.22 }), "#fff0d8");
   const group = await bench.glue();
   await document.fonts.load(`400 40px ${FONTS.hand}`);
-  const { mesh } = new Label([{ text: "PIZZA", size: 190 }], wide * 0.86, 0.24, { background: "#fff0d8", ink: "#d9483b" }, 0.2);
+  const { mesh } = new Label([{ text: "PIZZA", size: 215 }], wide * 0.95, 0.24, { background: "#fff0d8", ink: "#d9483b" }, 0.2);
   mesh.position.set(0, 0.57, -0.365);
   mesh.rotation.x = -0.22;
   group.add(mesh);

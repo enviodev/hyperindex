@@ -21,15 +21,15 @@ interface Layout {
   looks: Record<Exclude<Look, "cup" | "gm9">, readonly [x: number, y: number, z: number]>;
 }
 const LAYOUTS = {
-  wide: { hand: -3.5, head: [1.4, 6.7, -29.6], looks: { wall: [0, 2.6, -25], over: [0.1, 4.3, -25], row: [0.5, 1.7, -20], tenth: [1.1, 1.75, -20], sky: [0.2, 2.7, -25] } },
-  upright: { hand: -2.3, head: [0.9, 6.8, -31], looks: { wall: [-1, 2.6, -25], over: [-0.2, 4.5, -25], row: [1.2, 1.4, -20], tenth: [1.9, 1.6, -20], sky: [0.4, 2.6, -25] } },
+  wide: { hand: -3.5, head: [0.7, 9, -27.8], looks: { wall: [0, 2.6, -25], over: [0.7, 7.3, -25], row: [0.5, 2.3, -20], tenth: [1.1, 2.3, -20], sky: [0.2, 2.7, -25] } },
+  upright: { hand: -2.3, head: [0.9, 9, -28.6], looks: { wall: [-1, 2.6, -25], over: [0.4, 6.5, -25], row: [1.2, 1.9, -20], tenth: [1.9, 1.9, -20], sky: [0.4, 2.6, -25] } },
 } as const satisfies Record<string, Layout>;
 /** How far behind the wall the wrist is, how far above it, and how far below its top it waits, with the fingers up. */
 const ON_WALL = { behind: 2.6, above: 0.42, waits: 5.6, fingersUp: -1.25 } as const;
 /** How far each joint of a finger bends about its own x, so that it lies over the top of the wall and hangs down before it. */
 const HANGS = [0.04, 1.24, 0.3].map((tilt) => new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), tilt));
-/** Metres that the head goes down and aside when it has seen enough. */
-const HEAD_GOES = { waits: -9, down: 10, aside: 4.5 } as const;
+/** Metres that the head goes down when it bends to the row, and down and aside when it has seen enough. It comes up from `back` behind that, and draws back as far before it goes, or its branch would go through the wall. */
+const HEAD_GOES = { waits: -9, back: 6, stoops: 1, down: 12, aside: 4.5 } as const;
 /** From above, where the arm is out of the picture, with the back of the hand to whoever looks. */
 const FROM_ABOVE = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.22, -0.16, 0.12, "YZX"));
 /** From the last joint of the forefinger to its tip, and to where the skin is. */
@@ -203,8 +203,10 @@ export class GiantVisit {
     const { object } = this.head;
     const [x, y, z] = layout.head;
     object.visible = moment.head > 0 && moment.aside < 1;
-    object.position.set(x + moment.aside * HEAD_GOES.aside, lerp(HEAD_GOES.waits, y, moment.head) - moment.aside * HEAD_GOES.down, z);
-    this.head.blend("low", "over", moment.head);
+    object.position.set(x + moment.aside * HEAD_GOES.aside, lerp(HEAD_GOES.waits, y, moment.head) - moment.stoops * HEAD_GOES.stoops - moment.aside * HEAD_GOES.down, z - HEAD_GOES.back * (1 - moment.leansIn));
+    // It comes up, and later it bends down to the row, so that its brow stays in the picture.
+    if (moment.stoops > 0) this.head.blend("over", "stoops", moment.stoops);
+    else this.head.blend("low", "over", moment.head);
   }
   private showWallHand({ holds, fingers }: Moment, { hand: x }: Layout): void {
     const { wallHand: { object }, wallHand, bones } = this;

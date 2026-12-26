@@ -7,13 +7,10 @@ export default defineConfig({
   // Relative, so the build also works when it is hosted under a path.
   base: "./",
   plugins: [pageHead(), licences()],
-  // The physics of a smash waits for its WebAssembly, which only a module can do.
-  worker: { format: "es" },
-  optimizeDeps: { exclude: ["@dimforge/rapier3d-simd"] },
   // Set by scripts that photograph the game while its source is being edited.
   server: { hmr: !process.env["NO_RELOAD"] },
   // The long ones are over in two seconds on a quiet machine. Those that run tests are small, and never quiet.
-  test: { testTimeout: 30_000, server: { deps: { inline: [/rapier3d-simd/] } } },
+  test: { testTimeout: 30_000 },
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 1500,

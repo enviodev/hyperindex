@@ -5,7 +5,7 @@ import { HALL_LENGTH } from "./hall-light.ts";
 import { type Bay, bayZ, floorFrom, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import type { Sunbeams } from "./sunbeams.ts";
 import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
-import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, RULER_THICK, SHELF_THICK, shelfSag, STRING, TRACK } from "./toys.ts";
+import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, RULER_THICK, SHELF_DEEP, SHELF_THICK, shelfSag, STRING, TRACK } from "./toys.ts";
 import { yearOf } from "./year.ts";
 
 // Fourteen places the same railway has been built through, out of whatever was in reach.
@@ -263,7 +263,7 @@ interface Shelving {
   junk: readonly PartId[];
 }
 /** Metres that a price on the edge of a shelf is high, so that it can be read from the line. */
-const PRICE_TAG = 0.24;
+const PRICE_TAG = 0.28;
 const TOY_JUNK = ["box", "box", "marble", "woolBall", "smallBook", "smallBook", "domino", "coin", "crayon"] as const satisfies readonly PartId[];
 const PARCELS = ["parcel", "parcel", "parcel", "smallBook", "box"] as const satisfies readonly PartId[];
 
@@ -304,7 +304,7 @@ const shelve = ({ colors, spare, full, junk }: Shelving): Build => (hall) => {
         });
       }
     }
-    if (!site.quiet && random.chance(0.06)) hall.stick(random.pick(["freshToday", "sale", "madeByAMachine", "star"]), side * (SHELF_X - 0.272), SHELF_TOPS[3] - PRICE_TAG / 2, into + random.range(-0.4, 0.4), PRICE_TAG, { turn: -turn, lean: random.range(-0.2, 0.2) });
+    if (!site.quiet && random.chance(0.06)) hall.stick(random.pick(["freshToday", "sale", "madeByAMachine", "star"]), side * (SHELF_X - SHELF_DEEP / 2 - 0.012), SHELF_TOPS[3] - PRICE_TAG / 2, into + random.range(-0.4, 0.4), PRICE_TAG, { turn: -turn, lean: random.range(-0.2, 0.2) });
   }
 };
 

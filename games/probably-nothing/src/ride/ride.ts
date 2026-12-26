@@ -246,6 +246,8 @@ export class Ride implements Place {
   private readonly chapterLook: string;
   /** What the set piece and the ending have put in the scene. */
   private readonly props: THREE.Object3D[];
+  /** Of those, what shuts off the end of the line. */
+  private readonly endOfLine: readonly THREE.Object3D[];
   private readonly talkers: Grip[];
   private readonly shelves: Shelves;
   private readonly aboard: Aboard;
@@ -424,8 +426,10 @@ export class Ride implements Place {
     setPiece.start?.(this);
     // Whoever needs a hall has said so by now, and its holes are where they stay.
     daylight.setOpenings(tunnel.openings);
+    const beforeTheEnd = new Set(scene.children);
     ending.start(this);
     this.props = scene.children.filter((object) => !before.has(object));
+    this.endOfLine = scene.children.filter((object) => !beforeTheEnd.has(object));
     this.brakes.set("years", 0);
     this.moveCamera(1);
     tunnel.update(0.01, this.z);
@@ -1025,6 +1029,10 @@ export class Ride implements Place {
     if (isFirst && !years.isRunning) brakes.delete("years");
   }
 
+  /** Whoever brings the halls down does the same to the wall at their end, or it would stand in the wood by itself. */
+  hideEndOfLine(): void {
+    for (const prop of this.endOfLine) prop.visible = false;
+  }
   dispose(): void {
     const { audio, gfx } = this.services;
     gfx.onQuality = null;

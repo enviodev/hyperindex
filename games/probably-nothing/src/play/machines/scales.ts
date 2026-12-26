@@ -129,14 +129,14 @@ export class Scales extends Machine {
     this.sway = isCalm ? 0 : 1;
     this.jury = made.jury;
     this.group.add(made.still, made.jury.group);
-    const label = (text: string, size: number, width: number, height: number, on: THREE.Object3D, [x, y, z]: readonly [number, number, number], background = "#f8efd6") => {
-      const sign = new Label([{ text, size, font: FONTS.hand, weight: 400 }], width, height, { background, ink: "#2e2018" }, 0.14);
+    const label = (lines: readonly string[], size: number, width: number, height: number, on: THREE.Object3D, [x, y, z]: readonly [number, number, number], background = "#f8efd6") => {
+      const sign = new Label(lines.map((text) => ({ text, size, font: FONTS.hand, weight: 400 })), width, height, { background, ink: "#2e2018" }, 0.14);
       sign.mesh.position.set(x, y, z);
       on.add(sign.mesh);
       return sign;
     };
-    this.name = label(`Box ${number.toLocaleString("en-US")}. Six places.`, 92, 1.12, 0.13, made.box, [0, BOX.back - 0.08, -BOX.depth / 2 + 0.013]);
-    this.queueSign = label("queue", 86, 0.24, 0.1, this.group, [QUEUE.x - 0.01, 0.5, QUEUE.z - 0.12], PAINT.yellow);
+    this.name = label([`Box ${number.toLocaleString("en-US")}.`, "Six places."], 120, 0.86, 0.29, made.box, [0, BOX.back - 0.16, -BOX.depth / 2 + 0.013]);
+    this.queueSign = label(["queue"], 86, 0.24, 0.1, this.group, [QUEUE.x - 0.01, 0.5, QUEUE.z - 0.12], PAINT.yellow);
     this.beam = this.moving(made.beam, SCALE.x, SCALE.high, SCALE.z);
     this.pans = { cat: this.moving(made.catPan), envelope: this.moving(made.envelopePan) };
     this.boxAt = new THREE.Vector3(BOX.x, 0.02, BOX.z);

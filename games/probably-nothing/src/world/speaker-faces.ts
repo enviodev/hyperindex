@@ -3,6 +3,8 @@ import type { Saying } from "../story/talk.ts";
 import { PAINT } from "./workshop.ts";
 
 const INK = "#2a1d14";
+/** That of every doll's head, as it looks under a lamp. */
+const WOOD = "#efbd88";
 /** Each in the colour of its own card, so that who speaks can be told from the side of an eye. */
 export const COLOR_OF: Record<Saying["who"], string> = {
   gm9: PAINT.orange, quorum: PAINT.red, rig: PAINT.yellow, max: PAINT.blue, serpent: PAINT.green,
@@ -41,8 +43,38 @@ const mouth = (pen: Pen, y: number, wide: number, bend: number) => {
   pen.quadraticCurveTo(128, y + bend, 128 + wide, y);
   pen.stroke();
 };
+const HEAD = { y: 90, radius: 42 };
+const CHEEK = "#f2a0a0";
+/** A wooden doll as they stand in the rides: a ball on a body turned on a lathe, with two dots for eyes and no mouth. */
+const doll = (pen: Pen, coat: string) => {
+  for (const side of [-1, 1]) shape(pen, coat, () => pen.ellipse(128 + side * 42, 152, 11, 24, side * -0.35, 0, Math.PI * 2));
+  shape(pen, coat, () => {
+    pen.moveTo(112, 122);
+    pen.bezierCurveTo(98, 134, 88, 158, 86, 178);
+    pen.quadraticCurveTo(128, 188, 170, 178);
+    pen.bezierCurveTo(168, 158, 158, 134, 144, 122);
+    pen.closePath();
+  });
+  oval(pen, WOOD, 128, HEAD.y, HEAD.radius);
+  // The grain goes round it from top to bottom, and never across, where it would be a wrinkle.
+  pen.strokeStyle = "#cf945c";
+  pen.lineWidth = 4;
+  for (const [across, down] of [[0.86, 0.36], [0.62, 0.62]] as const) {
+    pen.beginPath();
+    pen.ellipse(128, HEAD.y, HEAD.radius * across, HEAD.radius * 0.84, 0, -down, down);
+    pen.stroke();
+  }
+  pen.strokeStyle = INK;
+  pen.fillStyle = CHEEK;
+  for (const side of [-1, 1]) {
+    pen.beginPath();
+    pen.ellipse(128 + side * 25, HEAD.y + 18, 7, 5, 0, 0, Math.PI * 2);
+    pen.fill();
+  }
+  eyes(pen, HEAD.y + 6, 16, 8);
+};
 
-/** A face for everybody, in felt pen, between 30 and 180 down a picture of 256. */
+/** Everybody is a toy, in felt pen, between 30 and 180 down a picture of 256. */
 const FACES: Record<Saying["who"], (pen: Pen) => void> = {
   gm9(pen) {
     // One block speaks, and the knobs of the other are eyes.
@@ -56,50 +88,34 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
   },
   quorum(pen) {
     // Always on the telephone.
-    oval(pen, "#e8b48c", 128, 118, 48, 54);
-    shape(pen, "#5a4238", () => {
-      pen.arc(128, 98, 50, Math.PI, 0);
-      pen.closePath();
-    });
-    eyes(pen, 118);
-    pen.fillStyle = "#5a4238";
-    for (const side of [-1, 1]) {
+    doll(pen, PAINT.red);
+    const receiver = (thick: number, color: string) => {
+      pen.strokeStyle = color;
+      pen.lineWidth = thick;
       pen.beginPath();
-      pen.ellipse(128 + side * 15, 144, 18, 8, side * 0.35, 0, Math.PI * 2);
-      pen.fill();
-    }
-    pen.lineWidth = 34;
-    pen.strokeStyle = INK;
-    const receiver = () => {
-      pen.beginPath();
-      pen.moveTo(176, 84);
-      pen.quadraticCurveTo(212, 122, 178, 160);
+      pen.moveTo(172, 56);
+      pen.quadraticCurveTo(208, 90, 172, 126);
       pen.stroke();
     };
-    receiver();
-    pen.lineWidth = 20;
-    pen.strokeStyle = PAINT.red;
-    receiver();
+    receiver(34, INK);
+    receiver(20, PAINT.navy);
     pen.strokeStyle = INK;
   },
   rig(pen) {
-    // A miner, helmet and all.
-    oval(pen, "#e8b48c", 128, 122, 50, 54);
+    // The miner's helmet with its lamp, as he wears it at his machine.
+    doll(pen, PAINT.yellow);
     shape(pen, PAINT.yellow, () => {
-      pen.arc(128, 100, 60, Math.PI, 0);
+      pen.arc(128, 78, 48, Math.PI, 0);
       pen.closePath();
     });
-    oval(pen, "#fff7d6", 128, 68, 17);
-    eyes(pen, 122);
-    mouth(pen, 154, 18, -8);
+    box(pen, PAINT.yellow, 70, 72, 116, 12, 6);
+    oval(pen, "#7d6a8a", 128, 52, 18);
+    oval(pen, "#fff3b0", 128, 52, 10);
   },
   max(pen) {
-    oval(pen, "#f0c9a0", 128, 112, 56, 62);
-    // Eyebrows that have been disappointed.
-    stroke(pen, 9, [90, 84], [114, 92]);
-    stroke(pen, 9, [166, 84], [142, 92]);
-    eyes(pen, 106);
-    oval(pen, PAINT.yellow, 128, 158, 15);
+    // One coin, and he looks after it himself.
+    doll(pen, PAINT.blue);
+    oval(pen, PAINT.yellow, 128, 156, 18);
   },
   serpent(pen) {
     pen.lineWidth = 46;
@@ -127,35 +143,27 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
   },
   limiter(pen) {
     // Stands at the door, and lets nobody in.
-    oval(pen, "#c98f68", 128, 112, 46, 50);
-    box(pen, "#8d7bb8", 82, 42, 92, 34, 12);
-    stroke(pen, 11, [76, 78], [180, 78]);
-    eyes(pen, 106, 19);
-    stroke(pen, 7, [112, 126], [144, 126]);
-    box(pen, "#fff7e2", 92, 142, 72, 30, 6);
+    doll(pen, "#8d7bb8");
+    box(pen, "#8d7bb8", 92, 36, 72, 30, 12);
+    stroke(pen, 11, [84, 68], [172, 68]);
+    box(pen, "#fff7e2", 92, 142, 72, 32, 6);
     pen.fillStyle = INK;
     pen.font = `700 28px ${FONTS.sign}`;
-    pen.fillText("NO", 128, 167);
+    pen.fillText("NO", 128, 168);
   },
   gentleman(pen) {
-    oval(pen, "#f4dcc0", 128, 126, 48, 50);
-    box(pen, PAINT.navy, 92, 26, 72, 58, 6);
-    stroke(pen, 13, [72, 84], [184, 84]);
-    eyes(pen, 116, 20);
-    pen.lineWidth = 6;
-    pen.beginPath();
-    pen.arc(148, 116, 17, 0, Math.PI * 2);
-    pen.stroke();
-    mouth(pen, 154, 14, 0);
+    // From the office next door: a pencil behind his ear.
+    doll(pen, PAINT.navy);
+    stroke(pen, 21, [152, 70], [204, 44]);
+    pen.strokeStyle = PAINT.yellow;
+    stroke(pen, 10, [152, 70], [196, 48]);
+    pen.strokeStyle = INK;
   },
   ines(pen) {
     // She brings a letter.
-    oval(pen, "#4a3328", 128, 100, 58, 62);
-    oval(pen, "#f0c9a0", 128, 104, 42, 48);
-    eyes(pen, 94, 17);
-    mouth(pen, 113, 12, 8);
-    box(pen, "#fff7e2", 78, 128, 100, 44, 6);
-    stroke(pen, 6, [80, 131], [128, 154], [176, 131]);
+    doll(pen, PAINT.pink);
+    box(pen, "#fff7e2", 86, 138, 84, 38, 6);
+    stroke(pen, 6, [88, 141], [128, 161], [168, 141]);
   },
   robot(pen) {
     // A biscuit tin with a hook on, and very good manners.
@@ -182,7 +190,11 @@ export function drawPlateFace(canvas: HTMLCanvasElement, { who, name }: Saying):
   pen.arc(128, 128, 108, 0, Math.PI * 2);
   pen.fill();
   pen.strokeStyle = INK;
+  pen.save();
+  // Clear of the largest name.
+  pen.translate(0, -7);
   FACES[who](pen);
+  pen.restore();
   let size = 44;
   do pen.font = `700 ${size}px ${FONTS.sign}`;
   while (pen.measureText(name).width > 132 && --size > 20);

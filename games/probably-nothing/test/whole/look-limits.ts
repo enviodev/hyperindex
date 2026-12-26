@@ -34,7 +34,7 @@ export const LOOK_LIMITS = {
   /** What one picture may cost, at any quality: a better one has more light, and not more things. A third more than the dearest place, which is the room once somebody has ridden four rides: 376 draw calls, 146 textures, 430 geometries and 133 shaders. A ride has up to 960,000 triangles. */
   costs: { drawCalls: 500, triangles: 1_300_000, textures: 195, geometries: 575, shaders: 175 },
   /** What may still be there after a ride that wasn't before it, on average over the rounds, once everything has been made that is kept. */
-  growth: { geometries: 1, textures: 1, shaders: 0, megabytes: 3 },
+  growth: { geometries: 0.5, textures: 0.5, shaders: 0, megabytes: 3 },
   /** Seconds that everything takes to come over an ordinary line, 10 Mbit/s. It was 0.03 for the first screen, with 40 kB, and 2.4 for the first ride, with 3.05 MB. */
   loading: { firstScreen: 0.5, firstRide: 4 },
 };

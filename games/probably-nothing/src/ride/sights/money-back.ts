@@ -8,6 +8,8 @@ import { comesRound } from "./sight.ts";
 
 const OFFERS = { every: 3.4 };
 const DESK = 0.5;
+/** The paper lies on a slope, as on a school desk: flat, nobody who comes by could read it. */
+const SLOPE = { x: 0.02, z: 0.4, tilt: 0.5, deep: 0.44 };
 /** A pigeon with good news, a paper, and a pen as large as itself. All one has to do is sign. */
 export const moneyBack = scene({
   still: 1.2,
@@ -15,8 +17,9 @@ export const moneyBack = scene({
     const desk = new Workbench("desk of a pigeon").add("wood", put(board(1.3, 0.07, 0.62, 0.025), 0.08, DESK - 0.035, 0.35)).add("felt", put(board(1.2, 0.42, 0.06, 0.02), 0.08, 0.24, 0.58), "#5f9be0");
     for (const x of [-0.48, 0.64]) desk.add("wood", put(board(0.07, DESK - 0.06, 0.5, 0.02), x, (DESK - 0.06) / 2, 0.35));
     for (const x of [-0.72, 0.88]) desk.add("wood", put(turned(0.03, 0.03, 2, 12, 0.008), x, 1, -0.2));
-    const paper = await new Workbench("paper to sign").add("paper", put(board(0.46, 0.02, 0.4, 0.006), 0, 0, 0), "#fffdf4").glue();
-    const line = new Label([{ text: "SIGN HERE", size: 84 }, { text: "x ________", size: 84 }], 0.42, 0.34, { background: "#fffdf4", ink: "#c8402f" }, 0.1).mesh;
+    desk.add("wood", put(board(0.4, 0.2, 0.04, 0.01), SLOPE.x, DESK + 0.1, SLOPE.z - 0.18));
+    const paper = await new Workbench("paper to sign").add("paper", put(board(0.46, 0.02, 0.4, 0.006), 0, 0, 0), "#fffdf4").add("wood", put(board(0.5, 0.024, SLOPE.deep, 0.01), 0, -0.015, 0)).glue();
+    const line = new Label([{ text: "SIGN HERE", size: 104 }, { text: "x ________", size: 104 }], 0.44, 0.34, { background: "#fffdf4", ink: "#c8402f" }, 0.1).mesh;
     line.rotation.x = -Math.PI / 2;
     line.position.y = 0.012;
     paper.add(line);
@@ -38,7 +41,7 @@ export const moneyBack = scene({
     lay(wing, at(-1), { lean: -0.12 }, size);
     lay(other, at(1), { tilt: -1.1 - offers * 0.45, lean: 0.25 }, size);
     lay(pen, [0.4, DESK + 0.05 + offers * 0.24, 0.42 + offers * 0.06], { lean: -0.35, tilt: 0.25 }, 1.1);
-    lay(paper as Object3D, [-0.12, DESK + 0.012, 0.4], { tilt: 0.0, turn: 0.1 }, 1.1);
+    lay(paper as Object3D, [SLOPE.x, DESK + 0.03 + (SLOPE.deep / 2) * Math.sin(SLOPE.tilt), SLOPE.z], { tilt: SLOPE.tilt });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, 0.5, OFFERS.every)) audio.squeak(1.4, 0.5);

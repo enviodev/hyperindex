@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { LevelBlock } from "../../shared/types.ts";
 import { clamp, Random } from "../engine/math.ts";
 import { HALL_LENGTH, LAMP_HEIGHT } from "./hall-light.ts";
-import { type Decal, decalCell, decalShape, glyphIndex } from "./prints.ts";
+import { type Decal, decalCell, decalShape, glyphIndex, isOnlyInk } from "./prints.ts";
 import { beamOf, type Sunbeams } from "./sunbeams.ts";
 import { BEAMS, STRING, stringY, type PartId } from "./toys.ts";
 
@@ -26,6 +26,8 @@ export interface Placed {
   color: THREE.Color;
   /** What its material asks for: see `EXTRAS` in toys.ts. */
   extra: readonly number[];
+  /** Nothing of its own that could fall: words on a book, a crack in a wall. */
+  isOnlyInk?: boolean;
 }
 /** Something that shines with the lamp of its hall, or with its strings. */
 export interface Bulb {
@@ -91,6 +93,17 @@ export function poseMatrix(x: number, y: number, z: number, { turn = 0, tilt = 0
   if (typeof size === "number") scale.setScalar(size);
   else scale.set(...size);
   return new THREE.Matrix4().compose(position.set(x, y, z), quaternion.setFromEuler(euler.set(tilt, turn, lean, "YXZ")), scale);
+}
+
+/** A tag on a record, in metres. Its bulb is above the end of it that is nearest to the shelf. */
+export const TAG = { width: 0.7, height: 0.231, turn: Math.PI / 2 - 0.62, tilt: -0.18, bulb: 0.028 };
+/** Where a tag and its bulb go: all of it before the edge of the shelf or the wall at `front`, or its first word is inside of that. */
+export function tagBefore(front: number, side: -1 | 1, y: number, z: number, lean: number): { tag: THREE.Matrix4; bulb: THREE.Matrix4 } {
+  const pose = { turn: -side * TAG.turn, tilt: TAG.tilt, lean };
+  const reach = new THREE.Vector3();
+  const turned = poseMatrix(0, 0, 0, pose);
+  const deep = Math.max(...[-1, 1].flatMap((right) => [-1, 1].map((up) => side * reach.set((right * TAG.width) / 2, (up * TAG.height) / 2, 0).applyMatrix4(turned).x)));
+  return { tag: poseMatrix(side * (front - deep - 0.01), y, z, pose), bulb: poseMatrix(side * (front + TAG.bulb), y + TAG.height / 2 + TAG.bulb * 1.7, z + (TAG.width / 2) * Math.sin(TAG.turn)) };
 }
 
 export interface HallSite {
@@ -187,6 +200,7 @@ export class HallPlan {
       matrix: poseMatrix(x, y, this.start - into, { ...pose, size: [height * decalShape(decal), height, height] }),
       color: new THREE.Color(color),
       extra: decalCell(decal),
+      isOnlyInk: isOnlyInk(decal),
     });
   }
   /** On the face of the wall. `layer` counts up from the wall, for things on top of things. */

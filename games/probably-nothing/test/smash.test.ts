@@ -2,14 +2,12 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
-import { type Blow, type Flight, flightOf } from "../src/collapse/smash/burst.ts";
+import { ACROSS, type Blow, type Flight, flightOf, FOLDS, LIES_AFTER, TOPPLES } from "../src/collapse/smash/burst.ts";
 import { backwards, paced } from "../src/collapse/smash/pace.ts";
 import { RubberFall } from "../src/collapse/room-falls.ts";
 import { Smash, type Stage } from "../src/collapse/smash/smash.ts";
 import { SMASHES, type SmashId, type Way } from "../src/collapse/smash/smashes.ts";
 import { THE_GIANT } from "../src/collapse/smash/the-giant.ts";
-import { tumble } from "../src/collapse/smash/tumble-worker.ts";
-import type { Job, Recording } from "../src/collapse/smash/tumble-job.ts";
 import type { GameAudio } from "../src/engine/audio.ts";
 import { dipAt } from "../src/engine/gfx.ts";
 import { daylightUniforms, type Gap } from "../src/world/daylight.ts";
@@ -34,7 +32,7 @@ const EYE_IN_ROOM = EYE.clone().setY(1.5);
 const DT = 1 / 30;
 
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
-function hallsOf(id: StyleId): { pieces: { part: Piece; matrix: THREE.Matrix4 }[]; openings: Opening[] } {
+function hallsOf(id: StyleId): { pieces: { part: Piece; matrix: THREE.Matrix4; isOnlyInk?: boolean }[]; openings: Opening[] } {
   const style = STYLES[id];
   const plans = Array.from({ length: 10 }, (_, i) => {
     const index = FIRST_HALL + i;
@@ -176,7 +174,7 @@ test.each(entries)("%s: no hole, dip or fade goes there and back more than once 
 
 const RAILWAYS = Object.values(HALLS).filter((style) => style !== null);
 /** What brings all of a hall down, from where the giant comes. */
-const ASIDE: Blow = { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how: "aside", spreads: 40, beyond: Infinity };
+const ASIDE: Blow = { at: 0, from: new THREE.Vector3(0.3, 0, WAGON_Z - 6), how: "aside", spreads: 40, beyond: Infinity, settles: LIES_AFTER };
 test.each(RAILWAYS)("%s: it falls round the driver", { timeout: 120000 }, async (style) => {
   const { pieces } = hallsOf(style);
   const shapes = new Map(await Promise.all([...new Set(pieces.map(({ part }) => part))].map(async (part) => [part, await shapeOf(part)] as const)));
@@ -210,7 +208,7 @@ test.each(RAILWAYS)("%s: what lies beside the line is not put up again by the ne
   const lies = new THREE.Matrix4();
   const faults = pieces.flatMap(({ part, matrix }, key) => {
     const first = flightOf(matrix, part, key, ASIDE, EYE);
-    if (!first || first.thrown) return [];
+    if (!first || !(part in ACROSS || TOPPLES.has(part) || FOLDS.has(part))) return [];
     first.place(9, lies);
     return flightOf(lies, part, key, ASIDE, EYE) ? [part] : [];
   });
@@ -235,6 +233,15 @@ test("a piece is where it was at first, takes the same way every time, and never
     });
   });
   expect([...new Set(faults)]).toEqual([]);
+});
+
+test("words and cracks that are only ink are gone as soon as what they were on goes", () => {
+  const seen = RAILWAYS.flatMap((style) => hallsOf(style).pieces).flatMap(({ part, matrix, isOnlyInk }, key) => {
+    if (!isOnlyInk || matrix.elements[13]! < 0.3) return [];
+    const placed = new THREE.Matrix4();
+    return (["aside", "down"] satisfies Way[]).map((how) => (flightOf(matrix, "ink", key, { ...ASIDE, how }, EYE)!.place(0.1, placed), `${part}: ${placed.getMaxScaleOnAxis()}`));
+  });
+  expect([...new Set(seen)].sort()).toEqual(["peeledSticker: 0", "sticker: 0"]);
 });
 
 test("a lamp comes to lie on its side: its cord never stands up like a pole", () => {
@@ -308,75 +315,4 @@ test("the rubber takes each thing in the room once it has gone over it, the larg
     { room: false, spoon: false, light: true, sunPatch: false, isOver: false },
     { room: false, spoon: false, light: true, sunPatch: false, isOver: true },
   ]);
-});
-
-/** The worker, without one. `breaks` is what goes wrong with it. */
-function inProcess(breaks?: "atOnce" | "later" | "silently"): object {
-  return class {
-    onmessage: ((event: { data: "ready" | Recording }) => void) | null = null;
-    onerror: ((event: { preventDefault(): void }) => void) | null = null;
-    private isGone = false;
-    constructor() {
-      if (breaks === "atOnce") throw new Error("not on this page");
-      setTimeout(() => (breaks === "later" ? this.onerror?.({ preventDefault() {} }) : this.onmessage?.({ data: "ready" })));
-    }
-    postMessage(job: Job): void {
-      if (breaks !== "silently") setTimeout(() => !this.isGone && this.onmessage?.({ data: tumble(job) }));
-    }
-    terminate(): void {
-      this.isGone = true;
-    }
-  };
-}
-const YAMS_BURST = 8.1;
-interface Asked { search?: string; Worker?: object | null; quality?: "low" | "high"; rolls?: number; jumpsTo?: number }
-/** The yams from the first go on, with the switch as it is or as it is asked for. It waits before the blow, as a player does. */
-async function yamsFall({ search = "?collide", Worker = inProcess(), quality = "high", rolls = 0, jumpsTo = 5 }: Asked = {}) {
-  vi.stubGlobal("location", { search });
-  vi.stubGlobal("matchMedia", () => ({ matches: false }));
-  vi.stubGlobal("Worker", Worker);
-  const { pieces, openings } = hallsOf("market");
-  const tunnel = { falls: null, openings } as NonNullable<Stage["railway"]>["tunnel"];
-  const audio = new Proxy({}, { get: () => () => undefined }) as GameAudio;
-  const smash = await Smash.load(SMASHES.yams!, { scene: new THREE.Scene(), audio, gfx: { camera: { aspect: 16 / 9 }, reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight: openAir() } });
-  const at = (since: number): THREE.Matrix4[] => (smash.update(since, WAGON_Z + (since > 6 ? rolls : 0)), pieces.map(({ part, matrix }, key) => tunnel.falls?.(matrix, part, key).clone() ?? matrix));
-  smash.getReady(quality);
-  // Whoever comes in time has seen every frame until then, so that every piece has its way.
-  for (let i = 0; i < 100; i++) at(jumpsTo < YAMS_BURST ? 3.2 + ((jumpsTo - 3.2) * i) / 99 : 3.2);
-  for (const since of [jumpsTo, jumpsTo + 0.05]) at(since);
-  for (let i = 0; i < 400 && !smash.collides; i++) await new Promise((done) => setTimeout(done, 5));
-  return { smash, pieces, at };
-}
-const TIMES = Array.from({ length: 40 }, (_, i) => YAMS_BURST - 0.2 + i * 0.1);
-const written = (places: readonly THREE.Matrix4[]) => JSON.stringify(places.map(({ elements }) => elements));
-
-test("yams that knock into each other: nobody is hit, nothing ends up under the floor, and it is the same every time and backwards", { timeout: 60000 }, async () => {
-  const [one, other, plain] = [await yamsFall(), await yamsFall(), await yamsFall({ search: "" })];
-  const shapes = new Map(await Promise.all([...new Set(one.pieces.map(({ part }) => part))].map(async (part) => [part, await shapeOf(part)] as const)));
-  const forwards = TIMES.map((since) => one.at(since));
-  const back = TIMES.toReversed().map((since) => one.at(since)).toReversed();
-  const formulas = TIMES.map((since) => plain.at(since));
-  const hits = forwards.flatMap((places) => places.flatMap((matrix, key) => (nearest(shapes.get(one.pieces[key]!.part)!, matrix, EYE) < 0.6 ? [one.pieces[key]!.part] : [])));
-  const lowest = (key: number) => Math.min(...Array.from({ length: shapes.get(one.pieces[key]!.part)!.corners.count }, (_, i) => corner.fromBufferAttribute(shapes.get(one.pieces[key]!.part)!.corners, i).applyMatrix4(forwards.at(-1)![key]!).y));
-  const others = one.pieces.flatMap((_, key) => (written([forwards.at(-1)![key]!]) !== written([formulas.at(-1)![key]!]) ? [key] : []));
-  expect({
-    collides: one.smash.collides, hits, sunk: others.filter((key) => lowest(key) < 0).map((key) => `${one.pieces[key]!.part} ${lowest(key).toFixed(2)}`), goOtherWays: others.length > 100, sameBeforeTheBlow: written(forwards[0]!) === written(formulas[0]!),
-    sameAgain: written(TIMES.flatMap((since) => other.at(since))) === written(forwards.flat()), sameBackwards: written(back.flat()) === written(forwards.flat()),
-  }).toEqual({ collides: true, hits: [], sunk: [], goOtherWays: true, sameBeforeTheBlow: true, sameAgain: true, sameBackwards: true });
-});
-
-test("without a recording, the yams go exactly as they did, and stay with that", { timeout: 120000 }, async () => {
-  const cases: Record<string, Asked> = {
-    switchedOff: { search: "" }, noWorker: { Worker: null }, blocked: { Worker: inProcess("atOnce") }, breaks: { Worker: inProcess("later") }, neverReady: { Worker: inProcess("silently") },
-    slowMachine: { quality: "low" }, wagonRolls: { rolls: 0.06 }, tooLate: { jumpsTo: 8.2 },
-  };
-  const seen = async (asked: Asked): Promise<string> => {
-    const { smash, at } = await yamsFall(asked);
-    const places = [8.3, 9.4, 10.6].flatMap((since) => at(since));
-    return `${smash.collides} ${written(places)}`;
-  };
-  const plain = await seen({ search: "" });
-  const same: Record<string, boolean> = {};
-  for (const [name, asked] of Object.entries(cases)) same[name] = (await seen(asked)) === plain;
-  expect(same).toEqual(Object.fromEntries(Object.keys(cases).map((name) => [name, true])));
 });
