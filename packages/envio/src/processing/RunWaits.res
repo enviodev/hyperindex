@@ -248,9 +248,8 @@ let landOutput = (rows: HandlerRows.t, {run, what} as wait: wait, outcome) => {
   }
 }
 
-// The run no longer holds up its other branches for effects, which may never end.
-let goOnWithoutEffects = (run: run) => {
-  run.holdsForEffects = false
+// The effects the run awaits hold up its other branches no longer.
+let stopWaitingForEffects = (run: run) =>
   run.waits->forEach(wait =>
     switch wait.what {
     | OutputOf({outcome: None}) if wait.holdsRun =>
@@ -259,6 +258,11 @@ let goOnWithoutEffects = (run: run) => {
     | _ => ()
     }
   )
+
+// Nor do those it calls from here on: they may never end.
+let goOnWithoutEffects = (run: run) => {
+  run.holdsForEffects = false
+  run->stopWaitingForEffects
 }
 
 // Storage refused what the run at its turn waits for.
@@ -293,8 +297,7 @@ let askRow = (
   let written = run->writtenIn(cell)
   let find = () =>
     switch rows->HandlerRows.see(run, cell) {
-    | None if run->HandlerRows.isWorthFinding(cell) && rows->HandlerRows.findInRust(cell) =>
-      rows->HandlerRows.see(run, cell)
+    | None if rows->HandlerRows.findInRust(cell) => rows->HandlerRows.see(run, cell)
     | row => row
     }
   switch written === None ? find() : written {

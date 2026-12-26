@@ -101,9 +101,6 @@ and table = {
   // For each read of filters under way, the keys of the rows stored since it started and
   // of those Rust didn't have by then: what it brings of them is out of date.
   mutable changedSinceRead: array<Utils.Set.t<string>>,
-  // The share of rows not at hand here that Rust had lately.
-  mutable foundShare: float,
-  mutable lookups: int,
 }
 
 and read = {cell: cell, seen: row}

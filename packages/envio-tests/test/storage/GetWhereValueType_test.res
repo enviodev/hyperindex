@@ -91,7 +91,7 @@ describe("getWhere filter value type", () => {
     t.expect(result.changes[0]?.Probe).toEqual({
       sets: [
         {
-          id: \`Invalid value passed to context.Item.getWhere({ createdAt: { _eq: ... } }). The field "createdAt" expects a Date.\`,
+          id: \`Invalid value passed to context.Item.getWhere({ createdAt: { _eq: ... } }). The field "createdAt" expects a valid Date.\`,
         },
       ],
     });

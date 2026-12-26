@@ -376,7 +376,7 @@ let watchForStuck = (loop: t, ~goOn) =>
           () => {
             run.stuckTimer = Null.null
             event.isStuck = true
-            if run.isAtTurn || run.mayCount {
+            if run.isAtTurn || run.mayCount || run.isPreload === Some(true) {
               run->printHeldLines
               run->RunWaits.goOnWithoutEffects
             } else {
@@ -684,12 +684,7 @@ and handle = (loop: t, batch, event) =>
     switch run.status {
     // A handler that tells preload runs apart may count on one being over.
     | Running if run.isPreload === Some(true) =>
-      if run.isReady {
-        loop->goOnWith(run)
-        RunGoesOn
-      } else {
-        Blocked
-      }
+      run->RunWaits.isHeldUp ? loop->goOnOnceReady(run) : Blocked
     | Running if run.mayCount && loop->isRight(run) => Blocked
     // A run at its turn would wait for the same rows, though maybe not for the same effects.
     | Running | StoppedAtMiss
@@ -914,7 +909,9 @@ let make = (runtime: HandlerRuntime.t): t => {
     arrived: () => loop->wake,
     goStarted: run =>
       if loop.current->Null.toOption !== Some(run) {
-        // It goes on by itself, after a wait of its own.
+        // It goes on by itself, after a wait of its own. So it may have given up on an effect,
+        // as `Promise.race` does.
+        run->RunWaits.stopWaitingForEffects
         onTick(() =>
           RunScope.outside(() => {
             loop->endGo(run)

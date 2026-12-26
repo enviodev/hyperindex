@@ -112,8 +112,6 @@ let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
       answersByField: [],
       otherAnswers: [],
       changedSinceRead: [],
-      foundShare: 0.5,
-      lookups: 0,
     }
     byScope->Map.set(scope, table)
     table
@@ -282,7 +280,13 @@ let isUnchanged = (rows: t, run: run, ~at: point) => {
       cell.era >= rows.era - 1 && now->isSameRow(seen)
     })
   }
+  let writes = switch run.writes->Null.toOption {
+  | None => true
+  // The run doesn't find its own write any more once another cell took the place of this one.
+  | Some({list}) => list->Array.every(({writtenCell}) => writtenCell.era >= rows.era - 1)
+  }
   reads &&
+  writes &&
   switch run.answerReads->Null.toOption {
   | None => true
   | Some(answerReads) =>
@@ -464,7 +468,8 @@ let fill = (rows: t, cell: cell, row) => {
   rows->land(waiting)
 }
 
-// Puts the row into its cell if Rust knows it, or that there is none.
+// Puts the row into its cell if Rust knows it, or that there is none. Throws where the id
+// can't be one of the entity, so everything asked for by id comes by here first.
 let findInRust = (rows: t, cell: cell) => {
   let {table} = cell
   let {entityConfig, scope} = table
@@ -480,19 +485,11 @@ let findInRust = (rows: t, cell: cell) => {
   | Null => Some(Null.null)
   | Value(values) => Some((entityConfig.table->EntityBuilder.of_)(values)->Null.make)
   }
-  table.foundShare = table.foundShare +. ((row === None ? 0. : 1.) -. table.foundShare) *. 0.02
   switch row {
   | Some(row) => rows->fill(cell, row)
   | None => ()
   }
   row !== None
-}
-
-// Asking Rust takes about as long as a short handler, so where it hardly ever has a row,
-// an early run asks for one in 16.
-let isWorthFinding = (run: run, {table}: cell) => {
-  table.lookups = table.lookups + 1
-  run.isAtTurn || table.foundShare >= 0.1 || mod(table.lookups, 16) === 0
 }
 
 // Has the row brought for the run, which waits for it.
@@ -631,46 +628,46 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<answe
     if cell.row === None {
       rows->fill(cell, row)
     }
-  let byId =
-    ids
-    ->Map.entries
-    ->Iterator.toArray
-    ->Array.map(((table, cells)) =>
-      table->readBy(
-        EntityFilter.byIds(
-          cells->Array.map(({id}) => id)->(Utils.magic: array<EntityId.t> => array<string>),
-        ),
-        ~operation=table.entityConfig->InMemoryStore.getByIdOperation(~scope=table.scope),
-        ~whereSize=cells->Array.length,
-        fillUnknown,
-      )
-    )
-  let byFilter =
-    filters
-    ->Map.entries
-    ->Iterator.toArray
-    ->Array.flatMap(((operation, (table, group))) => {
-      let changed = changedOf->Map.get(table)->Option.getUnsafe
-      group
-      ->EntityFilter.merge
-      ->Array.map(filter =>
+  let answered = try {
+    let byId =
+      ids
+      ->Map.entries
+      ->Iterator.toArray
+      ->Array.map(((table, cells)) =>
         table->readBy(
-          filter,
-          ~operation,
-          ~whereSize=filter->EntityFilter.valuesCount,
-          (cell, row) =>
-            if !(changed->Utils.Set.has(cell.key)) {
-              cell->fillUnknown(row)
-              switch cell.row {
-              | Some(row) => table->updateAnswers(cell, ~before=None, row)
-              | None => ()
-              }
-            },
+          EntityFilter.byIds(
+            cells->Array.map(({id}) => id)->(Utils.magic: array<EntityId.t> => array<string>),
+          ),
+          ~operation=table.entityConfig->InMemoryStore.getByIdOperation(~scope=table.scope),
+          ~whereSize=cells->Array.length,
+          fillUnknown,
         )
       )
-    })
-  let reads = Array.concat(byId, byFilter)
-  let answered = try {
+    let byFilter =
+      filters
+      ->Map.entries
+      ->Iterator.toArray
+      ->Array.flatMap(((operation, (table, group))) => {
+        let changed = changedOf->Map.get(table)->Option.getUnsafe
+        group
+        ->EntityFilter.merge
+        ->Array.map(filter =>
+          table->readBy(
+            filter,
+            ~operation,
+            ~whereSize=filter->EntityFilter.valuesCount,
+            (cell, row) =>
+              if !(changed->Utils.Set.has(cell.key)) {
+                cell->fillUnknown(row)
+                switch cell.row {
+                | Some(row) => table->updateAnswers(cell, ~before=None, row)
+                | None => ()
+                }
+              },
+          )
+        )
+      })
+    let reads = Array.concat(byId, byFilter)
     let (results, times) = await hostState->HostState.readRows(
       reads->Array.map(((read, _)) => read),
     )
@@ -859,19 +856,17 @@ let store = (rows: t, {writes, event: {chainId, block}} as run: run) =>
   switch writes->Null.toOption {
   | None => ()
   | Some({list}) =>
-    list->Array.forEach(({writtenCell, to_: row}) => {
-      let {table} = writtenCell
-      // Memory may have let go of the cell since, and others use another.
-      let cell = writtenCell.era < rows.era - 1 ? rows->cellOf(table, writtenCell.id) : writtenCell
+    list->Array.forEach(({writtenCell: cell, to_: row}) => {
+      let {table} = cell
       if table.answers->Map.size > 0 {
         rows->use(cell)
         table->updateAnswers(cell, ~before=cell.row, row)
         table.changedSinceRead->Array.forEach(changed => changed->Utils.Set.add(cell.key)->ignore)
       }
       rows->fill(cell, row)
-      if writtenCell.leftBy === run->Null.make {
+      if cell.leftBy === run->Null.make {
         // Or the cell would keep the run in memory.
-        writtenCell.leftBy = Null.null
+        cell.leftBy = Null.null
       }
       let {id: entityId} = cell
       rows.hostState
