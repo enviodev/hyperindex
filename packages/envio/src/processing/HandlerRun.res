@@ -103,9 +103,9 @@ and answersByField = {
 
 // Answers a changed row is compared with.
 and answersToUpdate = {
-  mutable byField: array<answersByField>,
+  byField: array<answersByField>,
   // Those of ranges and of several fields, which no single value decides.
-  mutable others: array<filterAnswer>,
+  others: array<filterAnswer>,
 }
 
 // Rows of an entity within one chain scope.
@@ -161,7 +161,7 @@ and wait = {
   mutable holdsRun: bool,
   // The run went on without it, so it is answered as it comes.
   mutable isAnsweredAlone: bool,
-  // Nobody awaits it, as in `promise.then(use)`.
+  // Used without an await, as in `promise.then(use)`.
   mutable isUnawaited: bool,
 }
 
