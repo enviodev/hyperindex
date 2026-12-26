@@ -5,6 +5,7 @@ import { CRATE } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
 import { fill, formatAnswer } from "./filled.ts";
+import { DUCK_WORDS } from "./duck-words.ts";
 import { BUN_IS_BACK, DUCK_LANDS, FIRST_EVIDENCE, FIRST_TIMES, JOB_LINES, type JobWords, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
@@ -78,6 +79,7 @@ export function everyRecording(answers: Answers): Recording[] {
   add("locks", BUN_IS_BACK);
   // These can come up in any ride.
   for (const line of Object.values(FIRST_TIMES)) add("cabin", line);
+  for (const line of Object.values(DUCK_WORDS)) add("cabin", line);
   add("cabin", FIRST_EVIDENCE);
   for (const line of linesIn(DOOR)) add("head", line);
   for (const line of BIG_COMPUTER) add("letters", line);

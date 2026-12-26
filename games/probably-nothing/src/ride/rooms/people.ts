@@ -26,11 +26,15 @@ export interface Person {
   color: THREE.Color;
 }
 
-const SHOULDER = { x: 0.225, y: 0.45, z: 0.03 };
+const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
 const spare = new THREE.Matrix4();
 /** The people of a room, who only do what it tells them. It draws them itself, for nobody else moves like this. */
 export class People {
   readonly group: THREE.Group;
+  /** Everybody in this picture so far, and how each of them stands. */
+  drawn: { dressedAs: Troupe["dressedAs"]; root: THREE.Matrix4; size: number }[] = [];
+  /** How flat somebody has pressed each of them, in the same order. */
+  readonly squash: number[] = [];
   private readonly troupe: Troupe;
   private readonly root = new THREE.Matrix4();
   private readonly head = new THREE.Matrix4();
@@ -39,22 +43,26 @@ export class People {
     this.group = troupe.group;
   }
   /** `inTheirOwnColors`: no paint gets on them. */
-  static async load(wears: readonly BodyId[], { isPlain, inTheirOwnColors = false, moveTheirArms = false }: { isPlain: boolean; inTheirOwnColors?: boolean; moveTheirArms?: boolean }): Promise<People> {
+  static async load(wears: readonly BodyId[], { isPlain, isPlainlyDressed = false, inTheirOwnColors = false, moveTheirArms = false }: { isPlain: boolean; isPlainlyDressed?: boolean; inTheirOwnColors?: boolean; moveTheirArms?: boolean }): Promise<People> {
     const troupe = await Troupe.load([...(moveTheirArms ? (["bodyNoArms", "arm"] as const) : (["body"] as const)), "head", "contact", ...wears], isPlain);
+    troupe.isPlainlyDressed = isPlainlyDressed;
     if (inTheirOwnColors) keepColors(troupe.group);
     return new People(troupe);
   }
   begin(): void {
+    this.drawn = [];
     this.troupe.begin();
   }
   end(): void {
     this.troupe.end();
   }
   /** Returns where the head is, for a hat. */
-  draw({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch = 0, looks = 0, nods = 0, arms, color }: Person): THREE.Matrix4 {
+  draw({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch: stretches = 0, looks = 0, nods = 0, arms, color }: Person): THREE.Matrix4 {
+    const stretch = stretches + (this.squash[this.drawn.length] ?? 0);
     const width = size / Math.sqrt(1 + stretch);
     posed(this.root, x, y, z, { tilt, turn, lean, size: [width, size * (1 + stretch), width] });
     this.troupe.add(arms ? "bodyNoArms" : "body", this.root, color);
+    this.drawn.push({ dressedAs: this.troupe.dressedAs, root: this.root.clone(), size });
     for (const [i, { out = 0, fore = 0 }] of (arms ?? []).entries()) {
       const side = i ? 1 : -1;
       this.troupe.add("arm", posed(spare, side * SHOULDER.x, SHOULDER.y, SHOULDER.z, { lean: side * out, tilt: -fore }).premultiply(this.root), color);

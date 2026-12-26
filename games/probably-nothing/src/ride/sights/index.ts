@@ -1,3 +1,4 @@
+import type { RideId } from "../../together/rides.ts";
 import type { Ride } from "../ride.ts";
 import { People } from "../rooms/people.ts";
 import { dao } from "./in-dao.ts";
@@ -28,6 +29,8 @@ export function sightSides(look: string): Map<number, (-1 | 1)[]> {
   for (const { hall, halls = 1, side } of SIGHTS[look]?.sights ?? []) for (let i = 0; i < halls; i++) sides.set(hall + i, [...(sides.get(hall + i) ?? []), side]);
   return sides;
 }
+/** Years in which people lost what they had, or are about to: nobody is dressed up. */
+const SERIOUS: ReadonlySet<string> = new Set<RideId>(["peg", "halt", "weekend", "letters", "locks"]);
 /** Everybody in the scenes of a ride, drawn together. Whoever loads them begins and ends each picture of them. */
-export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(shapesOf(SIGHTS[look]?.wears ?? []), { isPlain: quality === "low", moveTheirArms: true });
+export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(shapesOf(SIGHTS[look]?.wears ?? []), { isPlain: quality === "low", isPlainlyDressed: SERIOUS.has(look), moveTheirArms: true });
 export const loadSights = (look: string, host: SightHost): Promise<Sight[]> => Promise.all((SIGHTS[look]?.sights ?? []).map(({ load, ...spot }) => load(host, spot)));

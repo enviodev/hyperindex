@@ -39,7 +39,7 @@ export const monkeysOnTheWall = scene({
   make: async () => {
     const wall = new Workbench("a wall for two pictures").add("felt", put(board(1.75, 2.15, 0.09, 0.04), 0, 1.075, -0.5), "#8fd0bd").add("gloss", put(board(1.8, 0.12, 0.13, 0.03), 0, 0.06, -0.5), "#fff6e8");
     for (const x of [-0.42, 0.42]) wall.add("gloss", put(turned(0.02, 0.02, 0.08, 10, 0.005), x, 1.86, -0.42, { tilt: Math.PI / 2 }), "#4a3a6a");
-    const [back, portrayed, monkeyed, neighbours] = await Promise.all([wall.glue(), portrait(COATS.red), monkey("#f7a8c0", "#a8683f"), monkey("#8ec8f0", "#8a6a9a")]);
+    const [back, portrayed, monkeyed, neighbours] = await Promise.all([wall.glue(), portrait(COATS.bull), monkey("#f7a8c0", "#a8683f"), monkey("#8ec8f0", "#8a6a9a")]);
     return { back, portrayed, monkeyed, neighbours };
   },
   pose(stage, { back, portrayed, monkeyed, neighbours }, time) {
@@ -53,9 +53,9 @@ export const monkeysOnTheWall = scene({
     lay(monkeyed, [-0.42, 0.72 + up * (WALL.y - 0.72), 0.62 - smoothstep(0.55, 1, up) * (0.62 - WALL.z - 0.09)], { tilt: -0.2 * (1 - up) });
     const wave = 2.3 + Math.sin(time * 8) * 0.28;
     const holds = 1 - waves;
-    const hanger: Person = { x: -0.44, z: 0.28, size: 1.02, turn: 0.25 * waves, looks: 0.7 * waves, arms: [{ out: 0.3, fore: (0.9 + up * 1.7) * holds }, { out: 0.3 + waves * (wave - 0.3), fore: (0.9 + up * 1.7) * holds }], color: COATS.red };
+    const hanger: Person = { x: -0.44, z: 0.28, size: 1.02, turn: 0.25 * waves, looks: 0.7 * waves, arms: [{ out: 0.3, fore: (0.9 + up * 1.7) * holds }, { out: 0.3 + waves * (wave - 0.3), fore: (0.9 + up * 1.7) * holds }], color: COATS.bull };
     stage.person(hanger);
-    stage.person({ x: 0.46, z: 0.28, size: 1.02, turn: -0.25, looks: -0.6, arms: [{ out: 0.2 + waves * (wave - 0.2) }, { out: 0.2 }], color: COATS.blue });
+    stage.person({ x: 0.46, z: 0.28, size: 1.02, turn: -0.25, looks: -0.6, arms: [{ out: 0.2 + waves * (wave - 0.2) }, { out: 0.2 }], color: COATS.whale });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, HANGS.on, HANGS.every)) audio.tock(2);

@@ -8,7 +8,6 @@ const WHO: Record<string, readonly string[]> = {
   "src/cabin/indexer-toy-parts.ts": ["a doorman"],
   "src/cabin/indexer-toy-pictures.ts": ["a robot", "a monkey"],
   "src/collapse/drawn-things.ts": ["a cat", "a hamster"],
-  "src/life/avatars.ts": ["whoever is in a picture"],
   "src/life/bodies.ts": ["a rat", "an elephant"],
   "src/play/little-things.ts": ["a chick, awake", "a chick, asleep", "a frog"],
   "src/play/machines/jack-in-the-box.ts": ["a reader", "somebody who asks"],

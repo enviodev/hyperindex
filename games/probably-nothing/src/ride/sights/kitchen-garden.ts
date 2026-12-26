@@ -62,7 +62,7 @@ export const plantsMoney = scene({
     lay(small, [0.55, 0.3, 0.1], { lean: 0.35, turn: 0.4 }, 0.42);
     const part = time % POURS.every;
     const pours = smoothstep(POURS.from, POURS.from + 0.4, part) * (1 - smoothstep(POURS.to, POURS.to + 0.4, part));
-    const gardener: Person = { x: -0.46, z: 0.62, size: 1.25, turn: 1.1, tilt: pours * 0.08, looks: 0.25, nods: 0.05 + sway(time, 2) * 0.03, arms: [{ out: 0, fore: 0.9 + pours * 0.25 }, { out: 0, fore: 0.9 + pours * 0.25 }], color: COATS.blue };
+    const gardener: Person = { x: -0.46, z: 0.62, size: 1.25, turn: 1.1, tilt: pours * 0.08, looks: 0.25, nods: 0.05 + sway(time, 2) * 0.03, arms: [{ out: 0, fore: 0.9 + pours * 0.25 }, { out: 0, fore: 0.9 + pours * 0.25 }], color: COATS.whale };
     stage.person(gardener, "gardener");
     lay(pail, [-0.06, 0.62 + pours * 0.08, 0.5], { turn: 0.25, lean: -pours * 0.65 });
     drops.visible = pours > 0.9;

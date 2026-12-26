@@ -2,7 +2,9 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { type BodyId, Troupe } from "../src/life/bodies.ts";
-import { AVATARS, avatarIn } from "../src/life/avatars.ts";
+import type { Grip } from "../src/play/hands.ts";
+import { TouchedDucks } from "../src/ride/touched-ducks.ts";
+import { DUCK_WORDS } from "../src/story/duck-words.ts";
 import { WORN } from "../src/life/worn.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
@@ -13,7 +15,10 @@ import { paperOnly } from "./paper-only.ts";
 
 vi.mock("../src/world/toys.ts", async (original) => ({ ...(await original<object>()), loadToyModel: async () => ({ parts: [] }) }));
 beforeEach(paperOnly);
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 async function along(look: RideId) {
   const people = await loadPeople(look, "low");
@@ -75,8 +80,45 @@ test("a doll in a scene has at most one thing that says a trade, one doll in eac
   expect({ worn, missing: [...missing] }).toEqual({ worn: WHO_WEARS_WHAT, missing: [] });
 });
 
-test("every coat of the scenes has its own picture for a head", () => {
-  expect(Object.values(COATS).map(avatarIn).toSorted()).toEqual(AVATARS.toSorted());
+test("a duck is dressed as what its coat says, a hat goes on instead of the hood, and nobody is dressed up where it is serious", async () => {
+  const drawn = async (look: RideId) => {
+    const people = await loadPeople(look, "low");
+    const seen = new Set<string>();
+    const add = Troupe.prototype.add;
+    const spy = vi.spyOn(Troupe.prototype, "add").mockImplementation(function (this: Troupe, id, matrix, color) {
+      if (/^(costume|outfit|head|scarf)/.test(id)) seen.add(id);
+      add.call(this, id, matrix, color);
+    });
+    people.begin();
+    people.draw({ x: 0, z: 0, size: 1, color: COATS.whale });
+    const head = people.draw({ x: 0, z: 0, size: 1, color: COATS.bear });
+    people.wear("minersHelmet", head);
+    people.end();
+    spy.mockRestore();
+    return { seen: [...seen].toSorted(), are: people.drawn.map(({ dressedAs }) => dressedAs) };
+  };
+  expect([await drawn("genesis"), await drawn("peg")]).toEqual([
+    { seen: ["costume:whale", "head:bear", "head:whale", "outfit:bear", "outfit:whale"], are: ["whale", "bear"] },
+    { seen: ["head:plain", "scarf"], are: ["plain", "plain"] },
+  ]);
+});
+
+test("whoever touches a duck hears it squeak and what it is dressed up as, and it is pressed flat for a moment", async () => {
+  const people = await loadPeople("genesis", "low");
+  const [grips, heard]: [Grip[], unknown[]] = [[], []];
+  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (lines) => heard.push(...lines), hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
+  const draw = () => {
+    people.begin();
+    people.draw({ x: 0, z: 0, size: 1, color: COATS.turtle });
+    people.draw({ x: 0, z: -20, size: 1, color: COATS.egg });
+    people.end();
+    ducks.update(0.1);
+  };
+  draw();
+  const [near, far] = grips as Extract<Grip, { verb: "press" }>[];
+  near!.onPress();
+  draw();
+  expect({ heard, canBeTouched: [near!.enabled, far!.enabled], isFlat: people.squash.map((squash) => squash < 0) }).toEqual({ heard: ["squeak", DUCK_WORDS.turtle], canBeTouched: [true, false], isFlat: [true, false] });
 });
 
 /** What of the wagon is in the picture, in pixels, as it was photographed: the whistle's post, the duck, the screen, the robot and the torch. The ends of its floor are below them. */

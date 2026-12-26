@@ -37,7 +37,7 @@ const slippers = (): Promise<THREE.Group> => {
   return bench.glue();
 };
 /** The same coat in both halls, and the same slippers. */
-const AT_HOME = { size: 1.42, color: COATS.lilac };
+const AT_HOME = { size: 1.42, color: COATS.whale };
 
 const FALLS = { every: 1.5, lands: 0.55 };
 /** Somebody opens the front door, and there they are. One more comes down the hill of them. */

@@ -62,6 +62,7 @@ import { loadPeople, loadSights, sightHalls, sightSides } from "./sights/index.t
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
 import { Finger, TrailingLight } from "./touch.ts";
+import { TouchedDucks } from "./touched-ducks.ts";
 import { beside, Head, type Looking, Steering } from "./steering.ts";
 import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
@@ -313,6 +314,7 @@ export class Ride implements Place {
   private readonly sightHalls: readonly number[];
   /** Everybody in those scenes. Each scene draws its own, whenever it is posed. */
   people!: People;
+  private ducks!: TouchedDucks;
   private readonly years: YearCounter;
   /** The year at home. */
   private readonly home = new Date().getFullYear();
@@ -375,6 +377,11 @@ export class Ride implements Place {
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
     if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToy, ride.dressingUp, ride.sights] = await Promise.all([loadTemptations(look, ride), loadRooms(look, ride), loadLittleThing(look, ride), LyingToy.load(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride)]);
+    ride.ducks = new TouchedDucks({
+      scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
+      get z() { return ride.z; },
+      answer: (lines) => ride.answer(lines),
+    });
     await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
     scene.add(services.cueCard.group);
@@ -1096,6 +1103,7 @@ export class Ride implements Place {
     this.people.begin();
     for (const sight of this.sights) sight.update(dt);
     this.people.end();
+    this.ducks.update(dt);
     this.littleThing?.update(dt);
     this.lyingToy?.update(dt);
     this.dressingUp?.update(dt);
@@ -1189,6 +1197,7 @@ export class Ride implements Place {
     for (const temptation of this.temptations) temptation.dispose();
     for (const room of this.rooms) room.dispose();
     for (const sight of this.sights) sight.dispose();
+    this.ducks.dispose();
     this.people.dispose();
     this.littleThing?.dispose();
     this.lyingToy?.dispose();

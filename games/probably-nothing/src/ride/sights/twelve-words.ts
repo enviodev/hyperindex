@@ -37,7 +37,7 @@ export const twelveWords = scene({
     door.rotation.y = -1.75 * (1 - shut);
     const doorX = side * 0.1 + HOUSE.door.x;
     const says = part < SHUTS ? Math.sin((part / SHUTS) * Math.PI * 6) : 0;
-    const owner: Person = { x: doorX, y: 0.08, z: -0.6 - shut * 0.32, size: 1.18, turn: 0.35 - 0.12 * Math.sin(smoothstep(1.2, 2.3, part) * Math.PI * 4), nods: 0.05, color: COATS.lilac, arms: [{ fore: 0.4, out: -0.2 }, { fore: 0.5 + smoothstep(2, 2.4, part) * 0.8, out: 0.1 }] };
+    const owner: Person = { x: doorX, y: 0.08, z: -0.6 - shut * 0.32, size: 1.18, turn: 0.35 - 0.12 * Math.sin(smoothstep(1.2, 2.3, part) * Math.PI * 4), nods: 0.05, color: COATS.moon, arms: [{ fore: 0.4, out: -0.2 }, { fore: 0.5 + smoothstep(2, 2.4, part) * 0.8, out: 0.1 }] };
     if (shut < 0.98) stage.person(owner);
     // The door has made it jump a little, and it keeps smiling.
     const jolt = shut * Math.exp(-Math.max(0, part - SHUTS) * 5) * 0.2;

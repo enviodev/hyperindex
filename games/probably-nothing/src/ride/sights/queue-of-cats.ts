@@ -16,7 +16,7 @@ function briefcase(): Promise<THREE.Group> {
 }
 const watch = (): Promise<THREE.Group> => new Workbench("watch").add("gloss", put(turned(0.075, 0.075, 0.03, 20, 0.008), 0, 0, 0, { tilt: Math.PI / 2 }), "#ffffff").add("gloss", cutTorus(0.075, 0.018, Math.PI * 2), "#ffc83d").add("gloss", put(board(0.012, 0.05, 0.01, 0.003), 0, 0.02, 0.02), "#4a3a6a").add("gloss", put(board(0.04, 0.012, 0.01, 0.003), 0.015, 0, 0.02), "#4a3a6a").glue();
 /** A coat of a colour that no cat has. */
-const SERIOUS = { size: 1.42, color: COATS.navy };
+const SERIOUS = { size: 1.42, color: COATS.penguin };
 
 const LOOKS_AT = { every: 3.6, up: 0.5, down: 2.4 };
 /** Whoever sells stamps serves a cat. Then comes a cat, then somebody who has to send some money, and then a cat. */
@@ -103,6 +103,6 @@ export const twoCats = scene({
       lay(head, [x + way * 0.02 * tilt, 0.6 + 0.31 * 1.25, 0.3], { turn, lean: -way * (0.1 + 0.1 * tilt) }, 1.25);
     }
     const glad = Math.abs(Math.sin(time * 2)) * 0.03;
-    stage.person({ x: -0.52, y: glad, z: 0, size: 1.4, turn: 0.75, tilt: 0.1, nods: 0.15, lean: -tilt * 0.04, arms: [{ out: 0.25, fore: 1.2 }, { out: 0.25, fore: 1.2 }], color: COATS.blue }, "catLover");
+    stage.person({ x: -0.52, y: glad, z: 0, size: 1.4, turn: 0.75, tilt: 0.1, nods: 0.15, lean: -tilt * 0.04, arms: [{ out: 0.25, fore: 1.2 }, { out: 0.25, fore: 1.2 }], color: COATS.whale }, "catLover");
   },
 });

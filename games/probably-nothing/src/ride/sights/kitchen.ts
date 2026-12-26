@@ -51,7 +51,7 @@ function layKitchen({ walls, pot, shade, front, back, paper, bulb }: Kitchen, fo
   lay(back, [0.5, TABLE + 0.01, 0.17 - 0.3 * Math.sin(spread)], { tilt: spread });
   lay(paper, [0.5 - folds * 0.04, TABLE + top + 0.02, 0.17 + folds * 0.3], { tilt: folds * 1.42, lean: folds * 0.1 });
 }
-const SAVER = { size: 1.4, color: COATS.teal };
+const SAVER = { size: 1.4, color: COATS.turtle };
 const SAVES = { every: 3, lets: 1.3, lands: 1.65 };
 /** A coin for the roof, and a dollar that is said to stay one. */
 export const forTheRoof = scene({
@@ -119,7 +119,7 @@ export const twoWindows = scene({
     lay(rooms, [0, 0, 0]);
     shine(rooms, 0.85);
     const part = time % ASKS.every;
-    for (const [cup, side, from, color, outfit] of [[left, -1, 0.4, COATS.teal, "gown"], [right, 1, 1.6, COATS.lilac, undefined]] as const) {
+    for (const [cup, side, from, color, outfit] of [[left, -1, 0.4, COATS.turtle, "gown"], [right, 1, 1.6, COATS.moon, undefined]] as const) {
       const up = smoothstep(from, from + 0.7, part) * (1 - smoothstep(3.9, 4.6, part));
       const hand = side < 0 ? 1 : 0;
       const raised = { out: 0.1, fore: 0.3 + up * 1.75 };

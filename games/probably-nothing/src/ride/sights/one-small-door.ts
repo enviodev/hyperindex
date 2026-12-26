@@ -33,7 +33,7 @@ export const oneSmallDoor = scene({
   pose(stage, { front, left, packed }, time) {
     lay(front, [0, 0, -0.6]);
     lay(left, [0.06, 0, -0.4], {}, 1.15);
-    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.teal };
+    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.turtle };
     stage.person(waits);
     lay(packed, [-0.62, 0, 1.05], { turn: 0.3 }, 1.2);
   },

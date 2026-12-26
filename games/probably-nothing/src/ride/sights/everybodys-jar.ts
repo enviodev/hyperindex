@@ -23,12 +23,12 @@ export const everybodysJar = scene({
     const part = time % DROPS.every;
     const lifts = smoothstep(0.1, 0.8, part) * (1 - smoothstep(1.5, 2.1, part));
     const falls = clamp((part - DROPS.lets) / (DROPS.lands - DROPS.lets), 0, 1);
-    const giver: Person = { x: -0.58, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: COATS.red };
+    const giver: Person = { x: -0.58, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: COATS.bull };
     stage.person(giver);
     if (falls <= 0) stage.hold(one, giver, 0, { turn: 1.2 }, [0.1, 0, 0.1]);
     else lay(one, [0.1, 1.5 - falls ** 2 * 0.42, 0.1], { tilt: falls * 3 }, 1);
     one.visible = part < DROPS.lands;
-    const waiting: Person = { x: -0.45, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: COATS.teal };
+    const waiting: Person = { x: -0.45, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: COATS.turtle };
     stage.person(waiting);
     stage.hold(next, waiting, 1, { turn: -0.6 }, [-0.17, 0.05, 0.1]);
   },

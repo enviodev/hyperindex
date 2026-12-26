@@ -1,18 +1,19 @@
 import * as THREE from "three";
 import { posed } from "../../life/bodies.ts";
+import { COATS as COAT_COLORS, type CostumeId } from "../../life/costumes.ts";
 import { scrapGlows } from "./glow.ts";
 import type { Person } from "../rooms/people.ts";
 import { type Outfit, OUTFITS } from "./outfits.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
 
-/** Turned on a lathe, for a metre: where an arm hangs from, and how long it is. */
-const SHOULDER = { x: 0.225, y: 0.45, z: 0.03 };
+/** For a metre: where an arm hangs from, and how long it is. */
+const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
 const ARM = 0.25;
 type Pose = NonNullable<Parameters<typeof posed>[4]>;
 export type At = readonly [x: number, y: number, z: number];
 
 /** Those who come back in more than one scene keep their coat. */
-export const COATS = Object.fromEntries(Object.entries({ red: "#e2604e", blue: "#4a82bd", navy: "#46538f", green: "#5fa364", yellow: "#f2b93c", pink: "#f0909c", teal: "#3f9f9a", lilac: "#a58ad0", mint: "#5fb08a", cream: "#fff0d8" }).map(([name, color]) => [name, new THREE.Color(color)])) as Record<"red" | "blue" | "navy" | "green" | "yellow" | "pink" | "teal" | "lilac" | "mint" | "cream", THREE.Color>;
+export const COATS = Object.fromEntries(Object.entries(COAT_COLORS).map(([id, color]) => [id, new THREE.Color(color)])) as Record<CostumeId, THREE.Color>;
 
 /** Where an arm ends, and how it lies there, for a doll a metre tall. */
 function armOf({ arms }: Person, hand: 0 | 1): THREE.Matrix4 {

@@ -92,20 +92,13 @@ function duckThief(sheet: Sheet, x: number, y: number, size: number): void {
   sheet.ball(...at(-0.76, -0.75), size * 0.13, size * 0.12, "white", solid("white", 4)).dot(...at(-0.79, -0.73), size * 0.12);
   sheet.shape([at(-1.08, -0.98), at(-1, -1.26), at(-0.62, -1.42), at(-0.24, -1.26), at(-0.14, -0.94)], "blue", solid("navy", 10)).line([at(-1.12, -0.98), at(-0.62, -1.02), at(-0.1, -0.94)], "navy", size * 0.17, 1, 0.5);
 }
-const BEECH = "#efcf98";
-/** Turned on a lathe: a ball on a skittle, bare wood where there is no paint. Nobody in particular. It is 500 high. */
-function pegDoll(sheet: Sheet, x: number, foot: number): void {
-  sheet.within(x, foot, 1, () => {
-    sheet.shape([[-56, -306], [-84, -262], [-112, -160], [-120, -60], [-112, -14], [0, 0], [112, -14], [120, -60], [112, -160], [84, -262], [56, -306]], BEECH, solid("brown", 13));
-    sheet.shape([[-60, -296], [-84, -258], [-110, -160], [-117, -78], [0, -62], [117, -78], [110, -160], [84, -258], [60, -296], [0, -286]], "red", solid("ember", 10));
-    // Where the chisel has been.
-    for (const [up, wide] of [[44, 112], [24, 108]] as const) sheet.line([[-wide, -up - 4], [0, -up + 10], [wide, -up - 4]], "brown", 6, 1, 0.5);
-    sheet.ball(0, -390, 112, 108, BEECH, solid("brown", 13));
-    // The grain runs down both sides, and stays away from the eyes: there it would be a beard.
-    for (const side of [-1, 1]) for (const [aside, high] of [[94, 34], [80, 58]] as const) sheet.line([[side * aside, -384 - high * 0.4], [side * (aside + 5), -376], [side * (aside - 3), -384 + high]], "tan", 7, 1, 0.5);
-    sheet.line([[-54, -290], [0, -280], [54, -290]], "brown", 10, 1, 0.4);
-    for (const side of [-1, 1]) sheet.dot(side * 40, -372, 21).dot(side * 40 - 6, -379, 7, "white");
-  });
+/** A rubber duck in a coat, seen from the front. */
+function duckInCoat(sheet: Sheet, x: number, foot: number): void {
+  sheet.shape([[x - 78, foot - 290], [x - 142, foot - 190], [x - 150, foot - 70], [x - 108, foot - 14], [x + 108, foot - 14], [x + 150, foot - 70], [x + 142, foot - 190], [x + 78, foot - 290]], "red", solid("ember", 13));
+  for (const side of [-1, 1]) sheet.ball(x + side * 150, foot - 170, 26, 74, "red", solid("ember", 10));
+  sheet.ball(x, foot - 412, 122, 118, "yellow", solid("orange", 12));
+  for (const side of [-1, 1]) sheet.ball(x + side * 48, foot - 380, 17, 21, "black", solid("black", 5)).dot(x + side * 48 - 6, foot - 388, 8, "white");
+  sheet.ball(x, foot - 332, 62, 25, "flame", solid("ember", 9)).line([[x - 50, foot - 332], [x, foot - 322], [x + 50, foot - 332]], "ember", 7, 1);
 }
 /** A stuffed one, sewn together. Its head is 170 wide, and it walks to the right on the tips of its feet. */
 function plushRaccoon(sheet: Sheet, x: number, foot: number): void {
@@ -256,7 +249,7 @@ const STICKERS: Record<LinkId, Thing> = {
   doorman: {
     width: 620, height: 640, peel: [0.7, 52],
     draw: (sheet) => {
-      pegDoll(sheet, 220, 632);
+      duckInCoat(sheet, 220, 632);
       sheet.shape([[106, 138], [112, 82], [220, 46], [328, 82], [334, 138]], "red", solid("black", 12)).sides([[100, 128], [340, 128], [344, 158], [96, 158]], "yellow", { edge: "orange", press: 1, width: 8 });
       sheet.stamp("NOT TODAY", 220, 196, 52, -0.04);
       sheet.line([[220, 362], [220, 542]], "ember", 9, 1);

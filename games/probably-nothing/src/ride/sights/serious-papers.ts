@@ -44,7 +44,7 @@ export const seriousPapers = scene({
     const busy = over * (1 - toPlant);
     // From the cupboard over the box to the plant, and back again.
     const turn = side * (1.9 - over * 2.35 - toPlant * 1.55 + back * 2.0);
-    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: COATS.navy, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
+    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: COATS.penguin, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
     stage.person(clerk, "officeWorker", side);
     const hold = new THREE.Object3D();
     stage.pin(hold, clerk, [0, 0.47, 0.33]);

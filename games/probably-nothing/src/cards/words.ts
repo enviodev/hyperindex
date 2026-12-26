@@ -93,7 +93,7 @@ export const LINKS: Record<LinkId, LinkWords> = {
     kind: "ending",
     ground: "#3a8537",
     picture: { title: ["Everybody", "is welcome."], rest: ["Except whoever is on", "the list. That's everybody."] },
-    shows: "A turned wooden peg doll in a red cap and a painted coat, with NOT TODAY stamped on its own forehead. A toy duck and a toy cat wait.",
+    shows: "A large rubber duck in a red cap and a red coat, with NOT TODAY stamped on its own forehead. A small toy duck and a toy cat wait.",
     year: "2022",
     title: "Everybody is welcome, except whoever is on the list",
     description: "In 2022 some payments on Ethereum really were left out. Most got on later.",

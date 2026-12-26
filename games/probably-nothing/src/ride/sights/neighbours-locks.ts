@@ -49,7 +49,7 @@ export const makersTiptoeOut = scene({
     lay(small, [x + 0.08, 1.02, -0.36], { lean: -time * 2.1 + 0.2 });
     // One behind another, out past whoever comes by, each on the points of their feet.
     const gone = (time % LEAVING) / LEAVING;
-    for (const [i, color] of [COATS.navy, COATS.red, COATS.mint].entries()) {
+    for (const [i, color] of [COATS.penguin, COATS.bull, COATS.crab].entries()) {
       const step = Math.abs(Math.sin((time / TIPTOE + i * 0.35) * Math.PI));
       const along = 0.6 - i * 0.3 + gone * 0.4;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
@@ -85,8 +85,8 @@ export const leftOverCoins = scene({
     lay(box, [side * 0.3, 0, 0.72], { turn: side * 0.3 }, 0.9);
     const part = time % PAYS;
     const gives = smoothstep(0.7, 1.4, part), takes = smoothstep(1.6, 2.3, part), again = smoothstep(PAYS - 0.4, PAYS, part);
-    const keeper: Person = { x: -side * 0.32, z: -0.42, size: 1.2, turn: side * (1.4 - gives * 1.2), nods: 0.12 * gives, color: COATS.yellow, arms: [{ fore: 1.2, out: -0.15 }, { fore: 1.2, out: -0.15 }] };
-    const smith: Person = { x: -side * 0.46, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
+    const keeper: Person = { x: -side * 0.32, z: -0.42, size: 1.2, turn: side * (1.4 - gives * 1.2), nods: 0.12 * gives, color: COATS.dog, arms: [{ fore: 1.2, out: -0.15 }, { fore: 1.2, out: -0.15 }] };
+    const smith: Person = { x: -side * 0.46, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.parrot, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
     stage.person(keeper, "rescuer");
     stage.person(smith);
     const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
@@ -127,8 +127,8 @@ export const newLockAndALamp = scene({
     const part = time % CHANGES;
     const off = smoothstep(0.5, 1, part), on = smoothstep(1.2, 1.9, part), gives = smoothstep(2.8, 3.7, part), again = smoothstep(CHANGES - 0.4, CHANGES, part);
     const hasp: At = [side * 0.1 + HOUSE.door.x + HOUSE.door.wide / 2 - 0.08, 0.86, -0.5];
-    const helper: Person = { x: hasp[0] - 0.46, z: 0, size: 1.3, turn: 2.3 - gives * 1.9, tilt: (1 - gives) * 0.05, nods: 0.1, color: COATS.teal, arms: [{ fore: 1.35, out: 0.05 }, { fore: 1.35 - gives * 0.1, out: 0.05 }] };
-    const owner: Person = { x: hasp[0] + 0.56, z: 0.12, size: 1.25, turn: -0.75, looks: 0.35 - (1 - gives) * 0.45, nods: 0.05 + gives * 0.1, stretch: Math.sin(smoothstep(3.7, 4.3, part) * Math.PI) * 0.09, color: COATS.pink, arms: [{ fore: 0.4 + gives * 0.35, out: 0.05 }, { fore: 0.4 + gives * 0.35, out: 0.05 }] };
+    const helper: Person = { x: hasp[0] - 0.46, z: 0, size: 1.3, turn: 2.3 - gives * 1.9, tilt: (1 - gives) * 0.05, nods: 0.1, color: COATS.turtle, arms: [{ fore: 1.35, out: 0.05 }, { fore: 1.35 - gives * 0.1, out: 0.05 }] };
+    const owner: Person = { x: hasp[0] + 0.56, z: 0.12, size: 1.25, turn: -0.75, looks: 0.35 - (1 - gives) * 0.45, nods: 0.05 + gives * 0.1, stretch: Math.sin(smoothstep(3.7, 4.3, part) * Math.PI) * 0.09, color: COATS.egg, arms: [{ fore: 0.4 + gives * 0.35, out: 0.05 }, { fore: 0.4 + gives * 0.35, out: 0.05 }] };
     for (const person of [helper, owner]) stage.person(person);
     lay(old, between(hasp, [hasp[0] - 0.1, 0.12, -0.1], off), { lean: off * 1.4 }, 1 - again);
     const hand: At = [hasp[0] - 0.18, 0.86, -0.3];

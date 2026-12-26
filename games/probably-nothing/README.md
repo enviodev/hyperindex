@@ -22,8 +22,9 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | Rest on something to read | The view comes closer by itself, and goes back when you look away |
 | Click or tap it | It stays close until the next click |
 | Look ahead | The wagon rolls on. At something worth seeing it stops by itself, and goes on a little after all has been said |
-| Look at a thing | It rolls up to that and stands, for as long as you look. It also stands while the mouse is on the wagon, or a finger is on the glass |
-| Look round | All the way, with the mouse at the edge of the picture, or a finger that drags it. The wagon rolls back while you look back |
+| Look at a thing | It rolls up to that and stands, for as long as you look. It also stands while the mouse is on the wagon |
+| Hold a finger on something | The torch goes there, the view comes closer, and the wagon stands. Let go, and all of it goes back |
+| Look round | All the way, with the mouse at the edge of the picture, or a finger that slides. The torch comes after, a little late. The wagon rolls back while you look back |
 | W, Up or Space, and S or Down | On to the next thing, again for faster, and stand still or go back. Moving the mouse gives the wagon back to your eyes |
 | Mouse wheel | Rolls the wagon a little on or back |
 | The television on the wagon, or Esc or P | The settings |
@@ -96,10 +97,14 @@ ENVIO_API_TOKEN=<your token> pnpm dev
 - The history: the DAO, the kittens, the yam, the peg, the exchange, the weekend, the letters.
 - Everything on a shelf with REAL stamped on its tag.
 
+## The rubber ducks
+
+Everybody beside the line is a rubber duck, dressed up as a word that everybody here uses and nobody explains: bear, bull, whale, crab, a shill who is a parrot, and five more. Whoever touches one hears it squeak, and GM-9 says what the word means (`src/story/duck-words.ts`). The costume goes with the coat (`src/life/costumes.ts`). A trade's hat goes on instead of the hood. In the years in which people lost what they had, nobody is dressed up: they are yellow, and wear a scarf.
+
 ## What is made up
 
 - The train, GM-9, the Helpline, and everything they say.
-- The wooden people beside the line. What they do was reported, how they look is ours, and nothing in their halls is a real box.
+- The rubber ducks beside the line. What they do was reported, how they look is ours, and nothing in their halls is a real box.
 - The red hall and the green one after it. Nothing fell or rose in those two blocks.
 - Ines, Lucía and the envelopes. No transfer on the chain is theirs.
 

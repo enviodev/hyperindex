@@ -4,7 +4,6 @@ import { PAINT } from "./workshop.ts";
 
 const INK = "#2a1d14";
 /** That of every doll's head, as it looks under a lamp. */
-const WOOD = "#efbd88";
 /** Each in the colour of its own card, so that who speaks can be told from the side of an eye. */
 export const COLOR_OF: Record<Saying["who"], string> = {
   gm9: PAINT.orange, helpline: PAINT.red, robot: "#7fa3b5",
@@ -44,33 +43,19 @@ const mouth = (pen: Pen, y: number, wide: number, bend: number) => {
 };
 const HEAD = { y: 90, radius: 42 };
 const CHEEK = "#f2a0a0";
-/** A wooden doll as they stand in the rides: a ball on a body turned on a lathe, with two dots for eyes and no mouth. */
-const doll = (pen: Pen, coat: string) => {
-  for (const side of [-1, 1]) shape(pen, coat, () => pen.ellipse(128 + side * 42, 152, 11, 24, side * -0.35, 0, Math.PI * 2));
-  shape(pen, coat, () => {
-    pen.moveTo(112, 122);
-    pen.bezierCurveTo(98, 134, 88, 158, 86, 178);
-    pen.quadraticCurveTo(128, 188, 170, 178);
-    pen.bezierCurveTo(168, 158, 158, 134, 144, 122);
-    pen.closePath();
-  });
-  oval(pen, WOOD, 128, HEAD.y, HEAD.radius);
-  // The grain goes round it from top to bottom, and never across, where it would be a wrinkle.
-  pen.strokeStyle = "#cf945c";
-  pen.lineWidth = 4;
-  for (const [across, down] of [[0.86, 0.36], [0.62, 0.62]] as const) {
-    pen.beginPath();
-    pen.ellipse(128, HEAD.y, HEAD.radius * across, HEAD.radius * 0.84, 0, -down, down);
-    pen.stroke();
-  }
-  pen.strokeStyle = INK;
+/** A rubber duck as they stand in the rides. */
+const duck = (pen: Pen, coat: string) => {
+  shape(pen, coat, () => pen.ellipse(128, 154, 50, 27, 0, 0, Math.PI * 2));
+  for (const side of [-1, 1]) shape(pen, coat, () => pen.ellipse(128 + side * 48, 150, 11, 23, side * -0.3, 0, Math.PI * 2));
+  oval(pen, "#ffcf33", 128, HEAD.y, HEAD.radius);
   pen.fillStyle = CHEEK;
   for (const side of [-1, 1]) {
     pen.beginPath();
-    pen.ellipse(128 + side * 25, HEAD.y + 18, 7, 5, 0, 0, Math.PI * 2);
+    pen.ellipse(128 + side * 30, HEAD.y + 12, 7, 5, 0, 0, Math.PI * 2);
     pen.fill();
   }
-  eyes(pen, HEAD.y + 6, 16, 8);
+  shape(pen, "#ff8a2a", () => pen.ellipse(128, HEAD.y + 17, 20, 9, 0, 0, Math.PI * 2));
+  eyes(pen, HEAD.y - 6, 18, 8);
 };
 
 /** Everybody is a toy, in felt pen, between 30 and 180 down a picture of 256. */
@@ -87,7 +72,7 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
   },
   helpline(pen) {
     // Always on the telephone.
-    doll(pen, PAINT.red);
+    duck(pen, PAINT.red);
     const receiver = (thick: number, color: string) => {
       pen.strokeStyle = color;
       pen.lineWidth = thick;

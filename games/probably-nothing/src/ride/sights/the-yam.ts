@@ -70,9 +70,9 @@ export const yamIsTooBig = scene({
     lay(earth, [0.05, 0, -0.45], {}, 1.15);
     lay(big, [0.05, 1.12, -0.35], { lean: 0.12 + Math.sin(time * 2.2) * 0.02 }, 1.85 + swells * 0.1);
     const push = 0.18 - swells * 0.08;
-    const left: Person = { x: -0.62, z: 0.42, size: 1.15, turn: 2.6, tilt: push, looks: -0.4, arms: [{ out: 0.4, fore: 1.9 }, { out: 0.4, fore: 1.9 }], color: COATS.lilac };
+    const left: Person = { x: -0.62, z: 0.42, size: 1.15, turn: 2.6, tilt: push, looks: -0.4, arms: [{ out: 0.4, fore: 1.9 }, { out: 0.4, fore: 1.9 }], color: COATS.moon };
     stage.person(left, "nightcap");
-    const right: Person = { x: 0.62, z: 0.55, size: 1.15, turn: -2.4, tilt: push * 0.6, looks: 0.7, arms: [{ out: 0.5, fore: 2 }, { out: 0.1, fore: 1.3 }], color: COATS.teal };
+    const right: Person = { x: 0.62, z: 0.55, size: 1.15, turn: -2.4, tilt: push * 0.6, looks: 0.7, arms: [{ out: 0.5, fore: 2 }, { out: 0.1, fore: 1.3 }], color: COATS.turtle };
     stage.person(right, "nightcap");
     for (const part of [held, light]) stage.hold(part, right, 1, { turn: 0.2, tilt: -0.5 });
     shine(light, 2.2);
@@ -100,7 +100,7 @@ export const yamIsSorry = scene({
     const bows = smoothstep(0.4, 1, part) * (1 - smoothstep(2.6, 3.3, part));
     lay(earth, [0.58, 0, 0.25], {}, 1.05);
     lay(small, [0.58, 0.63 + springs(clamp(part / 0.6, 0, 1)) * 0.05, 0.27], { lean: 0.12, turn: -0.15 }, 0.62);
-    const maker: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.14, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.3 }, { out: 0.35, fore: 1.5 }], color: COATS.lilac };
+    const maker: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.14, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.3 }, { out: 0.35, fore: 1.5 }], color: COATS.moon };
     stage.person(maker);
     // Overhead, where nothing on the wagon is before it.
     stage.pin(card, maker, [0.27, 1.14, 0.29], { tilt: -bows * 0.1 });

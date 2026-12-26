@@ -37,7 +37,7 @@ export const suitcaseInTheSnow = scene({
     const { side } = stage;
     lay(shop, [side * 0.12, 0, -0.75]);
     const cold = Math.sin(time * 27) * 0.012;
-    const asker: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: COATS.navy, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.1, out: 0.1 }, { fore: 0.1, out: 0.1 }] };
+    const asker: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: COATS.penguin, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.1, out: 0.1 }, { fore: 0.1, out: 0.1 }] };
     stage.person(asker);
     lay(luggage, [-side * 0.72, 0.04, 0.62], { turn: side * 0.25 });
     stage.pin(onHead, asker, [0, 0.52, 0], { size: 1.05 });
@@ -81,9 +81,9 @@ export const duckForATicket = scene({
     lay(shop, [0, 0, -0.62]);
     const part = time % MINDS;
     const over = smoothstep(1.1, 1.9, part), away = smoothstep(2.1, 2.5, part), comes = smoothstep(2.5, 3.2, part), again = smoothstep(MINDS - 0.35, MINDS, part);
-    const keeper: Person = { x: -side * 0.12, y: 0.72, z: -0.44, size: 0.95, turn: side * 0.1, tilt: 0.1 * over * (1 - away), looks: side * 0.45 * (1 - away * 0.4), nods: 0.12, color: COATS.red, arms: [{ fore: 0.9 + over * 0.4 }, { fore: 0.9 + comes * 0.4 }] };
+    const keeper: Person = { x: -side * 0.12, y: 0.72, z: -0.44, size: 0.95, turn: side * 0.1, tilt: 0.1 * over * (1 - away), looks: side * 0.45 * (1 - away * 0.4), nods: 0.12, color: COATS.bull, arms: [{ fore: 0.9 + over * 0.4 }, { fore: 0.9 + comes * 0.4 }] };
     const hands = 1.25 - over * 0.25;
-    const guest: Person = { x: side * 0.7, z: 0.24, size: 1.25, turn: -side * 1.9, tilt: 0.07 * over * (1 - comes), looks: side * 0.45 * comes, nods: 0.16 * comes, color: COATS.blue, arms: [{ fore: hands, out: -0.1 }, { fore: hands, out: -0.1 }] };
+    const guest: Person = { x: side * 0.7, z: 0.24, size: 1.25, turn: -side * 1.9, tilt: 0.07 * over * (1 - comes), looks: side * 0.45 * comes, nods: 0.16 * comes, color: COATS.whale, arms: [{ fore: hands, out: -0.1 }, { fore: hands, out: -0.1 }] };
     for (const person of [keeper, guest]) stage.person(person);
     const [held, shelf]: [At, At] = [[side * 0.4, 0.78, 0.1], [side * 0.02, SHELF, -0.27]];
     lay(bird, between(between(held, shelf, over, 0.16), [-side * 0.38, SHELF, -0.46], away), { turn: -side * (0.9 - over * 0.8) }, 1 - again);
@@ -153,7 +153,7 @@ export const theDuckComesBack = scene({
     const part = time % RETURNS;
     const gives = smoothstep(0.3, 0.9, part), reaches = smoothstep(1.3, 2.3, part), taken = smoothstep(2.3, 2.8, part), again = smoothstep(RETURNS - 0.4, RETURNS, part);
     const glad = taken * (1 - again);
-    const guest: Person = { x: -side * 0.2, z: 0.62, size: 1.25, turn: -side * (0.15 + glad * 0.2) + side * 2.3 * (1 - taken) * (1 - again), lean: glad * Math.sin(time * 5) * 0.05, nods: 0.2 * glad, color: COATS.blue, arms: [{ fore: 1.15, out: -glad * 0.45 }, { fore: 1.15, out: -glad * 0.45 }] };
+    const guest: Person = { x: -side * 0.2, z: 0.62, size: 1.25, turn: -side * (0.15 + glad * 0.2) + side * 2.3 * (1 - taken) * (1 - again), lean: glad * Math.sin(time * 5) * 0.05, nods: 0.2 * glad, color: COATS.whale, arms: [{ fore: 1.15, out: -glad * 0.45 }, { fore: 1.15, out: -glad * 0.45 }] };
     stage.person(guest);
     const from: At = [side * 0.25, 1.05, -0.95];
     const palm = between(from, [side * 0.05, 1.02, 0.06], reaches * (1 - glad));
@@ -163,7 +163,7 @@ export const theDuckComesBack = scene({
     stage.pin(hug, guest, [0, 0.3, 0.34]);
     lay(bird, between([palm[0], palm[1] + 0.02, palm[2]], hug.position.toArray(), taken), { turn: guest.turn! * taken }, reaches * (1 - again));
     lay(worn, between([-side * 0.1, 0.95, 0.2], [side * 0.1, SHELF + 0.1, -0.4], gives), { tilt: -0.5, lean: 0.12 }, 1 - smoothstep(0.85, 1, gives) + again);
-    const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, looks: -side * 0.5 * glad, nods: 0.22 * (1 - glad), color: COATS.green, arms: [{ fore: 0.9, out: -0.25 }, { fore: 0.9, out: -0.25 }] };
+    const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, looks: -side * 0.5 * glad, nods: 0.22 * (1 - glad), color: COATS.parrot, arms: [{ fore: 0.9, out: -0.25 }, { fore: 0.9, out: -0.25 }] };
     lay(box, [side * 0.72, 0, 0.36], { turn: -side * 0.5 });
     stage.person(sitter);
     stage.pin(waiting, sitter, [0, 0.31, 0.29], { tilt: -0.35, size: 0.8 });

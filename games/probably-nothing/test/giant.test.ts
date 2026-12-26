@@ -52,7 +52,7 @@ test("every part reaches as far as it should in each of its poses", async () => 
       "magnet holds5": "x -1.4 to 1.7, y -2.0 to 4.5, z -0.4 to 0.5",
       "pigeon stamped": "x -1.1 to 1.1, y 0.0 to 3.1, z -1.7 to 1.5",
       "pigeon stands": "x -1.1 to 1.1, y 0.0 to 3.1, z -1.7 to 1.5",
-      "pigeon wearsCap": "x -1.1 to 1.1, y 0.0 to 3.4, z -1.7 to 1.5",
+      "pigeon wearsCap": "x -1.1 to 1.1, y 0.0 to 3.5, z -1.7 to 1.5",
       "pins stand": "x -2.0 to 2.0, y 0.0 to 2.1, z -3.0 to 0.5",
       "pins struck": "x -3.0 to 3.0, y 0.0 to 1.0, z -9.1 to 2.0",
       "removalBox open": "x -0.7 to 0.7, y 0.0 to 0.6, z -0.5 to 0.4",
