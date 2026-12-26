@@ -24,6 +24,12 @@ type t = {
   answerReadsInRounds: (~table: string) => unit,
   // Answers reads as they come again, and returns the rounds since.
   endRounds: unit => int,
+  // From now on what reads `table` by another field than its id is answered only once let
+  // go, whatever else is answered before.
+  holdFilterReads: (~table: string) => unit,
+  // How many of them wait.
+  readsHeld: unit => int,
+  letReadsGo: unit => unit,
   close: unit => promise<unit>,
 }
 
@@ -38,18 +44,23 @@ let start: (
   let answersHeld = 0;
   let readTable = null;
   let rounds = 0;
+  let isHoldingReads = false;
   // Reads sent and not answered yet, by connection: what the server replied so far.
   const heldReads = new Map();
   let lastReadAt = 0;
-  // Long enough for whatever the indexer still does without an answer.
-  const quietMillis = 50;
-  const roundTimer = setInterval(() => {
-    const isAnswered = [...heldReads.values()].every((replies) => replies.length > 0);
-    if (heldReads.size === 0 || !isAnswered || Date.now() - lastReadAt < quietMillis) return;
-    rounds++;
+  const answerHeldReads = () => {
     const released = [...heldReads.values()];
     heldReads.clear();
     for (const replies of released) for (const reply of replies) reply();
+  };
+  // Long enough for whatever the indexer still does without an answer.
+  const quietMillis = 50;
+  const roundTimer = setInterval(() => {
+    if (isHoldingReads) return;
+    const isAnswered = [...heldReads.values()].every((replies) => replies.length > 0);
+    if (heldReads.size === 0 || !isAnswered || Date.now() - lastReadAt < quietMillis) return;
+    rounds++;
+    answerHeldReads();
   }, 5);
   // The statements the client's messages prepare and run: 'P' (Parse) carries a name and
   // its text, 'B' (Bind) a portal's name and the statement's. Returns the bytes of a
@@ -95,12 +106,7 @@ let start: (
     const statements = new Map();
     let hasStarted = false;
     let unfinished = Buffer.alloc(0);
-    upstream.on("data", (chunk) => {
-      const held = heldReads.get(client);
-      if (held) {
-        held.push(() => client.write(chunk));
-        return;
-      }
+    const reply = (chunk) => {
       const dueAt = Date.now() + replyDelay;
       answersHeld++;
       replies = replies
@@ -112,6 +118,11 @@ let start: (
           answersHeld--;
           return isCut || client.write(chunk);
         });
+    };
+    upstream.on("data", (chunk) => {
+      const held = heldReads.get(client);
+      if (held) held.push(() => reply(chunk));
+      else reply(chunk);
     });
     client.on("data", (chunk) => {
       if (commitCut && chunk.includes(commitMessage)) {
@@ -134,8 +145,9 @@ let start: (
           (name) => {
             const text = statements.get(name);
             if (readTable === null || !text?.startsWith("SELECT") || !text.includes('"' + readTable + '"')) return;
+            if (isHoldingReads && text.slice(text.indexOf("WHERE")).includes('"id"')) return;
             lastReadAt = Date.now();
-            heldReads.set(client, []);
+            if (!heldReads.has(client)) heldReads.set(client, []);
           },
         );
       }
@@ -167,6 +179,16 @@ let start: (
     endRounds: () => {
       readTable = null;
       return rounds;
+    },
+    holdFilterReads: (table) => {
+      readTable = table;
+      isHoldingReads = true;
+    },
+    readsHeld: () => heldReads.size,
+    letReadsGo: () => {
+      readTable = null;
+      isHoldingReads = false;
+      answerHeldReads();
     },
     close: () =>
       new Promise((resolve) => {

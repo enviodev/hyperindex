@@ -254,7 +254,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(20)) {
+      switch (random(21)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -388,6 +388,18 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           see(await (kept[absent] ??= context.Row.get(absent)));
           break;
         }
+${readsIsPreload
+      ? "" // Past context.isPreload a run counts even where it waits.
+      : `        case 20: {
+          // Rows at hand come before the event loop turns, and rows waited for after.
+          const order: number[] = [];
+          await Promise.all([
+            new Promise<void>((resolve) => setImmediate(resolve)).then(() => order.push(9)),
+            ...[0, 1, 2].map((at) => context.Row.get(ids[random(ids.length)]!).then(() => order.push(at))),
+          ]);
+          mix(order.join());
+          break;
+        }`}
       }
     }
   } else if (kind === "Swap") {
@@ -761,10 +773,13 @@ let runSeed = async (
   let chance = probability => random() < probability
   // Real time: the point is how storage, handlers and the source interleave.
   let inMemoryObjectsTarget =
-    [None, Some(0), Some(1), Some(60), Some(400)][below(5)]->Option.flatMap(target => target)
+    [None, Some(0), Some(0), Some(1), Some(60), Some(400)][below(6)]->Option.flatMap(target =>
+      target
+    )
   let superviseRun = chance(0.3)
   let slowsStorage = chance(0.5)
   let slowsAnswers = chance(0.5)
+  let holdsReads = chance(0.5)
   let eventsPerBlock = [2, 6, 15, 60][below(4)]->Option.getOr(2)
   let kinds = switch below(5) {
   | 0 => ["Step"]
@@ -996,6 +1011,12 @@ let runSeed = async (
         if slowsAnswers {
           proxy.answerAfter(~millis=[0, 0, 3, 12, 40][below(5)]->Option.getOr(0))
         }
+      // What is stored or rolled back meanwhile is not in the answers.
+      let holdFilterReads = async (~millis) => {
+        proxy.holdFilterReads(~table="Row")
+        await Utils.delay(millis)
+        proxy.letReadsGo()
+      }
       // An indexer stopped or rolled back to a block with no event, within a range
       // it fetched, doesn't have that block's hash, so it can't tell when the chain
       // changes below it next. Until it settles nothing asks that of it.
@@ -1014,7 +1035,10 @@ let runSeed = async (
         // Some reorg while handlers run for the blocks they remove, and wait for rows.
         if chain.head + 2 < finalHead && chance(0.6) {
           chain.head = Math.Int.min(finalHead - 2, chain.head + 1 + below(10))
-          if slowsAnswers {
+          if holdsReads {
+            holdFilterReads(~millis=100 + below(250))->Promise.ignore
+            await Utils.delay(10 + below(60))
+          } else if slowsAnswers {
             proxy.answerAfter(~millis=20 + below(130))
             await Scenario.waitUntil(
               () => proxy.answersHeld() > 0,
@@ -1058,6 +1082,9 @@ let runSeed = async (
         }
         if chance(0.3) {
           slowAnswers()
+        }
+        if holdsReads && chance(0.2) {
+          holdFilterReads(~millis=20 + below(200))->Promise.ignore
         }
         let chain = chains->Array.getUnsafe(below(chains->Array.length))
         switch below(12) {
