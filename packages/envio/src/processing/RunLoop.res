@@ -11,6 +11,7 @@ open HandlerRun
 exception HandlerError({message: string, exn: exn, logger: Logger.t})
 
 type chunk = {
+  // Those that come later have higher ones, whatever their chain.
   number: int,
   chainId: ChainId.t,
   items: array<Internal.item>,
@@ -273,6 +274,12 @@ let isSkipped = (loop: t, {handler, position}: event) =>
 let eventAtTurn = (loop: t) =>
   switch loop.batch {
   | Some({events, head}) => events->Array.get(head)
+  | None => None
+  }
+
+let runAtTurn = (loop: t) =>
+  switch loop->eventAtTurn {
+  | Some({run}) => run->Null.toOption->Option.filter(({isAtTurn}) => isAtTurn)
   | None => None
   }
 
@@ -665,14 +672,7 @@ and goOnWith = (loop: t, run) => {
 
 and failBatch = (loop: t, batch, exn) => {
   // The lines of the event at its turn may tell what led to it.
-  switch loop->eventAtTurn {
-  | Some({run}) =>
-    switch run->Null.toOption {
-    | Some({isAtTurn: true} as run) => run->printHeldLines
-    | _ => ()
-    }
-  | None => ()
-  }
+  loop->runAtTurn->Option.forEach(printHeldLines)
   loop.batch = None
   loop->stopWatching
   batch.reject(exn)
@@ -982,20 +982,16 @@ let make = (runtime: HandlerRuntime.t): t => {
     },
     readAtTurnFailed: exn => {
       loop.readFailure = Some(exn)
-      switch loop->eventAtTurn {
-      | Some({run}) =>
-        switch run->Null.toOption {
-        | Some({isAtTurn: true} as run) =>
-          run->RunWaits.failAllReads(
-            switch exn {
-            | Persistence.StorageError({reason}) => reason
-            | exn => exn
-            }->Utils.prettifyExn,
-          )
-        | _ => ()
-        }
-      | None => ()
-      }
+      loop
+      ->runAtTurn
+      ->Option.forEach(run =>
+        run->RunWaits.failAllReads(
+          switch exn {
+          | Persistence.StorageError({reason}) => reason
+          | exn => exn
+          }->Utils.prettifyExn,
+        )
+      )
       loop->wake
     },
     arrived: () => loop->wake,
@@ -1084,15 +1080,10 @@ let startAgainAll = (loop: t) => {
 // names: what JavaScript was handed after that one is not to be run any more, nor
 // is any of the chain where it names none.
 let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
-  let {chunks} = loop
-  let last =
-    follows->Option.flatMap(follows =>
-      chunks->Array.findIndexOpt(chunk => chunk.chainId === chainId && chunk.number === follows)
-    )
   loop->dropWhere(chunk =>
     chunk.chainId === chainId &&
-      switch last {
-      | Some(last) => chunks->Array.indexOf(chunk) > last
+      switch follows {
+      | Some(follows) => chunk.number > follows
       | None => true
       }
   )
@@ -1102,11 +1093,9 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
 
 // The chunk the chain's batch names. Those before it are not to be run.
 let takeChunk = (loop: t, ~chainId, ~number) => {
-  let {chunks} = loop
-  switch chunks->Array.findIndexOpt(chunk => chunk.chainId === chainId && chunk.number === number) {
-  | Some(at) =>
-    let chunk = chunks->Array.getUnsafe(at)
-    loop->dropWhere(other => other.chainId === chainId && chunks->Array.indexOf(other) < at)
+  loop->dropWhere(chunk => chunk.chainId === chainId && chunk.number < number)
+  switch loop.chunks->Array.find(chunk => chunk.number === number) {
+  | Some(chunk) =>
     loop.chunks = loop.chunks->Array.filter(other => other !== chunk)
     chunk
   | None =>

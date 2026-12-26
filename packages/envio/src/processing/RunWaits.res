@@ -308,11 +308,6 @@ let failAllReads = (run: run, exn) => {
   )
 }
 
-let expectRows = (run: run) => {
-  run.missing = run.missing + 1
-  run.missingRows = run.missingRows + 1
-}
-
 // Has the run wait for rows. `want` has those brought that aren't at hand.
 let waitForRows = (rows: HandlerRows.t, run: run, ~what, ~want: option<unit => unit>, ~askFor) => {
   let isAsking =
@@ -321,7 +316,8 @@ let waitForRows = (rows: HandlerRows.t, run: run, ~what, ~want: option<unit => u
     rows->noteMiss(run)
     switch want {
     | Some(want) =>
-      run->expectRows
+      run.missing = run.missing + 1
+      run.missingRows = run.missingRows + 1
       want()
       if run.stopsAtMisses {
         run->stopLater(UntilAnswersCome)
