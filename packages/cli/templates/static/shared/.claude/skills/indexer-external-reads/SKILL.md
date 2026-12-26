@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-A handler's run that waits for a row or an effect only finds out what the event needs: Envio discards it and runs the handler again with everything ready, while the events after it run ahead to find out theirs. So a handler can run several times per event, before earlier events are handled too, and only its last run counts. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the second run reuses, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they happen once per run.
+Envio starts handlers for many events early to find out what they need, and discards a run that waited for a row or an effect, or read what an earlier event then changed. So a handler can run many times per event, and only its last run counts. All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the later runs reuse, and sends through a delivery effect (`indexer-durable-delivery`). A plain `fetch` happens once per run: ten times or more per event where the id of a row depends on what earlier events change.
 
 ## Define and call
 

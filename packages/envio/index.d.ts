@@ -265,7 +265,7 @@ type EffectOptionsBase<Input> = {
 };
 
 /** Options of an effect that reads data for the handler that calls it:
- * `mode: "readWithSpeculativeInput"`. For the calls of a batch to wait together,
+ * `mode: "readWithSpeculativeInput"`. For the calls of many events to wait together,
  * Envio may start a handler before its event's turn and call the effect with the
  * input it asks for then, which may differ from the final one. The handler gets
  * the returned value, or calls the effect again if that early call failed. */
@@ -739,19 +739,20 @@ type EventIdentity<
  */
 type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainId = unknown> = {
   /**
-   * Access the logger instance. A run Envio discards and repeats logs nothing: a line can appear
-   * once the event's turn comes rather than when it's written.
+   * Access the logger instance. The lines of a handler, those of `console` too, appear once its
+   * event is handled, and those of a run Envio discards never do. Where the handler waits for
+   * longer than 5 seconds after the events before it are handled, its lines so far appear then.
    */
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True in a run that only finds out what the event needs, such as the first one, which may start
-   * before earlier events are handled. Envio discards that run and handles the event again. An
-   * event may go without such a run where the handler lately had all it reads in memory.
-   * Advanced: once a run reads false here it counts, and what follows happens once per event. A run
-   * that never reads it is discarded too if it waits for a row or an effect, and the event runs
-   * again with them ready
-   * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
+  /** True in a run that only finds out what the event needs, and may start before earlier events are
+   * handled. Envio discards that run and handles the event again. An event may go without such a
+   * run where the handler lately had all it reads in memory. Once a run reads false here it counts,
+   * and what follows happens once per event, in the order of the events.
+   * Advanced: handlers are faster without it. Where any source file of the project names it, no
+   * handler's early run is kept, for variables outside handlers to be as the events before left
+   * them (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {
@@ -806,8 +807,8 @@ export type RollbackProgressBlockAfter = {
 export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
   {
     /**
-     * Access the logger instance. A run Envio discards and repeats logs nothing: a line can appear
-     * once the run counts rather than when it's written.
+     * Access the logger instance. The lines of a handler appear once it is over, and those of a run
+     * Envio discards never do. Where it waits for longer than 5 seconds, its lines so far appear then.
      */
     readonly log: Logger;
     /** Call an Effect with the given input. */

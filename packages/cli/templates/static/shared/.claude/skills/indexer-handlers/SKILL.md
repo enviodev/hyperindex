@@ -91,7 +91,12 @@ context.log            // { debug, info, warn, error }
 context.effect(fn, input)  // external call via Effect API (see indexer-external-reads)
 ```
 
-A handler can run more than once for an event: early, ahead of the events before it, then again if one of them changed what it read, if it waited for a row or an effect, or if its own parallel calls ended in an order only their timing decided. Past `if (context.isPreload) return;` it runs once per event, whatever it waits for. Read external data with a read effect (`indexer-external-reads`) and send webhooks or messages with a delivery effect (`indexer-durable-delivery`), and running again needs no code. Keep counters and running values in an entity, not a module variable: every run updates a variable, and a restart loses it.
+A handler can run many times for an event: early, before the events ahead of it are handled, and again when it waited for a row or an effect or when one of them changed what it read. Only one run's entities, logs and deliveries are kept, so this needs no code, with two exceptions:
+
+- **External calls.** A plain `fetch` repeats with every run. Read external data with a read effect (`indexer-external-reads`), whose result later runs reuse, and send webhooks or messages with a delivery effect (`indexer-durable-delivery`).
+- **Variables outside handlers.** Every run changes them, not in the order of the events, and a restart loses them. Keep counters and running values in an entity.
+
+Past `if (context.isPreload) return;` a handler runs once per event, in order. Don't add it to new code: it makes every handler of the project slower.
 
 ## Spread Operator for Updates
 
