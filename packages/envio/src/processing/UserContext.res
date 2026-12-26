@@ -144,7 +144,7 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
   let isInMemory = outputs->InMemoryStore.hasEffectOutput(cacheKey)
   let used: EffectState.usedOutput = {outputs, cacheKey, isStored: false}
 
-  let rec load = (~isForgiven) =>
+  let rec load = (~isForgiven, ~onLoaded: Internal.effectOutput => unit, ~onFailed: exn => unit) =>
     LoadLayer.loadEffect(
       ~effect,
       ~effectArgs={
@@ -178,21 +178,19 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
       ~scope,
       ~hostState,
       ~shouldGroup=!run.isAtTurn,
-    )
-    ->Promise.thenResolve(output => {
-      // Nobody awaited it, and its event is stored.
-      if used.isStored {
-        used->InMemoryStore.storeEffectOutput
-      }
-      output
-    })
-    ->Promise.catch(exn =>
-      // It joined the one attempt of another run.
-      !isForgiven && exn->PreloadAbort.is
-        ? load(~isForgiven)
-          // `Promise.catch` hands over a JavaScript error wrapped; the handler
-          // must get the effect's own error.
-        : Promise.reject(exn->Utils.prettifyExn)
+    )->RunWaits.settle(
+      output => {
+        // Nobody awaited it, and its event is stored.
+        if used.isStored {
+          used->InMemoryStore.storeEffectOutput
+        }
+        onLoaded(output)
+      },
+      exn =>
+        // It may have joined the one attempt of another run.
+        !isForgiven && exn->PreloadAbort.is
+          ? load(~isForgiven, ~onLoaded, ~onFailed)
+          : onFailed(exn),
     )
 
   switch caller {
@@ -201,16 +199,24 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
     if isInMemory {
       outputs->InMemoryStore.getEffectOutputUnsafe(cacheKey)->Promise.resolve
     } else {
-      load(~isForgiven=callerRun.isForgiven)->Promise.catch(exn => {
-        if callerRun.isForgiven {
-          callerRun.sawAbort = true
-        }
-        Promise.reject(callerRun.isForgiven ? PreloadAbort.error : exn)
-      })
+      let {isForgiven} = callerRun
+      Promise.make((resolve, reject) =>
+        load(
+          ~isForgiven,
+          ~onLoaded=output => resolve(output),
+          ~onFailed=exn =>
+            if isForgiven {
+              callerRun.sawAbort = true
+              reject(PreloadAbort.error)
+            } else {
+              reject(exn)
+            },
+        )
+      )
     }
   | None =>
     run.usedOutputs = run.usedOutputs->HandlerRun.push(used)
-    let callKey = `${effect.name} ${cacheKey}`
+    let callKey = () => `${effect.name} ${cacheKey}`
     let known: option<result<unknown, exn>> = if isInMemory {
       if !run.isAtTurn {
         outputs->InMemoryStore.keepEffectOutputFor(~chainId, ~block, cacheKey)
@@ -220,7 +226,7 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
       Some(Ok(output->(Utils.magic: Internal.effectOutput => unknown)))
     } else {
       switch event.failedCalls->Null.toOption {
-      | Some(calls) if run.isAtTurn => calls->Map.get(callKey)->Option.map(exn => Error(exn))
+      | Some(calls) if run.isAtTurn => calls->Map.get(callKey())->Option.map(exn => Error(exn))
       | _ => None
       }
     }
@@ -232,40 +238,42 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
     | Some(outcome) if run.status !== Running || run.isStopping || !(run->RunWaits.isHeldUp) =>
       run->RunWaits.toPromise(outcome)
     | Some(outcome) =>
-      rows
-      ->RunWaits.waitFor(run, ~what=OutputOf({outcome: Some(outcome)}), ~askFor)
-      ->RunWaits.toLazy
+      rows->RunWaits.toLazy(
+        rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: Some(outcome)}), ~askFor),
+      )
     // Left behind by a run that is over: it calls nothing more.
-    | None if run.status !== Running => run->RunWaits.refuse(~askFor)
+    | None if run.status !== Running => rows->RunWaits.refuse(run, ~askFor)
     | None if !(rows->RunWaits.mayCallEffect(run)) => rows->RunWaits.stopAt(run, ~askFor)
     | None =>
       rows->RunWaits.noteMiss(run)
       let wait = rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: None}), ~askFor)
       let isForgiven = !run.isAtTurn || (event.runs === 1 && !run.countsAnyway)
-      load(~isForgiven)
-      ->Promise.thenResolve(output => {
-        onOutput(output)
-        rows->RunWaits.landOutput(wait, Ok(output->(Utils.magic: Internal.effectOutput => unknown)))
-      })
-      ->Promise.catch(exn => {
-        let exn = exn->Utils.prettifyExn
-        if isForgiven {
-          rows.listener.refused(run)
-        } else {
-          let calls = switch event.failedCalls->Null.toOption {
-          | Some(calls) => calls
-          | None =>
-            let calls = Map.make()
-            event.failedCalls = calls->Null.make
-            calls
+      load(
+        ~isForgiven,
+        ~onLoaded=output => {
+          onOutput(output)
+          rows->RunWaits.landOutput(
+            wait,
+            Ok(output->(Utils.magic: Internal.effectOutput => unknown)),
+          )
+        },
+        ~onFailed=exn => {
+          if isForgiven {
+            rows.listener.refused(run)
+          } else {
+            let calls = switch event.failedCalls->Null.toOption {
+            | Some(calls) => calls
+            | None =>
+              let calls = Map.make()
+              event.failedCalls = calls->Null.make
+              calls
+            }
+            calls->Map.set(callKey(), exn)
           }
-          calls->Map.set(callKey, exn)
-        }
-        rows->RunWaits.landOutput(wait, Error(isForgiven ? PreloadAbort.error : exn))
-        Promise.resolve()
-      })
-      ->ignore
-      wait->RunWaits.toLazy
+          rows->RunWaits.landOutput(wait, Error(isForgiven ? PreloadAbort.error : exn))
+        },
+      )
+      rows->RunWaits.toLazy(wait)
     }->(Utils.magic: promise<unknown> => promise<Internal.effectOutput>)
   }
 }

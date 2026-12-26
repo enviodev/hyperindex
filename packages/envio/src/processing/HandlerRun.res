@@ -107,6 +107,14 @@ and table = {
 }
 
 and read = {cell: cell, seen: row}
+and write = {writtenCell: cell, mutable to_: row}
+
+// What a run wrote, each row once.
+and writes = {
+  list: array<write>,
+  // By cell, once there are too many to look through.
+  mutable byCell: Null.t<Map.t<cell, write>>,
+}
 and answerRead = {answer: answer, joinedThen: int}
 
 // Something a run asked for that it goes on without once it is there.
@@ -126,12 +134,14 @@ and wait = {
   mutable holdsRun: bool,
   // The run went on without it, so it is answered as it comes.
   mutable isAnsweredAlone: bool,
+  // Who waits for it takes no error: one would be a rejection nobody handles.
+  mutable takesNoError: bool,
 }
 
 and waitedFor =
   // `written` is what the run itself had written there when it asked.
   | RowOf({cell: cell, written: option<row>, answer: row => result<unknown, exn>})
-  | RowsOf({answer: answer, written: option<Map.t<cell, row>>})
+  | RowsOf({answer: answer, written: Null.t<writes>})
   | OutputOf({mutable outcome: option<result<unknown, exn>>})
 
 and run = {
@@ -156,7 +166,7 @@ and run = {
   mutable startsAgainAtTurn: bool,
   // It stopped at an effect it mustn't call yet.
   mutable isCallWithheld: bool,
-  // All it waited for is there. The next walk goes on with it.
+  // All it waited for is there.
   mutable isReady: bool,
   // What it waits for that isn't there yet, and how much of it is rows.
   mutable missing: int,
@@ -170,7 +180,7 @@ and run = {
   mutable isGoWatched: bool,
   mutable reads: Null.t<array<read>>,
   mutable answerReads: Null.t<array<answerRead>>,
-  mutable writes: Null.t<Map.t<cell, row>>,
+  mutable writes: Null.t<writes>,
   // The rows a `getOrCreate` it waited for created.
   mutable created: Null.t<Map.t<cell, row>>,
   // `context.chain` as it saw it.
@@ -208,6 +218,8 @@ and event = {
   // What effect calls at its turn failed with, by effect and input: a run told so waits
   // for nothing.
   mutable failedCalls: Null.t<Map.t<string, exn>>,
+  // It has waited at its turn for long: its lines print as they come.
+  mutable isStuck: bool,
   // How many of its log lines are printed: its next run starts with the same.
   mutable printedLines: int,
 }
@@ -249,9 +261,45 @@ let handlerLogger = ({event, hostState}: run) =>
 let eventsToTrustHandler = 64
 let mayMiss = (handler: handler) => handler.eventsSinceMiss < eventsToTrustHandler
 
+let writesToLookThrough = 16
+
+let findWrite = ({list, byCell}: writes, cell) =>
+  switch byCell->Null.toOption {
+  | Some(byCell) => byCell->Map.get(cell)
+  | None => list->Array.find(({writtenCell}) => writtenCell === cell)
+  }
+
+let addWrite = (writes: writes, cell, row) =>
+  switch writes->findWrite(cell) {
+  | Some(write) => write.to_ = row
+  | None =>
+    let write = {writtenCell: cell, to_: row}
+    writes.list->Array.push(write)->ignore
+    switch writes.byCell->Null.toOption {
+    | Some(byCell) => byCell->Map.set(cell, write)
+    | None if writes.list->Array.length > writesToLookThrough =>
+      writes.byCell =
+        writes.list->Array.map(write => (write.writtenCell, write))->Map.fromArray->Null.make
+    | None => ()
+    }
+  }
+
+let copyWrites = (writes: Null.t<writes>) =>
+  switch writes->Null.toOption {
+  | Some({list}) =>
+    let copy = {list: [], byCell: Null.null}
+    list->Array.forEach(({writtenCell, to_}) => copy->addWrite(writtenCell, to_))
+    copy->Null.make
+  | None => Null.null
+  }
+
 let writtenIn = ({writes}: run, cell) =>
   switch writes->Null.toOption {
-  | Some(writes) => writes->Map.get(cell)
+  | Some(writes) =>
+    switch writes->findWrite(cell) {
+    | Some({to_}) => Some(to_)
+    | None => None
+    }
   | None => None
   }
 

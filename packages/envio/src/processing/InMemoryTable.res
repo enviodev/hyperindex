@@ -25,8 +25,7 @@ module Entity = {
   let latestChange = (inMemTable: t, entityKey) =>
     inMemTable.latestChangeById->Utils.Map.get(entityKey)
 
-  let set = (inMemTable: t, change: Change.t<Internal.entity>) => {
-    let entityKey = inMemTable.entityConfig.table.entityIdToKey(change->Change.getEntityId)
+  let set = (inMemTable: t, entityKey, change: Change.t<Internal.entity>) => {
     if inMemTable.keepsEveryChange {
       switch inMemTable->latestChange(entityKey) {
       // A chain's blocks reach the table in order, and a block's handlers run together. So a

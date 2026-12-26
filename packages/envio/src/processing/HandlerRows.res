@@ -208,14 +208,10 @@ let leaveIn = (rows: t, run: run, cell: cell, row) => {
 }
 
 let write = (rows: t, run: run, cell: cell, row) => {
-  let writes = switch run.writes->Null.toOption {
-  | Some(writes) => writes
-  | None =>
-    let writes = Map.make()
-    run.writes = writes->Null.make
-    writes
+  switch run.writes->Null.toOption {
+  | Some(writes) => writes->addWrite(cell, row)
+  | None => run.writes = {list: [{writtenCell: cell, to_: row}], byCell: Null.null}->Null.make
   }
-  writes->Map.set(cell, row)
   cell.isWritten = true
   switch cell.leftBy->Null.toOption {
   | Some({status, event: {position}})
@@ -227,7 +223,8 @@ let write = (rows: t, run: run, cell: cell, row) => {
 // The walk passes the run: what it wrote is what the events after it see.
 let leave = (rows: t, run: run) =>
   switch run.writes->Null.toOption {
-  | Some(writes) => writes->Map.forEachWithKey((row, cell) => rows->leaveIn(run, cell, row))
+  | Some({list}) =>
+    list->Array.forEach(({writtenCell, to_}) => rows->leaveIn(run, writtenCell, to_))
   | None => ()
   }
 
@@ -411,7 +408,7 @@ let useAnswer = (rows: t, answer: answer) => {
 }
 
 // The rows the run gets. `written` is what it had written itself as it asked.
-let rowsOf = (rows: t, run: run, answer: answer, ~written: option<Map.t<cell, row>>) => {
+let rowsOf = (rows: t, run: run, answer: answer, ~written: Null.t<writes>) => {
   if answer.usedIn !== rows.era {
     rows->useAnswer(answer)
   }
@@ -420,8 +417,8 @@ let rowsOf = (rows: t, run: run, answer: answer, ~written: option<Map.t<cell, ro
   }
   let found = []
   answer.rows->Map.forEach(cell =>
-    switch written {
-    | Some(written) if written->Map.has(cell) => ()
+    switch written->Null.toOption {
+    | Some(written) if written->findWrite(cell) !== None => ()
     | _ =>
       let row = rows->see(run, cell)
       switch row->Option.flatMap(Null.toOption) {
@@ -431,15 +428,17 @@ let rowsOf = (rows: t, run: run, answer: answer, ~written: option<Map.t<cell, ro
       }
     }
   )
-  written->Option.forEach(written =>
-    written->Map.forEachWithKey((row, cell) =>
-      switch row->Null.toOption {
-      | Some(entity) if cell.table === answer.of_ && answer.matches(entity) =>
+  switch written->Null.toOption {
+  | Some({list}) =>
+    list->Array.forEach(({writtenCell, to_}) =>
+      switch to_->Null.toOption {
+      | Some(entity) if writtenCell.table === answer.of_ && answer.matches(entity) =>
         found->Array.push(entity)->ignore
       | _ => ()
       }
     )
-  )
+  | None => ()
+  }
   found
 }
 
@@ -842,24 +841,29 @@ let receive = (
 // --- What becomes of them. ---
 
 // The run's changes are the batch's from now on, and what every run finds.
-let store = (rows: t, {writes, event: {chainId, block}}: run) =>
+let store = (rows: t, {writes, event: {chainId, block}} as run: run) =>
   switch writes->Null.toOption {
   | None => ()
-  | Some(writes) =>
-    writes->Map.forEachWithKey((row, cell) => {
-      let {table} = cell
+  | Some({list}) =>
+    list->Array.forEach(({writtenCell, to_: row}) => {
+      let {table} = writtenCell
       // Memory may have let go of the cell since, and others use another.
-      let cell = cell.era < rows.era - 1 ? rows->cellOf(table, cell.id) : cell
+      let cell = writtenCell.era < rows.era - 1 ? rows->cellOf(table, writtenCell.id) : writtenCell
       if table.answers->Map.size > 0 {
         rows->use(cell)
         table->updateAnswers(cell, ~before=cell.row, row)
         table.changedSinceRead->Array.forEach(changed => changed->Utils.Set.add(cell.key)->ignore)
       }
       rows->fill(cell, row)
+      if writtenCell.leftBy === run->Null.make {
+        // Or the cell would keep the run in memory.
+        writtenCell.leftBy = Null.null
+      }
       let {id: entityId} = cell
       rows.hostState
       ->InMemoryStore.getInMemTable(~entityConfig=table.entityConfig, ~scope=table.scope)
       ->InMemoryTable.Entity.set(
+        cell.key,
         switch row->Null.toOption {
         | Some(entity) => Set({entityId, entity, chainId, block})
         | None => Delete({entityId, chainId, block})
