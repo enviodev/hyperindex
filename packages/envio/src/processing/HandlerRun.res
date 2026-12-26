@@ -15,23 +15,11 @@ type subject =
 // Null when there is none.
 type row = Null.t<Internal.entity>
 
-// What an event waits for whose run asked for something it can't have yet. It starts again
-// then, on what the ones before it leave by then.
-type stoppedUntil =
-  | UntilAnswersCome
-  // They came.
-  | UntilNextWalk
-  // It is to call an effect only once nothing it read may change any more.
-  | UntilItMayCallEffects
-  // Starting again sooner is no help.
-  | UntilItsTurn
-
 type status =
   | Running
-  // Its event is to start again, once this run asked for all it can without an answer.
-  | Stopping(stoppedUntil)
-  // Left behind, as one that is over or dropped: see `RunWaits`.
-  | Stopped(stoppedUntil)
+  // Left behind, as one that is dropped: see `RunWaits`. Its event starts again at its turn,
+  // since starting sooner is no help.
+  | LeftUntilItsTurn
   | Done
   | Failed(exn)
   | Stored
@@ -169,17 +157,16 @@ and waitedFor =
   // `written` is what the run itself had written there when it asked.
   | RowOf({cell: cell, written: option<row>, answer: row => result<unknown, exn>})
   | RowsOf({answer: filterAnswer, written: Null.t<writes>})
-  | OutputOf({mutable outcome: option<result<unknown, exn>>})
-  // Of an effect that isn't called without need.
-  | OutputNotCalledFor
+  // An effect is called at once, or as soon as it isn't for nothing: see `askOutput`.
+  | OutputOf({mutable outcome: option<result<unknown, exn>>, mutable isCalled: bool})
+
+// Makes the call of an effect that the run which asked for its output did without.
+and outputCall = {waitForIt: wait, make: unit => unit}
 
 and run = {
   event: event,
   hostState: HostState.t,
   isAtTurn: bool,
-  // It is left behind at what isn't at hand. Another goes on once that is there, for its event
-  // to have it all at hand after.
-  stopsAtMisses: bool,
   mutable status: status,
   // It asked for something that wasn't at hand.
   mutable hasMissed: bool,
@@ -198,6 +185,8 @@ and run = {
   mutable missing: int,
   mutable missingRows: int,
   mutable waits: Null.t<array<wait>>,
+  // The effects it is to call once nothing it read may change any more.
+  mutable callsToMake: Null.t<array<outputCall>>,
   // Of what it asks for now, and whether more of that round may come.
   mutable round: int,
   mutable isRoundOpen: bool,
@@ -231,8 +220,6 @@ and event = {
   // The latest.
   mutable run: Null.t<run>,
   mutable runs: int,
-  // Early runs since something it read changed.
-  mutable earlyRuns: int,
   mutable runsAtTurn: int,
   // The early run that called effects. Another one is not to, unless nothing it read may
   // change any more.
@@ -332,8 +319,8 @@ let writtenIn = ({writes}: run, cell) =>
 // Whether what the run asks for may still be brought for it.
 let isGoingOn = (run: run) =>
   switch run.status {
-  | Running | Stopping(_) => true
-  | Stopped(_) | Done | Failed(_) | Stored | Dropped => false
+  | Running => true
+  | LeftUntilItsTurn | Done | Failed(_) | Stored | Dropped => false
   }
 
 let isNeverStored = ({storing}: run) =>
@@ -373,8 +360,8 @@ let print = (run: run, line: unit => unit) =>
   | Stored => line()
   // Only the run in which `isPreload` is true does what it left going.
   | Dropped if run.isPreload === Some(true) && !run.hasMissed => line()
-  | Dropped | Stopped(_) => ()
-  | Running | Stopping(_) | Done | Failed(_) =>
+  | Dropped | LeftUntilItsTurn => ()
+  | Running | Done | Failed(_) =>
     let {event} = run
     if run.isAtTurn || !(run->isNeverStored) {
       run.linesMade = run.linesMade + 1
@@ -399,7 +386,7 @@ let printHeldLines = (run: run) => {
 let onStored = (run: run, apply: unit => unit) =>
   switch run.status {
   | Stored => apply()
-  | Dropped | Stopping(_) | Stopped(_) => ()
+  | Dropped | LeftUntilItsTurn => ()
   | Running | Done | Failed(_) => run.onStored = run.onStored->push(apply)
   }
 

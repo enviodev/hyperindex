@@ -77,10 +77,6 @@ let stepsBetweenClockReads = 16
 // An event whose runs keep asking for something new, such as a row by a random id, waits
 // for storage as often. So this one of them at its turn counts whatever it waits for.
 let maxRunsAtTurn = 2
-// An early run that misses something is left behind, which costs less than to go on after a
-// wait. An event that misses so often asks for one thing after another: this run goes to its
-// end.
-let earlyRunsThatStop = 2
 // The event at its turn is stuck: what its handler printed is shown, and effects hold up
 // nothing any more.
 let millisUntilStuck = 5_000
@@ -157,7 +153,6 @@ let makeEvent = (loop: t, subject): event => {
     position,
     run: Null.null,
     runs: 0,
-    earlyRuns: 0,
     runsAtTurn: 0,
     calledBy: Null.null,
     failedCalls: Null.null,
@@ -360,6 +355,8 @@ let startWalk = (loop: t) => {
   loop.readyToStart = 0
   loop.eventsInLastWalk = startedEvents->Array.length
   loop.hasChangedSinceWalk = false
+  loop.rows.walkNotesChanges = loop.rows.hasCallsToMake
+  loop.rows.hasCallsToMake = false
 }
 
 type progress =
@@ -375,6 +372,10 @@ type verdict =
   // What the event's run leaves is right.
   | Store(run)
   | NotYet(progress)
+
+// Made once: the loop looks at the event at its turn after each step.
+let blocked = NotYet(Blocked)
+let runGoesOn = NotYet(RunGoesOn)
 
 let runsAheadNow = (loop: t, next): Runtime.runsAhead =>
   switch (next, loop.batch) {
@@ -422,11 +423,6 @@ let recordSeconds = (loop: t, {event, isAtTurn, startedAt} as run: run) =>
     }
   | None => ()
   }
-
-let stop = (loop: t, run, until) => {
-  loop->recordSeconds(run)
-  loop.rows->RunWaits.stop(run, until)
-}
 
 // Whether a run of the event waits for something that isn't of `context`.
 let isHeldUpFromOutside = ({run}: event) =>
@@ -509,16 +505,8 @@ and endBurst = (loop: t, run: run) => {
       handler.rerunSeconds = handler.rerunSeconds -. loop->clock->Clock.secondsSince(run.startedAt)
     }
   }
-  switch run.status {
-  | Stopping(until) =>
-    loop->stop(run, until)
-    if until === UntilAnswersCome && run.missing === 0 {
-      loop->answersCame(run)
-    }
-  | Running | Stopped(_) | Done | Failed(_) | Stored | Dropped =>
-    if run->RunWaits.isReadyToGoOn {
-      loop->answersCame(run)
-    }
+  if run->RunWaits.isReadyToGoOn {
+    loop->answersCame(run)
   }
   if run.isAtTurn {
     loop.rows->HandlerRows.readAtTurn
@@ -527,15 +515,12 @@ and endBurst = (loop: t, run: run) => {
 
 // All the run waited for is there.
 and answersCame = (loop: t, run: run) => {
-  switch run.status {
-  | Stopped(UntilAnswersCome | UntilItMayCallEffects) if !run.isAtTurn =>
-    run.status = Stopped(UntilNextWalk)
-    loop.readyToStart = loop.readyToStart + 1
-  | _ => ()
-  }
-
   // That of the event at its turn goes on before all others.
-  if (
+  if run->RunWaits.goesOnInWalk {
+    if !(run->RunWaits.waitsForItsTurn) {
+      loop.readyToStart = loop.readyToStart + 1
+    }
+  } else if (
     run->RunWaits.isReadyToGoOn &&
     !(run.isAtTurn && run->isGoingOn) &&
     !(run->RunWaits.waitsForItsTurn)
@@ -547,10 +532,9 @@ and answersCame = (loop: t, run: run) => {
 
 // The run finds out nothing more, so its event starts again at its turn.
 and stopUntilItsTurn = (loop: t, run: run) => {
-  switch run.status {
-  | Running | Stopping(_) => loop->stop(run, UntilItsTurn)
-  | Stopped(_) => run.status = Stopped(UntilItsTurn)
-  | Done | Failed(_) | Stored | Dropped => ()
+  if run.status === Running {
+    loop->recordSeconds(run)
+    loop.rows->RunWaits.leaveUntilItsTurn(run)
   }
   loop->wake
 }
@@ -573,13 +557,9 @@ and end = (loop: t, run: run, status) => {
     loop.hasChangedSinceWalk = true
     loop->recordSeconds(run)
   // Its other branches may still ask for something.
-  | Stopping(_) | Stopped(_) | Done | Failed(_) | Stored | Dropped => ()
+  | LeftUntilItsTurn | Done | Failed(_) | Stored | Dropped => ()
   }
-  let isStopping = switch run.status {
-  | Stopping(_) => true
-  | _ => false
-  }
-  if loop.current->Null.toOption === Some(run) && !isStopping {
+  if loop.current->Null.toOption === Some(run) {
     loop->step
   } else {
     loop->wake
@@ -596,16 +576,11 @@ and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false) => {
   }
   if isAtTurn {
     event.runsAtTurn = event.runsAtTurn + 1
-  } else {
-    event.earlyRuns = event.earlyRuns + 1
   }
   let run = {
     event,
     hostState: params.hostState,
     isAtTurn,
-    // What handlers that read isPreload leave outside is right only at the event's turn. So
-    // early runs of such an indexer are for what they find out, and one goes to its end.
-    stopsAtMisses: !isAtTurn && !params.readsIsPreload && event.earlyRuns <= earlyRunsThatStop,
     status: Running,
     hasMissed: false,
     isAborted: false,
@@ -623,6 +598,7 @@ and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false) => {
     missing: 0,
     missingRows: 0,
     waits: Null.null,
+    callsToMake: Null.null,
     round: 0,
     isRoundOpen: false,
     holdsForEffects: !event.isStuck,
@@ -713,26 +689,26 @@ and handleBatch = (loop: t) =>
 and goOnOnceReady = (loop: t, run: run) =>
   if run->RunWaits.isReadyToGoOn {
     loop->goOnWith(run)
-    NotYet(RunGoesOn)
+    runGoesOn
   } else {
-    NotYet(Blocked)
+    blocked
   }
 
 and startAtTurn = (loop: t, event, ~isRerun=false) => {
   loop->startAgain(event, ~isAtTurn=true, ~isRerun)
-  NotYet(RunGoesOn)
+  runGoesOn
 }
 
 // The event has its turn.
 and handle = (loop: t, batch, event) =>
   switch (event.run->Null.toOption, loop.readFailure) {
   | (None, _) => loop->startAtTurn(event)
-  | (Some({isAtTurn: true, status: Done | Failed(_) | Stopped(_)}), Some(exn)) =>
+  | (Some({isAtTurn: true, status: Done | Failed(_) | LeftUntilItsTurn}), Some(exn)) =>
     loop->failBatch(batch, exn)
     NotYet(NoEvent)
   | (Some({isAtTurn: true} as run), _) =>
     switch run.status {
-    | Running | Stopping(_) => loop->goOnOnceReady(run)
+    | Running => loop->goOnOnceReady(run)
     | Done if run->isNeverStored => loop->startAtTurn(event)
     // Rows it left unawaited, which it may yet create.
     | Done if run->RunWaits.isHeldUp => loop->goOnOnceReady(run)
@@ -740,25 +716,35 @@ and handle = (loop: t, batch, event) =>
     | Failed(exn) if !(run->isNeverStored) =>
       loop->failBatch(batch, loop->eventError(event, exn))
       NotYet(NoEvent)
-    | Failed(_) | Stopped(_) | Stored | Dropped => loop->startAtTurn(event)
+    | Failed(_) | LeftUntilItsTurn | Stored | Dropped => loop->startAtTurn(event)
     }
   // A handler that tells preload runs apart may count on one being over.
-  | (Some({status: Running, isPreload: Some(true)} as run), _) => loop->goOnOnceReady(run)
+  | (Some({status: Running, isPreload: Some(true)} as run), _) =>
+    run->RunWaits.makeCalls
+    loop->goOnOnceReady(run)
   | (Some(run), _) =>
     let isUnchanged = loop.rows->HandlerRows.isUnchanged(run, ~at=AtTurn)
     let isStored = isUnchanged && !(run->isNeverStored) && !loop.runtime.params.readsIsPreload
     switch run.status {
-    | Running if isUnchanged && !(run->isNeverStored) => NotYet(Blocked)
+    | Running if isUnchanged && !(run->isNeverStored) =>
+      run->RunWaits.makeCalls
+      loop->goOnOnceReady(run)
     // A run at its turn would wait for the same rows, though maybe not for the same effects.
-    | Running | Stopping(UntilAnswersCome) | Stopped(UntilAnswersCome)
+    | Running
       if isUnchanged && !event.isStuck && run.missingRows > 0 && run.missing === run.missingRows =>
-      NotYet(Blocked)
+      blocked
     | Done =>
       let {handler} = event
       handler.storedShare =
         handler.storedShare +. ((isStored ? 1. : 0.) -. handler.storedShare) *. storedShareWeight
-      isStored ? Store(run) : loop->startAtTurn(event, ~isRerun=!isUnchanged)
-    | Running | Stopping(_) | Stopped(_) | Failed(_) | Stored | Dropped =>
+      if isStored {
+        // Those nobody awaits.
+        run->RunWaits.makeCalls
+        Store(run)
+      } else {
+        loop->startAtTurn(event, ~isRerun=!isUnchanged)
+      }
+    | Running | LeftUntilItsTurn | Failed(_) | Stored | Dropped =>
       loop->startAtTurn(event, ~isRerun=!isUnchanged)
     }
   }
@@ -785,42 +771,42 @@ and walkOn = (loop: t, walk) => {
 // Starts the event again if that is of use, or passes it. Returns whether it started.
 and walkTo = (loop: t, event, run) => {
   let {rows} = loop
-  let startEarly = (~isRerun=false) => {
-    loop->startAgain(event, ~isAtTurn=false, ~isRerun)
-    true
-  }
   let mayBeStale = !run.isAtTurn && loop->mayStartAgain(event.handler)
-  if mayBeStale && !(rows->HandlerRows.isUnchanged(run, ~at=InWalk)) {
-    if rows->HandlerRows.mayReadsChange(run, ~runs=runsToGuessPast) {
-      rows->HandlerRows.noteMayChange(run, ~runs=runsToGuessPast)
-      rows->HandlerRows.leaveWrites(run)
-      false
+  let isReady = run->RunWaits.goesOnInWalk && !(run->RunWaits.waitsForItsTurn)
+  let holdsCallsBack = run.callsToMake !== Null.null
+  if (
+    !(mayBeStale || isReady || holdsCallsBack) || rows->HandlerRows.isUnchanged(run, ~at=InWalk)
+  ) {
+    if holdsCallsBack {
+      if rows.walkNotesChanges && !(rows->HandlerRows.mayReadsChange(run, ~runs=1)) {
+        run->RunWaits.makeCalls
+      } else {
+        rows.hasCallsToMake = true
+      }
+    }
+    if isReady {
+      rows.runInWalk = run->Null.make
+      loop->goOnWith(run)
     } else {
-      event.earlyRuns = 0
-      startEarly(
-        ~isRerun=switch run.status {
-        | Stopped(UntilNextWalk) => false
-        | _ => true
-        },
-      )
-    }
-  } else {
-    switch run.status {
-    | Stopped(UntilNextWalk) => startEarly()
-    | Stopped(UntilItMayCallEffects)
-      if !(rows->HandlerRows.mayReadsChange(run, ~runs=1)) &&
-      (mayBeStale || rows->HandlerRows.isUnchanged(run, ~at=InWalk)) =>
-      startEarly()
-    | _ =>
       loop->pass(run)
-      false
     }
+    isReady
+  } else if mayBeStale && rows->HandlerRows.mayReadsChange(run, ~runs=runsToGuessPast) {
+    rows->HandlerRows.noteMayChange(run, ~runs=runsToGuessPast)
+    rows->HandlerRows.leaveWrites(run)
+    false
+  } else if mayBeStale || isReady {
+    loop->startAgain(event, ~isAtTurn=false, ~isRerun=!isReady)
+    true
+  } else {
+    loop->pass(run)
+    false
   }
 }
 
 // The events after it see what it wrote.
 and pass = (loop: t, run) => {
-  if loop.rows.hasCalledEffects || loop->mayStartAgain(run.event.handler) {
+  if loop.rows.walkNotesChanges || loop->mayStartAgain(run.event.handler) {
     loop.rows->HandlerRows.noteMayChange(run, ~runs=1)
   }
   loop.rows->HandlerRows.leaveWrites(run)
@@ -903,7 +889,9 @@ and runEarly = (loop: t) =>
       true
     | TooFar | NoneLeft
       if loop.readyToStart > 0 ||
-        (loop.hasChangedSinceWalk && (loop.rows.hasCalledEffects || loop->mayStartAnyAgain)) =>
+        (loop.rows.hasCallsToMake &&
+        (loop.hasChangedSinceWalk || !loop.rows.walkNotesChanges)) ||
+        (loop.hasChangedSinceWalk && loop->mayStartAnyAgain) =>
       loop->startWalk
       false
     | (TooFar | NoneLeft) as next =>
@@ -975,6 +963,9 @@ let make = (runtime: HandlerRuntime.t): t => {
     },
     effectFailed: run => {
       run.isAborted = true
+      if !run.isAtTurn {
+        run->neverStore
+      }
       loop->stopUntilItsTurn(run)
     },
     readAtTurnFailed: exn => {

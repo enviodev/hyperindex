@@ -23,8 +23,6 @@ type listener = {
   burstStarted: run => unit,
 }
 
-type withheldCall = {waitForIt: wait, make: unit => unit}
-
 type t = {
   hostState: HostState.t,
   tables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
@@ -35,8 +33,10 @@ type t = {
   mutable walkNumber: int,
   // The run the walk waits for to go on.
   mutable runInWalk: Null.t<run>,
-  // An early run called an effect. Until then it doesn't matter which rows may change.
-  mutable hasCalledEffects: bool,
+  // Some early run is to call an effect once nothing it read may change any more. The next
+  // walk notes which rows may.
+  mutable hasCallsToMake: bool,
+  mutable walkNotesChanges: bool,
   mutable era: int,
   // Counts rollbacks: what was asked before one is of no use after.
   mutable epoch: int,
@@ -60,7 +60,7 @@ type t = {
   // waits for something. The loop has it answered next.
   mutable unansweredEvents: array<event>,
   // The calls of effects runs left behind are not to make without need, the latest last.
-  mutable withheldCalls: array<withheldCall>,
+  mutable withheldCalls: array<outputCall>,
 }
 
 // Of a cell or an answer, beside its rows.
@@ -81,7 +81,8 @@ let make = (~hostState): t => {
   lastStored: 0.,
   walkNumber: 1,
   runInWalk: Null.null,
-  hasCalledEffects: false,
+  hasCallsToMake: false,
+  walkNotesChanges: false,
   era: 2,
   epoch: 0,
   bringSeconds: 0.005,
@@ -188,17 +189,18 @@ let rowLeftBefore = (rows: t, run: run, cell: cell) =>
   }
 
 // The row as the run finds it, but for what it changed itself.
-let see = (rows: t, run: run, cell: cell) =>
-  if run.isAtTurn {
-    cell.row
-  } else {
-    let seen = rows->rowLeftBefore(run, cell)
-    switch seen {
-    | Some(row) if run->isGoingOn => run.reads = run.reads->push({cell, seen: row})
-    | _ => ()
-    }
-    seen
+let rowFor = (rows: t, run: run, cell: cell) =>
+  run.isAtTurn ? cell.row : rows->rowLeftBefore(run, cell)
+
+// The same, once the run is given it: whether it is stored depends on the row from then on.
+let see = (rows: t, run: run, cell: cell) => {
+  let seen = rows->rowFor(run, cell)
+  switch seen {
+  | Some(row) if !run.isAtTurn && run->isGoingOn => run.reads = run.reads->push({cell, seen: row})
+  | _ => ()
   }
+  seen
+}
 
 let leaveIn = (rows: t, run: run, cell: cell, row) => {
   cell.leftInWalk = rows.walkNumber
@@ -247,14 +249,20 @@ let leaveWrites = (rows: t, run: run) =>
 // as many runs as `runs`.
 let noteMayChange = (rows: t, run: run, ~runs) =>
   switch run.status {
-  | Running | Stopping(_) | Stopped(_) =>
-    run.reads->forEach(({cell}) =>
+  | Running | LeftUntilItsTurn =>
+    let note = (cell: cell) =>
       if cell.isWritten && (runs > 1 || run->writtenIn(cell) === None) {
         if cell.mayChangeInWalk !== rows.walkNumber {
           cell.mayChangeInWalk = rows.walkNumber
           cell.runsThatMayChange = 0
         }
         cell.runsThatMayChange = cell.runsThatMayChange + runs
+      }
+    run.reads->forEach(({cell}) => note(cell))
+    run.waits->forEach(({what}) =>
+      switch what {
+      | RowOf({cell}) => note(cell)
+      | RowsOf(_) | OutputOf(_) => ()
       }
     )
   | Done | Failed(_) | Stored | Dropped => ()
@@ -597,7 +605,7 @@ let refuseAnswer = (rows: t, answer: filterAnswer) => {
       rows.listener.refused(run, waitedFor =>
         switch waitedFor {
         | RowsOf({answer: refused}) => refused === answer
-        | RowOf(_) | OutputOf(_) | OutputNotCalledFor => false
+        | RowOf(_) | OutputOf(_) => false
         }
       )
     }
@@ -861,7 +869,7 @@ and takeBrought = (rows: t, cells: array<cell>, ~isRefused) => {
             waitedFor =>
               switch waitedFor {
               | RowOf({cell: refused}) => refused === cell
-              | RowsOf(_) | OutputOf(_) | OutputNotCalledFor => false
+              | RowsOf(_) | OutputOf(_) => false
               },
           )
         } else {
@@ -958,7 +966,7 @@ let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
       table.cells = Map.make()
       let keepUsed = (cell: cell) =>
         switch cell.leftBy->Null.toOption {
-        | Some({status: Running | Stopping(_) | Stopped(_) | Done}) => rows->keepCell(cell)
+        | Some({status: Running | LeftUntilItsTurn | Done}) => rows->keepCell(cell)
         | _ if cell.isWanted || cell.waiting !== Null.null => rows->keepCell(cell)
         | _ => ()
         }
@@ -1010,7 +1018,7 @@ let startRollback = (rows: t) => {
     run.missingRows = 0
     waits->forEach(wait =>
       switch wait.what {
-      | OutputOf(_) | OutputNotCalledFor => run.waits = run.waits->push(wait)
+      | OutputOf(_) => run.waits = run.waits->push(wait)
       | RowOf(_) | RowsOf(_) => rows->leaveUnanswered(wait)
       }
     )
