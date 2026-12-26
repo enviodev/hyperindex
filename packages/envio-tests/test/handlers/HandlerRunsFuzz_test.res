@@ -6,9 +6,13 @@ open Vitest
 // cached, freed or restored after a reorg. None of it may show in what is
 // stored: the entities, and their history, are those of handling the events
 // that survived the reorgs strictly one after another, in the order the
-// checkpoints give. Each seed is a run of random events on two chains that
+// checkpoints give. The same goes for the deliveries, and for the rows that
+// `onRollback` reads. Each seed is a run of random events on three chains that
 // raise their heads, reorg and restart at random, checked against the same
 // handler applied to plain maps.
+//
+// Handlers that name isPreload anywhere are run differently from those that
+// don't, so both are fuzzed.
 //
 // FUZZ_FIRST_SEED and FUZZ_SEEDS run other seeds; FUZZ_REPORT names a file that takes the outcome of each.
 
@@ -85,11 +89,13 @@ type Twin {
 
 type Result {
   id: ID!
+  block: Int! @index
   seen: Int!
 }
 `
 
-let handlers = `
+let handlersWith = (~readsIsPreload) =>
+  `
 import { indexer, createEffect, BigDecimal, S } from "envio";
 
 const shared = globalThis as any;
@@ -118,6 +124,43 @@ const labelled = createEffect(
 );
 effects.set(labelled, label);
 
+// Refuses what it is only ever asked before the events ahead are handled.
+const agree = (input: string) => {
+  const [left, right] = input.split(" ");
+  if (left !== right) throw new Error("twins differ: " + left + " and " + right);
+  return true;
+};
+const agreeing = createEffect(
+  { name: "agreeing", input: S.string, output: S.boolean, rateLimit: false, cache: false },
+  async ({ input }) => {
+    if (Math.random() < 0.5) await new Promise((resolve) => setImmediate(resolve));
+    return agree(input);
+  }
+);
+effects.set(agreeing, agree);
+
+const deliveryOptions = {
+  mode: "durableDeliveryAfterCommit",
+  crossChain: false,
+  ordering: "unordered",
+  rateLimit: false,
+  timeout: { seconds: 10 },
+  retry: { backoff: { initial: { milliseconds: 1 }, factor: 1, max: { milliseconds: 5 } }, giveUpAfter: "never" },
+} as const;
+const notify = createEffect(
+  { ...deliveryOptions, name: "notify", input: { id: S.string, seen: S.number } },
+  async () => {
+    if (Math.random() < 0.1) throw new Error("try again");
+  }
+);
+effects.set(notify, (input) => {
+  shared.fuzzNotified.push(JSON.stringify([input.id, input.seen]));
+});
+const notifyRollback = createEffect(
+  { ...deliveryOptions, name: "notifyRollback", input: { toBlock: S.number, leftOver: S.number, digest: S.number } },
+  async () => {}
+);
+
 const ids = ["0", "a'b", "A,b", "ünïcode", "4", "5", '"6"', "7", "constructor", "x9"];
 const texts = ["a", "ab", "b", "ba", "z", undefined];
 const ratios = [0.1, -2.5, 1e21, 1e-7, 3, 0];
@@ -128,6 +171,25 @@ const documents: any[] = [
 const blobs = ["0x", "0x00ff", "0xdeadbeef"];
 const operators = ["_eq", "_gt", "_lt", "_gte", "_lte", "_in"];
 
+const hashOf = (start: number, text: string) => {
+  let hash = start;
+  for (let i = 0; i < text.length; i++) hash = (Math.imul(hash, 31) + text.charCodeAt(i)) | 0;
+  return hash;
+};
+const show = (row: any): string =>
+  row === undefined
+    ? "none"
+    : [row.id, row.bucket, row.value, row.big, row.dec?.toString(), row.opt, row.list, row.next,
+       row.at?.getTime(), row.ratio, row.kind, row.data && shared.fuzzText(row.data), row.bytes, row.flag,
+       row.token, row.swaps, row.volume, row.balance, row.block, row.seen].join("|");
+const digest = (rows: any[]) => hashOf(0, rows.map(show).sort().join("\\n"));
+shared.fuzzDigest = digest;
+
+// What handlers keep between events, new for every start of the indexer.
+shared.fuzzKept = {};
+type Sum = { block: bigint; logIndex: number; sum: number };
+const sums: Record<number, Sum> = {};
+
 const handle = async (kind: string, event: any, context: any, pause: () => Promise<void>) => {
   const { index, a, b } = event.params as { index: bigint; a: bigint; b: bigint };
   let seed = Math.imul(Number(index), 2654435761) >>> 0;
@@ -137,16 +199,11 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   };
   let seen = Number(index);
   const mix = (text: string) => {
-    for (let i = 0; i < text.length; i++) seen = (Math.imul(seen, 31) + text.charCodeAt(i)) | 0;
+    seen = hashOf(seen, text);
   };
-  const see = (row: any) =>
-    mix(
-      row === undefined
-        ? "none"
-        : [row.id, row.bucket, row.value, row.big, row.dec?.toString(), row.opt, row.list, row.next,
-           row.at?.getTime(), row.ratio, row.kind, row.data && shared.fuzzText(row.data), row.bytes, row.flag,
-           row.token, row.swaps, row.volume, row.balance].join("|")
-    );
+  const see = (row: any) => mix(show(row));
+  const resultId = event.chainId + "-" + event.block.number + "-" + event.logIndex;
+  const kept = shared.fuzzKept;
   const seeAll = (rows: any[]) => {
     mix("#" + rows.length);
     [...rows].sort((x, y) => (String(x.id) < String(y.id) ? -1 : 1)).forEach(see);
@@ -197,7 +254,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(16)) {
+      switch (random(20)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -249,7 +306,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           break;
         case 12:
           if (random(3) === 0) await pause();
-          else if (random(6) === 0 && context.isPreload) return;
+          ${readsIsPreload ? "else if (random(6) === 0 && context.isPreload) return;" : ""}
           break;
         case 14: {
           // Branches over the same rows that wait a different number of times.
@@ -295,6 +352,42 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
             mix("missing");
           }
           break;
+        case 16: {
+          // Branches that wait on timers of their own beside one that doesn't.
+          const own = newRow("");
+          const found = await Promise.all(
+            [0, 1, 2].map(async (at) => {
+              const other = ids[random(ids.length)]!;
+              if (at < 2) await pause();
+              const row = await context.Row.get(other);
+              context.Row.set({ ...own, id: resultId + "-" + operation + "-" + at });
+              return row;
+            })
+          );
+          found.forEach(see);
+          break;
+        }
+        case 17: {
+          // Up to four rows, each named by the one before.
+          let row = await context.Row.get(id);
+          for (let level = 1 + random(3); level > 0 && row !== undefined; level--) {
+            see(row);
+            row = await context.Row.get(row.next);
+          }
+          see(row);
+          if (row !== undefined) context.Row.set({ ...row, next: ids[Math.abs(seen) % ids.length]! });
+          break;
+        }
+        case 18:
+          // An id no other run asks for.
+          if (random(8) === 0) see(await context.Row.get("new-" + crypto.randomUUID()));
+          break;
+        case 19: {
+          // The promise of whichever run of the events nearby asked first.
+          const absent = "absent-" + index / 4n;
+          see(await (kept[absent] ??= context.Row.get(absent)));
+          break;
+        }
       }
     }
   } else if (kind === "Swap") {
@@ -329,8 +422,10 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   } else if (kind === "Pair") {
     const id = "twin-" + (a % 3n) + "-";
     const left = await context.Twin.get(id + "left");
+    context.effect(notify, { id: resultId + "-left", seen: left?.value ?? 0 });
     if (random(2) === 0) await pause();
     const right = await context.Twin.get(id + "right");
+    if (random(2) === 0) await context.effect(agreeing, left?.value + " " + right?.value);
     if (left?.value !== right?.value) {
       throw new Error("twins differ: " + left?.value + " and " + right?.value);
     }
@@ -339,8 +434,24 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
     context.Twin.set({ id: id + "left", value });
     if (random(2) === 0) await pause();
     context.Twin.set({ id: id + "right", value });
+  } else if (kind === "Sum") {
+${readsIsPreload
+      ? `    // Past the guard a variable outside the handler is as handling in order leaves it.
+    if (context.isPreload) return;
+    const block = index - BigInt(event.logIndex / 2);
+    const last = sums[event.chainId];
+    const isFirst = last === undefined || last.block !== block || last.logIndex >= event.logIndex;
+    const sum = (isFirst ? 0 : last.sum) + Number(a);
+    sums[event.chainId] = { block, logIndex: event.logIndex, sum };
+    mix(String(sum));`
+      : ""}
+    const row = await context.Row.get(ids[random(ids.length)]!);
+    see(row);
+    if (random(2) === 0) await pause();
+    context.Row.set(newRow(ids[random(ids.length)]!));
   }
-  context.Result.set({ id: event.chainId + "-" + event.block.number + "-" + event.logIndex, seen });
+  if (random(3) === 0) context.effect(notify, { id: resultId, seen });
+  context.Result.set({ id: resultId, block: event.block.number, seen });
 };
 shared.fuzzHandle = handle;
 
@@ -355,23 +466,47 @@ indexer.onEvent({ contract: "Fuzz", event: "Swap" }, ({ event, context }) => han
 indexer.onEvent({ contract: "Fuzz", event: "Repoint" }, ({ event, context }) => handle("Repoint", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Drop" }, ({ event, context }) => handle("Drop", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Pair" }, ({ event, context }) => handle("Pair", event, context, pause));
+indexer.onEvent({ contract: "Fuzz", event: "Sum" }, ({ event, context }) => handle("Sum", event, context, pause));
+
+// Reads all there is, for it to be compared with what the blocks left hold.
+indexer.onRollback(async ({ rollback, context }) => {
+  const toBlock = rollback.progressBlockAfter.number;
+  if (Math.random() < 0.3) await pause();
+  const ownId = context.chain.id + "-";
+  const removed = await context.Result.getWhere({ block: { _gt: toBlock } });
+  if (Math.random() < 0.3) await pause();
+  const [rows, results, tokens, accounts] = await Promise.all([
+    context.Row.getWhere({ bucket: { _gte: 0 } }),
+    context.Result.getWhere({ block: { _gte: 0 } }),
+    Promise.all([700, 701, 702, 703, 704, 705, 706].map((id) => context.Token.get(id))),
+    context.Account.getWhere({ token: { _gte: 0 } }),
+  ]);
+  context.effect(notifyRollback, {
+    toBlock,
+    leftOver: removed.filter(({ id }) => id.startsWith(ownId)).length,
+    digest: digest([...rows, ...results, ...tokens.filter((token) => token !== undefined), ...accounts]),
+  });
+});
 `
 
-// Two chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
-let chainIds = [1, 137]
-let portOf = chainId => 18840 + chainId
+// Three chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
+let chainIds = [1, 10, 137]
+let basePort = 18840
+let portOf = chainId => basePort + chainId
+// Between the indexer and Postgres, for rows to be answered late.
+let proxyPort = basePort + 5
 let contractAddress = "0x2b2f78c5bf6d9c12ee1225d5f374aa91204580c3"
-let eventKinds = ["Step", "Swap", "Repoint", "Drop", "Pair"]
+let eventKinds = ["Step", "Swap", "Repoint", "Drop", "Pair", "Sum"]
 let selectorOf =
   eventKinds
   ->Array.map(kind => (kind, toEventSelector(`event ${kind}(uint256, uint256, uint256)`)))
   ->Dict.fromArray
 let entityNames = ["Row", "Pool", "Token", "Account", "Twin", "Result"]
 
-let makeScenario = (~fullBatchSize, ~maxReorgDepth, ~perChain) =>
+let makeScenario = (~fullBatchSize, ~maxReorgDepth, ~perChain, ~readsIsPreload) =>
   Scenario.make(
     ~schema,
-    ~handlers,
+    ~handlers=handlersWith(~readsIsPreload),
     ~configYaml=`
 name: handler-runs-fuzz
 rollback_on_reorg: true
@@ -412,6 +547,10 @@ type modelled = {
   // rows apart.
   rows: dict<array<JSON.t>>,
   history: dict<array<JSON.t>>,
+  // The deliveries called, each as its id and what the handler had seen.
+  deliveries: array<string>,
+  // Of the rows `onRollback` reads.
+  digest: int,
 }
 
 // What each chain's node answers for now: whatever its blocks hold.
@@ -488,6 +627,8 @@ let applyInOrder: (
   const text = globalThis.fuzzText;
   const tables = {};
   const history = {};
+  globalThis.fuzzNotified = [];
+  globalThis.fuzzKept = {};
   for (const name of entityNames) { tables[name] = new Map(); history[name] = []; }
   const compare = (x, y) =>
     typeof x === "object" && x !== null && typeof x.comparedTo === "function"
@@ -563,6 +704,8 @@ let applyInOrder: (
   return {
     rows: Object.fromEntries(entityNames.map((name) => [name, [...tables[name].values()].map(text).sort()])),
     history: Object.fromEntries(entityNames.map((name) => [name, history[name].sort()])),
+    deliveries: globalThis.fuzzNotified.sort(),
+    digest: globalThis.fuzzDigest(["Row", "Result", "Token", "Account"].flatMap((name) => [...tables[name].values()])),
   };
 }`)
 
@@ -586,7 +729,20 @@ let installText: string => unit = %raw(`(chainField) => {
 let text: 'a => JSON.t = %raw(`(value) => globalThis.fuzzText(value)`)
 let sorted: array<JSON.t> => array<JSON.t> = %raw(`(rows) => rows.sort()`)
 
-type stats = {mutable events: int, mutable reorgs: int, mutable restarts: int}
+// A stopped process takes the promises its handlers kept with it.
+let forgetKept: unit => unit = %raw(`() => { globalThis.fuzzKept = {}; }`)
+
+type notified = {id: string, seen: int}
+type rolledBack = {toBlock: int, leftOver: int, digest: int}
+@val external parseInput: string => 'input = "JSON.parse"
+
+type stats = {
+  mutable events: int,
+  mutable reorgs: int,
+  mutable restarts: int,
+  mutable deliveries: int,
+  mutable rollbacksSeen: int,
+}
 
 external toUnknown: 'a => unknown = "%identity"
 
@@ -598,6 +754,7 @@ let runSeed = async (
   ~maxReorgDepth,
   ~perChain,
   ~stats,
+  ~proxy: PostgresOutage.t,
 ) => {
   let random = makeRandom(seed)
   let below = count => (random() *. count->Int.toFloat)->Float.toInt
@@ -607,13 +764,15 @@ let runSeed = async (
     [None, Some(0), Some(1), Some(60), Some(400)][below(5)]->Option.flatMap(target => target)
   let superviseRun = chance(0.3)
   let slowsStorage = chance(0.5)
+  let slowsAnswers = chance(0.5)
   let eventsPerBlock = [2, 6, 15, 60][below(4)]->Option.getOr(2)
-  let kinds = switch below(4) {
+  let kinds = switch below(5) {
   | 0 => ["Step"]
   | 1 => ["Swap", "Swap", "Swap", "Swap", "Swap", "Repoint", "Drop"]
-  | _ => ["Step", "Step", "Swap", "Swap", "Swap", "Pair", "Pair", "Repoint", "Drop"]
+  | 2 => ["Sum", "Sum", "Step"]
+  | _ => ["Step", "Step", "Swap", "Swap", "Swap", "Pair", "Pair", "Repoint", "Drop", "Sum"]
   }
-  let finalHead = 30 + below(50)
+  let finalHead = 20 + below(30)
   let nextIndex = ref(0)
   let forks = ref(0)
   let makeBlock = blockNumber => {
@@ -636,6 +795,8 @@ let runSeed = async (
     blocks: Array.fromInitializer(~length=finalHead + 1, makeBlock),
     head: 1 + below(finalHead - 1),
   })
+  // The blocks of each chain on every fork so far.
+  let forksOf = chains->Array.map(({blocks}) => [blocks])
   let actions = []
   let note = action => actions->Array.push(action)->ignore
 
@@ -718,6 +879,65 @@ let runSeed = async (
           },
         )
       }
+    // One of a block since removed may have been sent before that. No checkpoint id of a
+    // chain is used twice, so where history is whole those of the blocks left are told apart.
+    let deliveries = await indexer.queryDeliveries()
+    let sentFor = isLeft =>
+      deliveries
+      ->Array.filter(({isRollbackBoundary, status, chainId, checkpointId}) =>
+        !isRollbackBoundary && status === "succeeded" && isLeft(chainId, checkpointId)
+      )
+      ->Array.map(({input}) => {
+        let {id, seen}: notified = input->parseInput
+        JSON.Array([id->JSON.Encode.string, seen->JSON.Encode.int])->JSON.stringify->JSON.String
+      })
+      ->sorted
+    let called = expected.deliveries->Array.map(key => JSON.String(key))
+    if isPruned {
+      compareRows("deliveries", missingFrom(called, sentFor((_, _) => true)), [])
+    } else {
+      let keyOf = (chainId, id) => `${chainId->Int.toString}:${id->Int.toString}`
+      let left =
+        checkpoints
+        ->Array.map(({chainId, id}) => keyOf(chainId, id->BigInt.toInt))
+        ->Utils.Set.fromArray
+      compareRows(
+        "deliveries",
+        called,
+        sentFor((chainId, id) => left->Utils.Set.has(keyOf(chainId, id))),
+      )
+    }
+    stats.deliveries = stats.deliveries + deliveries->Array.length
+    // Of a chain that shares no rows, what a rollback left is what the blocks up to there hold.
+    // A later fork may have replaced them since.
+    let rollbacks = deliveries->Array.filter(({isRollbackBoundary}) => isRollbackBoundary)
+    stats.rollbacksSeen = stats.rollbacksSeen + rollbacks->Array.length
+    for at in 0 to rollbacks->Array.length - 1 {
+      let {chainId, input} = rollbacks->Array.getUnsafe(at)
+      let {toBlock, leftOver, digest}: rolledBack = input->parseInput
+      let forks = perChain ? forksOf->Array.getUnsafe(chainIds->Array.indexOf(chainId)) : []
+      let digests = []
+      for fork in 0 to forks->Array.length - 1 {
+        let blocks = forks->Array.getUnsafe(fork)
+        let left = await applyInOrder(
+          ~checkpoints=Array.fromInitializer(~length=toBlock, index => {
+            id: 0n,
+            chainId,
+            blockNumber: index + 1,
+          }),
+          ~eventsOf=(_, blockNumber) => (blocks->Array.getUnsafe(blockNumber)).events,
+          ~perChain,
+          ~entityNames,
+        )
+        digests->Array.push(left.digest)->ignore
+      }
+      if leftOver > 0 || (perChain && !(digests->Array.includes(digest))) {
+        differences->Dict.set(
+          `onRollback of chain ${chainId->Int.toString} to block ${toBlock->Int.toString}`,
+          {"missing": [], "unexpected": [input->JSON.String]},
+        )
+      }
+    }
     let asJson = keys => keys->Array.toSorted(String.compare)->Array.map(key => JSON.String(key))
     if !isPruned {
       compareRows("processed blocks", expectedProcessed->asJson, processed->asJson)
@@ -746,6 +966,7 @@ let runSeed = async (
     ~virtualTime=false,
     ~inMemoryObjectsTarget?,
     ~superviseRun,
+    ~postgresPort=proxyPort,
     ~interceptStorage=async call =>
       if slowsStorage && call.phase === #start && Math.random() < 0.4 {
         await takeUpTo20Millis()
@@ -760,17 +981,21 @@ let runSeed = async (
         | () => ()
         | exception _ if attempts > 0 => await waitUntilIdle(~attempts=attempts - 1)
         }
-      // Both chains stored up to their heads, on the forks they have now.
+      // The chains stored up to their heads, on the forks they have now.
       let settle = async () => {
         await Scenario.waitUntilAsync(async () => {
           let reached = await progress()
           chains->Array.everyWithIndex((chain, index) => reached[index] === Some(chain.head)) &&
             !running.contents.isResolvingReorg()
-        }, ~message=`both chains to reach their heads, seed ${seed->Int.toString} of ${name}: ${actions->Array.join(
+        }, ~message=`the chains to reach their heads, seed ${seed->Int.toString} of ${name}: ${actions->Array.join(
             " ",
           )}`, ~timeoutMs=180_000.)
         await waitUntilIdle()
       }
+      let slowAnswers = () =>
+        if slowsAnswers {
+          proxy.answerAfter(~millis=[0, 0, 3, 12, 40][below(5)]->Option.getOr(0))
+        }
       // An indexer stopped or rolled back to a block with no event, within a range
       // it fetched, doesn't have that block's hash, so it can't tell when the chain
       // changes below it next. Until it settles nothing asks that of it.
@@ -785,6 +1010,19 @@ let runSeed = async (
 
       let reorg = async chain => {
         await settleFor(hasReorged.contents || hasRestarted.contents)
+
+        // Some reorg while handlers run for the blocks they remove, and wait for rows.
+        if chain.head + 2 < finalHead && chance(0.6) {
+          chain.head = Math.Int.min(finalHead - 2, chain.head + 1 + below(10))
+          if slowsAnswers {
+            proxy.answerAfter(~millis=20 + below(130))
+            await Scenario.waitUntil(
+              () => proxy.answersHeld() > 0,
+              ~message="the indexer to ask storage",
+              ~timeoutMs=60_000.,
+            )
+          }
+        }
         let raisedTo = chain.head + 1
         if raisedTo < finalHead && chain.head > 1 {
           let depth = 1 + below(Math.Int.min(maxReorgDepth - 1, chance(0.5) ? 5 : chain.head - 1))
@@ -799,6 +1037,15 @@ let runSeed = async (
             chain.blocks->Array.mapWithIndex((block, blockNumber) =>
               blockNumber > validUpTo ? makeBlock(blockNumber) : block
             )
+          forksOf
+          ->Array.getUnsafe(chainIds->Array.indexOf(chain.chainId))
+          ->Array.push(chain.blocks)
+          ->ignore
+
+          // The rollback can overtake the rows asked for before it.
+          if slowsAnswers {
+            proxy.answerAfter(~millis=0)
+          }
           chain.head = raisedTo
         }
       }
@@ -808,6 +1055,9 @@ let runSeed = async (
       while chains->Array.some(chain => chain.head < finalHead) {
         if chance(0.7) {
           await Utils.delay(below(chance(0.2) ? 80 : 12))
+        }
+        if chance(0.3) {
+          slowAnswers()
         }
         let chain = chains->Array.getUnsafe(below(chains->Array.length))
         switch below(12) {
@@ -824,11 +1074,22 @@ let runSeed = async (
           hasRestarted := true
           stats.restarts = stats.restarts + 1
           note("restart")
+          await running.contents.stop()
+          forgetKept()
           running := (await running.contents.restart())
         | _ => ()
         }
       }
+      proxy.answerAfter(~millis=0)
       await settle()
+      await Scenario.waitUntilAsync(
+        async () =>
+          (await running.contents.queryDeliveries())->Array.every(({status}) =>
+            status === "succeeded" || status === "rolled_back"
+          ),
+        ~message=`every delivery to be sent, seed ${seed->Int.toString} of ${name}`,
+        ~timeoutMs=20_000.,
+      )
       stats.events =
         stats.events +
         chains->Array.reduce(0, (sum, {blocks}) =>
@@ -859,25 +1120,45 @@ describe("Handlers under reorgs and restarts store what running in order does", 
       servers->Array.push(server)->ignore
     }
   )
+  let proxy = ref(None)
+  Async.beforeAll(async () =>
+    proxy := Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=TestEnv.read().pgPort))
+  )
   Async.afterAll(async () => {
+    switch proxy.contents {
+    | Some(proxy) => await proxy.close()
+    | None => ()
+    }
     let _ = await servers->Array.map(server => server.closeAsync())->Promise.all
   })
   [
-    ("in batches of one", 1, 1000, false),
-    ("in small batches", 4, 1000, false),
-    ("in large batches", 5000, 1000, false),
-    ("in small batches of rows per chain", 7, 1000, true),
-    ("in large batches of rows per chain, pruning history", 5000, 12, true),
-    ("in small batches of rows per chain, pruning history", 5, 12, true),
-  ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain)) => {
-    let scenario = makeScenario(~fullBatchSize, ~maxReorgDepth, ~perChain)
+    ("in batches of one", 1, 1000, false, false),
+    ("in small batches", 4, 1000, false, false),
+    ("in small batches of handlers that read isPreload", 4, 1000, false, true),
+    ("in large batches", 5000, 1000, false, false),
+    ("in large batches of handlers that read isPreload", 5000, 1000, false, true),
+    ("in small batches of rows per chain", 7, 1000, true, false),
+    ("in small batches of rows per chain and handlers that read isPreload", 7, 1000, true, true),
+    ("in large batches of rows per chain, pruning history", 5000, 12, true, false),
+    ("in small batches of rows per chain, pruning history", 5, 12, true, true),
+  ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain, readsIsPreload)) => {
+    let scenario = makeScenario(~fullBatchSize, ~maxReorgDepth, ~perChain, ~readsIsPreload)
     Async.it(
       name,
       async t => {
-        let stats = {events: 0, reorgs: 0, restarts: 0}
+        let stats = {events: 0, reorgs: 0, restarts: 0, deliveries: 0, rollbacksSeen: 0}
         let failures = []
         for seed in firstSeed to firstSeed + seedsCount - 1 {
-          switch await runSeed(~seed, ~t, ~name, ~scenario, ~maxReorgDepth, ~perChain, ~stats) {
+          switch await runSeed(
+            ~seed,
+            ~t,
+            ~name,
+            ~scenario,
+            ~maxReorgDepth,
+            ~perChain,
+            ~stats,
+            ~proxy=proxy.contents->Option.getOrThrow,
+          ) {
           | () => ()
           | exception exn if reports =>
             failures->Array.push(seed)->ignore
@@ -891,7 +1172,7 @@ describe("Handlers under reorgs and restarts store what running in order does", 
         }
         if reports {
           report(
-            `DONE ${name}: ${seedsCount->Int.toString} seeds, ${stats.events->Int.toString} events, ${stats.reorgs->Int.toString} reorgs, ${stats.restarts->Int.toString} restarts, failed ${failures
+            `DONE ${name}: ${seedsCount->Int.toString} seeds, ${stats.events->Int.toString} events, ${stats.reorgs->Int.toString} reorgs, ${stats.restarts->Int.toString} restarts, ${stats.deliveries->Int.toString} deliveries, ${stats.rollbacksSeen->Int.toString} rollbacks seen, failed ${failures
               ->Array.map(seed => seed->Int.toString)
               ->Array.join(",")}`,
           )
