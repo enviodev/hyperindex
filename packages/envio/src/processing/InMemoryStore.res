@@ -38,14 +38,7 @@ let getInMemTable = (
   }
 }
 
-// Has the running batch use a table made ahead of it.
-let useInMemTable = (state: HostState.t, table: InMemoryTable.Entity.t) => {
-  let {entityConfig, scope} = table
-  table.keepsEveryChange = state->keepsEveryChange(~entityConfig, ~scope)
-  state->HostState.entityTables(~scope)->Dict.set(entityConfig.name, table)
-}
-
-// The running batch's table for the entity, if some run reached it.
+// The running batch's table for the entity, if it changed some row.
 let findInMemTable = (state: HostState.t, ~entityConfig: Internal.entityConfig, ~scope) =>
   state->HostState.entityTables(~scope)->Utils.Dict.dangerouslyGetNonOption(entityConfig.name)
 
@@ -85,8 +78,7 @@ let getEffectOutputUnsafe = (
   | None => %raw(`undefined`)
   }
 
-// Records a handler output. Persisted on the next write only when shouldCache;
-// otherwise kept in memory (re-run on a later miss) but never written to the db.
+// Records a handler output, in memory. An event that is stored with it persists it.
 let setEffectOutput = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~chainId,
@@ -94,19 +86,37 @@ let setEffectOutput = (
   ~cacheKey,
   ~output,
   ~shouldCache,
+  ~usedOutputs,
 ) => {
   switch inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey) {
   | Some(_) => ()
   | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
   }
-  inMemTable.dict->Dict.set(cacheKey, {output, chainId, block, isReadFromDb: false})
-  if shouldCache {
-    inMemTable.itemsToStore->Map.set(cacheKey, {id: cacheKey, output})
+  inMemTable.dict->Dict.set(
+    cacheKey,
+    {output, chainId, block, isReadFromDb: false, isToBeStored: shouldCache, usedOutputs},
+  )
+}
+
+// An event that used the output is stored, and with it what `cache: true` is to keep:
+// the output, and those of the effects its effect called.
+let rec storeEffectOutput = ({outputs, cacheKey} as used: EffectState.usedOutput) => {
+  used.isStored = true
+  switch outputs.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey) {
+  | Some(entry) =>
+    if entry.isToBeStored {
+      entry.isToBeStored = false
+      outputs.itemsToStore->Map.set(cacheKey, {id: cacheKey, output: entry.output})
+    }
+    let {usedOutputs} = entry
+    entry.usedOutputs = []
+    usedOutputs->Array.forEach(storeEffectOutput)
+  | None => ()
   }
 }
 
 // Seeds an entry from a db read, never re-persisted. `block` is LoadedFromDb,
-// always droppable as the db has it, or the block a run ahead of the front read
+// always droppable as the db has it, or the block of the event an early run read
 // it for.
 let initEffectOutputFromDb = (
   inMemTable: EffectState.effectCacheInMemTable,
@@ -117,11 +127,14 @@ let initEffectOutputFromDb = (
 ) =>
   if inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey)->Option.isNone {
     inMemTable.changesCount = inMemTable.changesCount +. 1.
-    inMemTable.dict->Dict.set(cacheKey, {output, chainId, block, isReadFromDb: true})
+    inMemTable.dict->Dict.set(
+      cacheKey,
+      {output, chainId, block, isReadFromDb: true, isToBeStored: false, usedOutputs: []},
+    )
   }
 
-// A run ahead of the front found the output in memory, where the one at the front
-// is to find it too: it stays until that event's block is written. An entry of
+// An early run found the output in memory, where a later run of its event is to find
+// it too: it stays until that event's block is written. An entry of
 // another chain's block is left as it is.
 let keepEffectOutputFor = (
   inMemTable: EffectState.effectCacheInMemTable,
@@ -207,7 +220,7 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   let config = state->HostState.config
   let updatedEntities = []
   state->HostState.eachEntityTable(({entityConfig, scope} as table) => {
-    switch table->InMemoryTable.Entity.takeUnstagedChanges {
+    switch table->InMemoryTable.Entity.changes {
     | [] => ()
     | changes =>
       updatedEntities->Array.push(({entityConfig, scope, changes}: Persistence.updatedEntity))

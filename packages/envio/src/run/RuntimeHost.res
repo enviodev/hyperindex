@@ -3,29 +3,25 @@
 // they changed, send deliveries. Each request is answered, or reported to
 // errorExit, which stops the runtime.
 
-// The batch as handlers run it and its changes are staged, its events, and what reads
-// for those that ran ahead.
-let toBatch = (state: HostState.t, ~window, batch: Runtime.batch): (
+// The batch as handlers run it and its changes are staged, and its events.
+let toBatch = (state: HostState.t, ~loop, batch: Runtime.batch): (
   Batch.t,
-  array<HandlerAttempt.event>,
-  array<RowsLoader.t>,
+  array<HandlerRun.event>,
 ) => {
   let items = []
   let events = []
-  let loaders = []
   batch.chains->Array.forEach(ofChain =>
     switch ofChain {
     | InChunk({chainId, chunk}) =>
-      let chunk = window->RunAhead.takeChunk(~chainId, ~number=chunk)
+      let chunk = loop->RunLoop.takeChunk(~chainId, ~number=chunk)
       items->Array.pushMany(chunk.items)
       events->Array.pushMany(chunk.events)
-      loaders->Array.push(chunk.loader)->ignore
     | Built({chainId, items: built}) =>
-      window->RunAhead.dropChunksOf(~chainId)
+      loop->RunLoop.dropChunksOf(~chainId)
       let built =
         built->StoredItems.read(~context=(state->HostState.getChain(~chainId)).itemContext)
       items->Array.pushMany(built)
-      events->Array.pushMany(window->RunAhead.eventsOf(built))
+      events->Array.pushMany(loop->RunLoop.eventsOf(built))
     }
   )
   let progressedChainsById = Dict.make()
@@ -41,22 +37,21 @@ let toBatch = (state: HostState.t, ~window, batch: Runtime.batch): (
     ~checkpointEventsProcessed=batch.checkpointEventsProcessed,
     ~diffCheckpoints=batch.diffCheckpoints,
   )
-  (batch, events, loaders)
+  (batch, events)
 }
 
-let runBatch = async (state: HostState.t, ~window: RunAhead.t, ~batch: Runtime.batch) => {
-  window.runtime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
+let runBatch = async (state: HostState.t, ~loop: RunLoop.t, ~batch: Runtime.batch) => {
+  loop.runtime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   state->HostState.startBatch(~historyChainIds=batch.historyChainIds)
-  let (batch, events, loaders) = state->toBatch(~window, batch)
+  let (batch, events) = state->toBatch(~loop, batch)
   state->HostState.setRunningHandlers(true)
-  let result = await EventProcessing.processEventBatch(~batch, ~window, ~events, ~loaders)
-  window->RunAhead.endBatch
+  let result = await EventProcessing.processEventBatch(~batch, ~loop, ~events)
   state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged, front: window.rows.front}))
+  | Ok(staged) => Some(Runtime.BatchDone({staged, front: loop.rows.front}))
   }
 }
 
@@ -170,7 +165,7 @@ let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
   let isRealtime = runtime->Runtime.isRealtime
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
-  let window = RunAhead.make(handlerRuntime)
+  let loop = RunLoop.make(handlerRuntime)
 
   let failUnexpectedly = exn =>
     state->HostState.errorExit(
@@ -204,16 +199,15 @@ let start = (state: HostState.t) => {
     | RunBatch({request, batch}) =>
       answerWith(
         request,
-        ~then=({lastBatch, changedBytes}) =>
-          window.rows->RowsAhead.afterBatch(~lastBatch, ~changedBytes),
-        () => runBatch(state, ~window, ~batch),
+        ~then=({lastBatch, changedBytes}) => loop->RunLoop.afterBatch(~lastBatch, ~changedBytes),
+        () => runBatch(state, ~loop, ~batch),
       )
     | HandOverAhead({chunk, ?follows, chainId, items}) =>
       // Read whether or not they are still wanted, which frees them in Rust.
       let items =
         items->StoredItems.read(~context=(state->HostState.getChain(~chainId)).itemContext)
       if !(state->HostState.isStopped) {
-        window->RunAhead.receiveChunk(~chainId, ~number=chunk, ~follows, items)
+        loop->RunLoop.receiveChunk(~chainId, ~number=chunk, ~follows, items)
       }
     | RowsAnswer({read, rows, times, ?refusal}) =>
       switch state.awaitedRows->Map.get(read) {
@@ -228,7 +222,6 @@ let start = (state: HostState.t) => {
       | None => ()
       }
     | RowsBrought({reads, entity, ?chainId, ids, queries, ?brought}) =>
-      window->RunAhead.tellWhyWaiting
       switch brought {
       | Some({count, time, ?newest}) if ids > 0 || newest !== None =>
         let entityConfig =
@@ -237,8 +230,8 @@ let start = (state: HostState.t) => {
           ->Option.getOrThrow
         let scope = chainId->Internal.chainScopeOf
         newest->Option.forEach(newest =>
-          window.rows->RowsAhead.receive(
-            window.rows->RowsAhead.tableOf(~entityConfig, ~scope),
+          loop.rows->HandlerRows.receive(
+            loop.rows->HandlerRows.tableOf(~entityConfig, ~scope),
             newest,
           )
         )
@@ -256,19 +249,14 @@ let start = (state: HostState.t) => {
       }
       reads->Array.forEach(read =>
         switch state.awaitedBringing->Map.get(read) {
-        | Some(resolve) =>
+        | Some(onBrought) =>
           state.awaitedBringing->Map.delete(read)->ignore
-          resolve(
-            switch brought {
-            | None => Refused
-            | Some(_) => ids > 0 ? FromStorage : FromMemory
-            },
-          )
+          onBrought(~isRefused=brought === None)
         // The stop that dropped the read already settled it.
         | None => ()
         }
       )
-    | LookAhead({events}) => window->RunAhead.setEventsAhead(events)
+    | LookAhead({events}) => loop->RunLoop.setEventsAhead(events)
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
@@ -280,10 +268,10 @@ let start = (state: HostState.t) => {
         committedProgress,
         progressBeforeRollback,
       }) =>
-      window->RunAhead.dropChunks
+      loop->RunLoop.dropChunks
       answerWith(
         request,
-        ~then=({lastBatch}) => window.rows->RowsAhead.afterRollback(~lastBatch),
+        ~then=({lastBatch}) => loop.rows->HandlerRows.afterRollback(~lastBatch),
         async () => Some(
           loadRollback(
             state,

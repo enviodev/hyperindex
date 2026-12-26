@@ -1,6 +1,10 @@
 type attemptOutcome =
   // `shouldCache` is the attempt's `context.cache` when it returned.
-  | Returned({output: Internal.effectOutput, shouldCache: bool})
+  | Returned({
+      output: Internal.effectOutput,
+      shouldCache: bool,
+      usedOutputs: array<EffectState.usedOutput>,
+    })
   // The attempt's effect run gives the failure warning its logger.
   | Failed({exn: exn, effectRun: RunScope.effectRun})
 
@@ -82,7 +86,8 @@ let runAttempt = (
   )->Promise.thenResolve(outcome =>
     switch outcome {
     | Ok(_) if effectRun.sawAbort => Failed({exn: PreloadAbort.error, effectRun})
-    | Ok(output) => Returned({output, shouldCache: context.cache})
+    | Ok(output) =>
+      Returned({output, shouldCache: context.cache, usedOutputs: effectRun.usedOutputs})
     | Error(exn) => Failed({exn, effectRun})
     }
   )
@@ -185,8 +190,8 @@ let isCurrent = (loadManager: LoadManager.t, ~hostState) =>
   hostState->HostState.loadManager === loadManager
 
 // The first call of an event for an input makes one attempt: its failure is
-// forgiven, and aborts the runs waiting on it. That of a run ahead of the front
-// may be made of rows an earlier event is about to change, and never work. A later
+// forgiven, and stops the runs waiting on it. That of an early run may be made of
+// rows an earlier event is about to change, and never work. A later
 // call retries a read until an attempt returns, waiting on the backoff and taking
 // a rate-limit slot per attempt.
 let rec runCall = (
@@ -203,7 +208,7 @@ let rec runCall = (
   let clock = hostState->HostState.clock
   runAttempt(~effect, ~arg, ~inMemTable, ~clock)->Promise.then(outcome =>
     switch outcome {
-    | Returned({output, shouldCache}) =>
+    | Returned({output, shouldCache, usedOutputs}) =>
       if loadManager->isCurrent(~hostState) {
         inMemTable->InMemoryStore.setEffectOutput(
           ~chainId=arg.chainId,
@@ -211,6 +216,7 @@ let rec runCall = (
           ~cacheKey=arg.cacheKey,
           ~output,
           ~shouldCache,
+          ~usedOutputs,
         )
       }
       onOutput(~inputKey=arg.cacheKey, ~output)

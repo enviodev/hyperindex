@@ -16,5 +16,3 @@ let make: (~ask: 'ask, ~answer: 'ask => promise<'a>) => promise<'a> = %raw(`(ask
   lazy.answer = answer;
   return lazy;
 }`)
-
-let is: promise<'a> => bool = %raw(`(call) => call.answer !== undefined`)

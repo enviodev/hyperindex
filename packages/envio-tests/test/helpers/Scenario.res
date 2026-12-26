@@ -342,7 +342,10 @@ let run = async (
           )
         | _ => ()
         }
-        HandlerRegister.finishRegistration(~config)
+        HandlerRegister.finishRegistration(
+          ~config,
+          ~readsIsPreload=scenario.handlers->Option.getOr("")->String.includes("isPreload"),
+        )
       }),
     ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,

@@ -35,6 +35,8 @@ describe("EffectState rollback", () => {
         chainId: 1->ChainId.fromInt,
         block: Block(0),
         isReadFromDb: false,
+        isToBeStored: false,
+        usedOutputs: [],
       },
     )
 

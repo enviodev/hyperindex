@@ -8,6 +8,7 @@ let effectContextForTest = () => {
     effectName: "test",
     isForgiven: false,
     sawAbort: false,
+    usedOutputs: [],
   })
   context
 }

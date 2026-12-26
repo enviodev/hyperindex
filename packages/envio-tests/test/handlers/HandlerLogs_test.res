@@ -445,7 +445,8 @@ describe("console in a handler", () => {
   })
 
   // The preload run is silent, so it mustn't leave state its run proper then
-  // prints, and work it starts that finishes later isn't silenced for good.
+  // prints, and work it starts that finishes later isn't silenced for good. That
+  // prints as it comes, and the lines of the run proper once its event is handled.
   Async.it("leaves no trace of the preload run in later lines", async t => {
     let laterLine: ref<option<{"resolve": unit => unit, "logged": promise<unit>}>> = ref(None)
     await scenario->Scenario.run(
@@ -493,7 +494,7 @@ describe("console in a handler", () => {
           indexer.allLogsAsJson()
           ->Array.filter(isHandlerLine)
           ->Array.map(line => line->Dict.get("msg")),
-        ).toEqual([Some(JSON.String("runs: 1")), Some(JSON.String("after the preload run"))])
+        ).toEqual([Some(JSON.String("after the preload run")), Some(JSON.String("runs: 1"))])
       },
     )
   })
@@ -856,20 +857,61 @@ describe("The lines of a handler beside an effect that fails at first", () => {
 })
 
 describe("The lines of a handler around its waits", () => {
-  Async.it("print as they come, before a wait and after its run is over", async t => {
+  Async.it("print once its event is handled, and as they come from then on", async t => {
     await consoleStateChain->ServedEvmChain.run(
       linesAroundWaits,
       async indexer =>
         t.expect(indexer->handlerMessages).toEqual([
           "handled 2",
-          "asking 3",
           "fast over 2",
           "fast unawaited 2",
           "slow over 2",
           "slow unawaited 2",
           "slow over 3",
+          "asking 3",
           "asked 3",
         ]),
+    )
+  })
+
+  Async.it("print after 5 seconds where the handler is stuck", async t => {
+    let release = ref(() => ())
+    let released = Promise.make((resolve, _) => release := (() => resolve()))
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1}],
+      async (~indexer, ~source) => {
+        let mock = source(1)
+        mock.resolveGetHeightOrThrow(300)
+        await mock.expectItemsQueries([
+          {
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 5,
+                  logIndex: 0,
+                  handler: async _ => {
+                    HandlerConsole.log("before the wait")
+                    await released
+                    HandlerConsole.log("after the wait")
+                  },
+                },
+              ],
+              latestFetchedBlockNumber: 100,
+            }),
+          },
+        ])
+        await indexer.advanceTime(4_999)
+        let early = indexer->handlerMessages
+        await indexer.advanceTime(1)
+        let stuck = indexer->handlerMessages
+        release.contents()
+        await indexer.getBatchWritePromise()
+        t.expect((early, stuck, indexer->handlerMessages)).toEqual((
+          [],
+          ["before the wait"],
+          ["before the wait", "after the wait"],
+        ))
+      },
     )
   })
 })

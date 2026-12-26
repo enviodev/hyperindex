@@ -384,13 +384,11 @@ let writeInMemoryLinesToFile = (logger: t, ~path) => {
 // The handler's `context.log`, on the `u*` levels a user's log level filters
 // separately from the indexer's own. A plain-JS handler can pass a message
 // that isn't a string, which must not throw out of the handler.
-let asContextLog = (logger: t, ~dropsLine: unit => bool=() => false): Envio.logger => {
+let asContextLog = (logger: t, ~print: (unit => unit) => unit=line => line()): Envio.logger => {
   let logAt = (level, message, ~params=?) => {
     let message = message->(Utils.magic: string => unknown)->String.make
     if logger->takes(level) {
-      if !dropsLine() {
-        (logger->lineAt(level, message, ~params?))()
-      }
+      print(logger->lineAt(level, message, ~params?))
     }
   }
   {
@@ -418,23 +416,20 @@ type formatWithOptions
 // only those.
 //
 // What a call is given is formatted first, and only then is the line written, or
-// the counter, timer or indentation moved, unless the call is dropped.
+// the counter, timer or indentation moved, when `print` makes the call, if ever.
 let routeConsoleTo: (
   consoleClass,
   writableClass,
   formatWithOptions,
   level => Nullable.t<t>,
   (t, level, string, Nullable.t<unknown>, float) => unit => unit,
-  unit => bool,
-) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, lineOf, dropsLine) => {
+  (unit => unit) => unit,
+) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, lineOf, print) => {
   const isParams = (value) =>
     value instanceof Error ||
     (typeof value === "object" && value !== null &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
   const format = (args) => formatWithOptions({colors: false}, ...args);
-  const emit = (call) => {
-    if (!dropsLine()) call();
-  };
   const original = [];
   const replace = (name, method) => {
     original.push([name, console[name]]);
@@ -444,7 +439,7 @@ let routeConsoleTo: (
     const logger = loggerFor(level);
     if (logger == null) return;
     const hasParams = args.length === 2 && typeof args[0] === "string" && !args[0].includes("%") && isParams(args[1]);
-    emit(lineOf(logger, level, hasParams ? args[0] : format(args), hasParams ? args[1] : undefined, Date.now()));
+    print(lineOf(logger, level, hasParams ? args[0] : format(args), hasParams ? args[1] : undefined, Date.now()));
   });
   direct("log", "uinfo");
   direct("info", "uinfo");
@@ -476,7 +471,7 @@ let routeConsoleTo: (
     const call = prepare(args);
     if (call === undefined) return;
     const at = {logger, level, time: Date.now()};
-    emit(() => {
+    print(() => {
       made = at;
       call();
     });
@@ -538,17 +533,16 @@ let routeConsoleTo: (
 
 // A handler's `console` writes lines through `logger`, at the `u*` level its
 // method names, instead of writing stdout behind the logger's back.
-// `loggerFor` picks the logger in scope where the call is made, or `None` to
-// drop the line. A line, or a call that moves a counter, a timer or the
-// indentation, is not made where `dropsLine`.
+// `loggerFor` picks the logger in scope where the call is made. `print` makes a line,
+// or a call that moves a counter, a timer or the indentation, when it is to be made.
 // Returns the function that puts the original methods back.
-let routeConsole = (logger: t, ~loggerFor: t => option<t>, ~dropsLine: unit => bool) =>
+let routeConsole = (logger: t, ~loggerFor: t => t, ~print: (unit => unit) => unit) =>
   routeConsoleTo(
     consoleClass,
     writableClass,
     formatWithOptions,
-    level => logger->takes(level) ? loggerFor(logger)->Nullable.fromOption : Nullable.null,
+    level => logger->takes(level) ? loggerFor(logger)->Nullable.make : Nullable.null,
     (logger, level, message, params, time) =>
       logger->lineAt(level, message, ~params=?params->Nullable.toOption, ~time),
-    dropsLine,
+    print,
   )

@@ -6,7 +6,6 @@ module Call = {
     resolve: output => unit,
     reject: exn => unit,
     mutable promise: promise<output>,
-    mutable isLoading: bool,
   }
 }
 
@@ -15,6 +14,8 @@ module Group = {
     // Unique calls by input as a key, in the order asked: the order those in memory
     // end in. A dict would put keys that look like numbers first.
     calls: Map.t<string, Call.t>,
+    // The keys of those the next load takes.
+    mutable collected: array<string>,
     load: (
       array<Call.input>,
       ~onOutput: (~inputKey: string, ~output: Call.output) => unit,
@@ -28,30 +29,25 @@ module Group = {
 type t = {
   // Batches of effect calls by the effect and its scope
   groups: dict<Group.t>,
-  mutable isCollecting: bool,
+  // Loads what is collected once the caller asked for all it asks for in one go.
+  mutable isLoadAsked: bool,
+  // Loads what is collected once the event loop turns.
+  mutable isGroupedLoadAsked: bool,
 }
 
 let make = () => {
   groups: Dict.make(),
-  isCollecting: false,
+  isLoadAsked: false,
+  isGroupedLoadAsked: false,
 }
 
-let schedule = async loadManager => {
-  // For the first schedule, wait for a microtask first
-  // to collect all calls before the next await
-  // If the loadManager is already collecting,
-  // then we do nothing. The call will be automatically
-  // handled when the promise below resolves
-  loadManager.isCollecting = true
-  await Promise.resolve()
-  loadManager.isCollecting = false
-
-  let groups = loadManager.groups
+let loadCollected = ({groups}) =>
   groups
   ->Dict.keysToArray
   ->Utils.Array.forEachAsync(async key => {
     let group = groups->Dict.getUnsafe(key)
-    let calls = group.calls
+    let {calls, collected} = group
+    group.collected = []
 
     let inputsToLoad = []
     // Those of this load that are not over. A later call for the same input is another's.
@@ -71,23 +67,15 @@ let schedule = async loadManager => {
     let endWithError = (~inputKey, ~exn) =>
       end(inputKey, (call: Call.t) => call.reject(exn->Utils.prettifyExn))
 
-    calls->Map.forEachWithKey((call, inputKey) => {
-      if !call.isLoading {
-        call.isLoading = true
-        current->Map.set(inputKey, call)
-        if !group.hasInMemory(inputKey) {
-          inputsToLoad->Array.push(call.input)->ignore
-        }
-      }
-    })
-    current
-    ->Map.keys
-    ->Array.fromIterator
-    ->Array.forEach(inputKey =>
+    collected->Array.forEach(inputKey => {
+      let call = calls->Map.get(inputKey)->Option.getUnsafe
+      current->Map.set(inputKey, call)
       if group.hasInMemory(inputKey) {
         endWithOutput(~inputKey, ~output=group.getUnsafeInMemory(inputKey))
+      } else {
+        inputsToLoad->Array.push(call.input)->ignore
       }
-    )
+    })
 
     if inputsToLoad->Utils.Array.notEmpty {
       try {
@@ -108,7 +96,25 @@ let schedule = async loadManager => {
       groups->Utils.Dict.deleteInPlace(key)
     }
   })
-}
+
+let askLoad = (loadManager, ~shouldGroup) =>
+  if shouldGroup {
+    if !loadManager.isGroupedLoadAsked {
+      loadManager.isGroupedLoadAsked = true
+      NodeJs.setImmediate(() => {
+        loadManager.isGroupedLoadAsked = false
+        loadManager->loadCollected
+      })
+    }
+  } else if !loadManager.isLoadAsked {
+    loadManager.isLoadAsked = true
+    Promise.resolve()
+    ->Promise.thenResolve(() => {
+      loadManager.isLoadAsked = false
+      loadManager->loadCollected
+    })
+    ->Promise.ignore
+  }
 
 let call = (
   loadManager,
@@ -116,11 +122,7 @@ let call = (
   ~key,
   ~load,
   ~hasher,
-  /*
-   Whether the call should be grouped
-   with the same calls until the next microtask
-   or executed immediately
- */
+  // Whether the call can wait for those other runs make until the event loop turns.
   ~shouldGroup,
   ~hasInMemory,
   ~getUnsafeInMemory,
@@ -132,7 +134,8 @@ let call = (
   // 2. By allowing parallel processing of events
   //    and make awaits run at the same time
   //
-  // The run at the front is alone, so an output in memory is given to it at once.
+  // The run of the event being handled waits alone, so an output in memory is given to
+  // it at once.
   if !shouldGroup && hasInMemory(inputKey) {
     getUnsafeInMemory(inputKey)->Promise.resolve
   } else {
@@ -141,6 +144,7 @@ let call = (
     | None => {
         let g: Group.t = {
           calls: Map.make(),
+          collected: [],
           load: load->(
             Utils.magic: (
               (
@@ -164,7 +168,7 @@ let call = (
       }
     }
 
-    switch group.calls->Map.get(inputKey) {
+    let promise = switch group.calls->Map.get(inputKey) {
     | Some(c) => c.promise
     | None => {
         let promise = Promise.make((resolve, reject) => {
@@ -173,20 +177,19 @@ let call = (
             resolve,
             reject,
             promise: %raw(`null`),
-            isLoading: false,
           }
           group.calls->Map.set(inputKey, call)
+          group.collected->Array.push(inputKey)->ignore
         })
 
         // Don't use ref since it'll allocate an object to store .contents
         (group.calls->Map.get(inputKey)->Option.getUnsafe).promise = promise
-
-        if !loadManager.isCollecting {
-          let _: promise<unit> = loadManager->schedule
-        }
-
         promise
       }
-    }->(Utils.magic: promise<Call.output> => promise<'output>)
+    }
+    if group.collected->Utils.Array.notEmpty {
+      loadManager->askLoad(~shouldGroup)
+    }
+    promise->(Utils.magic: promise<Call.output> => promise<'output>)
   }
 }

@@ -13,14 +13,18 @@ type effectRateLimitState = {
 // toMetrics.
 type effectStats
 
-type cacheEntry = {
+type rec cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
   block: ChangeBlock.t,
   isReadFromDb: bool,
+  mutable isToBeStored: bool,
+  mutable usedOutputs: array<usedOutput>,
 }
 
-type effectCacheInMemTable = {
+and usedOutput = {outputs: effectCacheInMemTable, cacheKey: string, mutable isStored: bool}
+
+and effectCacheInMemTable = {
   mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
   mutable invalidationsCount: int,
   mutable dict: dict<cacheEntry>,

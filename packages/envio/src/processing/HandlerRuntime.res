@@ -8,10 +8,6 @@ type t = {
   handlerContext: Internal.handlerContext,
   contractRegisterContext: Internal.contractRegisterContext,
   mutable isRealtime: bool,
-  // By what an item runs: its event config, or an onBlock or onTransaction
-  // handler.
-  depths: Map.t<unknown, RunDepth.t>,
-  risen: RunDepth.risen,
 }
 
 let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chains => {
@@ -28,6 +24,8 @@ let make = (hostState: HostState.t, ~isRealtime) => {
   let params: UserContext.params = {
     hostState,
     config,
+    rows: HandlerRows.make(~hostState),
+    readsIsPreload: hostState->HostState.readsIsPreload,
     chains: hostState->HostState.chains->makeChains(~isRealtime),
   }
   {
@@ -35,8 +33,6 @@ let make = (hostState: HostState.t, ~isRealtime) => {
     handlerContext: UserContext.makeHandlerContext(params),
     contractRegisterContext: ContractRegisterContext.make(~config),
     isRealtime,
-    depths: Map.make(),
-    risen: {isRisen: false},
   }
 }
 
@@ -63,33 +59,11 @@ let invokeHandler = (runtime: t, item: Internal.item) => {
   }
 }
 
-let invoke = (runtime: t, subject: RunScope.handlerSubject) =>
+let invoke = (runtime: t, subject: HandlerRun.subject) =>
   switch subject {
   | Item(item) => runtime->invokeHandler(item)
   | Rollback({handler, rollback}) => handler({rollback, context: runtime.handlerContext})
   }
-
-let depthOf = (runtime: t, item: Internal.item) => {
-  let key = switch item {
-  | Event({eventConfig}) => eventConfig->(Utils.magic: Internal.eventConfig => unknown)
-  | Block({handler}) => handler->Obj.magic
-  | Transaction({handler}) => handler->Obj.magic
-  }
-  switch runtime.depths->Map.get(key) {
-  | Some(depth) => depth
-  | None =>
-    let depth = RunDepth.make(
-      ~risen=runtime.risen,
-      ~stat=switch item {
-      | Event({eventConfig}) =>
-        Some(runtime.params.hostState->HostState.handlerStatFor(eventConfig))
-      | Block(_) | Transaction(_) => None
-      },
-    )
-    runtime.depths->Map.set(key, depth)
-    depth
-  }
-}
 
 // `context.chain` as of the batch about to run. Only the realtime flag, shared
 // by every chain, can change, so the chain objects are rebuilt only when it
@@ -99,10 +73,3 @@ let refreshChains = (runtime: t, ~isRealtime) =>
     runtime.isRealtime = isRealtime
     runtime.params.chains = runtime.params.hostState->HostState.chains->makeChains(~isRealtime)
   }
-
-let makeRun = (runtime: t, attempt: HandlerAttempt.t): RunScope.handlerRun => {
-  subject: attempt.event.subject,
-  attempt,
-  isResolved: false,
-  hostState: runtime.params.hostState,
-}

@@ -415,7 +415,7 @@ let run = async (
   // Handler files log through `console` as they load and run, so the run's
   // capture holds those lines too.
   let restoreConsole =
-    logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~dropsLine=RunScope.dropsLine)
+    logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~print=RunScope.print)
   let cacheDir = NodeJs.Path.resolve([tmpdir(), `envio-cache-${pgSchema}`])
   let clients = []
   let testClients = []

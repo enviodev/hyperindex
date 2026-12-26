@@ -2,9 +2,9 @@ let runWith = async (args, ~logger) => {
   // Crash on unhandled promise rejections with a readable error.
   // ReScript exceptions compile to plain objects, not Error instances, so Node.js prints "#<Object>".
   NodeJs.globalProcess->NodeJs.onUnhandledRejection(reason => {
-    // A run that counts for nothing may leave a promise of its own that nobody awaits
-    // yet. The run that counts for its event does the same, if it has to.
-    if !(reason->PreloadAbort.is || RunScope.isInRunNotKept()) {
+    // A handler that started early may leave a promise that nobody awaits yet. Its event
+    // is handled again then, and does the same, if it has to.
+    if !(reason->PreloadAbort.is || RunScope.takesRejection()) {
       logger->Logger.errorWithExn("Unhandled promise rejection", reason)
       NodeJs.process->NodeJs.exitWithCode(Failure)
     }

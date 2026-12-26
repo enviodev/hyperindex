@@ -78,6 +78,36 @@ let typeCheck = async (~config: Config.t, ~logger, ~autoLoadFiles) => {
   }
 }
 
+@module("node:fs/promises")
+external readFile: (string, @as("utf8") _) => promise<string> = "readFile"
+
+// Handlers that never read context.isPreload may be stored from a run that started before
+// their event's turn, and one that does reads what the others left in variables outside
+// handlers. By the time some handler did read it, others may have run, so this goes by the
+// source: of the handler files and of all else in the source folder they may import.
+let readsIsPreload = async (~config: Config.t, ~autoLoadFiles) => {
+  let sources = await globIterator(
+    "./src/**/*.{js,mjs,cjs,ts,mts,cts,tsx,jsx}",
+  )->Utils.Array.fromAsyncIterator
+  let files =
+    sources
+    ->Array.concat(autoLoadFiles)
+    ->Array.concat(config.contractHandlers->Array.filterMap(({handler}) => handler))
+    ->Array.map(toAbsolutePath)
+    ->Utils.Set.fromArray
+    ->Utils.Set.toArray
+  let found = await files
+  ->Array.map(async file =>
+    switch await file->readFile {
+    | source => source->String.includes("isPreload")
+    // What is wrong with a handler file, importing it says.
+    | exception _ => false
+    }
+  )
+  ->Promise.all
+  found->Array.includes(true)
+}
+
 // `Config` holds only event definitions; the handlers and their `where` are
 // layered on by `HandlerRegister.finishRegistration`. This loads the user
 // handler files (registering into the global `HandlerRegister` as a side
@@ -98,5 +128,8 @@ let registerAllHandlers = async (
     ->Promise.all
   })
 
-  HandlerRegister.finishRegistration(~config)
+  HandlerRegister.finishRegistration(
+    ~config,
+    ~readsIsPreload=await readsIsPreload(~config, ~autoLoadFiles),
+  )
 }

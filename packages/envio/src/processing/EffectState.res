@@ -53,15 +53,26 @@ type effectStats = {
 // A handler output, stamped with the block whose handler produced it. A
 // cross-chain effect's entries come from several chains, each written as far
 // as its own chain is.
-type cacheEntry = {
+type rec cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
   block: ChangeBlock.t,
   // Dropped after the outputs that have to be computed again.
   isReadFromDb: bool,
+  // Its effect caches it, and no event that used it is stored yet.
+  mutable isToBeStored: bool,
+  // Those of the effects its effect called, to be stored along with it.
+  mutable usedOutputs: array<usedOutput>,
 }
 
-type effectCacheInMemTable = {
+and usedOutput = {
+  outputs: effectCacheInMemTable,
+  cacheKey: string,
+  // An event that used it is stored, maybe before the output came.
+  mutable isStored: bool,
+}
+
+and effectCacheInMemTable = {
   // Handler outputs the next write persists. Drained each write; what stays in
   // `dict` is driven by the per-entry block instead.
   mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,

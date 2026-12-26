@@ -11,9 +11,8 @@ type handlerStat = {
   mutable preloadCount: float,
   // Cumulative per-call preload time; exceeds preloadSeconds under parallel execution.
   mutable preloadSecondsTotal: float,
-  mutable preloadPendingCount: int,
-  mutable preloadPendingTimerRef: Clock.timeRef,
-  clock: Clock.t,
+  // Where the preload runs counted in `preloadSeconds` end.
+  mutable preloadedUntil: option<Clock.timeRef>,
 }
 
 // Per-(storage, operation) load counters rendered into the
@@ -45,10 +44,6 @@ type chain = {
   mutable entities: dict<InMemoryTable.Entity.t>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
-
-// How rows of events ahead came: some from storage, all from Rust's memory, or not
-// at all, as storage refused them or the indexer stopped.
-type bringing = FromStorage | FromMemory | Refused
 
 type rolledBackChain = {
   chainId: ChainId.t,
@@ -144,6 +139,8 @@ type t = {
   onArrivedAtHead: option<unit => unit>,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
+  // The source of the handlers names context.isPreload.
+  readsIsPreload: bool,
   // Whether a read effect's failed attempt in a handler's run is retried. Off
   // for the test indexer, which reports the function's error instead.
   effectRetries: bool,
@@ -170,8 +167,9 @@ type t = {
   // The reads of rows a batch's handlers wait on, by number: settled by the
   // `RowsAnswer` request that answers each, or by a stop.
   awaitedRows: Map.t<int, awaitedRows>,
-  // The reads bringing rows of events ahead, by number.
-  awaitedBringing: Map.t<int, bringing => unit>,
+  // The reads bringing rows early runs want, by number. Storage may refuse one, or the
+  // indexer stop.
+  awaitedBringing: Map.t<int, (~isRefused: bool) => unit>,
   mutable nextRead: int,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
@@ -202,6 +200,7 @@ let make = (
   ~onExit,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
+  ~readsIsPreload=false,
   ~effectRetries=true,
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
@@ -247,6 +246,7 @@ let make = (
     onExit,
     onArrivedAtHead,
     isStopped: false,
+    readsIsPreload,
     effectRetries,
     effectCallRecorder,
     runsDeliveries,
@@ -331,6 +331,7 @@ let makeFromDbState = (
     ~startChains,
     ~scriptedSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
+    ~readsIsPreload=registrations.readsIsPreload,
     ~effectRetries?,
     ~effectCallRecorder?,
     ~runsDeliveries?,
@@ -380,7 +381,7 @@ let stop = (state: t) => {
   awaited->Array.forEach(({reject}) => reject(stoppedWhileReading()))
   let bringing = state.awaitedBringing->Map.values->Iterator.toArray
   state.awaitedBringing->Map.clear
-  bringing->Array.forEach(resolve => resolve(Refused))
+  bringing->Array.forEach(onBrought => onBrought(~isRefused=true))
 }
 
 // The rows of `reads`, read while the handlers go on.
@@ -396,8 +397,8 @@ let readRows = (state: t, reads) =>
     }
   })
 
-// The number that names a read of rows into Rust's memory. `onBrought` hears how
-// they came.
+// The number that names a read of rows into Rust's memory. `onBrought` hears when it is
+// over.
 let nextBringing = (state: t, onBrought) => {
   let read = state.nextRead
   state.nextRead = read + 1
@@ -489,6 +490,7 @@ let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
+let readsIsPreload = (state: t) => state.readsIsPreload
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
 let resumedEffects = (state: t) => state.resumedEffects
@@ -562,9 +564,7 @@ let getHandlerStat = (state: t, ~contract, ~event) => {
       preloadSeconds: 0.,
       preloadCount: 0.,
       preloadSecondsTotal: 0.,
-      preloadPendingCount: 0,
-      preloadPendingTimerRef: %raw(`null`),
-      clock: state.clock,
+      preloadedUntil: None,
     }
     state.handlerStatBySeries->Dict.set(key, stat)
     stat
@@ -583,31 +583,20 @@ let handlerStatFor = (state: t, eventConfig: Internal.eventConfig) =>
 let recordHandlerDuration = (stat: handlerStat, ~duration) =>
   stat.processingSeconds = stat.processingSeconds +. duration
 
-// Once per event, whichever of its runs was kept.
+// Once per event, whichever of its runs was stored.
 let countHandled = (stat: handlerStat) => stat.processingCount = stat.processingCount +. 1.
 
-let startPreloadHandler = (stat: handlerStat) => {
-  let timerRef = stat.clock->Clock.readTimeRef
-  if stat.preloadPendingCount === 0 {
-    stat.preloadPendingTimerRef = timerRef
+// A run that started before its event's turn, or wasn't stored.
+let recordPreload = (stat: handlerStat, ~from, ~to) => {
+  let duration = Clock.secondsBetween(~from, ~to)
+  let counted = switch stat.preloadedUntil {
+  | Some(until) => Math.max(0., Math.min(duration, Clock.secondsBetween(~from=until, ~to)))
+  | None => duration
   }
-  stat.preloadPendingCount = stat.preloadPendingCount + 1
-  timerRef
-}
-
-let endPreloadHandler = (stat: handlerStat, timerRef) => {
-  stat.preloadPendingCount = stat.preloadPendingCount - 1
-  if stat.preloadPendingCount === 0 {
-    stat.preloadSeconds =
-      stat.preloadSeconds +. stat.clock->Clock.secondsSince(stat.preloadPendingTimerRef)
+  if counted > 0. {
+    stat.preloadedUntil = Some(to)
   }
-  stat.preloadSecondsTotal = stat.preloadSecondsTotal +. stat.clock->Clock.secondsSince(timerRef)
-  stat.preloadCount = stat.preloadCount +. 1.
-}
-
-// A run at the front that wasn't kept. It is known for one only once it is over.
-let recordPreload = (stat: handlerStat, ~duration) => {
-  stat.preloadSeconds = stat.preloadSeconds +. duration
+  stat.preloadSeconds = stat.preloadSeconds +. counted
   stat.preloadSecondsTotal = stat.preloadSecondsTotal +. duration
   stat.preloadCount = stat.preloadCount +. 1.
 }
@@ -703,6 +692,18 @@ let recordRollbackForHandlers = (
   })
   state.rollbackForHandlers = Some({chains, changedEntityIds})
 }
+
+// Whether an onRollback handler is yet to hear of a rollback.
+let hasRollbackToReport = (state: t) =>
+  switch state.rollbackForHandlers {
+  | Some({chains}) =>
+    chains
+    ->Dict.valuesToArray
+    ->Array.some(({chainId}) =>
+      (state->getChain(~chainId)).onRollbackHandlers->Utils.Array.notEmpty
+    )
+  | None => false
+  }
 
 let takeRollbackForHandlers = (state: t) => {
   let rollback = state.rollbackForHandlers
