@@ -26,7 +26,7 @@ export const nicerBox = scene({
     // It lets itself be looked at from both sides.
     lay(prized, [0, 1.27, 0.02], { tilt: -0.1, turn: Math.sin(time * 1.1) * 0.45 });
     const bows = sway(time, 3.4) ** 2;
-    stage.person({ x: -side * 0.72, z: 0.42, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: COATS.navy }, "officeWorker", side > 0 ? -1 : 1);
+    stage.person({ x: -side * 0.63, z: 0.42, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: COATS.navy }, "officeWorker", side > 0 ? -1 : 1);
   },
 });
 function jewelBox(): Promise<THREE.Group> {
@@ -55,7 +55,7 @@ export class CrumbTill extends Sight {
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
     const bill = new Workbench("bill for a crumb").add("paper", put(board(0.24, 1, 0.012, 0.004), 0, -0.5, 0), "#fffdf4");
     for (let i = 0; i < 11; i++) bill.add("paper", put(board(i % 3 ? 0.16 : 0.1, 0.022, 0.016, 0.004), i % 3 ? 0 : -0.03, -0.06 - i * 0.085, 0), "#9a86c8");
-    const [till, robot, crumb, paper, bell] = await Promise.all([bigTill(), smallRobot(), new Workbench("crumb of a coin").add("gloss", ball(0.045, 0, 0, 0, [1.2, 0.8, 1], 10), "#ffc83d").glue(), bill.glue(), new Workbench("bell of a till").add("gold", put(turned(0.05, 0.1, 0.09, 18, 0.025), 0, 0.04, 0), "#f7cf7a").add("gold", ball(0.03, 0, 0.1, 0), "#f7cf7a").glue()]);
+    const [till, robot, crumb, paper, bell] = await Promise.all([bigTill(spot.side), smallRobot(), new Workbench("crumb of a coin").add("gloss", ball(0.045, 0, 0, 0, [1.2, 0.8, 1], 10), "#ffc83d").glue(), bill.glue(), new Workbench("bell of a till").add("gold", put(turned(0.05, 0.1, 0.09, 18, 0.025), 0, 0.04, 0), "#f7cf7a").add("gold", ball(0.03, 0, 0.1, 0), "#f7cf7a").glue()]);
     return new CrumbTill(host, spot, { till, robot, crumb, paper, bell });
   }
   private readonly side: number;
@@ -88,11 +88,11 @@ export class CrumbTill extends Sight {
   }
 }
 /** Round and butter yellow, with fat buttons, on a chest. */
-function bigTill(): Promise<THREE.Group> {
+function bigTill(side: number): Promise<THREE.Group> {
   const bench = new Workbench("till for crumbs");
   bench.add("wood", put(board(0.92, 0.46, 0.6, 0.06), 0, 0.23, 0));
   bench.add("gloss", put(board(0.82, 0.24, 0.56, 0.08), 0, 0.58, 0), "#ee8a7a").add("gloss", put(board(0.6, 0.04, 0.03, 0.015), 0, 0.58, 0.28), "#fff0d6");
-  bench.add("gloss", put(board(0.76, 0.44, 0.44, 0.13), 0, 0.9, -0.04), "#ffd97a").add("gloss", put(board(0.34, 0.05, 0.06, 0.02), 0.1, 1.01, 0.18), "#fff0d6");
+  bench.add("gloss", put(board(0.76, 0.44, 0.44, 0.13), 0, 0.9, -0.04), "#ffd97a").add("gloss", put(board(0.34, 0.05, 0.18, 0.02), side * 0.16, 1.01, 0.24), "#fff0d6");
   for (let i = 0; i < 6; i++) bench.add("gloss", put(turned(0.045, 0.05, 0.06, 14, 0.015), -0.22 + (i % 3) * 0.12, 0.92 - Math.floor(i / 3) * 0.11, 0.19, { tilt: Math.PI / 2 }), ["#8fd0bd", "#f79ab5", "#8dbdf5"][i % 3]!);
   return bench.glue();
 }

@@ -324,7 +324,10 @@ const litter = (count: number, parts: readonly PartId[] = LOST): Build => (hall)
     if (site.scenes?.includes(x < 0 ? -1 : 1)) continue;
     const color = OWN_COLORS[part] ?? random.pick(PAINTBOX);
     if (part === "domino" || part === "key") hall.put(part, x, 0.09, into, { tilt: Math.PI / 2, turn, color });
-    else if (part === "looseCube") hall.put(part, x + Math.sign(x) * 0.2, 0.33, into, { turn, size: random.range(0.7, 0.95), color, glyph: random.pick(LETTERS) });
+    else if (part === "looseCube") {
+      const size = random.range(0.7, 0.95);
+      hall.put(part, x + Math.sign(x) * 0.2, 0.33 * size, into, { turn, size, color, glyph: random.pick(LETTERS) });
+    }
     else if (part === "shortPencil") hall.put(part, Math.sign(x) * random.range(Math.max(1.5, nearest + 0.2), 2.4), 0.13, into, { turn: Math.PI / 2 + random.range(-0.4, 0.4), color });
     else hall.put(part, x, part === "crumb" ? 0.06 : part === "fluff" || part === "paperBall" ? 0.16 : 0.04, into, { turn, size: part === "crumb" ? random.range(0.3, 0.9) : random.range(0.7, 1.1), color });
   }

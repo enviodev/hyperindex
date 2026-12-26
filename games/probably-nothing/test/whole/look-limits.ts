@@ -66,7 +66,12 @@ export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** 
   { what: "floats", thing: /^cloud$/, why: "A cloud of paper." },
   { what: "floats", thing: /^jar/, halls: ["dao 8"], why: "The rim and the coins of a jar of glass, and glass counts as nothing here." },
   { what: "is through the wall", thing: /^long arm/, why: "Somebody unseen behind the wall reaches in: see src/ride/sights/long-arm.ts." },
+  { what: "is through the wall", thing: /^jam jar/, halls: ["morning 2"], why: "The arm that reaches through the wall takes it along." },
+  { what: "floats", thing: /^jam jar/, halls: ["morning 3", "morning 4", "morning 5", "morning 6", "morning 7", "morning 8"], why: "It is passed on, and is in the air between two hands." },
+  { what: "is through the floor", thing: /^snow on a quiet path/, why: "A drift of snow has its lower half in the floor." },
   { what: "is through the wall", thing: /ride's sights/, halls: ["genesis 3"], why: "The pizzas, and what is paid for them, go in and out by the arm that reaches through the wall." },
+  { what: "is in the wagon's way", thing: /^shed door/, halls: ["locks 19"], why: "The doors that the job there opens." },
+  { what: "is in the wagon's way", thing: /^puff \d/, why: "Dust from the wagon itself, when one of its wheels comes off." },
   { what: "is in the wagon's way", thing: /concrete_cat_statue/, why: "Cats sit on the line until they are looked at, and then they trot off." },
   { what: "floats", thing: /^date card$|YOUR MONEY IS ON ITS WAY/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side. The notice of the shop hangs like it." },
 ];

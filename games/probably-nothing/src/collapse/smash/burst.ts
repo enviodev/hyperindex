@@ -85,6 +85,8 @@ const CLEAR = 1.5;
 const WAGON = { wide: 1.1, long: 2.2, high: 1.6 };
 /** Another way is looked for this often. */
 const TRIES = 7;
+/** Seconds after which all of it lies still. What had to go high over the driver falls that much faster. */
+const LIES_AFTER = 1.75;
 const LOOKS = 26;
 
 const distanceTo = ({ from }: Blow, at: THREE.Vector3): number => Math.hypot(at.x - from.x, at.z - from.z);
@@ -261,10 +263,12 @@ function throwIt(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, lies: TH
   }
   const { axis, angle } = spinOf(turn, velocity, turns, random);
   const all = gone(Infinity);
+  const hurry = Math.max(1, lands[HOPS]! / LIES_AFTER);
   const [place, turned] = [new THREE.Vector3(), new THREE.Quaternion()];
   return {
-    thrown: { speed: velocity, spin: axis.clone().multiplyScalar(angle / all) },
-    place(t, into) {
+    thrown: { speed: velocity.clone().multiplyScalar(hurry), spin: axis.clone().multiplyScalar((angle / all) * hurry) },
+    place(since, into) {
+      const t = since * hurry;
       const along = gone(t);
       place.set(at.x + velocity.x * along, heightAt(t), at.z + velocity.z * along);
       into.compose(place, turned.setFromAxisAngle(axis, (angle * along) / all).multiply(turn), size);

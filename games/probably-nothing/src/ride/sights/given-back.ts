@@ -44,7 +44,7 @@ export const forSafekeeping = scene({
     const goes = part < WALKS.there ? Math.abs(Math.sin(part * 8)) : 0;
     const tips = smoothstep(WALKS.there, WALKS.tips, part) * (1 - smoothstep(WALKS.tipped, WALKS.tipped + 0.5, part));
     const away = smoothstep(4.4, 5, part);
-    const rescuer: Person = { x: -0.46 + walks * 0.34 - away * 0.34, y: goes * 0.05, z: 0.85 - walks * 0.15 + away * 0.15, size: 1.3, turn: 2.2 - away * 0.4, lean: part < WALKS.there ? Math.sin(part * 8) * 0.06 : 0, arms: [{ out: 0.1, fore: 1 + tips * 0.5 }, { out: 0.1, fore: 1 + tips * 0.5 }], color: COATS.yellow };
+    const rescuer: Person = { x: -0.39 + walks * 0.34 - away * 0.34, y: goes * 0.05, z: 0.85 - walks * 0.15 + away * 0.15, size: 1.3, turn: 2.2 - away * 0.4, lean: part < WALKS.there ? Math.sin(part * 8) * 0.06 : 0, arms: [{ out: 0.1, fore: 1 + tips * 0.5 }, { out: 0.1, fore: 1 + tips * 0.5 }], color: COATS.yellow };
     stage.person(rescuer, "rescuer");
     stage.pin(bucket, rescuer, [0, 0.4 + tips * 0.12, 0.34], { tilt: tips * 0.9 });
   },

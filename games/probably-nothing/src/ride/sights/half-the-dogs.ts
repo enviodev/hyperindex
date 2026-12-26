@@ -54,7 +54,7 @@ export const halfTheDogs = scene({
   pose(stage, { door, hill, large, one, feet }, time) {
     lay(door, [0, 0, -0.75]);
     lay(hill, [0, 0, 0.32]);
-    lay(large, [-0.42, 0.31, 1.12], { tilt: -0.22, turn: 0.15, lean: -0.12 });
+    lay(large, [-0.36, 0.31, 1.12], { tilt: -0.22, turn: 0.15, lean: -0.12 });
     const part = time % FALLS.every;
     const falls = clamp(part / FALLS.lands, 0, 1);
     const rolls = clamp((part - FALLS.lands) / (FALLS.every - FALLS.lands), 0, 1);

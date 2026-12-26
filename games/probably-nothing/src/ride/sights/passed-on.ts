@@ -73,7 +73,7 @@ export const firstFlame = scene({
 
 const HALLS = 6;
 /** Metres from one hand to the next, and from the wagon to where the flame is. */
-const HANDS = { apart: 3, count: 25, y: 1.15, x: 1.5, wall: 2.9 };
+const HANDS = { apart: 3, count: 25, y: 1.15, x: 1.6, wall: 3.09 };
 const BEFORE = 4.4;
 const SLEEVES = ["#e2604e", "#4a82bd", "#5fa364", "#f2b93c", "#f0909c", "#3f9f9a", "#a58ad0"] as const;
 /** Only hands, out of the wall, one behind another, and the flame goes from each to the next as fast as the wagon does. */
@@ -100,6 +100,7 @@ export class FlameInTheWall extends Sight {
       const { geometry, material } = group.children[0] as THREE.Mesh;
       const mesh = new THREE.InstancedMesh(geometry, material, HANDS.count);
       mesh.frustumCulled = false;
+      mesh.name = group.name;
       return mesh;
     };
     this.arms = many(arm);
@@ -178,7 +179,7 @@ export const soupAtLast = scene({
   pose: (stage, { house, window, door, stew, ladle, plate, envelope, jar, outer }, time) => {
     const { side } = stage;
     lay(house, [side * 0.1, 0, -1.05]);
-    door.rotation.y = -2.75;
+    door.rotation.y = -2.1;
     shine(window, 1.1);
     lay(envelope, [side * 0.1 + HOUSE.window.x, HOUSE.window.y - 0.02, -0.62], { lean: 0.06 }, 1.05);
     const potX = side * 0.12;
@@ -189,7 +190,7 @@ export const soupAtLast = scene({
     const lifts = smoothstep(0.5, 1.1, part) * (1 - smoothstep(2.6, 3.2, part)), over = smoothstep(1.1, 1.8, part) * (1 - smoothstep(2.4, 3, part));
     const cook: Person = { x: side * 0.76, z: 0.08, size: 1.4, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: COATS.pink, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
     const eats = Math.sin(clamp((part - 2.6) / 1, 0, 1) * Math.PI);
-    const guest: Person = { x: -side * 0.52, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: COATS.yellow, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
+    const guest: Person = { x: -side * 0.38, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: COATS.yellow, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
     for (const person of [cook, guest]) stage.person(person);
     stage.pin(plate, guest, [0, 0.42 + eats * 0.1, 0.3], { tilt: -eats * 0.35 });
     lay(ladle, between([potX + side * Math.sin(time * 3) * 0.08 * (1 - lifts), 0.74 + lifts * 0.22, 0.26], [-side * 0.24, 0.74, 0.5], over, 0.08), { lean: -side * 0.45 });

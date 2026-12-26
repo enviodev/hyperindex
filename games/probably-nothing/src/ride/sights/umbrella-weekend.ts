@@ -106,7 +106,9 @@ export const bankOpens = scene({
       stage.person(person);
       // Nobody holds on to them any more.
       const rolls = clamp((time - 1) / 3.5, 0, 1);
-      lay(cloth, [0.36 + i * 0.5 + rolls * 0.12, 0.2, 1.42 - i * 0.12], { tilt: Math.PI / 2 - 0.35, lean: -rolls * 4 }, 0.58);
+      // On the edge of the cloth and the end of the handle, and round that end, as an open umbrella rolls.
+      lay(cloth, [0.2 + i * 0.58, 0.05, 1.42 - i * 0.12], { tilt: Math.PI / 2 - 0.63, turn: -rolls }, 0.58);
+      cloth.rotateY(-rolls * 1.58);
     }
   },
   sounds(audio, before, time) {

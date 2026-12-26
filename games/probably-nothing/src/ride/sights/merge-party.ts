@@ -98,7 +98,7 @@ export const theyCheer = scene({
     for (let i = 0; i < PAPERS.count; i++) {
       const part = (time / PAPERS.falls + i * 0.618) % 1;
       const across = ((i * 0.377) % 1) * 2 - 1;
-      papers.setMatrixAt(i, at.compose(new THREE.Vector3(side * 0.15 + across * 0.75 + Math.sin(part * 9 + i) * 0.06, 2.7 - part * 2.6, -0.4 + ((i * 0.713) % 1) * 1.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(part * 14 + i, i, part * 9)), new THREE.Vector3(1, 1, 1).multiplyScalar(clamp((1 - part) * 8, 0.01, 1.3))));
+      papers.setMatrixAt(i, at.compose(new THREE.Vector3(side * 0.1 + across * 0.68 + Math.sin(part * 9 + i) * 0.06, 2.7 - part * 2.6, -0.4 + ((i * 0.713) % 1) * 1.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(part * 14 + i, i, part * 9)), new THREE.Vector3(1, 1, 1).multiplyScalar(clamp((1 - part) * 8, 0.01, 1.3))));
     }
     papers.instanceMatrix.needsUpdate = true;
   },

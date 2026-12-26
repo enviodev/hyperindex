@@ -296,7 +296,9 @@ async function standShape(): Promise<THREE.Group> {
   for (let i = 0; i < 8; i++) bench.add("paint", put(board(0.196, STAGE, 0.76, 0.012), (i - 3.5) * 0.2 + 0.06, -STAGE / 2, 0.02), i % 2 ? PAINT.cream : PAINT.blue, 0.6);
   bench.add("gloss", cord([[PIPE.x + 0.1, 0.02, PIPE.z - 0.5], [PIPE.x + 0.05, 0.1, PIPE.z - 0.2], [PIPE.x, 0.35, PIPE.z - 0.06], [PIPE.x, PIPE.mouth - 0.16, PIPE.z]], 0.07, 26), PAINT.orange);
   bench.add("gloss", put(lathed(0.2, 0.08, 0.2, 24, 0.012), PIPE.x, PIPE.mouth - 0.07, PIPE.z), PAINT.orange).add("gloss", put(lathed(0.165, 0.165, 0.01, 24, 0.002), PIPE.x, PIPE.mouth + 0.03, PIPE.z), INK);
-
+  // What his two signs are on.
+  bench.add("wood", put(lathed(0.018, 0.018, 1.72, 10), ROBOT.x, 0.86, ROBOT.z - 0.16));
+  for (const side of [-1, 1]) bench.add("gloss", put(lathed(0.012, 0.012, 0.36, 8), PIPE.x + side * 0.18, PIPE.mouth + 0.18, PIPE.z - 0.045), PAINT.orange);
   bench.add("wood", put(lathed(0.025, 0.03, POST.hook + 0.1, 12), POST.x, (POST.hook + 0.1) / 2, POST.z - 0.05)).add("wood", put(lathed(0.14, 0.16, 0.05, 18), POST.x, 0.03, POST.z - 0.05));
   bench.add("wood", put(board(0.5, 0.03, 0.24, 0.01), POST.x + 0.09, POST.shelf - 0.015, POST.z)).add("gold", cord([[POST.x, POST.hook + 0.04, POST.z - 0.05], [POST.x, POST.hook + 0.03, POST.z + 0.03], [POST.x, POST.hook - 0.03, POST.z + 0.05], [POST.x, POST.hook, POST.z + 0.085]], 0.012, 12), PAINT.yellow);
   return bench.glue();

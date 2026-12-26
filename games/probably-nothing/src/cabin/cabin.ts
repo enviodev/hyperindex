@@ -956,6 +956,8 @@ export class Cabin implements Place {
     this.hands.breathing = grip ? [grip] : [];
     this.isLookingUp = false;
     if (!grip) return;
+    // A note that is held up would lie over it, and take the press.
+    this.reading = null;
     const at = this.hands.pointOf(grip);
     this.turn = clamp(Math.atan2(-(at.x - EYE.x), -(at.z - EYE.z)), this.turnsRight, TURNS.left);
     Object.assign(this.pointedWas, this.services.input.aim);

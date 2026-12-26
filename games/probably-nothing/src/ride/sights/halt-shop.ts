@@ -103,7 +103,7 @@ function suitcase(color: string): Promise<THREE.Group> {
 }
 /** Seconds: the first leaves, the next, how long each takes, and when it shuts on the last. */
 const CASES = { first: 0.9, next: 0.95, takes: 0.8, shuts: 4.15 };
-const LANDS: readonly At[] = [[0.62, 0, 0.32], [-0.1, 0, 0.44], [-0.72, 0, 0.3]];
+const LANDS: readonly At[] = [[0.66, 0, 0.32], [0.1, 0, 0.46], [-0.5, 0, 0.3]];
 /** Everything goes out by one hatch, until it shuts in the middle of a suitcase. It stays like that. */
 export const theHatchShuts = scene({
   still: 5,
@@ -166,7 +166,7 @@ export const theDuckComesBack = scene({
     const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, looks: -side * 0.5 * glad, nods: 0.22 * (1 - glad), color: COATS.green, arms: [{ fore: 0.9, out: -0.25 }, { fore: 0.9, out: -0.25 }] };
     lay(box, [side * 0.72, 0, 0.36], { turn: -side * 0.5 });
     stage.person(sitter);
-    stage.pin(waiting, sitter, [0, 0.33, 0.33], { tilt: -0.35, size: 0.8 });
+    stage.pin(waiting, sitter, [0, 0.31, 0.29], { tilt: -0.35, size: 0.8 });
   },
   sounds: (audio, before, time) => {
     if (comesRound(before, time, 2.6, RETURNS)) audio.squeak();

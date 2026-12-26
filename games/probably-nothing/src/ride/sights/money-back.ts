@@ -37,7 +37,7 @@ export const moneyBack = scene({
     const at = (side: number): [number, number, number] => [x + side * 0.3 * size, bobs + 0.56 * size, -0.16];
     lay(wing, at(-1), { lean: -0.12 }, size);
     lay(other, at(1), { tilt: -1.1 - offers * 0.45, lean: 0.25 }, size);
-    lay(pen, [0.42, DESK + 0.1 + offers * 0.22, 0.5 + offers * 0.12], { lean: -0.35, tilt: 0.25 }, 1.1);
+    lay(pen, [0.4, DESK + 0.05 + offers * 0.24, 0.42 + offers * 0.06], { lean: -0.35, tilt: 0.25 }, 1.1);
     lay(paper as Object3D, [-0.12, DESK + 0.012, 0.4], { tilt: 0.0, turn: 0.1 }, 1.1);
   },
   sounds(audio, before, time) {

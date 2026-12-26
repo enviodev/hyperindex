@@ -43,7 +43,7 @@ export const afterTheFair = scene({
     lay(stall, [side * 0.1, 0, -0.75]);
     const part = (time % STROKE) / STROKE;
     const sweeps = smoothstep(0.1, 0.45, part) - smoothstep(0.6, 1, part);
-    lay(leaves, [-side * (0.3 + sweeps * 0.05), 0, 0.32]);
+    lay(leaves, [-side * (0.2 + sweeps * 0.05), 0, 0.32]);
     leaves.scale.x = 1 - sweeps * 0.05;
     const sweeper: Person = { x: side * 0.68, z: 0.32, size: 1.35, turn: -side * (0.75 + sweeps * 0.18), tilt: 0.05 + sweeps * 0.05, nods: 0.22, color: COATS.green, arms: [{ fore: 1.0, out: -0.15 }, { fore: 0.75, out: -0.15 }] };
     stage.person(sweeper, "sweeper");

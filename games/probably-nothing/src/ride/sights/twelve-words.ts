@@ -17,7 +17,7 @@ export const twelveWords = scene({
   still: 1.6,
   looksAt: 1.1,
   make: async () => {
-    const card = new Workbench("sign of a pigeon").add("wood", put(turned(0.025, 0.025, 0.9, 10, 0.008), 0, 0.2, 0)).add("card", put(board(0.72, 0.44, 0.03, 0.01), 0, 0.8, 0.02));
+    const card = new Workbench("sign of a pigeon").add("wood", put(turned(0.025, 0.025, 1.5, 10, 0.008), 0, 0.05, 0)).add("card", put(board(0.72, 0.44, 0.03, 0.01), 0, 0.8, 0.02));
     // A padlock with a bow, as if it were a present.
     const lock = new Workbench("new lock").add("gloss", put(board(0.3, 0.24, 0.12, 0.04), 0, 0.12, 0), "#ffc83d").add("gloss", cutTorus(0.095, 0.028, Math.PI).translate(0, 0.24, 0), "#c9d3df").add("gloss", ball(0.035, 0, 0.13, 0.06), "#4a3a6a").add("gloss", put(board(0.05, 0.25, 0.135, 0.02), -0.09, 0.12, 0), "#e2604e");
     const [house, bird, sign, gift] = await Promise.all([yellowDoor(), pigeon(), card.glue(), lock.glue()]);
@@ -41,10 +41,10 @@ export const twelveWords = scene({
     if (shut < 0.98) stage.person(owner);
     // The door has made it jump a little, and it keeps smiling.
     const jolt = shut * Math.exp(-Math.max(0, part - SHUTS) * 5) * 0.2;
-    lay(bird, [0.5, jolt, 0.12], { turn: -0.75 + shut * 0.75, tilt: says * 0.04 }, PIGEON);
+    lay(bird, [0.42, jolt, 0.12], { turn: -0.75 + shut * 0.75, tilt: says * 0.04 }, PIGEON);
     lay(head, [0, PIGEON_NECK, says * 0.03], { lean: 0.12 + says * 0.08, turn: 0.1 });
     lay(wing, [-0.3, 0.52, 0.02], { lean: -1.15 - says * 0.12, tilt: -0.2 });
-    lay(sign, [0.98, 0.3 + jolt, 0.22], { turn: -0.12, lean: -0.08 + says * 0.03 }, 1.0);
+    lay(sign, [0.52, 0.75 + jolt, -0.2], { turn: -0.12, lean: -0.08 + says * 0.03 }, 1.0);
     lay(gift, [0.0, 0.42 + jolt * 1.3 + says * 0.015, 0.38], { turn: 0.15 });
   },
   sounds: (audio, before, time) => {

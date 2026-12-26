@@ -35,9 +35,9 @@ export const seriousPapers = scene({
   },
   pose: (stage, { cupboard, box, leaves, water, paper }, time) => {
     const { side } = stage;
-    lay(cupboard, [side * 0.62, 0, -0.45], { turn: -side * 0.2 });
-    lay(box, [-side * 0.5, 0, 0.35], { turn: side * 0.15 });
-    lay(leaves, [-side * 0.5, 0, -0.42], {}, 1.35);
+    lay(cupboard, [side * 0.45, 0, -0.45], { turn: -side * 0.2 });
+    lay(box, [-side * 0.3, 0, 0.7], { turn: side * 0.15 }, 0.85);
+    lay(leaves, [-side * 0.46, 0, -0.42], {}, 1.35);
     const part = time % EVERY;
     const { takes, puts, turns, waters, done } = MOVES;
     const over = smoothstep(takes, puts, part), toPlant = smoothstep(puts + 0.1, turns, part), pours = smoothstep(waters - 0.4, waters, part) * (1 - smoothstep(done - 0.5, done - 0.1, part)), back = smoothstep(done, EVERY, part);
@@ -49,7 +49,7 @@ export const seriousPapers = scene({
     const hold = new THREE.Object3D();
     stage.pin(hold, clerk, [0, 0.47, 0.33]);
     const drops = smoothstep(puts - 0.25, puts + 0.1, part);
-    lay(paper, between(hold.position.toArray() as [number, number, number], [-side * 0.5, 0.38, 0.35], drops, 0.05), { turn: clerk.turn! }, part < puts + 0.2 ? smoothstep(0, 0.3, part) : 0);
+    lay(paper, between(hold.position.toArray() as [number, number, number], [-side * 0.3, 0.33, 0.7], drops, 0.05), { turn: clerk.turn! }, part < puts + 0.2 ? smoothstep(0, 0.3, part) : 0);
     lay(water, hold.position.toArray(), { turn: clerk.turn! + (side > 0 ? -Math.PI / 2 : -Math.PI / 2), lean: -0.45 * pours }, smoothstep(turns - 0.3, turns, part) * (1 - back));
     leaves.scale.y = 1.35 * (1 + pours * 0.07);
   },

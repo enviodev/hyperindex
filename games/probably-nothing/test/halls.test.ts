@@ -52,7 +52,8 @@ describe.each(styles)("%s", (style) => {
         const isLong = board === "ruler";
         return placed.flatMap(({ part, matrix }) => {
           const { x, y, z } = new Vector3().setFromMatrixPosition(matrix).applyMatrix4(toBoard);
-          if (part in boards || /sticker|dowel/.test(part) || Math.abs(x) > (isLong ? 2 : 0.6) || Math.abs(z) > 0.3 || y < -0.1 || y > 0.2) return [];
+          // A cube lies on the floor before it, and is measured from its middle.
+          if (part in boards || /sticker|dowel|looseCube/.test(part) || Math.abs(x) > (isLong ? 2 : 0.6) || Math.abs(z) > 0.3 || y < -0.1 || y > 0.2) return [];
           const above = y - boards[board as keyof typeof boards](x);
           return Math.abs(above) > 0.012 ? [{ hall, part, board, above }] : [];
         });

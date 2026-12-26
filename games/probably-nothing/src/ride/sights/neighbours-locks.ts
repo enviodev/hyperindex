@@ -43,7 +43,7 @@ export const makersTiptoeOut = scene({
   },
   pose: (stage, { shop, large, small }, time) => {
     const { side } = stage;
-    const x = side * 0.22;
+    const x = side * 0.14;
     lay(shop, [x, 0, -0.62]);
     lay(large, [x - 0.3, 1.02, -0.36], { lean: time * 1.4 });
     lay(small, [x + 0.08, 1.02, -0.36], { lean: -time * 2.1 + 0.2 });
@@ -54,7 +54,7 @@ export const makersTiptoeOut = scene({
       const along = 0.6 - i * 0.3 + gone * 0.4;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
       const isIn = smoothstep(0, 0.06, gone) * (1 - smoothstep(0.94, 1, gone));
-      stage.person({ x: -side * (0.42 - i * 0.54), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] }, i === 2 ? "builder" : undefined);
+      stage.person({ x: -side * (0.28 - i * 0.5), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] }, i === 2 ? "builder" : undefined);
     }
   },
   sounds: (audio, before, time) => {
@@ -77,16 +77,16 @@ export const leftOverCoins = scene({
   },
   pose: (stage, { glass, coins, dust, box, lock, paid }, time) => {
     const { side } = stage;
-    const jar: At = [side * 0.42, 0, -0.35];
+    const jar: At = [side * 0.3, 0, -0.35];
     lay(glass, jar);
     lay(dust, jar);
     lay(coins, jar);
     coins.scale.y = 0.42;
-    lay(box, [-side * 0.08, 0, 0.72], { turn: side * 0.3 }, 0.9);
+    lay(box, [side * 0.3, 0, 0.72], { turn: side * 0.3 }, 0.9);
     const part = time % PAYS;
     const gives = smoothstep(0.7, 1.4, part), takes = smoothstep(1.6, 2.3, part), again = smoothstep(PAYS - 0.4, PAYS, part);
     const keeper: Person = { x: -side * 0.32, z: -0.42, size: 1.2, turn: side * (1.4 - gives * 1.2), nods: 0.12 * gives, color: COATS.yellow, arms: [{ fore: 1.2, out: -0.15 }, { fore: 1.2, out: -0.15 }] };
-    const smith: Person = { x: -side * 0.7, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
+    const smith: Person = { x: -side * 0.46, z: 0.55, size: 1.3, turn: side * (2.5 - takes * 1.7), looks: side * 0.2, nods: 0.16, color: COATS.green, arms: [{ fore: 1.2, out: -0.1 }, { fore: 1.2, out: -0.1 }] };
     stage.person(keeper, "rescuer");
     stage.person(smith);
     const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
