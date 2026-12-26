@@ -60,6 +60,7 @@ let noteMiss = (rows: HandlerRows.t, run: run) => {
   if run->isGoingOn {
     run.hasMissed = true
     run.event.handler.eventsSinceMiss = 0
+
     // Its event runs again with everything at hand.
     if run.isAtTurn {
       run->neverStore
@@ -244,10 +245,7 @@ let answerUnanswered = (rows: HandlerRows.t, event: event) => {
   unanswered->forEach(wait => rows->giveAnswer(wait))
 }
 
-let makeWithheldCalls = (
-  rows: HandlerRows.t,
-  shouldMake: (outputCall, int) => bool,
-) =>
+let makeWithheldCalls = (rows: HandlerRows.t, shouldMake: (outputCall, int) => bool) =>
   if rows.withheldCalls->Utils.Array.notEmpty {
     let {withheldCalls} = rows
     let toMake = []

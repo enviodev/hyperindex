@@ -238,7 +238,11 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
     | Some(outcome) if run->RunWaits.getsAnswersAtOnce => run->RunWaits.toPromise(outcome)
     | Some(outcome) =>
       rows->RunWaits.toLazy(
-        rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: Some(outcome), isCalled: true}), ~askFor),
+        rows->RunWaits.waitFor(
+          run,
+          ~what=OutputOf({outcome: Some(outcome), isCalled: true}),
+          ~askFor,
+        ),
       )
     | None =>
       let isForgiven =

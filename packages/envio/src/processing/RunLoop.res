@@ -731,8 +731,10 @@ and handle = (loop: t, batch, event) =>
       loop->goOnOnceReady(run)
     // A run at its turn would wait for the same rows, though maybe not for the same effects.
     | Running
-      if isUnchanged && !event.isStuck && run.missingRows > 0 && run.missing === run.missingRows =>
-      blocked
+      if isUnchanged &&
+      !event.isStuck &&
+      run.missingRows > 0 &&
+      run.missing === run.missingRows => blocked
     | Done =>
       let {handler} = event
       handler.storedShare =
@@ -774,9 +776,7 @@ and walkTo = (loop: t, event, run) => {
   let mayBeStale = !run.isAtTurn && loop->mayStartAgain(event.handler)
   let isReady = run->RunWaits.goesOnInWalk && !(run->RunWaits.waitsForItsTurn)
   let holdsCallsBack = run.callsToMake !== Null.null
-  if (
-    !(mayBeStale || isReady || holdsCallsBack) || rows->HandlerRows.isUnchanged(run, ~at=InWalk)
-  ) {
+  if !(mayBeStale || isReady || holdsCallsBack) || rows->HandlerRows.isUnchanged(run, ~at=InWalk) {
     if holdsCallsBack {
       if rows.walkNotesChanges && !(rows->HandlerRows.mayReadsChange(run, ~runs=1)) {
         run->RunWaits.makeCalls
@@ -889,9 +889,8 @@ and runEarly = (loop: t) =>
       true
     | TooFar | NoneLeft
       if loop.readyToStart > 0 ||
-        (loop.rows.hasCallsToMake &&
-        (loop.hasChangedSinceWalk || !loop.rows.walkNotesChanges)) ||
-        (loop.hasChangedSinceWalk && loop->mayStartAnyAgain) =>
+      loop.rows.hasCallsToMake && (loop.hasChangedSinceWalk || !loop.rows.walkNotesChanges) ||
+      (loop.hasChangedSinceWalk && loop->mayStartAnyAgain) =>
       loop->startWalk
       false
     | (TooFar | NoneLeft) as next =>
