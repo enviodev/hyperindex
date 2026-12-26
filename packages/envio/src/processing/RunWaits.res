@@ -71,7 +71,7 @@ let noteMiss = (rows: HandlerRows.t, run: run) => {
 
 // The answer to whoever awaits what a run asked for: a run that awaits a promise another
 // one was given, such as one kept in a map outside the handler, asks for itself.
-let answerTo = (rows: HandlerRows.t, wait: wait, takesError) => {
+let answerTo = (wait: wait, takesError) => {
   let run = wait.askedBy
   switch RunScope.currentHandlerRun() {
   | Some(asker) if asker !== run => wait.askFor(asker)
@@ -91,8 +91,7 @@ let answerTo = (rows: HandlerRows.t, wait: wait, takesError) => {
   }
 }
 
-let toLazy = (rows: HandlerRows.t, wait: wait) =>
-  LazyPromise.make(~ask=wait, ~answer=(wait, takesError) => rows->answerTo(wait, takesError))
+let toLazy = (wait: wait) => LazyPromise.make(~ask=wait, ~answer=answerTo)
 
 let makeWait = (run: run, ~what, ~askFor, ~isAnsweredAlone) => {
   let {promise, resolve, reject} = Utils.Promise.withResolvers()
@@ -348,7 +347,7 @@ let waitForRows = (rows: HandlerRows.t, run: run, ~what, ~want: option<unit => u
     | None => ()
     }
   }
-  rows->toLazy(
+  toLazy(
     if isAsking && (run.status === Running || goesOnLeftBehind) {
       rows->waitFor(run, ~what, ~askFor)
     } else {
@@ -488,5 +487,5 @@ let askOutput = (rows: HandlerRows.t, run: run, ~call: wait => unit, ~askFor) =>
     }
     wait
   }
-  rows->toLazy(wait)
+  toLazy(wait)
 }

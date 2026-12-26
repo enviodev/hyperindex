@@ -237,7 +237,7 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
     switch known {
     | Some(outcome) if run->RunWaits.getsAnswersAtOnce => run->RunWaits.toPromise(outcome)
     | Some(outcome) =>
-      rows->RunWaits.toLazy(
+      RunWaits.toLazy(
         rows->RunWaits.waitFor(
           run,
           ~what=OutputOf({outcome: Some(outcome), isCalled: true}),
