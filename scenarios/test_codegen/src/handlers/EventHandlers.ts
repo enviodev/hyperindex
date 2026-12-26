@@ -489,7 +489,7 @@ indexer.onEvent(
       if (chain.id !== 100 && chain.id !== 137) {
         return false;
       }
-      return { params: [] };
+      return { params: {} };
     },
   },
   async (_) => {},
@@ -526,7 +526,7 @@ indexer.onEvent(
       if (chain.id !== 100 && chain.id !== 137) {
         return false;
       }
-      return { params: [] };
+      return { params: {} };
     },
   },
   async (_) => {},

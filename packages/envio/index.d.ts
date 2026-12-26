@@ -156,21 +156,21 @@ export const TestHelpers: {
 export type Prettify<T> = { [K in keyof T]: T[K] } & {};
 
 /**
- * Operator for filtering entity fields in getWhere queries.
- * Only `id` and fields with `@index` in the schema can be queried at runtime.
+ * Operators for filtering entity fields in getWhere queries and event params in `where`.
+ * In getWhere, only `id` and fields with `@index` in the schema can be queried at runtime.
  */
 export type GetWhereOperator<T> = {
-  /** Matches entities where the field equals the given value. */
+  /** Matches when the field equals the given value. */
   readonly _eq?: T;
-  /** Matches entities where the field is greater than the given value. */
+  /** Matches when the field is greater than the given value. */
   readonly _gt?: T;
-  /** Matches entities where the field is less than the given value. */
+  /** Matches when the field is less than the given value. */
   readonly _lt?: T;
-  /** Matches entities where the field is greater than or equal to the given value. */
+  /** Matches when the field is greater than or equal to the given value. */
   readonly _gte?: T;
-  /** Matches entities where the field is less than or equal to the given value. */
+  /** Matches when the field is less than or equal to the given value. */
   readonly _lte?: T;
-  /** Matches entities where the field equals any of the given values. */
+  /** Matches when the field equals any of the given values. */
   readonly _in?: readonly T[];
 };
 
@@ -883,6 +883,23 @@ type EventLike = { readonly contractName: string; readonly eventName: string };
  * single topic or multiple alternatives (OR semantics). */
 export type SingleOrMultiple<T> = T | readonly T[];
 
+// How filter types are named, for every ecosystem and handler:
+// - `FieldFilter<T>`: the condition on one value.
+// - `<Ecosystem><Table>Filter`: the conditions on one table's fields, the same
+//   in every handler, e.g. `EvmTransactionFilter`.
+// - `<Ecosystem><Method>Where`: what a handler's `where` option takes, e.g.
+//   `EvmOnEventWhere`. `...WhereArgs` is what its callback is given and
+//   `...WhereFilter` the filter object.
+
+/** The condition a `where` puts on one event param, or one transaction or block
+ * field: a value, a list of which any may match, or operators that must all
+ * hold. Integers take every operator of {@link GetWhereOperator}; other types
+ * only `_eq` and `_in`. An empty list or an `undefined` is rejected: leave the
+ * key out to match any value. */
+export type FieldFilter<T> =
+  | SingleOrMultiple<T>
+  | ([T] extends [bigint | number] ? GetWhereOperator<T> : Pick<GetWhereOperator<T>, "_eq" | "_in">);
+
 /** EVM event type resolved by contract and event name. Union of all events when no generics provided.
  * The mapped form distributes `K in C` so disjoint event sets across contracts survive. Using
  * `EvmContracts<Config>[C][E]` directly would collapse to keys common to *all* contracts (often `never`). */
@@ -913,19 +930,37 @@ export type EvmOnEventWhereArgs<ContractName extends string> = {
   readonly chain: EvmOnEventWhereChain<ContractName>;
 };
 
+/** The transaction fields a `where` filters by: every one but the
+ * lists and `l1FeeScalar`. A transaction without a value for a field, such as
+ * the `to` of a contract creation, matches no filter on it. A field is fetched
+ * for the filter without being listed in `fields`. */
+export type EvmTransactionFilter = {
+  readonly [K in Exclude<
+    keyof EvmAllTransactionFields,
+    "accessList" | "authorizationList" | "blobVersionedHashes" | "l1FeeScalar"
+  >]?: FieldFilter<NonNullable<EvmAllTransactionFields[K]>>;
+};
+
+/** The block fields a `where` filters by: every one but `uncles`, and `number`,
+ * which each handler takes its own range of. */
+export type EvmBlockFilter = {
+  readonly [K in Exclude<keyof EvmAllBlockFields, "number" | "uncles">]?: FieldFilter<
+    NonNullable<EvmAllBlockFields[K]>
+  >;
+};
+
 /** A single EVM `where` filter condition. `params` accepts either a single
- * AND-conjunction of indexed-parameter narrowings, or an array of them (OR
- * semantics). `block.number._gte` promotes to the event's startBlock and
- * overrides the contract-level `start_block`. Use it to restrict per-event
- * processing without touching `config.yaml`. Only `_gte` is supported on
- * event filters; use `indexer.onBlock` for `_lte` / `_every`. */
+ * AND-conjunction of parameter filters, or an array of them (OR semantics).
+ * `transaction` and `block` filter by the transaction and the block the event
+ * is in, and must hold as well. Events a filter rejects never reach
+ * JavaScript. Values of an indexed parameter are also filtered by the data
+ * source, so fewer logs are fetched. */
 export type EvmOnEventWhereFilter<Params> = {
   readonly params?: Params | readonly Params[];
-  readonly block?: {
-    readonly number?: {
-      readonly _gte?: number;
-    };
-  };
+  readonly transaction?: EvmTransactionFilter;
+  /** `number._gte` is the block the handler starts at. It overrides the
+   * contract's `start_block`; `number` takes no other operator. */
+  readonly block?: EvmBlockFilter & { readonly number?: { readonly _gte?: number } };
 };
 
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister`
@@ -942,13 +977,8 @@ export type EvmOnEventWhere<Params, ContractName extends string> =
  * event's logs carry no signature topic: topic0 holds its first indexed
  * param. So every filter names values for that param (it's required in
  * `Params`). An empty list is rejected when the handler registers. */
-export type EvmAnonymousOnEventWhereFilter<Params> = {
+export type EvmAnonymousOnEventWhereFilter<Params> = EvmOnEventWhereFilter<Params> & {
   readonly params: Params | readonly Params[];
-  readonly block?: {
-    readonly number?: {
-      readonly _gte?: number;
-    };
-  };
 };
 
 /** The `where` option value of `indexer.onEvent` / `indexer.contractRegister`
@@ -1184,7 +1214,7 @@ export type EvmEventWithFields<Event extends EventLike, Fields> = [Fields] exten
 /** Options for registering an EVM onEvent handler. Contract and event literal names are derived from the Event type.
  * The conditional `Event extends EventLike` distributes over union members so that each member's
  * contractName/eventName pair is constrained together, preventing invalid cross-member pairings.
- * The `Params` generic carries the indexed-parameter shape (looked up via `EvmEventFilters[C][E]["params"]`
+ * The `Params` generic carries the parameter filters' shape (looked up via `EvmEventFilters[C][E]["params"]`
  * by callers) so the `where` option enforces the same per-event narrowing as the inline handler signature. */
 export type EvmOnEventOptions<
   Event extends EventLike = _ProjectEvmEvent,

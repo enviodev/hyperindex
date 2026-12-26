@@ -9,7 +9,7 @@ expression: project_template.envio_types_dts
  * (or your package manager's `codegen` script, e.g. `pnpm codegen`).
  */
 
-import type { Address, BigDecimal, Hex, JSON, SingleOrMultiple, StrictHex } from "envio";
+import type { Address, BigDecimal, FieldFilter, Hex, JSON, SingleOrMultiple, StrictHex } from "envio";
 
 declare module "envio" {
   interface Global {
@@ -60,8 +60,8 @@ declare module "envio" {
         };
         eventFilters: {
           "Contract1": {
-            "NewGravatar": { readonly params: {} };
-            "UpdatedGravatar": { readonly params: {} };
+            "NewGravatar": { readonly params: { readonly id?: FieldFilter<bigint>; readonly owner?: FieldFilter<Address>; readonly displayName?: FieldFilter<string>; readonly imageUrl?: FieldFilter<string> } };
+            "UpdatedGravatar": { readonly params: { readonly id?: FieldFilter<bigint>; readonly owner?: FieldFilter<Address>; readonly displayName?: FieldFilter<string>; readonly imageUrl?: FieldFilter<string> } };
           };
         };
       };

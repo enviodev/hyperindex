@@ -146,7 +146,14 @@ pub(crate) struct DevArgs {
 
 #[derive(Debug, Args)]
 pub(crate) struct StartArgs {
-    ///Clear all indexed data and restart indexing from scratch
+    ///Delete all indexed data and index it again from the start block. With `--chain`, only the
+    ///named chains: every other chain keeps its data.
+    ///
+    ///With `--chain`, first stop the process that indexes these chains, or it keeps writing over
+    ///the new data. `envio start --chain` processes of other chains can keep running. Changes to
+    ///these chains in config.yaml take effect. Durable deliveries of these chains are sent again.
+    ///Leave it out of a command that restarts on its own: every start with it deletes the data
+    ///again.
     #[arg(short = 'r', long, action)]
     pub restart: bool,
 

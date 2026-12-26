@@ -14,10 +14,13 @@ use futures_util::future::join_all;
 use tokio_postgres::Row;
 
 use super::client::{PgClient, Transaction};
-use super::ddl::{ColumnSpec, TableSpec, create_partition_query, create_table_query};
+use super::ddl::{
+    ColumnSpec, TableSpec, create_partition_query, create_table_query, delete_chains_query,
+    truncate_query,
+};
 use super::error::{is_connection_lost, sql_state, was_never_sent};
 use super::history::{CHANGE_TYPE, History};
-use super::index_definition::{BTREE, IndexColumn, IndexDefinition};
+use super::index_definition::IndexDefinition;
 use super::index_row;
 use super::indexes::{IndexEvent, Indexes, Report};
 use super::insert;
@@ -34,7 +37,6 @@ use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
 use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
 use crate::storage::rows::{self, ResultSet};
-use crate::storage::schema::Direction;
 use crate::storage::schema::FieldType;
 use crate::storage::schema::{
     self, DELIVERIES_TABLE, Entity, Field, ID_FIELD, RAW_EVENTS_TABLE, Schema, delivery_fields,
@@ -67,10 +69,6 @@ pub(crate) struct Settings {
     /// Hasura cannot read a `numeric[]`, so a schema it tracks stores those as
     /// `text[]` (issue #788).
     pub numeric_array_as_text: bool,
-    /// An `envio start --chain` process: builds and looks for a per-chain
-    /// entity's indexes on its own chains' partitions, never on the parent
-    /// table, so no build reaches into the rows a sibling process drives.
-    pub isolated: bool,
 }
 
 impl ColumnSpec {
@@ -104,6 +102,16 @@ pub(crate) struct Table {
 struct EntityHistory {
     history: History,
     spec: TableSpec,
+}
+
+/// The rows an insert takes, as staged for `table`.
+#[derive(Clone, Copy)]
+struct StagedRows<'a> {
+    table: &'a Table,
+    columns: &'a [Column],
+    /// The table whose indexes the rows go into: the chain's partition for a
+    /// per-chain entity.
+    stored_in: &'a str,
 }
 
 impl Table {
@@ -470,12 +478,18 @@ impl Storage {
         )
     }
 
-    /// One partition per chain of every per-chain entity Postgres keeps.
-    fn create_partitions(&self, chain_ids: &[i64]) -> Vec<String> {
+    /// The per-chain entities Postgres keeps.
+    fn partitioned_entities(&self) -> impl Iterator<Item = &Entity> {
         self.schema
             .entities
             .iter()
+            .map(Arc::as_ref)
             .filter(|entity| entity.postgres && entity.chain_id.is_some())
+    }
+
+    /// One partition per chain of every per-chain entity Postgres keeps.
+    fn create_partitions(&self, chain_ids: &[i64]) -> Vec<String> {
+        self.partitioned_entities()
             .flat_map(|entity| {
                 chain_ids.iter().map(|&chain_id| {
                     create_partition_query(
@@ -656,16 +670,82 @@ impl Storage {
     /// addresses and its row. Only one process ever adds a given chain.
     pub(crate) async fn add_chain(&self, input: &AddChain) -> Result<()> {
         let transaction = self.client.begin().await?;
+        let outcome = self.insert_chain(&transaction, input).await;
+        finish(transaction, outcome).await
+    }
+
+    async fn insert_chain(&self, transaction: &Transaction, input: &AddChain) -> Result<()> {
+        for partition in self.create_partitions(&[input.chain.id]) {
+            transaction.batch(&partition).await?;
+        }
+        self.insert_addresses(transaction, &input.addresses).await?;
+        if let Some(insert) =
+            internal::insert_chains(self.schema(), std::slice::from_ref(&input.chain))
+        {
+            transaction.batch(&insert).await?;
+        }
+        Ok(())
+    }
+
+    /// Deletes every row and cached effect output of the chains and brings each
+    /// back as `add_chain` does, in one transaction. Sibling processes keep writing
+    /// their own chains meanwhile: it only locks these chains' rows and
+    /// partitions. Dropping a partition would wait on every sibling's
+    /// transaction to lock the parent table, so it is truncated and its own
+    /// indexes dropped, which leaves it as good as new for the backfill. Both
+    /// come last, so a query over every chain waits on their locks only briefly.
+    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
+        let schema = self.schema();
+        let chain_ids = inputs
+            .iter()
+            .map(|input| input.chain.id)
+            .collect::<Vec<_>>();
+        let internal_tables = internal::tables(self.schema.sequence);
+        let entity_histories = self
+            .entities
+            .iter()
+            .flatten()
+            .filter_map(|table| table.entity.as_ref())
+            .map(|entity| &entity.spec);
+        let deletes = internal_tables
+            .iter()
+            .chain([&self.raw_events.spec, &self.deliveries.spec])
+            .chain(entity_histories)
+            .filter_map(|spec| delete_chains_query(spec, schema, &chain_ids))
+            .collect::<Vec<_>>();
+        let partitions = self
+            .partitioned_entities()
+            .flat_map(|entity| chain_ids.iter().map(|&id| entity.partition_table_name(id)))
+            .collect::<Vec<_>>();
+        let (index_drops, _) = self
+            .client
+            .query(&internal::drop_partition_indexes(schema, &partitions), &[])
+            .await?;
+        let index_drops = index_drops
+            .iter()
+            .map(|row| cell::<String>(row, 0))
+            .collect::<Result<Vec<_>>>()?;
+        let mut emptied = partitions;
+        emptied.extend(
+            self.effect_cache_names(|cache| cache.belongs_to(&chain_ids))
+                .await?
+                .iter()
+                .map(EffectCache::table_name),
+        );
+
+        let transaction = self.client.begin().await?;
         let outcome = async {
-            for partition in self.create_partitions(&[input.chain.id]) {
-                transaction.batch(&partition).await?;
+            for delete in &deletes {
+                transaction.batch(delete).await?;
             }
-            self.insert_addresses(&transaction, &input.addresses)
-                .await?;
-            if let Some(insert) =
-                internal::insert_chains(self.schema(), std::slice::from_ref(&input.chain))
-            {
-                transaction.batch(&insert).await?;
+            for input in inputs {
+                self.insert_chain(&transaction, input).await?;
+            }
+            if let Some(truncate) = truncate_query(schema, &emptied) {
+                transaction.batch(&truncate).await?;
+            }
+            for index_drop in &index_drops {
+                transaction.batch(index_drop).await?;
             }
             anyhow::Ok(())
         }
@@ -1046,39 +1126,7 @@ impl Storage {
 
     /// Every index the schema promises for the given chains.
     pub(crate) fn schema_indexes(&self, chain_ids: &[i64]) -> Vec<IndexDefinition> {
-        schema_indexes::schema_indexes(&self.schema, self.settings.isolated.then_some(chain_ids))
-    }
-
-    /// The single-column indexes a getWhere on `columns` of the entity wants,
-    /// on the table its query for `chain_id`'s scope is planned against: a
-    /// per-chain entity's query carries the chain, so it is planned against
-    /// that chain's partition, which an index on the parent covers by
-    /// cascading.
-    pub(crate) fn query_indexes(
-        &self,
-        entity: &Entity,
-        chain_id: Option<i64>,
-        columns: Vec<String>,
-    ) -> Vec<IndexDefinition> {
-        let table_name = match chain_id {
-            Some(chain_id) if self.settings.isolated => {
-                schema_indexes::index_tables(entity, Some(&[chain_id])).remove(0)
-            }
-            _ => entity.name.clone(),
-        };
-        columns
-            .into_iter()
-            .map(|name| IndexDefinition {
-                table_name: table_name.clone(),
-                columns: vec![IndexColumn {
-                    name,
-                    direction: Direction::Asc,
-                }],
-                include: Vec::new(),
-                predicate: None,
-                method: BTREE.to_string(),
-            })
-            .collect()
+        schema_indexes::schema_indexes(&self.schema, chain_ids)
     }
 
     pub(crate) async fn prune_checkpoints(&self, bounds: &Bounds) -> Result<()> {
@@ -1162,6 +1210,25 @@ impl Storage {
         )
     }
 
+    /// The effect caches the schema holds that `wanted` keeps.
+    async fn effect_cache_names(
+        &self,
+        wanted: impl Fn(&EffectCache) -> bool,
+    ) -> Result<Vec<EffectCache>> {
+        let (rows, _) = self
+            .client
+            .query(&internal::effect_cache_tables(self.schema()), &[])
+            .await?;
+        Ok(rows
+            .iter()
+            .map(|row| cell::<String>(row, 0))
+            .collect::<Result<Vec<_>>>()?
+            .iter()
+            .filter_map(|table_name| EffectCache::from_table_name(table_name))
+            .filter(|cache| wanted(cache))
+            .collect())
+    }
+
     /// The effect caches the schema holds that `wanted` keeps, each with its
     /// row count. Only those are counted: a count is a scan of the table.
     pub(crate) async fn effect_caches(
@@ -1169,18 +1236,7 @@ impl Storage {
         wanted: impl Fn(&EffectCache) -> bool,
     ) -> Result<Vec<StoredCache>> {
         let schema = self.schema();
-        let (rows, _) = self
-            .client
-            .query(&internal::effect_cache_tables(schema), &[])
-            .await?;
-        let caches = rows
-            .iter()
-            .map(|row| cell::<String>(row, 0))
-            .collect::<Result<Vec<_>>>()?
-            .iter()
-            .filter_map(|table_name| EffectCache::from_table_name(table_name))
-            .filter(|cache| wanted(cache))
-            .collect::<Vec<_>>();
+        let caches = self.effect_cache_names(wanted).await?;
         let counts_sql = caches
             .iter()
             .map(|cache| internal::count_rows(schema, &cache.table_name()))
@@ -1539,6 +1595,12 @@ impl Storage {
         let table = self.entity_table_or_err(entity).map_err(insert_failure)?;
         let history = table.entity_history().map_err(insert_failure)?;
         let projection = changes.project(diff);
+        let stored_in = entity.table_name_in_scope(changes.chain_id);
+        let staged = StagedRows {
+            table,
+            columns: changes.fields(),
+            stored_in: &stored_in,
+        };
         let ids = |rows: &[usize]| -> Result<Param> {
             let id = Source::Staged {
                 column: changes.id_column(),
@@ -1596,8 +1658,7 @@ impl Storage {
                 &history.spec,
                 sources,
                 &projection.history_sets,
-                table,
-                changes.fields(),
+                staged,
             )));
         }
         if !projection.sets.is_empty() {
@@ -1608,8 +1669,7 @@ impl Storage {
                 &table.spec,
                 sources,
                 &projection.sets,
-                table,
-                changes.fields(),
+                staged,
             )));
         }
         if !projection.deletes.is_empty() {
@@ -1638,8 +1698,11 @@ impl Storage {
             &table.spec,
             table.sources(rows.columns()),
             &all,
-            table,
-            rows.columns(),
+            StagedRows {
+                table,
+                columns: rows.columns(),
+                stored_in: table.name(),
+            },
         )
         .await
     }
@@ -1650,8 +1713,7 @@ impl Storage {
         spec: &TableSpec,
         sources: Vec<Source<'_>>,
         rows: &[usize],
-        table: &Table,
-        staged: &[Column],
+        staged: StagedRows<'_>,
     ) -> std::result::Result<(), Failure> {
         let target = &spec.table_name;
         let fail = |error| Failure::new(insert_context(target), error);
@@ -1666,7 +1728,7 @@ impl Storage {
             &spec.table_name,
             columns,
             self.schema(),
-            table.append_only,
+            staged.table.append_only,
             self.settings.numeric_array_as_text,
             self.chain_id_mode(),
         );
@@ -1684,7 +1746,7 @@ impl Storage {
         while let Some((run, outcome)) = outcomes.next().await {
             outcome.map_err(|error| {
                 if sql_state(&error) == Some(index_row::PROGRAM_LIMIT_EXCEEDED) {
-                    let oversized = self.oversized_value(table, staged, run);
+                    let oversized = self.oversized_value(staged, run);
                     Failure::new(index_row::explain_insert(target, oversized), error)
                 } else {
                     fail(error)
@@ -1716,37 +1778,45 @@ impl Storage {
     /// The first indexed value among the rows over the btree limit.
     fn oversized_value(
         &self,
-        table: &Table,
-        staged: &[Column],
+        staged: StagedRows<'_>,
         rows: &[usize],
     ) -> Option<index_row::Oversized> {
-        let indexed = self.indexes.btree_columns(table.name());
+        let StagedRows {
+            table,
+            columns,
+            stored_in,
+        } = staged;
+        let indexed = self.indexes.btree_columns(stored_in);
         let id = table
             .fields
             .iter()
             .position(|field| field.name == schema::ID_FIELD)?;
         rows.iter().find_map(|&row| {
-            table.fields.iter().zip(staged).find_map(|(field, column)| {
-                // A fixed-width or null cell has no bytes to count.
-                let value = column.bytes_at(row);
-                (value.len() > index_row::BTREE_MAX_ITEM_BYTES
-                    && indexed.contains(&field.pg_column))
-                .then(|| index_row::Oversized {
-                    column: field.pg_column.clone(),
-                    id: String::from_utf8_lossy(staged[id].bytes_at(row)).into_owned(),
-                    value: match column.kind() {
-                        ColumnKind::Bytes => value
-                            .iter()
-                            .fold("0x".to_string(), |hex, byte| hex + &format!("{byte:02x}")),
-                        ColumnKind::F64
-                        | ColumnKind::U64
-                        | ColumnKind::I64
-                        | ColumnKind::Text
-                        | ColumnKind::List => String::from_utf8_lossy(value).into_owned(),
-                    },
-                    bytes: value.len(),
+            table
+                .fields
+                .iter()
+                .zip(columns)
+                .find_map(|(field, column)| {
+                    // A fixed-width or null cell has no bytes to count.
+                    let value = column.bytes_at(row);
+                    (value.len() > index_row::BTREE_MAX_ITEM_BYTES
+                        && indexed.contains(&field.pg_column))
+                    .then(|| index_row::Oversized {
+                        column: field.pg_column.clone(),
+                        id: String::from_utf8_lossy(columns[id].bytes_at(row)).into_owned(),
+                        value: match column.kind() {
+                            ColumnKind::Bytes => value
+                                .iter()
+                                .fold("0x".to_string(), |hex, byte| hex + &format!("{byte:02x}")),
+                            ColumnKind::F64
+                            | ColumnKind::U64
+                            | ColumnKind::I64
+                            | ColumnKind::Text
+                            | ColumnKind::List => String::from_utf8_lossy(value).into_owned(),
+                        },
+                        bytes: value.len(),
+                    })
                 })
-            })
         })
     }
 }
@@ -1944,7 +2014,6 @@ mod tests {
                 pg_schema: "public".to_string(),
                 pg_user: "postgres".to_string(),
                 numeric_array_as_text: false,
-                isolated: false,
             },
             ChainIdMode::Int32,
         )

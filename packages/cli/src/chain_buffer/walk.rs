@@ -4,6 +4,7 @@
 //! Rows are matched and decoded here, on a worker thread; nothing about a
 //! match is stored.
 
+use std::cell::OnceCell;
 use std::iter::Peekable;
 
 use anyhow::Result;
@@ -444,7 +445,7 @@ impl Walker<'_> {
             self.snapshots
                 .blocks
                 .find(make_key(block_number, 0), 0)
-                .is_some()
+                .is_some_and(|row| !self.shared.ecosystem.is_skipped_slot(&row))
         };
         for handler in self.shared.schedule.handlers_on(block_number) {
             // A scripted source's block item stands in for the scheduled one,
@@ -575,15 +576,33 @@ impl Walker<'_> {
         let Some(log) = LogView::of_row(row) else {
             return;
         };
-        let data = row.bytes_at(log_column::DATA).unwrap_or(&[]);
         let transaction_index = row.u32_at(log_column::TRANSACTION_INDEX).unwrap_or(0);
         let store = evm.matcher.read_store();
         let mut src_address = None;
+        // Shared by every registration of the log.
+        let (transaction, block) = (OnceCell::new(), OnceCell::new());
         evm.matcher.for_each_match(&log, &store, |registration| {
             if contract_register_only && !self.shared.has_contract_register(registration.index) {
                 return;
             }
-            let Some(params) = evm.decoder.decode(registration.index, &log.topics, data) else {
+            let is_kept = registration.matches_joined(
+                transaction_index,
+                || {
+                    *transaction.get_or_init(|| {
+                        let key = make_key(log.block_number, u64::from(transaction_index));
+                        self.snapshots.transactions.find(key, 0)
+                    })
+                },
+                || {
+                    *block.get_or_init(|| {
+                        self.snapshots.blocks.find(make_key(log.block_number, 0), 0)
+                    })
+                },
+            );
+            if !is_kept {
+                return;
+            }
+            let Some(params) = evm.decoder.decode(registration.index, &log.content) else {
                 return;
             };
             let src_address = src_address

@@ -244,8 +244,8 @@ pub(crate) const BLOCK_HASH_COLUMN: usize = SvmBlockField::Hash as usize;
 const BLOCK_TIME_COLUMN: usize = SvmBlockField::Time as usize;
 const SLOT_BIT: u64 = 1 << SvmBlockField::Slot as u32;
 
-/// How many transactions HyperSync stores for a slot, which leaves out votes,
-/// and how many of those failed.
+/// How many transactions besides votes, which HyperSync doesn't store, a slot
+/// holds, and how many of those failed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SvmTransactionCounts {
     pub total: u64,
@@ -256,8 +256,8 @@ fn present_bit(field: SvmBlockField, present: bool) -> u64 {
     if present { 1 << field as u32 } else { 0 }
 }
 
-/// Appends a HyperSync block, with its slot's transaction counts when the
-/// query tallied them. A block without its slot is dropped.
+/// Appends a block, with its slot's transaction counts when the query tallied
+/// them. A block without its slot is dropped.
 pub(crate) fn push_block(
     builder: &mut ChunkBuilder,
     block: &simple::Block,
@@ -316,6 +316,21 @@ pub(crate) fn push_observed_block(
     );
     builder.set_optional_bytes(BLOCK_HASH_COLUMN, hash);
     builder.set_optional_u64(BLOCK_TIME_COLUMN, time);
+}
+
+/// Appends a slot read without a block: its hash is fetched, and there is none.
+pub(crate) fn push_skipped_slot(builder: &mut ChunkBuilder, slot: u64) {
+    builder.push_row(
+        make_key(slot, 0),
+        0,
+        SLOT_BIT | present_bit(SvmBlockField::Hash, true),
+    );
+}
+
+/// Whether the row is one `push_skipped_slot` appended.
+pub(crate) fn is_skipped_slot(row: &RowRef) -> bool {
+    row.fetched() & present_bit(SvmBlockField::Hash, true) != 0
+        && row.bytes_at(BLOCK_HASH_COLUMN).is_none()
 }
 
 pub(crate) fn block_timestamp(row: &RowRef) -> Option<i64> {

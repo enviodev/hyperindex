@@ -7,6 +7,8 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
+use crate::ecosystems::word_filter::ValueFilter;
+
 /// Position bits of a key: the block number sits above them. An EVM log index
 /// is a u32, and a block number fits the 32 bits left above it.
 pub(crate) const POSITION_BITS: u32 = 32;
@@ -649,6 +651,21 @@ impl<'a> RowRef<'a> {
 
     pub(crate) fn bytes_at(&self, column: usize) -> Option<&'a [u8]> {
         self.chunk.bytes_at(column, self.row)
+    }
+
+    /// Whether the cell holds a value and `filter` keeps it.
+    pub(crate) fn matches(&self, column: usize, filter: &ValueFilter) -> bool {
+        match &self.chunk.columns[column].values {
+            Values::U32(_) => self
+                .u32_at(column)
+                .is_some_and(|value| filter.matches_u64(u64::from(value))),
+            Values::U64(_) => self
+                .u64_at(column)
+                .is_some_and(|value| filter.matches_u64(value)),
+            Values::Fixed { .. } | Values::Var { .. } => self
+                .bytes_at(column)
+                .is_some_and(|bytes| filter.matches_bytes(bytes)),
+        }
     }
 }
 

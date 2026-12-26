@@ -15,6 +15,7 @@ external classNew: (Core.mockHyperSyncServerCtor, Null.t<int>, Null.t<int>) => t
 @send external setHeight: (t, int) => unit = "setHeight"
 @send external pushResponseJson: (t, string) => unit = "pushResponse"
 @send external serveChainJson: (t, string) => unit = "serveChain"
+@send external serveSvmBlocksJson: (t, string) => unit = "serveSvmBlocks"
 @send external takeQueriesJson: t => array<string> = "takeQueries"
 @send external takeUploadsJson: t => array<string> = "takeUploads"
 @send external close: t => unit = "close"
@@ -58,6 +59,12 @@ type chain = {
 /// server's height.
 let serveChain = (server, chain: chain) =>
   server->serveChainJson(chain->JSON.stringifyAny->Option.getOrThrow)
+
+/// Hold a Solana chain of `blocks`, rows keyed by its HyperSync's field names,
+/// and answer every query as if it asked for blocks alone. A slot up to the
+/// server's height without a row was skipped.
+let serveSvmBlocks = (server, blocks: array<JSON.t>) =>
+  server->serveSvmBlocksJson(blocks->JSON.stringifyAny->Option.getOrThrow)
 
 // A reply given at the HTTP level instead of as a page: the statuses the
 // client acts on itself (429 rate limited, 413 payload too large).
