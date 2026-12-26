@@ -740,8 +740,9 @@ type EventIdentity<
 type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainId = unknown> = {
   /**
    * Access the logger instance. The lines of a handler, those of `console` too, appear once its
-   * event is handled or fails the indexer, and those of a run Envio discards never do. Where the handler waits for
-   * longer than 5 seconds after the events before it are handled, its lines so far appear then.
+   * event is handled or fails the indexer, and those of a run Envio discards never do. Where the
+   * handler waits for longer than 5 seconds after the events before it are handled, its lines so far
+   * appear then.
    */
   readonly log: Logger;
   /** Call an Effect with the given input. */
