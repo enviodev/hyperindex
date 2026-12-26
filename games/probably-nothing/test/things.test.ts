@@ -25,12 +25,12 @@ test("a dropped toy comes to rest on the floor", () => {
   expect(object.position.toArray().map((value) => Number(value.toFixed(1)))).toEqual([1.5, 0.1, -6]);
 });
 
-test("the wagon pushes a toy off the track, and one that is 6 m behind is let go", () => {
+test("the wagon pushes a toy off the track, and one that is 20 m behind is let go", () => {
   const physics = new Physics({ floorY: 0, halfWidth: 2.5, limit: 12 });
   const [pushed, passed] = [toy(0.2, 0, -6), toy(1.6, 0, 1)];
   const loose = [physics.add(pushed, "box", 0.3), physics.add(passed, "box", 0.3)];
-  run(physics, 1.2, (time) => -6 * time);
-  expect({ aheadOfTheWagon: pushed.position.z < -7.2 - 1.9, held: loose.map((one) => physics.has(one)), passed: passed.visible }).toEqual({ aheadOfTheWagon: true, held: [true, false], passed: false });
+  run(physics, 4, (time) => -6 * time);
+  expect({ aheadOfTheWagon: pushed.position.z < -24 - 1.9, held: loose.map((one) => physics.has(one)), passed: passed.visible }).toEqual({ aheadOfTheWagon: true, held: [true, false], passed: false });
 });
 
 test("a thrown toy glides on every screen: no frame stands still, and none jumps", () => {
@@ -76,13 +76,13 @@ test("toys lie beside the track, never in a claimed hall, and no toy is wanted t
   expect({ halls: new Set(spots.map(({ hall }) => hall)).size > 30, claimed: spots.filter(({ hall }) => hall >= 10 && hall <= 12), offTrack: spots.every(({ x }) => Math.abs(x) > 0.9), farApart }).toEqual({ halls: true, claimed: [], offTrack: true, farApart: true });
 });
 
-test("on an upright phone GO, STOP, BACK and the whistle are in the picture at a stop, wherever the finger is", () => {
+test("on an upright phone the whistle is in the picture at a stop, wherever the finger is", () => {
   const eye = new THREE.PerspectiveCamera(78, 390 / 844, 0.03, 900);
   eye.position.set(0, 1.72, 0.55);
   const furthest = [-1, 0, 1].flatMap((aim) => {
     eye.rotation.set(-0.09, -aim * 0.42 * 0.12, 0, "YXZ");
     eye.updateMatrixWorld();
-    return Object.values(handlesAt(true)).map(([x, y, z]) => Math.abs(new THREE.Vector3(x, y, z).project(eye).x));
+    return Math.abs(new THREE.Vector3(...handlesAt(true).whistle).project(eye).x);
   });
   expect(furthest.filter((x) => x > 0.95)).toEqual([]);
 });

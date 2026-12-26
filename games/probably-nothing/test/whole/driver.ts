@@ -45,7 +45,7 @@ const SAVE_KEY = "probably-nothing-2";
 const NEEDS_MEMORY = 1200;
 /** Seconds of the game. */
 const PATIENCE = { until: 20, turnsHead: 8, reaches: 3, settles: 0.8 };
-const ON_THE_WAGON = ["go", "stop", "back", "whistle", "television"];
+const ON_THE_WAGON = ["whistle", "television"];
 /** Pixels from the middle of a thing that count as on it. */
 const ON_IT = 6;
 /** Said of a machine without a graphics card, or because a picture is being read back. No player gets to see these. */
@@ -284,6 +284,18 @@ export class WholeGame {
   private async thing(id: string): Promise<Thing | undefined> {
     return (await this.state()).things.find((thing) => thing.id === id);
   }
+  /** On the wagon a finger drags the picture round: so many widths of it to the right, or to the left if less than nothing. */
+  async swipe(widths: number): Promise<void> {
+    const { width, height } = this.size;
+    const [from, y] = [width * (0.5 - widths / 2), height * 0.4];
+    await this.down({ x: from, y });
+    for (let step = 1; step <= 6; step++) {
+      await this.move({ x: from + (widths * width * step) / 6, y }, true);
+      await this.step(1 / 30);
+    }
+    await this.up();
+    await this.step(0.6);
+  }
   /** Turns the head until a thing is in the picture, and gets the pointer onto it. Tells where it is. */
   async reachFor(id: string): Promise<Thing> {
     const { width, height } = this.size;
@@ -292,6 +304,11 @@ export class WholeGame {
     let hasTurned = false;
     // Halfway up an upright room is the television, and a finger on that leans in to it.
     const isOnFloor = this.hand === "touch" && (await this.state()).place === "room";
+    const isAboard = (await this.state()).place === "ride" && this.hand === "touch";
+    for (let swipes = 0; isAboard && !thing.isInPicture && swipes < 8; swipes++) {
+      await this.swipe(thing.side === "left" ? 0.3 : -0.3);
+      thing = (await this.thing(id)) ?? thing;
+    }
     for (let turned = 0; !thing.isInPicture; turned += 0.2) {
       if (turned >= PATIENCE.turnsHead) {
         // Something as big as a door is pressed on the part of it that can be seen. Whoever misses that gets stuck, and says so.

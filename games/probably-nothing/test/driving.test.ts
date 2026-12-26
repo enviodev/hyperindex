@@ -38,7 +38,7 @@ test("it sets off softly, pulls up by itself exactly where it is sent, on or bac
   };
   expect({ near: sent(0, -26), farOn: sent(0, -200), inAHurry: sent(0, -100, true), back: sent(-26, 0) }).toEqual({
     near: { ends: { z: -26, speed: 0 }, isSoft: true, quickest: CRUISE },
-    farOn: { ends: { z: -200, speed: 0 }, isSoft: true, quickest: 7 },
+    farOn: { ends: { z: -200, speed: 0 }, isSoft: true, quickest: 5.5 },
     inAHurry: { ends: { z: -100, speed: 0 }, isSoft: true, quickest: 10 },
     back: { ends: { z: 0, speed: 0 }, isSoft: true, quickest: CRUISE },
   });
@@ -57,7 +57,7 @@ test("every brake counts, and reaching for a thing is slower than any of them", 
     halvedTwice: settled({ brakes: [0.5, 0.5] }),
     stopped: settled({ brakes: [0.5, 0] }),
     reaching: settled({ isLingering: true }),
-  }).toEqual({ none: 7, halved: 3.5, halvedTwice: 1.75, stopped: 0, reaching: 1.5 });
+  }).toEqual({ none: 5.5, halved: 2.75, halvedTwice: 1.38, stopped: 0, reaching: 1.5 });
 });
 
 test("whoever hears about a thing on the way has it before them until the line is over, and in a hurry nothing holds them", () => {

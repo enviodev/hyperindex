@@ -2,9 +2,9 @@
 import { jobsFor } from "../../src/play/jobs/index.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { check } from "./check.ts";
-import type { Seen, WholeGame } from "./driver.ts";
+import type { Seen } from "./driver.ts";
 import { boardRide, goToHall, LOOKED_AT, onto, UNDRAWN } from "./look-around.ts";
-import { Fingers, handlesAway } from "./look-fingers.ts";
+import { Fingers } from "./look-fingers.ts";
 import { isCardOf, LOOK_LIMITS, wrongWithCard } from "./look-limits.ts";
 import type { Sign } from "./look-probe.ts";
 import { Player } from "./story.ts";
@@ -16,8 +16,6 @@ const LOOKS = [0.5, 0.03, 0.97];
 const SECOND_LOOK = { from: [1, 0.7, 0.4], seconds: 7 };
 /** Seconds that the view takes to come closer to what somebody points at. */
 const COMES_CLOSER = 3;
-/** Seconds: on a phone the view may turn from GO and STOP to a scene, but not for longer than the first, and has to be back so soon after the scene. */
-const TURNS_AWAY = { longest: 30, back: 1.5, every: 0.5 };
 /** Seconds that a quest may take, that the view takes after it to follow the pointer as far as before, and that somebody has at the end of the line. */
 const STANDS = { quest: 120, afterwards: 5, end: 60 };
 /** Words that are a pattern, as on a tape. */
@@ -31,23 +29,6 @@ const howWell = ({ largest, leans, outside, covered }: Sign, least: number): num
 
 /** How far the wagon has come, of so many halls. */
 const hallsGone = ({ wagon }: Seen, halls: number): number => (wagon ? halls - wagon.toGo / HALL_LENGTH : halls);
-/** Rolls on until GO and STOP are within reach again. Tells which of them don't come back with the end of the scene. */
-async function staysAway(game: WholeGame): Promise<ReturnType<typeof handlesAway>> {
-  const began = game.lastSecond;
-  let turnedUntil = began;
-  for (;;) {
-    const seen = await game.state();
-    const away = handlesAway(seen, game);
-    if (await game.page.evaluate(() => window.wholeLooks!.isGlancing())) turnedUntil = seen.second;
-    if (away.length === 0) {
-      game.log(`the handles are back in hall ${seen.hall}, ${seen.wagon!.toGo.toFixed(1)} m before the end, after ${(seen.second - began).toFixed(1)} s`);
-      return [];
-    }
-    if (seen.second - began > TURNS_AWAY.longest || seen.second - turnedUntil > TURNS_AWAY.back) return away;
-    await game.step(TURNS_AWAY.every);
-  }
-}
-
 for (const ride of LOOKED_AT) {
   check(`what is written can be read in the ride ${ride}`, async (game) => {
     const { width, height } = game.size;
@@ -77,29 +58,21 @@ for (const ride of LOOKED_AT) {
       await player.until(`the end of the quest "${id}"`, ({ wagon }) => wagon?.quest !== id, { seconds: STANDS.quest, meanwhile: readAndGoAlong });
       await player.stopShining();
       await game.step(STANDS.afterwards);
-      if (game.hand === "touch") for (const handle of await staysAway(game)) await game.found(`After the quest "${id}" the view stays turned to where the finger was, and the ${handle.id} is off the picture.`, handle);
       // Whoever has been at work turns the head less until the wagon is further on than that, so nobody goes back from there.
       await game.goTo(onto(ride).address);
       await boardRide(game);
     }
     const told = new Set<string>();
     const fingers = new Fingers(game);
-    /** Halls up to which it is known that the view comes back. */
-    let turnedBackIn = -1;
     for (const look of LOOKS) {
       const at = { x: width * look, y: height * 0.45 };
       if (game.hand === "mouse") await game.move(at);
-      else if (look !== 0.5) await game.down(at);
+      else await game.swipe(look === 0.5 ? 0 : look < 0.5 ? 0.35 : -0.7);
       for (let from = 0; from < halls; from += words.every) {
         await goToHall(game, from);
         const seen = await game.state();
         const { saying } = seen;
         for (const wrong of fingers.look(seen)) await game.found(wrong.words, wrong.at);
-        if (game.hand === "touch" && look === LOOKS[0] && from > turnedBackIn && handlesAway(seen, game).length > 0) {
-          for (const handle of await staysAway(game)) await game.found(`The ${handle.id} is off the picture, and doesn't come back with the end of the scene in hall ${Math.floor(from)}.`, handle);
-          turnedBackIn = hallsGone(await game.state(), halls);
-          await goToHall(game, from);
-        }
         const signs = await signsNow();
         remember(signs, from, look);
         const spokenIn = (signs: readonly Sign[]) => signs.find((sign) => !told.has(sign.text) && isCardOf(sign, saying?.text ?? ""));
@@ -113,7 +86,6 @@ for (const ride of LOOKED_AT) {
         told.add(card.text);
         await game.found(`The card with "${card.text}" ${wrong.join(", and ")}.`, card.spot);
       }
-      if (game.hand === "touch" && look !== 0.5) await game.up();
     }
     const isUnread = (sign: Sign) => sign.outside > 0 || sign.covered > words.covered || sign.largest * sign.leans < least;
     /** Whoever can't read it from where the wagon stands rests the mouse on it, or taps it. */

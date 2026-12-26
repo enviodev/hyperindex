@@ -93,8 +93,6 @@ const LOOK: Record<Quality, Settings> = {
   medium: { shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 22 }, alwaysSoft: true, bloom: "wide" },
   high: { shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 32 }, alwaysSoft: true, bloom: "wide" },
 };
-/** A finger is only on the glass to press something, so what it was on last says nothing about what the eye is on. */
-const hasFinger = matchMedia("(pointer: coarse)").matches;
 
 /** Something huge has come down: how far the view goes with it, in metres and radians, and the seconds until it is as low as it gets. */
 const DIP = { down: 0.04, nod: 0.0085, lowest: 0.12 };
@@ -133,8 +131,10 @@ export class Gfx {
   private fadeRate = 2;
   /** Off for whoever wants everything sharp. */
   hasSoftBackground = true;
+  /** A finger is only on the glass to press something, so what it was on last says nothing about what the eye is on. */
+  private readonly hasFinger = matchMedia("(pointer: coarse)").matches;
   /** A phone gets warm, and slow with it. */
-  quality: Quality = hasFinger ? "medium" : "high";
+  quality: Quality = this.hasFinger ? "medium" : "high";
   private keepingUp = new KeepingUp();
   private autoQuality = true;
   /** Told when the graphics card has been taken away, with everything on it. */
@@ -175,7 +175,7 @@ export class Gfx {
     this.glow?.dispose();
     this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
     this.blur = new Focus(look.focus);
-    this.gaze.softAtRest = look.alwaysSoft && !hasFinger;
+    this.gaze.softAtRest = look.alwaysSoft && !this.hasFinger;
     this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.6, 0.9) : null;
     this.glow = look.bloom === "cheap" ? new Glow(0.9) : null;
     this.lens.uniforms["uGlow"]!.value = this.glow ? 0.16 : 0;

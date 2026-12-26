@@ -61,6 +61,7 @@ import type { People } from "./rooms/people.ts";
 import { loadPeople, loadSights, sightHalls, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
+import { beside, Head, type Looking, Steering } from "./steering.ts";
 import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
 import { Storyteller } from "./storyteller.ts";
@@ -157,8 +158,16 @@ const STARTS_AT = 3;
 const DRAINS = { usual: 0.0027, fast: 0.0077 };
 /** Metres that the wagon rolls for each pixel of the mouse wheel. */
 const METRES_A_PIXEL = 0.004;
-/** Seconds of standing with nothing said and nothing to do until GO breathes. */
-const GO_BREATHES_AFTER = 1.5;
+/** Shares of half the picture that a pointer moves before the wagon goes by the eyes again, and not by the keys. */
+const EYES_AGAIN = 0.15;
+/** Seconds after which a finger is there to hold everything still, and not just to tap. */
+const HOLDS_STILL = 0.2;
+/** Radians from which the line behind the wagon comes into the picture. */
+const LOOKS_ROUND = 0.9;
+/** Radians. Whoever has turned the head this far doesn't want it led anywhere. */
+const TURNED = 0.12;
+/** Metres to the furthest thing that the wagon goes up to. */
+const COMES_FROM = 16;
 /** Whoever drives by key and comes to a job may still be pressing it. */
 const KEY_IGNORED = 3;
 
@@ -202,6 +211,16 @@ export class Ride implements Place {
   private aimedAt: { thing: THREE.Vector3 | null; gap: Gap | null } = { thing: null, gap: null };
   private readonly ray = new THREE.Raycaster();
   private readonly look = { yaw: 0, pitch: 0 };
+  /** How far the driver has turned round. */
+  private readonly head = new Head();
+  private readonly steering = new Steering();
+  /** Where the pointer was when a key or the mouse wheel took over from the eyes. Null: the wagon goes where they look. */
+  private keysFrom: { x: number; y: number } | null = null;
+  /** Seconds that a finger has been on the glass. */
+  private touchedFor = 0;
+  private pointsAtWagon = false;
+  /** Radians that the head is turned towards the pointer, on top of that. */
+  private turnedBy = 0;
   /** Decides what is said on the way. */
   readonly told: ToldWhenSeen;
   /** Where something was last said. */
@@ -226,12 +245,10 @@ export class Ride implements Place {
   charge = 1;
   /** What the driver has said: where to, and how. */
   private readonly driver = new Driver(STARTS_AT);
-  /** Seconds in which nobody has spoken and the wagon has stood. */
-  private quietFor = 0;
   isPaused = false;
   /** 0 to 1: how far the driver can turn to look round. Out in the open, a lot further. */
   headroom = 0;
-  /** What GO does once the line has ended. */
+  /** What going on means once the line has ended. */
   onLever: (() => void) | null = null;
   /** What a job does with the whistle, besides the noise. */
   onWhistle: (() => void) | null = null;
@@ -274,7 +291,7 @@ export class Ride implements Place {
   private readonly props: THREE.Object3D[];
   /** Of those, what shuts off the end of the line. */
   private readonly endOfLine: readonly THREE.Object3D[];
-  /** The levers and everything else on the wagon that can be used, by its id. */
+  /** Everything on the wagon that can be used, by its id. */
   private readonly controls: Record<string, Grip>;
   private readonly shelves: Shelves;
   private readonly aboard: Aboard;
@@ -322,7 +339,7 @@ export class Ride implements Place {
     if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
       Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look)),
-      Cart.load(services.gfx.shadowSize, services.input.usesTouch),
+      Cart.load(services.gfx.shadowSize),
       loadSetPiece(look),
       trip?.ending ?? loadEnding(look, { found: services.save.data.cards }),
       Daylight.load(services.gfx, sun),
@@ -442,7 +459,7 @@ export class Ride implements Place {
     cart.wagon.narrow = this.isNarrow;
     cart.wagon.hasKeyCard = this.teaches || (look === "genesis" && !services.save.data.completed.includes("genesis"));
     if (look !== "genesis") duck.sit();
-    const controls = cart.wagon.controls({ onGo: () => this.go(), onStop: () => this.stop(), onBack: () => this.goBack(), onWhistle: () => this.blowWhistle(), onPoke: () => (talk.busy ? talk.skip() : this.storyteller.poke()), onTelevision: () => this.pause() });
+    const controls = cart.wagon.controls({ onWhistle: () => this.blowWhistle(), onPoke: () => (talk.busy ? talk.skip() : this.storyteller.poke()), onTelevision: () => this.pause() });
     for (const grip of controls) hands.add(grip);
     this.controls = Object.fromEntries(controls.map((grip) => [grip.id, grip]));
     hands.readables = () => this.readables();
@@ -643,7 +660,8 @@ export class Ride implements Place {
     // What is outside is too far for the lamp, and all there is to see of its light is the rim of the hole.
     if (isHole) along = Math.min(along, toWall);
     const at = line.toLine(ray.at(along, new THREE.Vector3()), this.z - along);
-    if (Math.abs(at.x) < WAGON.side && at.z > this.camera.position.z - WAGON.front) along = toWall;
+    this.pointsAtWagon = Math.abs(at.x) < WAGON.side && Math.abs(at.z - this.camera.position.z) < WAGON.front;
+    if (this.pointsAtWagon) along = toWall;
     // Where one thing ends and the next is further away, the light goes over in a moment and doesn't jump.
     this.lampReaches = 1 / approach(1 / this.lampReaches, 1 / along, LAMP_TURNS, dt);
     line.toLine(ray.at(this.lampReaches, at), this.z - this.lampReaches, this.aimPoint);
@@ -822,6 +840,8 @@ export class Ride implements Place {
     // Whatever is held up, asked or told at the end has the keys to itself.
     input.drives = !this.isPaused && !this.isStuck && !this.isHolding;
     if (this.isPaused) return;
+    if (input.justPressed("go") || input.justPressed("back") || input.wheel !== 0) this.keysFrom = { ...input.finger };
+    else if (this.keysFrom && Math.hypot(input.finger.x - this.keysFrom.x, input.finger.y - this.keysFrom.y) > EYES_AGAIN) this.keysFrom = null;
     if (input.justPressed("go")) this.go(true);
     if (input.justPressed("back")) {
       if (speed > 0) this.stop();
@@ -830,29 +850,42 @@ export class Ride implements Place {
     if (hands.claimed && input.drives && !this.isStanding) driver.reach(this.way);
     if (input.wheel !== 0 && input.drives && !hands.held && (speed === 0 || driver.isRolled)) driver.roll(input.wheel * METRES_A_PIXEL, this.way);
   }
-  /** A lever that does nothing at the moment can't be pressed, and its sign is dark. GO breathes when there is nothing else to do. */
-  private showLevers(dt: number): void {
-    const { controls, driver, hands, services: { talk } } = this;
-    // Whatever is held up has the hands to itself, too.
-    const isFree = !this.isStuck && !this.isHolding;
-    const works = {
-      go: this.arrived ? this.onLever !== null : isFree,
-      stop: this.speed !== 0 || driver.goesTo !== null,
-      back: isFree && driver.canGoBack(this.z),
-    };
-    for (const id of ["go", "stop", "back"] as const) {
-      controls[id]!.enabled = works[id];
-      this.cart.wagon.lightSign(id, works[id]);
-    }
-    this.quietFor = works.stop || talk.busy || this.isStanding ? 0 : this.quietFor + dt;
-    const [breathing] = hands.breathing;
-    if (breathing && breathing !== controls["go"]) return;
-    hands.breathing = works.go && !this.arrived && this.quietFor > GO_BREATHES_AFTER ? [controls["go"]!] : [];
+  /** Radians from the middle of the picture to its side, and to its top. */
+  private get halfView(): { x: number; y: number } {
+    const { fov, aspect } = this.camera;
+    const up = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    return { x: Math.atan(up * aspect), y: Math.atan(up) };
+  }
+  /** What the driver looks at by themselves, whatever the view is led to. */
+  private get looking(): Looking {
+    const { head, hands, aimedAt, z, services: { input } } = this;
+    const across = input.byTouch ? 0 : Math.atan(input.finger.x * Math.tan(this.halfView.x));
+    const angle = Math.abs(Math.atan2(Math.sin(head.yaw + this.turnedBy - across), Math.cos(head.yaw + this.turnedBy - across)));
+    const at = hands.leaningTo?.at ?? (input.byTouch ? null : (hands.readableUnderPointer?.at ?? aimedAt.thing));
+    const thing = at && Math.abs(z - at.z) < COMES_FROM ? at : null;
+    const isAtRest = input.byTouch ? this.touchedFor > HOLDS_STILL : this.pointsAtWagon || !input.isHere;
+    return { angle, thing, isAtRest: isAtRest || hands.held !== null };
+  }
+  /** On, back or up to a thing: the wagon goes where the driver looks. */
+  private steer(dt: number): void {
+    const { driver, hands, services: { input, talk } } = this;
+    this.touchedFor = input.byTouch && input.held.has("press") ? this.touchedFor + dt : 0;
+    if (this.isPaused || this.isStuck || this.isHolding || this.isStanding || this.keysFrom || hands.claimed) return;
+    const { leaningTo } = hands;
+    // Whoever has pressed a thing means it, wherever it is.
+    if (leaningTo) return leaningTo.isOutside ? this.stop() : driver.goTo(beside(leaningTo.at), this.way);
+    const wish = this.steering.update(dt, this.looking, { isAtStop: this.standsAt !== null || this.z > STARTS_AT - 0.1, isTold: talk.busy });
+    if (wish.to === "stand") this.stop();
+    else if (wish.to === "thing") driver.goTo(wish.z, this.way);
+    else if (wish.to === "back") {
+      if (driver.canGoBack(this.z) && (driver.goesTo === null || driver.goesTo < this.z)) driver.back(this.way);
+    } else if (wish.to === "on" && (driver.goesTo === null || driver.goesTo > this.z)) driver.go(this.way);
   }
 
   private drive(dt: number): void {
     const { input, audio, talk } = this.services;
     this.useKeys();
+    this.steer(dt);
     const isFlat = this.charge < 0.03;
     const { isPaused, isStanding } = this;
     const barrier = Math.max(this.end, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
@@ -922,12 +955,17 @@ export class Ride implements Place {
     const still = gfx.reducedMotion ? 0.4 : 1;
     // What is to be pressed stays where it is while the hand goes there.
     const follows = this.isHolding ? 0.12 : 1;
-    let yaw = -turnsFor(input.finger.x) * follows * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
-    let pitch = turnsFor(input.finger.y) * follows * 0.2 - 0.09;
+    const { hands, headroom } = this;
+    const isLed = this.isStuck || this.isHolding || this.isStanding || this.isPaused || headroom > 0;
+    // A finger that has nothing in it drags the picture round. Otherwise it is where the driver looks, as a mouse is.
+    const isDragging = input.byTouch && !isLed && input.held.has("press") && !hands.held && !hands.claimed && !hands.leaningTo;
+    this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed });
+    this.turnedBy = input.byTouch && !isLed && !hands.held ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
+    let yaw = this.head.yaw + this.turnedBy;
+    let pitch = this.head.pitch + (input.byTouch && !isLed && !hands.held ? 0 : turnsFor(input.finger.y) * follows * 0.2) - 0.09;
     const { leaningTo } = this.hands;
-    // Held upright, whoever looks at a scene on the left has GO beside the picture. As soon as it is time for that, it is there.
-    const isTimeToGo = this.hands.breathing[0] === this.controls["go"];
-    const lookAt = leaningTo?.at ?? (isTimeToGo ? null : this.glanceAt);
+    // The view is only led as long as nobody turns it.
+    const lookAt = leaningTo?.at ?? (isDragging || (input.byTouch && Math.abs(this.head.yaw) > TURNED) ? null : this.glanceAt);
     if (lookAt) {
       const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
@@ -937,7 +975,8 @@ export class Ride implements Place {
     const isCut = gfx.reducedMotion && this.wasLeaning !== (leaningTo !== null);
     this.wasLeaning = leaningTo !== null;
     const rate = isCut ? 1000 : leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
-    this.look.yaw = approach(this.look.yaw, yaw, rate, dt);
+    // The short way round.
+    this.look.yaw = approach(this.look.yaw, this.look.yaw + Math.atan2(Math.sin(yaw - this.look.yaw), Math.cos(yaw - this.look.yaw)), isDragging ? 30 : rate, dt);
     this.look.pitch = approach(this.look.pitch, pitch, rate, dt);
     const { eye, body } = this.cart;
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + this.z);
@@ -1014,7 +1053,7 @@ export class Ride implements Place {
       this.cart.update(dt, this.z, this.speed, this.aimPoint);
     } else this.play(dt);
     this.moveStoryteller(dt);
-    this.tunnel.update(dt, this.z);
+    this.tunnel.update(dt, this.z, Math.abs(this.head.yaw) > LOOKS_ROUND);
     this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
     this.splashes.update(dt, this.daylight, this.services.gfx.camera.position);
@@ -1035,7 +1074,6 @@ export class Ride implements Place {
     this.aboard.duck.update(dt);
     // At a job he stands right behind what there is to do.
     this.controls["gm9"]!.enabled = talk.busy || !this.isStanding;
-    this.showLevers(dt);
     if (!this.isHolding) this.hands.update(dt);
     this.quests.update(dt);
     for (const temptation of this.temptations) temptation.update(dt);

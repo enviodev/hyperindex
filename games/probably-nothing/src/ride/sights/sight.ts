@@ -30,7 +30,7 @@ export interface Spot {
 /** How high the middle of a scene is, in metres, if it doesn't say. */
 const LOOKED_AT = 1.2;
 const IN_SIGHT = 40;
-const BEHIND = 3;
+const BEHIND = 26;
 const HEARD_WITHIN = 11;
 /** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless the player aims. From so many metres before it to so many, and this share of the way to its middle. */
 const GLANCES = { from: 11, to: 3, share: 0.75 };

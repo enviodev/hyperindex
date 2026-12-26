@@ -11,7 +11,7 @@ import { board, PAINT, put, scrap, scrapWithPictures, turned, Workbench } from "
 import type { Ride } from "./ride.ts";
 
 const IN_SIGHT = 45;
-const BEHIND = 4;
+const BEHIND = 26;
 /** Metres ahead at which it can be taken, and from which the wagon goes a little slower. */
 const REACH = { most: 9, least: 0.4 };
 const SLOWS_WITHIN = 8;

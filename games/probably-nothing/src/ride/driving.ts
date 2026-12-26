@@ -4,14 +4,14 @@ import { line } from "../world/line.ts";
 /** Metres a second: calm enough to look round on the way. */
 export const CRUISE = 4;
 /** What it works up to where there is nothing ahead for a long while, and from how many metres. */
-const LONG_WAY = { speed: 7, from: 25, to: 55 };
-/** For whoever says GO while it rolls. */
+const LONG_WAY = { speed: 5.5, from: 25, to: 55 };
+/** For whoever presses the key again while it rolls. */
 const FAST = 10;
 /** Metres a second at most while the driver reaches for something beside the line, or hears about something that is still ahead. */
 const LINGERING = 1.5;
 /** What is spoken of is so many metres ahead when the last word is said: any nearer, and it is beside the picture. The wagon never quite stops for it. */
 const TOLD = { ahead: 2, slowest: 0.3 };
-/** Metres a second, for each second. Pulling up for a stop is planned from far enough away, and `stops` is for whoever says STOP. */
+/** Metres a second, for each second. Pulling up for a stop is planned from far enough away, and `stops` is for whoever looks aside. */
 const CHANGES = { starts: 1.1, startsFast: 3, pullsUp: 1, pullsUpFast: 2.6, slows: 3, stops: 6 };
 /** So that the last centimetres don't take for ever. */
 const ROLLS_OUT = 0.15;
@@ -21,7 +21,7 @@ const MOST_TURN = (21 * Math.PI) / 180;
 const LOOKS_AHEAD = 20;
 /** Metres. A stop that is nearer than this is the one that the wagon stands at. */
 export const STANDS_AT = 1;
-/** Metres a second from which GO or BACK is said again and not just pressed twice. */
+/** Metres a second from which a key is pressed again and not just twice. */
 const UNDER_WAY = 0.8;
 /** Metres that the mouse wheel can turn ahead of the wagon. */
 const ROLLS_AHEAD = 3;
@@ -76,7 +76,7 @@ export interface Way extends Driving {
   end: number;
 }
 
-/** What GO, STOP, BACK and the mouse wheel mean. It never sends the wagon anywhere by itself. */
+/** What the eyes, the keys and the mouse wheel mean. It never sends the wagon anywhere by itself. */
 export class Driver {
   /** Null: it stands, or is told to. */
   goesTo: number | null = null;
@@ -101,6 +101,11 @@ export class Driver {
   /** Somebody takes hold of a thing that is too far away to lift: on to the next place, unless it is going somewhere already. */
   reach({ z, stops, end }: Way): void {
     this.goesTo ??= nextStop(stops, z) ?? end;
+  }
+  /** Up to a place that somebody looks at, on or back. */
+  goTo(z: number, { end }: Way): void {
+    this.isFast = this.isRolled = false;
+    this.goesTo = clamp(z, end, this.start);
   }
   stop(): void {
     this.goesTo = null;

@@ -52,6 +52,8 @@ export interface WagonState {
   /** Metres to the end of the line. */
   toGo: number;
   isFast: boolean;
+  /** Degrees that the driver has turned round: left is more than nothing. */
+  turned: number;
   /** The stop of src/ride/stops.ts that it stands at. */
   standsAt: string | null;
   /** Somebody looks at the settings. */
@@ -341,6 +343,7 @@ export function openProbe(game: unknown, services: Services): void {
     speed: Math.round(ride.speed * 100) / 100,
     toGo: Math.round(ride.remaining * 10) / 10,
     isFast: ride.fast,
+    turned: Math.round(THREE.MathUtils.radToDeg((ride as unknown as { head: { yaw: number } }).head.yaw)),
     standsAt: ride.standsAt?.id ?? null,
     isPaused: ride.isPaused,
     quest: ride.quests.current?.job.id ?? null,

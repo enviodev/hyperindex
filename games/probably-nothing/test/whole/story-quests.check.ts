@@ -38,17 +38,9 @@ for (const { id, ride, hall } of QUESTS) {
   }, { save: savedAtHall(ride, hall), drawOneOf: 60 });
 }
 
-check("a quest left alone with GO", async (game) => {
-  const { player } = await atQuest(game, "dao-bell");
-  await player.look(3);
-  await game.press("go");
-  const left = await player.until("the wagon going on", ({ wagon }) => wagon?.quest === null && wagon.speed > 1, { seconds: 15 });
-  expect(left.saved.byHand).toEqual([]);
-}, { save: savedAtHall(BELL_RIDE, BELL_HALL), drawOneOf: 60 });
-
-check("a quest that nobody touches is done for them, and the wagon stands until they say GO", async (game) => {
+check("a quest that nobody touches is done for them, and the wagon goes on", async (game) => {
   const { player } = await atQuest(game, "dao-bell");
   const done = await player.until("the end of the quest", ({ wagon }) => wagon?.quest === null, { seconds: LONGEST_HELP });
-  const later = await player.look(20);
-  expect({ byHand: done.saved.byHand, rolled: done.wagon!.toGo - later.wagon!.toGo }).toEqual({ byHand: [], rolled: 0 });
+  await player.rideUntil("the wagon going on", ({ wagon }) => (wagon?.speed ?? 0) > 1, 25);
+  expect(done.saved.byHand).toEqual([]);
 }, { save: savedAtHall(BELL_RIDE, BELL_HALL), drawOneOf: 60 });

@@ -274,6 +274,7 @@ export class Player {
     const [plate] = wagon.toLight;
     if (plate && isAtPlate(wagon)) return this.shine(plate);
     await this.stopShining();
+    await this.goOn(seen);
   };
   /** To the end of the line, whatever it takes. */
   async rideToTheEnd(): Promise<Seen> {
@@ -283,14 +284,15 @@ export class Player {
     this.game.log(`The longest that nothing was lit and nobody spoke while the wagon rolled: ${roundTo(this.longestRollInSilence)} s`);
     return end;
   }
-  /** Sends the wagon on whenever it stands and GO breathes. */
-  readonly goOn = async ({ things }: Seen): Promise<void> => {
-    if (!things.some(({ id, isLit }) => id === "go" && isLit)) return;
-    await this.game.press("go");
-    // The handle has to come down first.
-    await this.game.step(0.6);
+  /** Looks ahead, and that is where the wagon goes. */
+  readonly goOn = async ({ wagon }: Seen): Promise<void> => {
+    const { game } = this;
+    if (!wagon || wagon.isPaused || wagon.quest) return;
+    if (game.hand === "mouse") {
+      if (wagon.speed < 0.5) await game.move({ x: game.size.width / 2, y: game.size.height * 0.42 });
+    } else if (Math.abs(wagon.turned) > 15) await game.swipe(Math.max(-0.5, Math.min(0.5, -wagon.turned / 110)));
   };
-  /** Along the line, without touching anything but GO, to the first moment that something is so. */
+  /** Along the line, without touching anything, to the first moment that something is so. */
   async rideUntil(what: string, isSo: (seen: Seen) => boolean, seconds = 90): Promise<Seen> {
     return this.until(what, isSo, { seconds, meanwhile: this.goOn });
   }

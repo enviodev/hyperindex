@@ -21,9 +21,10 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | Press on a thing | One click or tap is enough for a handle, a button and most toys. Dragging works too. What moves the story on has a light round it |
 | Rest on something to read | The view comes closer by itself, and goes back when you look away |
 | Click or tap it | It stays close until the next click |
-| GO, or W, Up or Space | On to the next thing worth seeing, where the wagon stops by itself. Again on the way: faster |
-| STOP, or S or Down | Stands still, wherever that is |
-| BACK, or S or Down once it stands | Back to the thing before |
+| Look ahead | The wagon rolls on. At something worth seeing it stops by itself, and goes on a little after all has been said |
+| Look at a thing | It rolls up to that and stands, for as long as you look. It also stands while the mouse is on the wagon, or a finger is on the glass |
+| Look round | All the way, with the mouse at the edge of the picture, or a finger that drags it. The wagon rolls back while you look back |
+| W, Up or Space, and S or Down | On to the next thing, again for faster, and stand still or go back. Moving the mouse gives the wagon back to your eyes |
 | Mouse wheel | Rolls the wagon a little on or back |
 | The television on the wagon, or Esc or P | The settings |
 | Enter | Skip a line. While the light is on a thing: press it |
@@ -31,7 +32,7 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | E or Shift | Takes or presses what the light is on |
 | Tab | From button to button, on the first screen and on cards |
 
-The wagon stands until you send it, for as long as you like. What is done stays done when you go back.
+What is done stays done when you go back.
 
 Progress is kept in your browser. What anybody says comes up on a card, a little at a time; press it to go on. The settings are on the first screen, on the computer in the room (Esc opens them there), and on the wagon's television: sounds, voices, picture, less movement, blur far things, subtitles. If your system asks for less motion, nothing sways or flickers until you say otherwise.
 
@@ -140,7 +141,7 @@ Every ride has one job, at a toy for a two-year-old. It is understood from its s
 | locks | Latch board | With nobody in charge, you ask everybody |
 | morning | The square hole, once more | The next box is empty until somebody does something |
 
-- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it. The wagon waits for GO, before and after.
+- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it. The wagon waits until it is done.
 - A job is a file in `src/play/jobs`, and nearly all of them are one machine on a tray (`tray-job.ts`). The machines are in `src/play/machines`. Each has `open`, `next`, `finish` and mostly `applaud`, and draws nothing that isn't in the project's own shapes. Only people and animals have faces.
 - Wrong goes are part of it. The round block really is tried in the square hole, and the peg people watch (`jury.ts`). Nothing that somebody does ends it or takes anything away.
 - Every word is in `src/story/job-lines.ts`. `why` is said first: who wants what, and why, in at most 18 words. Then `what` is on the slip, in at most 12. What it meant about the real event is `so` in `src/story/pages.ts`, and `found` is the same in six words: it is held up with applause and stands on the shelf in the room, under WAS IT NOTHING? peg, halt and weekend have no `evidence` number and `isQuiet`, so nobody claps: people lost money there.
@@ -153,7 +154,7 @@ GM-9 stands to the right of the television and says what there is to say. `src/w
 `src/ride/told-when-seen.ts` is the one place that decides whether he speaks on the way:
 
 - An entry without `about` says where one is as a hall begins.
-- `about: "scene"`, or a place in the hall, belongs to a stop of the wagon (`src/ride/stops.ts` makes one for each, `seenFrom` of a scene says from how far, and `src/ride/driving.ts` goes from one to the next). It is said once the wagon stands there, and again to somebody who goes away and comes back.
+- `about: "scene"`, or a place in the hall, belongs to a stop of the wagon (`src/ride/stops.ts` makes one for each, `seenFrom` of a scene says from how far, `src/ride/driving.ts` goes from one to the next, and `src/ride/steering.ts` tells from where somebody looks whether it should). It is said once the wagon stands there, and again to somebody who goes away and comes back.
 - An entry about a kind of thing, and everything in `ANYWHERE` in `src/ride/ride.ts`, is a remark: only said to somebody who looks straight at that thing for half a second (`src/ride/looked-at.ts`), not when they rush by, six quiet seconds after the last remark and one after anything else. The wagon then goes so slowly that the thing is still ahead at the last word (`tellsOf` in `src/ride/driving.ts`).
 - A remark comes once in a ride, and not again for ten minutes of riding. Nothing waits in a queue. Two entries about the same thing take turns.
 - `"lamp"` is for what the wagon waits for. `test/talk.test.ts` lists every other file that may make somebody speak.
@@ -195,7 +196,7 @@ Toys lie about, one a ride at most and a few in the room. Each is a nod to somet
 
 - `src/toys/toys.ts` and `masks.ts` have every word, and `isOn: false` takes one out of everything. `where.ts` says where each is. The first screen reads that file to know where a link leads, so no words go into it.
 - `src/ride/lying-toys.ts` puts the toy into its hall, `src/cabin/forgotten-toys.ts` those of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
-- In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first. The board swings away by a press or after a few seconds, and GO goes on. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
+- In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first. The board swings away by a press or after a few seconds, and the wagon goes on. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
 - `src/toys/play-with.ts` is a toy in the hand, from being taken until it is gone. While `isBusy` or `isHeld` is true, the place leaves its own hands alone.
 - `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?card=sock` shows its card.
 

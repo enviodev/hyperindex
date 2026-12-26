@@ -75,7 +75,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   genesis: {
     ...NOTHING,
     ride: [
-      { hall: 0, lines: [["gm9", "2010. Somebody makes new money, with no bank and no boss."]] },
+      { hall: 0, lines: [["gm9", "2010. Somebody makes new money, with no bank and no boss."], ["gm9", "Look ahead, and we go. Look at something, and we stop."]] },
       { hall: 3, about: "scene", lines: [["gm9", "Ten thousand of the new coins buy two pizzas."], ["gm9", "It's the first thing we know of that they ever bought. Naturally, it's pizza."]] },
       { hall: 5, about: "scene", lines: [["gm9", "People make the coins on their computers at home. They get hot enough to fry an egg."]] },
       { hall: 7, about: "lamp", lines: [["gm9", "August 2015. This is a blockchain."], ["gm9", "It's a notebook. Everybody can read it, and nobody can rub anything out."], LAMP_LESSON] },

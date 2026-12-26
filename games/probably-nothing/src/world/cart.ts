@@ -39,8 +39,8 @@ export class Cart {
   /** Radians the wagon leans over when a wheel is missing: down at the front, and to the left. */
   readonly tip = { forward: 0, left: 0 };
 
-  static async load(shadowSize: number, usesTouch: boolean): Promise<Cart> {
-    return new Cart(shadowSize, await Wagon.load(usesTouch));
+  static async load(shadowSize: number): Promise<Cart> {
+    return new Cart(shadowSize, await Wagon.load());
   }
 
   private constructor(shadowSize: number, wagon: Wagon) {

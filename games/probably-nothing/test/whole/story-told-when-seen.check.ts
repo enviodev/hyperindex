@@ -23,8 +23,6 @@ for (const ride of LOOKED_AT) {
       const before = (await game.state()).said.length;
       let isSaid = false;
       for (let waited = 0; waited < WAITS && !isSaid; waited += 0.5) {
-        const { wagon, things, saying } = await game.state();
-        if (wagon!.speed === 0 && !saying && things.some(({ id, isLit }) => id === "go" && isLit)) await game.press("go");
         await game.step(0.5);
         isSaid = (await game.state()).said.slice(before).some(({ text }) => isHeard(text));
       }

@@ -31,6 +31,8 @@ export class Input {
   readonly finger = { x: 0, y: 0 };
   /** Whether that was a finger. It isn't anywhere between two touches. */
   byTouch = false;
+  /** The mouse is on the picture, and not on its way to something else. */
+  isHere = true;
   /** The press ended because something got in the way, not because anybody let go. */
   wasInterrupted = false;
   /** Takes every key while something is being typed on. */
@@ -86,6 +88,7 @@ export class Input {
     canvas.addEventListener("pointermove", (event) => {
       if (event.isPrimary) this.point(event);
     });
+    canvas.addEventListener("pointerleave", (event) => (this.isHere = event.pointerType === "touch"));
     canvas.addEventListener("pointerup", (event) => {
       if (event.isPrimary && event.button === 0) this.release("press");
     });
@@ -102,6 +105,7 @@ export class Input {
   private point(event: PointerEvent): void {
     const bounds = this.canvas.getBoundingClientRect();
     this.byTouch = event.pointerType === "touch";
+    this.isHere = true;
     this.finger.x = clamp(((event.clientX - bounds.left) / bounds.width) * 2 - 1, -1, 1);
     this.finger.y = clamp(1 - ((event.clientY - bounds.top) / bounds.height) * 2, -1, 1);
     this.aim.x = this.finger.x;
@@ -110,6 +114,7 @@ export class Input {
     this.aim.y = clamp(this.finger.y + lift, -1, 1);
   }
   private pointTo(x: number, y: number): void {
+    this.isHere = true;
     this.finger.x = this.aim.x = clamp(x, -1, 1);
     this.finger.y = this.aim.y = clamp(y, -1, 1);
   }

@@ -25,8 +25,7 @@ for (const ride of LOOKED_AT) {
       // A lamp that goes past isn't one that flickers. A room is ridden through, for it changes as one goes.
       const isRidden = rooms.includes(hall);
       await game.page.evaluate((isHeld) => window.wholeLooks!.hold(isHeld), !isRidden);
-      if (isRidden) await game.press("go");
-      else await game.step(STOPS_IN);
+      if (!isRidden) await game.step(STOPS_IN);
       const seen: number[][] = [];
       for (let at = 0; at < (isRidden ? WATCHES.room : WATCHES.other); at += WATCHES.every) {
         await game.step(WATCHES.every);

@@ -30,8 +30,7 @@ check("on a slow phone somebody gets hold of what is under the finger, on the wa
   await player.start();
   // At a quest the head hardly turns.
   await player.rideUntil("the wagon rolling along", ({ wagon }) => wagon?.quest === null && wagon.speed > 1);
-  // On that side of STOP is BACK.
-  for (const id of ["whistle", "go", "back"]) await getsHoldOf(game, id);
+  for (const id of ["whistle", "television"]) await getsHoldOf(game, id);
 }, { address: "?ride=genesis&hall=3", hands: ["touch"], pictureSeconds: SLOW_PHONE, drawOneOf: 60 });
 
 check("on a slow phone somebody gets hold of what is under the finger, in the room", async (game) => {

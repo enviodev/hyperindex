@@ -83,7 +83,8 @@ interface Pinned {
 }
 
 const AHEAD = 7;
-const BEHIND = 2;
+/** While somebody looks back it is as far that way. */
+const BEHIND = { usual: 2, lookingBack: 7 };
 /** Halls ahead, and one behind, that are near enough for the lamp's shadows to be seen. */
 const IN_LAMPLIGHT = 2;
 /** Metres. The card and the entrance are both turned a little, and what is written at one end of it mustn't end up in the wood. */
@@ -126,6 +127,8 @@ export class Tunnel {
   private readonly dates: Cards<Hall>;
   private readonly stringColor = new THREE.Color(0, 0, 0);
   private first = -99;
+  /** Halls that are kept behind the wagon. */
+  private behind = BEHIND.usual;
   private changed = true;
   private disposed = false;
   /** What the pictures in the frames are drawn on, made for this line alone. */
@@ -345,9 +348,12 @@ export class Tunnel {
     this.changed = true;
   }
 
-  update(dt: number, z: number): void {
+  update(dt: number, z: number, isLookingBack = false): void {
     this.time += dt;
-    const first = Math.floor(-z / HALL_LENGTH) - BEHIND;
+    const behind = isLookingBack ? BEHIND.lookingBack : BEHIND.usual;
+    this.changed ||= behind !== this.behind;
+    this.behind = behind;
+    const first = Math.floor(-z / HALL_LENGTH) - behind;
     for (const hall of this.halls) {
       hall.since += dt;
       hall.paint.update(dt);
@@ -362,7 +368,7 @@ export class Tunnel {
   }
 
   private get visible(): Hall[] {
-    return this.halls.slice(Math.max(0, this.first), Math.max(0, this.first + BEHIND + AHEAD + 1));
+    return this.halls.slice(Math.max(0, this.first), Math.max(0, this.first + this.behind + AHEAD + 1));
   }
 
   /** Puts everything where it belongs. Runs when a hall comes into sight. */
@@ -381,7 +387,7 @@ export class Tunnel {
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(at(noteMatrix.compose(mesh.position, mesh.quaternion, mesh.scale), "tag", hall, PLACES.notes + i));
       }
-    const isInLamplight = ({ index }: Hall) => index >= this.first + BEHIND - 1 && index <= this.first + BEHIND + IN_LAMPLIGHT;
+    const isInLamplight = ({ index }: Hall) => index >= this.first + this.behind - 1 && index <= this.first + this.behind + IN_LAMPLIGHT;
     const far = halls.filter((hall) => !isInLamplight(hall));
     for (const hall of [...halls.filter(isInLamplight), ...far]) {
       if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();

@@ -15,7 +15,7 @@ export type LittleHost = Pick<Ride, "scene" | "brakes" | "fast" | "z"> & {
 };
 
 const IN_SIGHT = 45;
-const BEHIND = 4;
+const BEHIND = 26;
 /** Metres ahead from which the wagon goes a little slower, so that a finger gets there. */
 const SLOWS_WITHIN = 11;
 const PACE = 0.35;

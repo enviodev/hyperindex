@@ -66,9 +66,7 @@ check("something is taken out of a shop window and put back", async (game) => {
 check("the television of the wagon has the settings, and the way home", async (game) => {
   const player = new Player(game);
   await player.start();
-  await player.look(3);
-  await game.press("go");
-  await player.look(2);
+  await player.rideUntil("the wagon rolling", ({ wagon }) => (wagon?.speed ?? 0) > 1);
   await game.press("television");
   // A finger gets real buttons before the picture. A mouse presses what is on the glass.
   const press = (name: string) => (game.hand === "touch" ? game.pressButton(name) : player.pressDrawn(name));
@@ -77,7 +75,7 @@ check("the television of the wagon has the settings, and the way home", async (g
   const standing = await player.look(1);
   await game.picture("settings on the wagon");
   await press("Go on");
-  const rolling = await player.until("the wagon going on", ({ wagon }) => !wagon?.isPaused && (wagon?.speed ?? 0) > 1);
+  const rolling = await player.rideUntil("the wagon going on", ({ wagon }) => !wagon?.isPaused && (wagon?.speed ?? 0) > 1);
   await game.press("television");
   // What has only just come up doesn't listen yet.
   await player.look(1);

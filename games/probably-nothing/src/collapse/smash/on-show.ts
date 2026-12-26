@@ -94,7 +94,7 @@ async function stage({ ride, style }: Look) {
   const gfx = new Gfx(canvas);
   gfx.setQuality((new URLSearchParams(location.search).get("quality") ?? "high") as Quality, true);
   const { blocks } = await (await Backend.connect()).level(ride);
-  const [tunnel, cart, daylight] = await Promise.all([Tunnel.load(blocks.slice(0, HALL.blocks), style, sunnySide(ride)), Cart.load(gfx.shadowSize, false), Daylight.load(gfx, ride)]);
+  const [tunnel, cart, daylight] = await Promise.all([Tunnel.load(blocks.slice(0, HALL.blocks), style, sunnySide(ride)), Cart.load(gfx.shadowSize), Daylight.load(gfx, ride)]);
   const scene = new THREE.Scene();
   scene.fog = new THREE.FogExp2("#2b1a2c", 0.028);
   scene.background = new THREE.Color("#ffd99a");

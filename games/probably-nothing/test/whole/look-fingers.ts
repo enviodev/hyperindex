@@ -1,17 +1,10 @@
 import type { Seen, WholeGame } from "./driver.ts";
 import { LOOK_LIMITS } from "./look-limits.ts";
-import type { Spot, Thing } from "./probe.ts";
+import type { Spot } from "./probe.ts";
 
 const { finger } = LOOK_LIMITS;
-/** The handles that a passenger wants again and again. */
-const HANDLES = ["go", "stop"];
-
 /** A loose toy on the floor is somewhere else a moment later. */
 const ROLLS_BY = /^toy-\d+$/;
-
-/** Which handles are out of a finger's reach now. It reaches further than it is wide, so that half of one beside the edge still gets hold of it. */
-export const handlesAway = ({ things, wagon }: Seen, { size }: WholeGame): Thing[] =>
-  !wagon || wagon.isPaused ? [] : things.filter(({ id, x }) => HANDLES.includes(id) && (x < -finger / 2 || x > size.width + finger / 2));
 
 /** Watches whether a finger can hit what it is after. Each fault is told once. */
 export class Fingers {

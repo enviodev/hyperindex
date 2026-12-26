@@ -81,7 +81,7 @@ check("the wooden machine in somebody else's page is played with the keys, and l
   expect({ asks: /kitten/i.test(question), leads: await link.getAttribute("href"), isOpen: await page.locator("#way.waits").count() }).toEqual({ asks: true, leads: "./", isOpen: 0 });
 }, { address: "machine.html", hands: ["mouse"], size: { width: 320, height: 180 }, pictureSeconds: 0.1 });
 
-check("a short visit: a quest done, STOP, and the first words", async (game) => {
+check("a short visit: a quest done, a look at the wagon, and the first words", async (game) => {
   const player = new Player(game);
   await player.start();
   await player.rideUntil("the wagon standing at the blocks", ({ wagon }) => wagon?.quest === "genesis-blocks" && wagon.speed === 0);
@@ -89,7 +89,8 @@ check("a short visit: a quest done, STOP, and the first words", async (game) => 
   // Far from the middle, where the view turns most under a finger.
   await game.press("whistle");
   const done = await player.until("the block in its hole and the wagon going on", ({ wagon }) => wagon?.quest === null && wagon.speed > 1, { seconds: 60, meanwhile: player.goAlong });
-  await game.press("stop");
+  if (game.hand === "mouse") await game.move({ x: game.size.width / 2, y: game.size.height * 0.85 });
+  else await game.down({ x: game.size.width / 2, y: game.size.height * 0.4 });
   const standing = await player.until("the wagon standing", ({ wagon }) => wagon!.speed === 0, { seconds: 3 });
   expect({ byHand: done.saved.byHand, completed: done.saved.completed, hasSettings: standing.wagon!.isPaused }).toEqual({ byHand: ["genesis-blocks"], completed: [], hasSettings: false });
 }, { address: "?ride=genesis&hall=8", drawOneOf: 60 });

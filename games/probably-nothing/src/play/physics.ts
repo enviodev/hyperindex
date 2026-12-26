@@ -7,7 +7,7 @@ const GRAVITY = 9.82;
 const STEP = 1 / 60;
 const MOST_STEPS = 3;
 /** Metres behind the wagon, or below the floor, where nobody will miss it. */
-const GONE_BEHIND = 6;
+const GONE_BEHIND = 20;
 const GONE_BELOW = 4;
 const WALL = 1;
 const WAGON = { halfWidth: 0.68, height: 0.92, front: -1.95, back: 1.76 };
