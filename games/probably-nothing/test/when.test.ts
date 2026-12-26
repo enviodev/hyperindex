@@ -45,7 +45,7 @@ test("the entrance that one rolls towards says the same year as the screen, or n
     const style = STYLES[LOOKS[ride].style];
     const plan = new HallPlan({ data, index, startsAnotherYear: startsAnotherYear(blocks, index), along: index / blocks.length, open: false, quiet: false, claimed: false, walked: false, sunny: 1, shelved: [], kept: style.keptBays(index), taken: [] }, style);
     style.build(plan);
-    const sign = plan.placed.filter(({ part }) => part === "digit").map(({ extra }) => extra[0]);
+    const sign = plan.placed.filter(({ part }) => part === "digit").map(({ extra }) => Math.floor(extra[0]!));
     const screen = [...String(yearOf(blocks[i]!))].map(glyphIndex);
     return sign.join() === screen.join() ? [] : [`${ride} ${i}: ${sign.length === 0 ? "none" : "another"}`];
   }));
