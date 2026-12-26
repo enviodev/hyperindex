@@ -33,6 +33,8 @@ interface Held {
    * Nobody's can be played with when there is no work: it has no rim beyond arm's length, and a finger only taps it.
    */
   owner?: "wagon" | "nobody";
+  /** Metres from which it can be pressed, if that is further than an arm reaches. */
+  within?: number;
 }
 /** Something to lean in to, such as a note. In line space. */
 export interface Readable {
@@ -542,7 +544,7 @@ export class Hands {
       const isPlaything = grip.owner === "nobody";
       if (!grip.enabled || state.done || (isPlaything && this.isWorking) || this.isOnItsWay(grip)) continue;
       const there = this.onScreen(this.pointOf(grip, picked));
-      if (!there || there.distance > (isPlaything ? this.reach : CLAIM)) continue;
+      if (!there || there.distance > (isPlaything ? (grip.within ?? this.reach) : CLAIM)) continue;
       const { distance } = there;
       const near = there.pixels / Math.max(grip.radius * there.metre, NEAR_ENOUGH_PIXELS);
       const isOnBox = this.isOnBox(grip);

@@ -207,7 +207,7 @@ function putYear(hall: HallPlan, y: number, colors: readonly string[], into = 0)
   for (const [i, digit] of digits.entries()) {
     const slipped = random.chance(0.1 + hall.damage * 0.16);
     const [turn, lean, color] = [random.range(-0.14, 0.14), slipped ? random.range(-0.16, 0.16) : 0, random.pick(colors)];
-    if (!hall.site.startsAnotherYear) hall.put("digit", (i - (digits.length - 1) / 2) * YEAR.apart, y + (slipped ? 0.24 : 0.22) * YEAR.size, into, { size: YEAR.size, turn, lean, color, glyph: digit, wear: 0.15 });
+    if (!hall.site.startsAnotherYear) hall.put("digit", (i - (digits.length - 1) / 2) * YEAR.apart, y + (slipped ? 0.24 : 0.22) * YEAR.size, into, { size: YEAR.size, turn, lean, color, glyph: digit, isBackBare: true, wear: 0.15 });
   }
 }
 const PLAIN = [CREAM, WOOD, YELLOW] as const;

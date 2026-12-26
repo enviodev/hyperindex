@@ -18,7 +18,7 @@ test("lines are about as long as each other, and end where somebody would breath
     ["The plug is out,", "and it still rings! Pick it up."],
     ["That's you fully trained."],
     ["One thing somebody", "did. Like: I gave", "Sam two dollars."],
-    ["People laughed at this", "coin for years and years", "and now they bow to it"],
+    ["People laughed at this coin", "for years and years", "and now they bow to it"],
   ]);
 });
 

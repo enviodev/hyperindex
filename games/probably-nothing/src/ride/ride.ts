@@ -380,7 +380,7 @@ export class Ride implements Place {
     ride.ducks = new TouchedDucks({
       scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
       get z() { return ride.z; },
-      answer: (lines) => ride.answer(lines),
+      answer: (line) => talk.answer(line),
     });
     await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.

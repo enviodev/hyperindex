@@ -188,6 +188,6 @@ export class CueCard {
   }
 }
 
-/** On one line if it fits, and else on two. */
+/** On one line if it fits, and else on two. What is said never gets smaller only to break better: it has to be read from a moving wagon. */
 export const cueLines = (text: string, widthOf: (text: string, size: number) => number, most = TEXT_WIDTH * PIXELS): { lines: string[]; size: number } =>
-  fittedLines(text, widthOf, { largest: PIXELS, least: PIXELS / 2, most, linesAt: () => 2 });
+  fittedLines(text, widthOf, { largest: PIXELS, least: PIXELS / 2, most, linesAt: () => 2, shrinksTo: 1 });

@@ -74,6 +74,10 @@ export class Talk {
       for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay });
     });
   }
+  /** An answer to what somebody has just touched: right after the sentence that is being said, and before all the others. */
+  answer(line: Line): void {
+    this.queue.unshift({ line, done: null, givesWay: false });
+  }
   /** They have read it: on to the next part, or the next line. */
   skip(): void {
     this.goOn();

@@ -3,8 +3,10 @@ import type { Line } from "./script.ts";
 
 /**
  * What each duck is dressed up as is a word that everybody here uses and nobody explains, and GM-9 does, to whoever touches one.
- * bear, bull: https://www.investopedia.com/terms/b/bearmarket.asp and /bullmarket.asp; whale, hodl (a typo of 2013), shill, cold storage:
- * https://www.coinbase.com/learn/tips-and-tutorials/crypto-slang-guide and https://www.sofi.com/learn/content/crypto-terms-for-beginners/
+ * bear, bull, whale, cold storage: https://cryptonews.com/cryptocurrency/the-most-popular-cryptocurrency-terms/
+ * hodl (a typo of 2013), shill: https://www.coinbase.com/learn/tip-and-tutorials/crypto-slang-guide and https://www.sofi.com/learn/content/crypto-terms-for-beginners/
+ * to the moon: https://ledger.com/academy/glossary/to-the-moon; crab: https://coinmarketman.com/blog/trading-crypto-crab-market
+ * the coin with a dog: https://dogecoin.com/dogepedia/articles/history-of-dogecoin/
  */
 export const DUCK_WORDS: Record<CostumeId | "plain", Line> = {
   bear: ["gm9", "That one's a bear. A bear thinks the price will fall."],

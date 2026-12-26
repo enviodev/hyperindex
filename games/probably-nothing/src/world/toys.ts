@@ -112,7 +112,8 @@ vec3 paleEdge(vec3 color, vec3 box, vec3 halfSize, float width) {
 `;
 /**
  * Painted wood, paler along the edges. `aExtra` is which letter is printed on it, or -1, and how
- * badly it has been treated, from 0 to 1: that is how much of it is scratched.
+ * badly it has been treated, from 0 to 1: that is how much of it is scratched. A quarter more than
+ * a letter is printed on all sides but the back: a word of blocks would be read backwards there.
  */
 function paint(): THREE.MeshStandardMaterial {
   const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75, envMapIntensity: 0.6 });
@@ -133,7 +134,8 @@ function paint(): THREE.MeshStandardMaterial {
         diffuseColor.rgb = paleEdge(diffuseColor.rgb, vBox, vHalf, 0.05);
         // Between the corners it is off by a hair, and the glyphs at the start of a row would come from two rows. A flat one would mend that, but Safari draws slowly with it.
         float mark = floor(vMarks.x + 0.5);
-        if (mark > -0.5) {
+        bool isOnlyInFront = fract(vMarks.x + 0.5) > 0.62;
+        if (mark > -0.5 && !(isOnlyInFront && vBoxNormal.z < -0.5)) {
           vec3 n = abs(vBoxNormal);
           vec2 face = n.x > n.y && n.x > n.z ? vec2(-vBox.z * sign(vBoxNormal.x), vBox.y) / vHalf.zy : n.y > n.z ? vec2(vBox.x, -vBox.z * sign(vBoxNormal.y)) / vHalf.xz : vec2(vBox.x * sign(vBoxNormal.z), vBox.y) / vHalf.xy;
           vec2 cell = vec2(mod(mark, ${GLYPH_SIDE}.0), ${GLYPH_SIDE - 1}.0 - floor(mark / ${GLYPH_SIDE}.0));

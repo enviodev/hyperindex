@@ -77,6 +77,8 @@ interface Finish {
   color?: THREE.ColorRepresentation;
   /** What is printed on a block. */
   glyph?: string;
+  /** It is one of a word, which somebody who looks back would read backwards. */
+  isBackBare?: boolean;
   /** How worn paint is, 0 to 1. The hall's own damage if absent. */
   wear?: number;
 }
@@ -196,8 +198,8 @@ export class HallPlan {
     for (const opening of this.openings) opening.z += back;
   }
   /** `into` is how far into the hall it is, in metres. */
-  put(part: PartId, x: number, y: number, into: number, { color = "#fff", glyph, wear = this.damage * 0.7 + LEAST_WEAR, ...pose }: Pose & Finish = {}): void {
-    this.placed.push({ part, matrix: poseMatrix(x, y, this.start - into, pose), color: new THREE.Color(color), extra: [glyph ? glyphIndex(glyph) : -1, wear] });
+  put(part: PartId, x: number, y: number, into: number, { color = "#fff", glyph, isBackBare = false, wear = this.damage * 0.7 + LEAST_WEAR, ...pose }: Pose & Finish = {}): void {
+    this.placed.push({ part, matrix: poseMatrix(x, y, this.start - into, pose), color: new THREE.Color(color), extra: [glyph ? glyphIndex(glyph) + (isBackBare ? 0.25 : 0) : -1, wear] });
   }
   /** `height` in metres. It faces whoever is coming, unless it is turned. */
   stick(decal: Decal, x: number, y: number, into: number, height: number, { color = "#fff", peeled = false, ...pose }: Sticking = {}): void {

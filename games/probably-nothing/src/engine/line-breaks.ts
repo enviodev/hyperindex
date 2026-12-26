@@ -1,6 +1,6 @@
 /** What a break costs, by what stands before it. A sentence or a part of one is best left whole, and a single word of one doesn't stand on another line than the rest. */
-const BREAKS = { sentence: 0, part: 0.05, anywhere: 0.25, little: 0.5, alone: 0.25 };
-/** Nobody waits after these for the next line. */
+const BREAKS = { sentence: 0, part: 0.05, beforeLittle: 0.12, anywhere: 0.25, little: 0.5, alone: 0.25 };
+/** Nobody waits after these for the next line. Before them is a good place. */
 const LITTLE = /^(a|an|the|of|to|in|on|at|for|by|and|or|but|so|if|as|is|it's|its|my|your|our|their|no|with|from|than|that|i|we|you|they|can|can't|who)$/i;
 /** What a line that is too long for its width costs. */
 const TOO_LONG = 100;
@@ -13,7 +13,7 @@ function costOfBreakBefore(words: readonly string[], at: number): number {
   if (endsSentence(last)) return BREAKS.sentence;
   if (endsPart(last)) return BREAKS.part;
   const isFirstOfItsOwn = at > 1 && endsSentence(words[at - 2]!);
-  return (LITTLE.test(last) ? BREAKS.little : BREAKS.anywhere) + (isFirstOfItsOwn || endsSentence(words[at]!) ? BREAKS.alone : 0);
+  return (LITTLE.test(last) ? BREAKS.little : LITTLE.test(words[at]!) ? BREAKS.beforeLittle : BREAKS.anywhere) + (isFirstOfItsOwn || endsSentence(words[at]!) ? BREAKS.alone : 0);
 }
 
 /** Everything written in this many lines, if there are that many words: about as long as each other, and broken where somebody who reads it aloud would breathe. */
@@ -72,8 +72,8 @@ export function halved(text: string, widthOf: (text: string) => number = ({ leng
 const SMALLER = { share: 0.82, costs: 0.3 };
 /** Another line than there have to be. */
 const ANOTHER = 0.05;
-/** Text in the largest letters that fit, or in slightly smaller ones if that leaves its sentences whole. `linesAt` is how many lines there is room for. */
-export function fittedLines(text: string, widthOf: (text: string, size: number) => number, { largest, least, most, linesAt }: { largest: number; least: number; most: number; linesAt: (size: number) => number }): { lines: string[]; size: number } {
+/** Text in the largest letters that fit, or in slightly smaller ones if that leaves its sentences whole. `linesAt` is how many lines there is room for, and `shrinksTo` the share of that size it may go down to for its sentences. */
+export function fittedLines(text: string, widthOf: (text: string, size: number) => number, { largest, least, most, linesAt, shrinksTo = SMALLER.share }: { largest: number; least: number; most: number; linesAt: (size: number) => number; shrinksTo?: number }): { lines: string[]; size: number } {
   const paragraphs = text.split("\n").map((paragraph) => paragraph.split(" "));
   const at = (size: number, more: number) => {
     const width = (part: string) => widthOf(part, size);
@@ -84,7 +84,7 @@ export function fittedLines(text: string, widthOf: (text: string, size: number) 
   const fits = ({ lines, size, cost }: { lines: string[]; size: number; cost: number }) => cost < TOO_LONG && lines.length <= linesAt(size);
   while (size > least && !fits(at(size, 0))) size *= 0.98;
   let best = at(size, 0);
-  for (let share = 1; share > SMALLER.share; share -= 0.02) for (const more of [0, 1]) {
+  for (let share = 1; share > shrinksTo; share -= 0.02) for (const more of [0, 1]) {
     const way = at(size * share, more);
     const cost = way.cost + ((1 - share) / (1 - SMALLER.share)) * SMALLER.costs + more * ANOTHER;
     if (fits(way) && cost < best.cost) best = { ...way, cost };

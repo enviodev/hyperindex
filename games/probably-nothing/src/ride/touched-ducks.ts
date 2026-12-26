@@ -14,7 +14,7 @@ interface DuckHost {
   readonly hands: { add(grip: PressGrip): void; remove(grip: PressGrip): void };
   readonly audio: { squeak(pitch?: number): void };
   readonly isStill: boolean;
-  answer(lines: Line[]): void;
+  answer(line: Line): void;
 }
 /** Metres from which a finger can tell one from the next. */
 const WITHIN = 9;
@@ -28,6 +28,9 @@ export class TouchedDucks {
   private readonly shape: THREE.BufferGeometry[] = [duckBody(), new THREE.SphereGeometry(HEAD.radius, 16, 12).translate(0, NECK + HEAD.y, 0)];
   private readonly unseen = new THREE.MeshBasicMaterial({ visible: false });
 
+  /** Each word is told once in a ride, however often somebody makes them squeak. */
+  private readonly told = new Set<Line>();
+
   constructor(host: DuckHost) {
     this.host = host;
   }
@@ -35,13 +38,16 @@ export class TouchedDucks {
     const { host, ducks } = this;
     const i = ducks.length;
     const object = new THREE.Group().add(...this.shape.map((shape) => new THREE.Mesh(shape, this.unseen)));
-    const grip: PressGrip = { id: `duck-${i}`, verb: "press", owner: "nobody", on: object, object, radius: 0.5, enabled: false, onPress: () => {
+    const grip: PressGrip = { id: `duck-${i}`, verb: "press", owner: "nobody", within: WITHIN, on: object, object, radius: 0.5, enabled: false, onPress: () => {
       const duck = host.people.drawn[i];
       if (!duck) return;
       ducks[i]!.since = 0;
       // The larger, the lower.
       host.audio.squeak(1.5 / Math.max(0.8, duck.size));
-      host.answer([DUCK_WORDS[duck.dressedAs]]);
+      const word = DUCK_WORDS[duck.dressedAs];
+      if (this.told.has(word)) return;
+      this.told.add(word);
+      host.answer(word);
     } };
     host.scene.add(object);
     host.hands.add(grip);

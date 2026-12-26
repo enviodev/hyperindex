@@ -1,5 +1,6 @@
 // The wagon goes where somebody looks: on, up to a thing, and back. Nobody has to find a lever.
 import { expect } from "vitest";
+import { DUCK_WORDS } from "../../src/story/duck-words.ts";
 import { check } from "./check.ts";
 import type { WholeGame } from "./driver.ts";
 import { Player } from "./story.ts";
@@ -68,3 +69,14 @@ check("whoever turns round before the wagon has left sees where they came in, an
   }
   expect(dark).toEqual({ aside: false, behind: false });
 }, { address: "?ride=genesis", drawOneOf: 60 });
+
+check("whoever touches a duck beside the line is told what it is dressed up as", async (game) => {
+  const player = new Player(game);
+  await player.start();
+  const isNear = ({ id, isInPicture }: { id: string; isInPicture: boolean }) => /^duck-\d+$/.test(id) && isInPicture;
+  const { things } = await player.rideUntil("a duck beside the line", ({ things }) => things.some(isNear));
+  await game.press(things.find(isNear)!.id);
+  await game.picture("the duck");
+  const words = Object.values(DUCK_WORDS).map(([, text]) => text);
+  await player.until("what the duck is", ({ said }) => said.some(({ text }) => words.includes(text)), { seconds: 15 });
+}, { address: "?ride=genesis&hall=3", drawOneOf: 60 });

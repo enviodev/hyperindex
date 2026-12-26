@@ -103,10 +103,10 @@ test("a duck is dressed as what its coat says, a hat goes on instead of the hood
   ]);
 });
 
-test("whoever touches a duck hears it squeak and what it is dressed up as, and it is pressed flat for a moment", async () => {
+test("whoever touches a duck hears it squeak and once what it is dressed up as, and it is pressed flat for a moment", async () => {
   const people = await loadPeople("genesis", "low");
   const [grips, heard]: [Grip[], unknown[]] = [[], []];
-  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (lines) => heard.push(...lines), hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
+  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (line) => heard.push(line), hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
   const draw = () => {
     people.begin();
     people.draw({ x: 0, z: 0, size: 1, color: COATS.turtle });
@@ -118,7 +118,9 @@ test("whoever touches a duck hears it squeak and what it is dressed up as, and i
   const [near, far] = grips as Extract<Grip, { verb: "press" }>[];
   near!.onPress();
   draw();
-  expect({ heard, canBeTouched: [near!.enabled, far!.enabled], isFlat: people.squash.map((squash) => squash < 0) }).toEqual({ heard: ["squeak", DUCK_WORDS.turtle], canBeTouched: [true, false], isFlat: [true, false] });
+  const isFlat = people.squash.map((squash) => squash < 0);
+  near!.onPress();
+  expect({ heard, canBeTouched: [near!.enabled, far!.enabled], isFlat }).toEqual({ heard: ["squeak", DUCK_WORDS.turtle, "squeak"], canBeTouched: [true, false], isFlat: [true, false] });
 });
 
 /** What of the wagon is in the picture, in pixels, as it was photographed: the whistle's post, the duck, the screen, the robot and the torch. The ends of its floor are below them. */
