@@ -205,8 +205,8 @@ class Whistle implements Job {
       audio.tock(i);
     }
     if (call < CALLS) for (const { answers } of HELPERS[call]!) if (at(answers + GETS_HOLD_AFTER)) this.shed.hold();
-    if (call === 1 && at(RIG.answers + 0.2)) void talk.say([JOB_LINES[ID].said]);
-    if (call === 2 && at(FRIENDS_ARE_SEEN)) void talk.say([YOU_HAVE_MET]);
+    if (call === 1 && at(RIG.answers + 0.2)) void talk.say([JOB_LINES[ID].said], { givesWay: true });
+    if (call === 2 && at(FRIENDS_ARE_SEEN)) void talk.say([YOU_HAVE_MET], { givesWay: true });
     if (call < CALLS) return;
     if (at(0.2)) {
       this.addLights(9);
@@ -215,7 +215,7 @@ class Whistle implements Job {
     for (let i = 0; i < HALLS_LIT; i++) if (at(0.4 + i * HALL_EVERY)) this.lightHall(i);
     if (at(LIFT.doors)) this.shed.openDoors();
     if (at(LIFT.bun)) ride.damage.sendMend();
-    if (at(LIFT.speaks)) void talk.say([BUN_IS_BACK]);
+    if (at(LIFT.speaks)) void talk.say([BUN_IS_BACK], { givesWay: true });
     if (at(LIFT.together)) for (const actor of this.actors.flat()) actor.do("wave");
     if (at(LIFT.on)) ride.damage.putOn();
     if (at(LIFT.aside)) for (const [group, helpers] of HELPERS.entries()) for (const [i, helper] of helpers.entries()) {

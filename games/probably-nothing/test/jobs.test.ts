@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { GameAudio } from "../src/engine/audio.ts";
+import type { Voices } from "../src/engine/voices.ts";
 import { Input } from "../src/engine/input.ts";
 import { approach } from "../src/engine/math.ts";
 import { catches, type Grip, Hands, type Socket } from "../src/play/hands.ts";
@@ -20,7 +21,7 @@ import { LastLight, Spot } from "../src/ride/spot.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import { FIRST_TIMES } from "../src/story/job-lines.ts";
 import type { Line } from "../src/story/script.ts";
-import type { Talk } from "../src/story/talk.ts";
+import { Talk } from "../src/story/talk.ts";
 import { line } from "../src/world/line.ts";
 import { paperOnly } from "./paper-only.ts";
 
@@ -446,6 +447,25 @@ test("somebody who does it themselves gets the credit, and no hints", () => {
     quests.update(DT);
   }
   expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "They're in the way."], ["gm9", "Put them away."], ["gm9", "The end."]], current: null });
+});
+
+test("whoever is done before they were told how hears what it was for, and no more of how", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ append: () => {}, childElementCount: 0 }), createElement: () => ({}) });
+  const talk = new Talk({ say: async () => ({ seconds: 3, stop: () => {} }) } as unknown as Voices);
+  const bench = new Bench();
+  bench.z = -13;
+  const quests = new Quests({ stage: { ...bench.stage, talk }, wagon: bench, jobs: [threeThings(bench)] });
+  const heard: string[] = [];
+  for (let i = 0; i < 20 / DT; i++) {
+    bench.step(quests.current?.step.act() ?? { do: "wait" });
+    quests.update(DT);
+    talk.update(DT);
+    await Promise.resolve();
+    await Promise.resolve();
+    if (talk.line && talk.line[1] !== heard.at(-1)) heard.push(talk.line[1]);
+  }
+  vi.unstubAllGlobals();
+  expect(heard).toEqual(["They're in the way.", "The end."]);
 });
 
 test("everybody claps before it is said what it was for, and whoever let the duck do it can see who that was", () => {

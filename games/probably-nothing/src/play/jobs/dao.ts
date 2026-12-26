@@ -10,7 +10,7 @@ class OneBall extends TrayJob<MarbleTower> {
     ...[1, 2, 3].map((count): Step => ({
       id: `lap-${count}`, tick: String(count), isDone: () => this.machine.rung >= count, act: () => this.machine.next ?? { do: "wait" },
       // Nobody has anything to do until it has written that down.
-      ...(count === 3 && { begin: () => void this.ride.services.talk.say([JOB_LINES["dao-bell"].said]) }),
+      ...(count === 3 && { begin: () => void this.ride.services.talk.say([JOB_LINES["dao-bell"].said], { givesWay: true }) }),
     })),
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];

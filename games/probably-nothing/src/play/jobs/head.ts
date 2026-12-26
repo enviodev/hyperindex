@@ -21,7 +21,7 @@ class Crank extends TrayJob<JackInTheBox> {
   }
   protected async build({ services: { audio, gfx, talk } }: Ride): Promise<JackInTheBox> {
     const box = await JackInTheBox.load(audio, gfx.reducedMotion);
-    box.onLonely = () => void talk.say([JOB_LINES[ID].said]);
+    box.onLonely = () => void talk.say([JOB_LINES[ID].said], { givesWay: true });
     return box;
   }
   protected open(): void {

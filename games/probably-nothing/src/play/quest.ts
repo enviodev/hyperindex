@@ -260,7 +260,8 @@ export class Quests {
       // It says what to do, so it waits until that can be done.
       if (act.do === "wait" || (talk.busy && (job.opening || this.stoodFor < PATIENCE))) return;
       this.slipAge = 0;
-      void talk.say([["gm9", job.why], instruction(job)]);
+      // Whoever has done it already doesn't need to be told how.
+      void talk.say([["gm9", job.why], instruction(job)], { givesWay: true });
       this.printSlip();
     }
     this.slipAge += dt;
@@ -283,7 +284,7 @@ export class Quests {
     if (help === "hint" && !this.hinted) {
       this.hinted = true;
       const hint = step.hint === undefined && act.do !== "wait" ? instruction(job) : step.hint;
-      if (hint) void talk.say([hint]);
+      if (hint) void talk.say([hint], { givesWay: true });
     }
     if (help !== "help" || act.do === "wait") return;
     if (act.do === "shine") return hands.shineAt(act.at, dt);
