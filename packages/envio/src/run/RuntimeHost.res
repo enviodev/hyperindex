@@ -51,7 +51,7 @@ let runBatch = async (state: HostState.t, ~loop: RunLoop.t, ~batch: Runtime.batc
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged, front: loop.rows.front}))
+  | Ok(staged) => Some(Runtime.BatchDone({staged, front: loop.rows.lastStored}))
   }
 }
 

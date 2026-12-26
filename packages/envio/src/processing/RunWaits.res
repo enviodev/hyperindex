@@ -24,9 +24,9 @@ let resolved = Promise.resolve()
 let rejection = (run: run, exn: exn): promise<'a> => {
   let promise = Promise.reject(exn->Utils.prettifyExn)
   if !run.isAtTurn {
-    run.mayCount = false
+    run->neverStore
   }
-  if !run.mayCount {
+  if run->isNeverStored {
     promise->ignoreRejection
   }
   promise
@@ -44,67 +44,65 @@ let hold = (wait: wait) =>
     wait.run.missing = wait.run.missing + 1
   }
 
+// Has the run's burst looked at once over.
+let watchBurst = (rows: HandlerRows.t, run: run) =>
+  if !run.isBurstWatched {
+    run.isBurstWatched = true
+    rows.listener.burstStarted(run)
+  }
+
 let noteMiss = (rows: HandlerRows.t, run: run) => {
   run.hasMissed = true
   run.event.handler.eventsSinceMiss = 0
-  if !run.countsAnyway {
-    run.mayCount = false
-  }
-  if !run.isGoWatched {
-    run.isGoWatched = true
-    rows.listener.goStarted(run)
-  }
+  run->neverStore
+  rows->watchBurst(run)
 }
 
-let stopsAtMisses = (run: run) => !run.isAtTurn && !run.waitsForAnswers
+// Who the promise a run was given is of.
+type asked =
+  | Waiting(wait)
+  // The run doesn't get what it asked for. Another run that awaits it does.
+  | Refused({run: run, askFor: run => promise<unknown>})
 
 // The answer to whoever awaits what a run asked for: a run that awaits a promise another
 // one was given, such as one kept in a map outside the handler, asks for itself.
-let answerTo = (rows: HandlerRows.t, wait: wait, takesError) =>
-  switch RunScope.currentHandlerRun() {
-  | Some(asker) if asker !== wait.run =>
-    switch asker.status {
-    | StoppedAtMiss => PreloadAbort.rejected
-    | _ => wait.askFor(asker)
-    }
-  | _ =>
+let answerTo = (rows: HandlerRows.t, asked: asked, takesError) => {
+  let (run, askFor) = switch asked {
+  | Waiting({run, askFor}) | Refused({run, askFor}) => (run, askFor)
+  }
+  switch (RunScope.currentHandlerRun(), asked) {
+  | (Some({status: Stopped(_)} as asker), _) if asker !== run => PreloadAbort.rejected
+  | (Some(asker), _) if asker !== run => askFor(asker)
+  | (_, Refused(_)) => PreloadAbort.rejected
+  | (_, Waiting(wait)) =>
     switch wait.what {
     | OutputOf({outcome: None}) =>
       wait->hold
       if !takesError {
         wait.takesNoError = true
-      } else if wait.run.status === Running && wait.run->stopsAtMisses {
-        rows->noteMiss(wait.run)
-        wait.run.isStopping = true
+      } else if run.status === Running && run.stopsAtMisses {
+        rows->noteMiss(run)
+        run.status = Stopping(UntilAnswersCome)
       }
     | _ => ()
     }
     wait.promise
   }
+}
 
-let toLazy = (rows: HandlerRows.t, wait: wait) =>
-  LazyPromise.make(~ask=wait, ~answer=(wait, takesError) => rows->answerTo(wait, takesError))
+let toLazy = (rows: HandlerRows.t, asked: asked) =>
+  LazyPromise.make(~ask=asked, ~answer=(asked, takesError) => rows->answerTo(asked, takesError))
 
-// The run doesn't get what it asks for: another run that awaits it does.
-let refuse = (rows: HandlerRows.t, run: run, ~askFor) =>
-  rows->toLazy({
-    run,
-    round: 0,
-    what: OutputOf({outcome: Some(Error(PreloadAbort.error))}),
-    askFor,
-    promise: PreloadAbort.rejected,
-    resolve: ignore,
-    reject: ignore,
-    holdsRun: false,
-    isAnsweredAlone: true,
-    takesNoError: false,
-  })
+let refuse = (rows: HandlerRows.t, run: run, ~askFor) => rows->toLazy(Refused({run, askFor}))
 
 // The run is to stop: it hears nothing of what it asks for from here on, but still gets
 // what is at hand until it asked for all it can.
-let stopAt = (rows: HandlerRows.t, run: run, ~askFor) => {
+let stopAt = (rows: HandlerRows.t, run: run, ~until, ~askFor) => {
   rows->noteMiss(run)
-  run.isStopping = true
+  switch run.status {
+  | Stopping(UntilItMayCallEffects) => ()
+  | _ => run.status = Stopping(until)
+  }
   rows->refuse(run, ~askFor)
 }
 
@@ -117,10 +115,7 @@ let waitFor = (rows: HandlerRows.t, run: run, ~what, ~askFor) => {
       run.round = run.round + 1
     })
     ->ignore
-    if !run.isGoWatched {
-      run.isGoWatched = true
-      rows.listener.goStarted(run)
-    }
+    rows->watchBurst(run)
   }
   let {promise, resolve, reject} = withResolvers()
   let wait = {
@@ -155,17 +150,24 @@ let waitFor = (rows: HandlerRows.t, run: run, ~what, ~askFor) => {
 
 let isHeldUp = (run: run) => run.waits !== Null.null
 
+// Whether what is at hand is the run's at once. One that is over or stops is told apart by
+// no order any more.
+let getsAnswersAtOnce = (run: run) => run.status !== Running || !(run->isHeldUp)
+
+// Whether the run, which waited, has what it waited for.
+let isReadyToGoOn = (run: run) => run->isHeldUp && run.missing === 0 && !run.isBurstWatched
+
 let answerWith = (wait: wait, answer: result<unknown, exn>) =>
   switch answer {
   | Ok(value) => wait.resolve(value)
   | Error(exn) =>
-    if !wait.run.mayCount {
+    if wait.run->isNeverStored {
       wait.promise->ignoreRejection
     }
     wait.reject(exn)
   }
 
-let answer = (rows: HandlerRows.t, {run, what} as wait: wait) =>
+let giveAnswer = (rows: HandlerRows.t, {run, what} as wait: wait) =>
   switch what {
   | RowOf({cell, written, answer}) =>
     let created = switch run.created->Null.toOption {
@@ -203,10 +205,9 @@ let answerRound = (rows: HandlerRows.t, run: run) =>
     let later = waits->Array.filter(wait => wait.round > round)
     run.waits = later->Utils.Array.isEmpty ? Null.null : later->Null.make
     run.round = round + 1
-    run.isReady = false
     waits->Array.forEach(wait =>
       if wait.round === round {
-        rows->answer(wait)
+        rows->giveAnswer(wait)
       }
     )
   }
@@ -225,13 +226,13 @@ let rejectWaits = (run: run, ~but: wait => bool) => {
   )
 }
 
-let stop = (run: run) => {
-  run.status = StoppedAtMiss
+let stop = (run: run, until) => {
+  run.status = Stopped(until)
   run->rejectWaits(~but=({takesNoError}) => takesNoError)
 }
 
 // The effect call the run waits for is over.
-let landOutput = (rows: HandlerRows.t, {run, what} as wait: wait, outcome) => {
+let outputArrived = (rows: HandlerRows.t, {run, what} as wait: wait, outcome) => {
   switch what {
   | OutputOf(output) => output.outcome = Some(outcome)
   | RowOf(_) | RowsOf(_) => ()
@@ -244,7 +245,7 @@ let landOutput = (rows: HandlerRows.t, {run, what} as wait: wait, outcome) => {
     }
   }
   if wait.isAnsweredAlone {
-    rows->answer(wait)
+    rows->giveAnswer(wait)
   }
 }
 
@@ -279,9 +280,13 @@ let failReads = (run: run, exn) => {
   )
 }
 
-let wantRow = (rows: HandlerRows.t, run: run, cell) => {
+let expectRows = (run: run) => {
   run.missing = run.missing + 1
   run.missingRows = run.missingRows + 1
+}
+
+let wantRow = (rows: HandlerRows.t, run: run, cell) => {
+  run->expectRows
   rows->HandlerRows.want(run, cell)
 }
 
@@ -297,49 +302,47 @@ let askRow = (
   let written = run->writtenIn(cell)
   let find = () =>
     switch rows->HandlerRows.see(run, cell) {
-    | None if rows->HandlerRows.findInRust(cell) => rows->HandlerRows.see(run, cell)
+    | None if rows->HandlerRows.findForRun(run, cell) => rows->HandlerRows.see(run, cell)
     | row => row
     }
   switch written === None ? find() : written {
   | exception exn => run->rejection(exn)
-  | Some(row) if run.status !== Running || run.isStopping || !(run->isHeldUp) =>
-    run->toPromise(answer(row))
+  | Some(row) if run->getsAnswersAtOnce => run->toPromise(answer(row))
   // Left behind by a run that is over: nobody has it brought.
-  | None if run.status !== Running => rows->refuse(run, ~askFor)
-  | None if run->stopsAtMisses =>
+  | None if !(run->isGoingOn) => rows->refuse(run, ~askFor)
+  | None if run.stopsAtMisses =>
     rows->wantRow(run, cell)
-    rows->stopAt(run, ~askFor)
+    rows->stopAt(run, ~until=UntilAnswersCome, ~askFor)
   | row =>
     if row === None {
       rows->noteMiss(run)
       rows->wantRow(run, cell)
     }
-    rows->toLazy(rows->waitFor(run, ~what=RowOf({cell, written, answer}), ~askFor))
+    rows->toLazy(Waiting(rows->waitFor(run, ~what=RowOf({cell, written, answer}), ~askFor)))
   }
 }
 
 // The rows a filter matches.
-let askRows = (rows: HandlerRows.t, run: run, answer: answer, ~askFor) => {
+let askRows = (rows: HandlerRows.t, run: run, answer: filterAnswer, ~askFor) => {
   let isKnown = answer.state === Known
-  if isKnown && (run.status !== Running || run.isStopping || !(run->isHeldUp)) {
+  if isKnown && run->getsAnswersAtOnce {
     rows
     ->HandlerRows.rowsOf(run, answer, ~written=run.writes)
     ->(Utils.magic: array<Internal.entity> => unknown)
     ->Promise.resolve
-  } else if run.status !== Running {
+  } else if !(run->isGoingOn) {
     rows->refuse(run, ~askFor)
   } else {
     if !isKnown {
       rows->noteMiss(run)
-      run.missing = run.missing + 1
-      run.missingRows = run.missingRows + 1
+      run->expectRows
       rows->HandlerRows.wantAnswer(run, answer)
     }
-    if !isKnown && run->stopsAtMisses {
-      rows->stopAt(run, ~askFor)
+    if !isKnown && run.stopsAtMisses {
+      rows->stopAt(run, ~until=UntilAnswersCome, ~askFor)
     } else {
       let written = run.writes->copyWrites
-      rows->toLazy(rows->waitFor(run, ~what=RowsOf({answer, written}), ~askFor))
+      rows->toLazy(Waiting(rows->waitFor(run, ~what=RowsOf({answer, written}), ~askFor)))
     }
   }
 }
@@ -358,7 +361,7 @@ let create = (rows: HandlerRows.t, run: run, cell, entity: Internal.entity) => {
     created->Map.set(cell, entity->Null.make)
   }
   switch run.status {
-  | Running | Done if run->writtenIn(cell) === None =>
+  | Running | Stopping(_) | Done if run->writtenIn(cell) === None =>
     rows->HandlerRows.write(run, cell, entity->Null.make)
   | _ => ()
   }
@@ -375,13 +378,12 @@ let mayCallEffect = (rows: HandlerRows.t, run: run) => {
     | None => true
     | Some(by) =>
       by === run ||
-        (rows.walked->Null.toOption === Some(run) && !(rows->HandlerRows.isUnsettled(run, ~by=1)))
+        (rows.runInWalk->Null.toOption === Some(run) &&
+          !(rows->HandlerRows.mayReadsChange(run, ~runs=1)))
     }
     if isAllowed {
       event.calledBy = run->Null.make
       rows.hasCalledEffects = true
-    } else {
-      run.isCallWithheld = true
     }
     isAllowed
   }

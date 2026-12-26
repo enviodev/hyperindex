@@ -15,18 +15,37 @@ type subject =
 // Null when there is none.
 type row = Null.t<Internal.entity>
 
+// What a run that asked for something it can't have is over until. Its event starts again
+// then, on what the ones before it leave by then.
+type stoppedUntil =
+  | UntilAnswersCome
+  // They came.
+  | UntilNextWalk
+  // It is to call an effect only once nothing it read may change any more.
+  | UntilItMayCallEffects
+  // Starting again sooner is no help.
+  | UntilItsTurn
+
 type status =
   | Running
-  // It asked for something that wasn't at hand and gets no answer: its event starts
-  // again.
-  | StoppedAtMiss
+  // It gets no answer to what it asked for, and ends once it asked for all it can without
+  // one.
+  | Stopping(stoppedUntil)
+  | Stopped(stoppedUntil)
   | Done
   | Failed(exn)
   | Stored
   // Another run took its place, or its event isn't to be handled.
   | Dropped
 
-type answerState =
+// Whether what the run leaves is stored, once it is over at its event's turn.
+type storing =
+  // If what it read is still so.
+  | IfItWaitsForNothing
+  | WhateverItWaitsFor
+  | Never
+
+type filterAnswerState =
   | NotAsked
   // Storage is yet to be asked, with others early runs want.
   | Wanted
@@ -40,16 +59,19 @@ type rec cell = {
   table: table,
   key: string,
   id: EntityId.t,
+  // As Rust and storage take it, once some run asked for the row.
+  mutable idText: option<string>,
   // As the last stored event left it. None as long as only Rust or storage knows.
   mutable row: option<row>,
-  // What the events the walk numbered `walk` passed so far leave, and the last of them that
-  // wrote it.
-  mutable walk: int,
-  mutable left: row,
+  // What the events passed so far by the walk of number `leftInWalk` leave, and the last of
+  // them that wrote it.
+  mutable leftInWalk: int,
+  mutable leftRow: row,
   mutable leftBy: Null.t<run>,
-  // How many runs that aren't over may still change it, of those the walk passed.
-  mutable mayChangeWalk: int,
-  mutable mayChange: int,
+  // How many runs that aren't over may still change it, of those the walk of number
+  // `mayChangeInWalk` passed.
+  mutable mayChangeInWalk: int,
+  mutable runsThatMayChange: int,
   // Some run changed it since it is here.
   mutable isWritten: bool,
   // The runs that wait for the row.
@@ -60,14 +82,14 @@ type rec cell = {
 }
 
 // The answer to a `getWhere`, kept up to date with every row stored.
-and answer = {
-  of_: table,
+and filterAnswer = {
+  answerTable: table,
   filter: EntityFilter.t,
   matches: EntityFilter.matcher,
   rows: Map.t<string, cell>,
   // Counts the rows that came to match: with the rows it had, what a run saw of it.
   mutable joined: int,
-  mutable state: answerState,
+  mutable state: filterAnswerState,
   mutable waitingRuns: Null.t<array<run>>,
   mutable usedIn: int,
 }
@@ -76,7 +98,7 @@ and answer = {
 and answersByField = {
   fieldName: string,
   keyOf: unknown => unknown,
-  byValue: Map.t<unknown, array<answer>>,
+  byValue: Map.t<unknown, array<filterAnswer>>,
 }
 
 // Rows of an entity within one chain scope.
@@ -94,17 +116,20 @@ and table = {
   // A read by id in this scope, naming none.
   conditions: array<LoadCondition.t>,
   // By filter.
-  mutable answers: Map.t<string, answer>,
+  mutable answers: Map.t<string, filterAnswer>,
   mutable answersByField: array<answersByField>,
   // Those of ranges and of several fields, which no single value decides.
-  mutable otherAnswers: array<answer>,
+  mutable otherAnswers: array<filterAnswer>,
   // For each read of filters under way, the keys of the rows stored since it started and
   // of those Rust didn't have by then: what it brings of them is out of date.
   mutable changedSinceRead: array<Utils.Set.t<string>>,
+  // The share of rows not at hand here that Rust had lately, and how often one wasn't.
+  mutable foundShare: float,
+  mutable readsNotAtHand: int,
 }
 
 and read = {cell: cell, seen: row}
-and write = {writtenCell: cell, mutable to_: row}
+and write = {writtenCell: cell, mutable writtenRow: row}
 
 // What a run wrote, each row once.
 and writes = {
@@ -112,7 +137,7 @@ and writes = {
   // By cell, once there are too many to look through.
   mutable byCell: Null.t<Map.t<cell, write>>,
 }
-and answerRead = {answer: answer, joinedThen: int}
+and answerRead = {answer: filterAnswer, joinedThen: int}
 
 // Something a run asked for that it goes on without once it is there.
 and wait = {
@@ -138,36 +163,23 @@ and wait = {
 and waitedFor =
   // `written` is what the run itself had written there when it asked.
   | RowOf({cell: cell, written: option<row>, answer: row => result<unknown, exn>})
-  | RowsOf({answer: answer, written: Null.t<writes>})
+  | RowsOf({answer: filterAnswer, written: Null.t<writes>})
   | OutputOf({mutable outcome: option<result<unknown, exn>>})
 
 and run = {
   event: event,
   hostState: HostState.t,
   isAtTurn: bool,
-  // An early run that isn't to stop at what it misses, but to go on to its end once that
-  // is there, for its event to have it all at hand after.
-  waitsForAnswers: bool,
+  // It ends at what isn't at hand. Another goes on once that is there, for its event to have
+  // it all at hand after.
+  stopsAtMisses: bool,
   mutable status: status,
   // It asked for something that wasn't at hand.
   mutable hasMissed: bool,
-  // What it leaves may be stored. Never of a run that waited, but at its event's turn where
-  // `countsAnyway`: how its parallel calls went on may be up to timing otherwise.
-  mutable mayCount: bool,
-  mutable countsAnyway: bool,
+  mutable storing: storing,
   // What `context.isPreload` is in it, once read.
   mutable isPreload: option<bool>,
-  // It is to stop once it asked for all it can without an answer.
-  mutable isStopping: bool,
-  // It stopped at something that starting again before its event's turn is no help with.
-  mutable startsAgainAtTurn: bool,
-  // It stopped at an effect it mustn't call yet.
-  mutable isCallWithheld: bool,
-  // All it waited for is there.
-  mutable isReady: bool,
-  // It was, but what it read may yet change in too many ways to start again.
-  mutable isHeldBack: bool,
-  // It took the place of one that something it read had changed for. Until its go is over.
+  // It took the place of one that something it read had changed for. Until its burst is over.
   mutable isRerun: bool,
   // It asked for something nobody had.
   mutable hasAskedAnew: bool,
@@ -179,8 +191,9 @@ and run = {
   mutable round: int,
   mutable isRoundOpen: bool,
   mutable holdsForEffects: bool,
-  // Its go, which is all it asks for until it waits for an answer, is looked at once over.
-  mutable isGoWatched: bool,
+  // Its burst, which is all it does until no microtask of it is left, is looked at once
+  // over.
+  mutable isBurstWatched: bool,
   mutable reads: Null.t<array<read>>,
   mutable answerReads: Null.t<array<answerRead>>,
   mutable writes: Null.t<writes>,
@@ -192,11 +205,8 @@ and run = {
   // Its log lines, and what else is to happen once it is stored, in order.
   mutable lines: Null.t<array<unit => unit>>,
   mutable onStored: Null.t<array<unit => unit>>,
-  // Its lines print as they come: its event has been stuck at its turn.
-  mutable printsLines: bool,
-  mutable linesToSkip: int,
+  mutable linesMade: int,
   startedAt: Clock.timeRef,
-  mutable stuckTimer: Null.t<Clock.timer>,
 }
 
 and event = {
@@ -223,8 +233,8 @@ and event = {
   mutable failedCalls: Null.t<Map.t<string, exn>>,
   // It has waited at its turn for long: its lines print as they come.
   mutable isStuck: bool,
-  // How many of its log lines are printed: its next run starts with the same.
-  mutable printedLines: int,
+  // How many of its log lines are printed: its next run makes the same first.
+  mutable linesPrinted: int,
 }
 
 // What the runs of one handler showed so far.
@@ -253,8 +263,6 @@ let forEach = (list: Null.t<array<'a>>, f) =>
   | None => ()
   }
 
-let isEmpty = (list: Null.t<array<'a>>) => list === Null.null
-
 let handlerLogger = ({event, hostState}: run) =>
   switch event.subject {
   | Item(item) => hostState->HostState.loggerForItem(item)
@@ -277,9 +285,9 @@ let findWrite = ({list, byCell}: writes, cell) =>
 
 let addWrite = (writes: writes, cell, row) =>
   switch writes->findWrite(cell) {
-  | Some(write) => write.to_ = row
+  | Some(write) => write.writtenRow = row
   | None =>
-    let write = {writtenCell: cell, to_: row}
+    let write = {writtenCell: cell, writtenRow: row}
     writes.list->Array.push(write)->ignore
     switch writes.byCell->Null.toOption {
     | Some(byCell) => byCell->Map.set(cell, write)
@@ -294,7 +302,7 @@ let copyWrites = (writes: Null.t<writes>) =>
   switch writes->Null.toOption {
   | Some({list}) =>
     let copy = {list: [], byCell: Null.null}
-    list->Array.forEach(({writtenCell, to_}) => copy->addWrite(writtenCell, to_))
+    list->Array.forEach(({writtenCell, writtenRow}) => copy->addWrite(writtenCell, writtenRow))
     copy->Null.make
   | None => Null.null
   }
@@ -303,28 +311,46 @@ let writtenIn = ({writes}: run, cell) =>
   switch writes->Null.toOption {
   | Some(writes) =>
     switch writes->findWrite(cell) {
-    | Some({to_}) => Some(to_)
+    | Some({writtenRow}) => Some(writtenRow)
     | None => None
     }
   | None => None
   }
 
-// What `context.isPreload` reads in the run. It is false only in a run that counts, which
-// it does from there on, whatever it waits for: what follows happens once per event.
+// Whether what the run asks for may still be brought for it.
+let isGoingOn = (run: run) =>
+  switch run.status {
+  | Running | Stopping(_) => true
+  | Stopped(_) | Done | Failed(_) | Stored | Dropped => false
+  }
+
+let isNeverStored = ({storing}: run) =>
+  switch storing {
+  | Never => true
+  | IfItWaitsForNothing | WhateverItWaitsFor => false
+  }
+
+// It waited for something, or some of what it did may be up to timing for another reason.
+let neverStore = (run: run) =>
+  switch run.storing {
+  | IfItWaitsForNothing => run.storing = Never
+  | WhateverItWaitsFor | Never => ()
+  }
+
+// What `context.isPreload` reads in the run. It is false only in a run that is stored,
+// whatever it waits for from there on: what follows happens once per event.
 let readIsPreload = (run: run) =>
   switch run.isPreload {
   | Some(isPreload) => isPreload
   | None =>
     let {event} = run
-    let isPreload =
-      !run.countsAnyway &&
-      (!run.isAtTurn || !run.mayCount || (event.runs === 1 && event.handler->mayMiss))
-    run.isPreload = Some(isPreload)
-    if isPreload {
-      run.mayCount = false
-    } else {
-      run.countsAnyway = true
+    let isPreload = switch run.storing {
+    | WhateverItWaitsFor => false
+    | Never => true
+    | IfItWaitsForNothing => !run.isAtTurn || (event.runs === 1 && event.handler->mayMiss)
     }
+    run.isPreload = Some(isPreload)
+    run.storing = isPreload ? Never : WhateverItWaitsFor
     isPreload
   }
 
@@ -335,13 +361,15 @@ let print = (run: run, line: unit => unit) =>
   | Stored => line()
   // Only the run in which `isPreload` is true does what it left going.
   | Dropped if run.isPreload === Some(true) && !run.hasMissed => line()
-  | Dropped | StoppedAtMiss => ()
-  | Running | Done | Failed(_) =>
-    if run.isAtTurn || run.mayCount {
-      if run.linesToSkip > 0 {
-        run.linesToSkip = run.linesToSkip - 1
-      } else if run.printsLines {
-        run.event.printedLines = run.event.printedLines + 1
+  | Dropped | Stopped(_) => ()
+  | Running | Stopping(_) | Done | Failed(_) =>
+    let {event} = run
+    if run.isAtTurn || !(run->isNeverStored) {
+      run.linesMade = run.linesMade + 1
+      if run.linesMade <= event.linesPrinted {
+        ()
+      } else if event.isStuck {
+        event.linesPrinted = run.linesMade
         line()
       } else {
         run.lines = run.lines->push(line)
@@ -350,28 +378,25 @@ let print = (run: run, line: unit => unit) =>
   }
 
 let printHeldLines = (run: run) => {
-  run.printsLines = true
-  run.lines->forEach(line => {
-    run.event.printedLines = run.event.printedLines + 1
-    line()
-  })
+  run.lines->forEach(line => line())
   run.lines = Null.null
+  run.event.linesPrinted = Math.Int.max(run.event.linesPrinted, run.linesMade)
 }
 
 // Runs `apply` once the run is stored, now if it is.
 let onStored = (run: run, apply: unit => unit) =>
   switch run.status {
   | Stored => apply()
-  | Dropped | StoppedAtMiss => ()
+  | Dropped | Stopping(_) | Stopped(_) => ()
   | Running | Done | Failed(_) => run.onStored = run.onStored->push(apply)
   }
 
 // Whether a rejection of a promise nobody handles, which the run made, is none of the
 // indexer's: a run that isn't stored is followed by one that is, and meets it again.
 let takesRejection = (run: run) =>
-  if run.status === Stored || (run.isAtTurn && run.mayCount) {
+  if run.status === Stored || (run.isAtTurn && !(run->isNeverStored)) {
     false
   } else {
-    run.mayCount = false
+    run->neverStore
     true
   }

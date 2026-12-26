@@ -90,13 +90,13 @@ let currentHandlerRunOrThrow = (~prop) =>
   | Some({status: Stored} as run) =>
     throwResolved(~prop, ~runName="handler", ~logger=run->HandlerRun.handlerLogger)
   // Only the run that counts says so.
-  | Some({status: Done, mayCount: true} as run) =>
+  | Some({status: Done} as run) if !(run->HandlerRun.isNeverStored) =>
     let error = resolvedError(~prop, ~runName="handler")
     run->HandlerRun.onStored(() =>
       error->ErrorHandling.make(~logger=run->HandlerRun.handlerLogger)->ErrorHandling.log
     )
     throw(error)
-  | Some({status: StoppedAtMiss}) => throw(PreloadAbort.error)
+  | Some({status: Stopped(_)}) => throw(PreloadAbort.error)
   | Some(run) => run
   | None => throwOutside(~prop)
   }

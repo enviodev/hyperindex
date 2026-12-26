@@ -235,24 +235,30 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
       ->callEffect(~run, ~caller=None, effect, input)
       ->(Utils.magic: promise<Internal.effectOutput> => promise<unknown>)
     switch known {
-    | Some(outcome) if run.status !== Running || run.isStopping || !(run->RunWaits.isHeldUp) =>
-      run->RunWaits.toPromise(outcome)
+    | Some(outcome) if run->RunWaits.getsAnswersAtOnce => run->RunWaits.toPromise(outcome)
     | Some(outcome) =>
       rows->RunWaits.toLazy(
-        rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: Some(outcome)}), ~askFor),
+        Waiting(rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: Some(outcome)}), ~askFor)),
       )
     // Left behind by a run that is over: it calls nothing more.
-    | None if run.status !== Running => rows->RunWaits.refuse(run, ~askFor)
-    | None if !(rows->RunWaits.mayCallEffect(run)) => rows->RunWaits.stopAt(run, ~askFor)
+    | None if !(run->HandlerRun.isGoingOn) => rows->RunWaits.refuse(run, ~askFor)
+    | None if !(rows->RunWaits.mayCallEffect(run)) =>
+      rows->RunWaits.stopAt(run, ~until=UntilItMayCallEffects, ~askFor)
     | None =>
       rows->RunWaits.noteMiss(run)
       let wait = rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: None}), ~askFor)
-      let isForgiven = !run.isAtTurn || (event.runs === 1 && !run.countsAnyway)
+      let isForgiven =
+        !run.isAtTurn ||
+        (event.runs === 1 &&
+          switch run.storing {
+          | WhateverItWaitsFor => false
+          | IfItWaitsForNothing | Never => true
+          })
       load(
         ~isForgiven,
         ~onLoaded=output => {
           onOutput(output)
-          rows->RunWaits.landOutput(
+          rows->RunWaits.outputArrived(
             wait,
             Ok(output->(Utils.magic: Internal.effectOutput => unknown)),
           )
@@ -270,10 +276,10 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
             }
             calls->Map.set(callKey(), exn)
           }
-          rows->RunWaits.landOutput(wait, Error(isForgiven ? PreloadAbort.error : exn))
+          rows->RunWaits.outputArrived(wait, Error(isForgiven ? PreloadAbort.error : exn))
         },
       )
-      rows->RunWaits.toLazy(wait)
+      rows->RunWaits.toLazy(Waiting(wait))
     }->(Utils.magic: promise<unknown> => promise<Internal.effectOutput>)
   }
 }
@@ -370,7 +376,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let write = (~op, entityId, row: HandlerRun.row) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
     run->throwIfRollback(~op)
-    if run.status === Running {
+    if run->HandlerRun.isGoingOn {
       rows->HandlerRows.write(run, rows->HandlerRows.cellOf(run->tableOf, entityId), row)
     }
   }
@@ -381,7 +387,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let rec getOrCreate = (run: HandlerRun.run, entity: Internal.entity): promise<unknown> => {
     run->throwIfRollback(~op="getOrCreate")
     let cell = rows->HandlerRows.cellOf(run->tableOf, entity.id->EntityId.unsafeOfString)
-    if run.status === Running && run->HandlerRun.writtenIn(cell) === Some(Null.null) {
+    if run->HandlerRun.isGoingOn && run->HandlerRun.writtenIn(cell) === Some(Null.null) {
       // The run deleted it.
       rows->HandlerRows.write(run, cell, entity->Null.make)
     }
