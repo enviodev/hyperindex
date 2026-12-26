@@ -5,7 +5,9 @@ const SMOOTH = 1 / 60;
 const SAVING = 1 / 30;
 /** Frames may be so much longer than they should. */
 const LEEWAY = 1.15;
-/** Seconds of a frame from where on a picture that can't get smaller gets plainer. */
+/** The smallest that still looks sharp. A picture gets plainer before it gets smaller than this. */
+const SHARP = 0.8;
+/** Seconds of a frame from where on a picture that is as small as that gets plainer. */
 const TOO_SLOW = 1 / 34;
 /** A smaller picture has helped when frames take this much of what they took. */
 const HELPED = 0.9;
@@ -75,13 +77,15 @@ export class KeepingUp {
       return null;
     }
     this.before ??= frame;
-    if (this.step < SIZES.length - 1) return this.go(1);
-    if (frame > TOO_SLOW && !isSaving && canBePlainer) {
+    const isDrawingSlow = frame > TOO_SLOW || frame < this.before * HELPED;
+    if (canBePlainer && this.size <= SHARP && isDrawingSlow && !isSaving) {
       this.before = null;
+      this.step = this.sinceStep = 0;
       this.wasSlow = false;
       this.settling = SETTLE;
       return "plainer";
     }
+    if (this.step < SIZES.length - 1) return this.go(1);
     if (frame < this.before * HELPED && !isSaving) return null;
     // It isn't the size that takes the time, so there is no reason to look at a small picture.
     this.goal = frame;

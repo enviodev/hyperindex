@@ -8,6 +8,7 @@ import { KeepingUp } from "./keeping-up.ts";
 import { approach } from "./math.ts";
 import { Focus, type FocusSettings, type Kept } from "./raytrace-focus.ts";
 import { Raytrace, type RaytraceSettings } from "./raytrace.ts";
+import { sharpnessOf } from "./how-sharp.ts";
 import { isStill, type Quality, setStill } from "../settings.ts";
 
 /** What a lens, a film and a printer do to the light. The last pass, straight to the screen. */
@@ -78,9 +79,6 @@ const LENS_SHADER = {
 
 export type { Quality };
 interface Settings {
-  /** Pixels that are drawn, and that are shown, for each one that a page has. */
-  pixels: number;
-  shown: number;
   shadows: number;
   rays: RaytraceSettings;
   /** The blur outside the focus. */
@@ -91,14 +89,12 @@ interface Settings {
   bloom: "wide" | "cheap";
 }
 const LOOK: Record<Quality, Settings> = {
-  low: { pixels: 1, shown: 1.5, shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focus: { smaller: 4, taps: 12 }, alwaysSoft: false, bloom: "cheap" },
-  medium: { pixels: 1, shown: 2, shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 22 }, alwaysSoft: true, bloom: "wide" },
-  high: { pixels: 1.5, shown: 2, shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 32 }, alwaysSoft: true, bloom: "wide" },
+  low: { shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focus: { smaller: 4, taps: 12 }, alwaysSoft: false, bloom: "cheap" },
+  medium: { shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 22 }, alwaysSoft: true, bloom: "wide" },
+  high: { shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 32 }, alwaysSoft: true, bloom: "wide" },
 };
-/** However sharp the screen, more pixels than this don't fit in a frame. A little over 1080p. */
-const MOST_PIXELS = 2.4e6;
-
-const mostPixels = () => Math.min(devicePixelRatio, Math.sqrt(MOST_PIXELS / Math.max(1, innerWidth * innerHeight)));
+/** A finger is only on the glass to press something, so what it was on last says nothing about what the eye is on. */
+const hasFinger = matchMedia("(pointer: coarse)").matches;
 
 /** Something huge has come down: how far the view goes with it, in metres and radians, and the seconds until it is as low as it gets. */
 const DIP = { down: 0.04, nod: 0.0085, lowest: 0.12 };
@@ -137,7 +133,8 @@ export class Gfx {
   private fadeRate = 2;
   /** Off for whoever wants everything sharp. */
   hasSoftBackground = true;
-  quality: Quality = "high";
+  /** A phone gets warm, and slow with it. */
+  quality: Quality = hasFinger ? "medium" : "high";
   private keepingUp = new KeepingUp();
   private autoQuality = true;
   /** Told when the graphics card has been taken away, with everything on it. */
@@ -178,7 +175,7 @@ export class Gfx {
     this.glow?.dispose();
     this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
     this.blur = new Focus(look.focus);
-    this.gaze.softAtRest = look.alwaysSoft;
+    this.gaze.softAtRest = look.alwaysSoft && !hasFinger;
     this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.6, 0.9) : null;
     this.glow = look.bloom === "cheap" ? new Glow(0.9) : null;
     this.lens.uniforms["uGlow"]!.value = this.glow ? 0.16 : 0;
@@ -202,10 +199,13 @@ export class Gfx {
     else this.autoQuality = true;
   }
 
+  private get sharpness(): { drawn: number; shown: number } {
+    return sharpnessOf(this.quality, { width: innerWidth, height: innerHeight, dense: devicePixelRatio });
+  }
   resize(): void {
     // A frame that isn't shown has no size, and its shape would be no number.
     if (innerWidth === 0 || innerHeight === 0) return;
-    this.renderer.setPixelRatio(Math.min(mostPixels(), LOOK[this.quality].shown));
+    this.renderer.setPixelRatio(this.sharpness.shown);
     this.renderer.setSize(innerWidth, innerHeight, false);
     this.sizePicture();
     this.camera.aspect = innerWidth / innerHeight;
@@ -214,9 +214,9 @@ export class Gfx {
   /** Leaves the canvas as it is, which would go black for a frame. */
   private sizePicture(): void {
     if (innerWidth === 0 || innerHeight === 0) return;
-    const { pixels, shown } = LOOK[this.quality], most = mostPixels();
-    const ratio = Math.min(most, pixels) * this.keepingUp.size, width = Math.max(1, Math.floor(innerWidth * ratio)), height = Math.max(1, Math.floor(innerHeight * ratio));
-    this.lens.defines = shown > ratio && most > ratio ? { LARGER: 1 } : {};
+    const { drawn, shown } = this.sharpness;
+    const ratio = drawn * this.keepingUp.size, width = Math.max(1, Math.floor(innerWidth * ratio)), height = Math.max(1, Math.floor(innerHeight * ratio));
+    this.lens.defines = shown > ratio ? { LARGER: 1 } : {};
     this.lens.needsUpdate = true;
     for (const part of [this.picture, this.rays, this.blur, this.bloom, this.glow]) part?.setSize(width, height);
   }

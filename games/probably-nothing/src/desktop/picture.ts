@@ -109,7 +109,7 @@ export function paintSheet(context: CanvasRenderingContext2D, { width, height }:
 }
 const fitting = (hand: Hand, text: string, size: number, room: number) => Math.min(size, (size * room) / Math.max(1, hand.width(text, size)));
 
-export const dotsPerPixel = () => Math.min(2, devicePixelRatio);
+export const dotsPerPixel = () => Math.min(3, devicePixelRatio);
 
 interface Edges {
   left: number;

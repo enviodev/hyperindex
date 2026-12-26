@@ -40,12 +40,12 @@ test("the picture gets smaller in steps until it is smooth, tries a larger one l
   });
 });
 
-test("the quality drops only when the smallest picture is still too slow, and what drawing doesn't slow down keeps its size", () => {
+test("the quality drops before the picture gets so small that it is a blur, and what drawing doesn't slow down keeps its size", () => {
   const effects = { high: 0.08, medium: 0.045, low: 0.008 };
   const slow = run(300, 1 / 60, ({ pixels, quality }) => 0.006 + effects[quality] * (0.5 + 0.5 * pixels));
   const slowProcessor = run(300, 1 / 1000, () => 0.026);
   expect({ slow, slowProcessor }).toEqual({
-    slow: { size: 1, quality: "low", steps: "0.9 0.8 0.7 0.6 medium low 0.7 0.8 0.9 1", leastPause: true, isStill: true },
+    slow: { size: 1, quality: "low", steps: "0.9 0.8 medium 0.9 0.8 low", leastPause: true, isStill: true },
     slowProcessor: { size: 1, quality: "high", steps: "0.9 0.8 0.7 0.6 0.7 0.8 0.9 1", leastPause: true, isStill: true },
   });
 });
