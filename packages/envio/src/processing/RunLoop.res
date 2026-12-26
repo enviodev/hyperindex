@@ -233,7 +233,7 @@ let store = (loop: t, run: run) => {
   run.writes = Null.null
   run.created = Null.null
   run->clearRecord
-  event.unanswered = Null.null
+  loop.rows->HandlerRows.leaveEvent(event)
 }
 
 let eventError = (loop: t, {subject}: event, exn) => {
@@ -439,29 +439,25 @@ let isHeldUpFromOutside = ({run}: event) =>
 // the handler.
 let answerRunsLeftBehind = (loop: t) => {
   let {rows} = loop
-  let {unansweredEvents} = rows
   rows.answersRunsLeftBehind = true
-  rows.unansweredEvents = []
-  unansweredEvents->Array.forEach(event => rows->RunWaits.answerUnanswered(event))
   loop->startedEvents->Array.forEach(event => rows->RunWaits.answerUnanswered(event))
 }
 
 // With nothing to do, every run got as far as it can. What one waits for that isn't of
 // `context` may be of a run left behind.
 let answerWhoeverIsNeeded = (loop: t) => {
-  let isEventAtTurnHeldUp = switch loop->eventAtTurn {
-  | Some(event) => event->isHeldUpFromOutside
-  | None => false
-  }
-  if (
-    loop.rows.answersRunsLeftBehind
-      ? isEventAtTurnHeldUp && loop.rows.unansweredEvents->Utils.Array.notEmpty
-      : loop->startedEvents->Array.some(isHeldUpFromOutside)
-  ) {
+  if !loop.rows.answersRunsLeftBehind && loop->startedEvents->Array.some(isHeldUpFromOutside) {
     loop->answerRunsLeftBehind
   }
-  if isEventAtTurnHeldUp {
-    loop.rows->RunWaits.makeWithheldCalls
+  switch loop->eventAtTurn {
+  // Mostly it waits for something of its own, such as a request. Events yet to be handled are
+  // likely to need the calls their runs didn't make. But the one that was stored for an event
+  // that is over never made this one, so it is made only where the event is stuck.
+  | Some(event) if event->isHeldUpFromOutside =>
+    loop.rows->RunWaits.makeWithheldCalls(({waitForIt: {askedBy}}, _) =>
+      event.isStuck || askedBy.event.run !== Null.null
+    )
+  | _ => ()
   }
 }
 
@@ -864,6 +860,7 @@ and runUntilBusy = (loop: t) => {
   }
   let isOver = ref(loop.isBatchBeingTaken)
   while !isOver.contents {
+    loop.rows->RunWaits.answerEventsOver
     loop.stepsSinceTurn = loop.stepsSinceTurn + 1
     if loop->isStopped {
       loop.batch->Option.forEach(batch => loop->failBatch(batch, HostState.stoppedWhileReading()))
@@ -922,7 +919,7 @@ and runEarly = (loop: t) =>
 and goOnWhereStuck = (loop: t, event) => {
   event.isStuck = true
   loop->answerRunsLeftBehind
-  loop.rows->RunWaits.makeWithheldCalls
+  loop.rows->RunWaits.makeWithheldCalls((_, _) => true)
   // Those that asked for too much before their turn: the event may wait for one of them.
   loop
   ->startedEvents
@@ -1049,9 +1046,7 @@ let dropWhere = (loop: t, isDropped: chunk => bool) =>
       if chunk->isDropped {
         chunk.events->Array.forEach(event => {
           loop->drop(event)
-          if event.unanswered !== Null.null {
-            loop.rows.unansweredEvents->Array.push(event)->ignore
-          }
+          loop.rows->HandlerRows.leaveEvent(event)
         })
         false
       } else {
@@ -1070,7 +1065,10 @@ let dropChunks = (loop: t) => {
 // `context.chain` has changed, which what ran early may have read.
 let startAgainAll = (loop: t) => {
   loop.chunks->Array.forEach(chunk => {
-    chunk.events->Array.forEach(event => loop->drop(event))
+    chunk.events->Array.forEach(event => {
+      loop->drop(event)
+      loop.rows->HandlerRows.leaveEvent(event)
+    })
     chunk.next = 0
   })
   loop.walk = None

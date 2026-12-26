@@ -7,8 +7,8 @@
 // A run that was left behind changes nothing any more. But what it keeps outside the
 // handler may be awaited by others, such as a promise in a map or a lock. It must not take
 // a missing answer for a failure either, and keep a fallback there. So it hears of no error
-// that isn't one: it just waits. It costs as much as another run to have it go on, so it
-// does only once some run waits for what isn't of `context`.
+// that isn't one: it just waits, and goes on once its event is over, when most of what it
+// asks for is at hand. It does sooner once some run waits for what isn't of `context`.
 
 open HandlerRun
 
@@ -26,7 +26,8 @@ let resolved = Promise.resolve()
 // list that leads back to where it began. So past this it waits for its event's turn. More
 // than handlers read in one go.
 let maxAsksWithoutWait = 10_000
-// How many calls of effects early runs didn't make are kept at least, the latest.
+// So many calls of effects that runs left behind didn't make are kept. Past that the oldest
+// are made.
 let maxWithheldCalls = 10_000
 
 // A rejection nobody handles exits the indexer, so one is left alone only in the run that
@@ -131,7 +132,7 @@ let waitFor = (rows: HandlerRows.t, run: run, ~what, ~askFor) => {
     ~what,
     ~askFor,
     ~isAnsweredAlone=switch what {
-    | OutputOf(_) => !run.holdsForEffects
+    | OutputOf(_) | OutputNotCalledFor => !run.holdsForEffects
     | RowOf(_) | RowsOf(_) => false
     },
   )
@@ -170,11 +171,13 @@ let answerWith = (wait: wait, answer: result<unknown, exn>) =>
     wait.reject(exn)
   }
 
+let askAgain = ({askedBy: run} as wait: wait) =>
+  wait.askFor(run)->settle(value => wait.resolve(value), exn => wait->answerWith(Error(exn)))
+
 let giveAnswer = (rows: HandlerRows.t, {askedBy: run, what} as wait: wait) =>
   switch what {
   // A rollback may have come since it asked, or memory have let go of the row.
-  | RowOf(_) | RowsOf(_) if !(run->isGoingOn) && run.status !== Done =>
-    wait.askFor(run)->settle(value => wait.resolve(value), exn => wait->answerWith(Error(exn)))
+  | RowOf(_) | RowsOf(_) if !(run->isGoingOn) && run.status !== Done => wait->askAgain
   | RowOf({cell, written, answer}) =>
     let created = switch run.created->Null.toOption {
     | Some(created) => created->Map.get(cell)
@@ -194,6 +197,7 @@ let giveAnswer = (rows: HandlerRows.t, {askedBy: run, what} as wait: wait) =>
     )
   | OutputOf({outcome: Some(outcome)}) => wait->answerWith(outcome)
   | OutputOf({outcome: None}) => wait.isAnsweredAlone = true
+  | OutputNotCalledFor => wait->askAgain
   }
 
 // Answers all the run asked for at once, now that it is there. What its branches ask for
@@ -217,7 +221,7 @@ let answerRound = (rows: HandlerRows.t, run: run) => {
 
 // --- Runs left behind. ---
 
-// Another run of the event takes over. This one gets no answer until it is needed, but for
+// Another run of the event takes over. This one gets no answer until the event is over, but for
 // the outputs of effects it called and doesn't await: their calls end as they would.
 let leaveBehind = (rows: HandlerRows.t, run: run) =>
   if !rows.answersRunsLeftBehind {
@@ -243,17 +247,43 @@ let answerUnanswered = (rows: HandlerRows.t, event: event) => {
   unanswered->forEach(wait => rows->giveAnswer(wait))
 }
 
-let makeWithheldCalls = (rows: HandlerRows.t) => {
-  let {withheldCalls} = rows
-  rows.withheldCalls = []
-  withheldCalls->Array.forEach(call => call())
+let makeWithheldCalls = (
+  rows: HandlerRows.t,
+  shouldMake: (HandlerRows.withheldCall, int) => bool,
+) =>
+  if rows.withheldCalls->Utils.Array.notEmpty {
+    let {withheldCalls} = rows
+    let toMake = []
+    rows.withheldCalls =
+      withheldCalls->Array.filterWithIndex((call, index) => {
+        let isKept = !shouldMake(call, index)
+        if !isKept {
+          toMake->Array.push(call)->ignore
+        }
+        isKept
+      })
+    toMake->Array.forEach(({make}) => make())
+  }
+
+// Has the runs left behind of events that are over go on, and the oldest calls made of too
+// many withheld.
+let answerEventsOver = (rows: HandlerRows.t) => {
+  let {unansweredEvents} = rows
+  if unansweredEvents->Utils.Array.notEmpty && !(rows->HandlerRows.isRollingBack) {
+    rows.unansweredEvents = []
+    unansweredEvents->Array.forEach(event => rows->answerUnanswered(event))
+  }
+  let excess = rows.withheldCalls->Array.length - maxWithheldCalls
+  if excess > 0 {
+    rows->makeWithheldCalls((_, index) => index < excess)
+  }
 }
 
 // The effect call the run waits for is over.
 let outputArrived = (rows: HandlerRows.t, {askedBy: run, what} as wait: wait, outcome) => {
   switch what {
   | OutputOf(output) => output.outcome = Some(outcome)
-  | RowOf(_) | RowsOf(_) => ()
+  | RowOf(_) | RowsOf(_) | OutputNotCalledFor => ()
   }
   if wait.holdsRun {
     wait.holdsRun = false
@@ -303,7 +333,7 @@ let failAllReads = (run: run, exn) => {
   run.missingRows = 0
   run->failReads(exn, ~isRefused=what =>
     switch what {
-    | OutputOf(_) => false
+    | OutputOf(_) | OutputNotCalledFor => false
     | RowOf(_) | RowsOf(_) => true
     }
   )
@@ -311,8 +341,8 @@ let failAllReads = (run: run, exn) => {
 
 // Has the run wait for rows. `want` has those brought that aren't at hand.
 let waitForRows = (rows: HandlerRows.t, run: run, ~what, ~want: option<unit => unit>, ~askFor) => {
-  let isAsking =
-    run->isGoingOn || (rows.answersRunsLeftBehind && !(rows->HandlerRows.isRollingBack))
+  let goesOnLeftBehind = rows->HandlerRows.goesOnLeftBehind(run)
+  let isAsking = run->isGoingOn || goesOnLeftBehind
   if isAsking {
     rows->noteMiss(run)
     switch want {
@@ -327,7 +357,7 @@ let waitForRows = (rows: HandlerRows.t, run: run, ~what, ~want: option<unit => u
     }
   }
   rows->toLazy(
-    if isAsking && (run.status === Running || rows.answersRunsLeftBehind) {
+    if isAsking && (run.status === Running || goesOnLeftBehind) {
       rows->waitFor(run, ~what, ~askFor)
     } else {
       let wait = run->makeWait(~what, ~askFor, ~isAnsweredAlone=true)
@@ -425,7 +455,8 @@ let mayCallEffects = (rows: HandlerRows.t, run: run) =>
           !(rows->HandlerRows.mayReadsChange(run, ~runs=1)))
     })
 
-// The output of an effect. `call` makes the call, if only once somebody turns out to need it.
+// The output of an effect. `call` makes the call, if only once somebody turns out to need it:
+// a run left behind may ask with an input that no run that is stored does.
 let askOutput = (rows: HandlerRows.t, run: run, ~call: wait => unit, ~askFor) => {
   let what = OutputOf({outcome: None})
   if rows->mayCallEffects(run) {
@@ -442,12 +473,17 @@ let askOutput = (rows: HandlerRows.t, run: run, ~call: wait => unit, ~askFor) =>
       rows->noteMiss(run)
       run->stopLater(UntilItMayCallEffects)
     }
-    let wait = run->makeWait(~what, ~askFor, ~isAnsweredAlone=true)
-    let {withheldCalls} = rows
-    withheldCalls->Array.push(() => call(wait))->ignore
-    if withheldCalls->Array.length >= 2 * maxWithheldCalls {
-      rows.withheldCalls = withheldCalls->Array.slice(~start=maxWithheldCalls)
-    }
-    rows->toLazy(wait)
+    rows->toLazy(
+      if rows->HandlerRows.goesOnLeftBehind(run) {
+        let wait = run->makeWait(~what, ~askFor, ~isAnsweredAlone=true)
+        rows.withheldCalls->Array.push({waitForIt: wait, make: () => call(wait)})->ignore
+        wait
+      } else {
+        // Once the event is over, the run that was stored may have called for the same.
+        let wait = run->makeWait(~what=OutputNotCalledFor, ~askFor, ~isAnsweredAlone=true)
+        rows->HandlerRows.leaveUnanswered(wait)
+        wait
+      },
+    )
   }
 }

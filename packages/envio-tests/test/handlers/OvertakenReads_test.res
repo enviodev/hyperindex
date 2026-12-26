@@ -180,8 +180,10 @@ describe("The answer to a read that others overtook", () => {
       let rolledBack = Scenario.reorgAbove(~indexer, ~source, ~head=4, ~validUpTo=1)
       await Scenario.waitUntil(() => indexer.isResolvingReorg(), ~message="the reorg to be found")
       goOn()
-      await rolledBack
+      // What the run left behind asks for again after the reorg is held up as well.
+      await Scenario.waitUntil(() => !indexer.isResolvingReorg(), ~message="the reorg to be over")
       proxy.letReadsGo()
+      await rolledBack
       await source->respond(~from=6, ~block=6, [item(~event="Read", ~block=6, id(6))])
       await indexer->waitForProgress(~block=6)
 

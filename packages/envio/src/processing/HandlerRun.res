@@ -170,6 +170,8 @@ and waitedFor =
   | RowOf({cell: cell, written: option<row>, answer: row => result<unknown, exn>})
   | RowsOf({answer: filterAnswer, written: Null.t<writes>})
   | OutputOf({mutable outcome: option<result<unknown, exn>>})
+  // Of an effect that isn't called without need.
+  | OutputNotCalledFor
 
 and run = {
   event: event,
@@ -238,7 +240,8 @@ and event = {
   // What effect calls at its turn failed with, by effect and input: a run told so waits
   // for nothing.
   mutable failedCalls: Null.t<Map.t<string, exn>>,
-  // What its runs left behind wait for.
+  // What its runs left behind wait for. They get it once the event is over, or sooner where
+  // somebody waits for them.
   mutable unanswered: Null.t<array<wait>>,
   // It has waited at its turn for long: its lines print as they come.
   mutable isStuck: bool,

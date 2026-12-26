@@ -30,6 +30,7 @@ import { indexer, createEffect, S } from "envio";
 // Promises the test settles.
 const waitFor = (name: string): Promise<void> => (globalThis as any).earlyRuns.waitFor(name);
 const note = (name: string): void => (globalThis as any).earlyRuns.note(name);
+const settle = (name: string): void => (globalThis as any).earlyRuns.settle(name);
 ${handlers}`,
   )
 
@@ -44,6 +45,7 @@ let makeControl: unit => control = %raw(`() => {
   globalThis.earlyRuns = {
     waitFor: (name) => of(name).promise,
     note: (name) => { counts[name] = (counts[name] ?? 0) + 1; },
+    settle: (name) => of(name).resolve(),
   };
   return { settle: (name) => of(name).resolve(), count: (name) => counts[name] ?? 0 };
 }`)
@@ -475,6 +477,153 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
       },
     )
   )
+})
+
+describe("What only an early run asked for, before its event was handled without it", () => {
+  // Handled in order, `Use` finds the current token to be 1. Its early run takes it for 0.
+  let use = `
+indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {
+  context.Seen.set({ id: "current", value: 0 });
+  await context.Token.get("1");
+});
+// Nothing waits for storage alone here: the early run gets no row before its event is handled.
+const move = createEffect(
+  { name: "move", input: S.string, output: S.boolean, rateLimit: false, cache: false },
+  async () => {
+    await waitFor("move");
+    return true;
+  }
+);
+indexer.onEvent({ contract: "Pool", event: "Move" }, async ({ context }) => {
+  await context.effect(move, "");
+  context.Seen.set({ id: "current", value: 1 });
+});
+const decimals = new Map<string, Promise<number>>();
+const cached = (id: string, context: any) => {
+  let promise = decimals.get(id);
+  if (promise === undefined) {
+    promise = (async () => (await context.Token.getOrThrow(id)).decimals)();
+    decimals.set(id, promise);
+  }
+  return promise;
+};
+indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ context }) => {
+  const { value } = await context.Seen.getOrThrow("current");
+  const promise = cached(String(value), context);
+  note("use" + value);
+  settle("move");
+  context.Seen.set({ id: "use", value: await promise });
+});
+`
+  makeScenario(
+    ~name="kept-promise",
+    ~events=["Seed", "Warm", "Move", "Use", "Later"],
+    ~schema=tokenSchema,
+    ~handlers=`${seedTokens}${use}
+indexer.onEvent({ contract: "Pool", event: "Later" }, async ({ context }) => {
+  context.Seen.set({ id: "later", value: 100 + (await cached("0", context)) });
+});
+`,
+  )->Scenario.it("is there for an event that waits for it later", ~sources, async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    let control = makeControl()
+    let indexer = await seedAndRestart(~indexer, source(1))
+    await source(1)->respond(~from=2, ~block=2, [item(~block=2, "Warm")])
+    await indexer->waitForBlock(2)
+    await source(1)->respond(
+      ~from=3,
+      ~block=3,
+      [item(~block=3, "Move"), item(~block=3, ~logIndex=1, "Use")],
+    )
+    await indexer->waitForBlock(3)
+    await source(1)->respond(~from=4, ~block=4, [item(~block=4, "Later")])
+    await indexer->waitForBlock(4)
+
+    t.expect((
+      control.count("use0"),
+      (await indexer.query("Seen"): array<seen>)->Array.toSorted(
+        (a, b) => String.compare(a.id, b.id),
+      ),
+    )).toEqual((1, [{id: "current", value: 1}, {id: "later", value: 100}, {id: "use", value: 1}]))
+  })
+
+  makeScenario(
+    ~name="kept-output",
+    ~events=["Warm", "Move", "Use", "Later"],
+    ~schema=seenSchema,
+    ~handlers=`
+const price = createEffect(
+  { name: "price", input: S.string, output: S.number, rateLimit: false, cache: false },
+  async ({ input }) => {
+    note("price" + input);
+    return Number(input);
+  }
+);
+let kept: Promise<number> | undefined;
+indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {
+  context.Seen.set({ id: "current", value: 0 });
+});
+indexer.onEvent({ contract: "Pool", event: "Move" }, async ({ context }) => {
+  await waitFor("move");
+  context.Seen.set({ id: "current", value: 1 });
+});
+indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ context }) => {
+  const { value } = await context.Seen.getOrThrow("current");
+  note("use" + value);
+  const promise = (async () => {
+    await waitFor("use");
+    return await context.effect(price, String(value));
+  })();
+  kept ??= promise;
+  context.Seen.set({ id: "use", value: await promise });
+});
+indexer.onEvent({ contract: "Pool", event: "Later" }, async ({ event, context }) => {
+  if (event.params.index === 0n) await waitFor("later");
+  else context.Seen.set({ id: "later", value: 100 + (await kept!) });
+});
+`,
+  )->Scenario.it("is an effect called only for an event that waits for it", ~sources, async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    let control = makeControl()
+    await source(1)->respond(~from=1, ~block=1, [item(~block=1, "Warm")])
+    await indexer->waitForBlock(1)
+    await source(1)->respond(
+      ~from=2,
+      ~block=2,
+      [item(~block=2, "Move"), item(~block=2, ~logIndex=1, "Use")],
+    )
+    await Scenario.waitUntil(() => control.count("use0") > 0, ~message="the early run")
+    control.settle("move")
+    await Scenario.waitUntil(() => control.count("use1") > 0, ~message="the run after it")
+    control.settle("use")
+    await indexer->waitForBlock(2)
+    await source(1)->respond(~from=3, ~block=3, [item(~block=3, "Later")])
+    await indexer.advanceTime(1_000)
+    let whileAnotherWaits = control.count("price0")
+    control.settle("later")
+    await indexer->waitForBlock(3)
+    await source(1)->respond(~from=4, ~block=4, [item(~block=4, ~index=1, "Later")])
+    await indexer.advanceTime(6_000)
+    await indexer->waitForBlock(4)
+
+    t.expect((
+      whileAnotherWaits,
+      control.count("price0"),
+      (await indexer.query("Seen"): array<seen>)->Array.toSorted(
+        (a, b) => String.compare(a.id, b.id),
+      ),
+    )).toEqual((
+      0,
+      1,
+      [{id: "current", value: 1}, {id: "later", value: 100}, {id: "use", value: 1}],
+    ))
+  })
 })
 
 describe("A handler that calls an effect until it works", () => {

@@ -23,6 +23,8 @@ type listener = {
   burstStarted: run => unit,
 }
 
+type withheldCall = {waitForIt: wait, make: unit => unit}
+
 type t = {
   hostState: HostState.t,
   tables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
@@ -54,11 +56,11 @@ type t = {
   mutable answersAtTurn: array<filterAnswer>,
   // Runs left behind get what they wait for, since it showed that others may wait for them.
   mutable answersRunsLeftBehind: bool,
-  // Events a run left behind still waits for something of, though they are not to be handled
-  // any more.
+  // Events that are over, stored or not to be handled, with a run left behind that still
+  // waits for something. The loop has it answered next.
   mutable unansweredEvents: array<event>,
-  // The calls of effects such runs, or early ones, are not to make without need.
-  mutable withheldCalls: array<unit => unit>,
+  // The calls of effects runs left behind are not to make without need, the latest last.
+  mutable withheldCalls: array<withheldCall>,
 }
 
 // Of a cell or an answer, beside its rows.
@@ -595,7 +597,7 @@ let refuseAnswer = (rows: t, answer: filterAnswer) => {
       rows.listener.refused(run, waitedFor =>
         switch waitedFor {
         | RowsOf({answer: refused}) => refused === answer
-        | RowOf(_) | OutputOf(_) => false
+        | RowOf(_) | OutputOf(_) | OutputNotCalledFor => false
         }
       )
     }
@@ -859,7 +861,7 @@ and takeBrought = (rows: t, cells: array<cell>, ~isRefused) => {
             waitedFor =>
               switch waitedFor {
               | RowOf({cell: refused}) => refused === cell
-              | RowsOf(_) | OutputOf(_) => false
+              | RowsOf(_) | OutputOf(_) | OutputNotCalledFor => false
               },
           )
         } else {
@@ -981,12 +983,20 @@ let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
   }
 }
 
-// Keeps what a run left behind waits for until its event is stored: who needs it finds out by
-// then, as the next run of the event asks for the same.
+// The event is over. What its runs left behind wait for can't be let go of: any event to
+// come may await a promise one of them keeps outside the handler, though the run that was
+// stored never asked for it.
+let leaveEvent = (rows: t, event: event) =>
+  if event.unanswered !== Null.null {
+    rows.unansweredEvents->Array.push(event)->ignore
+  }
+
+// Keeps what a run left behind waits for until its event is over. Mostly the rows are at
+// hand by then, as the run that is stored asked for the same.
 let leaveUnanswered = (rows: t, {askedBy: {event}} as wait: wait) => {
   event.unanswered = event.unanswered->push(wait)
   if event.run === Null.null || rows.answersRunsLeftBehind {
-    rows.unansweredEvents->Array.push(event)->ignore
+    rows->leaveEvent(event)
   }
 }
 
@@ -1000,7 +1010,7 @@ let startRollback = (rows: t) => {
     run.missingRows = 0
     waits->forEach(wait =>
       switch wait.what {
-      | OutputOf(_) => run.waits = run.waits->push(wait)
+      | OutputOf(_) | OutputNotCalledFor => run.waits = run.waits->push(wait)
       | RowOf(_) | RowsOf(_) => rows->leaveUnanswered(wait)
       }
     )
@@ -1032,3 +1042,7 @@ let startRollback = (rows: t) => {
 
 let afterRollback = (rows: t, ~lastBatch) => rows.leastBatch = lastBatch
 let isRollingBack = (rows: t) => rows.leastBatch === infinity
+
+// Whether what the run asks for after it was left behind is brought for it.
+let goesOnLeftBehind = (rows: t, {event}: run) =>
+  (rows.answersRunsLeftBehind || event.run === Null.null) && !(rows->isRollingBack)
