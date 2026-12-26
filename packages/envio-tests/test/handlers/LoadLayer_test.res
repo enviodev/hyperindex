@@ -87,7 +87,7 @@ describe("LoadLayer effect cache", () => {
           },
           ~scope=Internal.CrossChain,
           ~hostState,
-          ~shouldGroup=true,
+          ~canWait=true,
         )->(Utils.magic: promise<Internal.effectOutput> => promise<option<bigint>>)
 
       // Cache miss: runs the handler and seeds the in-memory cache.
@@ -115,7 +115,7 @@ describe("LoadLayer effect scope isolation", () => {
         },
         ~scope,
         ~hostState,
-        ~shouldGroup=true,
+        ~canWait=true,
       )->(Utils.magic: promise<Internal.effectOutput> => promise<string>)
 
   Async.it("Deduplicates the same input within a chain but re-runs it across chains", async t => {
@@ -293,7 +293,7 @@ chains:
       },
       ~scope=CrossChain,
       ~hostState,
-      ~shouldGroup=true,
+      ~canWait=true,
     )
     let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope=CrossChain)
     let before = inMemTable.changesCount

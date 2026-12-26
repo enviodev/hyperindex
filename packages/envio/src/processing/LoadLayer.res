@@ -290,7 +290,7 @@ let loadEffect = (
   ~effectArgs: Internal.effectArgs,
   ~scope: Internal.chainScope,
   ~hostState,
-  ~shouldGroup,
+  ~canWait,
 ) => {
   let effectName = effect.name
   let loadManager = hostState->HostState.loadManager
@@ -305,11 +305,22 @@ let loadEffect = (
   | Chain(chainId) => `${effectName}.effect.${chainId->ChainId.toString}`
   }
 
-  let load = async (args, ~onOutput, ~onError) => {
-    let idsToLoad = args->Array.map((arg: Internal.effectArgs) => arg.cacheKey)
+  let load: LoadManager.load = async (args, ~onOutput, ~onError) => {
+    // Some outputs came since they were asked for.
+    let args = args->Array.filter(({cacheKey}) => {
+      let isInMemory = inMemTable->InMemoryStore.hasEffectOutput(cacheKey)
+      if isInMemory {
+        onOutput(
+          ~inputKey=cacheKey,
+          ~output=inMemTable->InMemoryStore.getEffectOutputUnsafe(cacheKey),
+        )
+      }
+      !isInMemory
+    })
     let idsFromCache = Utils.Set.make()
 
-    if hostState->HostState.storedEffectCaches->Dict.has(tableName) {
+    if args->Utils.Array.notEmpty && hostState->HostState.storedEffectCaches->Dict.has(tableName) {
+      let idsToLoad = args->Array.map(({cacheKey}) => cacheKey)
       let storage = hostState->HostState.storage
       let timerRef = hostState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
       let {outputSchema} = effect.storageMeta
@@ -336,7 +347,7 @@ let loadEffect = (
           idsFromCache->Utils.Set.add(dbEntity.id)->ignore
           if loadManager->isCurrent(~hostState) {
             let {chainId, block, makesOneAttempt}: Internal.effectArgs =
-              argByKey->Map.get(dbEntity.id)->Option.getOr(effectArgs)
+              argByKey->Map.get(dbEntity.id)->Option.getUnsafe
             inMemTable->InMemoryStore.initEffectOutputFromDb(
               ~chainId,
               ~block=makesOneAttempt ? block : LoadedFromDb,
@@ -366,37 +377,19 @@ let loadEffect = (
       )
     }
 
-    let remainingCallsCount = idsToLoad->Array.length - idsFromCache->Utils.Set.size
-    if remainingCallsCount > 0 {
-      let argsToCall = []
-      for idx in 0 to args->Array.length - 1 {
-        let arg = args->Array.getUnsafe(idx)
-        if !(idsFromCache->Utils.Set.has(arg.cacheKey)) {
-          argsToCall->Array.push(arg)->ignore
-        }
-      }
-
-      if argsToCall->Utils.Array.notEmpty {
-        await executeWithRateLimit(
-          ~effectArgs=argsToCall,
-          ~inMemTable,
-          ~call=arg =>
-            arg->runCall(~effect, ~inMemTable, ~loadManager, ~hostState, ~onOutput, ~onError),
-          ~isCurrent=() => loadManager->isCurrent(~hostState),
-          ~drop=arg => onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error),
-          ~isFromQueue=false,
-        )
-      }
+    let argsToCall = args->Array.filter(({cacheKey}) => !(idsFromCache->Utils.Set.has(cacheKey)))
+    if argsToCall->Utils.Array.notEmpty {
+      await executeWithRateLimit(
+        ~effectArgs=argsToCall,
+        ~inMemTable,
+        ~call=arg =>
+          arg->runCall(~effect, ~inMemTable, ~loadManager, ~hostState, ~onOutput, ~onError),
+        ~isCurrent=() => loadManager->isCurrent(~hostState),
+        ~drop=arg => onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error),
+        ~isFromQueue=false,
+      )
     }
   }
 
-  loadManager->LoadManager.call(
-    ~key,
-    ~load,
-    ~shouldGroup,
-    ~hasher=args => args.cacheKey,
-    ~getUnsafeInMemory=hash => inMemTable->InMemoryStore.getEffectOutputUnsafe(hash),
-    ~hasInMemory=hash => inMemTable->InMemoryStore.hasEffectOutput(hash),
-    ~input=effectArgs,
-  )
+  loadManager->LoadManager.call(effectArgs, ~key, ~load, ~canWait)
 }

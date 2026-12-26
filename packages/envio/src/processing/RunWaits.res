@@ -12,9 +12,6 @@
 
 open HandlerRun
 
-type deferred = {promise: promise<unknown>, resolve: unknown => unit, reject: exn => unit}
-@val @scope("Promise") external withResolvers: unit => deferred = "withResolvers"
-
 @send
 external onSettled: (promise<'a>, 'a => unit, exn => unit) => promise<unit> = "then"
 let ignoreRejection = promise => promise->onSettled(ignore, ignore)->ignore
@@ -107,7 +104,7 @@ let toLazy = (rows: HandlerRows.t, wait: wait) =>
   LazyPromise.make(~ask=wait, ~answer=(wait, takesError) => rows->answerTo(wait, takesError))
 
 let makeWait = (run: run, ~what, ~askFor, ~isAnsweredAlone) => {
-  let {promise, resolve, reject} = withResolvers()
+  let {promise, resolve, reject} = Utils.Promise.withResolvers()
   {
     run,
     round: run.round,

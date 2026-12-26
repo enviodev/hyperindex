@@ -591,6 +591,9 @@ module Promise = {
   @send
   external catchResolve: (promise<'a>, exn => 'a) => promise<'a> = "catch"
 
+  type deferred<'a> = {promise: promise<'a>, resolve: 'a => unit, reject: exn => unit}
+  @val @scope("Promise") external withResolvers: unit => deferred<'a> = "withResolvers"
+
   // Drop a promise's resolved value. We can't use `Promise.ignore` for this
   // because that returns `unit`, not `promise<unit>`.
   external ignoreValue: promise<'a> => promise<unit> = "%identity"
