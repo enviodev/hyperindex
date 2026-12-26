@@ -146,10 +146,10 @@ and answerRead = {answer: filterAnswer, joinedThen: int}
 
 // Something a run asked for that it goes on without once it is there.
 and wait = {
-  run: run,
+  askedBy: run,
   // Those of a lower round are answered first: the run's branches go on in the order they
   // would have with everything at hand.
-  round: int,
+  askedInRound: int,
   what: waitedFor,
   // Asks the same again, for this run or for another that awaits what it asked for.
   askFor: run => promise<unknown>,

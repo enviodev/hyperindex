@@ -983,7 +983,7 @@ let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
 
 // Keeps what a run left behind waits for until its event is stored: who needs it finds out by
 // then, as the next run of the event asks for the same.
-let leaveUnanswered = (rows: t, {run: {event}} as wait: wait) => {
+let leaveUnanswered = (rows: t, {askedBy: {event}} as wait: wait) => {
   event.unanswered = event.unanswered->push(wait)
   if event.run === Null.null || rows.answersRunsLeftBehind {
     rows.unansweredEvents->Array.push(event)->ignore

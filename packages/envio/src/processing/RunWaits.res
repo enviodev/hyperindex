@@ -75,7 +75,7 @@ let stopLater = (run: run, until) =>
 // The answer to whoever awaits what a run asked for: a run that awaits a promise another
 // one was given, such as one kept in a map outside the handler, asks for itself.
 let answerTo = (rows: HandlerRows.t, wait: wait, takesError) => {
-  let {run} = wait
+  let run = wait.askedBy
   switch RunScope.currentHandlerRun() {
   | Some(asker) if asker !== run => wait.askFor(asker)
   | _ =>
@@ -103,8 +103,8 @@ let toLazy = (rows: HandlerRows.t, wait: wait) =>
 let makeWait = (run: run, ~what, ~askFor, ~isAnsweredAlone) => {
   let {promise, resolve, reject} = Utils.Promise.withResolvers()
   {
-    run,
-    round: run.round,
+    askedBy: run,
+    askedInRound: run.round,
     what,
     askFor,
     promise,
@@ -138,9 +138,10 @@ let waitFor = (rows: HandlerRows.t, run: run, ~what, ~askFor) => {
   if !wait.isAnsweredAlone {
     switch run.waits->Null.toOption {
     // What its branches further on asked for may be there already.
-    | Some(waits) if (waits->Array.getUnsafe(waits->Array.length - 1)).round > wait.round =>
+    | Some(waits)
+      if (waits->Array.getUnsafe(waits->Array.length - 1)).askedInRound > wait.askedInRound =>
       waits->Array.splice(
-        ~start=waits->Array.findIndex(({round}) => round > wait.round),
+        ~start=waits->Array.findIndex(({askedInRound}) => askedInRound > wait.askedInRound),
         ~remove=0,
         ~insert=[wait],
       )
@@ -163,13 +164,13 @@ let answerWith = (wait: wait, answer: result<unknown, exn>) =>
   switch answer {
   | Ok(value) => wait.resolve(value)
   | Error(exn) =>
-    if wait.run->isNeverStored {
+    if wait.askedBy->isNeverStored {
       wait.promise->ignoreRejection
     }
     wait.reject(exn)
   }
 
-let giveAnswer = (rows: HandlerRows.t, {run, what} as wait: wait) =>
+let giveAnswer = (rows: HandlerRows.t, {askedBy: run, what} as wait: wait) =>
   switch what {
   // A rollback may have come since it asked, or memory have let go of the row.
   | RowOf(_) | RowsOf(_) if !(run->isGoingOn) && run.status !== Done =>
@@ -202,12 +203,12 @@ let answerRound = (rows: HandlerRows.t, run: run) => {
   switch run.waits->Null.toOption {
   | None => ()
   | Some(waits) =>
-    let {round} = waits->Array.getUnsafe(0)
-    let later = waits->Array.filter(wait => wait.round > round)
+    let {askedInRound} = waits->Array.getUnsafe(0)
+    let later = waits->Array.filter(wait => wait.askedInRound > askedInRound)
     run.waits = later->Utils.Array.isEmpty ? Null.null : later->Null.make
-    run.round = round + 1
+    run.round = askedInRound + 1
     waits->Array.forEach(wait =>
-      if wait.round === round {
+      if wait.askedInRound === askedInRound {
         rows->giveAnswer(wait)
       }
     )
@@ -249,7 +250,7 @@ let makeWithheldCalls = (rows: HandlerRows.t) => {
 }
 
 // The effect call the run waits for is over.
-let outputArrived = (rows: HandlerRows.t, {run, what} as wait: wait, outcome) => {
+let outputArrived = (rows: HandlerRows.t, {askedBy: run, what} as wait: wait, outcome) => {
   switch what {
   | OutputOf(output) => output.outcome = Some(outcome)
   | RowOf(_) | RowsOf(_) => ()
