@@ -66,7 +66,7 @@ describe("HandlerRegister", () => {
     setHandler(h1)
     setHandler(h2)
     HandlerRegister.startRegistration(~logger=Logger.makeInMemory(), ~config)
-    let registrations = HandlerRegister.finishRegistration(~config)
+    let registrations = HandlerRegister.finishRegistration(~config, ~readsIsPreload=false)
     t.expect(registrations.callbacks).toEqual(
       [h1, h2]->(Utils.magic: array<Internal.handler> => array<unknown>),
     )

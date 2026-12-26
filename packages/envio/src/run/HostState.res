@@ -200,7 +200,7 @@ let make = (
   ~onExit,
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
-  ~readsIsPreload=false,
+  ~readsIsPreload,
   ~effectRetries=true,
   ~effectCallRecorder=?,
   ~runsDeliveries=true,

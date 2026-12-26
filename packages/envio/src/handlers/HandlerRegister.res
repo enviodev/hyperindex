@@ -713,7 +713,7 @@ let whileLoading = (load: unit => promise<unit>) =>
     )
   }
 
-let finishRegistration = (~config: Config.t, ~readsIsPreload=false): registrations => {
+let finishRegistration = (~config: Config.t, ~readsIsPreload): registrations => {
   switch getActiveRegistration() {
   | Some(r) =>
     r.finished = true

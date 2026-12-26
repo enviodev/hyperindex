@@ -173,7 +173,7 @@ let fromUserApi = (
     let collected = ref(false)
     describeAsync(`indexerHandlers(${site})`, async () => {
       await importModule(handlersFile)
-      registrationsRef := Some(HandlerRegister.finishRegistration(~config))
+      registrationsRef := Some(HandlerRegister.finishRegistration(~config, ~readsIsPreload=false))
       collected := true
     })
     Vitest.it(`indexerHandlers(${site}) collected`, t =>
