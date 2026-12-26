@@ -254,7 +254,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(21)) {
+      switch (random(20)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -388,18 +388,6 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           see(await (kept[absent] ??= context.Row.get(absent)));
           break;
         }
-${readsIsPreload
-      ? "" // Past context.isPreload a run counts even where it waits.
-      : `        case 20: {
-          // Rows at hand come before the event loop turns, and rows waited for after.
-          const order: number[] = [];
-          await Promise.all([
-            new Promise<void>((resolve) => setImmediate(resolve)).then(() => order.push(9)),
-            ...[0, 1, 2].map((at) => context.Row.get(ids[random(ids.length)]!).then(() => order.push(at))),
-          ]);
-          mix(order.join());
-          break;
-        }`}
       }
     }
   } else if (kind === "Swap") {
@@ -462,6 +450,16 @@ ${readsIsPreload
     if (random(2) === 0) await pause();
     context.Row.set(newRow(ids[random(ids.length)]!));
   }
+  if (kind === "Race") {
+    // Rows at hand come before the event loop turns, and rows waited for after. All it needs
+    // is asked for at once, so the run that counts has it at hand.
+    const order: number[] = [];
+    await Promise.all([
+      new Promise<void>((resolve) => setImmediate(resolve)).then(() => order.push(9)),
+      ...[0, 1, 2].map((at) => context.Row.get(ids[random(ids.length)]!).then(() => order.push(at))),
+    ]);
+    mix(order.join());
+  }
   if (random(3) === 0) context.effect(notify, { id: resultId, seen });
   context.Result.set({ id: resultId, block: event.block.number, seen });
 };
@@ -479,6 +477,7 @@ indexer.onEvent({ contract: "Fuzz", event: "Repoint" }, ({ event, context }) => 
 indexer.onEvent({ contract: "Fuzz", event: "Drop" }, ({ event, context }) => handle("Drop", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Pair" }, ({ event, context }) => handle("Pair", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Sum" }, ({ event, context }) => handle("Sum", event, context, pause));
+indexer.onEvent({ contract: "Fuzz", event: "Race" }, ({ event, context }) => handle("Race", event, context, pause));
 
 // Reads all there is, for it to be compared with what the blocks left hold.
 indexer.onRollback(async ({ rollback, context }) => {
@@ -508,7 +507,7 @@ let portOf = chainId => basePort + chainId
 // Between the indexer and Postgres, for rows to be answered late.
 let proxyPort = basePort + 5
 let contractAddress = "0x2b2f78c5bf6d9c12ee1225d5f374aa91204580c3"
-let eventKinds = ["Step", "Swap", "Repoint", "Drop", "Pair", "Sum"]
+let eventKinds = ["Step", "Swap", "Repoint", "Drop", "Pair", "Sum", "Race"]
 let selectorOf =
   eventKinds
   ->Array.map(kind => (kind, toEventSelector(`event ${kind}(uint256, uint256, uint256)`)))
@@ -782,10 +781,10 @@ let runSeed = async (
   let holdsReads = chance(0.5)
   let eventsPerBlock = [2, 6, 15, 60][below(4)]->Option.getOr(2)
   let kinds = switch below(5) {
-  | 0 => ["Step"]
+  | 0 => ["Step", "Step", "Race"]
   | 1 => ["Swap", "Swap", "Swap", "Swap", "Swap", "Repoint", "Drop"]
-  | 2 => ["Sum", "Sum", "Step"]
-  | _ => ["Step", "Step", "Swap", "Swap", "Swap", "Pair", "Pair", "Repoint", "Drop", "Sum"]
+  | 2 => ["Sum", "Sum", "Step", "Race"]
+  | _ => ["Step", "Step", "Swap", "Swap", "Swap", "Pair", "Pair", "Repoint", "Drop", "Sum", "Race"]
   }
   let finalHead = 20 + below(30)
   let nextIndex = ref(0)
@@ -1012,11 +1011,7 @@ let runSeed = async (
           proxy.answerAfter(~millis=[0, 0, 3, 12, 40][below(5)]->Option.getOr(0))
         }
       // What is stored or rolled back meanwhile is not in the answers.
-      let holdFilterReads = async (~millis) => {
-        proxy.holdFilterReads(~table="Row")
-        await Utils.delay(millis)
-        proxy.letReadsGo()
-      }
+      let holdFilterReads = (~millis) => proxy.holdFilterReads(~table="Row", ~millis)
       // An indexer stopped or rolled back to a block with no event, within a range
       // it fetched, doesn't have that block's hash, so it can't tell when the chain
       // changes below it next. Until it settles nothing asks that of it.
@@ -1036,8 +1031,14 @@ let runSeed = async (
         if chain.head + 2 < finalHead && chance(0.6) {
           chain.head = Math.Int.min(finalHead - 2, chain.head + 1 + below(10))
           if holdsReads {
-            holdFilterReads(~millis=100 + below(250))->Promise.ignore
-            await Utils.delay(10 + below(60))
+            holdFilterReads(~millis=100 + below(250))
+            let isDone = async () =>
+              (await progress())[chainIds->Array.indexOf(chain.chainId)] === Some(chain.head)
+            await Scenario.waitUntilAsync(
+              async () => proxy.readsHeld() > 0 || (await isDone()),
+              ~message="the indexer to ask storage by a filter, or to be done",
+              ~timeoutMs=60_000.,
+            )
           } else if slowsAnswers {
             proxy.answerAfter(~millis=20 + below(130))
             await Scenario.waitUntil(
@@ -1084,7 +1085,7 @@ let runSeed = async (
           slowAnswers()
         }
         if holdsReads && chance(0.2) {
-          holdFilterReads(~millis=20 + below(200))->Promise.ignore
+          holdFilterReads(~millis=20 + below(200))
         }
         let chain = chains->Array.getUnsafe(below(chains->Array.length))
         switch below(12) {
@@ -1206,7 +1207,8 @@ describe("Handlers under reorgs and restarts store what running in order does", 
         }
         t.expect(failures).toEqual([])
       },
-      ~timeout=60_000 * seedsCount,
+      // Many events that each wait for answers held up take most of it.
+      ~timeout=180_000 * seedsCount,
     )
   })
 })

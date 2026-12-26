@@ -158,7 +158,7 @@ describe("The answer to a read that others overtook", () => {
     // Real time: the read is under way while the reorg is handled.
     ~virtualTime=false,
     ~postgresPort=proxyPort,
-    ~inMemoryObjectsTarget=0,
+    ~inMemoryObjectsTarget=1,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       let proxy = proxy.contents->Option.getOrThrow

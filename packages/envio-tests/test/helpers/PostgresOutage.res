@@ -25,8 +25,8 @@ type t = {
   // Answers reads as they come again, and returns the rounds since.
   endRounds: unit => int,
   // From now on what reads `table` by another field than its id is answered only once let
-  // go, whatever else is answered before.
-  holdFilterReads: (~table: string) => unit,
+  // go, whatever else is answered before. They are after `millis` at the latest.
+  holdFilterReads: (~table: string, ~millis: int=?) => unit,
   // How many of them wait.
   readsHeld: unit => int,
   letReadsGo: unit => unit,
@@ -52,6 +52,13 @@ let start: (
     const released = [...heldReads.values()];
     heldReads.clear();
     for (const replies of released) for (const reply of replies) reply();
+  };
+  let letGoTimer;
+  const letReadsGo = () => {
+    clearTimeout(letGoTimer);
+    readTable = null;
+    isHoldingReads = false;
+    answerHeldReads();
   };
   // Long enough for whatever the indexer still does without an answer.
   const quietMillis = 50;
@@ -180,19 +187,18 @@ let start: (
       readTable = null;
       return rounds;
     },
-    holdFilterReads: (table) => {
+    holdFilterReads: (table, millis) => {
+      clearTimeout(letGoTimer);
+      if (millis !== undefined) letGoTimer = setTimeout(letReadsGo, millis);
       readTable = table;
       isHoldingReads = true;
     },
     readsHeld: () => heldReads.size,
-    letReadsGo: () => {
-      readTable = null;
-      isHoldingReads = false;
-      answerHeldReads();
-    },
+    letReadsGo,
     close: () =>
       new Promise((resolve) => {
         clearInterval(roundTimer);
+        clearTimeout(letGoTimer);
         for (const socket of sockets) socket.destroy();
         server.close(() => resolve());
       }),
