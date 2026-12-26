@@ -6,7 +6,7 @@ import type { Line } from "../story/script.ts";
 import type { Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import type { Hands, Task } from "./hands.ts";
-import type { CertificateWords, Slip, SlipWords } from "./slip.ts";
+import type { EvidenceWords, Slip, SlipWords } from "./slip.ts";
 
 /** What there is to do next, for the duck and for a game that plays itself. Points are in line space. */
 export type Act =
@@ -42,11 +42,13 @@ export interface Job {
   stopAt: number | null;
   /** Halls whose lines may still be playing when it starts. */
   opening?: number[];
+  /** Said before what is on the slip. */
+  why: string;
   slip: SlipWords;
   /** No bell, no ticks and no chord, for what isn't a game. */
   isQuiet?: true;
-  /** What somebody gets for it. Everybody claps, and only then is it said what it was for. */
-  certificate?: CertificateWords;
+  /** What it has shown, held up while everybody claps. Only then is it said what it meant. */
+  evidence?: EvidenceWords;
   /** Whoever watches on the tray claps. */
   applaud?(): void;
   steps: Step[];
@@ -183,12 +185,12 @@ export class Quests {
     const job = this.jobs[this.next];
     if (!job || hall < job.claims[0]) return;
     const { touches } = this.stage.hands;
-    this.active = { job, steps: job.certificate ? [...job.steps, this.praise(job, job.certificate)] : job.steps, index: 0, touchesAtStep: touches };
+    this.active = { job, steps: job.evidence ? [...job.steps, this.praise(job, job.evidence)] : job.steps, index: 0, touchesAtStep: touches };
     this.stoodFor = this.idle = 0;
     this.slipAge = null;
     this.beginStep();
   }
-  private praise(job: Job, words: CertificateWords): Step {
+  private praise(job: Job, words: EvidenceWords): Step {
     return {
       id: PRAISE.id,
       begin: () => {
@@ -226,7 +228,7 @@ export class Quests {
     this.next++;
     hands.isWorking = false;
     hands.breathing = [];
-    slip?.takeOff(isDone && !job.isQuiet && !job.certificate);
+    slip?.takeOff(isDone && !job.isQuiet && !job.evidence);
     this.onFinished?.(job, this.byHand.has(job.id));
     if (says && job.ending) void this.stage.talk.say([job.ending]);
   }
@@ -258,7 +260,7 @@ export class Quests {
       // It says what to do, so it waits until that can be done.
       if (act.do === "wait" || (talk.busy && (job.opening || this.stoodFor < PATIENCE))) return;
       this.slipAge = 0;
-      void talk.say([instruction(job)]);
+      void talk.say([["gm9", job.why], instruction(job)]);
       this.printSlip();
     }
     this.slipAge += dt;

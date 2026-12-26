@@ -370,14 +370,14 @@ export class Outside implements Ending {
   /** Something of the player's goes into the box that is still empty. If they would rather not, GM-9 does it. */
   private async goFirst(ride: Ride): Promise<void> {
     const { nextBox } = this;
-    const { slip: words } = JOB_LINES["morning-box"];
+    const { why, slip: words } = JOB_LINES["morning-box"];
     const { talk } = ride.services;
     const { hands, slip } = ride;
     nextBox!.open();
     hands.breathing = nextBox!.grips;
     ride.glanceAt = nextBox!.group.localToWorld(new THREE.Vector3(ride.camera.aspect < 1 ? -1.3 : -1.2, 1, 0.4));
     slip.print(words, ["1"], false);
-    void talk.say([["gm9", words.what]]);
+    void talk.say([["gm9", why], ["gm9", words.what]]);
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
       await wait(0.1);
       if (this.isToldEnough) return;

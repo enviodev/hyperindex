@@ -85,8 +85,9 @@ class Whistle implements Job {
   readonly id = ID;
   readonly claims: [number, number] = [HALL - 1, HALL];
   readonly stopAt = STOP_AT;
+  readonly why = JOB_LINES[ID].why;
   readonly slip = JOB_LINES[ID].slip;
-  readonly certificate = JOB_LINES[ID].certificate;
+  readonly evidence = { number: JOB_LINES[ID].evidence, found: PAGES.locks!.found! };
   readonly ending: Line = ["gm9", PAGES.locks!.so];
   readonly steps: Step[] = [
     ...[1, 2, 3].map((call): Step => ({

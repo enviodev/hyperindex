@@ -13,16 +13,14 @@ const PIXELS = 2000;
 /** What is written on it. */
 export interface SlipWords {
   what: string;
-  joke: string;
   /** It hangs nearer to the television instead, so that it can be read while the whistle is pulled, and doesn't cover it. */
   isClearOfWhistle?: true;
 }
-/** What somebody is a genius for. */
-export interface CertificateWords {
+/** What a job has shown. */
+export interface EvidenceWords {
   /** Each one is bigger than the one before. */
   number: number;
-  /** After "can", in as many words as anybody would need. */
-  can: string;
+  found: string;
 }
 /** In the middle, where nobody can miss it, and how much of the picture one more of them takes. The larger, the lower: whoever claps stands above it. Nearer than the duck, or she would stick out of it. */
 const AWARDED = { wide: new THREE.Vector3(-0.02, 1.55, -0.66), narrow: new THREE.Vector3(0, 1.53, -0.66), tilt: -0.1, first: 1.16, grows: 0.052, sinks: 0.014 };
@@ -47,8 +45,8 @@ export class Slip {
   private readonly sheet: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly from: THREE.Vector3;
   private readonly sounds: Pick<GameAudio, "bell" | "key" | "strike" | "plate" | "fanfare" | "rattle">;
-  private words: SlipWords = { what: "", joke: "" };
-  private certificate: (CertificateWords & { name: string }) | null = null;
+  private words: SlipWords = { what: "" };
+  private evidence: (EvidenceWords & { by: string }) | null = null;
   private ticks: { text: string; age: number }[] = [];
   /** 0 is on the roll, 1 is on its peg. */
   private out = 0;
@@ -88,7 +86,7 @@ export class Slip {
   /** Off the roll and onto the peg, with an empty box for each of `ticks`. */
   print(words: SlipWords, ticks: readonly string[], isQuiet: boolean): void {
     this.words = words;
-    this.certificate = null;
+    this.evidence = null;
     this.ticks = isQuiet ? [] : ticks.map((text) => ({ text, age: -1 }));
     this.isWanted = true;
     this.out = 0;
@@ -97,8 +95,8 @@ export class Slip {
     this.draw();
   }
   /** Off the roll with a fanfare, and everybody claps. Whoever let somebody else do it can see who that was. */
-  award(words: CertificateWords, isHerOwn: boolean): void {
-    this.certificate = { ...words, name: isHerOwn ? "GENIUS" : "GENIUS: A DUCK" };
+  award(words: EvidenceWords, isHerOwn: boolean): void {
+    this.evidence = { ...words, by: isHerOwn ? "you" : "a duck" };
     this.isWanted = true;
     this.out = 0;
     this.sounds.key();
@@ -130,14 +128,14 @@ export class Slip {
     const t = smoothstep(0, 1, this.out);
     // It leaves over the front, so that whoever has read it can see it go.
     const width = isNarrow ? "narrow" : "wide";
-    const { certificate } = this;
-    const peg = certificate ? AWARDED[width] : PEGGED[width][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"];
+    const { evidence } = this;
+    const peg = evidence ? AWARDED[width] : PEGGED[width][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"];
     const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
-    paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16 - (certificate ? certificate.number * AWARDED.sinks * t : 0);
-    stick.visible = paper.visible && !certificate;
+    paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16 - (evidence ? evidence.number * AWARDED.sinks * t : 0);
+    stick.visible = paper.visible && !evidence;
     stick.position.set(peg.x, STICK.from, peg.z - STICK.behind);
-    paper.rotation.set((certificate ? AWARDED.tilt : PEGGED.tilt) + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);
-    paper.scale.setScalar((0.3 + 0.7 * t) * (certificate ? AWARDED.first + (certificate.number - 1) * AWARDED.grows : 1));
+    paper.rotation.set((evidence ? AWARDED.tilt : PEGGED.tilt) + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);
+    paper.scale.setScalar((0.3 + 0.7 * t) * (evidence ? AWARDED.first + (evidence.number - 1) * AWARDED.grows : 1));
     let changed = false;
     for (const box of this.ticks) {
       if (box.age < 0 || box.age > TICK_SECONDS) continue;
@@ -155,7 +153,7 @@ export class Slip {
     context.fillStyle = "rgba(150,115,60,.16)";
     for (let y = 60; y < height; y += 52) context.fillRect(0, y, width, 3);
     context.textBaseline = "alphabetic";
-    if (this.certificate) return this.drawCertificate(context, this.certificate);
+    if (this.evidence) return this.drawEvidence(context, this.evidence);
     context.textAlign = "left";
     const margin = 46;
     const fits = (text: string, size: number) => {
@@ -165,27 +163,17 @@ export class Slip {
     const hasTicks = this.ticks.length > 0;
     // Where the last line may stand: a tick begins a little above its box.
     const lowest = height - (hasTicks ? 184 : 40);
-    let size = 148;
-    let [what, joke] = [fits(this.words.what, size), fits(this.words.joke, 62)];
-    while (136 + size * (0.1 + what.length * 0.98) + (joke.length - 1) * 62 > lowest && size > 70) what = fits(this.words.what, (size -= 6));
-    let y = 74 + size * 0.72;
+    const top = 74;
+    let size = 176;
+    let what = fits(this.words.what, size);
+    while (top + size * (0.1 + what.length * 0.98) > lowest && size > 60) what = fits(this.words.what, (size -= 6));
     context.fillStyle = "#2a1d14";
     context.font = `400 ${size}px ${FONTS.hand}`;
-    for (const line of what) {
-      context.fillText(line, margin, y);
-      y += size * 0.98;
-    }
-    y += 62 - size * 0.62;
-    joke = fits(this.words.joke, 62);
-    context.fillStyle = "#8b4a2c";
-    for (const line of joke) {
-      context.fillText(line, margin, y);
-      y += 62;
-    }
+    for (const [i, line] of what.entries()) context.fillText(line, margin, top + size * (0.72 + i * 0.98));
     for (const [i, { text, age }] of this.ticks.entries()) this.box(context, margin + 8 + i * 176, height - 146, text, age);
     this.texture.needsUpdate = true;
   }
-  private drawCertificate(context: CanvasRenderingContext2D, { number, can, name }: NonNullable<Slip["certificate"]>): void {
+  private drawEvidence(context: CanvasRenderingContext2D, { number, found, by }: NonNullable<Slip["evidence"]>): void {
     const { width, height } = this.canvas;
     context.lineJoin = "round";
     for (const [inset, thick, color] of [[26, 16, "#d1402f"], [50, 6, "#d8a02f"]] as const) {
@@ -201,15 +189,17 @@ export class Slip {
       context.fillStyle = color;
       context.fillText(text, width / 2, y);
     };
-    line(`Certificate number ${number}`, 126, 62, "#8b4a2c");
-    line(name, 330, 230, "#2a1d14");
-    line(`Can ${can}`, 440, 78, "#2a1d14");
+    line("WAS IT NOTHING?", 140, 76, "#8b4a2c");
+    context.font = `400 112px ${FONTS.hand}`;
+    const said = wrap(context, found, width - 170);
+    for (const [i, text] of said.entries()) line(text, 330 + (i - (said.length - 1) / 2) * 112, 112, "#2a1d14");
+    line(`Evidence number ${number}, found by ${by}`, height - 76, 46, "#8b4a2c");
     // A gold star, stuck on by somebody in a hurry.
     context.fillStyle = "#efb52f";
     context.beginPath();
     for (let i = 0; i < 10; i++) {
       const [r, angle] = [i % 2 ? 22 : 50, 0.2 + (i / 10) * Math.PI * 2];
-      context.lineTo(width - 96 + Math.cos(angle) * r, height - 92 + Math.sin(angle) * r);
+      context.lineTo(width - 108 + Math.cos(angle) * r, 118 + Math.sin(angle) * r);
     }
     context.fill();
     this.texture.needsUpdate = true;

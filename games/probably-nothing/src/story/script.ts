@@ -507,7 +507,7 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
   window: [{ from: 0, line: ["gm9", "It's sunny. It's always four o'clock."] }],
   wire: [{ from: 2, line: ["gm9", "The telephone wire goes down. Why does it go down?"] }],
   clock: [{ from: 0, line: ["gm9", "That clock always says ten past ten. It's right twice a day."] }],
-  shelf: [{ from: 0, line: ["gm9", "That's your shelf. If you do a job, a piece of it goes there."] }],
+  shelf: [{ from: 0, line: ["gm9", "Was it nothing? Do a job on a ride, and a piece of it goes here, as evidence."] }],
   plug: [{ from: 0, line: ["gm9", "TAPE plays a recording. TODAY is live. They're both true."] }],
   poster: [{ from: 0, line: ["gm9", "That poster says: turn it off and on again. I don't like that poster."] }],
 };

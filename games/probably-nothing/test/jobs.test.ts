@@ -61,7 +61,7 @@ class Bench {
     const silent = new Proxy({}, { get: () => () => {} }) as GameAudio;
     this.hands = new Hands({ scene: this.scene, camera: this.camera, input: this.input, audio: silent });
     const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()) };
-    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), award: ({ can }, isHerOwn) => this.printed.push(`${isHerOwn ? "genius" : "duck"} ${can}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
+    this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), award: ({ found }, isHerOwn) => this.printed.push(`${isHerOwn ? "player" : "duck"} found: ${found}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
     this.look();
   }
   look(): void {
@@ -408,7 +408,7 @@ function threeThings(bench: Bench): Job {
     const { grip, dropped } = bench.carried(bench.box(-1 + i * 0.3, 1.1, -13 - 3), [socket]);
     return { id: `thing ${i}`, tick: String(i + 1), isDone: () => dropped.includes(socket.id), act: () => ({ do: "carry", grip, to: socket }) };
   });
-  return { id: "three", claims: [0, 2], stopAt: -13, slip: { what: "Put them away.", joke: "" }, steps, ending: ["gm9", "The end."], load: () => Promise.resolve(), leave: () => {}, update: () => {}, dispose: () => {} };
+  return { id: "three", claims: [0, 2], stopAt: -13, why: "They're in the way.", slip: { what: "Put them away." }, steps, ending: ["gm9", "The end."], load: () => Promise.resolve(), leave: () => {}, update: () => {}, dispose: () => {} };
 }
 
 test("somebody who does nothing is told, and then helped until it is done", () => {
@@ -427,7 +427,7 @@ test("somebody who does nothing is told, and then helped until it is done", () =
   }
   expect({ printed: bench.printed, log, byHand: [...quests.byHand] }).toEqual({
     printed: ["Put them away. 1 2 3", "ticked 1", "ticked 2", "ticked 3", "proud"],
-    log: ["0 thing 0", "0 Put them away.", "22 Put them away.", "30 thing 1", "32 thing 2", "34 over", "34 The end."],
+    log: ["0 thing 0", "0 They're in the way.", "0 Put them away.", "22 Put them away.", "30 thing 1", "32 thing 2", "34 over", "34 The end."],
     byHand: [],
   });
 });
@@ -442,7 +442,7 @@ test("somebody who does it themselves gets the credit, and no hints", () => {
     bench.step(quests.current?.step.act() ?? { do: "wait" });
     quests.update(DT);
   }
-  expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "Put them away."], ["gm9", "The end."]], current: null });
+  expect({ finished, said: bench.said, current: quests.current }).toEqual({ finished: [["three", true]], said: [["gm9", "They're in the way."], ["gm9", "Put them away."], ["gm9", "The end."]], current: null });
 });
 
 test("everybody claps before it is said what it was for, and whoever let the duck do it can see who that was", () => {
@@ -450,7 +450,7 @@ test("everybody claps before it is said what it was for, and whoever let the duc
     const bench = new Bench();
     bench.z = -13;
     const log: string[] = [];
-    const job: Job = { ...threeThings(bench), certificate: { number: 1, can: "count to three." }, applaud: () => log.push("claps") };
+    const job: Job = { ...threeThings(bench), evidence: { number: 1, found: "There are three." }, applaud: () => log.push("claps") };
     const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [job] });
     let clapped = 0;
     let said = 0;
@@ -463,7 +463,7 @@ test("everybody claps before it is said what it was for, and whoever let the duc
     return { log, printed: bench.printed.slice(-2), said: bench.said.at(-1), apart: Math.round((said - clapped) * 10) / 10 };
   };
   const over = { log: ["claps"], said: ["gm9", "The end."], apart: 2.7 };
-  expect({ own: played(true), duck: played(false) }).toEqual({ own: { ...over, printed: ["genius count to three.", "gone"] }, duck: { ...over, printed: ["duck count to three.", "gone"] } });
+  expect({ own: played(true), duck: played(false) }).toEqual({ own: { ...over, printed: ["player found: There are three.", "gone"] }, duck: { ...over, printed: ["duck found: There are three.", "gone"] } });
 });
 
 test("the duck hops onto what she does for somebody, and back to exactly where she sat", () => {
@@ -495,7 +495,7 @@ test("whoever leaves a job gets nothing for it, and everything stands as if it w
     if (bench.time > 1) quests.leave();
   }
   isToDo.push(quests.isToDo(-13));
-  expect({ left, printed: bench.printed, said: bench.said.length, stopAt: quests.stopAt, isToDo }).toEqual({ left: [1], printed: ["Put them away. 1 2 3", "gone"], said: 1, stopAt: null, isToDo: [true, false] });
+  expect({ left, printed: bench.printed, said: bench.said.length, stopAt: quests.stopAt, isToDo }).toEqual({ left: [1], printed: ["Put them away. 1 2 3", "gone"], said: 2, stopAt: null, isToDo: [true, false] });
 });
 
 test("whoever goes back from a job has free hands, and finds it as it was", () => {
@@ -603,8 +603,8 @@ async function playedWith(make: () => Job, plays: "well" | "not at all" | "like 
     // Whatever waits for a line to be said.
     await null;
   } while (quests.current && bench.time < 200);
-  const certificate = bench.printed.filter((text) => /^(genius|duck) /.test(text));
-  return { certificate, isSoon: bench.time < { well: 20, "not at all": 60, "like a baby first": 90, "with GO": 8 }[plays] };
+  const evidence = bench.printed.filter((text) => /^(player|duck) found/.test(text));
+  return { evidence, isSoon: bench.time < { well: 20, "not at all": 60, "like a baby first": 90, "with GO": 8 }[plays] };
 }
 
 test("each toy comes to its end, whether it is played well, not at all, like a baby first, or left", async () => {
@@ -613,12 +613,12 @@ test("each toy comes to its end, whether it is played well, not at all, like a b
     const [well, not, baby, left] = [await playedWith(make!, "well"), await playedWith(make!, "not at all"), await playedWith(make!, "like a baby first"), await playedWith(make!, "with GO")];
     seen[id] = { well, not, baby: baby.isSoon, left };
   }
-  const ends = (can: string) => ({ well: { certificate: [`genius ${can}`], isSoon: true }, not: { certificate: [`duck ${can}`], isSoon: true }, baby: true, left: { certificate: [], isSoon: true } });
-  const quiet = { well: { certificate: [], isSoon: true }, not: { certificate: [], isSoon: true }, baby: true, left: { certificate: [], isSoon: true } };
+  const ends = (found: string) => ({ well: { evidence: [`player found: ${found}`], isSoon: true }, not: { evidence: [`duck found: ${found}`], isSoon: true }, baby: true, left: { evidence: [], isSoon: true } });
+  const quiet = { well: { evidence: [], isSoon: true }, not: { evidence: [], isSoon: true }, baby: true, left: { evidence: [], isSoon: true } };
   expect(seen).toEqual({
-    genesis: ends("put a square in a square."), dao: ends("let go of a ball."), kitties: ends("count to two."),
-    defi: ends("hit a yam."), jpegs: ends("use a stamp."), peg: quiet, merge: ends("push."),
-    halt: quiet, weekend: quiet, letters: ends("push one bead."), head: ends("turn a handle."),
+    genesis: ends("What's in the box stays."), dao: ends("It paid three times for one."), kitties: ends("Whoever pays most goes first."),
+    defi: ends("A shop with nobody in it."), jpegs: ends("Many copies, one label."), peg: quiet, merge: ends("They changed it. It never stopped."),
+    halt: quiet, weekend: quiet, letters: ends("Seen by all, opened by one."), head: ends("It knows the whole notebook."),
   });
 }, 120_000);
 

@@ -5,6 +5,7 @@ import { type ChapterId, CHAPTERS } from "../../shared/chapters.ts";
 import { place } from "../world/assets.ts";
 import { toyMaterial } from "../world/toys.ts";
 import { ON_THE_TIN } from "../story/collapse-lines.ts";
+import { PAGES } from "../story/pages.ts";
 import { board, buttonShape, cord, cutOut, glassMaterial, Label, PAINT, plain, put, roundedShape, turned, Workbench } from "../world/workshop.ts";
 import { BACK, CEILING, FRONT, HALF, TEAR, WINDOW } from "./floor-plan.ts";
 
@@ -413,18 +414,19 @@ export async function pieceBlock(name: string): Promise<THREE.Group> {
 
 const plate = (color: string) => new Workbench("keepsake").add("paint", board(0.11, 0.11, 0.11, 0.012), color, 0.6);
 /** What rides home from each chapter, if its job was done by hand. About as big as a fist, standing on y = 0. */
-export const KEEPSAKES: Partial<Record<ChapterId, { name: string; make(): Promise<THREE.Object3D> }>> = {
-  genesis: { name: "a block", make: async () => raise(await plate(PAINT.red).glue(), 0.055) },
-  dao: { name: "a marble", make: () => new Workbench("marble").add("gloss", put(plain(new THREE.SphereGeometry(0.05, 28, 20)), 0, 0.05, 0), PAINT.teal).add("gloss", put(plain(new THREE.TorusGeometry(0.0485, 0.004, 8, 36)), 0, 0.05, 0, { tilt: 0.6, lean: 0.3 }), PAINT.cream).glue() },
-  kitties: { name: "a button", make: () => new Workbench("button").add("gloss", put(buttonShape().scale(0.12, 0.16, 0.12), 0, 0.06, 0, { tilt: Math.PI / 2 - 0.25 }), PAINT.pink).glue() },
-  defi: { name: "a lemon", make: () => place("lemon", { height: 0.09 }) },
-  jpegs: { name: "a bit of carpet", make: () => new Workbench("carpet").add("knit", put(board(0.14, 0.018, 0.14, 0.005, 0.3), 0, 0.009, 0, { turn: 0.3 }), PAINT.navy).add("knit", put(board(0.07, 0.02, 0.07, 0.005, 0.3), 0, 0.011, 0, { turn: 0.3 }), PAINT.yellow).glue() },
-  merge: { name: "a hamster", make: () => new Workbench("hamster").add("felt", put(plain(new THREE.SphereGeometry(0.05, 24, 18).scale(1.15, 0.95, 1), 0.2), 0, 0.046, 0), "#d79a55").add("felt", put(plain(new THREE.SphereGeometry(0.03, 18, 14), 0.2), 0, 0.04, 0.03), "#fbf0d4").add("felt", put(plain(new THREE.SphereGeometry(0.014, 14, 10)), -0.03, 0.09, 0.005), "#c27f3f").add("felt", put(plain(new THREE.SphereGeometry(0.014, 14, 10)), 0.03, 0.09, 0.005), "#c27f3f").add("gloss", put(plain(new THREE.SphereGeometry(0.006, 12, 8)), -0.017, 0.062, 0.043), "#17120f").add("gloss", put(plain(new THREE.SphereGeometry(0.006, 12, 8)), 0.017, 0.062, 0.043), "#17120f").glue() },
-  halt: { name: "a ticket", make: async () => lettered("NEXT PLEASE", "8,888", PAINT.pink) },
-  weekend: { name: "a lunch tin", make: () => new Workbench("lunch").add("gloss", put(board(0.14, 0.09, 0.06, 0.02), 0, 0.045, 0), PAINT.blue).add("gold", put(cord([[-0.035, 0.09, 0], [-0.03, 0.12, 0], [0.03, 0.12, 0], [0.035, 0.09, 0]], 0.004), 0, 0, 0), "#d9b04a").glue() },
-  letters: { name: "a stamp", make: async () => lettered("POST", "1 gwei", PAINT.yellow) },
-  head: { name: "an order card", make: async () => lettered("NEXT BLOCK", "12 seconds", PAINT.cream) },
-  locks: { name: "a door key", make: () => new Workbench("key").add("gold", put(plain(new THREE.TorusGeometry(0.03, 0.008, 10, 24)), 0, 0.115, 0), "#d9b04a").add("gold", put(board(0.014, 0.09, 0.01, 0.003), 0, 0.045, 0), "#d9b04a").add("gold", put(board(0.03, 0.012, 0.01, 0.003), 0.018, 0.008, 0), "#d9b04a").add("gold", put(board(0.022, 0.012, 0.01, 0.003), 0.014, 0.028, 0), "#d9b04a").glue() },
+export const KEEPSAKES: Partial<Record<ChapterId, { make(): Promise<THREE.Object3D> }>> = {
+  genesis: { make: async () => raise(await plate(PAINT.red).glue(), 0.055) },
+  dao: { make: () => new Workbench("marble").add("gloss", put(plain(new THREE.SphereGeometry(0.05, 28, 20)), 0, 0.05, 0), PAINT.teal).add("gloss", put(plain(new THREE.TorusGeometry(0.0485, 0.004, 8, 36)), 0, 0.05, 0, { tilt: 0.6, lean: 0.3 }), PAINT.cream).glue() },
+  kitties: { make: () => new Workbench("button").add("gloss", put(buttonShape().scale(0.12, 0.16, 0.12), 0, 0.06, 0, { tilt: Math.PI / 2 - 0.25 }), PAINT.pink).glue() },
+  defi: { make: () => place("lemon", { height: 0.09 }) },
+  jpegs: { make: () => new Workbench("carpet").add("knit", put(board(0.14, 0.018, 0.14, 0.005, 0.3), 0, 0.009, 0, { turn: 0.3 }), PAINT.navy).add("knit", put(board(0.07, 0.02, 0.07, 0.005, 0.3), 0, 0.011, 0, { turn: 0.3 }), PAINT.yellow).glue() },
+  merge: { make: () => new Workbench("hamster").add("felt", put(plain(new THREE.SphereGeometry(0.05, 24, 18).scale(1.15, 0.95, 1), 0.2), 0, 0.046, 0), "#d79a55").add("felt", put(plain(new THREE.SphereGeometry(0.03, 18, 14), 0.2), 0, 0.04, 0.03), "#fbf0d4").add("felt", put(plain(new THREE.SphereGeometry(0.014, 14, 10)), -0.03, 0.09, 0.005), "#c27f3f").add("felt", put(plain(new THREE.SphereGeometry(0.014, 14, 10)), 0.03, 0.09, 0.005), "#c27f3f").add("gloss", put(plain(new THREE.SphereGeometry(0.006, 12, 8)), -0.017, 0.062, 0.043), "#17120f").add("gloss", put(plain(new THREE.SphereGeometry(0.006, 12, 8)), 0.017, 0.062, 0.043), "#17120f").glue() },
+  peg: { make: async () => raise(await new Workbench("coin").add("gloss", put(turned(0.055, 0.055, 0.014, 32, 0.003), 0, 0, 0, { tilt: 0.9, lean: 0.5 }), "#8fb6c9").glue(), 0.05) },
+  halt: { make: async () => lettered("NEXT PLEASE", "8,888", PAINT.pink) },
+  weekend: { make: () => new Workbench("lunch").add("gloss", put(board(0.14, 0.09, 0.06, 0.02), 0, 0.045, 0), PAINT.blue).add("gold", put(cord([[-0.035, 0.09, 0], [-0.03, 0.12, 0], [0.03, 0.12, 0], [0.035, 0.09, 0]], 0.004), 0, 0, 0), "#d9b04a").glue() },
+  letters: { make: async () => lettered("POST", "1 gwei", PAINT.yellow) },
+  head: { make: async () => lettered("NEXT BLOCK", "12 seconds", PAINT.cream) },
+  locks: { make: () => new Workbench("key").add("gold", put(plain(new THREE.TorusGeometry(0.03, 0.008, 10, 24)), 0, 0.115, 0), "#d9b04a").add("gold", put(board(0.014, 0.09, 0.01, 0.003), 0, 0.045, 0), "#d9b04a").add("gold", put(board(0.03, 0.012, 0.01, 0.003), 0.018, 0.008, 0), "#d9b04a").add("gold", put(board(0.022, 0.012, 0.01, 0.003), 0.014, 0.028, 0), "#d9b04a").glue() },
 };
 function raise(object: THREE.Object3D, height: number): THREE.Group {
   object.position.y = height;
@@ -442,8 +444,13 @@ function lettered(title: string, text: string, background: string): THREE.Group 
 /** The year on the card of a ride. The newest one is this year. */
 const yearOf = (id: ChapterId): string => CHAPTERS.find((chapter) => chapter.id === id)!.era.match(/\d{4}/)?.[0] ?? "2026";
 
-/** Pigeonholes for what rides home, each with the year it is from. The first child of a place is its label. It is on a wall behind it, facing +z. */
-export async function keepsakeShelf(earned: ReadonlySet<ChapterId>): Promise<{ group: THREE.Group; places: Map<ChapterId, THREE.Object3D> }> {
+/** One place among the evidence. `keep` writes under it what it shows; until then there is only its year. */
+interface EvidencePlace {
+  spot: THREE.Object3D;
+  keep(): void;
+}
+/** The evidence, one place for each year, along the line. It hangs on a wall behind it, facing +z. */
+export async function keepsakeShelf(earned: ReadonlySet<ChapterId>): Promise<{ group: THREE.Group; places: Map<ChapterId, EvidencePlace> }> {
   const ids = Object.keys(KEEPSAKES) as ChapterId[];
   const [columns, cell] = [4, 0.24];
   const rows = Math.ceil(ids.length / columns);
@@ -453,21 +460,24 @@ export async function keepsakeShelf(earned: ReadonlySet<ChapterId>): Promise<{ g
   for (let row = 0; row <= rows; row++) bench.add("paint", put(board(width + 0.03, 0.025, 0.17, 0.008), 0, row * cell + 0.0125, 0.09), PAINT.red, 0.7);
   for (let column = 0; column <= columns; column++) bench.add("paint", put(board(0.025, height, 0.16, 0.008), (column - columns / 2) * cell, height / 2, 0.09), PAINT.red, 0.7);
   const group = await bench.glue();
-  const title = new Label([hand("THINGS I DID MYSELF", 52)], 0.62, 0.075, PAPER);
-  title.mesh.position.set(0, height + 0.06, 0.02);
+  const title = new Label([hand("WAS IT NOTHING?", 64)], 0.62, 0.095, PAPER);
+  title.mesh.position.set(0, height + 0.07, 0.02);
   title.mesh.rotation.z = 0.015;
   group.add(title.mesh);
-  const places = new Map<ChapterId, THREE.Object3D>();
+  const places = new Map<ChapterId, EvidencePlace>();
   await Promise.all(ids.map(async (id, i) => {
     const spot = new THREE.Object3D();
     spot.position.set((i % columns - (columns - 1) / 2) * cell, (rows - 1 - Math.floor(i / columns)) * cell + 0.026, 0.09);
     group.add(spot);
-    places.set(id, spot);
-    const label = new Label([hand(`${yearOf(id)}, ${KEEPSAKES[id]!.name}`, 30)], cell - 0.03, 0.04, PAPER, 0.1);
+    const year = hand(yearOf(id), 30);
+    const label = new Label([year, hand("?", 34)], cell - 0.02, 0.075, PAPER, 0.1);
     label.mesh.position.set(0, -0.0125, 0.088);
-    label.mesh.visible = earned.has(id);
     spot.add(label.mesh);
-    if (earned.has(id)) spot.add(await KEEPSAKES[id]!.make());
+    const place: EvidencePlace = { spot, keep: () => label.write([year, hand(PAGES[id]!.found!, 26)]) };
+    places.set(id, place);
+    if (!earned.has(id)) return;
+    place.keep();
+    spot.add(await KEEPSAKES[id]!.make());
   }));
   return { group, places };
 }

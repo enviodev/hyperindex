@@ -25,7 +25,7 @@ export class AskedAndAnswered {
     const { audio, talk } = ride.services;
     const { hands, slip } = ride;
     const whistle = hands.find("whistle")!;
-    slip.print({ what: "DID ANYBODY COME?", joke: "", isClearOfWhistle: true }, [""], false);
+    slip.print({ what: "DID ANYBODY COME?", isClearOfWhistle: true }, [""], false);
     this.isAsking = true;
     hands.breathing = [whistle];
     let isPulled = false;

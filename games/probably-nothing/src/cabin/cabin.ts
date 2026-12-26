@@ -916,8 +916,7 @@ export class Cabin implements Place {
     this.doorRattle = 1;
   }
   private bringKeepsake(id: ChapterId, object: THREE.Object3D): void {
-    const spot = this.furniture.shelf.places.get(id)!;
-    const label = spot.children[0]!;
+    const { spot, keep } = this.furniture.shelf.places.get(id)!;
     object.position.set(0.16, DESK, -0.52);
     this.scene.add(object);
     const socket: Socket = { id: `shelf-${id}`, on: spot, at: new THREE.Vector3(), accepts: ({ id: held }) => held === `keepsake-${id}` };
@@ -925,7 +924,7 @@ export class Cabin implements Place {
       id: `keepsake-${id}`, verb: "carry", on: this.scene, object, radius: 0.09, enabled: true, mass: 0.2, sockets: [socket],
       onDrop: (landed) => {
         if (!landed) return;
-        label.visible = true;
+        keep();
         this.services.audio.clunk(0.5);
         this.onKept?.(id);
       },

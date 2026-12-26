@@ -7,7 +7,6 @@ import type { Line } from "../../story/script.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { type Machine, Tray } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
-import type { CertificateWords } from "../slip.ts";
 
 /** Far enough into its hall that the note stands beside the tray, and the lamp hangs over it. */
 const INTO_HALL = 3.4;
@@ -23,8 +22,9 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   readonly id: keyof typeof JOB_LINES;
   readonly claims: [number, number];
   readonly stopAt: number;
+  readonly why: string;
   readonly slip: Job["slip"];
-  readonly certificate?: CertificateWords;
+  readonly evidence?: Job["evidence"];
   readonly ending: Line;
   abstract readonly steps: Step[];
   protected readonly hall: number;
@@ -43,8 +43,9 @@ export abstract class TrayJob<M extends Finishes> implements Job {
     this.claims = [hall - 1, hall];
     this.stopAt = -(hall * HALL_LENGTH + intoHall);
     const words: JobWords = JOB_LINES[id];
+    this.why = words.why;
     this.slip = words.slip;
-    if (words.certificate) this.certificate = words.certificate;
+    if (words.evidence) this.evidence = { number: words.evidence, found: PAGES[page]!.found! };
     this.ending = ["gm9", PAGES[page]!.so];
   }
   protected abstract build(ride: Ride): Promise<M>;

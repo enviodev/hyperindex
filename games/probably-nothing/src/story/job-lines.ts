@@ -1,68 +1,84 @@
-import type { CertificateWords, SlipWords } from "../play/slip.ts";
+import type { SlipWords } from "../play/slip.ts";
 import type { Line } from "./script.ts";
 
-/** What is on the slip of a job. `what` is at most 12 words, and is also read out; the joke under it never is. What is said once it is done is `so` in `pages.ts`. */
+/** What it meant is said once it is done, and is `so` in `pages.ts`. */
 export interface JobWords {
+  /** Said before anybody touches anything: who wants what, and why. At most 18 words. */
+  why: string;
+  /** At most 12 words, and also read out. */
   slip: SlipWords;
-  /** Numbered along the line. The quiet rides and the morning have none. */
-  certificate?: CertificateWords;
+  /** Its number on the paper that is held up for it, along the line. The quiet rides and the morning hold up none. */
+  evidence?: number;
   /** Said while everybody looks at what came of it, or to somebody who is stuck. */
   said?: Line;
 }
 
 export const JOB_LINES = {
   "genesis-blocks": {
-    slip: { what: "Put the square block in the square hole.", joke: "The rat is watching." },
-    certificate: { number: 1, can: "put a square in a square." },
+    why: "Somebody wanted a notebook that nobody can change. These are its first boxes.",
+    slip: { what: "Put the square block in the square hole." },
+    evidence: 1,
   },
   "dao-bell": {
-    slip: { what: "Drop the ball in at the top.", joke: "It might ring." },
-    certificate: { number: 2, can: "let go of a ball." },
+    why: "The club's machine pays first, and writes it down later. Somebody noticed that.",
+    slip: { what: "Try the same trick. Drop the ball in." },
+    evidence: 2,
     said: ["gm9", "It has paid twice. It's still writing down the first one."],
   },
   "kitties-envelope": {
-    slip: { what: "Put two buttons beside the envelope.", joke: "The cat has paid two." },
-    certificate: { number: 3, can: "count to two." },
+    why: "There's one place left in the box, and the cat has paid two. Whoever pays most gets in.",
+    slip: { what: "Put two buttons beside the envelope." },
+    evidence: 3,
   },
   "defi-yams": {
-    slip: { what: "Hit the yam.", joke: "Lemons will come out." },
-    certificate: { number: 4, can: "hit a yam." },
+    why: "Nobody works in this shop. A machine sets the price. Find out how.",
+    slip: { what: "Hit the yam, and look at the lemons." },
+    evidence: 4,
   },
   "jpegs-stamp": {
-    slip: { what: "Press the stamp on three things.", joke: "Anything will do." },
-    certificate: { number: 5, can: "use a stamp." },
+    why: "People paid a fortune for a picture. But can't anybody copy it?",
+    slip: { what: "Press the stamp on three things." },
+    evidence: 5,
   },
   "peg-coin": {
-    slip: { what: "Lift the big coin by its knob.", joke: "You're allowed to look." },
+    why: "People put their savings in this coin. It promised to be worth a dollar. What holds it up?",
+    slip: { what: "Lift the big coin by its knob." },
     said: ["gm9", "It was like that before you looked. You did nothing wrong."],
   },
   "merge-engine": {
-    slip: { what: "Push the battery against the lamp.", joke: "The hamsters would like a nap." },
-    certificate: { number: 6, can: "push." },
+    why: "Hungry wheels keep the notebook running. A battery needs far less. But the light mustn't go out!",
+    slip: { what: "Push the battery against the lamp." },
+    evidence: 7,
     said: ["gm9", "You push it. I can't look."],
   },
   "head-jack": {
-    slip: { what: "Turn the handle until something happens.", joke: "Something always does." },
-    certificate: { number: 11, can: "turn a handle." },
+    why: "The notebook is very long. This machine reads all of it, so that you don't have to.",
+    slip: { what: "Turn the handle until something happens." },
+    evidence: 11,
     said: ["gm9", "Nobody was waiting. It says please wait all the same."],
   },
   "letters-bead": {
-    slip: { what: "Push the letter along the wire.", joke: "Everybody can see it go." },
-    certificate: { number: 10, can: "push one bead." },
+    why: "Everybody can see who pays whom. This letter is sealed. Will anybody find out whose it is?",
+    slip: { what: "Push the letter along the wire." },
+    evidence: 10,
   },
   "halt-duck": {
-    slip: { what: "Pull the duck's string.", joke: "The elephant is waiting." },
+    why: "The shop looked after everybody's ducks. One of them is yours, and you want it back.",
+    slip: { what: "Pull the duck's string." },
   },
   "weekend-dollar": {
-    slip: { what: "Stand the coin up, please.", joke: "The bank is shut today." },
+    why: "This coin's dollars are in the bank that broke. It's Saturday, and nobody can look.",
+    slip: { what: "Stand the coin up, please." },
   },
   "locks-whistle": {
-    slip: { what: "It takes six people to open this. Pull the whistle.", joke: "Your new wheel is in the shed.", isClearOfWhistle: true },
-    certificate: { number: 12, can: "ask for help." },
+    why: "Our wheel came off, and nobody is in charge here. It takes six people to open the shed.",
+    slip: { what: "Pull the whistle, and ask for help.", isClearOfWhistle: true },
+    evidence: 12,
     said: ["gm9", "Behind you! Somebody heard it. Pull it again!"],
   },
   "morning-box": {
-    slip: { what: "Put one thing in the square hole.", joke: "It stays in there for ever." },
+    why: "This is the next box, and it's still empty. Anybody in the world may use it.",
+    slip: { what: "Put one thing in the square hole." },
   },
 } satisfies Record<string, JobWords>;
 
@@ -72,6 +88,8 @@ export const YOU_HAVE_MET: Line = ["gm9", "Look who came! You know them all."];
 export const BUN_IS_BACK: Line = ["gm9", "They've brought your wheel back!"];
 /** The first thing anybody picks up. */
 export const DUCK_LANDS: Line = ["gm9", "The duck fell down. Press on her!"];
+/** The first piece on the shelf that asks whether it was nothing. */
+export const FIRST_EVIDENCE: Line = ["gm9", "That's our first piece of evidence. We'll see if it was nothing."];
 /** Once in a lifetime each: the first time there is a handle to pull, and the first time a hand is full. */
 export const FIRST_TIMES = {
   pull: ["gm9", "Press the handle, or pull it."],

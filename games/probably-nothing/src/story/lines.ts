@@ -5,7 +5,7 @@ import { CRATE } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
 import { fill, formatAnswer } from "./filled.ts";
-import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, YOU_HAVE_MET } from "./job-lines.ts";
+import { BUN_IS_BACK, DUCK_LANDS, FIRST_EVIDENCE, FIRST_TIMES, JOB_LINES, type JobWords, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
 import { BARKS, BIG_COMPUTER, DOOR, ENVELOPES, FIRST_CALL, LOCKED, LOOK, MORNING, DARK_ROOM, NO_OLD_LOCKS, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
@@ -69,7 +69,7 @@ export function everyRecording(answers: Answers): Recording[] {
     }
   }
   for (const [id, { line }] of Object.entries(ENVELOPES)) add(id, line);
-  for (const [id, { slip, said }] of Object.entries<JobWords>(JOB_LINES)) for (const line of [["gm9", slip.what] satisfies Line, ...(said ? [said] : [])]) add(id.split("-")[0]!, line);
+  for (const [id, { why, slip, said }] of Object.entries<JobWords>(JOB_LINES)) for (const line of [["gm9", why] satisfies Line, ["gm9", slip.what] satisfies Line, ...(said ? [said] : [])]) add(id.split("-")[0]!, line);
   for (const [id, { said }] of Object.entries(ODD_LINES)) add(id, said);
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
   for (const line of linesIn(Object.values(DAY_LINES))) add("day", line);
@@ -78,6 +78,7 @@ export function everyRecording(answers: Answers): Recording[] {
   add("locks", BUN_IS_BACK);
   // These can come up in any ride.
   for (const line of Object.values(FIRST_TIMES)) add("cabin", line);
+  add("cabin", FIRST_EVIDENCE);
   for (const line of linesIn(DOOR)) add("head", line);
   for (const line of BIG_COMPUTER) add("letters", line);
   for (const line of NO_OLD_LOCKS) add("locks", line);

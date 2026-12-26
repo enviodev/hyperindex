@@ -26,6 +26,7 @@ import { Voices } from "./engine/voices.ts";
 import { Ride, type Trip } from "./ride/ride.ts";
 import { Save, type SaveData } from "./save.ts";
 import { applySettings, type Place, type Services } from "./services.ts";
+import { FIRST_EVIDENCE } from "./story/job-lines.ts";
 import { PAGES, type PageId } from "./story/pages.ts";
 import { BLANKET } from "./story/blanket-lines.ts";
 import { DESKTOP } from "./story/desktop-words.ts";
@@ -552,6 +553,7 @@ export class Game {
     cabin.onKept = (id) => {
       data.keepsakes.push(id);
       save.write();
+      if (data.keepsakes.length === 1 && !talk.busy) void talk.say([FIRST_EVIDENCE]);
     };
     cabin.onPage = (id) => {
       if (!talk.busy) void talk.say([["gm9", PAGES[id]!.so]]);

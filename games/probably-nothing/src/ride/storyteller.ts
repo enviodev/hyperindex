@@ -14,7 +14,7 @@ export interface Around {
   isRocked?: boolean;
   /** Something is coming down. */
   isFrightening: boolean;
-  /** Somebody has just been given a certificate. */
+  /** The evidence is being held up. */
   isApplauding: boolean;
   /** Seconds since anything was touched. */
   untouchedFor: number;
