@@ -45,15 +45,10 @@ type t = {
   mutable eventsAhead: float,
   mutable walk: option<walk>,
   // Early runs and those left behind that have what they waited for.
-  mutable readyToGoOn: array<run>,
-  // Those that asked for too much before their turn. They go on where the event at its turn
-  // is stuck, maybe because of them.
-  mutable waitingForTurn: array<run>,
+  readyToGoOn: array<run>,
   // How many have what they stopped at. The next walk starts their events again, on what
   // the ones before them leave by then.
   mutable readyToStart: int,
-  // How many stopped until they may call effects.
-  mutable stoppedAtEffects: int,
   mutable eventsInLastWalk: int,
   // Another walk may find an event to start again.
   mutable hasChangedSinceWalk: bool,
@@ -62,16 +57,12 @@ type t = {
   mutable isTickAsked: bool,
   // Nothing to do until something comes.
   mutable isIdle: bool,
-  mutable isTurnAsked: bool,
   mutable stepsSinceTurn: int,
   mutable turnedAt: Clock.timeRef,
   // How long the running batch had nothing to do but wait.
   mutable idleSince: Clock.timeRef,
   mutable secondsWaited: float,
-  // The event at its turn as the loop last had nothing to do, and since when. The one timer
-  // looks whether it still is.
-  mutable watchedEvent: Null.t<event>,
-  mutable watchedSince: Clock.timeRef,
+  // Runs since the loop first had nothing to do for the event at its turn but wait.
   mutable stuckTimer: Null.t<Clock.timer>,
   // Storage refused what the run at its turn asked for, which ends the batch whatever the
   // run makes of it.
@@ -91,16 +82,13 @@ let maxRunsAtTurn = 2
 let earlyRunsThatStop = 2
 // The event at its turn is stuck: what its handler printed is shown, and effects hold up
 // nothing any more.
-let secondsUntilStuck = 5.
+let millisUntilStuck = 5_000
 let eventsPassedPerStep = 512
 // A walk takes as long as the events it passes. While there is something else to do, one
 // of so many has to be ready to start again.
 let startedPerReadyEvent = 8
-// Early runs start again where something they read changed. Off, the walk only goes on
-// with those that had to wait.
-let startsStaleRunsAgain = true
-// A run that did so and asked for a row nobody had earns its handler this share of the
-// time a row takes.
+// An early run that took the place of one that read something else, and asked for a row
+// nobody had, earns its handler this share of the time a row takes.
 let earnedShare = 0.25
 // It doesn't where so many runs before it may still change what it read: it would only
 // guess.
@@ -214,10 +202,6 @@ let drop = (loop: t, event) =>
   switch event.run->Null.toOption {
   | None => ()
   | Some(run) =>
-    switch run.status {
-    | Stopped(UntilItMayCallEffects) => loop.stoppedAtEffects = loop.stoppedAtEffects - 1
-    | _ => ()
-    }
     run.status = Dropped
     loop.rows->RunWaits.leaveBehind(run)
     event.run = Null.null
@@ -228,8 +212,17 @@ let drop = (loop: t, event) =>
     run->clearRecord
   }
 
+let stopWatching = (loop: t) =>
+  switch loop.stuckTimer->Null.toOption {
+  | Some(timer) =>
+    (loop->clock).clearTimeout(timer)
+    loop.stuckTimer = Null.null
+  | None => ()
+  }
+
 let store = (loop: t, run: run) => {
   let {event} = run
+  loop->stopWatching
   run.status = Stored
   event.run = Null.null
   loop.rows.lastStored = Math.max(loop.rows.lastStored, event.position)
@@ -328,10 +321,8 @@ let findNext = (loop: t) => {
   found.contents
 }
 
-let nextToStart = (loop: t) => loop->isReportingRollback ? NoneLeft : loop->findNext
-
 let mayStartAgain = (loop: t, handler) =>
-  startsStaleRunsAgain && handler.rerunSeconds > 0. && !loop.runtime.params.readsIsPreload
+  handler.rerunSeconds > 0. && !loop.runtime.params.readsIsPreload
 
 let mayStartAnyAgain = (loop: t) => {
   let mayStart = ref(false)
@@ -401,42 +392,20 @@ let runsAheadNow = (loop: t, next): Runtime.runsAhead =>
     }
   }
 
-let stopWatching = (loop: t) => {
-  loop.watchedEvent = Null.null
-  switch loop.stuckTimer->Null.toOption {
-  | Some(timer) =>
-    (loop->clock).clearTimeout(timer)
-    loop.stuckTimer = Null.null
-  | None => ()
-  }
-}
-
 // The event at its turn has nothing to do but wait, maybe for good. Calls `onStuck` with it
 // once that took long.
-let rec watchForStuck = (loop: t, ~onStuck) =>
+let watchForStuck = (loop: t, ~onStuck) =>
   switch loop->eventAtTurn {
-  | Some({isStuck: false} as event) =>
-    let now = loop->clock->Clock.readTimeRef
-    if loop.watchedEvent !== event->Null.make {
-      loop.watchedEvent = event->Null.make
-      loop.watchedSince = now
-    }
-    if loop.stuckTimer === Null.null {
-      let secondsLeft = secondsUntilStuck -. Clock.secondsBetween(~from=loop.watchedSince, ~to=now)
-      loop.stuckTimer =
-        (loop->clock).setTimeout(
-          ~label=stuckLabel,
-          () => {
-            loop.stuckTimer = Null.null
-            if loop->eventAtTurn === Some(event) {
-              onStuck(event)
-            } else {
-              loop->watchForStuck(~onStuck)
-            }
-          },
-          Math.max(secondsLeft *. 1000., 1.)->Math.round->Float.toInt,
-        )->Null.make
-    }
+  | Some({isStuck: false} as event) if loop.stuckTimer === Null.null =>
+    loop.stuckTimer =
+      (loop->clock).setTimeout(
+        ~label=stuckLabel,
+        () => {
+          loop.stuckTimer = Null.null
+          onStuck(event)
+        },
+        millisUntilStuck,
+      )->Null.make
   | _ => ()
   }
 
@@ -496,9 +465,8 @@ let answerWhoeverIsNeeded = (loop: t) => {
 }
 
 let rec wake = (loop: t) =>
-  if loop.isIdle && !loop.isTurnAsked {
+  if loop.isIdle {
     loop.isIdle = false
-    loop.isTurnAsked = true
     switch loop.batch {
     | Some(_) =>
       loop.secondsWaited = loop.secondsWaited +. loop->clock->Clock.secondsSince(loop.idleSince)
@@ -508,12 +476,9 @@ let rec wake = (loop: t) =>
   }
 
 and turn = (loop: t) => {
-  loop.isTurnAsked = false
   loop.stepsSinceTurn = 0
   loop.turnedAt = loop->clock->Clock.readTimeRef
-  if loop.current === Null.null {
-    loop->step
-  }
+  loop->step
 }
 
 // The loop goes on once no microtask of the run is left, or as soon as it is over.
@@ -550,10 +515,8 @@ and endBurst = (loop: t, run: run) => {
   switch run.status {
   | Stopping(until) =>
     loop->stop(run, until)
-    switch until {
-    | UntilItMayCallEffects => loop.stoppedAtEffects = loop.stoppedAtEffects + 1
-    | UntilAnswersCome if run.missing === 0 => loop->answersCame(run)
-    | UntilAnswersCome | UntilNextWalk | UntilItsTurn => ()
+    if until === UntilAnswersCome && run.missing === 0 {
+      loop->answersCame(run)
     }
   | Running | Stopped(_) | Done | Failed(_) | Stored | Dropped =>
     if run->RunWaits.isReadyToGoOn {
@@ -568,23 +531,19 @@ and endBurst = (loop: t, run: run) => {
 // All the run waited for is there.
 and answersCame = (loop: t, run: run) => {
   switch run.status {
-  | Stopped((UntilAnswersCome | UntilItMayCallEffects) as until) if !run.isAtTurn =>
-    if until === UntilItMayCallEffects {
-      loop.stoppedAtEffects = loop.stoppedAtEffects - 1
-    }
+  | Stopped(UntilAnswersCome | UntilItMayCallEffects) if !run.isAtTurn =>
     run.status = Stopped(UntilNextWalk)
     loop.readyToStart = loop.readyToStart + 1
   | _ => ()
   }
 
   // That of the event at its turn goes on before all others.
-  if run->RunWaits.isReadyToGoOn && !(run.isAtTurn && run->isGoingOn) {
-    if run->RunWaits.waitsForItsTurn {
-      loop.waitingForTurn =
-        loop.waitingForTurn->Array.filter(({status}) => status === Running)->Array.concat([run])
-    } else {
-      loop->goOnLater(run)
-    }
+  if (
+    run->RunWaits.isReadyToGoOn &&
+    !(run.isAtTurn && run->isGoingOn) &&
+    !(run->RunWaits.waitsForItsTurn)
+  ) {
+    loop->goOnLater(run)
   }
   loop->wake
 }
@@ -593,9 +552,6 @@ and answersCame = (loop: t, run: run) => {
 and stopUntilItsTurn = (loop: t, run: run) => {
   switch run.status {
   | Running | Stopping(_) => loop->stop(run, UntilItsTurn)
-  | Stopped(UntilItMayCallEffects) =>
-    loop.stoppedAtEffects = loop.stoppedAtEffects - 1
-    run.status = Stopped(UntilItsTurn)
   | Stopped(_) => run.status = Stopped(UntilItsTurn)
   | Done | Failed(_) | Stored | Dropped => ()
   }
@@ -734,7 +690,6 @@ and handleBatch = (loop: t) =>
   | None => NoEvent
   | Some({events, head} as batch) if head === events->Array.length =>
     loop.batch = None
-    loop->stopWatching
     loop.isBatchBeingTaken = true
     batch.resolve()
     NoEvent
@@ -925,10 +880,7 @@ and runUntilBusy = (loop: t) => {
         maxSecondsWithoutTurn
     ) {
       loop.rows->HandlerRows.handOver(~runsAhead=GoOn)
-      if !loop.isTurnAsked {
-        loop.isTurnAsked = true
-        NodeJs.setImmediate(() => loop->turn)
-      }
+      NodeJs.setImmediate(() => loop->turn)
       isOver := true
     } else {
       switch loop->handleBatch {
@@ -954,13 +906,13 @@ and runEarly = (loop: t) =>
     loop->startWalk
     false
   | (None, None) =>
-    switch loop->nextToStart {
+    switch loop->isReportingRollback ? NoneLeft : loop->findNext {
     | Next(event) =>
       loop->start(event, ~isAtTurn=false)
       true
     | TooFar | NoneLeft
       if loop.readyToStart > 0 ||
-        (loop.hasChangedSinceWalk && (loop.stoppedAtEffects > 0 || loop->mayStartAnyAgain)) =>
+        (loop.hasChangedSinceWalk && (loop.rows.hasCalledEffects || loop->mayStartAnyAgain)) =>
       loop->startWalk
       false
     | (TooFar | NoneLeft) as next =>
@@ -977,9 +929,10 @@ and goOnWhereStuck = (loop: t, event) => {
   event.isStuck = true
   loop->answerRunsLeftBehind
   loop.rows->RunWaits.makeWithheldCalls
-  let {waitingForTurn} = loop
-  loop.waitingForTurn = []
-  waitingForTurn->Array.forEach(run => loop->goOnLater(run))
+  // Those that asked for too much before their turn: the event may wait for one of them.
+  loop
+  ->startedEvents
+  ->Array.forEach(({run}) => run->Null.toOption->Option.forEach(run => loop->goOnLater(run)))
   switch event.run->Null.toOption {
   // Another run starts in the place of one that is for nothing but what it finds out.
   | Some(run) if run.isAtTurn || !(run->isNeverStored) || run.isPreload === Some(true) =>
@@ -1005,21 +958,16 @@ let make = (runtime: HandlerRuntime.t): t => {
     eventsAhead: 5_000.,
     walk: None,
     readyToGoOn: [],
-    waitingForTurn: [],
     readyToStart: 0,
     eventsInLastWalk: 0,
-    stoppedAtEffects: 0,
     hasChangedSinceWalk: false,
     current: Null.null,
     isTickAsked: false,
     isIdle: true,
-    isTurnAsked: false,
     stepsSinceTurn: 0,
     turnedAt: now,
     idleSince: now,
     secondsWaited: 0.,
-    watchedEvent: Null.null,
-    watchedSince: now,
     stuckTimer: Null.null,
     readFailure: None,
   }
