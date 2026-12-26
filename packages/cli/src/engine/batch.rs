@@ -3,13 +3,15 @@
 //! `Batch.make` as it was in ReScript.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use anyhow::Result;
+use tokio::sync::oneshot;
 
 use crate::chain_buffer::{ChainBuffer, HeldItems};
-use crate::js_number::u64_to_js;
+use crate::js_number::{count_to_js, u64_to_js};
 
 /// One checkpoint per block a chain's items cover, plus one per scanned
 /// block between them while the chain can roll back, so a reorg finds the
@@ -104,61 +106,141 @@ pub(crate) struct ChainBeforeBatch {
     /// Whether the chain's writes keep history, as the batch begins: entering
     /// the reorg threshold after this batch leaves its decision as it was.
     pub(crate) should_save_history: bool,
-    /// Items built ahead for this batch, taken when they answer its build.
-    pub(crate) prebuilt: Option<Prebuilt>,
+    /// Items built ahead for this batch and those after it, taken when they
+    /// answer its build.
+    pub(crate) prebuilt: VecDeque<Prebuilt>,
 }
 
 /// Items built ahead from `from_block` for `target_items`, reading no further
 /// than `max_block`.
 pub(crate) struct Prebuilt {
-    pub(crate) from_block: i64,
-    pub(crate) max_block: i64,
-    pub(crate) target_items: u32,
-    pub(crate) items: tokio::sync::oneshot::Receiver<Result<HeldItems>>,
+    pub(crate) chunk: u32,
+    from_block: i64,
+    max_block: i64,
+    target_items: u32,
+    built: Arc<OnceLock<BuiltAhead>>,
+    items: oneshot::Receiver<Result<BatchItems>>,
+}
+
+/// What is known of items built ahead before a batch takes them.
+#[derive(Clone, Copy)]
+pub(crate) struct BuiltAhead {
+    /// The last block they cover whole.
+    pub(crate) last_block: i64,
+    pub(crate) count: u32,
 }
 
 /// Builds a prebuilt's items: what it is waiting on.
 pub(crate) struct Prebuild {
-    buffer: ChainBuffer,
-    from_block: i64,
-    max_block: i64,
-    target_items: u32,
-    items: tokio::sync::oneshot::Sender<Result<HeldItems>>,
+    pub(crate) chunk: u32,
+    /// The chunk of the chain it comes after.
+    pub(crate) follows: Option<u32>,
+    pub(crate) chain_id: u64,
+    pub(crate) buffer: ChainBuffer,
+    pub(crate) from_block: i64,
+    pub(crate) max_block: i64,
+    pub(crate) target_items: u32,
+}
+
+/// A prebuild with whom it answers.
+pub(crate) struct Prebuilding {
+    prebuild: Prebuild,
+    built: Arc<OnceLock<BuiltAhead>>,
+    items: oneshot::Sender<Result<BatchItems>>,
+}
+
+/// A chain's items, and the number JavaScript knows them by when it has them
+/// already.
+pub(crate) struct BatchItems {
+    pub(crate) items: HeldItems,
+    pub(crate) chunk: Option<u32>,
+}
+
+impl Prebuilt {
+    /// Whether a batch of up to `target_items` from `from_block` on, with the
+    /// blocks up to `max_block` ready, can take the items.
+    fn fits(&self, from_block: i64, max_block: i64, target_items: u32) -> bool {
+        self.from_block == from_block
+            && self.max_block <= max_block
+            && self.target_items == target_items
+    }
+
+    /// Whether building them again now would build the same.
+    pub(crate) fn is_up_to_date(&self, chain: &ChainOrderInput, target_items: u32) -> bool {
+        let from_block = chain.progress_block_number + 1;
+        self.fits(from_block, chain.buffer_block_number, target_items)
+            && (self.max_block == chain.buffer_block_number
+                || chain
+                    .buffer
+                    .count_items_in_block_range(from_block, self.max_block)
+                    >= target_items)
+    }
+
+    /// Whether they start where the chain got to.
+    pub(crate) fn starts_after(&self, progress_block_number: i64) -> bool {
+        self.from_block == progress_block_number + 1
+    }
+
+    /// None until they are built.
+    pub(crate) fn built(&self) -> Option<BuiltAhead> {
+        self.built.get().copied()
+    }
 }
 
 impl Prebuild {
     /// The items to wait for, and the build that sends them.
-    pub(crate) fn start(
-        buffer: ChainBuffer,
-        from_block: i64,
-        max_block: i64,
-        target_items: u32,
-    ) -> (Prebuilt, Prebuild) {
-        let (sender, receiver) = tokio::sync::oneshot::channel();
+    pub(crate) fn start(self) -> (Prebuilt, Prebuilding) {
+        let (items_sender, items) = oneshot::channel();
+        let built = Arc::new(OnceLock::new());
         (
             Prebuilt {
-                from_block,
-                max_block,
-                target_items,
-                items: receiver,
+                chunk: self.chunk,
+                from_block: self.from_block,
+                max_block: self.max_block,
+                target_items: self.target_items,
+                built: built.clone(),
+                items,
             },
-            Prebuild {
-                buffer,
-                from_block,
-                max_block,
-                target_items,
-                items: sender,
+            Prebuilding {
+                prebuild: self,
+                built,
+                items: items_sender,
             },
         )
     }
+}
 
-    pub(crate) async fn run(self) {
-        let built = self
+impl Prebuilding {
+    /// Builds the items and hands them to whom waits for them, `hand_over`
+    /// first: whether it gave them to JavaScript.
+    pub(crate) async fn run(self, hand_over: impl FnOnce(&Prebuild, &mut HeldItems) -> bool) {
+        let Prebuilding {
+            prebuild,
+            built,
+            items: answer,
+        } = self;
+        let items = prebuild
             .buffer
-            .build_handlers(self.from_block, self.max_block, self.target_items)
+            .build_handlers(
+                prebuild.from_block,
+                prebuild.max_block,
+                prebuild.target_items,
+            )
             .await;
         // The batch it was for may have gone without it.
-        let _ = self.items.send(built);
+        if answer.is_closed() {
+            return;
+        }
+        let _ = answer.send(items.map(|mut items| {
+            let _ = built.set(BuiltAhead {
+                last_block: items.last_block.unwrap_or(prebuild.max_block),
+                count: count_to_js(items.meta.len()),
+            });
+            BatchItems {
+                chunk: hand_over(&prebuild, &mut items).then_some(prebuild.chunk),
+                items,
+            }
+        }));
     }
 }
 
@@ -181,6 +263,8 @@ pub(crate) struct ChainAfterBatch {
 pub(crate) struct ChainItems {
     pub(crate) chain_id: u64,
     pub(crate) items: HeldItems,
+    /// Set when JavaScript has the items already, as this chunk.
+    pub(crate) chunk: Option<u32>,
     /// Seconds spent building them.
     pub(crate) parse_seconds: f64,
 }
@@ -191,6 +275,8 @@ pub(crate) struct Batch {
     pub(crate) chains: Vec<ChainItems>,
     pub(crate) progressed_chains: Vec<ChainAfterBatch>,
     pub(crate) checkpoints: Checkpoints,
+    /// Built ahead for the batches after it, by chain id.
+    pub(crate) unused_prebuilt: Vec<(u64, VecDeque<Prebuilt>)>,
     /// Every chain's id with whether its writes keep history, by chain id.
     pub(crate) history: Vec<(u64, bool)>,
 }
@@ -237,7 +323,7 @@ impl ChainBeforeBatch {
 }
 
 /// Whether the chain's next `target_items` rows all sit in its ready range.
-fn has_full_batch(chain: &ChainOrderInput, target_items: u32) -> bool {
+pub(crate) fn has_full_batch(chain: &ChainOrderInput, target_items: u32) -> bool {
     chain
         .buffer
         .get_block_number_of_row_at(
@@ -271,21 +357,23 @@ pub(crate) fn sort_for_batch(chains: &[ChainOrderInput], target_items: u32) -> V
     order
 }
 
-async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<HeldItems> {
+async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<BatchItems> {
     let from_block = chain.progress_block_number + 1;
     let max_block = chain.buffer_block_number;
-    if let Some(prebuilt) = chain.prebuilt.take()
-        && prebuilt.from_block == from_block
-        && prebuilt.max_block <= max_block
-        && prebuilt.target_items == target_items
-        && let Ok(built) = prebuilt.items.await
-    {
-        return built;
+    if let Some(prebuilt) = chain.prebuilt.pop_front() {
+        if prebuilt.fits(from_block, max_block, target_items)
+            && let Ok(built) = prebuilt.items.await
+        {
+            return built;
+        }
+        // Those after it start where it would have ended.
+        chain.prebuilt.clear();
     }
-    chain
+    let items = chain
         .buffer
         .build_handlers(from_block, max_block, target_items)
-        .await
+        .await?;
+    Ok(BatchItems { items, chunk: None })
 }
 
 /// Builds a batch from `chains`, by chain id. Within a chain, checkpoints
@@ -308,7 +396,7 @@ pub(crate) async fn make(
     let mut progress_after: HashMap<u64, (i64, u32, u32)> = HashMap::new();
 
     // Chain by chain, each built for what is left of the target, so the
-    // loaders see as many items of one chain together as possible.
+    // handlers see as many items of one chain together as possible.
     for index in order {
         if total_batch_size >= target_items {
             break;
@@ -329,15 +417,16 @@ pub(crate) async fn make(
             (None, max_block)
         } else {
             let started = Instant::now();
-            let items = build_items(chain, target_items - total_batch_size).await?;
-            let last_block = items.last_block().unwrap_or(max_block);
-            (Some((items, started.elapsed().as_secs_f64())), last_block)
+            let built = build_items(chain, target_items - total_batch_size).await?;
+            let last_block = built.items.last_block.unwrap_or(max_block);
+            let parse_seconds = started.elapsed().as_secs_f64();
+            (Some((built, parse_seconds)), last_block)
         };
 
         let mut previous_block = chain.progress_block_number;
         let mut batch_size = 0;
         let mut events_processed = 0;
-        if let Some((items, parse_seconds)) = items {
+        if let Some((BatchItems { items, chunk }, parse_seconds)) = items {
             let mut previous_log = None;
             for meta in &items.meta {
                 let block_number = u64_to_js(meta.block_number);
@@ -376,6 +465,7 @@ pub(crate) async fn make(
                 built_chains.push(ChainItems {
                     chain_id,
                     items,
+                    chunk,
                     parse_seconds,
                 });
             }
@@ -427,6 +517,10 @@ pub(crate) async fn make(
     Ok(Batch {
         total_batch_size,
         chains: built_chains,
+        unused_prebuilt: chains
+            .iter_mut()
+            .map(|chain| (chain.chain_id, std::mem::take(&mut chain.prebuilt)))
+            .collect(),
         progressed_chains,
         checkpoints,
         history,

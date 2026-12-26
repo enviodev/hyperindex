@@ -2,6 +2,7 @@ use alloy_dyn_abi::{DecodedEvent, DynSolValue};
 
 use std::sync::Arc;
 
+use super::checksum::checksummed;
 use crate::ecosystems::evm::joined_filter::JoinedFilter;
 use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::hex::to_hex;
@@ -186,7 +187,7 @@ fn param_cell(
         (ReadKind::BigInt, DynSolValue::Uint(value, _)) => text(value.to_string()),
         (ReadKind::BigInt, DynSolValue::Int(value, _)) => text(value.to_string()),
         (ReadKind::Text, DynSolValue::Address(address)) if checksummed_addresses => {
-            text(address.to_checksum_buffer(None).as_str().to_owned())
+            text(checksummed(address).to_string())
         }
         (ReadKind::Text, DynSolValue::Address(address)) => text(to_hex(address.as_slice())),
         (ReadKind::Text, DynSolValue::FixedBytes(word, size)) => text(to_hex(&word[..*size])),
@@ -238,9 +239,7 @@ fn write_sol_value(
             tape.bigint(sign.is_negative(), magnitude.as_limbs());
         }
         DynSolValue::Uint(value, _) => tape.bigint(false, value.as_limbs()),
-        DynSolValue::Address(address) if checksummed_addresses => {
-            tape.str(address.to_checksum_buffer(None).as_str())
-        }
+        DynSolValue::Address(address) if checksummed_addresses => tape.str(&checksummed(address)),
         DynSolValue::Address(address) => tape.hex(address.as_slice()),
         DynSolValue::FixedBytes(word, size) => tape.hex(&word[..*size]),
         DynSolValue::Function(function) => tape.hex(function.as_slice()),

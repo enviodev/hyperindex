@@ -53,7 +53,11 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     // executor's.
     ("engine/commits.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
+    ("engine/row_loader.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
+    // The entity rows between batches: what they are read from and written
+    // to is the engine's.
+    ("engine/entities/", &["crate::storage", "napi", "tokio"]),
     // The engine's decisions: time comes in as an argument, and I/O is their
     // executors'.
     ("engine/tasks.rs", DECISIONS_FORBID),

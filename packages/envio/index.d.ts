@@ -265,10 +265,10 @@ type EffectOptionsBase<Input> = {
 };
 
 /** Options of an effect that reads data for the handler that calls it:
- * `mode: "readWithSpeculativeInput"`. To load a whole batch at once, Envio
- * first runs the handlers ahead of time and calls the effect with the input
- * they ask for, which may differ from the final one. The handler then gets the
- * returned value, or calls the effect again if that early call failed. */
+ * `mode: "readWithSpeculativeInput"`. For the calls of many events to wait together,
+ * Envio may start a handler before its event's turn and call the effect with the
+ * input it asks for then, which may differ from the final one. The handler gets
+ * the returned value, or calls the effect again if that early call failed. */
 export type ReadWithSpeculativeInputOptions<Input, Output> = EffectOptionsBase<Input> & {
   readonly mode: "readWithSpeculativeInput";
   /** The output schema of the effect. */
@@ -738,13 +738,22 @@ type EventIdentity<
  * from the project schema.
  */
 type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainId = unknown> = {
-  /** Access the logger instance. */
+  /**
+   * Access the logger instance. The lines of a handler, those of `console` too, appear once its
+   * event is handled or fails the indexer, and those of a run Envio discards never do. Where the
+   * handler waits for longer than 5 seconds after the events before it are handled, its lines so far
+   * appear then.
+   */
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True in the preload pass. Advanced: use it only if you know how preload optimization works
-   * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). A handler that branches on it
-   * can get slower after an upgrade. */
+  /** True in a run that only finds out what the event needs, and may start before earlier events are
+   * handled. Envio discards that run and handles the event again. An event may go without such a
+   * run where the handler lately had all it reads in memory. Once a run reads false here it counts,
+   * and what follows happens once per event, in the order of the events.
+   * Advanced: handlers are faster without it. Where any source file of the project names it, no
+   * handler's early run is kept, for variables outside handlers to be as the events before left
+   * them (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {
@@ -778,6 +787,7 @@ type EntityId<Entity> = Entity extends { readonly id: infer Id } ? Id : string;
 type EntityOperations<Entity> = {
   readonly get: (id: EntityId<Entity>) => Promise<Entity | undefined>;
   readonly getOrThrow: (id: EntityId<Entity>, message?: string) => Promise<Entity>;
+  /** Every entity the filter matches, in no order to rely on: sort them where it matters. */
   readonly getWhere: (filter: GetWhereFilter<Entity>) => Promise<Entity[]>;
   readonly getOrCreate: (entity: Entity) => Promise<Entity>;
   readonly set: (entity: Entity) => void;
@@ -797,13 +807,16 @@ export type RollbackProgressBlockAfter = {
 /** Context for `indexer.onRollback` handlers. Entities are read-only and already rolled back. */
 export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
   {
-    /** Access the logger instance. */
+    /**
+     * Access the logger instance. The lines of a handler appear once it is over, and those of a run
+     * Envio discards never do. Where it waits for longer than 5 seconds, its lines so far appear then.
+     */
     readonly log: Logger;
     /** Call an Effect with the given input. */
     readonly effect: EffectCaller;
-    /** True in the preload pass. Advanced: use it only if you know how preload optimization works
-     * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). A handler that branches on it
-     * can get slower after an upgrade. */
+    /** True in the handler's first run for the rollback. Advanced: reading it as true makes Envio discard
+     * the run and run the handler again with false
+     * (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
     readonly isPreload: boolean;
     /** The chain the rollback moved. */
     readonly chain: {
@@ -2315,8 +2328,8 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
      * entities. A throw stops the indexer like an onEvent handler error.
      *
-     * Like onEvent, it first runs in the preload pass: send messages through a delivery effect,
-     * which sends after the data is saved, not on each run.
+     * Like onEvent, it can run more than once: send messages through a delivery effect, which
+     * sends after the data is saved, not on each run.
      * If the indexer stops before the rollback is saved, the rollback and this handler can run again
      * after a restart. `createTestIndexer` never rolls back, so it never runs this handler.
      */
@@ -2578,8 +2591,8 @@ type EntityChange<Config extends IndexerConfigTypes = GlobalConfig> = {
    * The `context.effect(...)` calls handlers made in this block, by effect
    * name, in call order. Absent when the block made no call.
    *
-   * - Calls made from inside another effect's function and the preload pass
-   *   are not listed.
+   * - Calls made from inside another effect's function and runs Envio
+   *   discarded are not listed.
    * - The same input called twice is two entries, though the function ran once.
    * - `input` is the value the handler passed, `output` the value it received,
    *   the same objects: a handler that mutates one changes the entry.

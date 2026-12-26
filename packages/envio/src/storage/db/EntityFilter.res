@@ -72,13 +72,13 @@ let throwUnsupportedGetWhereValue = (~valueName, ~entityName, ~filterDisplay, ~h
     `Invalid ${valueName} value passed to context.${entityName}.getWhere(${filterDisplay}). Filtering by null or undefined values is not supported in getWhere.${hint}`,
   )
 
-let isDate: unknown => bool = %raw(`v => v instanceof Date`)
+let isDate: unknown => bool = %raw(`v => v instanceof Date && !isNaN(v)`)
 
 // Columns whose comparison needs a specific shape: a Date, bytes, or a list.
 // The rest compare natively, so whatever they're handed is already safe.
 let expectedValueType = (field: Table.field) =>
   switch field.fieldType {
-  | Date => Some(field.isArray ? "an array of Date" : "a Date")
+  | Date => Some(field.isArray ? "an array of valid Dates" : "a valid Date")
   | Bytea => Some(field.isArray ? "an array of Uint8Array" : "a Uint8Array")
   | _ if field.isArray => Some("an array")
   | _ => None
@@ -270,17 +270,6 @@ let scoped = (filter: t, ~table: Table.table, ~scope: Internal.chainScope): t =>
     scoped->unsafeFromDict
   | _ => filter
   }
-
-// Values bound to the query's $N placeholders, in the order it binds them.
-let getParams = (filter: t) => {
-  let params = []
-  filter
-  ->entries
-  ->Utils.Dict.forEachWithKey((operators, _) =>
-    operators->Utils.Dict.forEachWithKey((fieldValue, _) => params->Array.push(fieldValue)->ignore)
-  )
-  params
-}
 
 // The one shape a value can key an index or a merged query by: a single field
 // under a single operator.

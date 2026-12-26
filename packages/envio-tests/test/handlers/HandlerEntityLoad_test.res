@@ -1,5 +1,5 @@
 // `context.<Entity>` inside a handler: getOrCreate / getOrThrow, and the
-// preload semantics that make a handler run twice per batch.
+// first run that reads context.isPreload, which makes the handler run again.
 let _ = InternalTestIndexer.fromUserApi(
   ~configYaml=`
 name: handler-entity-load
@@ -57,6 +57,7 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
     // The first (preload) run's failures are swallowed so a batch isn't aborted
     // by an entity a sibling event was going to create. The second must abort.
     case "getOrThrow - ignores the first fail in loader": {
+      void context.isPreload;
       if (getOrThrowInLoaderCount === 0) {
         getOrThrowInLoaderCount++;
         await context.User.getOrThrow("0", "Silently ignored on the first loader run");
@@ -65,8 +66,7 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
       }
       return;
     }
-    // A set during preload must not be visible to the preload run itself,
-    // only to the run that actually writes.
+    // Each run sees its own set, the first one included.
     case "loaderSet": {
       const before = await context.User.get("0");
       context.User.set(newUser);
@@ -208,12 +208,12 @@ describe("Handler entity loading", () => {
     ).rejects.toThrow("Second loader failure aborts processing");
   });
 
-  it("set during the preload run is invisible to that run", async (t) => {
+  it("set during the preload run is seen by that run and by no other", async (t) => {
     const indexer = createTestIndexer();
     await run(indexer, "loaderSet");
 
     t.expect(await indexer.LoaderRun.getAll()).toEqual([
-      { id: "0", isPreload: true, sawEntityBeforeSet: false, sawEntityAfterSet: false },
+      { id: "0", isPreload: true, sawEntityBeforeSet: false, sawEntityAfterSet: true },
       { id: "1", isPreload: false, sawEntityBeforeSet: false, sawEntityAfterSet: true },
     ]);
   });

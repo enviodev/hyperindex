@@ -57,10 +57,7 @@ let make = (
   }
 }
 
-// A chain's diff rows take the checkpoint of the chain's diff. A cross-chain
-// row exists only under one shared sequence, where the diff's ids were handed
-// out in one run and the row takes the last of them.
-let checkpointIdOf = (batch: t, ~scope: Internal.chainScope, ~chainId, ~block: ChangeBlock.t) =>
+let checkpointIdOf = (batch: t, ~chainId, ~block: ChangeBlock.t) =>
   switch block {
   | Block(blockNumber) =>
     switch batch.idByBlockByChain
@@ -73,14 +70,11 @@ let checkpointIdOf = (batch: t, ~scope: Internal.chainScope, ~chainId, ~block: C
       )
     }
   | RollbackDiff =>
-    switch switch scope {
-    | Chain(chainId) => batch.diffCheckpoints->Array.find(diff => diff.chainId === chainId)
-    | CrossChain => batch.diffCheckpoints->Array.at(-1)
-    } {
+    switch batch.diffCheckpoints->Array.find(diff => diff.chainId === chainId) {
     | Some(diff) => diff.checkpointId
     | None =>
       JsError.throwWithMessage(
-        "Internal error: a rollback restored rows for a chain its diff never moved.",
+        "Internal error: an onRollback delivery is for a chain the rollback never moved.",
       )
     }
   | LoadedFromDb =>

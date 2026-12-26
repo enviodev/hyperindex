@@ -23,14 +23,19 @@ describe("EffectState rollback", () => {
     (table.rateLimitState->Option.getOrThrow).availableCalls = 2
 
     // Cache-derived fields, all expected to reset.
-    table.idsToStore = ["a"]
-    table.changesCount = 5.
-    table.dict->Dict.set(
+    table.itemsToStore->Map.set(
+      "a",
+      {id: "a", output: "out"->(Utils.magic: string => Internal.effectOutput)},
+    )
+    table.entries->Map.set(
       "a",
       {
         output: "out"->(Utils.magic: string => Internal.effectOutput),
         chainId: 1->ChainId.fromInt,
         block: Block(0),
+        isReadFromDb: false,
+        isToBeStored: false,
+        usedOutputs: [],
       },
     )
 
@@ -39,18 +44,16 @@ describe("EffectState rollback", () => {
     let sameTable = self->EffectState.getTable(~effect, ~scope=CrossChain)
     t.expect((
       sameTable === table,
-      sameTable.idsToStore,
-      sameTable.changesCount,
+      sameTable.itemsToStore->Map.size,
       sameTable.invalidationsCount,
-      sameTable.dict->Dict.keysToArray,
+      sameTable.entries->Map.size,
       (sameTable.rateLimitState->Option.getOrThrow).availableCalls,
       self->EffectState.toMetrics,
     )).toEqual((
       true,
-      [],
-      0.,
       0,
-      [],
+      0,
+      0,
       2,
       [
         {

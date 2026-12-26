@@ -323,7 +323,7 @@ impl Storage {
         conditions: Vec<Condition>,
     ) -> Result<ResultSet> {
         match self.home(entity)? {
-            Store::Postgres => self.postgres.load_where(&entity.name, conditions).await,
+            Store::Postgres => self.postgres.load_entities(entity, conditions).await,
             Store::ClickHouse => self.clickhouse()?.load_where(entity, conditions).await,
         }
     }

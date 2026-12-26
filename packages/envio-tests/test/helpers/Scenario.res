@@ -327,22 +327,24 @@ let run = async (
   // already cached.
   let logger = Logger.makeInMemory()
   let registration = HandlerRegister.makeRegistration(~config, ~logger)
-  let imported = ref(false)
+  let handlersFile = ref(None)
 
   await IndexerRunner.run(
     ~config,
     ~logger,
     ~resolveRegistrations=(~config) =>
       registration->HandlerRegister.useRegistration(async () => {
-        switch (scenario.handlers, imported.contents) {
-        | (Some(source), false) =>
-          imported := true
-          await UserModule.importModule(
-            UserModule.write(~kind="handlers", ~site=scenario.site, ~source),
-          )
+        switch (scenario.handlers, handlersFile.contents) {
+        | (Some(source), None) =>
+          let file = UserModule.write(~kind="handlers", ~site=scenario.site, ~source)
+          handlersFile := Some(file)
+          await UserModule.importModule(file)
         | _ => ()
         }
-        HandlerRegister.finishRegistration(~config)
+        let isPreloadFile = await HandlerLoader.findIsPreloadIn(
+          handlersFile.contents->Option.mapOr([], file => [file]),
+        )
+        HandlerRegister.finishRegistration(~config, ~readsIsPreload=isPreloadFile->Option.isSome)
       }),
     ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,

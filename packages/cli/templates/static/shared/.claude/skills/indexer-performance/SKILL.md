@@ -2,7 +2,7 @@
 name: indexer-performance
 description: >-
   Use when optimizing indexer speed or tuning sync performance. HyperSync,
-  batch size, WebSocket realtime config, and preload optimization.
+  batch size, WebSocket realtime config, and what makes handlers slow.
 metadata:
   managed-by: envio
 ---
@@ -31,6 +31,14 @@ rpc:
     ws: ${ENVIO_WS_ENDPOINT}
     for: realtime
 ```
+
+## Handlers
+
+Envio starts handlers for many events early (`indexer-handlers`), so their rows and effects load together. To keep it fast:
+
+- Read entities that don't depend on each other together: `await Promise.all([context.Token.get(a), context.Pool.get(b)])`.
+- Derive ids from the event (`${chainId}_${address}`) or from fields of an entity read before. A random id, or one from a variable outside the handler, can't be loaded early: every event waits for storage.
+- Don't use `context.isPreload` (`indexer-handlers`).
 
 ## Database Indexes
 

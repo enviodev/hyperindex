@@ -769,13 +769,13 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
     );
     b.single(
         "envio_preload_seconds",
-        "Cumulative time spent on preloading entities during batch processing.",
+        "Cumulative time batches had nothing to do but wait for storage or effects.",
         "counter",
         host.preload_seconds,
     );
     b.single(
         "envio_processing_seconds",
-        "Cumulative time spent executing event handlers during batch processing.",
+        "Cumulative time batches spent on running event handlers, those started before their event's turn included, and on what the handlers changed.",
         "counter",
         host.processing_seconds,
     );
@@ -811,35 +811,35 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
     );
     b.series(
         "envio_processing_handler_seconds",
-        "Cumulative time spent inside individual event handler executions.",
+        "Cumulative time spent running the event's handlers in event order. An event kept from a run started before its turn adds its time to envio_preload_handler_seconds instead.",
         "counter",
         &handlers,
         |s| s.processing_seconds,
     );
     b.series(
         "envio_processing_handler_total",
-        "Total number of individual event handler executions.",
+        "Total number of events handled, each once however often its handler ran.",
         "counter",
         &handlers,
         |s| s.processing_count,
     );
     b.series(
         "envio_preload_handler_seconds",
-        "Wall-clock time spent inside individual preload handler executions.",
+        "Wall-clock time with a handler run open that started before its event's turn.",
         "counter",
         &handlers,
         |s| s.preload_seconds,
     );
     b.series(
         "envio_preload_handler_total",
-        "Total number of individual preload handler executions.",
+        "Total number of handler runs started before their event's turn.",
         "counter",
         &handlers,
         |s| s.preload_count,
     );
     b.series(
         "envio_preload_handler_seconds_total",
-        "Cumulative time spent inside individual preload handler executions. Can exceed wall-clock time due to parallel execution.",
+        "Cumulative time spent inside handler runs started before their event's turn. Can exceed wall-clock time, as they run together.",
         "counter",
         &handlers,
         |s| s.preload_seconds_total,

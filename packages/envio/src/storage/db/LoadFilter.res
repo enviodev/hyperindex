@@ -130,3 +130,25 @@ let describe = (conditions: array<LoadCondition.t>) =>
   conditions
   ->Array.map(condition => `"${condition.column}" ${(condition.operator :> string)}`)
   ->Array.join(", ")
+
+%%private(let isNumber: string => bool = %raw(`(text) => text !== "" && !isNaN(text)`))
+
+// An id as `make` spells it.
+let idTextOrThrow = (id: EntityId.t, ~table: Table.table) =>
+  switch table->Table.queryFields->Dict.getUnsafe(Table.idFieldName) {
+  | {fieldType: String, isArray: false} => id->(Utils.magic: EntityId.t => string)->String.make
+  | {fieldType, fieldSchema} =>
+    let kind = kindOf(fieldType)
+    let text =
+      id
+      ->(Utils.magic: EntityId.t => unknown)
+      ->S.reverseConvertOrThrow(fieldSchema)
+      ->render(~kind, ~field=Table.idFieldName)
+      ->Null.getOr("")
+    if kind === Number && !isNumber(text) {
+      JsError.throwWithMessage(
+        `"${text}" cannot be the id of a ${table.tableName}: its id is a number in schema.graphql. Pass a number or a bigint.`,
+      )
+    }
+    text
+  }

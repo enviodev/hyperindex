@@ -1,3 +1,4 @@
+use crate::ecosystems::evm::checksum::checksummed;
 use alloy_primitives::U256;
 use anyhow::{Context, Result};
 use hypersync_client::format::{self, FixedSizeData, Hex};
@@ -70,7 +71,7 @@ impl TryFrom<&format::Authorization> for Authorization {
 
 pub(crate) fn encode_address(addr: &FixedSizeData<20>, should_checksum: bool) -> String {
     if should_checksum {
-        alloy_primitives::Address(alloy_primitives::FixedBytes(***addr)).to_checksum(None)
+        checksummed(addr).to_string()
     } else {
         addr.encode_hex()
     }

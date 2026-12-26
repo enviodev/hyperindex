@@ -426,12 +426,22 @@ module Map = {
   type t<'k, 'v> = Map.t<'k, 'v>
 
   @new external make: unit => t<'k, 'v> = "Map"
+  @new external copy: t<'k, 'v> => t<'k, 'v> = "Map"
 
   @send external get: (t<'k, 'v>, 'k) => option<'v> = "get"
   @send external has: (t<'k, 'v>, 'k) => bool = "has"
   @send external set: (t<'k, 'v>, 'k, 'v) => t<'k, 'v> = "set"
   @send external delete: (t<'k, 'v>, 'k) => bool = "delete"
   @send external forEach: (t<'k, 'v>, ('v, 'k) => unit) => unit = "forEach"
+
+  let getOrAdd = (map: t<'k, 'v>, key: 'k, make: unit => 'v) =>
+    switch map->get(key) {
+    | Some(value) => value
+    | None =>
+      let value = make()
+      map->set(key, value)->ignore
+      value
+    }
 }
 
 // An object that names the property it doesn't have, for user-facing APIs
@@ -589,6 +599,9 @@ module Promise = {
   // promise. Used when the fallback is a ready-made default.
   @send
   external catchResolve: (promise<'a>, exn => 'a) => promise<'a> = "catch"
+
+  type deferred<'a> = {promise: promise<'a>, resolve: 'a => unit, reject: exn => unit}
+  @val @scope("Promise") external withResolvers: unit => deferred<'a> = "withResolvers"
 
   // Drop a promise's resolved value. We can't use `Promise.ignore` for this
   // because that returns `unit`, not `promise<unit>`.

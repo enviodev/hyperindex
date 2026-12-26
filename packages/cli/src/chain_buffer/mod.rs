@@ -483,19 +483,13 @@ pub(crate) struct HashedBlocks {
 pub(crate) struct HeldItems {
     items: Option<BuiltItems>,
     pub(crate) meta: Vec<walk::ItemMeta>,
+    /// The last block the items cover whole.
+    pub(crate) last_block: Option<i64>,
 }
 
 impl HeldItems {
-    /// What Rust keeps of items already handed over.
-    pub(crate) fn meta_only(meta: Vec<walk::ItemMeta>) -> HeldItems {
-        HeldItems { items: None, meta }
-    }
-
-    pub(crate) fn last_block(&self) -> Option<i64> {
-        self.items.as_ref().and_then(|items| items.last_block)
-    }
-
-    pub(crate) fn hand_over(mut self) -> BuiltItems {
+    /// The items, once. What processing reads of them stays.
+    pub(crate) fn hand_over(&mut self) -> BuiltItems {
         self.items.take().expect("held items are handed over once")
     }
 }
@@ -599,8 +593,10 @@ impl ChainBuffer {
                 built.restore_placeholders(placeholders);
             }
             let meta = built.items.iter().map(walk::Item::meta).collect();
+            let items = deliver::lay_out(built, &shared.dispatch)?;
             Ok(HeldItems {
-                items: Some(deliver::lay_out(built, &shared.dispatch)?),
+                last_block: items.last_block,
+                items: Some(items),
                 meta,
             })
         })

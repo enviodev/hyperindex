@@ -54,17 +54,7 @@ let throwConnectionLostOr = (exn, ~otherwise) =>
     ? throw(Persistence.ConnectionLost(exn->Utils.exnMessage->Option.getOr("")))
     : otherwise(exn)
 
-// The chain a rollback row belongs to, read from the chain-id column both
-// rollback queries select. None for a cross-chain entity, which has no column.
-let rollbackChainIdSchema: Table.table => option<S.t<ChainId.t>> = Utils.WeakMap.memoize(table =>
-  table
-  ->Table.getChainIdField
-  ->Option.map(field => S.object(s => s.field(field->Table.getPgDbFieldName, ChainId.schema)))
-)
-
-// Both rollback queries must yield ids in the entity's own representation, or
-// the two halves of the diff would disagree (Postgres hands back a NUMERIC id
-// as a string, not a bigint).
+// A rollback's ids in the entity's own representation.
 let rollbackRemovedIdSchema: Table.table => S.t<EntityId.t> = Utils.WeakMap.memoize(table =>
   S.object(s => s.field(Table.idFieldName, table->Table.getIdSchema))
 )
@@ -106,9 +96,8 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
 let stageChangesOrThrow = (
   arena,
   ~writers,
-  ~scope,
   ~changes: array<Change.t<Internal.entity>>,
-  ~batch: Batch.t,
+  ~checkpointIdOf: Change.t<Internal.entity> => Internal.checkpointId,
 ) => {
   let fields = writers->Array.length
   arena->stageOrThrow(
@@ -142,13 +131,7 @@ let stageChangesOrThrow = (
         stage->Staging.writeValue(
           ~column=fields,
           ~row,
-          batch
-          ->Batch.checkpointIdOf(
-            ~scope,
-            ~chainId=change->Change.getChainId,
-            ~block=change->Change.getBlock,
-          )
-          ->(Utils.magic: bigint => unknown),
+          change->checkpointIdOf->(Utils.magic: bigint => unknown),
         )
         stage->Staging.writeValue(
           ~column=fields + 1,
@@ -170,18 +153,9 @@ let make = (
   let cacheDirPath = cacheDir->Option.getOr(defaultCacheDir())
 
   let layouts = client->StorageClient.layouts
-  let entityIndexByName = Dict.make()
-  layouts.entities->Array.forEachWithIndex((layout, index) =>
-    entityIndexByName->Dict.set(layout.name, index)
-  )
-
-  let loadOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
+  let loadEffectCacheOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
     let conditions = LoadFilter.make(~filter, ~table, ~column=field => field.pgDbFieldName)
-    let loading = switch entityIndexByName->Utils.Dict.dangerouslyGetNonOption(table.tableName) {
-    | Some(entity) => client->StorageClient.loadWhere(~entity, ~conditions)
-    | None => client->StorageClient.loadEffectCache(~table=table.tableName, ~conditions)
-    }
-    switch await loading {
+    switch await client->StorageClient.loadEffectCache(~table=table.tableName, ~conditions) {
     | exception exn =>
       exn->throwConnectionLostOr(~otherwise=exn =>
         throw(
@@ -204,74 +178,10 @@ let make = (
     }
   }
 
-  // The physical columns a filter reads, deduped and in first-seen order.
-  // Unknown field names are left to `loadOrThrow`, which reports them properly.
-  let filterColumns = (~table: Table.table, ~filters: array<EntityFilter.t>) => {
-    let queryFields = table->Table.queryFields
-    let columns = []
-    let seen = Utils.Set.make()
-    filters->Array.forEach(filter =>
-      filter
-      ->EntityFilter.entries
-      ->Utils.Dict.forEachWithKey((_, fieldName) =>
-        switch queryFields->Utils.Dict.dangerouslyGetNonOption(fieldName) {
-        | Some({pgDbFieldName}) =>
-          if !(seen->Utils.Set.has(pgDbFieldName)) {
-            seen->Utils.Set.add(pgDbFieldName)->ignore
-            columns->Array.push(pgDbFieldName)->ignore
-          }
-        | None => ()
-        }
-      )
-    )
-    columns
-  }
-
-  let ensureQueryIndexes = async (
-    ~entityConfig: Internal.entityConfig,
-    ~scope: Internal.chainScope,
-    ~filters: array<EntityFilter.t>,
-  ) =>
-    switch client->StorageClient.ensureQueryIndexes(
-      ~entity=entityConfig.index,
-      ~chainId=scope->Internal.chainScopeChainId->Null.fromOption,
-      ~columns=filterColumns(~table=entityConfig.table, ~filters),
-    ) {
-    | Value(building) => await building
-    | Null => ()
-    }
-
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
 
   let reset = () => client->StorageClient.reset
-
-  let getRollbackData = async (~entityConfig: Internal.entityConfig, ~bounds) => {
-    let {removed, restored} = await client->StorageClient.rollbackData(entityConfig.index, bounds)
-    let removedIdRows = try client->StorageClient.read(removed) catch {
-    | exn =>
-      client->StorageClient.releaseResult(restored.handle, [])
-      throw(exn)
-    }
-    let rollbackRows = client->StorageClient.read(restored)
-
-    let chainIdSchema = rollbackChainIdSchema(entityConfig.table)
-    let scopeOf = row =>
-      switch chainIdSchema {
-      | None => Internal.CrossChain
-      | Some(schema) => Internal.Chain(row->S.parseOrThrow(schema))
-      }
-    (
-      removedIdRows->Array.map((row): Persistence.rollbackRemoval => {
-        entityId: row->S.parseOrThrow(rollbackRemovedIdSchema(entityConfig.table)),
-        scope: scopeOf(row),
-      }),
-      rollbackRows
-      ->(Utils.magic: array<dict<unknown>> => array<unknown>)
-      ->S.parseOrThrow(entityConfig.table->Table.pgRowsSchema)
-      ->(Utils.magic: array<unknown> => array<Internal.entity>),
-    )
-  }
 
   let registerEffects = async (~effects) =>
     switch await client->StorageClient.registerEffects(effects) {
@@ -321,11 +231,9 @@ let make = (
         postgresName,
         storeName,
       ),
-    loadOrThrow,
-    ensureQueryIndexes,
+    loadEffectCacheOrThrow,
     dumpEffectCache,
     reset,
-    getRollbackData,
     registerEffects,
     readPendingDeliveries,
     countPendingDeliveries,
@@ -446,9 +354,12 @@ let makeStager = (client: StorageClient.t): stager => {
           )
           ->stageChangesOrThrow(
             ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
-            ~scope,
             ~changes,
-            ~batch,
+            ~checkpointIdOf=change =>
+              batch->Batch.checkpointIdOf(
+                ~chainId=change->Change.getChainId,
+                ~block=change->Change.getBlock,
+              ),
           )
           ->staged catch {
           | exn => throw(changesErrorOf(entityConfig, exn))
@@ -521,3 +432,68 @@ let makeStager = (client: StorageClient.t): stager => {
     }
   }
 }
+
+// The rows Rust answered a handler's read with, as the entity schema parses
+// them.
+let readRowsOrThrow = (
+  client: StorageClient.t,
+  ~entityConfig: Internal.entityConfig,
+  ~conditions: array<LoadCondition.t>,
+  result: StorageClient.queryResult,
+): array<Internal.entity> => {
+  let table = entityConfig.table
+  try client
+  ->StorageClient.read(result)
+  ->(Utils.magic: array<dict<unknown>> => array<unknown>)
+  ->S.parseOrThrow(table->Table.pgEntityRowsSchema)
+  ->(Utils.magic: array<unknown> => array<Internal.entity>) catch {
+  | exn =>
+    throw(
+      Persistence.StorageError({
+        message: `Failed to parse "${table.tableName}" loaded from storage by ${conditions->LoadFilter.describe}.`,
+        reason: exn,
+      }),
+    )
+  }
+}
+
+// Hands a run whose store is memory the rows it holds already: the test
+// indexer's entities from before the run started. Before its first batch.
+let seedEntitiesOrThrow = (
+  client: StorageClient.t,
+  ~entityConfig: Internal.entityConfig,
+  ~scope: Internal.chainScope,
+  ~entities: array<Internal.entity>,
+) =>
+  if entities->Utils.Array.notEmpty {
+    let layouts = client->StorageClient.layouts
+    let handle =
+      client
+      ->StorageClient.arena((~rows) =>
+        client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
+      )
+      ->stageChangesOrThrow(
+        ~writers=(
+          layouts.entities->Array.getUnsafe(entityConfig.index)
+        ).fields->StagedRows.writersOf,
+        ~changes=entities->Array.map((entity): Change.t<Internal.entity> => Set({
+          entityId: entity.id->EntityId.unsafeOfString,
+          entity,
+          chainId: Change.noChainId,
+          block: LoadedFromDb,
+        })),
+        ~checkpointIdOf=_ => 0n,
+      )
+    client->StorageClient.seedEntities(
+      entityConfig.index,
+      scope->Internal.chainScopeChainId->Null.fromOption,
+      handle,
+    )
+  }
+
+// The ids a rollback changed, in each entity's own representation: Postgres
+// hands back a NUMERIC id as a string, not a bigint.
+let rolledBackIds = (client: StorageClient.t, ~table: Table.table, ids) =>
+  client
+  ->StorageClient.read(ids)
+  ->Array.map(row => row->S.parseOrThrow(rollbackRemovedIdSchema(table)))

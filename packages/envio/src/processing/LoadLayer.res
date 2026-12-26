@@ -1,102 +1,10 @@
-// A per-chain entity's rows must never dedup or merge across chains, so both
-// the load-group key and the storage query carry the scope.
-let scopeKeySuffix = (scope: Internal.chainScope) =>
-  switch scope {
-  | CrossChain => ""
-  | Chain(chainId) => `.${chainId->ChainId.toString}`
-  }
-
-// A load reads the same rows however often it runs, so it waits out a database
-// outage. An indexer stopped meanwhile has already reported why.
-let loadUntilReachable = async (hostState, ~operation, load) =>
-  switch await hostState->ConnectionRetry.retryUntilReachable(~operation, load) {
-  | Some(rows) => rows
-  | None => JsError.throwWithMessage(`${operation} was cut off: the indexer stopped`)
-  }
-
-let loadById = (
-  ~loadManager,
-  ~entityConfig: Internal.entityConfig,
-  ~scope: Internal.chainScope,
-  ~hostState,
-  ~shouldGroup,
-  ~entityId,
-) => {
-  let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-  // The ids here are typed as strings but hold whatever scalar the id is.
-  let entityIdToKey =
-    inMemTable.entityIdToKey->(Utils.magic: (EntityId.t => string) => string => string)
-  switch inMemTable.latestEntityChangeById->Utils.Map.get(entityIdToKey(entityId)) {
-  // A row already in memory is final, so even a grouped call skips the load
-  // manager: grouping it would only resolve it a tick later to the same value.
-  | Some(change) => Promise.resolve(change->InMemoryTable.Entity.mapChangeToEntity)
-  | None =>
-    let key = `${entityConfig.name}.get${scope->scopeKeySuffix}`
-    let load = async (idsToLoad, ~onError as _) => {
-      let storage = hostState->HostState.storage
-      let storageName = storage.entityStoreName(entityConfig)
-      let timerRef = hostState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
-
-      // Since LoadManager.call prevents registering entities already in the in-memory store,
-      // we can be sure that we load only the new ones.
-      let dbEntities = try {
-        (
-          await hostState->loadUntilReachable(~operation=key, () =>
-            storage.loadOrThrow(
-              ~table=entityConfig.table,
-              ~filter=EntityFilter.byIds(idsToLoad)->EntityFilter.scoped(
-                ~table=entityConfig.table,
-                ~scope,
-              ),
-            )
-          )
-        )->(Utils.magic: array<unknown> => array<Internal.entity>)
-      } catch {
-      | Persistence.StorageError({message, reason}) =>
-        reason->ErrorHandling.mkLogAndRaise(
-          ~logger=hostState->HostState.loggerForScope(scope),
-          ~msg=message,
-        )
-      }
-
-      let entitiesMap = Dict.make()
-
-      //Set the entity in the in memory store
-      for idx in 0 to dbEntities->Array.length - 1 {
-        let entity = dbEntities->Array.getUnsafe(idx)
-        entitiesMap->Dict.set(entityIdToKey(entity.id), entity)
-      }
-      idsToLoad->Array.forEach(entityId => {
-        inMemTable->InMemoryTable.Entity.initValue(
-          ~entityId=entityId->EntityId.unsafeOfString,
-          ~entity=entitiesMap->Utils.Dict.dangerouslyGetNonOption(entityIdToKey(entityId)),
-        )
-      })
-
-      hostState->HostState.endStorageLoad(
-        timerRef,
-        ~storage=storageName,
-        ~operation=key,
-        ~whereSize=idsToLoad->Array.length,
-        ~size=dbEntities->Array.length,
-      )
-    }
-
-    loadManager->LoadManager.call(
-      ~key,
-      ~load,
-      ~shouldGroup,
-      ~hasher=entityIdToKey,
-      ~getUnsafeInMemory=inMemTable->InMemoryTable.Entity.getUnsafe,
-      ~hasInMemory=hash => inMemTable.latestEntityChangeById->Utils.Map.has(hash),
-      ~input=entityId,
-    )
-  }
-}
-
 type attemptOutcome =
   // `shouldCache` is the attempt's `context.cache` when it returned.
-  | Returned({output: Internal.effectOutput, shouldCache: bool})
+  | Returned({
+      output: Internal.effectOutput,
+      shouldCache: bool,
+      usedOutputs: array<EffectState.usedOutput>,
+    })
   // The attempt's effect run gives the failure warning its logger.
   | Failed({exn: exn, effectRun: RunScope.effectRun})
 
@@ -178,7 +86,8 @@ let runAttempt = (
   )->Promise.thenResolve(outcome =>
     switch outcome {
     | Ok(_) if effectRun.sawAbort => Failed({exn: PreloadAbort.error, effectRun})
-    | Ok(output) => Returned({output, shouldCache: context.cache})
+    | Ok(output) =>
+      Returned({output, shouldCache: context.cache, usedOutputs: effectRun.usedOutputs})
     | Error(exn) => Failed({exn, effectRun})
     }
   )
@@ -229,44 +138,69 @@ let warnFailure = (
   )
 }
 
-// Runs each argument's call as soon as the rate limit has a slot for it.
+// Runs each argument's call as soon as the rate limit has a slot for it. Those still
+// queued when a rollback comes are for blocks it may have taken back, and take none:
+// `drop` hears of them.
 let rec executeWithRateLimit = (
   ~effectArgs: array<Internal.effectArgs>,
   ~inMemTable: EffectState.effectCacheInMemTable,
   ~call: Internal.effectArgs => promise<unit>,
+  ~isCurrent: unit => bool,
+  ~drop: Internal.effectArgs => unit,
   ~isFromQueue: bool,
-) => {
-  let granted = inMemTable->EffectState.takeRateLimitSlots(~wanted=effectArgs->Array.length)
-  let promises = effectArgs->Array.slice(~start=0, ~end=granted)->Array.map(call)
-  if granted > 0 && isFromQueue {
-    inMemTable.stats->EffectState.queueDequeued(~count=granted)
-  }
-  let queuedArgs = effectArgs->Array.slice(~start=granted)
-  if queuedArgs->Utils.Array.notEmpty {
-    if !isFromQueue {
-      inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
+) =>
+  if isFromQueue && !isCurrent() {
+    inMemTable.stats->EffectState.queueDequeued(~count=effectArgs->Array.length)
+    effectArgs->Array.forEach(drop)
+    Promise.resolve()
+  } else {
+    let granted = inMemTable->EffectState.takeRateLimitSlots(~wanted=effectArgs->Array.length)
+    let promises = effectArgs->Array.slice(~start=0, ~end=granted)->Array.map(call)
+    if granted > 0 && isFromQueue {
+      inMemTable.stats->EffectState.queueDequeued(~count=granted)
     }
-    promises
-    ->Array.push(
-      inMemTable
-      ->EffectState.nextRateLimitWindow
-      ->Promise.then(() =>
-        executeWithRateLimit(~effectArgs=queuedArgs, ~inMemTable, ~call, ~isFromQueue=true)
-      ),
-    )
-    ->ignore
+    let queuedArgs = effectArgs->Array.slice(~start=granted)
+    if queuedArgs->Utils.Array.notEmpty {
+      if !isFromQueue {
+        inMemTable.stats->EffectState.queueEnqueued(~count=queuedArgs->Array.length)
+      }
+      promises
+      ->Array.push(
+        inMemTable
+        ->EffectState.nextRateLimitWindow
+        ->Promise.then(() =>
+          executeWithRateLimit(
+            ~effectArgs=queuedArgs,
+            ~inMemTable,
+            ~call,
+            ~isCurrent,
+            ~drop,
+            ~isFromQueue=true,
+          )
+        ),
+      )
+      ->ignore
+    }
+    promises->Promise.all->Utils.Promise.ignoreValue
   }
-  promises->Promise.all->Utils.Promise.ignoreValue
-}
 
-// A call asked for by a preload run makes one attempt; a failed one aborts the
-// preload runs waiting on it. A handler's run retries a read until an attempt
-// returns, waiting on the backoff and taking a rate-limit slot per attempt.
+// Whether no rollback came since the call started. What one from before a
+// rollback returned may be about blocks that were taken back.
+let isCurrent = (loadManager: LoadManager.t, ~hostState) =>
+  hostState->HostState.loadManager === loadManager
+
+// The first call of an event for an input makes one attempt: its failure is
+// forgiven, and stops the runs waiting on it. That of an early run may be made of
+// rows an earlier event is about to change, and never work. A later
+// call retries a read until an attempt returns, waiting on the backoff and taking
+// a rate-limit slot per attempt.
 let rec runCall = (
   arg: Internal.effectArgs,
   ~effect: Internal.effect,
   ~inMemTable: EffectState.effectCacheInMemTable,
+  ~loadManager,
   ~hostState,
+  ~onOutput,
   ~onError,
   ~failures=0,
   ~firstFailureAt=?,
@@ -274,17 +208,21 @@ let rec runCall = (
   let clock = hostState->HostState.clock
   runAttempt(~effect, ~arg, ~inMemTable, ~clock)->Promise.then(outcome =>
     switch outcome {
-    | Returned({output, shouldCache}) =>
-      inMemTable->InMemoryStore.setEffectOutput(
-        ~chainId=arg.chainId,
-        ~block=arg.block,
-        ~cacheKey=arg.cacheKey,
-        ~output,
-        ~shouldCache,
-      )
+    | Returned({output, shouldCache, usedOutputs}) =>
+      if loadManager->isCurrent(~hostState) {
+        inMemTable->InMemoryStore.setEffectOutput(
+          ~chainId=arg.chainId,
+          ~block=arg.block,
+          ~cacheKey=arg.cacheKey,
+          ~output,
+          ~shouldCache,
+          ~usedOutputs,
+        )
+      }
+      onOutput(~inputKey=arg.cacheKey, ~output)
       Promise.resolve()
-    | Failed(_) if arg.isPreload =>
-      // The effect's own error is not kept: the handler's run calls again and
+    | Failed(_) if arg.makesOneAttempt =>
+      // The effect's own error is not kept: the run after it calls again and
       // reports it if it fails there too.
       onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error)
       Promise.resolve()
@@ -321,8 +259,19 @@ let rec runCall = (
                 onError(~inputKey=arg.cacheKey, ~exn)
                 Promise.resolve()
               } else {
-                arg->runCall(~effect, ~inMemTable, ~hostState, ~onError, ~failures, ~firstFailureAt)
+                arg->runCall(
+                  ~effect,
+                  ~inMemTable,
+                  ~loadManager,
+                  ~hostState,
+                  ~onOutput,
+                  ~onError,
+                  ~failures,
+                  ~firstFailureAt,
+                )
               },
+            ~isCurrent=() => loadManager->isCurrent(~hostState),
+            ~drop=arg => onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error),
             ~isFromQueue=false,
           )
         })
@@ -337,14 +286,14 @@ let rec runCall = (
 }
 
 let loadEffect = (
-  ~loadManager,
   ~effect: Internal.effect,
   ~effectArgs: Internal.effectArgs,
   ~scope: Internal.chainScope,
   ~hostState,
-  ~shouldGroup,
+  ~canWait,
 ) => {
   let effectName = effect.name
+  let loadManager = hostState->HostState.loadManager
   let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
   let table = inMemTable.table
   let tableName = table.tableName
@@ -356,17 +305,28 @@ let loadEffect = (
   | Chain(chainId) => `${effectName}.effect.${chainId->ChainId.toString}`
   }
 
-  let load = async (args, ~onError) => {
-    let idsToLoad = args->Array.map((arg: Internal.effectArgs) => arg.cacheKey)
+  let load: LoadManager.load = async (args, ~onOutput, ~onError) => {
+    // Some outputs came since they were asked for.
+    let args = args->Array.filter(({cacheKey}) => {
+      let isInMemory = inMemTable->InMemoryStore.hasEffectOutput(cacheKey)
+      if isInMemory {
+        onOutput(
+          ~inputKey=cacheKey,
+          ~output=inMemTable->InMemoryStore.getEffectOutputUnsafe(cacheKey),
+        )
+      }
+      !isInMemory
+    })
     let idsFromCache = Utils.Set.make()
 
-    if hostState->HostState.storedEffectCaches->Dict.has(tableName) {
+    if args->Utils.Array.notEmpty && hostState->HostState.storedEffectCaches->Dict.has(tableName) {
+      let idsToLoad = args->Array.map(({cacheKey}) => cacheKey)
       let storage = hostState->HostState.storage
       let timerRef = hostState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
       let {outputSchema} = effect.storageMeta
 
       let dbEntities = try {
-        (await storage.loadOrThrow(~table, ~filter=EntityFilter.byIds(idsToLoad)))->(
+        (await storage.loadEffectCacheOrThrow(~table, ~filter=EntityFilter.byIds(idsToLoad)))->(
           Utils.magic: array<unknown> => array<Internal.effectCacheItem>
         )
       } catch {
@@ -380,15 +340,22 @@ let loadEffect = (
         []
       }
 
+      let argByKey = Map.fromArray(args->Array.map(arg => (arg.cacheKey, arg)))
       dbEntities->Array.forEach(dbEntity => {
         try {
           let output = dbEntity.output->S.parseOrThrow(outputSchema)
           idsFromCache->Utils.Set.add(dbEntity.id)->ignore
-          inMemTable->InMemoryStore.initEffectOutputFromDb(
-            ~chainId=effectArgs.chainId,
-            ~cacheKey=dbEntity.id,
-            ~output,
-          )
+          if loadManager->isCurrent(~hostState) {
+            let {chainId, block, makesOneAttempt}: Internal.effectArgs =
+              argByKey->Map.get(dbEntity.id)->Option.getUnsafe
+            inMemTable->InMemoryStore.initEffectOutputFromDb(
+              ~chainId,
+              ~block=makesOneAttempt ? block : LoadedFromDb,
+              ~cacheKey=dbEntity.id,
+              ~output,
+            )
+          }
+          onOutput(~inputKey=dbEntity.id, ~output)
         } catch {
         | S.Raised(error) =>
           inMemTable->EffectState.recordInvalidation
@@ -410,168 +377,19 @@ let loadEffect = (
       )
     }
 
-    let remainingCallsCount = idsToLoad->Array.length - idsFromCache->Utils.Set.size
-    if remainingCallsCount > 0 {
-      let argsToCall = []
-      for idx in 0 to args->Array.length - 1 {
-        let arg = args->Array.getUnsafe(idx)
-        if !(idsFromCache->Utils.Set.has(arg.cacheKey)) {
-          argsToCall->Array.push(arg)->ignore
-        }
-      }
-
-      if argsToCall->Utils.Array.notEmpty {
-        await executeWithRateLimit(
-          ~effectArgs=argsToCall,
-          ~inMemTable,
-          ~call=arg => arg->runCall(~effect, ~inMemTable, ~hostState, ~onError),
-          ~isFromQueue=false,
-        )
-      }
+    let argsToCall = args->Array.filter(({cacheKey}) => !(idsFromCache->Utils.Set.has(cacheKey)))
+    if argsToCall->Utils.Array.notEmpty {
+      await executeWithRateLimit(
+        ~effectArgs=argsToCall,
+        ~inMemTable,
+        ~call=arg =>
+          arg->runCall(~effect, ~inMemTable, ~loadManager, ~hostState, ~onOutput, ~onError),
+        ~isCurrent=() => loadManager->isCurrent(~hostState),
+        ~drop=arg => onError(~inputKey=arg.cacheKey, ~exn=PreloadAbort.error),
+        ~isFromQueue=false,
+      )
     }
   }
 
-  loadManager->LoadManager.call(
-    ~key,
-    ~load,
-    ~shouldGroup,
-    ~hasher=args => args.cacheKey,
-    ~getUnsafeInMemory=hash => inMemTable->InMemoryStore.getEffectOutputUnsafe(hash),
-    ~hasInMemory=hash => inMemTable->InMemoryStore.hasEffectOutput(hash),
-    ~input=effectArgs,
-  )
+  loadManager->LoadManager.call(effectArgs, ~key, ~load, ~canWait)
 }
-
-let loadByParsedFilter = (
-  ~loadManager,
-  ~entityConfig: Internal.entityConfig,
-  ~scope: Internal.chainScope,
-  ~hostState,
-  ~shouldGroup,
-  ~filter: EntityFilter.t,
-) => {
-  let key =
-    filter->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++ scope->scopeKeySuffix
-  let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-
-  let load = async (filters: array<EntityFilter.t>, ~onError as _) => {
-    let storage = hostState->HostState.storage
-    let storageName = storage.entityStoreName(entityConfig)
-
-    let timerRef = hostState->HostState.startStorageLoad(~storage=storageName, ~operation=key)
-
-    let size = ref(0)
-
-    filters->Array.forEach(filter =>
-      inMemTable->InMemoryTable.Entity.addEmptyIndex(~filter, ~table=entityConfig.table)
-    )
-
-    // Any non-derived field can be filtered on, so the columns this query reads
-    // are indexed on demand before it runs rather than promised by the schema.
-    // Inside the load timing: waiting on the build is time the handler spends
-    // waiting for this operation, and it's the only thing that explains an
-    // occasional very slow getWhere.
-    await storage.ensureQueryIndexes(~entityConfig, ~scope, ~filters)
-
-    // Loading a superset of rows via a merged query is safe: every loaded
-    // entity is matched against all registered indexes, not only the
-    // query's own filter.
-    let queries = filters->EntityFilter.merge
-
-    let _ = await queries
-    ->Array.map(async filter => {
-      try {
-        let entities =
-          (
-            await hostState->loadUntilReachable(~operation=key, () =>
-              storage.loadOrThrow(
-                ~table=entityConfig.table,
-                ~filter=filter->EntityFilter.scoped(~table=entityConfig.table, ~scope),
-              )
-            )
-          )->(Utils.magic: array<unknown> => array<Internal.entity>)
-
-        entities->Array.forEach(entity => {
-          inMemTable->InMemoryTable.Entity.initValue(
-            ~entityId=entity.id->EntityId.unsafeOfString,
-            ~entity=Some(entity),
-          )
-        })
-
-        // Every row this filter's values could match is now in the table, so a
-        // later getWhere naming any of them needs no round trip of its own.
-        inMemTable->InMemoryTable.Entity.recordLoadedValues(~filter, ~table=entityConfig.table)
-
-        size := size.contents + entities->Array.length
-      } catch {
-      | Persistence.StorageError({message, reason}) =>
-        reason->ErrorHandling.mkLogAndRaise(
-          // The executed query might be merged from multiple getWhere calls, so
-          // report it as the operation users write with the values bound to its
-          // placeholders, instead of an internal filter representation they
-          // never constructed.
-          ~logger=hostState
-          ->HostState.loggerForScope(scope)
-          ->Logger.withFields({
-            "operation": key,
-            "params": filter->EntityFilter.getParams,
-          }),
-          ~msg=message,
-        )
-      }
-    })
-    ->Promise.all
-
-    hostState->HostState.endStorageLoad(
-      timerRef,
-      ~storage=storageName,
-      ~operation=key,
-      ~whereSize=queries->Array.reduce(0, (acc, query) => acc + query->EntityFilter.valuesCount),
-      ~size=size.contents,
-    )
-  }
-
-  // Keying an _in walks every value, so it's computed once here and handed to
-  // the load manager rather than recomputed by the hasher.
-  let filterKey = filter->EntityFilter.toString(~table=entityConfig.table)
-
-  if !(inMemTable->InMemoryTable.Entity.hasIndex)(filterKey) {
-    inMemTable->InMemoryTable.Entity.tryIndexFromLoadedValues(~filter, ~table=entityConfig.table)
-  }
-
-  loadManager->LoadManager.call(
-    ~key,
-    ~load,
-    ~input=filter,
-    ~shouldGroup,
-    ~hasher=_ => filterKey,
-    ~getUnsafeInMemory=inMemTable->InMemoryTable.Entity.getUnsafeOnIndex,
-    ~hasInMemory=inMemTable->InMemoryTable.Entity.hasIndex,
-  )
-}
-
-let loadByFilter = (
-  ~loadManager,
-  ~entityConfig: Internal.entityConfig,
-  ~scope,
-  ~hostState,
-  ~shouldGroup,
-  ~filter: dict<dict<unknown>>,
-) =>
-  // Rejecting rather than throwing keeps a bad filter failing only its own
-  // call, even when the caller batches several with Promise.all.
-  try {
-    loadByParsedFilter(
-      ~loadManager,
-      ~entityConfig,
-      ~scope,
-      ~hostState,
-      ~shouldGroup,
-      ~filter=filter->EntityFilter.parseOrThrow(
-        ~entityName=entityConfig.name,
-        ~table=entityConfig.table,
-      ),
-    )
-  } catch {
-  | exn => Promise.reject(exn->Utils.prettifyExn)
-  }

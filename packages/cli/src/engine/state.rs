@@ -3,17 +3,23 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
+
+use tokio::sync::oneshot;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
+use super::entities::{EntityRows, Table};
+use super::entity_rows::StagedChanges;
 use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
+use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
+use crate::entity_filter::Condition;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
 use crate::storage::columnar::Arena;
@@ -36,8 +42,8 @@ pub(crate) enum Phase {
     Realtime,
 }
 
-/// A reorg being resolved: from its detection until JavaScript has loaded
-/// what its rollback restores, fetching plans nothing and processing runs no
+/// A reorg being resolved: from its detection until the rows its rollback
+/// restores are loaded, fetching plans nothing and processing runs no
 /// batch. `rollback.rs` moves it on.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Reorg {
@@ -64,8 +70,9 @@ pub(crate) enum Reorg {
         target_block_number: i64,
         started_ms: f64,
     },
-    /// The chains are rewound; JavaScript loads what the rollback restores.
-    LoadingRollbackInJavaScript {
+    /// The chains are rewound; the rows the rollback restores are read into
+    /// Rust, and JavaScript drops what it held of them.
+    LoadingRestoredRows {
         started_ms: f64,
         rolled_back: Box<RolledBack>,
     },
@@ -270,7 +277,9 @@ pub(crate) struct ChainState {
     pub(crate) ready_at: Option<f64>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
-    pub(crate) prebuilt: Option<Prebuilt>,
+    /// Items built ahead for the chain's next batches, each after the one
+    /// before.
+    pub(crate) prebuilt: VecDeque<Prebuilt>,
     pub(crate) counters: ChainCounters,
 }
 
@@ -296,7 +305,7 @@ impl ChainState {
             is_progress_at_head: false,
             ready_at: start.ready_at,
             reported_finished: false,
-            prebuilt: None,
+            prebuilt: VecDeque::new(),
             counters: ChainCounters::default(),
         }
     }
@@ -341,6 +350,18 @@ pub(crate) struct IndexerState {
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
+    /// The entity rows handlers read, kept between batches.
+    pub(crate) entities: EntityRows<StagedChanges>,
+    /// The rows runs ahead of the front ask for.
+    pub(super) row_loader: RowLoader<oneshot::Sender<()>>,
+    /// About how much memory the rows take that the last batch changed.
+    pub(super) changed_bytes: usize,
+    /// What JavaScript was last told: how many events past the front to run ahead.
+    pub(super) events_ahead: u64,
+    /// How a read by id of each table those are of is written.
+    pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
+    /// Numbers the chunks of items handed to JavaScript ahead of their batch.
+    pub(super) next_chunk: u32,
     /// Queued by `handle`, handed out by `poll_task`.
     pub(super) tasks: Tasks,
 }
@@ -353,6 +374,8 @@ impl IndexerState {
         chains: Vec<ChainState>,
         hold_realtime: bool,
         checkpoint_ids: CheckpointIds,
+        entities: EntityRows<StagedChanges>,
+        connections: usize,
     ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
         IndexerState {
@@ -374,6 +397,12 @@ impl IndexerState {
             has_exited: false,
             counters: RunCounters::default(),
             chains,
+            entities,
+            row_loader: RowLoader::new(connections),
+            changed_bytes: 0,
+            events_ahead: LEAST_EVENTS_AHEAD,
+            row_templates: BTreeMap::new(),
+            next_chunk: 0,
             tasks: Tasks::default(),
         }
     }

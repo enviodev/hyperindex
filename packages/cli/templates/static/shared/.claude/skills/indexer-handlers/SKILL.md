@@ -91,7 +91,12 @@ context.log            // { debug, info, warn, error }
 context.effect(fn, input)  // external call via Effect API (see indexer-external-reads)
 ```
 
-Every handler runs twice: a preload pass that batches its reads, then the real pass. Read external data with a read effect (`indexer-external-reads`) and send webhooks or messages with a delivery effect (`indexer-durable-delivery`), and the double run needs no code. Keep counters and running values in an entity, not a module variable: both passes update a variable, and a restart loses it.
+A handler can run many times for an event: early, before the events ahead of it are handled, and again when it waited for a row or an effect or when one of them changed what it read. Only one run's entities, logs and deliveries are kept, so this needs no code, with two exceptions:
+
+- **External calls.** Read external data with a read effect (`indexer-external-reads`), and send webhooks or messages with a delivery effect (`indexer-durable-delivery`).
+- **Variables outside handlers.** Every run changes them, not in the order of the events, and a restart loses them. Keep counters and running values in an entity.
+
+Past `if (context.isPreload) return;` a handler runs once per event, in order. Don't use it: where any file in `src` names it, no early run is kept, whichever handler it is of, and all are slower.
 
 ## Spread Operator for Updates
 

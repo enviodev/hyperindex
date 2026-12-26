@@ -5,6 +5,7 @@
 
 pub(crate) mod abi;
 pub(crate) mod address;
+pub(crate) mod checksum;
 pub(crate) mod fields;
 pub(crate) mod format;
 pub(crate) mod joined_filter;

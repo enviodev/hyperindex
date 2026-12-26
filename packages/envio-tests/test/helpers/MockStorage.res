@@ -33,7 +33,7 @@ let make = (methods: array<method>, ~dbEntities=[]) => {
       name: "mock",
       entityStoreName: _ => "mock",
       dumpEffectCache: implement(#dumpEffectCache, () => Promise.resolve()),
-      loadOrThrow: (~filter, ~table: Table.table) => {
+      loadEffectCacheOrThrow: (~filter, ~table: Table.table) => {
         implementBody(#loadOrThrow, () => {
           loadOrThrowCalls
           ->Array.push({
@@ -52,10 +52,7 @@ let make = (methods: array<method>, ~dbEntities=[]) => {
           Promise.resolve(rows->(Utils.magic: array<'entity> => array<unknown>))
         })
       },
-      ensureQueryIndexes: (~entityConfig as _, ~scope as _, ~filters as _) => Promise.resolve(),
       reset: () => JsError.throwWithMessage("Not implemented"),
-      getRollbackData: (~entityConfig as _, ~bounds as _) =>
-        JsError.throwWithMessage("Not implemented"),
       registerEffects: (~effects as _) => JsError.throwWithMessage("Not implemented"),
       readPendingDeliveries: (~effectId as _, ~chainId as _, ~after as _, ~limit as _) =>
         JsError.throwWithMessage("Not implemented"),

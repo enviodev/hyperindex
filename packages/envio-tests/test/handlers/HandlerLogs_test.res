@@ -445,7 +445,8 @@ describe("console in a handler", () => {
   })
 
   // The preload run is silent, so it mustn't leave state its run proper then
-  // prints, and work it starts that finishes later isn't silenced for good.
+  // prints, and work it starts that finishes later isn't silenced for good. That
+  // prints as it comes, and the lines of the run proper once its event is handled.
   Async.it("leaves no trace of the preload run in later lines", async t => {
     let laterLine: ref<option<{"resolve": unit => unit, "logged": promise<unit>}>> = ref(None)
     await scenario->Scenario.run(
@@ -493,7 +494,7 @@ describe("console in a handler", () => {
           indexer.allLogsAsJson()
           ->Array.filter(isHandlerLine)
           ->Array.map(line => line->Dict.get("msg")),
-        ).toEqual([Some(JSON.String("runs: 1")), Some(JSON.String("after the preload run"))])
+        ).toEqual([Some(JSON.String("after the preload run")), Some(JSON.String("runs: 1"))])
       },
     )
   })
@@ -556,4 +557,454 @@ describe("console in a handler", () => {
       },
     )
   })
+})
+
+// A handler's lines are held until its run is known to count. A held line still
+// says what it said when it was written, whatever became of its params since.
+let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+
+@module("viem") external toEventSelector: string => string = "toEventSelector"
+
+let heldLinesChain = ServedEvmChain.serveDuringSuite(
+  ~hyperSyncPort=18818,
+  ~rpcPort=18819,
+  ~height=1,
+  ~logs=[{blockNumber: 1, logIndex: 0, address, topics: [toEventSelector("event Transfer()")]}],
+)
+
+let heldLinesScenario = Scenario.make(
+  ~configYaml=`
+name: held-handler-logs
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:${heldLinesChain->ServedEvmChain.chainsYaml(
+      ~hyperSync=[],
+      ~rpc=[1],
+      ~contracts=`
+      - name: Token
+        address: "${address}"`,
+    )}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ context }) => {
+  const totals = { count: 1 };
+  context.log.info("context.log", totals);
+  console.info("console.info", totals);
+  totals.count = 2;
+});
+`,
+)
+
+describe("A held line of a handler", () => {
+  Async.it("keeps the params it was written with", async t => {
+    await heldLinesChain->ServedEvmChain.run(
+      heldLinesScenario,
+      async indexer =>
+        t.expect(
+          indexer.allLogsAsJson()->Array.filterMap(
+            line =>
+              line->Dict.get("level") == Some(String("uinfo"))
+                ? Some((line->Dict.get("msg"), line->Dict.get("count")))
+                : None,
+          ),
+        ).toEqual([
+          (Some(String("context.log")), Some(Number(1.))),
+          (Some(String("console.info")), Some(Number(1.))),
+        ]),
+    )
+  })
+})
+
+// What `console` prints beyond plain lines moves timers, counters and
+// indentation, and formats objects a handler may change later. The first
+// batch starts its handlers early; a later one runs them in order and prints a
+// slow one's lines before it ends, even if it then has to run again.
+let consoleStateChain = ServedEvmChain.serveDuringSuite(
+  ~hyperSyncPort=18820,
+  ~rpcPort=18821,
+  ~height=3,
+  ~logs=[1, 2, 3]->Array.map((blockNumber): ServedEvmChain.log => {
+    blockNumber,
+    logIndex: 0,
+    address,
+    topics: [toEventSelector("event Transfer()")],
+  }),
+)
+
+let consoleStateScenario = Scenario.make(
+  ~configYaml=`
+name: held-console-state
+full_batch_size: 1
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:${consoleStateChain->ServedEvmChain.chainsYaml(
+      ~hyperSync=[],
+      ~rpc=[1],
+      ~contracts=`
+      - name: Token
+        address: "${address}"`,
+    )}
+`,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const slow = createEffect(
+  { name: "slow", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await pause(60);
+    return input;
+  },
+);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const state = { step: "before" };
+  console.count("events");
+  console.group("group", state);
+  console.dir(state);
+  console.groupEnd();
+  state.step = "after";
+  console.time("pause");
+  await pause(30);
+  console.timeEnd("pause");
+  const seen: string[] = [];
+  await Promise.all([
+    context.effect(slow, event.block.number).then(() => seen.push("effect")),
+    pause(1).then(() => context.log.info("chain " + context.chain.id)),
+    pause(1).then(() => void context.effect(slow, event.block.number)),
+  ]);
+});
+`,
+)
+
+let branchesScenario = (~name, ~fullBatchSize, ~handlers) =>
+  Scenario.make(
+    ~configYaml=`
+name: ${name}
+full_batch_size: ${fullBatchSize->Int.toString}
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:${consoleStateChain->ServedEvmChain.chainsYaml(
+        ~hyperSync=[],
+        ~rpc=[1],
+        ~contracts=`
+      - name: Token
+        address: "${address}"`,
+      )}
+`,
+    ~schema=`
+type Order {
+  id: ID!
+  names: String!
+}
+`,
+    ~handlers,
+  )
+
+// Two branches wait for an effect each, the second for less long, and log what
+// they find of what the other did.
+let unevenBranches = branchesScenario(
+  ~name="uneven-branches-log",
+  ~fullBatchSize=1,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const effectOf = (name: string, milliseconds: number) =>
+  createEffect({ name, input: S.number, output: S.string, rateLimit: false }, async () => {
+    await pause(milliseconds);
+    return name;
+  });
+const effects = [effectOf("slow", 60), effectOf("fast", 20)];
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const id = event.block.number.toString();
+  context.log.info("start " + id);
+  await pause(10);
+  await Promise.all(
+    effects.map(async (effect) => {
+      const name = await context.effect(effect, event.block.number);
+      const names = (await context.Order.get(id))?.names ?? "";
+      context.log.info(name + " after [" + names + "]");
+      context.Order.set({ id, names: names + name });
+    }),
+  );
+});
+`,
+)
+
+// One branch waits for an effect that fails when called early, the other logs
+// after rows it has at hand and then waits for its own.
+let failingBranch = branchesScenario(
+  ~name="failing-branch-log",
+  ~fullBatchSize=100,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const failed = new Set<number>();
+const price = createEffect(
+  { name: "price", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    if (!failed.has(input)) {
+      failed.add(input);
+      throw new Error("not yet");
+    }
+    await pause(5);
+    return input;
+  },
+);
+const meta = createEffect(
+  { name: "meta", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await pause(20);
+    return input;
+  },
+);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const block = event.block.number;
+  await Promise.all([
+    context.effect(price, block).then(() => context.log.info("price " + block)),
+    (async () => {
+      for (let read = 0; read < 6; read++) await context.Order.get("order" + read);
+      context.log.info("token " + block);
+      await context.effect(meta, block);
+      context.log.info("meta " + block);
+    })(),
+  ]);
+  context.log.info("done " + block);
+});
+`,
+)
+
+let linesAroundWaits = branchesScenario(
+  ~name="lines-around-waits",
+  ~fullBatchSize=1,
+  ~handlers=`
+import { indexer, createEffect, S } from "envio";
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const effectOf = (name: string, milliseconds: number) =>
+  createEffect({ name, input: S.number, output: S.string, rateLimit: false }, async ({ input, context }) => {
+    // Block 3 may run while block 2 does: its call is to end after that one's.
+    await pause(input === 3 ? 2 * milliseconds : milliseconds);
+    context.log.info(name + " over " + input);
+    return name;
+  });
+const slow = effectOf("slow", 400);
+const fast = effectOf("fast", 100);
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const block = event.block.number;
+  if (block === 2) {
+    for (const effect of [slow, fast]) {
+      void context.effect(effect, block).then((name) => console.log(name + " unawaited " + block));
+    }
+    context.log.info("handled " + block);
+  }
+  if (block === 3) {
+    context.log.info("asking " + block);
+    await Promise.all([context.Order.get("none"), context.effect(slow, block)]);
+    context.log.info("asked " + block);
+  }
+});
+`,
+)
+
+let handlerMessages = (indexer: IndexerRunner.t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    switch (line->Dict.get("level"), line->Dict.get("msg")) {
+    | (Some(String("uinfo")), Some(String(message))) => Some(message)
+    | _ => None
+    }
+  )
+
+describe("The lines of a handler that runs again", () => {
+  Async.it("are of the run that counts", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      unevenBranches,
+      async indexer =>
+        t.expect(indexer->handlerMessages).toEqual(
+          [1, 2, 3]->Array.flatMap(
+            block => [`start ${block->Int.toString}`, "slow after []", "fast after []"],
+          ),
+        ),
+    )
+  })
+})
+
+describe("The lines of a handler beside an effect that fails at first", () => {
+  Async.it("each print once", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      failingBranch,
+      async indexer =>
+        t.expect(indexer->handlerMessages->Array.toSorted(String.compare)).toEqual(
+          ["done", "meta", "price", "token"]->Array.flatMap(
+            line => [1, 2, 3]->Array.map(block => `${line} ${block->Int.toString}`),
+          ),
+        ),
+    )
+  })
+})
+
+describe("The lines of a handler around its waits", () => {
+  Async.it("print once its event is handled, and as they come from then on", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      linesAroundWaits,
+      async indexer =>
+        t.expect(indexer->handlerMessages).toEqual([
+          "handled 2",
+          "fast over 2",
+          "fast unawaited 2",
+          "slow over 2",
+          "slow unawaited 2",
+          "slow over 3",
+          "asking 3",
+          "asked 3",
+        ]),
+    )
+  })
+
+  Async.it("print after 5 seconds where the handler is stuck", async t => {
+    let release = ref(() => ())
+    let released = Promise.make((resolve, _) => release := (() => resolve()))
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1}],
+      async (~indexer, ~source) => {
+        let mock = source(1)
+        mock.resolveGetHeightOrThrow(300)
+        await mock.expectItemsQueries([
+          {
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 5,
+                  logIndex: 0,
+                  handler: async _ => {
+                    HandlerConsole.log("before the wait")
+                    await released
+                    HandlerConsole.log("after the wait")
+                  },
+                },
+              ],
+              latestFetchedBlockNumber: 100,
+            }),
+          },
+        ])
+        await indexer.advanceTime(4_999)
+        let early = indexer->handlerMessages
+        await indexer.advanceTime(1)
+        let stuck = indexer->handlerMessages
+        release.contents()
+        await indexer.getBatchWritePromise()
+        t.expect((early, stuck, indexer->handlerMessages)).toEqual((
+          [],
+          ["before the wait"],
+          ["before the wait", "after the wait"],
+        ))
+      },
+    )
+  })
+})
+
+describe("The console state of a held handler", () => {
+  Async.it("is what it was as the handler made each call", async t => {
+    await consoleStateChain->ServedEvmChain.run(
+      consoleStateScenario,
+      async indexer => {
+        let messages = indexer->handlerMessages
+        let isPauseTimed = message =>
+          switch message->String.split(": ") {
+          | ["pause", elapsed] =>
+            elapsed->String.endsWith("ms") &&
+            elapsed->Float.parseFloat >= 29. &&
+            elapsed->Float.parseFloat < 1000.
+          | _ => false
+          }
+        t.expect(
+          messages->Array.map(message => message->isPauseTimed ? "pause timed" : message),
+        ).toEqual(
+          [1, 2, 3]->Array.flatMap(
+            block => [
+              `events: ${block->Int.toString}`,
+              "group { step: 'before' }",
+              "  { step: 'before' }",
+              "pause timed",
+              "chain 1",
+            ],
+          ),
+        )
+      },
+    )
+  })
+})
+
+let refusedReadScenario = Scenario.make(
+  ~configYaml=`
+name: lines-before-a-refused-read
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "${address}"
+`,
+  ~schema=`
+type Price {
+  id: ID!
+  value: BigDecimal! @index
+}
+`,
+  ~handlers=`
+import { indexer, BigDecimal } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ context }) => {
+  context.log.info("before the read");
+  // Storage refuses NaN.
+  await context.Price.getWhere({ value: { _eq: new BigDecimal(NaN) } });
+});
+`,
+)
+
+describe("The lines of a handler whose read storage refuses", () => {
+  let refusal = Scenario.captureRefusal()
+  refusedReadScenario->Scenario.it(
+    "are printed, as they may tell why",
+    ~sources=[{chain: 1}],
+    ~onError=refusal.onError,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1)
+      await mock.expectItemsQueries([
+        {
+          reply: Respond({
+            items: [{event: "Token.Transfer", blockNumber: 1, logIndex: 0}],
+            latestFetchedBlockNumber: 1,
+          }),
+        },
+      ])
+      let _ = await refusal.awaitStorageError()
+      t.expect(
+        indexer.allLogsAsJson()
+        ->Array.filter(isHandlerLine)
+        ->Array.map(line => line->Dict.get("msg")),
+      ).toEqual([Some(String("before the read"))])
+    },
+  )
 })

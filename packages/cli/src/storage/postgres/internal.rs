@@ -669,6 +669,17 @@ pub(crate) fn effect_cache_tables(pg_schema: &str) -> String {
     )
 }
 
+/// The bytes the rows of each table take, those of its partitions together.
+pub(crate) fn table_sizes(pg_schema: &str) -> String {
+    format!(
+        "SELECT coalesce(parent.relname, stored.relname)::TEXT, \
+         coalesce(sum(pg_relation_size(stored.oid)), 0)::INT8\nFROM pg_class stored\nJOIN pg_namespace n ON \
+         n.oid = stored.relnamespace\nLEFT JOIN pg_inherits i ON i.inhrelid = stored.oid\nLEFT \
+         JOIN pg_class parent ON parent.oid = i.inhparent\nWHERE n.nspname = '{pg_schema}' AND \
+         stored.relkind = 'r'\nGROUP BY 1;"
+    )
+}
+
 /// The name comes from the catalog, so anything cache-shaped created out of
 /// band reaches here; both identifiers are quoted with embedded quotes doubled.
 pub(crate) fn count_rows(pg_schema: &str, table_name: &str) -> String {

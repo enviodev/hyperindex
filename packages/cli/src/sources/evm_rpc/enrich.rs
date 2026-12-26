@@ -687,12 +687,12 @@ fn fill_block_page(
         };
         push_block(&mut rows, block, BLOCK_HASH_MASK | timestamp);
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     let mut rows = page.blocks.builder();
     for block in &fetched {
         push_block(&mut rows, block, covering);
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
 }
 
 /// What a page's blocks are decoded for: the chain's registrations, widened by

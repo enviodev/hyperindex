@@ -1898,6 +1898,7 @@ dependencies = [
  "fuel-abi-types",
  "futures-util",
  "graphql-parser",
+ "hashbrown 0.16.1",
  "http-body-util",
  "hyper",
  "hyper-util",

@@ -33,7 +33,8 @@ let logFailure = (~logger, exn) => {
 let load = (~logger, native) =>
   switch {
     Config.setLoaded(native)
-    let _: unit => unit = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
+    let _: unit => unit =
+      logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~print=RunScope.print)
     // An unsupported Node fails here, before the database is touched.
     HandlerLoader.registerTsHooks()
   } {

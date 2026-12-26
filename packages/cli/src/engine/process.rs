@@ -13,7 +13,6 @@ use super::commits::{
 use super::history::HistoryPolicy;
 use super::state::{ChainState, IndexerState, QueuedCommit, StagedRows};
 use super::tasks::{Failure, Lent, Task};
-use crate::chain_buffer::HeldItems;
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
 use crate::sources::simulate::undelivered_message;
@@ -75,23 +74,6 @@ pub(crate) struct BatchRun {
 }
 
 impl BatchRun {
-    /// Each chain's items, for JavaScript. What applying the batch's progress
-    /// reads of them stays.
-    pub(crate) fn take_items(&mut self) -> Vec<(u64, HeldItems)> {
-        self.batch
-            .chains
-            .iter_mut()
-            .map(|chain_items| {
-                let meta = std::mem::take(&mut chain_items.items.meta);
-                let kept = HeldItems::meta_only(meta);
-                (
-                    chain_items.chain_id,
-                    std::mem::replace(&mut chain_items.items, kept),
-                )
-            })
-            .collect()
-    }
-
     /// The batch once its handlers ran: its write, with the rows they staged.
     pub(crate) fn ran(
         self,
@@ -245,7 +227,7 @@ impl IndexerState {
         else {
             return;
         };
-        let batch = match built {
+        let mut batch = match built {
             Ok(batch) => batch,
             Err(cause) => {
                 self.batch_failed(lent, cause);
@@ -262,6 +244,11 @@ impl IndexerState {
         if self.is_reorg_stale(reorg_epoch) {
             self.batch_ended(lent, false);
             return;
+        }
+        for (chain_id, prebuilt) in std::mem::take(&mut batch.unused_prebuilt) {
+            if let Some(chain_index) = lent.chain_index(chain_id) {
+                self.chains[chain_index].prebuilt = prebuilt;
+            }
         }
         let should_enter_reorg_threshold = !is_in_reorg_threshold_before
             && lent.settings.should_rollback_on_reorg
@@ -288,8 +275,6 @@ impl IndexerState {
         for (chain, chain_state) in lent.chains.iter().zip(&mut self.chains) {
             chain_state.advance_after_batch(chain, &batch);
         }
-        // The next batch's items build while this one's handlers run.
-        self.prebuild_next_batch(lent);
         // A response landing mid-batch commits only fetch-frontier fields,
         // and the batch's progress only progress fields.
         self.plan_fetch(lent);
@@ -330,6 +315,11 @@ impl IndexerState {
             checkpoint_ids,
             is_realtime,
         })));
+        // The next batch's items build while this one's handlers run. Asked for
+        // after it, so JavaScript is handed them after it: they may take the place
+        // of the items this batch names.
+        self.drop_outdated_prebuilt(lent);
+        self.prebuild(lent);
     }
 
     /// `Err(None)`: the run stopped while JavaScript ran it.
@@ -566,39 +556,82 @@ impl IndexerState {
         }
     }
 
-    /// Builds ahead the items of the chain the next batch starts with.
-    fn prebuild_next_batch(&mut self, lent: &Lent) {
+    /// Drops the only items built ahead when they are fewer than a batch takes and
+    /// there are more by now: batches would stay small.
+    fn drop_outdated_prebuilt(&mut self, lent: &Lent) {
+        let mut all = self.chains.iter().enumerate().flat_map(|(index, chain)| {
+            chain.prebuilt.iter().map(move |prebuilt| (index, prebuilt))
+        });
+        let (Some((index, prebuilt)), None) = (all.next(), all.next()) else {
+            return;
+        };
+        let chain_state = &self.chains[index];
+        let input = batch::ChainOrderInput {
+            progress_block_number: chain_state.processing_block_number,
+            ..chain_state.after_prebuilt(&lent.chains[index])
+        };
+        if !prebuilt.is_up_to_date(&input, lent.settings.batch_size) {
+            self.chains[index].prebuilt.clear();
+        }
+    }
+
+    /// Builds the items of the next batch, then full ones for the batches after
+    /// it, one after another while there is room for more.
+    pub(super) fn prebuild(&mut self, lent: &Lent) {
+        // A batch being built has what was built ahead, and goes on from there.
+        if self.is_processing_paused()
+            || matches!(self.processing, Processing::BuildingBatch { .. })
+        {
+            return;
+        }
+        let mut items_ahead: u32 = 0;
+        for prebuilt in self.chains.iter().flat_map(|chain| &chain.prebuilt) {
+            let Some(built) = prebuilt.built() else {
+                return;
+            };
+            items_ahead = items_ahead.saturating_add(built.count);
+        }
+        if items_ahead >= lent.settings.items_ahead {
+            return;
+        }
         let target_items = lent.settings.batch_size;
         let inputs: Vec<_> = lent
             .chains
             .iter()
             .zip(&self.chains)
-            .map(|(chain, chain_state)| batch::ChainOrderInput {
-                buffer: &chain.chain_buffer,
-                buffer_block_number: chain_state.fetch.buffer_block_number(),
-                progress_percentage: chain_state.progress_percentage(chain),
-                progress_block_number: chain_state.processing_block_number,
-            })
+            .map(|(chain, chain_state)| chain_state.after_prebuilt(chain))
             .collect();
-        let order = batch::sort_for_batch(&inputs, target_items);
-        let Some(&first) = order.first() else {
+        let Some(&first) = batch::sort_for_batch(&inputs, target_items).first() else {
             return;
         };
         let input = &inputs[first];
         let from_block = input.progress_block_number + 1;
         let max_block = input.buffer_block_number;
-        if input
-            .buffer
-            .count_items_in_block_range(from_block, max_block)
-            == 0
-        {
-            self.chains[first].prebuilt = None;
+        let has_items = if items_ahead == 0 {
+            input
+                .buffer
+                .count_items_in_block_range(from_block, max_block)
+                > 0
+        } else {
+            batch::has_full_batch(input, target_items)
+        };
+        if !has_items {
             return;
         }
-        let (prebuilt, prebuild) =
-            Prebuild::start(input.buffer.clone(), from_block, max_block, target_items);
-        self.chains[first].prebuilt = Some(prebuilt);
-        self.tasks.push(Task::Prebuild(prebuild));
+        let chunk = self.next_chunk;
+        self.next_chunk = chunk.wrapping_add(1);
+        let (prebuilt, prebuilding) = Prebuild {
+            chunk,
+            follows: self.chains[first].prebuilt.back().map(|last| last.chunk),
+            chain_id: lent.chains[first].config.chain_id,
+            buffer: input.buffer.clone(),
+            from_block,
+            max_block,
+            target_items,
+        }
+        .start();
+        self.chains[first].prebuilt.push_back(prebuilt);
+        self.tasks.push(Task::Prebuild(prebuilding));
     }
 }
 

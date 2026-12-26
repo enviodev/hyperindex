@@ -186,7 +186,7 @@ describe("onTransaction under simulate", () => {
       calls: (await indexer.Call.getAll())
         .sort((a, b) => Number(a.id) - Number(b.id))
         .map((call) => call.name),
-      preloads: (globalThis as any).onTransactionPreloads,
+      preloads: (globalThis as any).onTransactionPreloads.sort(),
       sent: await indexer.Sent.getAll(),
     }).toEqual({
       calls: [
@@ -202,16 +202,16 @@ describe("onTransaction under simulate", () => {
         "succeeded 3/3",
       ],
       preloads: [
-        "from-alice 3/0",
-        "to-bob 3/0",
-        "succeeded 3/0",
-        "to-bob 3/1",
-        "succeeded 3/1",
         "Transfer 3/0 from 0x3333333333333333333333333333333333333333",
-        "to-bob 3/2",
-        "succeeded 3/2",
+        "from-alice 3/0",
         "from-alice 3/3",
+        "succeeded 3/0",
+        "succeeded 3/1",
+        "succeeded 3/2",
         "succeeded 3/3",
+        "to-bob 3/0",
+        "to-bob 3/1",
+        "to-bob 3/2",
       ],
       sent: [
         {

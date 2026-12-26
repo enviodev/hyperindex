@@ -414,7 +414,8 @@ let run = async (
   let pgSchema = TestPgSchema.make()
   // Handler files log through `console` as they load and run, so the run's
   // capture holds those lines too.
-  let restoreConsole = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
+  let restoreConsole =
+    logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~print=RunScope.print)
   let cacheDir = NodeJs.Path.resolve([tmpdir(), `envio-cache-${pgSchema}`])
   let clients = []
   let testClients = []
@@ -699,7 +700,11 @@ let run = async (
 
     let queryEntity = async (entityConfig: Internal.entityConfig) =>
       switch entityConfig.storage {
-      | {postgres: false} => parseRows(entityConfig, await clickHouseRows(entityConfig))
+      | {postgres: false} =>
+        // Progress is in Postgres, so a test that saw it move reads what
+        // ClickHouse publishes later in the same write.
+        await waitForCommits(~timeoutMillis=5000.)
+        parseRows(entityConfig, await clickHouseRows(entityConfig))
       | {clickhouse: false} => parseRows(entityConfig, await postgresRows(entityConfig))
       | _ => await postgresRowsClickHouseAgreesWith(entityConfig, ~rounds=100)
       }

@@ -14,6 +14,8 @@ type registrations = {
   // By slot: the name of each `onBlock` and `onTransaction` call, for logs.
   handlerNames: array<string>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
+  // The source of the handlers names context.isPreload.
+  readsIsPreload: bool,
 }
 
 // The one registration, made once and reused. Handlers register into it at
@@ -675,7 +677,7 @@ let whileLoading = (load: unit => promise<unit>) =>
     )
   }
 
-let finishRegistration = (~config: Config.t): registrations => {
+let finishRegistration = (~config: Config.t, ~readsIsPreload): registrations => {
   switch getActiveRegistration() {
   | Some(r) =>
     r.finished = true
@@ -704,6 +706,7 @@ let finishRegistration = (~config: Config.t): registrations => {
       callbacks: r.callbacks,
       handlerNames: r.handlerNames,
       onRollbackHandlers: r.onRollbackHandlers,
+      readsIsPreload,
     }
   | None =>
     JsError.throwWithMessage(

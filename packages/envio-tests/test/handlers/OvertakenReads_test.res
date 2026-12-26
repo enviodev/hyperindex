@@ -1,0 +1,195 @@
+open Vitest
+
+// A handler that starts before its event's turn may ask storage for rows long before the
+// answer is there. What events before it store until then, or what a reorg takes back, is
+// not in the answer.
+let proxyPort = 18839
+let proxy = ref(None)
+Async.beforeAll(async () =>
+  proxy := Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=TestEnv.read().pgPort))
+)
+Async.afterAll(async () =>
+  switch proxy.contents {
+  | Some(proxy) => await proxy.close()
+  | None => ()
+  }
+)
+
+let scenario = Scenario.make(
+  // A batch for each block, for memory to let go of what one stored soon after.
+  ~configYaml=`
+name: overtaken-reads
+full_batch_size: 1
+rollback_on_reorg: true
+storage:
+  postgres: true
+contracts:
+  - name: Pool
+    events:
+      - event: Price(uint256 price)
+      - event: Hold(bool moves)
+      - event: Noise(uint256 id)
+      - event: Read(uint256 id)
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 199
+    contracts:
+      - name: Pool
+        address: "0x0000000000000000000000000000000000000001"
+`,
+  ~schema=`
+type Token {
+  id: ID!
+  pool: String! @index
+  price: Int!
+}
+
+type Other {
+  id: ID!
+}
+
+type Seen {
+  id: ID!
+  prices: [Int!]!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+const shared = globalThis as any;
+
+indexer.onEvent({ contract: "Pool", event: "Price" }, async ({ event, context }) => {
+  context.Token.set({ id: "token", pool: "hot", price: Number(event.params.price) });
+});
+
+// Goes on once the test says so, and may move the token to another pool.
+indexer.onEvent({ contract: "Pool", event: "Hold" }, async ({ event, context }) => {
+  await shared.goOn;
+  if (event.params.moves) context.Token.set({ id: "token", pool: "cold", price: 1 });
+});
+
+indexer.onEvent({ contract: "Pool", event: "Noise" }, async ({ event, context }) => {
+  context.Other.set({ id: event.params.id.toString() });
+});
+
+indexer.onEvent({ contract: "Pool", event: "Read" }, async ({ event, context }) => {
+  const tokens = await context.Token.getWhere({ pool: { _eq: "hot" } });
+  context.Seen.set({ id: event.params.id.toString(), prices: tokens.map(({ price }) => price) });
+});
+`,
+)
+
+// Returns what lets the Hold events go on.
+let holdEvents: unit => unit => unit = %raw(`() => {
+  const { promise, resolve } = Promise.withResolvers();
+  globalThis.goOn = promise;
+  return () => resolve();
+}`)
+
+external toParam: 'a => unknown = "%identity"
+let item = (~event, ~block, params): ScriptedSource.itemMock => {
+  event: `Pool.${event}`,
+  blockNumber: block,
+  logIndex: 0,
+  params: Dict.fromArray(params),
+}
+let price = value => [("price", value->BigInt.fromInt->toParam)]
+let id = value => [("id", value->BigInt.fromInt->toParam)]
+let moves = value => [("moves", value->toParam)]
+
+type seen = {id: string, prices: array<int>}
+
+describe("The answer to a read that others overtook", () => {
+  let respond = async (source: ScriptedSource.t, ~from, ~block, items) => {
+    source.resolveGetHeightOrThrow(block)
+    await source.expectItemsQueries([
+      {fromBlock: from, reply: Respond({items, latestFetchedBlockNumber: block})},
+    ])
+  }
+  let waitForProgress = (indexer: IndexerRunner.t, ~block) =>
+    Scenario.waitUntilAsync(
+      async () =>
+        (await indexer.queryChains())->Array.every(chain => chain.progressBlock === block),
+      ~message=`block ${block->Int.toString} to be stored`,
+    )
+
+  scenario->Scenario.it(
+    "doesn't bring back a row an event moved since",
+    ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
+    // Real time: the read is under way while other events are handled.
+    ~virtualTime=false,
+    ~postgresPort=proxyPort,
+    // Room for the rows of a few events, and not of many: memory lets go of them soon.
+    ~inMemoryObjectsTarget=1,
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      let proxy = proxy.contents->Option.getOrThrow
+      await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
+      await indexer.getBatchWritePromise()
+      // For storage alone to have the row.
+      let indexer = await indexer.restart()
+
+      let goOn = holdEvents()
+      proxy.holdFilterReads(~table="Token")
+      await source->respond(
+        ~from=2,
+        ~block=4,
+        [
+          item(~event="Hold", ~block=2, moves(true)),
+          item(~event="Noise", ~block=3, id(3)),
+          item(~event="Read", ~block=4, id(4)),
+        ],
+      )
+      await Scenario.waitUntil(() => proxy.readsHeld() > 0, ~message="block 4 to ask early")
+      goOn()
+      await indexer->waitForProgress(~block=3)
+      proxy.letReadsGo()
+      await indexer->waitForProgress(~block=4)
+
+      t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "4", prices: []}])
+    },
+  )
+
+  scenario->Scenario.it(
+    "doesn't bring back a row a reorg took back",
+    ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
+    // Real time: the read is under way while the reorg is handled.
+    ~virtualTime=false,
+    ~postgresPort=proxyPort,
+    ~inMemoryObjectsTarget=1,
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      let proxy = proxy.contents->Option.getOrThrow
+      await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
+      await indexer.getBatchWritePromise()
+      await source->respond(~from=2, ~block=2, [item(~event="Price", ~block=2, price(2))])
+      await indexer.getBatchWritePromise()
+      // For storage alone to have the row.
+      let indexer = await indexer.restart()
+
+      let goOn = holdEvents()
+      proxy.holdFilterReads(~table="Token")
+      await source->respond(
+        ~from=3,
+        ~block=4,
+        [item(~event="Hold", ~block=3, moves(false)), item(~event="Read", ~block=4, id(4))],
+      )
+      await Scenario.waitUntil(() => proxy.readsHeld() > 0, ~message="block 4 to ask early")
+      let rolledBack = Scenario.reorgAbove(~indexer, ~source, ~head=4, ~validUpTo=1)
+      await Scenario.waitUntil(() => indexer.isResolvingReorg(), ~message="the reorg to be found")
+      goOn()
+      // What the run left behind asks for again after the reorg is held up as well.
+      await Scenario.waitUntil(() => !indexer.isResolvingReorg(), ~message="the reorg to be over")
+      proxy.letReadsGo()
+      await rolledBack
+      await source->respond(~from=6, ~block=6, [item(~event="Read", ~block=6, id(6))])
+      await indexer->waitForProgress(~block=6)
+
+      t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "6", prices: [1]}])
+    },
+  )
+})

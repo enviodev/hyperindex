@@ -29,7 +29,7 @@ type t = {
 }
 
 // The materialised event and the child logger are both memoised on the item
-// object (an item is processed across preload + execution passes, and logged
+// object (an item's handler can run more than once, and it is logged
 // from several places). Hidden keys mirror each other.
 let getItemEvent = {
   let cacheKey = "_event"

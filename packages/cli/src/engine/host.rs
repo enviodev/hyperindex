@@ -1,7 +1,7 @@
 //! The one way processing reaches JavaScript: a request it answers, or a
 //! message it only takes note of, each through one `dispatch` function.
-//! JavaScript runs handlers, stages the rows they change, reads storage and
-//! keeps the in-memory store; Rust decides what is written, and when.
+//! JavaScript runs handlers and stages the rows they change; Rust keeps the
+//! rows between batches and decides what is written, and when.
 
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -15,8 +15,9 @@ use tokio::sync::{oneshot, watch};
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
+use crate::entity_filter::Condition;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
-use crate::indexer::storage::FrontierInput;
+use crate::indexer::storage::{FrontierInput, QueryResult};
 use crate::js_thread::{JsCallback, JsThread};
 
 /// What the loops are doing now, for a caller waiting on them to settle.
@@ -44,10 +45,22 @@ pub struct ProgressedChain {
     pub total_events_processed: f64,
 }
 
-#[napi(object, object_from_js = false)]
-pub struct ChainItems {
-    pub chain_id: i64,
-    pub items: BuiltItems,
+/// A chain's items of a batch.
+#[napi(discriminant = "kind", object_from_js = false)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "made once per batch and moved straight into JavaScript"
+)]
+pub enum ChainItems {
+    Built {
+        chain_id: i64,
+        items: BuiltItems,
+    },
+    /// Handed over ahead of the batch, as the chunk of `HandOverAhead`.
+    InChunk {
+        chain_id: i64,
+        chunk: u32,
+    },
 }
 
 /// The checkpoint a rollback's restored rows are stamped with, for a chain
@@ -71,6 +84,9 @@ pub struct BatchToRun {
     /// Set when the batch carries a rollback: the checkpoints its restored
     /// rows are staged at, the diff's ids, ahead of the batch's own.
     pub diff_checkpoints: Vec<DiffCheckpointToRun>,
+    /// The chains whose rows keep history in this batch. A row of any other is
+    /// staged once, as the batch leaves it.
+    pub history_chain_ids: Vec<i64>,
     /// Every chain is ready: what `context.chain` says.
     pub is_realtime: bool,
 }
@@ -110,17 +126,147 @@ pub struct ChainBlock {
     pub block_number: i64,
 }
 
+/// When a read of storage ran.
+#[derive(Clone, Copy)]
+#[napi(object, object_from_js = false)]
+pub struct ReadTime {
+    pub started_ms: f64,
+    pub seconds: f64,
+}
+
+/// Where the rows are at once an answer did what it led to.
+#[napi(object, object_from_js = false)]
+pub struct Answered {
+    /// The last batch or rollback that changed rows. `NewestRows` name the one they are
+    /// as of.
+    pub last_batch: f64,
+    /// About how much memory the rows take that the last batch changed.
+    pub changed_bytes: f64,
+}
+
+/// Whether JavaScript runs more events ahead of the front, and why not.
+#[napi(string_enum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunsAhead {
+    /// It does.
+    GoOn,
+    /// There are none left.
+    AreOver,
+    /// The next is too far ahead, and the front waits for rows or for its next batch.
+    AreFarEnough,
+    /// The next is too far ahead, and the front waits for something else than rows, such
+    /// as an effect.
+    WaitWithTheFront,
+}
+
+/// Rows of an entity within one chain scope, by id, that runs ahead of the front
+/// want.
+#[napi(object, object_to_js = false)]
+pub struct WantedRows {
+    /// What to tell once they are in memory.
+    pub read: u32,
+    /// The nearest event that wants one, and the last.
+    pub position: i64,
+    pub wanted_until: i64,
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    /// A read by id in this scope, naming none.
+    pub conditions: Vec<Condition>,
+    /// Between NULs, which no id storage takes has: one string crosses faster than
+    /// many.
+    pub ids: String,
+}
+
+/// The rows a read by id brought into memory.
+#[napi(object, object_from_js = false)]
+pub struct BroughtRows {
+    pub count: u32,
+    pub time: ReadTime,
+    pub newest: Option<NewestRows>,
+}
+
+/// Rows as they are after every batch up to `batch`: the last one, or they are not
+/// to be used.
+#[napi(object, object_from_js = false)]
+pub struct NewestRows {
+    pub batch: f64,
+    pub rows: QueryResult,
+    pub bytes: f64,
+    /// Those of `rows` some batch changed since storage was asked, by their place.
+    pub outdated: Vec<u32>,
+    /// The ids storage has no row of.
+    pub missing: Vec<String>,
+}
+
+/// Why storage refused a read.
+#[napi(object, object_from_js = false)]
+pub struct Refusal {
+    /// The read it refused.
+    pub message: String,
+    pub reason: String,
+}
+
+/// The rows of an entity within one chain scope a rollback changed.
+#[napi(object, object_from_js = false)]
+pub struct RolledBackRows {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    /// Their ids, with the chain column of a per-chain entity.
+    pub ids: QueryResult,
+}
+
+/// Rows a batch's handlers read that the batch doesn't hold: an entity's
+/// rows within one chain scope, by id or by a getWhere filter.
+#[napi(object, object_to_js = false)]
+pub struct RowsToRead {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    pub conditions: Vec<Condition>,
+}
+
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "made once per request and moved straight into JavaScript"
-)]
 pub enum HostRequest {
     /// Run the batch's handlers and stage what they changed. Answered
     /// `BatchDone`.
     RunBatch { request: u32, batch: BatchToRun },
+    /// The items of a batch of the chain to come, once those of the chunk
+    /// `follows` ran, or next: a batch that runs them names them by `chunk`.
+    /// What was handed over after `follows` before is not to run. Not answered.
+    HandOverAhead {
+        chunk: u32,
+        follows: Option<u32>,
+        chain_id: i64,
+        items: BuiltItems,
+    },
+    /// The rows `readRows` asked for as `read`, one result per read, in its
+    /// order, with the time each took: what earlier batches wrote, committed
+    /// or not. Or `refusal`, why storage refused one of them. Not answered.
+    RowsAnswer {
+        read: u32,
+        rows: Vec<QueryResult>,
+        times: Vec<ReadTime>,
+        refusal: Option<Refusal>,
+    },
+    /// Rows `wantRows` asked for are in memory, `ids` of an entity, by a query of
+    /// their own or, with `queries` 0, one of another read. Every row of each of
+    /// `reads` is there now. Storage refused them when `brought` is absent. Not
+    /// answered.
+    RowsBrought {
+        reads: Vec<u32>,
+        entity: u32,
+        chain_id: Option<i64>,
+        ids: u32,
+        queries: u32,
+        brought: Option<BroughtRows>,
+    },
+    /// How many events past the front to run ahead, when that changed: none while memory
+    /// has no room for the rows of more. Not answered.
+    LookAhead { events: i64 },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {
@@ -131,11 +277,13 @@ pub enum HostRequest {
     /// A reorg on `reorg_chain_id` is being rolled back: nothing more of the
     /// chains it may take back is sent until its write commits.
     RollbackStarted { reorg_chain_id: i64 },
-    /// Reset the in-memory store and load what the rollback restores, from
-    /// above `bounds`. Answered `Done`.
+    /// A rollback to `bounds` is loaded: what its batch's handlers held of
+    /// the rolled-back state goes, and `changed` names every entity row it
+    /// changed. Answered `Done`.
     LoadRollback {
         request: u32,
         bounds: FrontierInput,
+        changed: Vec<RolledBackRows>,
         progressed_chains: Vec<ProgressedChain>,
         /// Every chain's committed progress block after the rollback.
         committed_progress: Vec<ChainBlock>,
@@ -172,12 +320,14 @@ pub enum HostRequest {
 #[napi(discriminant = "kind", object_to_js = false)]
 #[expect(
     clippy::large_enum_variant,
-    reason = "made once per answer and consumed straight away"
+    reason = "made once per request and moved straight out of JavaScript"
 )]
 pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
+        /// Where the front is.
+        front: i64,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

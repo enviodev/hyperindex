@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use anyhow::{Context, Result, anyhow, bail};
 use futures_util::StreamExt;
@@ -30,7 +31,7 @@ use super::rows::{decode_rows, into_result};
 use super::schema_indexes;
 use super::select;
 use super::write::{self, Render, Source, UnnestArray};
-use crate::entity_filter::Condition;
+use crate::entity_filter::{Condition, Operator};
 use crate::js_number::count_to_js;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
@@ -38,7 +39,7 @@ use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
 use crate::storage::rows::{self, ResultSet};
 use crate::storage::schema::FieldType;
 use crate::storage::schema::{
-    self, DELIVERIES_TABLE, Entity, Field, RAW_EVENTS_TABLE, Schema, delivery_fields,
+    self, DELIVERIES_TABLE, Entity, Field, ID_FIELD, RAW_EVENTS_TABLE, Schema, delivery_fields,
     delivery_outcome_fields, effect_cache_fields, raw_event_fields, raw_events_key,
 };
 use crate::storage::types::{
@@ -94,6 +95,8 @@ pub(crate) struct Table {
     /// batch has seen before rather than one to overwrite.
     append_only: bool,
     entity: Option<EntityHistory>,
+    /// The changes committed to it, or about as many rows as it had on resume.
+    changes_written: AtomicU64,
 }
 
 struct EntityHistory {
@@ -122,6 +125,7 @@ impl Table {
             fields,
             append_only,
             entity: None,
+            changes_written: AtomicU64::new(0),
         }
     }
 
@@ -235,11 +239,36 @@ impl Table {
             fields: entity.fields.clone(),
             append_only: false,
             entity: Some(history),
+            changes_written: AtomicU64::new(0),
         })
     }
 
     pub(crate) fn name(&self) -> &str {
         &self.spec.table_name
+    }
+
+    pub(crate) fn count_written(&self, changes: usize) {
+        self.changes_written
+            .fetch_add(changes as u64, Ordering::Relaxed);
+    }
+
+    /// What a statement that finds rows by a field is told apart by, so that it is
+    /// planned anew as the table grows.
+    ///
+    /// After five runs Postgres may keep a statement's plan, and keeps it until
+    /// something analyzes the table. One made while the table had next to no rows
+    /// reads all of it, and compares each row with every value of the filter. Planned
+    /// for its values every time, a filter of thousands reads all of a large table
+    /// too, in favor of its index.
+    pub(crate) fn size_note(&self) -> Option<String> {
+        const FIRST: u64 = 256;
+        // Past it a plan made for the size it has is the one any larger table gets.
+        const LAST: u64 = 1 << 16;
+        let written = self.changes_written.load(Ordering::Relaxed);
+        (written >= FIRST).then(|| {
+            let fourfold = 4u64.pow(written.min(LAST).ilog(4));
+            format!(" /* after {fourfold} changes */")
+        })
     }
 
     fn entity_history(&self) -> Result<&EntityHistory> {
@@ -840,6 +869,7 @@ impl Storage {
             internal::pending_delivery_counts(schema),
             internal::pending_rollback_boundaries(schema),
         );
+        let read_sizes = internal::table_sizes(schema);
         let params = [chain_ids_param(chain_ids)];
         let (
             chains,
@@ -850,6 +880,7 @@ impl Storage {
             (boundary_rows, _),
             caches,
             (),
+            (size_rows, _),
         ) = futures_util::try_join!(
             self.read_chain_progress(chain_ids),
             self.client.query(&read_addresses, &params),
@@ -859,7 +890,16 @@ impl Storage {
             self.client.query(&read_boundaries, &params),
             self.effect_caches(|cache| cache.serves(chain_ids)),
             self.indexes.reload(),
+            self.client.query(&read_sizes, &[]),
         )?;
+        for row in &size_rows {
+            let (name, bytes) = (cell::<String>(row, 0)?, cell::<i64>(row, 1)?);
+            let table = self.entities.iter().flatten();
+            if let Some(table) = table.into_iter().find(|table| table.name() == name) {
+                // No row takes less than about this much.
+                table.count_written(usize::try_from(bytes)? / 64);
+            }
+        }
         let mut addresses = Addresses::default();
         for row in &address_rows {
             addresses.chain_ids.push(cell(row, 0)?);
@@ -1266,6 +1306,25 @@ impl Storage {
         into_result(&rows, &columns)
     }
 
+    pub(crate) async fn load_entities(
+        &self,
+        entity: &Entity,
+        conditions: Vec<Condition>,
+    ) -> Result<ResultSet> {
+        // By id there is one way to find rows, the primary key, whatever the size.
+        let is_by_id = conditions.iter().all(|condition| {
+            condition.is_chain_id
+                || (condition.column == ID_FIELD
+                    && matches!(condition.operator, Operator::Eq | Operator::In))
+        });
+        let (mut sql, params) = select::load_query(self.schema(), &entity.name, conditions)?;
+        if !is_by_id && let Some(note) = self.entity_table_or_err(entity)?.size_note() {
+            sql.push_str(&note);
+        }
+        let (rows, columns) = self.client.query(&sql, &params).await?;
+        into_result(&rows, &columns)
+    }
+
     pub(crate) async fn reset(&self) -> Result<()> {
         self.client
             .batch(&format!(
@@ -1327,6 +1386,13 @@ impl Storage {
             match outcome {
                 Ok(()) => {
                     let committed = transaction.commit().await;
+                    if committed.is_ok() {
+                        for changes in &batch.changes {
+                            if let Some(table) = self.entity_table(changes.entity.index) {
+                                table.count_written(changes.rows.rows());
+                            }
+                        }
+                    }
                     handoff.report_commit(committed.is_ok());
                     committed.map_err(|error| {
                         let never_sent = was_never_sent(&error);

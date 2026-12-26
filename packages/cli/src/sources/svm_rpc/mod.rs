@@ -280,7 +280,7 @@ impl SvmRpcClient {
                 push_block(&mut rows, &block.block, None)
                     .map_err(|error| backoff(format!("{error:#}")))?;
             }
-            page.add_blocks(rows.finish());
+            page.add_blocks(rows);
             page.add_skipped_slots(linked.from_slot..linked.read_until);
         }
         Ok(Page::from_data(page))

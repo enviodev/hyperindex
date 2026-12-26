@@ -20,9 +20,11 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::engine::host::{
+    Answered, Host, HostAnswer, HostRequest, RowsToRead, RunsAhead, RuntimeActivity, WantedRows,
+};
 use crate::engine::state::{ChainStart, ChainState};
-use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
+use crate::engine::{BATCHES_AHEAD, CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
@@ -31,6 +33,7 @@ use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
+use crate::js_value::JsTape;
 use crate::logger::Logger;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
@@ -40,6 +43,7 @@ use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
 use crate::sources::testing::scripted_source::{
     ScriptedChain, ScriptedSource, scripted_sources_by_chain,
 };
+use crate::storage::postgres::error::to_napi;
 use crate::storage::stores::Stores;
 use crate::storage::types::{ResumedChain, Sequence as StoredSequence};
 
@@ -277,6 +281,12 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
+                // JavaScript is handed none of a store that is memory: every row
+                // is at hand there, and running ahead gains nothing.
+                items_ahead: match &stores {
+                    Stores::Database(_) => config.batch_size.saturating_mul(BATCHES_AHEAD),
+                    Stores::Memory(_) => 1,
+                },
             },
             hold_realtime: config.hold_realtime,
             logger: logger.bind(Vec::new()),
@@ -298,7 +308,8 @@ impl Indexer {
                 storage_hook: self.storage_hook.lock().clone(),
             },
             checkpoint_ids: CheckpointIds::new(sequence, committed),
-        });
+        })
+        .map_err(to_napi)?;
         if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
@@ -331,12 +342,67 @@ impl Indexer {
             })
     }
 
+    /// Hands the run the rows its memory store holds already, staged as a
+    /// change set: the test indexer's entities from before it started. Before
+    /// the first batch runs.
+    #[napi]
+    pub fn seed_entities(
+        &self,
+        entity: u32,
+        chain_id: Option<i64>,
+        handle: u32,
+    ) -> napi::Result<()> {
+        let staged = self.staging.take(handle)?;
+        let chain_id = chain_id.map(chain_id_from_js).transpose()?;
+        self.engine()?
+            .seed_entities(entity, chain_id, &staged)
+            .map_err(to_napi)
+    }
+
+    /// The row by id where memory knows it: undefined where only storage can
+    /// say, null where there is none, its values in field order otherwise.
+    #[napi(ts_return_type = "undefined | null | unknown[]")]
+    pub fn find_row(&self, entity: u32, chain_id: Option<i64>, id: String) -> napi::Result<JsTape> {
+        let chain_id = chain_id.map(chain_id_from_js).transpose()?;
+        self.engine()?
+            .find_row(entity, chain_id, &id)
+            .map_err(to_napi)
+    }
+
+    /// Reads the rows a batch's handlers missed, answered from the rows
+    /// earlier batches left and storage, and hands them back as the
+    /// `RowsAnswer` request numbered `read`. Several can be in flight at once. The read
+    /// starts on a turn of its own, not inside the handlers' step.
+    #[napi]
+    pub fn read_rows(&self, read: u32, reads: Vec<RowsToRead>) -> napi::Result<()> {
+        self.engine()?.start_read(read, reads);
+        Ok(())
+    }
+
+    /// Hands over what the runs ahead of the front want in memory, where `findRow`
+    /// finds it once a `RowsBrought` request names its read. The last event stored is
+    /// the one at `front`. `LookAhead` tells when to run ahead further, or less
+    /// far.
+    #[napi]
+    pub fn look_ahead(
+        &self,
+        front: i64,
+        runs_ahead: RunsAhead,
+        wanted: Vec<WantedRows>,
+    ) -> napi::Result<()> {
+        self.engine()?
+            .look_ahead(front.cast_unsigned(), runs_ahead, wanted);
+        Ok(())
+    }
+
     /// Answers the request `request` names. An error JavaScript ran into
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
-    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.engine()?.host.answer(request, answer);
-        run_woken(env)
+    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<Answered> {
+        let engine = self.engine()?;
+        engine.host.answer(request, answer);
+        run_woken(env)?;
+        Ok(engine.answered())
     }
 
     /// Stops every loop for good, dropping what waits for an answer. Does

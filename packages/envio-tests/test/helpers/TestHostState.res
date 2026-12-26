@@ -28,9 +28,11 @@ let setEntity = (
 ) => {
   let inMemTable = hostState->InMemoryStore.getInMemTable(~entityConfig, ~scope)
   let entity = entity->(Utils.magic: 'a => Internal.entity)
+  let entityId = (entity: Internal.entity).id->EntityId.unsafeOfString
   inMemTable->InMemoryTable.Entity.set(
+    entityId->inMemTable.entityConfig.table.entityIdToKey,
     Set({
-      entityId: (entity: Internal.entity).id->EntityId.unsafeOfString,
+      entityId,
       chainId: ChainId.fromInt(0),
       block: Block(0),
       entity,
@@ -55,6 +57,7 @@ let make = (~config=config, ~storage=?, ~entities=[]) => {
     // No chains, for store-only tests that never run the loop.
     ~registrations=Core.makeRegistry(config.native)->Core.compileRegistrations([]),
     ~chains=[],
+    ~readsIsPreload=false,
     // The cycle never runs here, so a write only means a test is wired wrong.
     ~onError=errHandler => errHandler->ErrorHandling.toExn->throw,
     ~onExit=() => (),

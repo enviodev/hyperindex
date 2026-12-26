@@ -1,5 +1,5 @@
-// What user code of one indexer runs against: the handler context both passes
-// share and the contract register context, each built once. Created when the
+// What user code of one indexer runs against: the handler context every run
+// shares and the contract register context, each built once. Created when the
 // indexer starts and handed to the code that runs handlers and contract
 // registers.
 
@@ -23,8 +23,9 @@ let make = (hostState: HostState.t, ~isRealtime) => {
   let config = hostState->HostState.config
   let params: UserContext.params = {
     hostState,
-    loadManager: hostState->HostState.loadManager,
     config,
+    rows: HandlerRows.make(~hostState),
+    readsIsPreload: hostState->HostState.readsIsPreload,
     chains: hostState->HostState.chains->makeChains(~isRealtime),
   }
   {
@@ -35,16 +36,43 @@ let make = (hostState: HostState.t, ~isRealtime) => {
   }
 }
 
+let ecosystem = (runtime: t) => runtime.params.config.ecosystem
+
+// An event registered only for its contract register has no handler to run.
+let hasHandler = (item: Internal.item) =>
+  switch item {
+  | Block(_) | Transaction(_) => true
+  | Event(_) => (item->Internal.castUnsafeEventItem).handler !== None
+  }
+
+let invokeHandler = (runtime: t, item: Internal.item) => {
+  let context = runtime.handlerContext
+  let ecosystem = runtime->ecosystem
+  switch item {
+  | Block({handler, blockNumber, ?block}) =>
+    handler(Ecosystem.makeOnBlockArgs(~blockNumber, ~block, ~ecosystem, ~context))
+  | Transaction({handler, ?transaction}) =>
+    handler({transaction: transaction->Option.getUnsafe, context})
+  | Event(_) =>
+    let handler = (item->Internal.castUnsafeEventItem).handler->Option.getUnsafe
+    handler({event: item->Ecosystem.getItemEvent(~ecosystem), context})
+  }
+}
+
+let invoke = (runtime: t, subject: HandlerRun.subject) =>
+  switch subject {
+  | Item(item) => runtime->invokeHandler(item)
+  | Rollback({handler, rollback}) => handler({rollback, context: runtime.handlerContext})
+  }
+
 // `context.chain` as of the batch about to run. Only the realtime flag, shared
 // by every chain, can change, so the chain objects are rebuilt only when it
-// flips, and one a handler kept stays a consistent snapshot.
-let refreshChains = (runtime: t, ~isRealtime) =>
-  if isRealtime !== runtime.isRealtime {
+// flips, and one a handler kept stays a consistent snapshot. Returns whether it did.
+let refreshChains = (runtime: t, ~isRealtime) => {
+  let isChanged = isRealtime !== runtime.isRealtime
+  if isChanged {
     runtime.isRealtime = isRealtime
     runtime.params.chains = runtime.params.hostState->HostState.chains->makeChains(~isRealtime)
   }
-
-let ecosystem = (runtime: t) => runtime.params.config.ecosystem
-
-let chainLoggerFor = (runtime: t, item: Internal.item) =>
-  (runtime.params.hostState->HostState.getChain(~chainId=item->Internal.getItemChainId)).logger
+  isChanged
+}

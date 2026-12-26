@@ -184,7 +184,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
       }
       // Joins the call the preload run left running, then lets it fail.
       const value = context.effect(effect, input);
-      s.hung.shift()!.reject(new Error("late failure"));
+      s.hung.shift()?.reject(new Error("late failure"));
       context.Result.set({ id, value: await value });
       return;
     }
@@ -250,6 +250,7 @@ let setState: (
 }`)
 let readState: unit => state = %raw(`() => globalThis.effectRetry`)
 let resolveHung: string => unit = %raw(`(value) => globalThis.effectRetry.hung.shift().resolve(value)`)
+let rejectHung: string => unit = %raw(`(message) => globalThis.effectRetry.hung.shift().reject(new Error(message))`)
 // Sets the hung run's context.cache = false, then lets it return.
 let resolveHungWithoutCache: string => unit = %raw(`(value) => {
   const hung = globalThis.effectRetry.hung.shift();
@@ -307,7 +308,7 @@ let metricValues = async (indexer: IndexerRunner.t, name) =>
 // without `mode`.
 let modes = [("read", "outerRead"), ("legacy", "outerLegacy")]
 
-let abortMessage = "Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
+let abortMessage = "Not a real error. Envio aborted a run of this handler it had started early, and the handler still runs normally afterwards. Do not rely on catching this: `context` no longer works in the aborted run."
 
 describe("context.cache", () => {
   // Pins today's behaviour: a failed call's context.cache does not carry over.
@@ -432,11 +433,19 @@ describe("A read that fails in the preload pass", () => {
       `(${effect}) aborts every preload run that waited for the shared call`,
       ~sources=[{chain: 1}],
       async (~t, ~indexer, ~source) => {
-        start(~effect, ~handler="catch", ~input="same", ["throw", "return", "return"])
+        start(~effect, ~handler="catch", ~input="same", ["hang", "return", "return"])
         await deliver(source(1), ~blocks=[5, 6])
+        // Block 6 runs ahead while block 5 waits for the call.
+        await indexer.advanceTime(0)
+        rejectHung("failed")
         await indexer.getBatchWritePromise()
         let state = readState()
-        t.expect((state.caught->Array.map(c => (c.block, c.name)), state.executions)).toEqual((
+        t.expect((
+          state.caught
+          ->Array.map(c => (c.block, c.name))
+          ->Array.toSorted(((a, _), (b, _)) => Int.compare(a, b)),
+          state.executions,
+        )).toEqual((
           // Each run's second call is refused too.
           [
             (5, "EnvioPreloadAbort"),

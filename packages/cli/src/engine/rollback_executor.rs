@@ -1,6 +1,6 @@
 //! Rollback's executor: asks the reorged chain's sources for block hashes,
-//! reads storage, and hands JavaScript what the rollback restores, for the
-//! decisions in `rollback.rs`.
+//! reads storage, loads the rows the rollback restores and tells JavaScript
+//! which changed, for the decisions in `rollback.rs`.
 
 use std::sync::Arc;
 
@@ -157,11 +157,18 @@ impl Engine {
                 total_events_processed: progress.events_processed,
             })
             .collect();
+        let changed = self
+            .restore_rows(&Bounds {
+                sequence: storage_sequence(self.commit.history_policy.sequence),
+                frontier: frontier_to_storage(&load.bounds),
+            })
+            .await?;
         let HostAnswer::Done = self
             .host
             .ask(|request| HostRequest::LoadRollback {
                 request,
                 bounds: frontier_to_js(&load.bounds),
+                changed,
                 progressed_chains,
                 committed_progress: chain_blocks(load.committed_blocks),
                 progress_before_rollback: chain_blocks(load.blocks_before),

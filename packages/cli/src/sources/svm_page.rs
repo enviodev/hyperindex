@@ -213,7 +213,7 @@ pub(crate) fn build_page(
             push_block(&mut rows, &observed, None)?;
         }
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     Ok(page)
 }
 
@@ -252,7 +252,7 @@ pub(crate) fn add_skipped_slots_and_parent(
         };
         let mut rows = page.blocks.builder();
         push_block(&mut rows, &parent, None)?;
-        page.add_blocks(rows.finish());
+        page.add_blocks(rows);
     }
     Ok(())
 }
@@ -307,7 +307,7 @@ mod tests {
         for block in &blocks {
             push_block(&mut rows, block, None).unwrap();
         }
-        page.add_blocks(rows.finish());
+        page.add_blocks(rows);
         add_skipped_slots_and_parent(&mut page, &blocks, read).unwrap();
         Page::from_data(page)
     }

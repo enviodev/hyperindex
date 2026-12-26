@@ -7,8 +7,8 @@ use std::sync::Arc;
 use anyhow::Result;
 use napi::bindgen_prelude::BigInt;
 
-use super::batch::{self, ChainBeforeBatch, Prebuild};
-use super::commits::{StagedPart, StagedTable};
+use super::batch::{self, ChainBeforeBatch, Prebuilding};
+use super::commits::{Commit, StagedPart, StagedTable};
 use super::host::{
     BatchToRun, ChainItems, DiffCheckpointToRun, HostAnswer, HostRequest, ProgressedChain,
     StagedBatch,
@@ -16,8 +16,9 @@ use super::host::{
 use super::process::{BatchRan, BatchRun, StagingSeconds};
 use super::state::StagedRows;
 use super::tasks::Outcome;
-use super::{Engine, TaskResult};
+use super::{Engine, TaskError, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
+use crate::storage::stores::Stores;
 
 impl Engine {
     pub(super) fn turn_event_loop(self: &Arc<Self>) {
@@ -29,12 +30,12 @@ impl Engine {
     }
 
     pub(super) fn build_batch(self: &Arc<Self>, chains: Vec<ChainBeforeBatch>, is_realtime: bool) {
-        let batch_size = self.config.batch_size;
+        let engine = self.clone();
         self.launch_answered(Outcome::BatchBuilt(Err(None)), async move {
             Outcome::BatchBuilt(
-                batch::make(chains, batch_size, is_realtime)
+                batch::make(chains, engine.config.batch_size, is_realtime)
                     .await
-                    .map_err(|error| Some(format!("{error:#}"))),
+                    .map_err(|error| TaskError::Failed(error).into_cause()),
             )
         });
     }
@@ -49,14 +50,33 @@ impl Engine {
         });
     }
 
-    pub(super) fn prebuild(&self, prebuild: Prebuild) {
-        self.clock.spawn(Box::pin(prebuild.run()));
+    /// On the JavaScript thread, like the batch that waits for the items: what
+    /// it tells JavaScript is queued before that batch can name it.
+    pub(super) fn prebuild(self: &Arc<Self>, prebuild: Prebuilding) {
+        let engine = self.clone();
+        self.launch(async move {
+            prebuild
+                .run(|prebuild, items| {
+                    let is_wanted = matches!(engine.commit.stores, Stores::Database(_))
+                        && !engine.state().stopped;
+                    if is_wanted {
+                        engine.host.tell(HostRequest::HandOverAhead {
+                            chunk: prebuild.chunk,
+                            follows: prebuild.follows,
+                            chain_id: u64_to_js(prebuild.chain_id),
+                            items: items.hand_over(),
+                        });
+                    }
+                    is_wanted
+                })
+                .await;
+            engine.drive(Outcome::Prebuilt);
+        });
     }
 
     /// Hands the batch to JavaScript, waits for its handlers to run and
     /// takes what they staged. Returns what Rust keeps of it, and its write.
     async fn ask_to_run(&self, mut run: BatchRun) -> TaskResult<BatchRan> {
-        let held = run.take_items();
         let checkpoints = &run.batch.checkpoints;
         let to_run = BatchToRun {
             chains: Vec::new(),
@@ -88,20 +108,35 @@ impl Engine {
                     checkpoint_id: BigInt::from(diff.checkpoint_id),
                 })
                 .collect(),
+            history_chain_ids: self
+                .commit
+                .history_policy
+                .decide(&run.batch.history)
+                .into_iter()
+                .filter(|&(_, keeps)| keeps)
+                .map(|(chain_id, _)| u64_to_js(chain_id))
+                .collect(),
             is_realtime: run.is_realtime,
         };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
-        let HostAnswer::BatchDone { staged } = self
+        let chains = &mut run.batch.chains;
+        let HostAnswer::BatchDone { staged, front } = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
                 batch: BatchToRun {
-                    chains: held
-                        .into_iter()
-                        .map(|(chain_id, items)| ChainItems {
-                            chain_id: u64_to_js(chain_id),
-                            items: items.hand_over(),
+                    chains: chains
+                        .iter_mut()
+                        .map(|chain| {
+                            let chain_id = u64_to_js(chain.chain_id);
+                            match chain.chunk {
+                                Some(chunk) => ChainItems::InChunk { chain_id, chunk },
+                                None => ChainItems::Built {
+                                    chain_id,
+                                    items: chain.items.hand_over(),
+                                },
+                            }
                         })
                         .collect(),
                     ..to_run
@@ -112,7 +147,13 @@ impl Engine {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
         let (staged, staging_seconds) = self.take_staged(staged)?;
-        Ok(run.ran(staged, staging_seconds, self.commit.history_policy))
+        let mut ran = run.ran(staged, staging_seconds, self.commit.history_policy);
+        if let Commit::Batch(commit) = &mut ran.commit {
+            let frontier = commit.frontier();
+            self.state().entities.front_reached(front.cast_unsigned());
+            self.keep_batch(&mut commit.staged, frontier, &commit.diff_checkpoints)?;
+        }
+        Ok(ran)
     }
 
     /// What JavaScript staged for the batch, taken out of staging, and the

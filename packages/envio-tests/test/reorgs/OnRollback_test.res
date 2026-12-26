@@ -1,7 +1,7 @@
 open Vitest
 
 // `indexer.onRollback` runs once for each chain a rollback moved, first in the
-// batch that carries the rollback: after preload, before that batch's onEvent.
+// batch that carries the rollback, before that batch's onEvent.
 // Its reads see the rolled-back state although the rollback isn't written yet.
 
 let registryYaml = `
@@ -46,6 +46,8 @@ indexer.onEvent({ contract: "Registry", event: "Remove" }, async ({ event, conte
 });
 
 indexer.onRollback(async ({ rollback, context }) => {
+  context.log.info("rollback seen");
+  console.count("rollbacks");
   const poolIds = [...rollback.changedEntityIds.Pool].sort();
   const pools = await Promise.all(
     poolIds.map(async (poolId) => {
@@ -57,6 +59,7 @@ indexer.onRollback(async ({ rollback, context }) => {
     .map((pool) => pool.id)
     .sort();
   await context.effect(describeRollback, rollback.progressBlockAfter.number.toString());
+  if (context.isPreload) return;
   log().push({
     chainId: context.chain.id,
     isPreload: context.isPreload,
@@ -112,15 +115,58 @@ indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context 
   context.TokenPrice.set({ id: "ETH", value: event.params.value });
 });
 
+const running = new Set<number>();
 indexer.onRollback(async ({ rollback, context }) => {
   if (!context.isPreload) {
+    running.add(context.chain.id);
+    await new Promise((resolve) => setImmediate(resolve));
     log().push({
       chainId: context.chain.id,
+      runningTogether: [...running].sort(),
       progressBlockBefore: rollback.progressBlockBefore,
       progressBlockAfter: rollback.progressBlockAfter,
       changedEntityIds: rollback.changedEntityIds,
     });
   }
+});
+`,
+)
+
+// Neither handler waits, so each runs once.
+let orderScenario = Scenario.make(
+  ~configYaml=`
+name: on-rollback-order
+rollback_on_reorg: true
+disable_default_cross_chain: true
+contracts:${registryYaml}chains:${chainYaml(~id=1)}`,
+  ~schema=`
+type Pool {
+  id: ID!
+  value: BigInt!
+}
+`,
+  ~handlers=`
+import { indexer } from "envio";
+
+const log = () => ((globalThis as unknown as { onRollbackLog: unknown[] }).onRollbackLog ??= []);
+
+indexer.onEvent({ contract: "Registry", event: "Set" }, async ({ event, context }) => {
+  log().push("onEvent");
+  context.Pool.set({ id: event.params.id, value: event.params.value });
+});
+
+indexer.onEvent({ contract: "Registry", event: "Remove" }, async ({ event, context }) => {
+  context.Pool.deleteUnsafe(event.params.id);
+});
+
+indexer.onRollback(async () => {
+  log().push("first starts");
+  await new Promise((resolve) => setImmediate(resolve));
+  log().push("first ends");
+});
+
+indexer.onRollback(async () => {
+  log().push("second");
 });
 `,
 )
@@ -205,20 +251,20 @@ let indexToHead = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) =
   await indexer.getBatchWritePromise()
 }
 
-// The preload and the run of the handler for the rollback from block 300 to
-// block 101, then the onEvent of the batch it ran in.
-let rolledBackTo101AndRefetched = {
-  let rolledBack = (~isPreload) =>
-    {
-      "chainId": 1,
-      "isPreload": isPreload,
-      "progressBlockBefore": {"number": 300},
-      "progressBlockAfter": {"number": 101},
-      "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
-      "poolsWithValueOne": ["a", "d"],
-    }->toUnknown
-  [rolledBack(~isPreload=true), rolledBack(~isPreload=false), "onEvent a=3 at block 150"->toUnknown]
-}
+// The run of the handler for the rollback from block 300 to block 101, then the
+// onEvent of the batch it ran in. Its first runs, which
+// find out what it reads, log nothing.
+let rolledBackTo101AndRefetched = [
+  {
+    "chainId": 1,
+    "isPreload": false,
+    "progressBlockBefore": {"number": 300},
+    "progressBlockAfter": {"number": 101},
+    "pools": [("a", Nullable.make("1")), ("b", Nullable.null), ("d", Nullable.make("1"))],
+    "poolsWithValueOne": ["a", "d"],
+  }->toUnknown,
+  "onEvent a=3 at block 150"->toUnknown,
+]
 
 describe("indexer.onRollback", () => {
   singleChainScenario->Scenario.it(
@@ -258,10 +304,48 @@ describe("indexer.onRollback", () => {
           ),
           ~scope=Chain(1->ChainId.fromInt),
         ),
+        // Written before the handler waits, and still once.
+        indexer.allLogsAsJson()
+        ->Array.filterMap(line => line->Dict.get("msg"))
+        ->Array.filter(
+          msg =>
+            [
+              JSON.String("rollback seen"),
+              String("rollbacks: 1"),
+              String("rollbacks: 2"),
+            ]->Array.includes(msg),
+        ),
       )).toEqual((
         rolledBackTo101AndRefetched->Array.concat(["onEvent c=1 at block 302"->toUnknown]),
         [{"id": `"101"`, "output": "rolled back to 101"->JSON.String}],
+        [JSON.String("rollback seen"), JSON.String("rollbacks: 1")],
       ))
+    },
+  )
+
+  orderScenario->Scenario.it(
+    "runs a chain's handlers one after another, then the batch's onEvent",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+      resetLog()
+
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[set(~block=150, ~id="a", ~value=3n)],
+      )
+      await indexer.getBatchWritePromise()
+
+      t.expect(readLog()->(Utils.magic: array<JSON.t> => array<string>)).toEqual([
+        "first starts",
+        "first ends",
+        "second",
+        "onEvent",
+      ])
     },
   )
 
@@ -396,6 +480,8 @@ describe("indexer.onRollback", () => {
       let rolledBack = (~chainId, ~pool) =>
         {
           "chainId": chainId,
+          // One chain's handler waiting holds up no other's.
+          "runningTogether": [1, 10],
           "progressBlockBefore": {"number": 102},
           "progressBlockAfter": {"number": 101},
           "changedEntityIds": {"Pool": [pool], "TokenPrice": ["ETH"]},

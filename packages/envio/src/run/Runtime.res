@@ -109,9 +109,60 @@ type progressedChain = {
   totalEventsProcessed: float,
 }
 
-type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
+@tag("kind")
+type chainItems =
+  | Built({chainId: ChainId.t, items: ChainBuffer.builtItems})
+  // Handed over ahead of the batch, as the chunk of `HandOverAhead`.
+  | InChunk({chainId: ChainId.t, chunk: int})
 
 type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
+
+type readTime = {startedMs: float, seconds: float}
+
+type refusal = {message: string, reason: string}
+
+// What `RunLoop` calls the event at its turn is the front to Rust, and early runs are runs
+// ahead of it. JavaScript says where the front is by the position of the last event stored,
+// the one before it.
+//
+// Whether more events run ahead of the front, and why not.
+type runsAhead =
+  | GoOn
+  // There are none left.
+  | AreOver
+  // The next is too far ahead, and the front waits for rows or for its next batch.
+  | AreFarEnough
+  // The next is too far ahead, and the front waits for something else than rows, such as
+  // an effect.
+  | WaitWithTheFront
+
+// Rows of an entity within one chain scope, by id.
+type wantedRows = {
+  // What to tell once they are there.
+  read: int,
+  // Of the nearest event that wants one, and of the last.
+  position: float,
+  wantedUntil: float,
+  entity: int,
+  chainId?: ChainId.t,
+  // A read by id in this scope, naming none.
+  conditions: array<LoadCondition.t>,
+  // Between NULs, which no id storage takes has: one string crosses faster than many.
+  ids: string,
+}
+
+// Rows as they are after every batch up to `batch`: the last one, or they are not to
+// be used. `outdated` are the places of those some batch changed since storage was
+// asked, and `missing` the ids it has no row of.
+type newestRows = {
+  batch: float,
+  rows: StorageClient.queryResult,
+  bytes: float,
+  outdated: array<int>,
+  missing: array<string>,
+}
+
+type broughtRows = {count: int, time: readTime, newest?: newestRows}
 
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
@@ -125,6 +176,8 @@ type batch = {
   // Set when the batch carries a rollback: the checkpoints its restored rows
   // are staged at, ahead of the batch's own.
   diffCheckpoints: array<diffCheckpoint>,
+  // The chains whose rows keep history in this batch.
+  historyChainIds: array<ChainId.t>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }
@@ -134,19 +187,51 @@ type chainBlock = {chainId: ChainId.t, blockNumber: int}
 // A checkpoint id per chain, as two arrays read side by side.
 type frontier = StorageClient.frontier
 
+// The rows of an entity within one chain scope a rollback changed: their ids,
+// with the chain column of a per-chain entity.
+type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
+
 // `HostRequest`. One with `request` waits for `answer` with it.
 @tag("kind")
 type request =
   | RunBatch({request: int, batch: batch})
+  // The items of a batch of the chain to come, once those of the chunk `follows`
+  // ran, or next: a batch that runs them names them by `chunk`. What was handed
+  // over after `follows` before is not to run. Not answered.
+  | HandOverAhead({chunk: int, follows?: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
+  // The rows `readRows` asked for as `read`, one result per read, in its
+  // order with the time each took, or why storage refused one. Not answered.
+  | RowsAnswer({
+      read: int,
+      rows: array<StorageClient.queryResult>,
+      times: array<readTime>,
+      refusal?: refusal,
+    })
+  // `ids` rows `wantRows` asked for are in memory, by a query of their own or,
+  // with `queries` 0, one of another read. Every row of each of `reads` is there
+  // now. Storage refused them when `brought` is absent. Not answered.
+  | RowsBrought({
+      reads: array<int>,
+      entity: int,
+      chainId?: ChainId.t,
+      ids: int,
+      queries: int,
+      brought?: broughtRows,
+    })
+  // How many events past the front to run ahead, when that changed: none while memory
+  // has no room for the rows of more. Not answered.
+  | LookAhead({events: float})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
   | RollbackStarted({reorgChainId: ChainId.t})
-  // Reset the in-memory store and load what the rollback restores, from above
-  // `bounds`. Answered `Done`.
+  // A rollback to `bounds` is loaded in Rust: what the batch's handlers held
+  // of the rolled-back state goes, and `changed` names every entity row it
+  // changed. Answered `Done`.
   | LoadRollback({
       request: int,
       bounds: frontier,
+      changed: array<rolledBackRows>,
       progressedChains: array<progressedChain>,
       committedProgress: array<chainBlock>,
       progressBeforeRollback: array<chainBlock>,
@@ -178,12 +263,16 @@ type staged = {
   clickhouseStagingSeconds: float,
 }
 
+// Rows of an entity within one chain scope a batch's handlers read and the
+// batch doesn't hold.
+type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
+
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged})
+  | BatchDone({staged: staged, front: float})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -224,7 +313,31 @@ let start = (
     dispatch,
   )
 
-@send external answer: (t, int, answer) => unit = "answer"
+type answered = {
+  // The last batch or rollback that changed rows, with what the answer led to.
+  // `newestRows` name the one they are as of.
+  lastBatch: float,
+  // About how much memory the rows take that the last batch changed.
+  changedBytes: float,
+}
+@send external answer: (t, int, answer) => answered = "answer"
+// The values of the row memory has by id, in field order: undefined where only
+// storage can say, null where there is no row.
+@send
+external findRow: (
+  t,
+  ~entity: int,
+  ~chainId: option<ChainId.t>,
+  ~id: string,
+) => Nullable.t<array<unknown>> = "findRow"
+// Reads the rows a batch's handlers missed: the `RowsAnswer` request
+// numbered `read` hands them back.
+@send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
+// Hands over what the runs ahead want in memory, where `findRow` finds it once a
+// `RowsBrought` request names its read.
+@send
+external lookAhead: (t, ~front: float, ~runsAhead: runsAhead, array<wantedRows>) => unit =
+  "lookAhead"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

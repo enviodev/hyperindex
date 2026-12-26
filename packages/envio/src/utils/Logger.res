@@ -316,10 +316,23 @@ let withFields = (logger: t, fields: 'a) => logger->withFieldsJson(fields->param
 // Every line about one chain names it, so the run's lines can be told apart.
 let withChainId = (logger: t, chainId: ChainId.t) => logger->withFields({"chainId": chainId})
 
-let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
-  if levelSeverity(level) >= logger.minLevel {
-    let output = logger.output
-    let time = Date.now()
+let takes = (logger: t, level: level) => levelSeverity(level) >= logger.minLevel
+
+// A line as it is now, params and time included, and what writes it:
+// at once, or when it counts.
+let lineAt = (
+  logger: t,
+  level: level,
+  message: string,
+  ~params: option<'a>=?,
+  ~time=Date.now(),
+) => {
+  let output = logger.output
+  let paramsJson = switch params {
+  | Some(params) => Null.Value(params->paramsToJson)
+  | None => Null.Null
+  }
+  () => {
     output->appendLine(
       ~handOver,
       ~setBytes,
@@ -327,10 +340,7 @@ let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
       ~time,
       ~message,
       ~boundFieldsJson=logger.boundFieldsJson,
-      ~paramsJson=switch params {
-      | Some(params) => Null.Value(params->paramsToJson)
-      | None => Null.Null
-      },
+      ~paramsJson,
     )
     if output.lines >= maxPendingLines || time -. output.lastFlushTime >= maxPendingMs {
       output.lastFlushTime = time
@@ -343,6 +353,12 @@ let logAt = (logger: t, level: level, message: string, ~params: option<'a>=?) =>
         output->handOver
       })
     }
+  }
+}
+
+let logAt = (logger: t, level: level, message: string, ~params=?) =>
+  if logger->takes(level) {
+    (logger->lineAt(level, message, ~params?))()
   }
 
 let trace = (logger, message, ~params=?) => logger->logAt(#trace, message, ~params?)
@@ -365,21 +381,16 @@ let writeInMemoryLinesToFile = (logger: t, ~path) => {
   logger.output.native->nativeWriteInMemoryLinesToFile(path)
 }
 
-// `context.log` while a handler is only being preloaded, which must not log.
-let silentContextLog: Envio.logger = {
-  info: (_message: string, ~params as _=?) => (),
-  debug: (_message: string, ~params as _=?) => (),
-  warn: (_message: string, ~params as _=?) => (),
-  error: (_message: string, ~params as _=?) => (),
-  errorWithExn: (_message: string, _exn) => (),
-}
-
 // The handler's `context.log`, on the `u*` levels a user's log level filters
 // separately from the indexer's own. A plain-JS handler can pass a message
 // that isn't a string, which must not throw out of the handler.
-let asContextLog = (logger: t): Envio.logger => {
-  let logAt = (level, message, ~params=?) =>
-    logger->logAt(level, message->(Utils.magic: string => unknown)->String.make, ~params?)
+let asContextLog = (logger: t, ~print: (unit => unit) => unit=line => line()): Envio.logger => {
+  let logAt = (level, message, ~params=?) => {
+    let message = message->(Utils.magic: string => unknown)->String.make
+    if logger->takes(level) {
+      print(logger->lineAt(level, message, ~params?))
+    }
+  }
   {
     info: (message: string, ~params=?) => logAt(#uinfo, message, ~params?),
     debug: (message: string, ~params=?) => logAt(#udebug, message, ~params?),
@@ -401,58 +412,119 @@ type formatWithOptions
 // The common methods skip formatting when no logger takes the line, and read a
 // message and one plain object (or an Error) as `context.log`'s message and
 // params; anything else is formatted into the message as Node's console would.
-// The rest write through a `Console` of their level's own, so they format as
-// Node's would; `console.group` indents only those.
+// The rest format through a `Console`, as Node's would; `console.group` indents
+// only those.
+//
+// What a call is given is formatted first, and only then is the line written, or
+// the counter, timer or indentation moved, when `print` makes the call, if ever.
 let routeConsoleTo: (
   consoleClass,
   writableClass,
   formatWithOptions,
   level => Nullable.t<t>,
-  (t, level, string, Nullable.t<unknown>) => unit,
-) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, write) => {
+  (t, level, string, Nullable.t<unknown>, float) => unit => unit,
+  (unit => unit) => unit,
+) => unit => unit = %raw(`(Console, Writable, formatWithOptions, loggerFor, lineOf, print) => {
   const isParams = (value) =>
     value instanceof Error ||
     (typeof value === "object" && value !== null &&
       (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null));
-  const direct = (level) => (...args) => {
-    const logger = loggerFor(level);
-    if (logger == null) return;
-    if (args.length === 2 && typeof args[0] === "string" && !args[0].includes("%") && isParams(args[1])) {
-      write(logger, level, args[0], args[1]);
-    } else {
-      write(logger, level, formatWithOptions({colors: false}, ...args), undefined);
-    }
-  };
-  const directByName = {log: "uinfo", info: "uinfo", debug: "udebug", warn: "uwarn", error: "uerror"};
-  const viaConsoleByLevel = {
-    uinfo: ["dir", "dirxml", "table", "count", "countReset", "group", "groupCollapsed", "groupEnd", "time", "timeEnd", "timeLog"],
-    udebug: ["trace"],
-    uwarn: ["assert"],
-  };
+  const format = (args) => formatWithOptions({colors: false}, ...args);
   const original = [];
   const replace = (name, method) => {
     original.push([name, console[name]]);
     console[name] = method;
   };
-  for (const name of Object.keys(directByName)) replace(name, direct(directByName[name]));
-  for (const level of Object.keys(viaConsoleByLevel)) {
+  const direct = (name, level) => replace(name, (...args) => {
+    const logger = loggerFor(level);
+    if (logger == null) return;
+    const hasParams = args.length === 2 && typeof args[0] === "string" && !args[0].includes("%") && isParams(args[1]);
+    print(lineOf(logger, level, hasParams ? args[0] : format(args), hasParams ? args[1] : undefined, Date.now()));
+  });
+  direct("log", "uinfo");
+  direct("info", "uinfo");
+  direct("debug", "udebug");
+  direct("warn", "uwarn");
+  direct("error", "uerror");
+
+  const consoleTo = (write) => {
     const stream = new Writable({
       decodeStrings: false,
       write(chunk, _encoding, callback) {
-        const logger = loggerFor(level);
         // Each call ends its output with a newline, which a line doesn't need.
-        if (logger != null) write(logger, level, String(chunk).replace(/\n$/, ""), undefined);
+        write(String(chunk).replace(/\n$/, ""));
         callback();
       },
     });
-    const routed = new Console({stdout: stream, stderr: stream, colorMode: false});
-    // A line that would be dropped mustn't move a counter or a timer either,
-    // or the preload run would count every call twice.
-    for (const name of viaConsoleByLevel[level]) {
-      replace(name, (...args) => {
-        if (loggerFor(level) != null) routed[name](...args);
-      });
-    }
+    return new Console({stdout: stream, stderr: stream, colorMode: false});
+  };
+  let formatted;
+  const formatter = consoleTo((text) => { formatted = text; });
+  // Holds the counters and the indentation. Each call writes as made where and
+  // when its handler made it.
+  let made;
+  const kept = consoleTo((text) => lineOf(made.logger, made.level, text, undefined, made.time)());
+  // A line that would be dropped mustn't move a counter or a timer either.
+  const viaKept = (name, level, prepare) => replace(name, (...args) => {
+    const logger = loggerFor(level);
+    if (logger == null) return;
+    const call = prepare(args);
+    if (call === undefined) return;
+    const at = {logger, level, time: Date.now()};
+    print(() => {
+      made = at;
+      call();
+    });
+  });
+  const formatNow = (name, level) => viaKept(name, level, (args) => {
+    formatted = undefined;
+    formatter[name](...args);
+    const text = formatted;
+    return text === undefined ? undefined : () => kept.log(text);
+  });
+  for (const name of ["dir", "dirxml", "table"]) formatNow(name, "uinfo");
+  formatNow("trace", "udebug");
+  formatNow("assert", "uwarn");
+  for (const name of ["group", "groupCollapsed"]) {
+    viaKept(name, "uinfo", (args) => {
+      const label = args.length === 0 ? [] : [format(args)];
+      return () => kept.group(...label);
+    });
+  }
+  viaKept("groupEnd", "uinfo", () => () => kept.groupEnd());
+  for (const name of ["count", "countReset"]) {
+    viaKept(name, "uinfo", ([label = "default"]) => {
+      const text = String(label);
+      return () => kept[name](text);
+    });
+  }
+
+  const timers = new Map();
+  const elapsed = (milliseconds) =>
+    milliseconds >= 1000 ? (milliseconds / 1000).toFixed(3) + "s" : Number(milliseconds.toFixed(3)) + "ms";
+  viaKept("time", "uinfo", ([label = "default"]) => {
+    const name = String(label);
+    const now = performance.now();
+    return () => {
+      if (timers.has(name)) process.emitWarning("Label '" + name + "' already exists for console.time()");
+      else timers.set(name, now);
+    };
+  });
+  for (const method of ["timeLog", "timeEnd"]) {
+    viaKept(method, "uinfo", ([label = "default", ...data]) => {
+      const now = performance.now();
+      const name = String(label);
+      const rest = method === "timeEnd" || data.length === 0 ? "" : " " + format(data);
+      return () => {
+        const startedAt = timers.get(name);
+        if (startedAt === undefined) {
+          process.emitWarning("No such label '" + name + "' for console." + method + "()");
+          return;
+        }
+        if (method === "timeEnd") timers.delete(name);
+        kept.log(name + ": " + elapsed(now - startedAt) + rest);
+      };
+    });
   }
   // Clearing the screen would wipe the display and the lines above it.
   replace("clear", () => {});
@@ -461,17 +533,16 @@ let routeConsoleTo: (
 
 // A handler's `console` writes lines through `logger`, at the `u*` level its
 // method names, instead of writing stdout behind the logger's back.
-// `loggerFor` picks the logger in scope where the call is made, or `None` to
-// drop the line. Returns the function that puts the original methods back.
-let routeConsole = (logger: t, ~loggerFor: t => option<t>) =>
+// `loggerFor` picks the logger in scope where the call is made. `print` makes a line,
+// or a call that moves a counter, a timer or the indentation, when it is to be made.
+// Returns the function that puts the original methods back.
+let routeConsole = (logger: t, ~loggerFor: t => t, ~print: (unit => unit) => unit) =>
   routeConsoleTo(
     consoleClass,
     writableClass,
     formatWithOptions,
-    level =>
-      levelSeverity(level) >= logger.minLevel
-        ? loggerFor(logger)->Nullable.fromOption
-        : Nullable.null,
-    (logger, level, message, params) =>
-      logger->logAt(level, message, ~params=?params->Nullable.toOption),
+    level => logger->takes(level) ? loggerFor(logger)->Nullable.make : Nullable.null,
+    (logger, level, message, params, time) =>
+      logger->lineAt(level, message, ~params=?params->Nullable.toOption, ~time),
+    print,
   )

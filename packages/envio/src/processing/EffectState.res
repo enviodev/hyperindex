@@ -53,21 +53,33 @@ type effectStats = {
 // A handler output, stamped with the block whose handler produced it. A
 // cross-chain effect's entries come from several chains, each written as far
 // as its own chain is.
-type cacheEntry = {
+type rec cacheEntry = {
   output: Internal.effectOutput,
   chainId: ChainId.t,
   block: ChangeBlock.t,
+  // Dropped after the outputs that have to be computed again.
+  isReadFromDb: bool,
+  // Its effect caches it, and no event that used it is stored yet.
+  mutable isToBeStored: bool,
+  // Those of the effects its effect called, to be stored along with it.
+  mutable usedOutputs: array<usedOutput>,
 }
 
-type effectCacheInMemTable = {
-  // Cache keys whose handler output is persisted on the next write. Drained
-  // each write; eviction is driven by the per-entry block instead.
-  mutable idsToStore: array<string>,
+and usedOutput = {
+  outputs: effectCacheInMemTable,
+  cacheKey: string,
+  // An event that used it is stored, maybe before the output came.
+  mutable isStored: bool,
+}
+
+and effectCacheInMemTable = {
+  // Handler outputs the next write persists. Drained each write; what stays in
+  // `entries` is driven by the per-entry block instead.
+  mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
   mutable invalidationsCount: int,
   // Written entries are dropped once persisted or re-derivable, mirroring
   // entity changes; a db read is stamped LoadedFromDb.
-  mutable dict: dict<cacheEntry>,
-  mutable changesCount: float,
+  mutable entries: Map.t<string, cacheEntry>,
   effect: Internal.effect,
   // The scope this cache is for and its resolved db table (the address). The
   // in-mem table is keyed by `table.tableName`, so a cross-chain and a
@@ -164,9 +176,6 @@ let recordRetriedFailure = (stats: effectStats) => {
 let queueEnqueued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount + count
 
 let queueDequeued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount - count
-
-let addQueueWaitSeconds = (stats: effectStats, ~seconds) =>
-  stats.queueWaitSeconds = stats.queueWaitSeconds +. seconds
 
 // Bumps both the per-write invalidation count (consumed by the cache
 // persistence math) and the monotonic metric counter.
@@ -275,9 +284,8 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       })
     }
     let inMemTable: effectCacheInMemTable = {
-      idsToStore: [],
-      dict: Dict.make(),
-      changesCount: 0.,
+      itemsToStore: Map.make(),
+      entries: Map.make(),
       invalidationsCount: 0,
       effect,
       scope,
@@ -324,7 +332,9 @@ let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
         ->Clock.delay(~label="effect rate limit window", millisUntilReset)
         ->Promise.thenResolve(() =>
           if millisUntilReset > 0 {
-            inMemTable.stats->addQueueWaitSeconds(~seconds=millisUntilReset->Int.toFloat /. 1000.)
+            let {stats} = inMemTable
+            stats.queueWaitSeconds =
+              stats.queueWaitSeconds +. millisUntilReset->Int.toFloat /. 1000.
           }
         )
       state.nextWindowPromise = Some(nextWindow)
@@ -339,8 +349,7 @@ let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 // reorg, so the table object (their owner) is kept and only its cache reset.
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
-    t.dict = Dict.make()
-    t.idsToStore = []
-    t.changesCount = 0.
+    t.entries = Map.make()
+    t.itemsToStore = Map.make()
     t.invalidationsCount = 0
   })

@@ -416,7 +416,7 @@ fn block_hash_page(response: transport::Response) -> Result<(u64, PageData)> {
             }
         }
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     Ok((response.next_block, page))
 }
 
@@ -438,7 +438,7 @@ fn add_rollback_guard_blocks(page: &mut PageData, guard: &net_types::RollbackGua
             None,
         );
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
 }
 
 pub(super) fn push_unique<T: PartialEq>(values: &mut Vec<T>, value: T) {
@@ -677,7 +677,7 @@ fn process_response(
             ReturnedBlock::Observed(ObservedBlock { number: None, .. }) => {}
         }
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     Ok(page)
 }
 
@@ -1479,7 +1479,7 @@ mod tests {
             };
             chain_buffer::tables::evm::push_block(&mut rows, &block, hash_handler_mask());
         }
-        fetched.add_blocks(rows.finish());
+        fetched.add_blocks(rows);
         buffer.merge_page(&Page::from_data(fetched), 0, false);
 
         let mut next_blocks = Vec::new();

@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../../envio/evm.schema.json
+name: wraps_read_errors
+description: Handlers that wrap what a read fails with in an error of their own
+rollback_on_reorg: false
+contracts:
+  - name: Pair
+    events:
+      - event: "Seed(uint256 rows)"
+      - event: "Swap(uint256 row)"
+      - event: "Reject()"
+chains:
+  - id: 1
+    rpc:
+      url: http://127.0.0.1:18831
+      for: sync
+      polling_interval: 10
+    start_block: 1
+    max_reorg_depth: 0
+    end_block: 21
+    contracts:
+      - name: Pair
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"

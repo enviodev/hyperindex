@@ -4,7 +4,7 @@ description: >-
   Use when a handler reads external data: RPC calls, fetch requests, or any
   external I/O.
   Effect API with createEffect, S schema validation, context.effect(), preload
-  optimization (handlers run twice), mode, timeout, retry, cache and rateLimit
+  optimization (handlers can run more than once), mode, timeout, retry, cache and rateLimit
   options, returning a failure, migrating an effect without mode. To send a
   webhook or a message after indexing, see indexer-durable-delivery.
 metadata:
@@ -13,7 +13,7 @@ metadata:
 
 # Reading external data (Effect API)
 
-Handlers run twice: parallel **preload pass** (warms caches), then **sequential pass** (state changes). All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, and sends through a delivery effect (`indexer-durable-delivery`). Otherwise they double-execute and block parallelization.
+A handler can run many times per event (`indexer-handlers`). All external reads (fetch, RPC, APIs) MUST go through `createEffect` + `context.effect()`, whose result the later runs reuse, and sends through a delivery effect (`indexer-durable-delivery`). A plain `fetch` happens once per run: ten times or more per event where the id of a row depends on what earlier events change.
 
 ## Define and call
 
@@ -56,9 +56,9 @@ indexer.onEvent(
 
 ## Failures, retry and timeout
 
-In the preload pass a call makes one attempt. If it fails, Envio ends that handler's preload run early (the handler still runs normally afterwards) and the handler's real run calls the effect again.
+In the first run for an event a call makes one attempt. If it fails, Envio discards that run, and the handler's next run calls the effect again.
 
-In the handler's real run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
+In that run a failed attempt (a throw, a rejection, or `timeout` passing) is retried with `retry.backoff` until an attempt returns, and indexing waits for it. A function that keeps throwing blocks indexing, with a warning at most once a minute naming the effect, the input and the error.
 
 - `timeout` limits one attempt. A timed-out attempt's later result is ignored, but the function itself is not stopped.
 - `retry.backoff`: after the n-th failure the wait is `min(initial × factor^(n−1), max)`. Every attempt takes a `rateLimit` slot.
@@ -86,7 +86,7 @@ output: S.union([
 
 A returned failure is an output like any other, so `cache: true` stores it and the function is never called again for that input. Set `context.cache = false` before returning a failure, unless it is certain to stay the same.
 
-Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In a preload run the error you would catch is Envio's own, and `context` stops working after it.
+Never `try/catch` around `context.effect(...)` in a handler: branch on the returned value. In an event's first run the error you would catch is Envio's own, and `context` stops working after it.
 
 ## Migrating an effect without `mode`
 
@@ -120,7 +120,7 @@ Full ref: https://raw.githubusercontent.com/DZakh/sury/refs/tags/v9.3.0/docs/js-
 
 `envio` doesn't ship viem: add `viem` to the project's own `package.json` dependencies before importing it.
 
-Always pass `{ batch: true }` to the transport. The preload pass fires effects for the whole batch concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
+Always pass `{ batch: true }` to the transport. Runs started early call effects for many events concurrently, and batching collapses them into a few JSON-RPC requests instead of one request per read.
 
 ```ts
 import {

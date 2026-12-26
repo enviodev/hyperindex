@@ -1,11 +1,12 @@
-// What every handler run of an indexer shares. The run itself (its item and
-// whether it's a preload) is read from the RunScope it was
-// entered with, so one context object serves every run, concurrent ones and
-// both passes included.
+// What every handler run of an indexer shares. The run itself is read from
+// the RunScope it was entered with, so one context object serves every run,
+// concurrent ones included.
 type params = {
   hostState: HostState.t,
-  loadManager: LoadManager.t,
   config: Config.t,
+  rows: HandlerRows.t,
+  // Some handler reads context.isPreload, as far as its source or a run of it told.
+  mutable readsIsPreload: bool,
   // Refreshed by HandlerRuntime when a batch changes it.
   mutable chains: Internal.chains,
 }
@@ -58,11 +59,11 @@ let isCrossChain = (params: params, effect: Internal.effect) =>
 let deliveryResult: promise<Internal.effectOutput> = Promise.resolve(%raw(`undefined`))
 
 // A delivery is saved with the handler's block and sent once that commits, so
-// the call returns nothing and starts nothing. A preload run's call is the same
-// call its handler run makes again, so only the handler run's is saved.
+// the call returns nothing and starts nothing. Only the run that is stored
+// saves it.
 let callDelivery = (
   params: params,
-  ~run: RunScope.handlerRun,
+  ~run: HandlerRun.run,
   ~caller: option<(Internal.effect, RunScope.effectRun)>,
   effect: Internal.effect,
   input: Internal.effectInput,
@@ -83,52 +84,50 @@ let callDelivery = (
       `The effect "${effect.name}" was created after the indexer started, so its deliveries can't be saved. Create every effect with mode "${EffectOptions.deliveryMode}" at the top level of a handler file.`,
     )
   }
-  if !run.isPreload {
-    let inputJson = input->S.reverseConvertToJsonStringOrThrow(effect.input)
-    effectId->Option.forEach(effectId =>
+  let inputJson = input->S.reverseConvertToJsonStringOrThrow(effect.input)
+  effectId->Option.forEach(effectId =>
+    run->HandlerRun.onStored(() =>
       params.hostState->HostState.queueDelivery({
         effectId,
-        chainId: run->RunScope.handlerChainId,
-        block: run->RunScope.handlerChangeBlock,
-        isRollbackBoundary: switch run.subject {
+        chainId: run.event.chainId,
+        block: run.event.block,
+        isRollbackBoundary: switch run.event.subject {
         | Rollback(_) => true
         | Item(_) => false
         },
         inputJson,
       })
     )
-  }
+  )
   deliveryResult
 }
 
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
 //
-// In a preload run, a failed call aborts its caller: the handler run, whose
-// later `context` accesses then throw, or the effect run, whose output is then
-// discarded. A handler's own run that joined a call its preload run started and
-// that aborted calls again.
+// A failure in an early run, or in the only run an event had so far, is forgiven: another
+// run follows. So its calls make one attempt, and a failure aborts what made the call:
+// later `context` accesses of the run throw, or an effect's output is discarded. The run
+// after it calls again, and retries. What a call fails with then is the event's to keep:
+// the next run is told at once.
 let rec callEffect = (
   params: params,
-  ~run: RunScope.handlerRun,
+  ~run: HandlerRun.run,
   ~caller: option<(Internal.effect, RunScope.effectRun)>,
+  ~onOutput: Internal.effectOutput => unit=_ => (),
   effect: Internal.effect,
   input: Internal.effectInput,
-) =>
+): promise<Internal.effectOutput> =>
   switch effect.mode {
   | DurableDeliveryAfterCommit(_) => params->callDelivery(~run, ~caller, effect, input)
   | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
-    params->callRead(~run, ~caller, effect, input)
+    params->callRead(~run, ~caller, ~onOutput, effect, input)
   }
-and callRead = (
-  params: params,
-  ~run: RunScope.handlerRun,
-  ~caller: option<(Internal.effect, RunScope.effectRun)>,
-  effect: Internal.effect,
-  input: Internal.effectInput,
-) => {
-  let handlerChainId = run->RunScope.handlerChainId
-  let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(handlerChainId)
+and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect, input) => {
+  let {hostState, rows} = params
+  let {event} = run
+  let {chainId, block} = event
+  let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(chainId)
 
   switch (caller, scope) {
   | (Some((callerEffect, _)), Chain(_)) if params->isCrossChain(callerEffect) =>
@@ -140,58 +139,144 @@ and callRead = (
   | _ => ()
   }
 
-  let makeContext = () => {
-    let effectRun: RunScope.effectRun = {caller: run, effectName: effect.name, sawAbort: false}
-    let effectContext = makeEffectContext(
-      ~chainId=switch scope {
-      | Internal.Chain(chainId) => Some(chainId)
-      | Internal.CrossChain => None
+  let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
+  let outputs = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
+  let isInMemory = outputs->InMemoryStore.hasEffectOutput(cacheKey)
+  let used: EffectState.usedOutput = {outputs, cacheKey, isStored: false}
+
+  let rec load = (~isForgiven, ~onLoaded: Internal.effectOutput => unit, ~onFailed: exn => unit) =>
+    LoadLayer.loadEffect(
+      ~effect,
+      ~effectArgs={
+        input,
+        makeContext: () => {
+          let effectRun: RunScope.effectRun = {
+            caller: run,
+            effectName: effect.name,
+            isForgiven,
+            sawAbort: false,
+            usedOutputs: [],
+          }
+          let effectContext = makeEffectContext(
+            ~chainId=switch scope {
+            | Internal.Chain(chainId) => Some(chainId)
+            | Internal.CrossChain => None
+            },
+            ~effectName=effect.name,
+            ~defaultShouldCache=effect.defaultShouldCache,
+            ~callEffect=(child, input) =>
+              params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
+          )
+          effectContext->RunScope.attachEffectRun(effectRun)
+          effectContext
+        },
+        cacheKey,
+        chainId,
+        block,
+        makesOneAttempt: isForgiven,
       },
-      ~effectName=effect.name,
-      ~defaultShouldCache=effect.defaultShouldCache,
-      ~callEffect=(child, input) =>
-        params->callEffect(~run, ~caller=Some((effect, effectRun)), child, input),
+      ~scope,
+      ~hostState,
+      ~canWait=!run.isAtTurn,
+    )->RunWaits.settle(
+      output => {
+        // Nobody awaited it, and its event is stored.
+        if used.isStored {
+          used->InMemoryStore.storeEffectOutput
+        }
+        onLoaded(output)
+      },
+      exn =>
+        // It may have joined the one attempt of another run.
+        !isForgiven && exn->PreloadAbort.is
+          ? load(~isForgiven, ~onLoaded, ~onFailed)
+          : onFailed(exn),
     )
-    effectContext->RunScope.attachEffectRun(effectRun)
-    effectContext
-  }
-  let call = LoadLayer.loadEffect(
-    ~loadManager=params.loadManager,
-    ~effect,
-    ~effectArgs={
-      input,
-      makeContext,
-      cacheKey: input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow,
-      chainId: handlerChainId,
-      block: run->RunScope.handlerChangeBlock,
-      isPreload: run.isPreload,
-    },
-    ~scope,
-    ~hostState=params.hostState,
-    ~shouldGroup=run.isPreload,
-  )
-  if run.isPreload {
-    let aborted = call->Promise.catch(_ => {
-      switch caller {
-      | Some((_, callerRun)) => callerRun.sawAbort = true
-      | None => run.isAborted = true
+
+  switch caller {
+  | Some((_, callerRun)) =>
+    callerRun.usedOutputs->Array.push(used)->ignore
+    if isInMemory {
+      outputs->InMemoryStore.getEffectOutputUnsafe(cacheKey)->Promise.resolve
+    } else {
+      let {isForgiven} = callerRun
+      Promise.make((resolve, reject) =>
+        load(
+          ~isForgiven,
+          ~onLoaded=output => resolve(output),
+          ~onFailed=exn =>
+            if isForgiven {
+              callerRun.sawAbort = true
+              reject(PreloadAbort.error)
+            } else {
+              reject(exn)
+            },
+        )
+      )
+    }
+  | None =>
+    run.usedOutputs = run.usedOutputs->HandlerRun.push(used)
+    let callKey = () => `${effect.name} ${cacheKey}`
+    let known: option<result<unknown, exn>> = if isInMemory {
+      if !run.isAtTurn {
+        outputs->InMemoryStore.keepEffectOutputFor(~chainId, ~block, cacheKey)
       }
-      Promise.reject(PreloadAbort.error)
-    })
-    // The indexer exits on an unhandled rejection, and a handler may start a
-    // call without awaiting it.
-    aborted->Promise.catch(_ => Promise.resolve(%raw(`undefined`)))->ignore
-    aborted
-  } else {
-    call->Promise.catch(exn =>
-      if exn->PreloadAbort.is {
-        params->callEffect(~run, ~caller, effect, input)
-      } else {
-        // `Promise.catch` hands over a JavaScript error wrapped; the handler
-        // must get the effect's own error.
-        Promise.reject(exn->Utils.prettifyExn)
+      let output = outputs->InMemoryStore.getEffectOutputUnsafe(cacheKey)
+      onOutput(output)
+      Some(Ok(output->(Utils.magic: Internal.effectOutput => unknown)))
+    } else {
+      switch event.failedCalls->Null.toOption {
+      | Some(calls) if run.isAtTurn => calls->Map.get(callKey())->Option.map(exn => Error(exn))
+      | _ => None
       }
-    )
+    }
+    let askFor = run =>
+      params
+      ->callEffect(~run, ~caller=None, effect, input)
+      ->(Utils.magic: promise<Internal.effectOutput> => promise<unknown>)
+    switch known {
+    | Some(outcome) if run->RunWaits.getsAnswersAtOnce => run->RunWaits.toPromise(outcome)
+    | Some(outcome) =>
+      rows->RunWaits.toLazy(
+        rows->RunWaits.waitFor(run, ~what=OutputOf({outcome: Some(outcome)}), ~askFor),
+      )
+    | None =>
+      let isForgiven =
+        !(run.isAtTurn && run->HandlerRun.isGoingOn) ||
+        (event.runs === 1 &&
+          switch run.storing {
+          | WhateverItWaitsFor => false
+          | IfItWaitsForNothing | Never => true
+          })
+      let call = wait =>
+        load(
+          ~isForgiven,
+          ~onLoaded=output => {
+            onOutput(output)
+            rows->RunWaits.outputArrived(
+              wait,
+              Ok(output->(Utils.magic: Internal.effectOutput => unknown)),
+            )
+          },
+          ~onFailed=exn => {
+            if isForgiven {
+              rows.listener.effectFailed(run)
+              wait->RunWaits.answerWith(Error(PreloadAbort.error))
+            } else {
+              let calls = switch event.failedCalls->Null.toOption {
+              | Some(calls) => calls
+              | None =>
+                let calls = Map.make()
+                event.failedCalls = calls->Null.make
+                calls
+              }
+              calls->Map.set(callKey(), exn)
+            }
+            rows->RunWaits.outputArrived(wait, Error(exn))
+          },
+        )
+      rows->RunWaits.askOutput(run, ~call, ~askFor)
+    }->(Utils.magic: promise<unknown> => promise<Internal.effectOutput>)
   }
 }
 
@@ -221,68 +306,95 @@ type entityContext = {
 
 let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) => {
   let prop = entityConfig.name
-  // The handler context is always chain-scoped, so a per-chain entity resolves
-  // to the chain the handler runs on and a cross-chain one to the shared
-  // partition.
-  let scopeOf = (run: RunScope.handlerRun) =>
-    entityConfig->InMemoryStore.entityScope(~chainId=run->RunScope.handlerChainId)
+  let {table: schema} = entityConfig
+  let {rows} = params
 
-  let loadById = entityId => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
-    LoadLayer.loadById(
-      ~loadManager=params.loadManager,
-      ~entityConfig,
-      ~scope=run->scopeOf,
-      ~hostState=params.hostState,
-      ~shouldGroup=run.isPreload,
-      ~entityId,
-    )
+  // The handler context is always chain-scoped, so a per-chain entity resolves to the
+  // chain the handler runs on and a cross-chain one to the shared partition. Most runs
+  // are of the chain the one before was.
+  let lastTable = ref(None)
+  let tableOf = ({event: {chainId}}: HandlerRun.run) => {
+    let scope = entityConfig->InMemoryStore.entityScope(~chainId)
+    switch lastTable.contents {
+    | Some((of_, table)) if of_ === chainId => table
+    | _ =>
+      let table = rows->HandlerRows.tableOf(~entityConfig, ~scope)
+      lastTable := Some((chainId, table))
+      table
+    }
   }
 
-  let write = (run, change: Change.t<Internal.entity>) => {
-    let scope = run->scopeOf
-    params.hostState
-    ->InMemoryStore.getInMemTable(~entityConfig, ~scope)
-    ->InMemoryTable.Entity.set(change)
-  }
+  let isNoId = (entityId: EntityId.t) =>
+    entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish
 
-  // An onRollback run only reads, preload included.
-  let writingRunOrThrow = (~op) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
-    switch run.subject {
+  let foundRow = (row: HandlerRun.row) => Ok(row->Null.toOption->(Utils.magic: 'a => unknown))
+  let rec get = (run: HandlerRun.run, entityId, ~answer): promise<unknown> =>
+    if entityId->isNoId {
+      // No row has no id, and storage would only say so.
+      run->RunWaits.toPromise(answer(Null.null))
+    } else {
+      rows->RunWaits.askRow(
+        run,
+        rows->HandlerRows.cellOf(run->tableOf, entityId),
+        ~answer,
+        ~askFor=run => run->get(entityId, ~answer),
+      )
+    }
+
+  // An onRollback run only reads.
+  let throwIfRollback = (run: HandlerRun.run, ~op) =>
+    switch run.event.subject {
     | Rollback(_) =>
       JsError.throwWithMessage(
         `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
       )
-    | Item(item) => (run, item)
+    | Item(_) => ()
     }
+
+  let write = (~op, entityId, row: HandlerRun.row) => {
+    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    run->throwIfRollback(~op)
+    rows->HandlerRows.write(run, rows->HandlerRows.cellOf(run->tableOf, entityId), row)
+  }
+  let set = (entity: Internal.entity) =>
+    write(~op="set", entity.id->EntityId.unsafeOfString, entity->Null.make)
+  let deleteUnsafe = entityId => write(~op="deleteUnsafe", entityId, Null.null)
+
+  let rec getOrCreate = (run: HandlerRun.run, entity: Internal.entity): promise<unknown> => {
+    run->throwIfRollback(~op="getOrCreate")
+    let cell = rows->HandlerRows.cellOf(run->tableOf, entity.id->EntityId.unsafeOfString)
+    if run->HandlerRun.writtenIn(cell) === Some(Null.null) {
+      // The run deleted it.
+      rows->HandlerRows.write(run, cell, entity->Null.make)
+    }
+    rows->RunWaits.askRow(
+      run,
+      cell,
+      ~answer=row =>
+        switch row->Null.toOption {
+        | Some(stored) => Ok(stored->(Utils.magic: Internal.entity => unknown))
+        | None =>
+          rows->RunWaits.create(run, cell, entity)
+          Ok(entity->(Utils.magic: Internal.entity => unknown))
+        },
+      ~askFor=run => run->getOrCreate(entity),
+    )
   }
 
-  // A preload run's writes are no-ops: its run proper makes them.
-  let set = (entity: Internal.entity) => {
-    let (run, item) = writingRunOrThrow(~op="set")
-    if !run.isPreload {
-      run->write(
-        Set({
-          entityId: entity.id->EntityId.unsafeOfString,
-          entity,
-          chainId: item->Internal.getItemChainId,
-          block: Block(item->Internal.getItemBlockNumber),
-        }),
-      )
-    }
-  }
-
-  let deleteUnsafe = entityId => {
-    let (run, item) = writingRunOrThrow(~op="deleteUnsafe")
-    if !run.isPreload {
-      run->write(
-        Delete({
-          entityId,
-          chainId: item->Internal.getItemChainId,
-          block: Block(item->Internal.getItemBlockNumber),
-        }),
-      )
+  let rec getWhereParsed = (run: HandlerRun.run, filter): promise<unknown> =>
+    rows->RunWaits.askRows(run, rows->HandlerRows.answerOf(run->tableOf, filter), ~askFor=run =>
+      run->getWhereParsed(filter)
+    )
+  let getWhere = filter => {
+    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    // Rejecting rather than throwing keeps a bad filter failing only its own
+    // call, even when the caller batches several with Promise.all.
+    switch filter->EntityFilter.parseOrThrow(~entityName=entityConfig.name, ~table=schema) {
+    | exception exn => run->RunWaits.rejection(exn)
+    | filter =>
+      run
+      ->getWhereParsed(filter)
+      ->(Utils.magic: promise<unknown> => promise<array<Internal.entity>>)
     }
   }
 
@@ -297,39 +409,31 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   } else {
     {
-      get: loadById,
-      getWhere: filter => {
-        let run = RunScope.currentHandlerRunOrThrow(~prop)
-        LoadLayer.loadByFilter(
-          ~loadManager=params.loadManager,
-          ~entityConfig,
-          ~scope=run->scopeOf,
-          ~hostState=params.hostState,
-          ~shouldGroup=run.isPreload,
-          ~filter,
-        )
-      },
+      get: entityId =>
+        RunScope.currentHandlerRunOrThrow(~prop)
+        ->get(entityId->EntityId.unsafeOfString, ~answer=foundRow)
+        ->(Utils.magic: promise<unknown> => promise<option<Internal.entity>>),
+      getWhere,
       getOrThrow: (entityId, ~message=?) =>
-        loadById(entityId)->Promise.thenResolve(entity =>
-          switch entity {
-          | Some(entity) => entity
+        RunScope.currentHandlerRunOrThrow(~prop)
+        ->get(entityId->EntityId.unsafeOfString, ~answer=row =>
+          switch row->Null.toOption {
+          | Some(_) => foundRow(row)
           | None =>
-            JsError.throwWithMessage(
-              message->Option.getOr(
-                `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+            Error(
+              Utils.Error.make(
+                message->Option.getOr(
+                  `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+                ),
               ),
             )
           }
-        ),
+        )
+        ->(Utils.magic: promise<unknown> => promise<Internal.entity>),
       getOrCreate: entity =>
-        loadById(entity.id)->Promise.thenResolve(storageEntity =>
-          switch storageEntity {
-          | Some(entity) => entity
-          | None =>
-            set(entity)
-            entity
-          }
-        ),
+        RunScope.currentHandlerRunOrThrow(~prop)
+        ->getOrCreate(entity)
+        ->(Utils.magic: promise<unknown> => promise<Internal.entity>),
       set,
       deleteUnsafe,
     }
@@ -359,38 +463,37 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     )
     ->ignore
 
-  define("log", (run: RunScope.handlerRun) =>
-    (run.isPreload ? Logger.silentContextLog : run->RunScope.handlerLogger->Logger.asContextLog)->(
-      Utils.magic: Envio.logger => unknown
-    )
+  define("log", run =>
+    run
+    ->HandlerRun.handlerLogger
+    ->Logger.asContextLog(~print=RunScope.print)
+    ->(Utils.magic: Envio.logger => unknown)
   )
   // Reads the run when called, so a kept `context.effect` is refused once its
-  // handler resolved, like a kept entity accessor. Recorded here rather than in
-  // `callEffect`, which calls itself again after a preload abort.
+  // handler resolved, like a kept entity accessor. Recorded for the run that is
+  // stored.
   let effect = (effect: Internal.effect, input) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop="effect")
     // Recorded before the call starts: building its cache key can throw.
     // createTestIndexer, the only recorder, never runs onRollback.
-    switch (params.hostState->HostState.effectCallRecorder, run.subject) {
-    | (Some(record), Item(item)) if !run.isPreload =>
+    switch (params.hostState->HostState.effectCallRecorder, run.event.subject) {
+    | (Some(record), Item(item)) =>
       let call: HostState.effectCall = {input: input}
-      record(
-        ~effectName=effect.name,
-        ~chainId=item->Internal.getItemChainId,
-        ~blockNumber=item->Internal.getItemBlockNumber,
-        call,
+      run->HandlerRun.onStored(() =>
+        record(
+          ~effectName=effect.name,
+          ~chainId=item->Internal.getItemChainId,
+          ~blockNumber=item->Internal.getItemBlockNumber,
+          call,
+        )
       )
-      switch effect.mode {
-      // A delivery returns nothing, so its call lists no output.
-      | DurableDeliveryAfterCommit(_) => params->callEffect(~run, ~caller=None, effect, input)
-      | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
-        params
-        ->callEffect(~run, ~caller=None, effect, input)
-        ->Promise.thenResolve(output => {
-          call->HostState.setEffectCallOutput(output)
-          output
-        })
-      }
+      params->callEffect(
+        ~run,
+        ~caller=None,
+        ~onOutput=output => call->HostState.setEffectCallOutput(output),
+        effect,
+        input,
+      )
     | _ => params->callEffect(~run, ~caller=None, effect, input)
     }
   }
@@ -407,10 +510,13 @@ let makeHandlerContext = (params: params): Internal.handlerContext => {
     },
   )
   ->ignore
-  define("isPreload", run => run.isPreload->(Utils.magic: bool => unknown))
+  define("isPreload", run => {
+    params.readsIsPreload = true
+    run->HandlerRun.readIsPreload->(Utils.magic: bool => unknown)
+  })
   define("chain", run =>
     params.chains
-    ->ChainId.Dict.dangerouslyGetNonOption(run->RunScope.handlerChainId)
+    ->ChainId.Dict.dangerouslyGetNonOption(run.event.chainId)
     ->(Utils.magic: option<Internal.chainInfo> => unknown)
   )
   params.config.userEntitiesByName->Utils.Dict.forEachWithKey((entityConfig, name) => {
