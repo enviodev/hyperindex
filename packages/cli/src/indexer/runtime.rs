@@ -360,19 +360,12 @@ impl Indexer {
     }
 
     /// The row by id where memory knows it: undefined where only storage can
-    /// say, null where there is none, its values in field order otherwise. Kept
-    /// until the front got to the event at `wanted_until`.
+    /// say, null where there is none, its values in field order otherwise.
     #[napi(ts_return_type = "undefined | null | unknown[]")]
-    pub fn find_row(
-        &self,
-        entity: u32,
-        chain_id: Option<i64>,
-        id: String,
-        wanted_until: i64,
-    ) -> napi::Result<JsTape> {
+    pub fn find_row(&self, entity: u32, chain_id: Option<i64>, id: String) -> napi::Result<JsTape> {
         let chain_id = chain_id.map(chain_id_from_js).transpose()?;
         self.engine()?
-            .find_row(entity, chain_id, &id, wanted_until.cast_unsigned())
+            .find_row(entity, chain_id, &id)
             .map_err(to_napi)
     }
 

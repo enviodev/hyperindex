@@ -138,9 +138,7 @@ impl QueryUnderWay {
     fn land(&mut self) -> (Landed<oneshot::Sender<()>>, u64) {
         self.has_landed = true;
         let mut state = self.engine.state();
-        let landed = state
-            .row_loader
-            .landed(self.query.number, self.engine.clock.now_ms());
+        let landed = state.row_loader.landed(self.query.number);
         (landed, state.entities.last_batch())
     }
 
@@ -171,14 +169,12 @@ impl Engine {
 
     /// The row by id where memory knows it: undefined where only storage can
     /// say, null where there is none, its values in field order otherwise.
-    /// Kept until the front got to `wanted_until`. Called from JavaScript as its
-    /// handlers run, once per row a batch reads.
+    /// Called from JavaScript as its handlers run, once per row a batch reads.
     pub(crate) fn find_row(
         &self,
         entity_index: u32,
         chain_id: Option<u64>,
         id: &str,
-        wanted_until: u64,
     ) -> Result<JsTape> {
         let (_, shape) = self.entity_of(entity_index)?;
         let table = Table {
@@ -190,13 +186,7 @@ impl Engine {
             tape.undefined();
             return Ok(tape);
         };
-        let found = {
-            let mut state = self.state();
-            if wanted_until > 0 {
-                state.entities.want(table, &key, wanted_until);
-            }
-            state.entities.find_one(table, key)?
-        };
+        let found = self.state().entities.find_one(table, key)?;
         match found {
             Found::Unknown => tape.undefined(),
             Found::Known(None) => tape.null(),
@@ -332,12 +322,10 @@ impl Engine {
             })
             .collect();
         let mut waited: BTreeMap<Key, String> = named.iter().cloned().collect();
-        let FrontRead { waits, query } = self.state().row_loader.read_at_front(
-            table,
-            named,
-            self.clock.now_ms(),
-            tokio::sync::oneshot::channel,
-        );
+        let FrontRead { waits, query } =
+            self.state()
+                .row_loader
+                .read_at_front(table, named, tokio::sync::oneshot::channel);
         if let Some(query) = query.map(|query| QueryUnderWay::new(self, query)) {
             for (key, _) in &query.query.rows[..query.query.for_front] {
                 waited.remove(key);
@@ -716,9 +704,7 @@ impl Engine {
                 } else {
                     runs_ahead
                 };
-                state
-                    .row_loader
-                    .front_reached(front, runs_ahead, engine.clock.now_ms());
+                state.row_loader.front_reached(front, runs_ahead);
                 let events = if has_room {
                     state.row_loader.events_ahead()
                 } else {
@@ -783,9 +769,8 @@ impl Engine {
                     .want(table, missing, position.cast_unsigned(), wanted_until, read);
             (is_owed, state.entities.last_batch())
         };
-        let ready = read.filter(|_| !is_owed);
         let has_known = !held.is_empty() || !absent.is_empty();
-        if ready.is_none() && !has_known {
+        if is_owed && !has_known {
             return;
         }
         let mode = self.commit.stores.schema().chain_id_mode;
@@ -795,7 +780,7 @@ impl Engine {
             .flatten()
             .map(|rows| self.newest_rows(batch, rows, Vec::new(), absent));
         self.host.tell(HostRequest::RowsBrought {
-            reads: ready.into_iter().collect(),
+            reads: if is_owed { Vec::new() } else { vec![read] },
             entity,
             chain_id,
             ids: 0,
@@ -812,7 +797,7 @@ impl Engine {
         loop {
             let (query, template) = {
                 let mut state = self.state();
-                let Some(query) = state.row_loader.next(self.clock.now_ms()) else {
+                let Some(query) = state.row_loader.next() else {
                     return;
                 };
                 let template = state.row_templates.get(&query.table).cloned();

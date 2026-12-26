@@ -511,7 +511,6 @@ let findInRust = (rows: t, cell: cell) => {
     ~entity=entityConfig.index,
     ~chainId=scope->Internal.chainScopeChainId,
     ~id=cell->idTextOrThrow,
-    ~wantedUntil=0.,
   ) {
   | Undefined => None
   | Null => Some(Null.null)

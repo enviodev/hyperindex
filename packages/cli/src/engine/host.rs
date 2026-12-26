@@ -163,8 +163,8 @@ pub enum RunsAhead {
 /// want.
 #[napi(object, object_to_js = false)]
 pub struct WantedRows {
-    /// What to tell once they are in memory. None when no run waits for them.
-    pub read: Option<u32>,
+    /// What to tell once they are in memory.
+    pub read: u32,
     /// The nearest event that wants one, and the last.
     pub position: i64,
     pub wanted_until: i64,

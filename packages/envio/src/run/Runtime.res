@@ -138,8 +138,8 @@ type runsAhead =
 
 // Rows of an entity within one chain scope, by id.
 type wantedRows = {
-  // What to tell once they are there. None when no run waits for them.
-  read?: int,
+  // What to tell once they are there.
+  read: int,
   // Of the nearest event that wants one, and of the last.
   position: float,
   wantedUntil: float,
@@ -329,8 +329,6 @@ external findRow: (
   ~entity: int,
   ~chainId: option<ChainId.t>,
   ~id: string,
-  // The position of the event it is kept for until the front gets there.
-  ~wantedUntil: float,
 ) => Nullable.t<array<unknown>> = "findRow"
 // Reads the rows a batch's handlers missed: the `RowsAnswer` request
 // numbered `read` hands them back.
