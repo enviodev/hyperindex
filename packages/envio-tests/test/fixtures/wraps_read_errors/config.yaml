@@ -7,6 +7,7 @@ contracts:
     events:
       - event: "Seed(uint256 rows)"
       - event: "Swap(uint256 row)"
+      - event: "Reject()"
 chains:
   - id: 1
     rpc:

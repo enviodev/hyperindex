@@ -726,12 +726,7 @@ let resetEntityTables = (state: t) => {
   state.chains->Utils.Dict.forEach(chain => chain.entities = Dict.make())
 }
 
-// Again, though the last batch's end did: a run it set aside may have reached
-// a table since, which keeps changes as that batch did.
-let startBatch = (state: t, ~historyChainIds) => {
-  state->resetEntityTables
-  state.historyChainIds = historyChainIds
-}
+let startBatch = (state: t, ~historyChainIds) => state.historyChainIds = historyChainIds
 
 // Drops what JavaScript holds of the state a rollback took back: the entity
 // tables, effect outputs, and the blocks written past where the rollback left

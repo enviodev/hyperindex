@@ -1,6 +1,6 @@
-// Ends a run of a handler that isn't kept, when something it waits for fails it. One instance is thrown for every abort and
-// recognised by identity, as React does with its SuspenseException, so it is not
-// exported: user code is not meant to test for it. Not frozen: test runners and
+// Ends an early run of a handler when an effect it called failed. One instance is thrown
+// for every abort and recognised by identity, as React does with its SuspenseException, so
+// it is not exported: user code is not meant to test for it. Not frozen: test runners and
 // stack-trace tools assign properties to the errors they handle.
 %%raw(`
 class EnvioPreloadAbort extends Error {

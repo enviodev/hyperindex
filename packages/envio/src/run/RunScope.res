@@ -54,11 +54,9 @@ let contractRegisterLogger = (run: contractRegisterRun) =>
 let effectLogger = (run: effectRun) =>
   run.caller->HandlerRun.handlerLogger->Logger.withFields({"effect": run.effectName})
 
-// Runs user code inside `scope`. The caller awaits it and sets its run's
-// `isResolved` once it settles either way, rather than this wrapping it in another promise per
-// run; code that throws before its first await throws here, so the await must
-// enclose the call. `f` takes its arguments rather than closing over them, so a
-// caller passes a function made once instead of one per run.
+// Runs user code inside `scope`. Code that throws before its first await throws
+// here. `f` takes its arguments rather than closing over them, so a caller passes
+// a function made once instead of one per run.
 let enter = (scope, f: ('a, 'b) => 'r, a: 'a, b: 'b) => storage->runInStorage2(scope, f, a, b)
 
 // Runs what is of no user code, though that may have led to it.
@@ -83,6 +81,8 @@ let currentHandlerRun = () =>
   | _ => None
   }
 
+let maxAbortedAsks = 1_000
+
 // The handler run a `context.${prop}` call belongs to. Work a run started without
 // awaiting it is caught here once its handler has resolved.
 let currentHandlerRunOrThrow = (~prop) =>
@@ -96,7 +96,11 @@ let currentHandlerRunOrThrow = (~prop) =>
       error->ErrorHandling.make(~logger=run->HandlerRun.handlerLogger)->ErrorHandling.log
     )
     throw(error)
-  | Some({status: Stopped(_)}) => throw(PreloadAbort.error)
+  // One that tries again until it works would never let the event loop turn: at some point
+  // it only waits.
+  | Some({isAborted: true} as run) if run.asksWithoutWait < maxAbortedAsks =>
+    run.asksWithoutWait = run.asksWithoutWait + 1
+    throw(PreloadAbort.error)
   | Some(run) => run
   | None => throwOutside(~prop)
   }
@@ -111,10 +115,16 @@ let currentContractRegisterRunOrThrow = (~prop) =>
   | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
 
-// Whether a rejection nobody handled is of a handler run that isn't stored.
-let takesRejection = () =>
+// For a rejection nobody handled. Returns whether it is of a handler run that isn't
+// stored. Of one that is, it ends the indexer: what the handler printed may tell why.
+let absorbRejection = () =>
   switch currentHandlerRun() {
-  | Some(run) => run->HandlerRun.takesRejection
+  | Some(run) =>
+    let isAbsorbed = run->HandlerRun.absorbRejection
+    if !isAbsorbed {
+      run->HandlerRun.printHeldLines
+    }
+    isAbsorbed
   | None => false
   }
 

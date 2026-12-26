@@ -12,8 +12,10 @@ open HandlerRun
 type listener = {
   // All the run waits for is there.
   completed: run => unit,
-  // It never will be for this run.
-  refused: run => unit,
+  // Some of it never will be: storage refused it.
+  refused: (run, waitedFor => bool) => unit,
+  // An effect the run called failed, which only fails this run.
+  effectFailed: run => unit,
   readAtTurnFailed: exn => unit,
   // Something came that there may be more to do with.
   arrived: unit => unit,
@@ -50,6 +52,13 @@ type t = {
   mutable isReadingAnswers: bool,
   mutable cellsAtTurn: array<cell>,
   mutable answersAtTurn: array<filterAnswer>,
+  // Runs left behind get what they wait for, since it showed that others may wait for them.
+  mutable answersRunsLeftBehind: bool,
+  // Events a run left behind still waits for something of, though they are not to be handled
+  // any more.
+  mutable unansweredEvents: array<event>,
+  // The calls of effects such runs, or early ones, are not to make without need.
+  mutable withheldCalls: array<unit => unit>,
 }
 
 // Of a cell or an answer, beside its rows.
@@ -61,7 +70,8 @@ let make = (~hostState): t => {
   tables: Map.make(),
   listener: {
     completed: _ => (),
-    refused: _ => (),
+    refused: (_, _) => (),
+    effectFailed: _ => (),
     readAtTurnFailed: _ => (),
     arrived: () => (),
     burstStarted: _ => (),
@@ -82,6 +92,9 @@ let make = (~hostState): t => {
   isReadingAnswers: false,
   cellsAtTurn: [],
   answersAtTurn: [],
+  answersRunsLeftBehind: false,
+  unansweredEvents: [],
+  withheldCalls: [],
 }
 
 let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
@@ -109,8 +122,7 @@ let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
         ~column=field => field.pgDbFieldName,
       ),
       answers: Map.make(),
-      answersByField: [],
-      otherAnswers: [],
+      answersToUpdate: {byField: [], others: []},
       changedSinceRead: [],
       // Worth asking for until it shows otherwise.
       foundShare: 0.5,
@@ -143,12 +155,6 @@ let findCell = (rows: t, table: table, key) =>
   | None => None
   }
 
-let toRow = (entity: option<Internal.entity>): row =>
-  switch entity {
-  | Some(entity) => entity->Null.make
-  | None => Null.null
-  }
-
 let cellOf = (rows: t, table: table, id: EntityId.t) => {
   let key = table.entityConfig.table.entityIdToKey(id)
   switch rows->findCell(table, key) {
@@ -159,17 +165,7 @@ let cellOf = (rows: t, table: table, id: EntityId.t) => {
       key,
       id,
       idText: None,
-      // Rust doesn't have the running batch's changes.
-      row: switch rows.hostState->InMemoryStore.findInMemTable(
-        ~entityConfig=table.entityConfig,
-        ~scope=table.scope,
-      ) {
-      | Some(changed) =>
-        changed
-        ->InMemoryTable.Entity.latestChange(key)
-        ->Option.map(change => change->InMemoryTable.Entity.mapChangeToEntity->toRow)
-      | None => None
-      },
+      row: None,
       leftInWalk: 0,
       leftRow: Null.null,
       leftBy: Null.null,
@@ -208,8 +204,8 @@ let see = (rows: t, run: run, cell: cell) =>
   } else {
     let seen = rows->rowLeftBefore(run, cell)
     switch seen {
-    | Some(row) => run.reads = run.reads->push({cell, seen: row})
-    | None => ()
+    | Some(row) if run->isGoingOn => run.reads = run.reads->push({cell, seen: row})
+    | _ => ()
     }
     seen
   }
@@ -226,12 +222,28 @@ let write = (rows: t, run: run, cell: cell, row) => {
   | None =>
     run.writes = {list: [{writtenCell: cell, writtenRow: row}], byCell: Null.null}->Null.make
   }
-  cell.isWritten = true
-  switch cell.leftBy->Null.toOption {
-  | Some(by) if by.event.position > run.event.position && rows->isLeftInThisWalk(cell, by) => ()
-  | _ => rows->leaveIn(run, cell, row)
+
+  // One left behind writes for itself alone.
+  if run->isGoingOn || run.status === Done {
+    cell.isWritten = true
+    switch cell.leftBy->Null.toOption {
+    | Some(by) if by.event.position > run.event.position && rows->isLeftInThisWalk(cell, by) => ()
+    | _ => rows->leaveIn(run, cell, row)
+    }
   }
 }
+
+// What the run left is nobody's to see any more. Or the cells would keep it in memory.
+let takeBackWrites = (run: run) =>
+  switch run.writes->Null.toOption {
+  | Some({list}) =>
+    list->Array.forEach(({writtenCell}) =>
+      if writtenCell.leftBy === run->Null.make {
+        writtenCell.leftBy = Null.null
+      }
+    )
+  | None => ()
+  }
 
 // The walk passes the run: what it wrote is what the events after it see.
 let leaveWrites = (rows: t, run: run) =>
@@ -316,22 +328,19 @@ let singleFieldValues = (filter: EntityFilter.t) =>
   | Some(_) | None => None
   }
 
-// Has every row stored from now on compared with the filter.
-let register = (table: table, answer: filterAnswer) =>
+let register = ({byField, others}: answersToUpdate, answer: filterAnswer) =>
   switch answer.filter->singleFieldValues {
-  | None => table.otherAnswers->Array.push(answer)->ignore
+  | None => others->Array.push(answer)->ignore
   | Some((fieldName, values)) =>
-    let {keyOf, byValue} = switch table.answersByField->Array.find(field =>
-      field.fieldName === fieldName
-    ) {
+    let {keyOf, byValue} = switch byField->Array.find(field => field.fieldName === fieldName) {
     | Some(field) => field
     | None =>
       let field = {
         fieldName,
-        keyOf: EntityFilter.makeValueKey(~table=table.entityConfig.table, ~fieldName),
+        keyOf: EntityFilter.makeValueKey(~table=answer.answerTable.entityConfig.table, ~fieldName),
         byValue: Map.make(),
       }
-      table.answersByField->Array.push(field)->ignore
+      byField->Array.push(field)->ignore
       field
     }
     values->Array.forEach(value => {
@@ -361,22 +370,30 @@ let answerOf = (rows: t, table: table, filter) => {
       usedIn: rows.era,
     }
     table.answers->Map.set(key, answer)
-    table->register(answer)
+    // Has every row stored from now on compared with the filter.
+    table.answersToUpdate->register(answer)
     rows.bytes = rows.bytes +. bytesPerAnswer
     answer
   }
 }
 
-let join = (answer: filterAnswer, cell: cell) =>
-  if !(answer.rows->Map.has(cell.key)) {
-    answer.rows->Map.set(cell.key, cell)
+let join = ({rows} as answer: filterAnswer, cell: cell) => {
+  let sizeBefore = rows->Map.size
+  rows->Map.set(cell.key, cell)
+  if rows->Map.size > sizeBefore {
     answer.joined = answer.joined + 1
   }
+}
 
 // The row changes from `before`: the answers it belongs to have it from now on, and no
 // others.
-let updateAnswers = (table: table, cell: cell, ~before: option<row>, row: row) => {
-  table.answersByField->Array.forEach(({fieldName, keyOf, byValue}) => {
+let updateAnswers = (
+  {byField, others}: answersToUpdate,
+  cell: cell,
+  ~before: option<row>,
+  row: row,
+) => {
+  byField->Array.forEach(({fieldName, keyOf, byValue}) => {
     let valueOf = (row: option<row>) =>
       switch row {
       | Some(row) =>
@@ -412,7 +429,7 @@ let updateAnswers = (table: table, cell: cell, ~before: option<row>, row: row) =
     | None => ()
     }
   })
-  table.otherAnswers->Array.forEach(answer =>
+  others->Array.forEach(answer =>
     switch row->Null.toOption {
     | Some(entity) if answer.matches(entity) => answer->join(cell)
     | _ => answer.rows->Map.delete(cell.key)->ignore
@@ -431,7 +448,7 @@ let rowsOf = (rows: t, run: run, answer: filterAnswer, ~written: Null.t<writes>)
   if answer.usedIn !== rows.era {
     rows->keepAnswer(answer)
   }
-  if !run.isAtTurn {
+  if !run.isAtTurn && run->isGoingOn {
     run.answerReads = run.answerReads->push({answer, joinedThen: answer.joined})
   }
   let found = []
@@ -546,7 +563,7 @@ let want = (rows: t, run: run, cell: cell) => {
     run.hasAskedAnew = true
   }
   cell.waiting = cell.waiting->push(run)
-  if run.isAtTurn {
+  if run.isAtTurn && run->isGoingOn {
     rows.cellsAtTurn->Array.push(cell)->ignore
   } else if !cell.isWanted {
     cell.isWanted = true
@@ -571,7 +588,7 @@ let wantAnswer = (rows: t, run: run, answer: filterAnswer) => {
     run.hasAskedAnew = true
   }
   switch answer.state {
-  | NotAsked | Wanted if run.isAtTurn =>
+  | NotAsked | Wanted if run.isAtTurn && run->isGoingOn =>
     answer.state = BeingRead
     rows.answersAtTurn->Array.push(answer)->ignore
   | NotAsked =>
@@ -583,11 +600,20 @@ let wantAnswer = (rows: t, run: run, answer: filterAnswer) => {
 
 // Storage refused what early runs asked for, on rows an event before them may be about to
 // change. Only what the run at its turn asks for is an error: it asks again.
-let refkeepAnswer = (rows: t, answer: filterAnswer) => {
+let refuseAnswer = (rows: t, answer: filterAnswer) => {
   let {waitingRuns} = answer
   answer.waitingRuns = Null.null
   waitingRuns->forEach(run =>
-    run.isAtTurn ? rows->wantAnswer(run, answer) : rows.listener.refused(run)
+    if run.isAtTurn && run->isGoingOn {
+      rows->wantAnswer(run, answer)
+    } else {
+      rows.listener.refused(run, waitedFor =>
+        switch waitedFor {
+        | RowsOf({answer: refused}) => refused === answer
+        | RowOf(_) | OutputOf(_) => false
+        }
+      )
+    }
   )
 }
 
@@ -605,8 +631,11 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
     }
   )
   let filters: Map.t<string, (table, array<EntityFilter.t>)> = Map.make()
+  // By table, the keys of the rows changed since the read started, and the answers it is
+  // for. All others are up to date already, or get what changed once they are read.
   let changedOf: Map.t<table, Utils.Set.t<string>> = Map.make()
-  answers->Array.forEach(({answerTable: table, filter}) => {
+  let answersOf: Map.t<table, answersToUpdate> = Map.make()
+  answers->Array.forEach(({answerTable: table, filter} as answer) => {
     let {entityConfig, scope} = table
     let shape =
       filter->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++
@@ -615,29 +644,33 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
     | Some((_, group)) => group->Array.push(filter)->ignore
     | None => filters->Map.set(shape, (table, [filter]))
     }
-    if !(changedOf->Map.has(table)) {
-      let changed = Utils.Set.make()
-      changedOf->Map.set(table, changed)
-      table.changedSinceRead->Array.push(changed)->ignore
-      hostState
-      ->InMemoryStore.findInMemTable(~entityConfig, ~scope)
-      ->Option.forEach(inMemTable =>
-        inMemTable.latestChangeById->Utils.Map.forEach(
-          (change, key) => {
-            changed->Utils.Set.add(key)->ignore
-            switch change->InMemoryTable.Entity.mapChangeToEntity {
-            | Some(entity) =>
-              table->updateAnswers(
-                rows->cellOf(table, change->Change.getEntityId),
-                ~before=None,
-                entity->Null.make,
-              )
-            | None => ()
-            }
-          },
-        )
-      )
+    switch answersOf->Map.get(table) {
+    | Some(ofTable) => ofTable->register(answer)
+    | None =>
+      let ofTable = {byField: [], others: []}
+      ofTable->register(answer)
+      answersOf->Map.set(table, ofTable)
     }
+  })
+  answersOf->Map.forEachWithKey((ofTable, table) => {
+    let {entityConfig, scope} = table
+    let changed = Utils.Set.make()
+    changedOf->Map.set(table, changed)
+    table.changedSinceRead->Array.push(changed)->ignore
+    hostState
+    ->InMemoryStore.findInMemTable(~entityConfig, ~scope)
+    ->Option.forEach(inMemTable =>
+      inMemTable.latestChangeById->Utils.Map.forEach(
+        (change, key) => {
+          changed->Utils.Set.add(key)->ignore
+          switch change {
+          | Set({entity, entityId}) =>
+            ofTable->updateAnswers(rows->cellOf(table, entityId), ~before=None, entity->Null.make)
+          | Delete(_) => ()
+          }
+        },
+      )
+    )
   })
 
   let readBy = (table: table, filter, ~operation, ~whereSize, takeRow) => {
@@ -697,6 +730,7 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
       ->Iterator.toArray
       ->Array.flatMap(((operation, (table, group))) => {
         let changed = changedOf->Map.get(table)->Option.getUnsafe
+        let ofTable = answersOf->Map.get(table)->Option.getUnsafe
         group
         ->EntityFilter.merge
         ->Array.map(filter =>
@@ -708,7 +742,7 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
               if !(changed->Utils.Set.has(cell.key)) {
                 cell->fillUnknown(row)
                 switch cell.row {
-                | Some(row) => table->updateAnswers(cell, ~before=None, row)
+                | Some(row) => ofTable->updateAnswers(cell, ~before=None, row)
                 | None => ()
                 }
               },
@@ -790,7 +824,7 @@ let rec readWantedAnswers = (rows: t) =>
           switch answered {
           | Ok() => ()
           | Error(_) =>
-            answers->Array.forEach(answer => rows->refkeepAnswer(answer))
+            answers->Array.forEach(answer => rows->refuseAnswer(answer))
             rows->readAtTurn
           }
           rows->readWantedAnswers
@@ -844,11 +878,18 @@ and takeBrought = (rows: t, cells: array<cell>, ~isRefused) => {
       let {waiting} = cell
       cell.waiting = Null.null
       waiting->forEach(run =>
-        if run.isAtTurn {
+        if run.isAtTurn && run->isGoingOn {
           // It asked storage on its own.
           cell.waiting = cell.waiting->push(run)
         } else if isRefused {
-          rows.listener.refused(run)
+          rows.listener.refused(
+            run,
+            waitedFor =>
+              switch waitedFor {
+              | RowOf({cell: refused}) => refused === cell
+              | RowsOf(_) | OutputOf(_) => false
+              },
+          )
         } else {
           rows->want(run, cell)
         }
@@ -908,7 +949,7 @@ let store = (rows: t, {writes, event: {chainId, block}} as run: run) =>
       let {table} = cell
       if table.answers->Map.size > 0 {
         rows->keepCell(cell)
-        table->updateAnswers(cell, ~before=cell.row, row)
+        table.answersToUpdate->updateAnswers(cell, ~before=cell.row, row)
         table.changedSinceRead->Array.forEach(changed => changed->Utils.Set.add(cell.key)->ignore)
       }
       rows->fill(cell, row)
@@ -951,15 +992,14 @@ let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
       cells->Map.forEach(keepUsed)
 
       table.answers = Map.make()
-      table.answersByField = []
-      table.otherAnswers = []
+      table.answersToUpdate = {byField: [], others: []}
       answers->Map.forEachWithKey((answer, key) => {
         if answer.state !== Known {
           rows->keepAnswer(answer)
         }
         if answer.usedIn >= rows.era - 1 {
           table.answers->Map.set(key, answer)
-          table->register(answer)
+          table.answersToUpdate->register(answer)
         } else {
           answer.state = LetGo
           answer.rows->Map.clear
@@ -969,9 +1009,30 @@ let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
   }
 }
 
+// Keeps what a run left behind waits for until its event is stored: who needs it finds out by
+// then, as the next run of the event asks for the same.
+let leaveUnanswered = (rows: t, {run: {event}} as wait: wait) => {
+  event.unanswered = event.unanswered->push(wait)
+  if event.run === Null.null || rows.answersRunsLeftBehind {
+    rows.unansweredEvents->Array.push(event)->ignore
+  }
+}
+
 // A rollback changed rows. Nothing read before it is of any use, and as long as it isn't
-// over, nothing read is.
+// over, nothing read is. What runs left behind still wait for is asked again once needed.
 let startRollback = (rows: t) => {
+  let askAgain = (run: run) => {
+    let {waits} = run
+    run.waits = Null.null
+    run.missing = run.missing - run.missingRows
+    run.missingRows = 0
+    waits->forEach(wait =>
+      switch wait.what {
+      | OutputOf(_) => run.waits = run.waits->push(wait)
+      | RowOf(_) | RowsOf(_) => rows->leaveUnanswered(wait)
+      }
+    )
+  }
   rows.bytes = 0.
   rows.leastBatch = infinity
   rows.era = rows.era + 2
@@ -982,15 +1043,20 @@ let startRollback = (rows: t) => {
   rows.cellsAtTurn = []
   rows.answersAtTurn = []
   rows->forEachTable(table => {
-    table.answers->Map.forEach(answer => answer.state = LetGo)
+    table.cells->Map.forEach(({waiting}) => waiting->forEach(askAgain))
+    table.cellsBefore->Map.forEach(({waiting}) => waiting->forEach(askAgain))
+    table.answers->Map.forEach(answer => {
+      answer.waitingRuns->forEach(askAgain)
+      answer.state = LetGo
+    })
     table.cells = Map.make()
     table.cellsBefore = Map.make()
     table.wanted = []
     table.answers = Map.make()
-    table.answersByField = []
-    table.otherAnswers = []
+    table.answersToUpdate = {byField: [], others: []}
     table.changedSinceRead = []
   })
 }
 
 let afterRollback = (rows: t, ~lastBatch) => rows.leastBatch = lastBatch
+let isRollingBack = (rows: t) => rows.leastBatch === infinity

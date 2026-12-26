@@ -947,3 +947,64 @@ describe("The console state of a held handler", () => {
     )
   })
 })
+
+let refusedReadScenario = Scenario.make(
+  ~configYaml=`
+name: lines-before-a-refused-read
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "${address}"
+`,
+  ~schema=`
+type Price {
+  id: ID!
+  value: BigDecimal! @index
+}
+`,
+  ~handlers=`
+import { indexer, BigDecimal } from "envio";
+
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ context }) => {
+  context.log.info("before the read");
+  // Storage refuses NaN.
+  await context.Price.getWhere({ value: { _eq: new BigDecimal(NaN) } });
+});
+`,
+)
+
+describe("The lines of a handler whose read storage refuses", () => {
+  let refusal = Scenario.captureRefusal()
+  refusedReadScenario->Scenario.it(
+    "are printed, as they may tell why",
+    ~sources=[{chain: 1}],
+    ~onError=refusal.onError,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1)
+      await mock.expectItemsQueries([
+        {
+          reply: Respond({
+            items: [{event: "Token.Transfer", blockNumber: 1, logIndex: 0}],
+            latestFetchedBlockNumber: 1,
+          }),
+        },
+      ])
+      let _ = await refusal.awaitStorageError()
+      t.expect(
+        indexer.allLogsAsJson()
+        ->Array.filter(isHandlerLine)
+        ->Array.map(line => line->Dict.get("msg")),
+      ).toEqual([Some(String("before the read"))])
+    },
+  )
+})

@@ -251,10 +251,13 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
 
   if (random(5) === 0) await pause();
 
+  // Once an effect failed an early run, all that run asks for is an error, which it can't
+  // tell from a failure of what it asks for.
+  let hasFailed = false;
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(22)) {
+      switch (random(25)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -302,6 +305,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
             mix(await context.effect(labelled, "k" + (Math.abs(seen) % 300)));
           } catch (error) {
             mix("refused");
+            hasFailed = true;
           }
           break;
         case 12:
@@ -399,6 +403,47 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           await Promise.race([context.effect(tripled, seen % 50), pause()]);
           see(await context.Row.get(id));
           break;
+        case 22: {
+          // What an effect returned, kept with a fallback in case it fails, which it doesn't.
+          const input = random(2) === 0 ? seen % 50 : Number(index % 50n);
+          if (hasFailed) break;
+          let known = kept["value-" + input];
+          if (known === undefined) {
+            try {
+              known = await context.effect(tripled, input);
+            } catch {
+              known = "failed";
+            }
+            kept["value-" + input] = known;
+          }
+          mix(String(known));
+          break;
+        }
+        case 23: {
+          // The promise of a function that asks, of whichever run came first.
+          const input = random(2) === 0 ? seen % 50 : Number(index % 50n);
+          const load = async () => {
+            const row = await context.Row.get("absent-" + input);
+            return show(row) + (await context.effect(tripled, input));
+          };
+          const falls = random(2) === 0;
+          if (hasFailed) break;
+          mix(await (kept["load-" + input] ??= falls ? load().catch(() => "failed") : load()));
+          break;
+        }
+        case 24: {
+          // One run at a time.
+          const before = kept.lock;
+          let release = () => {};
+          kept.lock = new Promise<void>((resolve) => (release = resolve));
+          await before;
+          try {
+            see(await context.Row.get(id));
+          } finally {
+            release();
+          }
+          break;
+        }
       }
     }
   } else if (kind === "Swap") {

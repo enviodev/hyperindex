@@ -15,7 +15,7 @@ type subject =
 // Null when there is none.
 type row = Null.t<Internal.entity>
 
-// What a run that asked for something it can't have is over until. Its event starts again
+// What an event waits for whose run asked for something it can't have yet. It starts again
 // then, on what the ones before it leave by then.
 type stoppedUntil =
   | UntilAnswersCome
@@ -28,9 +28,9 @@ type stoppedUntil =
 
 type status =
   | Running
-  // It gets no answer to what it asked for, and ends once it asked for all it can without
-  // one.
+  // Its event is to start again, once this run asked for all it can without an answer.
   | Stopping(stoppedUntil)
+  // Left behind, as one that is over or dropped: see `RunWaits`.
   | Stopped(stoppedUntil)
   | Done
   | Failed(exn)
@@ -101,6 +101,13 @@ and answersByField = {
   byValue: Map.t<unknown, array<filterAnswer>>,
 }
 
+// Answers a changed row is compared with.
+and answersToUpdate = {
+  mutable byField: array<answersByField>,
+  // Those of ranges and of several fields, which no single value decides.
+  mutable others: array<filterAnswer>,
+}
+
 // Rows of an entity within one chain scope.
 and table = {
   entityConfig: Internal.entityConfig,
@@ -117,9 +124,7 @@ and table = {
   conditions: array<LoadCondition.t>,
   // By filter.
   mutable answers: Map.t<string, filterAnswer>,
-  mutable answersByField: array<answersByField>,
-  // Those of ranges and of several fields, which no single value decides.
-  mutable otherAnswers: array<filterAnswer>,
+  mutable answersToUpdate: answersToUpdate,
   // For each read of filters under way, the keys of the rows stored since it started and
   // of those Rust didn't have by then: what it brings of them is out of date.
   mutable changedSinceRead: array<Utils.Set.t<string>>,
@@ -146,7 +151,7 @@ and wait = {
   // would have with everything at hand.
   round: int,
   what: waitedFor,
-  // Asks the same for a run that awaits what this one asked for.
+  // Asks the same again, for this run or for another that awaits what it asked for.
   askFor: run => promise<unknown>,
   promise: promise<unknown>,
   resolve: unknown => unit,
@@ -156,8 +161,8 @@ and wait = {
   mutable holdsRun: bool,
   // The run went on without it, so it is answered as it comes.
   mutable isAnsweredAlone: bool,
-  // Who waits for it takes no error: one would be a rejection nobody handles.
-  mutable takesNoError: bool,
+  // Nobody awaits it, as in `promise.then(use)`.
+  mutable isUnawaited: bool,
 }
 
 and waitedFor =
@@ -170,13 +175,17 @@ and run = {
   event: event,
   hostState: HostState.t,
   isAtTurn: bool,
-  // It ends at what isn't at hand. Another goes on once that is there, for its event to have
-  // it all at hand after.
+  // It is left behind at what isn't at hand. Another goes on once that is there, for its event
+  // to have it all at hand after.
   stopsAtMisses: bool,
   mutable status: status,
   // It asked for something that wasn't at hand.
   mutable hasMissed: bool,
   mutable storing: storing,
+  // An effect it called failed: whatever it asks `context` for is an error from then on.
+  mutable isAborted: bool,
+  // How often it asked for rows since it last waited.
+  mutable asksWithoutWait: int,
   // What `context.isPreload` is in it, once read.
   mutable isPreload: option<bool>,
   // It took the place of one that something it read had changed for. Until its burst is over.
@@ -199,8 +208,6 @@ and run = {
   mutable writes: Null.t<writes>,
   // The rows a `getOrCreate` it waited for created.
   mutable created: Null.t<Map.t<cell, row>>,
-  // `context.chain` as it saw it.
-  mutable chains: option<Internal.chains>,
   mutable usedOutputs: Null.t<array<EffectState.usedOutput>>,
   // Its log lines, and what else is to happen once it is stored, in order.
   mutable lines: Null.t<array<unit => unit>>,
@@ -231,6 +238,8 @@ and event = {
   // What effect calls at its turn failed with, by effect and input: a run told so waits
   // for nothing.
   mutable failedCalls: Null.t<Map.t<string, exn>>,
+  // What its runs left behind wait for.
+  mutable unanswered: Null.t<array<wait>>,
   // It has waited at its turn for long: its lines print as they come.
   mutable isStuck: bool,
   // How many of its log lines are printed: its next run makes the same first.
@@ -391,9 +400,9 @@ let onStored = (run: run, apply: unit => unit) =>
   | Running | Done | Failed(_) => run.onStored = run.onStored->push(apply)
   }
 
-// Whether a rejection of a promise nobody handles, which the run made, is none of the
-// indexer's: a run that isn't stored is followed by one that is, and meets it again.
-let takesRejection = (run: run) =>
+// The run made a promise that was rejected, and nobody handles it. Returns whether that is
+// none of the indexer's: the run is not stored then, and the one that is meets it again.
+let absorbRejection = (run: run) =>
   if run.status === Stored || (run.isAtTurn && !(run->isNeverStored)) {
     false
   } else {

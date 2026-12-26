@@ -22,12 +22,9 @@ module Entity = {
     prevEntityChanges: [],
   }
 
-  let latestChange = (inMemTable: t, entityKey) =>
-    inMemTable.latestChangeById->Utils.Map.get(entityKey)
-
   let set = (inMemTable: t, entityKey, change: Change.t<Internal.entity>) => {
     if inMemTable.keepsEveryChange {
-      switch inMemTable->latestChange(entityKey) {
+      switch inMemTable.latestChangeById->Utils.Map.get(entityKey) {
       // A chain's blocks reach the table in order, and a block's handlers run together. So a
       // change of another block is an earlier one, kept for the history its block writes.
       | Some(prev) if !(prev->Change.isSameBlock(change)) =>
@@ -45,10 +42,4 @@ module Entity = {
     )
     changes
   }
-
-  let mapChangeToEntity = (change: Change.t<Internal.entity>) =>
-    switch change {
-    | Set({entity}) => Some(entity)
-    | Delete(_) => None
-    }
 }

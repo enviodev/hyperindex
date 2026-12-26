@@ -36,7 +36,7 @@ let logs = Array.concat(
   ),
 )
 
-type ending = {exitCode: Null.t<int>, errors: array<string>}
+type ending = {exitCode: Null.t<int>, errors: array<string>, handlerLines: array<string>}
 type run = {ended: promise<ending>, interrupt: unit => unit}
 
 // Runs `envio start` over the fixture.
@@ -57,15 +57,19 @@ let start: (
   run.stderr.on("data", (chunk) => (output += chunk));
   // One that hangs has no exit code.
   const deadline = setTimeout(() => run.kill("SIGKILL"), 45_000);
-  const ended = new Promise((resolve) => run.on("close", resolve)).then((exitCode) => (clearTimeout(deadline), {
-    exitCode,
-    errors: output
+  const ended = new Promise((resolve) => run.on("close", resolve)).then((exitCode) => {
+    clearTimeout(deadline);
+    const entries = output
       .split("\n")
       .filter((line) => line.startsWith("{"))
-      .map((line) => JSON.parse(line))
-      .filter((entry) => entry["log.level"] === "error")
-      .map((entry) => entry.message),
-  }));
+      .map((line) => JSON.parse(line));
+    const messages = (isWanted) => entries.filter(isWanted).map((entry) => entry.message);
+    return {
+      exitCode,
+      errors: messages((entry) => entry["log.level"] === "error"),
+      handlerLines: messages((entry) => entry["log.level"] === "uinfo"),
+    };
+  });
   return { ended, interrupt: () => run.kill("SIGINT") };
 }`)
 
@@ -118,13 +122,36 @@ let countSwaps = async (~millisAway) => {
 
 describe("An indexer whose handlers wrap what a read fails with", () => {
   Async.it("handles every event", ~timeout=120_000, async t =>
-    t.expect(await countSwaps(~millisAway=0)).toEqual((false, {exitCode: Null.make(0), errors: []}))
+    t.expect(await countSwaps(~millisAway=0)).toEqual((
+      false,
+      {exitCode: Null.make(0), errors: [], handlerLines: []},
+    ))
   )
 
   Async.it("goes on once the database is back", ~timeout=120_000, async t =>
     t.expect(await countSwaps(~millisAway=1_500)).toEqual((
       true,
-      {exitCode: Null.make(0), errors: []},
+      {exitCode: Null.make(0), errors: [], handlerLines: []},
     ))
   )
+})
+
+describe("An indexer whose handler leaves a rejection nobody handles", () => {
+  Async.it("ends with the lines the handler printed before it", ~timeout=120_000, async t => {
+    let logs: array<ServedEvmChain.log> = [
+      {blockNumber: 1, logIndex: 0, address, topics: [toEventSelector("event Reject()")]},
+    ]
+    let server = await MockRpcServer.makeWithParams(
+      ~port=rpcPort,
+      ~getResult=(~method, ~params) => ServedEvmChain.rpcResult(~logs, ~height=1, ~method, ~params),
+    )
+    let ended = await (await startOn(~pgPort=TestEnv.read().pgPort, ~args=["-r"])).ended
+    await server.closeAsync()
+
+    t.expect(ended).toEqual({
+      exitCode: Null.make(1),
+      errors: ["Unhandled promise rejection"],
+      handlerLines: ["before the rejection"],
+    })
+  })
 })

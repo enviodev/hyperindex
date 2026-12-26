@@ -352,3 +352,342 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
     )
   )
 })
+
+let tokenSchema = `${seenSchema}
+type Token {
+  id: ID!
+  decimals: Int!
+}
+`
+let tokens = 20
+let seedTokens = `
+indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ context }) => {
+  for (let id = 0; id < ${tokens->Int.toString}; id++) context.Token.set({ id: String(id), decimals: id });
+});
+`
+
+// Stores the tokens, and restarts for storage alone to know them.
+let seedAndRestart = async (~indexer: IndexerRunner.t, source: ScriptedSource.t) => {
+  await source->respond(~from=1, ~block=1, [item(~block=1, "Seed")])
+  await indexer->waitForBlock(1)
+  await indexer.getBatchWritePromise()
+  await indexer.restart()
+}
+
+describe("What an early run leaves outside the handler", () => {
+  let price = `
+const price = createEffect(
+  { name: "price", input: S.string, output: S.number, rateLimit: false, cache: false },
+  async ({ input }) => {
+    // Real time: a request takes a while.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return Number(input);
+  }
+);
+const values = new Map<string, number>();
+const promises = new Map<string, Promise<number>>();
+const cached = (key: string, load: () => Promise<number>) => {
+  let promise = promises.get(key);
+  if (promise === undefined) promises.set(key, (promise = load()));
+  return promise;
+};
+let last: Promise<unknown> = Promise.resolve();
+const oneByOne = async (work: () => Promise<number>) => {
+  const before = last;
+  let release = () => {};
+  last = new Promise<void>((resolve) => (release = resolve));
+  await before;
+  try {
+    return await work();
+  } finally {
+    release();
+  }
+};
+`
+  let decimals = `(await context.Token.getOrThrow(id)).decimals`
+  let output = `await context.effect(price, id)`
+  [
+    (
+      "a value with a fallback for a call that fails",
+      `let value = values.get(id);
+  if (value === undefined) {
+    try { value = ${output}; } catch { value = -1; }
+    values.set(id, value);
+  }`,
+    ),
+    (
+      "a promise with a fallback for a row it can't read",
+      `const value = await cached(id, async () => { try { return ${decimals}; } catch { return -1; } });`,
+    ),
+    (
+      "a promise it falls back from",
+      `const value = await cached(id, async () => ${output}).catch(() => -1);`,
+    ),
+    ("the promise of a row's field", `const value = await cached(id, async () => ${decimals});`),
+    ("the promise of an output", `const value = await cached(id, async () => ${output});`),
+    ("a lock", `const value = await oneByOne(async () => ${decimals} + 0 * (${output}));`),
+  ]->Array.forEach(((name, read)) =>
+    makeScenario(
+      ~name="left-outside",
+      ~events=["Seed", "Use"],
+      ~schema=tokenSchema,
+      ~handlers=`${price}${seedTokens}
+indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) => {
+  const id = String(event.params.index % ${tokens->Int.toString}n);
+  ${read}
+  context.Seen.set({ id: event.params.index.toString(), value });
+});
+`,
+    )->Scenario.it(
+      `is right for the runs after it: ${name}`,
+      ~sources,
+      async (~t, ~indexer, ~source) => {
+        let _ = makeControl()
+        let indexer = await seedAndRestart(~indexer, source(1))
+        let events = 100
+        await source(1)->respond(
+          ~from=2,
+          ~block=2,
+          Array.fromInitializer(
+            ~length=events,
+            index => item(~block=2, ~logIndex=index, ~index, "Use"),
+          ),
+        )
+        await indexer->waitForBlock(2)
+
+        t.expect(
+          (await indexer.query("Seen"): array<seen>)->Array.toSorted(
+            (a, b) =>
+              Float.compare(
+                a.id->Float.fromString->Option.getOrThrow,
+                b.id->Float.fromString->Option.getOrThrow,
+              ),
+          ),
+        ).toEqual(
+          Array.fromInitializer(
+            ~length=events,
+            index => {
+              id: index->Int.toString,
+              value: mod(index, tokens),
+            },
+          ),
+        )
+      },
+    )
+  )
+})
+
+describe("A handler that calls an effect until it works", () => {
+  [("always works", false), ("fails the first time", true)]->Array.forEach(((name, failsFirst)) =>
+    makeScenario(
+      ~name="retries",
+      ~events=["Try"],
+      ~schema=seenSchema,
+      ~handlers=`
+let calls = 0;
+const price = createEffect(
+  { name: "price", input: S.string, output: S.number, rateLimit: false, cache: false },
+  async () => {
+    // Real time: a request takes a while.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    if (${failsFirst ? "calls++ === 0" : "false"}) throw new Error("not yet");
+    return 7;
+  }
+);
+let rounds = 0;
+indexer.onEvent({ contract: "Pool", event: "Try" }, async ({ event, context }) => {
+  let value: number | undefined;
+  while (value === undefined) {
+    // The test would hang otherwise, not fail.
+    if (++rounds > 100_000) {
+      note("endless");
+      await waitFor("nothing");
+    }
+    try {
+      value = await context.effect(price, event.params.index.toString());
+    } catch {}
+  }
+  context.Seen.set({ id: event.params.index.toString(), value });
+});
+`,
+    )->Scenario.it(
+      `lets the indexer go on where it ${name}`,
+      ~sources,
+      async (~t, ~indexer, ~source) => {
+        let control = makeControl()
+        await source(1)->respond(
+          ~from=1,
+          ~block=1,
+          Array.fromInitializer(~length=3, index => item(~block=1, ~logIndex=index, ~index, "Try")),
+        )
+        await Scenario.waitUntilAsync(
+          async () =>
+            control.count("endless") > 0 ||
+              (await indexer.queryChains())->Array.every(chain => chain.progressBlock === 1),
+          ~message="the block to be stored",
+        )
+
+        t.expect((control.count("endless"), (await indexer.query("Seen"): array<seen>))).toEqual((
+          0,
+          [{id: "0", value: 7}, {id: "1", value: 7}, {id: "2", value: 7}],
+        ))
+      },
+    )
+  )
+})
+
+type path = {id: string, nodes: string}
+
+describe("An early run that sees rows as they never were together", () => {
+  // Moves a node to the front of a doubly linked list, and walks along the list.
+  makeScenario(
+    ~name="linked-list",
+    ~events=["Seed", "Warm", "Hold", "Move", "MoveLater", "Walk"],
+    ~schema=`${tokenSchema}
+type Node {
+  id: ID!
+  next: String
+  previous: String
+}
+type Path {
+  id: ID!
+  nodes: String!
+}
+`,
+    ~handlers=`
+const names = ["a", "b", "c", "d"];
+indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ context }) => {
+  for (let id = 0; id < 3; id++) context.Token.set({ id: String(id), decimals: id });
+  names.forEach((id, at) => context.Node.set({ id, previous: names[at - 1], next: names[at + 1] }));
+  context.Path.set({ id: "head", nodes: "a" });
+});
+// For the list to be at hand, and the tokens not.
+indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {
+  await context.Path.get("head");
+  for (const name of names) await context.Node.get(name);
+});
+indexer.onEvent({ contract: "Pool", event: "Hold" }, async () => {
+  await waitFor("hold");
+});
+const move = async (id: string, context: any) => {
+  const head = (await context.Path.getOrThrow("head")).nodes;
+  const node = await context.Node.getOrThrow(id);
+  const previous = await context.Node.getOrThrow(node.previous);
+  context.Node.set({ ...previous, next: node.next });
+  if (node.next) context.Node.set({ ...(await context.Node.getOrThrow(node.next)), previous: previous.id });
+  context.Node.set({ ...(await context.Node.getOrThrow(head)), previous: id });
+  context.Node.set({ id, previous: undefined, next: head });
+  context.Path.set({ id: "head", nodes: id });
+};
+indexer.onEvent({ contract: "Pool", event: "MoveLater" }, async ({ context }) => {
+  await context.Token.getOrThrow("1");
+  await move("b", context);
+});
+indexer.onEvent({ contract: "Pool", event: "Move" }, async ({ context }) => {
+  await move("d", context);
+});
+let steps = 0;
+indexer.onEvent({ contract: "Pool", event: "Walk" }, async ({ context }) => {
+  await context.Token.getOrThrow("2");
+  note("walk");
+  let nodes = "";
+  let at: string | undefined = (await context.Path.getOrThrow("head")).nodes;
+  while (at !== undefined) {
+    // The test would hang otherwise, not fail.
+    if (++steps > 1_000_000) {
+      note("endless");
+      await waitFor("nothing");
+    }
+    if (nodes.length < 10) nodes += at;
+    at = (await context.Node.getOrThrow(at)).next;
+  }
+  context.Path.set({ id: "walked", nodes });
+});
+`,
+  )->Scenario.it("lets the indexer go on", ~sources, async (~t, ~indexer, ~source) => {
+    let control = makeControl()
+    let indexer = await seedAndRestart(~indexer, source(1))
+    await source(1)->respond(~from=2, ~block=2, [item(~block=2, "Warm")])
+    await indexer->waitForBlock(2)
+    await source(1)->respond(
+      ~from=3,
+      ~block=3,
+      ["Hold", "MoveLater", "Move", "Walk"]->Array.mapWithIndex(
+        (event, logIndex) => item(~block=3, ~logIndex, event),
+      ),
+    )
+    await Scenario.waitUntil(() => control.count("walk") > 0, ~message="the list to be walked")
+    await indexer.advanceTime(0)
+    control.settle("hold")
+    await Scenario.waitUntilAsync(
+      async () =>
+        control.count("endless") > 0 ||
+          (await indexer.queryChains())->Array.every(chain => chain.progressBlock === 3),
+      ~message="the block to be stored",
+    )
+
+    t.expect((control.count("endless"), (await indexer.query("Path"): array<path>))).toEqual((
+      0,
+      [{id: "head", nodes: "d"}, {id: "walked", nodes: "dbac"}],
+    ))
+  })
+})
+
+describe("Events that each have to wait for the one before", () => {
+  makeScenario(
+    ~name="event-loop",
+    ~events=["Count"],
+    ~schema=seenSchema,
+    ~handlers=`
+let isCounting = false;
+let isOver = false;
+let turns = 0;
+let turnsSeen = 0;
+const turn = () => {
+  turns++;
+  if (!isOver) setImmediate(turn);
+};
+indexer.onEvent({ contract: "Pool", event: "Count" }, async ({ context }) => {
+  const count = await context.Seen.getOrCreate({ id: "count", value: 0 });
+  if (!isCounting) {
+    isCounting = true;
+    waitFor("the end").then(() => (isOver = true));
+    turn();
+  }
+  if (turns !== turnsSeen) {
+    turnsSeen = turns;
+    note("turn");
+  }
+  const until = performance.now() + 0.5;
+  while (performance.now() < until) {}
+  context.Seen.set({ ...count, value: count.value + 1 });
+});
+`,
+  )->Scenario.it(
+    "let the event loop turn",
+    ~sources,
+    // Real time: it is about how long the event loop doesn't turn.
+    ~virtualTime=false,
+    async (~t, ~indexer, ~source) => {
+      let control = makeControl()
+      let events = 2000
+      await source(1)->respond(
+        ~from=1,
+        ~block=1,
+        Array.fromInitializer(
+          ~length=events,
+          index => item(~block=1, ~logIndex=index, ~index, "Count"),
+        ),
+      )
+      await indexer->waitForBlock(1)
+      let turns = control.count("turn")
+      control.settle("the end")
+
+      // A second of handlers.
+      t.expect((
+        turns > 50 ? "often" : `${turns->Int.toString} times`,
+        await indexer.query("Seen"),
+      )).toEqual(("often", [{id: "count", value: events}]))
+    },
+  )
+})

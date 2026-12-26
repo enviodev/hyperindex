@@ -4,7 +4,7 @@ let runWith = async (args, ~logger) => {
   NodeJs.globalProcess->NodeJs.onUnhandledRejection(reason => {
     // A handler that started early may leave a promise that nobody awaits yet. Its event
     // is handled again then, and does the same, if it has to.
-    if !(reason->PreloadAbort.is || RunScope.takesRejection()) {
+    if !(reason->PreloadAbort.is || RunScope.absorbRejection()) {
       logger->Logger.errorWithExn("Unhandled promise rejection", reason)
       NodeJs.process->NodeJs.exitWithCode(Failure)
     }

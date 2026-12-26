@@ -67,9 +67,12 @@ let invoke = (runtime: t, subject: HandlerRun.subject) =>
 
 // `context.chain` as of the batch about to run. Only the realtime flag, shared
 // by every chain, can change, so the chain objects are rebuilt only when it
-// flips, and one a handler kept stays a consistent snapshot.
-let refreshChains = (runtime: t, ~isRealtime) =>
-  if isRealtime !== runtime.isRealtime {
+// flips, and one a handler kept stays a consistent snapshot. Returns whether it did.
+let refreshChains = (runtime: t, ~isRealtime) => {
+  let isChanged = isRealtime !== runtime.isRealtime
+  if isChanged {
     runtime.isRealtime = isRealtime
     runtime.params.chains = runtime.params.hostState->HostState.chains->makeChains(~isRealtime)
   }
+  isChanged
+}

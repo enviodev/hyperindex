@@ -33,3 +33,10 @@ indexer.onEvent({ contract: "Pair", event: "Swap" }, async ({ event, context }) 
   context.Pool.set({ ...pool, swaps: pool.swaps + 1 });
   context.Token.set({ ...token, swaps: token.swaps + 1 });
 });
+
+// Nobody handles its error, which ends the indexer.
+indexer.onEvent({ contract: "Pair", event: "Reject" }, async ({ context }) => {
+  context.log.info("before the rejection");
+  void Promise.reject(new Error("nobody handles this"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+});
