@@ -14,6 +14,8 @@ const { words } = LOOK_LIMITS;
 const LOOKS = [0.5, 0.03, 0.97];
 /** Halls before a sign from which it gets another look, and the seconds of it: a scene begins when somebody comes, and a tray takes a while to come down. */
 const SECOND_LOOK = { from: [1, 0.7, 0.4], seconds: 7 };
+/** Seconds that the view takes to come closer to what somebody points at. */
+const COMES_CLOSER = 3;
 /** Seconds: on a phone the view may turn from GO and STOP to a scene, but not for longer than the first, and has to be back so soon after the scene. */
 const TURNS_AWAY = { longest: 30, back: 1.5, every: 0.5 };
 /** Seconds that a quest may take, that the view takes after it to follow the pointer as far as before, and that somebody has at the end of the line. */
@@ -110,6 +112,19 @@ for (const ride of LOOKED_AT) {
       if (game.hand === "touch" && look !== 0.5) await game.up();
     }
     const isUnread = (sign: Sign) => sign.outside > 0 || sign.covered > words.covered || sign.largest * sign.leans < least;
+    /** Whoever can't read it from where the wagon stands rests the mouse on it, or taps it. */
+    const isReadCloser = async (text: string): Promise<boolean> => {
+      const far = (await signsNow()).find((sign) => sign.text === text && sign.outside === 0);
+      if (!far) return false;
+      if (game.hand === "mouse") await game.move(far.spot);
+      else await game.tap(far.spot);
+      await game.step(COMES_CLOSER);
+      const isRead = (await signsNow()).some((sign) => sign.text === text && !isUnread({ ...sign, leans: 1 }));
+      if (game.hand === "mouse") await game.move({ x: width / 2, y: height * 0.45 });
+      else await game.tap({ x: width / 2, y: height * 0.45 });
+      await game.step(1);
+      return isRead;
+    };
     const isReadLater = async (text: string, hall: number): Promise<boolean> => {
       if (game.hand === "mouse") await game.move({ x: width / 2, y: height * 0.45 });
       for (const before of SECOND_LOOK.from) {
@@ -120,6 +135,7 @@ for (const ride of LOOKED_AT) {
           await game.step(1);
           isRead = (await signsNow()).some((sign) => sign.text === text && !isUnread(sign));
         }
+        isRead ||= await isReadCloser(text);
         await game.page.evaluate(() => window.wholeLooks!.hold(false));
         if (isRead) return true;
       }
@@ -129,24 +145,26 @@ for (const ride of LOOKED_AT) {
       sign.largest * sign.leans < least ? `its largest letters are ${(sign.largest * sign.leans).toFixed(1)} pixels high, and need ${least}` : sign.outside > 0 ? `${Math.round(sign.outside * 100)}% of it is outside of the picture` : `${Math.round(sign.covered * 100)}% of it is behind "${sign.by}"`;
     const hallOf = ({ at }: Sign) => -at[2] / HALL_LENGTH;
     const unread = [...best.values()].filter(({ sign }) => isUnread(sign));
-    for (const { sign, from, look } of unread.filter(({ sign }) => hallOf(sign) < halls)) {
+    for (const { sign, from, look } of unread.filter(({ sign }) => hallOf(sign) < halls - 1)) {
       if (await isReadLater(sign.text, hallOf(sign))) continue;
       game.log(`unread: ${JSON.stringify({ ...sign, from, look })}`);
       if (game.hand === "mouse") await game.move({ x: width * look, y: height * 0.45 });
       await goToHall(game, from);
       await game.found(`Nobody can read "${sign.text.slice(0, 80)}" in hall ${Math.floor(hallOf(sign))}, ${sign.at[0] < 0 ? "left" : "right"}: where it is seen best, ${(hallOf(sign) - from).toFixed(1)} halls before it, ${whyUnread(sign)}.`, sign.spot);
     }
-    // What is behind the end of the line is seen once the wagon stands there. After that there may be no ride any more, so it comes last.
-    const atEnd = new Map(unread.filter(({ sign }) => hallOf(sign) >= halls).map(({ sign }) => [sign.text, sign]));
+    // What is at the end of the line and behind it is seen once somebody has driven there. After that there may be no ride any more, so it comes last.
+    const atEnd = new Map(unread.filter(({ sign }) => hallOf(sign) >= halls - 1).map(({ sign }) => [sign.text, sign]));
     if (atEnd.size === 0) return;
     if (game.hand === "mouse") await game.move({ x: width / 2, y: height * 0.45 });
     await goToHall(game, halls - 1);
+    const driver = new Player(game);
     for (let second = 0; second < STANDS.end && atEnd.size > 0 && (await game.state()).place === "ride"; second++) {
       for (const sign of await signsNow()) {
         const before = atEnd.get(sign.text);
         if (before && !isUnread(sign)) atEnd.delete(sign.text);
         else if (before && howWell(sign, least) > howWell(before, least)) atEnd.set(sign.text, sign);
       }
+      await driver.goAlong(await game.state());
       await game.step(1);
     }
     for (const sign of atEnd.values()) await game.found(`Nobody can read "${sign.text.slice(0, 80)}" at the end of the line: where it is seen best ${whyUnread(sign)}.`, sign.spot);
