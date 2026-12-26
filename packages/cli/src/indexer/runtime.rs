@@ -386,9 +386,9 @@ impl Indexer {
         Ok(())
     }
 
-    /// Hands over what a slice of runs ahead of the front wants in memory, where
-    /// `findRow` finds it once a `RowsBrought` request names its read. The front is
-    /// at the event at `front`. `LookAhead` tells when to run ahead further, or less
+    /// Hands over what the runs ahead of the front want in memory, where `findRow`
+    /// finds it once a `RowsBrought` request names its read. The last event stored is
+    /// the one at `front`. `LookAhead` tells when to run ahead further, or less
     /// far.
     #[napi]
     pub fn look_ahead(

@@ -121,6 +121,10 @@ type readTime = {startedMs: float, seconds: float}
 
 type refusal = {message: string, reason: string}
 
+// What `RunLoop` calls the event at its turn is the front to Rust, and early runs are runs
+// ahead of it. JavaScript says where the front is by the position of the last event stored,
+// the one before it.
+//
 // Whether more events run ahead of the front, and why not.
 type runsAhead =
   | GoOn
@@ -331,8 +335,8 @@ external findRow: (
 // Reads the rows a batch's handlers missed: the `RowsAnswer` request
 // numbered `read` hands them back.
 @send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
-// Hands over what a slice of runs ahead of the front wants in memory, where
-// `findRow` finds it once a `RowsBrought` request names its read.
+// Hands over what the runs ahead want in memory, where `findRow` finds it once a
+// `RowsBrought` request names its read.
 @send
 external lookAhead: (t, ~front: float, ~runsAhead: runsAhead, array<wantedRows>) => unit =
   "lookAhead"

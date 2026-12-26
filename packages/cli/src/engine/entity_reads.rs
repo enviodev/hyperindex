@@ -693,8 +693,8 @@ impl Engine {
         }));
     }
 
-    /// JavaScript is done with a slice of runs ahead of the front, which is at the
-    /// event at `front`: they want these rows in memory.
+    /// Runs ahead of the front want these rows in memory. The last event stored is the
+    /// one at `front`.
     ///
     /// JavaScript hears once the rows of a named read are there. Nobody has to have
     /// them: what storage refuses is left to the run at the front that asks for it.

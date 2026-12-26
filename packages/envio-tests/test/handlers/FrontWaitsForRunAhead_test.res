@@ -1,8 +1,8 @@
 open Vitest
 
-// A handler that reads context.isPreload is waited for in the run in which that is
-// true, also when memory has no room for what more events need: what that run
-// reads is brought all the same.
+// At its event's turn, a handler that reads context.isPreload is waited for in the early
+// run in which that is true, also when memory has no room for what more events need: what
+// that run reads is brought all the same.
 let events = 200
 // More than memory keeps once they are saved.
 let rows = 300
@@ -18,7 +18,7 @@ contracts:
     events:
       - event: Seed(uint256 rows)
       - event: Swap(uint256 row)
-      - event: SwapAfterFront(uint256 row)
+      - event: SwapInTurn(uint256 row)
 chains:
   - id: 1
     rpc:
@@ -64,12 +64,12 @@ indexer.onEvent({ contract: "Registry", event: "Swap" }, async ({ event, context
   context.Swap.set({ id: String(event.params.row), symbol: token.symbol });
 });
 
-// A slice runs 64 events ahead. The last of the first one asks for its row after a
-// second slice found no room, and the front passed whatever took it.
+// The early run of the last event that reads asks for its row only once the event before
+// is handled, and memory has long no room.
 const lastRead = 64n;
 let passOthers = () => {};
 const frontPassedOthers = new Promise<void>((resolve) => (passOthers = resolve));
-indexer.onEvent({ contract: "Registry", event: "SwapAfterFront" }, async ({ event, context }) => {
+indexer.onEvent({ contract: "Registry", event: "SwapInTurn" }, async ({ event, context }) => {
   const { row } = event.params;
   if (context.isPreload) {
     if (row === lastRead) await frontPassedOthers;
@@ -89,10 +89,10 @@ let item = (~event, ~block, ~logIndex=0, ~param, ~value): ScriptedSource.itemMoc
 
 type swap = {id: string, symbol: string}
 
-describe("The front", () => {
+describe("An event at its turn", () => {
   [
-    ("a run ahead", "Swap"),
-    ("a run ahead that asks again once the front is there", "SwapAfterFront"),
+    ("its early run", "Swap"),
+    ("its early run, which asks only then,", "SwapInTurn"),
   ]->Array.forEach(((run, event)) =>
     scenario->Scenario.it(
       `gets the rows ${run} waits for when memory has no room for more`,
@@ -102,36 +102,22 @@ describe("The front", () => {
       async (~t, ~indexer, ~source) => {
         let source = source(1)
         source.resolveGetHeightOrThrow(100)
-        let respond = async (~fromBlock, ~others=[], items) => {
-          await source.expectItemsQueries(
-            Array.concat(
-              [
-                (
-                  {
-                    fromBlock,
-                    reply: Respond({items, latestFetchedBlockNumber: fromBlock + 3}),
-                  }: ScriptedSource.expectedItemsQuery
-                ),
-              ],
-              others,
-            ),
-          )
+        let respond = async (~indexer: IndexerRunner.t, ~fromBlock, items) => {
+          await source.expectItemsQueries([
+            {fromBlock, reply: Respond({items, latestFetchedBlockNumber: fromBlock + 3})},
+          ])
           await indexer.getBatchWritePromise()
         }
         let seed = (~block, ~rows) => [item(~event="Seed", ~block, ~param="rows", ~value=rows)]
-        await respond(~fromBlock=1, seed(~block=1, ~rows))
-        // Each batch lets go of the saved rows of one entity.
-        await respond(~fromBlock=5, seed(~block=5, ~rows=0))
-        let others: array<ScriptedSource.expectedItemsQuery> = [
-          {partitionId: "0", reply: LeavePending},
-        ]
-        await respond(~fromBlock=9, ~others, seed(~block=9, ~rows=0))
+        await respond(~indexer, ~fromBlock=1, seed(~block=1, ~rows))
+        // For storage alone to have the rows.
+        let indexer = await indexer.restart()
         await respond(
-          ~fromBlock=13,
-          ~others,
+          ~indexer,
+          ~fromBlock=5,
           Array.fromInitializer(
             ~length=events,
-            index => item(~event, ~block=13, ~logIndex=index, ~param="row", ~value=index),
+            index => item(~event, ~block=5, ~logIndex=index, ~param="row", ~value=index),
           ),
         )
 

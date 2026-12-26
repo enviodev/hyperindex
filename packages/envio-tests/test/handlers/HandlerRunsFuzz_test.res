@@ -254,7 +254,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
       const id = ids[random(ids.length)]!;
-      switch (random(20)) {
+      switch (random(22)) {
         case 0:
         case 1: {
           const row = await context.Row.get(id);
@@ -388,6 +388,17 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           see(await (kept[absent] ??= context.Row.get(absent)));
           break;
         }
+        case 20:
+          // Reads back what it wrote before a wait of its own.
+          context.Row.set(newRow(id));
+          await pause();
+          see(await context.Row.get(id));
+          break;
+        case 21:
+          // Goes on without the effect where that takes longer.
+          await Promise.race([context.effect(tripled, seen % 50), pause()]);
+          see(await context.Row.get(id));
+          break;
       }
     }
   } else if (kind === "Swap") {

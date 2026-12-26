@@ -1,8 +1,7 @@
 open Vitest
 
-// A run ahead of the front that waits for a slow effect may go on once its event is
-// handled, and the batch after it too. What it reads then is nothing to the events
-// being handled.
+// An early run that waits for a slow effect may go on once its event is handled, and the
+// batch after it too. What it reads then is nothing to the events being handled.
 let positions = 5
 
 let scenario = Scenario.make(
@@ -46,6 +45,7 @@ type Seen {
   ~handlers=`
 import { indexer, createEffect, S } from "envio";
 
+let isLanding = false;
 let landHeld = () => {};
 let noteAsked = () => {};
 const heldIsAsked = new Promise<void>((resolve) => (noteAsked = resolve));
@@ -67,14 +67,21 @@ indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ event, context }) 
   }
 });
 
+let hasOutlivedBatch = false;
+
+// Misses two rows first: only a later early run waits for what isn't at hand.
 indexer.onEvent({ contract: "Pool", event: "Price" }, async ({ event, context }) => {
   const { token, pool } = event.params;
-  if ((await context.Token.get(token)) === undefined) await context.effect(getPrice, token);
+  await context.Token.get("before " + token);
+  if ((await context.Token.get(token)) === undefined) {
+    await context.effect(getPrice, token);
+    hasOutlivedBatch = isLanding;
+  }
   const positions = await context.Position.getWhere({ pool: { _eq: pool } });
   context.Seen.set({ id: "priced " + token, positions: positions.length });
 });
 
-// Creates the token once the event after it, which runs ahead, found none.
+// Creates the token once an early run of the event after it found none.
 indexer.onEvent({ contract: "Pool", event: "Create" }, async ({ event, context }) => {
   await heldIsAsked;
   context.Token.set({ id: event.params.token, price: 1 });
@@ -83,10 +90,12 @@ indexer.onEvent({ contract: "Pool", event: "Create" }, async ({ event, context }
 // Lets that run go on, to the read this one makes too, and asks while it is under way.
 indexer.onEvent({ contract: "Pool", event: "Land" }, async ({ event, context }) => {
   if (context.isPreload) return;
+  isLanding = true;
   landHeld();
   for (let turn = 0; turn < 5; turn++) await new Promise<void>((resolve) => setImmediate(resolve));
   const positions = await context.Position.getWhere({ pool: { _eq: event.params.pool } });
   context.Seen.set({ id: "landed", positions: positions.length });
+  context.Seen.set({ id: "outlived", positions: hasOutlivedBatch ? 1 : 0 });
 });
 `,
 )
@@ -102,7 +111,7 @@ let item = (~event, ~block, ~logIndex=0, params): ScriptedSource.itemMock => {
 
 type seen = {id: string, positions: int}
 
-describe("A run ahead of the front that outlives its batch", () => {
+describe("An early run that outlives its batch", () => {
   scenario->Scenario.it(
     "leaves the rows a later batch filters alone",
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
@@ -121,33 +130,21 @@ describe("A run ahead of the front that outlives its batch", () => {
         await indexer.getBatchWritePromise()
       }
       await batch(~block=1, [item(~event="Seed", ~block=1, [("pool", "hot")])])
-      // Enough for the runs ahead to know they needn't go past the filter.
       await batch(
         ~block=2,
-        Array.fromInitializer(~length=200, index =>
-          item(
-            ~event="Price",
-            ~block=2,
-            ~logIndex=index,
-            [("token", `t${index->Int.toString}`), ("pool", `p${index->Int.toString}`)],
-          )
-        ),
-      )
-      await batch(
-        ~block=3,
         [
-          item(~event="Create", ~block=3, [("token", "held")]),
-          item(~event="Price", ~block=3, ~logIndex=1, [("token", "held"), ("pool", "hot")]),
+          item(~event="Create", ~block=2, [("token", "held")]),
+          item(~event="Price", ~block=2, ~logIndex=1, [("token", "held"), ("pool", "hot")]),
         ],
       )
-      await batch(~block=4, [item(~event="Land", ~block=4, [("pool", "hot")])])
+      await batch(~block=3, [item(~event="Land", ~block=3, [("pool", "hot")])])
 
       let seen: array<seen> = await indexer.query("Seen")
-      t.expect(
-        seen
-        ->Array.filter(({id}) => id === "landed" || id === "priced held")
-        ->Array.toSorted((a, b) => String.compare(a.id, b.id)),
-      ).toEqual([{id: "landed", positions}, {id: "priced held", positions}])
+      t.expect(seen->Array.toSorted((a, b) => String.compare(a.id, b.id))).toEqual([
+        {id: "landed", positions},
+        {id: "outlived", positions: 1},
+        {id: "priced held", positions},
+      ])
     },
   )
 })
