@@ -168,6 +168,12 @@ and run = {
   mutable isCallWithheld: bool,
   // All it waited for is there.
   mutable isReady: bool,
+  // It was, but what it read may yet change in too many ways to start again.
+  mutable isHeldBack: bool,
+  // It took the place of one that something it read had changed for. Until its go is over.
+  mutable isRerun: bool,
+  // It asked for something nobody had.
+  mutable hasAskedAnew: bool,
   // What it waits for that isn't there yet, and how much of it is rows.
   mutable missing: int,
   mutable missingRows: int,
@@ -230,6 +236,9 @@ and handler = {
   mutable eventsSinceMiss: int,
   // Of the early runs whose event had its turn, the share that was stored lately.
   mutable storedShare: float,
+  // For how many seconds more early runs may start again because something they read
+  // changed, without finding anything out.
+  mutable rerunSeconds: float,
 }
 
 // Most lists of a run stay empty, and there are many runs.

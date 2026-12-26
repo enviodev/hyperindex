@@ -36,6 +36,8 @@ type t = {
   mutable era: int,
   // Counts rollbacks: what was asked before one is of no use after.
   mutable epoch: int,
+  // How long it lately took to bring rows early runs wanted.
+  mutable bringSeconds: float,
   // Rows read as of an earlier batch than this may be older than what a cell let go of
   // held.
   mutable leastBatch: float,
@@ -70,6 +72,7 @@ let make = (~hostState): t => {
   hasCalledEffects: false,
   era: 2,
   epoch: 0,
+  bringSeconds: 0.005,
   leastBatch: 0.,
   bytes: 0.,
   // 16 MB unless told otherwise.
@@ -228,17 +231,18 @@ let leave = (rows: t, run: run) =>
   | None => ()
   }
 
-// The walk passes a run that isn't over: it may yet change what it read.
-let noteUnsettled = (rows: t, run: run) =>
+// The walk passes a run that isn't over: it may yet change what it read, for as many
+// runs as `by`.
+let noteUnsettled = (rows: t, run: run, ~by=1) =>
   switch run.status {
   | Running | StoppedAtMiss =>
     run.reads->forEach(({cell}) =>
-      if cell.isWritten && run->writtenIn(cell) === None {
+      if cell.isWritten && (by > 1 || run->writtenIn(cell) === None) {
         if cell.mayChangeWalk !== rows.walk {
           cell.mayChangeWalk = rows.walk
           cell.mayChange = 0
         }
-        cell.mayChange = cell.mayChange + 1
+        cell.mayChange = cell.mayChange + by
       }
     )
   | Done | Failed(_) | Stored | Dropped => ()
@@ -493,6 +497,9 @@ let isWorthFinding = (run: run, {table}: cell) => {
 
 // Has the row brought for the run, which waits for it.
 let want = (rows: t, run: run, cell: cell) => {
+  if !cell.isWanted && cell.waiting === Null.null {
+    run.hasAskedAnew = true
+  }
   cell.waiting = cell.waiting->push(run)
   if run.isAtTurn {
     rows.cellsAtTurn->Array.push(cell)->ignore
@@ -515,6 +522,9 @@ let want = (rows: t, run: run, cell: cell) => {
 
 let wantAnswer = (rows: t, run: run, answer: answer) => {
   answer.waitingRuns = answer.waitingRuns->push(run)
+  if answer.state === NotAsked {
+    run.hasAskedAnew = true
+  }
   switch answer.state {
   | NotAsked | Wanted if run.isAtTurn =>
     answer.state = BeingRead
@@ -751,6 +761,8 @@ let rec handOver = (rows: t, ~runsAhead) => {
   let {hostState, wantedIn, epoch, front} = rows
   rows.wantedIn = []
   rows->readWantedAnswers
+  let clock = hostState->HostState.clock
+  let askedAt = clock->Clock.readTimeRef
   let wanted = wantedIn->Array.map((
     {entityConfig, scope, wanted, first, last, conditions} as table,
   ): Runtime.wantedRows => {
@@ -758,6 +770,8 @@ let rec handOver = (rows: t, ~runsAhead) => {
     {
       read: hostState->HostState.nextBringing((~isRefused) =>
         if epoch === rows.epoch && !(hostState->HostState.isStopped) {
+          rows.bringSeconds =
+            rows.bringSeconds +. (clock->Clock.secondsSince(askedAt) -. rows.bringSeconds) *. 0.1
           rows->takeBrought(wanted, ~isRefused)
         }
       ),

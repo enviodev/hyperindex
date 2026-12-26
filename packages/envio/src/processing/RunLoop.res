@@ -87,6 +87,15 @@ let eventsPassedPerStep = 512
 // A walk takes as long as the events it passes. While there is something else to do, one
 // of so many has to be ready to start again.
 let startedPerReadyEvent = 8
+// Early runs start again where something they read changed. Off, the walk only goes on
+// with those that had to wait.
+let startsStaleRunsAgain = true
+// A run that did so and asked for a row nobody had earns its handler this share of the
+// time a row takes.
+let earnedShare = 0.25
+// It doesn't where so many runs before it may still change what it read: it would only
+// guess.
+let runsToGuessPast = 16
 
 let stuckLabel = "handler that is stuck"
 
@@ -124,6 +133,7 @@ let handlerOf = (loop: t, subject) => {
       },
       eventsSinceMiss: 0,
       storedShare: 0.5,
+      rerunSeconds: 0.,
     }
     loop.handlers->Map.set(key, handler)
     handler
@@ -302,6 +312,12 @@ let findNext = (loop: t) => {
 
 let next = (loop: t) => loop->isReportingRollback ? NoneLeft : loop->findNext
 
+let mayStartAgain = (loop: t, handler) =>
+  startsStaleRunsAgain && handler.rerunSeconds > 0. && !loop.runtime.params.readsIsPreload
+
+let mayStartAnyAgain = (loop: t) =>
+  loop.handlers->Map.values->Iterator.toArray->Array.some(handler => loop->mayStartAgain(handler))
+
 let startWalk = (loop: t) => {
   let passed = []
   let pass = (events, ~from, ~to) =>
@@ -426,6 +442,15 @@ and awaitGo = (loop: t, run) => {
 // The run asked for all it can without an answer.
 and endGo = (loop: t, run: run) => {
   run.isGoWatched = false
+  if run.isRerun {
+    let {handler} = run.event
+    run.isRerun = false
+    if run.hasAskedAnew {
+      handler.rerunSeconds = loop.rows.bringSeconds *. earnedShare
+    } else if !run.isAtTurn {
+      handler.rerunSeconds = handler.rerunSeconds -. loop->clock->Clock.secondsSince(run.startedAt)
+    }
+  }
   if run.status === Running {
     if run.isStopping {
       if run.isCallWithheld {
@@ -497,7 +522,7 @@ and end = (loop: t, run: run, status) => {
   }
 }
 
-and start = (loop: t, event: event, ~isAtTurn) => {
+and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false) => {
   let {runtime} = loop
   let {params} = runtime
   event.runs = event.runs + 1
@@ -527,6 +552,9 @@ and start = (loop: t, event: event, ~isAtTurn) => {
     startsAgainAtTurn: false,
     isCallWithheld: false,
     isReady: false,
+    isHeldBack: false,
+    isRerun,
+    hasAskedAnew: false,
     missing: 0,
     missingRows: 0,
     waits: Null.null,
@@ -566,9 +594,9 @@ and start = (loop: t, event: event, ~isAtTurn) => {
   loop->awaitGo(run)
 }
 
-and startAgain = (loop: t, event, ~isAtTurn) => {
+and startAgain = (loop: t, event, ~isAtTurn, ~isRerun=false) => {
   loop->drop(event)
-  loop->start(event, ~isAtTurn)
+  loop->start(event, ~isAtTurn, ~isRerun)
 }
 
 and goOnWith = (loop: t, run) => {
@@ -623,7 +651,11 @@ and goOnOnceReady = (loop: t, run: run) =>
   }
 
 and startAtTurn = (loop: t, event) => {
-  loop->startAgain(event, ~isAtTurn=true)
+  let isRerun = switch event.run->Null.toOption {
+  | Some({isAtTurn: false} as run) => !(loop.rows->HandlerRows.isUnchanged(run, ~at=AtTurn))
+  | _ => false
+  }
+  loop->startAgain(event, ~isAtTurn=true, ~isRerun)
   RunGoesOn
 }
 
@@ -693,8 +725,26 @@ and walkOn = (loop: t, walk) => {
         run.isCallWithheld &&
         !(rows->HandlerRows.isUnsettled(run, ~by=1)) &&
         rows->HandlerRows.isUnchanged(run, ~at=InWalk)
-      if isAllowedToCall || (run.isReady && run.status === StoppedAtMiss) {
+      let isToStartAgain = run.isReady && run.status === StoppedAtMiss
+      let isStale =
+        !run.isAtTurn &&
+        loop->mayStartAgain(event.handler) &&
+        !(rows->HandlerRows.isUnchanged(run, ~at=InWalk))
+      if isAllowedToCall {
         loop->startAgain(event, ~isAtTurn=false)
+        progress := RunGoesOn
+      } else if isStale && rows->HandlerRows.isUnsettled(run, ~by=runsToGuessPast) {
+        if isToStartAgain {
+          run.isReady = false
+          run.isHeldBack = true
+        }
+        rows->HandlerRows.noteUnsettled(run, ~by=runsToGuessPast)
+        rows->HandlerRows.leave(run)
+      } else if isStale || isToStartAgain || run.isHeldBack {
+        if isStale {
+          event.earlyRuns = 0
+        }
+        loop->startAgain(event, ~isAtTurn=false, ~isRerun=isStale && !isToStartAgain)
         progress := RunGoesOn
       } else {
         loop->pass(run)
@@ -709,7 +759,7 @@ and walkOn = (loop: t, walk) => {
 
 // The events after it see what it wrote.
 and pass = (loop: t, run) => {
-  if loop.rows.hasCalledEffects {
+  if loop.rows.hasCalledEffects || loop->mayStartAgain(run.event.handler) {
     loop.rows->HandlerRows.noteUnsettled(run)
   }
   loop.rows->HandlerRows.leave(run)
@@ -792,7 +842,8 @@ and runEarly = (loop: t) =>
       loop->start(event, ~isAtTurn=false)
       true
     | TooFar | NoneLeft
-      if loop.readyToStart > 0 || (loop.hasChangedSinceWalk && loop.withheldCalls > 0) =>
+      if loop.readyToStart > 0 ||
+        (loop.hasChangedSinceWalk && (loop.withheldCalls > 0 || loop->mayStartAnyAgain)) =>
       loop->startWalk
       false
     | (TooFar | NoneLeft) as next =>
