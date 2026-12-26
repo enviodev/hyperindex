@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { ChapterId } from "../../shared/chapters.ts";
+import { Closer, type Frame, frameOf, smallestAt } from "../engine/closer.ts";
 import { type Chapter, specFor } from "../../shared/chapters.ts";
 import type { IndexerRun, LiveAccess, Research } from "../data/backend.ts";
 import type { CardId } from "../collapse/cards.ts";
@@ -80,6 +81,8 @@ const BLANKET_HANGS_AT = 1.32;
 /** Radians that the head can be turned: to the right, further where the blanket hangs, and to the left. */
 /** From here on, of 1, somebody wants to see more, even with the pointer on something large. */
 const AT_THE_EDGE = 0.9;
+/** What only says something when it is pressed, so that the same press can come closer to it. */
+const READS_WITH: ReadonlySet<string> = new Set(["shelf", "board", "poster", "coats", "clock", "plug"]);
 const TURNS = { right: -1.55, toBlanket: -2.35, left: 1.75 };
 /** The lamp's light, borrowed for the blanket, from where it hangs. */
 const LIGHT_ON_BLANKET = { from: new THREE.Vector3(0.75, 0.95, 2.1), color: new THREE.Color("#fff3e4"), intensity: 21 };
@@ -650,7 +653,8 @@ export class Cabin implements Place {
     doorway.add(furniture.bolt);
     touch("door", furniture.door.group, 0.62, true);
 
-    set(growthChart(new Set(state.pages)), HALF - 0.008, 1.34, 0.86, -Math.PI / 2);
+    const chart = growthChart(new Set(state.pages));
+    set(chart, HALF - 0.008, 1.34, 0.86, -Math.PI / 2);
 
     set(furniture.coats, HALF, 1.72, -0.98, -Math.PI / 2);
     touch("coats", furniture.coats, 0.36);
@@ -704,6 +708,17 @@ export class Cabin implements Place {
       this.notes.push(note);
       // Whoever presses there while the telephone rings means the telephone.
       if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, get enabled() { return !isReadingList(); }, onPress: () => this.read(note) });
+    }
+
+    // ---- What one comes closer to ----
+    const reads = (id: string, object: THREE.Object3D) => {
+      object.updateWorldMatrix(true, true);
+      this.worthReading.push({ id, box: new THREE.Box3().setFromObject(object) });
+    };
+    if (state.mood !== "dark") {
+      for (const [i, { mesh }] of this.notes.entries()) reads(`note ${i}`, mesh);
+      for (const [id, { spot }] of furniture.shelf.places) reads(`evidence ${id}`, spot);
+      for (const [id, object] of [["shelf", furniture.shelf.group], ["poster", poster], ["board", writing], ["sockets", furniture.sockets.group], ["chart", chart], ["postcard", this.postcards.group], ["calendar", calendar.group], ["clock", furniture.clock]] as const) reads(id, object);
     }
 
     // ---- The light ----
@@ -1138,7 +1153,11 @@ export class Cabin implements Place {
     // A press is for what was drawn there, and the head turns after a new finger.
     const isPress = input.justPressed("press");
     if (isPress) this.point();
-    this.hands.choose();
+    // The first press only sits back again.
+    const sitsBack = this.closer.isPinned && (isPress || input.justPressed("pause") || input.justPressed("skip"));
+    if (sitsBack) this.closer.unpin();
+    const pressedOn = sitsBack ? null : this.hands.choose();
+    const toRead = isPress && !sitsBack && (!pressedOn || READS_WITH.has(pressedOn.id)) ? smallestAt(this.framesToRead, input.finger) : null;
     this.toyHands.choose();
     this.moveCamera(dt);
     if (!isPress) this.point();
@@ -1194,8 +1213,10 @@ export class Cabin implements Place {
         audio.scrape();
         furniture.book.turn(input.finger.x < -0.1 ? -1 : 1, isTall(gfx.camera));
       }
-    } else if (this.lean < 0.4) {
+    } else if (sitsBack) pointer = "default";
+    else if (this.lean < 0.4) {
       this.hands.update(dt);
+      if (toRead) this.closer.pinTo(toRead.id);
       this.tug();
       this.waitForThem(dt);
       if (this.hands.hovered) pointer = "pointer";
@@ -1398,15 +1419,36 @@ export class Cabin implements Place {
   private reach = 0;
   private widened = 0;
   private nearing = 0;
+  private readonly closer = new Closer();
+  /** What hangs in the room to be read, and doesn't come to the hand by itself. */
+  private readonly worthReading: { id: string; box: THREE.Box3 }[] = [];
+  /** Something is held up, or happens, that has the picture to itself. */
+  private get isTakenUp(): boolean {
+    return Boolean(this.seated || this.reading || this.cardOpen || this.machine?.isHeld || this.blanket?.isOpen || this.falling || this.furniture.book.isOpen || this.phoneBook?.isOpen || this.forgottenToys?.isBusy);
+  }
+  /** Those in the picture. A note comes closer as well, before anybody lifts it off the wall. */
+  private get framesToRead(): Frame[] {
+    const { camera } = this.services.gfx;
+    return this.worthReading.flatMap(({ id, box }) => frameOf(id, box, camera) ?? []);
+  }
+  private comeCloser(dt: number): void {
+    const { input, gfx } = this.services;
+    const frames = this.framesToRead;
+    this.closer.update(dt, {
+      pointer: input.finger, aspect: gfx.camera.aspect, under: smallestAt(frames, input.finger), find: (id) => frames.find((frame) => frame.id === id) ?? null, isCut: gfx.reducedMotion,
+      isFree: !this.isTakenUp && !this.fallen && !this.comingOut && !this.dark?.isReading && !this.hands.held && !input.byTouch && !input.held.has("press"),
+    });
+  }
   private moveCamera(dt: number): void {
     const { input, gfx } = this.services;
     const { camera } = gfx;
     // Looking towards an edge turns the head that way.
     const { pointedWas } = this;
+    this.comeCloser(dt);
     if (Math.hypot(input.finger.x - pointedWas.x, input.finger.y - pointedWas.y) > STIRRED) pointedWas.x = pointedWas.y = Infinity;
     // Not while it is only still lying where it last pressed on something.
     const push = pointedWas.x === Infinity ? Math.sign(input.finger.x) * Math.max(0, Math.abs(input.finger.x) - 0.5) * 2 : 0;
-    const turning = this.seated || this.reading || this.cardOpen || this.machine?.isHeld || this.blanket?.isOpen || this.falling || this.furniture.book.isOpen || this.phoneBook?.isOpen || this.forgottenToys?.isBusy || (this.hands.hovered && !this.hands.held && Math.abs(input.finger.x) < AT_THE_EDGE) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
+    const turning = this.isTakenUp || this.closer.isPinned || ((this.hands.hovered || this.closer.isClose) && !this.hands.held && Math.abs(input.finger.x) < AT_THE_EDGE) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
     this.turn = clamp(this.turn - turning * dt * 1.4, this.turnsRight, TURNS.left);
     // What is held up goes along with the head. A small thing is easier to hit when it keeps still, and the lamp over the table would be in the way.
     const sway = this.machine?.isHeld ? 0.1 : 1;
@@ -1450,6 +1492,7 @@ export class Cabin implements Place {
     this.packedAway?.leadEyes(camera, position, quaternion, dt);
     camera.position.copy(position);
     camera.quaternion.copy(quaternion);
+    this.closer.apply(camera);
     camera.updateMatrixWorld();
   }
 

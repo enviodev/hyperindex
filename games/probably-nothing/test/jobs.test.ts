@@ -308,12 +308,15 @@ test("a finger that only drags is the lamp's: it never grabs, leans in or slows 
         look();
       }
     }
-    return { ...seen, moved: seen.moved > 0.1, over: [bench.hands.leaningTo, rounded(toy.position)] };
+    const stays = bench.hands.leaningTo !== null;
+    // The next tap sits back again, wherever it is.
+    finger(bench, new THREE.Vector3(0, 2.4, -3), { pixels: 0, seconds: 0.1 }, look);
+    return { ...seen, moved: seen.moved > 0.1, stays, over: [bench.hands.leaningTo, rounded(toy.position)] };
   };
   const over = [null, [1.2, 1.2, -3]];
   expect({ drag: played({ pixels: 200, seconds: 0.6 }), tap: played({ pixels: 3, seconds: 0.1 }) }).toEqual({
-    drag: { held: false, leant: false, slowed: false, moved: false, over },
-    tap: { held: false, leant: true, slowed: true, moved: true, over },
+    drag: { held: false, leant: false, slowed: false, moved: false, stays: false, over },
+    tap: { held: false, leant: true, slowed: true, moved: true, stays: true, over },
   });
 });
 

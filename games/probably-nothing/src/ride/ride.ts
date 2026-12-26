@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { CardId } from "../collapse/cards.ts";
+import { Closer } from "../engine/closer.ts";
 import { FORKS } from "../collapse/forks.ts";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
@@ -71,7 +72,7 @@ import { YearCounter } from "./year-counter.ts";
 const REACH = 23;
 const DWELL_SECONDS = 0.2;
 /** Degrees from top to bottom of what is seen. Upright screens would lose the walls. `atWork` is while the wagon stands for a job. */
-const VIEW = { wide: 62, atWork: 56, upright: 78, fast: 72, leaningIn: 34, leaningOut: 44 };
+const VIEW = { wide: 62, atWork: 56, upright: 78, fast: 72, leaningIn: { most: 34, least: 14, room: 1.35 }, leaningOut: 44 };
 /**
  * While the wagon stands for a job, and for some metres after it, since a tray hangs there until the wagon is
  * under it. The torch would burn a hole in what is that close, and the hall's lamp only shines at a share of
@@ -251,6 +252,9 @@ export class Ride implements Place {
   /** The settings, on the cart's own set. */
   private readonly console: Console;
   private lean = 0;
+  private readonly closer = new Closer();
+  private fov = VIEW.wide;
+  private wasLeaning = false;
   /** Set pieces and jobs hold the cart back with these: each is a share of its speed, and 0 stops it. */
   readonly brakes = new Map<string, number>();
   readonly hands: Hands;
@@ -793,6 +797,7 @@ export class Ride implements Place {
   private go(byKey = false): void {
     if (this.arrived) return this.onLever?.();
     if (this.isStuck) return;
+    this.hands.sitBack();
     if (this.dressingUp?.isBefore) this.dressingUp.goOn();
     else if (this.isHolding) return;
     if (this.isStanding) {
@@ -903,7 +908,13 @@ export class Ride implements Place {
     const to = point.clone().sub(this.camera.position);
     this.look.yaw = Math.atan2(-to.x, -to.z);
     this.look.pitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
-    this.camera.fov = this.isNarrow ? VIEW.upright : VIEW.wide;
+    this.fov = this.isNarrow ? VIEW.upright : VIEW.wide;
+  }
+  /** So narrow a view that what somebody leans in to fills the picture. */
+  private viewOf({ at, radius }: Readable): number {
+    const { most, least, room } = VIEW.leaningIn;
+    const { camera } = this;
+    return clamp(THREE.MathUtils.radToDeg(2 * Math.atan((radius * room) / Math.min(1, camera.aspect) / at.distanceTo(camera.position))), least, most);
   }
   private moveCamera(dt: number): void {
     const { input, gfx } = this.services;
@@ -923,15 +934,18 @@ export class Ride implements Place {
       pitch = Math.atan2(to.y, Math.hypot(to.x, to.z)) + pitch * 0.12;
     }
     // A finger comes down out of nowhere, and what it is on mustn't jump from under it.
-    const rate = leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
+    const isCut = gfx.reducedMotion && this.wasLeaning !== (leaningTo !== null);
+    this.wasLeaning = leaningTo !== null;
+    const rate = isCut ? 1000 : leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
     this.look.yaw = approach(this.look.yaw, yaw, rate, dt);
     this.look.pitch = approach(this.look.pitch, pitch, rate, dt);
     const { eye, body } = this.cart;
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + this.z);
     camera.rotation.set(this.look.pitch + body.rotation.x * still, this.look.yaw, body.rotation.z * still, "YXZ");
     const ordinary = this.isNarrow ? VIEW.upright : this.isStanding ? VIEW.atWork : VIEW.wide;
-    const wanted = leaningTo ? (leaningTo.isOutside ? VIEW.leaningOut : VIEW.leaningIn) : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
-    camera.fov = approach(camera.fov, wanted, 4, dt);
+    const wanted = leaningTo ? (leaningTo.isOutside ? VIEW.leaningOut : this.viewOf(leaningTo)) : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
+    this.fov = isCut ? wanted : approach(this.fov, wanted, 4, dt);
+    camera.fov = this.fov;
     this.lean = approach(this.lean, this.isPaused ? 1 : 0, 5, dt);
     if (this.lean > 0.002) {
       camera.fov += (40 - camera.fov) * this.lean;
@@ -940,6 +954,11 @@ export class Ride implements Place {
       camera.quaternion.slerp(before.quaternion, this.lean);
     }
     camera.aspect = gfx.camera.aspect;
+    this.closer.update(dt, {
+      pointer: input.finger, aspect: camera.aspect, under: this.hands.frameUnderPointer, find: () => null, isCut: gfx.reducedMotion,
+      isFree: this.isStanding && !leaningTo && !this.hands.held && !this.isPaused && !input.byTouch && !input.held.has("press"),
+    });
+    this.closer.apply(camera);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
   }

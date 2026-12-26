@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import type { Frame } from "../engine/closer.ts";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Input } from "../engine/input.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
@@ -119,7 +120,8 @@ const TAP = { seconds: 0.35, pixels: 12 };
 const TUG = 6;
 /** Seconds that a thing has been in the hand before a socket may take it out of there. */
 const SNAPS_AFTER = 0.2;
-const LEAN_SECONDS = 2.5;
+/** A mouse that has gone this far, in halves of the picture, looks at something else. */
+const LOOKS_AWAY = 0.5;
 const DIP = 0.014;
 const DIP_SECONDS = 0.14;
 const WIGGLE_SECONDS = 0.9;
@@ -238,8 +240,8 @@ export class Hands {
   isWorking = false;
   /** What can be leant in to, from here. */
   readables: () => Iterable<Readable> = () => [];
-  /** What the driver leans in to, and for how much longer. */
-  private lean: { to: Readable; left: number } | null = null;
+  /** What the driver leans in to, until the next press, and where the pointer was. */
+  private lean: { to: Readable; x: number; y: number } | null = null;
   /** A finger that may turn out to be a tap. It holds nothing until then: a drag is the lamp's. */
   private touch: { on: Carry | (Held & PressGrip) | Readable; x: number; y: number; seconds: number } | null = null;
   private slowFor = 0;
@@ -394,11 +396,12 @@ export class Hands {
 
   /**
    * Whoever presses means what they see there, in the last picture that was drawn. Call it first of all: the head turns after
-   * a new finger, the wagon rolls on, and on a slow phone that is further than a finger is wide.
+   * a new finger, the wagon rolls on, and on a slow phone that is further than a finger is wide. Returns what it is.
    */
-  choose(): void {
+  choose(): Grip | null {
     const grip = this.input.justPressed("press") ? this.pick() : null;
     this.chosen = this.input.justPressed("press") ? { grip, readable: this.pickReadable(grip) } : null;
+    return grip;
   }
   /** Call it once the camera and the wagon are where they will be drawn. */
   update(dt: number): void {
@@ -419,9 +422,8 @@ export class Hands {
     }
     this.waitForTap(dt, isDown);
     if (this.lean) {
-      this.lean.left -= dt;
-      const isHeldOn = isDown && !input.byTouch;
-      if (this.isPast(this.lean.to.at) || (this.lean.left <= 0 && !isHeldOn)) this.lean = null;
+      const { to, x, y } = this.lean;
+      if (this.isPast(to.at) || (!input.byTouch && Math.hypot(input.finger.x - x, input.finger.y - y) > LOOKS_AWAY)) this.lean = null;
     }
     const reachedFor = this.held ?? this.claimed;
     this.slowFor = reachedFor && !reachedFor.owner ? 1 : Math.max(0, this.slowFor - dt);
@@ -452,11 +454,13 @@ export class Hands {
   /** The button goes down, on a thing or on something to read, whichever is nearer. */
   private pressOn({ grip, readable }: { grip: Grip | null; readable: Readable | null }): void {
     const { finger, byTouch } = this.input;
+    const { lean } = this;
     this.lean = null;
+    if (lean && !grip) return;
     if (byTouch && (readable || grip?.owner === "nobody" || (grip?.verb === "press" && grip.needsTap))) {
       const on = readable ?? grip;
       this.touch = on && ("at" in on || on.verb !== "pull") ? { on, ...finger, seconds: 0 } : null;
-    } else if (readable) this.lean = { to: readable, left: LEAN_SECONDS };
+    } else if (readable) this.lean = { to: readable, ...finger };
     else this.claimed = grip;
   }
   /** A finger that lets go where it came down has tapped something. */
@@ -469,7 +473,7 @@ export class Hands {
     if (isDown && !isDrag) return;
     this.touch = null;
     if (isDrag) return;
-    if ("at" in touch.on) this.lean = { to: touch.on, left: LEAN_SECONDS };
+    if ("at" in touch.on) this.lean = { to: touch.on, ...input.finger };
     else if (touch.on.verb === "carry") this.tap(touch.on);
     else if (this.states.has(touch.on) && touch.on.enabled) this.press(touch.on);
   }
@@ -501,6 +505,19 @@ export class Hands {
     if (depth < 0.2) return null;
     point.project(camera);
     return { pixels: Math.hypot(((point.x - input.finger.x) * width) / 2, ((point.y - input.finger.y) * height) / 2), metre: (camera.projectionMatrix.elements[5]! * height) / 2 / depth, distance };
+  }
+  /** Where that is which a pointer rests on to read it, and could come closer to. */
+  get frameUnderPointer(): Frame | null {
+    const readable = this.readableUnderPointer;
+    const there = readable && !readable.isOutside && this.onScreen(readable.at);
+    if (!there) return null;
+    const { width, height } = this.input.size;
+    const [across, up] = [(readable.radius * there.metre * 2) / width, (readable.radius * there.metre * 2) / height];
+    return { id: readable.id, left: seen.x - across, right: seen.x + across, bottom: seen.y - up, top: seen.y + up };
+  }
+  /** The driver sits back again. */
+  sitBack(): void {
+    this.lean = null;
   }
   private pickReadable(grip: Grip | null): Readable | null {
     // The wagon stands before all there is to read.
