@@ -51,16 +51,23 @@ let start: (
     heldReads.clear();
     for (const replies of released) for (const reply of replies) reply();
   }, 5);
-  // The statements a chunk of the client's prepares and runs: 'P' (Parse) carries a
-  // name and its text, 'B' (Bind) a portal's name and the statement's.
-  const eachStatement = (chunk, onPrepared, onRun) => {
-    for (let at = 0; at + 5 <= chunk.length; at += 1 + chunk.readInt32BE(at + 1)) {
-      const kind = String.fromCharCode(chunk[at]);
-      if (kind !== "P" && kind !== "B") continue;
-      const [first, second] = chunk.toString("latin1", at + 5, at + 1 + chunk.readInt32BE(at + 1)).split("\0");
-      if (kind === "P") onPrepared(first, second);
-      else onRun(second);
+  // The statements the client's messages prepare and run: 'P' (Parse) carries a name and
+  // its text, 'B' (Bind) a portal's name and the statement's. Returns the bytes of a
+  // message whose end is still to come.
+  const eachStatement = (bytes, onPrepared, onRun) => {
+    let at = 0;
+    while (at + 5 <= bytes.length) {
+      const end = at + 1 + bytes.readInt32BE(at + 1);
+      if (end > bytes.length) break;
+      const kind = String.fromCharCode(bytes[at]);
+      if (kind === "P" || kind === "B") {
+        const [first, second] = bytes.toString("latin1", at + 5, end).split("\0");
+        if (kind === "P") onPrepared(first, second);
+        else onRun(second);
+      }
+      at = end;
     }
+    return bytes.subarray(at);
   };
   // A simple-query COMMIT as the wire carries it: 'Q', length, text, NUL.
   const commitMessage = Buffer.concat([Buffer.from("Q"), Buffer.from([0, 0, 0, 11]), Buffer.from("COMMIT\0")]);
@@ -87,6 +94,7 @@ let start: (
     let replies = Promise.resolve();
     const statements = new Map();
     let hasStarted = false;
+    let unfinished = Buffer.alloc(0);
     upstream.on("data", (chunk) => {
       const held = heldReads.get(client);
       if (held) {
@@ -120,8 +128,8 @@ let start: (
       }
       // The first message has no kind.
       if (hasStarted) {
-        eachStatement(
-          chunk,
+        unfinished = eachStatement(
+          Buffer.concat([unfinished, chunk]),
           (name, text) => statements.set(name, text),
           (name) => {
             const text = statements.get(name);
