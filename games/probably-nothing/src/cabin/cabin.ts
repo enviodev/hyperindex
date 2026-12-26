@@ -54,7 +54,7 @@ import { TodaysCorner } from "./todays-corner.ts";
 import { ForgottenToys } from "./forgotten-toys.ts";
 import { roomSurprises } from "./room-surprises.ts";
 import type { WoodenIndexer } from "./wooden-indexer.ts";
-import { biscuitTin, ceiling, coats, desk, doorBolt, doorFrame, doorPanel, type DoorWords, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, shell, SOCK_DRAWER_AT, socketBoard, telephone, toyChest, windowFrame } from "./furniture.ts";
+import { biscuitTin, ceiling, coats, desk, doorBolt, doorFrame, doorPanel, type DoorWords, EVIDENCE_PLACE, KEEPSAKES, keepsakeShelf, lining, miningRig, pieceBlock, plateClock, rug, shell, SOCK_DRAWER_AT, socketBoard, telephone, toyChest, windowFrame } from "./furniture.ts";
 
 type RoomThing = "terminal" | "toy" | "today" | "days" | "phone" | "door" | "stove" | "coats" | "tin" | "board" | "window" | "wire" | "clock" | "poster" | "lamp" | "plug" | "shelf";
 /** Never, if a name is in both: one of the two would answer to a press on the other, and the story would wait for ever. */
@@ -81,6 +81,8 @@ const BLANKET_HANGS_AT = 1.32;
 /** Radians that the head can be turned: to the right, further where the blanket hangs, and to the left. */
 /** From here on, of 1, somebody wants to see more, even with the pointer on something large. */
 const AT_THE_EDGE = 0.9;
+/** Seconds that a press may last to be a tap, and how far it may go, in halves of the picture. */
+const TAP = { seconds: 0.35, moves: 0.06 };
 /** What only says something when it is pressed, so that the same press can come closer to it. */
 const READS_WITH: ReadonlySet<string> = new Set(["shelf", "board", "poster", "coats", "clock", "plug"]);
 const TURNS = { right: -1.55, toBlanket: -2.35, left: 1.75 };
@@ -717,7 +719,11 @@ export class Cabin implements Place {
     };
     if (state.mood !== "dark") {
       for (const [i, { mesh }] of this.notes.entries()) reads(`note ${i}`, mesh);
-      for (const [id, { spot }] of furniture.shelf.places) reads(`evidence ${id}`, spot);
+      for (const [id, { spot }] of furniture.shelf.places) {
+        reads(`evidence ${id}`, spot);
+        // All of its place, and not only what stands there.
+        this.worthReading.at(-1)!.box.max.y += Math.max(0, EVIDENCE_PLACE - this.worthReading.at(-1)!.box.getSize(new THREE.Vector3()).y);
+      }
       for (const [id, object] of [["shelf", furniture.shelf.group], ["poster", poster], ["board", writing], ["sockets", furniture.sockets.group], ["chart", chart], ["postcard", this.postcards.group], ["calendar", calendar.group], ["clock", furniture.clock]] as const) reads(id, object);
     }
 
@@ -1157,7 +1163,7 @@ export class Cabin implements Place {
     const sitsBack = this.closer.isPinned && (isPress || input.justPressed("pause") || input.justPressed("skip"));
     if (sitsBack) this.closer.unpin();
     const pressedOn = sitsBack ? null : this.hands.choose();
-    const toRead = isPress && !sitsBack && (!pressedOn || READS_WITH.has(pressedOn.id)) ? smallestAt(this.framesToRead, input.finger) : null;
+    if (isPress) this.tapOn = !sitsBack && (!pressedOn || READS_WITH.has(pressedOn.id)) ? { id: smallestAt(this.framesToRead, input.finger)?.id, at: this.time, ...input.finger } : null;
     this.toyHands.choose();
     this.moveCamera(dt);
     if (!isPress) this.point();
@@ -1216,7 +1222,8 @@ export class Cabin implements Place {
     } else if (sitsBack) pointer = "default";
     else if (this.lean < 0.4) {
       this.hands.update(dt);
-      if (toRead) this.closer.pinTo(toRead.id);
+      const { tapOn } = this;
+      if (tapOn?.id && input.justReleased("press") && this.time - tapOn.at < TAP.seconds && Math.hypot(input.finger.x - tapOn.x, input.finger.y - tapOn.y) < TAP.moves) this.closer.pinTo(tapOn.id);
       this.tug();
       this.waitForThem(dt);
       if (this.hands.hovered) pointer = "pointer";
@@ -1420,6 +1427,8 @@ export class Cabin implements Place {
   private widened = 0;
   private nearing = 0;
   private readonly closer = new Closer();
+  /** What a press came down on. One that is held turns the head, and only a tap comes closer. */
+  private tapOn: { id: unknown; at: number; x: number; y: number } | null = null;
   /** What hangs in the room to be read, and doesn't come to the hand by itself. */
   private readonly worthReading: { id: string; box: THREE.Box3 }[] = [];
   /** Something is held up, or happens, that has the picture to itself. */

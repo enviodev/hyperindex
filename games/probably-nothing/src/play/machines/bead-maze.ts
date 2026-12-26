@@ -15,15 +15,6 @@ const FRONT_DOORS = [PAINT.navy, PAINT.teal, PAINT.red, PAINT.blue, PAINT.green]
 const FACES = ["#e9b985", "#c99464", "#f2d3a8", "#b98260", "#e9b985"] as const;
 const houseX = (door: number) => HOUSE.first + door * HOUSE.apart;
 
-type Mark = readonly [shape: "round" | "square" | "star" | "triangle", color: string];
-/** Who lives where. The last two begin and end alike, and only the middle says which is which. */
-const NAMES: readonly (readonly [Mark, Mark, Mark])[] = [
-  [["star", PAINT.pink], ["round", PAINT.teal], ["square", PAINT.orange]],
-  [["triangle", PAINT.blue], ["square", PAINT.red], ["round", PAINT.yellow]],
-  [["square", PAINT.green], ["triangle", PAINT.orange], ["star", PAINT.blue]],
-  [["round", PAINT.red], ["star", PAINT.yellow], ["triangle", PAINT.green]],
-  [["round", PAINT.red], ["square", PAINT.blue], ["triangle", PAINT.green]],
-];
 /** The door that the letters are for, at the end of the wire. */
 const THEIRS = DOORS - 1;
 
@@ -265,20 +256,8 @@ export class BeadMaze extends Machine {
 }
 const INSIDE = new THREE.Vector3(houseX(THEIRS), 0.16, HOUSE.front - 0.07);
 
-/** Three marks in a row, with their middle at a place. */
-function addName(bench: Workbench, marks: readonly Mark[], size: number, y: number, z: number, x = 0): void {
-  for (const [i, [shape, color]] of marks.entries()) {
-    const r = size / 2;
-    const corners = { round: 28, square: 4, star: 10, triangle: 3 }[shape];
-    const outline = new THREE.Shape();
-    for (let corner = 0; corner < corners; corner++) {
-      const angle = Math.PI / 2 + ((corner + (shape === "square" ? 0.5 : 0)) / corners) * Math.PI * 2;
-      const out = shape === "star" && corner % 2 ? r * 0.48 : r * (shape === "square" || shape === "star" ? 1.15 : 1);
-      outline[corner ? "lineTo" : "moveTo"](Math.cos(angle) * out, Math.sin(angle) * out);
-    }
-    bench.add("matt", put(cutOut(outline.closePath() as THREE.Shape, 0.008, 0.001), x + (i - 1) * size * 1.18, y, z), color);
-  }
-}
+/** A round plate that faces the front. */
+const turnedFlat = (radius: number) => lathed(radius, radius, 0.008, 24, 0.002).rotateX(Math.PI / 2);
 
 function doorShape(i: number): Promise<THREE.Group> {
   const bench = new Workbench(`letter door ${i}`);
@@ -321,7 +300,8 @@ function streetShape(): Promise<THREE.Group> {
     for (const side of [-1, 1]) bench.add("matt", put(board(0.014, DOOR.height + 0.05, deep - 0.03, 0.002), x + side * (width / 2 - 0.045), DOOR.height / 2 + 0.02, front - deep / 2 - 0.02), "#8a6248");
     bench.add("matt", put(board(width - 0.05, 0.014, deep - 0.03, 0.002), x, DOOR.height + 0.05, front - deep / 2 - 0.02), "#6b4a38").add("matt", put(board(width - 0.05, height, 0.014, 0.002), x, height / 2, front - deep), "#6b4a38").add("matt", put(board(width - 0.05, 0.01, deep, 0.002), x, 0.006, front - deep / 2), "#a87a56");
     bench.add("paint", put(board(0.29, 0.105, 0.014, 0.02), x, PLATE_Y, front + 0.003), PAINT.cream, 0.3);
-    addName(bench, NAMES[i]!, 0.074, PLATE_Y, front + 0.009, x);
+    // A keyhole on every plate, all alike: nobody can see from outside whose door the letter is for.
+    bench.add("matt", put(turnedFlat(0.02), x, PLATE_Y + 0.012, front + 0.011), "#33271d").add("matt", put(board(0.016, 0.045, 0.006, 0.003), x, PLATE_Y - 0.014, front + 0.012), "#33271d");
     bench.add("paint", put(board(DOOR.width + 0.05, 0.02, 0.075, 0.006), x, 0.01, front + 0.042), PAINT.cream, 0.6);
     if (i % 2 === 0) for (const side of [-1, 1]) bench.add("paint", put(board(Math.hypot(width / 2, rise) + 0.04, 0.034, 0.09, 0.01), x + side * (width / 4 + 0.004), height + rise / 2 + 0.014, front - 0.012, { lean: -side * Math.atan2(rise, width / 2) }), FRONT_DOORS[(i + 2) % DOORS], 0.6);
   }
@@ -335,11 +315,11 @@ function streetShape(): Promise<THREE.Group> {
   return bench.glue();
 }
 
-/** A fat envelope with a name on it. The wire goes through its middle. */
+/** A fat envelope with a seal on it, and no name. The wire goes through its middle. */
 function letterShape(i: number): Promise<THREE.Group> {
   const { width, height, thick } = BEAD;
   const bench = new Workbench(`letter ${i}`).add("paint", board(width, height, thick, 0.02), "#fff4d8", 0.2);
   for (const side of [-1, 1]) bench.add("paint", put(board(width * 0.55, 0.009, 0.006, 0.003), side * width * 0.235, height * 0.33, thick / 2, { lean: side * 0.32 }), PAINT.orange, 0);
-  addName(bench, NAMES[THEIRS]!, 0.052, -0.026, thick / 2 - 0.002);
+  bench.add("gloss", put(turnedFlat(0.03), 0, -0.012, thick / 2 + 0.002), PAINT.red);
   return bench.glue();
 }

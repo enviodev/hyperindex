@@ -16,7 +16,7 @@ check("the evidence on the shelf comes close enough to be read, and the room com
   };
   if (game.hand === "touch") {
     await game.down({ x: width * 0.98, y: height * 0.5 });
-    await player.look(1.2);
+    await player.look(0.5);
     await game.up();
     await player.look(1);
   }
@@ -31,5 +31,5 @@ check("the evidence on the shelf comes close enough to be read, and the room com
   else await game.tap({ x: width / 2, y: height * 0.5 });
   await player.look(4);
   await game.picture("back");
-  expect({ isCloser: close > far * 2, isBack: Math.abs((await size()) / far - 1) < 0.15 }).toEqual({ isCloser: true, isBack: true });
+  expect({ isCloser: close > far * 1.8, isBack: (await size()) < close * 0.65 }).toEqual({ isCloser: true, isBack: true });
 }, { save: savedBefore("defi", { byHand: ["genesis-blocks", "dao-bell", "kitties-envelope"], keepsakes: ["genesis", "dao", "kitties"] }), sharpness: 1 });

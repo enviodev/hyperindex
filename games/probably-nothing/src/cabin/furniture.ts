@@ -444,6 +444,8 @@ function lettered(title: string, text: string, background: string): THREE.Group 
 /** The year on the card of a ride. The newest one is this year. */
 const yearOf = (id: ChapterId): string => CHAPTERS.find((chapter) => chapter.id === id)!.era.match(/\d{4}/)?.[0] ?? "2026";
 
+/** Metres from one place on the shelf to the next. */
+export const EVIDENCE_PLACE = 0.24;
 /** One place among the evidence. `keep` writes under it what it shows; until then there is only its year. */
 interface EvidencePlace {
   spot: THREE.Object3D;
@@ -452,7 +454,7 @@ interface EvidencePlace {
 /** The evidence, one place for each year, along the line. It hangs on a wall behind it, facing +z. */
 export async function keepsakeShelf(earned: ReadonlySet<ChapterId>): Promise<{ group: THREE.Group; places: Map<ChapterId, EvidencePlace> }> {
   const ids = Object.keys(KEEPSAKES) as ChapterId[];
-  const [columns, cell] = [4, 0.24];
+  const [columns, cell] = [4, EVIDENCE_PLACE];
   const rows = Math.ceil(ids.length / columns);
   const bench = new Workbench("shelf");
   const [width, height] = [columns * cell + 0.03, rows * cell + 0.03];
