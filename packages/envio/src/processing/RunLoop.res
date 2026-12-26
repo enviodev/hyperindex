@@ -127,22 +127,16 @@ let handlerOf = (loop: t, subject) => {
   | Item(Transaction({handler})) => handler->Obj.magic
   | Rollback({handler}) => handler->Obj.magic
   }
-  switch loop.handlers->Map.get(key) {
-  | Some(handler) => handler
-  | None =>
-    let handler = {
-      stat: switch subject {
-      | Item(Event({eventConfig})) =>
-        Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
-      | Item(Block(_) | Transaction(_)) | Rollback(_) => None
-      },
-      eventsSinceMiss: 0,
-      storedShare: 0.5,
-      rerunSeconds: 0.,
-    }
-    loop.handlers->Map.set(key, handler)
-    handler
-  }
+  loop.handlers->Utils.Map.getOrAdd(key, () => {
+    stat: switch subject {
+    | Item(Event({eventConfig})) =>
+      Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
+    | Item(Block(_) | Transaction(_)) | Rollback(_) => None
+    },
+    eventsSinceMiss: 0,
+    storedShare: 0.5,
+    rerunSeconds: 0.,
+  })
 }
 
 let makeEvent = (loop: t, subject): event => {

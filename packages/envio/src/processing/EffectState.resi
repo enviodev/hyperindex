@@ -27,8 +27,7 @@ and usedOutput = {outputs: effectCacheInMemTable, cacheKey: string, mutable isSt
 and effectCacheInMemTable = {
   mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
   mutable invalidationsCount: int,
-  mutable dict: dict<cacheEntry>,
-  mutable changesCount: float,
+  mutable entries: Map.t<string, cacheEntry>,
   effect: Internal.effect,
   scope: Internal.chainScope,
   table: Table.table,
@@ -62,7 +61,6 @@ let recordTimeout: effectStats => unit
 let recordRetriedFailure: effectStats => option<int>
 let queueEnqueued: (effectStats, ~count: int) => unit
 let queueDequeued: (effectStats, ~count: int) => unit
-let addQueueWaitSeconds: (effectStats, ~seconds: float) => unit
 // Bumps both the per-write invalidation count (consumed by the cache
 // persistence math) and the monotonic metric counter.
 let recordInvalidation: effectCacheInMemTable => unit

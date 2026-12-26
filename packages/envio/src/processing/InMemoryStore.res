@@ -64,7 +64,7 @@ let getEffectInMemTable = (
 ) => state->HostState.effectState->EffectState.getTable(~effect, ~scope)
 
 let hasEffectOutput = (inMemTable: EffectState.effectCacheInMemTable, key) =>
-  inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(key)->Option.isSome
+  inMemTable.entries->Map.has(key)
 
 // Returns the raw output. The output is itself an option for effects with an
 // optional output, so it must never be wrapped in another option here: Some(None)
@@ -73,7 +73,7 @@ let getEffectOutputUnsafe = (
   inMemTable: EffectState.effectCacheInMemTable,
   key,
 ): Internal.effectOutput =>
-  switch inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(key) {
+  switch inMemTable.entries->Map.get(key) {
   | Some({output}) => output
   | None => %raw(`undefined`)
   }
@@ -87,22 +87,17 @@ let setEffectOutput = (
   ~output,
   ~shouldCache,
   ~usedOutputs,
-) => {
-  switch inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey) {
-  | Some(_) => ()
-  | None => inMemTable.changesCount = inMemTable.changesCount +. 1.
-  }
-  inMemTable.dict->Dict.set(
+) =>
+  inMemTable.entries->Map.set(
     cacheKey,
     {output, chainId, block, isReadFromDb: false, isToBeStored: shouldCache, usedOutputs},
   )
-}
 
 // An event that used the output is stored, and with it what `cache: true` is to keep:
 // the output, and those of the effects its effect called.
 let rec storeEffectOutput = ({outputs, cacheKey} as used: EffectState.usedOutput) => {
   used.isStored = true
-  switch outputs.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey) {
+  switch outputs.entries->Map.get(cacheKey) {
   | Some(entry) =>
     if entry.isToBeStored {
       entry.isToBeStored = false
@@ -125,9 +120,8 @@ let initEffectOutputFromDb = (
   ~cacheKey,
   ~output,
 ) =>
-  if inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(cacheKey)->Option.isNone {
-    inMemTable.changesCount = inMemTable.changesCount +. 1.
-    inMemTable.dict->Dict.set(
+  if !(inMemTable->hasEffectOutput(cacheKey)) {
+    inMemTable.entries->Map.set(
       cacheKey,
       {output, chainId, block, isReadFromDb: true, isToBeStored: false, usedOutputs: []},
     )
@@ -142,10 +136,10 @@ let keepEffectOutputFor = (
   ~block: ChangeBlock.t,
   key,
 ) =>
-  switch inMemTable.dict->Utils.Dict.dangerouslyGetNonOption(key) {
+  switch inMemTable.entries->Map.get(key) {
   | Some(entry)
     if entry.block === LoadedFromDb || (entry.chainId === chainId && entry.block < block) =>
-    inMemTable.dict->Dict.set(key, {...entry, chainId, block})
+    inMemTable.entries->Map.set(key, {...entry, chainId, block})
   | _ => ()
   }
 
@@ -156,21 +150,17 @@ let dropCommittedEffects = (
   inMemTable: EffectState.effectCacheInMemTable,
   ~writtenBlocks: WrittenBlocks.t,
   ~keepLoadedFromDb,
-) => {
-  let keysToDelete = []
-  inMemTable.dict->Utils.Dict.forEachWithKey(({chainId, block, isReadFromDb}, key) => {
+) =>
+  inMemTable.entries->Map.forEachWithKey(({chainId, block, isReadFromDb}, key) =>
     if (
       writtenBlocks->WrittenBlocks.includes(~chainId, ~block) &&
       !(keepLoadedFromDb && isReadFromDb) &&
       // It landed after its block's batch was staged.
       !(inMemTable.itemsToStore->Map.has(key))
     ) {
-      keysToDelete->Array.push(key)
+      inMemTable.entries->Map.delete(key)->ignore
     }
-  })
-  keysToDelete->Array.forEach(key => inMemTable.dict->Utils.Dict.deleteInPlace(key))
-  inMemTable.changesCount = inMemTable.changesCount -. keysToDelete->Array.length->Int.toFloat
-}
+  )
 
 // The cache:true outputs set since the last batch was staged. The entries stay
 // warm, dropped once committed like an entity's.
@@ -250,13 +240,11 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
 }
 
 let getEffectsCount = (state: HostState.t) => {
-  let total = ref(0.)
+  let total = ref(0)
   state
   ->HostState.effectState
-  ->EffectState.forEach(inMemTable => {
-    total := total.contents +. inMemTable.changesCount
-  })
-  total.contents
+  ->EffectState.forEach(({entries}) => total := total.contents + entries->Map.size)
+  total.contents->Int.toFloat
 }
 
 // Drops committed effect entries across all tables. With keepLoadedFromDb,

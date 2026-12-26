@@ -296,7 +296,7 @@ chains:
       ~canWait=true,
     )
     let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope=CrossChain)
-    let before = inMemTable.changesCount
+    let before = inMemTable.entries->Map.size
 
     // Chain 1337 wrote the entry's block; chain 1 is only at its second.
     hostState.writtenBlocks = WrittenBlocks.fromEntries([
@@ -305,10 +305,10 @@ chains:
     ])
     hostState->InMemoryStore.dropCommittedEffectEntries(~keepLoadedFromDb=false)
 
-    t.expect((config.checkpointSequence, before, inMemTable.changesCount)).toEqual((
+    t.expect((config.checkpointSequence, before, inMemTable.entries->Map.size)).toEqual((
       PerChain,
-      1.,
-      0.,
+      1,
+      0,
     ))
   })
 

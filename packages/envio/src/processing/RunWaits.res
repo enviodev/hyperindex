@@ -48,12 +48,6 @@ let toPromise = (run: run, answer: result<unknown, exn>) =>
   | Error(exn) => run->rejection(exn)
   }
 
-let hold = (wait: wait) =>
-  if !wait.holdsRun && !wait.isAnsweredAlone {
-    wait.holdsRun = true
-    wait.run.missing = wait.run.missing + 1
-  }
-
 // Has the run's burst looked at once over.
 let watchBurst = (rows: HandlerRows.t, run: run) =>
   if !run.isBurstWatched {
@@ -87,7 +81,10 @@ let answerTo = (rows: HandlerRows.t, wait: wait, takesError) => {
   | _ =>
     switch wait.what {
     | OutputOf({outcome: None}) =>
-      wait->hold
+      if !wait.holdsRun && !wait.isAnsweredAlone {
+        wait.holdsRun = true
+        run.missing = run.missing + 1
+      }
       if !takesError {
         wait.isUnawaited = true
       } else if run.status === Running && run.stopsAtMisses {

@@ -27,8 +27,7 @@ describe("EffectState rollback", () => {
       "a",
       {id: "a", output: "out"->(Utils.magic: string => Internal.effectOutput)},
     )
-    table.changesCount = 5.
-    table.dict->Dict.set(
+    table.entries->Map.set(
       "a",
       {
         output: "out"->(Utils.magic: string => Internal.effectOutput),
@@ -46,17 +45,15 @@ describe("EffectState rollback", () => {
     t.expect((
       sameTable === table,
       sameTable.itemsToStore->Map.size,
-      sameTable.changesCount,
       sameTable.invalidationsCount,
-      sameTable.dict->Dict.keysToArray,
+      sameTable.entries->Map.size,
       (sameTable.rateLimitState->Option.getOrThrow).availableCalls,
       self->EffectState.toMetrics,
     )).toEqual((
       true,
       0,
-      0.,
       0,
-      [],
+      0,
       2,
       [
         {

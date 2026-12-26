@@ -433,6 +433,15 @@ module Map = {
   @send external set: (t<'k, 'v>, 'k, 'v) => t<'k, 'v> = "set"
   @send external delete: (t<'k, 'v>, 'k) => bool = "delete"
   @send external forEach: (t<'k, 'v>, ('v, 'k) => unit) => unit = "forEach"
+
+  let getOrAdd = (map: t<'k, 'v>, key: 'k, make: unit => 'v) =>
+    switch map->get(key) {
+    | Some(value) => value
+    | None =>
+      let value = make()
+      map->set(key, value)->ignore
+      value
+    }
 }
 
 // An object that names the property it doesn't have, for user-facing APIs

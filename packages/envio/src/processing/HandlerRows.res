@@ -97,41 +97,29 @@ let make = (~hostState): t => {
   withheldCalls: [],
 }
 
-let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) => {
-  let byScope = switch rows.tables->Map.get(entityConfig) {
-  | Some(byScope) => byScope
-  | None =>
-    let byScope = Map.make()
-    rows.tables->Map.set(entityConfig, byScope)
-    byScope
-  }
-  switch byScope->Map.get(scope) {
-  | Some(table) => table
-  | None =>
-    let table = {
-      entityConfig,
-      scope,
-      cells: Map.make(),
-      cellsBefore: Map.make(),
-      wanted: [],
-      first: 0.,
-      last: 0.,
-      conditions: LoadFilter.make(
-        ~filter=EntityFilter.byIds([])->EntityFilter.scoped(~table=entityConfig.table, ~scope),
-        ~table=entityConfig.table,
-        ~column=field => field.pgDbFieldName,
-      ),
-      answers: Map.make(),
-      answersToUpdate: {byField: [], others: []},
-      changedSinceRead: [],
-      // Worth asking for until it shows otherwise.
-      foundShare: 0.5,
-      readsNotAtHand: 0,
-    }
-    byScope->Map.set(scope, table)
-    table
-  }
-}
+let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) =>
+  rows.tables
+  ->Utils.Map.getOrAdd(entityConfig, Map.make)
+  ->Utils.Map.getOrAdd(scope, () => {
+    entityConfig,
+    scope,
+    cells: Map.make(),
+    cellsBefore: Map.make(),
+    wanted: [],
+    first: 0.,
+    last: 0.,
+    conditions: LoadFilter.make(
+      ~filter=EntityFilter.byIds([])->EntityFilter.scoped(~table=entityConfig.table, ~scope),
+      ~table=entityConfig.table,
+      ~column=field => field.pgDbFieldName,
+    ),
+    answers: Map.make(),
+    answersToUpdate: {byField: [], others: []},
+    changedSinceRead: [],
+    // Worth asking for until it shows otherwise.
+    foundShare: 0.5,
+    readsNotAtHand: 0,
+  })
 
 let forEachTable = (rows: t, f) => rows.tables->Map.forEach(byScope => byScope->Map.forEach(f))
 
@@ -344,11 +332,9 @@ let register = ({byField, others}: answersToUpdate, answer: filterAnswer) =>
       field
     }
     values->Array.forEach(value => {
-      let value = value->keyOf
-      switch byValue->Map.get(value) {
-      | Some(answers) if answers->Array.includes(answer) => ()
-      | Some(answers) => answers->Array.push(answer)->ignore
-      | None => byValue->Map.set(value, [answer])
+      let answers = byValue->Utils.Map.getOrAdd(value->keyOf, () => [])
+      if !(answers->Array.includes(answer)) {
+        answers->Array.push(answer)->ignore
       }
     })
   }
@@ -625,37 +611,25 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
   let storage = hostState->HostState.storage
   let ids: Map.t<table, array<cell>> = Map.make()
   cells->Array.forEach(cell =>
-    switch ids->Map.get(cell.table) {
-    | Some(group) => group->Array.push(cell)->ignore
-    | None => ids->Map.set(cell.table, [cell])
-    }
+    ids->Utils.Map.getOrAdd(cell.table, () => [])->Array.push(cell)->ignore
   )
   let filters: Map.t<string, (table, array<EntityFilter.t>)> = Map.make()
   // By table, the keys of the rows changed since the read started, and the answers it is
   // for. All others are up to date already, or get what changed once they are read.
-  let changedOf: Map.t<table, Utils.Set.t<string>> = Map.make()
-  let answersOf: Map.t<table, answersToUpdate> = Map.make()
+  let byTable: Map.t<table, (Utils.Set.t<string>, answersToUpdate)> = Map.make()
   answers->Array.forEach(({answerTable: table, filter} as answer) => {
     let {entityConfig, scope} = table
     let shape =
       filter->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++
         scope->InMemoryStore.scopeSuffix
-    switch filters->Map.get(shape) {
-    | Some((_, group)) => group->Array.push(filter)->ignore
-    | None => filters->Map.set(shape, (table, [filter]))
-    }
-    switch answersOf->Map.get(table) {
-    | Some(ofTable) => ofTable->register(answer)
-    | None =>
-      let ofTable = {byField: [], others: []}
-      ofTable->register(answer)
-      answersOf->Map.set(table, ofTable)
-    }
+    let (_, group) = filters->Utils.Map.getOrAdd(shape, () => (table, []))
+    group->Array.push(filter)->ignore
+    let (_, ofTable) =
+      byTable->Utils.Map.getOrAdd(table, () => (Utils.Set.make(), {byField: [], others: []}))
+    ofTable->register(answer)
   })
-  answersOf->Map.forEachWithKey((ofTable, table) => {
+  byTable->Map.forEachWithKey(((changed, ofTable), table) => {
     let {entityConfig, scope} = table
-    let changed = Utils.Set.make()
-    changedOf->Map.set(table, changed)
     table.changedSinceRead->Array.push(changed)->ignore
     hostState
     ->InMemoryStore.findInMemTable(~entityConfig, ~scope)
@@ -729,8 +703,7 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
       ->Map.entries
       ->Iterator.toArray
       ->Array.flatMap(((operation, (table, group))) => {
-        let changed = changedOf->Map.get(table)->Option.getUnsafe
-        let ofTable = answersOf->Map.get(table)->Option.getUnsafe
+        let (changed, ofTable) = byTable->Map.get(table)->Option.getUnsafe
         group
         ->EntityFilter.merge
         ->Array.map(filter =>
@@ -762,7 +735,7 @@ let readFromStorage = async (rows: t, ~cells: array<cell>, ~answers: array<filte
   | exn => Error(exn)
   }
   if epoch === rows.epoch && !(hostState->HostState.isStopped) {
-    changedOf->Map.forEachWithKey((changed, table) =>
+    byTable->Map.forEachWithKey(((changed, _), table) =>
       table.changedSinceRead = table.changedSinceRead->Array.filter(other => other !== changed)
     )
     let answered = switch answered {

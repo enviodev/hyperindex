@@ -34,27 +34,6 @@ let rollbackSubjects = (
   })
 }
 
-let registerProcessEventBatchMetrics = (
-  ~logger,
-  ~batch: Batch.t,
-  ~hostState,
-  ~loadDuration,
-  ~handlerDuration,
-) => {
-  batch.progressedChainsById->Dict.forEachWithKey((chainAfterBatch, chainId) => {
-    logger->Logger.trace(
-      "Finished processing",
-      ~params={
-        "chainId": chainId,
-        "batchSize": chainAfterBatch.batchSize,
-        "progress": chainAfterBatch.progressBlockNumber,
-      },
-    )
-  })
-
-  hostState->HostState.recordBatchDurations(~loadDuration, ~handlerDuration)
-}
-
 let processEventBatch = async (~batch: Batch.t, ~loop: RunLoop.t, ~events) => {
   let {runtime} = loop
   let hostState = runtime.params.hostState
@@ -98,10 +77,17 @@ let processEventBatch = async (~batch: Batch.t, ~loop: RunLoop.t, ~events) => {
       )
     }
 
-    registerProcessEventBatchMetrics(
-      ~logger,
-      ~batch,
-      ~hostState,
+    batch.progressedChainsById->Dict.forEachWithKey((chainAfterBatch, chainId) =>
+      logger->Logger.trace(
+        "Finished processing",
+        ~params={
+          "chainId": chainId,
+          "batchSize": chainAfterBatch.batchSize,
+          "progress": chainAfterBatch.progressBlockNumber,
+        },
+      )
+    )
+    hostState->HostState.recordBatchDurations(
       ~loadDuration=secondsWaited,
       ~handlerDuration=elapsedTimeAfterProcessing -. secondsWaited,
     )

@@ -74,13 +74,12 @@ and usedOutput = {
 
 and effectCacheInMemTable = {
   // Handler outputs the next write persists. Drained each write; what stays in
-  // `dict` is driven by the per-entry block instead.
+  // `entries` is driven by the per-entry block instead.
   mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
   mutable invalidationsCount: int,
   // Written entries are dropped once persisted or re-derivable, mirroring
   // entity changes; a db read is stamped LoadedFromDb.
-  mutable dict: dict<cacheEntry>,
-  mutable changesCount: float,
+  mutable entries: Map.t<string, cacheEntry>,
   effect: Internal.effect,
   // The scope this cache is for and its resolved db table (the address). The
   // in-mem table is keyed by `table.tableName`, so a cross-chain and a
@@ -177,9 +176,6 @@ let recordRetriedFailure = (stats: effectStats) => {
 let queueEnqueued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount + count
 
 let queueDequeued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount - count
-
-let addQueueWaitSeconds = (stats: effectStats, ~seconds) =>
-  stats.queueWaitSeconds = stats.queueWaitSeconds +. seconds
 
 // Bumps both the per-write invalidation count (consumed by the cache
 // persistence math) and the monotonic metric counter.
@@ -289,8 +285,7 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
     }
     let inMemTable: effectCacheInMemTable = {
       itemsToStore: Map.make(),
-      dict: Dict.make(),
-      changesCount: 0.,
+      entries: Map.make(),
       invalidationsCount: 0,
       effect,
       scope,
@@ -337,7 +332,9 @@ let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
         ->Clock.delay(~label="effect rate limit window", millisUntilReset)
         ->Promise.thenResolve(() =>
           if millisUntilReset > 0 {
-            inMemTable.stats->addQueueWaitSeconds(~seconds=millisUntilReset->Int.toFloat /. 1000.)
+            let {stats} = inMemTable
+            stats.queueWaitSeconds =
+              stats.queueWaitSeconds +. millisUntilReset->Int.toFloat /. 1000.
           }
         )
       state.nextWindowPromise = Some(nextWindow)
@@ -352,8 +349,7 @@ let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 // reorg, so the table object (their owner) is kept and only its cache reset.
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
-    t.dict = Dict.make()
+    t.entries = Map.make()
     t.itemsToStore = Map.make()
-    t.changesCount = 0.
     t.invalidationsCount = 0
   })

@@ -328,36 +328,18 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish
 
   let foundRow = (row: HandlerRun.row) => Ok(row->Null.toOption->(Utils.magic: 'a => unknown))
-  let rec get = (run: HandlerRun.run, entityId): promise<unknown> =>
+  let rec get = (run: HandlerRun.run, entityId, ~answer): promise<unknown> =>
     if entityId->isNoId {
       // No row has no id, and storage would only say so.
-      Promise.resolve(%raw(`undefined`))
-    } else {
-      rows->RunWaits.askRow(
-        run,
-        rows->HandlerRows.cellOf(run->tableOf, entityId),
-        ~answer=foundRow,
-        ~askFor=run => run->get(entityId),
-      )
-    }
-
-  let rec getOrThrow = (run: HandlerRun.run, entityId, ~message): promise<unknown> => {
-    let answer = (row: HandlerRun.row) =>
-      switch row->Null.toOption {
-      | Some(entity) => Ok(entity->(Utils.magic: Internal.entity => unknown))
-      | None => Error(Utils.Error.make(message))
-      }
-    if entityId->isNoId {
       run->RunWaits.toPromise(answer(Null.null))
     } else {
       rows->RunWaits.askRow(
         run,
         rows->HandlerRows.cellOf(run->tableOf, entityId),
         ~answer,
-        ~askFor=run => run->getOrThrow(entityId, ~message),
+        ~askFor=run => run->get(entityId, ~answer),
       )
     }
-  }
 
   // An onRollback run only reads.
   let throwIfRollback = (run: HandlerRun.run, ~op) =>
@@ -429,16 +411,23 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     {
       get: entityId =>
         RunScope.currentHandlerRunOrThrow(~prop)
-        ->get(entityId->EntityId.unsafeOfString)
+        ->get(entityId->EntityId.unsafeOfString, ~answer=foundRow)
         ->(Utils.magic: promise<unknown> => promise<option<Internal.entity>>),
       getWhere,
       getOrThrow: (entityId, ~message=?) =>
         RunScope.currentHandlerRunOrThrow(~prop)
-        ->getOrThrow(
-          entityId->EntityId.unsafeOfString,
-          ~message=message->Option.getOr(
-            `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
-          ),
+        ->get(entityId->EntityId.unsafeOfString, ~answer=row =>
+          switch row->Null.toOption {
+          | Some(_) => foundRow(row)
+          | None =>
+            Error(
+              Utils.Error.make(
+                message->Option.getOr(
+                  `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+                ),
+              ),
+            )
+          }
         )
         ->(Utils.magic: promise<unknown> => promise<Internal.entity>),
       getOrCreate: entity =>
