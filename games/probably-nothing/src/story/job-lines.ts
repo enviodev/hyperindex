@@ -15,7 +15,7 @@ export interface JobWords {
 
 export const JOB_LINES = {
   "genesis-blocks": {
-    why: "Somebody wanted a notebook that nobody can change. These are its first boxes.",
+    why: "In this new notebook, what's put in a box stays there. They say. Let's try it.",
     slip: { what: "Put the square block in the square hole." },
     evidence: 1,
   },
@@ -26,7 +26,7 @@ export const JOB_LINES = {
     said: ["gm9", "It has paid twice. It's still writing down the first one."],
   },
   "kitties-envelope": {
-    why: "There's one place left in the box, and the cat has paid two. Whoever pays most gets in.",
+    why: "One place is left. The cat paid two buttons, your envelope one. Whoever pays most gets in.",
     slip: { what: "Put two buttons beside the envelope." },
     evidence: 3,
   },
@@ -63,11 +63,11 @@ export const JOB_LINES = {
     evidence: 10,
   },
   "halt-duck": {
-    why: "The shop looked after everybody's ducks. One of them is yours, and you want it back.",
+    why: "Here the ducks are people's coins, and the shop kept them. One is yours. You want it back.",
     slip: { what: "Pull the duck's string." },
   },
   "weekend-dollar": {
-    why: "This coin's dollars are in the bank that broke. It's Saturday, and nobody can look.",
+    why: "Some of this coin's dollars are in the shut bank. Nobody can look until Monday.",
     slip: { what: "Stand the coin up, please." },
   },
   "locks-whistle": {

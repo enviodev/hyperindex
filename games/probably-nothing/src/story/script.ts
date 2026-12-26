@@ -52,7 +52,7 @@ export const FIRST_CALL: { rings: Line[]; hello: Line[]; way: Line[] } = {
   rings: [["gm9", "Oh, the telephone. Would you pick it up?"]],
   hello: [
     ["helpline", "Hello! This is the Helpline. Just tell us your twelve secret words."],
-    ["gm9", "Never tell anybody those words! They open everything you have."],
+    ["gm9", "Never tell anybody those words! They are the key to all your money."],
   ],
   way: [["gm9", "The train is through that door. Come on!"]],
 };
@@ -140,7 +140,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     debrief: [["gm9", "That was the game. Next, everybody wanted to get rich."]],
     call: [],
     briefing: [
-      ["gm9", "Summer 2020. There was a coin called Yam. It could change its own size."],
+      ["gm9", "Summer 2020. There was a coin called Yam. It could change how many of it there were."],
       ["gm9", "Was that a good idea? Count how often it changed."],
     ],
     wrong: {
@@ -237,7 +237,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     },
     right: [["gm9", "{answer} deposits. That was enough! Let's go and watch them switch."]],
     ride: [
-      { hall: 0, lines: [["gm9", "September 2022. All these machines guess the same number, and only one wins."]] },
+      { hall: 0, lines: [["gm9", "September 2022. These machines all guess a number, and the first one right makes the next box."]] },
       { hall: 4, about: "scene", lines: [["gm9", "This machine is called Barbara. She has just put the neighbour's lamp out."]] },
       { hall: 7, about: [2.55, 1, 8.75], lines: [["gm9", "There are sheds full of them, day and night. That's where the electricity goes."]] },
       { hall: 14, about: [-2.9, 1.85, 6.45], lines: [["gm9", "The big switch comes soon, it says. It has said that for years."]] },
@@ -319,7 +319,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 6, about: "letter", lines: [["gm9", "This letter is sealed. You can see it, but not who it's for."]] },
       { hall: 8, about: "lamp", lines: [["gm9", "Those pale lamps were already on. Somebody has been here before us."]] },
       { hall: 19, about: "scene", lines: [["gm9", "This shop buys what others know about you. If anybody asks, I'm called Kevin."]] },
-      { hall: 31, about: "lamp", lines: [["gm9", "Everybody can see these locks, too. One day a very big computer could open them."]] },
+      { hall: 31, about: "lamp", lines: [["gm9", "These locks guard everybody's money. One day a very big computer could open them."]] },
       { hall: 36, about: "scene", lines: [["gm9", "Nobody is holding those binoculars, and they're looking at us."], ["gm9", "It's probably nothing."]] },
     ],
   },
@@ -352,7 +352,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   },
 
   locks: {
-    debrief: [["gm9", "The Helpline can open every old lock. We have to warn everybody."]],
+    debrief: [["gm9", "The Helpline can open every old lock, and take the money. We have to warn everybody."]],
     call: [],
     briefing: [
       ["gm9", "Some accounts can learn a new lock. Is anybody using those yet?"],
@@ -373,7 +373,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 14, about: "scene", lines: [["gm9", "Remember the jar that was robbed? What was left over now pays for better locks."]] },
       { hall: 22, about: "lamp", lines: [["gm9", "Look at all those lamps! People come to help."]] },
       { hall: 26, about: "scene", lines: [["gm9", "She has a new lock, so now she helps the next one."]] },
-      { hall: 33, about: "lamp", lines: [["gm9", "The Helpline has stopped. It can outrun each of us, but not all of us."]] },
+      { hall: 33, about: "lamp", lines: [["gm9", "The Helpline has stopped. These doors all have new locks, and it can open none of them."]] },
       { hall: 35, about: [1.92, 0.9, 3.1], lines: [["gm9", "They all came, and nobody is in charge. Usually that's a complaint."]] },
     ],
   },
