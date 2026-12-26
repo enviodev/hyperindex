@@ -1,8 +1,10 @@
+import { Vector3 } from "three";
 import { describe, expect, test } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { bayZ, HallPlan, type HallSite } from "../src/world/hall-plan.ts";
 import { STYLES, type StyleId } from "../src/world/looks.ts";
+import { RULER_THICK, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
 
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
 function build(styleId: StyleId, index: number, more: Partial<HallSite> = {}): HallPlan {
@@ -40,6 +42,23 @@ describe.each(styles)("%s", (style) => {
       .filter((index) => keptBays(index).length > 0)
       .filter((index) => build(style, index).openings.some(({ side, z, y }) => y < 2.6 && keptBays(index).slice(0, 1).some((bay) => bay.side === side && Math.abs(-index * HALL_LENGTH - z - bayZ(bay.bay)) < 0.6)));
     expect(spoiled).toEqual([]);
+  });
+  test("has nothing hanging in the air over a board that sags or leans", () => {
+    const boards = { shelf: () => SHELF_THICK / 2, saggingShelf: (along: number) => SHELF_THICK / 2 - shelfSag(along), ruler: () => RULER_THICK / 2 } as const;
+    const inTheAir = Array.from({ length: 40 }, (_, index) => build(style, index).placed).flatMap((placed, hall) =>
+      placed.flatMap(({ part: board, matrix }) => {
+        if (!(board in boards)) return [];
+        const toBoard = matrix.clone().invert();
+        const isLong = board === "ruler";
+        return placed.flatMap(({ part, matrix }) => {
+          const { x, y, z } = new Vector3().setFromMatrixPosition(matrix).applyMatrix4(toBoard);
+          if (part in boards || /sticker|dowel/.test(part) || Math.abs(x) > (isLong ? 2 : 0.6) || Math.abs(z) > 0.3 || y < -0.1 || y > 0.2) return [];
+          const above = y - boards[board as keyof typeof boards](x);
+          return Math.abs(above) > 0.012 ? [{ hall, part, board, above }] : [];
+        });
+      }),
+    );
+    expect(inTheAir).toEqual([]);
   });
   test("leaves the floor beside the track to whoever claims the hall", () => {
     const floor = new Set(["floor", "rug", "feltFloor", "paperFloor", "runner", "denimRunner", "track", "yarnRails", "sleepers", "sticker"]);

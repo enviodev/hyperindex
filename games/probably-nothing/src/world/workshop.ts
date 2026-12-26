@@ -140,9 +140,12 @@ export function buttonShape(): THREE.BufferGeometry {
 /** Collects the pieces of one thing that moves together. */
 export class Workbench {
   private readonly pieces = new Map<Glued, THREE.BufferGeometry[]>();
+  private readonly name: string;
   private readonly random: Random;
-  constructor(seed: string) {
-    this.random = new Random(seed);
+  /** The same name has the same grain. Whoever finds the thing in a scene is told it, too. */
+  constructor(name: string) {
+    this.name = name;
+    this.random = new Random(name);
   }
   /** `wear` is how badly paint has been treated, from 0 to 1. Without a colour, a surface keeps the one it was photographed in. */
   add(stuff: Glued, geometry: THREE.BufferGeometry, color?: THREE.ColorRepresentation, wear = 0.3): this {
@@ -168,6 +171,7 @@ export class Workbench {
   }
   async glue(): Promise<THREE.Group> {
     const group = new THREE.Group();
+    group.name = this.name;
     for (const [stuff, pieces] of this.pieces) {
       const material = stuff === "paint" ? (edgedPaint ??= makeEdgedPaint()) : await toyMaterial(stuff);
       const mesh = new THREE.Mesh(mergeGeometries(pieces)!, material);
@@ -221,7 +225,7 @@ export class Label {
 /** Frees the shapes a thing was made of. Its materials belong to everybody. So do the shapes of a model, but those come back by themselves when they are next drawn. */
 export function scrap(root: THREE.Object3D): void {
   root.traverse((node) => {
-    if (node instanceof THREE.Mesh) node.geometry.dispose();
+    if (node instanceof THREE.Mesh || node instanceof THREE.Line || node instanceof THREE.Points) node.geometry.dispose();
   });
 }
 /** The same, with every picture that was drawn for it. One that somebody else uses as well comes back by itself, too. */

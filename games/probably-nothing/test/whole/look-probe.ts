@@ -11,7 +11,7 @@ import type { Spot } from "./probe.ts";
 
 /** Something that is wrong with where a thing is. */
 export interface Misplaced {
-  what: "floats" | "is through the wall" | "is through the floor" | "is in the wagon's way" | "is in another thing";
+  what: "floats" | "is through the wall" | "is through the floor" | "is in the wagon's way" | "is in another thing" | "has nothing behind it";
   /** As far as it has a name, or what is written on it. */
   thing: string;
   /** Metres: to the right of the track, above the floor, and into the hall. */
@@ -49,8 +49,12 @@ export interface LookProbe {
   goTo(halls: number): void;
   /** What is wrong with where things are in one hall. The game has to have taken a step there. */
   misplacedIn(hall: number): Misplaced[];
+  /** Whether a scene is played in a hall. */
+  hasScene(hall: number): boolean;
   /** What is in front of a sign is only looked for if its largest letters are at least so many pixels high, for that takes a while. */
   signs(least: number): Sign[];
+  /** What is written on the card that speech comes up on. What lies over it may be of the page, too. */
+  spokenCard(): Sign[];
   /** How many of the corners of GM-9's two blocks, eyes and hands are outside of the window. */
   storytellerOutside(): number;
   /** The ride itself turns the view to something, and not the player. */
@@ -78,6 +82,8 @@ const GRID = { x: Math.ceil((HALL.side * 2) / CUBE), y: Math.ceil((HALL.high + H
 const WAY = { half: 0.72, from: 0.42, to: 1.85 };
 /** Metres. Anything smaller is a crumb. */
 const CRUMB = 0.09;
+/** Metres across a gap in a wall or in the roof through which nothing but the dark is seen, from which on somebody sees it. And metres up a wall where its foot and the roof begin. */
+const GAP = { across: 0.3, from: 0.3, to: 3.2 };
 /** Metres that a thing may go into a wall or a floor: planks aren't even, and a foot stands firmly. */
 const SINKS_IN = { wall: 0.14, floor: 0.08 };
 /** The share of a thing behind a wall from which on it is cut in two, and up to which only a corner of it leans in there. */
@@ -136,8 +142,8 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     const words = instance < 0 ? picturesOf(mesh).flatMap((picture) => window.wholeLettering(picture).map(({ text }) => text)) : [];
     if (words.length > 0) names.push(`with "${words.join(" ").slice(0, 50)}"`);
     const { r, g, b } = (materialsOf(mesh)[0] as THREE.MeshStandardMaterial).color ?? new THREE.Color();
-    if (names.length === 0) names.push(`${holderOf(mesh)} (${mesh.geometry.type.replace("Geometry", "").toLowerCase() || "made of pieces"}, ${materialsOf(mesh)[0]!.name || `#${new THREE.Color(r, g, b).getHexString()}`})`);
-    return [...new Set(names)].join(" of ");
+    if (names.length > 0) return `${[...new Set(names)].join(" of ")}${instance < 0 ? ` (${holderOf(mesh)})` : ""}`;
+    return `${holderOf(mesh)} (${mesh.geometry.type.replace("Geometry", "").toLowerCase() || "made of pieces"}, ${materialsOf(mesh)[0]!.name || `#${new THREE.Color(r, g, b).getHexString()}`})`;
   };
 
   // ---- Where things are ----
@@ -283,6 +289,8 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       if (reach > CRUMB * Math.sqrt(3) && isHere(about) && Math.abs(about.at[0]) - about.size[0] / 2 < wall + SINKS_IN.wall) wrong.push({ what: "floats", ...about });
     }
 
+    for (const gap of gapsIn(hall)) wrong.push(gap);
+
     seen.fill(1);
     for (let cube = 0; cube < cubes.length; cube++) {
       const [x, y] = placeOf(cube);
@@ -307,6 +315,50 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     }
     const rounded = (values: readonly number[]) => values.map((value) => Math.round(value * 100) / 100) as [number, number, number];
     return wrong.map((one) => ({ ...one, at: rounded(one.at), size: rounded(one.size) }));
+  }
+
+  /** Holes that somebody has cut and nobody has put the wood behind. Goes straight out through each place of the walls of the hall that `cubes` has. */
+  function gapsIn(hall: number): Misplaced[] {
+    const { tunnel, daylight } = rideNow();
+    if (tunnel.halls[hall]!.open) return [];
+    const { outside: mesh } = daylight as unknown as { outside: THREE.Mesh<THREE.InstancedBufferGeometry> };
+    const [holes, sizes] = [mesh.geometry.getAttribute("aHole"), mesh.geometry.getAttribute("aSize")];
+    const panels = Array.from({ length: mesh.visible ? mesh.geometry.instanceCount : 0 }, (_, i) => ({ x: holes.getX(i), y: holes.getY(i), into: -hall * HALL_LENGTH - holes.getZ(i), width: sizes.getX(i), height: sizes.getY(i) }));
+    const [across, up, along] = [GRID.x, GRID.y, GRID.z];
+    const inside = Math.floor((HALL.side - (tunnel.style.wall - 0.4)) / CUBE);
+    const wrong: Misplaced[] = [];
+    for (const side of [-1, 1]) {
+      const isOpen = (j: number, k: number): boolean => {
+        const [y, into] = [(j + 0.5) * CUBE - HALL.below, (k + 0.5) * CUBE - MARGIN];
+        if (j < 0 || j >= up || y < GAP.from || y > GAP.to || into < 0 || into > HALL_LENGTH) return false;
+        for (let i = 0; i <= inside; i++) if (cubes![(k * up + j) * across + (side < 0 ? i : across - 1 - i)] !== 0) return false;
+        return !panels.some((panel) => Math.sign(panel.x) === side && Math.abs(panel.y - y) < panel.height + CUBE && Math.abs(panel.into - into) < panel.width + CUBE);
+      };
+      const seen = new Set<number>();
+      for (let k = 0; k < along; k++) for (let j = 0; j < up; j++) {
+        if (seen.has(k * up + j) || !isOpen(j, k)) continue;
+        const gap = [[j, k] as [number, number]];
+        seen.add(k * up + j);
+        for (let next = 0; next < gap.length; next++) {
+          const [high, far] = gap[next]!;
+          for (const [a, b] of [[high + 1, far], [high - 1, far], [high, far + 1], [high, far - 1]] as [number, number][]) {
+            if (seen.has(b * up + a) || !isOpen(a, b)) continue;
+            seen.add(b * up + a);
+            gap.push([a, b]);
+          }
+        }
+        const reach = (of: 0 | 1) => {
+          const all = gap.map((place) => place[of]);
+          const [low, high] = [all.reduce((a, b) => Math.min(a, b)), all.reduce((a, b) => Math.max(a, b))];
+          return { size: (high - low + 1) * CUBE, middle: ((low + high + 1) / 2) * CUBE };
+        };
+        const [height, width] = [reach(0), reach(1)];
+        // A crack may be long.
+        if (gap.length * CUBE * CUBE < GAP.across ** 2 || Math.min(height.size, width.size) < GAP.across) continue;
+        wrong.push({ what: "has nothing behind it", thing: `a hole in the ${side < 0 ? "left" : "right"} wall`, at: [side * tunnel.style.wall, height.middle - HALL.below, width.middle - MARGIN], size: [0, height.size, width.size] });
+      }
+    }
+    return wrong;
   }
 
   // ---- What is written ----
@@ -340,7 +392,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   }
 
   const ray = new THREE.Raycaster();
-  function signs(least: number): Sign[] {
+  function signs(least: number, among?: THREE.Object3D): Sign[] {
     const place = placeNow();
     if (!place) return [];
     const { camera } = gfx;
@@ -352,6 +404,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const mesh = object as Drawn;
       if (!mesh.isMesh) return;
       if (isSolid(mesh)) solids.push(mesh);
+      if (among && !isIn(mesh, among)) return;
       const map = materialsOf(mesh).map((material) => (material as THREE.MeshStandardMaterial).map).find((picture) => picture?.image && window.wholeLettering(picture.image as object).length > 0);
       if (!map) return;
       const { width, height } = map.image as HTMLCanvasElement;
@@ -385,7 +438,8 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const look = (from: THREE.Vector3, to: THREE.Vector3, among: Drawn[]) => {
         ray.set(from, to.clone().sub(from).normalize());
         ray.near = 0.04;
-        ray.far = from.distanceTo(to) - 0.03;
+        // The card that speech comes up on is near and small: a finger before it is a millimetre there.
+        ray.far = from.distanceTo(to) - (isIn(sign, services.cueCard.group) ? 0.001 : 0.03);
         return ray.intersectObjects(among.filter((solid) => solid !== sign || (solid as unknown as THREE.InstancedMesh).isInstancedMesh), false)[0];
       };
       const [inLine, inWorld] = isInWorld ? [isBent ? line.toLine(point, eye.z) : point, point] : [point, line.toWorld(point)];
@@ -472,7 +526,12 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     halls: () => rideNow().tunnel.halls.length,
     goTo: (halls) => rideNow().skipTo(halls),
     misplacedIn,
+    hasScene: (hall) => (rideNow() as unknown as { sights: { pointIn(hall: number): THREE.Vector3 | null }[] }).sights.some((sight) => sight.pointIn(hall)),
     signs,
+    spokenCard: () => signs(0, services.cueCard.group).map((card) => {
+      const above = [-0.2, 0, 0.2].flatMap((share) => [-0.8, 0, 0.8].map((lines) => document.elementFromPoint(card.spot.x + share * innerWidth, card.spot.y + lines * card.smallest))).find((element) => element && element !== gfx.renderer.domElement);
+      return above ? { ...card, covered: 1, by: above.outerHTML.slice(0, 80) } : card;
+    }),
     isGlancing: () => rideNow().glanceAt !== null,
     spotOf: (about, hall) => {
       const { sights } = rideNow() as unknown as { sights: { pointIn(hall: number): THREE.Vector3 | null }[] };

@@ -252,7 +252,7 @@ export class DoormanDesk extends Machine {
     else if (moment < PIGEON.capOn) {
       const t = EASES.drift(clamp((moment - PIGEON.capTaken) / (PIGEON.capOn - 0.05 - PIGEON.capTaken), 0, 1));
       const held = new THREE.Vector3(HIS_CAP.x, HIS_CAP.y, -HIS_CAP.z).lerp(new THREE.Vector3(ON_ITS_HEAD.x, ON_ITS_HEAD.y, -ON_ITS_HEAD.z), t);
-      troupe.add("cap", this.frame.clone().multiply(posed(this.matrix, held.x, held.y - 0.16 * (1 + t * 0.3), held.z, { turn: -0.3 * (1 - t), size: 1 + 0.3 * t })), this.color.set(PAINT.red));
+      troupe.add("cap", this.frame.clone().multiply(posed(this.matrix, held.x, held.y - 0.16 * (1 + t * 0.3), held.z, { turn: -0.3 * (1 - t), size: 1 + 0.9 * t })), this.color.set(PAINT.red));
     }
   }
   private drawLetter(onStall: (at: THREE.Matrix4) => THREE.Matrix4): void {

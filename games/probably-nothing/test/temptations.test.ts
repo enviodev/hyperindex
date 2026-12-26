@@ -45,7 +45,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
     daylight: { setOpenings() {}, shade: 0, sunSide: null, forestAllRound: () => new ForestAllRound({ ...daylightUniforms }, false) }, told: { add: (offer: RideLines) => offers.push(offer) },
-    tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
+    tunnel: { falls: null, openings: [], makeEverySignSay() {} }, camera: new THREE.PerspectiveCamera(), cart: { group: new THREE.Group(), body: new THREE.Group(), tip: { forward: 0, left: 0 }, wagon: { lamp, wheels: [new THREE.Group(), new THREE.Group()] } },
     onFalling: (card: CardId) => seen.falling.push(card), onCollapse: (card: CardId) => seen.down.push(card),
   };
   ride.scene.add(lamp);

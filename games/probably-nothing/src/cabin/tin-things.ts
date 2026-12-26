@@ -83,11 +83,15 @@ export class TinThings {
   lift(id: InTheTin): void {
     this.held = this.things[id];
   }
-  /** Not before it has been seen. */
-  putBack(): void {
-    if (!this.held || this.held.lifted < 0.5) return;
+  holds(id: InTheTin): boolean {
+    return this.held === this.things[id];
+  }
+  /** Not before it has been seen. Tells whether something was put back. */
+  putBack(): boolean {
+    if (!this.held || this.held.lifted < 0.5) return false;
     this.held = null;
     this.onPutBack?.();
+    return true;
   }
   /** Resolves once it is on its way back into the tin. */
   whenPutBack(): Promise<void> {

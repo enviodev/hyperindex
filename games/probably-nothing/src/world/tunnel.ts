@@ -98,8 +98,7 @@ const TAKEN = new THREE.Color(2.4, 2.8, 2.7);
 /** How bright a bulb of the strings looks, for each candela it gives. */
 const BULB_GLOW = 2.6;
 const LAMP_GLOW = 3.4;
-/** One bulb, in candela, wherever the sun leaves a hall in shade, and beside a beam, which wants some shade around it. No ride is a cellar. */
-const STRINGS_IN_SHADE = 1;
+/** One bulb, in candela, in every hall that the sun doesn't fill. A beam wants some shade around it, and no ride is a cellar. */
 const STRINGS_BESIDE_BEAM = 0.62;
 /** The sun lights the line. Lamps are what is warm in the dark between two holes, and no more than that. */
 const LAMPLIGHT = 0.13;
@@ -252,8 +251,10 @@ export class Tunnel {
     const pinned = this.pins.get(place) ?? [];
     const random = new Random(`${place.data.hash}note`);
     const isTaken = ({ bay, side }: Bay) => [...place.records, ...pinned].some((other) => other.bay.bay === bay && other.bay.side === side);
-    // Not the first bay: the arch is in front of it.
-    const bays = [2, 3, 1, 4, 0].flatMap((bay) => random.shuffle<Bay>([{ side: -1, bay }, { side: 1, bay }])).filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
+    // A beam before a note washes out its words. So it stands nearer than the beam of the hall, or else on the side where that is down on the floor already. The first bay is the last choice: the arch is in front of it.
+    const shady = this.sunny === 1 ? -1 : 1;
+    const at = (side: -1 | 1, ...of: number[]) => of.map((bay): Bay => ({ side, bay }));
+    const bays = [...at(shady, 1), ...at(this.sunny, 1), ...at(shady, 2, 3, 4), ...at(this.sunny, 2, 3, 4), ...at(shady, 0), ...at(this.sunny, 0)].filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
     const bay = bays.find((candidate) => !isTaken(candidate));
     if (!bay) return;
     const mesh = stickyNote(note);
@@ -423,8 +424,8 @@ export class Tunnel {
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.begin();
     for (const hall of this.visible) {
       const isCold = hall.color.getHex() === COLD.getHex();
-      const { bulbs: strung, sunshine, needsBeam } = this.built.get(hall)?.plan ?? this.build(hall);
-      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : needsBeam ? STRINGS_BESIDE_BEAM : STRINGS_IN_SHADE;
+      const { bulbs: strung, sunshine } = this.built.get(hall)?.plan ?? this.build(hall);
+      const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : STRINGS_BESIDE_BEAM;
       const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
       const { paint } = hall;
       const inPaint = (color: THREE.Color, takes = BULBS_TAKE_PAINT): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);

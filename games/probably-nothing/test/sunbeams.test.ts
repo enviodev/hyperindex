@@ -12,7 +12,6 @@ import { isClearBeam, landingOf, lightThrough } from "../src/world/sunbeams.ts";
 
 const RIDES = ["genesis", "dao", "kitties", "defi", "jpegs", "peg", "merge", "halt", "weekend", "letters", "head", "locks", "morning"] as const;
 type RideId = (typeof RIDES)[number];
-const QUIET: readonly RideId[] = ["peg", "halt", "weekend", "letters"];
 /** The halls of a ride as they are built from its recording, with its scenes, its shelves and its pictures. */
 const plansOf = (ride: RideId): HallPlan[] => {
   const { blocks } = JSON.parse(readFileSync(`public/data/level-${ride === "morning" ? "head" : ride}.json`, "utf8")) as LevelData;
@@ -36,10 +35,9 @@ const waysOf = (ride: RideId) => [PASSAGES[ride].from, PASSAGES[ride].to].map((h
 const hasBeam = (ride: RideId, { openings }: HallPlan) => waysOf(ride).every((way) => openings.some((hole) => isClearBeam(hole, way)));
 
 describe.each(RIDES)("%s", (ride) => {
-  test("has a beam across the line at least every second hall, and a quiet ride every fourth", () => {
-    const halls = plans.get(ride)!, most = ride === "morning" ? 1 : QUIET.includes(ride) ? 4 : 2;
-    const without = halls.map((plan) => hasBeam(ride, plan)).map((_, i, all) => all.slice(i, i + most)).filter((stretch, i) => i + most <= halls.length && !stretch.includes(true)).length;
-    expect({ ride, stretchesWithoutOne: without }).toEqual({ ride, stretchesWithoutOne: 0 });
+  test("has a beam across the line in every hall", () => {
+    const without = plans.get(ride)!.filter((plan) => !hasBeam(ride, plan)).map(({ site }) => site.index);
+    expect({ ride, without }).toEqual({ ride, without: [] });
   });
   test("has light on or beside every scene", () => {
     const scenes = [...sightSides(ride)].filter(([hall]) => plans.get(ride)![hall]);
@@ -69,7 +67,7 @@ test("the sun is never ahead, where it would shine into somebody's eyes", () => 
 
 test("the last morning has the broadest beams, and the quiet rides have the slimmest", () => {
   const mean = (ride: RideId) => {
-    const halls = plans.get(ride)!.filter((plan) => plan.needsBeam), [way] = waysOf(ride);
+    const halls = plans.get(ride)!, [way] = waysOf(ride);
     return halls.reduce((sum, { openings }) => sum + Math.max(...openings.map((hole) => lightThrough(hole, way!))), 0) / halls.length;
   };
   const blocks = (["morning", "genesis", "peg"] as const).map((ride) => [ride, mean(ride)] as const).sort(([, a], [, b]) => b - a).map(([ride]) => ride);

@@ -34,13 +34,14 @@ test("a save that is broken, or that a newer version wrote, still opens, with wh
     { completed: ["genesis"], cards: null, heard: "wake", music: "loud", quality: "best" },
     { completed: ["genesis"], showing: { card: "cats", back: { to: "ride", ride: "nope", hall: 3 } } },
     { completed: ["genesis"], showing: { card: "cats" } },
+    { completed: ["nowhere", "genesis", "genesis", "morning"], answered: ["nowhere"], keepsakes: ["constructor"], stamps: ["nowhere"], oddOnes: ["nowhere"], byHand: ["constructor-lever"], toys: ["nothing"] },
   ].map((stored) => JSON.stringify(stored));
   const opened = [...saves, '{"completed":["gen', "null", "7"].map((stored) => {
     localStorage.setItem(KEY, stored);
     return new Save().data;
   });
   const begun = { ...start, completed: ["genesis"] };
-  expect(opened).toEqual([{ ...begun, cards: ["tin"] }, begun, begun, begun, start, start, start]);
+  expect(opened).toEqual([{ ...begun, cards: ["tin"] }, begun, begun, begun, begun, start, start, start]);
 });
 
 test("two tabs keep each other's cards, a card from a newer version stays, and starting again takes none away", () => {

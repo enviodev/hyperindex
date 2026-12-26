@@ -34,7 +34,7 @@ const POSES: { readonly [Part in GiantPart]: readonly [Poses[Part], ...Poses[Par
   leftHand: ["flat", "open", "pinches", "hooks", "scoops", "fist", "pushes"],
   rightHandInRoom: ["flat", "open", "pinches", "hooks", "scoops", "fist", "pushes"],
   leftHandInRoom: ["flat", "noThumb", "drawnThumb", "open", "pinches", "hooks", "scoops", "fist", "pushes"],
-  head: ["over", "low"],
+  figure: ["over", "low"],
   pigeon: ["stands"],
   ball: ["round"],
   magnet: ["hangs", "holds1", "holds2", "holds3", "holds4", "holds5"],
@@ -52,7 +52,7 @@ const STANDS: Readonly<Record<GiantPart, Place & { eyesAt: number }>> = {
   leftHand: { x: 0, y: 4.4, z: 9, tilt: 1.35, eyesAt: 1.9 },
   rightHandInRoom: { x: 0, y: 3, z: 5, tilt: 1.35, eyesAt: 1.7 },
   leftHandInRoom: { x: 0, y: 3, z: 5, tilt: 1.35, eyesAt: 1.7 },
-  head: { x: 0, y: 5, z: 26, eyesAt: 5 },
+  figure: { x: 0, y: 5, z: 26, eyesAt: 5 },
   pigeon: { x: 0, y: 0.2, z: 4.6, eyesAt: 1.6 },
   ball: { x: 0, y: 1.25, z: 4.6, eyesAt: 1.4 },
   magnet: { x: 0, y: 1.7, z: 4.8, eyesAt: 1.8 },
@@ -181,7 +181,7 @@ async function showPart({ scene, tunnel, daylight, show }: Stage, part: GiantPar
   forest.placeAt(HALL.wagonZ, 0);
   scene.add(forest.object);
   // Nobody ever sees the head but in the open.
-  const isOpen = part === "head";
+  const isOpen = part === "figure";
   if (isOpen) {
     scene.fog = new THREE.FogExp2(forest.air, 0.028);
     daylight.sunSide = 12;
@@ -246,7 +246,7 @@ const BESIDE: readonly { part: keyof typeof THE_GIANT; pose: string; at: readonl
   { part: "foot", pose: "stands", at: [7.4, 0, 16], turn: [0, -0.25, 0] },
   { part: "rightHand", pose: "open", at: [-8.6, 5.6, 14], turn: [1.4, 0, 0] },
   { part: "leftHand", pose: "hooks", at: [-0.6, 4.75, 12.6], turn: [0.05, 0.1, 0] },
-  { part: "head", pose: "over", at: [2.6, 5.4, 26], turn: [0, 0, 0] },
+  { part: "figure", pose: "over", at: [2.6, 5.4, 26], turn: [0, 0, 0] },
   { part: "rightHandInRoom", pose: "pinches", at: [-14, 2.6, 14], turn: [0.35, 1.35, 0] },
   { part: "leftHandInRoom", pose: "drawnThumb", at: [14.6, 2.2, 14], turn: [0.35, -1.35, 0] },
 ];

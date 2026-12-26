@@ -941,8 +941,8 @@ export class Game {
       await act(id, MORNING.nudges[id]);
       talk.hush();
       const told = say(MORNING[id]);
-      // It may stay up for as long as they like, or be put back while somebody still speaks.
-      await Promise.all([told, cabin.lookAtOneOf(id)]);
+      // It may be put back while somebody still speaks.
+      await Promise.all([told, cabin.lookAtOneOf(id, told)]);
     }
     await act("send", MORNING.nudges.send);
     cabin.pressSend();

@@ -1,12 +1,14 @@
 import * as THREE from "three";
 import type { PosedModel } from "../../collapse/smash/posed-model.ts";
+import { Puffs } from "../../collapse/smash/puffs.ts";
 import { type GiantPoses, THE_GIANT } from "../../collapse/smash/the-giant.ts";
 import { lerp } from "../../engine/math.ts";
 import { boxAt, BOXES, HANGS_BY, type NextBox, PLAYERS_BOX, pushedAt } from "../../play/machines.ts";
 import { MORNING } from "../../story/script.ts";
 import type { Ride } from "../ride.ts";
+import { FallingLeaves } from "./falling-leaves.ts";
 import { TremblingCup } from "./trembling-cup.ts";
-import { ASKS_AT, BEFORE, GONE_AT, type HandAt, lastStep, type Look, type Moment, momentAt, PICTURE_SECONDS, PICTURES, SAYS_AT, type Sound, SOUNDS, STANDS_AT, WAITING_PICTURE } from "./visit-film.ts";
+import { ASKS_AT, BEFORE, CLOSES_AT, GONE_AT, type HandAt, lastStep, type Look, type Moment, momentAt, PICTURE_SECONDS, PICTURES, SAYS_AT, type Sound, SOUNDS, STANDS_AT, WAITING_PICTURE } from "./visit-film.ts";
 
 /** Metres of the den. The end wall is this high, and that far in. */
 const WALL = { high: 4.55, z: -25 } as const;
@@ -19,8 +21,8 @@ interface Layout {
   looks: Record<Exclude<Look, "cup" | "gm9">, readonly [x: number, y: number, z: number]>;
 }
 const LAYOUTS = {
-  wide: { hand: -3.5, head: [2.2, 5.1, -28.4], looks: { wall: [0, 2.6, -25], over: [0.1, 3.3, -25], row: [0.5, 1.7, -20], tenth: [1.1, 1.75, -20], sky: [0.2, 2.7, -25] } },
-  upright: { hand: -2.3, head: [1.3, 5.2, -30], looks: { wall: [-1, 2.6, -25], over: [-0.35, 3.6, -25], row: [1.2, 1.4, -20], tenth: [1.9, 1.6, -20], sky: [0.4, 2.6, -25] } },
+  wide: { hand: -3.5, head: [1.4, 6.7, -29.6], looks: { wall: [0, 2.6, -25], over: [0.1, 4.3, -25], row: [0.5, 1.7, -20], tenth: [1.1, 1.75, -20], sky: [0.2, 2.7, -25] } },
+  upright: { hand: -2.3, head: [0.9, 6.8, -31], looks: { wall: [-1, 2.6, -25], over: [-0.2, 4.5, -25], row: [1.2, 1.4, -20], tenth: [1.9, 1.6, -20], sky: [0.4, 2.6, -25] } },
 } as const satisfies Record<string, Layout>;
 /** How far behind the wall the wrist is, how far above it, and how far below its top it waits, with the fingers up. */
 const ON_WALL = { behind: 2.6, above: 0.42, waits: 5.6, fingersUp: -1.25 } as const;
@@ -49,8 +51,10 @@ export class GiantVisit {
   private readonly group = new THREE.Group();
   private readonly wallHand: PosedModel<GiantPoses["rightHand"]>;
   private readonly hand: PosedModel<GiantPoses["leftHand"]>;
-  private readonly head: PosedModel<GiantPoses["head"]>;
+  private readonly head: PosedModel<GiantPoses["figure"]>;
   private readonly cup: TremblingCup;
+  private readonly leaves: FallingLeaves;
+  private readonly dust: Puffs;
   private readonly bones: THREE.Object3D[][];
   /** From the wrist to the tip of the finger that pushes, and to between the two that hold. */
   private readonly reaches: Record<"pushes" | "pinches", THREE.Vector3>;
@@ -68,12 +72,12 @@ export class GiantVisit {
   private readonly look = new THREE.Vector3();
 
   static async load(): Promise<GiantVisit> {
-    const [wallHand, hand, head, cup] = await Promise.all([THE_GIANT.rightHand(), THE_GIANT.leftHand(), THE_GIANT.head(), TremblingCup.load()]);
-    return new GiantVisit({ wallHand, hand, head, cup });
+    const [wallHand, hand, head, cup, leaves, dust] = await Promise.all([THE_GIANT.rightHand(), THE_GIANT.leftHand(), THE_GIANT.figure(), TremblingCup.load(), FallingLeaves.load(), Puffs.load()]);
+    return new GiantVisit({ wallHand, hand, head, cup, leaves, dust });
   }
-  private constructor({ wallHand, hand, head, cup }: { wallHand: GiantVisit["wallHand"]; hand: GiantVisit["hand"]; head: GiantVisit["head"]; cup: TremblingCup }) {
-    [this.wallHand, this.hand, this.head, this.cup] = [wallHand, hand, head, cup];
-    this.group.add(wallHand.object, hand.object, head.object);
+  private constructor({ wallHand, hand, head, cup, leaves, dust }: { wallHand: GiantVisit["wallHand"]; hand: GiantVisit["hand"]; head: GiantVisit["head"]; cup: TremblingCup; leaves: FallingLeaves; dust: Puffs }) {
+    [this.wallHand, this.hand, this.head, this.cup, this.leaves, this.dust] = [wallHand, hand, head, cup, leaves, dust];
+    this.group.add(wallHand.object, hand.object, head.object, dust.group);
     this.group.visible = false;
     this.bones = ["fore", "middle", "ring", "little"].map((finger) => [1, 2, 3].map((joint) => wallHand.object.getObjectByName(`${finger}${joint}`)!));
     const fromWrist = (pose: "pushes" | "pinches", part: THREE.Object3D, z: number) => {
@@ -90,7 +94,8 @@ export class GiantVisit {
     this.row = row;
     this.group.position.z = mouth;
     this.rowAt.copy(row.group.position).setZ(row.group.position.z - mouth);
-    ride.scene.add(this.group);
+    this.leaves.group.position.z = mouth;
+    ride.scene.add(this.group, this.leaves.group);
   }
   get isPlaying(): boolean {
     return this.over !== null;
@@ -189,10 +194,12 @@ export class GiantVisit {
     row!.lean(moment.leans);
     this.showTenth(moment);
     if (isThere && now < SAYS_AT + 2) this.cup.show(ride, lastStep(now));
+    this.leaves.show(now);
     if (!this.group.visible) return;
     const layout = LAYOUTS[ride.camera.aspect < 1 ? "upright" : "wide"];
     this.showWallHand(moment, layout);
     this.showHand(moment);
+    this.dust.show([{ at: CLOSES_AT, from: scratch.set(layout.hand, WALL.high - 0.1, WALL.z + 0.3), puffs: 6 }], now);
     const { object } = this.head;
     const [x, y, z] = layout.head;
     object.visible = moment.head > 0 && moment.aside < 1;
@@ -256,7 +263,7 @@ export class GiantVisit {
     if (this.over) this.cup.lookInto(ride, this.moment.near);
   }
   dispose(): void {
-    for (const part of [this.wallHand, this.hand, this.head, this.cup]) part.dispose();
+    for (const part of [this.wallHand, this.hand, this.head, this.cup, this.leaves, this.dust]) part.dispose();
     this.group.removeFromParent();
   }
 }

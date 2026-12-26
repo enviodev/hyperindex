@@ -1,4 +1,5 @@
 import type { Ride } from "../../ride/ride.ts";
+import { JOB_LINES } from "../../story/job-lines.ts";
 import { MarbleTower } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
@@ -6,7 +7,11 @@ import { TrayJob } from "./tray-job.ts";
 /** One ball goes in once, and comes round three times. One marble is owed and three are paid, because it only writes things down afterwards. */
 class OneBall extends TrayJob<MarbleTower> {
   readonly steps: Step[] = [
-    ...[1, 2, 3].map((count): Step => ({ id: `lap-${count}`, tick: String(count), isDone: () => this.machine.rung >= count, act: () => this.machine.next ?? { do: "wait" } })),
+    ...[1, 2, 3].map((count): Step => ({
+      id: `lap-${count}`, tick: String(count), isDone: () => this.machine.rung >= count, act: () => this.machine.next ?? { do: "wait" },
+      // Nobody has anything to do until it has written that down.
+      ...(count === 3 && { begin: () => void this.ride.services.talk.say([JOB_LINES["dao-bell"].said]) }),
+    })),
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {

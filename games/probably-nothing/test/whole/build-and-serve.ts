@@ -17,7 +17,7 @@ export default async function buildAndServe({ provide }: TestProject): Promise<(
   rmSync(join(FOLDER, "pictures"), { recursive: true, force: true });
   if (!process.env["WHOLE_BUILD"]) {
     // In a process of its own, which gives back its memory. Vitest's NODE_ENV would make it another game.
-    execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--mode", "whole", "--outDir", build, "--emptyOutDir", "--logLevel", "warn"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, NODE_ENV: "production" } });
+    execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--mode", "whole", "--outDir", build, "--emptyOutDir", "--sourcemap", "hidden", "--logLevel", "warn"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, NODE_ENV: "production" } });
   }
   if (!existsSync(join(build, "index.html"))) throw new Error(`There is no build in ${build}. Leave WHOLE_BUILD out to have one made.`);
   const server = createServer((request, response) => {
@@ -30,5 +30,6 @@ export default async function buildAndServe({ provide }: TestProject): Promise<(
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   provide("origin", `http://localhost:${(server.address() as AddressInfo).port}/`);
   provide("folder", FOLDER);
+  provide("build", build);
   return () => new Promise((done) => (server.closeAllConnections(), server.close(() => done())));
 }

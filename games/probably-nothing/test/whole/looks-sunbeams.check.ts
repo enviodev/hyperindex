@@ -18,7 +18,10 @@ for (const ride of LOOKED_AT) {
     for (let hall = 0; hall < halls - 1; hall += EVERY) {
       await goToHall(game, hall + INTO);
       await game.step(0.3);
-      shares.push(await game.page.evaluate(() => window.wholeLooks!.sunlit()));
+      shares.push(await game.page.evaluate(() => {
+        window.wholeProbe!.drawOneOf(1);
+        return window.wholeLooks!.sunlit();
+      }));
     }
     const mean = shares.reduce((sum, share) => sum + share, 0) / shares.length;
     game.log(`In sunlight: ${percent(mean)}, by hall ${shares.map(percent).join(" ")}`);

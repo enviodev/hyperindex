@@ -2,13 +2,11 @@ import * as THREE from "three";
 import type { Opening } from "./hall-plan.ts";
 
 /**
- * How the sun comes into a ride. "broad" is a wide gold beam in every hall, for the morning. "usual" leaves out the calm
- * hall of every four, so that the next one is bright. "narrow" is a slim one in every second hall, for the quiet rides.
+ * How wide the beam is that every hall has. A ride is "broad" on the last morning, "narrow" where it is quiet, and
+ * "usual" otherwise. There the calm hall of every four has a narrow one, so that the next is bright.
  */
 export type Sunbeams = "broad" | "usual" | "narrow";
-type Sunshine = "blazing" | "ordinary" | "calm";
-/** Whether a hall has to have a hole that throws a beam across the line. Others may have one by chance. */
-export const needsBeam = (beams: Sunbeams, index: number, sunshine: Sunshine): boolean => (beams === "broad" ? true : beams === "usual" ? sunshine !== "calm" : index % 2 === 1);
+export const beamOf = (ride: Sunbeams, sunshine: "blazing" | "ordinary" | "calm"): Sunbeams => (ride === "usual" && sunshine === "calm" ? "narrow" : ride);
 
 /** Half the width between the walls of a hall, about. */
 export const HALF_HALL = 2.9;

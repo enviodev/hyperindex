@@ -54,14 +54,14 @@ check("every button of a card does what it says", async (game) => {
   const answered = await pressed(game, "No");
   await game.pressButton("Go back a bit");
   const { saved } = await player.until("the room", ({ place }) => place === "room", { seconds: 60 });
-  expect({ front, back, readMore, choices, post: [post.origin + post.pathname, post.searchParams.get("url") === link], copied, link: /tin(?:\.html)?$/.test(link!), picture, question, answered, cards: saved.cards }).toEqual({
+  expect({ front, back, readMore, choices, post: [post.origin + post.pathname, post.searchParams.get("url") === link], copied, linkLeadsTo: /([a-z-]+)(?:\.html)?$/.exec(link ?? "")?.[1], picture, question, answered, cards: saved.cards }).toEqual({
     front: ["Share", "Learn more", "Go back a bit", "Start again"],
     back: [`Read more: ${LINKS.tin.learnMore!.text}`, "Turn it back", "Go back a bit"],
     readMore: LINKS.tin.learnMore!.url,
     choices: ["Post on X", "Close", "Copy link", "Save picture"],
     post: ["https://x.com/intent/tweet", true],
     copied: ["Post on X", "Close", "Copied", "Save picture"],
-    link: true,
+    linkLeadsTo: "tin",
     picture: expect.stringMatching(/tin.*\.jpg$/),
     question: ["Yes, start again", "No"],
     answered: front,

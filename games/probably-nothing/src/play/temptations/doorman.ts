@@ -29,7 +29,7 @@ class Doorman extends Temptation {
     const { desk, ride } = this;
     desk.standBefore(ride.z);
     // The wagon was standing on it, too.
-    ride.cart.body.position.y = -Math.min(desk.dropped, 1.5);
+    ride.cart.group.position.y = -Math.min(desk.dropped, 1.5);
   }
 }
 

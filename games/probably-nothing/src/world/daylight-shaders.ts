@@ -183,7 +183,7 @@ void main() {
 `;
 export const SHAFT_FRAGMENT = /* glsl */ `
 precision highp sampler3D;
-${LIGHT_IN_THE_AIR}
+${DRAWN}${LIGHT_IN_THE_AIR}
 uniform sampler3D uNoise;
 uniform float uTime, uHaze;
 /** How far a shaft stays off whoever looks at it: 1 on the wagon, and next to nothing in a room, which is only a few metres deep. */
@@ -213,10 +213,10 @@ void main() {
   #else
     if (abs(enters) > abs(leaves)) discard;
   #endif
-  #ifdef EYE_INSIDE
-    // Past the floor there is nothing to be seen.
-    if (way.y < -0.001) leaves = min(leaves, enters + max(0.0, (vOnLine.y + way.y * enters) / -way.y));
-  #endif
+  // Only the air before a thing is before it. What is behind a note would wash out its words.
+  float fromEye = distance(vWorld, cameraPosition);
+  leaves = min(leaves, drawnMetres(gl_FragCoord.xy / vec2(textureSize(tDrawnDepth, 0))) / max(-(viewMatrix * vec4(wayInWorld, 0.0)).z, 0.01) - fromEye);
+  if (leaves <= enters) discard;
   #ifndef SEES_SHADOWS
     // Everything in it is soft, so steps can't be seen. A pattern of dots could.
     const float jitter = 0.5;
@@ -224,7 +224,6 @@ void main() {
   float jitter = 0.2 + 0.6 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   #endif
   float sum = 0.0, step2 = (leaves - enters) / float(STEPS);
-  float fromEye = distance(vOnLine, uEye);
   for (int i = 0; i < STEPS; i++) {
     float t = enters + (float(i) + jitter) * step2;
     vec3 here = low + by * t;
@@ -247,13 +246,11 @@ void main() {
   const float DUSTY = 0.026;
   vec3 seen = vLight * sum * step2 * thrown * uHaze * DUSTY * exp(-fromEye * 0.028);
   #ifdef EYE_INSIDE
-    // It is drawn over the wagon, too, which is before most of it.
+    // Whoever sits in the light still wants to see the ride.
     seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 2.2, uNear);
-    seen *= mix(1.0, mix(0.7, 0.1, smoothstep(0.0, 0.36, -way.y)), uNear);
+    seen *= mix(1.0, 0.6, uNear);
   #else
-    // Nor does it know what stands in it. Near things would lose all of their contrast.
     seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 1.1, uNear);
-    seen *= 1.0 - 0.75 * uNear * smoothstep(0.05, 0.4, -way.y) * smoothstep(6.5, 3.0, fromEye);
   #endif
   gl_FragColor = vec4(seen, 1.0);
 }

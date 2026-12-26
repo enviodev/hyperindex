@@ -5,7 +5,7 @@ import { HALL_LENGTH } from "./hall-light.ts";
 import { type Bay, bayZ, floorFrom, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import type { Sunbeams } from "./sunbeams.ts";
 import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
-import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, SHELF_THICK, TRACK } from "./toys.ts";
+import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, RULER_THICK, SHELF_THICK, shelfSag, STRING, TRACK } from "./toys.ts";
 import { yearOf } from "./year.ts";
 
 // Fourteen places the same railway has been built through, out of whatever was in reach.
@@ -133,10 +133,9 @@ const BEAM_BLOCKS = { broad: 6, usual: 4, narrow: 2 } as const;
 /** Its middle, counted in blocks from the entrance, the best first. The light comes towards the rider as it falls, and lands two metres nearer: in the middle of the hall, where a scene stands if there is one. */
 const BEAM_PLACES = [13, 14, 12, 11, 15, 10, 16, 9, 8, 7, 6, 5] as const;
 const beamThroughBlocks: Build = (hall) => {
-  if (!hall.needsBeam) return;
   const { sunny } = hall.site;
   const y = 4 * CUBE;
-  for (const wide of [BEAM_BLOCKS[hall.beams], 2]) {
+  for (const wide of [BEAM_BLOCKS[hall.beam], 2]) {
     const width = wide * CUBE;
     const place = BEAM_PLACES.find((column) => !hall.isBehindWriting(sunny, column * CUBE, width) && !hall.isHole(sunny, column * CUBE, y, width / 2 + 0.3));
     if (place === undefined) continue;
@@ -285,13 +284,17 @@ const shelve = ({ colors, spare, full, junk }: Shelving): Build => (hall) => {
     for (const end of [-1, 1]) hall.put("dowel", side * SHELF_X, 0, into + end * 0.72, { size: [1, 1.95, 1], color, lean: random.range(-0.012, 0.012) });
     for (const [level, top] of SHELF_TOPS.entries()) {
       const isSlipped = level === slipped;
-      hall.put(!needed && random.chance(0.15 + damage * 0.4) ? "saggingShelf" : "shelf", side * SHELF_X, top - (isSlipped ? 0.2 : SHELF_THICK / 2), into, { turn, lean: isSlipped ? 0.3 : random.range(-0.012, 0.012), color: hall.shade(WOOD, 0.08) });
+      const sags = !needed && random.chance(0.15 + damage * 0.4);
+      const lean = isSlipped ? 0.3 : random.range(-0.012, 0.012);
+      hall.put(sags ? "saggingShelf" : "shelf", side * SHELF_X, top - (isSlipped ? 0.2 : SHELF_THICK / 2), into, { turn, lean, color: hall.shade(WOOD, 0.08) });
       if (isSlipped || (needed && (level === 1 || level === 2))) continue;
       for (const along of [-0.42, -0.14, 0.14, 0.42]) {
         if (!random.chance(full * (0.35 + site.data.fullness * 0.65))) continue;
         const part = random.pick(junk);
         const isRound = part === "marble" || part === "woolBall";
-        hall.put(part, side * (SHELF_X + random.range(-0.08, 0.06)), top, into + along + random.range(-0.05, 0.05), {
+        const x = side * (SHELF_X + random.range(-0.08, 0.06));
+        const beside = along + random.range(-0.05, 0.05);
+        hall.put(part, x, top - (sags ? shelfSag(beside) : 0) + side * beside * lean, into + beside, {
           turn: turn + random.range(-0.5, 0.5),
           size: isRound ? random.range(0.75, 0.95) : random.range(0.8, 1),
           color: hall.shade(part === "parcel" ? "#fff" : random.pick(PAINTBOX), 0.1),
@@ -362,8 +365,13 @@ const collapse = (corner: PartId): Build => (hall) => {
 const rulerBridge: Build = (hall) => {
   const { random } = hall;
   const into = random.pick([4.35, 8.7]);
-  hall.put("ruler", 0, 3.62, into, { turn: random.range(-0.1, 0.1), lean: random.range(-0.03, 0.03), color: YELLOW });
-  for (const x of [-1.6, 0.2, 1.5]) hall.put(random.pick(["marble", "box", "domino", "woolBall"]), x + random.range(-0.4, 0.4), 3.66, into, { size: 0.9, color: random.pick(PAINTBOX) });
+  const [turn, lean] = [random.range(-0.1, 0.1), random.range(-0.03, 0.03)];
+  hall.put("ruler", 0, 3.62, into, { turn, lean, color: YELLOW });
+  for (const about of [-1.6, 0.2, 1.5]) {
+    const part = random.pick(["marble", "box", "domino", "woolBall"] as const);
+    const x = about + random.range(-0.4, 0.4);
+    hall.put(part, x, 3.62 + RULER_THICK / 2 + x * lean, into, { size: 0.9, color: random.pick(PAINTBOX) });
+  }
 };
 /** For jumping. Nobody has yet. */
 const bookRamp: Build = (hall) => {
@@ -462,7 +470,7 @@ const knitted = (colors: readonly string[]): Build => (hall) => {
   const length = HALL_LENGTH / KNIT.bands;
   const holes = new Map<number, -1 | 0 | 1>();
   // The sun gets in through one stitch, or through two beside each other.
-  if (hall.needsBeam) for (const band of BEAM_BANDS[hall.beams]) if (!hall.isShown(site.sunny, (band + 0.5) * length)) holes.set(band, site.sunny);
+  for (const band of BEAM_BANDS[hall.beam]) if (!hall.isShown(site.sunny, (band + 0.5) * length)) holes.set(band, site.sunny);
   // Not under the arch.
   for (let i = countHoles(hall, 0) - holes.size; i > 0; i--) {
     const [band, side] = [random.int(1, KNIT.bands - 2), random.chance(0.2) ? 0 : hall.sideForHole()] as const;
@@ -540,12 +548,12 @@ const panelWalls = ({ whole, cut, forBeam, color, out, roof }: Panels): Build =>
   if (hall.sunshine === "blazing") places.sort((a, b) => Number(isSunny(b)) - Number(isSunny(a)));
   // Over a scene, if there is one, and otherwise further in: that can be seen for longer.
   const best = site.scenes?.length ? 1 : 2;
-  const wanted = hall.needsBeam ? places.findIndex((place) => isSunny(place) && place.i === best) : -1;
+  const wanted = places.findIndex((place) => isSunny(place) && place.i === best);
   const first = wanted >= 0 ? wanted : places.findIndex(isSunny);
   if (first > 0) places.unshift(...places.splice(first, 1));
-  const holes = new Map(places.slice(0, Math.max(countHoles(hall, roof), Number(hall.needsBeam))).map(({ i, side }, nth) => {
+  const holes = new Map(places.slice(0, Math.max(countHoles(hall, roof), 1)).map(({ i, side }, nth) => {
     const any = random.pick(cut);
-    return [i * side + (side > 0 ? 10 : 0), nth === 0 && hall.needsBeam ? (cut.find(({ part }) => part === forBeam) ?? any) : any];
+    return [i * side + (side > 0 ? 10 : 0), nth === 0 ? (cut.find(({ part }) => part === forBeam) ?? any) : any];
   }));
   for (const side of [-1, 1] as const) {
     const x = side * (hall.wall + out);
@@ -607,11 +615,9 @@ const makeBelieveBank: Build = (hall) => {
 const cutCurtain = (hall: HallPlan, { side, bay }: Bay) => hall.cut({ side, into: (Math.floor(bayZ(bay) / 1.3) + 0.5) * 1.3 - side * 0.22, y: 1.5, width: 0.92, height: 2 });
 const curtains = (colors: readonly string[]): Build => (hall) => {
   const { random, site: { sunny } } = hall;
-  if (hall.needsBeam) {
-    const beam = hall.freeBays.some(({ side, bay }) => side === sunny && bay >= 2) && hall.takeBay(2, sunny);
-    if (beam) cutCurtain(hall, beam);
-    else hall.hasTornRoof = true;
-  }
+  const beam = hall.freeBays.some(({ side, bay }) => side === sunny && bay >= 2) && hall.takeBay(2, sunny);
+  if (beam) cutCurtain(hall, beam);
+  else hall.hasTornRoof = true;
   for (let i = countHoles(hall, 0.2); i > 0; i--) {
     const bay = hall.takeBay(0, hall.sideForHole());
     if (bay) cutCurtain(hall, bay);
@@ -702,7 +708,7 @@ export interface Style {
   lamp: string;
   /** The lamp's, in candela. */
   brightness: number;
-  /** One bulb of the strings, in candela, where the sun blazes, before and after somebody lights the hall. Everywhere else it is `STRINGS_IN_SHADE` in tunnel.ts. */
+  /** One bulb of the strings, in candela, where the sun blazes, before and after somebody lights the hall. Everywhere else it is `STRINGS_BESIDE_BEAM` in tunnel.ts. */
   strings: {
     colors: readonly string[];
     waiting: number;
@@ -835,6 +841,8 @@ export const STYLES: Record<StyleId, Style> = {
       const color = hall.shade(CREAM, 0.03);
       for (const x of [-2.75, -1.98, 1.98, 2.75]) hall.put("column", x, 0, 0, { color, lean: hall.random.range(-0.015, 0.015) * (1 + hall.damage * 2) });
       hall.put("lintel", 0, 3, 0, { color: RED });
+      // What the lights hang from: every other entrance is high enough to reach them itself.
+      for (const side of [-1, 1]) hall.put("dowel", side * STRING.x, 3.19, 0, { size: [0.36, STRING.y + 0.1 - 3.19, 0.36], color: CREAM });
       putYear(hall, 3.21, [CREAM, WOOD]);
       if (hall.site.index % 4 === 0) hall.put("pediment", 0, 3.24, 0.5, { size: [1, 1.1, 0.5], color: NAVY });
     },

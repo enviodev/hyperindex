@@ -80,9 +80,9 @@ describe("the desktop", () => {
       const last = lastTime();
       return last && welcomeBack({ rides: last.completed.length, cards: last.cards, boxes: last.boxes });
     };
-    const told = [null, "{", "null", JSON.stringify({ heard: ["first-card"] }), JSON.stringify({ heard: ["wake"] }), JSON.stringify({ completed: ["genesis", "dao"], cards: ["tin"], boxes: ["2026-12-24"] })].map(after);
+    const told = [null, "{", "null", JSON.stringify({ heard: ["first-card"] }), JSON.stringify({ heard: ["wake"] }), JSON.stringify({ completed: ["genesis", "dao"], cards: ["tin"], boxes: ["2026-12-24"] }), JSON.stringify({ completed: ["genesis", "genesis", "nowhere"] })].map(after);
     vi.unstubAllGlobals();
-    expect(told).toEqual([null, null, null, null, "Welcome back. It's all where you left it.", "Welcome back. 2 rides, 1 card, 1 box."]);
+    expect(told).toEqual([null, null, null, null, "Welcome back. It's all where you left it.", "Welcome back. 2 rides, 1 card, 1 box.", "Welcome back. 1 ride."]);
   });
 
   it("has a big button in a window of any shape, with nothing in its way", () => {

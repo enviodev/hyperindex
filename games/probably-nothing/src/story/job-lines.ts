@@ -18,6 +18,7 @@ export const JOB_LINES = {
   "dao-bell": {
     slip: { what: "Drop the ball in at the top.", joke: "It might ring." },
     certificate: { number: 2, can: "let go of a ball." },
+    said: ["gm9", "It has paid twice. It's still writing down the first one."],
   },
   "kitties-envelope": {
     slip: { what: "Put two buttons beside the envelope.", joke: "The cat has paid two." },

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Gfx } from "../engine/gfx.ts";
+import type { Look } from "../engine/gaze.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
 import type { ForestAllRound } from "../world/forest-all-round.ts";
 import { BACK, CEILING, HALF, WINDOW } from "../cabin/floor-plan.ts";
@@ -127,6 +128,8 @@ export class PackedAway {
     this.beam.visible = false;
     scene.add(this.sky, this.sun, this.beam, bare, rolled, parts.forest.object);
   }
+  /** Between the box, with what is written on it, and the duck. */
+  readonly look: Look = { as: "room", on: this, distance: 1.5 };
   private get middle(): number {
     return this.parts.eyesAt - EYE.z;
   }

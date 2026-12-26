@@ -137,6 +137,7 @@ async function start(): Promise<void> {
   addEventListener("keydown", ({ key }) => key !== "Tab" && void wake());
 
   function step(dt: number): void {
+    hands.choose();
     way.update(dt);
     arrange();
     putDownIn -= dt;

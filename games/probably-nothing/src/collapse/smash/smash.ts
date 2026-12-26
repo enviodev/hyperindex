@@ -43,7 +43,6 @@ const STILL = { stands: 1.8, fade: 0.5, period: 2.8 };
 /** What a volume and a pitch mean to each. */
 const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) => void> = {
   giantStep: (audio, volume) => audio.giantStep(volume),
-  giantBreath: (audio, volume) => audio.giantBreath(volume),
   giantCreak: (audio, volume, pitch) => audio.giantCreak(1.6 / pitch, volume),
   stomp: (audio, volume, pitch) => audio.stomp(volume, pitch),
   roll: (audio, volume, pitch) => audio.roll(volume, pitch),
@@ -62,7 +61,6 @@ const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) =
   squeak: (audio, volume, pitch) => audio.squeak(pitch, volume),
   thump: (audio, volume) => audio.thump(volume),
   tock: (audio, volume, pitch) => audio.tock(Math.round(Math.log2(pitch) * 5), volume),
-  toot: (audio, volume) => audio.toot(volume),
 };
 
 /** After some hits the halls still stand. */
@@ -306,7 +304,7 @@ export class Smash {
     if (this.middle === null) return null;
     const moment = this.momentAt(this.since);
     const look = this.entry.looks.findLast(({ at }) => at <= moment);
-    return look ? this.onLine(look.to) : null;
+    return look ? this.onLine((this.isUpright && look.upright) || look.to) : null;
   }
   /** There is nothing left to see but the cloth. */
   get isOver(): boolean {
@@ -321,6 +319,6 @@ export class Smash {
 }
 
 const FIRST_POSE: { readonly [Part in GiantPart]: Poses[Part] } = {
-  foot: "stands", rightHand: "flat", leftHand: "flat", rightHandInRoom: "flat", leftHandInRoom: "flat", head: "over",
+  foot: "stands", rightHand: "flat", leftHand: "flat", rightHandInRoom: "flat", leftHandInRoom: "flat", figure: "over",
   pigeon: "stands", ball: "round", magnet: "hangs", cloth: "hangs", armShadow: "lies", eraser: "whole", crayon: "whole", removalBox: "open", pins: "stand",
 };

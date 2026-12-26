@@ -56,8 +56,8 @@ interface Tier {
   steps: number;
 }
 const TIERS: Record<Quality, Tier> = {
-  low: { shadow: null, steps: 9 },
-  medium: { shadow: [2048, 512], steps: 10 },
+  low: { shadow: null, steps: 8 },
+  medium: { shadow: [2048, 512], steps: 9 },
   high: { shadow: [4096, 1024], steps: 16 },
 };
 
@@ -205,7 +205,7 @@ export class Daylight {
   shade = 0;
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
-  private readonly shaftUniforms = { ...daylightUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
+  private readonly shaftUniforms = { ...daylightUniforms, ...drawnUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
   private readonly sunlightUniforms = { ...daylightUniforms, ...drawnUniforms, uSunlight: { value: new THREE.Color() }, uSpill: { value: new THREE.Color() }, uOffSurface: { value: 0.05 } };
   private readonly viewUniforms = {
     ...lineUniforms,

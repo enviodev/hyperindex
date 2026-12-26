@@ -12,12 +12,12 @@ beforeEach(paperOnly);
 afterEach(() => (line.off(), vi.unstubAllGlobals()));
 
 const HAND = ["flat", "open", "pinches", "hooks", "scoops", "fist", "pushes"] as const;
-const POSES: { [Part in keyof GiantPoses]: readonly GiantPoses[Part][] } = { foot: ["stands", "toesUp"], rightHand: HAND, leftHand: HAND, rightHandInRoom: HAND, leftHandInRoom: [...HAND, "noThumb", "drawnThumb"], head: ["over", "low"] };
+const POSES: { [Part in keyof GiantPoses]: readonly GiantPoses[Part][] } = { foot: ["stands", "toesUp"], rightHand: HAND, leftHand: HAND, rightHandInRoom: HAND, leftHandInRoom: [...HAND, "noThumb", "drawnThumb"], figure: ["over", "low"] };
 const PARTS = Object.keys(THE_GIANT) as (keyof GiantPoses)[];
 const made = async (part: keyof GiantPoses) => (await THE_GIANT[part]()) as PosedModel<string>;
 
-/** The palm and the fingers, or the foot, or the whole head: what somebody sees of a part, without how far it goes on. */
-const SEEN: { [Part in keyof GiantPoses]: (at: THREE.Vector3) => boolean } = { foot: ({ y }) => y < 3, rightHand: ({ z }) => z > 0, leftHand: ({ z }) => z > 0, rightHandInRoom: ({ z }) => z > 0, leftHandInRoom: ({ z }) => z > 0, head: ({ y }) => y > 2.5 };
+/** The palm and the fingers, or the foot, or the head and shoulders: what somebody sees of a part, without how far it goes on. */
+const SEEN: { [Part in keyof GiantPoses]: (at: THREE.Vector3) => boolean } = { foot: ({ y }) => y < 3, rightHand: ({ z }) => z > 0, leftHand: ({ z }) => z > 0, rightHandInRoom: ({ z }) => z > 0, leftHandInRoom: ({ z }) => z > 0, figure: ({ y }) => y > 0 };
 function reach(model: PosedModel<string>, isSeen: (at: THREE.Vector3) => boolean): string {
   model.object.updateMatrixWorld(true);
   const [box, at] = [new THREE.Box3(), new THREE.Vector3()];
@@ -37,10 +37,10 @@ test("every part is as large as the rest of the body in each of its poses", asyn
   }
   expect(reaches).toMatchInlineSnapshot(`
     {
+      "figure low": "x -6.8 to 6.9, y 0.0 to 5.3, z -3.7 to 4.3",
+      "figure over": "x -6.8 to 6.9, y 0.0 to 6.2, z -3.7 to 3.2",
       "foot stands": "x -1.6 to 1.7, y -0.1 to 3.0, z -1.6 to 5.6",
       "foot toesUp": "x -1.6 to 1.7, y -0.1 to 3.0, z -1.6 to 5.5",
-      "head low": "x -2.9 to 5.0, y 2.5 to 6.3, z -2.5 to 4.1",
-      "head over": "x -3.3 to 5.0, y 2.5 to 7.4, z -2.9 to 2.8",
       "leftHand fist": "x -1.9 to 1.8, y -2.4 to 0.9, z 0.0 to 2.8",
       "leftHand flat": "x -2.6 to 1.8, y -1.1 to 0.9, z 0.0 to 5.1",
       "leftHand hooks": "x -2.2 to 2.0, y -1.7 to 1.1, z 0.0 to 4.6",
@@ -107,7 +107,7 @@ test("there are two sizes and no third, no part costs more than it may, and thum
   const hand = { draws: 1, isCheap: true, holds: true };
   expect(seen).toEqual({
     foot: { size: "of the giant", draws: 1, isCheap: true }, rightHand: { size: "of the giant", ...hand }, leftHand: { size: "of the giant", ...hand },
-    rightHandInRoom: { size: "in the room", ...hand }, leftHandInRoom: { size: "in the room", ...hand }, head: { size: "of the giant", draws: 2, isCheap: true },
+    rightHandInRoom: { size: "in the room", ...hand }, leftHandInRoom: { size: "in the room", ...hand }, figure: { size: "of the giant", draws: 2, isCheap: true },
   });
 }, 60000);
 /** The bones are in the order in which they were made. */

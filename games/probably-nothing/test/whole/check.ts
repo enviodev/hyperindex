@@ -19,6 +19,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     origin: string;
     folder: string;
+    build: string;
   }
 }
 
@@ -43,18 +44,18 @@ export function check(title: string, play: (game: WholeGame) => Promise<void>, {
     const name = `${title}, by ${hand}`;
     test(name, async ({ task }) => {
       const folder = join(inject("folder"), "pictures", name.replace(/\W+/g, "-"));
-      const game = await WholeGame.open(await openBrowser(), { origin: inject("origin"), folder, hand, opening });
+      const game = await WholeGame.open(await openBrowser(), { origin: inject("origin"), build: inject("build"), folder, hand, opening });
       const told: Told = { findings: game.findings, picture: null, log: join(folder, "log.txt"), played: 0 };
       task.meta.told = told;
       try {
-        await play(game);
+        await Promise.race([play(game), game.standstill.happens]);
         expect(game.findings, "What was found on the way").toEqual([]);
       } catch (error) {
         game.log(`STOPPED ${error instanceof Error ? error.message : error}`);
-        told.picture = await game.picture("stopped").catch(() => null);
+        told.picture = game.standstill.isHanging ? null : await game.picture("stopped").catch(() => null);
         throw error;
       } finally {
-        told.played = await game.state().then(({ second }) => second, () => 0);
+        told.played = game.lastSecond;
         await game.close();
       }
     });

@@ -15,6 +15,9 @@ const ON_THE_WAY: readonly { card: "cats" | "yams" | "twins" | "doorman" | "robo
   { card: "snooze", thing: "five-more-minutes" },
 ];
 
+/** Metres from which a press counts, as in src/play/hands.ts: the wagon slows down for it. From farther away a thing can only be seen. */
+const PRESSED_FROM = 10;
+
 /** Sends the open card to somebody, and tells the link that went off. What a browser does with it then is the browser's. */
 async function share(game: WholeGame): Promise<string> {
   await game.page.evaluate(() => {
@@ -50,8 +53,7 @@ for (const { card, thing, to } of ON_THE_WAY) {
         // In an upright window it is soon out of the picture, and the head goes after it.
         const tempting = seen.things.find(({ id, isInPicture }) => id === thing && (isInPicture || hasSeenIt));
         hasSeenIt ||= tempting !== undefined;
-        if (!tempting || seen.second - triedAt < 0.8 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
-        // From far away it can be seen, and not yet be taken hold of.
+        if (!tempting || tempting.metres > PRESSED_FROM || seen.second - triedAt < 0.8 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
         if (game.hand === "mouse" && seen.pointedAt !== thing) return game.move(tempting);
         await player.use(tempting, to);
         triedAt = (await game.state()).second;

@@ -32,6 +32,8 @@ export interface Thing extends Spot {
   /** It has a light round it: this is what to do next. */
   isLit: boolean;
   isInPicture: boolean;
+  /** From the eye. */
+  metres: number;
   /** Which way to turn for it, if it isn't. */
   side: "left" | "right";
   /** Where a handle goes, from where it is now to its end. */
@@ -82,6 +84,8 @@ export interface GameState {
   held: string | null;
   /** Pressed on from too far away. It is taken hold of once the wagon is there. */
   waitedFor: string | null;
+  /** Everything that has been pressed since the page was opened. */
+  pressed: string[];
   saying: Pick<Saying, "who" | "text"> | null;
   /** Everything said since the page was opened, a card at a time. */
   said: Pick<Saying, "who" | "text">[];
@@ -93,6 +97,8 @@ export interface GameState {
 }
 export interface WholeProbe {
   state(): GameState;
+  /** What was drawn and never thrown away: how many there are of each, by what it was a part of. */
+  held(): { geometries: Record<string, number>; textures: Record<string, number> };
   /** Draws one picture of so many. The others are only worked out. */
   drawOneOf(pictures: number): void;
   /** What is seen at a spot, by the names of what it is a part of, and how many metres away. For a ride, only what is near and not on a job's tray. */
@@ -174,6 +180,14 @@ export function openProbe(game: unknown, services: Services): void {
     return { ...voice, stop: () => (speaking.delete(its), voice.stop()) };
   };
 
+  const pressed: string[] = [];
+  const pressing = Hands.prototype as unknown as { press(grip: Grip): void };
+  const { press } = pressing;
+  pressing.press = function (grip) {
+    pressed.push(grip.id);
+    press.call(this, grip);
+  };
+
   // Whoever has paper tags or masks to choose from keeps them to themselves, so they are met as they are updated.
   let pictures = 0;
   const inUse = new Map<PaperTags | MaskStop, number>();
@@ -184,6 +198,58 @@ export function openProbe(game: unknown, services: Services): void {
       update.call(this, dt);
     };
   }
+
+  const madeAt = new WeakMap<object, string>();
+  const stackHere = () => new Error().stack!.split("\n").slice(3).join("\n");
+  const geometries = THREE.BufferGeometry.prototype;
+  const { setAttribute } = geometries;
+  geometries.setAttribute = function (this: THREE.BufferGeometry, ...given: Parameters<typeof setAttribute>) {
+    if (!madeAt.has(this)) madeAt.set(this, stackHere());
+    return setAttribute.apply(this, given);
+  } as typeof setAttribute;
+  const createElement = document.createElement.bind(document);
+  document.createElement = ((...given: Parameters<typeof createElement>) => {
+    const element = createElement(...given);
+    if (element instanceof HTMLCanvasElement) madeAt.set(element, stackHere());
+    return element;
+  }) as typeof document.createElement;
+  // Only names are kept, or whatever is asked about would be held by the asking.
+  const kept = { geometries: new Map<string, string>(), textures: new Map<string, string>() };
+  // The renderer listens for the end of whatever it holds, also of what is in no scene, such as a picture that is drawn into.
+  const { addEventListener } = THREE.EventDispatcher.prototype;
+  THREE.EventDispatcher.prototype.addEventListener = function (this: THREE.EventDispatcher, ...given: Parameters<typeof addEventListener>) {
+    addEventListener.apply(this, given);
+    if ((given[0] as string) !== "dispose") return;
+    if (this instanceof THREE.BufferGeometry) keep(kept.geometries, this, `never seen (${this.type}, ${this.getAttribute("position")?.count ?? 0} points)\n${madeAt.get(this) ?? stackHere()}`);
+    else if (this instanceof THREE.RenderTarget) keep(kept.textures, this, `drawn into, ${this.width} x ${this.height}\n${stackHere()}`);
+    else if (this instanceof THREE.Texture) keep(kept.textures, this, `${describePicture(this)}, never seen\n${madeAt.get(this.image as object) ?? stackHere()}`);
+  } as typeof addEventListener;
+  type Disposable = THREE.EventDispatcher<{ dispose: object }> & { uuid?: string };
+  const ids = new WeakMap<object, string>();
+  const idOf = (one: Disposable): string => one.uuid ?? ids.get(one) ?? (ids.set(one, THREE.MathUtils.generateUUID()), ids.get(one)!);
+  const describePicture = ({ image }: THREE.Texture): string => (image instanceof HTMLCanvasElement ? `drawn, ${image.width} x ${image.height}` : `loaded, ${(image as { src?: string } | null)?.src?.slice(-60) ?? ""}`);
+  const keep = (held: Map<string, string>, one: Disposable, name: string) => {
+    const id = idOf(one);
+    const isNew = !held.has(id);
+    held.set(id, name);
+    if (!isNew) return;
+    const forget = () => (held.delete(id), one.removeEventListener("dispose", forget));
+    addEventListener.call(one, "dispose" as never, forget as never);
+  };
+  const remember = (scene: THREE.Object3D) => scene.traverseVisible((object) => {
+    const { geometry, material } = object as Partial<THREE.Mesh>;
+    if (!geometry) return;
+    const names: string[] = [];
+    for (let at: THREE.Object3D | null = object; at; at = at.parent) if (at.name) names.push(at.name);
+    const name = `${names.join(" of ") || "without a name"} (${geometry.type}, ${geometry.getAttribute("position")?.count ?? 0} points)`;
+    keep(kept.geometries, geometry, `${name}\n${madeAt.get(geometry) ?? ""}`);
+    for (const one of [material ?? []].flat()) for (const value of Object.values(one)) if (value instanceof THREE.Texture) keep(kept.textures, value, `${describePicture(value)}, on ${name}\n${madeAt.get(value.image as object) ?? ""}`);
+  });
+  const countOf = (held: Map<string, string>) => {
+    const counts: Record<string, number> = {};
+    for (const name of held.values()) counts[name] = (counts[name] ?? 0) + 1;
+    return counts;
+  };
 
   const { info } = gfx.renderer;
   info.autoReset = false;
@@ -197,6 +263,7 @@ export function openProbe(game: unknown, services: Services): void {
     undrawn = 0;
     info.reset();
     render(dt);
+    remember(gfx.scene);
     costs = { drawCalls: info.render.calls, triangles: info.render.triangles };
   };
 
@@ -275,6 +342,7 @@ export function openProbe(game: unknown, services: Services): void {
       id: grip.id,
       verb: grip.verb,
       isLit: hands.breathing.includes(grip),
+      metres: Math.round((hands as unknown as { distanceTo(grip: Grip): number }).distanceTo(grip) * 10) / 10,
       ...spotOf(hands.pointOf(grip)),
       way: grip.verb === "pull" ? Array.from({ length: 11 }, (_, i) => hands.pulled(grip) + ((1 - hands.pulled(grip)) * i) / 10).map((t) => justSpot(spotOf(grip.on.localToWorld(grip.path(t).clone())))) : [],
       goesTo: grip.verb === "carry" ? grip.sockets.filter((socket) => socket.accepts(grip)).map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })).concat(rubbedOut(grip)) : [],
@@ -300,6 +368,7 @@ export function openProbe(game: unknown, services: Services): void {
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,
         waitedFor: (hands as unknown as { claimed: Grip | null } | null)?.claimed?.id ?? null,
+        pressed: [...pressed],
         saying,
         said: [...said],
         mostVoices,
@@ -307,6 +376,7 @@ export function openProbe(game: unknown, services: Services): void {
         costs: { ...costs, geometries: info.memory.geometries, textures: info.memory.textures, shaders: info.programs?.length ?? 0, megabytes: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6) },
       };
     },
+    held: () => ({ geometries: countOf(kept.geometries), textures: countOf(kept.textures) }),
     drawOneOf: (pictures) => void (every = pictures),
     seenAt({ x, y }) {
       const { place } = insides;

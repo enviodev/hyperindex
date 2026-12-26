@@ -1,7 +1,13 @@
 // The little of a saved game that the first screen shows. Apart from src/save.ts, which brings half of the story along.
+import { RIDES, type RideId } from "./lamp-list.ts";
 
 /** Where a game is kept in this browser. */
 export const SAVE_KEY = "probably-nothing-2";
+
+/** Whether there is such a ride in this version. */
+export const isRide = (value: unknown): value is RideId => (RIDES as readonly unknown[]).includes(value);
+/** The same without the last morning, which goes over one of them again and is saved as `finished`. */
+export const isRideOfStory = (value: unknown): value is Exclude<RideId, "morning"> => isRide(value) && value !== "morning";
 
 export interface LastTime {
   completed: string[];
@@ -20,8 +26,8 @@ export function lastTime(): LastTime | null {
   }
   const list = (field: string): string[] => {
     const value = stored[field];
-    return Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+    return Array.isArray(value) ? [...new Set(value.filter((entry) => typeof entry === "string"))] : [];
   };
-  const [completed, cards, boxes] = [list("completed"), list("cards").length, list("boxes").length];
+  const [completed, cards, boxes] = [list("completed").filter(isRideOfStory), list("cards").length, list("boxes").length];
   return list("heard").includes("wake") || completed.length + cards + boxes > 0 ? { completed, cards, boxes } : null;
 }

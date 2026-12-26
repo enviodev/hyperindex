@@ -17,6 +17,8 @@ export const BEFORE = -1.5;
 /** The steps can't be heard any more. */
 export const GONE_AT = 53.2;
 const FINGERS_FROM = 11;
+/** The first finger is down on the wall, and dust comes off it. */
+export const CLOSES_AT = FINGERS_FROM + 1.9;
 /** Degrees that the row leans over: as far as each box can, until it lies against the next. */
 const LEANS = { first: 9, most: 26 } as const;
 /**

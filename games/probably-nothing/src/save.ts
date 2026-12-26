@@ -2,11 +2,10 @@ import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
 import { isNoticed, type Noticed } from "./story/quorum-has-read-you.ts";
 import { SETTING_LOOKS_RIGHT, type Settings, USUAL } from "./settings.ts";
-import { SAVE_KEY as KEY } from "./together/last-time.ts";
-import { RIDES } from "./together/lamp-list.ts";
+import { isRide, isRideOfStory, SAVE_KEY as KEY } from "./together/last-time.ts";
 import { GOES } from "./together/todays-question.ts";
 import type { MaskId } from "./toys/masks.ts";
-import { MASK_IDS } from "./toys/where.ts";
+import { MASK_IDS, WHERE } from "./toys/where.ts";
 
 export interface SaveData extends Settings {
   /** Chapters ridden to the end, in order. */
@@ -68,7 +67,7 @@ const isCard = (value: unknown): value is CardId => CARDS.some(({ id }) => id ==
 const isWayBack = (value: unknown): value is WayBack => {
   const { to, beside, ride, hall } = (value ?? {}) as Record<string, unknown>;
   if (to === "room") return beside === null || beside === "tin" || beside === "rubber";
-  return to === "wall" || (to === "ride" && (RIDES as readonly unknown[]).includes(ride) && Number.isInteger(hall) && (hall as number) >= 0);
+  return to === "wall" || (to === "ride" && isRide(ride) && Number.isInteger(hall) && (hall as number) >= 0);
 };
 /** What a field has to look like, where it is more than being of the same kind as in an empty save. */
 const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
@@ -84,12 +83,24 @@ const isBox = (value: unknown): boolean => {
   const { day, tries } = (value ?? {}) as Record<string, unknown>;
   return typeof day === "string" && Array.isArray(tries) && tries.length <= GOES && new Set(tries).size === tries.length && tries.every((index) => [0, 1, 2, 3].includes(index as number));
 };
+const isText = (value: unknown): value is string => typeof value === "string";
+/** What may stand in a list, where not every text means something. The rest of the game looks these up without asking. */
+const ENTRY_LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
+  completed: isRideOfStory,
+  answered: isRideOfStory,
+  keepsakes: isRideOfStory,
+  stamps: isRideOfStory,
+  oddOnes: isRide,
+  byHand: (value) => isText(value) && isRide(value.split("-")[0]),
+  cards: isCard,
+  toys: (value) => isText(value) && Object.hasOwn(WHERE, value),
+};
 type Stored = Partial<Record<string, unknown>>;
 /** Whatever of it this version understands. A newer one may have written it, or somebody with a text editor. */
 function understood(stored: Stored): SaveData {
   const fields = (Object.keys(EMPTY) as (keyof SaveData)[]).map((field) => {
     const [empty, value] = [EMPTY[field], stored[field]];
-    if (Array.isArray(empty)) return [field, Array.isArray(value) ? value.filter(field === "cards" ? isCard : (entry) => typeof entry === "string") : []];
+    if (Array.isArray(empty)) return [field, Array.isArray(value) ? [...new Set(value.filter(ENTRY_LOOKS_RIGHT[field] ?? isText))] : []];
     const isRight = LOOKS_RIGHT[field] ?? ((given: unknown) => typeof given === typeof empty && !Number.isNaN(given));
     return [field, value !== undefined && isRight(value) ? value : empty];
   });

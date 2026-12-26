@@ -654,6 +654,8 @@ export class Ride implements Place {
   }
   /** What somebody looks at: what is in their hand, what they lean in to, what the pointer or the lamp is on, and the world outside. */
   private get seen(): Look | null {
+    // An ending turns the head by itself, and whatever the pointer comes past then isn't looked at.
+    if (this.temptations.some(({ isFalling }) => isFalling)) return null;
     const { hands, aimedAt: { thing, gap }, services: { input } } = this;
     const { lookedAt, leaningTo, readableUnderPointer } = hands;
     const outside = (on: unknown): Look => ({ as: "outside", on, distance: OUTSIDE_AT });
@@ -904,6 +906,7 @@ export class Ride implements Place {
   }
 
   update(dt: number): void {
+    this.hands.choose();
     this.cart.wagon.narrow = this.isNarrow;
     this.drive(dt);
     this.moveCamera(dt);

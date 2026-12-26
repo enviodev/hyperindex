@@ -174,6 +174,7 @@ test.each([
       ride.camera.updateMatrixWorld();
       line.seeThrough(ride.camera, camera);
       ride.scene.updateMatrixWorld(true);
+      hands.choose();
       hands.update(0.05);
       street.update(ride as unknown as Ride, 0.05);
       input.endFrame();

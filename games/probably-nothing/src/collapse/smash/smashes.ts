@@ -1,14 +1,14 @@
 import type { Gap } from "../../world/daylight.ts";
 import type { CardId } from "../cards.ts";
 import { FROM_AHEAD, having, holding, holdingPigeon, LEFT_THUMB, pinching, reaching } from "./held.ts";
-import type { GiantPoses, HandPose } from "./the-giant.ts";
+import { CHIN_AT, type GiantPoses, type HandPose } from "./the-giant.ts";
 
 // Who breaks the railway, and how: one entry an ending, and only data. `Smash` plays it.
 // All seconds are those of the machine, counted from the second wrong go. All metres are from the
 // middle of the line at the wagon: x to the right, y up from the rails, z ahead. So z is the other
 // way round than in the scene.
 
-/** What can come, and how each may be held. The first pose is how it is made. `foot`, `head` and the four hands are of the giant in `the-giant.ts`. */
+/** What can come, and how each may be held. The first pose is how it is made. `foot`, `figure` and the four hands are of the giant in `the-giant.ts`. */
 export interface Poses extends GiantPoses {
   /** Nothing in it moves, because nothing can. Things only happen to it. */
   pigeon: "stands" | "stamped" | "wearsCap";
@@ -70,7 +70,7 @@ export interface Hit {
 }
 
 /** Each is a sound of `GameAudio` by the same name. The first nine are made for this. For a step, `volume` is how near it is; for a creak of the giant, 1.6 seconds are one over `pitch`. */
-export type SoundId = "giantStep" | "giantBreath" | "giantCreak" | "stomp" | "roll" | "tear" | "tape" | "bell" | "boing" | "clunk" | "creak" | "meow" | "pop" | "ratchet" | "rattle" | "ring" | "scrape" | "squeak" | "thump" | "tock" | "toot";
+export type SoundId = "giantStep" | "giantCreak" | "stomp" | "roll" | "tear" | "tape" | "bell" | "boing" | "clunk" | "creak" | "meow" | "pop" | "ratchet" | "rattle" | "ring" | "scrape" | "squeak" | "thump" | "tock";
 
 export interface SmashEntry {
   /** Made before the ride starts, out of sight. */
@@ -82,8 +82,8 @@ export interface SmashEntry {
   moves: { readonly [Part in GiantPart]?: readonly Move<Part>[] };
   hits: readonly Hit[];
   sounds: readonly { at: number; plays: SoundId; volume?: number; pitch?: number }[];
-  /** What the driver turns to, from then on. */
-  looks: readonly { at: number; to: readonly [x: number, y: number, z: number] }[];
+  /** What the driver turns to, from then on, and on an upright screen if something would be off its edge. */
+  looks: readonly { at: number; to: readonly [x: number, y: number, z: number]; upright?: readonly [x: number, y: number, z: number] }[];
   /** When the giant stands before the sun. Its shade is there before it is, takes `SHADE.comes` seconds, and goes away with it. */
   shade?: { from: number; until?: number };
   /** Degrees to the right of straight ahead at which the sun stands once the halls have gone, for whoever comes to stand before it. It is where it was all along, if left out. */
@@ -99,6 +99,10 @@ export interface SmashEntry {
   over: number;
 }
 
+/** Metres ahead: far enough off for all of it to be in the picture, if somebody looks up. */
+const STANDS = 92;
+/** It is there from the moment that the halls come down, `x` metres beside the line, and doesn't move. */
+const watches = (from: number, x: number): readonly Move<"figure">[] => [{ at: from, to: { x, y: CHIN_AT, z: STANDS }, ease: "even", pose: "low" }];
 /** The tin keeps its own fall, and what stays up has a scene of its own. */
 export type SmashId = Exclude<CardId, "tin" | "stayed-up">;
 /** Where it ends up: in the middle between its toes and its ankle there would be room for a hall. */
@@ -129,17 +133,17 @@ const CATS: SmashEntry = {
   ],
   looks: [
     { at: 3, to: [0, 3.2, 7] },
-    { at: TOE.lands - 0.2, to: [0, 2.3, 8] },
-    { at: TOE.climbs, to: [-0.4, 2, 8] },
+    { at: TOE.lands - 0.2, to: [0, 2.3, 8], upright: [-1.3, 2.3, 8] },
+    { at: TOE.climbs, to: [-0.4, 2, 8], upright: [-2, 2.4, 8] },
   ],
-  pictures: [4.1, 6.9, 7.9, 9.7],
+  pictures: [4.1, 7.15, 7.9, 9.7],
   over: 10.2,
 };
 
 /** The ball gets to the skittles. Nine of them fly, and one comes back and won't lie down before the alarm rings. */
 export const STRIKE = { at: 6.2, stop: 0.22, slow: { share: 0.4, seconds: 0.55 }, wakes: 10.1, looks: 0.4, goesOver: 0.45, seconds: 4.85 } as const;
 /** Metres ahead: where the ball comes from, where the first skittle stands, and where the ball comes to rest beside the line. */
-const LANE = { from: 34, pins: 8.4, rests: { x: 5, z: 8.4 } };
+const LANE = { from: 34, pins: 8.4, rests: { x: -4.6, z: 8.4 } };
 const BALL = 2.1;
 /** The last row is the first that it gets to. */
 const BEHIND_THE_PINS = LANE.pins + 2.58 + BALL + 0.3;
@@ -147,7 +151,7 @@ const BEHIND_THE_PINS = LANE.pins + 2.58 + BALL + 0.3;
 const rolled = (metres: number) => metres / BALL;
 /** The doors stand open. All that is to be seen of whoever plays here is the shadow of an arm, and then the ball that it has let go of. */
 const SNOOZE: SmashEntry = {
-  brings: ["armShadow", "ball", "pins"],
+  brings: ["armShadow", "ball", "pins", "figure"],
   // They stand there from the start, or they would come out of nowhere once the doors are open.
   begins: 0,
   beginsAgain: 1.4,
@@ -158,6 +162,8 @@ const SNOOZE: SmashEntry = {
       { at: STRIKE.at, to: { x: 0, y: 0.1, z: LANE.pins }, ease: "even", pose: "stand" },
       { at: STRIKE.at + STRIKE.seconds, to: { x: 0, y: 0.1, z: LANE.pins }, ease: "even", pose: "struck" },
     ],
+    // Once the halls are down one can see who it was that bowled. It stands there and waits for the last one to fall.
+    figure: watches(STRIKE.at, 6),
     armShadow: [
       { at: 2.3, to: { x: 13, y: 0.14, z: 5.2, turn: -0.5 }, ease: "even" },
       { at: 4.7, to: { x: -13, y: 0.14, z: 5.2, turn: 0.5 }, ease: "drift" },
@@ -189,7 +195,7 @@ const SNOOZE: SmashEntry = {
   ],
   looks: [
     { at: 2, to: [0, 1.6, 7] },
-    { at: STRIKE.at + 0.3, to: [0.15, 1.7, 7] },
+    { at: STRIKE.at + 0.3, to: [0.15, 1.7, 7], upright: [0.75, 1.7, 7] },
   ],
   pictures: [3.4, 5.7, 9, 11],
   over: 11.05,
@@ -222,8 +228,10 @@ const PIGEON_WALKS: readonly Move<"pigeon">[] = [
 ];
 /** Where he has his cap, as the wagon sees it, and where the pigeon's head is. */
 export const HIS_CAP = { x: 1.85, y: 1.5, z: 3.5 };
-export const ON_ITS_HEAD = { x: LOOKED_AT.x + 0.15, y: 2.1, z: LOOKED_AT.z - 0.35 };
-const reachesFor = (at: number, to: Place, ease: Ease, pose: HandPose): Move<"rightHand"> => ({ at, ease, pose, to: pinching(to, FROM_AHEAD, "rightHand") });
+export const ON_ITS_HEAD = { x: LOOKED_AT.x + 0.25, y: 3.15, z: LOOKED_AT.z - 0.5 };
+/** Behind the pigeon and over it, so that what is stamped on it, and what it wears, are never covered. */
+const OVER_ITS_HEAD = reaching([0.6, 0.75, -0.25], [-0.6, 0.5, -0.4]);
+const reachesFor = (at: number, to: Place, ease: Ease, pose: HandPose, held = OVER_ITS_HEAD): Move<"rightHand"> => ({ at, ease, pose, to: pinching(to, held, "rightHand") });
 /** He stamps NOT TODAY on everything. Two fingers put his cap on it all the same, because nobody has ever told them anything. */
 const DOORMAN: SmashEntry = {
   brings: ["pigeon", "rightHand"],
@@ -236,14 +244,13 @@ const DOORMAN: SmashEntry = {
     rightHand: [
       ...holdingPigeon(PIGEON_WALKS.filter(({ at }) => at < PIGEON.capOn)).filter(({ at }) => at < PIGEON.letGo),
       ...holdingPigeon([{ at: PIGEON.letGo - 0.25, to: LOOKED_AT, ease: "drift" }]),
-      reachesFor(PIGEON.letGo, { ...LOOKED_AT, x: 0.1, y: 1.9, z: 5.6 }, "drift", "open"),
-      reachesFor(PIGEON.letGo + 0.25, { ...LOOKED_AT, x: 0.1, y: 1.95, z: 5.6 }, "drift", "open"),
+      reachesFor(PIGEON.letGo + 0.2, { ...LOOKED_AT, y: 4.6, z: 7.4 }, "drift", "open", FROM_AHEAD),
       reachesFor(PIGEON.capTaken, HIS_CAP, "drift", "pinches"),
       reachesFor(PIGEON.capOn - 0.05, ON_ITS_HEAD, "drift", "pinches"),
       reachesFor(PIGEON.capOn + 0.2, ON_ITS_HEAD, "drift", "pinches"),
       reachesFor(PIGEON.walksOn - 0.15, { ...ON_ITS_HEAD, y: ON_ITS_HEAD.y + 0.33, z: ON_ITS_HEAD.z - 0.4 }, "quick", "pinches"),
       reachesFor(PIGEON.walksOn, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z - 0.7 }, "heavy", "pinches"),
-      reachesFor(PIGEON.walksOn + 0.3, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z - 0.5, y: 2.3 }, "drift", "open"),
+      reachesFor(PIGEON.walksOn + 0.3, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z + 0.6, y: 4.2 }, "drift", "open"),
       reachesFor(10.7, { x: 0.5, y: 7, z: 16 }, "drift", "open"),
     ],
   },
@@ -293,7 +300,7 @@ export const STROKES: { readonly wide: readonly Stroke[]; readonly tall: readonl
 export const SLIP = { laid: 4.35, rubs: 5.05, seen: 5.55, lets: 6.6, draws: 7.35, drawn: 8.35, up: 9.2 } as const;
 /** Once there is only paper, nobody can tell how far off it is, and there is room before it for both hands: everything is this many times as far from the eyes. */
 export const STEPS_BACK = 2.4;
-export const furtherOff = <At extends Place>(at: At): At => ({ ...at, x: at.x * STEPS_BACK, y: EYES_IN_ROOM + (at.y - EYES_IN_ROOM) * STEPS_BACK, z: (at.z + 0.55) * STEPS_BACK - 0.55 });
+const furtherOff = <At extends Place>(at: At): At => ({ ...at, x: at.x * STEPS_BACK, y: EYES_IN_ROOM + (at.y - EYES_IN_ROOM) * STEPS_BACK, z: (at.z + 0.55) * STEPS_BACK - 0.55 });
 /** Metres that whoever stands in the room has their eyes up. */
 const EYES_IN_ROOM = 1.5;
 /** From the side of its thumb, so that nothing is seen of it but the two fingers that hold something. */
@@ -447,13 +454,15 @@ const PALM = { x: 0, y: 3.2, z: 11, tilt: -0.42, lean: Math.PI };
 const TURNED_OVER = { x: 1.9, y: 3.2, z: 8.4, tilt: 0.12, lean: 0 };
 /** Everybody has a million. Somebody much larger brings them one more. */
 const YAMS: SmashEntry = {
-  brings: ["rightHand"],
+  brings: ["rightHand", "figure"],
   begins: 3.1,
   beginsAgain: 3.1,
   shade: { from: 3.1 },
   sunSide: 14,
   furtherIfUpright: 2,
   moves: {
+    // It wants to see whether there are enough now.
+    figure: watches(9, 6),
     rightHand: [
       { at: 3.7, to: { ...PALM, z: 24 }, ease: "drift", pose: "scoops" },
       { at: 5.3, to: PALM, ease: "drift" },
@@ -494,7 +503,7 @@ const YAMS: SmashEntry = {
 export const WHIP = { metres: 70, seconds: 0.7 } as const;
 export const TRICK = { pulls: 5.15, coughs: 7.35, falls: 7.7, holdsUp: 9.4 } as const;
 /** Between two fingers: a corner of the cloth, before and after it has been pulled. */
-const [CORNER, HELD_UP] = [{ x: 2.8, y: 0.15, z: 12.6 }, { x: 2.8, y: 4.4, z: 21 }];
+const [CORNER, HELD_UP] = [{ x: 2.8, y: 0.15, z: 12.6 }, { x: 2.8, y: 4, z: 15.5 }];
 const pulling = <Hand extends "rightHand" | "leftHand">(hand: Hand): readonly Move<Hand>[] => {
   const side = hand === "rightHand" ? 1 : -1;
   const at = (moment: number, { x, y, z }: Place, ease: Ease, pose: HandPose) => ({ at: moment, ease, pose, to: pinching({ x: x * side, y, z }, { ...FROM_AHEAD, turn: FROM_AHEAD.turn * side }, hand) });
@@ -632,9 +641,9 @@ const WORDS: SmashEntry = {
   ],
   looks: [
     { at: 0, to: [0.1, 2.3, 2] },
-    { at: 0.6, to: [0.36, 0.9, 1.3] },
-    { at: PACKING.peels - 0.3, to: [0.25, 1.02, 1.5] },
-    { at: PACKING.peeled + 0.1, to: [0.42, 0.52, 1.2] },
+    { at: 0.6, to: [0.36, 0.9, 1.3], upright: [0.62, 0.9, 1.3] },
+    { at: PACKING.peels - 0.3, to: [0.25, 1.02, 1.5], upright: [0.5, 1.02, 1.5] },
+    { at: PACKING.peeled + 0.1, to: [0.42, 0.52, 1.2], upright: [1.16, 0.52, 1.2] },
     { at: PACKING.alone, to: [0.27, 0.32, 1.05] },
   ],
   pictures: [1.8, 3.9, 6.05, 8.75],

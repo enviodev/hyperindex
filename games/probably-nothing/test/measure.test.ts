@@ -24,5 +24,5 @@ test("tells a hall with a sunbeam from one that is lit evenly", async () => {
 test("counts flashes, and one that swells once in two seconds as no more than one", () => {
   const seconds = Array.from({ length: 40 }, (_, i) => i / 10);
   const wave = (times: number, strong: number) => seconds.map((at) => 0.4 + strong * Math.sin(at * times * Math.PI * 2));
-  expect({ still: flashesIn(wave(0, 0.2), 0.1), slow: flashesIn(wave(0.4, 0.2), 0.1), weak: flashesIn(wave(3, 0.04), 0.1), fast: flashesIn(wave(3, 0.2), 0.1) }).toEqual({ still: 0, slow: 1, weak: 0, fast: 3 });
+  expect({ still: flashesIn(wave(0, 0.2), 0.1), slow: flashesIn(wave(0.4, 0.2), 0.1), weak: flashesIn(wave(3, 0.04), 0.1), fast: flashesIn(wave(3, 0.2), 0.1), flickers: flashesIn(wave(3, 0.04), 0.1, 0.01) }).toEqual({ still: 0, slow: 1, weak: 0, fast: 3, flickers: 3 });
 });

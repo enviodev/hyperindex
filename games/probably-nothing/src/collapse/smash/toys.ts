@@ -156,8 +156,9 @@ async function pigeon(): Promise<PosedModel<Poses["pigeon"]>> {
   const object = new THREE.Group().add(toy.mesh());
   const [stamp, cap] = await Promise.all([refusal(), capShape(PAINT.red)]);
   hinged(object, stamp, 0, 1.28, 1.1).rotation.x = 0.13;
-  hinged(object, cap, 0.06, 2.8, 0.5).rotation.set(-0.42, 0.2, -0.16);
-  cap.scale.setScalar(1.22);
+  // Forward, or from the wagon one would see only the brim from below.
+  hinged(object, cap, 0.04, 2.45, 0.5).rotation.set(0.3, 0.2, -0.16);
+  cap.scale.setScalar(1.9);
   const nothing: Bend = { size: [0.001, 0.001, 0.001] };
   return new PosedModel({ object, carries: hinged(object, new THREE.Group(), 0, 3.1, 0.6), joints: { stamp, cap }, poses: { stands: { stamp: nothing, cap: nothing }, stamped: { cap: nothing }, wearsCap: {} } });
 }

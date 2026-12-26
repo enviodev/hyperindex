@@ -13,7 +13,7 @@ const SHARPNESS = 0.6;
 /** Metres: how much of the line counts for that, behind and ahead, and how often it is looked up. */
 const [BEHIND, AHEAD, LOOKS_EVERY] = [12, 58, 2];
 
-const UNDER_TREES = { light: 0.42, shaded: 0.45 };
+const UNDER_TREES = { light: 0.46, shaded: 0.64 };
 
 /** Everything by the way that somebody looks, so nothing in it has an edge. There are no more reads of a picture than a window has. */
 const FRAGMENT = /* glsl */ `
@@ -49,13 +49,14 @@ void main() {
   // Nearer trunks, turned by a third so that they stand between the others. They are paler than from a window: there is air before them.
   at = vec2(angle * FAR_ZOOM + ALL_ROUND / 3.0, up * FAR_ZOOM * 0.92);
   vec4 trunks = layer(uTrunks, uTrunksSharp, at, FAR, uSharpness);
-  seen = mix(seen, mix(uForestAir * 0.6, atThisHour(trunks.rgb), 0.75), trunks.a * smoothstep(0.86, 0.6, high));
+  seen = mix(seen, mix(uForestAir * 0.45, atThisHour(trunks.rgb), 0.8), trunks.a * smoothstep(0.86, 0.6, high));
   // Air before all of it, and most of it low down: whatever stands here is darker than what is behind.
-  seen = mix(seen, uForestAir, 0.13 + 0.2 * smoothstep(0.42, 0.0, abs(high - 0.03)));
+  seen = mix(seen, uForestAir, 0.05 + 0.17 * smoothstep(0.42, 0.0, abs(high - 0.03)));
 
   // The ground, up to where the ferns begin.
   if (way.y < 0.0) {
-    float metres = uGround / -high;
+    // Seen from high up it is as near as from the rails, or there would be no grass, only air.
+    float metres = min(uGround, 2.4) / -high;
     vec2 place = (cameraPosition.xz + way.xz / flat_ * metres) * 0.11;
     float tufts = texture2D(uLeafShadow, place * 2.3, 1.0).r * 0.45 + texture2D(uLeafShadow, place * 0.6 + 0.3, 1.5).r * 0.55;
     vec3 grass = atThisHour(mix(vec3(0.38, 0.45, 0.24), vec3(0.58, 0.63, 0.36), 0.35 * smoothstep(0.1, 1.0, tufts)));
@@ -66,8 +67,11 @@ void main() {
   vec4 under = layer(uUnder, uUnderSharp, at, UNDER, uSharpness);
   seen = mix(seen, mix(uForestAir * 0.7, atThisHour(under.rgb), 0.7), under.a * smoothstep(0.15, 0.142, high) * smoothstep(-0.12, -0.05, high));
 
-  // The sun behind the leaves, with nothing in it that moves.
-  seen += mix(uGlowColor, vec3(0.9), 0.35) * uTint * uGlow * (0.42 * exp(-toSun * 4.0) + 0.03 * exp(-toSun * 1.2));
+  // The sun behind the leaves, with nothing in it that moves. Between them it comes in shafts that all begin where it is.
+  vec3 aside = normalize(cross(uSunFrom, vec3(0.0, 1.0, 0.0))), over = cross(aside, uSunFrom);
+  vec2 round_ = normalize(vec2(dot(way, aside), dot(way, over)) + 1e-5);
+  float shafts = smoothstep(0.12, 0.95, texture2D(uLeafShadow, round_ * 0.31 + 0.4, 4.5).r) * smoothstep(0.03, 0.2, toSun) * smoothstep(-0.02, 0.12, high);
+  seen += mix(uGlowColor, vec3(0.9), 0.35) * uTint * uGlow * (0.42 * exp(-toSun * 4.0) + 0.03 * exp(-toSun * 1.2) + 0.4 * shafts * exp(-toSun * 2.2));
   // It is the light that is behind something, not a colour of its own.
   seen = mix(vec3(dot(seen, vec3(0.2126, 0.7152, 0.0722))), seen, 0.92);
   gl_FragColor = vec4(shown(seen), 1.0);

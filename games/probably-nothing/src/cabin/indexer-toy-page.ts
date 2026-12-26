@@ -76,6 +76,7 @@ hands.onCatchRadius = () => (hands.catchRadius = toy.catchRadius * 1.5);
 input.onKey = (event) => (event.key === "Escape" ? void toy.back() : toy.key(event));
 
 function step(dt: number): void {
+  hands.choose();
   const { camera } = gfx;
   camera.fov = 62 + Math.max(0, Math.min(16, (1.5 - camera.aspect) * 14));
   camera.updateProjectionMatrix();

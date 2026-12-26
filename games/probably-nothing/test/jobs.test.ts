@@ -76,6 +76,7 @@ class Bench {
   step(act?: Act): void {
     this.time += DT;
     if (act) this.input.perform(act, DT, this.hands);
+    this.hands.choose();
     this.z -= this.speed * DT;
     this.look();
     this.hands.update(DT);

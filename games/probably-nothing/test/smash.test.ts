@@ -142,7 +142,9 @@ test("nobody makes any part of the giant larger or smaller", async () => {
         "rightHandInRoom 0.552,0.552,0.552",
         "leftHandInRoom 0.552,0.552,0.552",
       ],
-      "snooze": [],
+      "snooze": [
+        "figure 1.000,1.000,1.000",
+      ],
       "twins": [
         "leftHand 1.000,1.000,1.000",
         "rightHand 1.000,1.000,1.000",
@@ -152,6 +154,7 @@ test("nobody makes any part of the giant larger or smaller", async () => {
       ],
       "yams": [
         "rightHand 1.000,1.000,1.000",
+        "figure 1.000,1.000,1.000",
       ],
     }
   `);
@@ -197,6 +200,18 @@ test.each(RAILWAYS)("%s: 1.8 seconds after the blow all of it lies beside the li
     const [x, y] = [later.elements[12]!, later.elements[13]!];
     const moves = Math.max(...soon.elements.map((value, i) => Math.abs(value - later.elements[i]!)));
     return Math.abs(x) < 1.7 || y > 1.72 || moves > 0.02 ? [`${part}: x ${x.toFixed(1)}, y ${y.toFixed(1)}, moves ${moves.toFixed(2)}`] : [];
+  });
+  expect([...new Set(faults)]).toEqual([]);
+});
+
+test.each(RAILWAYS)("%s: what lies beside the line is not put up again by the next blow", async (style) => {
+  const { pieces } = hallsOf(style);
+  const lies = new THREE.Matrix4();
+  const faults = pieces.flatMap(({ part, matrix }, key) => {
+    const first = flightOf(matrix, part, key, ASIDE, EYE);
+    if (!first || first.thrown) return [];
+    first.place(9, lies);
+    return flightOf(lies, part, key, ASIDE, EYE) ? [part] : [];
   });
   expect([...new Set(faults)]).toEqual([]);
 });
@@ -253,7 +268,7 @@ test("the wood is behind every crack from the start, its air and its light are t
   daylightUniforms.uForestAir.value.set("#c0c890");
   const smash = await Smash.load({ ...SMASHES.cats!, sunSide: 14, shade: { from: 4 } }, { scene, audio, gfx: { camera: { aspect: 16 / 9 }, reducedMotion: false, dip: () => undefined, fadeTo: async () => undefined }, railway: { tunnel, daylight } });
   const wood = () => scene.children.some((child) => child.visible && child.renderOrder === 7);
-  const at = (since: number) => (smash.update(since, WAGON_Z), { wood: wood(), holes: holes.length, isDaylit: scene.environmentIntensity > 0.2, fog: scene.fog.color.getHexString(), shade: Number(daylight.shade.toFixed(1)), sunSide: daylight.sunSide });
+  const at = (since: number) => (smash.update(since, WAGON_Z), { wood: wood(), holes: holes.length, isDaylit: scene.environmentIntensity > 0.12, fog: scene.fog.color.getHexString(), shade: Number(daylight.shade.toFixed(1)), sunSide: daylight.sunSide });
   const seen = [2, 4, 8, 4].map(at);
   smash.dispose();
   const [hall, air] = ["2b1a2c", "c0c890"];

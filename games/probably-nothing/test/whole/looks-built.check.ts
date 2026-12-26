@@ -9,6 +9,8 @@ type Placed = Misplaced & { hall: number };
 const END = 11;
 /** Halls before a thing from which it is photographed. */
 const LOOKS_FROM = 0.3;
+/** A scene moves, and has shown all of it after so many seconds. The wagon may come by at any of them. */
+const SCENE_SECONDS = 7;
 
 for (const ride of LOOKED_AT) {
   check(`everything is where it belongs in the ride ${ride}`, async (game) => {
@@ -17,7 +19,18 @@ for (const ride of LOOKED_AT) {
     const found = new Map<string, [Placed, ...Placed[]]>();
     for (let hall = 0; hall < halls; hall++) {
       await goToHall(game, hall);
-      for (const wrong of await game.page.evaluate((hall) => window.wholeLooks!.misplacedIn(hall), hall)) {
+      const misplaced = () => game.page.evaluate((hall) => window.wholeLooks!.misplacedIn(hall), hall);
+      const all = await misplaced();
+      if (await game.page.evaluate((hall) => window.wholeLooks!.hasScene(hall), hall)) {
+        await game.page.evaluate(() => window.wholeLooks!.hold(true));
+        for (let second = 0; second < SCENE_SECONDS; second++) {
+          await game.step(1);
+          // What somebody throws or drops may well be in the air.
+          for (const later of await misplaced()) if (later.what !== "floats" && !all.some(({ what, thing }) => what === later.what && thing === later.thing)) all.push(later);
+        }
+        await game.page.evaluate(() => window.wholeLooks!.hold(false));
+      }
+      for (const wrong of all) {
         if (ON_PURPOSE.some(({ what, thing, halls }) => what === wrong.what && thing.test(wrong.thing) && (!halls || halls.includes(`${ride} ${hall}`)))) continue;
         // The end of the line is a wall across it, with a plate on it.
         if (hall === halls - 1 && wrong.at[2] > END) continue;

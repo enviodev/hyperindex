@@ -91,6 +91,12 @@ const distanceTo = ({ from }: Blow, at: THREE.Vector3): number => Math.hypot(at.
 /** When the blow gets to it, in seconds of the pieces. */
 export const leavesAt = (matrix: THREE.Matrix4, blow: Blow): number => blow.at + distanceTo(blow, new THREE.Vector3().setFromMatrixPosition(matrix)) / blow.spreads;
 
+/** An earlier blow has laid it down beside the line. Another one would put a wall up again. */
+function isLaidDown({ elements }: THREE.Matrix4, piece: Piece): boolean {
+  const wide = ACROSS[piece];
+  if (wide) return Math.abs(elements[12]!) >= HEAP.from + wide - 0.01;
+  return TOPPLES.has(piece) && Math.abs(elements[5]!) < 0.5 * Math.hypot(elements[4]!, elements[5]!, elements[6]!);
+}
 /** The whole way of one piece from where it is now, or null if this leaves it alone. `key` settles whatever is left to chance. */
 export function flightOf(matrix: THREE.Matrix4, piece: Piece, key: number, blow: Blow, eye: THREE.Vector3): Flight | null {
   const { from, how } = blow;
@@ -98,6 +104,7 @@ export function flightOf(matrix: THREE.Matrix4, piece: Piece, key: number, blow:
   if (how === "down") return { leaves: leavesAt(matrix, blow), place: LIES.has(piece) && at.y < 0.3 ? swingOpen(matrix.clone()) : dropThrough(matrix.clone(), new Random(key * 7919 + 13), { turns: ACROSS[piece] ? 0.15 : 1, waits: at.y > eye.y && Math.abs(at.z - eye.z) < HALL_LENGTH / 2 && Math.abs(at.x) < (ACROSS[piece] ?? 0) + 2 ? OVERHEAD_WAITS : 0 }) };
   if (how === "whipped") return CLOTH.has(piece) ? { leaves: blow.at, place: whipAway(matrix.clone(), new Random(key).range(0, 3)) } : null;
   if ((LIES.has(piece) && at.y < 0.3) || at.z > blow.beyond) return null;
+  if (how === "aside" && isLaidDown(matrix, piece)) return null;
   const random = new Random(key * 7919 + 13);
   const leaves = leavesAt(matrix, blow);
   const start = matrix.clone();
@@ -163,7 +170,8 @@ function layAside(start: THREE.Matrix4, at: THREE.Vector3, piece: Piece, wide: n
   const [turn, size] = [new THREE.Quaternion(), new THREE.Vector3()];
   start.decompose(new THREE.Vector3(), turn, size);
   const [isWool, isStiff] = [KNITTED.has(piece), FALLS_FLAT.has(piece)];
-  const goes = (Math.abs(at.x) > 1 ? Math.sign(at.x) * Math.max(0, HEAP.from + wide - Math.abs(at.x)) : side * (HEAP.from + wide) - at.x) + side * random.range(0, 0.3);
+  const to = Math.abs(at.x) > 1 ? Math.sign(at.x) : side;
+  const goes = to * (Math.max(0, HEAP.from + wide - to * at.x) + random.range(0, 0.3));
   const lies = isWool || isStiff ? at.y : FLOOR + random.range(0, 0.25);
   // Whatever still hangs down at its sides has to get over the driver as well.
   const nearness = 1 - smoothstep(HALL_LENGTH / 2, LIFTED.near, Math.abs(at.z - eye.z));

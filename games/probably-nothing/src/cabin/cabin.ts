@@ -60,6 +60,8 @@ type Apart<One extends string, Other extends string> = [One & Other] extends [ne
 export type ThingId = Apart<RoomThing, DarkThing | InTheTin>;
 /** Seconds that a thing which knows its own place lies about first, for anybody who would like to carry it there. */
 const HOP_AFTER = 2;
+/** Seconds that a thing out of the tin stays before somebody's eyes once nobody speaks of it any more. */
+const READS_ON_FOR = 5;
 const seconds = (many: number) => new Promise<void>((done) => setTimeout(done, many * 1000));
 type Mood = "ordinary" | "dark" | "morning";
 
@@ -1168,15 +1170,15 @@ export class Cabin implements Place {
     this.tinThings = await TinThings.load(this.furniture.tin, (id) => this.asked === id && !this.tinThings?.isHeld, (id) => this.onTouch?.(id));
     for (const grip of this.tinThings.grips) this.hands.add(grip);
   }
-  /** Holds one of them up, and resolves once it is on its way back. */
-  async lookAtOneOf(id: InTheTin): Promise<void> {
+  /** Holds one of them up, and resolves once it is on its way back. A press puts it back, and some time after `told` it goes by itself. */
+  async lookAtOneOf(id: InTheTin, told: Promise<void>): Promise<void> {
     this.services.audio.scrape();
     this.tinThings!.lift(id);
+    void told.then(() => seconds(READS_ON_FOR)).then(() => this.tinThings!.holds(id) && this.putBackInTin());
     await this.tinThings!.whenPutBack();
   }
   putBackInTin(): void {
-    if (!this.tinThings?.isHeld) return;
-    this.tinThings.putBack();
+    if (!this.tinThings?.putBack()) return;
     this.services.audio.key();
   }
   private async layToysAbout(): Promise<void> {
@@ -1219,16 +1221,26 @@ export class Cabin implements Place {
     this.services.audio.clunk(0.6);
   }
 
+  /** A press lands where the finger is. The torch shines a little above it. */
+  private point(): void {
+    const { input, gfx } = this.services;
+    const at = this.seated || this.phoneBook?.isOpen || this.furniture.book.isOpen ? input.finger : input.aim;
+    this.ray.setFromCamera(new THREE.Vector2(at.x, at.y), gfx.camera);
+  }
+
   update(dt: number): void {
     const { input, audio, gfx, talk } = this.services;
     const { furniture } = this;
     if (this.forgottenToys?.isShowing) return this.forgottenToys.update(dt);
     this.time += dt;
+    // A press is for what was drawn there, and the head turns after a new finger.
+    const isPress = input.justPressed("press");
+    if (isPress) this.point();
+    this.hands.choose();
+    this.toyHands.choose();
     this.moveCamera(dt);
+    if (!isPress) this.point();
     const canvas = gfx.renderer.domElement;
-    // A press lands where the finger is. The torch shines a little above it.
-    const at = this.seated || this.phoneBook?.isOpen || furniture.book.isOpen ? input.finger : input.aim;
-    this.ray.setFromCamera(new THREE.Vector2(at.x, at.y), gfx.camera);
     let pointer = "default";
     if (this.falling) {
       // Only so that no edge stays lit where a thing was.
@@ -1406,6 +1418,7 @@ export class Cabin implements Place {
     const { furniture, machine, dark, tinThings, services: { gfx } } = this;
     const held = (on: string, distance: number): Look => ({ as: "held", on, distance });
     if (this.falling) return this.falling.look;
+    if (this.packedAway && this.isPackedAway) return this.packedAway.look;
     if (furniture.book.isOpen) return held("book", BOOK_DISTANCE);
     if (this.phoneBook?.isOpen) return held("phone book", PHONE_BOOK_DISTANCE);
     if (tinThings?.isHeld) return held("tin", tinThings.distance);
@@ -1593,6 +1606,7 @@ export class Cabin implements Place {
     this.putStraight?.dispose();
     this.daylight.dispose();
     this.splashes.dispose();
+    this.dust.dispose();
     for (const fall of Object.values(this.falls)) fall.dispose?.();
     this.cardOpen?.remove();
     this.forgottenToys?.dispose();

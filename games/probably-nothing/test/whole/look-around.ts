@@ -3,8 +3,10 @@ import { type RideId, RIDES, savedBefore } from "./story.ts";
 
 /** Every ride that has looks of its own. `WHOLE_RIDES=defi,peg` takes only those. */
 export const LOOKED_AT: readonly string[] = process.env["WHOLE_RIDES"]?.split(",") ?? [...RIDES, "morning"];
-/** Straight to its first hall, as somebody who has ridden all before it: the last ones are kept from anybody else. */
-export const onto = (ride: string) => ({ address: `?ride=${ride}&hall=0`, save: savedBefore(ride as RideId | "morning") });
+/** An address only leads to these once they have been ridden: src/together/visit.ts. */
+const KEPT: readonly string[] = ["head", "locks"];
+/** Straight to its first hall, as somebody who has ridden all before it, or all there are if it is kept from anybody else. */
+export const onto = (ride: string) => ({ address: `?ride=${ride}&hall=0`, save: savedBefore(KEPT.includes(ride) ? "morning" : (ride as RideId | "morning")) });
 /** Measured, and hardly ever drawn. */
 export const UNDRAWN = { drawOneOf: 100_000 };
 

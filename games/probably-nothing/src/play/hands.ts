@@ -203,6 +203,8 @@ export class Hands {
   breathing: readonly Grip[] = [];
   /** How near to a socket is near enough, in metres. It doubles, for good, after two misses. */
   catchRadius = 0.35;
+  /** From how far things can be lifted, in metres. Where the wagon has stopped for good, nothing comes any nearer. */
+  reach = REACH;
   /** Seconds since a thing was grabbed, came near a socket or moved along its path. */
   untouchedFor = 0;
   /** How many times something has been grabbed or pressed. */
@@ -227,6 +229,8 @@ export class Hands {
   private readonly band: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   /** Pressed on from too far away. It is lifted as soon as it can be reached. */
   claimed: Grip | null = null;
+  /** What a press that has just come is for. */
+  private chosen: { grip: Grip | null; readable: Readable | null } | null = null;
   /** There is work to do, so nobody's things are left alone. */
   isWorking = false;
   /** What can be leant in to, from here. */
@@ -288,6 +292,7 @@ export class Hands {
     this.motions = this.motions.filter((motion) => motion.grip !== grip);
     if (this.held === grip) this.held = null;
     if (this.claimed === grip) this.claimed = null;
+    if (this.chosen?.grip === grip) this.chosen = null;
     if (this.hovered === grip) this.hovered = null;
     if (this.shown?.grip === grip) this.shown = null;
   }
@@ -391,6 +396,14 @@ export class Hands {
 
   // ---- Every frame ----
 
+  /**
+   * Whoever presses means what they see there, in the last picture that was drawn. Call it first of all: the head turns after
+   * a new finger, the wagon rolls on, and on a slow phone that is further than a finger is wide.
+   */
+  choose(): void {
+    const grip = this.input.justPressed("press") ? this.pick() : null;
+    this.chosen = this.input.justPressed("press") ? { grip, readable: this.pickReadable(grip) } : null;
+  }
   /** Call it once the camera and the wagon are where they will be drawn. */
   update(dt: number): void {
     const { input } = this;
@@ -401,8 +414,8 @@ export class Hands {
     const isDown = input.held.has("press");
     if (input.wasInterrupted || (this.held && !this.held.enabled)) this.letGo();
     else {
-      if (input.justPressed("press")) this.pressOn(this.pick());
-      if (this.claimed && this.distanceTo(this.claimed) <= REACH) this.take(this.claimed);
+      if (this.chosen) this.pressOn(this.chosen);
+      if (this.claimed && this.distanceTo(this.claimed) <= this.reach) this.take(this.claimed);
       if (this.claimed && (!isDown || !this.claimed.enabled || this.isBehind(this.claimed))) this.claimed = null;
       if (this.held?.verb === "carry") this.carry(this.held, dt);
       if (this.held?.verb === "pull") this.drag(this.held, dt);
@@ -439,9 +452,8 @@ export class Hands {
   }
 
   /** The button goes down, on a thing or on something to read, whichever is nearer. */
-  private pressOn(grip: Grip | null): void {
+  private pressOn({ grip, readable }: { grip: Grip | null; readable: Readable | null }): void {
     const { finger, byTouch } = this.input;
-    const readable = this.pickReadable(grip);
     this.lean = null;
     if (byTouch && (readable || grip?.owner === "nobody" || (grip?.verb === "press" && grip.needsTap))) {
       const on = readable ?? grip;
@@ -509,13 +521,13 @@ export class Hands {
       const isPlaything = grip.owner === "nobody";
       if (!grip.enabled || state.done || (isPlaything && this.isWorking) || this.motions.some((motion) => motion.grip === grip && (motion.kind === "socket" || (motion.kind === "pull" && motion.acts)))) continue;
       const there = this.onScreen(this.pointOf(grip, picked));
-      if (!there || there.distance > (isPlaything ? REACH : CLAIM)) continue;
+      if (!there || there.distance > (isPlaything ? this.reach : CLAIM)) continue;
       const { distance } = there;
       const near = there.pixels / Math.max(grip.radius * there.metre, NEAR_ENOUGH_PIXELS);
       const score = near > SOMEWHERE_ON_IT && grip.isWhole && this.isOn(grip) ? SOMEWHERE_ON_IT : near;
       if (score > 1) continue;
       // What can be had now comes before what is behind it.
-      const rank = score * (distance > REACH ? 1 : 0.5);
+      const rank = score * (distance > this.reach ? 1 : 0.5);
       if (rank >= least && best) continue;
       least = rank;
       best = grip;
@@ -548,7 +560,7 @@ export class Hands {
     this.heldFor = 0;
     this.pointOf(grip, this.at);
     this.velocity.setScalar(0);
-    this.depth = this.restDepth = clamp(this.distanceTo(grip), 0.9, REACH);
+    this.depth = this.restDepth = clamp(this.distanceTo(grip), 0.9, this.reach);
     this.eyeZ = line.toLine(this.camera.position, this.at.z).z;
     if (grip.verb === "pull") {
       this.stop(grip);
@@ -601,7 +613,7 @@ export class Hands {
       line.toWorld(socketPoint(socket, place).add(middle), place);
       const along = place.clone().sub(ray.origin).dot(ray.direction);
       const aside = ray.distanceToPoint(place);
-      if (along < 0.5 || along > REACH + 1 || aside >= nearest) continue;
+      if (along < 0.5 || along > this.reach + 1 || aside >= nearest) continue;
       nearest = aside;
       goesTo = socket;
       depth = this.restDepth + (along - this.restDepth) * (1 - smoothstep(0.5, 1.5, aside));
@@ -696,7 +708,7 @@ export class Hands {
     for (const { id, at } of ends) {
       const point = line.toWorld(at.clone().add(middle));
       const aside = ray.distanceToPoint(point);
-      if (aside >= least || point.distanceTo(ray.origin) > REACH + 0.5) continue;
+      if (aside >= least || point.distanceTo(ray.origin) > this.reach + 0.5) continue;
       least = aside;
       best = id;
     }

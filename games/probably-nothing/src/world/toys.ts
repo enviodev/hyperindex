@@ -522,9 +522,12 @@ function book(): THREE.BufferGeometry {
 }
 /** How thick a shelf is. The tops of the shelves are where they are, whatever this says. */
 export const SHELF_THICK = 0.1;
+/** How far a board that has had enough hangs down, so many metres beside its middle. */
+export const shelfSag = (along: number): number => 0.09 * (1 - (along / 0.75) ** 2);
+export const RULER_THICK = 0.07;
 /** Ticks and all, along x. */
 function ruler(length: number): THREE.BufferGeometry {
-  const parts = [bendable(roundedBox(length, 0.07, 0.78, 0.02))];
+  const parts = [bendable(roundedBox(length, RULER_THICK, 0.78, 0.02))];
   for (let i = 1; i < length * 5; i++) {
     const long = i % 5 === 0 ? 0.3 : 0.17;
     for (const y of [0.037, -0.037]) parts.push(painted(new THREE.BoxGeometry(0.018, 0.006, long).translate(i * 0.2 - length / 2, y, 0.37 - long / 2), "#5b3a1e"));
@@ -774,7 +777,7 @@ const PARTS = {
   saggingShelf: shaded("wood", () => {
     const board = bendable(roundedBox(1.5, SHELF_THICK, 0.52, 0.04), 0.3);
     const position = board.getAttribute("position");
-    for (let i = 0; i < position.count; i++) position.setY(i, position.getY(i) - 0.09 * (1 - (position.getX(i) / 0.75) ** 2));
+    for (let i = 0; i < position.count; i++) position.setY(i, position.getY(i) - shelfSag(position.getX(i)));
     board.computeVertexNormals();
     return board;
   }),
@@ -942,7 +945,8 @@ export function stickyNote({ title, text, color }: StickyNote): THREE.Mesh<THREE
   // The glued strip is a little darker, and so is where a thumb has been.
   g.fillStyle = "rgba(120,80,20,.08)";
   g.fillRect(0, 0, 1024, 120);
-  g.fillStyle = "#38302b";
+  // Darker, or the sun would light it like paint: see `SUNLIT_PAINT`.
+  g.fillStyle = "#1f1a17";
   g.textAlign = "center";
   g.textBaseline = "alphabetic";
   let size = 150;

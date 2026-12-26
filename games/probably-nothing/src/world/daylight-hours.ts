@@ -66,7 +66,7 @@ export const HOURS = {
   farTooRed: hour({ view: "sunset", exposure: 1.05, tint: "#ffc8a8", houseLamp: 0.5, sun: "#ff8a5c", power: 32, side: 64, height: 23, sky: "#ff9090", skyPower: 0.9, haze: 2, fill: 0.034 }),
   lastRed: hour({ view: "dusk", exposure: 1.05, tint: "#ffd6cc", houseLamp: 0.125, sun: "#ff9f86", power: 26, side: 52, height: 24, sky: "#c89cff", haze: 1.7, fill: 0.034 }),
   breaksThrough: hour({ view: "sunset", exposure: 0.85, tint: "#f0dcd8", houseLamp: 0.125, sun: "#ffd2a4", power: 32, side: 54, height: 27, clouds: 0.7, sky: "#b8c0dc", skyPower: 1, haze: 1.8, fill: 0.036 }),
-  coldMoon: hour({ view: "moon", exposure: 1.4, tint: "#e2f2ff", sun: "#cfe4ff", power: 36, side: 74, height: 40, sky: "#7fb0ff", skyPower: 0.7, haze: 2, fill: 0.034 }),
+  coldMoon: hour({ view: "moon", exposure: 1.4, tint: "#e2f2ff", sun: "#cfe4ff", power: 36, side: 64, height: 30, sky: "#7fb0ff", skyPower: 0.7, haze: 2.6, fill: 0.034 }),
   windyNight: hour({ view: "moon", exposure: 1.1, tint: "#dcd8ff", houseLamp: 0.125, sun: "#c0ccff", power: 22, side: 50, height: 35, clouds: 0.5, sky: "#8c92e8", skyPower: 0.7, haze: 2.1, fill: 0.034 }),
   greyEarlySun: hour({ view: "dawn", exposure: 0.95, tint: "#e4e6f0", houseLamp: 0.125, sun: "#f4e8dc", power: 28, side: -50, height: 30, clouds: 0.35, sky: "#c0cae0", skyPower: 1.3, haze: 1.7, fill: 0.05 }),
   beforeSunrise: hour({ view: "dawn", exposure: 0.95, tint: "#ffd6dc", houseLamp: 0.125, sun: "#ffc2b2", power: 20, side: -54, height: 26, sky: "#e0b8e8", skyPower: 0.9, haze: 2.0 }),

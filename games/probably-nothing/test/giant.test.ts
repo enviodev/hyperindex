@@ -40,7 +40,7 @@ test("every part reaches as far as it should in each of its poses", async () => 
   expect(reaches).toMatchInlineSnapshot(`
     {
       "armShadow lies": "x -3.2 to 3.2, y 0.1 to 0.1, z -23.0 to 2.6",
-      "ball round": "x -1.3 to 1.3, y -1.3 to 1.3, z -1.3 to 1.3",
+      "ball round": "x -2.1 to 2.1, y -2.1 to 2.1, z -2.1 to 2.1",
       "cloth hangs": "x -2.8 to 2.8, y -3.9 to 0.0, z -0.2 to 0.2",
       "crayon whole": "x -0.1 to 0.1, y 0.0 to 1.2, z -0.1 to 0.1",
       "eraser whole": "x -0.4 to 0.4, y -0.2 to 0.2, z 0.0 to 0.2",

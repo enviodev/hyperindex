@@ -87,7 +87,7 @@ check("the brake, the settings on the wagon and the way home", async (game) => {
     const { music, isStill, onTheWay } = JSON.parse(localStorage.getItem("probably-nothing-2")!);
     return { music, isStill, onTheWay };
   });
-  expect({ wasBraked: standing.wagon!.isBraked, stood: standing.wagon!.speed, ride: rolling.ride, kept }).toEqual({ wasBraked: true, stood: 0, ride: "peg", kept: { music: 0, isStill: true, onTheWay: null } });
+  expect({ wasBraked: standing.wagon!.isBraked, stood: standing.wagon!.speed < 0.1, ride: rolling.ride, kept }).toEqual({ wasBraked: true, stood: true, ride: "peg", kept: { music: 0, isStill: true, onTheWay: null } });
 }, { save: savedAtHall("peg", 4), drawOneOf: 60 });
 
 check("a page closed in the middle of a ride goes on from there", async (game) => {

@@ -3,7 +3,7 @@ import type { LevelBlock } from "../../shared/types.ts";
 import { clamp, Random } from "../engine/math.ts";
 import { HALL_LENGTH, LAMP_HEIGHT } from "./hall-light.ts";
 import { type Decal, decalCell, decalShape, glyphIndex } from "./prints.ts";
-import { needsBeam, type Sunbeams } from "./sunbeams.ts";
+import { beamOf, type Sunbeams } from "./sunbeams.ts";
 import { BEAMS, STRING, stringY, type PartId } from "./toys.ts";
 
 // Where everything in one hall goes. The block's hash decides all of it, so a block always looks the
@@ -149,7 +149,8 @@ export class HallPlan {
   readonly flat: Bay[] = [];
   /** How much of the day gets in. It goes round in fours, so a hall that blazes has calmer ones on both sides. */
   readonly sunshine: "blazing" | "ordinary" | "calm";
-  readonly beams: Sunbeams;
+  /** How wide the beam is that it has to have, across the line. */
+  readonly beam: Sunbeams;
   private readonly start: number;
   private readonly free: Bay[] = [];
   private readonly doorAt: (bay: number) => number | null;
@@ -161,11 +162,11 @@ export class HallPlan {
     this.site = site;
     this.wall = wall;
     this.isRound = isRound;
-    this.beams = beams;
     this.doorAt = doorAt;
     this.random = new Random(`${site.data.hash}hall`);
     this.damage = clamp(damage + site.data.fullness * 0.3 + this.random.range(-0.15, 0.15), 0, 1);
     this.sunshine = (["ordinary", "blazing", "ordinary", "calm"] as const)[site.index % 4]!;
+    this.beam = beamOf(beams, this.sunshine);
     this.start = -site.index * HALL_LENGTH;
     this.flat.push(...site.shelved, ...site.kept, ...site.taken);
     this.unshown = [...site.kept];
@@ -209,10 +210,6 @@ export class HallPlan {
   }
   get freeBays(): readonly Bay[] {
     return this.free;
-  }
-  /** Whether this hall has to have a beam across the line. A scene always has one, for people look where the light falls. */
-  get needsBeam(): boolean {
-    return (this.site.scenes?.length ?? 0) > 0 || needsBeam(this.beams, this.site.index, this.sunshine);
   }
   /** Whether a hole high in the wall would be behind something to be read or looked at. A scene has light over it on purpose, so that everybody looks there. */
   isBehindWriting(side: -1 | 1, into: number, width: number): boolean {

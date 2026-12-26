@@ -2,14 +2,12 @@
 import { check } from "./check.ts";
 import { boardRide, goToHall, LOOKED_AT, onto, UNDRAWN } from "./look-around.ts";
 import { Fingers } from "./look-fingers.ts";
-import { LOOK_LIMITS } from "./look-limits.ts";
+import { isCardOf, LOOK_LIMITS, wrongWithCard } from "./look-limits.ts";
 import type { Sign } from "./look-probe.ts";
 
 const { words } = LOOK_LIMITS;
 /** Shares of the picture where the pointer is, and so the way that the head turns. */
 const LOOKS = [0.5, 0.03, 0.97];
-/** Where a line breaks is the card's affair. */
-const lettersOf = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Words that are a pattern, as on a tape. */
 const PATTERN = /^(.{4,}?)( \1){2}/;
 /** Seen well is all of it, uncovered and large. The better of two views of a sign is the one with more of that. */
@@ -41,19 +39,13 @@ for (const ride of LOOKED_AT) {
           const before = best.get(sign.text);
           if (!before || howWell(sign, least) > howWell(before.sign, least)) best.set(sign.text, { sign, from, look });
         }
-        const wrongWith = (card: Sign) => [
-          ...(card.outside > 0 ? ["hangs over the edge of the picture"] : []),
-          ...(card.smallest < words.spoken[game.hand] ? [`has letters of ${card.smallest.toFixed(1)} pixels, and needs ${words.spoken[game.hand]}`] : []),
-          ...(card.covered > 0 ? [`is behind "${card.by}"`] : []),
-        ];
-        // Whose words they are is written smaller, on a badge.
-        const spokenIn = (signs: readonly Sign[]) => signs.find(({ isSpoken, text }) => isSpoken && !told.has(text) && lettersOf(saying?.text ?? "").includes(lettersOf(text)));
+        const spokenIn = (signs: readonly Sign[]) => signs.find((sign) => !told.has(sign.text) && isCardOf(sign, saying?.text ?? ""));
         const swinging = spokenIn(signs);
-        if (!swinging || wrongWith(swinging).length === 0) continue;
+        if (!swinging || wrongWithCard(swinging, game.hand).length === 0) continue;
         // It swings in, and is only wrong if it still is once it hangs.
         await game.step(1);
         const card = spokenIn(await signsNow());
-        const wrong = card ? wrongWith(card) : [];
+        const wrong = card ? wrongWithCard(card, game.hand) : [];
         if (!card || wrong.length === 0) continue;
         told.add(card.text);
         await game.found(`The card with "${card.text}" ${wrong.join(", and ")}.`, card.spot);

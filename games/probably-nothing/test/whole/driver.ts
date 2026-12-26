@@ -5,6 +5,8 @@ import { takeOverTheClock } from "./clock.ts";
 import { rememberLettering } from "./lettering.ts";
 import { measure } from "./measure.ts";
 import type { GameState, Spot, Thing } from "./probe.ts";
+import { Stacks } from "./stacks.ts";
+import { Standstill } from "./standstill.ts";
 
 export type Hand = "mouse" | "touch";
 export const SIZES: Record<Hand, { width: number; height: number }> = { mouse: { width: 1280, height: 720 }, touch: { width: 390, height: 844 } };
@@ -43,6 +45,7 @@ const SAVE_KEY = "probably-nothing-2";
 const NEEDS_MEMORY = 1200;
 /** Seconds of the game. */
 const PATIENCE = { until: 20, turnsHead: 8, reaches: 3, settles: 0.8 };
+const ON_THE_WAGON = ["lever", "brake", "whistle"];
 /** Pixels from the middle of a thing that count as on it. */
 const ON_IT = 6;
 /** Said of a machine without a graphics card, or because a picture is being read back. No player gets to see these. */
@@ -76,6 +79,9 @@ export class WholeGame {
   readonly findings: Finding[] = [];
   /** Shown every state that anybody asks for. */
   onSeen: ((seen: Seen) => void) | null = null;
+  /** Fails once the page hangs. */
+  readonly standstill: Standstill;
+  private readonly stacks: Stacks;
   private readonly origin: string;
   private readonly context: BrowserContext;
   private readonly touchscreen: CDPSession;
@@ -90,16 +96,19 @@ export class WholeGame {
   private spoken = 0;
   /** For what goes wrong between two looks. */
   private lastSeen = "before the first screen";
-  private lastSecond = 0;
+  lastSecond = 0;
 
-  static async open(browser: Browser, { origin, folder, hand, opening = {} }: { origin: string; folder: string; hand: Hand; opening?: Opening }): Promise<WholeGame> {
+  static async open(browser: Browser, { origin, build, folder, hand, opening = {} }: { origin: string; build: string; folder: string; hand: Hand; opening?: Opening }): Promise<WholeGame> {
     await waitForMemory();
     const { address = "", save, size = SIZES[hand], sharpness = 0.5, seed = 1, drawOneOf = 10, pictureSeconds = PICTURE } = opening;
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "log.txt"), "");
     const context = await browser.newContext({ viewport: size, deviceScaleFactor: sharpness, hasTouch: hand === "touch", isMobile: hand === "touch" });
     const page = await context.newPage();
-    const game = new WholeGame({ origin, page, context, touchscreen: await context.newCDPSession(page), folder, hand, size, drawOneOf, pictureSeconds });
+    const stacks = new Stacks(build);
+    const touchscreen = await context.newCDPSession(page);
+    const standstill = await Standstill.watch(touchscreen, stacks);
+    const game = new WholeGame({ origin, page, context, touchscreen, standstill, stacks, folder, hand, size, drawOneOf, pictureSeconds });
     game.watch(origin);
     await page.addInitScript(takeOverTheClock, { seed, startsAt: STARTS_AT });
     await page.addInitScript(rememberLettering);
@@ -110,9 +119,10 @@ export class WholeGame {
     await game.goTo(address);
     return game;
   }
-  private constructor({ origin, page, context, touchscreen, folder, hand, size, drawOneOf, pictureSeconds }: { origin: string; page: Page; context: BrowserContext; touchscreen: CDPSession; folder: string; hand: Hand; size: { width: number; height: number }; drawOneOf: number; pictureSeconds: number }) {
+  private constructor({ origin, page, context, touchscreen, standstill, stacks, folder, hand, size, drawOneOf, pictureSeconds }: { origin: string; page: Page; context: BrowserContext; touchscreen: CDPSession; standstill: Standstill; stacks: Stacks; folder: string; hand: Hand; size: { width: number; height: number }; drawOneOf: number; pictureSeconds: number }) {
     this.origin = origin;
     this.pictureSeconds = pictureSeconds;
+    [this.standstill, this.stacks] = [standstill, stacks];
     [this.page, this.context, this.touchscreen, this.folder, this.hand, this.size, this.drawOneOf] = [page, context, touchscreen, folder, hand, size, drawOneOf];
   }
   /** Another address of the game, or the same one again. What the browser keeps, it still has. */
@@ -129,25 +139,26 @@ export class WholeGame {
     await this.step(0.5);
   }
   async close(): Promise<void> {
+    this.standstill.stop();
     await this.context.close();
   }
 
   // ---- What is always wrong ----
 
   private watch(origin: string): void {
-    const { page, asked } = this;
+    const { page, asked, stacks } = this;
     const report = (wrong: string) => {
       // What breaks in every picture is told once.
       if (this.findings.some((before) => before.wrong === wrong)) return;
       this.log(`WRONG ${wrong}`);
       this.findings.push({ wrong, where: this.lastSeen, second: this.lastSecond, picture: null });
     };
-    page.on("pageerror", (error) => report(`An error in the page: ${error.stack ?? error.message}`));
+    page.on("pageerror", (error) => report(`An error in the page: ${stacks.readable(error.stack ?? error.message)}`));
     page.on("console", (message) => {
       // Which file it was is said by the answer itself.
       if (ABOUT_THIS_MACHINE.test(message.text()) || message.text().startsWith("Failed to load resource")) return;
       this.log(`console ${message.type()}: ${message.text()}`);
-      if (message.type() === "error" || message.type() === "warning") report(`The console says (${message.type()}): ${message.text()}`);
+      if (message.type() === "error" || message.type() === "warning") report(`The console says (${message.type()}): ${stacks.readable(message.text())}`);
     });
     page.on("crash", () => report("The page crashed. Mostly it had no more memory."));
     page.on("request", (request) => {
@@ -163,6 +174,12 @@ export class WholeGame {
     page.on("response", (response) => {
       if (response.status() >= 400) report(`A file isn't there (${response.status()}): ${response.url()}`);
     });
+  }
+  /** Of the name of something and the stack that made it: the name, and the nearest places in our own source. */
+  whereMade(named: string): string {
+    const [name, ...stack] = named.split("\n");
+    const ours = stack.flatMap((row) => /\b(?:src|shared)\/\S+?:\d+/.exec(this.stacks.readable(row)) ?? []).slice(0, 4);
+    return ours.length > 0 ? `${name}, made at ${ours.join(" from ")}` : name!;
   }
   log(words: string): void {
     appendFileSync(join(this.folder, "log.txt"), `${new Date().toISOString().slice(11, 19)}  ${words}\n`);
@@ -201,7 +218,7 @@ export class WholeGame {
   }
   async state(): Promise<Seen> {
     const state = await this.page.evaluate(() => ({ second: window.wholeClock.now, probe: window.wholeProbe?.state() ?? null }));
-    const nothing: GameState = { place: "first screen", ride: null, hall: null, isFalling: false, card: null, things: [], buttons: [], darkWords: [], wagon: null, pointedAt: null, held: null, waitedFor: null, saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
+    const nothing: GameState = { place: "first screen", ride: null, hall: null, isFalling: false, card: null, things: [], buttons: [], darkWords: [], wagon: null, pointedAt: null, held: null, waitedFor: null, pressed: [], saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
     const seen = { ...(state.probe ?? nothing), second: round(state.second) };
     // A page that has been opened again has said nothing yet.
     if (seen.said.length < this.spoken) this.spoken = 0;
@@ -313,10 +330,37 @@ export class WholeGame {
     if (pointedAt !== id) await this.found(`The pointer is on "${id}", but the game takes it for ${pointedAt ? `"${pointedAt}"` : "nothing"}.`, thing);
     return thing;
   }
-  /** Presses a thing of the world. */
+  /** Presses a thing of the world. Whoever misses it sees that, and tries again. */
   async press(id: string): Promise<void> {
     this.log(`presses "${id}"`);
-    await this.tap(await this.reachFor(id));
+    for (let tries = 1; tries <= 3; tries++) {
+      const { pressed } = await this.state();
+      const thing = await this.reachFor(id);
+      await this.down(thing);
+      await this.step(0.07);
+      const { waitedFor, things } = await this.state();
+      await this.up();
+      await this.step(0.07);
+      const after = await this.state();
+      const now = things.find((other) => other.id === id);
+      if (after.pressed.slice(pressed.length).includes(id) || waitedFor === id || !now) return;
+      const instead = after.pressed[pressed.length];
+      await this.tellMissed(thing, now, instead);
+      // First that has to be put away again.
+      if (instead) return;
+      await this.step(0.5);
+      if (!(await this.thing(id))) return;
+    }
+  }
+  private async tellMissed(thing: Thing, now: Thing, instead?: string): Promise<void> {
+    const { id } = thing;
+    const { wagon } = await this.state();
+    const why = !now.isInPicture && !thing.isInPicture ? ": it is out of the picture again as soon as the finger lets go of the edge" : Math.hypot(now.x - thing.x, now.y - thing.y) > ON_IT ? `: the view turns under the ${this.hand === "touch" ? "finger" : "pointer"} as it comes down` : "";
+    this.log(`misses "${id}"${why}`);
+    // From a rolling wagon it may be too far away, or past, unless it rolls along.
+    if (this.missed.has(id) || ((wagon?.speed ?? 0) > 1 && !ON_THE_WAGON.includes(id))) return;
+    this.missed.add(id);
+    await this.found(`Somebody presses on the middle of "${id}" and ${instead ? `gets "${instead}"` : "misses it"}${why}.`, thing);
   }
   /** Puts the button or the finger down on something that can be dragged. Whoever misses it sees that, and tries again. */
   async takeHold(id: string): Promise<Thing> {
@@ -327,10 +371,7 @@ export class WholeGame {
       const { held, waitedFor, things } = await this.state();
       const now = things.find((other) => other.id === id);
       if (held === id || waitedFor === id || !now) return thing;
-      const why = !now.isInPicture && !thing.isInPicture ? ": it is out of the picture again as soon as the finger lets go of the edge" : Math.hypot(now.x - thing.x, now.y - thing.y) > ON_IT ? `: the view turns under the ${this.hand === "touch" ? "finger" : "pointer"} as it comes down` : "";
-      this.log(`misses "${id}"${why}`);
-      if (!this.missed.has(id)) await this.found(`Somebody presses on the middle of "${id}" and doesn't get hold of it${why}.`, thing);
-      this.missed.add(id);
+      await this.tellMissed(thing, now);
       if (tries === 3) return thing;
       await this.up();
       await this.step(0.5);
@@ -386,7 +427,10 @@ export class WholeGame {
     }, middle);
     if (inTheWay) await this.found(`The button "${name}" can't be pressed in its middle: ${inTheWay} is there.`, middle);
     this.log(`presses the button "${name}"`);
-    await this.tap(middle);
+    // Without a moment of the game in between: on a slow machine that takes so long that Chromium sees a long press, which clicks nothing.
+    await this.down(middle);
+    await this.up();
+    await this.step(0.14);
   }
 
   // ---- Eyes ----

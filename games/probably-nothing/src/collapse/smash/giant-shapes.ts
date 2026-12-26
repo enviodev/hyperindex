@@ -40,6 +40,9 @@ const melted = (one: number, other: number, over: number): number => {
   return Math.min(one, other) - share * share * over * 0.25;
 };
 
+/** The first of them, with a hollow wherever one of the others is. */
+export const hollowed = (whole: Distance, hollows: readonly Distance[]): Distance => (x, y, z) => hollows.reduce((left, hollow) => -melted(-left, hollow(x, y, z), 0.5), whole(x, y, z));
+
 const chance = (x: number, y: number, z: number): number => {
   let hash = (Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483629)) | 0;
   hash = Math.imul(hash ^ (hash >>> 13), 1274126177);
@@ -220,6 +223,12 @@ export function tuft([x, y, z]: Triple, high: number, joint: number, seed: numbe
     const [turn, tall] = [i * 2.4 + seed, high * (0.6 + 0.5 * chance(i, seed, 1))];
     return grown(new THREE.ConeGeometry(0.055 * high, tall, 4).translate(0, tall / 2, 0).rotateZ(0.45 * (chance(i, seed, 2) - 0.3)).rotateY(turn).translate(x + Math.cos(turn) * 0.09 * high, y - 0.05, z + Math.sin(turn) * 0.09 * high), joint, COLORS.shade, COLORS.leaf);
   }))!;
+}
+/** Moss that hangs down, as long as it has had centuries to grow: one strand, thick where it begins. */
+export function strand([x, y, z]: Triple, [dx, dy, dz]: Triple, thick: number, joint: number): THREE.BufferGeometry {
+  const way = new THREE.Vector3(dx, dy, dz);
+  const long = way.length();
+  return grown(new THREE.ConeGeometry(thick, long, 5, 1, true).translate(0, long / 2, 0).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.normalize())).translate(x, y, z), joint, COLORS.shade);
 }
 /** A tree that has come up there. It is as high as somebody who has never heard of any of this. */
 export function littleTree([x, y, z]: Triple, high: number, joint: number, seed: number): THREE.BufferGeometry {

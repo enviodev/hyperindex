@@ -44,7 +44,7 @@ const TIN_STILL = { first: 0.5, dark: 1.05, last: 3.3, fade: 0.35 };
 /** One fingertip of the left hand, from below on the right, with its soft side up: before the desk there is nothing that it could go through. */
 const HELD = reaching([0.8, -0.6, 0], [-0.6, -0.8, 0]);
 /** On top of that fingertip, from the wrist. */
-const SEAT = [-1, -0.53, 2.46] as const;
+const SEAT = [-0.99, -0.36, 2.48] as const;
 /** Where the top of the fingertip is, in the scene: where the duck comes off the edge of the desk, and before everybody's eyes. */
 const [CAUGHT, SAVED] = [[0.28, 0.66, -0.32], [0.12, 1.16, -0.32]] as const;
 /** Where the tin ends up: in front of everything, and quite all right. */
@@ -111,8 +111,10 @@ export class TinFall implements RoomFall {
     // That was the tin, and that is all there is to hear for a while.
     audio.pop(0.8, 0.5);
   }
-  /** Both the tin and the railway have to be sharp, for one is the reason for the other. */
-  readonly look = { as: "room", on: this, distance: 3 } as const;
+  /** Both the tin and the railway have to be sharp, for one is the reason for the other. Then there is only the duck. */
+  get look(): Look {
+    return this.momentAt(this.age) < TIN.takes ? { as: "room", on: this, distance: 3 } : { as: "lit", on: this.hand, distance: 1.3 };
+  }
   private momentAt(age: number): number {
     if (!this.parts.gfx.reducedMotion) return age;
     return age < TIN_STILL.dark ? Math.min(age, TIN_STILL.first) : TIN_STILL.last;
@@ -307,6 +309,8 @@ export class RubberFall implements RoomFall {
     this.all.receiveShadow = true;
     this.duck = drawnDuck();
     this.duck.position.set(0.3, DUCK.y, at - 0.001);
+    // Or its tail would be off the edge.
+    if (parts.isUpright) this.duck.scale.setScalar(0.8);
     this.all.visible = this.duck.visible = false;
     // They come off all along every stroke, and off the thumb.
     const falls = [...this.strokes.map(({ y, from, to, starts, ends }) => ({ y, from, to, starts, ends })), { y: 1.4, from: -0.3, to: 0, starts: SLIP.rubs - 0.2, ends: SLIP.rubs + 0.4 }];

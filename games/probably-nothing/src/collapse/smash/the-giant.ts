@@ -1,11 +1,12 @@
 import * as THREE from "three";
+import { smoothstep } from "../../engine/math.ts";
 import { belongsOutside } from "../../engine/raytrace-surface.ts";
 import { daylightUniforms } from "../../world/daylight.ts";
 import { litByHalls } from "../../world/hall-light.ts";
 import { LINE_GLSL } from "../../world/line.ts";
 import { patch } from "../../world/toys.ts";
 import { type Bend, PosedModel } from "./posed-model.ts";
-import { barkAt, egg, grown, joined, limb, littleTree, NAIL, nailShape, type Part, skinOf, type Skin, type Triple, tuft } from "./giant-shapes.ts";
+import { barkAt, egg, grown, hollowed, joined, limb, littleTree, NAIL, nailShape, type Part, skinOf, type Skin, strand, type Triple, tuft } from "./giant-shapes.ts";
 
 // The giant, in parts. All of them belong to one body of 45 metres, in metres of the line, so a hall comes up to its
 // ankle. Nobody sees all of it, nobody makes any of it larger or smaller, and it has no face and no name.
@@ -22,7 +23,8 @@ export interface GiantPoses {
   rightHandInRoom: HandPose;
   /** The one that rubs out its own thumb, and is drawn a blue one. */
   leftHandInRoom: HandPose | "noThumb" | "drawnThumb";
-  head: "low" | "over";
+  /** Seen over a wall, or from so far away that all of it is there. */
+  figure: "low" | "over";
 }
 
 // ---- What it is made of ----
@@ -40,10 +42,14 @@ float grainAt(vec3 p) {
   return mix(mix(mix(grainKnot(i), grainKnot(i + vec3(1, 0, 0)), f.x), mix(grainKnot(i + vec3(0, 1, 0)), grainKnot(i + vec3(1, 1, 0)), f.x), f.y),
     mix(mix(grainKnot(i + vec3(0, 0, 1)), grainKnot(i + vec3(1, 0, 1)), f.x), mix(grainKnot(i + vec3(0, 1, 1)), grainKnot(i + vec3(1, 1, 1)), f.x), f.y), f.z);
 }
-/** Long strokes, none of them thinner than a pixel. */
+/** Long strokes, none of them thinner than a pixel, and between them finer ones for whoever has a finger right before their eyes. */
+float strokes(float grain, float from, float to) {
+  float wide = fwidth(grain);
+  return smoothstep(from - wide, to + wide, grain) * smoothstep(0.6, 0.2, wide);
+}
 float barkGrain(vec3 at) {
-  float stroke = grainAt(at) * 0.65 + grainAt(at * vec3(2.3, 2.3, 1.6) + 9.0) * 0.35, wide = fwidth(stroke);
-  return mix(1.0, 0.66, smoothstep(0.5 - wide, 0.66 + wide, stroke) * smoothstep(0.6, 0.2, wide));
+  float broad = strokes(grainAt(at) * 0.65 + grainAt(at * vec3(2.3, 2.3, 1.6) + 9.0) * 0.35, 0.5, 0.66), fine = strokes(grainAt(at * 5.0 + 4.0), 0.56, 0.7);
+  return mix(1.0, 0.6, broad) * mix(1.0, 0.74, fine);
 }
 float edgeOfLight(vec3 normal, vec3 toEye, vec3 toSun) {
   return pow(1.0 - clamp(dot(normal, toEye), 0.0, 1.0), 3.5) * smoothstep(0.0, 0.8, dot(normal, toSun));
@@ -66,13 +72,13 @@ function bark(strokes: keyof typeof STROKES): THREE.MeshStandardMaterial {
       .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= barkGrain(vGrain);")
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * 0.1 + EDGE_COLOR * 0.9 * edgeOfLight(normal, normalize(vViewPosition), normalize((viewMatrix * vec4(uSunFrom, 0.0)).xyz));")
       // Something of this size is further off than a hall is long, and the air of a hall would make it as pale as the wood.
-      .replace("#include <fog_fragment>", "#ifdef USE_FOG\ngl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 0.45 * (1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth)));\n#endif");
+      .replace("#include <fog_fragment>", "#ifdef USE_FOG\ngl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 0.28 * (1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth)));\n#endif");
   });
   barks.set(strokes, material);
   return material;
 }
 
-/** The head is beyond the wall, and there nothing is drawn: it is a dark shape in the haze, with a gold edge and no ink. */
+/** The whole figure is beyond the wall, and there nothing is drawn: it is a dark shape in the haze, with a gold edge and no ink. */
 let farBark: THREE.ShaderMaterial | undefined;
 const farBarkMaterial = (): THREE.ShaderMaterial => (farBark ??= belongsOutside(new THREE.ShaderMaterial({
   uniforms: daylightUniforms,
@@ -95,9 +101,11 @@ const farBarkMaterial = (): THREE.ShaderMaterial => (farBark ??= belongsOutside(
     void main() {
       vec3 facing = normalize(vFacing), toEye = normalize(cameraPosition - vWorld);
       // Some of the sky from above, and next to nothing from below.
-      vec3 seen = vPaint * barkGrain(vGrain) * mix(vec3(0.1, 0.08, 0.07), vec3(0.5, 0.46, 0.38), pow(facing.y * 0.5 + 0.5, 1.6));
-      seen += EDGE_COLOR * 2.4 * pow(1.0 - clamp(dot(facing, toEye), 0.0, 1.0), 2.0) * smoothstep(-0.1, 0.7, dot(facing, uSunFrom));
-      gl_FragColor = vec4(mix(seen, uForestAir, 1.0 - exp(-distance(cameraPosition, vWorld) * 0.0035)), 1.0);
+      vec3 seen = vPaint * barkGrain(vGrain) * mix(vec3(0.045, 0.04, 0.035), vec3(0.46, 0.42, 0.34), pow(facing.y * 0.5 + 0.5, 2.0));
+      // And a little of the hall's own light, for whatever looks down into it.
+      seen += vPaint * vec3(0.15, 0.125, 0.09) * pow(max(dot(facing, toEye), 0.0), 2.0) * (0.7 + 0.3 * facing.y);
+      seen += EDGE_COLOR * 3.4 * pow(1.0 - clamp(dot(facing, toEye), 0.0, 1.0), 2.0) * smoothstep(-0.1, 0.7, dot(facing, uSunFrom));
+      gl_FragColor = vec4(mix(seen, uForestAir, 1.0 - exp(-pow(distance(cameraPosition, vWorld) / 130.0, 2.0))), 1.0);
     }
   `,
 })));
@@ -302,45 +310,81 @@ async function inRoom<Pose extends string>(making: Promise<PosedModel<Pose>>): P
   return model;
 }
 
-// ---- The head ----
+// ---- All of it, from far away ----
 
-/** A boulder, broad at the bottom and sunk between the shoulders, with a wood on it. Its origin is under the chin, and it looks to +z. */
-async function head(): Promise<PosedModel<GiantPoses["head"]>> {
-  type Joint = "shoulders" | "head";
-  const c = 3.1;
-  const rugged = (distance: Part<Joint>["distance"], rough: number): Part<Joint>["distance"] => (x, y, z) => distance(x, y, z) + rough * (Math.sin(x * 1.3 + 1) * Math.sin(y * 1.7) * Math.sin(z * 1.1 + 2));
+/** Under the chin, over the ground. */
+export const CHIN_AT = 38.6;
+/** Where the shade lies under the brow. There is nothing in it. */
+const HOLLOWS = ([[-1.05, 2.98, 2.6], [1.05, 2.98, 2.6]] as const).map((at) => egg(at, [0.66, 0.44, 1.1]));
+/** A brow, a shade under it, and a jaw like the foot of a cliff: no eyes, no nose and no mouth. Everything it is hangs forward, for it is always looking down. */
+const SKULL = {
+  bones: [
+    { melts: 0, distance: egg([0, 3.95, -0.5], [2.45, 2.25, 2.85]) },
+    { melts: 0.8, distance: egg([0, 1.95, 0.75], [1.95, 1.9, 1.75]) },
+    { melts: 0.5, distance: egg([-1.45, 2.15, 1.2], [0.75, 0.6, 0.85]) },
+    { melts: 0.5, distance: egg([1.45, 2.15, 1.2], [0.75, 0.6, 0.85]) },
+  ],
+  over: [
+    { melts: 0.35, distance: limb([-1.95, 3.55, 1.45], [-0.3, 3.85, 2.2], 0.46, 0.5) },
+    { melts: 0.35, distance: limb([0.3, 3.85, 2.2], [1.95, 3.55, 1.45], 0.5, 0.46) },
+    { melts: 1, distance: limb([-1.75, 1.3, -0.1], [-0.75, 0.45, 1.75], 0.72, 0.62) },
+    { melts: 1, distance: limb([1.75, 1.3, -0.1], [0.75, 0.45, 1.75], 0.72, 0.62) },
+    { melts: 1, distance: limb([-0.7, 0.5, 1.75], [0.7, 0.5, 1.75], 0.62, 0.62) },
+  ],
+} as const;
+/**
+ * Something that has stood in the wood for so long that moss hangs from its head. Its origin is under the chin, and it looks
+ * to +z. Close by it is only ever a head and shoulders over a wall, and all of it is only ever seen a long way off.
+ */
+async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
+  type Joint = "body" | "head";
+  const both = (melts: number, distanceAt: (side: 1 | -1) => Part<Joint>["distance"]): Part<Joint>[] => ([-1, 1] as const).map((side) => ({ joint: "body", melts, distance: distanceAt(side) }));
   const skull: Part<Joint>[] = [
-    { joint: "head", melts: 0, distance: rugged(egg([0.25, c + 0.75, -0.2], [2.7, 2.35, 2.7]), 0.12) },
-    { joint: "head", melts: 1.2, distance: rugged(egg([-0.35, c - 0.9, 0.2], [2.95, 2.2, 2.5]), 0.1) },
-    // One shelf of a brow, and nothing under it.
-    { joint: "head", melts: 1, distance: limb([-2, c + 0.35, 2], [1.7, c + 0.75, 2.05], 0.5, 0.36) },
+    ...SKULL.bones.map(({ melts, distance }): Part<Joint> => ({ joint: "head", melts, distance: hollowed(distance, HOLLOWS) })),
+    ...SKULL.over.map((one): Part<Joint> => ({ joint: "head", ...one })),
   ];
   const body: Part<Joint>[] = [
-    ...[-1, 1].map((side): Part<Joint> => ({ joint: "shoulders", melts: 1, distance: rugged(limb([side * 2.2, c - 2.1, -1.4], [side * 4.9, c - 3, -1.4], 1.6, 1.75), 0.1) })),
-    { joint: "shoulders", melts: 1.5, distance: limb([0, c - 3.4, -1.6], [0, c - 19, -2.2], 2.9, 4) },
-    ...[-1, 1].map((side): Part<Joint> => ({ joint: "shoulders", melts: 1.2, distance: limb([side * 5, c - 3.5, -1.4], [side * 5.9, c - 15, -0.4], 1.6, 1.15) })),
+    { joint: "body", melts: 0, distance: limb([0, -5, -1.7], [0, -11.5, -1.9], 4.1, 3.6) },
+    ...both(1.2, (side) => limb([side * 2.4, -3.8, -1.9], [side * 2.2, -10.5, -1.9], 2.6, 2.1)),
+    { joint: "body", melts: 1.5, distance: limb([0, -11.5, -1.9], [0, -18, -1.6], 3.6, 3.4) },
+    { joint: "body", melts: 1.2, distance: limb([0, -1.6, -1.6], [0, 1.9, -0.8], 2, 1.5) },
+    ...both(1.4, (side) => limb([side * 0.9, 1, -2.1], [side * 5.2, -1.1, -1.7], 1.35, 1.75)),
+    ...both(1.1, (side) => egg([side * 5.9, -1.9, -1.5], [1.9, 2.1, 1.9])),
+    ...both(1, (side) => limb([side * 6.6, -3, -1.4], [side * 7.7, -13.5, -1.1], 1.8, 1.3)),
+    ...both(0.7, (side) => limb([side * 7.7, -13.5, -1.1], [side * 7.5, -22.5, 0.4], 1.6, 1)),
+    ...both(0.6, (side) => egg([side * 7.4, -24.8, 0.7], [1, 2.2, 1.4])),
+    ...both(1.2, (side) => limb([side * 2, -18.5, -1.6], [side * 2.7, -28.6, -1.1], 2.9, 1.8)),
+    ...both(0.8, (side) => limb([side * 2.7, -28.6, -1.1], [side * 2.8, -37, -1.7], 1.85, 1.2)),
+    ...both(0.6, (side) => limb([side * 2.8, -37.7, -1.4], [side * 3.1, -38, 2.9], 0.95, 0.65)),
   ];
   const mossy = (at: Triple, up: number, into: THREE.Color) => barkAt([at[0] * 0.7, at[1] * 0.7, at[2] * 0.7], up, 0.9, into);
-  const topAt = (x: number, z: number) => c + 0.75 + 2.35 * Math.sqrt(Math.max(0, 1 - ((x - 0.25) / 2.7) ** 2 - ((z + 0.2) / 2.7) ** 2));
+  const shaded = (at: Triple, up: number, into: THREE.Color) => mossy(at, up, into).multiplyScalar(0.25 + 0.75 * smoothstep(-0.05, 0.22, Math.min(...HOLLOWS.map((hollow) => hollow(...at)))));
   // Two shapes that go into each other, as each of them turns as one.
-  const joints = ["shoulders", "head"] as const;
-  const hangsFrom = { shoulders: null, head: "shoulders" } as const;
+  const joints = ["body", "head"] as const;
+  const hangsFrom = { body: null, head: "body" } as const;
   const [object, neck] = [new THREE.Group(), new THREE.Group()];
-  neck.position.set(0, 0.3, -1);
+  neck.position.set(0, 0.6, -1);
   const shapes = [
     joined([
-      skinOf({ parts: body, hangsFrom, folds: 1, mesh: [[[-9, 0.55], [9, 0.55]], [[-20, 2], [-6, 0.9], [3.6, 0.42]], [[-8, 0.6], [4, 0.5]]], colorAt: mossy }, joints),
-      littleTree([4.1, 1.75, -1.1], 1.4, 0, 2), ...Array.from({ length: 9 }, (_, i) => tuft([(i % 2 ? 1 : -1) * (3 + ((i * 0.37) % 2.4)), 1.72 - ((i * 0.37) % 2.4) * 0.3, -1.6 + ((i * 0.7) % 1.4)], 0.6, 0, i)),
+      skinOf({ parts: body, hangsFrom, folds: 1, mesh: [[[-9.8, 0.76], [9.8, 0.76]], [[-39.4, 1.2], [-8, 1.1], [-4, 0.6], [3.9, 0.5]], [[-6, 0.7], [4.2, 0.7]]], colorAt: mossy }, joints),
+      littleTree([5.2, 0.6, -1.5], 1.5, 0, 2),
+      ...Array.from({ length: 34 }, (_, i) => {
+        const [side, along] = [i % 2 ? 1 : -1, ((i * 0.618034) % 1)];
+        return strand([side * (2.4 + along * 4.8), 0.9 - along * 1.5, -1.9 + ((i * 0.37) % 1) * 1.7], [side * (0.2 + 0.7 * along), -1.6 - ((i * 0.73) % 1) * 2.8, 0.35], 0.3, 0);
+      }),
     ]),
     joined([
-      skinOf({ parts: skull, hangsFrom, folds: 1, mesh: [[[-3.9, 0.36], [3.7, 0.36]], [[-0.9, 0.36], [6.6, 0.36]], [[-3.5, 0.36], [3.5, 0.36]]], colorAt: mossy }, joints),
-      ...Array.from({ length: 44 }, (_, i) => {
-        const [turn, out] = [i * 2.39996, Math.sqrt((i + 0.5) / 44) * 2.35];
-        const [x, z] = [0.35 + Math.cos(turn) * out, -0.3 + Math.sin(turn) * out];
-        return tuft([x, topAt(x, z) - 0.03, z], 0.65, 1, i + 20);
+      skinOf({ parts: skull, hangsFrom, folds: 1, mesh: [[[-2.9, 0.27], [2.9, 0.27]], [[-0.5, 0.27], [6.5, 0.27]], [[-3.7, 0.4], [0, 0.27], [3.2, 0.24]]], colorAt: shaded }, joints),
+      // Down its back, and only a few long ones past where ears would be: its jaw and its neck have to stand against the light.
+      ...Array.from({ length: 96 }, (_, i) => {
+        const [around, up] = [(i * 0.618034) % 1, 0.04 + 0.9 * ((i * 0.381966 + 0.2) % 1)];
+        const turn = (0.46 + 1.08 * around) * Math.PI;
+        const [out, high] = [Math.cos(up * Math.PI / 2), Math.sin(up * Math.PI / 2)];
+        const isAtSide = Math.abs(Math.sin(turn)) > 0.8;
+        const long = (isAtSide ? 0.7 : 1.5) + (i % 9 === 0 ? 2.6 : 1.1) * ((i * 0.7549) % 1);
+        return strand([Math.sin(turn) * out * 2.36, 3.95 + high * 2.16, -0.5 + Math.cos(turn) * out * 2.75], [Math.sin(turn) * (0.12 + 0.9 * high), -long, Math.cos(turn) * (0.3 + 0.7 * high)], 0.3, 1);
       }),
-      littleTree([1.6, topAt(1.6, -0.2) - 0.1, -0.2], 1.2, 1, 7), littleTree([2.05, topAt(2.05, -0.5) - 0.1, -0.5], 0.65, 1, 4),
-    ]).translate(0, -0.3, 1),
+    ]).translate(0, -0.6, 1),
   ];
   const material = farBarkMaterial();
   for (const [i, shape] of shapes.entries()) {
@@ -355,7 +399,7 @@ async function head(): Promise<PosedModel<GiantPoses["head"]>> {
   object.add(neck);
   const carries = new THREE.Group();
   neck.add(carries);
-  return new PosedModel({ object, carries, joints: { head: neck }, poses: { low: { head: { tilt: 0.34, by: [0, -0.5, 0.3] } }, over: {} } });
+  return new PosedModel({ object, carries, joints: { head: neck }, poses: { over: { head: { tilt: 0.16, lean: 0.07, turn: -0.12 } }, low: { head: { tilt: 0.5, by: [0, -0.5, 0.4] } } } });
 }
 
 /** All there is of it. */
@@ -365,7 +409,7 @@ export const THE_GIANT = {
   leftHand: () => hand(-1, nothingMore),
   rightHandInRoom: () => inRoom(hand(1, nothingMore)),
   leftHandInRoom: () => inRoom(hand(-1, ({ thumbGone, drawnGone, flat }) => ({ noThumb: { ...flat, ...thumbGone, ...drawnGone }, drawnThumb: { ...flat, ...thumbGone } }), true)),
-  head,
+  figure,
 } satisfies { readonly [Part in keyof GiantPoses]: () => Promise<PosedModel<GiantPoses[Part]>> };
 
 // ---- When it comes ----

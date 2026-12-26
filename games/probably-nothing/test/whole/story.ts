@@ -1,5 +1,6 @@
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Seen, WholeGame } from "./driver.ts";
+import { isCardOf, wrongWithCard } from "./look-limits.ts";
 import type { DrawnButton, Spot, Thing } from "./probe.ts";
 
 /** The twelve rides in their order. The thirteenth, "morning", is the head ride once more. */
@@ -20,6 +21,10 @@ const LIMITS = {
   /** That nothing is lit and nobody speaks, while the place stands still. */
   quiet: 10,
   look: 0.4,
+  /** That something of a quest is lit to be carried, and no place takes it. */
+  nowhereToGo: 3,
+  /** That a card with something new on it takes to come into the picture and hang still. */
+  cardComes: 1,
   room: 400,
   ride: 420,
 };
@@ -46,6 +51,10 @@ export class Player {
   private wasToldOfQuiet = false;
   private wasToldOfVoices = false;
   private readonly noticed: string[] = [];
+  /** What is lit to be carried and can't be put anywhere, since when, and whether that has been told. */
+  private stranded: { id: string; since: number; isTold: boolean } | null = null;
+  /** What is being said, since when, and how often it couldn't be read. */
+  private spoken: { text: string; since: number; unread: number } | null = null;
   private isShining = false;
   /** So that nobody presses the same thing again before it has done what it does. */
   private didSomethingAt = -Infinity;
@@ -65,6 +74,13 @@ export class Player {
     if (seen.mostVoices > 1 && !this.wasToldOfVoices) {
       this.wasToldOfVoices = true;
       this.noticed.push(`${seen.mostVoices} voices speak at the same time.`);
+    }
+    const lost = wagon?.quest && held === null ? things.find(({ isLit, verb, goesTo }) => isLit && verb === "carry" && goesTo.length === 0)?.id : undefined;
+    if (lost === undefined) this.stranded = null;
+    else if (this.stranded?.id !== lost) this.stranded = { id: lost, since: second, isTold: false };
+    else if (!this.stranded.isTold && second - this.stranded.since > LIMITS.nowhereToGo) {
+      this.stranded.isTold = true;
+      this.noticed.push(`At the quest "${wagon!.quest}", step "${wagon!.step}", "${lost}" is lit to be carried, and no place takes it.`);
     }
     const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ id, isLit }) => isLit || READABLE.test(id)) || seen.darkWords.length > 0 || isAtPlate(wagon);
     const isRolling = wagon !== null && wagon.speed > 0.2;
@@ -88,7 +104,21 @@ export class Player {
     await game.step(seconds);
     const seen = await game.state();
     for (const wrong of this.noticed.splice(0)) await game.found(wrong);
+    await this.read(seen);
     return seen;
+  }
+  /** Reads each card once it hangs. It swings after the eyes, so it is only wrong if it still is at the next look. */
+  private async read({ saying, second, isFalling, place }: Seen): Promise<void> {
+    if (!saying || isFalling || (place !== "room" && place !== "ride")) return void (this.spoken = null);
+    if (this.spoken?.text !== saying.text) return void (this.spoken = { text: saying.text, since: second, unread: 0 });
+    const { spoken, game } = this;
+    if (spoken.unread < 0 || second - spoken.since < LIMITS.cardComes) return;
+    const card = (await game.page.evaluate(() => window.wholeLooks!.spokenCard())).find((sign) => isCardOf(sign, saying.text));
+    const wrong = card ? wrongWithCard(card, game.hand) : ["isn't in the picture"];
+    if (wrong.length > 0 && ++spoken.unread < 2) return;
+    // Judged, one way or the other.
+    spoken.unread = -1;
+    if (wrong.length > 0) await game.found(`${saying.who} says "${saying.text}", and nobody can read it: the card ${wrong.join(", and ")}.`, card?.spot);
   }
   /** Goes on doing `meanwhile` until something is so. `what` ends the sentence "It never came to ...". */
   async until(what: string, isSo: (seen: Seen) => boolean, { seconds = 30, meanwhile }: { seconds?: number; meanwhile?: (seen: Seen) => Promise<void> } = {}): Promise<Seen> {

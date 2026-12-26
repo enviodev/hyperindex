@@ -1,6 +1,6 @@
 import { MASK_STOP } from "../../src/toys/where.ts";
 import type { Hand } from "./driver.ts";
-import type { Misplaced } from "./look-probe.ts";
+import type { Misplaced, Sign } from "./look-probe.ts";
 
 /**
  * Every limit of the checks of looks, with where it comes from. Measured on 25 December 2026, in the places that were good
@@ -23,18 +23,33 @@ export const LOOK_LIMITS = {
   finger: 44,
   /** Shares of a picture, and brightnesses from 0 to 255. In 22 good pictures of a ride at the lowest quality: nothing burnt out, 0.024 black, 86 to 154 of contrast, 0.02 of one colour. */
   picture: { burntOut: 0.04, black: 0.25, contrast: 60, oneColor: 0.15 },
-  /** The shares of a picture that sunlight is in, on average over every fourth hall of a ride. SUNLIT_MEASURED A ride whose limit is missed has become flat: `needsBeam` in src/world/sunbeams.ts says which halls let a beam in. */
-  sunlit: { usual: 0.1, quiet: 0.03, morning: 0.15 },
+  /** The shares of a picture that sunlight is in, on average over every fourth hall of a ride. The quiet ones had 0.11 to 0.2, the others 0.17 to 0.3 and the morning 0.29. A ride whose limit is missed has become flat: `beamOf` in src/world/sunbeams.ts says how wide a beam each hall lets in. */
+  sunlit: { usual: 0.13, quiet: 0.07, morning: 0.2 },
   /** The share of the edges that go in stairs, on average over the pictures of a ride, for a single one says little. Drawn well it was 0.09 with a mouse and 0.05 on a phone, and 0.17 with every second pixel left out. */
   stairs: 0.13,
   /** Changes to and fro in one second. WCAG 2.3.1 allows three, our own rule one. */
   flashes: 1,
+  /** The same where the wagon stands, for changes that are too small for a flash: of a hundredth, where a good hall changes by less than half of that, and as often in one second. A leaf that sways does it once or twice. */
+  flickers: { change: 0.01, most: 2 },
   /** What one picture may cost, at any quality: a better one has more light, and not more things. A third more than the dearest place, which is the room once somebody has ridden four rides: 376 draw calls, 146 textures, 430 geometries and 133 shaders. A ride has up to 960,000 triangles. */
   costs: { drawCalls: 500, triangles: 1_300_000, textures: 195, geometries: 575, shaders: 175 },
   /** What may still be there after a ride that wasn't before it, on average over the rounds, once everything has been made that is kept. */
   growth: { geometries: 1, textures: 1, shaders: 0, megabytes: 3 },
   /** Seconds that everything takes to come over an ordinary line, 10 Mbit/s. It was 0.03 for the first screen, with 40 kB, and 2.4 for the first ride, with 3.05 MB. */
   loading: { firstScreen: 0.5, firstRide: 4 },
+};
+
+const lettersOf = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/** Whether a sign is the card with this on it. Where its lines break is the card's affair, and whose words they are is written smaller, on a badge. */
+export const isCardOf = ({ isSpoken, text }: Sign, saying: string): boolean => isSpoken && lettersOf(saying).includes(lettersOf(text));
+/** Why nobody can read what is being said. Nothing, if they can. */
+export const wrongWithCard = ({ outside, smallest, covered, by }: Sign, hand: Hand): string[] => {
+  const least = LOOK_LIMITS.words.spoken[hand];
+  return [
+    ...(outside > 0 ? ["hangs over the edge of the picture"] : []),
+    ...(smallest < least ? [`has letters of ${smallest.toFixed(1)} pixels, and needs ${least}`] : []),
+    ...(covered > 0 ? [`is behind "${by}"`] : []),
+  ];
 };
 
 /** What is where it is on purpose. `why` is for whoever asks. */

@@ -33,7 +33,11 @@ const PATIENCE = 25;
 
 // Metres of the den, from the middle of the line where it comes in. The driver's eyes are at (0, 1.72, -13.45).
 /** The box that is still empty, near the end of a long row across the hall. */
-const ROW = { x: 1.9, z: -20 } as const;
+export const ROW = { x: 1.9, z: -20 } as const;
+/** Where the wagon stops, from the mouth of the den. */
+export const STOPS_AT = -(INTO - 13);
+/** From how far its things can be lifted: the wagon stops too far from the row for an ordinary arm. */
+export const ARM = 6.2;
 /** Where the one light of the den is that belongs to nobody. */
 const LAMP = new THREE.Vector3(0.3, 4, -16.6);
 /** It was a lampshade all along, so that is what it does, on a stand of its own. */
@@ -53,7 +57,7 @@ const BOARD_VIEW = { width: 3.2, height: 2.4 } as const;
 /** How bright the lamp is before anybody has answered, and in the light of everybody's lamps. */
 const BRIGHT = { lamp: [0.5, 4.4], glow: [0, 0.12] } as const;
 /** What the sun adds once nobody stands before it. */
-const SUN = 1.1;
+const SUN = 1.7;
 /** How far the lid opens, and where the sun stands then, in degrees to the right of straight ahead: behind whoever looks over the wall. */
 const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 12 } as const;
 /** Seconds: how long the board turns up, and has the picture to itself, until the next card is hung up, and with less talk when somebody comes back. */
@@ -81,7 +85,7 @@ interface Remark {
 
 /** The end of the line. Somebody very large comes to see whether it stands. */
 export class Outside implements Ending {
-  readonly stopShort = -(INTO - 13);
+  readonly stopShort = STOPS_AT;
   private readonly lamp = new THREE.PointLight("#ffd9a0", 0, 26, 1.35);
   private readonly glow = new THREE.HemisphereLight("#ffdfb8", "#c98a5c", 0);
   private readonly made: Made;
@@ -356,6 +360,7 @@ export class Outside implements Ending {
     const { giant } = this.made;
     while (talk.busy) await wait(0.2);
     this.isHere = true;
+    ride.hands.reach = ARM;
     if (ride.hasBeenOutside) return this.comeBack(ride);
     // Whoever has seen it can go straight on to the finger, and from there to the morning.
     let pull = () => {};

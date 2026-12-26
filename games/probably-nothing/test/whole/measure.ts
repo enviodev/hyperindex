@@ -77,15 +77,15 @@ export async function quartersOf(picture: Buffer | string): Promise<number[]> {
 }
 /** A flash is a pair of opposing changes of a tenth, of which the darker one is below 0.8: WCAG 2.3.1. */
 const FLASH = { change: 0.1, darker: 0.8 };
-/** The most flashes in any one second, of a quarter of the picture whose brightness is given every so many seconds. */
-export function flashesIn(brightness: readonly number[], every: number): number {
+/** The most flashes in any one second, of a quarter of the picture whose brightness is given every so many seconds. With a smaller `change` it also counts what nobody would call a flash, such as a lamp that flickers. */
+export function flashesIn(brightness: readonly number[], every: number, change = FLASH.change): number {
   const turns: number[] = [];
   let [low, high] = [brightness[0]!, brightness[0]!];
   let goes: "up" | "down" | null = null;
   for (const [i, now] of brightness.entries()) {
     [low, high] = [Math.min(low, now), Math.max(high, now)];
-    if (goes !== "up" && now - low >= FLASH.change && low < FLASH.darker) [goes, high] = ["up", now], turns.push(i * every);
-    else if (goes !== "down" && high - now >= FLASH.change && now < FLASH.darker) [goes, low] = ["down", now], turns.push(i * every);
+    if (goes !== "up" && now - low >= change && low < FLASH.darker) [goes, high] = ["up", now], turns.push(i * every);
+    else if (goes !== "down" && high - now >= change && now < FLASH.darker) [goes, low] = ["down", now], turns.push(i * every);
   }
   return Math.floor(Math.max(0, ...turns.map((from) => turns.filter((at) => at >= from && at < from + 1).length)) / 2);
 }
