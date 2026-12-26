@@ -215,7 +215,7 @@ and event = {
 // What the runs of one handler showed so far.
 and handler = {
   stat: option<HostState.handlerStat>,
-  mutable runsSinceMiss: int,
+  mutable eventsSinceMiss: int,
   // Of the early runs whose event had its turn, the share that was stored lately.
   mutable storedShare: float,
 }
@@ -244,10 +244,10 @@ let handlerLogger = ({event, hostState}: run) =>
     (hostState->HostState.getChain(~chainId)).logger->Logger.withFields({"handler": "onRollback"})
   }
 
-// What the runs that miss nothing for this long show: their handler finds all it asks for
+// What so many events in a row that miss nothing show: their handler finds all it asks for
 // at hand.
-let runsToTrustHandler = 64
-let mayMiss = (handler: handler) => handler.runsSinceMiss < runsToTrustHandler
+let eventsToTrustHandler = 64
+let mayMiss = (handler: handler) => handler.eventsSinceMiss < eventsToTrustHandler
 
 let writtenIn = ({writes}: run, cell) =>
   switch writes->Null.toOption {

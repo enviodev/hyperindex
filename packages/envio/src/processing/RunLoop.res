@@ -116,7 +116,7 @@ let handlerOf = (loop: t, subject) => {
         Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
       | Item(Block(_) | Transaction(_)) | Rollback(_) => None
       },
-      runsSinceMiss: 0,
+      eventsSinceMiss: 0,
       storedShare: 0.5,
     }
     loop.handlers->Map.set(key, handler)
@@ -479,7 +479,10 @@ and start = (loop: t, event: event, ~isAtTurn) => {
   let {runtime} = loop
   let {params} = runtime
   event.runs = event.runs + 1
-  event.handler.runsSinceMiss = event.handler.runsSinceMiss + 1
+  if event.runs === 1 {
+    // Another run finds at hand what this one missed.
+    event.handler.eventsSinceMiss = event.handler.eventsSinceMiss + 1
+  }
   if isAtTurn {
     event.runsAtTurn = event.runsAtTurn + 1
   } else {

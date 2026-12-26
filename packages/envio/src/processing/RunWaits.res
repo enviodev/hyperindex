@@ -63,7 +63,7 @@ let toLazy = (wait: wait) => LazyPromise.make(~ask=wait, ~answer=answerTo)
 
 let noteMiss = (rows: HandlerRows.t, run: run) => {
   run.hasMissed = true
-  run.event.handler.runsSinceMiss = 0
+  run.event.handler.eventsSinceMiss = 0
   if !run.countsAnyway {
     run.mayCount = false
   }
