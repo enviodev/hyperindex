@@ -106,6 +106,8 @@ chains:
           - event: "NeedsNothing(uint256 index)"
           - event: "BadIdAmongOthers(uint256 index)"
           - event: "FiltersAfterWrites(uint256 index)"
+          - event: "SetsPrice(uint256 index)"
+          - event: "UsesPrice(uint256 index)"
 `,
   ~schema=`
 type Row {
@@ -611,6 +613,17 @@ indexer.onEvent({ contract: "Counter", event: "UnawaitedCreate" }, async ({ even
   void context.Row.getOrCreate({ id: event.params.index.toString(), bucket: 0, value: 1, next: "" });
 });
 
+// One handler leaves a value outside for another, which alone reads isPreload.
+let price = -1;
+indexer.onEvent({ contract: "Counter", event: "SetsPrice" }, async ({ event }) => {
+  if (event.params.index === 0n) await pause(20);
+  price = Number(event.params.index);
+});
+indexer.onEvent({ contract: "Counter", event: "UsesPrice" }, async ({ event, context }) => {
+  if (context.isPreload) return;
+  context.Result.set({ id: event.params.index.toString(), seen: price });
+});
+
 // Ids that are names every JavaScript object has.
 indexer.onEvent({ contract: "Counter", event: "BuiltInName" }, async ({ event, context }) => {
   await context.Row.getWhere({ bucket: { _eq: 1 } });
@@ -696,6 +709,29 @@ describe("Handler runs", () => {
       count: runs.length,
       keptPreload: runs.filter((run) => run.isPreload.at(-1) !== "false"),
     }).toEqual({ count: 300, keptPreload: [] });
+  });
+
+  it("find past the guard on isPreload what another handler left outside", async (t) => {
+    const indexer = createTestIndexer();
+    const count = 300;
+    await indexer.process({
+      chains: {
+        1: {
+          startBlock: 1,
+          endBlock: count,
+          simulate: Array.from({ length: 2 * count }, (_, at) => ({
+            contract: "Counter" as const,
+            event: at % 2 === 0 ? ("SetsPrice" as const) : ("UsesPrice" as const),
+            params: { index: BigInt(at >> 1) },
+            block: { number: (at >> 1) + 1 },
+          })),
+        },
+      },
+    });
+
+    t.expect(byId(await indexer.Result.getAll())).toEqual(
+      byId(Array.from({ length: count }, (_, index) => ({ id: String(index), seen: index })))
+    );
   });
 
   it("are not disturbed by reads nobody awaits", async (t) => {
