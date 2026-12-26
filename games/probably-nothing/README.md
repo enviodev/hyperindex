@@ -19,7 +19,8 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | --- | --- |
 | Mouse, or a finger | Aims the torch. Hold the light on something to read it |
 | Press on a thing | One click or tap is enough for a handle, a button and most toys. Dragging works too. What moves the story on has a light round it |
-| Hold the button on nothing | Lean in |
+| Rest on something to read | The view comes closer by itself, and goes back when you look away |
+| Click or tap it | It stays close until the next click |
 | GO, or W, Up or Space | On to the next thing worth seeing, where the wagon stops by itself. Again on the way: faster |
 | STOP, or S or Down | Stands still, wherever that is |
 | BACK, or S or Down once it stands | Back to the thing before |
@@ -142,7 +143,7 @@ Every ride has one job, at a toy for a two-year-old. It is understood from its s
 - `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it. The wagon waits for GO, before and after.
 - A job is a file in `src/play/jobs`, and nearly all of them are one machine on a tray (`tray-job.ts`). The machines are in `src/play/machines`. Each has `open`, `next`, `finish` and mostly `applaud`, and draws nothing that isn't in the project's own shapes. Only people and animals have faces.
 - Wrong goes are part of it. The round block really is tried in the square hole, and the peg people watch (`jury.ts`). Nothing that somebody does ends it or takes anything away.
-- Every word is in `src/story/job-lines.ts`: at most 12 on the slip. With a `certificate`, everybody claps and it says GENIUS. peg, halt and weekend have none, and `isQuiet`: people lost money there.
+- Every word is in `src/story/job-lines.ts`. `why` is said first: who wants what, and why, in at most 18 words. Then `what` is on the slip, in at most 12. What it meant about the real event is `so` in `src/story/pages.ts`, and `found` is the same in six words: it is held up with applause and stands on the shelf in the room, under WAS IT NOTHING? peg, halt and weekend have no `evidence` number and `isQuiet`, so nobody claps: people lost money there.
 - `src/play/hands.ts` is the hand. One tap does what a handle is for, and a drag does it too. A piece is dragged, or tapped, and then goes to its first socket by itself. `snapsWithin` pulls in what is held close enough.
 
 ## The storyteller
