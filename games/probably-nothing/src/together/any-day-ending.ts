@@ -1,3 +1,4 @@
+import { brokenLines, halved } from "../engine/line-breaks.ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { drawnHome } from "../cabin/crayon.ts";
@@ -40,23 +41,11 @@ const INK_OF_THE_FACT = "#5a1409";
 /** Share of their own light that the papers bring, so that they can be read in the shade. */
 const GLOW = 0.3;
 
-/** What there is to tell about a day, on as few lines as leave it large, and all of them about as long. */
-function linesOf(fact: string): string[] {
-  const words = fact.split(" ");
-  const most = Math.ceil(fact.length / 31);
-  for (let width = Math.ceil(fact.length / most); ; width++) {
-    const lines = [words[0]!];
-    for (const word of words.slice(1)) {
-      const longer = `${lines.at(-1)} ${word}`;
-      if (longer.length <= width) lines[lines.length - 1] = longer;
-      else lines.push(word);
-    }
-    if (lines.length <= most) return lines;
-  }
-}
+/** Letters on a line that leave it large. */
+const FACT_LINE = 34;
 function dateAndFact(date: string, fact: string): TextLine[] {
   const style = { font: FONTS.hand, weight: 700 };
-  const lines = linesOf(fact);
+  const lines = brokenLines(fact, ({ length }) => length, FACT_LINE);
   // As large as leaves all of it on the board.
   const size = lines.length > 2 ? { date: 330, fact: 165 } : { date: 400, fact: 195 };
   return [{ text: date, size: size.date, ...style }, ...lines.map((text) => ({ text, size: size.fact, color: INK_OF_THE_FACT, ...style }))];
@@ -65,10 +54,8 @@ function dateAndFact(date: string, fact: string): TextLine[] {
 /** On two lines, if it needs them. */
 function lettering(text: string): TextLine[] {
   const style = { font: FONTS.hand, weight: 700 };
-  const words = text.split(" ");
   if (text.length < 14) return [{ text, size: 230, ...style }];
-  const half = Math.ceil(words.length / 2);
-  return [words.slice(0, half), words.slice(half)].map((part) => ({ text: part.join(" "), size: 168, ...style }));
+  return halved(text).map((part) => ({ text: part, size: 168, ...style }));
 }
 
 interface Sign {

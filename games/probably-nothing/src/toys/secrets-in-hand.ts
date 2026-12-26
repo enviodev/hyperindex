@@ -1,3 +1,4 @@
+import { brokenLines } from "../engine/line-breaks.ts";
 import * as THREE from "three";
 import { clamp, smoothstep } from "../engine/math.ts";
 import { FONTS } from "../engine/text.ts";
@@ -489,12 +490,7 @@ const HEAD = { x: 0, y: 0.93, z: 0.08 };
 export function wrapped(text: string, width: number, height: number, letters: number): { lines: string[]; size: number } {
   for (let size = letters; ; size *= 0.95) {
     const most = Math.floor((width * 0.88) / (size * 0.43));
-    const lines = [""];
-    for (const word of text.split(" ")) {
-      const last = lines.at(-1)!;
-      if (last && last.length + word.length + 1 > most) lines.push(word);
-      else lines[lines.length - 1] = last ? `${last} ${word}` : word;
-    }
+    const lines = brokenLines(text, ({ length }) => length, most);
     if ((lines.length * size * 1.16 <= height * 0.86 && lines.every((line) => line.length <= most)) || size < 0.01) return { lines, size };
   }
 }

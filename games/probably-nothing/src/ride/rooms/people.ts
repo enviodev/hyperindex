@@ -26,7 +26,7 @@ export interface Person {
   color: THREE.Color;
 }
 
-const SHOULDER = { x: 0.185, y: 0.45, z: 0.03 };
+const SHOULDER = { x: 0.225, y: 0.45, z: 0.03 };
 const spare = new THREE.Matrix4();
 /** The people of a room, who only do what it tells them. It draws them itself, for nobody else moves like this. */
 export class People {

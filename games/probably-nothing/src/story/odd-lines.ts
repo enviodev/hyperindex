@@ -13,9 +13,9 @@ export interface OddWords {
 /** One thing on each ride that doesn't match the rest. Where it is and what makes it true stands in `src/ride/odd-one.ts`. */
 export const ODD_LINES: Record<RideId, OddWords> = {
   genesis: {
-    riddle: "One gnome has a joke on its tag. Which one?",
+    riddle: "One chocolate coin has a joke on its tag. Which one?",
     where: "tags",
-    said: ["gm9", "He could write one line that stays for ever. He wrote that."],
+    said: ["gm9", "They could write one line that stays for ever. They wrote that."],
   },
   dao: {
     riddle: "One box was signed by a fish. In Chinese.",

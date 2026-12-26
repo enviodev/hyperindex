@@ -32,7 +32,7 @@ import { television } from "../world/wagon.ts";
 import { powerOfSet } from "./power-of-set.ts";
 import { Gm9 } from "../world/gm9.ts";
 import { Storyteller } from "../ride/storyteller.ts";
-import { Label, PAINT, plain, scrapWithPictures, Workbench } from "../world/workshop.ts";
+import { PAINT, plain, scrapWithPictures, Workbench } from "../world/workshop.ts";
 import { CardString, type Hanging } from "./card-string.ts";
 import type { Corners } from "../desktop/corners.ts";
 import { OutOfGlass } from "./out-of-glass.ts";
@@ -466,12 +466,10 @@ export class Cabin implements Place {
     scene.add(this.tube);
     this.console = new Console(services, this.screen, { ...events, leave: () => this.stand() });
     this.onRideAgain = (ride) => events.ride(ride);
-    const plate = new Label([{ text: "Envio OS", size: 38, font: FONTS.sign }], 0.2, 0.062, { background: "#f3e2bf", ink: "#33271d", border: "#b98a52" }, 0.1);
-    plate.mesh.position.set(-0.066 * TELEVISION, 0.053 * TELEVISION, 0.022 * TELEVISION);
     const power = powerOfSet();
     power.scale.setScalar(TELEVISION);
     power.position.copy(this.screen.mesh.position).setZ(0);
-    set1.add(plate.mesh, power);
+    set1.add(power);
     touch("terminal", set1, 0.36);
 
     set(furniture.tin, -0.74, DESK, -1.04, 0.42);

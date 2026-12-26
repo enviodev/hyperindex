@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { movingMaterial } from "../engine/raytrace-surface.ts";
 import { Crowd, type Model } from "../world/assets.ts";
+import { type AvatarId, AVATARS, avatarChest, avatarHead, avatarIn } from "./avatars.ts";
 import { eggFront, face } from "../world/face.ts";
 import { loadPart, loadToyModel, metreUv } from "../world/toys.ts";
 import { board, cord, crumb, plain, put, tapered, turned, Workbench } from "../world/workshop.ts";
@@ -14,9 +15,10 @@ import { WORN, type WornId } from "./worn.ts";
 
 /** What isn't somebody, or held by somebody. */
 export type SceneryId = "duck" | "string" | "stall" | "domino" | "marble" | "sheet" | "bigParcel" | "puff" | "flame";
-export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "rat" | "elephant" | HatId | PropId | WornId | SceneryId | "contact";
+/** `head` is every head there is: which one a doll has goes with its coat. */
+export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | `${"head" | "chest"}:${AvatarId}` | "rat" | "elephant" | HatId | PropId | WornId | SceneryId | "contact";
 
-/** Every head is cut from the same tree. Several woods looked like several peoples. */
+/** Where nobody painted it. */
 export const HEAD_WOOD = "#ffe2bd";
 const WOOD = "#e2b684";
 const INK = "#1b1512";
@@ -31,16 +33,6 @@ const SKY = "#8fc0f2";
 const BLUSH = "#f2b3b0";
 const FUR = "#e6cdb6";
 
-/** Turned on a lathe, bare along its lowest edge, where it has been put down a thousand times. */
-function lathe(outline: readonly (readonly [out: number, up: number])[], sides: number): THREE.BufferGeometry {
-  const geometry = plain(new THREE.LatheGeometry(outline.map(([x, y]) => new THREE.Vector2(x, y)), sides).toNonIndexed(), 0.6);
-  const [position, box, half] = [geometry.getAttribute("position"), geometry.getAttribute("aBox"), geometry.getAttribute("aHalf")];
-  for (let i = 0; i < position.count; i++) {
-    box.setXYZ(i, Math.hypot(position.getX(i), position.getZ(i)), position.getY(i) - NECK / 2, 0);
-    half.setXYZ(i, 0.257, NECK / 2 + 0.002, 99);
-  }
-  return geometry;
-}
 const ball = (radius: number, x: number, y: number, z: number, across = 10, up = 7) => plain(new THREE.SphereGeometry(radius, across, up).translate(x, y, z), 0.5);
 const egg = ([across, high, deep]: readonly [number, number, number], x: number, y: number, z: number, sides = 14, up = 10) => plain(new THREE.SphereGeometry(1, sides, up).scale(across, high, deep).translate(x, y, z), 0.5);
 /** What it holds a thing with. */
@@ -58,30 +50,24 @@ export const RAT_NOSE = { y: 0.605, z: 0.395 };
 export const HEAD = { radius: 0.26, y: 0.2 };
 /** Hats were turned for a ball of 20 centimetres, and this puts them on the head as it is. */
 const onHead = (hat: THREE.BufferGeometry) => hat.translate(0, -0.15, 0).scale(HEAD.radius / 0.205, HEAD.radius / 0.205, HEAD.radius / 0.205).translate(0, HEAD.y, 0);
-/** The seam between the two coats of paint. */
-const DIP = 0.2;
 const SHAPES = {
   ...WORN,
   // Two coats: the lower one is a darker shade of whatever colour the toy is.
   body: (bench: Workbench, hasArms = true) => {
-    bench.add("paint", lathe([[0, 0], [0.2, 0], [0.245, 0.03], [0.255, 0.08], [0.246, DIP]], 18), "#d2c8ca", 0.7);
-    bench.add("paint", lathe([[0.25, DIP - 0.012], [0.248, DIP + 0.008], [0.228, 0.33], [0.19, 0.43], [0.12, 0.49], [0, NECK - 0.01]], 18), "#ffffff", 0.55);
+    bench.add("paint", put(board(0.41, 0.36, 0.34, 0.075), 0, 0.315, 0), "#ffffff", 0.6);
+    bench.add("paint", put(board(0.42, 0.07, 0.35, 0.03), 0, 0.17, 0), "#d2c8ca", 0.4);
     // Feet that can't walk, and arms that don't reach each other.
     for (const side of [-1, 1]) {
-      bench.add("paint", egg([0.085, 0.058, 0.1], side * 0.115, 0.05, 0.2, 10, 6), "#ebe2e0", 0);
-      if (hasArms) bench.add("paint", egg([0.058, 0.098, 0.062], 0, -0.06, 0, 8, 6).rotateZ(side * 0.62).translate(side * 0.21, 0.375, 0.04), "#ffffff", 0);
+      bench.add("paint", put(board(0.18, 0.14, 0.31, 0.045), side * 0.108, 0.07, 0.025), "#c9bfc2", 0.4);
+      if (hasArms) bench.add("paint", put(board(0.11, 0.25, 0.14, 0.045), side * 0.25, 0.33, 0.02, { lean: side * 0.12 }), "#ebe2e0", 0.4);
     }
   },
   bodyNoArms: (bench) => SHAPES.body(bench, false),
   /** For somebody who does something with them. It hangs down from its shoulder, which is the origin. */
   arm: (bench) => {
-    bench.add("paint", egg([0.062, 0.15, 0.064], 0, -0.12, 0, 10, 8), "#ffffff", 0);
+    bench.add("paint", put(board(0.115, 0.29, 0.13, 0.048), 0, -0.12, 0), "#ebe2e0", 0.3);
   },
-  // A bare ball with a face. It sits on the body without a neck.
-  head: (bench) => {
-    bench.add("wood", plain(new THREE.SphereGeometry(HEAD.radius, 22, 15).translate(0, HEAD.y, 0), 0.5));
-    face(bench, "wood", { at: [0, HEAD.y, 0], width: HEAD.radius * 2, front: eggFront(HEAD.radius, HEAD.radius, HEAD.radius), isPlain: true });
-  },
+  ...(Object.fromEntries(AVATARS.flatMap((id) => [[`head:${id}`, avatarHead(id)], [`chest:${id}`, avatarChest(id)]])) as Record<`${"head" | "chest"}:${AvatarId}`, (bench: Workbench) => void>),
   /** Without a colour, everybody can wear it in their own. */
   cap: (bench: Workbench, color?: string) => {
     bench.add("felt", onHead(plain(new THREE.SphereGeometry(0.213, 14, 5, 0, Math.PI * 2, 0, Math.PI * 0.42).scale(0.97, 0.8, 0.97).translate(0, 0.215, -0.012), 0.8)), color);
@@ -249,10 +235,18 @@ export async function animalShape(id: "rat" | "elephant"): Promise<THREE.Group> 
   SHAPES[id](bench);
   return bench.glue();
 }
+/** Hats were made for a ball. On a block they sit on top, and what goes round a head is larger. */
+const HAT_SITS: Partial<Record<HatId | WornId, { up: number; larger: number }>> = {
+  ...Object.fromEntries((["cap", "hardHat", "nightcap", "whiteHat", "catCap", "strawHat", "minersHelmet", "dogCap"] as const).map((id) => [id, { up: 0.15, larger: 1 }])),
+  guardsHelmet: { up: 0, larger: 1.28 },
+  hood: { up: 0, larger: 1.2 },
+};
 async function carved(id: keyof typeof SHAPES): Promise<LoadedShape> {
   const bench = new Workbench(id);
   SHAPES[id](bench);
   const group = await bench.glue();
+  const sits = HAT_SITS[id as HatId | WornId];
+  if (sits) for (const { geometry } of group.children as THREE.Mesh[]) geometry.translate(0, -HEAD.y, 0).scale(sits.larger, sits.larger, sits.larger).translate(0, HEAD.y + sits.up, 0);
   return { parts: (group.children as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[]).map(({ geometry, material }) => ({ geometry, material })) };
 }
 
@@ -292,7 +286,7 @@ function load(id: BodyId): Promise<LoadedShape> {
   }
 }
 /** What throws a shadow in the lamp. Each costs another draw. */
-const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "head", "elephant", "rat", "parcel", "domino", "stall"]);
+const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "elephant", "rat", "parcel", "domino", "stall"]);
 
 // ---- How things are held ----
 
@@ -331,7 +325,6 @@ export interface Looks {
 }
 
 const WHITE = new THREE.Color("#fff");
-const OF_HEADS = new THREE.Color(HEAD_WOOD);
 /** Under an entrance it has to be lowered. */
 const FLAME = new THREE.Color(5.2, 3.1, 1.1);
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -350,6 +343,7 @@ export class Troupe {
   readonly group = new THREE.Group();
   private readonly crowds = new Map<BodyId, Crowd>();
   private readonly isPlain: boolean;
+  private avatar: AvatarId = "bear";
 
   static async load(ids: Iterable<BodyId>, isPlain: boolean): Promise<Troupe> {
     const troupe = new Troupe(isPlain);
@@ -361,11 +355,12 @@ export class Troupe {
   }
   /** Has these ready too. Before the ride starts, or a shader is made on the way. */
   async want(ids: Iterable<BodyId>): Promise<void> {
-    const missing = [...new Set(ids)].filter((id) => !this.crowds.has(id) && !(this.isPlain && id === "puff"));
+    const each = [...ids].flatMap((id): BodyId[] => (id === "head" ? AVATARS.flatMap((who): BodyId[] => [`head:${who}`, `chest:${who}`]) : [id]));
+    const missing = [...new Set(each)].filter((id) => !this.crowds.has(id) && !(this.isPlain && id === "puff"));
     for (const [i, shape] of (await Promise.all(missing.map(loadShape))).entries()) {
       const id = missing[i]!;
       if (this.crowds.has(id)) continue;
-      const crowd = new Crowd({ parts: shape.parts.map(({ geometry, material }) => ({ geometry, material: movingMaterial(material) })) }, 16, !this.isPlain && SHADOWED.has(id));
+      const crowd = new Crowd({ parts: shape.parts.map(({ geometry, material }) => ({ geometry, material: movingMaterial(material) })) }, 16, !this.isPlain && (SHADOWED.has(id) || id.startsWith("head:")));
       for (const mesh of crowd.meshes) mesh.receiveShadow = id !== "contact" && id !== "flame";
       this.crowds.set(id, crowd);
       this.group.add(crowd.group);
@@ -379,9 +374,13 @@ export class Troupe {
   }
   add(id: BodyId, matrix: THREE.Matrix4, color: THREE.Color = WHITE): void {
     this.crowds.get(id)?.add(matrix, color);
+    if (id !== "body" && id !== "bodyNoArms") return;
+    this.avatar = avatarIn(color);
+    this.add(`chest:${this.avatar}`, matrix);
   }
+  /** Of the body that was added last. */
   addHead(matrix: THREE.Matrix4): void {
-    this.add("head", matrix, OF_HEADS);
+    this.add(`head:${this.avatar}`, matrix);
   }
   /** Something dark on the floor under a thing this wide. */
   addContact(x: number, z: number, width: number, long = width): void {

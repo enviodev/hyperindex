@@ -11,10 +11,12 @@ import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
 import { HallPaint } from "./hall-paint.ts";
 import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
+import { scrapWithPictures } from "./workshop.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { tagLabel } from "./tag-label.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, SHELF_DEEP, type StickyNote, stickyNote } from "./toys.ts";
 import { isStill } from "../settings.ts";
+import { wayIn } from "./way-in.ts";
 import { startsAnotherYear } from "./year.ts";
 
 export { bayZ } from "./hall-plan.ts";
@@ -83,6 +85,8 @@ interface Pinned {
 }
 
 const AHEAD = 7;
+/** The entrance is built like this hall, and then moved to before the first. */
+const BUILT_LIKE = 3;
 /** While somebody looks back it is as far that way. */
 const BEHIND = { usual: 2, lookingBack: 7 };
 /** Halls ahead, and one behind, that are near enough for the lamp's shadows to be seen. */
@@ -118,6 +122,9 @@ export class Tunnel {
   readonly halls: Hall[] = [];
   readonly style: Style;
   private readonly length: number;
+  /** Where the wagon waits before the first hall. Nothing in it is on the chain, and nobody rides through it. */
+  private readonly entrance: Hall;
+  private door: THREE.Group | null = null;
   private readonly built = new Map<Hall, Built>();
   private readonly pins = new Map<Hall, Pinned[]>();
   private readonly crowds = new Map<PartId | Thing, Crowd>();
@@ -163,12 +170,15 @@ export class Tunnel {
     this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, (context, hall, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawDate(context, hall, width, height)));
     this.group.add(this.tags.crowd.group, this.dates.crowd.group);
     for (const [index, data] of blocks.entries()) this.addHall(data, index);
+    this.entrance = { ...this.newHall(blocks[0]!, -1), claimed: true };
   }
 
   private async loadAll(): Promise<void> {
     const parts = new Set<PartId>(["bulb", "lampBulb", "tagBulb", "lollyStick"]);
     const things = new Set<Thing>();
-    for (const hall of this.halls) {
+    this.door = await wayIn();
+    this.group.add(this.door);
+    for (const hall of [this.entrance, ...this.halls]) {
       for (const { part } of this.build(hall).placed) parts.add(part);
       for (const { thing } of hall.records) if (thing) things.add(thing);
     }
@@ -202,10 +212,13 @@ export class Tunnel {
     for (const crowd of this.frames.values()) this.group.add(crowd.group);
   }
 
+  private newHall(data: LevelBlock, index: number): Hall {
+    return { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(this.style.lamp), bright: 1, paint: new HallPaint(), open: false, claimed: false, walked: false };
+  }
   addHall(data: LevelBlock, index = this.halls.length): Hall {
     const random = new Random(`${data.hash}shelves`);
     const { style } = this;
-    const hall: Hall = { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(style.lamp), bright: 1, paint: new HallPaint(), open: false, claimed: false, walked: false };
+    const hall = this.newHall(data, index);
     const kept = style.keptBays(index);
     const cleared = this.clearedIn(index);
     const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
@@ -289,9 +302,11 @@ export class Tunnel {
     if (before?.key === key) return before.plan;
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
-    const plan = new HallPlan({ data: hall.data, index: hall.index, startsAnotherYear: startsAnotherYear(this.halls.map(({ data }) => data), hall.index), along: clamp(hall.index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: hall.index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: style.keptBays(hall.index), taken }, style);
+    const index = hall === this.entrance ? BUILT_LIKE : hall.index;
+    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
+    if (hall === this.entrance) plan.move(HALL_LENGTH * (BUILT_LIKE + 1));
     this.built.set(hall, { plan, key });
     return plan;
   }
@@ -303,7 +318,7 @@ export class Tunnel {
   }
   /** Every hole to the outside, for whatever shines in. */
   get openings(): Opening[] {
-    return this.halls.flatMap((hall) => this.build(hall).openings);
+    return [this.entrance, ...this.halls].flatMap((hall) => this.build(hall).openings);
   }
   hallAt(z: number): Hall | undefined {
     return this.halls[clamp(Math.floor(-z / HALL_LENGTH), 0, this.halls.length - 1)];
@@ -368,7 +383,8 @@ export class Tunnel {
   }
 
   private get visible(): Hall[] {
-    return this.halls.slice(Math.max(0, this.first), Math.max(0, this.first + this.behind + AHEAD + 1));
+    const entrance = this.first < 0 ? [this.entrance] : [];
+    return [...entrance, ...this.halls.slice(Math.max(0, this.first), Math.max(0, this.first + this.behind + AHEAD + 1))];
   }
 
   /** Puts everything where it belongs. Runs when a hall comes into sight. */
@@ -379,7 +395,8 @@ export class Tunnel {
     const crowds = [...this.crowds.values(), ...this.frames.values()];
     for (const crowd of crowds) crowd.begin();
     this.tags.begin(halls.flatMap((hall) => hall.records));
-    this.dates.begin(halls);
+    this.dates.begin(halls.filter((hall) => hall !== this.entrance));
+    this.door!.visible = halls.includes(this.entrance);
     for (const [hall, pinned] of this.pins)
       for (const [i, { mesh }] of pinned.entries()) {
         mesh.visible = shown.has(hall);
@@ -409,6 +426,7 @@ export class Tunnel {
         this.frames.get("frame")?.add(at(record.matrix, "thing", hall, recordAt(i, "thing")));
         this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing", hall, recordAt(i, "picture")), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
       }
+      if (hall === this.entrance) continue;
       const { x, y, z } = this.dateAt(hall.index);
       this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date", hall, PLACES.date));
     }
@@ -456,6 +474,7 @@ export class Tunnel {
       mesh.material.map?.dispose();
       mesh.material.dispose();
     }
+    if (this.door) scrapWithPictures(this.door);
     this.tags.dispose();
     this.dates.dispose();
     hallLamps.clear();

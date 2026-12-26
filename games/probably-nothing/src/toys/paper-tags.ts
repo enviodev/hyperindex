@@ -1,3 +1,4 @@
+import { halved } from "../engine/line-breaks.ts";
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import type { Input } from "../engine/input.ts";
@@ -40,13 +41,9 @@ const DEAF_FOR = 0.25;
 const LETTER = 0.43;
 /** One line, or two if the letters get much bigger that way. */
 export function linesFor(text: string, { width, height, letters }: Pick<TagPlace, "width" | "height" | "letters">): { lines: string[]; size: number } {
-  const words = text.split(" ");
   const sizeOf = (lines: string[]) => Math.min(letters, (height * 0.8) / lines.length / 1.16, ...lines.map((line) => (width * 0.86) / (line.length * LETTER)));
-  // After a question is the best place for a break.
-  const [asked, rest] = text.split(/(?<=\?) /);
-  const ways = rest ? [[text], [asked!, rest]].map((lines) => ({ lines, size: sizeOf(lines) })) : [[text], ...words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")])].map((lines) => ({ lines, size: sizeOf(lines) }));
-  const longest = (way: { lines: string[] }) => Math.max(...way.lines.map((line) => line.length));
-  return ways.reduce((best, way) => (way.size > best.size * 1.15 || (best.lines.length > 1 && way.size >= best.size && longest(way) < longest(best)) ? way : best));
+  const [one, two] = [[text], halved(text)].map((lines) => ({ lines, size: sizeOf(lines) })) as [{ lines: string[]; size: number }, { lines: string[]; size: number }];
+  return two.size > one.size * 1.15 ? two : one;
 }
 
 /** Paper tags to press, with a finger, a mouse or by tabbing to them. */

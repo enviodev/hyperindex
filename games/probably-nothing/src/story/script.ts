@@ -79,7 +79,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 3, about: "scene", lines: [["gm9", "Ten thousand of the new coins buy two pizzas."], ["gm9", "It's the first thing we know of that they ever bought. Naturally, it's pizza."]] },
       { hall: 5, about: "scene", lines: [["gm9", "People make the coins on their computers at home. They get hot enough to fry an egg."]] },
       { hall: 7, about: "lamp", lines: [["gm9", "August 2015. This is a blockchain."], ["gm9", "It's a notebook. Everybody can read it, and nobody can rub anything out."], LAMP_LESSON] },
-      { hall: 19, about: "reward", lines: [["gm9", "Whoever makes a box gets paid for it. In here, the pay is a gnome."]] },
+      { hall: 19, about: "reward", lines: [["gm9", "Whoever makes a box gets paid for it. In here, the pay is a chocolate coin."]] },
       { hall: 27, about: "scene", lines: [["gm9", "Now people fill whole sheds with computers, to get more pay."], ["gm9", "The house gets the electricity that's left."]] },
       { hall: 38, lines: [["gm9", "That was nine minutes in 2015. Twenty-six million boxes came after it."]] },
     ],

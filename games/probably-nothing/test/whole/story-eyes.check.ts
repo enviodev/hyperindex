@@ -46,3 +46,25 @@ check("somebody who looks at nothing but the way ahead gets to one scene after t
   const [first, second] = Object.values(stands);
   expect({ stands: Object.keys(stands), hasTime: second! - first! > 5 }).toEqual({ stands: ["scene 3", "scene 5", "scene 7"], hasTime: true });
 }, { address: "?ride=genesis", drawOneOf: 60 });
+
+check("whoever turns round before the wagon has left sees where they came in, and not the dark", async (game) => {
+  const player = new Player(game);
+  await player.start();
+  const dark: Record<string, boolean> = {};
+  for (const [where, degrees] of [["aside", 90], ["behind", 172]] as const) {
+    await turnTo(game, degrees);
+    await game.step(0.5);
+    await game.picture(where);
+    const png = (await game.page.screenshot()).toString("base64");
+    const share = await game.page.evaluate(async (png) => {
+      const picture = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+      const context = new OffscreenCanvas(64, 64).getContext("2d")!;
+      context.drawImage(picture, 0, 0, 64, 64);
+      const { data } = context.getImageData(0, 0, 64, 64);
+      return Array.from({ length: 64 * 64 }, (_, i) => data[i * 4]! + data[i * 4 + 1]! + data[i * 4 + 2]!).filter((light) => light < 45).length / (64 * 64);
+    }, png);
+    game.log(`${where}: ${Math.round(share * 100)} % is black`);
+    dark[where] = share > 0.1;
+  }
+  expect(dark).toEqual({ aside: false, behind: false });
+}, { address: "?ride=genesis", drawOneOf: 60 });

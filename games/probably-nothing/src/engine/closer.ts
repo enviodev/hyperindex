@@ -26,6 +26,8 @@ const NEAREST = 4.5;
 const LEAST = 1.15;
 /** So long or so high that nobody wants all of it at once: only its shorter side has to fit. */
 const LONG = 2.2;
+/** How much larger everything gets while a finger stays on it. */
+const HELD = 2.1;
 const RATE = { closer: 2.4, back: 3.2, pinned: 4.5 };
 
 /** The view comes closer by itself to what somebody looks at. What is under the pointer stays under it, all the way there and back. */
@@ -67,8 +69,8 @@ export class Closer {
     this.restsFor = this.offFor = 0;
   }
 
-  /** `under` is what the pointer is on. `find` tells where what is pinned is now. `isFree` is while a pointer that rests may bring the view closer. */
-  update(dt: number, { pointer, aspect, under, find, isFree, isCut }: { pointer: Point; aspect: number; under: Frame | null; find: (id: unknown) => Frame | null; isFree: boolean; isCut: boolean }): void {
+  /** `under` is what the pointer is on. `find` tells where what is pinned is now. `isFree` is while a pointer that rests may bring the view closer, and `isHeld` while a finger stays on something. */
+  update(dt: number, { pointer, aspect, under, find, isFree, isHeld = false, isCut }: { pointer: Point; aspect: number; under: Frame | null; find: (id: unknown) => Frame | null; isFree: boolean; isHeld?: boolean; isCut: boolean }): void {
     const speed = Math.hypot(pointer.x - this.was.x, pointer.y - this.was.y) / Math.max(dt, 1e-3);
     Object.assign(this.was, pointer);
     const pinned = this.pin && find(this.pin.id);
@@ -79,7 +81,8 @@ export class Closer {
       const frame = this.asFromAfar(pinned);
       this.pin!.at = middleOf(frame);
       this.goal = timesFor(frame, { x: 0, y: 0 }, aspect, true);
-    } else if (!isFree || isCut) this.forget();
+    } else if (isHeld) this.goal = HELD;
+    else if (!isFree || isCut) this.forget();
     else if (under && this.declined === null) {
       if (under.id !== this.on) [this.on, this.restsFor] = [under.id, 0];
       this.offFor = 0;

@@ -46,7 +46,7 @@ const COINS: Thing = { shape: { part: "coins" }, scale: 1.15, colors: [YELLOW] }
 type ShelfKind = Exclude<TargetKind, "mint" | "nft">;
 type Things = Partial<Record<ShelfKind, readonly Thing[]>>;
 export const THINGS: Record<ShelfKind, readonly Thing[]> = {
-  reward: [{ shape: { part: "gnome" }, scale: 1, colors: ["#e8705f", "#7fc4ae", "#f7cf5a"] }],
+  reward: [{ shape: { part: "chocolateCoin" }, scale: 1, colors: ["#e8705f", "#7fc4ae", "#f7cf5a"] }],
   eth: [SUITCASE],
   token: [COINS],
   approval: [{ shape: { part: "laptop" }, scale: 1 }],

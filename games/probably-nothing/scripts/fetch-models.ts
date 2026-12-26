@@ -17,7 +17,6 @@ const MODELS: Record<string, [size: number, keep: number, error?: number]> = {
   croissant: [512, 1],
   bananas: [512, 0.12],
   hamburger_buns: [512, 0.4],
-  garden_gnome: [512, 0.2],
   rubber_duck_toy: [512, 1],
   street_rat: [512, 0.08, 0.05],
   // The room

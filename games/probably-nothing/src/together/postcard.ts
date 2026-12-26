@@ -1,3 +1,4 @@
+import { brokenLines } from "../engine/line-breaks.ts";
 import { Crayon } from "./crayon.ts";
 import { dateOf, type Keepsake, type PostcardWords } from "./postcard-words.ts";
 
@@ -15,15 +16,7 @@ export async function lettering(): Promise<void> {
   await Promise.all([`400 40px ${HAND}`, `400 40px ${TYPED}`, `600 40px ${SIGN}`].map((font) => document.fonts.load(font))).catch(() => {});
 }
 
-function wrap(context: CanvasRenderingContext2D, text: string, width: number): string[] {
-  const lines: string[] = [];
-  for (const word of text.split(" ")) {
-    const longer = lines.length ? `${lines.at(-1)} ${word}` : word;
-    if (lines.length && context.measureText(longer).width <= width) lines[lines.length - 1] = longer;
-    else lines.push(word);
-  }
-  return lines;
-}
+const wrap = (context: CanvasRenderingContext2D, text: string, width: number): string[] => brokenLines(text, (part) => context.measureText(part).width, width);
 
 /** Each about 150 wide, with its foot on y = 0. */
 const DRAWINGS: Record<Exclude<Keepsake, "nothing">, (crayon: Crayon, x: number, y: number) => void> = {

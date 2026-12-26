@@ -1,10 +1,12 @@
 // Who has what on in the scenes beside the line: one thing that says a trade, for one doll at a time, on the same body for everybody.
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type BodyId, HEAD_WOOD, Troupe } from "../src/life/bodies.ts";
+import { type BodyId, Troupe } from "../src/life/bodies.ts";
+import { AVATARS, avatarIn } from "../src/life/avatars.ts";
 import { WORN } from "../src/life/worn.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
+import { COATS } from "../src/ride/sights/scene.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import { paperOnly } from "./paper-only.ts";
@@ -41,13 +43,11 @@ const WHO_WEARS_WHAT: Record<RideId, string> = {
 /** Half of a pair, that is told by the other half. */
 const NOT_BY_ITSELF: ReadonlySet<BodyId> = new Set(["hoodCords"]);
 
-test("a doll in a scene has at most one thing that says a trade, one doll in each, nobody in a quiet ride, and one wood is for all", async () => {
+test("a doll in a scene has at most one thing that says a trade, one doll in each and nobody in a quiet ride", async () => {
   const dolls: Set<BodyId>[] = [];
-  const woods = new Set<string>();
   const missing = new Set<BodyId>();
   const add = Troupe.prototype.add;
   vi.spyOn(Troupe.prototype, "add").mockImplementation(function (this: Troupe, id, matrix, color) {
-    if (id === "head") woods.add(`#${color?.getHexString()}`);
     if (!this.group.children.length || !(this as unknown as { crowds: Map<BodyId, unknown> }).crowds.has(id)) missing.add(id);
     add.call(this, id, matrix, color);
   });
@@ -72,7 +72,11 @@ test("a doll in a scene has at most one thing that says a trade, one doll in eac
     });
     worn[look] = scenes.join(", ");
   }
-  expect({ worn, woods: [...woods], missing: [...missing] }).toEqual({ worn: WHO_WEARS_WHAT, woods: [HEAD_WOOD], missing: [] });
+  expect({ worn, missing: [...missing] }).toEqual({ worn: WHO_WEARS_WHAT, missing: [] });
+});
+
+test("every coat of the scenes has its own picture for a head", () => {
+  expect(Object.values(COATS).map(avatarIn).toSorted()).toEqual(AVATARS.toSorted());
 });
 
 /** What of the wagon is in the picture, in pixels, as it was photographed: the whistle's post, the duck, the screen, the robot and the torch. The ends of its floor are below them. */

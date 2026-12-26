@@ -68,6 +68,10 @@ class Robot extends Temptation {
     const isGone = magnet && since !== null && robot.momentAt(since) > TAKEN.arrives;
     this.light(robot.hasTaken("lamp") ? 0.45 : 1, dt, isGone ? new THREE.Vector3().setFromMatrixPosition(magnet).add(new THREE.Vector3(0.2, 0.3, 1.5)) : undefined);
   }
+  /** First he gives the key back. */
+  protected override get thinksItOver(): number {
+    return 9;
+  }
   /** Any more, and nobody could see him smile. */
   override get torch(): number {
     return this.robot.hasTaken("lamp") ? 0 : 1 - this.near * 0.65;

@@ -1,3 +1,4 @@
+import { brokenLines } from "../engine/line-breaks.ts";
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { ToyWord } from "../../shared/indexer-toy.ts";
@@ -320,7 +321,12 @@ export class Paper {
     for (let shrink = 1; shrink > 0.3; shrink *= 0.93) {
       const rows = parts.flatMap(({ text, size: big, color = "#2e2018", font = FONTS.hand, align = "center" }) => {
         context.font = `400 ${big * shrink}px ${font}`;
-        return broken(context, text, size.width - margin * 2).map((row) => ({ row: align === "center" ? row.trim() : row, big: big * shrink, color, font, align }));
+        const widthOf = (part: string) => context.measureText(part).width;
+        const most = size.width - margin * 2;
+        // Code stays as it is, and an address is longer than a line.
+        const isProse = align === "center" && text.split(/\s/).every((word) => widthOf(word) <= most);
+        const lines = isProse ? brokenLines(text, widthOf, most) : broken(context, text, most);
+        return lines.map((row) => ({ row: align === "center" ? row.trim() : row, big: big * shrink, color, font, align }));
       });
       const high = rows.reduce((sum, { big }) => sum + big * 1.18, 0);
       if (high > size.height - margin && shrink > 0.35) continue;

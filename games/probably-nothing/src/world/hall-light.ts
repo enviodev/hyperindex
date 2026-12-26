@@ -43,7 +43,7 @@ export const hallLamps = {
     if (amount > 0) painted.add(hall);
     else if (!painted.delete(hall)) return;
     uPaintOn.value = painted.size > 0 ? 1 : 0;
-    levels.set([color.r, color.g, color.b, amount], (2 * SLOTS + (hall % SLOTS)) * 4);
+    levels.set([color.r, color.g, color.b, amount], (2 * SLOTS + (((hall % SLOTS) + SLOTS) % SLOTS)) * 4);
     texture.needsUpdate = true;
   },
   clear(): void {

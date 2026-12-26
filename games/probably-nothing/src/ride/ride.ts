@@ -61,6 +61,7 @@ import type { People } from "./rooms/people.ts";
 import { loadPeople, loadSights, sightHalls, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
+import { Finger, TrailingLight } from "./touch.ts";
 import { beside, Head, type Looking, Steering } from "./steering.ts";
 import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
@@ -160,8 +161,6 @@ const DRAINS = { usual: 0.0027, fast: 0.0077 };
 const METRES_A_PIXEL = 0.004;
 /** Shares of half the picture that a pointer moves before the wagon goes by the eyes again, and not by the keys. */
 const EYES_AGAIN = 0.15;
-/** Seconds after which a finger is there to hold everything still, and not just to tap. */
-const HOLDS_STILL = 0.2;
 /** Radians from which the line behind the wagon comes into the picture. */
 const LOOKS_ROUND = 0.9;
 /** Radians. Whoever has turned the head this far doesn't want it led anywhere. */
@@ -216,8 +215,8 @@ export class Ride implements Place {
   private readonly steering = new Steering();
   /** Where the pointer was when a key or the mouse wheel took over from the eyes. Null: the wagon goes where they look. */
   private keysFrom: { x: number; y: number } | null = null;
-  /** Seconds that a finger has been on the glass. */
-  private touchedFor = 0;
+  private readonly touch = new Finger();
+  private readonly light = new TrailingLight();
   private pointsAtWagon = false;
   /** Radians that the head is turned towards the pointer, on top of that. */
   private turnedBy = 0;
@@ -629,7 +628,9 @@ export class Ride implements Place {
   private aim(dt: number): void {
     const { input, gfx } = this.services;
     line.seeThrough(this.camera, gfx.camera);
-    this.ray.setFromCamera(new THREE.Vector2(input.finger.x, input.finger.y), gfx.camera);
+    const eye = scratchEuler.setFromQuaternion(this.camera.quaternion, "YXZ");
+    this.light.update(dt, { eye: { yaw: eye.y, pitch: eye.x }, half: this.halfView, goal: this.isFingerMeant ? input.finger : MIDDLE, isBusy: !input.byTouch || this.isFingerBusy, isStill: gfx.reducedMotion });
+    this.ray.setFromCamera(new THREE.Vector2(this.light.at.x, this.light.at.y), gfx.camera);
     const { origin, direction } = this.ray.ray;
     this.cart.pointing.copy(this.ray.ray);
     const wallAtTheEnd = this.ending.stopShort > 0 ? this.tunnel.endZ - (this.ending.depth ?? 0) : -Infinity;
@@ -674,10 +675,10 @@ export class Ride implements Place {
   private looksAt(at: THREE.Vector3, radius: number): boolean {
     if (this.fast) return false;
     const { ray: { origin, direction } } = this.ray;
-    const { input, gfx } = this.services;
+    const { gfx } = this.services;
     const middle = gfx.camera.getWorldDirection(new THREE.Vector3());
-    // A finger that has let go points nowhere, and there are only the eyes.
-    const lamp = input.byTouch && !input.held.has("press") ? middle : direction;
+    // A finger that slides or has let go points nowhere, and there are only the eyes.
+    const lamp = this.isFingerMeant ? direction : middle;
     return looksStraightAt({ eye: origin, lamp, middle, isNarrow: this.isNarrow }, line.toWorld(at), radius) && this.plainSight.sees(this.camera.position, at, radius);
   }
   /** Where what a line is about is, from here. */
@@ -863,14 +864,27 @@ export class Ride implements Place {
     const angle = Math.abs(Math.atan2(Math.sin(head.yaw + this.turnedBy - across), Math.cos(head.yaw + this.turnedBy - across)));
     const at = hands.leaningTo?.at ?? (input.byTouch ? null : (hands.readableUnderPointer?.at ?? aimedAt.thing));
     const thing = at && Math.abs(z - at.z) < COMES_FROM ? at : null;
-    const isAtRest = input.byTouch ? this.touchedFor > HOLDS_STILL : this.pointsAtWagon || !input.isHere;
+    const isAtRest = input.byTouch ? this.touch.does === "stays" : this.pointsAtWagon || !input.isHere;
     return { angle, thing, isAtRest: isAtRest || hands.held !== null };
+  }
+  /** Something wants all of the eyes. */
+  private get isLed(): boolean {
+    return this.isStuck || this.isHolding || this.isStanding || this.isPaused || this.headroom > 0;
+  }
+  /** There is something to do, or something in the hand: then a finger is what a mouse is. */
+  private get isFingerBusy(): boolean {
+    return this.isLed || this.hands.held !== null || this.hands.claimed !== null;
+  }
+  /** The light belongs where the pointer is, and not in the middle of what somebody looks at. */
+  private get isFingerMeant(): boolean {
+    return !this.services.input.byTouch || this.isFingerBusy || this.touch.does === "stays";
   }
   /** On, back or up to a thing: the wagon goes where the driver looks. */
   private steer(dt: number): void {
     const { driver, hands, services: { input, talk } } = this;
-    this.touchedFor = input.byTouch && input.held.has("press") ? this.touchedFor + dt : 0;
+    this.touch.update(dt, input.finger, input.byTouch && !this.isFingerBusy && input.held.has("press"), input.size);
     if (this.isPaused || this.isStuck || this.isHolding || this.isStanding || this.keysFrom || hands.claimed) return;
+    if (this.temptations.some(({ isThoughtAbout }) => isThoughtAbout)) return this.stop();
     const { leaningTo } = hands;
     // Whoever has pressed a thing means it, wherever it is.
     if (leaningTo) return leaningTo.isOutside ? this.stop() : driver.goTo(beside(leaningTo.at), this.way);
@@ -956,9 +970,9 @@ export class Ride implements Place {
     // What is to be pressed stays where it is while the hand goes there.
     const follows = this.isHolding ? 0.12 : 1;
     const { hands, headroom } = this;
-    const isLed = this.isStuck || this.isHolding || this.isStanding || this.isPaused || headroom > 0;
+    const { isLed } = this;
     // A finger that has nothing in it drags the picture round. Otherwise it is where the driver looks, as a mouse is.
-    const isDragging = input.byTouch && !isLed && input.held.has("press") && !hands.held && !hands.claimed && !hands.leaningTo;
+    const isDragging = this.touch.does === "slides" && !hands.leaningTo;
     this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed });
     this.turnedBy = input.byTouch && !isLed && !hands.held ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
     let yaw = this.head.yaw + this.turnedBy;
@@ -996,6 +1010,7 @@ export class Ride implements Place {
     this.closer.update(dt, {
       pointer: input.finger, aspect: camera.aspect, under: this.hands.frameUnderPointer, find: () => null, isCut: gfx.reducedMotion,
       isFree: this.isStanding && !leaningTo && !this.hands.held && !this.isPaused && !input.byTouch && !input.held.has("press"),
+      isHeld: this.touch.does === "stays" && !leaningTo,
     });
     this.closer.apply(camera);
     camera.updateProjectionMatrix();
@@ -1212,3 +1227,5 @@ function scrapWithMaterials(root: THREE.Object3D): void {
     if (node instanceof THREE.Mesh || node instanceof THREE.Points || node instanceof THREE.Line) for (const material of [node.material].flat() as THREE.Material[]) material.dispose();
   });
 }
+const scratchEuler = new THREE.Euler();
+const MIDDLE = { x: 0, y: 0 };

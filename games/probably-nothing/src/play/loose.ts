@@ -142,14 +142,13 @@ interface Made {
   madeOf: "wood" | "box" | "glass" | "brass" | "felt";
 }
 const COLORS = [PAINT.red, PAINT.blue, PAINT.yellow, PAINT.green, PAINT.orange, PAINT.teal];
-const model = async (id: "baseball_01" | "carved_wooden_elephant" | "garden_gnome" | "horse_statue_01", height: number, shape: Made["shape"], mass: number, madeOf: Made["madeOf"]): Promise<Made> => ({ object: await place(id, { height }), shape, mass, madeOf });
+const model = async (id: "baseball_01" | "carved_wooden_elephant" | "horse_statue_01", height: number, shape: Made["shape"], mass: number, madeOf: Made["madeOf"]): Promise<Made> => ({ object: await place(id, { height }), shape, mass, madeOf });
 const MAKERS: ((i: number) => Promise<Made>)[] = [
   () => model("carved_wooden_elephant", 0.24, "box", 0.4, "wood"),
   async (i) => {
     const ball = new Workbench(`ball ${i}`).add("paint", put(plain(new THREE.SphereGeometry(0.12, 28, 20)), 0, 0.12, 0), COLORS[i % COLORS.length], 0.5).add("paint", put(plain(new THREE.TorusGeometry(0.1195, 0.006, 8, 40)), 0, 0.12, 0, { tilt: 0.4 }), PAINT.cream, 0.4);
     return { object: await ball.glue(), shape: "ball", mass: 0.25, madeOf: "wood" };
   },
-  () => model("garden_gnome", 0.4, "box", 0.6, "glass"),
   async (i) => {
     const block = new Workbench(`block ${i}`).add("paint", put(board(0.2, 0.2, 0.2, 0.014), 0, 0.1, 0), COLORS[(i + 2) % COLORS.length], 0.8);
     for (const side of [-1, 1]) block.add("paint", put(board(0.13, 0.13, 0.01, 0.004), 0, 0.1, side * 0.099), PAINT.cream, 0.6);

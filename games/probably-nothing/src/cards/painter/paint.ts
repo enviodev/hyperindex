@@ -1,3 +1,4 @@
+import { halved } from "../../engine/line-breaks.ts";
 import { Random } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import { type Color, type Point, Sheet } from "../../collapse/wax.ts";
@@ -216,9 +217,9 @@ const STAGE = { left: 92, right: 1066, bottom: 1010 };
 
 /** The title in one line, or cut into two of about the same length. */
 function headLines(title: readonly string[]): readonly string[] {
-  const words = inOneLine(title).split(" ");
-  const ways = [words.length, ...words.keys()].filter((cut) => cut > 0).map((cut) => [words.slice(0, cut).join(" "), words.slice(cut).join(" ")].filter(Boolean));
-  return ways.map((lines) => ({ lines, size: headSize(lines) })).reduce((best, way) => (way.size > best.size ? way : best)).lines;
+  const line = inOneLine(title);
+  const [one, two] = [[line], halved(line, (part) => lettersWidth(part, HEAD.most))] as const;
+  return headSize(two) > headSize(one) ? two : one;
 }
 function headSize(lines: readonly string[]): number {
   let size = HEAD.most;

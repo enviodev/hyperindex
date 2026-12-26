@@ -1,3 +1,4 @@
+import { brokenLines } from "../engine/line-breaks.ts";
 import * as THREE from "three";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 
@@ -79,17 +80,4 @@ export function write(context: CanvasRenderingContext2D, text: string, x: number
   context.fillText(text, x, y, maxWidth);
 }
 /** Breaks a line of text to a width, in the font the context already has. */
-export function wrap(context: CanvasRenderingContext2D, text: string, width: number): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split("\n")) {
-    let line = "";
-    for (const word of paragraph.split(" ")) {
-      if (line && context.measureText(`${line} ${word}`).width > width) {
-        lines.push(line);
-        line = word;
-      } else line = line ? `${line} ${word}` : word;
-    }
-    lines.push(line);
-  }
-  return lines;
-}
+export const wrap = (context: CanvasRenderingContext2D, text: string, width: number): string[] => brokenLines(text, (part) => context.measureText(part).width, width);

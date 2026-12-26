@@ -189,6 +189,12 @@ export class HallPlan {
     this.random.shuffle(this.free);
   }
 
+  /** All of it, so far back along the line. */
+  move(back: number): void {
+    const move = new THREE.Matrix4().makeTranslation(0, 0, back);
+    for (const { matrix } of [...this.placed, ...this.bulbs]) matrix.premultiply(move);
+    for (const opening of this.openings) opening.z += back;
+  }
   /** `into` is how far into the hall it is, in metres. */
   put(part: PartId, x: number, y: number, into: number, { color = "#fff", glyph, wear = this.damage * 0.7 + LEAST_WEAR, ...pose }: Pose & Finish = {}): void {
     this.placed.push({ part, matrix: poseMatrix(x, y, this.start - into, pose), color: new THREE.Color(color), extra: [glyph ? glyphIndex(glyph) : -1, wear] });

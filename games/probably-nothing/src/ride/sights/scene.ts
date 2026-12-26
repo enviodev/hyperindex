@@ -6,7 +6,7 @@ import { type Outfit, OUTFITS } from "./outfits.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
 
 /** Turned on a lathe, for a metre: where an arm hangs from, and how long it is. */
-const SHOULDER = { x: 0.185, y: 0.45, z: 0.03 };
+const SHOULDER = { x: 0.225, y: 0.45, z: 0.03 };
 const ARM = 0.25;
 type Pose = NonNullable<Parameters<typeof posed>[4]>;
 export type At = readonly [x: number, y: number, z: number];

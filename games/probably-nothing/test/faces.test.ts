@@ -8,7 +8,8 @@ const WHO: Record<string, readonly string[]> = {
   "src/cabin/indexer-toy-parts.ts": ["a doorman"],
   "src/cabin/indexer-toy-pictures.ts": ["a robot", "a monkey"],
   "src/collapse/drawn-things.ts": ["a cat", "a hamster"],
-  "src/life/bodies.ts": ["a person of pegs", "a rat", "an elephant"],
+  "src/life/avatars.ts": ["whoever is in a picture"],
+  "src/life/bodies.ts": ["a rat", "an elephant"],
   "src/play/little-things.ts": ["a chick, awake", "a chick, asleep", "a frog"],
   "src/play/machines/jack-in-the-box.ts": ["a reader", "somebody who asks"],
   "src/ride/sights/pigeon.ts": ["a pigeon"],
@@ -16,7 +17,6 @@ const WHO: Record<string, readonly string[]> = {
   "src/ride/sights/shapes.ts": ["a cat"],
   "src/toys/secret-props.ts": ["a pigeon", "somebody's grandmother"],
   "src/world/face.ts": ["the duck"],
-  "src/world/toys.ts": ["a gnome"],
 };
 
 /** There a face is a side of a paper toy. */

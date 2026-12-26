@@ -9,7 +9,7 @@ import { nudge } from "../src/story/nudge.ts";
 import { FIRST_CALL, WAKE } from "../src/story/script.ts";
 import { inParts, MOST_LETTERS } from "../src/story/spoken-parts.ts";
 import { Talk } from "../src/story/talk.ts";
-import { cueCardLayout, twoLines } from "../src/world/cue-card.ts";
+import { cueCardLayout, cueLines } from "../src/world/cue-card.ts";
 
 const runs = JSON.parse(readFileSync(new URL("../public/data/indexers.json", import.meta.url), "utf8")) as Record<string, RecordedRun>;
 const answers = Object.fromEntries(Object.entries(runs).map(([id, { frames }]) => [id, frames.at(-1)![3]]));
@@ -93,13 +93,16 @@ test("the lettering is as big as is asked of subtitles, and the card fits the pi
   ]);
 });
 
-test("a line is broken where a sentence ends, unless that leaves one of the two too long", () => {
-  const broken = ["Good morning. I'm GM-9. I'm the radio.", "Nobody has ever read it. So it's you.", "Now. The notebook with everything that anybody ever did in it.", "That's you fully trained."].map((text) => twoLines(text, ({ length }) => length, 32));
-  expect(broken).toEqual([
-    ["Good morning. I'm GM-9.", "I'm the radio."],
-    ["Nobody has ever read it.", "So it's you."],
-    ["Now. The notebook with everything", "that anybody ever did in it."],
-    ["That's you fully trained."],
+test("what is said gets a little smaller rather than being broken in the middle of something", () => {
+  const usual = cueLines("a", () => 1).size;
+  const written = ["2010. Somebody makes new money, with no bank and no boss.", "Nobody has ever read it. So it's you.", "That's you fully trained."].map((text) => {
+    const { lines, size } = cueLines(text, ({ length }, size) => length * size, 30 * usual);
+    return [...lines, Math.round((size / usual) * 100)];
+  });
+  expect(written).toEqual([
+    ["2010. Somebody makes new money,", "with no bank and no boss.", 96],
+    ["Nobody has ever read it.", "So it's you.", 100],
+    ["That's you fully trained.", 100],
   ]);
 });
 

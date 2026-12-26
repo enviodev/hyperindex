@@ -8,10 +8,10 @@ const MARGIN = 12;
 const RAYS = 90;
 
 const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
-  // A gnome who has just told a joke.
+  // A chocolate coin that has just told a joke.
   genesis: (draw) => {
-    draw.shape([[62, 142], [118, 28], [174, 142]], "red").ball(118, 168, 44, "tan", 0.8).shape([[76, 176], [160, 176], [148, 242], [118, 268], [88, 242]], "white").dot(102, 160, 5).dot(134, 160, 5).ball(118, 178, 10, "pink");
-    draw.line([[98, 200], [118, 216], [138, 200]], "red", 8).ball(224, 98, 48, "yellow", 0.76).write("HA!", 224, 116, 48, "red", -0.08).line([[186, 122], [166, 150]], "black", 7);
+    draw.ball(116, 176, 88, "orange").ball(116, 176, 66, "yellow").shape([[116, 126], [130, 160], [166, 162], [138, 184], [148, 220], [116, 200], [84, 220], [94, 184], [66, 162], [102, 160]], "white");
+    draw.ball(224, 98, 48, "yellow", 0.76).write("HA!", 224, 116, 48, "red", -0.08).line([[186, 122], [166, 150]], "black", 7);
   },
   dao: (draw) => {
     draw.shape([[206, 152], [276, 92], [276, 214]], "orange").ball(130, 152, 98, "sky", 0.72);

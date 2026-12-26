@@ -9,7 +9,7 @@ import { FAIRY_LIGHTS } from "./bounce-plan.ts";
 import { drawnSurface, type SurfaceId } from "./drawn-surfaces.ts";
 import { HALL_LENGTH, litByHalls } from "./hall-light.ts";
 import { decalAtlas, GLYPH_SIDE, glyphAtlas } from "./prints.ts";
-import { wrap } from "./screen.ts";
+import { fittedLines } from "../engine/line-breaks.ts";
 
 // What the railway is built from. A metre of the game is about four centimetres of toy: a building
 // block is 0.65 m, a book as tall as a door. Everything longer than a metre along the line has
@@ -694,14 +694,7 @@ function tinKey(): THREE.BufferGeometry {
 // About 0.4 m tall, with whatever they look at along +z.
 
 const ball = (radius: number, x: number, y: number, z: number, [wide, tall, deep]: readonly [number, number, number] = [1, 1, 1]) => new THREE.SphereGeometry(radius, 16, 11).scale(wide, tall, deep).translate(x, y, z);
-const [FACE_INK, FACE_LIGHT, CHEEK] = ["#2a1a1c", "#fff6e4", "#f2a0a0"];
-/** Low and large, with one light in each eye, always on the same side. `wide` is how wide the head is. */
-function face(wide: number, y: number, z: number): THREE.BufferGeometry[] {
-  return [-1, 1].flatMap((side) => {
-    const x = side * wide * 0.23;
-    return [painted(ball(wide * 0.085, x, y, z, [1, 1.2, 0.5]), FACE_INK), painted(ball(wide * 0.03, x - wide * 0.025, y + wide * 0.04, z + wide * 0.038, [1, 1, 0.5]), FACE_LIGHT), painted(ball(wide * 0.07, side * wide * 0.36, y - wide * 0.12, z - wide * 0.01, [1.15, 0.8, 0.4]), CHEEK)];
-  });
-}
+const HAND_INK = "#2a1a1c";
 const stitched = (parts: THREE.BufferGeometry[]) => metreUv(merged(parts), 0.8);
 const softBox = (width: number, height: number, depth: number, x: number, y: number, z: number, bevel = Math.min(width, height, depth) * 0.3) => roundedBox(width, height, depth, bevel, 1, 2).translate(x, y, z);
 const disc = (radius: number, thick: number, x: number, y: number, z: number) => new THREE.CylinderGeometry(radius, radius * 1.06, thick, 22).rotateX(Math.PI / 2).translate(x, y, z);
@@ -725,16 +718,17 @@ const trunk = () => stitched([
   ...[-1, 1].flatMap((side) => [painted(softBox(0.06, 0.355, 0.26, side * 0.15, 0.2, 0, 0.025), "#c98d5c"), painted(ball(0.045, side * 0.17, 0.03, 0), "#c98d5c")]),
   painted(disc(0.055, 0.04, 0, 0.23, 0.135), "#f7cf5a"), painted(new THREE.TorusGeometry(0.07, 0.022, 7, 16, Math.PI).translate(0, 0.365, 0), "#c98d5c"),
 ]);
-/** The hat is the colour of the instance. */
-const gnome = () => stitched([
-  painted(new THREE.LatheGeometry([[0, 0], [0.13, 0], [0.16, 0.03], [0.15, 0.12], [0.09, 0.2], [0, 0.21]].map(([x, y]) => new THREE.Vector2(x, y)), 18), "#6fa8dc"),
-  painted(ball(0.145, 0, 0.23, 0, [1, 0.92, 0.95]), "#f6cda6"), painted(ball(0.11, 0, 0.15, 0.075, [1.15, 0.85, 0.7]), "#fff6e4"), painted(ball(0.026, 0, 0.205, 0.145), "#f2a0a0"), ...face(0.27, 0.235, 0.128),
-  new THREE.LatheGeometry([[0, 0.27], [0.165, 0.27], [0.168, 0.3], [0.13, 0.35], [0.075, 0.43], [0.045, 0.475], [0.02, 0.49], [0, 0.493]].map(([x, y]) => new THREE.Vector2(x, y)), 18),
+/** Its foil is the colour of the instance. Somebody couldn't wait. */
+const chocolateCoin = () => stitched([
+  disc(0.21, 0.075, 0, 0.27, 0), ...Array.from({ length: 20 }, (_, i) => i / 20 * Math.PI * 2).filter((turn) => turn < 0.45 || turn > 1.35).map((turn) => ball(0.026, Math.cos(turn) * 0.207, 0.27 + Math.sin(turn) * 0.207, 0, [1, 1, 1.5])),
+  painted(disc(0.17, 0.092, 0, 0.27, 0), "#f7cf5a"), painted(ball(0.088, 0.13, 0.445, 0, [1, 0.9, 0.62]), "#6b3d28"), painted(ball(0.05, 0.055, 0.45, 0, [1, 0.8, 1.05]), "#7d4a32"),
+  ...Array.from({ length: 5 }, (_, i) => painted(softBox(0.034, 0.1, 0.02, 0, 0.045, 0.05).rotateZ((i / 5) * Math.PI * 2).translate(-0.01, 0.255, 0), "#fff3da")),
+  painted(softBox(0.3, 0.075, 0.17, 0, 0.035, 0, 0.025), "#c98d5c"),
 ]);
 const alarmClock = () => stitched([
   painted(disc(0.19, 0.15, 0, 0.22, 0), "#7fb8dc"), painted(new THREE.TorusGeometry(0.18, 0.035, 8, 26).translate(0, 0.22, 0.06), "#7fb8dc"), painted(disc(0.16, 0.02, 0, 0.22, 0.078), "#fff3da"),
-  painted(softBox(0.022, 0.1, 0.015, 0, 0.262, 0.09), "#dd5f4c"), painted(softBox(0.075, 0.022, 0.015, 0.03, 0.22, 0.09), "#dd5f4c"), painted(ball(0.018, 0, 0.22, 0.095), FACE_INK),
-  ...[[0, 0.125], [0, -0.125], [0.125, 0], [-0.125, 0]].map(([x, y]) => painted(ball(0.012, x!, 0.22 + y!, 0.088), FACE_INK)),
+  painted(softBox(0.022, 0.1, 0.015, 0, 0.262, 0.09), "#dd5f4c"), painted(softBox(0.075, 0.022, 0.015, 0.03, 0.22, 0.09), "#dd5f4c"), painted(ball(0.018, 0, 0.22, 0.095), HAND_INK),
+  ...[[0, 0.125], [0, -0.125], [0.125, 0], [-0.125, 0]].map(([x, y]) => painted(ball(0.012, x!, 0.22 + y!, 0.088), HAND_INK)),
   ...[-1, 1].flatMap((side) => [painted(ball(0.075, side * 0.12, 0.415, 0, [1, 0.75, 1]).rotateZ(side * -0.12), "#f7cf5a"), painted(ball(0.045, side * 0.11, 0.03, 0.02), "#c98d5c")]),
 ]);
 /** Four fat rolls round a picture, 0.42 m by 0.52 with its middle 0.38 m up. */
@@ -873,7 +867,7 @@ const PARTS = {
   laptop: shaded("felt", laptop),
   wetFloorSign: shaded("felt", wetFloorSign),
   trunk: shaded("felt", trunk),
-  gnome: shaded("felt", gnome),
+  chocolateCoin: shaded("felt", chocolateCoin),
   alarmClock: shaded("felt", alarmClock),
   pictureFrame: shaded("felt", pictureFrame),
   // Lights
@@ -963,12 +957,13 @@ export function stickyNote({ title, text, color }: StickyNote): THREE.Mesh<THREE
   const half = g.measureText(title).width / 2;
   for (let x = -half; x <= half; x += 40) g.lineTo(512 + x, 196 + Math.sin(x * 0.05) * 6);
   g.stroke();
-  let lines: string[];
-  size = 124;
-  do {
-    g.font = `400 ${(size -= 4)}px ${FONTS.hand}`;
-    lines = wrap(g, text, 900);
-  } while (lines.length * size * 1.02 > 760);
+  const written = fittedLines(text, (part, letter) => {
+    g.font = `400 ${letter}px ${FONTS.hand}`;
+    return g.measureText(part).width;
+  }, { largest: 120, least: 40, most: 900, linesAt: (letter) => Math.floor(760 / (letter * 1.02)) });
+  const { lines } = written;
+  size = written.size;
+  g.font = `400 ${size}px ${FONTS.hand}`;
   const top = 250 + (760 - lines.length * size * 1.02) / 2 + size * 0.7;
   for (const [i, line] of lines.entries()) g.fillText(line, 512 + Math.sin(i * 2.4) * 6, top + i * size * 1.02);
 

@@ -85,7 +85,7 @@ test("whatever is pressed is on the picture, big enough and by itself on every s
 
 test("a tag breaks its words in two only when they get much bigger that way", () => {
   const at = { width: 0.29, height: 0.09, letters: 0.04 };
-  expect([linesFor("Hang up", at).lines, linesFor("Put one in the biscuit tin", at).lines]).toEqual([["Hang up"], ["Put one in the", "biscuit tin"]]);
+  expect([linesFor("Hang up", at).lines, linesFor("Put one in the biscuit tin", at).lines]).toEqual([["Hang up"], ["Put one", "in the biscuit tin"]]);
 });
 
 test("the test is over after each right choice, wrong ones change nothing, and none can be done twice", () => {

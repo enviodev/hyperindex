@@ -40,6 +40,8 @@ const BEHIND = 2;
 /** Metres ahead at which it is too late to take hold of it: what falls would come down behind whoever is driving. */
 const TOO_CLOSE = 1.6;
 const TRAY_TAKES_OVER = 14;
+/** Seconds that the wagon still stands there after the warning, for whoever wants to do it all the same. */
+const THINKS_IT_OVER = 4;
 
 /**
  * A toy beside the line with which a ride can be brought down. It has nothing to do with the job of the ride. The
@@ -56,6 +58,8 @@ export abstract class Temptation {
   private readonly lines: { offer: Line; once: Line };
   private hasStirred = false;
   private isWarned = false;
+  /** Seconds since they have heard it. */
+  private thoughtFor = 0;
   private hasWarned = false;
   private hasFallen = false;
   private isDown = false;
@@ -95,7 +99,7 @@ export abstract class Temptation {
     machine.isOpen = ahead > TOO_CLOSE && (machine.goes === 0 || this.isWarned);
     if (machine.group.visible) machine.update(dt * (this.broughtDown?.paceAt(machine.since ?? 0) ?? 1));
     this.warn();
-    this.hold(ahead);
+    this.hold(ahead, dt);
     if (machine.since === null) return;
     if (!this.hasFallen) {
       this.hasFallen = true;
@@ -126,12 +130,13 @@ export abstract class Temptation {
     void talk.say([this.lines.once]).then(() => void (this.isWarned = true));
   }
   /** The wagon stands for whoever has taken hold of it, and for as long as something comes of that the driver looks there. */
-  private hold(ahead: number): void {
+  private hold(ahead: number, dt: number): void {
     const { ride, machine } = this;
     const { held, claimed } = ride.hands;
     const isFalling = machine.since !== null;
     const isHeld = machine.grips.some((grip) => grip === held);
     const isReached = isHeld || machine.grips.some((grip) => grip === claimed);
+    if (this.isWarned) this.thoughtFor += dt;
     if (isFalling || isHeld) ride.stop();
     const isGlancing = ahead > 0 && ahead < GLANCES_WITHIN && (isFalling || isReached || (this.hasWarned && !this.isWarned));
     if (isGlancing) ride.glanceAt = this.broughtDown?.lookAt ?? this.lookAt;
@@ -147,6 +152,11 @@ export abstract class Temptation {
     if (shines) lamp.position.copy(shines);
     else lamp.position.set(at.x - Math.sign(at.x) * 0.25, 1.75, at.z + 0.8);
     lamp.intensity = approach(lamp.intensity, level, 9, dt);
+  }
+  /** Somebody has done it once, and hears what comes of it. The wagon stands meanwhile, unless it is past already. */
+  get isThoughtAbout(): boolean {
+    const ahead = this.ride.z - this.at.z;
+    return this.hasWarned && ahead > 0 && ahead < NEAR && this.thoughtFor < this.thinksItOver;
   }
   /** Somebody has done it a second time. */
   get isFalling(): boolean {
@@ -165,6 +175,9 @@ export abstract class Temptation {
   /** 0 to 1, what is left of the wagon's lamp. It would burn a hole in whatever comes this close. */
   get torch(): number {
     return 1;
+  }
+  protected get thinksItOver(): number {
+    return THINKS_IT_OVER;
   }
   /** What is on the wagon's own television, in place of what usually is. */
   get everySign(): string | null {

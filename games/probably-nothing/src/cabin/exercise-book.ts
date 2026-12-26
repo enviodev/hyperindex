@@ -1,3 +1,4 @@
+import { wrap } from "../world/screen.ts";
 import * as THREE from "three";
 import { approach, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
@@ -32,16 +33,6 @@ const blank = (): CanvasRenderingContext2D => {
   return canvas.getContext("2d")!;
 };
 
-function wrapped(context: CanvasRenderingContext2D, text: string, width: number): string[] {
-  const lines = [""];
-  for (const word of text.split(" ")) {
-    const longer = `${lines.at(-1)} ${word}`.trim();
-    if (lines.at(-1) && context.measureText(longer).width > width) lines.push(word);
-    else lines[lines.length - 1] = longer;
-  }
-  return lines;
-}
-
 /** The right-hand side, in somebody's best writing. */
 function writePage(context: CanvasRenderingContext2D, id: PageId): void {
   const page = PAGES[id]!;
@@ -61,7 +52,7 @@ function writePage(context: CanvasRenderingContext2D, id: PageId): void {
       context.font = `400 ${size * scale}px ${FONTS.hand}`;
       context.fillStyle = color;
       y += gap * scale;
-      for (const line of wrapped(context, text, HALF_PAGE - 130)) {
+      for (const line of wrap(context, text, HALF_PAGE - 130)) {
         y += size * scale * 1.06;
         if (isDrawn) context.fillText(line, HALF_PAGE + 72, y);
       }
@@ -107,7 +98,7 @@ function writeOdd(context: CanvasRenderingContext2D, ride: RideId, isFound: bool
   context.fillStyle = isFound ? "#8b7c69" : "#24407a";
   context.font = `400 42px ${FONTS.hand}`;
   const { riddle, where } = ODD_LINES[ride];
-  for (const [i, line] of wrapped(context, `${riddle} ${ODD_WHERE[where]}`, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
+  for (const [i, line] of wrap(context, `${riddle} ${ODD_WHERE[where]}`, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
 }
 
 /** An exercise book, and a rubber. Whatever is rubbed out comes back, and each ride leaves a page in it. */

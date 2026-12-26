@@ -20,6 +20,8 @@ export const savedAtHall = (ride: RideId | "morning", hall: number, more: object
 const LIMITS = {
   /** That nothing is lit and nobody speaks, while the place stands still. */
   quiet: 10,
+  /** That somebody waits for the next words before they tap on what they hold. */
+  waits: 3,
   look: 0.4,
   /** That something of a quest is lit to be carried, and no place takes it. */
   nowhereToGo: 3,
@@ -257,7 +259,8 @@ export class Player {
         await this.doWhatIsLitNow(seen);
         // The wooden machine is still held up, and has written on it that a tap puts it down.
         const isAnswered = seen.saved.answered.includes(RIDES[seen.saved.completed.length]!) && !seen.saying && !seen.things.some(({ isLit }) => isLit);
-        if (isAnswered) await this.pressBeside();
+        // Between two things that are said nobody taps on the wall.
+        if (isAnswered && this.quietSince !== null && seen.second - this.quietSince > LIMITS.waits) await this.pressBeside();
       },
     });
   }

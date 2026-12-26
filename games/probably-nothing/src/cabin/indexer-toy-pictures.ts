@@ -1,3 +1,4 @@
+import { halved } from "../engine/line-breaks.ts";
 import type { ToyPicture } from "../../shared/indexer-toy.ts";
 import type { Measure } from "../../shared/types.ts";
 import { arrow, cat, drops, duck, face, house } from "../collapse/drawn-things.ts";
@@ -298,9 +299,7 @@ export const drawChoice = (picture: ToyPicture, word: string): HTMLCanvasElement
 export function drawWords(words: string): HTMLCanvasElement {
   const { width, height } = PAPER;
   const sheet = new Sheet({ width, height, seed: words, scale: 1.6 });
-  const split = words.length > 9 ? words.split(" ") : [words];
-  const half = Math.ceil(split.length / 2);
-  const lines = split.length > 1 ? [split.slice(0, half).join(" "), split.slice(half).join(" ")] : split;
+  const lines = words.length > 9 ? halved(words) : [words];
   const size = Math.min(150, ...lines.map((line) => (100 * width * 0.88) / sheet.widthOf(line, 100)), (height * 0.92) / lines.length);
   for (const [i, line] of lines.entries()) {
     const y = height / 2 + size * (0.34 + i - (lines.length - 1) / 2);

@@ -1,3 +1,4 @@
+import { fittedLines } from "../engine/line-breaks.ts";
 import * as THREE from "three";
 import { approach, clamp } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
@@ -173,12 +174,11 @@ export class CueCard {
     context.beginPath();
     context.roundRect(PIXELS * 0.16, PIXELS * 0.16, width - PIXELS * 0.32, height - PIXELS * 0.32, PIXELS * 0.2);
     context.fill();
-    let size = PIXELS;
-    let lines: string[];
-    do {
-      context.font = `600 ${size}px ${FONTS.sign}`;
-      lines = twoLines(text, (part) => context.measureText(part).width, TEXT_WIDTH * PIXELS);
-    } while (lines.some((line) => context.measureText(line).width > TEXT_WIDTH * PIXELS) && --size > PIXELS / 2);
+    const { lines, size } = cueLines(text, (part, letter) => {
+      context.font = `600 ${letter}px ${FONTS.sign}`;
+      return context.measureText(part).width;
+    });
+    context.font = `600 ${size}px ${FONTS.sign}`;
     context.fillStyle = "#1e140d";
     context.textAlign = "left";
     context.textBaseline = "alphabetic";
@@ -188,21 +188,6 @@ export class CueCard {
   }
 }
 
-/** What a break costs that isn't after a sentence or a comma, in shares of the length of it all. */
-const BREAKS = { sentence: 0, comma: 0.05, anywhere: 0.2 };
-
-/** On one line if it fits, and else on two: broken where a sentence or a part of one ends, if that leaves neither too long, and about as long as each other. */
-export function twoLines(text: string, widthOf: (text: string) => number, most: number): string[] {
-  if (widthOf(text) <= most) return [text];
-  const words = text.split(" ");
-  const all = widthOf(text);
-  let best = { cost: Infinity, lines: [text] };
-  for (let at = 1; at < words.length; at++) {
-    const lines = [words.slice(0, at).join(" "), words.slice(at).join(" ")];
-    const longest = Math.max(...lines.map(widthOf));
-    const before = words[at - 1]!;
-    const cost = longest / all + (longest > most ? 1 : 0) + (/[.!?]["”']?$/.test(before) ? BREAKS.sentence : /[,:;]$/.test(before) ? BREAKS.comma : BREAKS.anywhere);
-    if (cost <= best.cost) best = { cost, lines };
-  }
-  return best.lines;
-}
+/** On one line if it fits, and else on two. */
+export const cueLines = (text: string, widthOf: (text: string, size: number) => number, most = TEXT_WIDTH * PIXELS): { lines: string[]; size: number } =>
+  fittedLines(text, widthOf, { largest: PIXELS, least: PIXELS / 2, most, linesAt: () => 2 });
