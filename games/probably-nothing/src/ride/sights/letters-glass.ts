@@ -26,7 +26,7 @@ async function glassBox(color: string, words: string): Promise<THREE.Group> {
   const glass = new THREE.Mesh(new THREE.BoxGeometry(wide, high, deep).translate(0, y + high / 2, 0), glassMaterial());
   const roof = new THREE.Mesh(new THREE.CylinderGeometry(wide / 2, wide / 2, deep, 24, 1, true, 0, Math.PI).rotateX(Math.PI / 2).rotateZ(Math.PI / 2).translate(0, y + high, 0), glassMaterial());
   const { mesh } = new Label(words.split("/").map((text, i) => ({ text, size: i ? 150 : 74, font: FONTS.hand, weight: 400 })), 0.44, 0.32, { background: "#fffdf4", ink: "#4a3a6a", border: color }, 0.3);
-  mesh.position.set(0, y + 0.23, deep / 2 - 0.07);
+  mesh.position.set(0, y + 0.19, deep / 2 - 0.07);
   mesh.rotation.x = -0.12;
   return group.add(glass, roof, mesh);
 }

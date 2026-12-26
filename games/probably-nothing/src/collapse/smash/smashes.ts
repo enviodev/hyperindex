@@ -234,13 +234,15 @@ const OVER_ITS_HEAD = reaching([0.6, 0.75, -0.25], [-0.6, 0.5, -0.4]);
 const reachesFor = (at: number, to: Place, ease: Ease, pose: HandPose, held = OVER_ITS_HEAD): Move<"rightHand"> => ({ at, ease, pose, to: pinching(to, held, "rightHand") });
 /** He stamps NOT TODAY on everything. Two fingers put his cap on it all the same, because nobody has ever told them anything. */
 const DOORMAN: SmashEntry = {
-  brings: ["pigeon", "rightHand"],
+  brings: ["pigeon", "rightHand", "figure"],
   begins: 3.8,
   beginsAgain: 3.6,
   shade: { from: 3.8 },
   sunSide: -20,
   moves: {
     pigeon: PIGEON_WALKS,
+    // It has put a hat on somebody. From up there it looks how it suits them.
+    figure: watches(PIGEON.drops, -12),
     rightHand: [
       ...holdingPigeon(PIGEON_WALKS.filter(({ at }) => at < PIGEON.capOn)).filter(({ at }) => at < PIGEON.letGo),
       ...holdingPigeon([{ at: PIGEON.letGo - 0.25, to: LOOKED_AT, ease: "drift" }]),
@@ -251,7 +253,7 @@ const DOORMAN: SmashEntry = {
       reachesFor(PIGEON.walksOn - 0.15, { ...ON_ITS_HEAD, y: ON_ITS_HEAD.y + 0.33, z: ON_ITS_HEAD.z - 0.4 }, "quick", "pinches"),
       reachesFor(PIGEON.walksOn, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z - 0.7 }, "heavy", "pinches"),
       reachesFor(PIGEON.walksOn + 0.3, { ...ON_ITS_HEAD, z: ON_ITS_HEAD.z + 0.6, y: 4.2 }, "drift", "open"),
-      reachesFor(10.7, { x: 0.5, y: 7, z: 16 }, "drift", "open"),
+      reachesFor(PIGEON.drops, { x: 0.5, y: 26, z: 26 }, "heavy", "open"),
     ],
   },
   hits: [
@@ -393,7 +395,7 @@ export const RUBBER_UPRIGHT = rubber(STROKES.tall);
 /** Where the magnet hangs, and how high its two ends are when he sticks to them. */
 const MAGNET = { x: 0.3, z: 4.7, low: 1.3 };
 /** From the ends of the magnet up to the wrist of whoever holds the other end of the string: see `magnet` in `toys.ts`. */
-export const STRING = 3.6;
+export const STRING = 4.5;
 const HOLDS_THE_STRING = { x: -0.28, y: STRING + 1.6, z: 0.2, tilt: 1.4 };
 const MAGNET_MOVES: readonly Move<"magnet">[] = [
   { at: 4.15, to: { ...MAGNET, y: 6.4, lean: 0.06 }, ease: "drift" },
@@ -404,7 +406,7 @@ const MAGNET_MOVES: readonly Move<"magnet">[] = [
   { at: 6.95, to: { ...MAGNET, y: 1.6 }, ease: "drift", pose: "hangs" },
   ...(["holds1", "holds2", "holds3", "holds4", "holds5"] as const).map((pose, i): Move<"magnet"> => ({ at: 7.25 + i * 0.3, to: { ...MAGNET, y: 1.65 + i * 0.03, lean: i % 2 ? 0.02 : -0.02 }, ease: "drift", pose })),
   { at: 8.75, to: { ...MAGNET, y: 1.85 }, ease: "drift" },
-  { at: 10.2, to: { x: 0.2, y: 4.6, z: 8.6, lean: 0.03 }, ease: "drift" },
+  { at: 10.2, to: { x: 0.2, y: 4.1, z: 8.6, lean: 0.03 }, ease: "drift" },
 ];
 /** Seconds: what is written about him comes down without him. */
 export const WELCOMES = { lets: 9.1, stands: 9.6 } as const;
@@ -462,7 +464,7 @@ const YAMS: SmashEntry = {
   furtherIfUpright: 2,
   moves: {
     // It wants to see whether there are enough now.
-    figure: watches(9, 6),
+    figure: watches(9, -4),
     rightHand: [
       { at: 3.7, to: { ...PALM, z: 24 }, ease: "drift", pose: "scoops" },
       { at: 5.3, to: PALM, ease: "drift" },

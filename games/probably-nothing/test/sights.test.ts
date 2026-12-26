@@ -20,6 +20,8 @@ import { MORNING, STORY } from "../src/story/script.ts";
 import { type RideId, RIDES } from "../src/together/lamp-list.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { paperOnly } from "./paper-only.ts";
+import { LOOK_LIMITS } from "./whole/look-limits.ts";
+import { flashesIn } from "./whole/measure.ts";
 
 // The one shape that is fetched, for the duck.
 vi.mock("../src/world/toys.ts", async (original) => ({ ...(await original<object>()), loadToyModel: async () => ({ parts: [] }) }));
@@ -69,6 +71,32 @@ test.each(WITH_SIGHTS)("every sight of %s moves as one rolls past, stands still 
   for (const { sights } of [moving, still]) for (const sight of sights) sight.dispose();
   const each = <T>(value: T) => moving.sights.map(() => value);
   expect({ ...passed, left: [moving, still].map(({ grips, ride }) => [grips.length, ride.scene.children.length, ride.brakes.size]) }).toEqual({ moving: each({ slows: true, moves: true, stands: false, isBroken: false }), still: each({ slows: true, moves: false, stands: true, isBroken: false }), silence: 0, left: [[0, 0, 0], [0, 0, 0]] });
+});
+
+/** `brightest` is above every pane and bulb there is. `change` is a share of it, and `seconds` are longer than any scene takes to come round. */
+const GLOWS = { brightest: 2.5, change: 0.02, seconds: 12 };
+test.each(WITH_SIGHTS)("no pane and no flame beside the line of %s flickers", async (look) => {
+  const { ride, sights, groupOf } = await along(look);
+  const wrong: string[] = [];
+  for (const [i, sight] of sights.entries()) {
+    ride.z = groupOf(sight).position.z + 5;
+    const seen = new Map<THREE.MeshStandardMaterial, number[]>();
+    for (let at = 0; at < GLOWS.seconds; at += DT) {
+      sight.update(DT);
+      groupOf(sight).traverse((node) => {
+        if (!(node instanceof THREE.Mesh) || !(node.material instanceof THREE.MeshStandardMaterial) || node.material.emissive.getHex() === 0) return;
+        const levels = seen.get(node.material) ?? [];
+        levels.push(node.material.emissiveIntensity / GLOWS.brightest);
+        seen.set(node.material, levels);
+      });
+    }
+    for (const levels of seen.values()) {
+      const flickers = flashesIn(levels, DT, GLOWS.change);
+      if (flickers > LOOK_LIMITS.flashes) wrong.push(`${look}, number ${i}: ${flickers} times in a second`);
+    }
+    sight.dispose();
+  }
+  expect(wrong).toEqual([]);
 });
 
 test("whoever holds it upright looks round at a scene until it is passed, unless they aim", async () => {

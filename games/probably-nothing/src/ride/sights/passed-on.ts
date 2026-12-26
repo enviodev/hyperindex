@@ -33,7 +33,7 @@ async function flameInAJar(): Promise<Flame> {
   return { jar, outer };
 }
 function flicker({ outer }: Flame, time: number): void {
-  const breath = Math.sin(time * 9) * 0.06 + Math.sin(time * 14.3) * 0.05;
+  const breath = Math.sin(time * 3.4) * 0.06 + Math.sin(time * 5.3) * 0.05;
   outer.scale.set(1 - breath * 0.5, 1 + breath, 1 - breath * 0.5);
   shine(outer, 1.6 + breath * 4);
 }

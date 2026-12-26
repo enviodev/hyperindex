@@ -7,7 +7,7 @@ import { OneMoreYam } from "../machines/one-more-yam.ts";
 import { YamButton } from "../machines/yam-button.ts";
 import { Temptation } from "./temptation.ts";
 
-const STANDS = { hall: FORKS.yams.hall, into: 8, side: 1, x: 1.62 } as const;
+const STANDS = { hall: FORKS.yams.hall, into: 8, side: 1, x: 1.7 } as const;
 /** From the bottom of the sandwich. */
 const ON_LUNCH = new THREE.Vector3(0, 0.42, 0.02);
 

@@ -91,3 +91,10 @@ for (const ride of RIDES.slice(2, -1)) {
     expect({ ride: out.ride, answered: out.saved.answered.includes(ride) }).toEqual({ ride, answered: true });
   }, { save: savedBefore(ride, { answered: (savedBefore(ride) as { completed: string[] }).completed, heard: ["wake", "first-card", "back-up", "on-the-string", "brief-genesis"] }), drawOneOf: 60 });
 }
+
+check("the last morning's room: what was in the tin goes back by itself, and the door is open", async (game) => {
+  const player = new Player(game);
+  await player.start();
+  const { ride } = await player.leaveRoom();
+  expect({ ride, pressed: (await game.state()).pressed.filter((id) => ["gingerbread", "card", "letter", "send"].includes(id)) }).toEqual({ ride: "head", pressed: ["gingerbread", "card", "letter", "send"] });
+}, { save: savedBefore("morning"), drawOneOf: 60 });

@@ -262,6 +262,8 @@ interface Shelving {
   full: number;
   junk: readonly PartId[];
 }
+/** Metres that a price on the edge of a shelf is high, so that it can be read from the line. */
+const PRICE_TAG = 0.24;
 const TOY_JUNK = ["box", "box", "marble", "woolBall", "smallBook", "smallBook", "domino", "coin", "crayon"] as const satisfies readonly PartId[];
 const PARCELS = ["parcel", "parcel", "parcel", "smallBook", "box"] as const satisfies readonly PartId[];
 
@@ -302,7 +304,7 @@ const shelve = ({ colors, spare, full, junk }: Shelving): Build => (hall) => {
         });
       }
     }
-    if (!site.quiet && random.chance(0.06)) hall.stick(random.pick(["freshToday", "sale", "madeByAMachine", "star"]), side * (SHELF_X - 0.272), SHELF_TOPS[3] - 0.04, into + random.range(-0.4, 0.4), 0.15, { turn: -turn, lean: random.range(-0.2, 0.2) });
+    if (!site.quiet && random.chance(0.06)) hall.stick(random.pick(["freshToday", "sale", "madeByAMachine", "star"]), side * (SHELF_X - 0.272), SHELF_TOPS[3] - PRICE_TAG / 2, into + random.range(-0.4, 0.4), PRICE_TAG, { turn: -turn, lean: random.range(-0.2, 0.2) });
   }
 };
 
@@ -465,6 +467,10 @@ const mending: Build = (hall) => {
 // ---- Wool ----
 
 const BEAM_BANDS = { broad: [3, 5, 6], usual: [3, 5], narrow: [5] } as const;
+/** The lights hang from the wool: its arches are too low for them, and it has no beams. */
+const threadsForLights: Build = (hall) => {
+  for (const side of [-1, 1]) for (const share of [1, 3, 5]) hall.put("dowel", side * STRING.x, STRING.y + 0.03, (share / 6) * HALL_LENGTH, { size: [0.07, 0.6, 0.07], color: CREAM });
+};
 const knitted = (colors: readonly string[]): Build => (hall) => {
   const { random, site } = hall;
   const length = HALL_LENGTH / KNIT.bands;
@@ -495,6 +501,7 @@ const knitted = (colors: readonly string[]): Build => (hall) => {
     const [side, y, into] = [random.pick([-1, 1]), random.range(0.5, 2), random.range(0.6, 12.4)];
     if (!hall.isHole(side, into, y, 0.45)) hall.put("feltPatch", side * 3.33, y, into, { turn: (-side * Math.PI) / 2, lean: random.range(-0.4, 0.4), size: random.range(0.5, 1), color: random.pick(PAINTBOX) });
   }
+  threadsForLights(hall);
 };
 const pompoms = (colors: readonly string[], count: number): Build => (hall) => {
   const { random } = hall;

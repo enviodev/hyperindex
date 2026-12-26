@@ -8,6 +8,8 @@ import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
 const TABLE = 0.56;
+/** Of the lamp, up to the roof of the hall. */
+const CORD = 1.45;
 /** Behind the yellow door: a corner with a table, a window and one lamp. The savings stand on the table. */
 async function kitchen() {
   const room = new Workbench("kitchen behind the yellow door");
@@ -23,7 +25,7 @@ async function kitchen() {
   for (let i = 0; i < 7; i++) jar.add("gloss", put(turned(0.085, 0.085, 0.03, 16, 0.008), 0, 0.03 + i * 0.033, 0, { lean: Math.sin(i * 2) * 0.12 }), i % 2 ? "#dfe6ee" : "#ffc83d");
   jar.add("gloss", cutTorus(0.13, 0.02, Math.PI * 2).rotateX(Math.PI / 2).translate(0, 0.38, 0), "#e8fbff").add("gloss", cutTorus(0.14, 0.014, Math.PI * 2).rotateX(Math.PI / 2).translate(0, 0.02, 0), "#e8fbff");
   for (const turn of [-0.9, 2.2]) jar.add("gloss", put(turned(0.012, 0.012, 0.3, 8, 0.004), Math.sin(turn) * 0.145, 0.2, Math.cos(turn) * 0.145), "#ffffff");
-  const lamp = new Workbench("kitchen lamp").add("gloss", put(turned(0.012, 0.012, 0.6, 8, 0.003), 0, 0.4, 0), "#4a3a6a").add("gloss", put(turned(0.07, 0.24, 0.17, 24, 0.015), 0, 0.06, 0), "#e2604e");
+  const lamp = new Workbench("kitchen lamp").add("gloss", put(turned(0.012, 0.012, CORD, 8, 0.003), 0, 0.1 + CORD / 2, 0), "#4a3a6a").add("gloss", put(turned(0.07, 0.24, 0.17, 24, 0.015), 0, 0.06, 0), "#e2604e");
   // Two sheets that lean on each other, and what is said to stay a dollar stands on them.
   const dollar = new Workbench("paper dollar").add("paper", put(board(0.68, 0.36, 0.02, 0.008), 0, 0.18, 0), "#a9d6a0");
   const stand = (side: number) => new Workbench(`paper stand ${side}`).add("paper", put(board(0.3, 0.3, 0.014, 0.005), 0, 0.15, 0), "#fffaf0").glue();

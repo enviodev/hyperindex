@@ -13,7 +13,7 @@ const WRITES = { from: 1.4, to: 4.4 };
 export const firstLine = scene({
   still: WRITES.to + 1,
   make: async () => {
-    const lamp = new Workbench("reading lamp").add("wood", put(turned(0.2, 0.22, 0.05, 24, 0.02), 0.95, 0.025, -0.2)).add("wood", cord([[0.95, 0.05, -0.2], [0.98, 1.3, -0.25], [0.75, 1.95, 0], [0.42, 1.98, 0.3]], 0.03, 24)).add("gloss", put(turned(0.07, 0.22, 0.2, 22, 0.015), 0.38, 1.93, 0.34, { tilt: 0.25, lean: 0.25 }), "#ffc62e");
+    const lamp = new Workbench("reading lamp").add("wood", put(turned(0.2, 0.22, 0.05, 24, 0.02), 0.45, 0.025, -0.7)).add("wood", cord([[0.45, 0.05, -0.7], [0.5, 1.3, -0.72], [0.52, 1.98, -0.3], [0.42, 1.98, 0.3]], 0.03, 24)).add("gloss", put(turned(0.07, 0.22, 0.2, 22, 0.015), 0.38, 1.93, 0.34, { tilt: 0.25, lean: 0.25 }), "#ffc62e");
     const [book, pencil, stand, line] = await Promise.all([openNotebook(), bigPencil(), lamp.glue(), Written.load("1. A paid B.", 0.62, -1, 0, 185)]);
     lines.set(line.mesh, line);
     return { book, pencil, stand, line: line.mesh, bulb: glowing(ball(0.1, 0.36, 1.84, 0.37), "#ffe7a8") };

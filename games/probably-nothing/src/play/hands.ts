@@ -50,6 +50,8 @@ interface CarryGrip {
   sockets: Socket[];
   /** It stretches from where it was and twangs back. */
   elastic?: boolean;
+  /** What it is rubbed on. A pointer has no depth, so wherever the two are seen together, they touch. Only for a room, where nothing is bent. */
+  rubsOn?: THREE.Mesh;
   /** Dropped outside a socket, it stays with whoever owns it, such as the physics. Anything else goes back where it was picked up. */
   falls?: boolean;
   /** With a socket: it has just landed there, as a child of `socket.on`. */
@@ -624,7 +626,8 @@ export class Hands {
       grip.object.quaternion.slerp(turnFor(grip.object, goesTo), 1 - Math.exp(-8 * dt));
       middle = this.middleFromOrigin(grip);
     }
-    const goal = line.toLine(ray.at(this.depth, place), this.at.z);
+    const rubbed = grip.rubsOn && this.rubbedAt(ray, grip.rubsOn);
+    const goal = line.toLine(rubbed ? rubbed.add(middle) : ray.at(this.depth, place), this.at.z);
     goal.y = Math.max(goal.y, 0.05 + middle.y);
     goal.x = clamp(goal.x, -2.7, 2.7);
     for (const socket of grip.sockets) {
@@ -653,6 +656,14 @@ export class Hands {
     if (!taken) return;
     this.held = null;
     this.fly(grip, taken, new THREE.Vector3(), 0, false);
+  }
+  /** What is seen on it is on it, and so is a thumb that is on it itself. */
+  private rubbedAt(ray: THREE.Ray, on: THREE.Mesh): THREE.Vector3 | null {
+    for (const from of [ray, this.fingerRay()]) {
+      const [hit] = new THREE.Raycaster(from.origin, from.direction).intersectObject(on, false);
+      if (hit) return hit.point;
+    }
+    return null;
   }
   private middleFromOrigin(grip: Grip): THREE.Vector3 {
     return this.pointOf(grip).sub(new THREE.Vector3().setFromMatrixPosition(grip.object.matrixWorld));

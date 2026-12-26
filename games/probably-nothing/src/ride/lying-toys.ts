@@ -41,9 +41,10 @@ const STANDS: Record<OnTheLine["on"], { y: number; makes(bench: Workbench): Work
       return bench;
     },
   },
+  /** Under the brow of a mask, whose back is a hand away from the middle of it. */
   nail: {
     y: 0.85,
-    makes: (bench) => bench.add("wood", put(turned(0.03, 0.035, 1.5, 16), 0, 0.75, -0.06)).add("wood", put(turned(0.2, 0.22, 0.05, 24), 0, 0.025, -0.06)).add("paint", put(turned(0.03, 0.03, 0.12, 12), 0, 1.46, 0, { tilt: Math.PI / 2 }), PAINT.red, 0.3),
+    makes: (bench) => bench.add("wood", put(turned(0.03, 0.035, 1.26, 16), 0, 0.63, -0.06)).add("wood", put(turned(0.2, 0.22, 0.05, 24), 0, 0.025, -0.06)).add("paint", put(turned(0.03, 0.03, 0.28, 12), 0, 1.22, 0.08, { tilt: Math.PI / 2 }), PAINT.red, 0.3),
   },
 };
 

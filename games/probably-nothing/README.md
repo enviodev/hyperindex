@@ -177,7 +177,7 @@ To let a ride come down:
 
 `src/ride/brought-down.ts` is where the ride hands over to that somebody, for every card that has an entry. Whatever the machine shows after `begins` comes from `momentAt(since)` and not from adding up: whoever wants no motion is shown four pictures of the same smash. Whatever rides on what came hangs from `partOf("foot").carries`. `http://localhost:5199/src/collapse/gallery.html?smash=cats` plays one with a slider, without the machine.
 
-That somebody is the giant in `src/collapse/smash/the-giant.ts`: one body of 45 metres with no face and no name, and nobody makes a part of it larger or smaller. `gallery.html?giant=beside` shows every part next to a hall, and `gallery.html?part=rightHand&pose=hooks` one of them. Behind a broken hall is the wood, `src/world/forest-all-round.ts`.
+That somebody is the giant in `src/collapse/smash/the-giant.ts`: one body of 45 metres, like an old broken trunk that walks, with no face and no name. All of it is only seen far off, and nobody makes a part of it larger or smaller. `gallery.html?giant=beside` shows every part next to a hall, and `gallery.html?part=rightHand&pose=hooks` one of them. Behind a broken hall is the wood, `src/world/forest-all-round.ts`.
 
 ## Forgotten toys and masks
 
@@ -246,8 +246,9 @@ Whatever can be done between two rides is a thing to touch:
 - What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
 - `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats, stands in the way or is a hole with nothing behind it (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), whether sunlight falls into enough of what one sees (`looks-sunbeams`), what flashes or flickers (`looks-flashes`), what ten rides and ten falls leave behind, by name (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
 - `story-saves` opens the game with everything a browser may have kept that is no good any more: half a save, one of a newer game, a card that never was.
+- `story-fingers` presses beside the middle of things on a phone that draws eight pictures a second. The view turns after a finger, and at sixty pictures a second nobody notices if the game looks too late what is under it.
 - An error is told with the line of the source that it came from. When a check misses something that was wrong, put the fault back into a copy, watch the check miss it, and make the check stronger before the fault is mended.
-- `.github/workflows/check.yml` runs the types, `pnpm test` and `pnpm test:whole story-quick itself published` for every pull request. If that finds something, the report and its pictures are kept with the run as `what-was-found`. It never tries again: the same build gives the same answer.
+- `.github/workflows/check.yml` runs the types, `pnpm test` and `pnpm test:whole story-quick story-fingers itself published` for every pull request. If that finds something, the report and its pictures are kept with the run as `what-was-found`. It never tries again: the same build gives the same answer.
 - What no check can tell is whether it is funny, cute and understood, and whether it all looks like one world. How fast it is, and Safari, need real machines. A person looks at those before a release.
 - `WHOLE_BUILD=<folder>` plays a build that is there already, `WHOLE_FOLDER=<folder>` puts everything somewhere else, and `BROWSER=<program>` is another Chromium.
 

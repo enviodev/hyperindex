@@ -30,6 +30,7 @@ test("on the way only what the wagon waits for, an ending and what comes of a te
       .map((file) => `${folder}/${file}`),
   );
   expect(speaks.sort()).toEqual([
+    "play/jobs/dao.ts",
     "play/jobs/head.ts",
     "play/jobs/kitties.ts",
     "play/jobs/locks.ts",

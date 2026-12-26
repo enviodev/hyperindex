@@ -43,7 +43,7 @@ function umbrella(color: string): Promise<THREE.Group> {
 }
 /** The same two on Friday and on Monday. */
 const THEY = [
-  { x: -0.7, z: 0.75, size: 1.06, turn: 2.5, color: COATS.red, cloth: "#ffc83d" },
+  { x: -0.54, z: 0.75, size: 1.06, turn: 2.5, color: COATS.red, cloth: "#ffc83d" },
   { x: 0.76, z: 0.8, size: 1.1, turn: -2.5, color: COATS.lilac, cloth: "#5fb0ae" },
 ] as const;
 const umbrellas = async () => Object.fromEntries((await Promise.all(THEY.map(({ cloth }) => umbrella(cloth)))).map((one, i) => [`umbrella${i}`, one])) as Record<`umbrella${0 | 1}`, THREE.Group>;
@@ -106,7 +106,7 @@ export const bankOpens = scene({
       stage.person(person);
       // Nobody holds on to them any more.
       const rolls = clamp((time - 1) / 3.5, 0, 1);
-      lay(cloth, [0.36 + i * 0.5 + rolls * 0.12, 0.31, 1.42 - i * 0.12], { tilt: Math.PI / 2 - 0.35, lean: -rolls * 4 }, 0.58);
+      lay(cloth, [0.36 + i * 0.5 + rolls * 0.12, 0.2, 1.42 - i * 0.12], { tilt: Math.PI / 2 - 0.35, lean: -rolls * 4 }, 0.58);
     }
   },
   sounds(audio, before, time) {
@@ -150,7 +150,7 @@ export const sundayRadio = scene({
     for (const [spoon, pyjamas, side, color] of [[one, front, -1, COATS.blue], [two, otherFront, 1, COATS.yellow]] as const) {
       const hand = side < 0 ? 1 : 0;
       const lifts = { out: 0.1, fore: 0.7 + smoothstep(0.2, 0.9, part) * 0.95 * (1 - smoothstep(4, 4.5, part)) };
-      const person: Person = { x: side * 0.76, z: 0.05 + sway(time, 3) * 0.004, size: 1.36, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
+      const person: Person = { x: side * 0.71, z: 0.05 + sway(time, 3) * 0.004, size: 1.36, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
       stage.person(person);
       stage.pin(pyjamas, person, [0, 0.4, 0.178]);
       stage.hold(spoon, person, hand, { lean: side * 0.35 }, [0, 0.03, 0.06]);

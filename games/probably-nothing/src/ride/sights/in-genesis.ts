@@ -9,6 +9,6 @@ export const genesis: SightList = {
     { hall: 3, side: 1, x: 2.05, turn: 0.22, load: twoPizzas },
     { hall: 5, side: -1, x: 2.05, turn: 0.25, load: friesEggs },
     { hall: 7, side: 1, x: 2.05, turn: 0.3, load: firstLine },
-    { hall: 27, side: 1, x: 2, turn: 0.12, load: noisyShed },
+    { hall: 27, side: 1, x: 2.08, turn: 0.12, load: noisyShed },
   ],
 };

@@ -226,6 +226,7 @@ export class Label {
 export function scrap(root: THREE.Object3D): void {
   root.traverse((node) => {
     if (node instanceof THREE.Mesh || node instanceof THREE.Line || node instanceof THREE.Points) node.geometry.dispose();
+    if (node instanceof THREE.SkinnedMesh) node.skeleton.dispose();
   });
 }
 /** The same, with every picture that was drawn for it. One that somebody else uses as well comes back by itself, too. */

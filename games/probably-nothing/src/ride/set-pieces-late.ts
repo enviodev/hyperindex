@@ -121,7 +121,7 @@ export class Bank extends Dials {
         const slot = hall.index * 2 + i;
         windows.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.12), 0, z, (-side * Math.PI) / 2));
         counters.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.12), 0, z, (-side * Math.PI) / 2));
-        notices.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.24), 1.75 + (slot % 3) * 0.05, z + ((slot % 5) - 2) * 0.12, (-side * Math.PI) / 2));
+        notices.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.19), 1.75 + (slot % 3) * 0.05, z + ((slot % 5) - 2) * 0.12, (-side * Math.PI) / 2));
       }
     }
     ride.scene.add(windows, counters, notices);

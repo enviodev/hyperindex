@@ -227,7 +227,12 @@ export function openProbe(game: unknown, services: Services): void {
   type Disposable = THREE.EventDispatcher<{ dispose: object }> & { uuid?: string };
   const ids = new WeakMap<object, string>();
   const idOf = (one: Disposable): string => one.uuid ?? ids.get(one) ?? (ids.set(one, THREE.MathUtils.generateUUID()), ids.get(one)!);
-  const describePicture = ({ image }: THREE.Texture): string => (image instanceof HTMLCanvasElement ? `drawn, ${image.width} x ${image.height}` : `loaded, ${(image as { src?: string } | null)?.src?.slice(-60) ?? ""}`);
+  const describePicture = (texture: THREE.Texture): string => {
+    const image = texture.image as { src?: string; width?: number; height?: number; depth?: number } | null;
+    const size = [image?.width, image?.height, image?.depth].filter((many) => many !== undefined).join(" x ");
+    const kind = image instanceof HTMLCanvasElement ? "drawn" : texture instanceof THREE.DepthTexture ? "depth" : texture.isRenderTargetTexture ? "drawn into" : ArrayBuffer.isView((image as { data?: unknown } | null)?.data) ? "worked out" : "loaded";
+    return [kind, size, texture.name, image?.src?.slice(-60)].filter(Boolean).join(", ");
+  };
   const keep = (held: Map<string, string>, one: Disposable, name: string) => {
     const id = idOf(one);
     const isNew = !held.has(id);

@@ -133,7 +133,7 @@ export class ExerciseBook {
   private readonly back = blank();
   private readonly textures: { shown: THREE.CanvasTexture; front: THREE.CanvasTexture; back: THREE.CanvasTexture };
   private readonly papers: THREE.MeshStandardMaterial[] = [];
-  private readonly page: THREE.Mesh;
+  readonly page: THREE.Mesh;
   private readonly leaves: THREE.Mesh[];
   private turning: { to: number; way: 1 | -1; done: number } | null = null;
   private readonly home = { position: new THREE.Vector3(), turn: new THREE.Quaternion() };

@@ -6,8 +6,6 @@ import { place } from "../world/assets.ts";
 import type { Wagon } from "../world/wagon.ts";
 import type { Grip, Hands, Socket } from "./hands.ts";
 
-/** Where she comes down: on the front rim, to the left of the television. */
-const EDGE = new THREE.Vector3(-0.34, 0.838, -1.06);
 const FALL = { seconds: 0.7, from: 1.7 };
 /** Nobody has to pick her up: this long after she was asked for, she hops onto her seat by herself. */
 const HOPS_AFTER = 15;
@@ -29,6 +27,9 @@ export class Duck {
   onSeated: (() => void) | null = null;
   private readonly parts: Parts;
   private readonly seat: Socket;
+  /** The place that the wagon has for her, and where that was at the last look. */
+  private readonly landing: THREE.Vector3;
+  private readonly landedAt = new THREE.Vector3();
   private readonly satAt = new THREE.Vector3();
   private readonly grip: Grip;
   private state: "away" | "landing" | "waiting" | "seated" = "away";
@@ -44,8 +45,8 @@ export class Duck {
     this.parts = parts;
     this.object = object;
     object.visible = false;
-    object.position.copy(EDGE);
     const { body, anchors } = parts.wagon;
+    this.landing = anchors.landing.position;
     body.add(object);
     this.seat = { id: "perch", on: body, at: anchors.perch.position, turn: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), FACING), accepts: ({ id }) => id === "duck" };
     this.grip = {
@@ -97,9 +98,10 @@ export class Duck {
     this.since += dt;
     if (this.state === "landing") {
       const left = Math.max(0, 1 - this.since / FALL.seconds);
-      object.position.copy(EDGE).y += FALL.from * (1 - (1 - left) ** 2);
+      object.position.copy(this.landing).y += FALL.from * (1 - (1 - left) ** 2);
       object.rotation.set(0, FACING + left * 5, left * 0.9);
       if (left > 0) return;
+      this.landedAt.copy(this.landing);
       this.state = "waiting";
       this.since = 0;
       grip.enabled = true;
@@ -111,8 +113,11 @@ export class Duck {
     }
     hands.breathing = [grip];
     if (hands.held === grip) return void (this.waited &&= 0);
-    // It is the edge, after all.
-    if (!hands.isHelping && object.parent === wagon.body && object.position.distanceTo(EDGE) < 0.01) object.rotation.set(Math.sin(this.since * 5.3) * 0.05, FACING, Math.sin(this.since * 4.1) * (0.1 + 0.25 * Math.exp(-this.since * 1.4)));
+    // She rocks as if that wasn't the end of it. On a phone that is turned round she comes along to the other place.
+    if (!hands.isHelping && object.parent === wagon.body && object.position.distanceTo(this.landedAt) < 0.01) {
+      object.position.copy(this.landedAt.copy(this.landing));
+      object.rotation.set(Math.sin(this.since * 5.3) * 0.05, FACING, Math.sin(this.since * 4.1) * (0.1 + 0.25 * Math.exp(-this.since * 1.4)));
+    }
     if (this.waited === null || (this.waited += dt) < HOPS_AFTER || hands.isHelping) return;
     hands.help({ do: "carry", grip, to: this.seat });
   }

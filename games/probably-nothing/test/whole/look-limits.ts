@@ -61,6 +61,13 @@ export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** 
   { what: "is in the wagon's way", thing: /./, halls: [`${MASK_STOP.ride} ${MASK_STOP.hall}`], why: "The board with the masks is across the line until somebody has chosen one, and swings out of the way." },
   { what: "floats", thing: /ride's sights/, halls: ["halt 1"], why: "It snows." },
   { what: "is in the wagon's way", thing: /ride's sights/, halls: ["halt 1"], why: "It snows." },
+  { what: "floats", thing: /ride's (sights|people)/, halls: ["merge 40"], why: "Bits of paper are thrown into the air, and two of them jump for joy." },
+  { what: "floats", thing: /^what the radio says/, halls: ["weekend 34"], why: "Three arcs over a radio, as one draws a sound." },
+  { what: "floats", thing: /^cloud$/, why: "A cloud of paper." },
+  { what: "floats", thing: /^jar/, halls: ["dao 8"], why: "The rim and the coins of a jar of glass, and glass counts as nothing here." },
+  { what: "is through the wall", thing: /^long arm/, why: "Somebody unseen behind the wall reaches in: see src/ride/sights/long-arm.ts." },
+  { what: "is through the wall", thing: /ride's sights/, halls: ["genesis 3"], why: "The pizzas, and what is paid for them, go in and out by the arm that reaches through the wall." },
+  { what: "is in the wagon's way", thing: /concrete_cat_statue/, why: "Cats sit on the line until they are looked at, and then they trot off." },
   { what: "floats", thing: /^date card$|YOUR MONEY IS ON ITS WAY/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side. The notice of the shop hangs like it." },
 ];
 

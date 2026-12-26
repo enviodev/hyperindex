@@ -134,6 +134,7 @@ test("nobody makes any part of the giant larger or smaller", async () => {
       ],
       "doorman": [
         "rightHand 1.000,1.000,1.000",
+        "figure 1.000,1.000,1.000",
       ],
       "robot": [
         "rightHand 1.000,1.000,1.000",

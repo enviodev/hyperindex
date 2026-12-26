@@ -52,9 +52,9 @@ export const heldBreath = scene({
     const standing = { size: 1.12, stretch: held * 0.07 };
     const up = 2.55 + held * 0.12;
     const three: Person[] = [
-      { ...standing, x: -0.74, z: 0.3, turn: 0.9, looks: 0.55 - glance * 1.3, color: COATS.blue, arms: [{ out: 0.15 }, { fore: up, out: 0.15 }] },
+      { ...standing, x: -0.64, z: 0.3, turn: 0.9, looks: 0.55 - glance * 1.3, color: COATS.blue, arms: [{ out: 0.15 }, { fore: up, out: 0.15 }] },
       { ...standing, x: 0, z: -0.12, turn: 0.2, looks: 0.15 - glance * 0.3, color: COATS.mint, arms: [{ fore: up + 0.25, out: 0.75 }, { out: 0.15 }] },
-      { ...standing, x: 0.76, z: 0.28, turn: -0.9, looks: -0.55 + glance * 1.3, color: COATS.navy, arms: [{ fore: up, out: 0.15 }, { out: 0.15 }] },
+      { ...standing, x: 0.68, z: 0.28, turn: -0.9, looks: -0.55 + glance * 1.3, color: COATS.navy, arms: [{ fore: up, out: 0.15 }, { out: 0.15 }] },
     ];
     for (const [i, person] of three.entries()) stage.person(person, i === 1 ? "builder" : undefined);
     stage.hold(left, three[0]!, 1, { lean: tremble * 4 }, [0, 0.1 + tremble, 0]);
@@ -86,19 +86,19 @@ export const theyCheer = scene({
   pose: (stage, { pandas, hat, machine, papers }, time) => {
     const { side } = stage;
     lay(pandas, [side * 0.3, 0, -0.75]);
-    lay(machine, [-side * 0.68, 0, 0.42], { turn: side * 0.3 });
-    lay(hat, [-side * 0.68, 0.6, 0.42], { turn: side * 0.5 });
-    for (const [i, x] of [side * 0.06, side * 0.78].entries()) {
+    lay(machine, [-side * 0.58, 0, 0.42], { turn: side * 0.3 });
+    lay(hat, [-side * 0.58, 0.6, 0.42], { turn: side * 0.5 });
+    for (const [i, x] of [side * 0.08, side * 0.72].entries()) {
       const hop = Math.abs(Math.sin((time / CHEERS_EVERY + i * 0.4) * Math.PI));
       stage.person({ x, z: 0.2 - i * 0.1, y: hop * 0.2, size: 1.05, turn: i ? -0.5 : 0.35, stretch: hop * 0.08, arms: [{ out: 2.5 + hop * 0.3 }, { out: 2.5 + hop * 0.3 }], color: i ? COATS.navy : COATS.mint }, i ? undefined : "builder");
     }
     const apart = Math.abs(Math.sin((time / CLAPS_EVERY) * Math.PI));
-    stage.person({ x: -side * 0.7, z: -0.22, size: 1.45, turn: side * 0.15, looks: side * 0.1, nods: 0.12, arms: [{ fore: 1.35, out: -0.5 + apart * 0.6 }, { fore: 1.35, out: -0.5 + apart * 0.6 }], color: COATS.yellow });
+    stage.person({ x: -side * 0.58, z: -0.22, size: 1.45, turn: side * 0.15, looks: side * 0.1, nods: 0.12, arms: [{ fore: 1.35, out: -0.5 + apart * 0.6 }, { fore: 1.35, out: -0.5 + apart * 0.6 }], color: COATS.yellow });
     const at = new THREE.Matrix4();
     for (let i = 0; i < PAPERS.count; i++) {
       const part = (time / PAPERS.falls + i * 0.618) % 1;
       const across = ((i * 0.377) % 1) * 2 - 1;
-      papers.setMatrixAt(i, at.compose(new THREE.Vector3(side * 0.3 + across * 0.95 + Math.sin(part * 9 + i) * 0.06, 2.7 - part * 2.6, -0.4 + ((i * 0.713) % 1) * 1.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(part * 14 + i, i, part * 9)), new THREE.Vector3(1, 1, 1).multiplyScalar(clamp((1 - part) * 8, 0.01, 1.3))));
+      papers.setMatrixAt(i, at.compose(new THREE.Vector3(side * 0.15 + across * 0.75 + Math.sin(part * 9 + i) * 0.06, 2.7 - part * 2.6, -0.4 + ((i * 0.713) % 1) * 1.1), new THREE.Quaternion().setFromEuler(new THREE.Euler(part * 14 + i, i, part * 9)), new THREE.Vector3(1, 1, 1).multiplyScalar(clamp((1 - part) * 8, 0.01, 1.3))));
     }
     papers.instanceMatrix.needsUpdate = true;
   },

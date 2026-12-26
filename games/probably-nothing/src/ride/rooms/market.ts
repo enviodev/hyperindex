@@ -5,7 +5,7 @@ import { posed } from "../../life/bodies.ts";
 import { crowdOf } from "../../play/machines/sum-checkers.ts";
 import type { Crowd } from "../../world/assets.ts";
 import { Cards } from "../../world/cards.ts";
-import { PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { PAINT, plain, put, scrap, turned, Workbench } from "../../world/workshop.ts";
 import { colors, keepColors, People, type Person } from "./people.ts";
 import type { RoomHost } from "./room.ts";
 
@@ -198,7 +198,10 @@ export class Market {
     this.group.removeFromParent();
     this.people.dispose();
     this.papers.dispose();
-    for (const crowd of Object.values(this.things)) crowd.dispose();
+    for (const crowd of Object.values(this.things)) {
+      crowd.dispose();
+      scrap(crowd.group);
+    }
   }
 }
 

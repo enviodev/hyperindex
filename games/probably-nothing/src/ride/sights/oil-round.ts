@@ -27,7 +27,7 @@ export const oilRound = scene({
     const pours = smoothstep(0.4, 0.9, part) * (1 - smoothstep(1.8, 2.1, part));
     const gulps = smoothstep(1.5, 1.8, part) * (1 - smoothstep(3, 3.5, part));
     lay(front, [side > 0 ? 0 : -1, 0, -1.15]);
-    shine(window, 1.1 - gulps * 1.02 + Math.sin(time * 37) * 0.05 * gulps);
+    shine(window, 1.1 - gulps * 1.02);
     const shakes = Math.sin(time * 41) * (0.006 + gulps * 0.014);
     lay(body, [-side * 0.52 + shakes, 0, 0], { turn: side * 0.15, lean: shakes }, 1 + gulps * 0.03);
     fan.rotation.z = -time * 7;

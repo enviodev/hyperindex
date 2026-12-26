@@ -565,7 +565,7 @@ export class Cabin implements Place {
     book.onTurn = (id) => id && this.onPage?.(id);
     if (!state.sentFor) this.hands.add({ id: "book", verb: "press", on: scene, object: book.group, radius: 0.15, get enabled() { return !isReadingList(); }, onPress: () => this.openBook() });
     set(book.rubber, -0.13, DESK, -0.6, 0.6);
-    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, get enabled() { return !isReadingList(); }, mass: 0.1, sockets: [], onDrop: () => {} });
+    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, get enabled() { return !isReadingList(); }, mass: 0.1, sockets: [], rubsOn: book.page, onDrop: () => {} });
     furniture.torch.rotation.order = "YXZ";
     // End on, so that it isn't in front of the tin.
     set(furniture.torch, -0.88, DESK, -0.6, 0.28);

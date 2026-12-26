@@ -11,6 +11,8 @@ const POURS = { every: 4.4, from: 0.5, to: 2.8 };
 /** On a coin that hangs from a string: the coin is behind, and what it is called after is in front. */
 function onAString(name: string, long: number, draw: (add: (geometry: THREE.BufferGeometry, color: string) => void) => void): Promise<THREE.Group> {
   const bench = new Workbench(`${name} on a string`).add("gloss", put(turned(0.012, 0.012, long, 8, 0.003), 0, -long / 2, 0), "#5fa364");
+  // From the pole, which is further back.
+  bench.add("gloss", put(turned(0.012, 0.012, 0.22, 8, 0.003), 0, 0, -0.1, { tilt: Math.PI / 2 }), "#5fa364");
   for (const side of [-1, 1]) bench.add("gloss", ball(0.05, side * 0.05, -long + 0.02, 0.02, [1.3, 0.5, 0.6], 8), "#7cc46e");
   bench.add("gloss", put(turned(0.2, 0.2, 0.05, 28, 0.016), 0, -long - 0.2, 0, { tilt: Math.PI / 2 }), "#ffc83d");
   draw((geometry, color) => void bench.add("gloss", geometry.translate(0, -long - 0.2, 0.06), color));
@@ -60,10 +62,10 @@ export const plantsMoney = scene({
     lay(small, [0.55, 0.3, 0.1], { lean: 0.35, turn: 0.4 }, 0.42);
     const part = time % POURS.every;
     const pours = smoothstep(POURS.from, POURS.from + 0.4, part) * (1 - smoothstep(POURS.to, POURS.to + 0.4, part));
-    const gardener: Person = { x: -0.62, z: 0.62, size: 1.25, turn: 1.1, tilt: pours * 0.08, looks: 0.25, nods: 0.05 + sway(time, 2) * 0.03, arms: [{ out: 0, fore: 0.9 + pours * 0.25 }, { out: 0, fore: 0.9 + pours * 0.25 }], color: COATS.blue };
+    const gardener: Person = { x: -0.46, z: 0.62, size: 1.25, turn: 1.1, tilt: pours * 0.08, looks: 0.25, nods: 0.05 + sway(time, 2) * 0.03, arms: [{ out: 0, fore: 0.9 + pours * 0.25 }, { out: 0, fore: 0.9 + pours * 0.25 }], color: COATS.blue };
     stage.person(gardener, "gardener");
-    lay(pail, [-0.22, 0.62 + pours * 0.08, 0.5], { turn: 0.25, lean: -pours * 0.65 });
+    lay(pail, [-0.06, 0.62 + pours * 0.08, 0.5], { turn: 0.25, lean: -pours * 0.65 });
     drops.visible = pours > 0.9;
-    lay(drops, [0.14, 0.52 - ((time * 1.6) % 0.09), 0.4]);
+    lay(drops, [0.3, 0.52 - ((time * 1.6) % 0.09), 0.4]);
   },
 });

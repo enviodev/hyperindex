@@ -96,7 +96,7 @@ export const noisyShed = scene({
     const small = 0.76;
     for (const part of [front, pane]) lay(part, [home, 0, -0.45], {}, small);
     lay(leaf, [home + (HOUSE.door.x - HOUSE.door.wide / 2) * small, 0.06 * small, -0.45 + 0.35 * small], {}, small);
-    shine(pane, 1.25 - tries * 1.15 - tries * Math.abs(Math.sin(time * 17)) * 0.1);
+    shine(pane, 1.25 - tries * 1.2);
     pane.material.color.set("#ffd98a").multiplyScalar(1 - tries * 0.6);
     lay(walls, [away, 0, 0.1], {}, 0.8);
     lay(line, [0, 0, 0]);

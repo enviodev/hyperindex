@@ -35,7 +35,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright-core install --with-deps chromium
       # Never tried again when it fails: the game's clock is the test's, so a second go would say the same.
-      - run: pnpm test:whole story-quick itself published
+      - run: pnpm test:whole story-quick story-fingers itself published
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -33,13 +33,13 @@ export const doorToLand = scene({
     shine(day, 0.75);
     lay(sign, [0, 2.12, z + 0.1]);
     const opens = smoothstep(0.2, 0.55, time) * (1 + Math.sin(time * 9) * 0.04);
-    lay(left, [-0.7, 0, z + 0.05], { turn: -opens * 1.95 });
-    lay(right, [0.7, 0, z + 0.05], { turn: opens * 1.95 });
+    lay(left, [-0.7, 0, z + 0.05], { turn: -opens * 1.45 });
+    lay(right, [0.7, 0, z + 0.05], { turn: opens * 1.45 });
     const beat = (time / PUSHES.every) * Math.PI * 2;
     // Nobody gets further than the others.
-    for (const [bag, x, color, phase] of [[first, -0.42, COATS.red, 0], [second, 0.02, COATS.yellow, 2.1], [third, 0.46, COATS.blue, 4.2]] as const) {
+    for (const [bag, x, color, phase] of [[first, -0.2, COATS.red, 0], [second, 0.14, COATS.yellow, 2.1], [third, 0.46, COATS.blue, 4.2]] as const) {
       const push = Math.sin(beat + phase);
-      const pusher: Person = { x: x + Math.sin(beat * 0.5 + phase) * 0.05, y: Math.max(0, push) * 0.07, z: 0.12 + (x === 0.02 ? 0.24 : 0) - push * 0.13, size: 1.12, turn: Math.PI + Math.sin(beat + phase) * 0.18, tilt: 0.24 + push * 0.08, lean: Math.sin(beat * 0.5 + phase) * 0.14, looks: phase === 0 ? 0.9 * clamp(push, 0, 1) : phase > 4 ? -0.9 * clamp(push, 0, 1) : 0, arms: [{ out: 0.7, fore: 1.6 }, { out: 0.25, fore: 2.75 }], color };
+      const pusher: Person = { x: x + Math.sin(beat * 0.5 + phase) * 0.05, y: Math.max(0, push) * 0.07, z: 0.12 + (x === 0.14 ? 0.24 : 0) - push * 0.13, size: 1.12, turn: Math.PI + Math.sin(beat + phase) * 0.18, tilt: 0.24 + push * 0.08, lean: Math.sin(beat * 0.5 + phase) * 0.14, looks: phase === 0 ? 0.9 * clamp(push, 0, 1) : phase > 4 ? -0.9 * clamp(push, 0, 1) : 0, arms: [{ out: 0.7, fore: 1.6 }, { out: 0.25, fore: 2.75 }], color };
       stage.person(pusher);
       // Over the heads, square, and like nobody's coat: round and lower it is a head with curls.
       stage.hold(bag, pusher, 1, { lean: push * 0.2 }, [0, 0.3, 0]);

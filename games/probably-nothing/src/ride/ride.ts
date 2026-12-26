@@ -45,6 +45,7 @@ import { FONTS } from "../engine/text.ts";
 import { yearOf } from "../world/year.ts";
 import { mayTakeAll } from "../world/tag-label.ts";
 import { bayZ, COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
+import { scrapWithPictures } from "../world/workshop.ts";
 import type { Ending } from "./endings.ts";
 import { loadEnding } from "./endings.ts";
 import type { SetPiece } from "./set-piece.ts";
@@ -1068,13 +1069,8 @@ const thingsIn = (count: number): string => (count === 0 ? "an empty box" : coun
 
 /** Frees what was made for one ride only, and its materials. What they share with others comes back by itself when it is next drawn. */
 function scrapWithMaterials(root: THREE.Object3D): void {
+  scrapWithPictures(root);
   root.traverse((node) => {
-    if (node instanceof THREE.Light) node.dispose();
-    if (!(node instanceof THREE.Mesh)) return;
-    node.geometry.dispose();
-    for (const material of [node.material].flat() as THREE.MeshStandardMaterial[]) {
-      for (const picture of [material.map, material.emissiveMap]) if (picture instanceof THREE.CanvasTexture) picture.dispose();
-      material.dispose();
-    }
+    if (node instanceof THREE.Mesh || node instanceof THREE.Points || node instanceof THREE.Line) for (const material of [node.material].flat() as THREE.Material[]) material.dispose();
   });
 }

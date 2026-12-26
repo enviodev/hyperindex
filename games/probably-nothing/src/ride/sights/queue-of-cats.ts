@@ -65,7 +65,7 @@ export const secondWindow = scene({
   },
   pose(stage, { post, wall, body, head, bag }, time) {
     lay(post, [0.3, 0, -0.35], { turn: 0 });
-    lay(wall, [-0.95, 0, -1.7], { turn: 0.15 });
+    lay(wall, [-0.72, 0, -1.7], { turn: 0.15 });
     const strokes = Math.sin(time * 2.2);
     const breath = sway(time, 3);
     lay(body, [0.5, HATCH.hole.bottom + 0.01, 0.02], { turn: -0.5 }, CAT * 0.92);
