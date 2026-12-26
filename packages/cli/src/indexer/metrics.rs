@@ -769,13 +769,13 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
     );
     b.single(
         "envio_preload_seconds",
-        "Cumulative time batches spent on events started before their turn, because their handler waits for storage or effects: starting them and waiting for them.",
+        "Cumulative time batches had nothing to do but wait for storage or effects.",
         "counter",
         host.preload_seconds,
     );
     b.single(
         "envio_processing_seconds",
-        "Cumulative time batches spent running event handlers in event order.",
+        "Cumulative time batches spent on running event handlers, those started before their event's turn included, and on what the handlers changed.",
         "counter",
         host.processing_seconds,
     );
