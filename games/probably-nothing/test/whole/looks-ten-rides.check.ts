@@ -49,7 +49,7 @@ check("ten rides leave nothing behind", (game) =>
   goAndCount(game, "ride", async (player) => {
     await player.leaveRoom();
     await game.step(1);
-    await game.drag("brake");
+    await game.press("television");
     await player.pressDrawn(/to the room/i);
   }), { ...SMALL, hands: ["mouse"] });
 

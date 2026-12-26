@@ -76,7 +76,7 @@ test("toys lie beside the track, never in a claimed hall, and no toy is wanted t
   expect({ halls: new Set(spots.map(({ hall }) => hall)).size > 30, claimed: spots.filter(({ hall }) => hall >= 10 && hall <= 12), offTrack: spots.every(({ x }) => Math.abs(x) > 0.9), farApart }).toEqual({ halls: true, claimed: [], offTrack: true, farApart: true });
 });
 
-test("on an upright phone the lever, the brake and the whistle are in the picture at a stop, wherever the finger is", () => {
+test("on an upright phone GO, STOP, BACK and the whistle are in the picture at a stop, wherever the finger is", () => {
   const eye = new THREE.PerspectiveCamera(78, 390 / 844, 0.03, 900);
   eye.position.set(0, 1.72, 0.55);
   const furthest = [-1, 0, 1].flatMap((aim) => {

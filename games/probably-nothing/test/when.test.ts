@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { OTHER_DAYS, drawOtherDays } from "../src/ride/when.ts";
-import { type RideId, RIDES } from "../src/together/lamp-list.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
 import { HallPlan } from "../src/world/hall-plan.ts";
 import { glyphIndex } from "../src/world/prints.ts";
 import { LOOKS } from "../src/ride/ride.ts";
 import { STYLES } from "../src/world/looks.ts";
 import { startsAnotherYear, yearOf } from "../src/world/year.ts";
-import { PRETEND_YEAR, YearCounter } from "../src/ride/year-counter.ts";
+import { YearCounter } from "../src/ride/year-counter.ts";
 
 const levelOf = (ride: RideId): LevelData => {
   const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
@@ -65,7 +65,7 @@ test("nothing real stands in a hall that is only drawn", () => {
 
 test("the year on the screen runs to the next one, ticks on the way, lands once, and stands still for whoever wants that", () => {
   const run = (isStill: boolean) => {
-    const counter = new YearCounter(PRETEND_YEAR, isStill);
+    const counter = new YearCounter(2026, isStill);
     counter.runTo(2016, 2);
     const years = [counter.year];
     const heard: string[] = [];
@@ -77,7 +77,7 @@ test("the year on the screen runs to the next one, ticks on the way, lands once,
     return { from: years[0], to: years.at(-1), fallsOnly: years.every((year, i) => i === 0 || year <= years[i - 1]!), ticks: heard.filter((sound) => sound === "tick").length > 5, lands: heard.filter((sound) => sound === "lands").length };
   };
   expect([run(false), run(true)]).toEqual([
-    { from: 2140, to: 2016, fallsOnly: true, ticks: true, lands: 1 },
+    { from: 2026, to: 2016, fallsOnly: true, ticks: true, lands: 1 },
     { from: 2016, to: 2016, fallsOnly: true, ticks: false, lands: 0 },
   ]);
 });

@@ -7,7 +7,7 @@ import { ODD_LINES } from "../src/story/odd-lines.ts";
 import type { Tunnel } from "../src/world/tunnel.ts";
 import type { Wagon } from "../src/world/wagon.ts";
 import { drawOtherDays } from "../src/ride/when.ts";
-import { type RideId, RIDES } from "../src/together/lamp-list.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
 
 /** As many of a hall's tags as are on show wherever there is the least room for them. */
 const ALWAYS_SHOWN = 3;

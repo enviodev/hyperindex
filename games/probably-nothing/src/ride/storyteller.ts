@@ -20,8 +20,8 @@ export interface Around {
   untouchedFor: number;
   /** Where the player points, -1 to 1 on both axes. */
   looksTo: { x: number; y: number };
-  /** The brake is on. */
-  isBraked: boolean;
+  /** The settings are open. */
+  isPaused: boolean;
   /** Where people lost what they had: no jokes, and so no faces. */
   isQuiet: boolean;
   isCloser: boolean;
@@ -79,7 +79,7 @@ export class Storyteller {
     const move = this.moveNow(around, isSpeaking);
     return { move, glance: isGlancing ? this.at : null, shows: move === "explains" ? this.at : null, isCloser: around.isCloser, isSpeaking };
   }
-  private moveNow({ isRocked, isFrightening, isQuiet, sees, isGoodbye, untouchedFor, isBraked }: Around, isSpeaking: boolean): Move {
+  private moveNow({ isRocked, isFrightening, isQuiet, sees, isGoodbye, untouchedFor, isPaused }: Around, isSpeaking: boolean): Move {
     if (isFrightening) return "covers";
     if (isRocked) return "balances";
     if (isGoodbye) return isSpeaking ? "looksUp" : "sleeps";
@@ -87,6 +87,6 @@ export class Storyteller {
     if (isSpeaking) return sees && this.lineFor < SECONDS.explains ? "explains" : "listens";
     if (!isQuiet && this.quietFor < SECONDS.deadpan) return "deadpan";
     if (!isQuiet && this.pokedFor < SECONDS.shrugs) return "shrugs";
-    return isBraked || Math.min(untouchedFor, this.leftAloneFor) > SECONDS.sleepsAfter ? "sleeps" : "listens";
+    return isPaused || Math.min(untouchedFor, this.leftAloneFor) > SECONDS.sleepsAfter ? "sleeps" : "listens";
   }
 }

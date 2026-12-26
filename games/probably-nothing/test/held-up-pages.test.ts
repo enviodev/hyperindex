@@ -38,7 +38,7 @@ function television(events: Partial<ConsoleEvents>) {
 test("the television in the room starts the game, has the settings, and begins again only after asking", () => {
   const { tv, done, data, at } = television({ startAgain: () => done.push("from the start") });
   const spots = new Set<string>();
-  // Everywhere on the first page, as somebody would who tries it all.
+  // Everywhere on the first page, as somebody would who tries it all. What is kept is whether there is sound.
   for (let y = 0.02; y < 1; y += 0.04) {
     for (let x = 0.02; x < 1; x += 0.04) {
       vi.stubGlobal("window", { open: (link: string) => spots.add(link) });
@@ -47,6 +47,7 @@ test("the television in the room starts the game, has the settings, and begins a
       if (at(x, y) && (done[0] || tv.page !== "menu")) spots.add(done[0] ?? tv.page);
     }
   }
+  data.isSilent = false;
   tv.open("settings", "menu");
   done.length = 0;
   // The row of the music, at its left end: off.
@@ -54,7 +55,7 @@ test("the television in the room starts the game, has the settings, and begins a
   const kept = [...done];
   tv.back();
   expect({ spots: [...spots].sort(), music: data.music, kept, page: tv.page }).toEqual({
-    spots: ["away", "https://envio.dev", "settings", "startAgain"], music: 0, kept: ["kept", "0 0.8 0.9"], page: "menu",
+    spots: ["away", "https://envio.dev", "kept", "settings", "startAgain"], music: 0, kept: ["kept", "0 0.8 0.9"], page: "menu",
   });
 });
 

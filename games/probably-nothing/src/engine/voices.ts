@@ -9,7 +9,7 @@ type Index = Record<string, Record<string, Cue>>;
 /** Milliseconds until a line is only shown. */
 const WAITS_FOR_VOICE = 1500;
 
-/** Finds and plays the recording of a line. A line without one still gets the time it takes to read. */
+/** Finds and plays the recording of a line. */
 export class Voices {
   private readonly audio: GameAudio;
   private index: Promise<Index | null> | null = null;
@@ -42,10 +42,10 @@ export class Voices {
     for (const name of names) void this.reel(name);
   }
 
-  /** Starts a line. Resolves once it is playing, or once its voice has kept everybody waiting, with how long it lasts. */
+  /** Starts a line. Resolves once it is playing, or once its voice has kept everybody waiting, with how long it lasts: no time at all without a recording. */
   async say([who, text]: Line, pan: number): Promise<{ seconds: number; stop: () => void }> {
     const found = await Promise.race([this.find(voiceKey(who, text)), new Promise<null>((done) => setTimeout(done, WAITS_FOR_VOICE, null))]);
-    if (!found) return { seconds: 1 + text.length * 0.055, stop: () => {} };
+    if (!found) return { seconds: 0, stop: () => {} };
     const { reel, cue: [start, seconds] } = found;
     return { seconds, stop: this.audio.speak(reel, start, seconds, CAST[who].device, pan) };
   }

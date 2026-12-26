@@ -9,7 +9,6 @@ const LEFT = ["#e2604e", "#46538f", "#ffc62e", "#5fa364", "#f0909c", "#6fb4ee"] 
 /** A narrow door. Those who were in a hurry left their coats and their shoes. One waits, with a bag packed. */
 export const oneSmallDoor = scene({
   still: 1,
-  pace: 0.4,
   make: async () => {
     const wall = new Workbench("wall with a small door").add("felt", put(board(2, 2.1, 0.1, 0.04), 0.04, 1.05, 0), "#93a9c9").add("gloss", put(board(2.04, 0.12, 0.14, 0.03), 0.04, 0.06, 0), "#fff6e8");
     // Ajar, and what is behind it is lighter than in here.

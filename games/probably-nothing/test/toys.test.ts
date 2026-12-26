@@ -13,7 +13,7 @@ import { STREET } from "../src/ride/street.ts";
 import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
 import { RIDE_NOTES } from "../src/story/notes.ts";
 import { ENVELOPES, MORNING, STORY } from "../src/story/script.ts";
-import { RIDES, type RideId } from "../src/together/lamp-list.ts";
+import { RIDES, type RideId } from "../src/together/rides.ts";
 import { MASKS } from "../src/toys/masks.ts";
 import { OFFICIAL } from "../src/toys/official.ts";
 import { postOnX } from "../src/toys/post.ts";

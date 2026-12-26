@@ -18,7 +18,7 @@ const IN_SIGHT = 45;
 const BEHIND = 4;
 /** Metres ahead from which the wagon goes a little slower, so that a finger gets there. */
 const SLOWS_WITHIN = 11;
-const PACE = 0.6;
+const PACE = 0.35;
 const LONG_AGO = 1000;
 
 const ball = (radius: number, x: number, y: number, z: number, [wide, high, deep] = [1, 1, 1]) => put(plain(new THREE.SphereGeometry(radius, 20, 14).scale(wide!, high!, deep!), 0.2), x, y, z);

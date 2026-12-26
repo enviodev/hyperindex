@@ -9,7 +9,7 @@ const ID = "head-jack";
 
 /** One round of a crank, for somebody who reads everything once. */
 class Crank extends TrayJob<JackInTheBox> {
-  /** The Rate Limiter has something to say as it rolls in. */
+  /** The clerk has something to say as it rolls in. */
   readonly opening = [HALL];
   readonly steps: Step[] = [
     { id: "crank", tick: "1", isDone: () => this.machine.isWound, act: () => this.machine.next ?? { do: "wait" } },

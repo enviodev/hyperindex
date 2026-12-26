@@ -99,7 +99,6 @@ class Whistle implements Job {
   ];
   private ride!: Ride;
   private whistle!: Grip;
-  private brake!: Grip;
   private chair!: THREE.Group;
   private actors: readonly (readonly Actor[])[] = [];
   private shed!: LatchShed;
@@ -113,7 +112,6 @@ class Whistle implements Job {
   async load(ride: Ride): Promise<void> {
     this.ride = ride;
     this.whistle = ride.hands.find("whistle")!;
-    this.brake = ride.hands.find("brake")!;
     ride.onWhistle = () => this.call();
     this.actors = HELPERS.map((helpers) => helpers.map(({ kind }) => {
       const actor = ride.life.cast(kind, ["lamp"]);
@@ -190,8 +188,6 @@ class Whistle implements Job {
     }
     if (this.isHere && this.calls < CALLS && this.since[0]! > LOOKS_FOR[0]) this.shed.open();
     this.shed.update(dt);
-    // In an upright picture it stands right beside the whistle, and there is nothing to stop.
-    this.brake.enabled = !this.isHere;
     this.lights.update(dt, ride.camera);
     this.shine(dt);
   }

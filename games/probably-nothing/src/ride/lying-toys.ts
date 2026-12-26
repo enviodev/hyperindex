@@ -15,7 +15,7 @@ const BEHIND = 4;
 /** Metres ahead at which it can be taken, and from which the wagon goes a little slower. */
 const REACH = { most: 9, least: 0.4 };
 const SLOWS_WITHIN = 8;
-const PACE = 0.6;
+const PACE = 0.35;
 /** Beside the track, where a claimed hall has nothing else. On the left a phone sees it for longest. */
 const X = -1.7;
 /** A toy of twenty centimetres is only a dot from the wagon, and what stands on the desk hides whatever is low. */
@@ -55,7 +55,7 @@ export function lyingHall(look: string): number | null {
   return at && "hall" in at ? at.hall : null;
 }
 
-/** The toy that somebody forgot beside the line. Nobody speaks about it. One press takes it, and the wagon stops for as long as it is in the hand. */
+/** The toy that somebody forgot beside the line. Nobody speaks about it. One press takes it, and the wagon stops. */
 export class LyingToy {
   private readonly ride: Ride;
   private readonly toy: Toy;
@@ -103,11 +103,9 @@ export class LyingToy {
   private take(): void {
     if (this.play || this.isTaken) return;
     const { ride, toy, model } = this;
-    ride.fast = false;
-    ride.brakes.set("toy", 0);
+    ride.stop();
     ride.hands.letGo();
     ride.hands.lookAway();
-    ride.services.audio.brake();
     this.play = new PlayWith({ holding: holdingIn(ride.services, { scene: ride.scene, eyes: ride.camera, wordsFrom: "above" }), toy, model, home: () => this.spot.matrix, canBeKept: true });
   }
   private letGo(): void {
@@ -116,7 +114,6 @@ export class LyingToy {
     this.play = null;
     this.isTaken = play.isKept;
     play.dispose();
-    ride.brakes.delete("toy");
     ride.services.input.releaseAll();
     layDown(this.model.group, this.spot);
     if (!this.isTaken) return;
@@ -139,8 +136,6 @@ export class LyingToy {
     grip.enabled = spot.visible && ahead < REACH.most && ahead > REACH.least;
     if (spot.visible && !ride.fast && ahead > 0 && ahead < SLOWS_WITHIN) ride.brakes.set("near a toy", PACE);
     else ride.brakes.delete("near a toy");
-    // Further than an arm: the wagon stops for it all the same.
-    if (ride.hands.claimed === grip) this.take();
   }
   /** For whoever goes somewhere else with it in the hand: it is back where it lay. */
   drop(): void {

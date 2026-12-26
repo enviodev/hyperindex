@@ -438,5 +438,3 @@ export const shadeAt = (moment: number, from: number, until = Infinity): number 
   const ease = (t: number) => { const share = Math.min(1, Math.max(0, t)); return share * share * (3 - 2 * share); };
   return Math.min(ease((moment - from) / SHADE.comes), 1 - ease((moment - until) / SHADE.goes));
 };
-/** Seconds from one of its steps to the next. Something 26 times as large takes five times as long. */
-export const STEP_SECONDS = 2.8;

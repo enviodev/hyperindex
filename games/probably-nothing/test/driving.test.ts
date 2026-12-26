@@ -1,64 +1,137 @@
 import * as THREE from "three";
 import { afterEach, expect, test } from "vitest";
-import { drive, type Driving, type Orders } from "../src/ride/driving.ts";
+import { CRUISE, drive, Driver, type Driving, lastStop, nextStop, type Orders } from "../src/ride/driving.ts";
 import { LINES } from "../src/ride/lines.ts";
 import { line } from "../src/world/line.ts";
 
 afterEach(() => line.off());
 
 const STEP = 1 / 30;
-const ORDERS: Orders = { stopAt: -500, braked: false, isLingering: false, tellsOf: null, brakes: [] };
+const ORDERS: Orders = { goesTo: -500, isFast: false, isLingering: false, tellsOf: null, brakes: [] };
 /** Drives until `seconds` are over, and gives every step. */
 function journey(from: Driving, orders: Partial<Orders>, seconds: number): Driving[] {
   const steps = [from];
   while (steps.length <= seconds / STEP) steps.push(drive(steps.at(-1)!, { ...ORDERS, ...orders }, STEP));
   return steps;
 }
+const round = (value: number) => Math.round(value * 100) / 100;
 
-test("the fast gear slows down for bends, so that nobody turns more than 22 degrees a second", () => {
+test("the wagon slows down for bends, so that nobody turns more than 22 degrees a second", () => {
   const ill = Object.entries(LINES).flatMap(([chapter, stretches]) => {
     line.lay(stretches);
-    return journey({ z: 0, speed: 0, fast: true }, {}, 60).flatMap(({ z }, i, steps) => {
+    return [false, true].flatMap((isFast) => journey({ z: 0, speed: 0 }, { goesTo: -560, isFast }, 120).flatMap(({ z }, i, steps) => {
       const next = steps[i + 1];
       if (!next) return [];
       const turned = THREE.MathUtils.radToDeg(line.at(z).turn.angleTo(line.at(next.z).turn)) / STEP;
       return turned > 22 ? [`${chapter} at ${-z.toFixed(0)} m: ${turned.toFixed(1)} degrees a second`] : [];
-    });
+    }));
   });
   expect(ill).toEqual([]);
 });
 
-test("the cart rolls up to a stop in either gear, gently, and stands exactly there", () => {
-  const arrivals = [false, true].map((fast) => {
-    const steps = journey({ z: -60, speed: fast ? 13 : 6.4, fast }, { stopAt: -130 }, 30);
-    const { z, speed } = steps.at(-1)!;
-    const touch = steps.findIndex((step) => step.z === -130);
-    return { z, speed, isGentle: steps[touch - 1]!.speed < 1.5, isFastAtTheEnd: steps[touch - 1]!.fast };
+test("it sets off softly, pulls up by itself exactly where it is sent, on or back, and no change of speed is a jolt", () => {
+  const sent = (from: number, goesTo: number, isFast = false) => {
+    const steps = journey({ z: from, speed: 0 }, { goesTo, isFast }, 60);
+    const changes = steps.slice(1).map(({ speed }, i) => Math.abs(speed - steps[i]!.speed) / STEP);
+    // The last centimetres are rolled out, and end in a stand.
+    return { ends: steps.at(-1), isSoft: Math.max(...changes.slice(0, -1).filter((_, i) => steps[i + 1]!.speed !== 0)) < (isFast ? 3.3 : 1.3), quickest: round(Math.max(...steps.map(({ speed }) => Math.abs(speed)))) };
+  };
+  expect({ near: sent(0, -26), farOn: sent(0, -200), inAHurry: sent(0, -100, true), back: sent(-26, 0) }).toEqual({
+    near: { ends: { z: -26, speed: 0 }, isSoft: true, quickest: CRUISE },
+    farOn: { ends: { z: -200, speed: 0 }, isSoft: true, quickest: 7 },
+    inAHurry: { ends: { z: -100, speed: 0 }, isSoft: true, quickest: 10 },
+    back: { ends: { z: 0, speed: 0 }, isSoft: true, quickest: CRUISE },
   });
-  expect(arrivals).toEqual([
-    { z: -130, speed: 0, isGentle: true, isFastAtTheEnd: false },
-    { z: -130, speed: 0, isGentle: true, isFastAtTheEnd: false },
-  ]);
+});
+
+test("STOP stands within a metre and a half, and it stays there", () => {
+  const steps = journey({ z: -50, speed: CRUISE }, { goesTo: null }, 5);
+  expect({ within: -50 - steps.at(-1)!.z < 1.5, ends: steps.at(-1)!.speed, after: steps.findIndex(({ speed }) => speed === 0) * STEP < 1 }).toEqual({ within: true, ends: 0, after: true });
 });
 
 test("every brake counts, and reaching for a thing is slower than any of them", () => {
-  const settled = (orders: Partial<Orders>) => Number(journey({ z: 0, speed: 6.4, fast: false }, orders, 12).at(-1)!.speed.toFixed(2));
+  const settled = (orders: Partial<Orders>) => round(journey({ z: 0, speed: CRUISE }, { goesTo: -5000, ...orders }, 12).at(-1)!.speed);
   expect({
     none: settled({}),
     halved: settled({ brakes: [0.5] }),
     halvedTwice: settled({ brakes: [0.5, 0.5] }),
     stopped: settled({ brakes: [0.5, 0] }),
     reaching: settled({ isLingering: true }),
-    braked: settled({ braked: true }),
-  }).toEqual({ none: 6.4, halved: 3.2, halvedTwice: 1.6, stopped: 0, reaching: 1.5, braked: 0 });
+  }).toEqual({ none: 7, halved: 3.5, halvedTwice: 1.75, stopped: 0, reaching: 1.5 });
 });
 
-test("whoever hears about a thing has it before them until the line is over, and in the fast gear nothing holds them", () => {
+test("whoever hears about a thing on the way has it before them until the line is over, and in a hurry nothing holds them", () => {
   const SECONDS = 5.5;
-  const aheadAfter = (ahead: number, fast = false) => {
-    let now: Driving = { z: 0, speed: fast ? 13 : 2.9, fast };
-    for (let left = SECONDS; left > 0; left -= STEP) now = drive(now, { ...ORDERS, tellsOf: { ahead: ahead + now.z, secondsLeft: left } }, STEP);
+  const aheadAfter = (ahead: number, isFast = false) => {
+    let now: Driving = { z: 0, speed: isFast ? 10 : 2.9 };
+    for (let left = SECONDS; left > 0; left -= STEP) now = drive(now, { ...ORDERS, isFast, tellsOf: { ahead: ahead + now.z, secondsLeft: left } }, STEP);
     return ahead + now.z;
   };
-  expect({ far: aheadAfter(11) > 2, near: aheadAfter(5) > 1.5, veryNear: aheadAfter(3.5) > 0.5, isHeldInFastGear: aheadAfter(10, true) > 0 }).toEqual({ far: true, near: true, veryNear: true, isHeldInFastGear: false });
+  expect({ far: aheadAfter(11) > 1.9, near: aheadAfter(5) > 1.5, veryNear: aheadAfter(3.5) > 0.5, isHeldInAHurry: aheadAfter(10, true) > 0 }).toEqual({ far: true, near: true, veryNear: true, isHeldInAHurry: false });
+});
+
+test("the next stop is further on and the last one further back, and never where the wagon stands already", () => {
+  const stops = [-10, -40, -70];
+  expect([3, -10, -10.4, -40.9, -55, -70].map((z) => [lastStop(stops, z), nextStop(stops, z)])).toEqual([[null, -10], [null, -40], [null, -40], [-10, -70], [-40, -70], [-40, null]]);
+});
+
+/** A line with three places to stand at. `barrier` is a job at the second one that nobody has left yet. */
+function drives(presses: Record<number, (driver: Driver, now: Driving) => void>, seconds: number, barrier = -100): { z: number; wentFast: boolean } {
+  const driver = new Driver(3);
+  let now: Driving = { z: 3, speed: 0 };
+  let wentFast = false;
+  for (let step = 0; step < seconds / STEP; step++) {
+    presses[step * STEP]?.(driver, now);
+    now = driver.drive(now, barrier, { isLingering: false, tellsOf: null, brakes: [] }, STEP);
+    wentFast ||= driver.isFast;
+  }
+  return { z: round(now.z), wentFast };
+}
+const way = (now: Driving) => ({ ...now, stops: [-10, -40, -70], end: -100 });
+const go = (driver: Driver, now: Driving) => driver.go(way(now));
+const back = (driver: Driver, now: Driving) => driver.back(way(now));
+
+test("it stands until somebody says GO, and then at every place, and GO on the way is sooner there, and once more is past it", () => {
+  expect({
+    nobody: drives({}, 60),
+    once: drives({ 0: go }, 60),
+    pressedTwice: drives({ 0: go, 0.5: go }, 60),
+    thrice: drives({ 0: go, 20: go, 40: go }, 60),
+    twiceOnTheWay: drives({ 0: go, 2: go }, 60),
+    thriceOnTheWay: drives({ 0: go, 1: go, 2: go }, 60),
+    toTheEnd: drives({ 0: go, 20: go, 40: go, 60: go, 80: go }, 100),
+    intoAJob: drives({ 0: go, 1: go, 2: go, 3: go }, 60, -40),
+  }).toEqual({
+    nobody: { z: 3, wentFast: false },
+    once: { z: -10, wentFast: false },
+    pressedTwice: { z: -10, wentFast: false },
+    thrice: { z: -70, wentFast: false },
+    twiceOnTheWay: { z: -10, wentFast: true },
+    thriceOnTheWay: { z: -40, wentFast: true },
+    toTheEnd: { z: -100, wentFast: false },
+    intoAJob: { z: -40, wentFast: true },
+  });
+});
+
+test("BACK goes to the place before and no further than the start, STOP stands anywhere, and the wheel rolls it a little", () => {
+  const stop = (driver: Driver) => driver.stop();
+  const roll = (metres: number) => (driver: Driver, now: Driving) => driver.roll(metres, way(now));
+  const stopped = drives({ 0: go, 2: stop }, 60).z;
+  expect({
+    back: drives({ 0: go, 20: go, 40: back }, 60).z,
+    twice: drives({ 0: go, 20: go, 40: go, 60: back, 61: back }, 90).z,
+    toTheStart: drives({ 0: go, 20: back, 40: back }, 60).z,
+    isStoppedBetween: stopped < 3 && stopped > -10,
+    andOn: drives({ 0: go, 2: stop, 10: go }, 60).z,
+    rolled: drives({ 0: roll(1.5) }, 20).z,
+    rolledALot: drives({ 0: roll(500) }, 20).z,
+    rolledBack: drives({ 0: go, 20: roll(-1) }, 40).z,
+  }).toEqual({ back: -10, twice: -10, toTheStart: 3, isStoppedBetween: true, andOn: -10, rolled: 1.5, rolledALot: 0, rolledBack: -9 });
+});
+
+test("reaching for what is too far away brings the wagon to the next stop, and changes nothing once it is on its way", () => {
+  const reach = (driver: Driver, now: Driving) => driver.reach(way(now));
+  const once = drives({ 0: reach }, 60);
+  const again = drives({ 0: go, 1: reach, 2: reach }, 60);
+  expect({ once: once.z, again: again.z }).toEqual({ once: -10, again: -10 });
 });

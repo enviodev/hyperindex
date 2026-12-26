@@ -1,5 +1,5 @@
 import type { CardId } from "../collapse/cards.ts";
-import type { RideId } from "./lamp-list.ts";
+import type { RideId } from "./rides.ts";
 
 /** The few things worth counting, if anybody ever counts. None of them says who. */
 export type Happening =

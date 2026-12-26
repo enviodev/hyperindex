@@ -286,44 +286,6 @@ export async function plateClock(): Promise<THREE.Group> {
   return group;
 }
 
-/** The big red one. Pressing it is always the player's own doing. */
-export async function sendButton(outOfGas: boolean): Promise<{ group: THREE.Group; key: THREE.Object3D }> {
-  const base = await new Workbench("send").add("paint", put(board(0.2, 0.055, 0.17, 0.014), 0, 0.0275, 0), PAINT.yellow, 0.6).add("paint", put(turned(0.056, 0.056, 0.014, 30, 0.003), 0, 0.058, -0.018), PAINT.cream).glue();
-  const key = await new Workbench("send-key").add("gloss", put(turned(0.044, 0.046, 0.05, 30, 0.012), 0, 0, 0), "#d9382a").glue();
-  key.position.set(0, 0.085, -0.018);
-  const group = new THREE.Group();
-  group.add(base, key);
-  const label = new Label([hand("SEND", 44)], 0.12, 0.034, { background: "#efb52f", ink: "#33271d" });
-  label.mesh.rotation.x = -Math.PI / 2;
-  label.mesh.position.set(0, 0.0555, 0.062);
-  group.add(label.mesh);
-  if (outOfGas) {
-    const tape = new Label([hand("NO INK", 40)], 0.17, 0.04, { background: "#e9d9a6", ink: "#5b2413" });
-    tape.mesh.rotation.set(-Math.PI / 2 + 0.05, 0, 0.18);
-    tape.mesh.position.set(0.004, 0.113, -0.016);
-    group.add(tape.mesh);
-  }
-  return { group, key };
-}
-
-/** Slips of paper on a sharpened pencil, stood in a lump of clay. */
-export async function slipSpike(slips: number): Promise<THREE.Group> {
-  const bench = new Workbench("spike");
-  bench.add("matt", put(plain(new THREE.SphereGeometry(0.06, 22, 14).scale(1, 0.5, 1)), 0, 0.02, 0), PAINT.teal);
-  bench.add("gloss", put(plain(new THREE.CylinderGeometry(0.0085, 0.0085, 0.2, 6)), 0, 0.13, 0), PAINT.yellow).add("wood", put(turned(0.0015, 0.0085, 0.028, 10, 0.001), 0, 0.243, 0));
-  const group = await bench.glue();
-  const slip = new Label([hand("did it arrive?", 30)], 0.15, 0.05, PAPER);
-  for (let i = 0; i < slips; i++) {
-    const paper = i === 0 ? slip.mesh : slip.mesh.clone();
-    (paper.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    paper.position.y = 0.055 + i * 0.0085;
-    paper.rotation.set(-Math.PI / 2 + 0.07 * Math.sin(i * 4), 0, i * 2.4);
-    paper.castShadow = true;
-    group.add(paper);
-  }
-  return group;
-}
-
 /** A biscuit tin with the radio's place on top. */
 export async function biscuitTin(): Promise<THREE.Group> {
   const bench = new Workbench("tin");
@@ -340,32 +302,24 @@ export async function biscuitTin(): Promise<THREE.Group> {
 }
 
 /** The coats of the last lot, on pegs. */
-export async function coats(): Promise<{ group: THREE.Group; plate: THREE.Group }> {
+export async function coats(): Promise<THREE.Group> {
   const bench = new Workbench("coats");
   bench.add("paint", put(board(1.02, 0.12, 0.03, 0.012), 0, 0, 0.015), PAINT.cream, 0.6);
   const group = new THREE.Group();
-  for (const [i, [name, color, stuff]] of ([["CLANK", PAINT.yellow, "matt"], ["MAX", PAINT.teal, "felt"], ["SER_PENT", PAINT.red, "felt"], ["", "", "felt"]] as const).entries()) {
+  for (const [i, [name, color, stuff]] of ([["NOT MINE", PAINT.yellow, "matt"], ["NOT MINE", PAINT.teal, "felt"], ["NOT YOURS", PAINT.red, "felt"], ["", "", "felt"]] as const).entries()) {
     const x = -0.37 + i * 0.245;
     bench.add("wood", put(turned(0.013, 0.016, 0.1, 14), x, 0, 0.07, { tilt: Math.PI / 2 - 0.2 }));
     if (!name) continue;
     bench.add(stuff, put(plain(coatShape(i), 0.4), x, -0.02, 0.085), color);
-    const label = new Label([hand(name, 36)], 0.13, 0.04, PAPER);
+    const label = new Label([hand(name, 30)], 0.15, 0.04, PAPER);
     label.mesh.position.set(x, 0.09, 0.034);
     label.mesh.rotation.z = Math.sin(i * 5) * 0.05;
     group.add(label.mesh);
   }
-  // Rig's hard hat is half a tennis ball.
+  // A hard hat is half a tennis ball.
   bench.add("felt", put(plain(new THREE.SphereGeometry(0.1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.8, 1.15), 0.3), -0.37, 0.005, 0.1), "#cfe04a").add("matt", put(turned(0.118, 0.122, 0.008, 28, 0.002), -0.37, 0.005, 0.105), "#cfe04a");
   group.add(await bench.glue());
-  // The fourth name has been turned to the wall.
-  const plate = new THREE.Group();
-  plate.position.set(0.365, 0.09, 0.04);
-  const name = new Label([hand("GREG", 36)], 0.13, 0.04, PAPER);
-  name.mesh.rotation.y = Math.PI;
-  name.mesh.position.z = -0.004;
-  plate.add(await new Workbench("fourth-plate").add("wood", put(board(0.134, 0.044, 0.006, 0.002), 0, 0, 0)).glue(), name.mesh);
-  group.add(plate);
-  return { group, plate };
+  return group;
 }
 /** Something with a hood, hanging from one point. */
 function coatShape(seed: number): THREE.BufferGeometry {
@@ -408,15 +362,6 @@ export async function doorFrame(): Promise<THREE.Group> {
   for (const side of [-1, 1]) bench.add("paint", put(board(0.12, 2.18, 0.12, 0.02), side * 0.56, 1.09, 0.03), PAINT.yellow, 0.7);
   bench.add("paint", put(board(1.32, 0.14, 0.14, 0.02), 0, 2.17, 0.03), PAINT.red, 0.7);
   return bench.glue();
-}
-
-/** A wooden tile with one word on it, burnt in with something hot. */
-export async function wordTile(word: string, seed: number): Promise<{ group: THREE.Group; face: Label }> {
-  const group = await new Workbench(`word-${seed}`).add("paint", put(board(0.38, 0.15, 0.026, 0.014), 0, 0, 0), [PAINT.red, PAINT.teal, PAINT.yellow, PAINT.blue, PAINT.green, PAINT.orange][seed % 6]!, 0.7).glue();
-  const face = new Label([hand(word.toUpperCase(), Math.min(92, 620 / word.length))], 0.33, 0.105, PAPER, 0.05);
-  face.mesh.position.z = 0.0145;
-  group.add(face.mesh);
-  return { group, face };
 }
 
 /** Two sockets on one board: the tape recorder's, and today's. The plug goes in one of them. */

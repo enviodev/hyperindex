@@ -2,7 +2,7 @@
 // has it: test/whole/published.check.ts looks. It tells what is there, and draws less often. It never does anything a player can't.
 import * as THREE from "three";
 import { Cabin } from "../../src/cabin/cabin.ts";
-import type { CardPage } from "../../src/cards/card-page.ts";
+import { CardPage } from "../../src/cards/card-page.ts";
 import type { Curtain } from "../../src/collapse/curtain.ts";
 import { type Grip, Hands } from "../../src/play/hands.ts";
 import type { LevelBlock } from "../../shared/types.ts";
@@ -52,8 +52,10 @@ export interface WagonState {
   /** Metres to the end of the line. */
   toGo: number;
   isFast: boolean;
-  /** Somebody has put the brake on, and looks at the settings. */
-  isBraked: boolean;
+  /** The stop of src/ride/stops.ts that it stands at. */
+  standsAt: string | null;
+  /** Somebody looks at the settings. */
+  isPaused: boolean;
   /** The job that it is at, and which step of it. */
   quest: string | null;
   step: string | null;
@@ -84,7 +86,7 @@ export interface GameState {
   held: string | null;
   /** Pressed on from too far away. It is taken hold of once the wagon is there. */
   waitedFor: string | null;
-  /** Everything that has been pressed since the page was opened. */
+  /** Everything that has been pressed, or pulled all the way, since the page was opened. */
   pressed: string[];
   saying: Pick<Saying, "who" | "text"> | null;
   /** Everything said since the page was opened, a card at a time. */
@@ -181,8 +183,15 @@ export function openProbe(game: unknown, services: Services): void {
   };
 
   const pressed: string[] = [];
-  const pressing = Hands.prototype as unknown as { press(grip: Grip): void };
-  const { press } = pressing;
+  const pressing = Hands.prototype as unknown as { press(grip: Grip): void; add(grip: Grip): void; find(id: string): Grip | undefined };
+  const { press, add } = pressing;
+  pressing.add = function (grip) {
+    if (grip.verb === "pull" && !this.find(grip.id)) {
+      const { onDone } = grip;
+      grip.onDone = () => (pressed.push(grip.id), onDone.call(grip));
+    }
+    add.call(this, grip);
+  };
   pressing.press = function (grip) {
     pressed.push(grip.id);
     press.call(this, grip);
@@ -191,6 +200,16 @@ export function openProbe(game: unknown, services: Services): void {
   // Whoever has paper tags or masks to choose from keeps them to themselves, so they are met as they are updated.
   let pictures = 0;
   const inUse = new Map<PaperTags | MaskStop, number>();
+  let laid: CardPage | null = null;
+  const { lay, remove } = CardPage.prototype;
+  CardPage.prototype.lay = function (...given) {
+    laid = this;
+    lay.apply(this, given);
+  };
+  CardPage.prototype.remove = function () {
+    if (laid === this) laid = null;
+    remove.call(this);
+  };
   for (const { prototype } of [PaperTags, MaskStop] as unknown as { prototype: PaperTags | MaskStop }[]) {
     const { update } = prototype;
     prototype.update = function (dt) {
@@ -322,7 +341,8 @@ export function openProbe(game: unknown, services: Services): void {
     speed: Math.round(ride.speed * 100) / 100,
     toGo: Math.round(ride.remaining * 10) / 10,
     isFast: ride.fast,
-    isBraked: ride.braked,
+    standsAt: ride.standsAt?.id ?? null,
+    isPaused: ride.isPaused,
     quest: ride.quests.current?.job.id ?? null,
     step: ride.quests.current?.step.id ?? null,
     toLight: ride.spots.filter((spot) => !spot.read && spot.position.z < ride.z && !(ride as unknown as { aboard: { oddOne: { spots: readonly unknown[] } | null } }).aboard.oddOne?.spots.includes(spot)).map(({ position }) => justSpot(spotOf(position))),
@@ -346,10 +366,10 @@ export function openProbe(game: unknown, services: Services): void {
     [...(hands as unknown as { states: Map<Grip, unknown> }).states.keys()].filter(({ enabled }) => enabled).map((grip) => ({
       id: grip.id,
       verb: grip.verb,
-      isLit: hands.breathing.includes(grip),
+      isLit: hands.breathing.includes(grip) && !hands.isOnItsWay(grip),
       metres: Math.round((hands as unknown as { distanceTo(grip: Grip): number }).distanceTo(grip) * 10) / 10,
       ...spotOf(hands.pointOf(grip)),
-      way: grip.verb === "pull" ? Array.from({ length: 11 }, (_, i) => hands.pulled(grip) + ((1 - hands.pulled(grip)) * i) / 10).map((t) => justSpot(spotOf(grip.on.localToWorld(grip.path(t).clone())))) : [],
+      way: grip.verb === "pull" ? Array.from({ length: 11 }, (_, i) => Math.min(1, hands.pulled(grip) + ((1 - hands.pulled(grip)) * i) / 10)).map((t) => justSpot(spotOf(grip.on.localToWorld(grip.path(t).clone())))) : [],
       goesTo: grip.verb === "carry" ? grip.sockets.filter((socket) => socket.accepts(grip)).map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })).concat(rubbedOut(grip)) : [],
     }));
 
@@ -357,7 +377,7 @@ export function openProbe(game: unknown, services: Services): void {
   window.wholeProbe = {
     state() {
       const { place, desktop, curtain } = insides;
-      const card = (game as { openCard: CardPage | null }).openCard ?? (place as { cardOpen?: CardPage | null } | null)?.cardOpen ?? null;
+      const card = laid;
       const hands = place && handsOf(place);
       const { completed, answered, cards, toys, worn, byHand, finished, onTheWay } = save.data;
       return {
@@ -368,13 +388,14 @@ export function openProbe(game: unknown, services: Services): void {
         card: card ? (card as unknown as { shown: { card: string } }).shown.card : null,
         things: hands ? thingsIn(hands) : [],
         buttons: place ? buttonsIn(place) : [],
-        darkWords: place instanceof Cabin && place.dark?.isReading ? [justSpot(spotOf(place.dark.list.newest))] : place instanceof Cabin && place.onPlateRead ? (place as unknown as { plates: { group: THREE.Object3D; read: number }[] }).plates.filter(({ read }) => read < 1).map(({ group }) => justSpot(spotOf(group.getWorldPosition(new THREE.Vector3())))) : [],
+        darkWords: place instanceof Cabin && place.dark?.isReading ? [justSpot(spotOf(place.dark.list.newest))] : [],
         wagon: place instanceof Ride ? wagonOf(place) : null,
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,
         waitedFor: (hands as unknown as { claimed: Grip | null } | null)?.claimed?.id ?? null,
         pressed: [...pressed],
-        saying,
+        // What has been said stays on the card until somebody goes on.
+        saying: talk.busy ? saying : null,
         said: [...said],
         mostVoices,
         saved: { completed: [...completed], answered: [...answered], cards: [...cards], toys: [...toys], worn, byHand: [...byHand], finished, onTheWay: onTheWay && { ride: onTheWay.ride, hall: onTheWay.hall } },

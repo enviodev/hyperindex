@@ -1,31 +1,9 @@
 import * as THREE from "three";
 import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
-import { FORK } from "../story/script.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
-import { type Hall } from "../world/tunnel.ts";
 import type { Ride } from "./ride.ts";
-import { Spot } from "./spot.ts";
 import { at, type SetPiece } from "./set-piece.ts";
-import { ONE_NOTEBOOK, TWO_NOTEBOOKS } from "./sights/two-notebooks.ts";
-
-/** July 2016. One notebook becomes two, and both are the real one. */
-export class Fork implements SetPiece {
-  private readonly gentleman = new Spot(new THREE.Vector3(1.25, 1.2, -TWO_NOTEBOOKS * HALL_LENGTH - 5.5), 0.6, HALL_LENGTH + 5.5);
-  private asked = false;
-  start(ride: Ride): void {
-    ride.spots.push(this.gentleman);
-    void this.gentleman.lit().then(() => {
-      ride.services.audio.tock(2);
-      void ride.services.talk.say(FORK.classic);
-    });
-  }
-  enter(ride: Ride, hall: Hall): void {
-    if (hall.index !== ONE_NOTEBOOK || this.asked) return;
-    this.asked = true;
-    void ride.services.talk.say(FORK.ask);
-  }
-}
 
 interface Cat {
   position: THREE.Vector3;
@@ -206,7 +184,7 @@ export class GasLeak implements SetPiece {
     ride.services.audio.setSteam(this.pressure * 0.22);
   }
   fact({ hall }: Ride): string {
-    return `a place costs ${Math.round(hall.data.baseFee).toLocaleString("en-US")}`;
+    return `the price of a place: ${Math.round(hall.data.baseFee).toLocaleString("en-US")}`;
   }
   dispose(): void {
     this.points.geometry.dispose();

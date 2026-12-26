@@ -223,7 +223,7 @@ const CARDS = {
   niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], small: "love, Grandad" },
   dearAll: { lines: ["I TOOK IT.", "THE RULES SAID", "I COULD."], small: "yours, a member" },
   realOne: { lines: ["THE REAL ONE", "IS HERE"], paper: SKY },
-  lemonade: { lines: ["LEMONADE"], small: "was £1, now £3", paper: "#fff09a" },
+  lemonade: { lines: ["LEMONADE"], small: "was $1, now $3", paper: "#fff09a" },
   keysMinded: { lines: ["I'LL LOOK AFTER", "YOUR KEYS"], small: "free!", paper: BRASS },
   somebodysUp: { lines: ["SOMEBODY'S UP.", "COME AND SIT."], paper: "#ffd873" },
   soon: { lines: ["SOON"], small: "(it said that last year)" },
@@ -236,6 +236,10 @@ const CARDS = {
   nothingToDo: { lines: ["NOTHING", "TO DO."], small: "sit down", paper: BLUSH },
   oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], paper: SKY },
   nicerBox: { lines: ["SAME COIN.", "NICER BOX."], paper: "#ffe7a8" },
+  sorry: { lines: ["SORRY."], small: "(page 1 of 4)" },
+  generousPigeon: { lines: ["EVER MET", "A GENEROUS", "PIGEON?"], paper: SKY },
+  toaster: { lines: ["DON'T TRY THIS", "WITH A TOASTER"], paper: BLUSH },
+  yourCall: { lines: ["YOUR CALL IS", "IMPORTANT"], small: "you are no. 8,000,000,001", paper: "#ffe7a8" },
   perCrumb: { lines: ["ROBOTS PAY", "BY THE CRUMB"], paper: SKY },
 } satisfies Record<string, CardText>;
 

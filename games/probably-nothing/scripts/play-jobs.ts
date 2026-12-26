@@ -19,8 +19,8 @@ export const createHotContext = () => ({ accept() {}, dispose() {}, prune() {}, 
 export const updateStyle = (_, css) => document.head.append(Object.assign(document.createElement("style"), { textContent: css }));
 export const removeStyle = () => {};
 export const injectQuery = (url) => url;`;
-/** Game seconds the wagon may stand still for one job. Nobody is driven away from what is being shown to them, so an idle one is longer than what `quest.ts` waits. */
-const LONGEST_STAND: Record<Play, number> = { act: 20, idle: 60, mash: 130, leave: 10 };
+/** Game seconds one job may take. Whoever touches nothing has it done for them. */
+const LONGEST_STAND: Record<Play, number> = { act: 20, idle: 130, mash: 130, leave: 10 };
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -63,10 +63,14 @@ async function playOn({ play, seconds }: { play: Play; seconds: number }): Promi
   const isOver = () => ride.remaining < 30;
   for (let i = 0; i < seconds / DT && !isOver() && doing() === before; i++) {
     const act = ride.quests.current?.step.act();
-    if (play === "leave" && ride.quests.mayLeave) ride.quests.leave();
+    // Nothing goes on by itself: GO at every stop, and past a job for whoever doesn't want it.
+    if (ride.speed === 0 && playing.steps % 15 === 0 && (play === "leave" || !doing())) {
+      input.press("go");
+      input.release("go");
+    }
     if (play === "act") act ? input.perform(act, DT, ride.hands) : input.release("press");
-    if (playing.braked > 2) {
-      // Somebody has found the brake, and lets it go again.
+    if (playing.paused > 2) {
+      // Somebody has found the settings, and shuts them again.
       input.press("pause");
       input.release("pause");
     } else if (play === "mash") {
@@ -76,13 +80,12 @@ async function playOn({ play, seconds }: { play: Play; seconds: number }): Promi
         input.aim.y = input.finger.y = random() * 2 - 1;
       }
       if (random() < 0.12) input.held.has("press") ? input.release("press") : input.press("press");
-      if (random() < 0.02) input.held.has("fast") ? input.release("fast") : input.press("fast");
     }
     game.step(DT);
     playing.steps++;
-    // Standing with the brake on is the player's own choice.
-    playing.braked = ride.braked ? playing.braked + DT : 0;
-    if (!ride.braked) playing.stand = ride.speed < 0.02 ? playing.stand + DT : 0;
+    // Whoever has the settings open stands because they want to.
+    playing.paused = ride.isPaused ? playing.paused + DT : 0;
+    if (!ride.isPaused) playing.stand = doing() ? playing.stand + DT : 0;
     playing.longestStand = Math.max(playing.longestStand, playing.stand);
     if (playing.steps % 45 === 1) {
       gfx.render(DT);
@@ -115,7 +118,7 @@ async function playChapter(page: Page, chapter: string, play: Play): Promise<str
       const ride = await (chapter === "morning" ? game.jump("head", "morning") : game.jump(chapter));
       game.shared().gfx.cut(1);
       if (from > 0) ride.skipTo(from);
-      const playing = { random: seed, steps: 0, stand: 0, braked: 0, longestStand: 0, finished: [] as object[], compiled: [] as string[] };
+      const playing = { random: seed, steps: 0, stand: 0, paused: 0, longestStand: 0, finished: [] as object[], compiled: [] as string[] };
       const { onFinished } = ride.quests;
       ride.quests.onFinished = (job: { id: string }, byHand: boolean) => {
         playing.finished.push({ job: job.id, byHand });

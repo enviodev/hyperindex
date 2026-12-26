@@ -197,7 +197,7 @@ export class GloveButton extends Surprise {
   }
 }
 
-/** Cold storage. Whoever lives there has an ice lolly, and likes the door shut. */
+/** The fridge. Whoever lives there has an ice lolly, and likes the door shut. */
 export class ColdFridge extends Surprise {
   readonly handle: THREE.Object3D;
   protected readonly seconds = 4;
@@ -263,7 +263,7 @@ export class ColdFridge extends Surprise {
 const FRIDGE = { wide: 0.46, high: 0.76, deep: 0.4, thick: 0.045 };
 
 /** One of these is under every other, up to the tenth. */
-const YEAR = "2140";
+const DAY = "TODAY";
 const DUCK_ON = 10;
 const LEAF = { width: 0.24, height: 0.27 };
 
@@ -276,7 +276,7 @@ export class TearOffCalendar extends Surprise {
   private torn = 0;
   private readonly falling: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private readonly next: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
-  private readonly pictures: { year: THREE.Texture; duck: THREE.Texture };
+  private readonly pictures: { day: THREE.Texture; duck: THREE.Texture };
 
   static async load(sounds: Sounds, isCalm: () => boolean): Promise<TearOffCalendar> {
     const pad = await new Workbench("calendar").add("card", put(board(LEAF.width + 0.03, 0.34, 0.012, 0.005), 0, 0, 0.006), PAINT.red).add("paper", put(board(LEAF.width, LEAF.height, 0.022, 0.004), 0, -0.022, 0.02)).add("gloss", put(turned(0.012, 0.012, 0.02, 14), 0, 0.15, 0.015, { tilt: Math.PI / 2 }), PAINT.yellow).glue();
@@ -285,9 +285,9 @@ export class TearOffCalendar extends Surprise {
   private constructor(sounds: Sounds, isCalm: () => boolean, pad: THREE.Group) {
     super(sounds, isCalm);
     this.handle = pad;
-    this.pictures = { year: leafTexture(YEAR), duck: leafTexture(null) };
+    this.pictures = { day: leafTexture(DAY), duck: leafTexture(null) };
     const leaf = () => {
-      const material = new THREE.MeshStandardMaterial({ map: this.pictures.year, roughness: 0.95, side: THREE.DoubleSide });
+      const material = new THREE.MeshStandardMaterial({ map: this.pictures.day, roughness: 0.95, side: THREE.DoubleSide });
       litByHalls(material);
       return new THREE.Mesh(new THREE.PlaneGeometry(LEAF.width, LEAF.height), material);
     };
@@ -299,10 +299,10 @@ export class TearOffCalendar extends Surprise {
   }
   /** What can be read on it now. */
   get says(): string {
-    return this.torn % DUCK_ON === DUCK_ON - 1 ? "a duck" : YEAR;
+    return this.torn % DUCK_ON === DUCK_ON - 1 ? "a duck" : DAY;
   }
   private get picture(): THREE.Texture {
-    return this.says === YEAR ? this.pictures.year : this.pictures.duck;
+    return this.says === DAY ? this.pictures.day : this.pictures.duck;
   }
   protected override begin(): void {
     this.falling.material.map = this.picture;
@@ -316,19 +316,19 @@ export class TearOffCalendar extends Surprise {
     this.falling.rotation.set(-0.9 * fallen, 0, this.wag(0.1, 1.6, 1.5) * 0.35);
   }
   dispose(): void {
-    this.pictures.year.dispose();
+    this.pictures.day.dispose();
     this.pictures.duck.dispose();
   }
 }
-/** A year in thick crayon, or somebody's best duck. */
-function leafTexture(year: string | null): THREE.Texture {
+/** The day in thick crayon, or somebody's best duck. */
+function leafTexture(day: string | null): THREE.Texture {
   const canvas = document.createElement("canvas");
   [canvas.width, canvas.height] = [480, 540];
   const context = canvas.getContext("2d")!;
   context.fillStyle = "#fdf6e3";
   context.fillRect(0, 0, 480, 540);
   const hand = new Hand(context, 21);
-  if (year) hand.words(year, 240, 330, 210, INK.red, { bold: 0.05 });
+  if (day) hand.words(day, 240, 320, 150, INK.red, { bold: 0.05 });
   else {
     const round = (x: number, y: number, wide: number, high: number) => Array.from({ length: 26 }, (_, i) => [x + Math.cos((i / 25) * Math.PI * 2) * wide, y + Math.sin((i / 25) * Math.PI * 2) * high] as const);
     for (const [shape, color] of [[round(240, 350, 140, 90), INK.yellow], [round(310, 210, 82, 78), INK.yellow], [round(400, 222, 34, 18), INK.orange], [round(215, 345, 62, 38), INK.orange]] as const) hand.fill(shape, color, { step: 16 }).line(shape, INK.ink, 9);

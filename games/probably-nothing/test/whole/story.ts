@@ -26,7 +26,7 @@ const LIMITS = {
   /** That a card with something new on it takes to come into the picture and hang still. */
   cardComes: 1,
   room: 400,
-  ride: 420,
+  ride: 900,
 };
 /** Metres to the end of the line from which the lamp is for what is written there. */
 const AT_THE_END = 9;
@@ -34,8 +34,6 @@ const AT_THE_END = 9;
 const within = (at: number, size: number): number => Math.min(size * 0.97, Math.max(size * 0.03, at));
 /** Something there glints until the lamp has been on it for long enough. */
 const isAtPlate = (wagon: Seen["wagon"]): boolean => wagon !== null && wagon.toLight.length > 0 && wagon.toGo < AT_THE_END;
-/** The game points the lamp above a finger, which would cover what it is on: this share of the picture, as in src/engine/input.ts. */
-const ABOVE_FINGER = 0.11;
 
 /** Never lit, and still they say what to do: tags in the hand, and the pieces under today's question. */
 const READABLE = /^today-|-tag-/;
@@ -157,10 +155,9 @@ export class Player {
   async shine(at: Spot): Promise<void> {
     const { game } = this;
     if (game.hand === "mouse") return game.move(at);
-    const under = { x: at.x, y: Math.min(game.size.height - 1, at.y + ABOVE_FINGER * game.size.height) };
-    if (this.isShining) return game.move(under, true);
+    if (this.isShining) return game.move(at, true);
     this.isShining = true;
-    await game.down(under);
+    await game.down(at);
   }
   async stopShining(): Promise<void> {
     if (!this.isShining) return;
@@ -213,18 +210,8 @@ export class Player {
     // On a shelf, and lit to be seen by the lamp.
     if (verb === "carry" && goesTo.length === 0) return this.shine(at);
     await this.stopShining();
-    if (verb === "press" && /hold it\.|don't let go|keep pressing/.test((await game.state()).said.at(-1)?.text ?? "")) return this.hold(id);
-    if (verb === "press") await game.press(id);
-    else await game.drag(id, to);
-  }
-  private async hold(id: string): Promise<void> {
-    const { game } = this;
-    const thing = await game.reachFor(id);
-    game.log(`presses "${id}" and holds it`);
-    await game.down(thing);
-    await game.step(3);
-    await game.up();
-    await game.step(0.1);
+    if (verb === "carry") await game.drag(id, to);
+    else await game.press(id);
   }
   /** Where nothing is: what is held up is put down. */
   async pressBeside(): Promise<void> {
@@ -296,8 +283,15 @@ export class Player {
     this.game.log(`The longest that nothing was lit and nobody spoke while the wagon rolled: ${roundTo(this.longestRollInSilence)} s`);
     return end;
   }
-  /** Along the line, without touching anything, to the first moment that something is so. */
+  /** Sends the wagon on whenever it stands and GO breathes. */
+  readonly goOn = async ({ things }: Seen): Promise<void> => {
+    if (!things.some(({ id, isLit }) => id === "go" && isLit)) return;
+    await this.game.press("go");
+    // The handle has to come down first.
+    await this.game.step(0.6);
+  };
+  /** Along the line, without touching anything but GO, to the first moment that something is so. */
   async rideUntil(what: string, isSo: (seen: Seen) => boolean, seconds = 90): Promise<Seen> {
-    return this.until(what, isSo, { seconds });
+    return this.until(what, isSo, { seconds, meanwhile: this.goOn });
   }
 }

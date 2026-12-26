@@ -79,7 +79,6 @@ const SLEEVES = ["#e2604e", "#4a82bd", "#5fa364", "#f2b93c", "#f0909c", "#3f9f9a
 /** Only hands, out of the wall, one behind another, and the flame goes from each to the next as fast as the wagon does. */
 export class FlameInTheWall extends Sight {
   protected readonly still = 1;
-  protected override readonly pace = 0.7;
   private readonly arms: THREE.InstancedMesh;
   private readonly flame: Flame;
   private readonly side: -1 | 1;
@@ -117,13 +116,6 @@ export class FlameInTheWall extends Sight {
   protected override get length(): number {
     return (HANDS.count - 1) * HANDS.apart;
   }
-  override update(dt: number): void {
-    super.update(dt);
-    const { host, ahead, length } = this;
-    const goesAlong = !host.fast && ahead < 0 && ahead > -length;
-    if (goesAlong) host.brakes.set("flame in the wall", this.pace);
-    else host.brakes.delete("flame in the wall");
-  }
   protected pose(time: number): void {
     const { side, tall, flame, host } = this;
     const { reducedMotion } = host.services.gfx;
@@ -148,7 +140,6 @@ export class FlameInTheWall extends Sight {
     this.point.copy(flame.jar.position).add(this.group.position).setY(HANDS.y + 0.2);
   }
   override dispose(): void {
-    this.host.brakes.delete("flame in the wall");
     super.dispose();
     scrapGlows(this.group);
   }

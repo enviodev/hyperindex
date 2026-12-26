@@ -5,8 +5,8 @@ import { bankIsShut, bankOpens, sundayRadio } from "./umbrella-weekend.ts";
 export const weekend: SightList = {
   sights: [
     { hall: 4, side: 1, x: 2.1, turn: 0.25, load: bankIsShut },
-    { hall: 8, side: 1, load: OneInOneOut.load },
-    { hall: 34, side: 1, x: 2.08, turn: 0.2, load: sundayRadio },
-    { hall: 41, side: 1, x: 2.05, turn: 0.25, load: bankOpens },
+    { hall: 8, side: 1, into: 8.75, seenFrom: 5.8, load: OneInOneOut.load },
+    { hall: 34, side: 1, x: 2.08, turn: 0.2, seenFrom: 5.8, load: sundayRadio },
+    { hall: 41, side: 1, x: 2.05, turn: 0.25, seenFrom: 6, load: bankOpens },
   ],
 };

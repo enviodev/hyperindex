@@ -4,14 +4,19 @@ import type { Act } from "../play/quest.ts";
 import { line } from "../world/line.ts";
 import { clamp } from "./math.ts";
 
-export type Action = "press" | "fast" | "skip" | "pause";
+export type Action = "press" | "go" | "back" | "skip" | "pause";
 
 const KEYS: Record<string, Action> = {
-  Space: "fast",
+  Space: "go",
   Enter: "skip",
   Escape: "pause",
   KeyP: "pause",
 };
+/** While there is a wagon to drive these are its keys. Otherwise they push the pointer up and down, as the last two always do. */
+const DRIVING_KEYS: Record<string, Action> = { KeyW: "go", ArrowUp: "go", KeyS: "back", ArrowDown: "back" };
+const AIMS = { up: ["KeyW", "ArrowUp", "KeyR"], down: ["KeyS", "ArrowDown", "KeyF"] };
+/** Pixels in a line and in a page of a mouse wheel that counts in those. */
+const WHEEL_UNITS = [1, 16, 400];
 /** These also write, so not while something is being typed on. */
 const PRESS_KEYS = ["KeyE", "ShiftLeft"];
 
@@ -20,9 +25,9 @@ const HAND_SPEED = 2.6;
 
 /** Mouse, keyboard and touch, as one pair of hands. */
 export class Input {
-  /** Where the player points, -1 to 1 on both axes, y up. */
+  /** Where what is carried hangs, -1 to 1 on both axes, y up: on the pointer, but a little above a finger, which would cover it. */
   readonly aim = { x: 0, y: 0 };
-  /** Where the finger or the mouse is. A finger covers what it is on, so `aim` is a little above it. */
+  /** Where the finger or the mouse is. The light, the eye and a press are exactly there. */
   readonly finger = { x: 0, y: 0 };
   /** Whether that was a finger. It isn't anywhere between two touches. */
   byTouch = false;
@@ -30,6 +35,10 @@ export class Input {
   wasInterrupted = false;
   /** Takes every key while something is being typed on. */
   onKey: ((event: KeyboardEvent) => void) | null = null;
+  /** Somebody sits in a wagon that goes where they say. */
+  drives = false;
+  /** Pixels that the mouse wheel has been turned since the last picture: away from whoever turns it is less than nothing. */
+  wheel = 0;
   /** Told by the hands in every picture. While the light is on something to press, Enter presses it. Otherwise it skips a line. */
   isOnThing = false;
   readonly held = new Set<Action>();
@@ -48,7 +57,7 @@ export class Input {
       this.onKey?.(event);
       if (event.repeat) return;
       this.keys.add(event.code);
-      const action = KEYS[event.code];
+      const action = KEYS[event.code] ?? (this.drives && !isTyping ? DRIVING_KEYS[event.code] : undefined);
       const isPress = event.code === "Enter" && !isTyping && this.isOnThing;
       if (isPress) this.press("press");
       else if (action) this.press(action);
@@ -57,10 +66,15 @@ export class Input {
     });
     addEventListener("keyup", (event) => {
       const wasDown = this.keys.delete(event.code);
-      const action = KEYS[event.code];
+      const action = KEYS[event.code] ?? DRIVING_KEYS[event.code];
       if (action) this.release(action);
       if (wasDown && (event.code === "Enter" || PRESS_KEYS.includes(event.code))) this.release("press");
     });
+    canvas.addEventListener("wheel", (event) => {
+      if (event.ctrlKey) return;
+      event.preventDefault();
+      this.wheel += event.deltaY * WHEEL_UNITS[event.deltaMode]!;
+    }, { passive: false });
     addEventListener("blur", () => this.interrupt());
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("pointerdown", (event) => {
@@ -123,17 +137,19 @@ export class Input {
     return this.released.has(action);
   }
 
-  /** Lets the arrow keys and WASD push the pointer around, for playing without a mouse. */
+  /** Lets the arrow keys, WASD, R and F push the pointer around, for playing without a mouse. */
   steer(dt: number): void {
     this.isOnThing = false;
     const x = Number(this.keys.has("KeyD") || this.keys.has("ArrowRight")) - Number(this.keys.has("KeyA") || this.keys.has("ArrowLeft"));
-    const y = Number(this.keys.has("KeyW") || this.keys.has("ArrowUp")) - Number(this.keys.has("KeyS") || this.keys.has("ArrowDown"));
-    if (x !== 0 || y !== 0) this.pointTo(this.aim.x + x * dt * 1.7, this.aim.y + y * dt * 1.9);
+    const isHeld = (keys: string[]) => Number(keys.some((key) => this.keys.has(key) && !(this.drives && key in DRIVING_KEYS)));
+    const y = isHeld(AIMS.up) - isHeld(AIMS.down);
+    if (x !== 0 || y !== 0) this.pointTo(this.finger.x + x * dt * 1.7, this.finger.y + y * dt * 1.9);
   }
   endFrame(): void {
     this.pressed.clear();
     this.released.clear();
     this.wasInterrupted = false;
+    this.wheel = 0;
   }
 
   // ---- Playing by itself ----
@@ -196,10 +212,10 @@ export class Input {
     const { x, y, z } = line.toWorld(point).project(camera);
     // Behind the eye everything is upside down.
     if (z > 1) return 1;
-    const [dx, dy] = [clamp(x, -0.95, 0.95) - this.aim.x, clamp(y, -0.95, 0.95) - this.aim.y];
+    const [dx, dy] = [clamp(x, -0.95, 0.95) - this.finger.x, clamp(y, -0.95, 0.95) - this.finger.y];
     const distance = Math.hypot(dx, dy);
     const share = Math.min(1, (HAND_SPEED * dt) / Math.max(distance, 1e-6));
-    this.pointTo(this.aim.x + dx * share, this.aim.y + dy * share);
+    this.pointTo(this.finger.x + dx * share, this.finger.y + dy * share);
     return distance * (1 - share);
   }
 }

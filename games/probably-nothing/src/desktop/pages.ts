@@ -67,8 +67,8 @@ export function settingsPage(size: Size, settings: Settings, change: (change: Pa
     presses: choices.map(({ to, ...choice }, i) => ({ ...choice, x: left + labels + (i * room) / share, y: top + index * row + above + 2, width: room / share - 4, height: row - above - 4, press: () => change(to) })),
   });
   const loud = (index: number, key: "music" | "effects" | "voices") => {
-    const now = Math.round(settings[key] * STEPS_OF_LOUD);
-    return line(index, SETTINGS[key], Array.from({ length: STEPS_OF_LOUD + 1 }, (_, i) => ({ text: i === 0 ? SETTINGS.off : "", name: `${SETTINGS[key]}: ${i === 0 ? SETTINGS.off : `${i} of ${STEPS_OF_LOUD}`}`, look: i === 0 ? "choice" : "bar", isOn: i === 0 ? now === 0 : i <= now, to: { [key]: i / STEPS_OF_LOUD } })));
+    const now = settings.isSilent ? 0 : Math.round(settings[key] * STEPS_OF_LOUD);
+    return line(index, SETTINGS[key], Array.from({ length: STEPS_OF_LOUD + 1 }, (_, i) => ({ text: i === 0 ? SETTINGS.off : "", name: `${SETTINGS[key]}: ${i === 0 ? SETTINGS.off : `${i} of ${STEPS_OF_LOUD}`}`, look: i === 0 ? "choice" : "bar", isOn: i === 0 ? now === 0 : i <= now, to: { [key]: i / STEPS_OF_LOUD, isSilent: false } })));
   };
   const yesOrNo = (index: number, key: "isStill" | "hasSoftBackground" | "cueCard", isYes: boolean) =>
     line(index, SETTINGS[key], [true, false].map((value) => ({ text: value ? SETTINGS.yes : SETTINGS.no, name: `${SETTINGS[key]}: ${value ? SETTINGS.yes : SETTINGS.no}`, look: "choice", isOn: isYes === value, to: { [key]: value } })), 4);

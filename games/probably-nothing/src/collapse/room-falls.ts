@@ -116,7 +116,7 @@ export class TinFall implements RoomFall {
   }
   /** Both the tin and the railway have to be sharp, for one is the reason for the other. Then there is only the duck. */
   get look(): Look {
-    return this.momentAt(this.age) < TIN.takes ? { as: "room", on: this, distance: 3 } : { as: "lit", on: this.hand, distance: 1.3 };
+    return this.momentAt(this.age) < TIN.takes ? { as: "led", distance: 3 } : { as: "led", distance: 1.3 };
   }
   private momentAt(age: number): number {
     if (!this.parts.gfx.reducedMotion) return age;
@@ -352,7 +352,7 @@ export class RubberFall implements RoomFall {
   }
   /** The paper, as soon as there is nothing behind it. */
   get look(): Look {
-    return this.age < ALL_GONE ? { as: "room", on: this.things, distance: 1.8 } : { as: "held", on: this, distance: 1.5 * STEPS_BACK };
+    return this.age < ALL_GONE ? { as: "led", distance: 1.8 } : { as: "held", distance: 1.5 * STEPS_BACK };
   }
   private get middle(): number {
     return this.parts.eyesAt - EYE.z;

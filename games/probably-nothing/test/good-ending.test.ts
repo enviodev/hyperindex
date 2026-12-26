@@ -69,7 +69,7 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
   const ride = {
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, isUpright ? 9 / 19 : 16 / 9), duck: { object: duck },
     cart: { lights: () => (aim.x ? 1 : 0), wagon: { body, anchors: { perch }, gm9: { group: new THREE.Group() } } },
-    services: { audio, talk: { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) }, input: { aim }, gfx: { reducedMotion, fadeTo: async () => {} } },
+    services: { audio, talk: { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) }, input: { finger: aim }, gfx: { reducedMotion, fadeTo: async () => {} } },
   } as unknown as Ride;
   visit.addTo(ride, 0, row);
   let [stoodAt, waited, mostLean, isOver, seconds] = [-1, 0, 0, false, 0];

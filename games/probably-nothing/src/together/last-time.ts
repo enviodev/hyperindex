@@ -1,5 +1,5 @@
 // The little of a saved game that the first screen shows. Apart from src/save.ts, which brings half of the story along.
-import { RIDES, type RideId } from "./lamp-list.ts";
+import { RIDES, type RideId } from "./rides.ts";
 
 /** Where a game is kept in this browser. */
 export const SAVE_KEY = "probably-nothing-2";

@@ -33,8 +33,6 @@ const POST = { before: 1.5, width: 2.86, date: { y: 2.35, height: 0.98 }, sign: 
 /** How high the player's eyes rest. What is said hangs in the top of the picture, and the date stays below it. */
 const LOOK_AT = 1.45;
 const STOPS_BEFORE = 5.2;
-/** Eight halls would be over before anybody had read one: a share of the usual speed. */
-const PACE = 0.4;
 /** Seconds a sign says what became of the link before it can be sent again. */
 const ANSWER_SECONDS = 8;
 const PAPER = { background: "#f1e2bd", ink: "#1c0c08" };
@@ -100,7 +98,6 @@ export class DayEnding implements Ending {
   private choose!: () => void;
   private readonly chosen = new Promise<void>((done) => (this.choose = done));
   private answered: { label: Label; left: number } | null = null;
-  private onRemoved: (() => void) | null = null;
 
   constructor(options: DayEndingOptions) {
     this.options = options;
@@ -114,8 +111,6 @@ export class DayEnding implements Ending {
     const hole: Gap = { hall: ride.tunnel.halls.length, side: 0, x: HOLE.x, y: BOX.height, z: endZ - HOLE.into, width: HOLE.along, height: HOLE.across, bars: [0, 0] };
     const window: Gap = { hall: hole.hall, side: 1, x: BOX.half, y: WINDOW.y, z: endZ - WINDOW.into, width: WINDOW.along, height: WINDOW.high, bars: [0, 0] };
     ride.daylight.setOpenings([...openings, hole, window]);
-    ride.brakes.set("a short line", PACE);
-    this.onRemoved = () => ride.brakes.delete("a short line");
   }
 
   private buildBox(endZ: number): void {
@@ -221,7 +216,6 @@ export class DayEnding implements Ending {
     await this.chosen;
   }
   dispose(): void {
-    this.onRemoved?.();
     scrapWithPictures(this.group);
   }
 }

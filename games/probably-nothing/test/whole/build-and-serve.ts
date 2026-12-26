@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join, resolve, sep } from "node:path";
 import type { TestProject } from "vitest/node";
+import { POLICY } from "../../server/policy.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 /** Where everything goes that a run leaves behind. */
@@ -24,7 +25,7 @@ export default async function buildAndServe({ provide }: TestProject): Promise<(
     const asked = resolve(build, `.${decodeURIComponent(new URL(request.url!, "http://localhost").pathname)}`);
     const file = [asked, `${asked}.html`, join(asked, "index.html")].find((path) => (path + sep).startsWith(build + sep) && existsSync(path) && statSync(path).isFile());
     if (!file) return void response.writeHead(404).end();
-    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store" });
+    response.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", ...(file.endsWith(".html") && { "content-security-policy": POLICY }) });
     createReadStream(file).pipe(response);
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));

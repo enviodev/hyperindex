@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { Corners } from "../desktop/corners.ts";
-import { SEEN } from "../desktop/layout.ts";
+import { GLASS_ABOVE_MIDDLE, TUBE_SHARE } from "../desktop/casing.ts";
 import { clamp, smoothstep } from "../engine/math.ts";
 import type { Screen } from "../world/screen.ts";
 
@@ -21,19 +21,21 @@ const TURNS = [0.35, 1] as const;
 
 const halfOf = (fov: number) => Math.tan(THREE.MathUtils.degToRad(fov / 2));
 
-/** How far away a glass of that size fills a window, and goes on past its edges by as much as the desktop does. */
-export const startsAt = (size: { width: number; height: number }, aspect: number): number => Math.min(size.height / 2 / halfOf(FOV), size.width / 2 / (halfOf(FOV) * aspect)) * SEEN;
+/** How far away a glass of that height is as high in the window as on the first screen, whatever the window's shape. */
+export const startsAt = (height: number): number => height / 2 / halfOf(FOV) / TUBE_SHARE;
 
 /** Where the eye is at `share` of the way, 0 to 1. The distance grows by the same factor each moment, so that the glass shrinks evenly. */
-export function viewAt(share: number, { center, turn, size }: { center: THREE.Vector3; turn: THREE.Quaternion; size: { width: number; height: number } }, aspect: number, rest: View): View {
+export function viewAt(share: number, { center, turn, size }: { center: THREE.Vector3; turn: THREE.Quaternion; size: { height: number } }, rest: View): View {
   const way = share * share * (3 - 2 * share);
-  const from = startsAt(size, aspect);
+  const from = startsAt(size.height);
   const out = rest.position.clone().sub(center);
   const to = out.length();
   const straight = new THREE.Vector3(0, 0, 1).applyQuaternion(turn);
+  // Straight before it at first, and a little lower than its middle: below the glass there is more frame than above.
+  const lower = new THREE.Vector3(0, (-GLASS_ABOVE_MIDDLE * size.height * (1 - way)) / TUBE_SHARE, 0).applyQuaternion(turn);
   const direction = straight.lerp(out.divideScalar(to), way).normalize();
   return {
-    position: direction.multiplyScalar(from * (to / from) ** way).add(center),
+    position: direction.multiplyScalar(from * (to / from) ** way).add(center).add(lower),
     quaternion: turn.clone().slerp(rest.quaternion, smoothstep(...TURNS, share)),
     fov: FOV + (rest.fov - FOV) * way,
   };
@@ -79,7 +81,7 @@ export class OutOfGlass {
     screen.mesh.updateWorldMatrix(true, false);
     const center = screen.mesh.getWorldPosition(new THREE.Vector3());
     const turn = screen.mesh.getWorldQuaternion(new THREE.Quaternion());
-    const { position, quaternion, fov } = viewAt(this.share, { center, turn, size }, camera.aspect, rest);
+    const { position, quaternion, fov } = viewAt(this.share, { center, turn, size }, rest);
     camera.position.copy(position);
     camera.quaternion.copy(quaternion);
     camera.fov = fov;

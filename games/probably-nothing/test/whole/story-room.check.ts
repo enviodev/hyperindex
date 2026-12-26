@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { MORNING } from "../../src/story/script.ts";
 import { check } from "./check.ts";
 import { Player, RIDES, savedBefore } from "./story.ts";
 
@@ -65,21 +66,17 @@ check("the television in the room: settings, and all the rides from the start", 
   expect(kept).toEqual({ cueCard: false, completed: [], cards: ["cats"] });
 }, { save: savedBefore("peg", { cards: ["cats"] }), drawOneOf: 60 });
 
-/** The way of a new player, by nothing but what is lit: also into the tin, which is the first thing that is. */
+/** The way of a new player, by nothing but what is lit. Nothing falls down on it. */
 check("a new player gets from the first screen to the end of the second ride", async (game) => {
   const player = new Player(game);
   await player.start(/START/);
-  const fallen = await player.until("the first card", ({ place }) => place === "card", { seconds: 120, meanwhile: player.doWhatIsLitNow });
-  await player.look(4);
-  await game.pressButton("Go back a bit");
-  await player.until("the room again", ({ place }) => place === "room", { seconds: 60 });
   const first = await player.leaveRoom();
   await player.rideToTheEnd();
   await player.until("the room after the first ride", ({ place }) => place === "room", { seconds: 60 });
   const second = await player.leaveRoom();
   await player.rideToTheEnd();
-  const home = await player.until("the room after the second ride", ({ place }) => place === "room", { seconds: 60 });
-  expect({ fallen: fallen.card, rides: [first.ride, second.ride], completed: home.saved.completed, answered: home.saved.answered }).toEqual({ fallen: "tin", rides: ["genesis", "dao"], completed: ["genesis", "dao"], answered: ["dao"] });
+  const { saved } = await player.until("the room after the second ride", ({ place }) => place === "room", { seconds: 60 });
+  expect({ rides: [first.ride, second.ride], completed: saved.completed, answered: saved.answered, cards: saved.cards }).toEqual({ rides: ["genesis", "dao"], completed: ["genesis", "dao"], answered: ["dao"], cards: [] });
 }, { drawOneOf: 60 });
 
 /** Every other room between two rides, with everything that is told there and the question for the wooden machine. */
@@ -92,9 +89,10 @@ for (const ride of RIDES.slice(2, -1)) {
   }, { save: savedBefore(ride, { answered: (savedBefore(ride) as { completed: string[] }).completed, heard: ["wake", "first-card", "back-up", "on-the-string", "brief-genesis"] }), drawOneOf: 60 });
 }
 
-check("the last morning's room: what was in the tin goes back by itself, and the door is open", async (game) => {
+check("the last morning's room: the Helpline asks how it can help, and the door is open", async (game) => {
   const player = new Player(game);
   await player.start();
-  const { ride } = await player.leaveRoom();
-  expect({ ride, pressed: (await game.state()).pressed.filter((id) => ["gingerbread", "card", "letter", "send"].includes(id)) }).toEqual({ ride: "head", pressed: ["gingerbread", "card", "letter", "send"] });
+  const { ride, said } = await player.leaveRoom();
+  // A long line is shown a sentence at a time.
+  expect({ ride, helpline: said.filter(({ who }) => who === "helpline").map(({ text }) => text).join(" ") }).toEqual({ ride: "head", helpline: MORNING.call.filter(([who]) => who === "helpline").map(([, text]) => text).join(" ") });
 }, { save: savedBefore("morning"), drawOneOf: 60 });

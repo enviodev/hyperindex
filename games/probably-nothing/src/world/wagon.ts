@@ -2,15 +2,15 @@ import * as THREE from "three";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import type { Grip } from "../play/hands.ts";
+import { isStill } from "../settings.ts";
 import { loadModel, place } from "./assets.ts";
 import { Gm9 } from "./gm9.ts";
 import { litByHalls } from "./hall-light.ts";
 import { Screen } from "./screen.ts";
+import { FRAME, OPENING, TUBE } from "./television-size.ts";
 import { toySurface, readable } from "./toys.ts";
 import { board, cord, crumb, cutOut, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
 
-/** The picture on its television. */
-export const TUBE = { width: 0.262, height: 0.197 };
 /** What the front wheels roll on, whichever track it is, and how big they are. */
 const WHEEL = { radius: 0.34, bottom: 0.17, x: 0.45, z: 1.42 };
 const TREAD = { radius: 0.31, width: 0.19 };
@@ -27,8 +27,9 @@ const ANCHORS = {
   landing: [-0.34, 0.838, -1.06],
   /** Where a keepsake rides home. */
   shelf: [0.8, 0.875, -0.76],
-  lever: [-0.67, RIM, -0.58],
-  brake: [0.67, RIM, -0.58],
+  back: [-0.67, RIM, -0.58],
+  go: [-0.47, RIM, -0.58],
+  stop: [0.67, RIM, -0.58],
   whistle: [-0.72, 1.06, -1.02],
   /** On the front rim, side by side, to the left of the television. */
   plugOld: [-0.5, 0.87, -1.05],
@@ -38,11 +39,12 @@ const ANCHORS = {
   lamp: [0.7, 1.09, -1.13],
 } satisfies Record<string, [number, number, number]>;
 export type AnchorId = keyof typeof ANCHORS;
-/** An upright picture is too narrow for the sides of the wagon, so the handles stand on its shelf and nobody is left without a brake. */
-const NARROW = { lever: [-0.31, RIM, -0.48], brake: [0.31, RIM, -0.48], whistle: [-0.42, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
-/** The rim there is behind the lever and the whistle, and a finger needs room, so the duck comes down before the television. */
+/** An upright picture is too narrow for the sides of the wagon, so the handles stand on its shelf and nobody is left without one. Most scenes are on the right, and whoever is turned to one there still has GO. */
+const NARROW = { back: [-0.335, RIM, -0.48], stop: [-0.2, RIM, -0.48], go: [0.31, RIM, -0.48], whistle: [-0.42, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
+/** The rim there is behind the levers and the whistle, and a finger needs room, so the duck comes down before the television. */
 const LANDING_NARROW = [-0.04, SHELF, -0.6] as const;
 type HandleId = keyof typeof NARROW;
+export type LeverId = Exclude<HandleId, "whistle">;
 export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
 
 /** GM-9 stands to the right of the television, where no slip hangs. In an upright picture that, and the duck on it, make room for him. */
@@ -223,8 +225,8 @@ async function chassis(): Promise<THREE.Group> {
 export async function television(): Promise<THREE.Group> {
   const bench = new Workbench("television");
   bench.add("paint", put(board(0.46, 0.312, 0.19, 0.022), 0, 0.166, -0.1), PAINT.teal, 0.55);
-  const frame = roundedShape(TUBE.width + 0.05, TUBE.height + 0.046, 0.034);
-  frame.holes.push(new THREE.Path(roundedShape(TUBE.width - 0.006, TUBE.height - 0.006, 0.026).getPoints(8).reverse()));
+  const frame = roundedShape(FRAME.width, FRAME.height, FRAME.radius);
+  frame.holes.push(new THREE.Path(roundedShape(OPENING.width, OPENING.height, OPENING.radius).getPoints(8).reverse()));
   bench.add("paint", put(cutOut(frame, 0.024, 0.005), -0.066, 0.19, -0.006), PAINT.cream, 0.5);
   bench.add("matt", put(plain(new THREE.PlaneGeometry(TUBE.width, TUBE.height)), -0.066, 0.19, -0.004), "#0a0806");
   for (const y of [0.246, 0.128]) bench.add("paint", put(plain(new THREE.TorusGeometry(0.056, 0.0095, 10, 36)), 0.163, y, 0.001), PAINT.cream);
@@ -237,15 +239,14 @@ export async function television(): Promise<THREE.Group> {
 }
 
 export interface WagonControls {
-  /** The red lever, pulled down. */
-  onLever(): void;
-  onBrake(): void;
+  onGo(): void;
+  onStop(): void;
+  onBack(): void;
   onWhistle(): void;
   /** GM-9 has been pressed. */
   onPoke(): void;
-  /** Where the red lever goes back to, and how far it can be pulled now. */
-  leverRests(): number;
-  leverGoes(): number;
+  /** So has the television. */
+  onTelevision(): void;
 }
 
 /** A painted wooden wagon, once somebody's best one. Mended by whoever was there. */
@@ -264,8 +265,7 @@ export class Wagon {
   readonly charge = new Gauge("LAMP");
   readonly speed = new Gauge("SPEED");
   readonly gm9: Gm9;
-  private readonly lever: THREE.Object3D;
-  private readonly brake: THREE.Object3D;
+  private readonly levers: Record<LeverId, { stick: THREE.Object3D; sign: PictureCard }>;
   private readonly whistleCord: THREE.Object3D;
   private readonly wheelModels: Record<Exclude<WheelState, "off">, THREE.Object3D>;
   private wheelState: WheelState = "fine";
@@ -289,14 +289,14 @@ export class Wagon {
     const pieces = {
       chassis: chassis(), television: television(), gm9: Gm9.load({ hasReel: true }), wheel: woodenWheel(), perfect: woodenWheel(true),
       bun: bunWheel(), torch: place("pastic_torch_6v", { scale: 1.72 }),
-      bumper: bumper(), levers: Promise.all([lever(), lever()]), whistle: whistle(), tillRoll: tillRoll(), plasters: crossedPlasters(),
+      bumper: bumper(), levers: Promise.all([lever(), lever(), lever()]), whistle: whistle(), tillRoll: tillRoll(), plasters: crossedPlasters(),
       seat: toySurface("felt", { fuzz: 0.7 }),
     };
     const made = Object.fromEntries(await Promise.all(Object.entries(pieces).map(async ([id, piece]) => [id, await piece]))) as { [Id in keyof typeof pieces]: Awaited<(typeof pieces)[Id]> };
     return new Wagon(made, usesTouch);
   }
 
-  private constructor(made: { [Id in "chassis" | "television" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; gm9: Gm9; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }, usesTouch: boolean) {
+  private constructor(made: { [Id in "chassis" | "television" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { levers: [THREE.Group, THREE.Group, THREE.Group]; whistle: { post: THREE.Group; cord: THREE.Group }; gm9: Gm9; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }, usesTouch: boolean) {
     const { body } = this;
     this.group.add(body);
     this.anchors = Object.fromEntries(Object.entries(ANCHORS).map(([id, at]) => {
@@ -314,7 +314,7 @@ export class Wagon {
     this.screen.mesh.position.set(-0.066, 0.19, 0.001);
     this.charge.group.position.set(0.163, 0.246, 0);
     this.speed.group.position.set(0.163, 0.128, 0);
-    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: usesTouch ? "PULL A RED BALL DOWN" : "ENTER  PRESS   SPACE  FAST   ESC  STOP", size: 20 }], 0.42, 0.05, 0.25);
+    const controls = this.label([{ text: "HOLD THE LIGHT ON A THING TO READ IT", size: 20 }, { text: usesTouch ? "PRESS GO TO ROLL ON" : "W  GO   S  STOP, BACK   ENTER  PRESS", size: 20 }], 0.42, 0.05, 0.25);
     controls.mesh.position.set(-0.005, 0.034, 0.0045);
     controls.mesh.rotation.z = -0.012;
     this.keyCard = controls.mesh;
@@ -338,22 +338,24 @@ export class Wagon {
       body.add(name.mesh);
     }
 
-    [this.lever, this.brake] = made.levers;
     this.whistleCord = made.whistle.cord;
-    const card = (picture: Picture, word: string): THREE.Mesh => {
+    const card = (picture: Picture, word: string): PictureCard => {
       const made = new PictureCard(picture, word);
       this.labels.push(made);
-      return made.mesh;
+      return made;
     };
-    for (const [stick, at, picture, word] of [[this.lever, "lever", "hare", "FAST"], [this.brake, "brake", "hand", "STOP"]] as const) {
-      const sign = card(picture, word);
-      sign.position.set(0, 0.175, 0.022);
-      sign.rotation.z = at === "lever" ? 0.05 : -0.04;
-      stick.add(sign);
+    const lever = (id: LeverId, stick: THREE.Object3D, lean: number) => {
+      const sign = card(id, id.toUpperCase());
+      sign.mesh.position.set(0, 0.175, 0.022);
+      sign.mesh.rotation.z = lean;
+      stick.add(sign.mesh);
       // In a holder, because hands move whatever is right on the wagon along with them.
-      this.standing.push({ object: new THREE.Group().add(stick), at, above: 0 });
-    }
-    const toot = card("note", "TOOT");
+      this.standing.push({ object: new THREE.Group().add(stick), at: id, above: 0 });
+      return { stick, sign };
+    };
+    const [back, go, stop] = made.levers;
+    this.levers = { back: lever("back", back, 0.05), go: lever("go", go, 0.01), stop: lever("stop", stop, -0.04) };
+    const toot = card("note", "TOOT").mesh;
     // Clear of the cord.
     toot.position.set(-0.07, 0.1, 0.008);
     toot.rotation.z = -0.05;
@@ -434,7 +436,7 @@ export class Wagon {
   }
   private stand(): void {
     const places = handlesAt(this.isNarrow);
-    for (const id of ["lever", "brake", "whistle"] as const) this.anchors[id].position.set(...places[id]);
+    for (const id of ["back", "go", "stop", "whistle"] as const) this.anchors[id].position.set(...places[id]);
     for (const { object, at, above } of this.standing) object.position.copy(this.anchors[at].position).y += above;
     const { at, size } = GM9_AT[this.isNarrow ? "narrow" : "wide"];
     this.gm9.group.position.set(at[0], at[1], at[2]);
@@ -449,19 +451,28 @@ export class Wagon {
     this.lens.color.copy(color);
   }
 
-  /** The lever, the brake and the whistle, for the driver's hands, and what can be told to be quiet. */
-  controls({ onLever, onBrake, onWhistle, onPoke, leverRests, leverGoes }: WagonControls): Grip[] {
-    const handle = (id: "lever" | "brake", stick: THREE.Object3D, onDone: () => void): Extract<Grip, { verb: "pull" }> => ({
-      id, on: this.body, object: stick, radius: 0.09, enabled: true, owner: "wagon", verb: "pull", springsBack: true, onDone,
-      path: (t) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(ACROSS, leverAngle(t)).add(this.anchors[id].position),
-      onMove: (t) => (stick.rotation.x = leverAngle(t)),
-    });
+  /** The levers and the whistle, for the driver's hands, and what can be pressed. */
+  controls({ onGo, onStop, onBack, onWhistle, onPoke, onTelevision }: WagonControls): Grip[] {
+    const handle = (id: LeverId, onDone: () => void): Grip => {
+      const { stick } = this.levers[id];
+      return {
+        id, on: this.body, object: stick, radius: 0.09, enabled: true, owner: "wagon", verb: "pull", springsBack: true, onDone,
+        path: (t) => new THREE.Vector3(0, 0.3, 0).applyAxisAngle(ACROSS, leverAngle(t)).add(this.anchors[id].position),
+        onMove: (t) => (stick.rotation.x = leverAngle(t)),
+      };
+    };
     return [
-      { ...handle("lever", this.lever, onLever), rest: leverRests, most: leverGoes },
-      handle("brake", this.brake, onBrake),
+      handle("go", onGo),
+      handle("stop", onStop),
+      handle("back", onBack),
       { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, owner: "wagon", verb: "pull", path: (t) => this.anchors.whistle.position.clone().add(new THREE.Vector3(0, -t * 0.13, 0)), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
       { id: "gm9", on: this.gm9.group, object: this.gm9.group, radius: 0.13, enabled: false, owner: "wagon", verb: "press", onPress: onPoke },
+      { id: "television", on: this.set, object: this.screen.mesh, radius: TUBE.height / 2, enabled: true, owner: "wagon", verb: "press", onPress: onTelevision },
     ];
+  }
+  /** The sign of a lever that does nothing at the moment is dark. */
+  lightSign(id: LeverId, isLit: boolean): void {
+    this.levers[id].sign.isLit = isLit;
   }
 
   update(dt: number, speed: number): void {
@@ -469,7 +480,8 @@ export class Wagon {
     const turn = (speed * dt) / WHEEL.radius;
     this.turnedBy += turn;
     for (const wheel of this.wheels) wheel.rotation.x -= turn;
-    const run = clamp(speed / 6, 0, 1.5);
+    // An engine that waits still hums.
+    const run = Math.max(clamp(Math.abs(speed) / 6, 0, 1.5), isStill() ? 0 : HUMS);
     const { body } = this;
     // Track joints, and a chassis that has seen better days. A bun is not quite round.
     const limp = this.wheelState === "bun" ? (0.5 - 0.5 * Math.cos(this.turnedBy * 2)) * Math.min(run, 1) : 0;
@@ -478,7 +490,7 @@ export class Wagon {
     body.position.y = Math.max(0, Math.sin(this.turnedBy * WHEEL.radius * 0.97)) ** 14 * 0.006 * run - limp * 0.006;
     this.whistleCord.rotation.set(Math.sin(this.time * 2.7) * 0.05 * run, 0, Math.sin(this.time * 2.1 + 1) * 0.07 * run);
     this.charge.update(dt);
-    this.speed.value = clamp(speed / 14, 0, 1);
+    this.speed.value = clamp(Math.abs(speed) / 14, 0, 1);
     this.speed.update(dt, 0.015 * run);
     const pulse = 0.65 + 0.35 * Math.sin(this.time * 4);
     this.seat.emissiveIntensity = this.seatGlow * pulse * 1.2;
@@ -493,8 +505,10 @@ export class Wagon {
 }
 const ACROSS = new THREE.Vector3(1, 0, 0);
 const leverAngle = (t: number) => -0.42 + t * 1.25;
+/** How much it sways while it stands: a share of what it does at speed. */
+const HUMS = 0.16;
 
-type Picture = "hare" | "hand" | "note";
+type Picture = LeverId | "note";
 /** What a handle is for, drawn in crayon for whoever can't read yet, with the word under it. */
 class PictureCard {
   readonly mesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
@@ -511,11 +525,16 @@ class PictureCard {
     context.font = `400 92px ${FONTS.hand}`;
     context.fillText(word, 128, 262);
     const map = canvasTexture(canvas);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.2, envMapIntensity: 0.4, side: THREE.DoubleSide });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, envMapIntensity: 0.4, side: THREE.DoubleSide });
     litByHalls(material);
     readable(material);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.115), material);
     this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.isLit = true;
+  }
+  set isLit(isLit: boolean) {
+    this.mesh.material.color.setScalar(isLit ? 1 : 0.4);
+    this.mesh.material.emissiveIntensity = isLit ? 0.32 : 0.04;
   }
   dispose(): void {
     this.mesh.geometry.dispose();
@@ -536,17 +555,16 @@ const stroke = (context: CanvasRenderingContext2D, width: number, ...points: [nu
 };
 /** Each in the upper part of its card, 256 wide and 180 high. */
 const DRAWINGS: Record<Picture, (context: CanvasRenderingContext2D) => void> = {
-  hare(context) {
-    // Flat out, with his ears behind him.
-    blob(context, 122, 112, 58, 28, -0.12);
-    blob(context, 188, 82, 25, 20, 0.2);
-    blob(context, 146, 52, 34, 9, 0.45);
-    blob(context, 154, 36, 32, 8, 0.75);
-    blob(context, 62, 104, 13, 12);
-    stroke(context, 13, [164, 124], [206, 140], [224, 132]);
-    stroke(context, 13, [84, 126], [46, 150], [26, 142]);
+  // On down the line, and back to whoever sits here.
+  go(context) {
+    stroke(context, 34, [128, 158], [128, 58]);
+    stroke(context, 34, [74, 88], [128, 32], [182, 88]);
   },
-  hand(context) {
+  back(context) {
+    stroke(context, 34, [128, 30], [128, 130]);
+    stroke(context, 34, [74, 100], [128, 156], [182, 100]);
+  },
+  stop(context) {
     blob(context, 130, 122, 42, 42);
     for (const [x, y] of [[98, 48], [120, 32], [143, 34], [164, 54]] as const) stroke(context, 20, [130 + (x - 130) * 0.7, 112], [x, y]);
     stroke(context, 20, [104, 136], [66, 100]);

@@ -1,5 +1,5 @@
 import { Crayon } from "./crayon.ts";
-import type { RideId } from "../together/lamp-list.ts";
+import type { RideId } from "../together/rides.ts";
 
 /** Each is drawn on a square of this many dots. */
 export const ODD_SIDE = 300;

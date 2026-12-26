@@ -1,10 +1,11 @@
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f0b86d; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 /* Whoever comes here with a key sees that it is here, and then the picture. */
 #game:focus-visible { outline: 3px solid #ffd08a; outline-offset: -3px; animation: seen 1.5s 1s forwards; }
 @keyframes seen { to { outline-color: #ffd08a55; } }
-noscript { position: fixed; inset: 0; display: grid; place-content: center; padding: 1rem; color: #fff3dc; font: 1.25rem/1.4 sans-serif; text-align: center; }
+/* At the foot, for on a page of a card there is the card above it. */
+noscript { position: fixed; inset: auto 0 0; z-index: 4; padding: 1rem; background: #14234a; color: #fff3dc; font: 1.25rem/1.4 sans-serif; text-align: center; }
 #spoken, .for-screen-readers { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 /* Only when nothing else can be drawn. What is said is written on a card in the picture: src/world/cue-card.ts. */
 #caption { position: fixed; left: 50%; bottom: 4vh; transform: translateX(-50%); margin: 0; max-width: min(46rem, 90vw); color: #fff3dc; font: 500 1.35rem/1.35 "Barlow Condensed", sans-serif; text-align: center; text-wrap: balance; text-shadow: 0 1px 5px #000, 0 0 2px #000; pointer-events: none; }

@@ -26,7 +26,7 @@ const FALL_SECONDS = 12;
 beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
-/** A ride of nothing but the temptation: a wagon that goes as fast as its brakes allow, and somebody who only does what they are told. */
+/** A ride of nothing but the temptation: a wagon that goes until something stops it, and somebody who only does what they are told. */
 async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | "locks", hall: number, owned: CardId[] = []) {
   const silent = new Proxy({}, { get: () => () => {} }) as MachineSounds;
   const said: string[] = [];
@@ -41,7 +41,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   const light = () => new THREE.PointLight();
   const lamp = new THREE.Group().add(light());
   const ride = {
-    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, fast: false, brakes: new Map<string, number>(), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
+    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, isRolling: true, stop: () => void (ride.isRolling = false), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
     daylight: { setOpenings() {}, shade: 0, sunSide: null, forestAllRound: () => new ForestAllRound({ ...daylightUniforms }, false) }, told: { add: (offer: RideLines) => offers.push(offer) },
@@ -52,7 +52,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   const temptation = (await loadTemptation(look, ride as unknown as Ride))!;
   const roll = async (seconds: number) => {
     for (let time = 0; time < seconds; time += DT) {
-      ride.z -= CRUISE * [...ride.brakes.values()].reduce((share, brake) => share * brake, 1) * DT;
+      if (ride.isRolling) ride.z -= CRUISE * DT;
       temptation.update(DT);
       for (const line of speaking) if ((line.left -= DT) < 0) line.done();
       await Promise.resolve();
@@ -91,7 +91,7 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   await roll(LINE_SECONDS - 1);
   note(await go());
   await roll(3);
-  const stands = ride.brakes.get("temptation")! < 0.001;
+  const stands = !ride.isRolling;
   note(await go());
   await roll(1);
   note(false);
@@ -111,21 +111,35 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   });
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("whoever leaves it alone rolls past in %s, and whoever stops at one is let go again", async (look, hall) => {
+test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("whoever leaves it alone rolls past in %s, and whoever has done it once can still go on", async (look, hall) => {
   const [kind, curious] = [await rideOf(look, hall), await rideOf(look, hall)];
   await kind.roll(16);
   while (curious.ride.z > -(hall + 0.1) * HALL_LENGTH) await curious.roll(DT);
   await curious.go();
-  await curious.roll(24);
-  const end = ({ ride, seen }: typeof kind) => ({ isPast: ride.z < -(hall + 1) * HALL_LENGTH, brakes: ride.brakes.size, glances: ride.glanceAt !== null, seen });
-  const untouched = { isPast: true, brakes: 0, glances: false, seen: { falling: [], down: [] } };
-  expect([end(kind), end(curious)]).toEqual([untouched, untouched]);
+  await curious.roll(LINE_SECONDS + 3);
+  const stood = !curious.ride.isRolling;
+  curious.ride.isRolling = true;
+  await curious.roll(8);
+  const end = ({ ride, seen }: typeof kind) => ({ isPast: ride.z < -(hall + 1) * HALL_LENGTH, glances: ride.glanceAt !== null, seen });
+  const untouched = { isPast: true, glances: false, seen: { falling: [], down: [] } };
+  expect({ stood, kind: end(kind), curious: end(curious) }).toEqual({ stood: true, kind: untouched, curious: untouched });
 });
 
 test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("in %s nobody can begin once they are nearly past it, or it would come down behind them", async (look, hall) => {
   const { seen, toIt, roll, go } = await rideOf(look, hall);
   while (toIt() > 1.4) await roll(DT);
   expect([await go(), seen]).toEqual([false, { falling: [], down: [] }]);
+});
+
+test("whoever takes hold of it from too far away is still driven up to it, and the wagon stands once it is in the hand", async () => {
+  const { ride, grips, roll } = await rideOf("merge", 22);
+  const [grip] = grips;
+  ride.hands.claimed = grip as never;
+  await roll(DT);
+  const whileReaching = ride.isRolling;
+  Object.assign(ride.hands, { claimed: null, held: grip });
+  await roll(DT);
+  expect({ whileReaching, inTheHand: ride.isRolling }).toEqual({ whileReaching: true, inTheHand: false });
 });
 
 test.each([["kitties", 27], ["defi", 31]] as const)("in %s it moves a little by itself, once", async (look, hall) => {
@@ -161,6 +175,9 @@ test.each([[[0, 1]], [[1, 0]]])("the odd ones of the merge can be swapped in any
     const grip = grips[0]!;
     if (grip.verb !== "carry") throw new Error("There is nothing to carry.");
     free.push(grip.sockets.map((socket) => socket.accepts(grip)));
+    ride.hands.held = grip as never;
+    await roll(DT);
+    ride.hands.held = null;
     grip.onDrop(grip.sockets[i]!, new THREE.Vector3());
     await roll(FALL_SECONDS);
   }

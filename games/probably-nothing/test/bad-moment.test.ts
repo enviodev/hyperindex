@@ -20,7 +20,7 @@ test("what breaks in a place takes neither the picture nor the way out with it",
   vi.stubGlobal("requestAnimationFrame", (frame: (now: number) => void) => frames.push(frame));
   let [pictures, wentHome] = [0, 0];
   const game = gameWith({
-    last: 0, tempo: 1, unseen: 0, brokenFor: 0, place: {}, curtain: { covers: false, render() {} }, leaveBroken: () => wentHome++,
+    last: 0, unseen: 0, brokenFor: 0, place: {}, curtain: { covers: false, render() {} }, leaveBroken: () => wentHome++,
     step: () => {
       throw new TypeError("One thing in the hall broke.");
     },

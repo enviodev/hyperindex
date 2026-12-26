@@ -4,7 +4,7 @@ import type { Grip } from "../play/hands.ts";
 import { SLIPS } from "../story/together-lines.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { Label } from "../world/workshop.ts";
-import type { RideId } from "./lamp-list.ts";
+import type { RideId } from "./rides.ts";
 import { measure } from "./measure.ts";
 import { drawPostcard, POSTCARD_SIZE } from "./postcard.ts";
 import { wordsFor } from "./postcard-words.ts";

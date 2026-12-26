@@ -1,4 +1,4 @@
-import type { RideId } from "../together/lamp-list.ts";
+import type { RideId } from "../together/rides.ts";
 import type { CardId } from "./cards.ts";
 
 /** Where a card was got, for anybody who would like to go and get it. */
@@ -21,7 +21,7 @@ export const FORKS = {
 /** Where the biggest tag on a card leads. Saved, so nothing in it may change its name. */
 export type WayBack =
   | { to: "room"; beside: "tin" | "rubber" | null; isVisit?: boolean }
-  /** The wall with the twelve plates, in the dark. */
+  /** The dark room, just before the words are told. */
   | { to: "wall" }
   | { to: "ride"; ride: string; hall: number; isVisit?: boolean };
 

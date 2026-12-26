@@ -26,26 +26,30 @@ test("nothing that anybody says is too long for the card, and no word of it is l
   });
 });
 
-test("only one line speaks of the line, and the rest of what stands beside it", () => {
+test("the train is spoken of to say where we are going, and nothing else of what stands beside the line", () => {
   const spoken = everyRecording(answers).map(({ text }) => text);
   const aboutTheLine = spoken.filter((text) => /\b(railways?|stations?|engines?|signals?|timetables?|platforms?|conductors?|trains?|tickets?)\b/i.test(text));
-  expect(aboutTheLine).toEqual([
-    "I never saw you on the train.",
-  ]);
+  expect(aboutTheLine).toEqual(["This train goes back in time. Shall we go and look?", "The train is through that door. Come on!", "I never saw you on the train."]);
 });
 
-test("the card shows one part at a time, as it is said, and goes once it is quiet", async () => {
+test("the card shows one part at a time for as long as it takes to read, and the last one stays until the player goes on", async () => {
   const talk = new Talk({ say: async () => ({ seconds: 4, stop() {} }) } as unknown as Voices);
   const written: [number, string | null][] = [];
-  let now = 0;
+  let [now, isOver] = [0, false];
   talk.onSaying = (saying) => void written.push([Math.round(now), saying && `${saying.name}: ${saying.text}`]);
-  void talk.say([["gm9", "This is a sentence that takes up half of all there is to say. This is the other half of it, and it is as long as the first."]]);
-  for (; now < 6; now += 0.1) {
+  void talk.say([["gm9", "This is a sentence that takes up half of all there is to say. This is the other half of it, and it is as long as the first."]]).then(() => void (isOver = true));
+  for (; now < 30; now += 0.1) {
     talk.update(0.1);
     await Promise.resolve();
     await Promise.resolve();
   }
-  expect(written).toEqual([[0, "GM-9: This is a sentence that takes up half of all there is to say."], [2, "GM-9: This is the other half of it, and it is as long as the first."], [4, null]]);
+  const stays = { isOver, isBusy: talk.busy, isUp: talk.isUp };
+  talk.goOn();
+  expect({ written, stays, isUp: talk.isUp }).toEqual({
+    written: [[0, "GM-9: This is a sentence that takes up half of all there is to say."], [9, "GM-9: This is the other half of it, and it is as long as the first."], [30, null]],
+    stays: { isOver: true, isBusy: false, isUp: true },
+    isUp: false,
+  });
 });
 
 /** The room as the first call sees it, with a player who does what they like. */
@@ -53,7 +57,7 @@ function room(player: { picksUp: boolean; leavesAfter?: number }) {
   const happened: unknown[] = [];
   let said = 0;
   const talk = { say: async (lines: unknown[]) => void (said++, happened.push(lines)), hush: () => void happened.push("hush") };
-  const things = { unlocked: false, ringing: false, isAnswered: false, suggest: (id: unknown) => void happened.push(`look at the ${String(id)}`), lookAt: () => {}, whenRubbed: () => Promise.resolve() };
+  const things = { unlocked: false, ringing: false, isAnswered: false, suggest: (id: unknown) => void happened.push(`look at the ${String(id)}`) };
   const pickedUp = () => {
     happened.push({ isOpen: things.unlocked, rings: things.ringing });
     return player.picksUp ? Promise.resolve() : new Promise<void>(() => {});
@@ -62,13 +66,13 @@ function room(player: { picksUp: boolean; leavesAfter?: number }) {
   return { happened, call };
 }
 
-test("the telephone rings and the door is open before anybody has said a word, and leaving ends the call", async () => {
-  const [stays, leaves, ignores] = [room({ picksUp: true }), room({ picksUp: true, leavesAfter: 1 }), room({ picksUp: false })];
+test("the door is open before anybody has said a word, then the telephone rings, and leaving ends the call", async () => {
+  const [stays, leaves, ignores] = [room({ picksUp: true }), room({ picksUp: true, leavesAfter: 2 }), room({ picksUp: false })];
   const heard = [await stays.call, await leaves.call];
-  const start = [WAKE, { isOpen: true, rings: true }];
+  const start = [WAKE, FIRST_CALL.rings, { isOpen: true, rings: true }];
   expect({ heard, stays: stays.happened, leaves: leaves.happened, ignores: ignores.happened }).toEqual({
     heard: [true, false],
-    stays: [...start, "hush", FIRST_CALL.hello, FIRST_CALL.notebook, "look at the rubber", "look at the door", FIRST_CALL.way],
+    stays: [...start, "hush", FIRST_CALL.hello, "look at the door", FIRST_CALL.way],
     leaves: [...start, "hush", FIRST_CALL.hello],
     ignores: start,
   });

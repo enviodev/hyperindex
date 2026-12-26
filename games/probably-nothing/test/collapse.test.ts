@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { type Been, wayBackTo } from "../src/collapse/forks.ts";
 import { CARDS } from "../src/collapse/cards.ts";
 import { Save } from "../src/save.ts";
-import { RIDES } from "../src/together/lamp-list.ts";
+import { RIDES } from "../src/together/rides.ts";
 
 const KEY = "probably-nothing-2";
 beforeEach(() => {

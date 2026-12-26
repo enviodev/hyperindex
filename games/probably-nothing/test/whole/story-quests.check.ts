@@ -11,14 +11,14 @@ const QUESTS = RIDES.flatMap((ride) => jobsFor(ride).map((make) => {
   return { id, ride, hall: claims[1] };
 }));
 const { ride: BELL_RIDE, hall: BELL_HALL } = QUESTS.find(({ id }) => id === "dao-bell")!;
-/** Seconds that a wagon may stand for somebody who touches nothing, as in scripts/play-jobs.ts. */
-const LONGEST_STAND = 60;
+/** Seconds in which the duck has done it for somebody who touches nothing, as in scripts/play-jobs.ts. */
+const LONGEST_HELP = 130;
 
 /** The duck is lit on the first ride until the quest begins. */
 async function atQuest(game: WholeGame, id: string): Promise<{ player: Player; lit: Thing }> {
   const player = new Player(game);
   await player.start();
-  const seen = await player.until(`the quest "${id}" with something lit to do`, ({ wagon, things }) => wagon?.quest === id && things.some(({ id, isLit, isInPicture }) => id !== "duck" && isLit && isInPicture), { seconds: 60 });
+  const seen = await player.rideUntil(`the quest "${id}" with something lit to do`, ({ wagon, things }) => wagon?.quest === id && things.some(({ id, isLit, isInPicture }) => id !== "duck" && isLit && isInPicture));
   return { player, lit: seen.things.find(({ id, isLit }) => id !== "duck" && isLit)! };
 }
 
@@ -33,22 +33,22 @@ for (const { id, ride, hall } of QUESTS) {
     else await player.takeAndLetGo(lit.id);
     const afterwards = await player.look(1);
     const done = await player.until(`the end of the quest "${id}"`, ({ wagon }) => wagon?.quest !== id, { seconds: 90, meanwhile: player.goAlong });
-    await player.until("the wagon going on", ({ wagon }) => (wagon?.speed ?? 0) > 1, { seconds: 15 });
+    await player.rideUntil("the wagon going on", ({ wagon }) => (wagon?.speed ?? 0) > 1, 25);
     expect({ isStillAsked: afterwards.wagon?.quest, wasDoneAlready: afterwards.saved.byHand, byHand: done.saved.byHand }).toEqual({ isStillAsked: id, wasDoneAlready: [], byHand: [id] });
   }, { save: savedAtHall(ride, hall), drawOneOf: 60 });
 }
 
-check("a quest left alone with the lever", async (game) => {
+check("a quest left alone with GO", async (game) => {
   const { player } = await atQuest(game, "dao-bell");
   await player.look(3);
-  await game.drag("lever");
+  await game.press("go");
   const left = await player.until("the wagon going on", ({ wagon }) => wagon?.quest === null && wagon.speed > 1, { seconds: 15 });
   expect(left.saved.byHand).toEqual([]);
 }, { save: savedAtHall(BELL_RIDE, BELL_HALL), drawOneOf: 60 });
 
-check("a quest that nobody touches rolls on by itself", async (game) => {
+check("a quest that nobody touches is done for them, and the wagon stands until they say GO", async (game) => {
   const { player } = await atQuest(game, "dao-bell");
-  const { second } = await game.state();
-  const left = await player.until("the wagon going on", ({ wagon }) => wagon?.quest === null && wagon.speed > 1, { seconds: 120 });
-  expect({ stoodTooLong: left.second - second > LONGEST_STAND ? left.second - second : null, byHand: left.saved.byHand }).toEqual({ stoodTooLong: null, byHand: [] });
+  const done = await player.until("the end of the quest", ({ wagon }) => wagon?.quest === null, { seconds: LONGEST_HELP });
+  const later = await player.look(20);
+  expect({ byHand: done.saved.byHand, rolled: done.wagon!.toGo - later.wagon!.toGo }).toEqual({ byHand: [], rolled: 0 });
 }, { save: savedAtHall(BELL_RIDE, BELL_HALL), drawOneOf: 60 });

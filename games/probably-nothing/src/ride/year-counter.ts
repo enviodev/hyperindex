@@ -1,7 +1,5 @@
 import { clamp, smoothstep } from "../engine/math.ts";
 
-/** What the story calls today, until somebody has read a real clock. */
-export const PRETEND_YEAR = 2140;
 /** Seconds between two sounds of the counter, however fast it runs. */
 const TICKS = 0.07;
 

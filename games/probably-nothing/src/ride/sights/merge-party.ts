@@ -68,7 +68,7 @@ const PAPERS = { count: 26, falls: 2.6 };
 const PAPER_COLORS = ["#e2604e", "#f2b93c", "#5fa364", "#4a82bd", "#f0909c"].map((color) => new THREE.Color(color));
 const CHEERS_EVERY = 0.9;
 const CLAPS_EVERY = 0.75;
-/** It has worked. Two of them jump, and behind them stands Rig, who has taken his helmet off and claps for his machines. */
+/** It has worked. Two of them jump, and behind them stands one who has taken his helmet off and claps for his machines. */
 export const theyCheer = scene({
   still: 0.3,
   looksAt: 1.3,

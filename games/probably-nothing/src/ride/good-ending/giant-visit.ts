@@ -164,9 +164,9 @@ export class GiantVisit {
   /** One plain act, and no way to do it wrong: the lamp on any of the boxes. */
   private waitForLamp(ride: Ride, dt: number): void {
     const before = this.waited;
-    if (before === 0) this.aimedAt.set(ride.services.input.aim.x, ride.services.input.aim.y);
+    if (before === 0) this.aimedAt.set(ride.services.input.finger.x, ride.services.input.finger.y);
     this.waited += dt;
-    const hasMoved = this.aimedAt.distanceTo(ride.services.input.aim) > LAMP.moves;
+    const hasMoved = this.aimedAt.distanceTo(ride.services.input.finger) > LAMP.moves;
     const isOnRow = hasMoved && [0, 1, 2, 3, 4, 5].some((back) => ride.cart.lights(this.onRow(this.look, PLAYERS_BOX - back)) > LAMP.squarely);
     this.held = isOnRow ? this.held + dt : Math.max(0, this.held - dt * 0.5);
     if (before < LAMP.says && this.waited >= LAMP.says) void ride.services.talk.say(MORNING.lampOnBoxes);

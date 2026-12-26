@@ -45,7 +45,7 @@ const SAVE_KEY = "probably-nothing-2";
 const NEEDS_MEMORY = 1200;
 /** Seconds of the game. */
 const PATIENCE = { until: 20, turnsHead: 8, reaches: 3, settles: 0.8 };
-const ON_THE_WAGON = ["lever", "brake", "whistle"];
+const ON_THE_WAGON = ["go", "stop", "back", "whistle", "television"];
 /** Pixels from the middle of a thing that count as on it. */
 const ON_IT = 6;
 /** Said of a machine without a graphics card, or because a picture is being read back. No player gets to see these. */
@@ -90,7 +90,7 @@ export class WholeGame {
   /** Told once each, however often it is tried again. */
   private readonly missed = new Set<string>();
   private readonly drawOneOf: number;
-  private readonly pictureSeconds: number;
+  readonly pictureSeconds: number;
   private pictures = 0;
   private pointer: Spot = { x: 0, y: 0 };
   private spoken = 0;
@@ -125,8 +125,8 @@ export class WholeGame {
     [this.standstill, this.stacks] = [standstill, stacks];
     [this.page, this.context, this.touchscreen, this.folder, this.hand, this.size, this.drawOneOf] = [page, context, touchscreen, folder, hand, size, drawOneOf];
   }
-  /** Another address of the game, or the same one again. What the browser keeps, it still has. */
-  async goTo(address: string): Promise<void> {
+  /** Another address of the game, or the same one again. What the browser keeps, it still has. The computer that comes first is turned on, unless it is to stay off. */
+  async goTo(address: string, { staysOff = false } = {}): Promise<void> {
     const url = new URL(address, this.origin);
     // The quality is chosen, or it would depend on how fast this machine is. Nothing is asked of a server that isn't there.
     if (!url.searchParams.has("quality")) url.searchParams.set("quality", "low");
@@ -137,6 +137,11 @@ export class WholeGame {
     this.asked.clear();
     await this.page.goto(url.href);
     await this.step(0.5);
+    const power = this.page.getByRole("button", { name: "Turn it on", exact: true });
+    // Behind a card it is on already.
+    if (staysOff || !(await power.count())) return;
+    await power.click();
+    await this.step(1.6);
   }
   async close(): Promise<void> {
     this.standstill.stop();
@@ -330,7 +335,7 @@ export class WholeGame {
     if (pointedAt !== id) await this.found(`The pointer is on "${id}", but the game takes it for ${pointedAt ? `"${pointedAt}"` : "nothing"}.`, thing);
     return thing;
   }
-  /** Presses a thing of the world. Whoever misses it sees that, and tries again. */
+  /** Presses a thing of the world, or taps a handle. Whoever misses it sees that, and tries again. */
   async press(id: string): Promise<void> {
     this.log(`presses "${id}"`);
     for (let tries = 1; tries <= 3; tries++) {
@@ -338,12 +343,12 @@ export class WholeGame {
       const thing = await this.reachFor(id);
       await this.down(thing);
       await this.step(0.07);
-      const { waitedFor, things } = await this.state();
+      const { held, waitedFor, things } = await this.state();
       await this.up();
       await this.step(0.07);
       const after = await this.state();
       const now = things.find((other) => other.id === id);
-      if (after.pressed.slice(pressed.length).includes(id) || waitedFor === id || !now) return;
+      if (after.pressed.slice(pressed.length).includes(id) || held === id || waitedFor === id || !now) return;
       const instead = after.pressed[pressed.length];
       await this.tellMissed(thing, now, instead);
       // First that has to be put away again.

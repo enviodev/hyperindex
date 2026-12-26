@@ -104,7 +104,6 @@ const FOUND = 3.4;
 export const theyLookAtUs = scene({
   still: 5,
   looksAt: 1.5,
-  pace: 0.38,
   make: async () => {
     const stand = new Workbench("stand for binoculars").add("gloss", put(turned(0.07, 0.07, 0.12, 18, 0.02), 0, 1.24, 0), "#f2b93c");
     for (let i = 0; i < 3; i++) stand.add("wood", put(turned(0.03, 0.04, 1.3, 12, 0.01), 0, -0.62, 0, { tilt: 0.3 }).rotateY((i * Math.PI * 2) / 3).translate(0, 1.24, 0));

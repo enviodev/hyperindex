@@ -72,7 +72,6 @@ interface Plan<Parts extends Record<string, THREE.Object3D>> {
   still: number;
   /** How high the middle of what there is to see is, in metres before it is drawn larger. */
   looksAt?: number;
-  pace?: number;
   /** How large all of it is drawn: a hall is wide, and whoever rolls by has a glance. */
   size?: number;
   /** Everything but the people, once for each time it is ridden past. */
@@ -83,13 +82,12 @@ interface Plan<Parts extends Record<string, THREE.Object3D>> {
 }
 class Scene<Parts extends Record<string, THREE.Object3D>> extends Sight {
   protected readonly still: number;
-  protected override readonly pace: number;
   private readonly plan: Plan<Parts>;
   private readonly parts: Parts;
   private readonly stage: Stage;
   constructor(host: SightHost, spot: Spot, plan: Plan<Parts>, parts: Parts) {
     super(host, spot);
-    [this.plan, this.parts, this.still, this.pace] = [plan, parts, plan.still, plan.pace ?? 0.45];
+    [this.plan, this.parts, this.still] = [plan, parts, plan.still];
     const { size = 1.3, looksAt = 0.95 } = plan;
     this.group.scale.setScalar(size);
     this.point.y = looksAt * size;

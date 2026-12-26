@@ -71,7 +71,7 @@ test("somebody whose voice hangs is still read, and one whose voice came late or
   lineWith(["comes"]);
   const comes = await sayTwice();
   const shown = ["One.", "Two.", "One.", "Two."];
-  expect({ hangs, failsAtFirst, comes }).toEqual({ hangs: { shown, spoken: 0, seconds: 12 }, failsAtFirst: { shown, spoken: 3, seconds: 9 }, comes: { shown, spoken: 4, seconds: 9 } });
+  expect({ hangs, failsAtFirst, comes }).toEqual({ hangs: { shown, spoken: 0, seconds: 17 }, failsAtFirst: { shown, spoken: 3, seconds: 11 }, comes: { shown, spoken: 4, seconds: 11 } });
 });
 
 test("a file that goes silent is asked for three times, a slow one is waited for, and a missing one says so", async () => {

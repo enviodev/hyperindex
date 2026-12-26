@@ -4,6 +4,9 @@ import type { Line } from "./script.ts";
 import { inParts } from "./spoken-parts.ts";
 
 const PAUSE_SECONDS = 0.28;
+/** A slow reader, who has to find the card first. */
+const READS = { wordsPerSecond: 2, findsItIn: 2 };
+export const secondsToRead = (text: string): number => READS.findsItIn + text.split(/\s+/).length / READS.wordsPerSecond;
 
 interface Turn {
   line: Line;
@@ -17,16 +20,21 @@ export interface Saying {
   text: string;
 }
 
-/** Whoever is speaking. One at a time, and written down a little at a time. */
+/**
+ * Whoever is speaking. One at a time, and written down a little at a time: each part stays up for as long as it takes to
+ * read, however quickly it was said. The last one stays until the next, or until the player goes on.
+ */
 export class Talk {
   /** Where each device is, -1 left to 1 right. */
-  pan: Record<Device, number> = { radio: -0.4, telephone: 0.2, intercom: 0, air: 0 };
+  pan: Record<Device, number> = { radio: -0.4, telephone: 0.2, intercom: 0 };
   /** Told what to write each time that changes, and null once it is quiet. */
   onSaying: ((saying: Saying | null) => void) | null = null;
   private readonly voices: Voices;
   private readonly transcript = document.querySelector<HTMLElement>("#spoken")!;
   private readonly queue: Turn[] = [];
-  private current: { turn: Turn; seconds: number; left: number; stop: () => void; parts: string[]; written: number } | null = null;
+  private current: { turn: Turn; left: number; stop: () => void; parts: { text: string; until: number }[]; written: number } | null = null;
+  /** Everything has been said, and the last of it can still be read. */
+  private isLeftUp = false;
   private starting = false;
   private round = 0;
 
@@ -36,6 +44,10 @@ export class Talk {
 
   get busy(): boolean {
     return this.starting || this.current !== null || this.queue.length > 0;
+  }
+  /** There is something on the card, whether or not anybody still says it. */
+  get isUp(): boolean {
+    return this.busy || this.isLeftUp;
   }
   /** Who is speaking now. */
   get speaker(): Line[0] | null {
@@ -62,10 +74,18 @@ export class Talk {
       for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay });
     });
   }
-  /** On to the next line. */
+  /** They have read it: on to the next part, or the next line. */
   skip(): void {
-    this.current?.stop();
-    if (this.current) this.current.left = 0;
+    this.goOn();
+    const { current } = this;
+    if (!current) return;
+    current.stop();
+    current.left = current.written < current.parts.length - 1 ? current.parts[current.written]!.until : 0;
+  }
+  /** The player does something else: whatever has been said is put away. */
+  goOn(): void {
+    if (this.isLeftUp) this.onSaying?.(null);
+    this.isLeftUp = false;
   }
   /** Stops talking, and lets whoever was waiting carry on. */
   hush(): void {
@@ -74,6 +94,7 @@ export class Talk {
     this.current?.stop();
     const waiting = [...(this.current ? [this.current.turn] : []), ...this.queue.splice(0)];
     this.current = null;
+    this.isLeftUp = false;
     this.onSaying?.(null);
     for (const turn of waiting) turn.done?.();
   }
@@ -84,22 +105,20 @@ export class Talk {
       if (this.current.left > 0) return this.write();
       const { turn } = this.current;
       this.current = null;
-      if (this.queue.length === 0) this.onSaying?.(null);
+      this.isLeftUp = true;
       turn.done?.();
     }
     if (this.starting || this.queue.length === 0) return;
     void this.start(this.queue.shift()!);
   }
-  /** Each part stays up for its share of the line. */
+  /** What is left of the line says which part of it is up. */
   private write(): void {
-    const { turn, seconds, left, parts, written } = this.current!;
-    const letters = (some: string[]) => some.reduce((sum, { length }) => sum + length, 0);
-    const said = ((seconds - left) / seconds) * letters(parts);
-    const now = Math.max(0, parts.findLastIndex((_, i) => letters(parts.slice(0, i)) <= said));
-    if (now === written) return;
+    const { turn, left, parts, written } = this.current!;
+    const now = parts.findIndex(({ until }) => left > until);
+    if (now === written || now < 0) return;
     this.current!.written = now;
     const [who] = turn.line;
-    this.onSaying?.({ who, name: CAST[who].name, text: parts[now]! });
+    this.onSaying?.({ who, name: CAST[who].name, text: parts[now]!.text });
   }
   private async start(turn: Turn): Promise<void> {
     const { round } = this;
@@ -112,7 +131,12 @@ export class Talk {
       return turn.done?.();
     }
     this.starting = false;
-    this.current = { turn, seconds: said.seconds, left: said.seconds + PAUSE_SECONDS, stop: said.stop, parts: inParts(text), written: -1 };
+    this.isLeftUp = false;
+    const texts = inParts(text);
+    const letters = texts.join("").length;
+    const parts = texts.map((part) => ({ text: part, for: Math.max(secondsToRead(part), (said.seconds * part.length) / letters) }));
+    const until = (i: number) => PAUSE_SECONDS + parts.slice(i + 1).reduce((sum, part) => sum + part.for, 0);
+    this.current = { turn, left: until(-1), stop: said.stop, parts: parts.map((part, i) => ({ text: part.text, until: until(i) })), written: -1 };
     this.write();
     const entry = document.createElement("p");
     entry.textContent = `${name}: ${text}`;

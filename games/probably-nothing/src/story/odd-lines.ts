@@ -1,4 +1,4 @@
-import type { RideId } from "../together/lamp-list.ts";
+import type { RideId } from "../together/rides.ts";
 import type { Line } from "./script.ts";
 
 export interface OddWords {

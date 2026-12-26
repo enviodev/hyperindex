@@ -3,7 +3,7 @@ import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { FULLSCREEN_VERTEX, IS_OUTSIDE } from "./raytrace-shaders.ts";
 
 /** Things that stay sharp wherever the eye is, because somebody has to read or press them. */
-export const MOST_KEPT = 6;
+export const MOST_KEPT = 8;
 export interface Kept {
   /** In the world. */
   at: THREE.Vector3;
@@ -45,8 +45,8 @@ float keptAt(vec2 uv, float depth) {
 float softness(vec2 uv, float depth, float kept) {
   // The wood hangs right behind its hole. It says so in its paint, and is as sharp as its own pictures.
   if (uIsOut > 0.4 && isOutside(texture(tPaint, uv).a)) kept = max(kept, smoothstep(0.4, 0.9, uIsOut));
-  // As a lens does it, but for a stretch around the focus that is perfectly sharp. Whoever looks out has all of the room soft: the end of a long line would be nearly as sharp as the garden.
-  return (1.0 - kept) * (depth > uFocus ? uSoftest.y * clamp((1.0 - uFocus / depth - 0.1) / 0.6, 0.0, 1.0) : -uSoftest.x * max(pow(clamp((1.0 / depth - 1.12 / uFocus) * 1.1, 0.0, 1.0), 0.6), 0.45 * smoothstep(0.4, 0.9, uIsOut)));
+  // As a lens does it, but for a wide stretch around the focus that is perfectly sharp. Whoever looks out has all of the room soft: the end of a long line would be nearly as sharp as the garden.
+  return (1.0 - kept) * (depth > uFocus ? uSoftest.y * clamp((1.0 - uFocus / depth - 0.25) / 0.6, 0.0, 1.0) : -uSoftest.x * max(pow(clamp((1.0 / depth - 1.3 / uFocus) * 1.1, 0.0, 1.0), 0.6), 0.45 * smoothstep(0.4, 0.9, uIsOut)));
 }
 `;
 /** How much of the softened picture shows for a softness in pixels. A little of it is a gentle haze: it can't be sharper than its own pixels. */

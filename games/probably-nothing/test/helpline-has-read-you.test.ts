@@ -5,45 +5,42 @@ import type { TargetKind } from "../shared/types.ts";
 import { breathing } from "../src/cabin/dark-breathing.ts";
 import { breakLongWords, List, LIST_IN_VIEW, LIST_LETTER, wallInView } from "../src/cabin/dark-list.ts";
 import { cueCardLayout } from "../src/world/cue-card.ts";
-import { isNoticed, nothingNoticed, Noticing, type Noticed, whatQuorumKnows, wrongAnswer } from "../src/story/quorum-has-read-you.ts";
+import { isNoticed, nothingNoticed, Noticing, type Noticed, whatHelplineKnows, wrongAnswer } from "../src/story/helpline-has-read-you.ts";
 import { darkStory } from "../src/story/dark-story.ts";
 import { type Line, READ_YOU } from "../src/story/script.ts";
 
 const RIDDEN = ["genesis", "dao", "kitties"];
 const nobody = { noticed: null, read: 0, completed: [], answered: [] };
 
-test("Quorum says something true to anybody, however they got there", () => {
+test("the Helpline says something true to anybody, however they got there", () => {
   const curious: Noticed = {
     isWhole: true, first: ["Block reward", "Sent 5.04 ETH", "Birth of Kitty #88,624"], read: 212, longest: { label: "Birth of Kitty #88,624", seconds: 9.4 },
-    passed: 38, passedLast: "Swap on Uniswap V2", wrongs: 2, wrong: { about: "How many were born?", said: "Count every one" },
+    passed: 38, wrongs: 2, wrong: { about: "How many were born?", said: "Count every one" },
   };
   const careful: Noticed = { ...nothingNoticed(true), first: ["Block reward"], read: 90, longest: { label: "Block reward", seconds: 1.6 } };
-  const inAHurry: Noticed = { ...nothingNoticed(true), passed: 1204, passedLast: "Deployed 0x0ba9…4cd4. Unaudited" };
+  const inAHurry: Noticed = { ...nothingNoticed(true), passed: 1204 };
   const known = {
-    curious: whatQuorumKnows({ noticed: curious, read: 212, completed: RIDDEN, answered: ["dao"] }),
-    careful: whatQuorumKnows({ noticed: careful, read: 90, completed: RIDDEN, answered: ["dao", "kitties"] }),
-    inAHurry: whatQuorumKnows({ noticed: inAHurry, read: 0, completed: RIDDEN, answered: ["dao"] }),
-    fromBeforeThereWasAList: whatQuorumKnows({ noticed: null, read: 412, completed: RIDDEN, answered: ["dao"] }),
-    jumped: whatQuorumKnows(nobody),
+    curious: whatHelplineKnows({ noticed: curious, read: 212, completed: RIDDEN, answered: ["dao"] }),
+    careful: whatHelplineKnows({ noticed: careful, read: 90, completed: RIDDEN, answered: ["dao", "kitties"] }),
+    inAHurry: whatHelplineKnows({ noticed: inAHurry, read: 0, completed: RIDDEN, answered: ["dao"] }),
+    fromBeforeThereWasAList: whatHelplineKnows({ noticed: null, read: 412, completed: RIDDEN, answered: ["dao"] }),
+    jumped: whatHelplineKnows(nobody),
   };
-  const { first, longest, passed, last } = READ_YOU;
+  const { first, longest, last } = READ_YOU;
   expect(known).toEqual({
     curious: [
       { said: first.listed, paper: ["1. Block reward", "2. Sent 5.04 ETH", "3. Birth of Kitty #88,624"] },
       { said: longest.listed, paper: ["Birth of Kitty #88,624", "FOR 9 SECONDS."] },
-      { said: passed.some, paper: ["38 THINGS.", "ONE WAS: Swap on Uniswap V2"] },
       { said: last.wrong, paper: ["ASKED: How many were born?", "YOU SAID: Count every one", "WRONG 2 TIMES. I'M NOT CROSS."] },
     ],
     careful: [
       { said: first.listed, paper: ["1. Block reward"] },
       { said: longest.listed, paper: ["Block reward", "FOR 2 SECONDS."] },
-      { said: passed.none, paper: ["THINGS MISSED: 0.", "NOT ONE."] },
       { said: last.right, paper: ["2 ANSWERS.", "WRONG ONES: 0."] },
     ],
     inAHurry: [
       { said: first.nothing, paper: ["1. NOTHING.", "END OF LIST."] },
       { said: longest.never, paper: ["YOUR LONGEST LOOK:", "NONE."] },
-      { said: passed.some, paper: ["1,204 THINGS.", "ONE WAS: Deployed 0x0ba9…4cd4. Unaudited"] },
       { said: last.right, paper: ["1 ANSWER.", "WRONG ONES: 0."] },
     ],
     fromBeforeThereWasAList: [
@@ -63,7 +60,7 @@ test("what somebody lit, stayed with and rode past is noticed, and a halt isn't 
   const thing = (kind: TargetKind, label: string, x: number) => ({ data: { kind, label }, read: false, position: new THREE.Vector3(x, 0, 0) });
   const [reward, kitty, permission, failed, sent] = [thing("reward", 'Block reward. Miner says "Geth/v1.0.0/linux/go1.4.2"', 0), thing("kitty", "Birth of Kitty #88,624", 1), thing("approval", "Approved unlimited 0x0ba4…a2e5. To a stranger.", 2), thing("failed", "Reverted", 3), thing("eth", "Sent 5.04 ETH", 4)];
   const lit = { x: -1 };
-  const ride = { hallIndex: 0, isStanding: false, braked: false, tunnel: { halls: [{ records: [reward, kitty] }, { records: [permission, failed] }, { records: [sent] }] }, cart: { lights: ({ x }: THREE.Vector3) => (x === lit.x ? 1 : 0) } };
+  const ride = { hallIndex: 0, isStanding: false, isPaused: false, tunnel: { halls: [{ records: [reward, kitty] }, { records: [permission, failed] }, { records: [sent] }] }, cart: { lights: ({ x }: THREE.Vector3) => (x === lit.x ? 1 : 0) } };
   const noticed = nothingNoticed(true);
   const noticing = new Noticing({ noticed }, ride);
   const shineOn = (one: typeof reward, seconds: number) => {
@@ -77,7 +74,7 @@ test("what somebody lit, stayed with and rode past is noticed, and a halt isn't 
   shineOn(kitty, 30);
   Object.assign(ride, { isStanding: false, hallIndex: 2 });
   shineOn(sent, 1);
-  expect(noticed).toEqual({ isWhole: true, first: ["Pay for making a box", "A cartoon kitten was born, #88,624", "Somebody sent somebody money, 5.04 ETH"], read: 3, longest: { label: "A cartoon kitten was born, #88,624", seconds: 2 }, passed: 2, passedLast: "Permission to take somebody's coins", wrongs: 0, wrong: null });
+  expect(noticed).toEqual({ isWhole: true, first: ["Pay for making a box", "A cartoon kitten was born, #88,624", "Somebody sent somebody money, 5.04 ETH"], read: 3, longest: { label: "A cartoon kitten was born, #88,624", seconds: 2 }, passed: 2, wrongs: 0, wrong: null });
 });
 
 test("a wrong answer is kept in words that anybody knows", () => {
@@ -94,7 +91,7 @@ test("a list that somebody has written themselves is only read if it could have 
 test("in the dark nobody hears more than three lines without having done something", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("document", { querySelector: () => ({ append: () => {} }), createElement: () => ({}) });
-  const noticed: Noticed = { ...nothingNoticed(true), first: ["A cartoon kitten was born"], read: 3, longest: { label: "A cartoon kitten was born", seconds: 4 }, passed: 5, passedLast: null, wrongs: 1, wrong: { about: "How many?", said: "One" } };
+  const noticed: Noticed = { ...nothingNoticed(true), first: ["A cartoon kitten was born"], read: 3, longest: { label: "A cartoon kitten was born", seconds: 4 }, passed: 5, wrongs: 1, wrong: { about: "How many?", said: "One" } };
   const plays = async (heardBefore: string[]) => {
     const [heard, happened] = [new Set(heardBefore), [] as string[]];
     /** Takes any call and does nothing, however deep. */
@@ -102,20 +99,20 @@ test("in the dark nobody hears more than three lines without having done somethi
     const cabin = { torchHeld: true, console: idle({}) };
     const told = darkStory({
       services: { talk: { busy: false, hush: () => {}, say: async (lines: Line[]) => void happened.push(...lines.map(([, text]) => text)) }, audio: idle({}), gfx: {}, save: { data: { noticed, read: 3, completed: RIDDEN, answered: ["dao"] } } } as never,
-      cabin: idle(cabin), room: idle({ list: idle({}) }), words: ["never"], isAtTheWall: false,
+      cabin: idle(cabin), room: idle({ list: idle({}) }), hasToldTheWords: false,
       act: async (id) => void happened.push(`(${id})`), onTyped: () => {}, heard: (scene) => heard.has(scene), remember: (scene) => heard.add(scene),
     });
     await vi.runAllTimersAsync();
     await told;
     const runs = happened.join("\n").split(/^\(.*\)$/m).map((run) => run.trim().split("\n").filter(Boolean).length);
-    return { did: happened.filter((one) => one.startsWith("(")).join(" "), longest: Math.max(...runs), saidOnlyCopy: happened.includes("That was my only copy.") };
+    return { did: happened.filter((one) => one.startsWith("(")).join(" "), longest: Math.max(...runs), saidOnlyCopy: happened.includes("Oh. That was my only copy.") };
   };
   const both = { first: await plays([]), tornAlready: await plays(["paper-torn"]) };
   vi.unstubAllGlobals();
   vi.useRealTimers();
   expect(both).toEqual({
-    first: { did: "(lamp) (wire) (phone) (phone) (mitten) (paper) (next) (next) (next) (next) (tear) (stove) (peg) (plates) (blanket) (phone)", longest: 3, saidOnlyCopy: true },
-    tornAlready: { did: "(lamp) (wire) (phone) (phone) (mitten) (peg) (plates) (blanket) (phone)", longest: 3, saidOnlyCopy: false },
+    first: { did: "(lamp) (wire) (phone) (paper) (next) (next) (next) (tear) (stove) (phone) (blanket)", longest: 3, saidOnlyCopy: true },
+    tornAlready: { did: "(lamp) (wire) (phone) (phone) (blanket)", longest: 2, saidOnlyCopy: false },
   });
 });
 

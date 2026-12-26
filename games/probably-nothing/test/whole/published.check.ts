@@ -8,7 +8,7 @@ const inFile = join(ROOT, ".env");
 const KEY = process.env["ENVIO_API_TOKEN"] ?? (existsSync(inFile) ? /^ENVIO_API_TOKEN=(\S+)/m.exec(readFileSync(inFile, "utf8"))?.[1] : undefined);
 /** What must not be in there, by why. Never the thing itself, or a failure would print it. */
 const MUST_NOT = {
-  "the way in for tests": (text: string) => /wholeProbe|wholeClock|wholeLooks|wholeLettering/.test(text),
+  "the way in for tests": (text: string) => /wholeProbe|wholeClock|wholeLooks|wholeLettering|autopilot/.test(text),
   "somebody's key for the live chain": (text: string) => (KEY ? text.includes(KEY) : false),
 };
 

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { DrawnDistances } from "./drawn-distances.ts";
 import { Glow } from "./glow.ts";
 import { Gaze, type Look } from "./gaze.ts";
 import { KeepingUp } from "./keeping-up.ts";
@@ -119,13 +120,17 @@ export class Gfx {
   private glow: Glow | null = null;
   private readonly lens = new THREE.ShaderMaterial({ ...LENS_SHADER, depthTest: false, depthWrite: false, toneMapped: false });
   private readonly screen = new FullScreenQuad(this.lens);
-  /** What somebody looks at now, and null while that is nothing in particular. Whoever has the picture says so every frame. */
+  /** What is held up, leant in to or led to now, and null while the eye is on whatever the pointer is on. Whoever has the picture says so every frame. */
   looksAt: Look | null = null;
   /** Places that are never soft. */
   kept: readonly Kept[] = [];
   /** False for a photograph of a model, which is sharp all over. */
   hasLens = true;
   private readonly gaze = new Gaze();
+  /** Where the pointer is, -1 to 1 on both axes, y up. Null where there is none. */
+  pointer: { readonly x: number; readonly y: number } | null = null;
+  private readonly distances = new DrawnDistances();
+  private readonly pointing = new THREE.Raycaster();
   private shake = 0;
   private readonly dipped = { amount: 0, seconds: 0 };
   private fadeGoal = 1;
@@ -235,10 +240,23 @@ export class Gfx {
   /** After a jump: the last picture says nothing about the next. */
   forget(): void {
     this.gaze.settle();
+    this.distances.forget();
     this.rays.forget();
   }
 
-  /** Metres to what is looked at. */
+  /** Metres along a ray of the world to the first thing that is drawn on it. Null right after a cut. */
+  metresAlong(ray: THREE.Ray): number | null {
+    return this.distances.along(ray);
+  }
+  /** Straight ahead to what the pointer is on. */
+  private get metresToPointer(): number | null {
+    const { pointer, pointing, camera } = this;
+    if (!pointer) return null;
+    pointing.setFromCamera(new THREE.Vector2(pointer.x, pointer.y), camera);
+    const along = this.metresAlong(pointing.ray);
+    return along && along * pointing.ray.direction.dot(camera.getWorldDirection(new THREE.Vector3()));
+  }
+  /** Metres to what is held up or leant in to. */
   get focus(): number {
     return this.gaze.goal;
   }
@@ -287,7 +305,7 @@ export class Gfx {
     this.shake = approach(this.shake, 0, 4, dt);
     this.dipped.seconds += dt;
     this.gaze.isStill = this.reducedMotion;
-    this.gaze.update(this.looksAt, dt);
+    this.gaze.update(this.looksAt, this.metresToPointer, dt);
     const fade = uniforms["uFade"]!;
     const step = this.fadeRate * dt;
     fade.value += Math.max(-step, Math.min(step, this.fadeGoal - fade.value));
@@ -313,6 +331,7 @@ export class Gfx {
   private draw(): void {
     const { renderer, camera, picture } = this;
     this.rays.render(renderer, this.scene, camera, picture);
+    if (this.pointer) this.distances.ask(renderer, camera, this.rays.depthTexture, this.pointer);
     if (this.hasLens && this.hasSoftBackground) this.blur.render(renderer, camera, picture, this.rays, this.gaze, this.kept);
     // It adds itself to the picture. Its other arguments belong to a composer.
     this.bloom?.render(renderer, picture, picture, 0, false);

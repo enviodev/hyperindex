@@ -3,7 +3,7 @@ import { FORKS, spoils } from "../collapse/forks.ts";
 import type { WareId } from "../ride/street-shops.ts";
 import type { PlaythingId } from "../toys/masks.ts";
 import { type Lies, MASK_IDS, MASK_STOP, WARE_IDS, WHERE } from "../toys/where.ts";
-import { RIDES, type RideId } from "./lamp-list.ts";
+import { RIDES, type RideId } from "./rides.ts";
 
 /** Halls before the job of a ride, for somebody who came for one ride: about a quarter of a minute, enough to learn the lamp. */
 const STARTS_AT: Record<RideId, number> = { genesis: 2, dao: 4, kitties: 16, defi: 5, jpegs: 32, peg: 16, merge: 11, halt: 0, weekend: 17, letters: 5, head: 12, locks: 11, morning: 0 };

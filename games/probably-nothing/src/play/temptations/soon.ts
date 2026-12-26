@@ -7,8 +7,9 @@ import { TEMPTED } from "../../story/collapse-lines.ts";
 import { PoliteDoors } from "../machines/polite-doors.ts";
 import { SoonClock } from "../machines/soon-clock.ts";
 import { Temptation } from "./temptation.ts";
+import { TEMPTING_INTO } from "./where.ts";
 
-const LOCKS = { hall: FORKS.snooze.hall, into: 3.2, side: 1, x: 1.42 } as const;
+const LOCKS = { hall: FORKS.snooze.hall, into: TEMPTING_INTO.snooze, side: 1, x: 1.42 } as const;
 const BIG_SWITCH = { hall: 12, into: 6.4, side: 1, x: 1.62 } as const;
 /** From the clock to the first pair of doors. */
 const DOORS_AFTER = 2.1;
@@ -53,7 +54,7 @@ class Snooze extends Temptation {
 /** One that has been put off for years. It does no harm, and that is the trouble with it. */
 class BigSwitch extends Temptation {
   constructor(ride: Ride, clock: SoonClock) {
-    super({ ride, machine: clock, card: "snooze", lines: TEMPTED.engine, stands: BIG_SWITCH, brake: "big switch" });
+    super({ ride, machine: clock, card: "snooze", lines: TEMPTED.engine, stands: BIG_SWITCH });
   }
   protected get lookAt(): THREE.Vector3 {
     return new THREE.Vector3(this.at.x - 0.25, 1.2, this.at.z);

@@ -1,4 +1,4 @@
-import type { RideId } from "./lamp-list.ts";
+import type { RideId } from "./rides.ts";
 
 export type Keepsake = "nothing" | "a wooden block" | "a marble" | "a spare button" | "a lemon" | "a square of carpet" | "a hamster" | "a duck ticket" | "a lunch tin" | "a stamp" | "an order card" | "a door key";
 /** What comes home from a ride on which somebody did something themselves. */

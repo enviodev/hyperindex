@@ -6,8 +6,9 @@ import { TEMPTED } from "../../story/collapse-lines.ts";
 import { OneMoreYam } from "../machines/one-more-yam.ts";
 import { YamButton } from "../machines/yam-button.ts";
 import { Temptation } from "./temptation.ts";
+import { TEMPTING_INTO } from "./where.ts";
 
-const STANDS = { hall: FORKS.yams.hall, into: 8, side: 1, x: 1.7 } as const;
+const STANDS = { hall: FORKS.yams.hall, into: TEMPTING_INTO.yams, side: 1, x: 1.7 } as const;
 /** From the bottom of the sandwich. */
 const ON_LUNCH = new THREE.Vector3(0, 0.42, 0.02);
 

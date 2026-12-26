@@ -8,6 +8,8 @@ export interface Settings {
   music: number;
   effects: number;
   voices: number;
+  /** Nothing is to be heard for now. How loud each was, it still knows. */
+  isSilent: boolean;
   /** Null is whatever this machine can manage. */
   quality: Quality | null;
   /** Null is whatever the system asks for. */
@@ -17,15 +19,18 @@ export interface Settings {
   /** What is said comes up on a card as well. */
   cueCard: boolean;
 }
-export const USUAL: Settings = { music: 0.7, effects: 0.8, voices: 0.9, quality: null, isStill: null, hasSoftBackground: true, cueCard: true };
+export const USUAL: Settings = { music: 0.7, effects: 0.8, voices: 0.9, isSilent: false, quality: null, isStill: null, hasSoftBackground: true, cueCard: true };
 
 const isVolume = (value: unknown) => typeof value === "number" && value >= 0 && value <= 1;
 const isSwitch = (value: unknown) => typeof value === "boolean";
 export const SETTING_LOOKS_RIGHT: Record<keyof Settings, (value: unknown) => boolean> = {
-  music: isVolume, effects: isVolume, voices: isVolume, hasSoftBackground: isSwitch, cueCard: isSwitch,
+  music: isVolume, effects: isVolume, voices: isVolume, isSilent: isSwitch, hasSoftBackground: isSwitch, cueCard: isSwitch,
   quality: (value) => value === null || QUALITIES.some((quality) => quality === value),
   isStill: (value) => value === null || isSwitch(value),
 };
+
+/** How loud each is in the end, 0 to 1. */
+export const volumesOf = ({ music, effects, voices, isSilent }: Settings): [music: number, effects: number, voices: number] => (isSilent ? [0, 0, 0] : [music, effects, voices]);
 
 function stored(): Record<string, unknown> {
   try {

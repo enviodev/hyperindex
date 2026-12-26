@@ -4,7 +4,7 @@ import type { Seen, WholeGame } from "./driver.ts";
 import type { Spot } from "./probe.ts";
 import { type Player, type RideId, savedAtHall, savedBefore } from "./story.ts";
 
-/** Metres from which a press counts, as in src/play/hands.ts: the wagon slows down for it. From farther away a thing can only be seen. */
+/** Metres from which somebody goes for it. From farther away it is small. */
 const PRESSED_FROM = 10;
 
 /** How somebody gets to an ending. */
@@ -40,7 +40,10 @@ function onTheWay(card: keyof typeof ON_THE_WAY): WayToEnding {
           // In an upright window it is soon out of the picture, and the head goes after it.
           const tempting = seen.things.find(({ id, isInPicture }) => id === thing && (isInPicture || hasSeenIt));
           hasSeenIt ||= tempting !== undefined;
-          if (!tempting || tempting.metres > PRESSED_FROM || seen.second - triedAt < 0.8 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
+          // Whoever has done it once hears the warning first, and stays for the second time.
+          const isWaiting = triedAt > -Infinity && seen.wagon?.speed === 0;
+          if (!tempting || tempting.metres > PRESSED_FROM) return isWaiting ? undefined : player.goOn(seen);
+          if (seen.second - triedAt < 0.8 || (to && !tempting.goesTo.some(({ id }) => id === to))) return;
           if (game.hand === "mouse" && seen.pointedAt !== thing) return game.move(tempting);
           await player.use(tempting, to);
           triedAt = (await game.state()).second;

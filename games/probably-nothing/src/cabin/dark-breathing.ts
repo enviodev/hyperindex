@@ -41,15 +41,12 @@ export function breathing(rate: number): Float32Array<ArrayBuffer> {
 export class Breathing {
   /** 0 to 1, and it takes its time to get there: nobody jumps. */
   level = 0;
-  /** A hand is over the mouthpiece: 0 to 1. */
-  covered = 0;
   private shown = 0;
   private time = 0;
   private startedAt = 0;
   private readonly audio: GameAudio;
   private readonly source: AudioBufferSourceNode;
   private readonly gain: GainNode;
-  private readonly mouth: BiquadFilterNode;
   constructor(audio: GameAudio, pan: number) {
     this.audio = audio;
     const { context } = audio;
@@ -57,9 +54,9 @@ export class Breathing {
     const buffer = context.createBuffer(1, samples.length, context.sampleRate);
     buffer.copyToChannel(samples, 0);
     this.source = new AudioBufferSourceNode(context, { buffer, loop: true });
-    this.mouth = new BiquadFilterNode(context, { type: "lowpass", frequency: 3000 });
+    const mouth = new BiquadFilterNode(context, { type: "lowpass", frequency: 3000 });
     this.gain = new GainNode(context, { gain: 0 });
-    this.source.connect(new BiquadFilterNode(context, { type: "highpass", frequency: 260 })).connect(this.mouth).connect(this.gain).connect(new StereoPannerNode(context, { pan })).connect(audio.elsewhere);
+    this.source.connect(new BiquadFilterNode(context, { type: "highpass", frequency: 260 })).connect(mouth).connect(this.gain).connect(new StereoPannerNode(context, { pan })).connect(audio.elsewhere);
     this.startedAt = context.currentTime;
     this.source.start();
   }
@@ -72,8 +69,7 @@ export class Breathing {
     // A browser that hasn't been touched yet has no clock for sounds.
     this.time = context.state === "running" ? context.currentTime - this.startedAt : this.time + dt;
     this.shown = approach(this.shown, this.level, 0.9, dt);
-    this.gain.gain.value = this.shown * 0.5 * (1 - this.covered * 0.7);
-    this.mouth.frequency.value = 3000 - this.covered * 2500;
+    this.gain.gain.value = this.shown * 0.5;
   }
   dispose(): void {
     this.source.stop();

@@ -40,8 +40,12 @@ async function cameSoFar(game: WholeGame, what: string, only: "all" | "page"): P
 }
 
 check("little has to come before the first screen and the first ride", async (game) => {
+  await game.goTo("?ride=genesis&hall=0", { staysOff: true });
   await game.page.evaluate(() => performance.setResourceTimingBufferSize(5000));
+  // The game starts to come once the computer is turned on.
   const firstScreen = await cameSoFar(game, "first screen", "page");
+  await game.pressButton("Turn it on");
+  await game.step(1.6);
   await game.pressButton(/START/);
   await game.until("the ride", ({ place }) => place === "ride", 60);
   const firstRide = await cameSoFar(game, "first ride", "all");

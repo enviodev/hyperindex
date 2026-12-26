@@ -22,8 +22,8 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(18, "blue", "VERIFIED", "Anybody can read how this machine works. It can still be a bad machine."),
   ],
   genesis: [
-    note(8, "pink", "TRANSACTION", "One thing somebody did. Like: I gave Sam two pounds."),
-    note(10, "yellow", "BLOCKCHAIN", "Boxes in a row. Each one is tied to the one before."),
+    note(8, "pink", "TRANSACTION", "One thing somebody did. Like: I gave Sam two dollars."),
+    note(10, "yellow", "BLOCKCHAIN", "A notebook. Each box is one page, and tied to the one before."),
     note(18, "green", "MINER", "Makes the next box and gets paid for it. They don't dig. They just like the hats."),
   ],
   dao: [
@@ -44,7 +44,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
   peg: [note(24, "yellow", "STABLECOIN", "A coin that promises to be worth one dollar. Ask what's behind it.")],
   merge: [
-    note(23, "green", "PROOF OF STAKE", "You leave a deposit and help keep watch. Cheat, and you lose some."),
+    note(23, "green", "PROOF OF STAKE", "Before: burn electricity to make a box. Now: leave a deposit, and take turns."),
     note(30, "blue", "THE MERGE", "The day they stopped guessing. It saved nearly all the electricity. There was no cake."),
   ],
   halt: [note(26, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.")],
@@ -55,7 +55,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
   letters: [
     note(3, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why."),
-    note(13, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Nobody can see who it's for."),
+    note(13, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them."),
     note(30, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet."),
   ],
   head: [
@@ -72,14 +72,11 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
 
 /** Stuck on things in the room. Keyed by what they are stuck to. */
 export const ROOM_NOTES: Record<string, Note> = {
-  notebook: { title: "BLOCKCHAIN", text: "Everybody has the same copy. You can't rub things out. Try!", color: "yellow" },
+  notebook: { title: "BLOCKCHAIN", text: "A notebook. Everybody has a copy. You can't rub things out. Try!", color: "yellow" },
   stove: { title: "STOVE", text: "It was a computer. It got so hot, you could make toast.", color: "yellow" },
   window: { title: "WINDOW", text: "You look out of a window. If a window asks YOU something, don't answer.", color: "blue" },
-  plates: { title: "SEED PHRASE", text: "Twelve words that open everything. Never tell anybody yours.", color: "pink" },
-  spike: { title: "NOTIFICATION", text: "Somebody is asking you something.", color: "yellow" },
-  send: { title: "SIGNING", text: "Pressing it means YES. So look first.", color: "pink" },
-  board: { title: "EXPLOIT", text: "Somebody found a hole in the rules and climbed through. I'm not allowed to do that.", color: "yellow" },
-  tin: { title: "KEYS", text: "The keys are in here. Don't lose the tin.", color: "blue" },
+  board: { title: "ROBBERY", text: "Somebody found a hole in the rules and climbed through. I'm not allowed to do that.", color: "yellow" },
+  tin: { title: "KEYS", text: "Keep your keys yourself, in a safe place. This tin isn't one.", color: "blue" },
 };
 
 /** What each kind of thing on the shelves is. */

@@ -5,10 +5,11 @@ import { TEMPTED } from "../../story/collapse-lines.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { SumCheckers } from "../machines/sum-checkers.ts";
 import { Temptation } from "./temptation.ts";
+import { TEMPTING_INTO } from "./where.ts";
 
 const WORD = "FISH";
 /** The sun comes down right in front of them, and somebody mends a computer right behind. */
-const STANDS = { hall: FORKS.twins.hall, into: 7.3, side: 1, x: 1.87 } as const;
+const STANDS = { hall: FORKS.twins.hall, into: TEMPTING_INTO.twins, side: 1, x: 1.87 } as const;
 
 /** Six check each other's sums, and two of those are different. A crate has more of the same kind, cheaper. */
 class Twins extends Temptation {

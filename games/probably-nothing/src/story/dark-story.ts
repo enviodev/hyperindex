@@ -1,7 +1,7 @@
 import type { Cabin } from "../cabin/cabin.ts";
 import type { DarkRoom } from "../cabin/dark-room.ts";
 import type { Services } from "../services.ts";
-import { NEVER_LEFT, whatQuorumKnows } from "./quorum-has-read-you.ts";
+import { NEVER_LEFT, whatHelplineKnows } from "./helpline-has-read-you.ts";
 import { type Nudges, DARK_ROOM } from "./script.ts";
 
 /** The list has been torn up. Nothing is written down about anybody after that. */
@@ -13,9 +13,8 @@ interface Dark {
   services: Services;
   cabin: Cabin;
   room: DarkRoom;
-  words: string[];
   /** Somebody typed the words, has seen what comes of it, and is put back before they did. */
-  isAtTheWall: boolean;
+  hasToldTheWords: boolean;
   /** Resolves once a thing has been done. Its edge breathes until then, or that of `breathing`, and somebody who doesn't find it is told so in `words`. */
   act(id: Exclude<Touch, null | "biscuits" | "rubber" | "wire-plug">, words: Nudges, breathing?: Touch): Promise<void>;
   /** Told how to be told that the words are being typed. */
@@ -24,68 +23,50 @@ interface Dark {
   remember(scene: string): void;
 }
 
-/** The room with the blanket over its window. Nobody says more than three lines before there is something to do. */
-export async function darkStory({ services, cabin, room, words, isAtTheWall, act, onTyped, heard, remember }: Dark): Promise<"typed" | "read"> {
+/**
+ * The room with the blanket over its window, one step at a time: take the lamp, pull the plug, pick up all the same, read
+ * the list about yourself and burn it, say no to whoever wants the words, and let the sun in.
+ */
+export async function darkStory({ services, cabin, room, hasToldTheWords, act, onTyped, heard, remember }: Dark): Promise<"typed" | "refused"> {
   const { talk, audio, gfx, save } = services;
   const { nudges } = DARK_ROOM;
-  const takeLamp = async () => {
-    await act("lamp", nudges.lamp);
-    cabin.takeTorch();
-  };
   const answer = () => {
     cabin.isAnswered = true;
     audio.pickUp();
     room.breathes(1);
   };
-  const hangUp = async () => {
-    await act("phone", nudges.hangUp);
-    cabin.isAnswered = false;
-    audio.clunk(0.6);
-    room.breathes(0);
-  };
 
   if (heard(PAPER_TORN)) room.isStoveLit = true;
   await seconds(1.2);
   room.isBulbOut = true;
-  if (isAtTheWall) {
-    cabin.flipPlate();
+  if (hasToldTheWords) {
     cabin.isAnswered = true;
     room.breathes(1);
   } else {
     audio.powerDown();
     await seconds(1.6);
     await talk.say(DARK_ROOM.lights);
-    await takeLamp();
+    await act("lamp", nudges.lamp);
+    cabin.takeTorch();
+    cabin.ringing = true;
     await talk.say(DARK_ROOM.wire);
     await act("wire", nudges.wire, "wire-plug");
+    cabin.ringing = false;
     audio.clunk(1);
-    await seconds(1.4);
+    await seconds(2);
     cabin.ringing = true;
     await talk.say(DARK_ROOM.unplugged);
     await act("phone", nudges.pickUp);
     cabin.ringing = false;
     answer();
-    await seconds(1.8);
-    await talk.say(DARK_ROOM.eight);
-    await hangUp();
-    await seconds(2.2);
-    answer();
     await seconds(0.8);
-    await talk.say(DARK_ROOM.liftsItself);
-    room.awaitsHand = true;
-    await act("mitten", nudges.hold, "phone");
-    await talk.say(DARK_ROOM.covered);
-    room.uncover();
-    await seconds(0.6);
     if (!heard(PAPER_TORN)) await readOut();
-    await talk.say(DARK_ROOM.greg);
-    await act("peg", nudges.peg);
-    cabin.flipPlate();
-    await seconds(1);
-    await talk.say(DARK_ROOM.peg);
   }
 
-  cabin.console.words = words;
+  cabin.console.open("phrase");
+  // The window that asks is over the desk.
+  cabin.lookTowards(0);
+  if (!hasToldTheWords) audio.denied();
   // Somebody in a hurry types them while they are still being told.
   const typed = new Promise<"typed">((done) =>
     onTyped(() => {
@@ -93,30 +74,20 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
       done("typed");
     }),
   );
-  cabin.console.open("phrase");
-  // The words are over the desk.
-  cabin.lookTowards(0);
-  if (!isAtTheWall) audio.denied();
-  await talk.say(isAtTheWall ? DARK_ROOM.after : DARK_ROOM.choose);
-  const read = (async (): Promise<"read"> => {
-    if (!cabin.torchHeld) {
-      await takeLamp();
-      cabin.stand();
-    }
-    const isLit = act("plates", nudges.wall);
-    cabin.onPlateRead = (count) => count >= words.length && cabin.onTouch?.("plates");
-    await isLit;
-    return "read";
-  })();
-  if ((await Promise.race([typed, read])) === "typed") {
+  void talk.say(hasToldTheWords ? DARK_ROOM.after : DARK_ROOM.choose);
+  const refused = act("phone", nudges.hangUp).then(() => "refused" as const);
+  if ((await Promise.race([typed, refused])) === "typed") {
     cabin.console.open("wall");
     audio.powerDown();
     gfx.grey = 1;
     await talk.say(DARK_ROOM.typed);
     return "typed";
   }
+  talk.hush();
+  cabin.isAnswered = false;
+  audio.clunk(0.6);
+  room.breathes(0);
   cabin.console.open("menu");
-  await talk.say(DARK_ROOM.read);
   await talk.say(DARK_ROOM.refused);
   await act("blanket", nudges.blanket);
   audio.scrape();
@@ -124,18 +95,16 @@ export async function darkStory({ services, cabin, room, words, isAtTheWall, act
   audio.play("cabin");
   audio.gateMusic(1, 3);
   await seconds(2);
-  await talk.say(DARK_ROOM.sun);
-  await hangUp();
   remember("zero");
-  return "read";
+  return "refused";
 
-  /** What he knows is on the paper: he says the same to everybody, and it is only true together with that. */
+  /** What it knows is on the paper: it says the same to everybody, and it is only true together with that. */
   async function readOut(): Promise<void> {
-    await talk.say(DARK_ROOM.heardThat);
+    await talk.say(DARK_ROOM.caller);
     room.isReading = true;
-    const [first, ...others] = whatQuorumKnows(save.data);
+    const [first, ...others] = whatHelplineKnows(save.data);
     print(first!.paper);
-    // Whoever is quick has read it before he has said what it is.
+    // Whoever is quick has read it before it has said what it is.
     await Promise.all([talk.say([first!.said]), act("paper", nudges.paper)]);
     for (const { said, paper } of others) {
       await pullUp(paper);

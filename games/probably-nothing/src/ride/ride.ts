@@ -4,7 +4,7 @@ import { FORKS } from "../collapse/forks.ts";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import type { SongId } from "../engine/audio.ts";
-import { type Look, type LookId, OUTSIDE_AT } from "../engine/gaze.ts";
+import { AHEAD, type Look, OUTSIDE_AT } from "../engine/gaze.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { Damage, wheelFor } from "../play/damage.ts";
 import { Duck } from "../play/duck.ts";
@@ -15,6 +15,7 @@ import { Life } from "../life/life.ts";
 import { LooseToys } from "../play/loose.ts";
 import { Physics } from "../play/physics.ts";
 import type { Kept } from "../engine/raytrace-focus.ts";
+import { turnsFor } from "../engine/turns-for.ts";
 import { type Job, PRAISE, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
 import { Slip } from "../play/slip.ts";
@@ -22,7 +23,7 @@ import { littleHall, loadLittleThing, type LittleThing } from "../play/little-th
 import { loadTemptations } from "../play/temptations/index.ts";
 import type { Temptation } from "../play/temptations/temptation.ts";
 import type { Place, Services } from "../services.ts";
-import { RIDES } from "../together/lamp-list.ts";
+import { RIDES } from "../together/rides.ts";
 import { holdingIn } from "../toys/holding.ts";
 import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
@@ -37,7 +38,7 @@ import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
-import { drive, type Orders } from "./driving.ts";
+import { Driver, type Orders, STANDS_AT, type Way } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { answerOf, Answers } from "./answers.ts";
 import { clearScreen, PHOSPHOR_DIM, wrap, write } from "../world/screen.ts";
@@ -62,22 +63,27 @@ import type { Spot } from "./spot.ts";
 import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
 import { Storyteller } from "./storyteller.ts";
+import { type Stop, stopFor, stopsOf, stopsOnTrip } from "./stops.ts";
 import { entriesOf, type Entry, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
 import { drawOtherDays } from "./when.ts";
-import { PRETEND_YEAR, YearCounter } from "./year-counter.ts";
+import { YearCounter } from "./year-counter.ts";
 
 const REACH = 23;
 const DWELL_SECONDS = 0.2;
 /** Degrees from top to bottom of what is seen. Upright screens would lose the walls. `atWork` is while the wagon stands for a job. */
-const VIEW = { wide: 62, atWork: 53, upright: 78, fast: 72, leaningIn: 34, leaningOut: 44 };
+const VIEW = { wide: 62, atWork: 56, upright: 78, fast: 72, leaningIn: 34, leaningOut: 44 };
 /**
  * While the wagon stands for a job, and for some metres after it, since a tray hangs there until the wagon is
  * under it. The torch would burn a hole in what is that close, and the hall's lamp only shines at a share of
  * what it can. The head turns less, so that whoever reaches for one end of the tray still sees the other.
  */
 const AT_WORK = { metres: 3.2, lamp: 0.75, turn: 0.45, turnNarrow: 0.12 };
-/** Metres to the furthest thing that the eye goes to because the lamp is on it. Further off the lamp only sweeps by. */
-const LOOKS_AT_WITHIN = 9;
+/** Metres from the driver's eyes to the front of the wagon, and from its middle to its side. The lamp can't shine on what is in there. */
+const WAGON = { front: 2, side: 0.95 };
+/** How fast the lamp goes over from what is near to what is far. There in a twentieth of a second. */
+const LAMP_TURNS = 60;
+/** Metres to the furthest scene that is kept sharp whatever the pointer is on. */
+const SCENE_WITHIN = 14;
 /** Metres to the furthest hole that somebody looks out of, and not just at. */
 const LOOKS_OUT_WITHIN = 14;
 /** What the wagon tells its driver is within this many metres of its screen, and a slip within this of its middle. */
@@ -118,14 +124,12 @@ interface Aboard {
 }
 /** The hall of the first ride in which the duck turns up. */
 const DUCK_LANDS_IN = 1;
-/** Until the first thing of all has been read, the wagon goes at this share of its speed, in the first hall that has one. */
-const FIRST_LIGHT = 0.3;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
 const HALLS_OF_LESSON = 3;
 /** Seconds that the year takes to get there: at the start and the end of a ride, and between two halls. The wagon waits for the first. */
 const YEARS_RUN = { far: 1.6, near: 0.8 };
-/** The rides after somebody has read the date on a real clock, and so also everybody who has been on the first of them. */
-const AFTER_THE_CLOCK: readonly string[] = ["locks", "morning"];
+/** Metres that the last words stay up for, once the wagon goes on. */
+const LEFT_UP_FOR = 5;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
@@ -146,8 +150,16 @@ const BESIDE = 0.35;
 /** The middle of a note beside the line, and what can be read on a tag. */
 const NOTE = { x: 2.12, y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
-/** The red lever sticks here when there is no fast gear to be had. */
-const LEVER_STICKS_AT = 0.4;
+/** Where a ride begins, in line space: nobody goes back further. */
+const STARTS_AT = 3;
+/** What the lamp uses up in a metre. */
+const DRAINS = { usual: 0.0027, fast: 0.0077 };
+/** Metres that the wagon rolls for each pixel of the mouse wheel. */
+const METRES_A_PIXEL = 0.004;
+/** Seconds of standing with nothing said and nothing to do until GO breathes. */
+const GO_BREATHES_AFTER = 1.5;
+/** Whoever drives by key and comes to a job may still be pressing it. */
+const KEY_IGNORED = 3;
 
 /** A ride that no chapter has: the looks of one, the sun of another, and its own words and end. See src/together/any-day.ts. */
 export interface Trip {
@@ -183,12 +195,18 @@ export class Ride implements Place {
   private readonly answers: Answers;
   private readonly ending: Ending;
   private readonly aimPoint = new THREE.Vector3(0, 1.5, -12);
+  /** Metres from the eyes to there. */
+  private lampReaches = 12;
   /** The thing that the lamp points at, and else the hole that it points out of. */
   private aimedAt: { thing: THREE.Vector3 | null; gap: Gap | null } = { thing: null, gap: null };
   private readonly ray = new THREE.Raycaster();
   private readonly look = { yaw: 0, pitch: 0 };
   /** Decides what is said on the way. */
   readonly told: ToldWhenSeen;
+  /** Where something was last said. */
+  private saidAt = 0;
+  /** Where the wagon stands by itself, from the start of the ride to its end. */
+  readonly stops: readonly Stop[];
   private readonly storyteller = new Storyteller();
   private readonly plainSight: PlainSight;
   private hasSaidGoodbye = false;
@@ -199,16 +217,20 @@ export class Ride implements Place {
   private screenIn = 0;
   private arrived = false;
   private left = false;
-  /** The end has come while the brake was on. */
+  /** The end has come while the settings were open. */
   private isOver = false;
-  z = 3;
+  z = STARTS_AT;
+  /** Metres a second, and less than nothing on the way back. */
   speed = 0;
   charge = 1;
-  fast = false;
-  braked = false;
+  /** What the driver has said: where to, and how. */
+  private readonly driver = new Driver(STARTS_AT);
+  /** Seconds in which nobody has spoken and the wagon has stood. */
+  private quietFor = 0;
+  isPaused = false;
   /** 0 to 1: how far the driver can turn to look round. Out in the open, a lot further. */
   headroom = 0;
-  /** What the red lever does once the line has ended. */
+  /** What GO does once the line has ended. */
   onLever: (() => void) | null = null;
   /** What a job does with the whistle, besides the noise. */
   onWhistle: (() => void) | null = null;
@@ -226,7 +248,7 @@ export class Ride implements Place {
   onFalling: ((card: CardId) => void) | null = null;
   /** Back to the cabin without seeing the end of it. */
   onQuit: (() => void) | null = null;
-  /** The settings, on the cart's own set, with the brake on. */
+  /** The settings, on the cart's own set. */
   private readonly console: Console;
   private lean = 0;
   /** Set pieces and jobs hold the cart back with these: each is a share of its speed, and 0 stops it. */
@@ -248,7 +270,8 @@ export class Ride implements Place {
   private readonly props: THREE.Object3D[];
   /** Of those, what shuts off the end of the line. */
   private readonly endOfLine: readonly THREE.Object3D[];
-  private readonly talkers: Grip[];
+  /** The levers and everything else on the wagon that can be used, by its id. */
+  private readonly controls: Record<string, Grip>;
   private readonly shelves: Shelves;
   private readonly aboard: Aboard;
   /** 1 while the wagon stands for a job, and until it is past it. */
@@ -271,8 +294,8 @@ export class Ride implements Place {
   /** Everybody in those scenes. Each scene draws its own, whenever it is posed. */
   people!: People;
   private readonly years: YearCounter;
-  /** The year that everybody at home believes in, while they do. */
-  private home: number;
+  /** The year at home. */
+  private readonly home = new Date().getFullYear();
   /** Something to touch, for a laugh. */
   private littleThing: LittleThing | null = null;
   private readonly littleHall: number | null;
@@ -281,8 +304,6 @@ export class Ride implements Place {
   private readonly toyHalls: readonly number[];
   /** What the driver has on, and the duck with them. */
   private readonly maskOn: MaskOn;
-  /** Where the lamp waits while a hand is full, and how far it has got there. */
-  private readonly parked = { share: 0, at: new THREE.Vector3() };
 
   static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id, trip?: Trip): Promise<Ride> {
     const sun = (trip?.sun ?? look) as DaylightChapter;
@@ -299,7 +320,7 @@ export class Ride implements Place {
       Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look)),
       Cart.load(services.gfx.shadowSize, services.input.usesTouch),
       loadSetPiece(look),
-      trip?.ending ?? loadEnding(look, chapter, { found: services.save.data.cards }),
+      trip?.ending ?? loadEnding(look, { found: services.save.data.cards }),
       Daylight.load(services.gfx, sun),
       services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : [])),
     ]);
@@ -370,8 +391,8 @@ export class Ride implements Place {
     // On a trip everything is about the day that one is in.
     const entries: Entry[] = trip ? trip.lines.map((entry) => ({ ...entry, kind: "where" })) : entriesOf(lines);
     this.told = new ToldWhenSeen([...entries, ...anywhere], { told: services.save, say: (said, givesWay) => void services.talk.say(said, { givesWay }) });
+    this.stops = trip ? stopsOnTrip(trip.lines) : stopsOf(look);
     this.plainSight = new PlainSight(scene, [cart.group]);
-    this.home = AFTER_THE_CLOCK.includes(look) || services.save.data.completed.includes("head") ? new Date().getFullYear() : PRETEND_YEAR;
     this.years = new YearCounter(this.home, services.gfx.reducedMotion);
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
     const { song, fog } = LOOKS[(trip?.look ?? look) as DaylightChapter];
@@ -388,14 +409,13 @@ export class Ride implements Place {
     this.console = new Console(services, cart.screen, { leave: () => this.resume(), goHome: () => this.onQuit?.(), rideDay: async (day) => this.answerWhichDay(day) });
 
     const { audio, talk, gfx, input } = services;
-    talk.pan = { radio: 0.3, telephone: -0.3, intercom: 0, air: 0 };
+    talk.pan = { radio: 0.3, telephone: -0.3, intercom: 0 };
     gfx.onQuality = (size) => cart.setShadowSize(size);
     audio.play(song);
     audio.gateMusic(1, 2);
     audio.setSpace(1);
     audio.setWind(0.05);
-    input.aim.x = 0;
-    input.aim.y = 0.05;
+    Object.assign(input.finger, { x: 0, y: 0.05 });
     line.lay(trip?.way ?? LINES[look] ?? [], { banks: !gfx.reducedMotion });
     line.bendLights(scene);
     daylight.addTo(scene);
@@ -418,9 +438,9 @@ export class Ride implements Place {
     cart.wagon.narrow = this.isNarrow;
     cart.wagon.hasKeyCard = this.teaches || (look === "genesis" && !services.save.data.completed.includes("genesis"));
     if (look !== "genesis") duck.sit();
-    const controls = cart.wagon.controls({ onLever: () => this.changeGear(), onBrake: () => this.pause(), onWhistle: () => this.blowWhistle(), onPoke: () => (talk.busy ? talk.skip() : this.storyteller.poke()), leverRests: () => (this.fast ? 1 : 0), leverGoes: () => (this.canChangeGear ? 1 : LEVER_STICKS_AT) });
+    const controls = cart.wagon.controls({ onGo: () => this.go(), onStop: () => this.stop(), onBack: () => this.goBack(), onWhistle: () => this.blowWhistle(), onPoke: () => (talk.busy ? talk.skip() : this.storyteller.poke()), onTelevision: () => this.pause() });
     for (const grip of controls) hands.add(grip);
-    this.talkers = controls.filter(({ verb }) => verb === "press");
+    this.controls = Object.fromEntries(controls.map((grip) => [grip.id, grip]));
     hands.readables = () => this.readables();
     const before = new Set(scene.children);
     setPiece.start?.(this);
@@ -480,6 +500,8 @@ export class Ride implements Place {
   /** Goes straight to the start of a hall. For tests, and for jumping. */
   skipTo(hall: number): void {
     this.hands.letGo();
+    this.driver.stop();
+    this.speed = 0;
     this.lyingToy?.drop();
     this.z = -clamp(hall, 0, this.tunnel.halls.length - 1) * HALL_LENGTH - 0.01;
     this.told.skipTo(hall);
@@ -499,12 +521,11 @@ export class Ride implements Place {
   }
 
   pause(): void {
-    if (this.braked || this.left || this.lyingToy?.isHeld || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
+    if (this.isPaused || this.left || this.lyingToy?.isHeld || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
     this.dressingUp?.hide(true);
     this.hands.letGo();
     this.services.input.releaseAll();
-    this.braked = true;
-    this.fast = false;
+    this.isPaused = true;
     this.console.open("settings");
     this.services.input.onKey = (event) => this.console.key(event);
     this.services.audio.brake();
@@ -526,7 +547,7 @@ export class Ride implements Place {
   private resume(): void {
     this.onDay?.(null);
     this.onDay = null;
-    this.braked = false;
+    this.isPaused = false;
     this.dressingUp?.hide(false);
     this.services.input.onKey = null;
     this.services.input.releaseAll();
@@ -544,18 +565,8 @@ export class Ride implements Place {
     if (input.justPressed("pause") && this.lean > 0.3) this.resume();
     this.console.update(dt);
     const { mesh } = this.cart.screen;
-    gfx.looksAt = { as: "held", on: mesh, distance: mesh.getWorldPosition(new THREE.Vector3()).distanceTo(this.camera.position) };
+    gfx.looksAt = { as: "held", distance: mesh.getWorldPosition(new THREE.Vector3()).distanceTo(this.camera.position) };
   }
-  /** What a careful driver would light next. */
-  nextTarget(): THREE.Vector3 | null {
-    for (const spot of this.spots) if (!spot.read && this.z - spot.position.z < 16 && this.z - spot.position.z > 1) return spot.position;
-    for (const record of this.targets()) if (!record.read && this.z - record.position.z > 3) return record.position;
-    return null;
-  }
-  get arrivedOutside(): boolean {
-    return this.arrived && this.ending.stopShort < 0;
-  }
-
   private get isBusy(): boolean {
     return this.services.talk.busy || this.isStanding || this.isHolding;
   }
@@ -593,32 +604,45 @@ export class Ride implements Place {
     this.screenIn = 0;
   }
 
-  /** What the lamp is pointed at, helped along a little by whatever is close to it. The pointer is on what is seen, so this looks along the bent line. */
-  private aim(): void {
+  /** The lamp shines exactly at what the pointer is on, as it is seen, so this looks along the bent line. */
+  private aim(dt: number): void {
     const { input, gfx } = this.services;
     line.seeThrough(this.camera, gfx.camera);
-    this.ray.setFromCamera(new THREE.Vector2(input.aim.x, input.aim.y), gfx.camera);
+    this.ray.setFromCamera(new THREE.Vector2(input.finger.x, input.finger.y), gfx.camera);
     const { origin, direction } = this.ray.ray;
+    this.cart.pointing.copy(this.ray.ray);
     const wallAtTheEnd = this.ending.stopShort > 0 ? this.tunnel.endZ - (this.ending.depth ?? 0) : -Infinity;
-    line.march(this.ray.ray, this.z, 21, ({ x, y, z }) => Math.abs(x) > 2.7 || y < 0.1 || y > 3.7 || z < wallAtTheEnd, this.aimPoint);
-    let [best, bestSeen] = [0.075, 0.075];
-    let pick: THREE.Vector3 | null = null;
+    line.march(this.ray.ray, this.z, 21, ({ x, y, z }) => Math.abs(x) > this.tunnel.style.wall || y < 0.1 || y > 3.7 || z < wallAtTheEnd, this.aimPoint);
+    let nearest = 0.075;
     /** That has been read is no reason to look away. */
     let thing: THREE.Vector3 | null = null;
     const to = new THREE.Vector3();
-    for (const { position, read } of [...this.targets(), ...this.spots]) {
+    for (const { position } of [...this.targets(), ...this.spots]) {
       line.toWorld(position, to).sub(origin);
       const distance = to.length();
       if (distance > REACH || to.dot(direction) < 2.2) continue;
-      const angle = to.divideScalar(distance).angleTo(direction) + distance * 0.0012;
-      if (angle < bestSeen) [bestSeen, thing] = [angle, position];
-      if (!read && angle < best) {
-        best = angle;
-        pick = position;
-      }
+      const angle = to.divideScalar(distance).angleTo(direction);
+      if (angle < nearest) [nearest, thing] = [angle, position];
     }
-    this.aimedAt = { thing, gap: thing ? null : this.daylight.gapAt(this.aimPoint) };
-    if (pick) this.aimPoint.lerp(pick, 0.8);
+    const gap = this.daylight.gapAt(this.aimPoint);
+    this.aimedAt = { thing, gap: thing ? null : gap };
+    this.shineOnWhatIsSeen(gap !== null, dt);
+  }
+  /**
+   * The lamp hangs beside the eyes, so it has to know how far away that is which the pointer is on, or its light would lie
+   * beside it. Until that has been drawn it is the wall behind, and so it is for what is carried and for the wagon itself.
+   */
+  private shineOnWhatIsSeen(isHole: boolean, dt: number): void {
+    const { hands, services: { gfx }, ray: { ray } } = this;
+    const toWall = line.toWorld(this.aimPoint).distanceTo(ray.origin);
+    let along = hands.held?.verb === "carry" ? toWall : (gfx.metresAlong(ray) ?? toWall);
+    // What is outside is too far for the lamp, and all there is to see of its light is the rim of the hole.
+    if (isHole) along = Math.min(along, toWall);
+    const at = line.toLine(ray.at(along, new THREE.Vector3()), this.z - along);
+    if (Math.abs(at.x) < WAGON.side && at.z > this.camera.position.z - WAGON.front) along = toWall;
+    // Where one thing ends and the next is further away, the light goes over in a moment and doesn't jump.
+    this.lampReaches = 1 / approach(1 / this.lampReaches, 1 / along, LAMP_TURNS, dt);
+    line.toLine(ray.at(this.lampReaches, at), this.z - this.lampReaches, this.aimPoint);
   }
   /** Where what GM-9 speaks of is, while he does, in line space. */
   get speaksOf(): THREE.Vector3 | null {
@@ -645,47 +669,38 @@ export class Ride implements Place {
       const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing && (about !== "approval" || mayTakeAll(data.label)));
       return lit && this.looksAt(lit.position, RECORD_RADIUS) ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
     }
-    const sight = about === "scene" ? this.sights.find((one) => one.pointIn(hall)) : undefined;
-    const at = about === "scene" ? sight?.pointIn(hall) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
-    if (!at || at.z > this.z) return { is: "past" };
-    return isAsked && this.looksAt(at, sight?.radius ?? USUAL_RADIUS) ? { is: "lookedAt", at } : { is: "ahead" };
+    // It stays where it is, so whoever comes back to its stop finds it again.
+    const at = about === "scene" ? this.sights.map((one) => one.pointIn(hall)).find((point) => point) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
+    const stop = at && stopFor(this.stops, at.z);
+    return stop && this.standsAt === stop ? { is: "stop", at } : { is: "ahead" };
   }
-  /** While a hand is full the lamp shows where the thing goes, and the pointer is free to carry it there. */
-  private parkLight(dt: number): void {
-    const { lightAt } = this.quests;
-    if (lightAt) this.parked.at.copy(lightAt);
-    this.parked.share = approach(this.parked.share, lightAt ? 1 : 0, 10, dt);
-    this.aimPoint.lerp(this.parked.at, this.parked.share);
-  }
-  /** What somebody looks at: what is in their hand, what they lean in to, what the pointer or the lamp is on, and the world outside. */
+  /** What the eye is on instead of what the pointer is on. */
   private get seen(): Look | null {
     // An ending turns the head by itself, and whatever the pointer comes past then isn't looked at.
-    if (this.temptations.some(({ isFalling }) => isFalling)) return null;
-    const { hands, aimedAt: { thing, gap }, services: { input } } = this;
-    const { lookedAt, leaningTo, readableUnderPointer } = hands;
-    const outside = (on: unknown): Look => ({ as: "outside", on, distance: OUTSIDE_AT });
-    const lookAt = (as: LookId, on: unknown, middle: THREE.Vector3): Look => ({ as, on, distance: Math.max(0.3, line.toWorld(middle).distanceTo(this.services.gfx.camera.position)) });
-    if (lookedAt) return lookAt(lookedAt === hands.held ? "held" : "thing", lookedAt, hands.pointOf(lookedAt));
-    if (leaningTo) return leaningTo.isOutside ? outside(leaningTo.id) : lookAt("held", leaningTo.id, leaningTo.at);
-    if (readableUnderPointer && !readableUnderPointer.isOutside) return lookAt("thing", readableUnderPointer.id, readableUnderPointer.at);
-    if (thing && this.z - thing.z < LOOKS_AT_WITHIN) return lookAt("lit", thing, thing);
-    // A finger that has let go has stopped looking out, and wants its wagon back.
-    // A hole in the roof is straight ahead of whoever just rides.
-    if (gap && gap.side !== 0 && this.z - gap.z < LOOKS_OUT_WITHIN && !(input.byTouch && !input.held.has("press"))) return outside(gapId(gap));
-    return null;
+    if (this.temptations.some(({ isFalling }) => isFalling)) return { as: "led", distance: AHEAD };
+    const { leaningTo } = this.hands;
+    if (!leaningTo) return null;
+    return leaningTo.isOutside ? { as: "outside", distance: OUTSIDE_AT } : { as: "held", distance: Math.max(0.3, line.toWorld(leaningTo.at).distanceTo(this.services.gfx.camera.position)) };
   }
-  /** What has to be readable while the eye is on something else. The wagon gives way only to the world outside, and the job in hand to nothing. */
+  /** What stays sharp while the eye is on something else, what matters most first: what somebody touches, reads or hears about, and the scene that they have come to. The wagon gives way only to the world outside. */
   private *kept(): Generator<Kept> {
-    const { gfx } = this.services;
+    const { hands, services: { gfx } } = this;
+    const inHand = hands.held ?? hands.hovered;
+    if (inHand) yield { at: hands.pointOf(inHand), radius: inHand.radius * 1.5, share: 1 };
+    const scene = this.sights.map((sight) => ({ at: sight.pointIn(sight.hall)!, radius: sight.radius })).filter(({ at }) => at.z < this.z && at.z > this.z - SCENE_WITHIN).sort((one, other) => other.at.z - one.at.z)[0];
+    if (scene) yield { at: scene.at, radius: scene.radius * 2, share: 1 };
+    const { speaksOf } = this;
+    if (speaksOf) yield { at: speaksOf, radius: USUAL_RADIUS * 1.5, share: 1 };
     yield { at: this.cart.screen.mesh.getWorldPosition(new THREE.Vector3()), radius: WAGON_RADIUS, share: 1 - smoothstep(0.35, 0.9, gfx.outside) };
     const slip = this.quests.current && this.aboard.slip.at;
     if (slip) yield { at: slip, radius: SLIP_RADIUS, share: 1 };
-    for (const grip of this.hands.breathing) yield { at: this.hands.pointOf(grip), radius: grip.radius * 1.2, share: 1 };
+    for (const grip of hands.breathing) yield { at: hands.pointOf(grip), radius: grip.radius * 1.2, share: 1 };
   }
   private useEyes(): void {
-    const { gfx } = this.services;
+    const { hands, services: { gfx } } = this;
     gfx.looksAt = this.seen;
     gfx.kept = [...this.kept()].map((kept) => ({ ...kept, at: line.toWorld(kept.at) }));
+    gfx.renderer.domElement.style.cursor = hands.hovered || hands.readableUnderPointer ? "pointer" : "";
   }
   /** There is only the torch to work by here. */
   private get staysDark(): boolean {
@@ -712,7 +727,7 @@ export class Ride implements Place {
     const { gap } = this.aimedAt;
     if (gap && gap.side !== 0 && this.z - gap.z < LOOKS_OUT_WITHIN) yield { id: gapId(gap), at: new THREE.Vector3(gap.x, gap.y, gap.z), radius: Math.hypot(gap.width, gap.height) / 2, isOutside: true };
   }
-  /** Nobody knows yet what a lamp is for here: the first thing glows, and the wagon takes its time until it is lit. */
+  /** Nobody knows yet what a lamp is for here: the first thing glows until it is lit. */
   private teachTheLamp(): void {
     if (this.chapterLook !== "genesis" && !this.teaches) return;
     const { firstThings } = this;
@@ -720,12 +735,9 @@ export class Ride implements Place {
     if (!isLesson && !this.isLesson) return;
     this.isLesson = isLesson;
     if (!isLesson) {
-      this.brakes.delete("first light");
       this.hands.breathing = [];
       return;
     }
-    // A short line is slow already.
-    if (!this.teaches) this.brakes.set("first light", FIRST_LIGHT);
     const ahead = this.hall.records.filter(({ position, thing }) => thing && this.z - position.z > 1);
     // What somebody did, sooner than the pay for the box.
     const first = ahead.find(({ data }) => data.kind !== "reward") ?? ahead[0];
@@ -746,7 +758,7 @@ export class Ride implements Place {
       if (record.read) continue;
       const ahead = this.z - record.position.z;
       if (ahead < 0.6 || ahead > (this.aboard.oddOne?.reachOf(record.data) ?? REACH)) continue;
-      // In the fast gear the lamp takes in the whole hall.
+      // For whoever goes fast the lamp takes in the whole hall.
       const light = this.fast ? (ahead < 12 ? 1 : 0) : this.cart.lights(record.position);
       if (light > 0.12) {
         record.progress += (dt * (0.55 + light * 0.45)) / (this.fast ? 0.1 : DWELL_SECONDS);
@@ -755,41 +767,101 @@ export class Ride implements Place {
     }
   }
 
-  /** The lever can be pulled all the way: for the fast gear, to go on without a job, or to go home. */
-  private get canChangeGear(): boolean {
-    return this.arrived || this.isStanding || this.fast || (this.charge > 0.12 && !this.damage.isBroken);
+  // ---- Driving ----
+
+  /** Somebody goes on faster than usual, and has no eyes for anything. */
+  get fast(): boolean {
+    return this.driver.isFast;
   }
-  private changeGear(byKey = false): void {
-    const { audio } = this.services;
+  /** The stop that the wagon stands at, and whatever is there to be seen. Null while it rolls, and between two of them. */
+  get standsAt(): Stop | null {
+    return this.speed === 0 ? (this.stops.find(({ z }) => Math.abs(z - this.z) < STANDS_AT) ?? null) : null;
+  }
+  /** The end of the line, where its ending is. */
+  private get end(): number {
+    return this.tunnel.endZ + this.ending.stopShort;
+  }
+  private get way(): Way {
+    const isThere = ({ kind, z }: Stop) => (kind === "job" ? this.quests.isToDo(z) : kind === "mirror" ? this.dressingUp?.stopAt != null : kind === "street" ? this.setPiece.claims != null : true);
+    return { z: this.z, speed: this.speed, stops: this.stops.filter(isThere).map(({ z }) => z), end: this.end };
+  }
+  /** Something comes down, or the line has ended: there is nowhere to go to. */
+  private get isStuck(): boolean {
+    return this.arrived || this.temptations.some(({ isFalling }) => isFalling);
+  }
+  /** On to the next thing. At a job it is also the way past it, and at the end of the line whatever comes after. */
+  private go(byKey = false): void {
     if (this.arrived) return this.onLever?.();
-    if (this.isStanding) return this.quests.leave(byKey);
-    if (!this.canChangeGear) return audio.denied();
-    this.fast = !this.fast;
-    if (this.fast) audio.fastGear();
+    if (this.isStuck) return;
+    if (this.dressingUp?.isBefore) this.dressingUp.goOn();
+    else if (this.isHolding) return;
+    if (this.isStanding) {
+      if (byKey && this.quests.stoodFor < KEY_IGNORED) return;
+      this.quests.leave();
+    }
+    const wasFast = this.fast;
+    this.driver.go(this.way);
+    if (this.fast && !wasFast) this.services.audio.fastGear();
+  }
+  private goBack(): void {
+    if (this.isStuck || this.isHolding || !this.driver.canGoBack(this.z)) return;
+    this.driver.back(this.way);
+  }
+  /** Here and now. */
+  stop(): void {
+    if (this.speed !== 0) this.services.audio.brake();
+    this.driver.stop();
+  }
+  private useKeys(): void {
+    const { driver, hands, speed, services: { input } } = this;
+    // Whatever is held up, asked or told at the end has the keys to itself.
+    input.drives = !this.isPaused && !this.isStuck && !this.isHolding;
+    if (this.isPaused) return;
+    if (input.justPressed("go")) this.go(true);
+    if (input.justPressed("back")) {
+      if (speed > 0) this.stop();
+      else this.goBack();
+    }
+    if (hands.claimed && input.drives && !this.isStanding) driver.reach(this.way);
+    if (input.wheel !== 0 && input.drives && !hands.held && (speed === 0 || driver.isRolled)) driver.roll(input.wheel * METRES_A_PIXEL, this.way);
+  }
+  /** A lever that does nothing at the moment can't be pressed, and its sign is dark. GO breathes when there is nothing else to do. */
+  private showLevers(dt: number): void {
+    const { controls, driver, hands, services: { talk } } = this;
+    // Whatever is held up has the hands to itself, too.
+    const isFree = !this.isStuck && !this.isHolding;
+    const works = {
+      go: this.arrived ? this.onLever !== null : isFree,
+      stop: this.speed !== 0 || driver.goesTo !== null,
+      back: isFree && driver.canGoBack(this.z),
+    };
+    for (const id of ["go", "stop", "back"] as const) {
+      controls[id]!.enabled = works[id];
+      this.cart.wagon.lightSign(id, works[id]);
+    }
+    this.quietFor = works.stop || talk.busy || this.isStanding ? 0 : this.quietFor + dt;
+    const [breathing] = hands.breathing;
+    if (breathing && breathing !== controls["go"]) return;
+    hands.breathing = works.go && !this.arrived && this.quietFor > GO_BREATHES_AFTER ? [controls["go"]!] : [];
   }
 
   private drive(dt: number): void {
     const { input, audio, talk } = this.services;
-    // With the brake on, the keys are the console's.
-    if (!this.braked && input.justPressed("fast")) {
-      if (this.dressingUp?.isBefore) this.dressingUp.goOn();
-      else if (!this.isHolding) this.changeGear(true);
-    }
+    this.useKeys();
     const isFlat = this.charge < 0.03;
-    const stopAt = Math.max(this.tunnel.endZ + this.ending.stopShort, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
-    const { braked, isStanding } = this;
-    Object.assign(this, drive({ z: this.z, speed: this.speed, fast: this.fast && !isFlat }, { stopAt, braked, isLingering: this.hands.reaching, tellsOf: this.tellsOf, brakes: this.brakes.values() }, dt));
-    if (!this.arrived && this.remaining - this.ending.stopShort <= 0.12) {
+    const { isPaused, isStanding } = this;
+    const barrier = Math.max(this.end, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
+    const wasMoving = this.speed !== 0;
+    Object.assign(this, this.driver.drive({ z: this.z, speed: this.speed }, barrier, { isLingering: this.hands.reaching, tellsOf: this.tellsOf, brakes: isPaused ? [0] : this.brakes.values() }, dt));
+    if (wasMoving && this.speed === 0) audio.creak(1.3);
+    if (!this.arrived && this.z <= this.end) {
       this.arrived = true;
       this.speed = 0;
       audio.brake();
-      // Whoever has read a real clock doesn't pretend any more.
-      if (this.chapterLook === "head") this.home = yearOf(this.hall.data);
       this.years.runTo(this.home, YEARS_RUN.far);
       void this.ending.arrive(this).then(() => this.finish());
     }
-    if (this.isStanding && !isStanding) audio.creak(1.3);
-    if (this.speed > 0.5 && !this.arrived && !this.isStanding) this.charge = Math.max(0, this.charge - dt * (this.fast ? 0.1 : 0.017));
+    this.charge = Math.max(0, this.charge - Math.max(0, this.speed) * dt * (this.fast ? DRAINS.fast : DRAINS.usual));
     if (isFlat) this.answer(BARKS["flat"]!, true);
     this.cart.power = isFlat ? (this.chapterLook === "locks" ? 0.22 : 0.6) : 0.62 + 0.38 * Math.min(1, this.charge * 2.4);
     if (isStanding) this.workedAt = this.z;
@@ -798,13 +870,13 @@ export class Ride implements Place {
     for (const { torch } of this.temptations) this.cart.power *= torch;
     this.cart.power *= this.ending.torch ?? 1;
     this.cart.charge.value = this.charge;
-    this.joint += this.speed * dt;
+    this.joint += Math.abs(this.speed) * dt;
     if (this.joint > HALL_LENGTH / 2) {
       this.joint = 0;
-      audio.railJoint(this.speed);
+      audio.railJoint(Math.abs(this.speed));
     }
-    audio.setCart(this.speed);
-    if (!braked && talk.busy && input.justPressed("skip")) talk.skip();
+    audio.setCart(Math.abs(this.speed));
+    if (!isPaused && talk.busy && input.justPressed("skip")) talk.skip();
   }
 
   private blowWhistle(): void {
@@ -817,7 +889,7 @@ export class Ride implements Place {
   }
   private finish(): void {
     if (this.left) return;
-    if (this.braked) {
+    if (this.isPaused) {
       this.isOver = true;
       return;
     }
@@ -839,16 +911,19 @@ export class Ride implements Place {
     const still = gfx.reducedMotion ? 0.4 : 1;
     // What is to be pressed stays where it is while the hand goes there.
     const follows = this.isHolding ? 0.12 : 1;
-    let yaw = -input.aim.x * follows * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
-    let pitch = input.aim.y * follows * 0.2 - 0.09;
+    let yaw = -turnsFor(input.finger.x) * follows * (0.42 + this.headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
+    let pitch = turnsFor(input.finger.y) * follows * 0.2 - 0.09;
     const { leaningTo } = this.hands;
-    const lookAt = leaningTo?.at ?? this.glanceAt;
+    // Held upright, whoever looks at a scene on the left has GO beside the picture. As soon as it is time for that, it is there.
+    const isTimeToGo = this.hands.breathing[0] === this.controls["go"];
+    const lookAt = leaningTo?.at ?? (isTimeToGo ? null : this.glanceAt);
     if (lookAt) {
       const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
       pitch = Math.atan2(to.y, Math.hypot(to.x, to.z)) + pitch * 0.12;
     }
-    const rate = leaningTo ? 4 : lookAt ? 1.6 : 5;
+    // A finger comes down out of nowhere, and what it is on mustn't jump from under it.
+    const rate = leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
     this.look.yaw = approach(this.look.yaw, yaw, rate, dt);
     this.look.pitch = approach(this.look.pitch, pitch, rate, dt);
     const { eye, body } = this.cart;
@@ -857,7 +932,7 @@ export class Ride implements Place {
     const ordinary = this.isNarrow ? VIEW.upright : this.isStanding ? VIEW.atWork : VIEW.wide;
     const wanted = leaningTo ? (leaningTo.isOutside ? VIEW.leaningOut : VIEW.leaningIn) : this.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
     camera.fov = approach(camera.fov, wanted, 4, dt);
-    this.lean = approach(this.lean, this.braked ? 1 : 0, 5, dt);
+    this.lean = approach(this.lean, this.isPaused ? 1 : 0, 5, dt);
     if (this.lean > 0.002) {
       camera.fov += (40 - camera.fov) * this.lean;
       const before = standBefore(this.cart.screen.mesh, TUBE, camera, camera.fov);
@@ -902,8 +977,8 @@ export class Ride implements Place {
       isFrightening: this.temptations.some(({ isFalling }) => isFalling),
       isApplauding: this.quests.current?.step.id === PRAISE.id,
       untouchedFor: this.hands.untouchedFor,
-      looksTo: this.services.input.aim,
-      isBraked: this.braked,
+      looksTo: this.services.input.finger,
+      isPaused: this.isPaused,
       isQuiet: QUIET_RIDES.includes(chapterLook),
       isCloser: this.hallIndex >= (FRIGHTENING_FROM[chapterLook] ?? Infinity),
       isGoodbye: this.hasSaidGoodbye,
@@ -915,7 +990,7 @@ export class Ride implements Place {
     this.cart.wagon.narrow = this.isNarrow;
     this.drive(dt);
     this.moveCamera(dt);
-    if (this.braked) {
+    if (this.isPaused) {
       this.useConsole(dt);
       this.cart.update(dt, this.z, this.speed, this.aimPoint);
     } else this.play(dt);
@@ -926,20 +1001,22 @@ export class Ride implements Place {
     this.splashes.update(dt, this.daylight, this.services.gfx.camera.position);
     this.showLine();
   }
-  /** Everything that waits while the brake is on. */
+  /** Everything that waits while the settings are open. */
   private play(dt: number): void {
     const { audio, talk, input, save } = this.services;
     this.sinceRead += dt;
-    this.aim();
-    this.parkLight(dt);
+    if (talk.busy) this.saidAt = this.z;
+    else if (Math.abs(this.z - this.saidAt) > LEFT_UP_FOR) talk.goOn();
+    this.aim(dt);
     this.cart.update(dt, this.z, this.speed, this.aimPoint);
     this.shelves.update(this.hallIndex);
     this.teachTheLamp();
     // One thing at a time: she doesn't ask for anything once there is a job.
     if (this.quests.current) this.aboard.duck.settle();
     this.aboard.duck.update(dt);
-    // At a stop there is work to do, and he stands right behind the brake.
-    for (const grip of this.talkers) grip.enabled = talk.busy || !this.isStanding;
+    // At a job he stands right behind what there is to do.
+    this.controls["gm9"]!.enabled = talk.busy || !this.isStanding;
+    this.showLevers(dt);
     if (!this.isHolding) this.hands.update(dt);
     this.quests.update(dt);
     for (const temptation of this.temptations) temptation.update(dt);
@@ -956,7 +1033,7 @@ export class Ride implements Place {
     this.physics.update(dt, this.z);
     this.life.update(dt);
     this.damage.update(dt, this.speed);
-    this.aboard.slip.update(dt, this.quests, this.isNarrow);
+    this.aboard.slip.update(dt, this.isNarrow);
     this.aboard.souvenir?.update(dt);
     this.aboard.oddOne?.update(dt);
     if (!this.isHolding) this.useEyes();
@@ -990,10 +1067,6 @@ export class Ride implements Place {
   /** Right after each picture. */
   afterPicture(dt: number): void {
     this.dressingUp?.afterPicture(dt);
-  }
-  /** For whoever plays by himself, and wants no mask. */
-  goOnFromMirror(): void {
-    this.dressingUp?.goOn();
   }
 
   private drawScreen(): void {

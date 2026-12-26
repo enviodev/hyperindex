@@ -118,7 +118,7 @@ export class DenPeople {
 
   /** Whoever the pointer is on. The torch stops at the walls of a tunnel, and most of them stand further out than that. */
   private pointedAt({ services: { input, gfx } }: Ride): Sitter | null {
-    this.ray.setFromCamera(new THREE.Vector2(input.aim.x, input.aim.y), gfx.camera);
+    this.ray.setFromCamera(new THREE.Vector2(input.finger.x, input.finger.y), gfx.camera);
     const away = this.sitters.map(({ toy }) => this.ray.ray.distanceToPoint(line.toWorld(this.point.set(toy.x, toy.y + 0.5, toy.z))));
     const least = Math.min(...away);
     return least < WITHIN ? this.sitters[away.indexOf(least)]! : null;

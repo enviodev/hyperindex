@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { CardId } from "../../collapse/cards.ts";
-import { approach, clamp, smoothstep } from "../../engine/math.ts";
+import { approach, smoothstep } from "../../engine/math.ts";
 import { BroughtDown } from "../../ride/brought-down.ts";
 import type { Ride } from "../../ride/ride.ts";
 import type { Line } from "../../story/script.ts";
@@ -33,22 +33,17 @@ interface Stands {
 const IN_SIGHT = 40;
 /** Metres ahead at which it moves once by itself, to show that it can be moved. */
 const STIRS_AT = 9;
-const STANDS_BEFORE = { wide: 2.75, narrow: 3.5 };
+/** Metres ahead at which the driver turns to it, and at which nobody speaks of anything else. */
+const GLANCES_WITHIN = 6.5;
+const NEAR = 11;
 const BEHIND = 2;
 /** Metres ahead at which it is too late to take hold of it: what falls would come down behind whoever is driving. */
 const TOO_CLOSE = 1.6;
-/** The wagon rolls past a little slower. It only stops for somebody who has taken hold of it. */
-const ROLLS_PAST = { from: 11, at: 0.42, whileOffered: 0.2 };
-const BRAKES_OVER = 3.5;
-/** Seconds that the wagon still stands there after the hand has let go, and after the warning. */
-const LINGERS = { after: 4, afterWarning: 9 };
 const TRAY_TAKES_OVER = 14;
-const BRAKE = "temptation";
 
 /**
  * A toy beside the line with which a ride can be brought down. It has nothing to do with the job of the ride. The
  * first go does something small and is answered with a warning, and only a second one after that brings it all down.
- * Whoever leaves it alone rolls past.
  */
 export abstract class Temptation {
   protected readonly ride: Ride;
@@ -58,20 +53,16 @@ export abstract class Temptation {
   /** Where it stands, in line space. */
   protected readonly at: THREE.Vector3;
   private readonly card: CardId;
-  /** A ride may have two of these. */
-  private readonly brake: string;
   private readonly lines: { offer: Line; once: Line };
   private hasStirred = false;
   private isWarned = false;
   private hasWarned = false;
   private hasFallen = false;
   private isDown = false;
-  private stays = 0;
   private isGlancing = false;
 
-  constructor({ ride, machine, card, lines, stands: { hall, into, side, x }, brake = BRAKE }: { ride: Ride; machine: Tempting; card: CardId; lines: { offer: Line; once: Line }; stands: Stands; brake?: string }) {
+  constructor({ ride, machine, card, lines, stands: { hall, into, side, x } }: { ride: Ride; machine: Tempting; card: CardId; lines: { offer: Line; once: Line }; stands: Stands }) {
     [this.ride, this.machine, this.card, this.lines] = [ride, machine, card, lines];
-    this.brake = brake;
     this.at = new THREE.Vector3(side * x, 0, -(hall * HALL_LENGTH + into));
     machine.group.position.copy(this.at);
     machine.group.rotation.y = -side * 0.32;
@@ -104,7 +95,7 @@ export abstract class Temptation {
     machine.isOpen = ahead > TOO_CLOSE && (machine.goes === 0 || this.isWarned);
     if (machine.group.visible) machine.update(dt * (this.broughtDown?.paceAt(machine.since ?? 0) ?? 1));
     this.warn();
-    this.hold(ahead, dt);
+    this.hold(ahead);
     if (machine.since === null) return;
     if (!this.hasFallen) {
       this.hasFallen = true;
@@ -132,26 +123,17 @@ export abstract class Temptation {
     this.hasWarned = true;
     const { talk } = this.ride.services;
     talk.hush();
-    void talk.say([this.lines.once]).then(() => {
-      this.isWarned = true;
-      this.stays = LINGERS.afterWarning;
-    });
+    void talk.say([this.lines.once]).then(() => void (this.isWarned = true));
   }
-  private hold(ahead: number, dt: number): void {
+  /** The wagon stands for whoever has taken hold of it, and for as long as something comes of that the driver looks there. */
+  private hold(ahead: number): void {
     const { ride, machine } = this;
     const { held, claimed } = ride.hands;
     const isFalling = machine.since !== null;
-    const isReached = machine.grips.some((grip) => grip === held || grip === claimed);
-    this.stays = isReached ? LINGERS.after : this.stays - dt;
-    // Whoever wants to get on may.
-    if (ride.fast && !isReached) this.stays = 0;
-    const isListening = this.hasWarned && !this.isWarned && !ride.fast;
-    const isHeld = ahead > 0 && (isFalling || isListening || this.stays > 0);
-    const before = ride.services.gfx.camera.aspect < 1 ? STANDS_BEFORE.narrow : STANDS_BEFORE.wide;
-    if (isHeld) ride.brakes.set(this.brake, clamp((ahead - before) / BRAKES_OVER, 0, 1));
-    else if (!ride.fast && ahead < ROLLS_PAST.from && ahead > 0) ride.brakes.set(this.brake, ride.services.talk.line === this.lines.offer ? ROLLS_PAST.whileOffered : ROLLS_PAST.at);
-    else ride.brakes.delete(this.brake);
-    const isGlancing = isHeld && ahead < before + BRAKES_OVER;
+    const isHeld = machine.grips.some((grip) => grip === held);
+    const isReached = isHeld || machine.grips.some((grip) => grip === claimed);
+    if (isFalling || isHeld) ride.stop();
+    const isGlancing = ahead > 0 && ahead < GLANCES_WITHIN && (isFalling || isReached || (this.hasWarned && !this.isWarned));
     if (isGlancing) ride.glanceAt = this.broughtDown?.lookAt ?? this.lookAt;
     else if (this.isGlancing) ride.glanceAt = null;
     this.isGlancing = isGlancing;
@@ -170,9 +152,10 @@ export abstract class Temptation {
   get isFalling(): boolean {
     return this.hasFallen;
   }
-  /** The wagon goes slower for it, or stands before it: no time to talk about anything else. */
+  /** It is right there: no time to talk about anything else. */
   get isNear(): boolean {
-    return this.ride.brakes.has(this.brake);
+    const ahead = this.ride.z - this.at.z;
+    return ahead > 0 && ahead < NEAR;
   }
   /** 0 to 1, for whoever has it right in front of them. */
   protected get near(): number {

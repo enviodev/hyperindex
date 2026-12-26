@@ -143,7 +143,7 @@ export class FullSet {
       this.showPhoto();
     }
     this.tags.update(dt);
-    gfx.looksAt = { as: "held", on: this, distance: this.photo ? 0.72 : 1.2 };
+    gfx.looksAt = { as: "held", distance: this.photo ? 0.72 : 1.2 };
   }
   /** `along` is 0 as the engine comes in on the left, and 1 when the last wagon has gone. */
   private ride(along: number): void {

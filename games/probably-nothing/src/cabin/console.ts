@@ -5,6 +5,7 @@ import { gridPage, type Page, settingsPage, startAgainPage, type Way } from "../
 import { SettingsInFront } from "../desktop/page-sheet.ts";
 import { type OnShow, paintOnGlass, paintPage } from "../desktop/picture.ts";
 import { applySettings, type Services } from "../services.ts";
+import type { Settings } from "../settings.ts";
 import { DESKTOP, SETTINGS } from "../story/desktop-words.ts";
 import { DAY_PAGE, loadCalendar } from "../together/any-day.ts";
 import { DayPicker } from "../together/any-day-picker.ts";
@@ -21,7 +22,7 @@ const BRIGHT = "#ffe0ae";
 /** What the round corners of the glass take from the ends of a line at its top. */
 const ROUND_CORNER = 46;
 const BLINKS = 0.55;
-const FIRST: OnShow = { entrance: null, about: DESKTOP.back, promise: DESKTOP.promise, day: { number: "", rest: "" }, isBack: true };
+const FIRST: Omit<OnShow, "isSilent"> = { entrance: null, about: DESKTOP.back, promise: DESKTOP.promise, day: { number: "", rest: "" }, isBack: true };
 
 /** `phrase` and `wall` are somebody's trick, and look like it. All the others are Envio OS. */
 type PageName = "menu" | "settings" | "startAgain" | "day" | "phrase" | "wall";
@@ -39,8 +40,6 @@ export interface ConsoleEvents {
 
 /** What is on the televisions: the first screen, and the settings. */
 export class Console {
-  /** Words of the phrase, for the window that asks for them. */
-  words: string[] = [];
   private shown: PageName = "menu";
   /** Where one step back leads. Null is away from here. */
   private before: PageName | null = null;
@@ -140,28 +139,33 @@ export class Console {
     glass.draw(page.presses, (context, dots) => paintPage(context, glass.size, page, dots, ROUND_CORNER));
   }
   private drawMenu(): void {
-    const { glass, events } = this;
-    const layout = layoutOf(glass.size.width, glass.size.height, { isBack: true });
+    const { glass, events, services: { save: { data: { isSilent } } } } = this;
+    const layout = layoutOf(glass.size.width, glass.size.height, { isBack: true, corner: ROUND_CORNER });
     const canStartAgain = events.startAgain !== undefined && this.services.save.started;
     const shown = canStartAgain ? layout : { ...layout, again: null };
     glass.draw(
       [
         { ...layout.start, name: DESKTOP.goOn, press: () => events.leave() },
+        { ...layout.sound, name: isSilent ? DESKTOP.soundIsOff : DESKTOP.soundIsOn, press: () => this.choose({ isSilent: !isSilent }) },
         { ...layout.settings, name: DESKTOP.settings, press: () => this.open("settings", "menu") },
         { ...makerSpot(layout), name: DESKTOP.maker, press: () => void window.open("https://envio.dev", "_blank", "noopener") },
         ...(shown.again ? [{ ...shown.again, name: DESKTOP.fromTheStart, press: () => this.open("startAgain", "menu") }] : []),
       ],
-      (context, dots) => paintOnGlass(context, shown, FIRST, dots),
+      (context, dots) => paintOnGlass(context, shown, { ...FIRST, isSilent }, dots),
     );
+  }
+  private choose(change: Partial<Settings>): void {
+    const { save } = this.services;
+    Object.assign(save.data, change);
+    save.write();
+    applySettings(this.services, change);
   }
   private settingsIn(size: { width: number; height: number }): Page {
     const { save } = this.services;
     const { goHome } = this.events;
     const goOn: Way = { text: goHome ? SETTINGS.goOn : SETTINGS.back, press: () => this.back() };
     return settingsPage(size, save.data, (change) => {
-      Object.assign(save.data, change);
-      save.write();
-      applySettings(this.services, change);
+      this.choose(change);
       this.inFront?.draw();
     }, goHome ? [goOn, { text: SETTINGS.toTheRoom, press: () => this.leave(goHome) }] : [goOn], goHome ? SETTINGS.pause : DESKTOP.settings);
   }
@@ -218,8 +222,8 @@ export class Console {
       context.setTransform(1, 0, 0, 1, 0, 0);
       context.fillStyle = "#0c0906";
       context.fillRect(0, 0, WIDTH, HEIGHT);
-      this.title(context, "WALLET SECURITY CHECK", "TRUSTED");
-      const top = this.text(context, "Please enter your twelve words, so that we can keep them safe.", 138, 28, BRIGHT);
+      this.title(context, "THE HELPLINE", "TRUST US");
+      const top = this.text(context, "Please type your twelve secret words, so that we can keep them safe.", 138, 28, BRIGHT);
       context.strokeStyle = PHOSPHOR_DIM;
       context.lineWidth = 2;
       for (let i = 0; i < 12; i++) {
@@ -239,7 +243,7 @@ export class Console {
     this.glass.draw([], () => {});
     const context = clearScreen(this.screen);
     this.title(context, "THANK YOU");
-    this.text(context, "Balance: 0", this.text(context, this.words.join(" "), 138, 40, BRIGHT) + 30, 60, PHOSPHOR);
+    this.text(context, "Balance: 0", this.text(context, "Your twelve words are ours now.", 138, 40, BRIGHT) + 30, 60, PHOSPHOR);
     this.screen.commit();
   }
 }

@@ -27,7 +27,7 @@ export class Answers {
     this.sinceToot = 0;
     if (this.way && this.way !== "early" && this.due === Infinity && this.sinceAnswer + AFTER >= APART) this.due = AFTER;
   }
-  /** `isBusy`: somebody speaks, works or has the brake on. An answer that is due then is not given later. */
+  /** `isBusy`: somebody speaks or works, or the ride is over. An answer that is due then is not given later. */
   update(dt: number, { isBusy, isAboutToPull }: { isBusy: boolean; isAboutToPull: boolean }): void {
     this.sinceToot += dt;
     this.sinceAnswer += dt;

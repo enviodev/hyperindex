@@ -32,7 +32,7 @@ export class OneInOneOut extends Sight {
   }
   private constructor(host: SightHost, spot: Spot, { stand, wheel, note, dollar, glass, strings }: { stand: THREE.Group; wheel: THREE.Group; note: THREE.Group; dollar: THREE.Group; glass: THREE.Group; strings: THREE.Group[] }) {
     // The counters of the bank are in the middle of the hall.
-    super(host, { ...spot, into: 8.75, x: 1.72, turn: 0.3 });
+    super(host, { ...spot, x: 1.72, turn: 0.3 });
     [this.wheel, this.note, this.coin, this.strings] = [wheel, note, dollar, strings];
     wheel.position.set(0, WHEEL.y, 0);
     this.show(stand, wheel, note, dollar, ...strings);

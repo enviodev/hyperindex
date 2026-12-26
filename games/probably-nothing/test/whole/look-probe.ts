@@ -1,12 +1,14 @@
 // What the checks of looks ask the scene. Opened by ./probe.ts, so nobody who plays has it. It measures what stands there, and
 // goes to a hall as `Ride.skipTo` does. All of it is in line space, where a ride is straight: see src/world/line.ts.
 import * as THREE from "three";
+import { Cabin } from "../../src/cabin/cabin.ts";
 import { Ride } from "../../src/ride/ride.ts";
 import type { Hands } from "../../src/play/hands.ts";
 import type { Place, Services } from "../../src/services.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { line } from "../../src/world/line.ts";
 import type { Lettering } from "./lettering.ts";
+import { type LightAt, openLight } from "./light-probe.ts";
 import type { Spot } from "./probe.ts";
 
 /** Something that is wrong with where a thing is. */
@@ -61,10 +63,18 @@ export interface LookProbe {
   isGlancing(): boolean;
   /** Where the thing of a hall that something is said about is in the window, in pixels: its scene, or a place in it. */
   spotOf(about: "scene" | readonly [x: number, y: number, into: number], hall: number): { x: number; y: number } | null;
+  /** How much of the scene of a hall the wagon and GM-9 stand in front of, 0 to 1. Null where there is no scene. */
+  sceneHidden(hall: number): number | null;
   /** The share of the picture that sunlight is in, as a beam or as the patch where one lands, 0 to 1. A hall lit evenly has none. */
   sunlit(): number;
   /** The wagon stays where it is until it is let go. */
   hold(isHeld: boolean): void;
+  /** The torch in the hand of whoever is in the room, as when that is dark. */
+  takeTorch(): void;
+  /** What is under a pointer there, and how the light and the eye do on it. Null for nothing, and for leaves, which are full of holes. */
+  light(at: Spot): LightAt | null;
+  /** Waits until the graphics card is done, as a real one is before the next picture. */
+  finishDrawing(): void;
 }
 declare global {
   interface Window {
@@ -392,6 +402,26 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   }
 
   const ray = new THREE.Raycaster();
+  /** Points of the window that are looked through, across and down. */
+  const PEEPHOLES = { across: 64, down: 40 };
+  function sceneHidden(hall: number): number | null {
+    const { camera, cart, people, sights } = rideNow() as unknown as { camera: THREE.PerspectiveCamera; cart: { group: THREE.Group }; people: { group: THREE.Group }; sights: { hall: number; group: THREE.Group; pointIn(hall: number): THREE.Vector3 | null }[] };
+    const groups = sights.filter((sight) => sight.pointIn(hall)).map(({ group }) => group);
+    if (groups.length === 0) return null;
+    for (const group of [...groups, people.group, cart.group]) group.updateWorldMatrix(true, true);
+    camera.updateMatrixWorld();
+    const first = (roots: THREE.Object3D[]) => ray.intersectObjects(roots, true).find(({ object }) => isShown(object) && isSolid(object as Drawn))?.distance ?? Infinity;
+    let [all, hidden] = [0, 0];
+    const { across, down } = PEEPHOLES;
+    for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) {
+      ray.setFromCamera(new THREE.Vector2(((i + 0.5) / across) * 2 - 1, 1 - ((j + 0.5) / down) * 2), camera);
+      const metres = first([...groups, people.group]);
+      if (metres === Infinity) continue;
+      all++;
+      if (first([cart.group]) < metres) hidden++;
+    }
+    return all === 0 ? null : hidden / all;
+  }
   function signs(least: number, among?: THREE.Object3D): Sign[] {
     const place = placeNow();
     if (!place) return [];
@@ -522,6 +552,12 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   }
 
   window.wholeLooks = {
+    light: openLight(services, placeNow),
+    takeTorch: () => {
+      const place = placeNow();
+      if (place instanceof Cabin) place.torchHeld = true;
+    },
+    finishDrawing: () => services.gfx.renderer.getContext().finish(),
     sunlit,
     halls: () => rideNow().tunnel.halls.length,
     goTo: (halls) => rideNow().skipTo(halls),
@@ -540,6 +576,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const { x, y } = line.toWorld(at.clone()).project(gfx.camera);
       return { x: ((x + 1) / 2) * innerWidth, y: ((1 - y) / 2) * innerHeight };
     },
+    sceneHidden,
     hold: (isHeld) => void (isHeld ? rideNow().brakes.set("test", 0) : rideNow().brakes.delete("test")),
     storytellerOutside: () => {
       const { group } = rideNow().cart.wagon.gm9;

@@ -17,8 +17,8 @@ const PLACES = [3.6, 9.4] as const;
 /** On the right, turned to whoever comes. */
 const STANDS = { x: 2.12, turn: -0.95 };
 const AWNINGS = ["#d9483b", "#4a86c5", "#7a5ac0", "#2f9a86", "#efa52f", "#46538f", "#6fa83a"];
-/** Metres before the first shop from which one goes slower, and how much. In the fast gear nobody is asked to. */
-const STROLLS = { from: 9, share: 0.4 };
+/** Metres before the first shop from which one is in the street. */
+const BEGINS = 9;
 /** Metres ahead at which what is in the window begins to do what it does, and seconds until it does it again. */
 const SHOWS = { from: 8, every: 3.3 };
 /** Held upright, a picture is too narrow for the shops, so the driver looks round at them. Metres to the side, up, and ahead. */
@@ -37,6 +37,8 @@ const placeOf = (i: number): number => {
   const at = i + 1;
   return -(STREET[0] + Math.floor(at / 2)) * HALL_LENGTH - PLACES[(at % 2) as 0 | 1];
 };
+/** Where the shops are, in line space, the first one first. */
+export const shopsAt = (): number[] => openShops().map((_, i) => placeOf(i));
 const frontOf = (z: number): THREE.Matrix4 => new THREE.Matrix4().makeRotationY(STANDS.turn).setPosition(STANDS.x, 0, z);
 
 /** Seven small shops of today, all of them open. Whoever wants to know what one sells takes it out of the window. */
@@ -90,13 +92,10 @@ export class Street implements SetPiece {
 
   update(ride: Ride, dt: number): void {
     if (!this.ride) return;
-    const { hands, brakes, services: { gfx } } = ride;
+    const { services: { gfx } } = ride;
     const [first, last] = [this.windows[0]!.z, this.windows.at(-1)!.z];
     this.group.visible = this.hand !== null || (ride.z < first + 45 && ride.z > last - 5);
-    const isInTheStreet = ride.z < first + STROLLS.from && ride.z > last - 1;
-    if (this.hand) brakes.set("street", 0);
-    else if (isInTheStreet && !ride.fast) brakes.set("street", STROLLS.share);
-    else brakes.delete("street");
+    const isInTheStreet = ride.z < first + BEGINS && ride.z > last - 1;
     const isLooking = isInTheStreet && ride.isNarrow && !gfx.reducedMotion && !this.hand && !this.isAiming(ride);
     if (isLooking) ride.glanceAt ??= this.glance;
     else if (ride.glanceAt === this.glance) ride.glanceAt = null;
@@ -111,9 +110,6 @@ export class Street implements SetPiece {
     }
     this.arrange();
     this.waitForTap(ride, dt);
-    // Further than an arm: the wagon stops for it all the same.
-    const wanted = this.windows.find(({ grip }) => grip === hands.claimed);
-    if (wanted) this.reachFor(wanted);
 
     if (!this.hand) return;
     this.hand.update(dt);
@@ -149,8 +145,7 @@ export class Street implements SetPiece {
   private take(window: Window): void {
     const ride = this.ride!;
     const { ware, mesh } = window;
-    ride.fast = false;
-    ride.services.audio.brake();
+    ride.stop();
     ride.hands.letGo();
     ride.hands.lookAway();
     this.hand = new WareInHand({ ware, mesh, holding: holdingIn(ride.services, { scene: ride.scene, eyes: ride.camera, wordsFrom: "above" }), home: () => this.standOf(window) });
@@ -158,7 +153,7 @@ export class Street implements SetPiece {
   get isHolding(): boolean {
     return this.hand !== null;
   }
-  /** Escape puts back what is in the hand, and is then not for the brake. */
+  /** Escape puts back what is in the hand, and is then not for the settings. */
   putBack(): boolean {
     if (!this.hand) return false;
     this.hand.putBack();
@@ -178,7 +173,6 @@ export class Street implements SetPiece {
 
   dispose(): void {
     if (this.ride?.glanceAt === this.glance) this.ride.glanceAt = null;
-    this.ride?.brakes.delete("street");
     this.hand?.dispose();
     this.hand = null;
     for (const { grip } of this.windows) this.ride?.hands.remove(grip);

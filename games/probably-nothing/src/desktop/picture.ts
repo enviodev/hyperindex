@@ -2,7 +2,7 @@ import { DESKTOP, type Entrance, ENTRANCES } from "../story/desktop-words.ts";
 import { grain, Hand, INK, type Point } from "./hand.ts";
 import { type Layout, makerSpot, seatOf, type Spot, tapeOf } from "./layout.ts";
 import type { Page } from "./pages.ts";
-import { drawObject, engine, letterBlock, moon, wagon } from "./things.ts";
+import { drawObject, engine, letterBlock, loudspeaker, moon, wagon } from "./things.ts";
 
 /** What is chosen, and the edge of what isn't, to be told from the paper and the lettering by weak eyes as well. */
 const CHOSEN = "#256b67";
@@ -18,13 +18,18 @@ export interface OnShow {
   day: { number: string; rest: string };
   /** Somebody who has been here goes on from where they were. */
   isBack: boolean;
+  /** The sound is off. */
+  isSilent: boolean;
 }
 /** The five letters of the button. */
 export const lettersOf = ({ entrance, isBack }: Pick<OnShow, "entrance" | "isBack">): string => (entrance ? ENTRANCES[entrance].start : isBack && DESKTOP.goOn) || DESKTOP.start;
 
-/** The desktop as a picture of 4 to 3, drawn once for the window. `isLast` is the one that goes onto the glass of the television: everything is on the train. */
+/** The desktop, drawn once for the window. `isLast` is the one that goes onto the glass of the television, and has its size: everything is on the train. */
 export function paint(canvas: HTMLCanvasElement, layout: Layout, onShow: OnShow, isLast: boolean): void {
-  const { width, height, picture } = layout;
+  const { width, height, tube } = layout;
+  // On a wide window the television's own glass is narrower. What is on it is drawn the same, stroke for stroke.
+  const whole = { width: Math.max(width, tube.width), height: tube.height };
+  const picture = isLast ? tube : whole;
   const dots = dotsPerPixel();
   const beyond = { x: (picture.width - width) / 2, y: (picture.height - height) / 2 };
   Object.assign(canvas, { width: Math.round(picture.width * dots), height: Math.round(picture.height * dots) });
@@ -32,7 +37,7 @@ export function paint(canvas: HTMLCanvasElement, layout: Layout, onShow: OnShow,
   const context = canvas.getContext("2d")!;
   context.scale(dots, dots);
   context.translate(beyond.x, beyond.y);
-  drawDesktop(context, layout, onShow, dots, { left: -beyond.x, right: width + beyond.x, top: -beyond.y, bottom: height + beyond.y }, isLast);
+  drawDesktop(context, layout, onShow, dots, { left: (width - whole.width) / 2, right: (width + whole.width) / 2, top: -beyond.y, bottom: height + beyond.y }, isLast);
 }
 /** The same with the button on it, for a glass that `layout` fills. */
 export function paintOnGlass(context: CanvasRenderingContext2D, layout: Layout, onShow: OnShow, dots: number): void {
@@ -52,9 +57,9 @@ function drawDesktop(context: CanvasRenderingContext2D, layout: Layout, onShow: 
     const { x, y, size } = seatOf(layout, i);
     hand.at(x, y, size, letterBlock(letter, color));
   }
-  drawBeyond(hand, layout, edges);
+  if (layout.isTall) drawBeyond(hand, layout, edges);
   if (layout.object && onShow.entrance) hand.at(layout.object.x, layout.object.y, layout.object.size, () => drawObject(hand, onShow.entrance!, onShow.day), -0.08);
-  drawTape(hand, width, layout.tape, edges);
+  drawTape(hand, layout.tape);
   grain(context, dots);
 
   // Letters go on last, without the grain, so that they stay sharp.
@@ -64,12 +69,13 @@ function drawDesktop(context: CanvasRenderingContext2D, layout: Layout, onShow: 
     bigLetters(DESKTOP.title[0], layout.title + titleSize * 0.76, -0.02);
     bigLetters(DESKTOP.title[1], layout.title + titleSize * 1.56, 0.012);
   } else bigLetters(DESKTOP.title.join(" "), layout.title + titleSize * 0.72, -0.01);
-  hand.words(onShow.about, width / 2, layout.about + small, fitting(hand, onShow.about, small * 1.12, width - 20), INK.cream);
-  drawTapeWords(hand, width, height, DESKTOP.settings, { isButton: true });
+  hand.words(onShow.about, width / 2, layout.about + small, fitting(hand, onShow.about, small * 1.12, Math.min(width, tubeWidth(layout)) - 24), INK.cream);
+  drawTapeOfDesktop(hand, layout, onShow.isSilent);
   if (layout.again && !isLast) underlined(hand, DESKTOP.fromTheStart, layout.again, small);
   underlined(hand, DESKTOP.maker, makerSpot(layout), Math.max(18, Math.min(23, height * 0.028)));
   if (isLast) hand.words(DESKTOP.ready, width / 2, layout.start.y + layout.block * 0.6, small * 1.8, INK.yellow);
 }
+const tubeWidth = ({ tube }: Layout) => tube.width * 0.97;
 const underlined = (hand: Hand, words: string, { x, y, width, height }: Spot, size: number) => {
   const long = hand.width(words, size);
   hand.words(words, x + width / 2, y + height * 0.62, size, INK.cream);
@@ -83,7 +89,7 @@ export const paintPage = (context: CanvasRenderingContext2D, size: { width: numb
 export function paintSheet(context: CanvasRenderingContext2D, { width, height }: { width: number; height: number }, { title, words, presses }: Page, dots: number, whose: string, inset?: number): void {
   const hand = new Hand(context, 55);
   hand.fill([[0, 0], [width, 0], [width, height], [0, height]], INK.paper, { step: 11, streak: "#e9d3a6", strength: 0.04 });
-  drawTape(hand, width, tapeOf(height), { left: 0, right: width });
+  drawTape(hand, { x: -9, y: 0, width: width + 18, height: tapeOf(height) });
   for (const { look, isOn, x, y, width: wide, height: tall } of presses) {
     if (look === "bar") {
       const share = (x - presses.find((other) => other.y === y)!.x) / wide / 5;
@@ -130,8 +136,8 @@ function drawScenery(hand: Hand, layout: Layout, { left, right, top, bottom }: E
     const [x, y, size] = [left + hand.random() * (right - left), top + hand.random() * (rail - top) * 0.66, unit * (0.5 + hand.random() * 0.7)];
     if (!isOnWords(x, y)) hand.line([[x - size, y], [x + size, y]], "#cfdcf2", size * 0.4).line([[x, y - size], [x, y + size]], "#cfdcf2", size * 0.4);
   }
-  // The moon has been sewn on. It is only seen once the view goes back.
-  const shining = isTall ? { x: right - (right - width) * 0.42, y: height * 0.2, size: unit * 26 } : { x: width * 0.2, y: top * 0.5, size: Math.min(unit * 17, -top * 0.8) };
+  // The moon has been sewn on. On a phone it is only seen once the view goes back.
+  const shining = isTall ? { x: right - (right - width) * 0.42, y: height * 0.2, size: unit * 26 } : { x: width / 2 - height * 0.57, y: height * 0.3, size: unit * 12 };
   hand.at(shining.x - shining.size / 2, shining.y - shining.size / 2, shining.size, moon);
 
   // Hills, in patches.
@@ -148,7 +154,7 @@ function drawScenery(hand: Hand, layout: Layout, { left, right, top, bottom }: E
   hill(left + span * 0.45, right + span * 0.12, height * (isTall ? 0.17 : 0.23), "#2f5f78", [0.25, 0.5, 0.72]);
   hill(left + span * 0.2, left + span * 0.82, height * (isTall ? 0.1 : 0.12), "#2f6b56", [0.2, 0.45, 0.7]);
   // The tunnel at the end of the line.
-  const mouth = isTall ? { x: width + (right - width) * 0.5, size: pitch * 1.7 } : { x: width * 0.84, size: pitch * 1.75 };
+  const mouth = isTall ? { x: width + (right - width) * 0.5, size: pitch * 1.7 } : { x: Math.min(width * 0.84, width / 2 + height * 0.57), size: pitch * 1.75 };
   const arch = (radius: number): Point[] => [[mouth.x - radius, rail + 4], ...Array.from({ length: 13 }, (_, i): Point => [mouth.x - Math.cos((i / 12) * Math.PI) * radius, rail - mouth.size * 0.5 - Math.sin((i / 12) * Math.PI) * radius]), [mouth.x + radius, rail + 4]];
   hand.shape(arch(mouth.size * 0.62), "#5d5f7d", "#e9c48a", unit * 0.7).shape(arch(mouth.size * 0.42), "#0d1322", "#e9c48a", unit * 0.6);
   // Floor and rails.
@@ -157,34 +163,23 @@ function drawScenery(hand: Hand, layout: Layout, { left, right, top, bottom }: E
   hand.line([[left, rail + 1], [right, rail + 1]], "#b9c0c6", 4);
 }
 
-/** Only seen once the view goes back: what didn't fit on a phone, and what the rails lie on. */
-function drawBeyond(hand: Hand, { width, height, isTall, pitch, rail }: Layout, { left, right, top, bottom }: Edges): void {
-  if (isTall) {
-    // Whoever was measured here is growing.
-    const [x, wide, from, tall] = [right - width * 0.13, width * 0.09, height * 0.3, rail - height * 0.3];
-    hand.box(x, from, wide, tall, INK.yellow, INK.ink, 2.5);
-    for (let i = 1; i < 12; i++) hand.line([[x, from + (tall * i) / 12], [x + wide * (i % 3 ? 0.35 : 0.7), from + (tall * i) / 12]], INK.ink, 2);
-    for (const share of [0.42, 0.55, 0.68]) hand.words("me", x - width * 0.05, from + tall * share, width * 0.07, INK.cream);
-    return;
-  }
-  // On the television's glass there is nothing beyond the screen.
-  if (bottom <= height) return;
-  // The oldest blocks are at the bottom, one behind the other.
-  const size = Math.min((bottom - height) * 0.62, pitch * 1.1);
-  const y = height + (bottom - height - size) * 0.45;
-  hand.line([[left - 9, y + size / 2], [right + 9, y + size / 2]], INK.cream, 3);
-  for (let i = 0, x = left + size * 0.4; x < right; i++, x += size * 1.55) hand.at(x, y, size, letterBlock(String(i), CARGO[i % CARGO.length]![1]), hand.off(0.07));
-  if (-top > 60) hand.words("me", width * 0.5, top * 0.35, -top * 0.3, INK.cream, { turn: -0.06 });
+/** Only seen once the view goes back: what didn't fit on a phone. Whoever was measured here is growing. */
+function drawBeyond(hand: Hand, { width, height, rail }: Layout, { right }: Edges): void {
+  const [x, wide, from, tall] = [right - width * 0.27, width * 0.09, height * 0.3, rail - height * 0.3];
+  hand.box(x, from, wide, tall, INK.yellow, INK.ink, 2.5);
+  for (let i = 1; i < 12; i++) hand.line([[x, from + (tall * i) / 12], [x + wide * (i % 3 ? 0.35 : 0.7), from + (tall * i) / 12]], INK.ink, 2);
+  for (const share of [0.42, 0.55, 0.68]) hand.words("me", x - width * 0.05, from + tall * share, width * 0.07, INK.cream);
 }
 
 /** Two goes with the roll, because the first one came out crooked. */
-function drawTape(hand: Hand, width: number, tape: number, { left, right }: Pick<Edges, "left" | "right">): void {
+function drawTape(hand: Hand, { x: left, y: top, width, height }: Spot): void {
   const { context } = hand;
-  const tall = tape - 9;
+  const tall = height - 9;
+  const right = left + width;
   const torn = (x: number, way: number): Point[] => Array.from({ length: 11 }, (_, i): Point => [x + (i % 2 ? way * 6 : 0) + hand.off(2), (tall * i) / 10]);
   const strip = (from: number, to: number, y: number, turn: number, points: readonly Point[]) => {
     context.save();
-    context.translate(0, y);
+    context.translate(0, top + y);
     context.rotate(turn);
     context.beginPath();
     for (const [i, [x, py]] of points.entries()) context[i ? "lineTo" : "moveTo"](x, py);
@@ -206,15 +201,24 @@ function drawTape(hand: Hand, width: number, tape: number, { left, right }: Pick
     }
     context.restore();
   };
-  strip(width * 0.4, right + 9, 6, -0.0035, [...torn(width * 0.4, -1), [right + 9, tall], [right + 9, 0]]);
-  strip(left - 9, width * 0.56, 2, 0.004, [[left - 9, 0], [left - 9, tall], ...torn(width * 0.56, 1).reverse()]);
+  strip(left + width * 0.4, right, 6, -0.0035, [...torn(left + width * 0.4, -1), ...torn(right, 1).reverse()]);
+  strip(left, left + width * 0.56, 2, 0.004, [...torn(left, -1), ...torn(left + width * 0.56, 1).reverse()]);
 }
 
-/** The name on the left. On the right, where one is, or the way to somewhere else. */
-function drawTapeWords(hand: Hand, width: number, height: number, right: string, { whose = DESKTOP.system, isButton = false, inset = 14 }: { whose?: string; isButton?: boolean; inset?: number } = {}): void {
+/** Whose it is on the left, and on the right where one is. */
+function drawTapeWords(hand: Hand, width: number, height: number, right: string, { whose, inset = 14 }: { whose: string; inset?: number }): void {
   const tape = tapeOf(height);
-  const large = Math.max(21, Math.min(27, tape * 0.46));
-  const long = hand.width(right, large);
-  if (isButton) hand.box(width - long - 24, 7, long + 18, tape - 16, INK.yellow, INK.ink, 3);
+  const large = lettersOnTape(tape);
   hand.words(whose, inset, tape * 0.64, large, INK.ink, { align: "left", bold: 0.03 }).words(right, width - inset, tape * 0.64, large, INK.ink, { align: "right" });
+}
+const lettersOnTape = (tape: number) => Math.max(20, Math.min(27, tape * 0.46));
+/** The name of the system on the left. On the right, the sound and the way to the settings, both to be pressed. */
+function drawTapeOfDesktop(hand: Hand, { tape, sound, settings }: Layout, isSilent: boolean): void {
+  const large = lettersOnTape(tape.height);
+  const line = tape.y + tape.height * 0.64;
+  hand.words(DESKTOP.system, tape.x + 14, line, large, INK.ink, { align: "left", bold: 0.03 });
+  for (const { x, y, width, height } of [sound, settings]) hand.box(x + 3, y + 8, width - 6, height - 18, INK.yellow, INK.ink, 3);
+  hand.words(DESKTOP.settings, settings.x + settings.width / 2, line, Math.min(large, (large * (settings.width - 16)) / hand.width(DESKTOP.settings, large)), INK.ink);
+  const size = Math.min(34, sound.height - 20);
+  hand.at(sound.x + (sound.width - size) / 2, sound.y + (sound.height - 2 - size) / 2, size, loudspeaker(isSilent));
 }

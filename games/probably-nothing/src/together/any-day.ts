@@ -2,7 +2,7 @@
 import type { ChapterId } from "../../shared/chapters.ts";
 import type { LevelBlock, LevelData, Target, TargetKind } from "../../shared/types.ts";
 import { download } from "../engine/download.ts";
-import type { RideId } from "./lamp-list.ts";
+import type { RideId } from "./rides.ts";
 
 /** The day it began. */
 export const DAY_ONE = "2015-07-30";

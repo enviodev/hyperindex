@@ -23,12 +23,13 @@ check("the checks themselves see what is wrong", async (game) => {
   expect({ covered, findings: findings.sort(), standsStill: changed[0] < 0.01, isAnotherPicture: changed[1] > 0.1 }).toEqual({
     covered: ["Can", "you", "read", "this?"],
     findings: [
-      `A file didn't come: http://nobody.invalid/asks`,
       "A file isn't there (404): http:///nothing-here.json",
       "An error in the page: Error: on purpose",
       "The button \"/START/\" can't be pressed in its middle",
+      // Its policy doesn't let the page ask anybody else.
+      "The console says (error): Connecting to 'http://nobody.invalid/asks' violates the following Content Security Policy directive: \"connect-src 'self' blob: data:\". The action has been blocked.",
+      "The console says (error): Fetch API cannot load http://nobody.invalid/asks. Refused to connect because it violates the document's Content Security Policy.",
       "The console says (warning): on purpose",
-      "The page asked somebody else for something: http://nobody.invalid/asks",
       "The picture \"an empty page\" is all one colour.",
     ],
     standsStill: true,

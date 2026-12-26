@@ -25,7 +25,6 @@ const BEHIND = 0.75;
 export class GreenDay extends Room {
   /** Through the door it can be seen coming. */
   protected readonly begins = -3.5;
-  protected readonly pace = { share: 0.36, until: 8.1 };
   private readonly market: Market;
   private bows = 0;
   private time = 0;

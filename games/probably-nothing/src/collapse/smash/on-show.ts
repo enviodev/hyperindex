@@ -14,7 +14,7 @@ import { Dust } from "../../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH } from "../../world/hall-light.ts";
 import { SplashLights } from "../../world/splash-lights.ts";
 import type { StyleId } from "../../world/looks.ts";
-import type { RideId } from "../../together/lamp-list.ts";
+import type { RideId } from "../../together/rides.ts";
 import { type Piece, Tunnel } from "../../world/tunnel.ts";
 import type { PosedModel } from "./posed-model.ts";
 import { PackedAway } from "../packed-away.ts";

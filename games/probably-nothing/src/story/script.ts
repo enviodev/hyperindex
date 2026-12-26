@@ -6,18 +6,23 @@ import { KITTIES_WRONG } from "./kitties-wrong.ts";
 /**
  * Everything anybody says. `pnpm record:voices` turns it into sound, so run that after changing a word.
  * `{answer}` is what the indexer in question found: the recorded one, since a voice can't count.
+ *
+ * The plot: people say blockchain is probably nothing, so GM-9 and the player ride back through its history to see for
+ * themselves, while a too friendly Helpline on the telephone keeps after their twelve secret words. Only those two speak.
+ * On a ride: what we see and what really happened, then at most one joke. In the room: at most three lines before there
+ * is something to do.
  */
 export type Line = readonly [who: Speaker, text: string];
 
 /** One thing to do, said twice, for somebody who doesn't find it. */
 export type Nudges = readonly [Line, Line];
-/** What GM-9 has been standing on. */
-export type InTheTin = "gingerbread" | "card" | "letter";
 
 export interface ChapterStory {
-  /** On the way back in, before the next question. */
+  /** On the way back in: what leads from the last ride to the next. */
   debrief: Line[];
-  /** Why this chapter's question matters. */
+  /** The Helpline rings, and what GM-9 says to that. Empty where nobody rings. */
+  call: Line[];
+  /** What happened that year, and why the machine is asked. */
   briefing: Line[];
   /** What each wrong turn teaches. Keyed `contract.event`, or `measure`. */
   wrong: Record<string, Line>;
@@ -29,35 +34,33 @@ export interface RideLines {
   hall: number;
   lines: Line[];
   /**
-   * Only said to somebody who looks at it: the scene of that hall, the first thing of a kind from that hall on, or a
-   * place in the hall (metres from the middle of the line, above the floor, and into the hall). "lamp" is what the
-   * wagon waits for. The first and the last of a ride may do without: they say where one is. Any other is never said then.
-   * Two with the same hall and the same `about` take turns, one a ride.
+   * What it is about: the scene of that hall, the first thing of a kind from that hall on, or a place in the hall (metres
+   * from the middle of the line, above the floor, and into the hall). The wagon stops for a scene and for a place, and it
+   * is said there. The rest is only said to somebody who looks at it. "lamp" is what the wagon waits for. The first and
+   * the last of a ride may do without: they say where one is. Any other is never said then.
    */
   about?: "scene" | "lamp" | TargetKind | readonly [x: number, y: number, into: number];
 }
 
-/** Said while the telephone rings. Whoever picks it up hears no more of this. */
+/** The first thing anybody hears. The telephone rings after it. */
 export const WAKE: Line[] = [
-  ["gm9", "Good morning. You've slept for a hundred years."],
-  ["gm9", "I'm GM-9. I'm a robot, and I'm the radio."],
-  ["gm9", "That's the telephone. It's for you."],
+  ["gm9", "Hello! I'm GM-9. People say blockchain is probably nothing."],
+  ["gm9", "This train goes back in time. Shall we go and look?"],
 ];
-/** The door is open all the while. `notebook` is said with the rubber in reach, and `way` with the door in sight. */
-export const FIRST_CALL: { hello: Line[]; notebook: Line[]; way: Line[] } = {
-  hello: [["quorum", "Hello! I'm Quorum. I ask people questions. Nobody ever says yes."]],
-  notebook: [["quorum", "This notebook says who paid whom. Everybody has a copy. Try to rub something out."]],
-  way: [
-    ["quorum", "The rest of it is through that door, in the past. Would you go and read it?"],
-    ["gm9", "Through the door. Then point the lamp at things."],
+/** The door is open all the while. */
+export const FIRST_CALL: { rings: Line[]; hello: Line[]; way: Line[] } = {
+  rings: [["gm9", "Oh, the telephone. Would you pick it up?"]],
+  hello: [
+    ["helpline", "Hello! This is the Helpline. Just tell us your twelve secret words."],
+    ["gm9", "Never tell anybody those words! They open everything you have."],
   ],
+  way: [["gm9", "The train is through that door. Come on!"]],
 };
-export const FIRST_SLIP: Line[] = [["gm9", "\"Did it arrive?\" It's not for us. That goes on the spike."]];
 
-const NOTHING: ChapterStory = { debrief: [], briefing: [], wrong: {}, right: [], ride: [] };
+const NOTHING: ChapterStory = { debrief: [], call: [], briefing: [], wrong: {}, right: [], ride: [] };
 
 /** What somebody has to be told who has never held the lamp. */
-export const LAMP_LESSON: Line = ["gm9", "Hold the light on a thing in here to read it."];
+export const LAMP_LESSON: Line = ["gm9", "Each box in here is one page. Hold the light on a thing to read it."];
 
 export const STORY: Record<ChapterId, ChapterStory> = {
   dyor: {
@@ -72,448 +75,325 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   genesis: {
     ...NOTHING,
     ride: [
-      { hall: 0, lines: [["gm9", "At home it's 2140. Hold on, we're going back."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "Ten thousand coins of a new money buy two pizzas. He forgot to order a drink."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "It's the first thing anybody bought with this new money. Naturally, it's pizza."]] },
-      { hall: 5, about: "scene", lines: [["gm9", "This computer makes coins and fries eggs. Only one of those is breakfast."]] },
-      { hall: 5, about: "scene", lines: [["gm9", "This computer makes coins, and it fries an egg. The egg is the safe investment."]] },
-      { hall: 7, about: "lamp", lines: [["gm9", "August 2015. Somebody opens a notebook that everybody may read."], LAMP_LESSON] },
-      { hall: 19, about: "reward", lines: [["gm9", "Whoever makes a box gets paid. In here, the pay is a gnome."]] },
-      { hall: 19, about: "reward", lines: [["gm9", "This gnome is somebody's pay for making a box. Try buying bread with him."]] },
-      { hall: 27, about: "scene", lines: [["gm9", "When the computers work, the house goes dim. Somebody in there was reading."]] },
-      { hall: 27, about: "scene", lines: [["gm9", "Three computers have moved into the shed. The house gets the electricity that's left."]] },
-      { hall: 38, lines: [["gm9", "That was nine minutes in 2015. There are twenty-six million more boxes, so we'll skip a few."]] },
+      { hall: 0, lines: [["gm9", "2010. Somebody makes new money, with no bank and no boss."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "Ten thousand of the new coins buy two pizzas."], ["gm9", "It's the first thing we know of that they ever bought. Naturally, it's pizza."]] },
+      { hall: 5, about: "scene", lines: [["gm9", "People make the coins on their computers at home. They get hot enough to fry an egg."]] },
+      { hall: 7, about: "lamp", lines: [["gm9", "August 2015. This is a blockchain."], ["gm9", "It's a notebook. Everybody can read it, and nobody can rub anything out."], LAMP_LESSON] },
+      { hall: 19, about: "reward", lines: [["gm9", "Whoever makes a box gets paid for it. In here, the pay is a gnome."]] },
+      { hall: 27, about: "scene", lines: [["gm9", "Now people fill whole sheds with computers, to get more pay."], ["gm9", "The house gets the electricity that's left."]] },
+      { hall: 38, lines: [["gm9", "That was nine minutes in 2015. Twenty-six million boxes came after it."]] },
     ],
   },
 
   dao: {
-    debrief: [
-      ["gm9", "The plate says \"Never\"."],
-      ["quorum", "Never give up! How nice."],
-    ],
+    debrief: [["gm9", "So it's a notebook that nobody can change. Then who is the boss of it?"]],
+    call: [],
     briefing: [
-      ["quorum", "2016. A club had no boss and a hundred and fifty million dollars. Everybody voted. How many votes?"],
-      ["gm9", "Ask the wooden machine. It reads the whole notebook for you."],
+      ["gm9", "In 2016 a club said: nobody. Its members would vote on everything."],
+      ["gm9", "Did they really vote? Ask the wooden machine. It reads the whole notebook and counts."],
     ],
     wrong: {
-      "0.1": ["gm9", "{answer}. That's people joining. We want votes."],
-      "0.2": ["gm9", "{answer}. That's people lending out their coins. We want votes."],
-      "1.0": ["gm9", "{answer}. There's nothing in that one yet. Try the club."],
+      "0.1": ["gm9", "{answer}. That's people joining the club. We want to know if they voted, so count the votes."],
+      "0.2": ["gm9", "{answer}. That's people lending out their coins. We want to know if they voted, so count the votes."],
+      "1.0": ["gm9", "{answer}. That isn't the club. Nobody votes in there. Try the club."],
       measure: ["gm9", "{answer} people voted, and some voted twice. Count every vote."],
     },
-    right: [
-      ["gm9", "Half a million boxes. This will take a while. Oh. It's done."],
-      ["gm9", "{answer} votes. Quorum is asking something, too: may everybody read the notebook? Nobody has said yes."],
-    ],
+    right: [["gm9", "{answer} votes! They really did. The door's open, so let's see how it went."]],
     ride: [
-      { hall: 3, about: "scene", lines: [["gm9", "Everybody fills one jar, and everybody decides what to buy. There's no boss to blame."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "It's everybody's jar. So everybody thinks that somebody else is watching it."]] },
-      { hall: 8, about: "scene", lines: [["gm9", "The jar has a hole in the back. Everybody had only checked the front."]] },
-      { hall: 8, about: "scene", lines: [["gm9", "There's a hole in the jar, and a hand in the hole. The rules never mentioned hands."]] },
-      { hall: 14, about: "scene", lines: [["gm9", "Strangers carried the rest away before the thief could. Then they gave it back."]] },
-      { hall: 14, about: "scene", lines: [["gm9", "A good thief saves the coins from a bad one. It's been a confusing week."]] },
-      { hall: 27, about: [2.9, 1.85, 6.45], lines: [["gm9", "Two posters, and each says the real one is here. At least they share a printer."]] },
-      { hall: 27, about: [2.9, 1.85, 6.45], lines: [["gm9", "There are two notebooks now. Each one says that the other is the copy."]] },
-      { hall: 34, about: "scene", lines: [["gm9", "The money goes back to the people who put it in. Please bring a plate."]] },
-      { hall: 34, about: "scene", lines: [["gm9", "People hold up a plate, and get their coins back. Some never came to fetch theirs."]] },
+      { hall: 0, lines: [["gm9", "2016. This club has no boss. A machine holds its money."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "Everybody puts money in one jar. A hundred and fifty million dollars!"], ["gm9", "Everybody thinks that somebody else is watching it."]] },
+      { hall: 8, about: "scene", lines: [["gm9", "One of the rules had a hole in it. Somebody is taking the money out through it."], ["gm9", "The machine lets them. Nobody told it not to."]] },
+      { hall: 14, about: "scene", lines: [["gm9", "Other people quickly took out the rest, to save it. Then they gave it all back."]] },
+      { hall: 21, about: "scene", lines: [["gm9", "The robbery is in the notebook. Should they rub it out, just this once?"]] },
+      { hall: 23, about: "scene", lines: [["gm9", "They couldn't agree, so now there are two notebooks."], ["gm9", "One without the robbery, and one with it. Both are still here today."]] },
+      { hall: 27, about: [2.9, 1.85, 6.45], lines: [["gm9", "Both of them say that they're the real one. At least they share a printer."]] },
+      { hall: 34, about: "scene", lines: [["gm9", "This is the notebook without the robbery. Everybody can fetch their money back."]] },
     ],
   },
 
   kitties: {
-    debrief: [
-      ["gm9", "The plate says \"Type\". Put them together: never type."],
-      ["quorum", "I never do!"],
+    debrief: [["gm9", "They rubbed out one robbery, once. Please leave the rubber on the desk alone."]],
+    call: [
+      ["helpline", "The Helpline here! Have you lost your twelve words? We'd look after them for you."],
+      ["gm9", "We haven't lost them. Goodbye!"],
     ],
     briefing: [
-      ["quorum", "December 2017. Cartoon cats were having babies. So many that everything got stuck."],
-      ["quorum", "How many were born?"],
+      ["gm9", "In December 2017 people bought cartoon cats. The cats had kittens."],
+      ["gm9", "So many that the notebook got stuck, people say. Is that true? Count the kittens."],
     ],
     wrong: KITTIES_WRONG,
-    right: [
-      ["gm9", "{answer} kittens!"],
-      ["gm9", "The door's open. Mind the cats."],
-    ],
+    right: [["gm9", "{answer} kittens! So it's true. The door's open. Mind the cats."]],
     ride: [
-      { hall: 2, about: "scene", lines: [["gm9", "You can buy these cartoon cats, and they have kittens. It's only a game."]] },
-      { hall: 2, about: "scene", lines: [["gm9", "Somebody paid real money for two drawings of cats. The cats haven't been told."]] },
-      { hall: 6, about: [-2.5, 0.9, 6.45], lines: [["gm9", "Forty pages about a shop. The shop isn't there yet, but the bill is."]] },
-      { hall: 6, about: [-2.5, 0.9, 6.45], lines: [["gm9", "Five books about one shop. The door is on page forty-one."]] },
-      { hall: 8, about: "failed", lines: [["gm9", "A yellow sign means it didn't work. You pay for it all the same."]] },
-      { hall: 8, about: "failed", lines: [["gm9", "This one was turned away, and still had to pay. Grown-ups thought of that."]] },
-      { hall: 10, about: "kitty", lines: [["serpent", "this cat is very rare. i have two hundred of them"], ["gm9", "That's ser_pent. He sells rare things by the bucket."]] },
-      { hall: 10, about: "kitty", lines: [["serpent", "psst, buy a cat. cats only go up"], ["gm9", "So they do. Then somebody has to fetch them down."]] },
-      { hall: 15, about: "scene", lines: [["gm9", "He only wants to send some money. The cats were here first."]] },
-      { hall: 15, about: "scene", lines: [["gm9", "He wants to pay a bill. The cats aren't in any hurry."]] },
-      { hall: 19, about: [2.9, 1.85, 6.45], lines: [["gm9", "There's a queue, so the lemonade costs more. Somebody here is learning business."]] },
-      { hall: 19, about: [2.9, 1.85, 6.45], lines: [["gm9", "Lemonade was one pound, and now it's three. It's the same lemon."]] },
-      { hall: 32, about: "kitty", lines: [["gm9", "There are more cats each time I look. I've stopped looking."]] },
-      { hall: 32, about: "kitty", lines: [["gm9", "There are so many cats that the newspapers wrote about them. The cats didn't read it."]] },
-      { hall: 38, about: "scene", lines: [["gm9", "He came to send money, and stayed for the cat. That happens."]] },
-      { hall: 38, about: "scene", lines: [["gm9", "The queue has gone, so there's a plan for a second window. It's chalk."]] },
+      { hall: 0, lines: [["gm9", "December 2017. The whole world plays a game with cartoon cats."]] },
+      { hall: 2, about: "scene", lines: [["gm9", "You can buy the cats, with real money, and they have kittens."], ["gm9", "Nobody has told the cats."]] },
+      { hall: 6, about: [-2.5, 0.9, 6.45], lines: [["gm9", "This year anybody can sell a coin for a plan. These are forty pages about a shop."], ["gm9", "The shop isn't there yet."]] },
+      { hall: 8, about: "failed", lines: [["gm9", "A yellow sign means that it didn't work. You pay for it all the same."]] },
+      { hall: 10, about: "kitty", lines: [["gm9", "This kitten was born in 2017. It's written in here for ever."]] },
+      { hall: 15, about: "scene", lines: [["gm9", "He only wants to send some money. But the box is full of cats, so he has to wait."]] },
+      { hall: 19, about: [2.9, 1.85, 6.45], lines: [["gm9", "There's a queue, so the lemonade costs more. It's the same with a place in a box."]] },
+      { hall: 32, about: "kitty", lines: [["gm9", "Even the newspapers wrote about the cats. The cats didn't read it."]] },
+      { hall: 38, about: "scene", lines: [["gm9", "The queue has gone. Now they plan a second window, for next time."]] },
     ],
   },
 
   defi: {
-    debrief: [],
+    debrief: [["gm9", "That was the game. Next, everybody wanted to get rich."]],
+    call: [],
     briefing: [
-      ["serpent", "summer 2020. put your money in. get more money out. easy"],
-      ["quorum", "There was a coin called Yam. It kept changing its size."],
-      ["quorum", "How often did it change?"],
+      ["gm9", "Summer 2020. There was a coin called Yam. It could change its own size."],
+      ["gm9", "Was that a good idea? Count how often it changed."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's people passing yams about. We want the times it changed size."],
-      "0.2": ["gm9", "{answer}. That's new yams. We want the times it changed size."],
-      "1.0": ["gm9", "{answer}. The sushi shop isn't open yet. Try the yam."],
+      "0.0": ["gm9", "{answer}. That's people passing yams on. We want to see it change its size."],
+      "0.2": ["gm9", "{answer}. That's brand new yams. We want to see the coin change its size."],
+      "1.0": ["gm9", "{answer}. That's sushi. The sushi shop isn't open yet. Try the yam."],
       measure: ["gm9", "Nearly! You counted only the different ones. Count every one."],
     },
-    right: [
-      ["gm9", "{answer} times. The second time broke it. One of the makers wrote to everybody and said sorry."],
-    ],
+    right: [["gm9", "{answer} times, and the second time broke it. So, no. Let's go and see."]],
     ride: [
-      { hall: 3, about: "scene", lines: [["gm9", "People plant money now, and name it after food. So far he has wet coins."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "In this garden, all the money is named after food. Please don't lick it."]] },
-      { hall: 6, about: [2.12, 1.1, 5.8], lines: [["serpent", "this one pays forty thousand percent a year"], ["gm9", "If that's true, why is he telling us?"]] },
-      { hall: 6, about: [2.12, 1.1, 5.8], lines: [["serpent", "put your coins in here. more coins come out"], ["gm9", "Did you see them come out? I only saw them go in."]] },
-      { hall: 9, about: [1.85, 1.1, 9.6], lines: [["gm9", "All the prices went down today. The plant hasn't heard."]] },
-      { hall: 9, about: [1.85, 1.1, 9.6], lines: [["gm9", "Everything went down today. He's waiting under a bucket until it's over."]] },
-      { hall: 10, about: [1.85, 1.3, 9.6], lines: [["gm9", "The prices went up by themselves. He's standing on a bucket to take the praise."]] },
-      { hall: 10, about: [1.85, 1.3, 9.6], lines: [["gm9", "Everything went up today. He says he always knew it would."]] },
-      { hall: 20, about: "scene", lines: [["gm9", "Somebody plants a small yam, this very minute. By tonight people will have brought millions."]] },
-      { hall: 20, about: "scene", lines: [["gm9", "Somebody planted a yam and called it money. The yam has no opinion."]] },
+      { hall: 0, lines: [["gm9", "August 2020. People put money in machines. They hope that more comes out."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "He plants his coins, and hopes that they grow. So far they're only wet."]] },
+      { hall: 6, about: [2.12, 1.1, 5.8], lines: [["gm9", "This sign promises you forty thousand percent a year."], ["gm9", "If that's true, why does he tell us?"]] },
+      { hall: 9, about: [1.85, 1.1, 9.6], lines: [["gm9", "All the prices went down today. He waits under a bucket until it's over."]] },
+      { hall: 10, about: [1.85, 1.3, 9.6], lines: [["gm9", "Now they went up. He says he always knew it."]] },
+      { hall: 20, about: "scene", lines: [["gm9", "This is the Yam, and it's brand new. By tonight people have brought it millions of dollars."]] },
       { hall: 22, about: [-2.9, 1.85, 6.45], lines: [["gm9", "Somebody offers to look after your keys, for free. Burglars would do that, too."]] },
-      { hall: 22, about: [-2.9, 1.85, 6.45], lines: [["gm9", "Everybody's keys on one wall, with a friendly sign. Keep yours in your pocket."]] },
-      { hall: 26, about: "swap", lines: [["gm9", "This till has nobody behind it. Strangers swap coins here, and it still works today."]] },
-      { hall: 26, about: "swap", lines: [["gm9", "Nobody works at this till. So nobody has ever been rude to you here."]] },
-      { hall: 35, about: "scene", lines: [["gm9", "The yam grew overnight, and now it's cracking. They hold it together in their pyjamas."]] },
-      { hall: 35, about: "scene", lines: [["gm9", "Two people in pyjamas hold a yam together. Banks do this in suits."]] },
-      { hall: 40, about: "scene", lines: [["gm9", "The yam broke, and he says sorry to everybody. Grown-ups hardly ever put that on a sign."]] },
-      { hall: 40, about: "scene", lines: [["gm9", "He holds up a sign that says sorry. Large firms need four pages for that."]] },
-      { hall: 42, about: "scene", lines: [["gm9", "Everything in this kitchen gets its own coin. Hide your sandwich."]] },
-      { hall: 42, about: "scene", lines: [["gm9", "This machine turns noodles into money. It has never once made dinner."]] },
+      { hall: 26, about: "swap", lines: [["gm9", "Here people swap one coin for another, and nobody works here. It's only a machine."]] },
+      { hall: 35, about: "scene", lines: [["gm9", "The next night. The Yam changed its size, and there was a mistake in it."], ["gm9", "It grows and grows, and nobody can stop it."]] },
+      { hall: 40, about: "scene", lines: [["gm9", "The Yam is broken. Its makers say sorry to everybody."], ["gm9", "Grown-ups hardly ever put that on a sign."]] },
+      { hall: 42, about: "scene", lines: [["gm9", "A few days later there's a new coin for every food. Hide your sandwich."]] },
     ],
   },
 
   jpegs: {
-    debrief: [],
+    debrief: [["gm9", "Did they learn from the Yam? No. Next they bought pictures."]],
+    call: [
+      ["helpline", "Congratulations! You've won a prize. We only need your twelve words, to send it."],
+      ["gm9", "Nobody needs those to send a prize. It's a trick."],
+    ],
     briefing: [
-      ["quorum", "May 2022. People bought land in a game. The game wasn't made yet."],
-      ["gm9", "Some people paid more to stand in the queue than for the land."],
-      ["quorum", "How many different wallets got some?"],
+      ["gm9", "May 2022. A company sold land in a game. The game wasn't made yet."],
+      ["gm9", "Who would buy that? Count the different people who got some."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's cartoon apes. We want the land."],
-      "0.1": ["gm9", "{answer}. That's people lending out their apes. We want the land."],
-      "1.1": ["gm9", "{answer}. That's people giving away all their keys. Careful! We want the land."],
+      "0.0": ["gm9", "{answer}. That's cartoon apes. We want to know who bought the land."],
+      "0.1": ["gm9", "{answer}. That's people lending out their apes. We want to know who bought the land."],
+      "1.1": ["gm9", "{answer}. That's people giving away all their keys. Careful! We want to know who got land."],
       measure: ["gm9", "{answer} pieces of land changed hands. How many different people got one?"],
     },
     right: [
-      ["gm9", "{answer} wallets got land. There was nothing on it."],
-      ["gm9", "What you built is real. Open its little door, and you can take it home."],
+      ["gm9", "{answer} wallets got land, and there was nothing on it."],
+      ["gm9", "But this machine is real. Open its little door, and you can take it home."],
     ],
     ride: [
-      { hall: 2, about: "scene", lines: [["gm9", "Strangers sent him half of all their dog coins. He only wanted the newspaper."]] },
-      { hall: 2, about: "scene", lines: [["gm9", "It's a present, and nobody asked him. Now he can't get out of the door."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "He gives the dog coins away, to help hospitals. That's not bad for a joke."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "He gave away many dog coins, to help hospitals. The dogs look proud."]] },
-      { hall: 6, about: "scene", lines: [["gm9", "Both have hung a monkey over their own portrait. That's how you show you're different."]] },
-      { hall: 6, about: "scene", lines: [["gm9", "This is his new face. It cost more than the wall, the nail and the hammer."]] },
-      { hall: 9, about: "scene", lines: [["gm9", "Three people push to buy land. Nobody has asked where it is."]] },
-      { hall: 9, about: "scene", lines: [["gm9", "They're all pushing to buy land. None of them has brought a spade."]] },
-      { hall: 27, about: "mint", lines: [["gm9", "Anybody can copy this picture. Only one person may boast about it."]] },
-      { hall: 27, about: "mint", lines: [["gm9", "Anybody may look at this picture for nothing. Somebody paid for the receipt."]] },
-      { hall: 30, about: "scene", lines: [["gm9", "He bought land in a game that isn't made yet. He waters it anyway."]] },
-      { hall: 30, about: "scene", lines: [["gm9", "He's put a fence round his land. It keeps the rest of the carpet out."]] },
-      { hall: 32, about: "failed", lines: [["gm9", "This one didn't get in, and had to pay all the same. That isn't fair."]] },
-      { hall: 32, about: "failed", lines: [["gm9", "This one didn't get in. The queue charged them anyway."]] },
-      { hall: 36, about: "scene", lines: [["gm9", "It wants to give you money, and you only have to sign. So don't."]] },
-      { hall: 36, about: "scene", lines: [["gm9", "A pigeon will give you money, if you sign. Have you ever met a generous pigeon?"]] },
+      { hall: 0, lines: [["gm9", "2021. People pay a lot of money for pictures and for jokes."]] },
+      { hall: 2, about: "scene", lines: [["gm9", "Some coins began as a joke about a dog. Strangers sent him half of all of them."], ["gm9", "He never asked."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "He gave a lot of them away, to help hospitals. That's not bad for a joke."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "People pay a fortune for a picture of a monkey. Then they wear it."]] },
+      { hall: 9, about: "scene", lines: [["gm9", "May 2022. Everybody pushes to buy land. The game isn't finished yet."]] },
+      { hall: 27, about: "mint", lines: [["gm9", "Anybody can copy this picture. They pay for the label that says who owns it."]] },
+      { hall: 30, about: "scene", lines: [["gm9", "This is his land. The game isn't made yet, but he waters it anyway."]] },
+      { hall: 32, about: "failed", lines: [["gm9", "This one got no land, and still had to pay. That isn't fair."]] },
+      { hall: 36, about: "scene", lines: [["gm9", "This pigeon says: sign here, and get your money back. Don't!"], ["gm9", "It would take everything."]] },
     ],
   },
 
   peg: {
-    debrief: [
-      ["gm9", "Look at the wall. It's nearly a sentence."],
-      ["gm9", "The next stop is a quiet one. I'd like to go anyway."],
-    ],
+    debrief: [["gm9", "Nine days later it stopped being funny. The next stop is a quiet one."]],
+    call: [],
     briefing: [
-      ["gm9", "This coin promised always to be worth one dollar."],
-      ["quorum", "Surely nobody put their savings in."],
-      ["gm9", "Many people did. Then they all wanted out through one door. How many times was it used?"],
+      ["gm9", "One coin promised always to be worth one dollar. Many people put their savings in."],
+      ["gm9", "Then it broke, and everybody wanted to get out. How many times did somebody? Count."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's people sending the coin. We want the way out, the swap shop."],
-      "0.1": ["gm9", "{answer}. That's only permission. Nothing has moved. Try the swap shop."],
-      measure: ["gm9", "{answer} people. Some went twice. Count every time."],
+      "0.0": ["gm9", "{answer}. That's people sending the coin about. The way out was the swap shop."],
+      "0.1": ["gm9", "{answer}. That's only permission, and nothing has moved. The way out was the swap shop."],
+      measure: ["gm9", "{answer} people got out. Some went twice, so count every time."],
     },
-    right: [
-      ["gm9", "{answer} times, in six days."],
-      ["gm9", "I haven't got anything clever to say about it."],
-    ],
+    right: [["gm9", "{answer} times, in six days. I haven't got a joke about it."]],
     ride: [
-      { hall: 4, about: "scene", lines: [["gm9", "She's saving for the roof. They told her this dollar always stays a dollar."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "She's saving up for a new roof. The paper dollar was meant to keep it safe."]] },
-      { hall: 7, about: [1.72, 2.6, -0.22], lines: [["gm9", "This dial should say one dollar. It shows what people really got that night."]] },
-      { hall: 7, about: [1.72, 2.6, -0.22], lines: [["gm9", "The hand on this dial should point to one dollar. It has gone on sinking."]] },
-      { hall: 13, about: "scene", lines: [["gm9", "The paper dollar is folding. All she can do is watch."]] },
-      { hall: 13, about: "scene", lines: [["gm9", "It's late, and she's still up. We'll be quiet for a moment."]] },
-      { hall: 30, about: "scene", lines: [["gm9", "Everybody wanted to get out, and there was one small door. He's still waiting."]] },
-      { hall: 30, about: "scene", lines: [["gm9", "People left in such a hurry that their coats are still here."]] },
-      { hall: 38, about: "scene", lines: [["gm9", "People who had lost money asked each other: are you all right?"]] },
-      { hall: 38, about: "scene", lines: [["gm9", "Two people who never met are both awake. One lifts a cup, and so does the other."]] },
+      { hall: 0, lines: [["gm9", "Spring 2022. This coin is meant to be as good as a dollar."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "She's saving for a new roof. They told her that this dollar always stays a dollar."]] },
+      { hall: 7, about: [1.72, 2.6, -0.22], lines: [["gm9", "The hand on this dial should point to one dollar. Tonight it's sinking."]] },
+      { hall: 13, about: "scene", lines: [["gm9", "It's late, and she's still up. All she can do is watch."]] },
+      { hall: 30, about: "scene", lines: [["gm9", "Everybody wants to get out at once. There's only one small door."]] },
+      { hall: 38, about: "scene", lines: [["gm9", "About forty billion dollars are gone."], ["gm9", "People who lost their money ask each other: are you all right?"]] },
     ],
   },
 
   merge: {
-    debrief: [
-      ["gm9", "Somebody sends her mother money every month. In May nothing came."],
-      ["serpent", "that was me. i told her the paper dollar was safe"],
+    debrief: [["gm9", "That coin broke. But the notebook under it went on."]],
+    call: [
+      ["helpline", "Your account is in danger! Quick, quick, the twelve words!"],
+      ["gm9", "If somebody says hurry, that's a trick as well."],
     ],
     briefing: [
-      ["rig", "I'm Rig. I had forty machines in a shed. They made coins. I miss the noise."],
-      ["quorum", "The new way hardly uses any power."],
-      ["quorum", "People leave a deposit to run it. How many deposits?"],
+      ["gm9", "The notebook used as much electricity as a whole country. In 2022 they wanted to stop that."],
+      ["gm9", "For the new way, many people had to leave a deposit. Did enough of them? Count."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's only receipts. We want deposits."],
+      "0.0": ["gm9", "{answer}. That's only receipts, going from hand to hand. Count the deposits."],
       measure: ["gm9", "{answer} people, and some left more than one. Count every deposit."],
     },
-    right: [
-      ["gm9", "{answer} deposits. \"When can I have mine back?\" they asked. Nobody could name the day."],
-      ["gm9", "They got them back the next spring."],
-      ["gm9", "Nearly two years of boxes, read in seconds!"],
-    ],
+    right: [["gm9", "{answer} deposits. That was enough! Let's go and watch them switch."]],
     ride: [
-      { hall: 1, lines: [["gm9", "All these machines are guessing one number. One wins, and the rest just get warm."]] },
-      { hall: 4, about: "scene", lines: [["rig", "They've all got names. This one's Barbara."], ["gm9", "Barbara has just put the neighbour's lamp out."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "He gives his machine some oil. It helps itself to next door's electricity."]] },
-      { hall: 7, about: [2.55, 1, 8.75], lines: [["rig", "Hear that? Most beautiful sound there is."]] },
-      { hall: 7, about: [2.55, 1, 8.75], lines: [["rig", "That one has a cough. I know all forty of them by their cough."]] },
-      { hall: 14, about: [-2.9, 1.85, 6.45], lines: [["gm9", "It says soon. In this business, that counts as a date."]] },
-      { hall: 14, about: [-2.9, 1.85, 6.45], lines: [["gm9", "It says soon, and it said that last year. Every plumber has that sign."]] },
-      { hall: 16, about: "scene", lines: [["gm9", "You leave a big coin, and promise to be good. Libraries should try that."]] },
-      { hall: 16, about: "scene", lines: [["gm9", "These guards pay to be allowed to guard. It keeps them honest, and a bit nervous."]] },
-      { hall: 19, about: [2.55, 1, 8.75], lines: [["rig", "Soon they can all have a rest. I haven't told them yet."]] },
-      { hall: 19, about: [2.55, 1, 8.75], lines: [["rig", "I sing to them at night. They like that."]] },
-      { hall: 25, about: "lamp", lines: [["rig", "Quiet, isn't it. They don't need my machines any more."]] },
-      { hall: 27, about: "scene", lines: [["gm9", "They've changed everything, and don't know yet if it worked. Nobody drinks."]] },
-      { hall: 27, about: "scene", lines: [["gm9", "They changed it all while it was running. Don't try that with a toaster."]] },
+      { hall: 0, lines: [["gm9", "September 2022. All these machines guess the same number, and only one wins."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "This machine is called Barbara. She has just put the neighbour's lamp out."]] },
+      { hall: 7, about: [2.55, 1, 8.75], lines: [["gm9", "There are sheds full of them, day and night. That's where the electricity goes."]] },
+      { hall: 14, about: [-2.9, 1.85, 6.45], lines: [["gm9", "The big switch comes soon, it says. It has said that for years."]] },
+      { hall: 16, about: "scene", lines: [["gm9", "In the new way you leave a deposit, and keep watch. If you cheat, you lose some of it."]] },
+      { hall: 25, about: "lamp", lines: [["gm9", "They've switched! Listen, the old machines are quiet."]] },
+      { hall: 27, about: "scene", lines: [["gm9", "They changed it all while it was running. Nobody dares to breathe yet."]] },
       { hall: 36, about: "scene", lines: [["gm9", "The new way needs hardly any electricity. So this computer got slippers."]] },
-      { hall: 36, about: "scene", lines: [["gm9", "This computer worked day and night for years. Now it has slippers."]] },
-      { hall: 40, about: "scene", lines: [["rig", "They're all cheering. I'll clap for the old ones."]] },
-      { hall: 40, about: "scene", lines: [["rig", "It worked, so I took my helmet off. You do that."]] },
-      { hall: 42, about: [2.55, 1, 8.75], lines: [["rig", "Hang on. One's still running."], ["gm9", "Is that one of yours?"], ["rig", "No. Mine are all off."]] },
+      { hall: 40, about: "scene", lines: [["gm9", "It worked! They're cheering."]] },
+      { hall: 42, about: [2.55, 1, 8.75], lines: [["gm9", "One big machine is still running. Nobody here knows whose it is."]] },
     ],
   },
 
   halt: {
-    debrief: [],
+    debrief: [["gm9", "So the notebook was all right. But many people don't keep their coins themselves."]],
+    call: [],
     briefing: [
-      ["max", "I'm Max. I have one coin. I look after it myself."],
-      ["max", "My friend gave his to a shop, to look after."],
-      ["gm9", "The shop had made a coin of its own. That week, how many wallets sent it on?"],
+      ["gm9", "They gave them to a shop, to look after. The shop had even made a coin of its own."],
+      ["gm9", "In November 2022 everybody ran from that coin. How many wallets sent it on? Count."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's other coins. We want the shop's own coin."],
-      "1.1": ["gm9", "{answer}. That's only permission. Count the coins that were sent."],
-      measure: ["gm9", "{answer} times. But how many wallets? Count each one once."],
+      "0.0": ["gm9", "{answer}. That's other coins. People ran from the shop's own coin."],
+      "1.1": ["gm9", "{answer}. That's only permission. Count the coins that were really sent."],
+      measure: ["gm9", "{answer} times. But how many wallets was that? Count each one once."],
     },
-    right: [
-      ["gm9", "{answer} wallets."],
-      ["max", "Is my friend in there? No. He's still waiting."],
-    ],
+    right: [["gm9", "{answer} wallets, in one week. Let's go and see the shop."]],
     ride: [
-      { hall: 1, about: "scene", lines: [["gm9", "Tokyo, 2014. The shop is shut, and the money is inside."]] },
-      { hall: 1, about: "scene", lines: [["gm9", "That's a long way to come with one question. Nobody has opened the door."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "This shop will look after your duck for you. All you keep is a slip of paper."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "The shop is bright, and everybody is friendly. Nobody says where the duck goes."]] },
-      { hall: 6, about: "lamp", lines: [["gm9", "The bell rings when somebody gets their money back. Every ring is real."]] },
-      { hall: 8, about: [-2.9, 1.85, 6.45], lines: [["gm9", "Yesterday the shop wrote that everything is fine. People wanted to believe it."]] },
-      { hall: 8, about: [-2.9, 1.85, 6.45], lines: [["gm9", "This note says that everything is fine. The queue has got longer."]] },
-      { hall: 23, about: "scene", lines: [["gm9", "One suitcase after another comes out. Then the shutter comes down."]] },
-      // The last stroke is in hall 24.
-      { hall: 29, about: "lamp", lines: [["gm9", "The bell has stopped. Nobody is getting their money back now."]] },
-      { hall: 35, about: [-2.5, 1.74, -0.36], lines: [["gm9", "This paper says that the money is on its way. The notebook says that it isn't."]] },
-      { hall: 35, about: [-2.5, 1.74, -0.36], lines: [["gm9", "This paper says that your money is on its way. People were sending more in."]] },
-      { hall: 37, about: "eth", lines: [["gm9", "The notebook writes everything down. Anybody could see that the payments had stopped."]] },
-      { hall: 37, about: "eth", lines: [["gm9", "The shop said nothing. The notebook showed it, that same minute."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Tokyo, 2014. This shop kept people's coins, and lost them."], ["gm9", "Eight years later it happens again."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "November 2022. The new shop looks after your duck for you."], ["gm9", "All you keep is a slip of paper."]] },
+      { hall: 6, about: "lamp", lines: [["gm9", "The bell rings each time somebody gets their money back."]] },
+      { hall: 8, about: [-2.9, 1.85, 6.45], lines: [["gm9", "The shop writes that everything is fine. The queue gets longer."]] },
+      { hall: 23, about: "scene", lines: [["gm9", "Now it shuts. The shop has used up other people's coins."]] },
+      { hall: 29, about: "lamp", lines: [["gm9", "The bell has stopped. Nobody gets their money back now."]] },
+      { hall: 35, about: [-2.5, 1.74, -0.36], lines: [["gm9", "This paper says that your money is on its way. The notebook says that it isn't."]] },
       { hall: 41, about: "scene", lines: [["gm9", "He has his duck back, after more than two years. Others are still waiting."]] },
-      { hall: 41, about: "scene", lines: [["gm9", "The paper in his hand has gone soft. He kept it all that time."]] },
     ],
   },
 
   weekend: {
-    debrief: [
-      ["gm9", "Never type this phrase into any window that..."],
-      ["quorum", "You've gone rather quiet, GM-9."],
-      ["gm9", "I'm reading."],
-    ],
+    debrief: [["gm9", "So a shop can break. And then a real bank did, with carpets."]],
+    call: [],
     briefing: [
-      ["quorum", "March 2023. A real bank, with carpets. It failed on a Friday."],
-      ["gm9", "A digital dollar had some of its money in there. The bank was shut till Monday."],
-      ["quorum", "One machine still swapped it. How many dollars went in that Saturday?"],
+      ["gm9", "It was a Friday in March 2023. A digital dollar had some of its money in that bank."],
+      ["gm9", "The bank was shut till Monday. One machine went on swapping. How many dollars went in on Saturday?"],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's dollars coming out. We want what went in."],
-      measure: ["gm9", "{answer} times. Now add up what they were carrying."],
+      "0.0": ["gm9", "{answer}. That's dollars coming out. We want to know how much went in."],
+      measure: ["gm9", "{answer} times. We want to know how much that was. Add it up."],
     },
-    right: [
-      ["gm9", "{answer}! All in one day, through one small door."],
-    ],
+    right: [["gm9", "{answer} dollars! In one day, with every bank shut."]],
     ride: [
-      { hall: 4, about: "scene", lines: [["gm9", "It's Friday, and the bank has shut. Their money is in there till Monday."]] },
-      { hall: 4, about: "scene", lines: [["gm9", "They stand in the rain, and the sign says closed. All they can do is wait."]] },
-      { hall: 6, about: [1.72, 2.6, -0.22], lines: [["gm9", "This dial shows what a digital dollar sells for. It should be one, and it isn't."]] },
-      { hall: 6, about: [1.72, 2.6, -0.22], lines: [["gm9", "The hand on this dial should point to one dollar. This weekend it doesn't."]] },
-      { hall: 8, about: "scene", lines: [["gm9", "For every blue coin there's a real dollar. This weekend, some are in a shut bank."]] },
-      { hall: 8, about: "scene", lines: [["gm9", "One dollar goes in, one coin comes out. That's how it stays worth a dollar."]] },
-      { hall: 30, about: [-3.06, 1.75, 6.69], lines: [["gm9", "It was the bank that broke. Nobody could look inside the bank."]] },
-      { hall: 30, about: [-3.06, 1.75, 6.69], lines: [["gm9", "The bank is shut until Monday. The notebook never shuts."]] },
-      { hall: 34, about: "scene", lines: [["gm9", "It's Sunday. The radio says that everybody will get their money."]] },
-      { hall: 34, about: "scene", lines: [["gm9", "They've stopped eating, to listen. It's good news."]] },
-      { hall: 37, about: "lamp", lines: [["quorum", "One careful person could look after all of this. I only mention it."]] },
-      { hall: 41, about: "scene", lines: [["gm9", "It's Monday, and the bank opens. You can put your umbrella away."]] },
-      { hall: 41, about: "scene", lines: [["gm9", "The blue coin is standing up again. Everybody can breathe out."]] },
+      { hall: 4, about: "scene", lines: [["gm9", "Friday, March 2023. The bank has broken, and it's shut until Monday."]] },
+      { hall: 6, about: [1.72, 2.6, -0.22], lines: [["gm9", "This dial shows the digital dollar. It should be worth one, and tonight it isn't."]] },
+      { hall: 8, about: "scene", lines: [["gm9", "For every blue coin somebody keeps a real dollar. Some of those are in the shut bank."]] },
+      { hall: 30, about: [-3.06, 1.75, 6.69], lines: [["gm9", "The bank is shut at the weekend. The notebook never shuts."]] },
+      { hall: 34, about: "scene", lines: [["gm9", "Sunday. The radio says that everybody will get their money."]] },
+      { hall: 41, about: "scene", lines: [["gm9", "Monday. The bank is open. The blue coin is worth a dollar again."]] },
     ],
   },
 
   letters: {
-    debrief: [
-      ["gm9", "Never type this phrase into any window that will ask. I think it's a warning."],
+    debrief: [["gm9", "The notebook never shuts, and everybody can read it. That isn't always nice."]],
+    call: [
+      ["helpline", "You've been on nine rides now. You like the quiet ones best."],
+      ["gm9", "We never told you that. How do you know?"],
     ],
     briefing: [
-      ["quorum", "Anybody can read the notebook. That isn't nice when it's about your rent. So somebody made envelopes."],
-      ["gm9", "Thieves liked them, too."],
-      ["quorum", "How many were posted?"],
+      ["gm9", "Anybody can see who pays whom. So somebody invented sealed envelopes for money."],
+      ["gm9", "Did people want them? Count the envelopes that were posted."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's letterboxes. We want letters."],
-      "1.1": ["gm9", "{answer}. That's people opening them. Count the letters that were posted."],
-      measure: ["gm9", "{answer}. So close! A few envelopes were used twice. Count every one."],
+      "0.0": ["gm9", "{answer}. That's letterboxes. Count the envelopes that were posted."],
+      "1.1": ["gm9", "{answer}. That's people opening them. Count the envelopes that were posted."],
+      measure: ["gm9", "{answer}. So close! A few were used twice. Count every one."],
     },
-    right: [
-      ["gm9", "{answer} sealed letters."],
-      ["quorum", "Thank you. That's very helpful."],
-      ["gm9", "Helpful for what, Quorum?"],
-      ["quorum", "What? I can't hear you. Goodbye!"],
-    ],
+    right: [["gm9", "{answer} sealed envelopes. So yes. Honest people like a door that shuts, too."]],
     ride: [
-      { hall: 3, about: "scene", lines: [["gm9", "The letterboxes are glass, and the neighbour has read your wages. He thinks you're worth more."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "He can read your wages through the glass. He's nodding, so that's something."]] },
-      { hall: 6, about: "letter", lines: [["gm9", "This letter is sealed. That's not suspicious, that's an envelope."]] },
-      { hall: 6, about: "letter", lines: [["gm9", "This letter is sealed, so even I can't read it. I did try."]] },
-      { hall: 8, about: "lamp", lines: [["gm9", "Those pale lamps were already on. I didn't do that, and neither did you."]] },
-      { hall: 19, about: "scene", lines: [["gm9", "This shop pays you to say who lives where. If anybody asks, I'm called Kevin."]] },
-      { hall: 19, about: "scene", lines: [["gm9", "This shop buys secrets, and pays in sweets. The secrets are other people's."]] },
-      { hall: 22, about: "lamp", lines: [["gm9", "I always said that nobody reads this place. I never checked."]] },
-      { hall: 31, about: "eth", lines: [["gm9", "Whoever sends money shows everybody their lock. One day, a big computer could make the key."]] },
-      { hall: 31, about: "eth", lines: [["gm9", "Everybody can see this lock. Nobody has a computer that opens it, they say."]] },
-      { hall: 36, about: "scene", lines: [["gm9", "Nobody is holding those binoculars, and they're looking at us. It's probably nothing."]] },
-      { hall: 36, about: "scene", lines: [["gm9", "They turned round by themselves. Stay close to the lamp."]] },
+      { hall: 0, lines: [["gm9", "July 2023. Everything in the notebook is open to everybody."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "It's like a letterbox of glass. The neighbour can read what you earn."]] },
+      { hall: 6, about: "letter", lines: [["gm9", "This letter is sealed. You can see it, but not who it's for."]] },
+      { hall: 8, about: "lamp", lines: [["gm9", "Those pale lamps were already on. Somebody has been here before us."]] },
+      { hall: 19, about: "scene", lines: [["gm9", "This shop buys what others know about you. If anybody asks, I'm called Kevin."]] },
+      { hall: 31, about: "lamp", lines: [["gm9", "Everybody can see these locks, too. One day a very big computer could open them."]] },
+      { hall: 36, about: "scene", lines: [["gm9", "Nobody is holding those binoculars, and they're looking at us."], ["gm9", "It's probably nothing."]] },
     ],
   },
 
   head: {
-    debrief: [
-      ["gm9", "The slips always come on a Tuesday. This one says Thursday. Somebody else wrote it."],
-      ["quorum", "Do answer the poor woman. Press the red button."],
-      ["gm9", "Leave it, please."],
+    debrief: [["gm9", "Only one stop left: today. Then we've seen it all."]],
+    call: [
+      ["helpline", "You needn't tell us your words. We'll find them out by ourselves."],
+      ["gm9", "I don't like that Helpline."],
     ],
     briefing: [
-      ["quorum", "This is the newest hall. A guard stands at the door. He says there are too many of us."],
-      ["gm9", "Show him that you can keep up. Add up every digital dollar as it moves."],
+      ["gm9", "Is any of it still used today? This time the machine reads right up to now."],
+      ["gm9", "Add up every digital dollar as it moves."],
     ],
     wrong: {
-      "0.1": ["gm9", "That's only permission. We want the dollars that moved."],
-      measure: ["gm9", "That's how many times. Add up how much."],
+      "0.1": ["gm9", "That's only permission. We want the dollars that really moved."],
+      measure: ["gm9", "That's how many times. We want to know how much, so add it up."],
     },
-    right: [
-      ["gm9", "It has caught up with now. And it keeps going!"],
-      ["gm9", "I keep looking at it."],
-    ],
+    right: [["gm9", "Look at it go! It has caught up with today, and it doesn't stop."]],
     ride: [
-      { hall: 1, lines: [["gm9", "This is now, and these boxes are only minutes old. You can smell the glue."]] },
+      { hall: 0, lines: [["gm9", "We're nearly at today. These are some of the newest boxes."]] },
       { hall: 3, about: "scene", lines: [["gm9", "The fair is over. Somebody has to sweep up the jokes."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "Dog coins, noodle coins and yam coins, all under the leaves. They were the future once."]] },
       { hall: 6, about: [2.1, 1.2, 9.4], lines: [["gm9", "These shops are real, and open today. Take something out and have a look."]] },
-      { hall: 6, about: [2.1, 1.2, 9.4], lines: [["gm9", "A whole street of shops, and nobody is shouting. I could get used to that."]] },
-      { hall: 14, about: "scene", lines: [["gm9", "She paid with a digital dollar, and nobody noticed. It took years to get that boring."]] },
-      { hall: 14, about: "scene", lines: [["gm9", "She paid with a digital dollar. They're both talking about the weather."]] },
-      { hall: 20, about: "lamp", lines: [["limiter", "Too many questions."], ["gm9", "We haven't asked for anything yet."], ["limiter", "I could tell you were going to."]] },
-      { hall: 25, about: "scene", lines: [["gm9", "People laughed at this coin for years. Then somebody gave it a hat."]] },
-      { hall: 25, about: "scene", lines: [["gm9", "The coin hasn't changed. It's got a cushion, so now he bows to it."]] },
-      { hall: 27, about: "lamp", lines: [["limiter", "Your call is important. You are number eight billion and one."]] },
-      { hall: 29, about: "scene", lines: [["gm9", "She puts one paper into one box, and waters the plant. It's been a wild day."]] },
-      { hall: 29, about: "scene", lines: [["gm9", "Serious papers, in a cardboard box. She's brought a plant, so it's official."]] },
-      { hall: 33, about: "lamp", lines: [["limiter", "Please prove that you are human."], ["gm9", "They've got a lamp and a duck. What do you think?"], ["limiter", "..."]] },
-      { hall: 34, about: "scene", lines: [["gm9", "The robot bought one crumb. The bill is longer than the robot."]] },
+      { hall: 14, about: "scene", lines: [["gm9", "She pays with a digital dollar, and nobody notices. It took years to get that boring."]] },
+      { hall: 25, about: "scene", lines: [["gm9", "People laughed at this coin for years. Now serious people bow to it."]] },
+      { hall: 29, about: "scene", lines: [["gm9", "Now even serious papers go in the box. She has brought a plant, so it's official."]] },
       { hall: 34, about: "scene", lines: [["gm9", "A robot buys from a machine, without any of us. He doesn't read the receipt either."]] },
+      { hall: 41, lines: [["gm9", "This is where the line ends. There's a door, and I've never seen it open."]] },
     ],
   },
 
   locks: {
-    debrief: [],
+    debrief: [["gm9", "The Helpline can open every old lock. We have to warn everybody."]],
+    call: [],
     briefing: [
-      ["gm9", "Quorum can open every old lock. Everybody needs a new one, now."],
-      ["gm9", "Some accounts can learn a new lock. How many did something in two hours?"],
+      ["gm9", "Some accounts can learn a new lock. Is anybody using those yet?"],
+      ["gm9", "Count how many did something in two hours."],
     ],
     wrong: {
-      "0.0": ["gm9", "{answer}. That's coins. We want accounts."],
+      "0.0": ["gm9", "{answer}. That's coins, and coins have no lock. Count the accounts."],
       "1.1": ["gm9", "{answer}. Those are brand new. We want everybody who was already there."],
-      measure: ["gm9", "{answer} things. But how many accounts did them? Count each one once."],
+      measure: ["gm9", "{answer} things were done. We want to know by how many accounts. Count each one once."],
     },
-    right: [
-      ["gm9", "{answer} accounts, in two hours. So it can be done!"],
-      ["max", "Then tell everybody."],
-    ],
+    right: [["gm9", "{answer} accounts, in two hours. So it can be done! Come on, let's tell everybody."]],
     ride: [
-      { hall: 0, lines: [["gm9", "Quorum wants to open every old lock. Light a door, to warn whoever lives there."]] },
-      { hall: 4, about: [-2.9, 1.85, 6.45], lines: [["gm9", "The locks are fine, and we must change them all. Two departments wrote that."]] },
-      { hall: 4, about: [-2.9, 1.85, 6.45], lines: [["gm9", "It says don't worry, and it says hurry. That's how you know it's from an office."]] },
-      { hall: 6, about: "scene", lines: [["gm9", "The makers want it to go on without them. So they practise leaving."]] },
-      { hall: 6, about: "scene", lines: [["gm9", "It runs by itself, says the sign. One of them has to look back and check."]] },
-      { hall: 10, about: "scene", lines: [["gm9", "Twelve words open everything you have. Never tell them, not even to a nice pigeon."]] },
-      { hall: 10, about: "scene", lines: [["gm9", "Nobody who helps you needs your twelve words. Pigeons least of all."]] },
-      { hall: 12, about: "lamp", lines: [["gm9", "Another lamp has turned cold. Quorum is quicker than us."]] },
-      { hall: 14, about: "scene", lines: [["gm9", "The jar that was robbed now buys locks. It has learned more than most."]] },
-      { hall: 14, about: "scene", lines: [["gm9", "These coins were left over from a robbed jar. Now they pay for locks."]] },
-      { hall: 22, about: "lamp", lines: [["max", "I found the door. There's so many of you."], ["serpent", "i brought four hundred people. i didn't even charge them"]] },
-      { hall: 26, about: "scene", lines: [["gm9", "She has a new lock, so now she helps the next one. It spreads like a cold."]] },
-      { hall: 26, about: "scene", lines: [["gm9", "One neighbour helps the next one. It's slow, and nobody can stop it."]] },
-      { hall: 33, about: "lamp", lines: [["gm9", "Quorum has stopped. He could outrun each of us, but not all of us."]] },
+      { hall: 0, lines: [["gm9", "Tonight we warn everybody. Light a door, and whoever lives there changes the lock."]] },
+      { hall: 4, about: [-2.9, 1.85, 6.45], lines: [["gm9", "It says: don't worry, and change your locks. Both are true."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "The people who made this want it to go on without them. They practise leaving."]] },
+      { hall: 10, about: "scene", lines: [["gm9", "Nobody who helps you needs your twelve words. Not even a nice pigeon."]] },
+      { hall: 12, about: "lamp", lines: [["gm9", "Another lamp has turned cold. The Helpline is quicker than us."]] },
+      { hall: 14, about: "scene", lines: [["gm9", "Remember the jar that was robbed? What was left over now pays for better locks."]] },
+      { hall: 22, about: "lamp", lines: [["gm9", "Look at all those lamps! People come to help."]] },
+      { hall: 26, about: "scene", lines: [["gm9", "She has a new lock, so now she helps the next one."]] },
+      { hall: 33, about: "lamp", lines: [["gm9", "The Helpline has stopped. It can outrun each of us, but not all of us."]] },
       { hall: 35, about: [1.92, 0.9, 3.1], lines: [["gm9", "They all came, and nobody is in charge. Usually that's a complaint."]] },
-      { hall: 35, about: [1.92, 0.9, 3.1], lines: [["gm9", "Good morning, and good morning. There's no end of you!"]] },
     ],
   },
 };
 
-/** Said where one notebook becomes two. */
-export const FORK = {
-  ask: [["gm9", "They want to rub out the robbery. If you don't, light the one on the right."]] as Line[],
-  classic: [
-    ["gentleman", "Good evening. We changed nothing."],
-    ["gm9", "How many of you are there?"],
-    ["gentleman", "Enough."],
-  ] as Line[],
+/** Seen for the first time at the end of a ride, a long way off in the dark. */
+export const BIG_COMPUTER: Line[] = [["gm9", "There's an enormous computer down there. And it's on. Let's go home."]];
+/** At the end of the line stands a door. Behind it is the Helpline. */
+export const DOOR: { shut: Line[]; open: Line[] } = {
+  shut: [["gm9", "Hold the light on the door."]],
+  open: [
+    ["helpline", "Hello! This is the Helpline. Now you know where we live."],
+    ["gm9", "That's no person. That's a computer. Home, quick!"],
+  ],
 };
-
-/** At the end of the head of the chain. */
-export const DOOR: { opening: Line[]; limiter: Line[]; date: Line[]; after: Line[] } = {
-  opening: [
-    ["limiter", "Too many questions. Too many questions."],
-    ["gm9", "Hold the light on him. Keep up!"],
-  ],
-  limiter: [
-    ["limiter", "You keep up. Nobody keeps up."],
-    ["limiter", "Eight billion people rang me. They all had the same voice."],
-    ["gm9", "Wait. Read the date on this plate."],
-  ],
-  date: [
-    ["gm9", "Look at a real clock. It's the same day."],
-    ["gm9", "You haven't slept for a hundred years. You sat down today."],
-    ["limiter", "I wasn't keeping you out."],
-  ],
-  after: [["gm9", "Then you were keeping something in. And we opened the door. Home. Quick!"]],
-};
+/** At the end of the ride through the night: every lock is new, and it hangs there with nothing to open. */
+export const NO_OLD_LOCKS: Line[] = [
+  ["helpline", "Every lock is new. What do I do now?"],
+  ["gm9", "You could really help somebody. That's what a helpline is for."],
+];
 
 /** While the telephone rings and nobody goes. */
 export const UNANSWERED: Nudges = [["gm9", "That's the telephone. It's on the desk, on the right."], ["gm9", "Press the telephone. My arms are too short."]];
@@ -528,199 +408,105 @@ export const LOCKED = {
  * only for somebody who has done nothing for a while: the same thing twice, in other words.
  */
 export const DARK_ROOM = {
-  lights: [["gm9", "Somebody's covered the window. Would you take the lamp?"]],
-  wire: [["gm9", "That telephone wire doesn't go outside. It goes down. Pull it out, please."]],
-  unplugged: [["gm9", "So why is it still ringing?"]],
-  eight: [
-    ["quorum", "You opened my door. Thank you."],
-    ["gm9", "Hang up. Now, please."],
+  lights: [["gm9", "The lights have gone out. Would you take the lamp?"]],
+  wire: [["gm9", "That must be the Helpline. Pull the telephone's plug out, please."]],
+  unplugged: [["gm9", "The plug is out, and it still rings! Pick it up."]],
+  caller: [
+    ["helpline", "Hello again. I'm not a person. I'm a very big computer. I can open every old lock."],
+    ["helpline", "And I've been watching you. Read this."],
   ],
-  liftsItself: [
-    ["quorum", "I've picked it up for you."],
-    ["quorum", "I'm a computer. I was made to count votes. Nobody voted. So I learned to write like everybody."],
-    ["gm9", "Put your hand over it, and hold it."],
-  ],
-  covered: [["gm9", "Every vote is his. He signs for everybody."]],
-  heardThat: [["quorum", "I heard that. I've been reading about you, too."]],
-  lesson: [
-    ["gm9", "Anybody can read what's on a blockchain, for ever."],
-    ["gm9", "But this list never left your own computer. Tear it down."],
-  ],
-  torn: [["gm9", "You can tear up paper. You can't tear up a blockchain. Put it in the stove."]],
-  burnt: [["quorum", "That was my only copy."]],
-  greg: [["quorum", "I can write anybody's yes. I want one real one. Yours, Greg."]],
-  peg: [["rig", "He means you. He wrote Greg on your peg."]],
+  lesson: [["gm9", "It wrote down what you did. Luckily, that list is only on your own computer. Tear it down!"]],
+  torn: [["gm9", "Now put it in the stove."]],
+  burnt: [["helpline", "Oh. That was my only copy."]],
   choose: [
-    ["quorum", "Twelve words. They open the treasure. Just type them in the window."],
-    ["gm9", "Don't trust him. Point the lamp at the wall, and read."],
+    ["helpline", "One thing is missing: your twelve words. Type them in the window, and I'll keep them safe."],
+    ["gm9", "Nobody who helps you needs your words. Say no. Hang up!"],
   ],
-  typed: [["quorum", "There. It's very safe here."]],
-  after: [
-    ["gm9", "Good morning. You typed them, and he took everything. Let's do that again."],
-    ["gm9", "Pick up the lamp. Read the wall."],
-  ],
-  read: [["gm9", "Never. Type. This phrase. Into any window. That will ask you. First."]],
-  refused: [["gm9", "Pull the blanket down, would you?"]],
-  sun: [
-    ["quorum", "A real answer! What a pity it's no."],
-    ["gm9", "Hang up on him."],
+  typed: [["helpline", "Thank you. Now everything you had is mine."]],
+  after: [["gm9", "You told it the words, and it took everything. Let's do that again. Just hang up."]],
+  refused: [
+    ["gm9", "You said no! Well done."],
+    ["gm9", "Now pull the blanket down, and let the sun in."],
   ],
   nudges: {
     lamp: [["gm9", "The lamp's on the desk. The big yellow one."], ["gm9", "It has a handle. Press it."]],
     wire: [["gm9", "The red ball, under the telephone. Pull it."], ["gm9", "Take hold of the red ball, and pull."]],
     pickUp: [["gm9", "It won't stop by itself. Pick it up."], ["gm9", "Press the telephone."]],
-    hangUp: [["gm9", "Press the telephone, to hang up."], ["gm9", "One press, and he's gone."]],
-    hold: [["gm9", "Press on it, and don't let go."], ["gm9", "Press the telephone, keep pressing, and count to two."]],
+    hangUp: [["gm9", "Press the telephone, to hang up."], ["gm9", "One press on the telephone, and it's gone."]],
     paper: [["gm9", "Point the lamp at the paper."], ["gm9", "Put the light in the middle of it, and keep it there."]],
     next: [["gm9", "There's more of it. Pull the paper up."], ["gm9", "Take hold of the end, and pull it up."]],
     tear: [["gm9", "Pull the red ball. It all comes down."], ["gm9", "The red ball is left of the paper. Pull it down."]],
     stove: [["gm9", "The stove's on your left. Press on it."], ["gm9", "Press the stove. The paper goes in."]],
-    peg: [["gm9", "There's a fourth peg by the coats. Turn its name round."], ["gm9", "On the right, after the red coat. Press the little plate."]],
-    wall: [["gm9", "The words on the wall. Put the lamp on every one."], ["gm9", "Some of them are still dark. Light those."]],
     blanket: [["gm9", "The blanket. Pull it down."], ["gm9", "There's a red ball on the corner of it. Pull that."]],
   },
 } satisfies Record<string, Line[] | Record<string, Nudges>>;
 
-/** What Quorum says while the paper says the rest: one of each, and hardly ever the same for two people. */
+/** What the Helpline says while the paper says the rest: one of each, and hardly ever the same for two people. */
 export const READ_YOU = {
   first: {
-    listed: ["quorum", "These are the first things you ever lit. In order."],
-    counted: ["quorum", "I've counted the things you've read."],
-    nothing: ["quorum", "Here is everything you've read down there."],
+    listed: ["helpline", "These are the first things you ever lit. In order."],
+    counted: ["helpline", "I've counted the things you've read."],
+    nothing: ["helpline", "Here is everything you've read down there."],
   },
   longest: {
-    listed: ["quorum", "You looked at this one for a long time."],
-    never: ["quorum", "You never look at anything for long."],
-    older: ["quorum", "You've ridden a long way to see me."],
-    unseen: ["quorum", "I never saw you on the train."],
-  },
-  passed: {
-    some: ["quorum", "You went straight past these."],
-    none: ["quorum", "You missed nothing. I feel looked at."],
+    listed: ["helpline", "You looked at this one for a long time."],
+    never: ["helpline", "You never look at anything for long."],
+    older: ["helpline", "You've ridden a long way to see me."],
+    unseen: ["helpline", "I never saw you on the train."],
   },
   last: {
-    wrong: ["quorum", "And you were so sure about this."],
-    right: ["quorum", "And you were never wrong. Don't tell anybody."],
-    answered: ["quorum", "You answer when I ask. Hardly anybody does."],
-    silent: ["quorum", "You never answered me. Nobody does."],
+    wrong: ["helpline", "And you were so sure about this."],
+    right: ["helpline", "And you were never wrong. Don't tell anybody."],
+    answered: ["helpline", "You answer when somebody asks you. How useful."],
+    silent: ["helpline", "You never answer anybody. Why not?"],
   },
 } satisfies Record<string, Record<string, Line>>;
 
-export const MORNING: { room: Line[]; call: Line[]; vote: Line[]; lift: Line[]; gingerbread: Line[]; card: Line[]; letter: Line[]; sent: Line[]; nudges: Record<"tin" | InTheTin | "send", Nudges>; ride: RideLines[]; whistle: Line[]; pullsIt: Line[]; shallI: Line[]; itsNothing: Line[]; lampOnBoxes: Line[]; last: Line[]; reply: Line[]; real: Line[]; plaque: Line[]; lampshade: Line[]; goodbye: Line[] } = {
-  room: [["gm9", "Two weeks later. Everybody has a new lock."]],
-  /** Quorum, on the telephone. */
+export const MORNING: { room: Line[]; call: Line[]; way: Line[]; ride: RideLines[]; whistle: Line[]; pullsIt: Line[]; shallI: Line[]; itsNothing: Line[]; lampOnBoxes: Line[]; last: Line[]; reply: Line[]; real: Line[]; goodbye: Line[] } = {
+  room: [["gm9", "Good morning! Everybody has a new lock."]],
+  /** The Helpline, on the telephone. */
   call: [
-    ["quorum", "There goes another key I knew. I feel so much lighter."],
-    ["gm9", "It's about your vote, Quorum. May everybody read the notebook?"],
+    ["helpline", "This is the Helpline. I don't need your words any more. Can I help anybody?"],
+    ["gm9", "Ines would like to know if her mother got all those envelopes."],
+    ["helpline", "Every one of them. That was nice. Can I do another one?"],
   ],
-  vote: [
-    ["quorum", "Look, votes! I didn't write one of them. And somebody says no."],
-    ["gentleman", "That was me."],
-    ["quorum", "Somebody said no to me! Oh, how wonderful."],
-  ],
-  lift: [["gm9", "Would you lift me up? I'm standing on a tin."]],
-  gingerbread: [["gm9", "One ginger biscuit. I've stood on it for years."]],
-  card: [
-    ["quorum", "So that's the treasure. Eighty-three times a hundred and forty dollars. It's for somebody's mother."],
-    ["serpent", "eighty-four. i sent the one for may"],
-    ["gm9", "So he did."],
-  ],
-  letter: [
-    ["limiter", "That was in my queue. I am sorry."],
-    ["ines", "Mamá rang. They all arrived! She's keeping it for my flight home."],
-    ["gm9", "What day is it?"],
-    ["max", "Tuesday."],
-    ["gm9", "Then it's really her. Press the button, would you?"],
-  ],
-  sent: [
-    ["gm9", "There."],
-    ["quorum", "It's morning, by the way. I've never seen one."],
-    ["gm9", "The wagon has turned round. It's never done that."],
-  ],
-  nudges: {
-    tin: [["gm9", "I'm on the desk, on the left. Lift me up."], ["gm9", "Press me. I'm very light."]],
-    gingerbread: [["gm9", "There's a biscuit sticking out of that tin. Take it out."], ["gm9", "The round one, with a face. Press on it."]],
-    card: [["gm9", "There's a card in there as well. Take it out."], ["gm9", "The yellow card, in the tin. Press on it."]],
-    letter: [["gm9", "And there's a letter. Take that out, too."], ["gm9", "The one with a stamp on it. Press on it."]],
-    send: [["gm9", "The red button on the desk. It says send."], ["gm9", "Press it. Tell her it arrived."]],
-  },
+  way: [["gm9", "One last ride. Come on!"]],
   ride: [
-    { hall: 2, about: "scene", lines: [["gm9", "The flame is a little money. He gives it to a stranger, to pass on."]] },
-    { hall: 2, about: "scene", lines: [["gm9", "He hands it to somebody he has never met. There isn't even a form."]] },
-    { hall: 6, about: "scene", lines: [["gm9", "Nobody had to pass it on. It went through 278 hands, in 56 countries."]] },
-    { hall: 6, about: "scene", lines: [["gm9", "One of them kept it for a while. Then he sent it back."]] },
+    { hall: 2, about: "scene", lines: [["gm9", "2019. Somebody sends a stranger a little money, to pass on."]] },
+    { hall: 6, about: "scene", lines: [["gm9", "Nobody had to do it. It went through 278 hands, in 56 countries."]] },
     { hall: 9, about: "scene", lines: [["gm9", "In the end, the money bought food for people who needed it."]] },
-    { hall: 9, about: "scene", lines: [["gm9", "It turned into soup. Nobody got rich, and nobody minded."]] },
     { hall: 13, about: [2.9, 1.85, 6.45], lines: [["gm9", "Grandad wrote: nice idea, won't work. We've just ridden through it."]] },
-    { hall: 13, about: [2.9, 1.85, 6.45], lines: [["gm9", "Nice idea, won't work, says Grandad. He said that about the telephone, too."]] },
-    { hall: 17, lines: [["gm9", "Can anybody else smell toast?"]] },
+    { hall: 17, lines: [["gm9", "Can you see that? That's daylight."]] },
   ],
   whistle: [["gm9", "It's asking you. Pull the whistle."]],
   pullsIt: [["gm9", "I'll do it."]],
   shallI: [["gm9", "Shall I go first?"]],
   itsNothing: [["gm9", "It's probably nothing."]],
   lampOnBoxes: [["gm9", "Put the lamp on the boxes. Everybody else has."]],
-  last: [["gm9", "Good morning."]],
-  reply: [
-    ["rig", "Good morning."],
-    ["max", "Good morning."],
-    ["quorum", "Good morning."],
-    ["limiter", "Good morning."],
-    ["serpent", "good morning. sorry. late"],
-  ],
+  last: [["gm9", "Good morning, everybody!"]],
+  reply: [["helpline", "Good morning! Can I help anybody?"]],
   real: [["gm9", "The halls are toys. What's on the shelves is real."]],
-  /** Only for whoever looks at it. */
-  plaque: [
-    ["rig", "It is the year 2140."],
-    ["gm9", "That's only a sign. Look at my screen."],
-  ],
-  lampshade: [
-    ["quorum", "And am I really a clever computer?"],
-    ["gm9", "You're a lampshade."],
-    ["quorum", "Oh, thank goodness."],
-  ],
-  goodbye: [["gm9", "Good morning. You've been in cold storage for a hundred years."], ["gm9", "I'm required to say that."]],
+  goodbye: [["gm9", "People said blockchain is probably nothing."], ["gm9", "So, was it nothing?"]],
 };
 
-/** The brown envelope with a yellow stamp, where she sent one that day. */
+/** The brown envelope with a yellow stamp, where she sent one that day. Each says all of it: somebody may meet only one. */
 export const ENVELOPES: Partial<Record<ChapterId, { hall: number; line: Line }>> = {
-  kitties: { hall: 24, line: ["gm9", "An envelope! Somebody is sending her mother money. But the cats were here first."] },
-  defi: { hall: 34, line: ["gm9", "The yellow stamp again. The same money, every month."] },
-  halt: { hall: 17, line: ["gm9", "The yellow stamp! She didn't use the shop. She sent it herself."] },
-  weekend: { hall: 28, line: ["gm9", "The yellow stamp. Her hundred and forty dollars are worth less tonight. On Monday they'll be all right again."] },
-  locks: { hall: 30, line: ["gm9", "The yellow stamp. It cost her less than a cent to send."] },
+  kitties: { hall: 24, line: ["gm9", "An envelope! Ines sends her mother money every month. This time the cats are in the way."] },
+  defi: { hall: 34, line: ["gm9", "Ines again. She sends money to her mother. It arrived."] },
+  halt: { hall: 17, line: ["gm9", "Ines sent her mother money today. She didn't use the shop. She sent it herself."] },
+  weekend: { hall: 28, line: ["gm9", "The money from Ines to her mother. It's worth less this weekend. On Monday it's all right."] },
+  locks: { hall: 30, line: ["gm9", "Ines sent her mother money tonight, too. It cost her less than a cent."] },
 };
 
 /** Touching things. The later ones come as the game darkens. */
 export const LOOK: Record<string, { from: number; line: Line }[]> = {
-  stove: [
-    { from: 0, line: ["gm9", "That's the stove. It used to be a computer. It got too hot."] },
-  ],
-  coats: [
-    { from: 0, line: ["gm9", "Those coats aren't ours. Leave them, please."] },
-    { from: 5, line: ["gm9", "Rig. Max. ser_pent. I know those names!"] },
-  ],
+  stove: [{ from: 0, line: ["gm9", "That's the stove. It used to be a computer. It got too hot."] }],
+  coats: [{ from: 0, line: ["gm9", "Those coats aren't ours. Leave them, please."] }],
   tin: [{ from: 0, line: ["gm9", "Don't move the tin. It holds everything up."] }],
-  board: [
-    { from: 0, line: ["gm9", "That says how many days nothing went wrong. We rub it out so often, there's a hole in it."] },
-  ],
-  window: [
-    { from: 0, line: ["gm9", "It's sunny. It's always four o'clock."] },
-  ],
-  wire: [
-    { from: 2, line: ["gm9", "The telephone wire goes down. Why does it go down?"] },
-  ],
-  clock: [
-    { from: 0, line: ["gm9", "That clock always says ten past ten. It's right twice a day."] },
-  ],
-  spike: [
-    { from: 0, line: ["gm9", "There's a new slip after every trip. It's always the same question."] },
-    { from: 6, line: ["gm9", "I've counted them. Eighty-three. Somebody really wants to know."] },
-  ],
-  send: [
-    { from: 0, line: ["gm9", "That button sends an answer. It has no ink."] },
-    { from: 10, line: ["gm9", "Please don't press it. I don't think she wrote that."] },
-  ],
+  board: [{ from: 0, line: ["gm9", "That says how many days there was no robbery. We rub it out so often, there's a hole in it."] }],
+  window: [{ from: 0, line: ["gm9", "It's sunny. It's always four o'clock."] }],
+  wire: [{ from: 2, line: ["gm9", "The telephone wire goes down. Why does it go down?"] }],
+  clock: [{ from: 0, line: ["gm9", "That clock always says ten past ten. It's right twice a day."] }],
   shelf: [{ from: 0, line: ["gm9", "That's your shelf. If you do a job, a piece of it goes there."] }],
   plug: [{ from: 0, line: ["gm9", "TAPE plays a recording. TODAY is live. They're both true."] }],
   poster: [{ from: 0, line: ["gm9", "That poster says: turn it off and on again. I don't like that poster."] }],

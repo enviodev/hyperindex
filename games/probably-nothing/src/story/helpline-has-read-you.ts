@@ -5,7 +5,7 @@ import { TAG_WORDS } from "./notes.ts";
 import { READ_YOU, type Line } from "./script.ts";
 
 /**
- * What somebody did down there, kept in their own save and nowhere else. Quorum reads it out in the dark, and then
+ * What somebody did down there, kept in their own save and nowhere else. The Helpline reads it out in the dark, and then
  * they tear it up, and it really is gone.
  */
 export interface Noticed {
@@ -16,25 +16,21 @@ export interface Noticed {
   read: number;
   longest: { label: string; seconds: number } | null;
   passed: number;
-  passedLast: string | null;
   wrongs: number;
   /** The last wrong answer, and what the question was about. */
   wrong: { about: string; said: string } | null;
 }
-export const nothingNoticed = (isWhole: boolean): Noticed => ({ isWhole, first: [], read: 0, longest: null, passed: 0, passedLast: null, wrongs: 0, wrong: null });
+export const nothingNoticed = (isWhole: boolean): Noticed => ({ isWhole, first: [], read: 0, longest: null, passed: 0, wrongs: 0, wrong: null });
 
 const isText = (value: unknown): boolean => typeof value === "string" && value.length < 200;
 const isCount = (value: unknown): boolean => Number.isFinite(value) && (value as number) >= 0;
 /** A save can be written by anybody with a text editor. */
 export function isNoticed(value: unknown): value is Noticed {
-  const { isWhole, first, read, longest, passed, passedLast, wrongs, wrong } = (value ?? {}) as Partial<Noticed>;
-  return typeof isWhole === "boolean" && Array.isArray(first) && first.every(isText) && [read, passed, wrongs].every(isCount) && (passedLast === null || isText(passedLast))
-    && (longest === null || (isText(longest?.label) && isCount(longest?.seconds))) && (wrong === null || (isText(wrong?.about) && isText(wrong?.said)));
+  const { isWhole, first, read, longest, passed, wrongs, wrong } = (value ?? {}) as Partial<Noticed>;
+  return typeof isWhole === "boolean" && Array.isArray(first) && first.every(isText) && [read, passed, wrongs].every(isCount) && (longest === null || (isText(longest?.label) && isCount(longest?.seconds))) && (wrong === null || (isText(wrong?.about) && isText(wrong?.said)));
 }
 
 const FIRSTS = 3;
-/** Every hall is full of these, so none of them says anything about anybody. */
-const DULL: TargetKind[] = ["reward", "failed"];
 /** The lamp is on a thing in full from here. */
 const FULLY_LIT = 0.45;
 /** Halls ahead in which something can be lit. */
@@ -52,9 +48,9 @@ export function plainName({ kind, label }: Thing["data"]): string {
 }
 interface Ridden {
   hallIndex: number;
-  /** The wagon stands for a job, or with its brake on, and the lamp is where nobody put it. */
+  /** The wagon stands for a job, or with its settings open, and the lamp is where nobody put it. */
   isStanding: boolean;
-  braked: boolean;
+  isPaused: boolean;
   tunnel: { halls: { records: Thing[] }[] };
   cart: { lights(point: THREE.Vector3): number };
 }
@@ -90,7 +86,7 @@ export class Noticing {
         if (share > light) [lit, light] = [thing, share];
       }
     }
-    if (lit && !ride.isStanding && !ride.braked) this.stay(noticed, lit, dt);
+    if (lit && !ride.isStanding && !ride.isPaused) this.stay(noticed, lit, dt);
     for (; this.hall < hallIndex; this.hall++) this.leave(noticed, tunnel.halls[this.hall]!.records);
   }
   private stay(noticed: Noticed, thing: Thing, dt: number): void {
@@ -100,10 +96,7 @@ export class Noticing {
     if (stayed > (noticed.longest?.seconds ?? 0)) noticed.longest = { label: plainName(thing.data), seconds: stayed };
   }
   private leave(noticed: Noticed, records: Thing[]): void {
-    const passed = records.filter(({ read }) => !read);
-    noticed.passed += passed.length;
-    const last = passed.findLast(({ data }) => !DULL.includes(data.kind));
-    if (last) noticed.passedLast = plainName(last.data);
+    noticed.passed += records.filter(({ read }) => !read).length;
   }
 }
 
@@ -115,7 +108,7 @@ export function wrongAnswer({ question }: Chapter, picks: { contract: number; ev
   return { about: question!.question.split(/(?<=[.?!]) /).at(-1)!, said: isOnlyMeasure ? measures[picks.measure]!.label : contracts[picks.contract]!.events[picks.event]!.hint };
 }
 
-/** Something true about whoever is playing: Quorum says the same words to everybody, and the paper says the rest. */
+/** Something true about whoever is playing: the Helpline says the same words to everybody, and the paper says the rest. */
 export interface Fact {
   said: Line;
   paper: string[];
@@ -131,9 +124,9 @@ interface Player {
 const LONG = 1.5;
 const many = (count: number, thing: string) => `${count.toLocaleString("en-US")} ${thing}${count === 1 ? "" : "S"}`;
 
-/** Three or four of them, for anybody at all. */
-export function whatQuorumKnows({ noticed, read, completed, answered }: Player): Fact[] {
-  const { first, longest, passed, last } = READ_YOU;
+/** Three of them, for anybody at all. */
+export function whatHelplineKnows({ noticed, read, completed, answered }: Player): Fact[] {
+  const { first, longest, last } = READ_YOU;
   const hasRead = Math.max(read, noticed?.read ?? 0);
   const facts: Fact[] = [];
   if (hasRead === 0) facts.push({ said: first.nothing, paper: ["1. NOTHING.", "END OF LIST."] });
@@ -144,9 +137,6 @@ export function whatQuorumKnows({ noticed, read, completed, answered }: Player):
   else if (noticed && noticed.read + noticed.passed > 0) facts.push({ said: longest.never, paper: ["YOUR LONGEST LOOK:", noticed.longest ? "UNDER TWO SECONDS." : "NONE."] });
   else if (hasRead === 0) facts.push({ said: longest.unseen, paper: [`RIDES TICKED OFF: ${completed.length}.`, "THINGS LIT: 0."] });
   else facts.push({ said: longest.older, paper: [`${many(completed.length, "RIDE")}.`, "SO MANY."] });
-
-  if (noticed && noticed.passed > 0) facts.push({ said: passed.some, paper: [`${many(noticed.passed, "THING")}.`, ...(noticed.passedLast ? [`ONE WAS: ${noticed.passedLast}`] : ["ALL OF THEM WERE SOMEBODY'S."])] });
-  else if (noticed?.isWhole && noticed.read > 0) facts.push({ said: passed.none, paper: ["THINGS MISSED: 0.", "NOT ONE."] });
 
   if (noticed?.wrong) facts.push({ said: last.wrong, paper: [`ASKED: ${noticed.wrong.about}`, `YOU SAID: ${noticed.wrong.said}`, noticed.wrongs > 1 ? `WRONG ${noticed.wrongs} TIMES. I'M NOT CROSS.` : "NO."] });
   else if (answered.length === 0) facts.push({ said: last.silent, paper: ["QUESTIONS ANSWERED: 0."] });

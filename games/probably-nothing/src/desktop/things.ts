@@ -52,6 +52,11 @@ export const letterBlock = (letter: string, color: string): Drawing => (hand) =>
   const isLong = letter.length > 1;
   hand.words(letter, 50, isLong ? 72 : 80, isLong ? 60 : 82, isOnButton ? INK.cream : color, { bold: 0.055 });
 };
+export const loudspeaker = (isSilent: boolean): Drawing => (hand) => {
+  hand.shape([[6, 36], [24, 36], [48, 14], [48, 86], [24, 64], [6, 64]], INK.ink);
+  if (isSilent) hand.line([[62, 34], [94, 66]], INK.red, 11).line([[94, 34], [62, 66]], INK.red, 11);
+  else for (const [far, half] of [[62, 14], [78, 27]] as const) hand.line([[far, 50 - half], [far + half * 0.45, 50], [far, 50 + half]], INK.ink, 9);
+};
 export const wagon: Drawing = (hand) => {
   hand.shape([[4, 66], [96, 66], [88, 86], [12, 86]], INK.teal);
   hand.line([[10, 73], [90, 73]], INK.yellow, 4);

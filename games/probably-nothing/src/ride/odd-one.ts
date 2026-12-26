@@ -6,7 +6,7 @@ import { smoothstep } from "../engine/math.ts";
 import { canvasTexture } from "../engine/text.ts";
 import { ODD_LINES, type OddWords } from "../story/odd-lines.ts";
 import type { Line } from "../story/script.ts";
-import type { RideId } from "../together/lamp-list.ts";
+import type { RideId } from "../together/rides.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { readable } from "../world/toys.ts";
 import type { Tunnel } from "../world/tunnel.ts";

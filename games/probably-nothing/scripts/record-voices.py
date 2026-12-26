@@ -19,17 +19,11 @@ GAP = 0.35  # seconds of silence between lines, so an MP3's fuzzy edges never cl
 # voice, speed, language, pitch
 CAST = {
     "gm9": ("bm_fable", 0.98, "en-gb", 1.0),
-    "quorum": ("bm_george", 0.96, "en-gb", 1.0),
-    "rig": ("am_onyx", 0.93, "en-us", 0.97),
-    "max": ("bm_daniel", 0.95, "en-gb", 1.03),
-    "serpent": ("am_puck", 1.05, "en-us", 1.0),
-    "limiter": ("am_onyx", 0.8, "en-us", 0.8),
-    "gentleman": ("bm_lewis", 0.9, "en-gb", 1.0),
-    "ines": ("ef_dora", 0.92, "en-us", 1.0),
+    "helpline": ("bm_george", 0.96, "en-gb", 1.0),
     "robot": ("am_puck", 0.92, "en-us", 1.18),
 }
 SAY = [
-    (r"\bGM-(\d+)", r"Gee Em \1"), (r"\bgm\b", "gee em"), (r"\bser\b", "sir"), (r"\bSer\b", "Sir"), (r"ser_pent", "serpent"),
+    (r"\bGM-(\d+)", r"Gee Em \1"), (r"\bgm\b", "gee em"), (r"\bser\b", "sir"), (r"\bSer\b", "Sir"),
     (r"\bDAO\b", "dow"), (r"\bRPC\b", "R P C"), (r"\bUSDC\b", "U S D C"),
     (r"HyperSync", "Hyper Sink"), (r"Lucía", "Loo-see-ah"), (r"\bbug\b", "bug"), (r"\"", ""),
 ]

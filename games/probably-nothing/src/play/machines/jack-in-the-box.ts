@@ -65,7 +65,7 @@ export class JackInTheBox extends Machine {
   private readonly coils: THREE.Object3D[];
   private readonly askers: Asker[];
   private readonly slats: THREE.Object3D[];
-  private readonly limiter: THREE.Object3D;
+  private readonly clerk: THREE.Object3D;
   private readonly count: Label;
   private readonly sign: Label;
   private readonly labels: Label[];
@@ -92,13 +92,13 @@ export class JackInTheBox extends Machine {
     const lid = new Workbench("lid of the box").add("paint", put(board(BOX.width + 0.05, 0.05, BOX.depth + 0.05, 0.02), 0, 0.02, BOX.depth / 2), PAINT.yellow, 0.4).add("paint", put(plain(new THREE.SphereGeometry(0.035, 20, 14)), 0, 0.05, BOX.depth), PAINT.red, 0.2);
     const coil = () => new Workbench("coil").add("paint", plain(new THREE.TorusGeometry(0.075, 0.013, 8, 30).rotateX(Math.PI / 2)), PAINT.cream, 0).glue();
     const slat = (i: number) => new Workbench(`window slat ${i}`).add("paint", board(WINDOW.across + 0.02, SLAT + 0.004, 0.014, 0.004), i % 2 ? PAINT.cream : PAINT.red, 0.4).glue();
-    const [still, wheel, ball, pages, top, reader, coils, pegs, questions, answers, slats, limiter] = await Promise.all([
+    const [still, wheel, ball, pages, top, reader, coils, pegs, questions, answers, slats, clerk] = await Promise.all([
       stillShape(), crank.glue(), knob.glue(), Promise.all(Array.from({ length: PAGES.count }, (_, i) => page(i))), lid.glue(), readerShape(), Promise.all(Array.from({ length: COILS }, coil)),
-      Promise.all(each.map((i) => askerShape(COATS[i]!))), Promise.all(each.map(() => card(PAINT.cream))), Promise.all(each.map(() => card(PAINT.yellow))), Promise.all(Array.from({ length: SLATS }, (_, i) => slat(i))), limiterShape(),
+      Promise.all(each.map((i) => askerShape(COATS[i]!))), Promise.all(each.map(() => card(PAINT.cream))), Promise.all(each.map(() => card(PAINT.yellow))), Promise.all(Array.from({ length: SLATS }, (_, i) => slat(i))), clerkShape(),
     ]);
-    return new JackInTheBox(sounds, isCalm, { still, wheel, ball, pages, top, reader, coils, pegs, questions, answers, slats, limiter });
+    return new JackInTheBox(sounds, isCalm, { still, wheel, ball, pages, top, reader, coils, pegs, questions, answers, slats, clerk });
   }
-  private constructor(sounds: MachineSounds, isCalm: boolean, made: Record<"still" | "wheel" | "ball" | "top" | "reader" | "limiter", THREE.Group> & Record<"pages" | "coils" | "pegs" | "questions" | "answers" | "slats", THREE.Group[]>) {
+  private constructor(sounds: MachineSounds, isCalm: boolean, made: Record<"still" | "wheel" | "ball" | "top" | "reader" | "clerk", THREE.Group> & Record<"pages" | "coils" | "pegs" | "questions" | "answers" | "slats", THREE.Group[]>) {
     super(sounds);
     this.sway = isCalm ? 0 : 1;
     this.group.add(made.still);
@@ -108,7 +108,7 @@ export class JackInTheBox extends Machine {
     this.reader = this.moving(made.reader, BOX.x, 0, BOX.z);
     this.coils = made.coils.map((coil) => this.moving(coil, BOX.x, 0, BOX.z));
     this.slats = made.slats.map((slat) => this.moving(slat, WINDOW.x, 0, WINDOW.z + 0.012));
-    this.limiter = this.moving(made.limiter, WINDOW.x, WINDOW.y - 0.01, WINDOW.z - 0.085);
+    this.clerk = this.moving(made.clerk, WINDOW.x, WINDOW.y - 0.01, WINDOW.z - 0.085);
 
     const label = (lines: TextLine[], [width, height]: readonly [number, number], on: THREE.Object3D, at: readonly [number, number, number], look: { background: string; ink: string } = CREAM) => {
       const drawn = new Label(lines, width, height, look, 0.18);
@@ -283,7 +283,7 @@ export class JackInTheBox extends Machine {
       slat.visible = slat.position.y < top + SLAT * 0.45;
     }
     // Looks for somebody to say no to.
-    this.limiter.rotation.y = approach(this.limiter.rotation.y, isLonely ? Math.sin((since - POPS.opens) * 3.4) * 0.7 : 0, 9, dt);
+    this.clerk.rotation.y = approach(this.clerk.rotation.y, isLonely ? Math.sin((since - POPS.opens) * 3.4) * 0.7 : 0, 9, dt);
   }
   override dispose(): void {
     super.dispose();
@@ -327,8 +327,8 @@ function readerShape(): Promise<THREE.Group> {
   return bench.glue();
 }
 /** Whoever is behind the window. All there is of him is two eyes and an eyebrow. */
-function limiterShape(): Promise<THREE.Group> {
-  const bench = new Workbench("limiter");
+function clerkShape(): Promise<THREE.Group> {
+  const bench = new Workbench("clerk");
   for (const side of [-1, 1]) bench.add("gloss", put(plain(new THREE.SphereGeometry(0.05, 20, 14).scale(1, 1, 0.5)), side * 0.06, 0, 0), "#fffaf0").add("gloss", put(plain(new THREE.SphereGeometry(0.022, 14, 10).scale(1, 1, 0.5)), side * 0.056, -0.004, 0.021), "#2a1a1c");
   return bench.add("felt", put(board(0.22, 0.03, 0.03, 0.012), 0, 0.055, 0.014, { lean: 0.03 }), "#6b4a38").glue();
 }

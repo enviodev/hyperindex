@@ -23,7 +23,7 @@ test("the first screen is drawn to its end in a window of any size, also of none
   const ends = Object.fromEntries([[0, 0], [0, 600], [600, 0], [1, 600], [1280, 720]].map(([width, height]) => {
     strokes = 0;
     try {
-      paint(canvas(), layoutOf(width!, height!), { entrance: null, isBack: false, about: "a", promise: "b", day: { number: "", rest: "" } }, false);
+      paint(canvas(), layoutOf(width!, height!), { entrance: null, isBack: false, isSilent: true, about: "a", promise: "b", day: { number: "", rest: "" } }, false);
       return [`${width}x${height}`, "ends"];
     } catch (error) {
       return [`${width}x${height}`, String(error)];

@@ -8,7 +8,7 @@ import { posed, type Troupe } from "../life/bodies.ts";
 import { NextBox, type NextBoxParts } from "../play/machines.ts";
 import { JOB_LINES } from "../story/job-lines.ts";
 import { PAGES } from "../story/pages.ts";
-import { type Line, MORNING } from "../story/script.ts";
+import { MORNING } from "../story/script.ts";
 import { den, type Den } from "../world/den.ts";
 import type { ForestAllRound } from "../world/forest-all-round.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
@@ -62,8 +62,6 @@ const SUN = 1.7;
 const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 4 } as const;
 /** Seconds: how long the board turns up, and has the picture to itself, until the next card is hung up, and with less talk when somebody comes back. */
 const QUIET = { turns: 1.4, board: 6, card: 0.7, visit: 14 } as const;
-/** Something to say about a thing, for whoever holds the lamp on it this long. */
-const LOOKED_AT = 0.9;
 
 interface Made {
   room: Den;
@@ -76,13 +74,6 @@ interface Made {
   giant: GiantVisit;
   troupe: Troupe;
 }
-interface Remark {
-  at: THREE.Vector3;
-  lines: Line[];
-  held: number;
-  isSaid: boolean;
-}
-
 /** The end of the line. Somebody very large comes to see whether it stands. */
 export class Outside implements Ending {
   readonly stopShort = STOPS_AT;
@@ -102,10 +93,7 @@ export class Outside implements Ending {
   private isBoardWanted = false;
   private areCardsWanted = false;
   private isHere = false;
-  /** Nobody is telling anything, so whatever is looked at may have something said about it. */
-  private isQuiet = false;
-  private remarks: Remark[] = [];
-  /** Somebody has seen it before, and has pulled the lever. */
+  /** Somebody has seen it before, and has said GO. */
   private isToldEnough = false;
   /** Whether the roof is off, and how it was before that. */
   private isOpen = false;
@@ -144,9 +132,8 @@ export class Outside implements Ending {
     bench.add("paint", put(board(2.2, 1.18, 0.09, 0.03), PLAQUE.x, PLAQUE.y, PLAQUE.z, { turn: PLAQUE.turn }), PAINT.navy, 0.9);
     const brass = new Label(
       [
-        { text: "IT IS THE YEAR 2140.", size: 190 },
-        { text: "Nobody owns it.", size: 190, weight: 500 },
-        { text: "Anybody can read it.", size: 190 },
+        { text: "Nobody owns it.", size: 230 },
+        { text: "Anybody can read it.", size: 230 },
       ],
       2, 0.977, { background: "#e3bd68", ink: "#241806", border: "#3b290c", wear: 0.1 }, 0.16,
     );
@@ -229,10 +216,6 @@ export class Outside implements Ending {
     this.turnBoard();
 
     const inDen = (x: number, y: number, z: number) => new THREE.Vector3(x, y, mouth + z);
-    this.remarks = [
-      { at: inDen(LAMPSHADE.x, LAMPSHADE.y, LAMPSHADE.z), lines: MORNING.lampshade, held: 0, isSaid: false },
-      { at: inDen(PLAQUE.x, PLAQUE.y, PLAQUE.z), lines: MORNING.plaque, held: 0, isSaid: false },
-    ];
     // They can be leant in to, like the notes on the way.
     const { readables } = ride.hands;
     const poster = { id: "poster", at: inDen(BOARD.x, BOARD.y, BOARD.z), radius: 1.3 };
@@ -245,7 +228,7 @@ export class Outside implements Ending {
   }
 
   update(ride: Ride, dt: number): void {
-    const { audio, input } = ride.services;
+    const { audio } = ride.services;
     const { room, front, asked, giant } = this.made;
     const after = ride.tunnel.endZ - ride.z;
     const inside = smoothstep(-26, 3, after);
@@ -259,11 +242,9 @@ export class Outside implements Ending {
     this.lookAt(ride);
     this.people!.update(ride, dt, this.isHere);
     asked.update(ride, dt);
-    if (input.justPressed("fast")) ride.onLever?.();
     this.boardUp = ride.services.gfx.reducedMotion && this.isBoardWanted ? 1 : clamp(this.boardUp + (this.isBoardWanted ? dt / QUIET.turns : 0), 0, 1);
     this.turnBoard();
     this.hangCards(ride, dt);
-    this.remark(ride, dt);
     this.goUpToBoard(ride, dt);
     giant.lookInto(ride);
   }
@@ -317,17 +298,6 @@ export class Outside implements Ending {
     if (asks) light.position.copy(asks);
     light.color.set("#ffd58a");
   }
-  /** Once each, for whoever holds the lamp on it while nothing else is going on. */
-  private remark(ride: Ride, dt: number): void {
-    if (!this.isQuiet || ride.services.talk.busy) return;
-    for (const remark of this.remarks) {
-      if (remark.isSaid) continue;
-      remark.held = ride.cart.lights(this.askedAt.copy(remark.at)) > 0.3 ? remark.held + dt : 0;
-      if (remark.held < LOOKED_AT) continue;
-      remark.isSaid = true;
-      return void ride.services.talk.say(remark.lines, { givesWay: true });
-    }
-  }
   /** One after the other, so that there is never more than one to look at. */
   private hangCards({ services: { audio } }: Ride, dt: number): void {
     const cards = this.cards!;
@@ -376,7 +346,6 @@ export class Outside implements Ending {
     await Promise.race([this.tell(ride), enough]);
     ride.hands.breathing = [];
     ride.slip.takeOff(false);
-    this.isQuiet = false;
     this.brightGoal = 1;
     this.people!.lightAll();
     this.nextBox!.fill();
@@ -408,7 +377,6 @@ export class Outside implements Ending {
     hands.breathing = nextBox!.grips;
     ride.glanceAt = nextBox!.group.localToWorld(new THREE.Vector3(ride.camera.aspect < 1 ? -1.3 : -1.2, 1, 0.4));
     slip.print(words, ["1"], false);
-    this.isQuiet = true;
     void talk.say([["gm9", words.what]]);
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
       await wait(0.1);
@@ -419,7 +387,6 @@ export class Outside implements Ending {
       if (this.isToldEnough) return;
       if (!nextBox!.isFilled && !hands.held) hands.help({ do: "carry", grip: nextBox!.grips[0]!, to: nextBox!.sockets[0]! });
     }
-    this.isQuiet = false;
     hands.breathing = [];
     slip.tick(0);
     await wait(0.8);
@@ -458,12 +425,10 @@ export class Outside implements Ending {
   }
   /** For so long, and for as long as somebody reads. */
   private async quiet({ hands, services: { talk } }: Ride, seconds: number): Promise<void> {
-    this.isQuiet = true;
     for (let waited = 0; waited < seconds; waited += 0.1) {
       await wait(0.1);
       if (hands.leaningTo || talk.busy) waited = Math.min(waited, seconds - 2);
     }
-    this.isQuiet = false;
   }
   private look({ tunnel }: Ride): (x: number, y: number, z: number) => THREE.Vector3 {
     return (x, y, z) => new THREE.Vector3(x, y, tunnel.endZ + z);

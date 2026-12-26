@@ -110,14 +110,14 @@ export const TOYS: readonly Toy[] = [
     secret: { faces: [0, 0, -1], says: "On the back somebody has written: 2 pizzas, 10,000 coins." },
     card: {
       title: "A pizza box",
-      story: "Somebody gave ten thousand coins for two pizzas. Nobody had ever bought anything with them before. He was very happy with the pizza.",
+      story: "Somebody gave ten thousand coins for two pizzas. It's the first thing we know of that anybody bought with them. He was very happy with the pizza.",
       really: "In May 2010 a man in Florida offered 10,000 bitcoins to whoever would order him two pizzas. Somebody did, four days later. It's the first thing we know of that anybody bought with them.",
     },
     share: [
       "I found a pizza box from 2010. There's one slice left.",
       "Two pizzas, ten thousand of something nobody wanted. It was a good dinner.",
       "One slice left. It's from 2010. Would you?",
-      "I found the first thing that anybody ever bought with it. Two pizzas.",
+      "I found the first thing we know of that anybody bought with it. Two pizzas.",
     ],
     nod: {
       kind: "nobody",

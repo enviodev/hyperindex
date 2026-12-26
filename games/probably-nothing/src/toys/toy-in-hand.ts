@@ -186,7 +186,7 @@ export class ToyInHand {
       else if (!this.wasTurnedByKey) turning.quarter(aside, -upwards);
     }
     this.wasTurnedByKey = Boolean(aside || upwards);
-    if (input.justPressed("fast")) this.tap();
+    if (input.justPressed("go")) this.tap();
     if (input.justPressed("skip")) void this.showCard();
     if (input.justPressed("pause")) this.putAway();
     if (input.justPressed("press") && !this.tags.isUnderPointer) this.drag = { at, seconds: 0, across: 0, isOnIt: this.isOnIt(at) };

@@ -1,9 +1,11 @@
 import "./desktop.css";
-import { isStill, keepSettings, setStill, settingsHere } from "../settings.ts";
+import { smoothstep } from "../engine/math.ts";
+import { isStill, keepSettings, setStill, type Settings, settingsHere } from "../settings.ts";
+import { drawCasing, drawPowerMark, glassIn, glassOfSet, lampSpot, type Opening, powerSpot } from "./casing.ts";
 import { countOf, DESKTOP, SETTINGS, SLOW, type Step, STEP_WORDS, STEPS } from "../story/desktop-words.ts";
 import { type Corners, transformOnto } from "./corners.ts";
 import { type Drawing, grain, Hand, INK } from "./hand.ts";
-import { type Layout, layoutOf, makerSpot, seatOf, type Spot } from "./layout.ts";
+import { cornerAt, type Layout, layoutOf, makerSpot, seatOf, type Spot, tapeOf } from "./layout.ts";
 import { sheetOf } from "./page-sheet.ts";
 import { type Page, settingsPage, settingsSize, startAgainPage } from "./pages.ts";
 import { CARGO, dotsPerPixel, lettersOf, type OnShow, paint } from "./picture.ts";
@@ -18,6 +20,18 @@ const READABLE = 900;
 const SETTLES = 160;
 const FADES = 600;
 const WAITS_FOR_LETTERS = 2000;
+/** Pixels. */
+const FINGER = 44;
+/** Milliseconds from the power button to the desktop: when each block of its name lands, how long it takes to fall, when it all gives way, and for how long. */
+const STARTS = { lands: [260, 390, 520, 650, 780], falls: 240, gives: 1080, fades: 220 } as const;
+/** The same in seconds, for whoever plays a note to each. */
+export const BLOCKS_LAND = STARTS.lands.map((at) => at / 1000);
+export const IS_ON_AFTER = (STARTS.gives + STARTS.fades) / 1000;
+/** The frame takes the shape that it has in the room, and then it is that one. */
+const TAKES_SHAPE = 650;
+const FRAME_FADES = 180;
+/** Keys that are no answer, or go somewhere else. Escape doesn't let a browser make sounds. */
+const NOT_ANY_KEY = ["Escape", "Tab", "Shift", "Control", "Alt", "Meta", "CapsLock"];
 
 const wait = (milliseconds: number) => new Promise<void>((done) => setTimeout(done, milliseconds));
 
@@ -43,18 +57,30 @@ interface Block {
 }
 
 /**
- * The first screen: a toy computer that runs Envio OS. It is one drawing with real buttons laid over it. The same
- * drawing goes onto the glass of the television in the room, and the view goes back out of it.
+ * The first screen: the toy television of the room, which runs Envio OS once somebody has turned it on. What is on its glass
+ * is one drawing with real buttons laid over it. The same drawing goes onto the glass in the room, and the view goes back out of it.
  */
 export class Desktop {
   readonly element = element("main", { className: "desktop" });
-  /** Runs inside the press itself, because only there may sound be switched on. */
+  /** `onPower` and `onStart` run inside the press itself, because only there may sound be switched on. */
+  onPower: () => void = () => {};
+  onPowerOff: () => void = () => {};
   onStart: () => void = () => {};
+  /** Something else has been chosen about how it sounds or looks. */
+  onChosen: (chosen: Settings) => void = () => {};
   onLanding: (index: number) => void = () => {};
   /** They have asked for all the rides from the beginning. */
   isFromTheStart = false;
   private readonly game = document.querySelector<HTMLElement>("#game")!;
   private readonly onShow: OnShow;
+  /** Everything in it is placed in its own pixels. */
+  private readonly glass = element("div", { className: "glass" });
+  private readonly casing = element("canvas", { className: "casing" });
+  private readonly power = named(element("button", { type: "button", className: "power" }), DESKTOP.turnOn);
+  private readonly lamp = element("span", { className: "lamp" });
+  /** Lies over the picture for as long as it is off, and lets a little of it through. */
+  private readonly dark = element("canvas", { className: "dark" });
+  private isOn = false;
   private readonly picture = element("canvas");
   private readonly sink = element("span", { className: "sink" });
   private readonly start = element("button", { type: "button", className: "start" }, element("span", { className: "breath" }, this.sink));
@@ -62,7 +88,9 @@ export class Desktop {
   private readonly about = element("p", { className: "unseen" });
   private readonly again = element("button", { type: "button", textContent: DESKTOP.fromTheStart, className: "drawn", onclick: () => this.show("startAgain") });
   private readonly settings = element("button", { type: "button", textContent: DESKTOP.settings, className: "drawn", onclick: () => this.show("settings") });
+  private readonly sound = element("button", { type: "button", className: "drawn", onclick: () => this.choose({ isSilent: !this.chosen.isSilent }) });
   private readonly maker = named(element("a", { href: "https://envio.dev", target: "_blank", rel: "noopener" }), DESKTOP.maker);
+  private opening!: Opening;
   private layout!: Layout;
   private blocks: Block[] = [];
   private arrived = 0;
@@ -76,13 +104,24 @@ export class Desktop {
   private slowly: string | null = null;
   private last: HTMLCanvasElement | null = null;
 
-  constructor(onShow: OnShow) {
-    this.onShow = onShow;
+  constructor(onShow: Omit<OnShow, "isSilent">) {
+    this.onShow = { ...onShow, isSilent: this.chosen.isSilent };
+    this.power.onclick = (event) => {
+      event.stopPropagation();
+      if (this.isOn) this.turnOff();
+      else this.turnOn();
+    };
     this.status.setAttribute("role", "status");
     this.start.onclick = () => this.press();
-    this.element.append(this.picture, element("h1", { className: "unseen", textContent: DESKTOP.title.join(" ") }), this.about, this.start, this.again, this.status, this.maker, this.settings);
-    this.element.addEventListener("keydown", ({ key }) => {
-      if (key === "Escape") this.page?.sheet.querySelector<HTMLButtonElement>("button:last-of-type")!.click();
+    this.glass.append(this.picture, element("h1", { className: "unseen", textContent: DESKTOP.title.join(" ") }), this.about, this.start, this.again, this.status, this.maker, this.sound, this.settings, this.dark);
+    this.element.append(this.glass, this.casing, this.lamp, this.power);
+    this.element.classList.add("is-off");
+    // Anywhere will do.
+    this.element.onclick = () => this.turnOn();
+    this.element.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") this.page?.sheet.querySelector<HTMLButtonElement>("button:last-of-type")!.click();
+      // The key that turned it on may still be down.
+      if (event.repeat && event.key === "Enter") event.preventDefault();
     });
   }
   async open(): Promise<void> {
@@ -93,11 +132,121 @@ export class Desktop {
     // Lettering is drawn. If it can't be had, or not soon, other lettering does.
     await Promise.race([document.fonts.load(`20px "Patrick Hand"`), wait(WAITS_FOR_LETTERS)]).catch(() => {});
     this.arrange();
+    this.reachable();
     addEventListener("resize", this.arrange);
+    addEventListener("keydown", this.anyKey);
   }
   focus(): void {
-    this.start.focus({ preventScroll: true });
+    (this.isOn ? this.start : this.power).focus({ preventScroll: true });
   }
+
+  // ---- On and off ----
+
+  private readonly anyKey = (event: KeyboardEvent): void => {
+    if (this.isOn || this.element.inert || event.ctrlKey || event.metaKey || event.altKey || NOT_ANY_KEY.includes(event.key)) return;
+    // Or it would go on to press what comes up.
+    event.preventDefault();
+    this.turnOn();
+  };
+  /** Only what can be used now can be reached with a key, or is read out. */
+  private reachable(): void {
+    for (const other of this.glass.children) if (other !== this.page?.sheet) (other as HTMLElement).inert = !this.isOn || this.page !== null;
+    this.power.disabled = this.start.disabled;
+    named(this.power, this.isOn ? DESKTOP.turnOff : DESKTOP.turnOn);
+  }
+  /** `isAtOnce` leaves out the start of the system, for somebody who has a card in front of it. */
+  turnOn({ isAtOnce = false } = {}): void {
+    if (this.isOn) return;
+    this.isOn = true;
+    const hadFocus = document.activeElement === this.power || document.activeElement === document.body;
+    if (!isAtOnce) this.onPower();
+    this.element.classList.replace("is-off", "is-on");
+    const isUp = () => {
+      this.reachable();
+      if (hadFocus && !isAtOnce) this.focus();
+    };
+    this.dark.remove();
+    if (isAtOnce || isStill()) return isUp();
+    this.power.disabled = true;
+    const boot = this.bootOf(this.layout);
+    this.glass.append(boot);
+    setTimeout(() => {
+      boot.animate({ opacity: [1, 0] }, { duration: STARTS.fades, fill: "forwards" });
+      setTimeout(() => {
+        boot.remove();
+        isUp();
+      }, STARTS.fades);
+    }, STARTS.gives);
+  }
+  private turnOff(): void {
+    this.isOn = false;
+    this.onPowerOff();
+    this.putAway();
+    this.element.classList.replace("is-on", "is-off");
+    this.drawDark();
+    this.glass.append(this.dark);
+    this.reachable();
+  }
+  /** The name of the system falls into place, block by block. */
+  private bootOf({ width, height }: Layout): HTMLElement {
+    const size = Math.min(110, width / 7.4, height / 4);
+    const [left, top] = [(width - size * 5.2) / 2, (height - size) / 2];
+    const blocks = CARGO.map(([letter, color], i) => {
+      const block = sprite(size, letterBlock(letter, color), i + 9);
+      Object.assign(block.style, { left: `${left + i * size * 1.05}px`, top: `${top}px` });
+      const delay = STARTS.lands[i]! - STARTS.falls;
+      block.animate([
+        { transform: `translateY(${-top - size * 1.2}px) rotate(${i % 2 ? 9 : -9}deg)`, easing: "ease-in" },
+        { transform: "translateY(0) rotate(0)", offset: 0.75, easing: "ease-out" },
+        { transform: `translateY(${-size * 0.09}px)`, offset: 0.88, easing: "ease-in" },
+        { transform: "translateY(0)" },
+      ], { duration: STARTS.falls * 1.35, delay, fill: "both" });
+      return block;
+    });
+    return element("div", { className: "boot" }, ...blocks);
+  }
+  private drawDark(): void {
+    const { layout: { width, height, isTall }, opening } = this;
+    const dots = dotsPerPixel();
+    Object.assign(this.dark, { width: Math.round(width * dots), height: Math.round(height * dots) });
+    Object.assign(this.dark.style, { width: `${width}px`, height: `${height}px` });
+    const context = this.dark.getContext("2d")!;
+    context.scale(dots, dots);
+    context.fillStyle = "#070a14e6";
+    context.fillRect(0, 0, width, height);
+    const glow = context.createRadialGradient(width / 2, height * 0.5, 0, width / 2, height * 0.5, Math.min(width, height) * 0.5);
+    glow.addColorStop(0, "#f2c23024");
+    glow.addColorStop(1, "#f2c23000");
+    context.fillStyle = glow;
+    context.fillRect(0, 0, width, height);
+    const hand = new Hand(context, 12);
+    // Nothing may shine through where there is something to read.
+    const hides = (y: number, across: number, down: number) => {
+      context.save();
+      context.translate(width / 2, y);
+      context.scale(across, down);
+      const shade = context.createRadialGradient(0, 0, 0.55, 0, 0, 1);
+      shade.addColorStop(0, "#0b0f1a");
+      shade.addColorStop(1, "#0b0f1a00");
+      context.fillStyle = shade;
+      context.fillRect(-1, -1, 2, 2);
+      context.restore();
+    };
+    const letters = Math.min(44, Math.max(24, height * 0.062), (width - 40) / 8.4);
+    const middle = height * (isTall ? 0.46 : 0.5);
+    hides(middle + letters, Math.min(width * 0.62, letters * 7), Math.min(width, height) * 0.24 + letters);
+    hides(height, letters * 3, letters * 3);
+    drawPowerMark(context, width / 2, middle, Math.min(width, height) * 0.085, "#ffd08a");
+    const line = middle + Math.min(width, height) * 0.15 + letters;
+    hand.words(DESKTOP.pressToTurnOn, width / 2, line, letters, "#ffe3b0", { bold: 0.02 });
+    // Down to the button on the frame, which is where one looks for it.
+    const [from, to] = [line + letters * 0.6, height - Math.max(8, opening.radius * 0.14)];
+    const tip = letters * 0.42;
+    hand.line([[width / 2 + 3, Math.max(from, to - letters * 2.6)], [width / 2 - 4, (Math.max(from, to - letters * 2.6) + to) / 2], [width / 2, to]], "#ffd08a", 4).line([[width / 2 - tip, to - tip], [width / 2, to], [width / 2 + tip, to - tip]], "#ffd08a", 4);
+  }
+
+  // ---- What it shows ----
+
   /** Something else is said and drawn from now on, unless somebody is already on their way. */
   change(onShow: Partial<OnShow>): void {
     if (this.start.disabled) return;
@@ -111,7 +260,18 @@ export class Desktop {
     if (this.layout && (innerWidth === 0 || innerHeight === 0)) return;
     const { onShow } = this;
     const letters = lettersOf(onShow);
-    const layout = (this.layout = layoutOf(innerWidth, innerHeight, { hasObject: onShow.entrance !== null, isBack: onShow.isBack }));
+    const opening = (this.opening = glassIn({ width: innerWidth, height: innerHeight }));
+    const layout = (this.layout = layoutOf(opening.width, opening.height, { hasObject: onShow.entrance !== null, isBack: onShow.isBack, corner: opening.radius }));
+    put(this.glass, opening).style.clipPath = `inset(0 round ${opening.radius}px)`;
+    drawCasing(this.casing, { width: innerWidth, height: innerHeight }, opening);
+    const { y, height, ...along } = powerSpot(opening);
+    // What is drawn of it can be lower than a finger, and has little room below.
+    const [reaches, middle] = [Math.max(height, FINGER), y + height / 2];
+    const top = Math.min(middle - reaches / 2, innerHeight - reaches);
+    put(this.power, { ...along, y: top, height: reaches }).style.setProperty("--drawn", `${y - top}px 0 ${top + reaches - y - height}px`);
+    put(this.lamp, lampSpot(opening));
+    if (!this.isOn) this.drawDark();
+    this.element.classList.toggle("is-low", layout.isLow);
     if (this.page) this.show(this.page.which);
     paint(this.picture, layout, onShow, false);
     if (this.last) paint(this.last, layout, onShow, true);
@@ -120,6 +280,7 @@ export class Desktop {
     put(this.start, layout.start);
     Object.assign(this.status.style, { top: `${layout.status}px`, fontSize: `${layout.small}px` });
     put(this.settings, layout.settings);
+    named(put(this.sound, layout.sound), onShow.isSilent ? DESKTOP.soundIsOff : DESKTOP.soundIsOn);
     this.again.hidden = layout.again === null || this.start.disabled;
     if (layout.again) put(this.again, layout.again);
     put(this.maker, makerSpot(layout));
@@ -142,7 +303,9 @@ export class Desktop {
   /** As if the button had been pressed: a card may lie on it, with a button of its own. */
   press(): void {
     if (this.start.disabled) return;
-    this.start.disabled = this.settings.disabled = true;
+    this.turnOn({ isAtOnce: true });
+    this.start.disabled = this.settings.disabled = this.sound.disabled = true;
+    this.reachable();
     this.again.hidden = true;
     this.putAway();
     this.onStart();
@@ -195,25 +358,47 @@ export class Desktop {
     if (duration > 0) setTimeout(() => this.onLanding(index), duration);
     return wait(duration > 0 ? APART : 0);
   }
-  /** Everything is in, and only the last picture is left, exactly where the desktop was. */
-  async settle(): Promise<void> {
+  /** Everything is in, and only the last picture is left, exactly where the desktop was. `isBeforeSet`: the television itself stands behind it now, and takes over the frame. */
+  async settle({ isBeforeSet = false } = {}): Promise<void> {
     await this.flights;
     this.stopTalking();
     if (!isStill()) await wait(FLIGHT);
     const { lastPicture } = this;
-    this.element.append(lastPicture);
+    this.glass.append(lastPicture);
     this.status.replaceChildren(DESKTOP.ready);
     this.status.className = "unseen";
     await lastPicture.animate({ opacity: [0, 1] }, isStill() ? 0 : SETTLES).finished;
     removeEventListener("resize", this.arrange);
+    for (const other of [this.start, this.again, this.maker, this.sound, this.settings]) other.remove();
+    removeEventListener("keydown", this.anyKey);
+    if (isBeforeSet) await this.takeShape();
     this.game.inert = false;
-    for (const other of [this.picture, this.start, this.again, this.maker, this.settings]) other.remove();
+    this.picture.remove();
+  }
+  /** The glass was as wide as the window. What is on it stays where it is, and the sides of the frame go to where the television has them. */
+  private async takeShape(): Promise<void> {
+    this.element.classList.add("is-hanging");
+    const { opening, glass, casing } = this;
+    const goal = glassOfSet(opening);
+    const began = performance.now();
+    for (let share = 0; share < 1; ) {
+      share = Math.min(1, ((await new Promise<number>((done) => requestAnimationFrame(done))) - began) / TAKES_SHAPE);
+      const way = smoothstep(0, 1, share);
+      const between = (from: number, to: number) => from + (to - from) * way;
+      const now = { ...opening, x: between(opening.x, goal.x), width: between(opening.width, goal.width), radius: between(opening.radius, goal.radius) };
+      glass.style.clipPath = `inset(0 ${now.x - opening.x}px round ${now.radius}px)`;
+      drawCasing(casing, { width: innerWidth, height: innerHeight }, now);
+    }
+    await Promise.all([casing, this.lamp].map((part) => part.animate({ opacity: [1, 0] }, { duration: FRAME_FADES, fill: "forwards" }).finished));
+    casing.remove();
+    this.lamp.remove();
+    this.element.append(this.lastPicture);
+    glass.remove();
   }
   /** Hangs the last picture in the room, with its corners there, in the pixels of the window. */
   hangOn(corners: Corners, opacity: number): void {
-    const { lastPicture, layout: { picture } } = this;
-    this.element.classList.add("is-hanging");
-    Object.assign(lastPicture.style, { left: "0", top: "0", transform: transformOnto(picture.width, picture.height, corners), opacity: String(opacity) });
+    const { lastPicture, layout: { tube } } = this;
+    Object.assign(lastPicture.style, { left: "0", top: "0", transform: transformOnto(tube.width, tube.height, corners), opacity: String(opacity) });
   }
   async fade(): Promise<void> {
     this.element.classList.add("is-hanging");
@@ -229,15 +414,21 @@ export class Desktop {
     this.stopTalking();
     this.arrived = 0;
     this.flights = Promise.resolve();
-    this.start.disabled = this.settings.disabled = false;
+    this.start.disabled = this.settings.disabled = this.sound.disabled = false;
+    this.reachable();
     this.arrange();
     this.status.textContent = DESKTOP.failed;
     this.focus();
   }
-  /** There is no way in, and why. */
+  /** There is no way in, and why. It stands where the button was. */
   giveUp(reason: string): void {
     this.stopTalking();
+    this.arrived = 0;
+    this.settings.disabled = this.sound.disabled = false;
+    this.arrange();
+    this.start.hidden = true;
     this.status.textContent = reason;
+    this.status.style.top = `${this.layout.start.y + this.layout.block / 2 - this.layout.small}px`;
   }
   private stopTalking(): void {
     for (const timer of [...this.patience, this.saying]) clearTimeout(timer);
@@ -246,39 +437,43 @@ export class Desktop {
 
   // ---- The pages ----
 
+  private choose(change: Partial<Settings>): void {
+    Object.assign(this.chosen, change);
+    keepSettings(change);
+    setStill(this.chosen.isStill);
+    this.onShow.isSilent = this.chosen.isSilent;
+    this.arrange();
+    this.onChosen(this.chosen);
+  }
   private show(which: PageName): void {
     const pressed = this.page ? [...this.page.sheet.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement) : -1;
     const scrolled = this.page?.sheet.scrollTop ?? 0;
     this.putAway();
-    const size = (which === "settings" ? settingsSize : (whole: { width: number; height: number }) => whole)({ width: innerWidth, height: innerHeight });
+    const size = (which === "settings" ? settingsSize : (whole: { width: number; height: number }) => whole)({ width: this.layout.width, height: this.layout.height });
     const goBack = () => {
       this.putAway();
       (which === "settings" ? this.settings : this.again).focus({ preventScroll: true });
     };
     const page: Page =
       which === "settings"
-        ? settingsPage(size, this.chosen, (change) => {
-            Object.assign(this.chosen, change);
-            keepSettings(change);
-            setStill(this.chosen.isStill);
-            this.show(which);
-          }, [{ text: SETTINGS.back, press: goBack }])
+        ? settingsPage(size, this.chosen, (change) => this.choose(change), [{ text: SETTINGS.back, press: goBack }])
         : startAgainPage(size, () => {
             this.putAway();
             this.isFromTheStart = true;
             this.press();
           }, goBack);
-    const { sheet, buttons } = sheetOf(page, size);
-    for (const other of this.element.children) (other as HTMLElement).inert = true;
-    this.element.append(sheet);
+    const { radius } = this.opening;
+    const { sheet, buttons } = sheetOf(page, size, Math.max(14, cornerAt(radius, tapeOf(size.height) * 0.3) + 6));
+    this.glass.append(sheet);
     this.page = { which, sheet };
+    this.reachable();
     sheet.scrollTop = scrolled;
     (buttons[pressed] ?? buttons.at(-1)!).focus({ preventScroll: true });
   }
   private putAway(): void {
     this.page?.sheet.remove();
     this.page = null;
-    for (const other of this.element.children) (other as HTMLElement).inert = false;
+    this.reachable();
   }
 }
 type PageName = "settings" | "startAgain";

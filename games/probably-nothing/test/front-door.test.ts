@@ -7,7 +7,8 @@ import { build } from "vite";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { OutOfGlass, viewAt } from "../src/cabin/out-of-glass.ts";
 import { LINKS, type LinkId } from "../src/cards/words.ts";
-import { layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
+import { glassIn, glassOfSet, type Opening } from "../src/desktop/casing.ts";
+import { cornerAt, layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
 import { type Page, settingsPage, settingsSize, startAgainPage } from "../src/desktop/pages.ts";
 import { type Settings, USUAL } from "../src/settings.ts";
 import { countOf, DESKTOP, ENTRANCES, SETTINGS, SLOW, START_AGAIN, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
@@ -16,6 +17,7 @@ import { linkToToday } from "../src/together/todays-link.ts";
 import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
 import { PAGES, pageHead } from "../src/together/page-head.ts";
 import type { Screen } from "../src/world/screen.ts";
+import { OPENING, TUBE } from "../src/world/television-size.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "front-door-"));
 afterAll(() => rmSync(folder, { recursive: true }));
@@ -85,20 +87,28 @@ describe("the desktop", () => {
     expect(told).toEqual([null, null, null, null, "Welcome back. It's all where you left it.", "Welcome back. 2 rides, 1 card, 1 box.", "Welcome back. 1 ride."]);
   });
 
-  it("has a big button in a window of any shape, with nothing in its way", () => {
+  it("has a big button in a window of any shape, with nothing in its way and nothing cut off by the round corners", () => {
     const touch = (a: Spot, b: Spot) => a.x < b.x + b.width - 0.01 && b.x < a.x + a.width - 0.01 && a.y < b.y + b.height && b.y < a.y + a.height;
-    const bad = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640]].flatMap(([width, height]) =>
+    /** Inside of the glass, and clear of its round corners. */
+    const isOnGlass = ({ x, y, width, height }: Spot, { width: wide, height: tall, radius }: Opening) => {
+      const inset = Math.max(cornerAt(radius, Math.max(0, y)), cornerAt(radius, Math.max(0, tall - y - height)));
+      return x >= inset && y >= 0 && x + width <= wide - inset && y + height <= tall;
+    };
+    const bad = [[360, 640], [390, 844], [640, 360], [844, 390], [768, 1024], [800, 500], [1000, 1000], [1280, 720], [1920, 1080], [2560, 1440]].flatMap(([width, height]) =>
       [{ hasObject: true }, { isBack: true }, {}].flatMap((kind) => {
-        const layout = layoutOf(width!, height!, kind);
-        const { start, again, object, tape, train } = layout;
-        const others = [...(again ? [again] : []), makerSpot(layout), { x: 0, y: 0, width: width!, height: tape }, { x: 0, y: train.y, width: width!, height: height! - train.y }, ...(object ? [{ ...object, width: object.size, height: object.size }] : [])];
-        const faults = {
-          small: start.height < 64,
-          outside: start.x < 0 || start.x + start.width > width!,
-          covered: others.some((other) => touch(start, other)),
-          againIsCovered: again !== null && (again.height < 44 || others.some((other) => other !== again && touch(again, other))),
+        const glass = glassIn({ width: width!, height: height! });
+        const layout = layoutOf(glass.width, glass.height, { ...kind, corner: glass.radius });
+        const { start, again, object, tape, train, sound, settings, small, status, isLow } = layout;
+        const things: Record<string, Spot> = {
+          start, tape, sound, settings, maker: makerSpot(layout), ...(again && { again }), ...(object && { object: { ...object, width: object.size, height: object.size } }),
+          says: { x: glass.width * 0.15, y: status, width: glass.width * 0.7, height: small * (isLow ? 1.2 : 2.4) }, train: { ...train, width: layout.pitch * 6.2, height: layout.pitch },
         };
-        return Object.entries(faults).filter(([, isSo]) => isSo).map(([fault]) => `${width}x${height}${JSON.stringify(kind)}: ${fault}`);
+        const named = Object.entries(things);
+        return [
+          ...(start.height < 64 ? ["the button is small"] : []),
+          ...named.filter(([, spot]) => !isOnGlass(spot, glass)).map(([name]) => `${name} is cut off`),
+          ...named.flatMap(([name, spot], i) => named.slice(i + 1).filter(([other, there]) => touch(spot, there) && !(name === "tape" && (other === "sound" || other === "settings"))).map(([other]) => `${name} lies on ${other}`)),
+        ].map((fault) => `${width}x${height}${JSON.stringify(kind)}: ${fault}`);
       }));
     expect(bad).toEqual([]);
   });
@@ -123,27 +133,32 @@ describe("the desktop", () => {
     expect({ shapes, glass: settingsSize(glass), settings, on }).toEqual({
       shapes: [],
       glass,
-      settings: { music: 0, effects: 0.8, voices: 1, quality: "high", isStill: true, hasSoftBackground: false, cueCard: false },
+      settings: { music: 0, effects: 0.8, voices: 1, isSilent: false, quality: "high", isStill: true, hasSoftBackground: false, cueCard: false },
       on: ["Music: off", "Picture: Best", "Less movement: Yes", "Blur far things: No", "Subtitles: No"],
     });
   });
 
   it("is on the glass just where it was on the page, for a window of any shape", () => {
-    const size = { width: 0.4454, height: 0.3349 };
+    const size = { width: TUBE.width * 2, height: TUBE.height * 2 };
     const glass = { center: new THREE.Vector3(-0.08, 1.11, -0.977), turn: new THREE.Quaternion(), size };
     const rest = { position: new THREE.Vector3(0, 1.5, 0.95), quaternion: new THREE.Quaternion(), fov: 70 };
-    const off = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640], [1000, 1000]].map(([width, height]) => {
-      const { picture } = layoutOf(width!, height!);
-      const { position, quaternion, fov } = viewAt(0, glass, width! / height!, rest);
+    const off = [[1280, 720], [800, 500], [844, 390], [390, 844], [360, 640], [1000, 1000]].flatMap(([width, height]) => {
+      const seen = glassOfSet(glassIn({ width: width!, height: height! }));
+      const { position, quaternion, fov } = viewAt(0, glass, rest);
       const camera = new THREE.PerspectiveCamera(fov, width! / height!, 0.03, 10);
       camera.position.copy(position);
       camera.quaternion.copy(quaternion);
       camera.updateMatrixWorld();
-      const corner = glass.center.clone().add(new THREE.Vector3(size.width / 2, size.height / 2, 0)).project(camera);
-      return Math.max(Math.abs((corner.x * width!) / picture.width - 1), Math.abs((corner.y * height!) / picture.height - 1));
+      // From the middle of the glass to the top right corner of what the frame leaves free of it.
+      const at = (x: number, y: number) => {
+        const { x: across, y: up } = glass.center.clone().add(new THREE.Vector3(x, y, 0)).project(camera);
+        return [((across + 1) / 2) * width!, ((1 - up) / 2) * height!] as const;
+      };
+      const scale = size.height / TUBE.height;
+      const there = [at((-OPENING.width / 2) * scale, (OPENING.height / 2) * scale), at((OPENING.width / 2) * scale, (-OPENING.height / 2) * scale)].flat();
+      return there.map((pixel, i) => Math.abs(pixel - [seen.x, seen.y, seen.x + seen.width, seen.y + seen.height][i]!));
     });
-    // The glass is not quite 4 to 3.
-    expect(off.filter((share) => share > 0.004)).toEqual([]);
+    expect(off.filter((pixels) => pixels > 0.5)).toEqual([]);
   });
 
   it("goes out of the glass in time, and a machine that stops to think doesn't lose the way", () => {

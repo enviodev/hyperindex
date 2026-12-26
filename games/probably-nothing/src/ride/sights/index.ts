@@ -15,10 +15,12 @@ import { peg } from "./in-peg.ts";
 import { weekend } from "./in-weekend.ts";
 import type { SightList } from "./list.ts";
 import { shapesOf } from "./outfits.ts";
-import type { Sight, SightHost } from "./sight.ts";
+import type { Sight, SightHost, Spot } from "./sight.ts";
 
 const SIGHTS: Partial<Record<string, SightList>> = { genesis, dao, kitties, defi, jpegs, peg, merge, halt, weekend, letters, head, locks, morning };
 
+/** Where the scenes of a ride are, in the order of their halls. */
+export const sightSpots = (look: string): readonly Spot[] => SIGHTS[look]?.sights ?? [];
 export const sightHalls = (look: string): number[] => (SIGHTS[look]?.sights ?? []).flatMap(({ hall, halls = 1 }) => Array.from({ length: halls }, (_, i) => hall + i));
 /** On which sides of each hall. */
 export function sightSides(look: string): Map<number, (-1 | 1)[]> {

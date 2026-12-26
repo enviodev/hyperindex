@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { approach, clamp } from "../engine/math.ts";
 import type { Screen } from "./screen.ts";
 import { line } from "./line.ts";
-import { TUBE, Wagon } from "./wagon.ts";
+import { TUBE } from "./television-size.ts";
+import { Wagon } from "./wagon.ts";
 
 export { TUBE };
 
@@ -24,6 +25,8 @@ export class Cart {
   readonly lampInWorld = new THREE.Vector3();
   readonly beamInWorld = new THREE.Vector3(0, 0, -1);
   readonly eye = new THREE.Vector3(0, 1.72, 0.55);
+  /** From the driver's eyes through the pointer, in the world. */
+  readonly pointing = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 0, -1));
   private readonly target = new THREE.Vector3(0, 1.4, -12);
   private readonly shaft: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly tubeLight = new THREE.PointLight("#ffb055", 0.16, 1.6, 2);
@@ -31,6 +34,8 @@ export class Cart {
   /** 0 to 1: how strong the lamp burns. */
   power = 1;
   private shownPower = 0;
+  /** How far it is turned down, a share. */
+  private turnedDown = 1;
   /** Radians the wagon leans over when a wheel is missing: down at the front, and to the left. */
   readonly tip = { forward: 0, left: 0 };
 
@@ -89,14 +94,13 @@ export class Cart {
     this.body.rotation.z += this.tip.left;
     this.group.updateMatrixWorld(true);
 
-    this.target.lerp(aimAt, 1 - Math.exp(-14 * dt));
-    this.light.target.position.copy(this.target);
+    this.light.target.position.copy(this.target.copy(aimAt));
     this.pointLamp();
 
     this.shownPower = approach(this.shownPower, this.power, 6, dt);
-    // Turned down for things close by, the way a hand would do it.
-    const near = clamp((this.lampInWorld.distanceTo(line.toWorld(this.target)) / 11) ** 1.6, 0.06, 1.35);
-    this.light.intensity = LAMP_BRIGHTNESS * this.shownPower * near;
+    // Turned down for things close by, the way a hand would do it: not at every edge that the pointer crosses.
+    this.turnedDown = approach(this.turnedDown, clamp((this.lampInWorld.distanceTo(line.toWorld(this.target)) / 11) ** 1.6, 0.06, 1.35), 5, dt);
+    this.light.intensity = LAMP_BRIGHTNESS * this.shownPower * this.turnedDown;
     this.shaft.material.uniforms["uPower"]!.value = this.shownPower;
     this.shaft.material.uniforms["uTime"]!.value = this.time;
     this.wagon.lensColor = LAMP_COLOR.clone().multiplyScalar(6 * this.shownPower);
@@ -118,11 +122,12 @@ export class Cart {
     this.shaft.lookAt(at);
   }
 
-  /** How squarely the lamp falls on a point of line space: 1 in the middle of the beam, 0 outside it. */
+  /** How squarely the lamp falls on a point of line space: 1 in the middle of its light, which is where the pointer is, and 0 outside. */
   lights(point: THREE.Vector3): number {
-    const to = line.toWorld(point).sub(this.lampInWorld);
+    const { origin, direction } = this.pointing;
+    const to = line.toWorld(point).sub(origin);
     const distance = to.length();
-    const angle = to.divideScalar(distance).angleTo(this.beamInWorld);
+    const angle = to.divideScalar(distance).angleTo(direction);
     return clamp(1 - angle / (HALF_ANGLE * 0.62 + 0.12 / distance), 0, 1);
   }
 

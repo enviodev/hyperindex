@@ -3,7 +3,7 @@ import { CARDS } from "../src/collapse/cards.ts";
 import { deedsOf } from "../src/collapse/deeds.ts";
 import { scoreOf } from "../src/collapse/score.ts";
 import { placesOf } from "../src/collapse/wax.ts";
-import { RIDES } from "../src/together/lamp-list.ts";
+import { RIDES } from "../src/together/rides.ts";
 
 const all = CARDS.map(({ id }) => id);
 

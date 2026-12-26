@@ -7,7 +7,7 @@ import type { Ride } from "./ride.ts";
 /** The hall of a chapter with the mirror in it. */
 export const mirrorHall = (look: string): number | null => (look === MASK_STOP.ride ? MASK_STOP.hall : null);
 /** How far into its hall: whatever else lies in there is passed before. */
-const INTO = 0.78;
+export const MIRROR_INTO = 0.78;
 const IN_SIGHT = 45;
 
 /** The board with the masks, across the line. The wagon stands before it until somebody is somebody, and it swings out of the way. */
@@ -24,7 +24,7 @@ export class DressingUp {
   }
   private constructor(ride: Ride, stop: MaskStop, hall: number) {
     [this.ride, this.stop] = [ride, stop];
-    stop.group.position.z = -(hall + INTO) * HALL_LENGTH;
+    stop.group.position.z = -(hall + MIRROR_INTO) * HALL_LENGTH;
     ride.scene.add(stop.group);
     stop.onWear = (id) => {
       const { save } = ride.services;
@@ -52,7 +52,7 @@ export class DressingUp {
   goOn(): void {
     if (this.isBefore) this.stop.putAway();
   }
-  /** While the brake is on. */
+  /** While the settings are open. */
   hide(isHidden: boolean): void {
     if (this.isBefore) this.stop.hide(isHidden);
   }

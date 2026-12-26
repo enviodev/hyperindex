@@ -6,8 +6,9 @@ import { TEMPTED } from "../../story/collapse-lines.ts";
 import { CatBox } from "../machines/cat-box.ts";
 import { RidingCat } from "../machines/riding-cat.ts";
 import { Temptation } from "./temptation.ts";
+import { TEMPTING_INTO } from "./where.ts";
 
-const STANDS = { hall: FORKS.cats.hall, into: 8, side: 1, x: 1.66 } as const;
+const STANDS = { hall: FORKS.cats.hall, into: TEMPTING_INTO.cats, side: 1, x: 1.66 } as const;
 
 /** A box of cats, and a handle that makes it bigger, for everybody. */
 class Cats extends Temptation {

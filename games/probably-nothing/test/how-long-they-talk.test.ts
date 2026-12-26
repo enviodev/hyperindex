@@ -3,10 +3,8 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { CHAPTERS } from "../shared/chapters.ts";
 import type { RecordedRun } from "../shared/recording.ts";
-import { TEMPTED } from "../src/story/collapse-lines.ts";
 import { fill, formatAnswer, voiceKey } from "../src/story/lines.ts";
-import { grownUpWord, PAGES, type PageId } from "../src/story/pages.ts";
-import { BARKS, DOOR, FIRST_CALL, FIRST_SLIP, FORK, type Line, LOOK, MORNING, DARK_ROOM, STORY, WAKE } from "../src/story/script.ts";
+import { BARKS, BIG_COMPUTER, DARK_ROOM, DOOR, FIRST_CALL, type Line, LOOK, MORNING, NO_OLD_LOCKS, READ_YOU, STORY, WAKE } from "../src/story/script.ts";
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8"));
 const recorded = Object.assign({}, ...Object.values(read<Record<string, object>>("audio/voices.json"))) as Record<string, [start: number, length: number]>;
@@ -22,11 +20,7 @@ const ONE_STRETCH = 20;
 const HOME_AND_QUESTION = 30;
 
 const rides = CHAPTERS.map(({ id }) => id).filter((id) => id !== "dyor");
-const comingHome = rides.map((id, i) => {
-  const page = rides[i - 1] as PageId | undefined;
-  const home = [...(page && PAGES[page] ? [grownUpWord(page)] : []), ...(id === "dao" ? FIRST_SLIP : []), ...STORY[id].debrief, ...(id === "kitties" ? [TEMPTED.rubber.offer] : [])];
-  return { id, home, question: STORY[id].briefing };
-});
+const comingHome = rides.map((id) => ({ id, home: STORY[id].debrief, call: STORY[id].call, question: STORY[id].briefing }));
 
 /** What is found out from the right machine, with its number in it: numbers take long to say. */
 const found = CHAPTERS.map(({ id, question }) => {
@@ -36,21 +30,19 @@ const found = CHAPTERS.map(({ id, question }) => {
   return [`${id} right`, STORY[id].right.map((line) => fill(line, formatAnswer(raw, measure?.kind === "sum" ? measure.decimals : 0)))] as const;
 });
 
-/** What comes after `sent` and the ride is told on the last hall, and is counted there. */
-const { room, call, vote, lift, gingerbread, card, letter, sent } = MORNING;
-const morning = { room, call, vote, lift, gingerbread, card, letter, sent };
+const { ride: morningRide, ...morning } = MORNING;
 const darkRoom = { ...DARK_ROOM, nudges: [] };
 const named = (place: string, parts: Record<string, readonly Line[]>) => Object.entries(parts).map(([part, lines]) => [`${place} ${part}`, lines] as const);
 const stretches: (readonly [string, readonly Line[]])[] = [
   ...named("call", { wake: WAKE, ...FIRST_CALL }),
-  ...comingHome.flatMap(({ id, home, question }) => named(id, { home, question })),
+  ...comingHome.flatMap(({ id, home, call, question }) => named(id, { home, call, question })),
   ...found,
   ...CHAPTERS.flatMap(({ id }) => STORY[id].ride.map(({ hall, lines }) => [`${id} hall ${hall}`, lines] as const)),
-  ...named("fork", FORK),
+  ...named("ends of lines", { BIG_COMPUTER, NO_OLD_LOCKS }),
   ...named("door", DOOR),
   ...named("dark room", darkRoom),
   ...named("morning", morning),
-  ...MORNING.ride.map(({ hall, lines }) => [`morning hall ${hall}`, lines] as const),
+  ...morningRide.map(({ hall, lines }) => [`morning hall ${hall}`, lines] as const),
 ];
 
 test("nobody is talked to for long before there is something to do", () => {
@@ -59,14 +51,20 @@ test("nobody is talked to for long before there is something to do", () => {
 });
 
 test("coming home and being asked the next question take half a minute at most", () => {
-  const tooLong = comingHome.flatMap(({ id, home, question }) => {
-    const both = seconds([...home, ...question]);
+  const tooLong = comingHome.flatMap(({ id, home, call, question }) => {
+    const both = seconds([...home, ...call, ...question]);
     return both > HOME_AND_QUESTION ? [`${id}: ${both.toFixed(1)}`] : [];
   });
   expect(tooLong).toEqual([]);
 });
 
-test("what pays off late is said early only once", () => {
-  const said = JSON.stringify({ WAKE, FIRST_CALL, FIRST_SLIP, STORY, FORK, DOOR, LOOK, BARKS, darkRoom, morning, ride: MORNING.ride });
-  expect({ hundredYears: said.match(/hundred years/g)?.length, tuesday: said.match(/Tuesday/g)?.length }).toEqual({ hundredYears: 2, tuesday: 2 });
+/** What a stranger has to be told to follow it, and what only the old story needed them to know. */
+test("the plot can be followed: two speakers, the words are asked for in the first minute, and nothing speaks of what was taken out", () => {
+  const said = JSON.stringify({ WAKE, FIRST_CALL, STORY, DOOR, BIG_COMPUTER, NO_OLD_LOCKS, LOOK, BARKS, DARK_ROOM, READ_YOU, MORNING });
+  expect({
+    speakers: [...new Set([...said.matchAll(/\["([a-z0-9]+)","/g)].map(([, who]) => who))].sort(),
+    asksAtOnce: FIRST_CALL.hello.filter(([, text]) => /secret words/.test(text)).length,
+    old: said.match(/hundred years|2140|Quorum|limiter|granny|\bplates?\b|spike/gi),
+    ends: MORNING.goodbye.at(-1),
+  }).toEqual({ speakers: ["gm9", "helpline"], asksAtOnce: 1, old: null, ends: ["gm9", "So, was it nothing?"] });
 });

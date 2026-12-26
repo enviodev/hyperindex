@@ -1,6 +1,6 @@
 import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
-import { isNoticed, type Noticed } from "./story/quorum-has-read-you.ts";
+import { isNoticed, type Noticed } from "./story/helpline-has-read-you.ts";
 import { SETTING_LOOKS_RIGHT, type Settings, USUAL } from "./settings.ts";
 import { isRide, isRideOfStory, SAVE_KEY as KEY } from "./together/last-time.ts";
 import { GOES } from "./together/todays-question.ts";
@@ -41,7 +41,7 @@ export interface SaveData extends Settings {
   boxes: string[];
   /** The last box that was started, and which of its blocks were tried. */
   box: { day: string; tries: number[] } | null;
-  /** What Quorum reads out in the dark. It is never sent anywhere, and is gone once the player has torn it up. */
+  /** What the Helpline reads out in the dark. It is never sent anywhere, and is gone once the player has torn it up. */
   noticed: Noticed | null;
   /** What lay about and was kept, in that order. */
   toys: string[];

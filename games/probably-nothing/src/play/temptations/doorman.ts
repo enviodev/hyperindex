@@ -4,8 +4,9 @@ import type { Ride } from "../../ride/ride.ts";
 import { TEMPTED } from "../../story/collapse-lines.ts";
 import { DoormanDesk } from "../machines/doorman-desk.ts";
 import { Temptation } from "./temptation.ts";
+import { TEMPTING_INTO } from "./where.ts";
 
-const STANDS = { hall: FORKS.doorman.hall, into: 9, side: 1, x: 1.62 } as const;
+const STANDS = { hall: FORKS.doorman.hall, into: TEMPTING_INTO.doorman, side: 1, x: 1.62 } as const;
 /** A doorman who lets everybody on, and the stamp that he has never used. */
 class Doorman extends Temptation {
   private readonly desk: DoormanDesk;

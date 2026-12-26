@@ -20,7 +20,7 @@ import { entriesOf } from "../src/ride/told-when-seen.ts";
 import { drawOtherDays } from "../src/ride/when.ts";
 import { everyRecording } from "../src/story/lines.ts";
 import { BARKS, type Line, MORNING, type RideLines, STORY } from "../src/story/script.ts";
-import { type RideId, RIDES } from "../src/together/lamp-list.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
 import { HallPlan } from "../src/world/hall-plan.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { STYLES } from "../src/world/looks.ts";
@@ -61,7 +61,7 @@ async function thingsIn(ride: RideId, blocks: readonly LevelBlock[], hall: numbe
   const halls = blocks.map((data, index) => ({ data, index, records: [] }));
   const silent: unknown = new Proxy(() => silent, { get: () => silent });
   const piece = await loadSetPiece(ride);
-  piece.start?.({ scene, isClaimed, hallIndex: hall, z: -hall * HALL_LENGTH, spots: [], hands: silent, services: silent, life: silent, brakes: new Map(), tunnel: { halls, walk() {}, claim() {}, switchOn() {} } } as unknown as Ride);
+  piece.start?.({ scene, isClaimed, hallIndex: hall, z: -hall * HALL_LENGTH, spots: [], hands: silent, services: silent, life: silent, brakes: new Map(), tunnel: { halls, style: STYLES[style], walk() {}, claim() {}, switchOn() {} } } as unknown as Ride);
   const at = new THREE.Vector3();
   const add = () => void things.push({ x: at.x, into: -at.z - hall * HALL_LENGTH });
   scene.traverse((node) => {
@@ -96,9 +96,11 @@ test("whatever is said on the way can be said, and is about something that is th
 
 const MOST = { sentences: 2, words: 12, seconds: 14 };
 const remarks: Line[] = [...RIDES.flatMap(linesOf).flatMap(({ lines }) => lines), ...["approval", "approvalAgain", "deploy", "deployAgain", "firstPayment", "tug"].flatMap((id) => BARKS[id]!)];
+/** What day it is, said before the rest. */
+const DATED = /^(?:\w+ )?(?:\d{4}|Friday|Saturday|Sunday|Monday)\. /;
 test("a remark is two short sentences at most, and never sends anybody's eyes somewhere else", () => {
   const wrong = remarks.flatMap(([, text]) => {
-    const sentences = text.split(/(?<=[.?!])\s+/);
+    const sentences = text.replace(DATED, "").split(/(?<=[.?!])\s+/);
     const isTooLong = sentences.length > MOST.sentences || sentences.some((sentence) => sentence.split(/\s+/).length > MOST.words) || 1 + text.length * 0.055 > MOST.seconds;
     return isTooLong || /\b(over|down|up) there\b/i.test(text) ? [text] : [];
   });

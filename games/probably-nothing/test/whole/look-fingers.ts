@@ -1,10 +1,14 @@
 import type { Seen, WholeGame } from "./driver.ts";
 import { LOOK_LIMITS } from "./look-limits.ts";
-import type { Spot } from "./probe.ts";
+import type { Spot, Thing } from "./probe.ts";
 
 const { finger } = LOOK_LIMITS;
-/** The handles that a passenger may want at any moment. Whoever looks aside on a phone turns away from one of them. */
-const ALWAYS = ["lever", "brake"];
+/** The handles that a passenger wants again and again. */
+const HANDLES = ["go", "stop"];
+
+/** Which handles are out of a finger's reach now. It reaches further than it is wide, so that half of one beside the edge still gets hold of it. */
+export const handlesAway = ({ things, wagon }: Seen, { size }: WholeGame): Thing[] =>
+  !wagon || wagon.isPaused ? [] : things.filter(({ id, x }) => HANDLES.includes(id) && (x < -finger / 2 || x > size.width + finger / 2));
 
 /** Watches whether a finger can hit what it is after. Each fault is told once. */
 export class Fingers {
@@ -13,7 +17,7 @@ export class Fingers {
   constructor(game: WholeGame) {
     this.game = game;
   }
-  look({ things, buttons, wagon, place }: Seen, isAhead: boolean): { words: string; at: Spot }[] {
+  look({ things, buttons }: Seen): { words: string; at: Spot }[] {
     const { hand, size } = this.game;
     if (hand !== "touch") return [];
     const wrong: { words: string; at: Spot }[] = [];
@@ -32,11 +36,6 @@ export class Fingers {
       const near = buttons.slice(i + 1).find((other) => apart(other, button) < finger);
       if (near) note(`${button.text} ${near.text}`, `The buttons "${button.text}" and "${near.text}" are only ${Math.round(apart(near, button))} pixels apart. A finger needs ${finger}.`, button);
       if (button.x < finger / 2 || button.y < finger / 2 || button.x > size.width - finger / 2 || button.y > size.height - finger / 2) note(`edge ${button.text}`, `The button "${button.text}" is at the edge of the picture, and half a finger is beside it.`, button);
-    }
-    if (isAhead && place === "ride" && wagon && !wagon.isBraked) for (const id of ALWAYS) {
-      // The game reaches further than a finger is wide, so that half of one beside the edge still gets hold of it.
-      const handle = things.find((thing) => thing.id === id);
-      if (handle && (handle.x < -finger / 2 || handle.x > size.width + finger / 2)) note(id, `The ${id} is off the picture, at ${handle.x}, ${handle.y}. Somebody wants it at any moment.`, handle);
     }
     return wrong;
   }

@@ -1,7 +1,7 @@
 import { jobsFor } from "../play/jobs/index.ts";
 import type { SaveData } from "../save.ts";
 import { ENVELOPES } from "../story/script.ts";
-import { type RideId, RIDES } from "../together/lamp-list.ts";
+import { type RideId, RIDES } from "../together/rides.ts";
 import type { Deeds } from "./score.ts";
 
 /** Rides with something to do, and those of them in which doing it is what gets the envelope through. */

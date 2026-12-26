@@ -2,8 +2,8 @@ import type * as THREE from "three";
 import { voiceKey } from "../story/lines.ts";
 import type { Line, RideLines } from "../story/script.ts";
 
-/** Where what a line is about is now, for whoever rides: `lookedAt` is straight in front of their eyes, and `past` never comes back. */
-export type Sighting = { is: "ahead" | "past" } | { is: "lookedAt"; at: THREE.Vector3 | null };
+/** Where what a line is about is now, for whoever rides: `lookedAt` is straight in front of their eyes, and at a `stop` the wagon stands before it. */
+export type Sighting = { is: "ahead" | "past" } | { is: "lookedAt" | "stop"; at: THREE.Vector3 | null };
 interface Now {
   /** Somebody speaks, or there is work to do. */
   isBusy: boolean;
@@ -16,15 +16,17 @@ export interface Told {
   write(): void;
 }
 /**
- * Why something is said. `needed` is what the wagon waits for, `where` says where one is as a hall begins, and a
- * `remark` is about a thing: nobody hears one who doesn't look at that.
+ * Why something is said. `needed` is what the wagon waits for, `where` says where one is as a hall begins, and a `scene`
+ * is told once the wagon stands before it. A `remark` is about a thing: nobody hears one who doesn't look at that.
  */
-type Kind = "needed" | "where" | "remark";
+type Kind = "needed" | "where" | "scene" | "remark";
 export interface Entry extends RideLines {
   kind: Kind;
 }
 interface Waiting extends Entry {
   lookedFor: number;
+  /** It has been told since the wagon came to this stop. Whoever goes away and comes back hears it again. */
+  isToldHere: boolean;
 }
 
 /** Seconds that somebody has to look at a thing before a word is said about it. */
@@ -40,16 +42,15 @@ const AGAIN_AFTER = 600;
 export const entriesOf = (lines: readonly RideLines[]): Entry[] =>
   lines.flatMap((entry, i): Entry[] => {
     if (entry.about === undefined) return i === 0 || i === lines.length - 1 ? [{ ...entry, kind: "where" }] : [];
-    return [{ ...entry, kind: entry.about === "lamp" ? "needed" : "remark" }];
+    return [{ ...entry, kind: entry.about === "lamp" ? "needed" : entry.about === "scene" || typeof entry.about === "object" ? "scene" : "remark" }];
   });
 const keyOf = (lines: readonly Line[]): string => voiceKey(...lines[0]!);
 const subjectOf = ({ hall, about }: RideLines): string => JSON.stringify([hall, about]);
 
 /**
  * The one place where it is decided whether anybody speaks on the way, besides a job, an ending and what comes of a
- * temptation. A remark is only made to somebody who looks straight at the thing, once in a ride, and is dropped when
- * the thing is past: nothing is ever queued. The newest look wins, and of two remarks about one thing the one that was
- * made longest ago.
+ * temptation. A scene is told at its stop. A remark is only made to somebody who looks straight at the thing, once in a
+ * ride: nothing is ever queued. The newest look wins, and of two remarks about one thing the one that was made longest ago.
  */
 export class ToldWhenSeen {
   private waiting: Waiting[];
@@ -63,12 +64,12 @@ export class ToldWhenSeen {
   private readonly told: Told;
 
   constructor(entries: readonly Entry[], { say, told }: { say: (lines: Line[], givesWay: boolean) => void; told: Told }) {
-    this.waiting = entries.map((entry) => ({ ...entry, lookedFor: 0 }));
+    this.waiting = entries.map((entry) => ({ ...entry, lookedFor: 0, isToldHere: false }));
     [this.say, this.told] = [say, told];
   }
   /** Something else that is there to be looked at. */
   add(entry: RideLines): void {
-    this.waiting.push({ ...entry, kind: "remark", lookedFor: 0 });
+    this.waiting.push({ ...entry, kind: "remark", lookedFor: 0, isToldHere: false });
   }
   isRemark(line: Line | null): boolean {
     return line !== null && this.remark !== null && this.remark.lines.includes(line);
@@ -77,9 +78,9 @@ export class ToldWhenSeen {
   speaksOf(line: Line | null): THREE.Vector3 | null {
     return this.isRemark(line) ? this.remark!.at : null;
   }
-  /** Somebody has gone straight to this hall. */
+  /** Somebody has gone straight to this hall. The scenes before it can still be gone back to. */
   skipTo(hall: number): void {
-    this.waiting = this.waiting.filter((entry) => entry.hall >= hall);
+    this.waiting = this.waiting.filter((entry) => entry.kind === "scene" || entry.hall >= hall);
   }
   /** About what somebody has just touched or read: once in a ride, and never into what is being said. */
   answer(lines: Line[], { isBusy, onlyEver = false }: { isBusy: boolean; onlyEver?: boolean }): void {
@@ -99,6 +100,11 @@ export class ToldWhenSeen {
     for (const entry of [...this.waiting]) {
       const isRemark = entry.kind === "remark";
       const seen = find(entry.about, entry.hall, !isRemark || mayRemarkSoon);
+      if (entry.kind === "scene") {
+        if (seen.is !== "stop") entry.isToldHere = false;
+        else if (!entry.isToldHere && !isBusy && this.quietFor >= QUIET.afterAnything) ready.push({ entry, at: seen.at });
+        continue;
+      }
       if (seen.is === "past" || (isRemark && !this.mayBeSaid(entry))) {
         this.waiting.splice(this.waiting.indexOf(entry), 1);
         continue;
@@ -111,10 +117,13 @@ export class ToldWhenSeen {
     const [first] = ready.sort((one, other) => one.entry.lookedFor - other.entry.lookedFor || this.saidAt(one.entry) - this.saidAt(other.entry));
     if (!first) return;
     const { entry, at } = first;
-    const subject = entry.kind === "remark" ? subjectOf(entry) : null;
-    this.waiting = this.waiting.filter((other) => other !== entry && subjectOf(other) !== subject);
+    if (entry.kind === "scene") entry.isToldHere = true;
+    else {
+      const subject = entry.kind === "remark" ? subjectOf(entry) : null;
+      this.waiting = this.waiting.filter((other) => other !== entry && subjectOf(other) !== subject);
+    }
+    if (entry.kind === "scene" || entry.kind === "remark") this.remark = { lines: entry.lines, at };
     if (entry.kind === "remark") {
-      this.remark = { lines: entry.lines, at };
       this.isRemarking = true;
       this.sinceRemark = 0;
     }

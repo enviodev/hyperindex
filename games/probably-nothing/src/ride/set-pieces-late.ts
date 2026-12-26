@@ -60,7 +60,7 @@ export class Dials implements SetPiece {
       const needle = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.37, 0.008).translate(0, 0.13, 0), red);
       needle.position.set(0, -0.012, 0.03);
       dial.add(disc, solid(new THREE.TorusGeometry(0.41, 0.035, 12, 44), this.rim), solid(beam(0.05, 0.5, 0.05, 0, 0.62, -0.05), this.rim), needle);
-      dial.position.set(1.72, 2.6, -hall.index * HALL_LENGTH + 0.22);
+      dial.position.set(1.72, 2.6, -hall.index * HALL_LENGTH + ride.tunnel.style.entranceDepth + 0.14);
       dial.rotation.y = -0.2;
       ride.scene.add(dial);
       const price = hall.data.price ?? 1;
@@ -80,7 +80,7 @@ export class Dials implements SetPiece {
     if (this.dims) ride.services.audio.gateMusic(clamp(((ride.hall.data.price ?? 1) - 0.69) / 0.08, 0.1, 1), 2);
   }
   fact({ hall }: Ride): string {
-    return `$1 = ${Math.round((hall.data.price ?? 1) * 100)} cents`;
+    return `this $1 coin: ${Math.round((hall.data.price ?? 1) * 100)} cents`;
   }
 }
 const dialAngle = (price: number) => 2.05 - (clamp(price, 0.58, 1.01) - 0.6) * (4.1 / 0.4);

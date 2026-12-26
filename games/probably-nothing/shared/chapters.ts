@@ -41,8 +41,6 @@ export interface Chapter {
   chainId: number;
   fromBlock: number;
   blocks: number;
-  /** The words of the phrase found there, on brass plates. */
-  seedWords: string[];
   question: ForgeQuestion | null;
 }
 
@@ -62,7 +60,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 46140,
     blocks: 44,
-    seedWords: ["never"],
     question: null,
   },
   {
@@ -73,7 +70,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 1919976,
     blocks: 44,
-    seedWords: ["type"],
     question: {
       question: "The club voted about everything. How many votes?",
       chainId: 1,
@@ -109,7 +105,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 4680000,
     blocks: 44,
-    seedWords: ["this"],
     question: {
       question: "Cartoon cats were having babies. How many were born?",
       chainId: 1,
@@ -148,7 +143,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 10636540,
     blocks: 44,
-    seedWords: ["phrase"],
     question: {
       question: "A coin called Yam kept changing its size. How often?",
       chainId: 1,
@@ -184,7 +178,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 14688868,
     blocks: 44,
-    seedWords: ["into", "any"],
     question: {
       question: "People bought land that wasn't there yet. How many people got some?",
       chainId: 1,
@@ -222,7 +215,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 14745350,
     blocks: 44,
-    seedWords: [],
     question: {
       question: "A swap shop was the way out. How many times was it used?",
       chainId: 1,
@@ -259,7 +251,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 15537370,
     blocks: 44,
-    seedWords: ["window"],
     question: {
       question: "People left deposits before the big switch. How many?",
       chainId: 1,
@@ -294,7 +285,6 @@ export const CHAPTERS: Chapter[] = [
     // The last withdrawal is in block 15924870.
     fromBlock: 15924846,
     blocks: 44,
-    seedWords: ["that"],
     question: {
       question: "The shop made its own coin. How many wallets sent it on?",
       chainId: 1,
@@ -330,7 +320,6 @@ export const CHAPTERS: Chapter[] = [
     // A dollar sells for 83.6 cents in block 16803137.
     fromBlock: 16803112,
     blocks: 44,
-    seedWords: ["will", "ask"],
     question: {
       question: "One machine still swapped dollars. How many went in on Saturday?",
       chainId: 1,
@@ -359,7 +348,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 1,
     fromBlock: 17660705,
     blocks: 44,
-    seedWords: ["you"],
     question: {
       question: "People post money in sealed envelopes. How many so far?",
       chainId: 1,
@@ -400,7 +388,6 @@ export const CHAPTERS: Chapter[] = [
     // Replaced with the real head when the game is online.
     fromBlock: 26699800,
     blocks: 40,
-    seedWords: ["first"],
     question: {
       question: "This one doesn't stop. Add up every digital dollar as it moves.",
       chainId: 1,
@@ -432,7 +419,6 @@ export const CHAPTERS: Chapter[] = [
     chainId: 8453,
     fromBlock: 74725322,
     blocks: 40,
-    seedWords: [],
     question: {
       question: "Some accounts can learn a new lock. How many did something in two hours?",
       chainId: 8453,

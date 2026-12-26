@@ -10,9 +10,6 @@ export const BACK_UP: Line[] = [["gm9", "There. It's standing again."]];
 /** Once ever: the first time that somebody is back in the room with a card. */
 export const ON_THE_STRING: Line[] = [["gm9", "Somebody drew this for you. I'll hang it up."], ["gm9", "That's on the string now. There's room for more."]];
 
-/** In place of all that, when it was the tin before anybody had rung: about the tin with everything standing on it again, and then about the string. The telephone is waiting. */
-export const AFTER_THE_TIN = { back: ["gm9", "I did say. Don't move the tin."], card: ["gm9", "That's your card. There's room for more."] } satisfies Record<string, Line>;
-
 /** What is said when the wrong thing is there to be done, and after the first go, which only does something small. */
 export const TEMPTED = {
   tin: {
@@ -26,14 +23,14 @@ export const TEMPTED = {
     offer: ["gm9", "Everybody agreed: the rubber may work once. Once!"],
     once: ["gm9", "That was the once. Put it down, please."],
   },
-  cats: { offer: ["serpent", "make the box bigger. then every cat fits"], once: ["gm9", "Bigger! But everybody has to carry one of those."] },
-  yams: { offer: ["serpent", "press it. a million yams for everybody. free"], once: ["gm9", "Now everybody has twice as many yams. So a sandwich costs twice as many."] },
+  cats: { offer: ["gm9", "There's a pump on this box. Bigger boxes, more cats. It's only an idea."], once: ["gm9", "Bigger! But everybody has to carry one of those."] },
+  yams: { offer: ["gm9", "It says: a million yams for everybody, free. I wouldn't press that."], once: ["gm9", "Now everybody has twice as many yams. So a sandwich costs twice as many."] },
   twins: {
-    offer: ["rig", "They check each other's sums. Make them all the same. It's cheaper."],
+    offer: ["gm9", "They check each other's sums. Some people say: make them all the same, it's cheaper."],
     once: ["gm9", "If they're all the same, they all make the same mistake. Leave the odd one, please."],
   },
   doorman: {
-    offer: ["quorum", "You don't have to let everybody in. Here's a stamp. Nobody will notice."],
+    offer: ["gm9", "This stamp says who may not come in. Nobody would notice, it says."],
     once: ["gm9", "He can't go in, and nobody told him why. Please don't do that again."],
   },
   robot: {
@@ -41,12 +38,12 @@ export const TEMPTED = {
     once: ["gm9", "You gave it your lemon. It gave your lemon away. Don't give it your key."],
   },
   snooze: {
-    offer: ["rig", "That alarm says: change the locks! There's a button on top. Five more minutes?"],
+    offer: ["gm9", "That alarm says: change the locks! The button on top is for five more minutes."],
     once: ["gm9", "You turned it off. Please don't do that again."],
   },
   /** The other one. Nothing comes of it. */
   engine: {
-    offer: ["rig", "That clock says: the big switch, soon! It always says that. Press the button."],
+    offer: ["gm9", "That clock says: the big switch, soon! It always says that."],
     once: ["gm9", "They've pressed it six times before. Nothing has ever fallen down."],
   },
 } satisfies Record<string, { offer?: Line; once: Line; idle?: Line }>;

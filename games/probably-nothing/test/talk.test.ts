@@ -10,10 +10,10 @@ afterEach(() => vi.unstubAllGlobals());
 test("a remark stops after its sentence for whatever has to be said, and nobody speaks into anybody", async () => {
   vi.stubGlobal("document", { querySelector: () => ({ append: () => {}, childElementCount: 0 }), createElement: () => ({}) });
   const talk = new Talk({ say: async () => ({ seconds: 1, stop: () => {} }) } as unknown as Voices);
-  const [remark, more, job]: Line[] = [["gm9", "Two pizzas."], ["gm9", "And no salad."], ["quorum", "Mind the step."]];
+  const [remark, more, job]: Line[] = [["gm9", "Two pizzas."], ["gm9", "And no salad."], ["helpline", "Mind the step."]];
   void talk.say([remark!, more!], { givesWay: true });
   const heard: string[] = [];
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 120; i++) {
     talk.update(0.1);
     await Promise.resolve();
     await Promise.resolve();
@@ -42,7 +42,6 @@ test("on the way only what the wagon waits for, an ending and what comes of a te
     "ride/good-ending/giant-visit.ts",
     "ride/outside.ts",
     "ride/ride.ts",
-    "ride/set-pieces-early.ts",
     "ride/spot.ts",
   ]);
 });

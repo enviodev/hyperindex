@@ -129,7 +129,7 @@ export class PackedAway {
     scene.add(this.sky, this.sun, this.beam, bare, rolled, parts.forest.object);
   }
   /** Between the box, with what is written on it, and the duck. */
-  readonly look: Look = { as: "room", on: this, distance: 1.5 };
+  readonly look: Look = { as: "led", distance: 1.5 };
   private get middle(): number {
     return this.parts.eyesAt - EYE.z;
   }

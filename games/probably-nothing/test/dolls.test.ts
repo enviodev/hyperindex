@@ -6,7 +6,7 @@ import { WORN } from "../src/life/worn.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
-import { type RideId, RIDES } from "../src/together/lamp-list.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
 import { paperOnly } from "./paper-only.ts";
 
 vi.mock("../src/world/toys.ts", async (original) => ({ ...(await original<object>()), loadToyModel: async () => ({ parts: [] }) }));

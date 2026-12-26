@@ -9,6 +9,7 @@ import { BACK, DESK, WINDOW } from "../cabin/floor-plan.ts";
 import { IndexerToy } from "../cabin/indexer-toy.ts";
 import { Backend, type IndexerRun } from "../data/backend.ts";
 import type { GameAudio } from "../engine/audio.ts";
+import { openSound } from "../engine/open-sound.ts";
 import "../engine/cartoon.ts";
 import { Gfx, type Quality } from "../engine/gfx.ts";
 import { Input } from "../engine/input.ts";
@@ -52,8 +53,7 @@ let sound: AudioContext | null = null;
 async function wake(): Promise<void> {
   if (sound) return void sound.resume();
   // A browser only lets it play if it is made while the press is still going on.
-  sound = new AudioContext({ latencyHint: "interactive" });
-  void sound.resume();
+  sound = openSound();
   const { GameAudio } = await import("../engine/audio.ts");
   audio = new GameAudio(sound);
 }
@@ -157,7 +157,7 @@ async function start(): Promise<void> {
     }
     toy.update(dt);
     corner.update(dt, camera, toy.lifted);
-    gfx.looksAt = { as: toy.lifted > 0 ? "held" : "room", on: toy, distance: toy.distance };
+    gfx.looksAt = { as: toy.lifted > 0 ? "held" : "led", distance: toy.distance };
     gfx.advance(dt);
     input.endFrame();
     canvas.style.cursor = hands.held ? "grabbing" : hands.hovered ? "pointer" : "default";

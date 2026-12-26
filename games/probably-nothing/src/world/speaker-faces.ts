@@ -7,8 +7,7 @@ const INK = "#2a1d14";
 const WOOD = "#efbd88";
 /** Each in the colour of its own card, so that who speaks can be told from the side of an eye. */
 export const COLOR_OF: Record<Saying["who"], string> = {
-  gm9: PAINT.orange, quorum: PAINT.red, rig: PAINT.yellow, max: PAINT.blue, serpent: PAINT.green,
-  limiter: "#8d7bb8", gentleman: PAINT.navy, ines: PAINT.pink, robot: "#7fa3b5",
+  gm9: PAINT.orange, helpline: PAINT.red, robot: "#7fa3b5",
 };
 
 type Pen = CanvasRenderingContext2D;
@@ -86,7 +85,7 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
     eyes(pen, 85, 30, 8);
     oval(pen, "#7a4a2f", 128, 147, 20);
   },
-  quorum(pen) {
+  helpline(pen) {
     // Always on the telephone.
     doll(pen, PAINT.red);
     const receiver = (thick: number, color: string) => {
@@ -100,70 +99,6 @@ const FACES: Record<Saying["who"], (pen: Pen) => void> = {
     receiver(34, INK);
     receiver(20, PAINT.navy);
     pen.strokeStyle = INK;
-  },
-  rig(pen) {
-    // The miner's helmet with its lamp, as he wears it at his machine.
-    doll(pen, PAINT.yellow);
-    shape(pen, PAINT.yellow, () => {
-      pen.arc(128, 78, 48, Math.PI, 0);
-      pen.closePath();
-    });
-    box(pen, PAINT.yellow, 70, 72, 116, 12, 6);
-    oval(pen, "#7d6a8a", 128, 52, 18);
-    oval(pen, "#fff3b0", 128, 52, 10);
-  },
-  max(pen) {
-    // One coin, and he looks after it himself.
-    doll(pen, PAINT.blue);
-    oval(pen, PAINT.yellow, 128, 156, 18);
-  },
-  serpent(pen) {
-    pen.lineWidth = 46;
-    pen.strokeStyle = INK;
-    const body = () => {
-      pen.beginPath();
-      pen.moveTo(66, 158);
-      pen.bezierCurveTo(120, 190, 190, 160, 140, 122);
-      pen.quadraticCurveTo(108, 98, 134, 72);
-      pen.stroke();
-    };
-    body();
-    pen.lineWidth = 32;
-    pen.strokeStyle = PAINT.green;
-    body();
-    pen.strokeStyle = INK;
-    oval(pen, PAINT.green, 138, 68, 40, 30);
-    // Sunglasses.
-    box(pen, INK, 106, 52, 28, 17, 5);
-    box(pen, INK, 144, 52, 28, 17, 5);
-    stroke(pen, 6, [106, 56], [172, 56]);
-    pen.strokeStyle = PAINT.red;
-    stroke(pen, 6, [176, 80], [198, 86], [208, 78]);
-    pen.strokeStyle = INK;
-  },
-  limiter(pen) {
-    // Stands at the door, and lets nobody in.
-    doll(pen, "#8d7bb8");
-    box(pen, "#8d7bb8", 92, 36, 72, 30, 12);
-    stroke(pen, 11, [84, 68], [172, 68]);
-    box(pen, "#fff7e2", 92, 142, 72, 32, 6);
-    pen.fillStyle = INK;
-    pen.font = `700 28px ${FONTS.sign}`;
-    pen.fillText("NO", 128, 168);
-  },
-  gentleman(pen) {
-    // From the office next door: a pencil behind his ear.
-    doll(pen, PAINT.navy);
-    stroke(pen, 21, [152, 70], [204, 44]);
-    pen.strokeStyle = PAINT.yellow;
-    stroke(pen, 10, [152, 70], [196, 48]);
-    pen.strokeStyle = INK;
-  },
-  ines(pen) {
-    // She brings a letter.
-    doll(pen, PAINT.pink);
-    box(pen, "#fff7e2", 86, 138, 84, 38, 6);
-    stroke(pen, 6, [88, 141], [128, 161], [168, 141]);
   },
   robot(pen) {
     // A biscuit tin with a hook on, and very good manners.

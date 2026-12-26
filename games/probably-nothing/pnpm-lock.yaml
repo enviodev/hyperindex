@@ -42,18 +42,12 @@ importers:
       '@gltf-transform/functions':
         specifier: ^4.5.1
         version: 4.5.1(@types/node@26.6.12)
-      '@noble/hashes':
-        specifier: 1.8.2
-        version: 1.8.2
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12
       '@types/three':
         specifier: ^0.188.0
         version: 0.188.0
-      bip39:
-        specifier: ^3.1.2
-        version: 3.1.2
       meshoptimizer:
         specifier: ^1.3.0
         version: 1.3.0
@@ -260,10 +254,6 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
-
-  '@noble/hashes@1.8.2':
-    resolution: {integrity: sha512-VikVyIydzTgljeRv24Tm3dC6OlUzV9maz6WNtXgNsXXqSWsLggZ5SiVRjnIOuPIscCxpV/8PszvRW2mpsVgKBA==}
-    engines: {node: ^14.21.3 || >=16}
 
   '@oxc-project/types@0.164.0':
     resolution: {integrity: sha512-1JjEcP70HexWwqyVcprAljkmeuPuX455ayiUrqnbXEt3NeN/N0+qxCkln3Gywccyd625TfmrqY3nwoLyKO6r6g==}
@@ -539,9 +529,6 @@ packages:
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
-
-  bip39@3.1.2:
-    resolution: {integrity: sha512-inxKLEH+Weos8f5rBYNKuOrpOIcNWtKnrLur9x72s4Cb8w4Mm0jJktUPkev7+1pQuivxFqkiut9+AcrwunLHxA==}
 
   cannon-es@0.20.0:
     resolution: {integrity: sha512-eZhWTZIkFOnMAJOgfXJa9+b3kVlvG+FX4mdkpePev/w/rP5V8NRquGyEozcjPfEoXUlb+p7d9SUcmDSn14prOA==}
@@ -1061,8 +1048,6 @@ snapshots:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
 
-  '@noble/hashes@1.8.2': {}
-
   '@oxc-project/types@0.164.0': {}
 
   '@rescript/runtime@12.3.1': {}
@@ -1224,10 +1209,6 @@ snapshots:
   '@vitest/spy@5.1.2': {}
 
   assertion-error@2.0.1: {}
-
-  bip39@3.1.2:
-    dependencies:
-      '@noble/hashes': 1.8.2
 
   cannon-es@0.20.0: {}
 

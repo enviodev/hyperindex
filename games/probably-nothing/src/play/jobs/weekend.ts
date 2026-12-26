@@ -19,7 +19,7 @@ class LeaningDollar extends TrayJob<RolyPoly> {
   ];
 
   constructor() {
-    super({ id: "weekend-dollar", page: "weekend", hall: 25, intoHall: 5.35, trayWords: "back on monday" });
+    super({ id: "weekend-dollar", page: "weekend", hall: 38, intoHall: 5.35, trayWords: "back on monday" });
   }
   protected build({ services: { audio, gfx } }: Ride): Promise<RolyPoly> {
     return RolyPoly.load(audio, gfx.reducedMotion);

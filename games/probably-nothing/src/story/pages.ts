@@ -1,5 +1,4 @@
 import type { ChapterId } from "../../shared/chapters.ts";
-import type { Line } from "./script.ts";
 
 /** `morning` is a ride without a chapter of its own. */
 export type PageId = ChapterId | "morning";
@@ -25,7 +24,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-genesis.json: the first block with a transaction in it.
   genesis: {
     title: "The boxes that remember",
-    so: "So only what fits gets in, and nobody gets it out again.",
+    so: "So once it's in the box, it stays. Nobody can change it.",
     word: "blockchain",
     wordMeans: "A long row of boxes. Each one is tied to the one before.",
     fact: "The first payment anybody made here is in box 46,147. That was on 7 August 2015, and it's still there.",
@@ -34,7 +33,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // dao-dolls.json: nine payouts of 258.06 in one transaction.
   dao: {
     title: "The very obedient machine",
-    so: "So it paid three times. It did exactly what it was told.",
+    so: "So a machine does what its rules say. Even wrong ones.",
     word: "smart contract",
     wordMeans: "A machine that does just what its rules say, like a sweet machine.",
     fact: "In June 2016 one machine paid the same 258 ether nine times before it wrote it down.",
@@ -52,7 +51,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-defi.json: 75 different transactions with a swap in them, in 538 seconds. The box is the first of them.
   defi: {
     title: "The shop with nobody in it",
-    so: "So the fewer lemons are left, the more each one costs.",
+    so: "So nobody works here. When there are fewer lemons, each one costs more.",
     word: "liquidity pool",
     wordMeans: "Two big piles. You put one thing in, and take the other out.",
     fact: "On 11 August 2020, people used machines like this at least 75 times in nine minutes.",
@@ -70,7 +69,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-peg.json: `price` of blocks 14,745,351 and 14,745,393.
   peg: {
     title: "The dollar that wasn't",
-    so: "So a coin that promises a dollar needs something real behind it.",
+    so: "So a promise of a dollar needs something real behind it.",
     word: "stablecoin",
     wordMeans: "A coin that is meant to stay worth one dollar. Meant to!",
     fact: "On 10 May 2022 this coin fell from 77.5 cents to 70.6 cents in under eleven minutes.",
@@ -79,7 +78,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // indexers.json, merge-100: up to the last block before the Merge. The box is the first one after it.
   merge: {
     title: "The day the hamsters lay down",
-    so: "So they changed what feeds the lamp. It never went out.",
+    so: "So they changed how it all runs, and it never stopped.",
     word: "proof of stake",
     wordMeans: "You leave some coins as a promise to be good. If you cheat, you lose some.",
     fact: "By 15 September 2022, people had left 435,746 deposits.",
@@ -88,7 +87,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-halt.json: `paidOut`, 148 in the first 25 blocks and none in the 19 after. Only these minutes: some were paid later on.
   halt: {
     title: "The duck and the ticket",
-    so: "So the shop had the duck. All he had was the string.",
+    so: "So if somebody else keeps your duck, all you have is a string.",
     word: "custody",
     wordMeans: "When somebody else looks after your things, and you have to ask for them back.",
     fact: "On 8 November 2022 the shop paid people back 148 times in five minutes. Then it paid nobody for three.",
@@ -97,7 +96,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-weekend.json: `price` of this block. The promise: US Treasury, Federal Reserve and FDIC, 12 March 2023.
   weekend: {
     title: "Back on Monday",
-    so: "So the dollars were there on Monday. Then it stood up again.",
+    so: "So the dollars were there on Monday. The coin stood up again.",
     word: "reserves",
     wordMeans: "The real dollars that are kept behind a digital one.",
     fact: "On Saturday 11 March 2023 somebody sold digital dollars for 83.6 cents each. On Sunday the government said that everybody with money in that bank would get it back.",
@@ -106,7 +105,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // indexers.json, letters-101: up to this box.
   letters: {
     title: "The door that knew",
-    so: "So everybody sees it pass. Only the right door opens.",
+    so: "So everybody can see the letter. Only one door knows it's theirs.",
     word: "stealth address",
     wordMeans: "A new address for just one letter, so nobody can see who it's for.",
     fact: "By 23 December 2026, one post office had sent 25,771 of these letters. Not one says who it's for.",
@@ -133,13 +132,10 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // level-head.json: boxes are counted from zero, and this is the last one on the ride, at 12:15:35 UTC.
   morning: {
     title: "The empty box",
-    so: "So the next box is empty until somebody does something. Anybody can.",
+    so: "So the next box is always empty. Anybody can put something in.",
     word: "permissionless",
     wordMeans: "You don't have to ask anybody first. You can just join in.",
     fact: "On 24 December 2026 this notebook had 26,700,173 boxes. Then somebody made another one.",
     box: 26_700_172,
   },
 };
-
-/** Said as the page goes into the book. */
-export const grownUpWord = (id: PageId): Line => ["gm9", `The grown-up word for that is ${PAGES[id]!.word}.`];

@@ -29,9 +29,9 @@ check("on a slow phone somebody gets hold of what is under the finger, on the wa
   const player = new Player(game);
   await player.start();
   // At a quest the head hardly turns.
-  await player.until("the wagon rolling along", ({ wagon }) => wagon?.quest === null && wagon.speed > 1);
-  await game.step(3);
-  for (const id of ["whistle", "lever", "brake"]) await getsHoldOf(game, id);
+  await player.rideUntil("the wagon rolling along", ({ wagon }) => wagon?.quest === null && wagon.speed > 1);
+  // On that side of STOP is BACK.
+  for (const id of ["whistle", "go", "back"]) await getsHoldOf(game, id);
 }, { address: "?ride=genesis&hall=3", hands: ["touch"], pictureSeconds: SLOW_PHONE, drawOneOf: 60 });
 
 check("on a slow phone somebody gets hold of what is under the finger, in the room", async (game) => {
@@ -44,9 +44,9 @@ check("on a slow phone somebody gets hold of what is under the finger, in the ro
 check("the duck that has come down is far enough from everything else for a finger", async (game) => {
   const player = new Player(game);
   await player.start();
-  await player.until("the duck on the wagon", ({ things }) => things.some(({ id, isLit }) => id === "duck" && isLit), { seconds: 60 });
+  await player.rideUntil("the duck on the wagon", ({ things }) => things.some(({ id, isLit }) => id === "duck" && isLit));
   const seen = await player.look(1);
-  for (const { words, at } of new Fingers(game).look(seen, false)) await game.found(words, at);
+  for (const { words, at } of new Fingers(game).look(seen)) await game.found(words, at);
   await game.drag("duck", "perch");
   await player.until("the duck on her seat", ({ things }) => !things.some(({ id }) => id === "duck"), { seconds: 5 });
   await game.picture("the duck on her seat");

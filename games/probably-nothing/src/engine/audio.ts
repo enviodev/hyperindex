@@ -1,5 +1,6 @@
 import type { Device } from "../story/cast.ts";
 import { clamp } from "./math.ts";
+import { musicLevel, Theme } from "./theme.ts";
 import * as toys from "./toy-sounds.ts";
 
 interface Song {
@@ -21,7 +22,8 @@ const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const LYDIAN = [0, 2, 4, 6, 7, 9, 11];
 
 const SONGS = {
-  cabin: { bpm: 84, root: 45, scale: DORIAN, chords: [0, 3, 5, 4], busy: 3, brightness: 0.3 },
+  // Its notes are those of the theme, which goes round by itself.
+  cabin: { bpm: 84, root: 45, scale: DORIAN, chords: [0, 3, 5, 4], busy: 0, brightness: 0.3 },
   bright: { bpm: 96, root: 48, scale: LYDIAN, chords: [0, 4, 1, 5], busy: 4, brightness: 0.5 },
   silly: { bpm: 112, root: 50, scale: MAJOR, chords: [0, 5, 3, 4], busy: 6, brightness: 0.6 },
   grand: { bpm: 104, root: 43, scale: MINOR, chords: [0, 5, 2, 6], busy: 6, brightness: 0.55 },
@@ -50,6 +52,7 @@ export class GameAudio {
   private speaking = 0;
   private readonly effects: GainNode;
   private readonly voices: GainNode;
+  private readonly theme: Theme;
   private readonly hall: ConvolverNode;
   private readonly room: GainNode;
   private readonly noise: AudioBuffer;
@@ -73,8 +76,10 @@ export class GameAudio {
   private nextChirpAt = 0;
   private digits: number[] = Array.from({ length: 16 }, (_, i) => (i * 7) % 16);
 
-  constructor(context: AudioContext) {
+  /** `theme` may be playing already, since the first screen. */
+  constructor(context: AudioContext, theme = new Theme(context)) {
     this.context = context;
+    this.theme = theme;
     const gain = (value: number, to?: AudioNode) => {
       const node = context.createGain();
       node.gain.value = value;
@@ -152,15 +157,7 @@ export class GameAudio {
     this.boxVolume = gain(0.5, this.master);
     this.box = gain(0, this.boxVolume);
     this.box.connect(gain(0.3, this.hall));
-
-    // No frame says that the wagon has stopped while nobody is looking, so everything stops.
-    let wasRunning = false;
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        wasRunning = context.state === "running";
-        if (wasRunning) void context.suspend();
-      } else if (wasRunning) void context.resume();
-    });
+    theme.leadTo(this.music, gain(0.12, this.hall));
   }
 
   private loop(buffer: AudioBuffer): AudioBufferSourceNode {
@@ -191,8 +188,8 @@ export class GameAudio {
   }
 
   setVolume(music: number, effects: number, voices: number): void {
-    this.glide(this.music.gain, music * 0.65, 0.1);
-    this.glide(this.boxVolume.gain, music * 0.65, 0.1);
+    this.glide(this.music.gain, musicLevel(music), 0.1);
+    this.glide(this.boxVolume.gain, musicLevel(music), 0.1);
     this.glide(this.effects.gain, effects, 0.1);
     this.glide(this.voices.gain, voices * 1.5, 0.1);
   }
@@ -237,17 +234,20 @@ export class GameAudio {
     if (this.songId === id) return;
     this.songId = id;
     this.song = SONGS[id];
+    if (id === "cabin") this.theme.play(1.5);
+    else this.theme.fade(3);
     this.step = 0;
     this.nextStepAt = this.context.currentTime + 0.3;
   }
   stop(): void {
     this.songId = null;
+    this.theme.fade(1);
   }
   /** Fades the music out or in and leaves everything else. For the story. */
   gateMusic(level: number, seconds: number): void {
     this.glide(this.gate.gain, level, seconds);
   }
-  /** Turns the music down while the brake is on, whatever the story has made of it. */
+  /** Turns the music down while the settings are open, whatever the story has made of it. */
   hushMusic(level: number, seconds: number): void {
     this.glide(this.hush.gain, level, seconds);
   }
@@ -275,7 +275,7 @@ export class GameAudio {
       }
       this.nextChirpAt += 60 / CRYO_BPM;
     }
-    if (!this.songId) return;
+    if (!this.songId || this.songId === "cabin") return;
     if (this.nextStepAt < currentTime - 0.5) this.nextStepAt = currentTime + 0.05;
     while (this.nextStepAt < until) {
       this.playStep(this.step++, this.nextStepAt);
@@ -393,14 +393,12 @@ export class GameAudio {
         ? [filter("highpass", 260), filter("lowpass", 3900), filter("peaking", 1500, 0.9, 5), drive(context, 2.2)]
         : device === "telephone"
           ? [filter("highpass", 480, 0.9), filter("lowpass", 2700, 0.9), filter("peaking", 1100, 1.2, 7), drive(context, 3.4)]
-          : device === "intercom"
-            ? [filter("highpass", 200), filter("lowpass", 2300), drive(context, 5)]
-            : [filter("lowpass", 8000)];
+          : [filter("highpass", 200), filter("lowpass", 2300), drive(context, 5)];
     let last: AudioNode = source;
     for (const node of chain) last = last.connect(node);
     last.connect(panner).connect(this.voices);
     const wet = context.createGain();
-    wet.gain.value = device === "intercom" ? 0.9 : device === "air" ? 0.25 : 0.16;
+    wet.gain.value = device === "intercom" ? 0.9 : 0.16;
     panner.connect(wet).connect(this.hall);
     source.start(context.currentTime + 0.04, start, length + 0.12);
     this.speaking++;

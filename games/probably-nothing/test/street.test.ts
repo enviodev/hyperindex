@@ -17,7 +17,6 @@ import type { Ride } from "../src/ride/ride.ts";
 import { STORY } from "../src/story/script.ts";
 import { postOnX } from "../src/toys/post.ts";
 import { TOYS } from "../src/toys/toys.ts";
-import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { line } from "../src/world/line.ts";
 import { paperOnly } from "./paper-only.ts";
 
@@ -62,7 +61,7 @@ test("a shop that is switched off is shut, and two shops are no street", () => {
   expect([ids(openShops()).length, only(3), only(2)]).toEqual([7, ["sushi", "judge", "passenger"], []]);
 });
 
-test("in the street there is no job, no temptation, no toy and no odd one, and only one thing is said, in two versions", () => {
+test("in the street there is no job, no temptation, no toy and no odd one, and only one thing is said", () => {
   const isThere = (hall: number) => hall >= STREET[0] && hall <= STREET[1];
   const level = JSON.parse(readFileSync(new URL("../public/data/level-head.json", import.meta.url), "utf8")) as LevelData;
   const oddTags = showTheOddOne(level, "head");
@@ -72,7 +71,7 @@ test("in the street there is no job, no temptation, no toy and no odd one, and o
     lines: STORY.head.ride.filter(({ hall }) => isThere(hall!)).map(({ hall }) => hall),
     toys: TOYS.filter(({ at }) => "ride" in at && at.ride === "head" && isThere(at.hall)),
     odd: "says" in ODD_ONES.head ? level.blocks.flatMap(({ targets }, hall) => (isThere(hall) && targets.some((target) => oddTags.has(target)) ? [hall] : [])) : "signed",
-  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0], STREET[0]], toys: [], odd: [] });
+  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0]], toys: [], odd: [] });
 });
 
 test("all of it together is one mesh a ware and keeps to its budget, and every ware stands on its board", async () => {
@@ -100,15 +99,15 @@ test("in the hand the ware and its two tags are all in the picture, and none is 
   expect(wrong).toEqual([]);
 });
 
-/** A ride with nothing in it, that goes as fast as its brakes let it. */
+/** A ride with nothing in it. */
 function emptyRide(reducedMotion: boolean) {
   const silent: unknown = new Proxy({}, { get: () => () => {} });
   const grips: Grip[] = [];
   return {
     grips,
-    z: -72, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), brakes: new Map<string, number>(), onWhistle: null,
+    z: -72, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), isRolling: true, stop() { this.isRolling = false; }, onWhistle: null,
     tunnel: { halls: Array.from({ length: 40 }), walk: () => {}, hallAt: () => null },
-    hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null as Grip | null, hovered: null, under: null, breathing: [], letGo() {}, lookAway() {} },
+    hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null, hovered: null, under: null, breathing: [], letGo() {}, lookAway() {} },
     services: {
       audio: silent, talk: { busy: false }, together: { addressToRead: "a.page", cardLink: () => "https://a.page/" }, save: { data: { cueCard: true } }, gfx: { reducedMotion, camera: { aspect: 1.78 }, focus: 0 },
       input: { usesTouch: false, byTouch: false, finger: { x: 0, y: 0 }, keys: new Set(), held: new Set(), size: { width: 1280, height: 720 }, justPressed: () => false, justReleased: () => false, releaseAll() {} },
@@ -116,7 +115,7 @@ function emptyRide(reducedMotion: boolean) {
   };
 }
 
-test.each([false, true])("the wagon waits while something is out of its window, goes on when it is back, and is out of the street before the next line is said (less motion: %s)", async (reducedMotion) => {
+test.each([false, true])("the wagon stands from when something is taken out of its window until they send it on, and it is back in time (less motion: %s)", async (reducedMotion) => {
   const ride = emptyRide(reducedMotion);
   const street = (await Street.load())!;
   const asRide = ride as unknown as Ride;
@@ -127,7 +126,7 @@ test.each([false, true])("the wagon waits while something is out of its window, 
     const from = ride.z;
     for (let t = 0; t < seconds; t += 0.05) {
       ride.camera.position.set(0, 1.72, ride.z + 0.55);
-      ride.z -= 6.4 * Math.min(1, ...ride.brakes.values()) * 0.05;
+      if (ride.isRolling) ride.z -= 4 * 0.05;
       street.update(asRide, 0.05);
       poses.add([...ware.position.toArray(), ...ware.scale.toArray(), ...ware.quaternion.toArray()].map((value) => value.toFixed(3)).join());
     }
@@ -137,18 +136,17 @@ test.each([false, true])("the wagon waits while something is out of its window, 
   while (ware.position.z < ride.z - 2) goesOn(0.05);
   seen.doesItsTrick = poses.size > 10;
   const home = ware.position.clone();
-  ride.hands.claimed = ride.grips.find(({ id }) => id === "shop-passenger")!;
-  goesOn(0.05);
-  ride.hands.claimed = null;
+  const grip = ride.grips.find(({ id }) => id === "shop-passenger")!;
+  if (grip.verb === "press") grip.onPress();
   goesOn(1);
   seen.goesOnWithIt = goesOn(1);
   seen.takesEscape = [street.putBack(), goesOn(1.2), street.putBack()].map((one, i) => (i === 1 ? "went home" : one));
   seen.isBack = ware.position.distanceTo(home) < 0.3;
-  seen.goesOnAfter = goesOn(1);
-  while (ride.brakes.size > 0) goesOn(0.05);
-  seen.isClear = -ride.z / HALL_LENGTH < STREET[1] + 1;
+  seen.goesOnByItself = goesOn(1);
+  ride.isRolling = true;
+  seen.goesOnWhenSent = goesOn(1);
   street.dispose();
-  expect({ ...seen, left: ride.scene.children.length }).toEqual({ doesItsTrick: !reducedMotion, goesOnWithIt: false, takesEscape: [true, "went home", false], isBack: true, goesOnAfter: true, isClear: true, left: 0 });
+  expect({ ...seen, left: ride.scene.children.length }).toEqual({ doesItsTrick: !reducedMotion, goesOnWithIt: false, takesEscape: [true, "went home", false], isBack: true, goesOnByItself: false, goesOnWhenSent: true, left: 0 });
 });
 
 test.each([

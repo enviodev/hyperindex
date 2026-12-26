@@ -58,7 +58,7 @@ export const DAY_LINES = {
     "2015-07-30": say("This is the first day there ever was. Eight boxes, and nothing in them."),
     "2016-03-14": say("Today they took down a sign. It said: this might not work."),
     "2017-10-16": say("Today the pay for a box went down, from five coins to three."),
-    "2019-02-28": say("Today the pay for a box went down again, from three coins to two."),
+    "2019-02-28": say("The pay for a box went down today, from three coins to two."),
     "2019-12-08": say("New rules today. The boxes didn't stop."),
     "2020-12-01": say("Today they started a second notebook next door, to practise. They practised for nearly two years."),
     "2021-08-05": say("From today, part of every payment is burned. On purpose."),

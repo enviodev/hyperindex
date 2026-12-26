@@ -39,7 +39,7 @@ test.each([false, true])("the drawer shuts itself, the fridge is shut from insid
   expect({ isOpen, isShut, button4, leaves, drawer: play(drawer, heard), fridge: play(fridge, heard) }).toEqual({
     isOpen: [true, true], isShut: [true, true],
     button4: [false, false, true, false],
-    leaves: [...Array.from({ length: 9 }, () => "2140"), "a duck", "2140"],
+    leaves: [...Array.from({ length: 9 }, () => "TODAY"), "a duck", "TODAY"],
     drawer: { lasted: 4.2, heard: ["creak", "squeak", "creak", "clunk"] },
     fridge: { lasted: 4, heard: ["creak", "pop", "pop", "thump"] },
   });

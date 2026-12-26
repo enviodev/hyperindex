@@ -128,13 +128,3 @@ export function sleepersGeometry(): THREE.BufferGeometry {
   for (let z = 0.4; z < HALL_LENGTH; z += 0.65) parts.push(beam(1.5, 0.1, 0.2, Math.sin(z * 9) * 0.03, 0.05, -z));
   return mergeGeometries(parts);
 }
-export const RAIL_TOP = 0.2;
-export const GAUGE = 0.9;
-export function railsGeometry(length = HALL_LENGTH): THREE.BufferGeometry {
-  const parts: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    const x = (side * GAUGE) / 2;
-    parts.push(beam(0.09, 0.02, length, x, 0.11, -length / 2), beam(0.018, 0.06, length, x, 0.15, -length / 2), beam(0.05, 0.026, length, x, RAIL_TOP - 0.013, -length / 2));
-  }
-  return mergeGeometries(parts);
-}

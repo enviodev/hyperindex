@@ -226,6 +226,9 @@ if (!dev && !existsSync(join(DIST, "index.html"))) {
   console.error("The game isn't built yet. Run `pnpm build` first, or `pnpm dev` to play straight from source.");
   process.exit(1);
 }
+/** Where the build expects to be. One made for a website, with VITE_PLAY_URL, is served under the path it has there. */
+const base = dev ? "/" : (/<base href="([^"]+)">/.exec(readFileSync(join(DIST, "index.html"), "utf8"))?.[1] ?? "/");
+
 /** `null` for an address nobody could have typed, such as `/%`. */
 function readUrl(request: IncomingMessage): URL | null {
   try {
@@ -241,8 +244,10 @@ const hasPostgres = await forge.connect();
 
 const server = createServer((request, response) => {
   const url = readUrl(request);
-  if (!url) response.writeHead(400).end("400");
-  else if (url.pathname.startsWith("/api/")) {
+  if (!url) return void response.writeHead(400).end("400");
+  if (!`${url.pathname}/`.startsWith(base)) return void response.writeHead(302, { location: base }).end();
+  url.pathname = url.pathname.slice(base.length - 1) || "/";
+  if (url.pathname.startsWith("/api/")) {
     api(request, response, url).catch((error: Error) => {
       const isTheirs = [ResearchError, UnsafeSpecError, BadRequestError].some((kind) => error instanceof kind);
       const isOffline = error instanceof LostLineError;
@@ -261,7 +266,7 @@ server.on("error", (error: NodeJS.ErrnoException) => {
   process.exit(1);
 });
 server.listen(PORT, "127.0.0.1", () => {
-  console.log(`\n  PROBABLY NOTHING  →  http://localhost:${PORT}\n`);
+  console.log(`\n  PROBABLY NOTHING  →  http://localhost:${PORT}${base === "/" ? "" : base}\n`);
   console.log(gate.access.isPossible ? "  There is a key for the live chain. The game stays on tape until you push the plug in." : `  ${gate.access.reason}`);
   console.log(hasPostgres ? "  Machines run into Postgres." : "  Machines run in memory (no Postgres on ENVIO_PG_PORT).");
 });

@@ -1,4 +1,4 @@
-// The scenes beside the line. The wagon goes slower for them and doesn't stop, and they are in nobody's way.
+// The scenes beside the line. Each is a stop of the wagon, and they are in nobody's way.
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -17,7 +17,7 @@ import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts"
 import { drawOtherDays } from "../src/ride/when.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { MORNING, STORY } from "../src/story/script.ts";
-import { type RideId, RIDES } from "../src/together/lamp-list.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
 import { TOYS } from "../src/toys/toys.ts";
 import { paperOnly } from "./paper-only.ts";
 import { LOOK_LIMITS } from "./whole/look-limits.ts";
@@ -36,7 +36,7 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
   const heard: string[] = [];
   const audio = new Proxy({}, { get: (_, name) => () => heard.push(String(name)) });
   const people = await loadPeople(look, "low");
-  const ride = { people, brakes: new Map<string, number>(), scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null as THREE.Vector3 | null, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { input: { held: new Set() }, audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
+  const ride = { people, scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null as THREE.Vector3 | null, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { input: { held: new Set() }, audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
   const sights = await loadSights(look, ride as unknown as SightHost);
   const groupOf = (sight: (typeof sights)[number]) => (sight as unknown as { group: THREE.Group }).group;
   const pose = (root: THREE.Object3D) => {
@@ -52,15 +52,13 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
     sights.map((sight) => {
       const group = groupOf(sight);
       const seen = new Set<string>();
-      let slowest = 1;
-      for (ride.z = group.position.z + 20; ride.z > group.position.z + 1; ride.z -= 6.4 * DT) {
+      for (ride.z = group.position.z + 20; ride.z > group.position.z + 1; ride.z -= 4 * DT) {
         people.begin();
         sight.update(DT);
         people.end();
         seen.add(pose(group) + pose(people.group));
-        slowest = Math.min(slowest, ...ride.brakes.values());
       }
-      return { slows: slowest > 0 && slowest < 1, moves: seen.size > 12, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
+      return { moves: seen.size > 12, stands: seen.size === 1, isBroken: [...seen].some((picture) => /NaN|Infinity/.test(picture)) };
     });
   return { ride, sights, grips, heard, rollPast, groupOf };
 }
@@ -70,7 +68,7 @@ test.each(WITH_SIGHTS)("every sight of %s moves as one rolls past, stands still 
   const passed = { moving: moving.rollPast(), still: still.rollPast(), silence: still.heard.length };
   for (const { sights } of [moving, still]) for (const sight of sights) sight.dispose();
   const each = <T>(value: T) => moving.sights.map(() => value);
-  expect({ ...passed, left: [moving, still].map(({ grips, ride }) => [grips.length, ride.scene.children.length, ride.brakes.size]) }).toEqual({ moving: each({ slows: true, moves: true, stands: false, isBroken: false }), still: each({ slows: true, moves: false, stands: true, isBroken: false }), silence: 0, left: [[0, 0, 0], [0, 0, 0]] });
+  expect({ ...passed, left: [moving, still].map(({ grips, ride }) => [grips.length, ride.scene.children.length]) }).toEqual({ moving: each({ moves: true, stands: false, isBroken: false }), still: each({ moves: false, stands: true, isBroken: false }), silence: 0, left: [[0, 0], [0, 0]] });
 });
 
 /** `brightest` is above every pane and bulb there is. `change` is a share of it, and `seconds` are longer than any scene takes to come round. */

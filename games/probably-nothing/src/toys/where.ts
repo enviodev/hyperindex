@@ -1,4 +1,4 @@
-import type { RideId } from "../together/lamp-list.ts";
+import type { RideId } from "../together/rides.ts";
 
 // Apart from the words, because the first screen has to know where a link leads and is to stay small.
 

@@ -67,41 +67,6 @@ export function duck(sheet: Sheet, x: number, y: number, size: number, { mood = 
   sheet.line([at(0.02, 0.02), at(0.28, 0.3), at(0.66, 0.02)], "orange", Math.max(4, size * 0.07));
 }
 
-/** A round head and a body like a bean. `size` is how tall. */
-export function person(sheet: Sheet, x: number, foot: number, size: number, { top = "red" as Color, hair = "brown" as Color | null, skin = "peach" as Color, mood = "pleased" as Mood, arms = [[-0.27, 0.14], [0.27, 0.14]] as readonly Point[], legs = 0 } = {}): void {
-  const thick = Math.max(4, size * 0.05);
-  const head = size * 0.21;
-  const y = (up: number) => foot - size * up;
-  for (const side of [-1, 1]) sheet.line([[x + side * size * 0.07, y(0.32)], [x + side * size * (0.09 + legs), y(0.16)], [x + side * size * 0.1, y(0.01)], [x + side * size * 0.19, y(0)]], "black", thick);
-  sheet.sides([[x - size * 0.1, y(0.6)], [x + size * 0.1, y(0.6)], [x + size * 0.17, y(0.3)], [x - size * 0.17, y(0.3)]], top, { width: thick, press: 0.8 });
-  for (const [side, [dx, dy]] of arms.entries()) {
-    const from: Point = [x + (side ? 1 : -1) * size * 0.1, y(0.54)];
-    const hand: Point = [x + dx * size, y(0.54) + dy * size];
-    sheet.line([from, [(from[0] + hand[0]) / 2, (from[1] + hand[1]) / 2 + size * 0.03], hand], "black", thick);
-    // Fingers, and somebody has counted them.
-    for (const spread of [-0.7, 0, 0.7]) {
-      const angle = Math.atan2(hand[1] - from[1], hand[0] - from[0]) + spread;
-      sheet.line([hand, [hand[0] + Math.cos(angle) * size * 0.06, hand[1] + Math.sin(angle) * size * 0.06]], "black", thick * 0.7, 0.9, 0.8);
-    }
-  }
-  sheet.ball(x, y(0.79), head, head * 0.98, skin, { width: thick, press: 0.7 });
-  if (hair) for (let i = 0; i < 7; i++) {
-    const angle = Math.PI * (1.08 + (i / 6) * 0.84);
-    sheet.line([[x + Math.cos(angle) * head * 0.8, y(0.79) + Math.sin(angle) * head * 0.8], [x + Math.cos(angle) * head * 1.3, y(0.79) + Math.sin(angle) * head * 1.22]], hair, thick * 1.1, 0.95, 1);
-  }
-  face(sheet, x, y(0.8), head * 0.85, mood);
-}
-
-/** Whoever takes things, as in every picture book: a striped jumper, something over the eyes and a woolly hat. */
-export function burglar(sheet: Sheet, x: number, foot: number, size: number, { hat = "blue" as Color, hasMask = true, mood = "smug" as Mood, arms, legs }: { hat?: Color; hasMask?: boolean; mood?: Mood; arms: readonly Point[]; legs: number }): void {
-  const y = (up: number) => foot - size * up;
-  person(sheet, x, foot, size, { top: "white", hair: null, mood, arms, legs });
-  for (const up of [0.52, 0.43, 0.34]) sheet.line([[x - size * (0.225 - up * 0.2), y(up)], [x + size * (0.225 - up * 0.2), y(up) - 1]], "black", size * 0.035);
-  if (hasMask) sheet.line([[x - size * 0.2, y(0.827)], [x - size * 0.09, y(0.773)], [x + size * 0.08, y(0.773)], [x + size * 0.2, y(0.833)]], "black", size * 0.033);
-  sheet.shape([[x - size * 0.21, y(0.9)], [x - size * 0.17, y(1.02)], [x, y(1.07)], [x + size * 0.17, y(1.02)], [x + size * 0.21, y(0.9)]], hat, { press: 0.9, width: size * 0.035 });
-  sheet.line([[x - size * 0.23, y(0.89)], [x, y(0.91)], [x + size * 0.23, y(0.89)]], hat, size * 0.07, 0.95);
-}
-
 export function hamster(sheet: Sheet, x: number, y: number, size: number, color: Color, { mood = "pleased" as Mood } = {}): void {
   for (const side of [-1, 1]) sheet.ball(x + side * size * 0.62, y - size * 0.68, size * 0.25, size * 0.25, "pink", { edge: "red", press: 0.8 });
   sheet.ball(x, y, size, size * 0.92, color, { edge: round(color), press: 0.8, width: 7 });
@@ -129,17 +94,6 @@ export function house(sheet: Sheet, x: number, foot: number, size: number, { wal
   sheet.sides([at(0.24, 0.98), at(0.36, 1.16), at(0.5, 1.02), at(0.4, 0.84)], "red", { width: 6, press: 0.8 });
   sheet.sides([at(-0.12, 0), at(-0.12, 0.3), at(0.12, 0.3), at(0.12, 0)], "red", { width: 6, press: 0.8 });
   for (const side of [-1, 1]) sheet.sides([at(side * 0.3 - 0.11, 0.36), at(side * 0.3 - 0.11, 0.56), at(side * 0.3 + 0.11, 0.56), at(side * 0.3 + 0.11, 0.36)], "ice", { edge: round(wall), width: Math.max(4, size * 0.045), press: 0.9 });
-}
-
-/** The sun lives in a corner. */
-export function cornerSun(sheet: Sheet, x: number, y: number, size: number): void {
-  const toLeft = x > 200 ? -1 : 1;
-  for (let i = 0; i < 6; i++) {
-    const angle = 0.1 + i * 0.27;
-    const [dx, dy] = [Math.cos(angle) * toLeft, Math.sin(angle)];
-    sheet.line([[x + dx * size * 1.16, y + dy * size * 1.16], [x + dx * size * (i % 2 ? 1.45 : 1.62), y + dy * size * (i % 2 ? 1.45 : 1.62)]], i % 2 ? "yellow" : "orange", 11, 0.9);
-  }
-  sheet.ball(x, y, size, size, "yellow", { edge: "orange", press: 0.85 });
 }
 
 export function cloud(sheet: Sheet, x: number, y: number, size: number, color: Color = "sky"): void {

@@ -7,7 +7,7 @@ const WHO: Record<string, readonly string[]> = {
   "src/cabin/crayon.ts": ["a cat", "the robot of the first club", "a doorman"],
   "src/cabin/indexer-toy-parts.ts": ["a doorman"],
   "src/cabin/indexer-toy-pictures.ts": ["a robot", "a monkey"],
-  "src/collapse/drawn-things.ts": ["a cat", "a person", "a hamster"],
+  "src/collapse/drawn-things.ts": ["a cat", "a hamster"],
   "src/life/bodies.ts": ["a person of pegs", "a rat", "an elephant"],
   "src/play/little-things.ts": ["a chick, awake", "a chick, asleep", "a frog"],
   "src/play/machines/jack-in-the-box.ts": ["a reader", "somebody who asks"],

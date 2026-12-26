@@ -81,7 +81,6 @@ const FOLDS = { from: 1.6, to: 7 };
 /** The same kitchen at night. The paper folds, slowly, and somebody sits there. */
 export const theFold = scene({
   still: 5,
-  pace: 0.38,
   make: kitchen,
   pose(stage, parts, time) {
     layKitchen(parts, smoothstep(FOLDS.from, FOLDS.to, time));

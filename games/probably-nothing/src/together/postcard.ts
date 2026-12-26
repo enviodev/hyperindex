@@ -105,8 +105,8 @@ const DRAWINGS: Record<Exclude<Keepsake, "nothing">, (crayon: Crayon, x: number,
   },
 };
 
-/** What the wagon shines, and the lamps of the others on the line, further in. */
-const LAMPS = { own: "#ffd08a", others: ["#f7a8b8", "#9fd6ff", "#b7e3a1", "#ffcf4d", "#d9b8ff"] };
+/** What the wagon shines, and the lamps that hang along the tunnel, further in. */
+const LAMPS = { own: "#ffd08a", tunnel: ["#f7a8b8", "#9fd6ff", "#b7e3a1", "#ffcf4d", "#d9b8ff"] };
 /** A tunnel with a lamp shining into it, and whatever was found. */
 function drawTunnel(canvas: HTMLCanvasElement, seed: number, keepsake: Keepsake): void {
   const { width, height } = PICTURE;
@@ -122,7 +122,7 @@ function drawTunnel(canvas: HTMLCanvasElement, seed: number, keepsake: Keepsake)
   crayon.fill(arch(58), "#22304d", { width: 13, alpha: 0.95 });
   crayon.fill(arch(130), "#141c30", { width: 13, alpha: 1 });
   for (const inset of [58, 130]) crayon.line(arch(inset), "#f0c987", 6);
-  for (const [i, color] of LAMPS.others.entries()) {
+  for (const [i, color] of LAMPS.tunnel.entries()) {
     const x = width * (0.33 + ((i * 0.618) % 1) * 0.35);
     const y = 178 + ((i * 47) % 90);
     crayon.round(x, y, 15, color, null);

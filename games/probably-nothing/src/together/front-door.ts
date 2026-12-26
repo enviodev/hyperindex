@@ -1,8 +1,10 @@
 import "@fontsource/patrick-hand/400.css";
-import { Desktop } from "../desktop/desktop.ts";
-import { knock } from "../desktop/knock.ts";
+import { BLOCKS_LAND, Desktop, IS_ON_AFTER } from "../desktop/desktop.ts";
+import { chime, knock } from "../desktop/sounds.ts";
 import { isPageReachable } from "../engine/download.ts";
-import { setStill, settingsHere } from "../settings.ts";
+import { openSound } from "../engine/open-sound.ts";
+import { musicLevel, Theme } from "../engine/theme.ts";
+import { setStill, type Settings, settingsHere, volumesOf } from "../settings.ts";
 import { DESKTOP, type Entrance, ENTRANCES, welcomeBack } from "../story/desktop-words.ts";
 import { DAY_PAGE, dayFrom, inWords, loadCalendar, nearestOnTape } from "./any-day.ts";
 import { lastTime } from "./last-time.ts";
@@ -10,8 +12,6 @@ import { measure } from "./measure.ts";
 import { isForToday } from "./todays-link.ts";
 import { cardFrom, isCard, leaveCardPage, visitFrom } from "./visit.ts";
 
-/** Scripts that play the game by themselves have nobody to press a button. */
-const PLAYS_ITSELF = ["autopilot", "skip", "play", "quick"];
 
 /** What the game is started with. */
 export interface WayIn {
@@ -19,6 +19,8 @@ export interface WayIn {
   desktop: Desktop | null;
   /** Unlocked by the press. */
   sound: AudioContext;
+  /** Playing since then, unless nothing is to be heard. */
+  theme: Theme;
   /** They have been here before, and needn't be shown everything at length. */
   isBack: boolean;
   /** All the rides are to begin again. */
@@ -39,7 +41,43 @@ export function entranceFrom({ search, hash, pathname }: Pick<Location, "search"
   return visitFrom(search, completed, page) ? "ride" : null;
 }
 const COMES_THROUGH = { today: "today", day: "one-ride", card: "one-ride", ride: "one-ride" } as const;
-const makeSound = () => new AudioContext({ latencyHint: "interactive" });
+
+/** What is heard on the first screen, as loud as has been chosen. */
+class FirstSounds {
+  readonly context = openSound();
+  readonly theme = new Theme(this.context);
+  private readonly effects = this.context.createGain();
+  private readonly music = this.context.createGain();
+  private beforeTune: ReturnType<typeof setTimeout> | undefined;
+  constructor(chosen: Settings) {
+    for (const node of [this.effects, this.music]) node.connect(this.context.destination);
+    this.theme.leadTo(this.music);
+    this.setVolume(chosen);
+  }
+  setVolume(chosen: Settings): void {
+    const [music, effects] = volumesOf(chosen);
+    this.music.gain.value = musicLevel(music);
+    this.effects.gain.value = effects;
+  }
+  /** One note for each block of the name that lands, and then the tune. */
+  begin(): void {
+    knock(this.effects, 210);
+    chime(this.effects, BLOCKS_LAND);
+    // The tune is worked out first, and the click mustn't wait for that.
+    this.tuneIn(IS_ON_AFTER);
+  }
+  tuneIn(seconds: number): void {
+    clearTimeout(this.beforeTune);
+    this.beforeTune = setTimeout(() => this.theme.play(), seconds * 1000);
+  }
+  end(): void {
+    clearTimeout(this.beforeTune);
+    this.theme.fade(0.6);
+  }
+  knock(pitch: number): void {
+    knock(this.effects, pitch);
+  }
+}
 /** For the calendar beside the button. */
 const leafOf = (day: string) => {
   const [number, ...rest] = inWords(day).split(" ");
@@ -47,14 +85,15 @@ const leafOf = (day: string) => {
 };
 
 /**
- * A silly computer and a button. The game, and the megabytes it brings, start loading once the button is pressed,
- * so a page may have it in a frame at no cost. That press also lets the browser play sound.
+ * A toy television that is off. The game, and the megabytes it brings, start loading once somebody turns it on, so a page
+ * may have it in a frame at no cost. That press also lets the browser play sound: the television starts, and there is music.
  */
 export async function frontDoor(load: () => Promise<GameModule>): Promise<void> {
   setStill(settingsHere().isStill);
-  const query = new URLSearchParams(location.search);
-  if (PLAYS_ITSELF.some((name) => query.has(name))) {
-    document.querySelector("#caption")!.textContent = await (await load()).boot({ desktop: null, sound: makeSound(), isBack: true, isFromTheStart: false, onFirstFrame: leaveCardPage });
+  // `scripts/play-jobs.ts` has nobody to press a button.
+  if (new URLSearchParams(location.search).has("skip")) {
+    const sound = openSound();
+    document.querySelector("#caption")!.textContent = await (await load()).boot({ desktop: null, sound, theme: new Theme(sound), isBack: true, isFromTheStart: false, onFirstFrame: leaveCardPage });
     return;
   }
   const before = lastTime();
@@ -69,6 +108,8 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
   // In a frame, the page around it has the focus, and somebody may be reading there.
   const takesFocus = window.parent === window;
   if (card) {
+    // Nobody has to turn anything on behind a card.
+    desktop.turnOn({ isAtOnce: true });
     desktop.element.inert = true;
     card.show(takesFocus);
   } else if (takesFocus) desktop.focus();
@@ -84,22 +125,32 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
       if (miss) desktop.change({ about: `${DESKTOP.elsewhere} ${inWords(other)}.`, promise: DAY_PAGE[miss], day: leafOf(other) });
     }, () => {});
   }
-  let sound: AudioContext | null = null;
-  desktop.onLanding = (index) => sound && knock(sound, 190 + index * 28);
+  let sounds: FirstSounds | null = null;
+  const listen = () => (sounds ??= new FirstSounds(settingsHere()));
+  let coming: Promise<GameModule> | null = null;
+  /** The game, which may be on its way already. What couldn't be had is asked for again. */
+  const fetchGame = () => {
+    coming ??= load();
+    coming.catch(() => (coming = null));
+    return coming;
+  };
+  desktop.onPower = () => {
+    listen().begin();
+    void fetchGame();
+  };
+  desktop.onPowerOff = () => sounds?.end();
+  desktop.onChosen = (chosen) => sounds?.setVolume(chosen);
+  desktop.onLanding = (index) => sounds?.knock(190 + index * 28);
   let hasBooted = false;
   let hasFailed = false;
   for (;;) {
     await new Promise<void>((done) => {
       desktop.onStart = () => {
-        try {
-          sound ??= makeSound();
-        } catch (error) {
-          console.error(error);
-          void putCardAway();
-          return desktop.giveUp(DESKTOP.noSound);
-        }
-        void sound.resume();
-        knock(sound, 150);
+        const heard = listen();
+        void heard.context.resume();
+        heard.knock(150);
+        // Whoever came by a card hears it from here on.
+        heard.tuneIn(0.4);
         card?.isLoading();
         done();
       };
@@ -108,12 +159,12 @@ export async function frontDoor(load: () => Promise<GameModule>): Promise<void> 
     if (hasBooted) return location.reload();
     let isIn = false;
     try {
-      const { boot } = await load();
+      const { boot } = await fetchGame();
       desktop.reached("code");
       hasBooted = true;
       measure({ what: "came-in", through: entrance ? COMES_THROUGH[entrance] : "front-door" });
       const reason = await boot({
-        desktop, sound: sound!, isBack: before !== null, isFromTheStart: desktop.isFromTheStart,
+        desktop, sound: sounds!.context, theme: sounds!.theme, isBack: before !== null, isFromTheStart: desktop.isFromTheStart,
         onFirstFrame: () => {
           isIn = true;
           leaveCardPage();

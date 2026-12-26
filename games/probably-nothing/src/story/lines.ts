@@ -1,14 +1,14 @@
 import { BLANKET } from "./blanket-lines.ts";
-import { AFTER_THE_TIN, BACK_UP, FELL, ON_THE_STRING, TEMPTED } from "./collapse-lines.ts";
+import { BACK_UP, FELL, ON_THE_STRING, TEMPTED } from "./collapse-lines.ts";
 import { DAY_LINES } from "../together/any-day-lines.ts";
 import { CRATE } from "./together-lines.ts";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
 import { fill, formatAnswer } from "./filled.ts";
-import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, LIGHT_THE_PLATE, YOU_HAVE_MET } from "./job-lines.ts";
+import { BUN_IS_BACK, DUCK_LANDS, FIRST_TIMES, JOB_LINES, type JobWords, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
-import { BARKS, DOOR, ENVELOPES, FIRST_CALL, FIRST_SLIP, FORK, LOCKED, LOOK, MORNING, DARK_ROOM, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
+import { BARKS, BIG_COMPUTER, DOOR, ENVELOPES, FIRST_CALL, LOCKED, LOOK, MORNING, DARK_ROOM, NO_OLD_LOCKS, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
 
 export { fill, formatAnswer };
 
@@ -41,11 +41,11 @@ export function everyRecording(answers: Answers): Recording[] {
     const [who, text] = line;
     if (/[\p{L}\p{N}]/u.test(text)) found.set(voiceKey(who, text), { reel, who, text });
   };
-  for (const line of linesIn([WAKE, Object.values(FIRST_CALL), FIRST_SLIP, UNANSWERED, Object.values(LOCKED), LOOK, BARKS])) add("cabin", line);
+  for (const line of linesIn([WAKE, Object.values(FIRST_CALL), UNANSWERED, Object.values(LOCKED), LOOK, BARKS])) add("cabin", line);
   for (const line of CRATE) add("cabin", line);
   add("cabin", BLANKET.seen);
   for (const [id, story] of Object.entries(STORY)) {
-    for (const line of linesIn([story.debrief, story.briefing, story.ride])) add(id, line);
+    for (const line of linesIn([story.debrief, story.call, story.briefing, story.ride])) add(id, line);
     const chapter = CHAPTERS.find((entry) => entry.id === id);
     if (!chapter?.question) {
       for (const line of story.right) add(id, line);
@@ -77,11 +77,12 @@ export function everyRecording(answers: Answers): Recording[] {
   add("locks", YOU_HAVE_MET);
   add("locks", BUN_IS_BACK);
   // These can come up in any ride.
-  for (const line of [...Object.values(FIRST_TIMES), LIGHT_THE_PLATE]) add("cabin", line);
-  for (const line of linesIn(FORK)) add("dao", line);
+  for (const line of Object.values(FIRST_TIMES)) add("cabin", line);
   for (const line of linesIn(DOOR)) add("head", line);
+  for (const line of BIG_COMPUTER) add("letters", line);
+  for (const line of NO_OLD_LOCKS) add("locks", line);
   for (const line of linesIn([DARK_ROOM, READ_YOU])) add("zero", line);
-  for (const line of linesIn([FELL, BACK_UP, Object.values(AFTER_THE_TIN), ON_THE_STRING, Object.values(TEMPTED)])) add("collapse", line);
+  for (const line of linesIn([FELL, BACK_UP, ON_THE_STRING, Object.values(TEMPTED)])) add("collapse", line);
   for (const line of linesIn(MORNING)) add("morning", line);
   return [...found.values()];
 }

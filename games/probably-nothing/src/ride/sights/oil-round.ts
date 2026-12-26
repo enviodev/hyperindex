@@ -9,7 +9,7 @@ import { comesRound } from "./sight.ts";
 import { yellowDoor } from "./yellow-door.ts";
 
 const EVERY = 3.6;
-/** Rig oils a machine as large as he is. It takes a gulp from the same cord as the house behind it, whose lamp goes dim. */
+/** Somebody oils a machine as large as he is. It takes a gulp from the same cord as the house behind it, whose lamp goes dim. */
 export const oilRound = scene({
   still: 2.4,
   looksAt: 1.1,

@@ -1,12 +1,10 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import type { Chapter } from "../../shared/chapters.ts";
 import type { CardId } from "../collapse/cards.ts";
 import { approach, clamp } from "../engine/math.ts";
 import { drawnHome } from "../cabin/crayon.ts";
-import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
-import { LIGHT_THE_PLATE } from "../story/job-lines.ts";
-import { DOOR } from "../story/script.ts";
+import { canvasTexture, FONTS } from "../engine/text.ts";
+import { BIG_COMPUTER, DOOR, NO_OLD_LOCKS } from "../story/script.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { Machine } from "./machine.ts";
 import { toySurface } from "../world/toys.ts";
@@ -37,12 +35,12 @@ export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) 
   return mesh;
 };
 
-export async function loadEnding(look: string, chapter: Chapter, { found }: { found: readonly CardId[] }): Promise<Ending> {
+export async function loadEnding(look: string, { found }: { found: readonly CardId[] }): Promise<Ending> {
   const materials = { rock: toySurface("card"), metal: toySurface("paint", { color: PAINT.blue }), green: toySurface("paint", { color: PAINT.green }), planks: toySurface("wood") };
   if (look === "head") return new SteelDoor(materials);
   if (look === "locks") return new DeepGallery(materials);
   if (look === "morning") return Outside.load(found);
-  return new BufferStop(materials, chapter.seedWords, look === "letters");
+  return new BufferStop(materials, look === "letters");
 }
 type Materials = Record<"rock" | "metal" | "green" | "planks", THREE.MeshStandardMaterial>;
 
@@ -59,23 +57,13 @@ export function endWall(material: THREE.Material, z: number, hole?: THREE.Path):
   return wall;
 }
 
-/** One of the words, painted on a board, to be read from a moving wagon. */
-function wordSign(word: string): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
-  return new Label([{ text: word, size: 450, font: FONTS.hand, weight: 700 }], SIGN.width, SIGN.height, { background: "#d9b67c", ink: "#2b1710", wear: 0.1 }, 0).mesh;
-}
-const SIGN = { width: 1.5, height: 0.56 };
-
-/** A wooden stop, a cardboard wall, and most of the time a word on it. */
+/** A wooden stop before a cardboard wall with a drawing on it, or, once, before a large computer in the dark. */
 class BufferStop implements Ending {
   readonly stopShort = 5.2;
   private readonly materials: Materials;
-  private readonly words: string[];
-  private readonly plates: { spot: Spot; plate: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>; glow: number }[] = [];
   private readonly machine: Machine | null;
-  private asks: LastLight | null = null;
-  constructor(materials: Materials, words: string[], machineBehind: boolean) {
+  constructor(materials: Materials, machineBehind: boolean) {
     this.materials = materials;
-    this.words = words;
     this.machine = machineBehind ? new Machine() : null;
   }
   start(ride: Ride): void {
@@ -103,40 +91,20 @@ class BufferStop implements Ending {
       drawing.receiveShadow = true;
       scene.add(endWall(rock, z), drawing);
     }
-    for (const [i, word] of this.words.entries()) {
-      const plate = wordSign(word);
-      const x = (i - (this.words.length - 1) / 2) * 1.8;
-      plate.position.set(x, 1.95, z + (this.machine ? 0.07 : 0.34));
-      scene.add(solid(beam(SIGN.width + 0.12, SIGN.height + 0.12, this.machine ? 0.03 : 0.3, x, 1.95, z + (this.machine ? 0.04 : 0.17)), planks), plate);
-      const spot = new Spot(plate.position.clone(), 0.7);
-      this.plates.push({ spot, plate, glow: 0 });
-      ride.spots.push(spot);
-    }
   }
-  update(ride: Ride, dt: number): void {
-    this.asks?.update(ride, dt);
-    const glint = (this.asks?.glint ?? 0) * 0.6;
-    for (const entry of this.plates) {
-      entry.glow = approach(entry.glow, entry.spot.read ? 0.16 : entry.spot.share * 0.08 + glint * 0.7, entry.spot.read ? 4 : 9, dt);
-      entry.plate.material.emissiveIntensity = entry.glow;
-    }
-    if (this.machine) {
-      this.machine.awake = approach(this.machine.awake, 0.35, 0.4, dt);
-      this.machine.update(dt);
-    }
+  update(_ride: Ride, dt: number): void {
+    if (!this.machine) return;
+    this.machine.awake = approach(this.machine.awake, 0.35, 0.4, dt);
+    this.machine.update(dt);
   }
-  async arrive(ride: Ride): Promise<void> {
-    const { audio, talk } = ride.services;
-    this.asks = new LastLight(this.plates.map(({ spot }) => spot), LIGHT_THE_PLATE);
-    for (const { spot } of this.plates) void spot.lit().then(() => audio.plate());
-    await Promise.all(this.plates.map(({ spot }) => spot.lit()));
-    await Promise.all([talk.say([]), wait(this.words.length ? 1.6 : 2.5)]);
+  async arrive({ services: { talk } }: Ride): Promise<void> {
+    await wait(2);
     while (talk.busy) await wait(0.2);
-    await wait(0.6);
+    if (this.machine) await talk.say(BIG_COMPUTER);
+    await wait(1);
   }
 }
-
-/** The Rate Limiter, and what it was shut on. */
+/** At the end of the line, and what was behind it. */
 class SteelDoor implements Ending {
   readonly stopShort = 6.6;
   private readonly materials: Materials;
@@ -146,29 +114,13 @@ class SteelDoor implements Ending {
   private readonly machine = new Machine();
   private readonly shown = new THREE.Color(4, 0.25, 0.15);
   private readonly goal = new THREE.Color(4, 0.25, 0.15);
-  private readonly hatch: Spot;
-  private readonly date: Spot;
-  private readonly plate: THREE.Mesh;
+  private readonly sign = new Spot(new THREE.Vector3(), 3.2);
   private asks: LastLight | null = null;
   private slide = 0;
   private opening = false;
 
   constructor(materials: Materials) {
     this.materials = materials;
-    this.hatch = new Spot(new THREE.Vector3(), 3.2);
-    this.date = new Spot(new THREE.Vector3(), 0.9);
-    const now = new Date();
-    const map = plateTexture(
-      [
-        { text: now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" }), size: 82 },
-        { text: String(now.getFullYear()), size: 170 },
-        { text: now.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }), size: 82 },
-      ],
-      768,
-      480,
-      { background: "#d9b161", ink: "#1f1503", border: "#3b290c", wear: 0.05 },
-    );
-    this.plate = solid(new THREE.PlaneGeometry(1.25, 0.78), new THREE.MeshStandardMaterial({ map, metalness: 0.7, roughness: 0.25, emissiveMap: map, emissive: "#ffd9a0", emissiveIntensity: 0.12 }));
   }
   start(ride: Ride): void {
     const z = ride.tunnel.endZ;
@@ -180,14 +132,9 @@ class SteelDoor implements Ending {
     const slabs = [beam(3, 3, 0.16, 0, 1.5, 0)];
     for (const x of [-1.2, -0.4, 0.4, 1.2]) slabs.push(beam(0.12, 2.9, 0.12, x, 1.5, 0.12));
     for (const y of [0.35, 1.05, 2.6]) slabs.push(beam(2.9, 0.12, 0.14, 0, y, 0.12));
-    this.door.add(solid(mergeGeometries(slabs), green));
-    const slot = solid(beam(0.62, 0.17, 0.05, 0, 1.78, 0.2), metal);
-    const dark = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.08), new THREE.MeshBasicMaterial({ color: "#000" }));
-    dark.position.set(0, 1.78, 0.23);
-    const label = plateTexture([{ text: "PLEASE TAKE A NUMBER", size: 72 }], 720, 130, { background: "#ddd6c2", ink: "#1f1c18", border: "#1f1c18", wear: 1 });
-    const notice = solid(new THREE.PlaneGeometry(0.9, 0.163), new THREE.MeshStandardMaterial({ map: label, roughness: 0.6 }));
-    notice.position.set(0, 1.42, 0.2);
-    this.door.add(slot, dark, notice);
+    const label = new Label([{ text: "THE HELPLINE", size: 150, font: FONTS.sign, weight: 700 }, { text: "please don't knock", size: 80, font: FONTS.hand, weight: 400 }], 1.7, 0.62, { background: "#f3e7c9", ink: "#8f2a20", border: "#8f2a20" }, 0.1);
+    label.mesh.position.set(0, 1.78, 0.21);
+    this.door.add(solid(mergeGeometries(slabs), green), label.mesh);
     this.door.position.z = z - 0.2;
     scene.add(this.door);
 
@@ -197,13 +144,9 @@ class SteelDoor implements Ending {
     cage.position.copy(bulb.position);
     this.lamp.position.set(0, 3.35, z + 0.7);
     scene.add(bulb, cage, this.lamp);
-    this.plate.position.set(2.32, 1.75, z + 0.14);
-    this.plate.rotation.y = -0.22;
-    scene.add(this.plate);
     this.machine.group.position.set(0, 3.3, z - 6);
     scene.add(this.machine.group);
-    this.hatch.position.set(0, 1.78, z);
-    this.date.position.copy(this.plate.position);
+    this.sign.position.set(0, 1.78, z);
   }
   update(ride: Ride, dt: number): void {
     this.asks?.update(ride, dt);
@@ -219,25 +162,18 @@ class SteelDoor implements Ending {
   async arrive(ride: Ride): Promise<void> {
     const { audio, talk } = ride.services;
     audio.gateMusic(0.15, 3);
-    audio.horn();
-    await talk.say(DOOR.opening);
-    ride.spots.push(this.hatch);
-    this.asks = new LastLight([this.hatch], DOOR.opening[1]!);
-    await this.hatch.lit();
+    void talk.say(DOOR.shut);
+    ride.spots.push(this.sign);
+    this.asks = new LastLight([this.sign], DOOR.shut[0]!);
+    await this.sign.lit();
     this.goal.set(3, 1.5, 0.3);
     audio.clunk();
-    await talk.say(DOOR.limiter);
-    ride.spots.push(this.date);
-    this.asks = new LastLight([this.date], LIGHT_THE_PLATE);
-    await this.date.lit();
-    audio.plate();
     audio.gateMusic(0, 1);
-    await talk.say(DOOR.date);
     this.opening = true;
     audio.door(5);
     audio.cryo(0.17);
     await wait(3.4);
-    await talk.say(DOOR.after);
+    await talk.say(DOOR.open);
     await wait(0.6);
   }
 }
@@ -265,7 +201,9 @@ class DeepGallery implements Ending {
     const { talk, audio } = ride.services;
     while (talk.busy) await wait(0.2);
     audio.gateMusic(1, 2);
-    await wait(5.5);
+    await wait(2);
+    await talk.say(NO_OLD_LOCKS);
+    await wait(1);
   }
 }
 

@@ -1,13 +1,12 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
-import { approach, clamp, smoothstep } from "../engine/math.ts";
+import { clamp, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { wrap } from "../world/screen.ts";
 import type { Wagon } from "../world/wagon.ts";
 import { readable } from "../world/toys.ts";
-import { board, Label, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
-import { isStill } from "../settings.ts";
+import { board, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
 
 const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
@@ -38,20 +37,15 @@ const PEGGED = {
 const STICK = { from: 0.82, high: 0.62, behind: 0.02 };
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
-/** Where the flag on the red lever is when it is up, from the foot of the lever. */
-const FLAG = { x: 0.17, y: 0.13, narrowX: -0.055, narrowY: 0.225, z: 0.04 };
 
 /** What to do, on a piece of paper that is torn off the till roll and pegged where the driver can read it. */
 export class Slip {
   private readonly paper = new THREE.Group();
   private readonly stick: THREE.Group;
-  private readonly flag: THREE.Group;
-  private readonly label: Label;
   private readonly canvas = document.createElement("canvas");
   private readonly texture: THREE.CanvasTexture;
   private readonly sheet: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly from: THREE.Vector3;
-  private readonly lever: THREE.Object3D;
   private readonly sounds: Pick<GameAudio, "bell" | "key" | "strike" | "plate" | "fanfare" | "rattle">;
   private words: SlipWords = { what: "", joke: "" };
   private certificate: (CertificateWords & { name: string }) | null = null;
@@ -59,16 +53,14 @@ export class Slip {
   /** 0 is on the roll, 1 is on its peg. */
   private out = 0;
   private isWanted = false;
-  private flagUp = 0;
   private time = 0;
 
   static async load(wagon: Wagon, sounds: Slip["sounds"]): Promise<Slip> {
     const peg = new Workbench("peg").add("wood", put(board(0.022, 0.075, 0.014, 0.004), -0.007, 0, 0.012, { lean: 0.04 })).add("wood", put(board(0.022, 0.075, 0.014, 0.004), 0.007, 0, -0.006, { lean: -0.03 })).add("gold", put(turned(0.007, 0.007, 0.03, 10), 0, 0.004, 0.004, { lean: Math.PI / 2 }), "#b9b2a2");
     const stick = new Workbench("stick").add("wood", put(turned(0.008, 0.009, STICK.high, 10), 0, STICK.high / 2, 0)).add("paint", put(turned(0.014, 0.014, 0.022, 12), 0, STICK.high, 0), PAINT.yellow);
-    const flag = new Workbench("flag").add("wood", put(turned(0.006, 0.006, 0.3, 10), 0, 0.02, 0)).add("paint", put(turned(0.012, 0.012, 0.02, 12), 0, 0.17, 0), PAINT.yellow);
-    return new Slip(wagon, sounds, await peg.glue(), await stick.glue(), await flag.glue());
+    return new Slip(wagon, sounds, await peg.glue(), await stick.glue());
   }
-  private constructor(wagon: Wagon, sounds: Slip["sounds"], peg: THREE.Group, stick: THREE.Group, flag: THREE.Group) {
+  private constructor(wagon: Wagon, sounds: Slip["sounds"], peg: THREE.Group, stick: THREE.Group) {
     this.sounds = sounds;
     [this.canvas.width, this.canvas.height] = [SIZE.width * PIXELS, SIZE.height * PIXELS];
     this.texture = canvasTexture(this.canvas);
@@ -89,14 +81,7 @@ export class Slip {
 
     this.stick = stick;
     stick.visible = false;
-    this.flag = flag;
-    this.lever = wagon.anchors.lever;
-    this.label = new Label([{ text: "OFF WE GO", size: 34, font: FONTS.hand, weight: 400 }], 0.17, 0.062, { background: PAINT.yellow, ink: "#2b211a" }, 0.3);
-    this.label.mesh.position.set(0.088, 0.125, 0.002);
-    this.label.mesh.material.side = THREE.DoubleSide;
-    flag.add(this.label.mesh);
-    flag.visible = false;
-    wagon.body.add(this.paper, stick, flag);
+    wagon.body.add(this.paper, stick);
     this.draw();
   }
 
@@ -137,11 +122,10 @@ export class Slip {
     if (isProud) this.sounds.plate();
   }
 
-  /** The flag on the red lever says that it may be pulled, and waves when the wagon is about to go on by itself. */
-  update(dt: number, { mayLeave, rollsOnIn }: { mayLeave: boolean; rollsOnIn: number }, isNarrow: boolean): void {
+  update(dt: number, isNarrow: boolean): void {
     this.time += dt;
     this.out = clamp(this.out + (this.isWanted ? dt : -dt) / FLIGHT_SECONDS, 0, 1);
-    const { paper, stick, flag } = this;
+    const { paper, stick } = this;
     paper.visible = this.out > 0;
     const t = smoothstep(0, 1, this.out);
     // It leaves over the front, so that whoever has read it can see it go.
@@ -161,11 +145,6 @@ export class Slip {
       changed = true;
     }
     if (changed) this.draw();
-
-    this.flagUp = approach(this.flagUp, mayLeave ? 1 : 0, 7, dt);
-    flag.visible = this.flagUp > 0.02;
-    flag.position.set(isNarrow ? FLAG.narrowX : FLAG.x, (isNarrow ? FLAG.narrowY : FLAG.y) - (1 - this.flagUp) * 0.34, FLAG.z).add(this.lever.position);
-    flag.rotation.z = 0.05 + (isStill() ? 0 : rollsOnIn < 5 ? Math.sin(this.time * 9) * 0.22 : Math.sin(this.time * 1.4) * 0.02);
   }
 
   private draw(): void {
@@ -265,9 +244,7 @@ export class Slip {
   dispose(): void {
     scrap(this.paper);
     scrap(this.stick);
-    scrap(this.flag);
     this.sheet.material.dispose();
     this.texture.dispose();
-    this.label.dispose();
   }
 }

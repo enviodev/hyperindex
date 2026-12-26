@@ -83,6 +83,6 @@ it("the wooden machine says how long the same blocks take by wagon, except where
     return byWagon({ spec: specFor(chapter, chapter.question!.answer), progress: { startBlock, endBlock, elapsed, status } as IndexerProgress });
   };
   expect([run("merge", 11_052_984, 15_537_393, 8519), run("jpegs", 14_672_945, 14_690_000, 992), run("head", 1, 5000, 147_440, "realtime"), run("merge", 1, 9, 100, "failed"), ...["peg", "halt", "weekend"].map((id) => run(id, 1, 9_000_000, 900))]).toEqual([
-    "By wagon: 105 days. This machine: 8.5 seconds.", "By wagon: 10 hours. This machine: 1 second.", "By wagon: 3 hours. This machine: 2 minutes.", null, null, null, null,
+    "By wagon: 169 days. This machine: 8.5 seconds.", "By wagon: 15 hours. This machine: 1 second.", "By wagon: 5 hours. This machine: 2 minutes.", null, null, null, null,
   ]);
 });

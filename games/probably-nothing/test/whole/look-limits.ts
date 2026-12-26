@@ -19,6 +19,8 @@ export const LOOK_LIMITS = {
     /** Halls between two places that a sign is looked at from. The wagon needs about two seconds for that. */
     every: 0.25,
   },
+  /** The share of a scene that the wagon and GM-9 may be in front of where the wagon stops for it. On an upright phone the view turns to a scene on the left, and more of the desk comes with it. */
+  behindWagon: { mouse: 0.1, touch: 0.25 } satisfies Record<Hand, number>,
   /** Pixels of a phone that a finger needs. */
   finger: 44,
   /** Shares of a picture, and brightnesses from 0 to 255. In 22 good pictures of a ride at the lowest quality: nothing burnt out, 0.024 black, 86 to 154 of contrast, 0.02 of one colour. */

@@ -16,7 +16,7 @@ import { crew, ONLOOKERS, POSTINGS, QUEUE_GAP, type Member } from "./postings.ts
 /** Metres in front of the wagon at which there is somebody, at which they move, and how far behind it they are forgotten. */
 const SEEN_FROM = 45;
 const MOVE_FROM = 32;
-const FORGOTTEN = 5;
+const BEHIND = 5;
 /** Further than the wagon goes in a frame: somebody has skipped ahead. */
 const JUMP = 6;
 /** How near a stop everybody sees that there is a job. */
@@ -243,16 +243,18 @@ export class Life {
     for (const resident of [...this.residents, ...this.actors]) this.step(resident, dt);
     this.whistled = false;
     if (!services.talk.busy && this.calm <= 0.5) this.sound(services.audio);
-    this.residents = this.residents.filter((resident) => (resident.toy.isGone ? this.returns(resident) : z - resident.toy.z > -FORGOTTEN));
-    this.stalls = this.stalls.filter((stall) => z - stall.z > -FORGOTTEN);
+    this.residents = this.residents.filter((resident) => !resident.toy.isGone || this.returns(resident));
     this.draw(dt);
   }
 
+  private isBehind(z: number): boolean {
+    return this.host.z - z < -BEHIND;
+  }
   private step(resident: Resident, dt: number): void {
     const { host, at } = this;
     const { toy } = resident;
     const ahead = host.z - toy.z;
-    if (toy.isGone || (!toy.orders && ahead > MOVE_FROM)) return;
+    if (toy.isGone || (!toy.orders && (ahead > MOVE_FROM || this.isBehind(toy.z)))) return;
     at.set(toy.x, toy.y + toy.data.height * 0.55, toy.z);
     const light = ahead > 0 && ahead < 22 ? host.cart.lights(at) : 0;
     const hears = this.whistled && Math.abs(ahead) < 20 && !resident.isQuiet;
@@ -336,7 +338,7 @@ export class Life {
     const { troupe, host } = this;
     troupe.begin();
     for (const { toy, looks, isQuiet } of [...this.residents, ...this.actors]) {
-      if (toy.isGone) continue;
+      if (toy.isGone || this.isBehind(toy.z)) continue;
       const ahead = host.z - toy.z;
       const { beat } = toy.shown;
       const isAbsorbed = "as" in beat && beat.as === "argue";
@@ -347,6 +349,7 @@ export class Life {
       if (toy.data.body === "elephant") this.drawString(toy);
     }
     for (const { x, z, place } of this.stalls) {
+      if (this.isBehind(z)) continue;
       troupe.addContact(x, z, 1.5);
       troupe.add("stall", place);
     }

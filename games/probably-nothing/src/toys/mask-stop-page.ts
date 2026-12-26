@@ -106,7 +106,7 @@ function step(dt: number): void {
   mask.isAtMirror = stop !== null && !stop.isOver;
   mask.update(dt);
   // Anywhere on the ride: a press does what the mask does.
-  if ((stop === null || stop.isOver) && (input.justReleased("press") || input.justPressed("fast"))) mask.trick();
+  if ((stop === null || stop.isOver) && (input.justReleased("press") || input.justPressed("go"))) mask.trick();
   gfx.advance(dt);
   input.endFrame();
 }

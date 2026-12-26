@@ -10,8 +10,9 @@ import type { Tunnel } from "../../world/tunnel.ts";
 import { PAINT, plain, put, scrap, turned, Workbench } from "../../world/workshop.ts";
 import { HelpfulRobot, pegShape, STAGE, TAKEN } from "../machines/helpful-robot.ts";
 import { Temptation } from "./temptation.ts";
+import { TEMPTING_INTO } from "./where.ts";
 
-const STANDS = { hall: FORKS.robot.hall, into: 6.4, side: 1, x: 1.58 } as const;
+const STANDS = { hall: FORKS.robot.hall, into: TEMPTING_INTO.robot, side: 1, x: 1.58 } as const;
 /** A cloth from wall to wall. The nearer edge is sewn on, and the peg holds up the other one. */
 const CLOTH = { width: 4.7, long: 2.7, y: 2.72, from: 1.05 };
 const PEG = { x: 0.42, y: CLOTH.y - 0.06 };

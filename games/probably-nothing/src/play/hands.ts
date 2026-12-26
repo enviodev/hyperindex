@@ -57,6 +57,7 @@ interface CarryGrip {
   /** With a socket: it has just landed there, as a child of `socket.on`. */
   onDrop(socket: Socket | null, velocity: THREE.Vector3): void;
 }
+/** A tap does it, and so does a pull all the way. */
 interface PullGrip {
   verb: "pull";
   /** Where the handle is, from 0 to 1. Hands puts `object` there if `on` is its parent; otherwise that is for `onMove`. */
@@ -67,9 +68,9 @@ interface PullGrip {
   rest?(): number;
   /** It goes round bends, or in a circle: it stays by the pointer, on its way. Let go of, it rolls to where `rest` says, if there is that. */
   isTrack?: true;
-  /** Seconds it takes to go all the way by itself. With it, a tap is enough. */
+  /** Seconds it takes to go all the way by itself, for whoever only taps it. As quick as a hand if absent. */
   byItself?: number;
-  /** How far it can be pulled now, if something is in its way: it knocks there. */
+  /** How far it goes now, if something is in its way: it knocks there and goes back, and what comes of that is for `onMove`. */
   most?(): number;
   onMove?(t: number): void;
   onDone(): void;
@@ -87,7 +88,7 @@ type Pull = Held & PullGrip;
 /** What helping hands can do by themselves. */
 export type Task = { do: "carry"; grip: Grip; to: Socket } | { do: "pull" | "press"; grip: Grip };
 
-/** Things can be lifted from this far, in metres, and claimed from further. */
+/** Things can be lifted from this far, in metres, and pressed, pulled or claimed from further. */
 const REACH = 4.5;
 const CLAIM = 10;
 const NEAR_ENOUGH_PIXELS = 48;
@@ -104,12 +105,14 @@ const FULL_PULL_PIXELS = 85;
 const LEAST_PULL_PIXELS = 24;
 /** The cosine of how far off its way a pointer can go and still count in full: most people drag straight down. */
 const ROUGHLY_ALONG = 0.6;
-/** A handle that is only tapped moves this much and goes back, to show which way it goes. */
-const HINT_OF_A_PULL = 0.2;
-/** And this much when nobody has touched it. */
+/** A quick push that moves a handle less than this share of its way was a tap. */
+const HARDLY_PULLED = 0.2;
+/** What a handle moves by itself to show which way it goes. */
 const STIRS = 0.35;
 /** As near as a pointer counts that is on a whole thing, but not close to its middle: a small thing in front of it goes first. */
 const SOMEWHERE_ON_IT = 0.95;
+/** Metres further than anything is that can be touched. */
+const ON_SHAPE = 1000;
 /** A touch is a tap for this long, and until it has moved this far. */
 const TAP = { seconds: 0.35, pixels: 12 };
 /** Metres a second that a tap gives something on elastic. */
@@ -164,8 +167,6 @@ const seenFromEye = new THREE.Vector3();
 const picked = new THREE.Vector3();
 
 const restOf = (grip: Pull): number => grip.rest?.() ?? 0;
-/** Which end of its path a handle is pulled to. */
-const endOf = (grip: Pull): 0 | 1 => (grip.isTrack || restOf(grip) < 0.5 ? 1 : 0);
 /** How much of its way it goes in a second when nobody holds it. */
 const paceOf = (grip: Pull, usual: number): number => (grip.byItself ? 1 / grip.byItself : usual);
 
@@ -251,7 +252,6 @@ export class Hands {
   private readonly dragFrom = new THREE.Vector2();
   /** And how far beside it that was. */
   private readonly heldBeside = new THREE.Vector2();
-  private hasKnocked = false;
   private depth = 0;
   private restDepth = 0;
   private heldFor = 0;
@@ -322,12 +322,6 @@ export class Hands {
   get leaningTo(): Readable | null {
     return this.lean?.to ?? null;
   }
-  /** What is in the hand, or what the pointer is on. The controls of the wagon are used without a look at them. */
-  get lookedAt(): Grip | null {
-    const { held, hovered } = this;
-    if (held) return held.owner === "wagon" && held.verb !== "carry" ? null : held;
-    return hovered?.owner === "wagon" ? null : hovered;
-  }
   /** The middle of a thing, in line space. */
   pointOf(grip: Grip, into = new THREE.Vector3()): THREE.Vector3 {
     const state = this.states.get(grip);
@@ -349,7 +343,7 @@ export class Hands {
   stir(grip: Grip): void {
     const state = this.states.get(grip);
     if (!state || grip === this.held || this.isMoving(grip)) return;
-    if (grip.verb === "pull") this.motions.push({ kind: "pull", grip, goal: clamp(state.t + (endOf(grip) ? 1 : -1) * STIRS, 0, 1), rate: 2.4, then: state.t });
+    if (grip.verb === "pull") this.motions.push({ kind: "pull", grip, goal: clamp(state.t + STIRS, 0, 1), rate: 2.4, then: state.t });
     else this.wiggle(grip);
   }
   /** Draws the edge of a thing where it goes, for a moment, before anybody has picked it up. */
@@ -417,7 +411,7 @@ export class Hands {
     if (input.wasInterrupted || (this.held && !this.held.enabled)) this.letGo();
     else {
       if (this.chosen) this.pressOn(this.chosen);
-      if (this.claimed && this.distanceTo(this.claimed) <= this.reach) this.take(this.claimed);
+      if (this.claimed && (this.claimed.verb !== "carry" || this.distanceTo(this.claimed) <= this.reach)) this.take(this.claimed);
       if (this.claimed && (!isDown || !this.claimed.enabled || this.isBehind(this.claimed))) this.claimed = null;
       if (this.held?.verb === "carry") this.carry(this.held, dt);
       if (this.held?.verb === "pull") this.drag(this.held, dt);
@@ -435,9 +429,11 @@ export class Hands {
 
     for (const motion of [...this.motions]) if (this.motions.includes(motion) && this.move(motion, dt)) this.motions = this.motions.filter((other) => other !== motion);
     const canHover = !isDown && !(input.byTouch || this.held);
-    this.hovered = canHover ? this.pick() : null;
+    const grip = canHover ? this.pick() : null;
+    this.readableUnderPointer = canHover ? this.pickReadable(grip) : null;
+    // What glows is what a press would get.
+    this.hovered = this.readableUnderPointer ? null : grip;
     input.isOnThing = this.hovered !== null;
-    this.readableUnderPointer = canHover && !this.hovered ? this.pickReadable(null) : null;
 
     for (const [grip, state] of this.states) this.putOn(grip, state, dt);
     const lit = this.hovered ?? this.claimed;
@@ -447,7 +443,7 @@ export class Hands {
     const breath = 0.675 - 0.325 * Math.cos((this.time / BREATH_SECONDS) * Math.PI * 2);
     for (const [i, rim] of this.breaths.entries()) {
       const grip = this.breathing[i];
-      rim.show(grip && grip !== lit && grip !== this.held && grip.enabled ? grip : null, this.camera, breath);
+      rim.show(grip && grip !== lit && grip !== this.held && grip.enabled && !this.isOnItsWay(grip) ? grip : null, this.camera, breath);
     }
     this.showOutline(dt);
     this.showBand();
@@ -488,6 +484,10 @@ export class Hands {
     }
     grip.onDrop(null, new THREE.Vector3());
   }
+  /** Somebody has let go of it, and it goes by itself to where it does what it is for. Until then nobody can have it. */
+  isOnItsWay(grip: Grip): boolean {
+    return this.motions.some((motion) => motion.grip === grip && (motion.kind === "socket" || (motion.kind === "pull" && motion.acts === true)));
+  }
   private isMoving(grip: Grip): boolean {
     return this.motions.some((motion) => motion.grip === grip);
   }
@@ -503,6 +503,8 @@ export class Hands {
     return { pixels: Math.hypot(((point.x - input.finger.x) * width) / 2, ((point.y - input.finger.y) * height) / 2), metre: (camera.projectionMatrix.elements[5]! * height) / 2 / depth, distance };
   }
   private pickReadable(grip: Grip | null): Readable | null {
+    // The wagon stands before all there is to read.
+    if (grip?.owner === "wagon" && this.isOnBox(grip)) return null;
     let least = grip ? (this.onScreen(this.pointOf(grip))?.pixels ?? Infinity) : Infinity;
     let best: Readable | null = null;
     for (const readable of this.readables()) {
@@ -521,15 +523,17 @@ export class Hands {
     let least = 1;
     for (const [grip, state] of this.states) {
       const isPlaything = grip.owner === "nobody";
-      if (!grip.enabled || state.done || (isPlaything && this.isWorking) || this.motions.some((motion) => motion.grip === grip && (motion.kind === "socket" || (motion.kind === "pull" && motion.acts)))) continue;
+      if (!grip.enabled || state.done || (isPlaything && this.isWorking) || this.isOnItsWay(grip)) continue;
       const there = this.onScreen(this.pointOf(grip, picked));
       if (!there || there.distance > (isPlaything ? this.reach : CLAIM)) continue;
       const { distance } = there;
       const near = there.pixels / Math.max(grip.radius * there.metre, NEAR_ENOUGH_PIXELS);
-      const score = near > SOMEWHERE_ON_IT && grip.isWhole && this.isOn(grip) ? SOMEWHERE_ON_IT : near;
-      if (score > 1) continue;
-      // What can be had now comes before what is behind it.
-      const rank = score * (distance > this.reach ? 1 : 0.5);
+      const isOnBox = this.isOnBox(grip);
+      const onIt = isOnBox && this.metresToShape(grip);
+      const score = near > SOMEWHERE_ON_IT && grip.isWhole && isOnBox ? SOMEWHERE_ON_IT : near;
+      if (score > 1 && !onIt) continue;
+      // First what the pointer is really on, the nearest before what is behind it. Then what is beside it, and can be had now.
+      const rank = onIt ? onIt - ON_SHAPE : score * (distance > this.reach ? 1 : 0.5);
       if (rank >= least && best) continue;
       least = rank;
       best = grip;
@@ -537,10 +541,22 @@ export class Hands {
     return best;
   }
   /** Whether the pointer is on the box round a thing. */
-  private isOn({ object }: Grip): boolean {
-    const { caster, camera, input: { finger } } = this;
-    caster.setFromCamera(new THREE.Vector2(finger.x, finger.y), camera);
-    return caster.ray.applyMatrix4(object.matrixWorld.clone().invert()).intersectsBox(boxOf(object));
+  private isOnBox({ object }: Grip): boolean {
+    return this.rayAt(object).applyMatrix4(object.matrixWorld.clone().invert()).intersectsBox(boxOf(object));
+  }
+  /** Metres to where the pointer is on the thing itself, or null if it only comes close. */
+  private metresToShape({ object }: Grip): number | null {
+    const { origin, direction } = this.rayAt(object);
+    const isDrawn = (one: THREE.Object3D): boolean => one.visible && (one === object || !one.parent || isDrawn(one.parent));
+    return new THREE.Raycaster(origin, direction).intersectObject(object, true).find((hit) => isDrawn(hit.object))?.distance ?? null;
+  }
+  /** Through the pointer to a thing, straightened for where it was made: only shaders bend it. */
+  private rayAt(object: THREE.Object3D): THREE.Ray {
+    const { origin, direction } = this.fingerRay();
+    const at = new THREE.Vector3().setFromMatrixPosition(object.matrixWorld);
+    const beside = line.toLine(origin.clone().addScaledVector(direction, line.toWorld(at).distanceTo(origin)), at.z);
+    const from = line.toLine(origin, at.z);
+    return new THREE.Ray(from, beside.sub(from).normalize());
   }
   private distanceTo(grip: Grip): number {
     return line.toWorld(this.pointOf(grip)).distanceTo(this.camera.position);
@@ -567,7 +583,7 @@ export class Hands {
     if (grip.verb === "pull") {
       this.stop(grip);
       this.pulledFrom = state.t;
-      this.hasKnocked = false;
+      this.strayed = 0;
       this.dragFrom.copy(this.fingerPixels());
       this.heldBeside.copy(this.dragFrom).sub(this.pixelsAt(grip, state.t));
       this.audio.strike();
@@ -682,11 +698,11 @@ export class Hands {
     this.held = null;
     if (grip?.verb === "pull") {
       const { t } = this.states.get(grip)!;
-      const back = grip.springsBack ? restOf(grip) : t;
-      const isTap = this.heldFor < TAP.seconds && Math.abs(t - this.pulledFrom) < HINT_OF_A_PULL;
-      if (isTap && grip.byItself) this.motions.push({ kind: "pull", grip, goal: endOf(grip), rate: paceOf(grip, 1), acts: true });
-      else if (isTap) this.motions.push({ kind: "pull", grip, goal: clamp(this.pulledFrom + (endOf(grip) ? 1 : -1) * HINT_OF_A_PULL, 0, 1), rate: 3, then: back });
-      else if (grip.springsBack) this.motions.push({ kind: "pull", grip, goal: back, rate: 4 });
+      const isTap = this.strayed < TAP.pixels || (this.heldFor < TAP.seconds && Math.abs(t - this.pulledFrom) < HARDLY_PULLED);
+      const most = grip.most?.() ?? 1;
+      if (isTap && most < 1) this.motions.push({ kind: "pull", grip, goal: most, rate: 3, then: restOf(grip) });
+      else if (isTap) this.motions.push({ kind: "pull", grip, goal: 1, rate: paceOf(grip, 2.2), acts: true });
+      else if (grip.springsBack) this.motions.push({ kind: "pull", grip, goal: restOf(grip), rate: 4 });
       return;
     }
     if (grip?.verb !== "carry") return;
@@ -787,23 +803,18 @@ export class Hands {
     this.heldFor += dt;
     const state = this.states.get(grip)!;
     const way = this.pullPixels(grip);
-    const most = grip.most?.() ?? 1;
     const moved = this.fingerPixels().sub(this.dragFrom);
     const length = moved.length();
+    this.strayed = Math.max(this.strayed, length);
     const straightness = length > 0 ? moved.dot(way) / (length * way.length()) : 0;
     const wanted = this.pulledFrom + (length / way.length()) * clamp(straightness / ROUGHLY_ALONG, -1, 1);
-    const goal = grip.isTrack ? this.nearestOnTrack(grip, state.t, dt) : clamp(wanted, 0, Math.max(most, this.pulledFrom));
-    if (wanted > most && most < 1 && !this.hasKnocked && state.t > most - 0.02) {
-      this.hasKnocked = true;
-      this.audio.denied();
-    }
+    const goal = grip.isTrack ? this.nearestOnTrack(grip, state.t, dt) : clamp(wanted, 0, Math.max(grip.most?.() ?? 1, this.pulledFrom));
     const before = state.t;
     this.setPull(grip, before + clamp(goal - before, -dt * 6, dt * 6));
     if (Math.abs(state.t - before) > 0.002) this.untouchedFor = 0;
-    const end = endOf(grip);
-    if (Math.abs(end - state.t) > 1 - (grip.isTrack ? TRACK_ENDS_AT : SNAPS_OVER_AT)) return;
+    if (1 - state.t > 1 - (grip.isTrack ? TRACK_ENDS_AT : SNAPS_OVER_AT)) return;
     this.held = null;
-    this.motions.push({ kind: "pull", grip, goal: end, rate: grip.isTrack ? paceOf(grip, 6) : 6, acts: true });
+    this.motions.push({ kind: "pull", grip, goal: 1, rate: grip.isTrack ? paceOf(grip, 6) : 6, acts: true });
   }
   private setPull(grip: Pull, t: number): void {
     const state = this.states.get(grip)!;

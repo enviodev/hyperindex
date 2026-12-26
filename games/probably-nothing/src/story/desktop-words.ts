@@ -10,11 +10,18 @@ export const DESKTOP = {
   maker: "Made by Envio",
   system: "Envio OS",
   settings: "Settings",
+  /** The computer is still off, and this is its button. */
+  turnOn: "Turn it on",
+  turnOff: "Turn it off",
+  pressToTurnOn: "Press to turn it on",
+  /** Stuck beside that button. */
+  sticker: "WORKS BETTER WHEN ON",
+  soundIsOn: "Sound: on",
+  soundIsOff: "Sound: off",
   /** While a day is being looked up, which isn't on the tape. */
   elsewhere: "Come in. You could also ride",
   lineIsDown: "It stopped for a moment. Trying again.",
   failed: "It stopped. Nothing is lost. Press the button again.",
-  noSound: "This browser can't make sounds, and the game needs them. Try another browser.",
   /** On the last flat picture, and so on the glass while the view goes back. */
   ready: "Ready.",
   back: "Welcome back.",

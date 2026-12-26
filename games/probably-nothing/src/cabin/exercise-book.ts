@@ -3,7 +3,7 @@ import { approach, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { ODD_LINES, ODD_TITLE, ODD_WHERE } from "../story/odd-lines.ts";
 import { PAGES, type PageId } from "../story/pages.ts";
-import { type RideId, RIDES } from "../together/lamp-list.ts";
+import { type RideId, RIDES } from "../together/rides.ts";
 import { litByHalls } from "../world/hall-light.ts";
 import { board, PAINT, put, Workbench } from "../world/workshop.ts";
 import { drawPicture } from "./crayon.ts";
@@ -192,11 +192,11 @@ export class ExerciseBook {
     this.home.position.copy(this.group.position);
     this.home.turn.copy(this.group.quaternion);
   }
-  has(pages: readonly PageId[], oddOnes: readonly string[], spread: number, hasTickets: boolean): void {
+  has(pages: readonly PageId[], oddOnes: readonly string[], hasTickets: boolean): void {
     this.hasTickets = hasTickets;
     this.pages = pages;
     this.oddOnes = oddOnes;
-    this.spread = spread;
+    this.spread = pages.length;
     this.settle();
   }
   get count(): number {

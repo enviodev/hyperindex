@@ -13,8 +13,8 @@ test("the first screen and the game read and write the same settings, and nothin
   keepSettings({ voices: 0.4, isStill: true, hasSoftBackground: false });
   const save = new Save();
   save.startAgain();
-  const { music, effects, voices, quality, isStill, hasSoftBackground, cueCard, completed } = save.data;
-  expect({ before, after: settingsHere(), inGame: { music, effects, voices, quality, isStill, hasSoftBackground, cueCard }, completed, unheardOf: JSON.parse(drawer.get(SAVE_KEY)!).unheardOf }).toEqual({
+  const { music, effects, voices, isSilent, quality, isStill, hasSoftBackground, cueCard, completed } = save.data;
+  expect({ before, after: settingsHere(), inGame: { music, effects, voices, isSilent, quality, isStill, hasSoftBackground, cueCard }, completed, unheardOf: JSON.parse(drawer.get(SAVE_KEY)!).unheardOf }).toEqual({
     before: { ...USUAL, effects: 0.2 },
     after: { ...USUAL, effects: 0.2, voices: 0.4, isStill: true, hasSoftBackground: false },
     inGame: { ...USUAL, effects: 0.2, voices: 0.4, isStill: true, hasSoftBackground: false },

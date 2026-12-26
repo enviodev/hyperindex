@@ -39,12 +39,12 @@ export const JOB_LINES = {
   "merge-engine": {
     slip: { what: "Push the battery against the lamp.", joke: "The hamsters would like a nap." },
     certificate: { number: 6, can: "push." },
-    said: ["rig", "You push it. I can't look."],
+    said: ["gm9", "You push it. I can't look."],
   },
   "head-jack": {
     slip: { what: "Turn the handle until something happens.", joke: "Something always does." },
     certificate: { number: 11, can: "turn a handle." },
-    said: ["limiter", "...Next?"],
+    said: ["gm9", "Nobody was waiting. It says please wait all the same."],
   },
   "letters-bead": {
     slip: { what: "Push the letter along the wire.", joke: "Everybody can see it go." },
@@ -59,7 +59,7 @@ export const JOB_LINES = {
   "locks-whistle": {
     slip: { what: "It takes six people to open this. Pull the whistle.", joke: "Your new wheel is in the shed.", isClearOfWhistle: true },
     certificate: { number: 12, can: "ask for help." },
-    said: ["rig", "Behind you! It's me!"],
+    said: ["gm9", "Behind you! Somebody heard it. Pull it again!"],
   },
   "morning-box": {
     slip: { what: "Put one thing in the square hole.", joke: "It stays in there for ever." },
@@ -69,13 +69,11 @@ export const JOB_LINES = {
 /** They come at the second whistle, one from each of the rides before. */
 export const YOU_HAVE_MET: Line = ["gm9", "Look who came! You know them all."];
 /** Somebody brings back the wheel that the wagon had two rides before. */
-export const BUN_IS_BACK: Line = ["rig", "Here's your wheel."];
+export const BUN_IS_BACK: Line = ["gm9", "They've brought your wheel back!"];
 /** The first thing anybody picks up. */
-export const DUCK_LANDS: Line = ["gm9", "The duck fell down. Press on her, and hold."];
+export const DUCK_LANDS: Line = ["gm9", "The duck fell down. Press on her!"];
 /** Once in a lifetime each: the first time there is a handle to pull, and the first time a hand is full. */
 export const FIRST_TIMES = {
-  pull: ["gm9", "Take hold of the handle and drag it."],
+  pull: ["gm9", "Press the handle, or pull it."],
   carry: ["gm9", "I'll hold the light. You need both hands."],
 } satisfies Record<string, Line>;
-/** At the end of the line, to somebody who hasn't seen the brass plate. */
-export const LIGHT_THE_PLATE: Line = ["gm9", "There's a word on that plate. Light it."];

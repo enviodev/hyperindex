@@ -2,14 +2,14 @@ import "./desktop.css";
 import { type Page, settingsSize } from "./pages.ts";
 import { dotsPerPixel, paintPage } from "./picture.ts";
 
-/** A page as one drawing with real buttons over it. A window that is too low for it scrolls. */
-export function sheetOf(page: Page, { width, height }: { width: number; height: number }): { sheet: HTMLElement; buttons: HTMLButtonElement[] } {
+/** A page as one drawing with real buttons over it. A window that is too low for it scrolls. `inset` is for round corners. */
+export function sheetOf(page: Page, { width, height }: { width: number; height: number }, inset?: number): { sheet: HTMLElement; buttons: HTMLButtonElement[] } {
   const dots = dotsPerPixel();
   const drawing = Object.assign(document.createElement("canvas"), { width: Math.round(width * dots), height: Math.round(height * dots) });
   Object.assign(drawing.style, { width: `${width}px`, height: `${height}px` });
   const context = drawing.getContext("2d")!;
   context.scale(dots, dots);
-  paintPage(context, { width, height }, page, dots);
+  paintPage(context, { width, height }, page, dots, inset);
   const buttons = page.presses.map(({ name, isOn, press, x, y, width, height }) => {
     const button = Object.assign(document.createElement("button"), { type: "button", onclick: press });
     Object.assign(button.style, { left: `${x}px`, top: `${y}px`, width: `${width}px`, height: `${height}px` });

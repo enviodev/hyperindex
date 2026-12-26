@@ -3,7 +3,7 @@ import { HALL_LENGTH } from "../../world/hall-light.ts";
 import type { Ride } from "../ride.ts";
 
 /** What a room needs of a ride. */
-export type RoomHost = Pick<Ride, "scene" | "tunnel" | "brakes" | "fast" | "z" | "isNarrow"> & {
+export type RoomHost = Pick<Ride, "scene" | "tunnel" | "fast" | "z" | "isNarrow"> & {
   readonly services: { readonly audio: Pick<Ride["services"]["audio"], "gateMusic" | "tock" | "pop">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };
 
@@ -12,8 +12,6 @@ const IN_SIGHT = 45;
 const BEHIND = 4;
 /** Metres further on than the wagon goes in a frame: somebody has skipped ahead. */
 const JUMP = 6;
-/** The wagon's share of its speed for the rest of the hall. */
-const GOES_ON = 0.6;
 
 /** A hall that breaks the look of its ride on purpose, because that is the joke. There are two of them, and that is all. */
 export abstract class Room {
@@ -32,8 +30,6 @@ export abstract class Room {
   }
   /** Metres into the hall at which it begins. Whoever is in a hurry finds it well under way. */
   protected abstract readonly begins: number;
-  /** The wagon's share of its speed in here, and up to where there is something to see. */
-  protected abstract readonly pace: { readonly share: number; readonly until: number };
   /** While any of it can be seen. `into` is how far into the hall the wagon is, in metres. */
   protected abstract play(dt: number, into: number): void;
   /** It is over, or somebody has skipped ahead: whatever it has done to the ride is undone. */
@@ -46,9 +42,6 @@ export abstract class Room {
   }
   protected get isStill(): boolean {
     return this.ride.services.gfx.reducedMotion;
-  }
-  protected get name(): string {
-    return `room ${this.hall}`;
   }
   protected setMusic(level: number, seconds: number): void {
     if (level === this.music) return;
@@ -74,13 +67,10 @@ export abstract class Room {
     }
     if (this.since !== null) this.since += dt;
     else if (into > (ride.fast ? -IN_SIGHT : this.begins) && this.mayBegin(dt)) this.since = 0;
-    if (into > this.begins && into < HALL_LENGTH && !ride.fast) ride.brakes.set(this.name, into < this.pace.until ? this.pace.share : GOES_ON);
-    else ride.brakes.delete(this.name);
     this.play(dt, into);
   }
   private leave(): void {
     this.since = null;
-    this.ride.brakes.delete(this.name);
     this.setMusic(1, 1);
     this.forget();
   }

@@ -1,13 +1,14 @@
 # Probably Nothing
 
-A toy train that goes back in time, to things that people really did. It runs through halls of blocks, blankets and cardboard, in a forest, and a sign says it is the year 2140. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
+Everybody says blockchain is probably nothing, so GM-9 and you ride back through its history on a toy train to see for yourselves, while a too friendly Helpline on the telephone keeps after your twelve secret words. The train runs through halls of blocks, blankets and cardboard, in a forest. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
 
 Twelve rides, from August 2015 to the newest block there was, and one more in the morning. It starts as a joke, gets serious, then a little frightening, and ends well.
 
 ## Play
 
 ```sh
-cd games/probably-nothing
+git clone https://github.com/enviodev/probably-nothing
+cd probably-nothing
 pnpm install
 pnpm build && pnpm start
 ```
@@ -17,14 +18,21 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | | |
 | --- | --- |
 | Mouse, or a finger | Aims the torch. Hold the light on something to read it |
-| Press on a thing and drag | Picks it up, pulls it, or turns it. What moves the story on has a light round it |
+| Press on a thing | One click or tap is enough for a handle, a button and most toys. Dragging works too. What moves the story on has a light round it |
 | Hold the button on nothing | Lean in |
-| Space | Fast gear |
-| Esc or P | Brake |
-| Enter | Skip a line |
-| Arrows or WASD | Aim without a mouse |
+| GO, or W, Up or Space | On to the next thing worth seeing, where the wagon stops by itself. Again on the way: faster |
+| STOP, or S or Down | Stands still, wherever that is |
+| BACK, or S or Down once it stands | Back to the thing before |
+| Mouse wheel | Rolls the wagon a little on or back |
+| The television on the wagon, or Esc or P | The settings |
+| Enter | Skip a line. While the light is on a thing: press it |
+| A, D, R and F, or Left and Right | Aim without a mouse |
+| E or Shift | Takes or presses what the light is on |
+| Tab | From button to button, on the first screen and on cards |
 
-Progress is kept in your browser. What anybody says comes up on a card, a little at a time; press it to go on. The settings are on the first screen, on the computer in the room (Esc opens them there), and on the wagon's screen while the brake is on: sounds, voices, picture, less movement, blur far things, subtitles. If your system asks for less motion, nothing sways or flickers until you say otherwise.
+The wagon stands until you send it, for as long as you like. What is done stays done when you go back.
+
+Progress is kept in your browser. What anybody says comes up on a card, a little at a time; press it to go on. The settings are on the first screen, on the computer in the room (Esc opens them there), and on the wagon's television: sounds, voices, picture, less movement, blur far things, subtitles. If your system asks for less motion, nothing sways or flickers until you say otherwise.
 
 ## With and without a token
 
@@ -88,14 +96,14 @@ ENVIO_API_TOKEN=<your token> pnpm dev
 
 ## What is made up
 
-- The train, the year 2140 and everyone who talks.
+- The train, GM-9, the Helpline, and everything they say.
 - The wooden people beside the line. What they do was reported, how they look is ours, and nothing in their halls is a real box.
 - The red hall and the green one after it. Nothing fell or rose in those two blocks.
 - Ines, Lucía and the envelopes. No transfer on the chain is theirs.
 
 ## The twelve words
 
-They are a valid wallet phrase, and everybody who plays has them. **Never send anything to that wallet.** Anybody could take it, and somebody will. And never type your own phrase into a window that asks for it.
+The Helpline asks for twelve secret words, as people do who are after a wallet. The game never gives anybody any, never asks for a wallet, and keeps nothing of what is typed into that window. **Never type your own phrase into a window that asks for it.**
 
 ## How it is put together
 
@@ -113,7 +121,7 @@ A level is a range of blocks. `server/level.ts` turns it into halls and the thin
 
 ## The job of a ride
 
-Every ride stops once, at a toy for a two-year-old. It is understood from its shape, done in 5 to 20 seconds and can't be failed, and what is done with it is what the ride is about.
+Every ride has one job, at a toy for a two-year-old. It is understood from its shape, done in 5 to 20 seconds and can't be failed, and what is done with it is what the ride is about.
 
 | Ride | Toy | What it shows |
 | --- | --- | --- |
@@ -131,11 +139,11 @@ Every ride stops once, at a toy for a two-year-old. It is understood from its sh
 | locks | Latch board | With nobody in charge, you ask everybody |
 | morning | The square hole, once more | The next box is empty until somebody does something |
 
-- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it, and after 44 seconds the wagon rolls on.
+- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it. The wagon waits for GO, before and after.
 - A job is a file in `src/play/jobs`, and nearly all of them are one machine on a tray (`tray-job.ts`). The machines are in `src/play/machines`. Each has `open`, `next`, `finish` and mostly `applaud`, and draws nothing that isn't in the project's own shapes. Only people and animals have faces.
 - Wrong goes are part of it. The round block really is tried in the square hole, and the peg people watch (`jury.ts`). Nothing that somebody does ends it or takes anything away.
 - Every word is in `src/story/job-lines.ts`: at most 12 on the slip. With a `certificate`, everybody claps and it says GENIUS. peg, halt and weekend have none, and `isQuiet`: people lost money there.
-- `src/play/hands.ts` is the hand. A piece is dragged, or tapped, and then goes to its first socket by itself. `snapsWithin` pulls in what is held close enough.
+- `src/play/hands.ts` is the hand. One tap does what a handle is for, and a drag does it too. A piece is dragged, or tapped, and then goes to its first socket by itself. `snapsWithin` pulls in what is held close enough.
 
 ## The storyteller
 
@@ -143,9 +151,10 @@ GM-9 stands to the right of the television and says what there is to say. `src/w
 
 `src/ride/told-when-seen.ts` is the one place that decides whether he speaks on the way:
 
-- The first and the last entry of a ride say where one is. They need no `about`.
-- Every other entry names its thing in `about`, and is only said to somebody who looks straight at it for half a second (`src/ride/looked-at.ts`), in the slow gear, six quiet seconds after the last remark and one after anything else. The wagon then goes so slowly that the thing is still ahead at the last word (`tellsOf` in `src/ride/driving.ts`). **Without `about` it is never said.**
-- A remark comes once in a ride, not again for ten minutes of riding, and is dropped once its thing is past. Nothing waits in a queue, and a ride is whole without any of them. Two entries about the same thing take turns.
+- An entry without `about` says where one is as a hall begins.
+- `about: "scene"`, or a place in the hall, belongs to a stop of the wagon (`src/ride/stops.ts` makes one for each, `seenFrom` of a scene says from how far, and `src/ride/driving.ts` goes from one to the next). It is said once the wagon stands there, and again to somebody who goes away and comes back.
+- An entry about a kind of thing, and everything in `ANYWHERE` in `src/ride/ride.ts`, is a remark: only said to somebody who looks straight at that thing for half a second (`src/ride/looked-at.ts`), not when they rush by, six quiet seconds after the last remark and one after anything else. The wagon then goes so slowly that the thing is still ahead at the last word (`tellsOf` in `src/ride/driving.ts`).
+- A remark comes once in a ride, and not again for ten minutes of riding. Nothing waits in a queue. Two entries about the same thing take turns.
 - `"lamp"` is for what the wagon waits for. `test/talk.test.ts` lists every other file that may make somebody speak.
 
 ## The odd one out
@@ -173,7 +182,7 @@ To let a ride come down:
 2. The second go: `ride.onFalling?.("cats")` when it starts to come down, so that whoever closes the page now still has the card. Then the joke of the ending itself, three seconds or so. From `begins` on somebody enormous breaks the rest: an entry in `src/collapse/smash/smashes.ts`, which is only data. All of it is over within 11 seconds.
 3. `ride.onCollapse?.("cats")` once that has been seen. The cloth, the card, the save and the way back are done from there. The way back is two halls before the hall the ride is in, so the thing has to be there to be done again.
 
-`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is offered to whoever looks straight at it, moves once by itself, the wagon waits for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
+`src/play/temptations/temptation.ts` does all three for a toy that stands beside the line: it is offered to whoever looks straight at it, moves once by itself, the wagon stands for whoever takes hold of it, and it can't be done again before the warning has been heard. A new one is a machine in `src/play/machines` that counts its goes, a class in `src/play/temptations` with what becomes of the ride (`torch` turns the wagon's lamp down when all of it comes close), and a line in `index.ts` there. It gets a hall to itself, two halls or more after the one where the job is, so that going back doesn't mean doing the job again.
 
 `src/ride/brought-down.ts` is where the ride hands over to that somebody, for every card that has an entry. Whatever the machine shows after `begins` comes from `momentAt(since)` and not from adding up: whoever wants no motion is shown four pictures of the same smash. Whatever rides on what came hangs from `partOf("foot").carries`. `http://localhost:5199/src/collapse/gallery.html?smash=cats` plays one with a slider, without the machine.
 
@@ -185,7 +194,7 @@ Toys lie about, one a ride at most and a few in the room. Each is a nod to somet
 
 - `src/toys/toys.ts` and `masks.ts` have every word, and `isOn: false` takes one out of everything. `where.ts` says where each is. The first screen reads that file to know where a link leads, so no words go into it.
 - `src/ride/lying-toys.ts` puts the toy into its hall, `src/cabin/forgotten-toys.ts` those of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
-- In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first, and the wagon goes on by a press or after a few seconds. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
+- In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first. The board swings away by a press or after a few seconds, and GO goes on. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
 - `src/toys/play-with.ts` is a toy in the hand, from being taken until it is gone. While `isBusy` or `isHeld` is true, the place leaves its own hands alone.
 - `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?card=sock` shows its card.
 
@@ -205,18 +214,30 @@ Everything that has a link has a picture for it: a crayon sticker on the page of
 
 ## The first screen
 
-The page opens on a toy computer that runs Envio OS. It is the television on the desk of the room: press START, and once the room has been drawn the view goes back out of the glass into it. Envio OS starts the game and has its settings, and nothing else: no jokes and no story. Those belong to the room and the line.
+The page opens on a toy computer that is off. Its power button, any other place on it or any key turns it on: that press lets the browser play sound, starts the music and the loading, and a second or so later there is Envio OS. It is the television on the desk of the room: press START, and once the room has been drawn the view goes back out of the glass into it. Envio OS starts the game, turns the sound off and on and has the settings, and nothing else: no jokes and no story. Those belong to the room and the line, and one is on a sticker on the frame.
 
 - `src/story/desktop-words.ts` has every word on it, `src/desktop/layout.ts` where things are in a window of any shape.
 - `src/desktop/pages.ts` says what is on the settings and where each press goes. The first screen lays real buttons over it, and the televisions in the room and on the wagon look up where a press landed (`src/desktop/page-held-up.ts`). A setting more is a field in `src/settings.ts`, a row there, and a line in `applySettings` in `src/services.ts`.
-- It is one drawing with real buttons over it (`src/desktop/picture.ts`), 4 to 3 like the glass and larger than the window. `src/cabin/out-of-glass.ts` starts the eye where the glass is as large as that, and both take the size from `SEEN`.
+- It is one drawing with real buttons over it (`src/desktop/picture.ts`), and round it the frame of the television (`src/desktop/casing.ts`), whose sizes are those of the real one: `src/world/television-size.ts`. The glass is as high as the real one is as the view sets off, and as wide as the window lets it be. Before it sets off the sides of the frame go to where the real ones are. Nothing may lie in the round corners of the glass: `pnpm test:whole first-screen` measures it.
+- The music is `src/engine/theme.ts`, a tune of our own that is worked out in the browser, and it goes on in the room.
 - Each block of the button goes to its wagon when one of the `STEPS` has happened, and `src/game.ts` says when with `desktop.reached`. Never let it say anything that hasn't happened.
-- It loads before anybody has asked for the game. Import nothing there that brings three.js or `src/story/script.ts`.
+- This much loads before anybody has asked for the game. Import nothing there that brings three.js or `src/story/script.ts`.
 - A link to a card or to today's box shows that card first, over this screen, and its button is the one that starts the game. It is in the page before any script (`withCard` in `src/together/page-head.ts`). Links to a day or a ride open on the same screen, with a thing beside the button and words of their own: `entranceFrom` in `src/together/front-door.ts`.
 
-## The first minute
+## The plot
 
-Somebody who has never been in the room is offered the biscuit tin before the telephone rings (`offerTin` in `src/story/tin-first.ts`). It glows, GM-9 on top of it says not to move it, and the second go brings everything down: the first card. The telephone rings 8 seconds after their last go at the tin, 2 seconds after they touch anything else, or once they are back from the fall. Then a hand has just put GM-9 on his tin again, askew, and pushes him straight (`src/cabin/put-straight.ts`). Until it is picked up, the tin can still be pulled. Whoever has a card, has ridden, or comes by a link isn't offered it.
+*Everybody says blockchain is probably nothing, so GM-9 and you ride back through its history to see for yourselves, while a too friendly Helpline on the telephone keeps after your twelve secret words.*
+
+- Only GM-9 and the Helpline tell it, in `src/story/script.ts`. A line says first what is seen and what really happened, and has one light joke at most. Whatever needs to be known beforehand to be funny goes on a sign or a tag in the halls, never into somebody's mouth.
+- The first minute: GM-9 says why you are here, the telephone rings, the Helpline asks for the words and is told no, and the door opens. `src/story/first-call.ts` waits for each of these.
+- After every ride GM-9 says what it was, sometimes the telephone rings, and then comes the question on the wooden machine. `briefing` in the script says why it is asked, and `wrong` what was counted by mistake.
+- After the head ride the room is dark (`src/story/dark-story.ts`): one thing to do at a time, each said once and lit. It ends with hanging up on the Helpline.
+- The last ride warns everybody, and then it is morning. GM-9 asks "So, was it nothing?", and the giant comes.
+- One small thread runs beside it: Ines sends her mother envelopes, one a ride, and hears in the morning that all of them came.
+
+## The captions
+
+What is said is written on one card, a sentence or two at a time, in letters of the same size everywhere, with the face and the name of whoever speaks. A part stays for two seconds and half a second for each word, or for as long as its recording takes if that is longer. The last one stays until the next line, or until the player goes on. A press on the card goes to the next part. All of that is in `src/story/talk.ts`. A line without a recording is shown for the same time.
 
 ## Things in the room
 
@@ -230,6 +251,7 @@ Whatever can be done between two rides is a thing to touch:
 ## How it is drawn
 
 - Everything inside is a drawing: `engine/cartoon.ts` lights it in steps and `engine/raytrace-shaders.ts` puts ink round it. Only the wood outside is from life, behind its holes: photographs in three layers that slide past each other (`world/daylight-shaders.ts`), and before them real trunks, ferns and ivy (`world/forest-models.ts`). It is soft until somebody looks out, and then the room is (`engine/gaze.ts`).
+- The light, the sharp part of the picture and what glows are exactly where the pointer is, never where the game thinks somebody should look. `engine/drawn-distances.ts` knows how far away that is, from the picture itself. `pnpm test:whole looks-light` holds a ray against it all over the picture.
 - The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them, and `world/sunbeams.ts` says which halls have to have one that throws a beam across the line), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
 - The player is always indoors, until something enormous takes the roof off. A hall may have holes, never an open roof or a missing wall.
 - `pnpm play:jobs [ride]` plays the job of a ride in a browser: done well, not at all, badly, and left halfway.
@@ -244,7 +266,7 @@ Whatever can be done between two rides is a thing to touch:
 - Always wrong, without asking for it: an error or a warning in the console, a file that isn't there, a request to anybody else, an empty picture, a page that hangs in a loop, something lit that the pointer can't get hold of.
 - Never wait for real time. The page has the clock of `test/whole/clock.ts`: nothing moves between two `step`s, what comes by chance is the same each time, and a step ends once every file it asked for is there.
 - What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
-- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats, stands in the way or is a hole with nothing behind it (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), whether sunlight falls into enough of what one sees (`looks-sunbeams`), what flashes or flickers (`looks-flashes`, and `looks-flashes-in-endings` for all ten endings up to their cards), what ten rides and ten falls leave behind, by name (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
+- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats, stands in the way or is a hole with nothing behind it (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), which scene is behind the wagon where that stops for it (`looks-stops`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), whether sunlight falls into enough of what one sees (`looks-sunbeams`), what flashes or flickers (`looks-flashes`, and `looks-flashes-in-endings` for all ten endings up to their cards), what ten rides and ten falls leave behind, by name (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
 - `story-saves` opens the game with everything a browser may have kept that is no good any more: half a save, one of a newer game, a card that never was.
 - `story-fingers` presses beside the middle of things on a phone that draws eight pictures a second. The view turns after a finger, and at sixty pictures a second nobody notices if the game looks too late what is under it.
 - An error is told with the line of the source that it came from. When a check misses something that was wrong, put the fault back into a copy, watch the check miss it, and make the check stronger before the fault is mended.
@@ -273,9 +295,9 @@ Only after changing something. The results are committed.
 ## Credits
 
 - Scanned models: [Poly Haven](https://polyhaven.com), all CC0. `scripts/fetch-models.ts` lists every one by name.
-- The wood outside, in the distance: [river_walk_1](https://polyhaven.com/a/river_walk_1), [misty_pines](https://polyhaven.com/a/misty_pines), [nagoya_wall_path](https://polyhaven.com/a/nagoya_wall_path) and [mossy_forest](https://polyhaven.com/a/mossy_forest) by Greg Zaal, [studio_garden](https://polyhaven.com/a/studio_garden) by Sergej Majboroda, [forest_slope](https://polyhaven.com/a/forest_slope), [lauter_waterfall](https://polyhaven.com/a/lauter_waterfall) and [epping_forest_01](https://polyhaven.com/a/epping_forest_01) by Andreas Mischok, [whipple_creek_regional_park_04](https://polyhaven.com/a/whipple_creek_regional_park_04) by Philip Modin, and [fern_02](https://polyhaven.com/a/fern_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [nettle_plant](https://polyhaven.com/a/nettle_plant) and [celandine_01](https://polyhaven.com/a/celandine_01) by Rob Tuytel and Rico Cilliers. All [CC0](https://polyhaven.com/license).
+- The wood outside, in the distance (`public/assets/daylight`, cut out of these photographs): [river_walk_1](https://polyhaven.com/a/river_walk_1), [misty_pines](https://polyhaven.com/a/misty_pines), [nagoya_wall_path](https://polyhaven.com/a/nagoya_wall_path) and [mossy_forest](https://polyhaven.com/a/mossy_forest) by Greg Zaal, [studio_garden](https://polyhaven.com/a/studio_garden) by Sergej Majboroda, [forest_slope](https://polyhaven.com/a/forest_slope), [lauter_waterfall](https://polyhaven.com/a/lauter_waterfall) and [epping_forest_01](https://polyhaven.com/a/epping_forest_01) by Andreas Mischok, [whipple_creek_regional_park_04](https://polyhaven.com/a/whipple_creek_regional_park_04) by Philip Modin, and [fern_02](https://polyhaven.com/a/fern_02), [grass_medium_01](https://polyhaven.com/a/grass_medium_01), [nettle_plant](https://polyhaven.com/a/nettle_plant) and [celandine_01](https://polyhaven.com/a/celandine_01) by Rob Tuytel and Rico Cilliers. All [CC0](https://polyhaven.com/license).
 - The wood outside, close by (`scripts/fetch-forest.ts`): [fern_02](https://polyhaven.com/a/fern_02) and [weed_plant_02](https://polyhaven.com/a/weed_plant_02) by Rob Tuytel and Rico Cilliers, [dead_tree_trunk](https://polyhaven.com/a/dead_tree_trunk) and [bark_brown_02](https://polyhaven.com/a/bark_brown_02) by Rob Tuytel, [rock_moss_set_01](https://polyhaven.com/a/rock_moss_set_01) by Kless Gyzen, [forest_leaves_03](https://polyhaven.com/a/forest_leaves_03) by Rob Tuytel and Dimitrios Savva, all [CC0](https://polyhaven.com/license). [LeafSet024](https://ambientcg.com/view?id=LeafSet024), [LeafSet017](https://ambientcg.com/view?id=LeafSet017), [LeafSet030](https://ambientcg.com/view?id=LeafSet030) and [Foliage001](https://ambientcg.com/view?id=Foliage001) by Lennart Demes, [CC0](https://docs.ambientcg.com/license/).
 - Voices: synthetic, spoken by [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache 2.0). No real person said any of this.
-- Fonts: Barlow Condensed, Courier Prime and IBM Plex Mono (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
-- 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over.
+- Fonts: Barlow Condensed, Courier Prime, IBM Plex Mono and Patrick Hand (SIL Open Font License), packaged by [Fontsource](https://fontsource.org).
+- 3D: [three.js](https://threejs.org) (MIT), and [cannon-es](https://github.com/pmndrs/cannon-es) (MIT) for what falls over. The models are unpacked by the decoder of [meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT), a copy of which is `src/engine/meshopt-decoder.js`.
 - Contract sources: [Sourcify](https://sourcify.dev).

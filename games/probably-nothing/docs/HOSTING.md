@@ -17,7 +17,9 @@ Upload `dist/`, with `licenses.txt` in it: it holds the notices that the librari
 | --- | --- | --- |
 | `VITE_PLAY_URL` | The whole address where `dist/` will be. Shared links lead there, the previews of links get the full addresses they need, and the pages find their files whether or not the address ends with a slash. | The build works from any folder. Links lead to the address the game is open at, a link to a card opens without its own preview, and previews lack the picture, because chats want its whole address. |
 
-A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/probably-nothing/">`. For another path, build again.
+A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/probably-nothing/">`. For another path, build again. `pnpm start` serves such a build at its path, too, so you can look at it: http://localhost:2140/probably-nothing/.
+
+The build stops when a picture of a card or a voice is missing from `public/`.
 
 ## Before it goes public
 
@@ -118,11 +120,11 @@ Give it a page of its own if you can: it is a first person game and wants the sc
 
 ## What a visitor downloads
 
-A toy computer with a button first: about 45 KB of page, code and lettering, and no pictures, for it is drawn on the spot. Whoever comes by the link to a card gets that card as well: about 350 KB, in the page before any script. The rest starts after the press: about 765 KB of code, and about 900 KB of room until that is on the screen. Voices and sound, another 1.1 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 3.5 MB. Each room and ride after that brings its own. The whole folder is about 17 MB and another 19 MB of pictures for cards and links, and few visitors ever need all of it. These are the sizes after gzip.
+A toy computer that is off first: about 50 KB of page, code and lettering, and no pictures, for it is drawn on the spot. Whoever comes by the link to a card gets that card as well: about 350 KB, in the page before any script. The rest starts once somebody turns the computer on, or presses the button of that card: about 765 KB of code, and about 1.1 MB of room until that is on the screen. Voices and sound, another 1.7 MB, come beside it and hold nothing up. Somebody who comes in on a ride, by a link to a card, waits for about 4 MB. Each room and ride after that brings its own. The whole folder is about 19 MB and another 20 MB of pictures for cards and links, and few visitors ever need all of it. These are the sizes after gzip.
 
 While it loads, a block of the button goes onto a toy train for each thing that has really happened: the code is here, the lettering, the room, its paint, the first pictures. Then the view goes back out of that computer into the room it stands in. A ride has no such computer, so there the first screen fades.
 
-Once, after the press, it asks for `api/status` to see whether it runs on a player's own computer. A 404 there is the right answer from a static host.
+Once, after START, it asks for `api/status` to see whether it runs on a player's own computer. A 404 there is the right answer from a static host.
 
 ## Headers
 
@@ -136,13 +138,13 @@ Keep the files of the last few builds in `assets/` for some days when you upload
 
 Compress HTML, JavaScript, CSS, JSON and `.glb` with gzip or Brotli.
 
-A content security policy. `pnpm start` sends the same one. Put in `frame-ancestors` the sites that may frame it:
+A content security policy. `pnpm start` sends the same one, and `pnpm test:whole` plays under it. Put in `frame-ancestors` the sites that may frame it:
 
 ```
-default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:; worker-src 'self' blob:; base-uri 'self'; form-action 'none'; frame-ancestors 'self'
+default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; media-src 'self'; connect-src 'self' blob: data:; worker-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self'
 ```
 
-`base-uri 'self'` is for the `<base>` of a build with `VITE_PLAY_URL`: with `'none'` the pages of the cards find nothing. `wasm-unsafe-eval` and `blob:` are for unpacking the models and textures. Cross-origin isolation (COOP and COEP) is not needed. `X-Frame-Options: DENY` or `SAMEORIGIN` elsewhere on the site also stops frames from other sites here.
+`base-uri 'self'` is for the `<base>` of a build with `VITE_PLAY_URL`: with `'none'` the pages of the cards find nothing. `blob:` is for the pictures inside the models and for the cards that can be saved. Nothing in the game is WebAssembly or a worker. Cross-origin isolation (COOP and COEP) is not needed. `X-Frame-Options: DENY` or `SAMEORIGIN` elsewhere on the site also stops frames from other sites here.
 
 ## Links worth posting
 

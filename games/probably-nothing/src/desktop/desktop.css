@@ -1,9 +1,25 @@
 /* Not `hidden`: the drawing goes on past the edges, and the browser would scroll to whatever has the focus there. */
-.desktop { position: fixed; inset: 0; z-index: 2; overflow: clip; background: #1f3564; color: #fff3dc; font: 1.15rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+.desktop { position: fixed; inset: 0; z-index: 2; overflow: clip; background: #f0b86d; color: #fff3dc; font: 1.15rem/1.3 "Patrick Hand", "Comic Sans MS", cursive; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
 /* The room is behind it now, and only the picture is left. */
 .desktop.is-hanging { background: none; pointer-events: none; }
 /* As much of it as the frame of the television leaves free. */
-.desktop.is-hanging canvas { clip-path: inset(1.5% round 5%); }
+.desktop.is-hanging > canvas:not(.casing) { clip-path: inset(1.6% 1.2% round 10% / 13.2%); }
+.desktop .glass { position: absolute; background: #1f3564; }
+.desktop.is-hanging .glass { background: none; }
+.desktop .casing { left: 0; top: 0; }
+.desktop .lamp { position: absolute; border-radius: 50%; pointer-events: none; background: #ffe9a8; box-shadow: 0 0 10px 3px #ffb43a, inset 0 0 3px #a8641a; }
+.desktop.is-on .lamp { background: #c9f7b4; box-shadow: 0 0 9px 2px #6fcf5b, inset 0 0 3px #2f7a35; }
+/* What is drawn of it is lower than what a finger gets. */
+.desktop .power::before { content: ""; position: absolute; inset: var(--drawn); border-radius: 99px; }
+.desktop .power:hover::before { background: #fff3dc33; }
+.desktop .power:active::before, .desktop:not(.is-hanging) .power:disabled::before { background: #0003; }
+.desktop .power:disabled { cursor: default; }
+.desktop.is-off { cursor: pointer; }
+.desktop.is-off :is(.start, .status) { visibility: hidden; }
+.desktop.is-off .dark, .desktop.is-off .lamp { animation: sleeps 4.2s ease-in-out infinite; }
+/* Never so dark that the words can't be read. */
+@keyframes sleeps { 50% { opacity: .82; } }
+.desktop .boot { position: absolute; inset: 0; background: #14234a; }
 .desktop canvas { position: absolute; display: block; pointer-events: none; transform-origin: 0 0; }
 .desktop .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .desktop button, .desktop a { position: absolute; margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; border-radius: 10px; -webkit-tap-highlight-color: transparent; }
@@ -28,8 +44,9 @@
 @keyframes breath { 50% { transform: scale(1.035); } }
 .desktop .status { position: absolute; margin: 0; left: 4px; right: 4px; line-height: 1.2; text-align: center; pointer-events: none; text-wrap: balance; text-shadow: 0 0 5px #14234a, 0 1px 3px #14234a; }
 .desktop .status span { display: block; }
+.desktop.is-low .status span { display: inline; margin-right: .4em; }
 .desktop .page { position: absolute; inset: 0; z-index: 1; overflow: hidden auto; overscroll-behavior: contain; background: #fbf1da; }
 .desktop .page button:hover { background: #2b23200d; }
 .desktop .page :focus-visible { outline-color: #2b63b8; outline-offset: 0; }
-.is-still .desktop .breath { animation: none !important; }
+.is-still .desktop :is(.breath, .dark, .lamp) { animation: none !important; }
 .is-still .desktop .sink { transition: none; }

@@ -8,7 +8,7 @@ import { FORKS } from "../src/collapse/forks.ts";
 import { formatAnswer } from "../src/story/lines.ts";
 import { COPY_NOTE, CRATE, SLIPS } from "../src/story/together-lines.ts";
 import { entranceFrom } from "../src/together/front-door.ts";
-import { RIDES } from "../src/together/lamp-list.ts";
+import { RIDES } from "../src/together/rides.ts";
 import { POSTCARDS } from "../src/together/postcard-words.ts";
 import { Together } from "../src/together/together.ts";
 import { cardFrom, visitFrom } from "../src/together/visit.ts";

@@ -7,7 +7,7 @@ import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 30;
 const LINE: Line = ["gm9", "Two pizzas."];
-const NOTHING: Around = { line: null, isBusy: false, isRemark: false, sees: null, isFrightening: false, isApplauding: false, untouchedFor: Infinity, looksTo: { x: 0, y: 0 }, isBraked: false, isQuiet: false, isCloser: false, isGoodbye: false };
+const NOTHING: Around = { line: null, isBusy: false, isRemark: false, sees: null, isFrightening: false, isApplauding: false, untouchedFor: Infinity, looksTo: { x: 0, y: 0 }, isPaused: false, isQuiet: false, isCloser: false, isGoodbye: false };
 let isStill = false;
 beforeEach(() => {
   isStill = false;
@@ -42,15 +42,15 @@ test("what happens around him", () => {
     clapped: movesOf(4, (time) => ({ isApplauding: time > 1 })),
     leftAlone: movesOf(45, () => ({})),
     touches: movesOf(90, (time) => ({ untouchedFor: time % 30 })),
-    braked: movesOf(1, () => ({ isBraked: true })),
+    withSettings: movesOf(1, () => ({ isPaused: true })),
     rushingBy: movesOf(3, () => ({ sees: { thing: "scene", at: { side: -1, up: 0 } } })),
-  }).toEqual({ falls: ["covers"], pressed: ["listens", "shrugs", "listens"], clapped: ["listens", "claps", "listens"], leftAlone: ["listens", "sleeps"], touches: ["listens"], braked: ["sleeps"], rushingBy: ["listens, glances", "listens"] });
+  }).toEqual({ falls: ["covers"], pressed: ["listens", "shrugs", "listens"], clapped: ["listens", "claps", "listens"], leftAlone: ["listens", "sleeps"], touches: ["listens"], withSettings: ["sleeps"], rushingBy: ["listens, glances", "listens"] });
 });
 
 test("whoever only looks about, or is told things, keeps him awake", () => {
   expect({
     looksAbout: movesOf(90, (time) => ({ looksTo: { x: Math.floor(time / 30), y: 0 } })),
-    isTold: movesOf(90, (time) => (time % 30 < 3 ? { line: ["rig", "Quiet, isn't it."], isBusy: true } : {})),
+    isTold: movesOf(90, (time) => (time % 30 < 3 ? { line: ["helpline", "Quiet, isn't it."], isBusy: true } : {})),
   }).toEqual({ looksAbout: ["listens"], isTold: ["listens"] });
 });
 
