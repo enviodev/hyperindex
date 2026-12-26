@@ -237,7 +237,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     },
     right: [["gm9", "{answer} deposits. That was enough! Let's go and watch them switch."]],
     ride: [
-      { hall: 0, lines: [["gm9", "September 2022. These machines all guess a number, and the first one right makes the next box."]] },
+      { hall: 0, lines: [["gm9", "September 2022. These machines guess a number. The first one right makes the next box."]] },
       { hall: 4, about: "scene", lines: [["gm9", "This machine is called Barbara. She has just put the neighbour's lamp out."]] },
       { hall: 7, about: [2.55, 1, 8.75], lines: [["gm9", "There are sheds full of them, day and night. That's where the electricity goes."]] },
       { hall: 14, about: [-2.9, 1.85, 6.45], lines: [["gm9", "The big switch comes soon, it says. It has said that for years."]] },
@@ -373,7 +373,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 14, about: "scene", lines: [["gm9", "Remember the jar that was robbed? What was left over now pays for better locks."]] },
       { hall: 22, about: "lamp", lines: [["gm9", "Look at all those lamps! People come to help."]] },
       { hall: 26, about: "scene", lines: [["gm9", "She has a new lock, so now she helps the next one."]] },
-      { hall: 33, about: "lamp", lines: [["gm9", "The Helpline has stopped. These doors all have new locks, and it can open none of them."]] },
+      { hall: 33, about: "lamp", lines: [["gm9", "The Helpline has stopped. It can open none of these new locks."]] },
       { hall: 35, about: [1.92, 0.9, 3.1], lines: [["gm9", "They all came, and nobody is in charge. Usually that's a complaint."]] },
     ],
   },
