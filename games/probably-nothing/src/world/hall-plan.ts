@@ -98,7 +98,7 @@ export function poseMatrix(x: number, y: number, z: number, { turn = 0, tilt = 0
 }
 
 /** A tag on a record, in metres. Its bulb is above the end of it that is nearest to the shelf. */
-export const TAG = { width: 0.7, height: 0.231, turn: Math.PI / 2 - 0.62, tilt: -0.18, bulb: 0.028 };
+export const TAG = { width: 0.75, height: 0.247, turn: Math.PI / 2 - 0.62, tilt: -0.18, bulb: 0.028 };
 /** Where a tag and its bulb go: all of it before the edge of the shelf or the wall at `front`, or its first word is inside of that. */
 export function tagBefore(front: number, side: -1 | 1, y: number, z: number, lean: number): { tag: THREE.Matrix4; bulb: THREE.Matrix4 } {
   const pose = { turn: -side * TAG.turn, tilt: TAG.tilt, lean };

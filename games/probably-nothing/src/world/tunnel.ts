@@ -241,7 +241,9 @@ export class Tunnel {
     if (data.kind === "mint" || data.kind === "nft") {
       const x = side * (this.style.wall - 0.03);
       const y = 1.72 + random.range(-0.15, 0.15);
-      return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(this.style.wall - 0.06, y - 0.6) };
+      // Every other one hangs lower, or one tag is behind the next.
+      const below = bay.bay % 2 ? 0.6 + TAG.height : 0.6;
+      return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(this.style.wall - 0.06, y - below) };
     }
     const thing = random.pick(this.style.things[data.kind] ?? THINGS[data.kind]);
     const top = random.chance(0.6) ? SHELF_TOPS[1] : SHELF_TOPS[2];
