@@ -39,7 +39,7 @@ for (const { id } of CARDS) {
       const brightness = seen.map((quarters) => quarters[quarter]!);
       const most = flashesIn(brightness, LOOKS.every);
       game.log(`${name}: ${most} in a second, ${brightness.map((value) => value.toFixed(2)).join(" ")}`);
-      return { name, isCalm: most <= LOOK_LIMITS.flashes || most };
+      return { name, isCalm: most <= LOOK_LIMITS.flashesInEndings || most };
     });
     expect({ isSeen: seen.length * LOOKS.every > SHORTEST, flashes }).toEqual({ isSeen: true, flashes: QUARTERS.map((name) => ({ name, isCalm: true })) });
   }, { save, drawOneOf: 100_000, sharpness: 0.25 });

@@ -33,6 +33,8 @@ export const LOOK_LIMITS = {
   stairs: 0.13,
   /** Changes to and fro in one second. WCAG 2.3.1 allows three, our own rule one. */
   flashes: 1,
+  /** In an ending something enormous goes past a bright wall, there and back, and in a narrow picture that is all of a quarter. WCAG 2.3.1 allows three. */
+  flashesInEndings: 2,
   /** The same where the wagon stands, for changes that are too small for a flash: of a hundredth, where a good hall changes by less than half of that, and as often in one second. A leaf that sways does it once or twice. */
   flickers: { change: 0.01, most: 2 },
   /** What one picture may cost, at any quality: a better one has more light, and not more things. With a mouse a third more than the dearest place, which is the room once somebody has ridden four rides: 376 draw calls, 146 textures, 430 geometries and 133 shaders. A phone gets hot, so there it is a tenth more than the dearest was, which had 321 draw calls and 1,142,524 triangles. */
