@@ -155,7 +155,9 @@ export class CueCard {
     // Everything is worked out from the edge that it comes in at.
     const inwards = this.from === "below" ? 1 : -1;
     for (const stick of this.sticks) stick.rotation.z = inwards > 0 ? 0 : Math.PI;
-    this.group.position.set((cardAt + this.lag) * unit, inwards * (height * unit - half), -depth).applyQuaternion(camera.quaternion).add(camera.position);
+    // It swings as far as there is room for all of its words: a phone has hardly any.
+    const room = Math.max(0, (half * camera.aspect) / unit - CARD.width / 2);
+    this.group.position.set(clamp(cardAt + this.lag, Math.min(cardAt, -room), Math.max(cardAt, room)) * unit, inwards * (height * unit - half), -depth).applyQuaternion(camera.quaternion).add(camera.position);
     this.card.rotation.z = -0.006 - this.lag * 0.025;
     this.plate.position.set(plate.x, plate.y, isTall ? -0.35 : 0.12);
     this.plate.scale.setScalar(plate.scale);

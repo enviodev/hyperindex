@@ -172,7 +172,6 @@ const DRAWINGS = {
     c.line(INK, [[512, 200], [512, 110]]);
     c.circle(RED, 512, 90, 22);
     c.circle(YELLOW, 512, 640, 80);
-    c.words("MY ROBOT", 512, 945, 114, BLUE);
   },
   /** The front of a bank, for a cardboard box to pretend with. */
   front(c: Crayon) {

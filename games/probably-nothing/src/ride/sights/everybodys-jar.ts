@@ -50,20 +50,20 @@ export const holeInTheJar = scene({
     return { glass, coins, sack, one };
   },
   pose(stage, { glass, coins, sack, one }, time) {
-    const x = -0.4;
+    const x = -0.24;
     lay(glass, [x, 0, 0]);
     lay(coins, [x, 0, 0]);
     // What has gone is missing at the top.
     coins.scale.y = 1 - 0.62 * clamp((time + 2) / LEAKS_FOR, 0, 1);
     const part = time % TAKES.every;
     const near = smoothstep(0, TAKES.there, part) * (1 - smoothstep(TAKES.holds, TAKES.away, part));
-    const thief: Person = { x: 0.62 - near * 0.1, z: 0.42, size: 1.25, turn: -1.25 + (1 - near) * 1.1, tilt: near * 0.12, looks: (1 - near) * 0.35, nods: 0.15, arms: [{ fore: 1 + near * 0.5, out: -0.1 }, { fore: 0.6, out: 0.1 }], color: DUCKS.shill };
+    const thief: Person = { x: 0.76 - near * 0.1, z: 0.42, size: 1.25, turn: -1.25 + (1 - near) * 1.1, tilt: near * 0.12, looks: (1 - near) * 0.35, nods: 0.15, arms: [{ fore: 1 + near * 0.5, out: -0.1 }, { fore: 0.6, out: 0.1 }], color: DUCKS.shill };
     stage.person(thief);
-    lay(sack, [0.86, 0, 0.88], { turn: 0.3 });
+    lay(sack, [0.92, 0, 0.88], { turn: 0.3 });
     one.visible = part > TAKES.there && part < TAKES.every - 0.2;
     const hole = [x + Math.sin(HOLE.turn) * (JAR.radius + 0.08), HOLE.y + 0.05, Math.cos(HOLE.turn) * (JAR.radius + 0.1)] as const;
     const goes = smoothstep(TAKES.holds, TAKES.away + 0.2, part);
-    lay(one, [hole[0] + (0.86 - hole[0]) * goes, hole[1] + Math.sin(goes * Math.PI) * 0.35, hole[2] + (0.88 - hole[2]) * goes], { turn: 0.4, tilt: -0.3 });
+    lay(one, [hole[0] + (0.92 - hole[0]) * goes, hole[1] + Math.sin(goes * Math.PI) * 0.35, hole[2] + (0.88 - hole[2]) * goes], { turn: 0.4, tilt: -0.3 });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, TAKES.there, TAKES.every)) audio.pop(1.3, 0.55);

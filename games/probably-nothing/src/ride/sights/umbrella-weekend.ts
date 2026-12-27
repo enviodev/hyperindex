@@ -31,7 +31,7 @@ function shutterOfBank(): Promise<THREE.Group> {
   return bench.glue();
 }
 function words(text: string, ink: string): THREE.Mesh {
-  return new Label([{ text, size: 170 }], 0.7, 0.3, { background: "#fff6df", ink, border: ink }, 0.25).mesh;
+  return new Label([{ text, size: 216 }], 0.86, 0.38, { background: "#fff6df", ink, border: ink }, 0.25).mesh;
 }
 /** Up, with its handle at the origin. */
 function umbrella(color: string): Promise<THREE.Group> {
@@ -53,7 +53,7 @@ const TURNS = { from: 1, to: 1.7 };
 export const bankIsShut = scene({
   still: 3,
   make: async () => {
-    const sign = await new Workbench("sign on the door of a bank").add("gloss", put(board(0.76, 0.35, 0.03, 0.02), 0, 0, 0), "#4a3a6a").glue();
+    const sign = await new Workbench("sign on the door of a bank").add("gloss", put(board(0.92, 0.44, 0.03, 0.02), 0, 0, 0), "#4a3a6a").glue();
     const [open, closed] = [words("OPEN", "#3d8a55"), words("CLOSED", "#c8402f")];
     open.position.z = 0.02;
     closed.position.z = -0.02;

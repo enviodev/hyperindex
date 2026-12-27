@@ -115,8 +115,8 @@ function drawFold(isInside: boolean): THREE.CanvasTexture {
     c.fillText(text, 256, y);
   };
   if (isInside) {
-    write("...and I get", 120, 92);
-    write("all your hats", 214, 92);
+    write("...and I get", 118, 102);
+    write("all your hats", 216, 102);
     c.strokeStyle = "#6a5a86";
     c.lineWidth = 16;
     c.lineJoin = c.lineCap = "round";

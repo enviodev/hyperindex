@@ -49,7 +49,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
   halt: [note(12, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.")],
   weekend: [
-    note(6, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
+    note(7, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
     note(10, "pink", "RESERVES", "The real dollars behind the digital one. Some are in this bank."),
     note(12, "green", "OPEN", "The notebook never shuts. Not on Saturday. Not at CHRISTMAS."),
   ],

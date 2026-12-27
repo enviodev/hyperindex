@@ -17,11 +17,13 @@ const SECOND_LOOK = { from: [1, 0.7, 0.4], seconds: 7 };
 /** Seconds that the view takes to come closer to what somebody points at. */
 const COMES_CLOSER = 3;
 /** Seconds that a quest may take, that the view takes after it to follow the pointer as far as before, and that somebody has at the end of the line. */
-const STANDS = { quest: 120, afterwards: 5, end: 60 };
+const STANDS = { quest: 120, afterwards: 5, end: 150 };
 /** Words that are a pattern, as on a tape. */
 const PATTERN = /^(.{4,}?)( \1){2}/;
 /** Keepsakes of earlier rides that come back at the end. They are read on the shelf at home. */
 const READ_AT_HOME = /^(NEXT PLEASE|NEXT BLOCK|POST) /;
+/** On the toy mug, which is taken in the hand to be read. */
+const READ_IN_HAND = /^g[mn]$/;
 /** Halls that are beside the wagon before it has started, so nobody comes up to what is in them. */
 const BESIDE_THE_START = 0.3;
 /** Seen well is all of it, uncovered and large. The better of two views of a sign is the one with more of that. */
@@ -40,7 +42,7 @@ for (const ride of LOOKED_AT) {
     const remember = (signs: readonly Sign[], from: number, look: number) => {
       for (const sign of signs.filter(({ isAboard }) => !isAboard)) {
         // Never in the picture at all is what only a story brings there.
-        if (sign.outside === 1 || PATTERN.test(sign.text) || READ_AT_HOME.test(sign.text)) continue;
+        if (sign.outside === 1 || PATTERN.test(sign.text) || READ_AT_HOME.test(sign.text) || READ_IN_HAND.test(sign.text)) continue;
         const before = best.get(sign.text);
         if (!before || howWell(sign, least) > howWell(before.sign, least)) best.set(sign.text, { sign, from, look });
       }
@@ -87,17 +89,21 @@ for (const ride of LOOKED_AT) {
         await game.found(`The card with "${card.text}" ${wrong.join(", and ")}.`, card.spot);
       }
     }
+    // Whoever has looked all the way round looks back, and the wagon rolls where they look.
+    await game.goTo(onto(ride).address);
+    await boardRide(game);
     const isUnread = (sign: Sign) => sign.outside > 0 || sign.covered > words.covered || sign.largest * sign.leans < least;
     /** Whoever can't read it from where the wagon stands rests the mouse on it, or taps it. */
     const isReadCloser = async (text: string): Promise<boolean> => {
       const far = (await signsNow()).find((sign) => sign.text === text && sign.outside === 0);
       if (!far) return false;
+      // A mouse rests on it, and a finger stays on it.
       if (game.hand === "mouse") await game.move(far.spot);
-      else await game.tap(far.spot);
+      else await game.down(far.spot);
       await game.step(COMES_CLOSER);
       const isRead = (await signsNow()).some((sign) => sign.text === text && !isUnread({ ...sign, leans: 1 }));
       if (game.hand === "mouse") await game.move({ x: width / 2, y: height * 0.45 });
-      else await game.tap({ x: width / 2, y: height * 0.45 });
+      else await game.up();
       await game.step(1);
       return isRead;
     };

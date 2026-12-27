@@ -9,7 +9,7 @@ import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { ODD_TAGS } from "../src/story/hidden-gems.ts";
 import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
-import { FlameInTheWall } from "../src/ride/sights/passed-on.ts";
+import { FlameAlongTheRow } from "../src/ride/sights/passed-on.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { FoodCoins } from "../src/ride/sights/coin-maker.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
@@ -137,7 +137,7 @@ test("every scene that is spoken of is there, none of them is a crowd, and there
       ride.z = groupOf(sight).position.z + 5;
       draw.mockClear();
       sight.update(DT);
-      if (draw.mock.calls.length > MOST_PEOPLE && !(sight instanceof FlameInTheWall)) wrong.push(`${look}, number ${i}: ${draw.mock.calls.length} people`);
+      if (draw.mock.calls.length > MOST_PEOPLE && !(sight instanceof FlameAlongTheRow)) wrong.push(`${look}, number ${i}: ${draw.mock.calls.length} people`);
       sight.dispose();
     }
   }

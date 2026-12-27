@@ -76,27 +76,27 @@ const BEFORE = 4.4;
 /** How many of them can be made out behind and ahead of the flame. */
 const SHOWN = { behind: 2, ahead: 7 };
 const IN_A_ROW = [DUCKS.bear, DUCKS.whale, DUCKS.bull, DUCKS.newcomer, DUCKS.crab, DUCKS.shill, DUCKS.hodler, DUCKS.moon, DUCKS.dog] as const;
-/** Ducks on a long shelf, one behind another, and the flame goes from each to the next as fast as the wagon does. */
-export class FlameInTheWall extends Sight {
+/** Ducks on stools, one behind another, and the flame goes from each to the next as fast as the wagon does. */
+export class FlameAlongTheRow extends Sight {
   protected readonly still = 1;
   private readonly flame: Flame;
   private readonly side: -1 | 1;
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const [perch, flame] = await Promise.all([new Workbench("perch on a wall").add("wood", put(turned(0.44, 0.4, 0.09, 26, 0.03), 0, -0.05, 0)).add("wood", put(board(0.12, 0.5, 0.14, 0.03), 0, -0.3, 0)).glue(), flameInAJar()]);
-    return new FlameInTheWall(host, spot, perch, flame);
+    const [stool, flame] = await Promise.all([new Workbench("stool in a row").add("wood", put(turned(0.44, 0.4, 0.09, 26, 0.03), 0, -0.05, 0)).add("wood", put(turned(0.07, 0.09, ROW.y - 0.09, 14, 0.02), 0, -(ROW.y + 0.09) / 2, 0)).add("wood", put(turned(0.24, 0.3, 0.06, 22, 0.02), 0, 0.03 - ROW.y, 0)).glue(), flameInAJar()]);
+    return new FlameAlongTheRow(host, spot, stool, flame);
   }
-  private constructor(host: SightHost, spot: Spot, perch: THREE.Group, flame: Flame) {
+  private constructor(host: SightHost, spot: Spot, stool: THREE.Group, flame: Flame) {
     // What is said about it is said in the middle of it, though it begins much earlier.
     const middle = HALLS / 2;
     super(host, { ...spot, hall: spot.hall + middle, into: (spot.into ?? 0) - middle * 13, x: 0, turn: 0 });
     [this.side, this.flame] = [spot.side, flame];
-    const { geometry, material } = perch.children[0] as THREE.Mesh;
-    const perches = new THREE.InstancedMesh(geometry, material, ROW.count);
-    perches.frustumCulled = false;
-    perches.name = perch.name;
+    const { geometry, material } = stool.children[0] as THREE.Mesh;
+    const stools = new THREE.InstancedMesh(geometry, material, ROW.count);
+    stools.frustumCulled = false;
+    stools.name = stool.name;
     const at = new THREE.Matrix4();
-    for (let i = 0; i < ROW.count; i++) perches.setMatrixAt(i, at.makeTranslation(this.side * ROW.x, ROW.y, -i * ROW.apart));
-    this.show(perches, flame.jar);
+    for (let i = 0; i < ROW.count; i++) stools.setMatrixAt(i, at.makeTranslation(this.side * ROW.x, ROW.y, -i * ROW.apart));
+    this.show(stools, flame.jar);
   }
   protected override get length(): number {
     return (ROW.count - 1) * ROW.apart;
@@ -114,7 +114,7 @@ export class FlameInTheWall extends Sight {
       const turns = i === from ? goes : i === from + 1 ? 1 - goes : 0;
       const looks = i <= from ? -1 : 1;
       const holds = { fore: 0.5 + Math.max(has, turns) * 1, out: -0.1 };
-      host.people.draw({ x: side * ROW.x, y: ROW.y + (reducedMotion ? 0 : Math.max(0, Math.sin(time * 2.2 - i)) ** 8 * 0.04), z: group.position.z - i * ROW.apart, size: ROW.size, turn: -side * (Math.PI / 2 + looks * turns * -0.7), looks: side * looks * -0.35 * (1 - has), arms: [holds, holds], color: IN_A_ROW[i % IN_A_ROW.length]! });
+      host.people.draw({ x: side * ROW.x, y: ROW.y, stretch: reducedMotion ? 0 : Math.max(0, Math.sin(time * 2.2 - i)) ** 8 * 0.05, z: group.position.z - i * ROW.apart, size: ROW.size, turn: -side * (Math.PI / 2 + looks * turns * -0.7), looks: side * looks * -0.35 * (1 - has), arms: [holds, holds], color: IN_A_ROW[i % IN_A_ROW.length]! });
     }
     const near = (i: number, towards: number): At => [side * (ROW.x - 0.42), ROW.y + 0.36, -i * ROW.apart + towards];
     lay(flame.jar, between(near(from, -goes * 0.35), near(from + 1, (1 - goes) * 0.35), goes, 0.5), { turn: along * 2 }, 1.1);

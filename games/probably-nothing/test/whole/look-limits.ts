@@ -75,6 +75,7 @@ export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** 
   { what: "floats", thing: /^jar/, halls: ["dao 6"], why: "The rim and the coins of a jar of glass, and glass counts as nothing here." },
   { what: "floats", thing: /^jam jar/, halls: ["morning 3", "morning 4", "morning 5", "morning 6", "morning 7", "morning 8"], why: "It is passed on, and is in the air between two ducks." },
   { what: "is through the floor", thing: /^snow on a quiet path/, why: "A drift of snow has its lower half in the floor." },
+  { what: "floats", thing: /^with "1 DUCK"/, halls: ["halt 16"], why: "A slip on its way from one duck to the other." },
   { what: "is in the wagon's way", thing: /^shed door/, halls: ["locks 14"], why: "The doors that the job there opens." },
   { what: "is in the wagon's way", thing: /^puff \d/, why: "Dust from the wagon itself, when one of its wheels comes off." },
   { what: "is in the wagon's way", thing: /concrete_cat_statue/, why: "Cats sit on the line until they are looked at, and then they trot off." },

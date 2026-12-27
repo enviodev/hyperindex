@@ -494,7 +494,7 @@ export const ENVELOPES: Partial<Record<ChapterId, { hall: number; line: Line }>>
   kitties: { hall: 13, line: ["gm9", "An envelope! Ines sends her mother money every month. This time the cats are in the way."] },
   defi: { hall: 20, line: ["gm9", "Ines again. She sends money to her mother. It arrived."] },
   halt: { hall: 7, line: ["gm9", "Ines sent her mother money today. She didn't use the shop. She sent it herself."] },
-  weekend: { hall: 11, line: ["gm9", "The money from Ines to her mother. It's worth less this weekend. On Monday it's all right."] },
+  weekend: { hall: 5, line: ["gm9", "The money from Ines to her mother. It's worth less this weekend. On Monday it's all right."] },
   locks: { hall: 17, line: ["gm9", "Ines sent her mother money tonight, too. It cost her less than a cent."] },
 };
 

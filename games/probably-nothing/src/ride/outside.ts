@@ -136,8 +136,9 @@ export class Outside implements Ending {
     bench.add("paint", put(board(2.56, 1.37, 0.09, 0.03), PLAQUE.x, PLAQUE.y, PLAQUE.z, { turn: PLAQUE.turn }), PAINT.navy, 0.9);
     const brass = new Label(
       [
-        { text: "Nobody owns it.", size: 270 },
-        { text: "Anybody can read it.", size: 270 },
+        { text: "Nobody owns it.", size: 320 },
+        { text: "Anybody", size: 320 },
+        { text: "can read it.", size: 320 },
       ],
       2.35, 1.148, { background: "#e3bd68", ink: "#241806", border: "#3b290c", wear: 0.1 }, 0.16,
     );

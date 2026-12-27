@@ -36,14 +36,14 @@ export const twoPizzas = scene({
     const pays = smoothstep(PAYS.from, PAYS.to, part);
     const again = smoothstep(EVERY - 0.5, EVERY - 0.1, part);
     lay(shop, [0.1, 0, -0.95]);
-    lay(table, [0.2, 0, 0.32], {}, 0.86);
+    lay(table, [0.36, 0, 0.32], {}, 0.86);
     const onTable = TOP * 0.86;
-    lay(pizzas, between([0.12, SHELF, -0.72], [0.42, onTable, 0.24], comes, 0.12), { turn: -0.12 }, (0.62 + comes * 0.38) * BOXES * (1 - again) * smoothstep(0, 0.35, part));
-    lay(coins, between([-0.12, onTable, 0.44], [0.1, SHELF, -0.66], pays, 0.35), { turn: pays * 0.4 }, (1 - again) * springs(clamp((part + 0.25) / 0.5, 0, 1)) * (1 - pays * 0.3));
+    lay(pizzas, between([0.12, SHELF, -0.72], [0.58, onTable, 0.24], comes, 0.12), { turn: -0.12 }, (0.62 + comes * 0.38) * BOXES * (1 - again) * smoothstep(0, 0.35, part));
+    lay(coins, between([0.06, onTable, 0.44], [0.1, SHELF, -0.66], pays, 0.35), { turn: pays * 0.4 }, (1 - again) * springs(clamp((part + 0.25) / 0.5, 0, 1)) * (1 - pays * 0.3));
     const pushes = Math.sin(clamp((part - 0.1) / (COMES.to - 0.3), 0, 1) * Math.PI);
     stage.person({ x: 0.1, y: 0.66, z: -0.86, size: 1, tilt: pushes * 0.14, nods: 0.1 + pays * 0.2 * (1 - again), arms: [{ fore: 0.7 + pushes * 0.7, out: 0.1 }, { fore: 0.7 + pushes * 0.7, out: 0.1 }], color: DUCKS.crab });
     const glad = pays * (1 - again) * Math.abs(Math.sin((part - PAYS.to) * 5));
-    const eater: Person = { x: -0.68, z: 0.36, y: 0.02 + glad * 0.09, size: 1.3, turn: 0.75, looks: 0.5 * (1 - pays), nods: 0.16, arms: [{ out: 0.4 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.4 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: DUCKS.dog };
+    const eater: Person = { x: -0.34, z: 0.44, y: 0.02 + glad * 0.09, size: 1.3, turn: 0.95, looks: 0.5 * (1 - pays), nods: 0.16, arms: [{ out: 0.4 + pays * (0.45 + glad * 0.3), fore: 0.6 }, { out: 0.4 + pays * (0.45 + glad * 0.3), fore: 0.6 }], color: DUCKS.dog };
     stage.person(eater);
   },
   sounds(audio, before, time) {

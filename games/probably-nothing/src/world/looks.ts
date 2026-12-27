@@ -942,7 +942,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack(CREAM, WOOD),
     quietFrom: 0,
     leaning: (along) => 0.12 + along * 0.85,
-    planted: { 15: both(show("somebodysUp"), twoMugs) },
+    planted: { 16: both(show("somebodysUp"), twoMugs) },
     events: happens(collapse("quiltCorner"), collapse("mintCorner"), doorway, spill, dominoes),
     shelves: { colors: [CREAM, BLUE], spare: 0.3, full: 0.6, junk: [...TOY_JUNK, "coin", "coin"] },
     holes: blocksOut(true),

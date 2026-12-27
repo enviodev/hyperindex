@@ -20,7 +20,7 @@ export const WHERE = {
   horse: { ride: "defi", hall: 5, on: "crate" },
   shoes: { ride: "jpegs", hall: 9, on: "floor" },
   safe: { ride: "locks", hall: 18, on: "floor" },
-  mug: { ride: "morning", hall: 11, on: "shelf" },
+  mug: { ride: "morning", hall: 13, on: "shelf" },
   nobody: { room: "door", after: "dao" },
   drive: { room: "cushion", after: "genesis" },
   keeper: { room: "chest", after: "kitties" },

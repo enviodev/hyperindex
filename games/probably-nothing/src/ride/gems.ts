@@ -4,6 +4,8 @@ import type { RideId } from "../together/rides.ts";
 
 /** Things that stand on the shelves of every hall at least, with a tag or without. */
 const LEAST_THINGS = 5;
+/** Halls in which something large stands before the shelves: the doorman, a switch, and a row of ducks. Nobody could read a tag there. */
+const COVERED: Partial<Record<RideId, readonly number[]>> = { letters: [5], merge: [6], morning: [2, 3, 4, 5, 6, 7] };
 /** What fills a shelf that has less on it. */
 const FILLERS: readonly TargetKind[] = ["eth", "deploy", "reward", "token", "approval"];
 
@@ -26,7 +28,7 @@ export function hideGems(level: LevelData, ride: RideId): Target {
     block.targets = things;
   }
   const { hall: oddHall, ...odd } = ODD_TAGS[ride];
-  const free = blocks.filter((_, hall) => hall !== oddHall);
+  const free = blocks.filter((_, hall) => hall !== oddHall && !COVERED[ride]?.includes(hall));
   const gems = HIDDEN_GEMS[ride];
   for (const [i, gem] of gems.entries()) put(free[Math.floor(((i + 0.5) * free.length) / gems.length)]!, gem);
   return put(blocks[oddHall]!, odd);
