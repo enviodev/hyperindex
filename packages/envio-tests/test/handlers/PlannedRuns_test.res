@@ -73,7 +73,10 @@ let followsPath = `
   context.Step.set({ id: "at" + path, path });`
 
 describe("Handlers that read rows by their id", () => {
-  scenario(~name="planned-runs", ~handler=followsPath)->Scenario.it(
+  scenario(
+    ~name="planned-runs",
+    ~handler=followsPath,
+  )->Scenario.it(
     "leave the rows and lines of one run per event, in order, over a restart",
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
@@ -130,7 +133,10 @@ describe("Handlers that read rows by their id", () => {
     async (~t, ~indexer, ~source) => {
       source(1).resolveGetHeightOrThrow(300)
       await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
-      await Scenario.waitUntil(() => failure.contents->Option.isSome, ~message="the handler to fail")
+      await Scenario.waitUntil(
+        () => failure.contents->Option.isSome,
+        ~message="the handler to fail",
+      )
       let reason =
         failure.contents->Option.map(error =>
           (error.exn->Utils.prettifyExn->(Utils.magic: exn => {"message": string}))["message"]
@@ -148,28 +154,28 @@ describe("Handlers that read rows by their id", () => {
   console.log("before the wait");
   await shared.plannedRunsGate;
   console.log("after the wait");`,
-  )->Scenario.it(
-    "print after 5 seconds where they are stuck",
-    ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
-      let release: unit => unit = %raw(`(() => {
+  )->Scenario.it("print after 5 seconds where they are stuck", ~sources=[{chain: 1}], async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    let release: unit => unit = %raw(`(() => {
         let release;
         globalThis.plannedRunsGate = new Promise((resolve) => (release = resolve));
         return release;
       })()`)
-      source(1).resolveGetHeightOrThrow(300)
-      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2])
-      await indexer.advanceTime(4_999)
-      let early = indexer->handlerMessages
-      await indexer.advanceTime(1)
-      let stuck = indexer->handlerMessages
-      release()
-      await indexer.getBatchWritePromise()
-      t.expect((early, stuck, indexer->handlerMessages)).toEqual((
-        [],
-        ["before the wait"],
-        ["before the wait", "after the wait"],
-      ))
-    },
-  )
+    source(1).resolveGetHeightOrThrow(300)
+    await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2])
+    await indexer.advanceTime(4_999)
+    let early = indexer->handlerMessages
+    await indexer.advanceTime(1)
+    let stuck = indexer->handlerMessages
+    release()
+    await indexer.getBatchWritePromise()
+    t.expect((early, stuck, indexer->handlerMessages)).toEqual((
+      [],
+      ["before the wait"],
+      ["before the wait", "after the wait"],
+    ))
+  })
 })

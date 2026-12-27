@@ -96,20 +96,19 @@ let findIsPreloadIn = async files =>
 let namesMoreThanRowsById = /getWhere|isPreload|effect|onRollback/i
 
 // Whether the handlers read nothing but rows by their id, as far as their source tells.
-// Rust plans their runs then.
+// Rust plans their runs then, unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.
 let usesOnlyRowsById = async files =>
-  NodeJs.Process.process.env->Dict.get("ENVIO_PLANS_RUNS_IN_RUST") !== Some("false") &&
-    (
-      await files
-      ->Array.map(async file =>
-        switch await file->readFile {
-        | source => !(namesMoreThanRowsById->RegExp.test(source))
-        // What is wrong with a handler file, importing it says.
-        | exception _ => true
-        }
-      )
-      ->Promise.all
-    )->Array.every(isOnly => isOnly)
+  (
+    await files
+    ->Array.map(async file =>
+      switch await file->readFile {
+      | source => !(namesMoreThanRowsById->RegExp.test(source))
+      // What is wrong with a handler file, importing it says.
+      | exception _ => true
+      }
+    )
+    ->Promise.all
+  )->Array.every(isOnly => isOnly)
 
 // The file that names context.isPreload, if any does. Handlers that never read it may be
 // stored from a run that started before their event's turn, and one that does reads what

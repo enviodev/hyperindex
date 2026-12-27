@@ -60,6 +60,8 @@ pub(crate) struct RunSettings {
     /// the partition size.
     pub client_filter_address_threshold: u32,
     pub in_memory_objects_target: u32,
+    /// Whether Rust plans the runs of handlers that only read rows by their id.
+    pub plans_runs_in_rust: bool,
     /// How close to the head, in blocks, a chain still counts as ready to
     /// enter the reorg threshold, absorbing head advances between catching up
     /// and the check. Not read from the environment: only a test changes it.
@@ -532,6 +534,7 @@ impl RunSettings {
                         .unwrap_or(u32::MAX)
                 }),
             in_memory_objects_target: env.u32("ENVIO_IN_MEMORY_OBJECTS_TARGET").unwrap_or(100_000),
+            plans_runs_in_rust: env.bool("ENVIO_PLANS_RUNS_IN_RUST").unwrap_or(true),
             reorg_threshold_ready_tolerance: 100,
             server_port,
             tui,
@@ -583,6 +586,7 @@ mod tests {
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,
                 in_memory_objects_target: 100_000,
+                plans_runs_in_rust: true,
                 reorg_threshold_ready_tolerance: 100,
                 server_port: 9898,
                 tui: true,
