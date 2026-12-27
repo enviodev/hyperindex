@@ -854,7 +854,7 @@ export const STYLES: Record<StyleId, Style> = {
     holes: blocksOut(true),
     walls: blockWalls({ color: (hall, row) => (row === 0 || row === 5 ? NAVY : hall.random.chance(0.12) ? "#6f8fc0" : CREAM), letters: 0.1, cornice: RED }),
     entranceDepth: 0.44,
-    roof: blanket(["denimSheet", "mintBlanket"], [RED, NAVY]),
+    roof: blanket(["tartanBlanket", "mintBlanket"], [RED, NAVY]),
     entrance: (hall) => {
       const color = hall.shade(CREAM, 0.03);
       for (const x of [-2.75, -1.98, 1.98, 2.75]) hall.put("column", x, 0, 0, { color, lean: hall.random.range(-0.015, 0.015) * (1 + hall.damage * 2) });
