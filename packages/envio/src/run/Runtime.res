@@ -191,6 +191,38 @@ type frontier = StorageClient.frontier
 // with the chain column of a per-chain entity.
 type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
 
+// What `PlannedRuns` does next. Rows are named by numbers and events by their position.
+type runHandlers = {
+  epoch: int,
+  // Answers so many hand-overs, oldest first, with the numbers of the rows they named.
+  answers: int,
+  numbers: Uint32Array.t,
+  // Rows to come JavaScript knows no number of, their tables and ids.
+  introducedNumbers: Uint32Array.t,
+  introducedTables: Uint32Array.t,
+  introducedIds: array<unknown>,
+  positions: Uint32Array.t,
+  // Where the rows of each end in `rowNumbers`. Those past the last are what the run that
+  // awaits answers asked for.
+  rowEnds: Uint32Array.t,
+  rowNumbers: Uint32Array.t,
+  rows: array<Null.t<array<unknown>>>,
+  // What `positions` count from.
+  firstPosition: float,
+  // The event among them whose run sees no rows but those told with it, and whether it gets
+  // an answer to all else it asks for.
+  onOwnRows?: float,
+  awaitsAnswers: bool,
+  // Once these ran: every row and number is let go of.
+  forgetsRows: bool,
+  // The position of the first event not stored.
+  front: float,
+  // The handler of the event at the front fails, for good.
+  hasFailed: bool,
+  // Storage refused what it asks for.
+  refusal?: refusal,
+}
+
 // `HostRequest`. One with `request` waits for `answer` with it.
 @tag("kind")
 type request =
@@ -218,6 +250,9 @@ type request =
       queries: int,
       brought?: broughtRows,
     })
+  // Run the handlers of these events, in this order, each once its rows are at hand: see
+  // `HostRequest`. Not answered, but handed over.
+  | RunHandlers({})
   // How many events past the front to run ahead, when that changed: none while memory
   // has no room for the rows of more. Not answered.
   | LookAhead({events: float})
@@ -267,6 +302,9 @@ type staged = {
 // batch doesn't hold.
 type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
 
+// Of a `RunHandlers`: its fields beside its `kind`.
+external runHandlersOf: request => runHandlers = "%identity"
+
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
 @tag("kind")
@@ -312,6 +350,26 @@ let start = (
     clock.native(),
     dispatch,
   )
+
+type rowTable = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
+type addedEvents = {chainId: ChainId.t, blockNumbers: Uint32Array.t}
+type writtenRows = {entity: int, handle: int}
+
+// All that runs did since the last time: see `HandedOver`.
+type handedOver = {
+  epoch: int,
+  startsOverAt?: float,
+  isRolledBack: bool,
+  addedEvents: array<addedEvents>,
+  batchEnd?: float,
+  addedTables: array<rowTable>,
+  namedTables: Uint32Array.t,
+  namedIds: string,
+  firstPosition: float,
+  log: Uint32Array.t,
+  written: array<writtenRows>,
+}
+@send external handOver: (t, handedOver) => unit = "handOver"
 
 type answered = {
   // The last batch or rollback that changed rows, with what the answer led to.

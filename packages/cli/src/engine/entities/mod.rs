@@ -64,6 +64,18 @@ pub(crate) enum Held<C> {
     Read(Row),
 }
 
+impl<C> Clone for Held<C> {
+    fn clone(&self) -> Self {
+        match self {
+            Held::Staged { changes, index } => Held::Staged {
+                changes: changes.clone(),
+                index: *index,
+            },
+            Held::Read(row) => Held::Read(row.clone()),
+        }
+    }
+}
+
 /// Where a row was found without asking storage.
 pub(crate) enum Found<C> {
     /// None when it is deleted or storage doesn't have it.

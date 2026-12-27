@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
 
-use napi::bindgen_prelude::BigInt;
+use napi::bindgen_prelude::{BigInt, Uint32Array};
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
@@ -19,6 +19,7 @@ use crate::entity_filter::Condition;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
 use crate::indexer::storage::{FrontierInput, QueryResult};
 use crate::js_thread::{JsCallback, JsThread};
+use crate::js_value::JsTape;
 
 /// What the loops are doing now, for a caller waiting on them to settle.
 #[napi(object, object_from_js = false)]
@@ -199,7 +200,60 @@ pub struct NewestRows {
     pub missing: Vec<String>,
 }
 
+/// The rows of an entity within one chain scope, as runs handed over name them from here on.
+#[napi(object, object_to_js = false)]
+pub struct RowTable {
+    pub entity: u32,
+    /// The scope's chain, for a per-chain entity.
+    pub chain_id: Option<i64>,
+    /// A read by id in this scope, naming none.
+    pub conditions: Vec<Condition>,
+}
+
+/// Events of a chain that come after all JavaScript told of before.
+#[napi(object, object_to_js = false)]
+pub struct AddedEvents {
+    pub chain_id: i64,
+    pub block_numbers: Uint32Array,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct WrittenRows {
+    pub entity: u32,
+    /// Staged as a batch's changes, but for their checkpoints.
+    pub handle: u32,
+}
+
+/// All that runs of handlers did since the last time, in one go. Events are named by their
+/// position, tables and rows by numbers.
+#[napi(object, object_to_js = false)]
+pub struct HandedOver {
+    /// Counts how often JavaScript started over.
+    pub epoch: u32,
+    /// Set as it does: no run counts any more, and no event from this position on is to
+    /// come.
+    pub starts_over_at: Option<i64>,
+    /// A rollback changed rows of events stored.
+    pub is_rolled_back: bool,
+    pub added_events: Vec<AddedEvents>,
+    /// Set as a batch starts: the position after its last event.
+    pub batch_end: Option<i64>,
+    /// Numbered on from those before.
+    pub added_tables: Vec<RowTable>,
+    /// Rows JavaScript knows no number of, by their table and id. `RunHandlers` answers with
+    /// their numbers.
+    pub named_tables: Uint32Array,
+    /// Between NULs, which no id storage takes has: one string crosses faster than many.
+    pub named_ids: String,
+    /// What positions in `log` count from.
+    pub first_position: i64,
+    /// What the runs did, in order: pairs of a `LogEntry` and what it is of.
+    pub log: Uint32Array,
+    pub written: Vec<WrittenRows>,
+}
+
 /// Why storage refused a read.
+#[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct Refusal {
     /// The read it refused.
@@ -263,6 +317,39 @@ pub enum HostRequest {
         ids: u32,
         queries: u32,
         brought: Option<BroughtRows>,
+    },
+    /// Run the handlers of these events, in this order, each once JavaScript has its rows.
+    /// Not answered, but handed over.
+    RunHandlers {
+        epoch: u32,
+        /// Answers so many hand-overs, oldest first, with the numbers of the rows they named.
+        answers: u32,
+        numbers: Uint32Array,
+        /// Rows to come JavaScript knows no number of, their tables and ids.
+        introduced_numbers: Uint32Array,
+        introduced_tables: Uint32Array,
+        introduced_ids: JsTape,
+        positions: Uint32Array,
+        /// Where the rows of each end in `row_numbers`. Those past the last are what the run
+        /// that awaits answers asked for.
+        row_ends: Uint32Array,
+        row_numbers: Uint32Array,
+        /// The values of each in field order, or null where there is none.
+        rows: JsTape,
+        /// What `positions` count from.
+        first_position: i64,
+        /// The event among them whose run sees no rows but those told with it.
+        on_own_rows: Option<i64>,
+        /// That run gets an answer to all else it asks for.
+        awaits_answers: bool,
+        /// Once these ran: JavaScript lets go of every row and number.
+        forgets_rows: bool,
+        /// The position of the first event not stored.
+        front: i64,
+        /// The handler of the event at the front fails, for good.
+        has_failed: bool,
+        /// Storage refused what it asks for.
+        refusal: Option<Refusal>,
     },
     /// How many events past the front to run ahead, when that changed: none while memory
     /// has no room for the rows of more. Not answered.

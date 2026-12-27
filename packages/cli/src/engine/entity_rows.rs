@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -93,6 +94,57 @@ pub(crate) fn write_row(tape: &mut JsTape, row: &Held<StagedChanges>) -> Result<
         }
     }
     Ok(())
+}
+
+fn hash_cell(cell: &Cell<'_>, into: &mut impl Hasher) {
+    std::mem::discriminant(cell).hash(into);
+    match cell {
+        Cell::Null => {}
+        Cell::Bool(flag) => flag.hash(into),
+        Cell::Num(number) | Cell::Timestamp(number) => number_bits(*number).hash(into),
+        Cell::Str(text) => text.hash(into),
+        Cell::Bytes(bytes) => bytes.hash(into),
+        Cell::Arr(items) => {
+            items.len().hash(into);
+            for item in items {
+                hash_cell(item, into);
+            }
+        }
+    }
+}
+
+/// Hashes the row's values, the same however it is held.
+pub(crate) fn hash_row(row: &Held<StagedChanges>, into: &mut impl Hasher) -> Result<()> {
+    match row {
+        Held::Staged { changes, index } => {
+            for cell in changes.cells(*index) {
+                hash_cell(&cell?, into);
+            }
+        }
+        Held::Read(row) => {
+            for value in row.iter() {
+                hash_cell(&cell_of(value), into);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One change of a batch: the row as a run left it, and the checkpoint of its block.
+pub(crate) type BatchChange = (Arc<StagedChanges>, usize, i64);
+
+/// The changes as the batch's write takes them.
+pub(crate) fn gather_changes(entity: &Entity, batch: &[BatchChange]) -> Result<Arena> {
+    let rows: Vec<(&Arena, usize)> = batch
+        .iter()
+        .map(|(changes, index, _)| (&changes.arena, *index))
+        .collect();
+    let (names, _) = changes::layout(entity);
+    Arena::gathered(&rows, &names, |arena| {
+        for (row, &(_, _, checkpoint_id)) in batch.iter().enumerate() {
+            arena.set_i64(entity.fields.len(), row, checkpoint_id);
+        }
+    })
 }
 
 /// What reads back for each column of the entity's rows: its fields, then the
@@ -226,6 +278,15 @@ impl StagedChanges {
             entity: entity.clone(),
             id: entity.id()?.0,
             arena: arena.copy_sealed()?,
+            mode,
+        })
+    }
+
+    pub(crate) fn new(entity: &Arc<Entity>, arena: Arena, mode: ChainIdMode) -> Result<Self> {
+        Ok(Self {
+            entity: entity.clone(),
+            id: entity.id()?.0,
+            arena,
             mode,
         })
     }
@@ -446,6 +507,11 @@ fn cell_of(value: &Value) -> Cell<'_> {
         Value::Timestamp(ms) => Cell::Timestamp(*ms),
         Value::List(items) => Cell::Arr(items.iter().map(cell_of).collect()),
     }
+}
+
+/// The id a key was made from, as JavaScript builds it from a row's value.
+pub(crate) fn write_key(tape: &mut JsTape, key: &Key) {
+    write_cell(tape, &cell_of(&key_value(key)));
 }
 
 /// The chain column's value, as storage returns it.

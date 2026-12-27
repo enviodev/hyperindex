@@ -1,0 +1,148 @@
+// One run of a handler for an event, of those Rust plans (`cli/src/engine/run_planner.rs`),
+// and the rows it finds. Nothing a run does shows before Rust tells that its event is stored.
+
+// None there is.
+type row = Null.t<Internal.entity>
+
+type status =
+  | Running
+  // It asked for a row that isn't at hand. Its event runs again once that is there.
+  | Aborted
+  | Over
+  | Failed(exn)
+  // It is what counts.
+  | Stored
+  // Another run took its place, or its event isn't to be handled.
+  | Dropped
+
+type rec table = {
+  // As Rust names it.
+  tableNumber: int,
+  entityConfig: Internal.entityConfig,
+  scope: Internal.chainScope,
+  toEntity: EntityBuilder.t,
+  // By row key.
+  mutable cells: Map.t<string, cell>,
+}
+
+// A row at hand: of all versions the runs so far left, the one of the last.
+and cell = {
+  table: table,
+  key: string,
+  id: EntityId.t,
+  // As Rust names it. None until it told.
+  mutable number: option<int>,
+  // Where the hand-over `namedIn` names it by its id.
+  mutable namedIn: int,
+  mutable namedAt: int,
+  mutable isAtHand: bool,
+  mutable row: row,
+}
+
+type rec run = {
+  event: event,
+  hostState: HostState.t,
+  mutable status: status,
+  // It asked for a row that isn't at hand.
+  mutable hasMissed: bool,
+  mutable hasReadTooMuch: bool,
+  mutable readsCount: int,
+  // All it sees, where that isn't whatever is at hand: each row as every event before left it.
+  ownRows: Null.t<Map.t<cell, row>>,
+  // It gets an answer to all else it asks for.
+  awaitsAnswers: bool,
+  // What it waits for, in order.
+  mutable asked: array<asked>,
+  // Of what it asks for now, and whether more of that round may come.
+  mutable round: int,
+  mutable isRoundOpen: bool,
+  // Nothing of it was left to do, and it waits for something of its own.
+  mutable goesOnByItself: bool,
+  mutable isBurstWatched: bool,
+  // Of each row the last.
+  mutable writes: Null.t<Map.t<cell, row>>,
+  // Its log lines.
+  mutable lines: Null.t<array<unit => unit>>,
+  mutable linesMade: int,
+  // How often it was refused `context` since it ended.
+  mutable refusals: int,
+  startedAt: Clock.timeRef,
+}
+
+and asked = {
+  askedFor: cell,
+  // Those of a lower round are answered first: the branches of the run go on in the order
+  // they would with everything at hand.
+  inRound: int,
+  // It had written the row itself.
+  isOwnWrite: bool,
+  mutable answered: option<row>,
+  answer: row => unit,
+}
+
+and event = {
+  item: Internal.item,
+  stat: option<HostState.handlerStat>,
+  // Its place among all the events of this start of the indexer.
+  position: float,
+  // The latest.
+  mutable run: Null.t<run>,
+  // It has waited at the front for long: its lines print as they come.
+  mutable isStuck: bool,
+  // How many of its log lines are printed: its next run makes the same first.
+  mutable linesPrinted: int,
+}
+
+let logger = ({event: {item}, hostState}: run) => hostState->HostState.loggerForItem(item)
+
+let print = (run: run, line: unit => unit) =>
+  switch run.status {
+  | Stored => line()
+  | Aborted | Dropped => ()
+  | Running | Over | Failed(_) =>
+    let {event} = run
+    run.linesMade = run.linesMade + 1
+    if run.linesMade <= event.linesPrinted {
+      ()
+    } else if event.isStuck {
+      event.linesPrinted = run.linesMade
+      line()
+    } else {
+      switch run.lines->Null.toOption {
+      | Some(lines) => lines->Array.push(line)->ignore
+      | None => run.lines = [line]->Null.make
+      }
+    }
+  }
+
+let printHeldLines = (run: run) => {
+  switch run.lines->Null.toOption {
+  | Some(lines) =>
+    run.lines = Null.null
+    lines->Array.forEach(line => line())
+  | None => ()
+  }
+  run.event.linesPrinted = Math.Int.max(run.event.linesPrinted, run.linesMade)
+}
+
+let drop = (run: run) => {
+  run.status = Dropped
+  run.lines = Null.null
+  run.writes = Null.null
+}
+
+// A run that tries again after each refusal hears of so many. Then it only waits, for the
+// event loop to turn.
+let maxRefusals = 100
+
+// The run made a promise that was rejected, and nobody handles it. Returns whether that is
+// none of the indexer's: a run that isn't stored tells nothing for sure.
+let absorbRejection = (run: run, exn) =>
+  switch run.status {
+  | Stored => false
+  | Running | Over =>
+    // Not known yet to count: if it does, this is the indexer's after all.
+    run->print(() => Promise.reject(exn)->ignore)
+    true
+  | Aborted | Failed(_) | Dropped => true
+  }

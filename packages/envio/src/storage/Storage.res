@@ -91,55 +91,61 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
     )
   )
 
-// Every change a group made, in order: what a set wrote, or the id a delete
-// removed. Each store reads what it keeps off the same rows.
+// What a set wrote, or the id a delete removed.
+let stageRow = (stage, ~writers, ~row, ~entityId: unknown, entity: Null.t<Internal.entity>) => {
+  switch entity->Null.toOption {
+  | Some(entity) =>
+    let values = entity->(Utils.magic: Internal.entity => dict<unknown>)
+    writers->Array.forEachWithIndex(({field}: StagedRows.writer, column) =>
+      stage->StagedRows.writeField(
+        ~writers,
+        ~column,
+        ~row,
+        field.name === Table.idFieldName ? entityId : values->Dict.getUnsafe(field.name),
+      )
+    )
+  | None =>
+    writers->Array.forEachWithIndex(({field}: StagedRows.writer, column) =>
+      if field.name === Table.idFieldName {
+        stage->StagedRows.writeField(~writers, ~column, ~row, entityId)
+      } else {
+        stage->Staging.writeDeletedValue(~column, ~row, %raw(`undefined`))
+      }
+    )
+  }
+  stage->Staging.writeValue(
+    ~column=writers->Array.length + 1,
+    ~row,
+    (entity === Null.null ? 1. : 0.)->(Utils.magic: float => unknown),
+  )
+}
+
+// Every change a group made, in order. Each store reads what it keeps off the same rows.
 let stageChangesOrThrow = (
   arena,
   ~writers,
   ~changes: array<Change.t<Internal.entity>>,
   ~checkpointIdOf: Change.t<Internal.entity> => Internal.checkpointId,
 ) => {
-  let fields = writers->Array.length
+  let checkpointColumn = writers->Array.length
   arena->stageOrThrow(
     ~columns=writers->StagedRows.columnsOf->Array.concat(changeColumns),
     ~rows=changes->Array.length,
     stage =>
       changes->Array.forEachWithIndex((change, row) => {
-        let entityId = change->Change.getEntityId->(Utils.magic: EntityId.t => unknown)
-        switch change {
-        | Set({entity}) =>
-          let values = entity->(Utils.magic: Internal.entity => dict<unknown>)
-          writers->Array.forEachWithIndex(
-            ({field}: StagedRows.writer, column) =>
-              stage->StagedRows.writeField(
-                ~writers,
-                ~column,
-                ~row,
-                field.name === Table.idFieldName ? entityId : values->Dict.getUnsafe(field.name),
-              ),
-          )
-        | Delete(_) =>
-          writers->Array.forEachWithIndex(
-            ({field}: StagedRows.writer, column) =>
-              if field.name === Table.idFieldName {
-                stage->StagedRows.writeField(~writers, ~column, ~row, entityId)
-              } else {
-                stage->Staging.writeDeletedValue(~column, ~row, %raw(`undefined`))
-              },
-          )
-        }
-        stage->Staging.writeValue(
-          ~column=fields,
+        stage->stageRow(
+          ~writers,
           ~row,
-          change->checkpointIdOf->(Utils.magic: bigint => unknown),
+          ~entityId=change->Change.getEntityId->(Utils.magic: EntityId.t => unknown),
+          switch change {
+          | Set({entity}) => entity->Null.make
+          | Delete(_) => Null.null
+          },
         )
         stage->Staging.writeValue(
-          ~column=fields + 1,
+          ~column=checkpointColumn,
           ~row,
-          switch change {
-          | Set(_) => 0.
-          | Delete(_) => 1.
-          }->(Utils.magic: float => unknown),
+          change->checkpointIdOf->(Utils.magic: bigint => unknown),
         )
       }),
   )
@@ -242,6 +248,18 @@ let make = (
   }
 }
 
+// A value a store can't take is reported as the store's own refusal: the
+// store of record's, for an entity it keeps.
+let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.StorageError({
+  message: entityConfig.storage.postgres
+    ? `Failed to insert items into table "${entityConfig.table.tableName}"`
+    : `Failed to convert items for ClickHouse table "${EntityHistory.historyTableName(
+          ~entityName=entityConfig.name,
+          ~entityIndex=entityConfig.index,
+        )}"`,
+  reason: exn->Utils.prettifyExn,
+})
+
 type stager = (
   ~batch: Batch.t,
   ~rawEvents: array<Internal.rawEvent>,
@@ -265,18 +283,6 @@ let makeStager = (client: StorageClient.t): stager => {
     client
     ->StorageClient.arena((~rows) => client->StorageClient.beginRows(~table, ~rows))
     ->stageRowsOrThrow(~writers, items)
-
-  // A value a store can't take is reported as the store's own refusal: the
-  // store of record's, for an entity it keeps.
-  let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.StorageError({
-    message: entityConfig.storage.postgres
-      ? `Failed to insert items into table "${entityConfig.table.tableName}"`
-      : `Failed to convert items for ClickHouse table "${EntityHistory.historyTableName(
-            ~entityName=entityConfig.name,
-            ~entityIndex=entityConfig.index,
-          )}"`,
-    reason: exn->Utils.prettifyExn,
-  })
 
   (
     ~batch: Batch.t,

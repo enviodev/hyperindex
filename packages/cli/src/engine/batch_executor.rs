@@ -14,6 +14,7 @@ use super::host::{
     StagedBatch,
 };
 use super::process::{BatchRan, BatchRun, StagingSeconds};
+use super::run_planner::BatchBlocks;
 use super::state::StagedRows;
 use super::tasks::Outcome;
 use super::{Engine, TaskError, TaskResult};
@@ -118,6 +119,16 @@ impl Engine {
                 .collect(),
             is_realtime: run.is_realtime,
         };
+        self.state().planning.blocks = BatchBlocks {
+            chain_ids: checkpoints.chain_ids.clone(),
+            block_numbers: checkpoints.block_numbers.clone(),
+            checkpoint_ids: run.checkpoint_ids.clone(),
+            history_chain_ids: to_run
+                .history_chain_ids
+                .iter()
+                .map(|chain_id| chain_id.cast_unsigned())
+                .collect(),
+        };
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
         let chains = &mut run.batch.chains;
@@ -146,7 +157,8 @@ impl Engine {
         else {
             return Err(anyhow::anyhow!("Expected the batch's staged rows").into());
         };
-        let (staged, staging_seconds) = self.take_staged(staged)?;
+        let (mut staged, staging_seconds) = self.take_staged(staged)?;
+        staged.append(&mut self.state().planning.batch);
         let mut ran = run.ran(staged, staging_seconds, self.commit.history_policy);
         if let Commit::Batch(commit) = &mut ran.commit {
             let frontier = commit.frontier();

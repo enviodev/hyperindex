@@ -21,7 +21,8 @@ use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
 use crate::engine::host::{
-    Answered, Host, HostAnswer, HostRequest, RowsToRead, RunsAhead, RuntimeActivity, WantedRows,
+    Answered, HandedOver, Host, HostAnswer, HostRequest, RowsToRead, RunsAhead, RuntimeActivity,
+    WantedRows,
 };
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
@@ -390,6 +391,13 @@ impl Indexer {
         self.engine()?
             .look_ahead(front.cast_unsigned(), runs_ahead, wanted);
         Ok(())
+    }
+
+    /// Hands over what runs of handlers did since the last time, for Rust to plan the next.
+    /// They come as `RunHandlers`.
+    #[napi]
+    pub fn hand_over(&self, handed: HandedOver) -> napi::Result<()> {
+        self.engine()?.hand_over(handed).map_err(to_napi)
     }
 
     /// Answers the request `request` names. An error JavaScript ran into

@@ -55,6 +55,8 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/row_loader.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/event_runs.rs", &["crate::storage", "napi", "tokio"]),
+    // It lays rows out and tells JavaScript, but looks nothing up on its own.
+    ("engine/run_planner.rs", &["napi", "tokio", "crate::clock"]),
     ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
     // The entity rows between batches: what they are read from and written
     // to is the engine's.

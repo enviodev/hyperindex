@@ -34,9 +34,22 @@ let rollbackSubjects = (
   })
 }
 
-let processEventBatch = async (~batch: Batch.t, ~loop: RunLoop.t, ~events) => {
+// The events of a rollback to report, before those of the batch.
+let runOnLoop = (loop: RunLoop.t, events) => {
   let {runtime} = loop
-  let hostState = runtime.params.hostState
+  let rollbackEvents = switch runtime.params.hostState->HostState.takeRollbackForHandlers {
+  | Some(rollback) =>
+    runtime
+    ->rollbackSubjects(rollback)
+    ->Array.map(subject => loop->RunLoop.makeEvent(subject))
+  | None => []
+  }
+  loop->RunLoop.runBatch(rollbackEvents->Array.concat(events))
+}
+
+// `run` handles the events of the batch, and tells for how many seconds there was nothing to
+// do but wait.
+let processEventBatch = async (~batch: Batch.t, ~hostState: HostState.t, ~run) => {
   let logger = hostState->HostState.logger
 
   batch.progressedChainsById->Dict.forEachWithKey((chainAfterBatch, chainId) => {
@@ -54,15 +67,7 @@ let processEventBatch = async (~batch: Batch.t, ~loop: RunLoop.t, ~events) => {
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
-    // The first batch after a rollback reports it before its own handlers run.
-    let rollbackEvents = switch hostState->HostState.takeRollbackForHandlers {
-    | Some(rollback) =>
-      runtime
-      ->rollbackSubjects(rollback)
-      ->Array.map(subject => loop->RunLoop.makeEvent(subject))
-    | None => []
-    }
-    let secondsWaited = await loop->RunLoop.runBatch(rollbackEvents->Array.concat(events))
+    let secondsWaited = await run()
     let elapsedTimeAfterProcessing = clock->Clock.secondsSince(timeRef)
 
     if (hostState->HostState.config).enableRawEvents {
@@ -93,10 +98,11 @@ let processEventBatch = async (~batch: Batch.t, ~loop: RunLoop.t, ~events) => {
     )
     switch hostState->InMemoryStore.stageBatch(~batch) {
     | staged => Ok(staged)
-    | exception (Persistence.StorageError(_) as exn) =>
-      exn->ErrorHandling.make(~logger, ~msg="Failed writing batch to the database")->Error
+    | exception (Persistence.StorageError(_) as exn) => throw(PlannedRuns.RefusedRows(exn))
     }
   } catch {
+  | PlannedRuns.RefusedRows(exn) =>
+    exn->ErrorHandling.make(~logger, ~msg="Failed writing batch to the database")->Error
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error
   | RunLoop.HandlerError({message, exn, logger}) =>

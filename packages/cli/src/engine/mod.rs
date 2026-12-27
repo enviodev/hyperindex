@@ -41,6 +41,8 @@ mod prune;
 mod rollback;
 mod rollback_executor;
 mod row_loader;
+mod run_planner;
+mod run_planner_executor;
 #[cfg(test)]
 mod simulation;
 mod tasks;

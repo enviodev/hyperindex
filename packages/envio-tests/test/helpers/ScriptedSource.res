@@ -135,7 +135,11 @@ let callbacksOf = (event: scriptedEventPayload) =>
 // dispatch through callback metadata carried only by the test payload.
 let scriptedHandler: Internal.handler = args => {
   let callbacks = args.event->(Utils.magic: Internal.event => scriptedEventPayload)->callbacksOf
-  if args.context.isPreload {
+  // Runs that Rust plans are all of one kind, and refuse to tell.
+  let isPreload = try args.context.isPreload catch {
+  | _ => false
+  }
+  if isPreload {
     switch callbacks {
     | Some({preloadHandler: handler}) => handler(args)
     | _ => Promise.resolve()

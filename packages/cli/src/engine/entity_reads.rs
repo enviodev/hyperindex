@@ -24,6 +24,7 @@ use super::host::{
     RunsAhead, WantedRows,
 };
 use super::row_loader::{FrontRead, Landed, NamedRow, RowsQuery};
+use super::run_planner::WrittenRow;
 use super::tasks::{Failure, Outcome};
 use super::write::{
     LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
@@ -186,7 +187,17 @@ impl Engine {
             tape.undefined();
             return Ok(tape);
         };
-        let found = self.state().entities.find_one(table, key)?;
+        let found = {
+            let mut state = self.state();
+            let row = (!state.planning.rows_stored.is_empty())
+                .then(|| (table, key.clone().into_owned()))
+                .and_then(|named| state.planning.rows_stored.get(&named))
+                .map(WrittenRow::row);
+            match row {
+                Some(row) => Found::Known(row),
+                None => state.entities.find_one(table, key)?,
+            }
+        };
         match found {
             Found::Unknown => tape.undefined(),
             Found::Known(None) => tape.null(),
@@ -487,6 +498,11 @@ impl Engine {
         for waiting in landed.waiting {
             let _ = waiting.send(());
         }
+        let refusal = stored.as_ref().err().map(|error| Refusal {
+            message: self.refused(table, "id"),
+            reason: message_of(error),
+        });
+        self.reads_landed(&mut landed.reads, refusal);
         // A run ahead may wait for a row the front asked for first.
         if ahead > 0 || !landed.reads.is_empty() {
             self.host.tell(HostRequest::RowsBrought {
@@ -798,7 +814,7 @@ impl Engine {
         });
     }
 
-    fn start_wanted(self: &Arc<Self>) {
+    pub(super) fn start_wanted(self: &Arc<Self>) {
         loop {
             let (query, template) = {
                 let mut state = self.state();

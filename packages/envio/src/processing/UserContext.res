@@ -305,6 +305,23 @@ type entityContext = {
   deleteUnsafe: EntityId.t => unit,
 }
 
+let guardEntityContext = (entityConfig: Internal.entityConfig, entityContext: entityContext) =>
+  Utils.StrictObject.make(
+    Utils.StrictObject.makePrototype(op =>
+      JsError.throwWithMessage(`Invalid context.${entityConfig.name}.${op} operation.`)
+    ),
+  )->Utils.StrictObject.assign(entityContext)
+
+let missingEntityError = (entityConfig: Internal.entityConfig, ~entityId, ~message) =>
+  Utils.Error.make(
+    message->Option.getOr(
+      `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
+    ),
+  )
+
+let isNoId = (entityId: EntityId.t) =>
+  entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish
+
 let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) => {
   let prop = entityConfig.name
   let {table: schema} = entityConfig
@@ -324,9 +341,6 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       table
     }
   }
-
-  let isNoId = (entityId: EntityId.t) =>
-    entityId->(Utils.magic: EntityId.t => unknown)->EntityFilter.nullish
 
   let foundRow = (row: HandlerRun.row) => Ok(row->Null.toOption->(Utils.magic: 'a => unknown))
   let rec get = (run: HandlerRun.run, entityId, ~answer): promise<unknown> =>
@@ -420,14 +434,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
         ->get(entityId->EntityId.unsafeOfString, ~answer=row =>
           switch row->Null.toOption {
           | Some(_) => foundRow(row)
-          | None =>
-            Error(
-              Utils.Error.make(
-                message->Option.getOr(
-                  `Entity '${entityConfig.name}' with ID '${entityId}' is expected to exist.`,
-                ),
-              ),
-            )
+          | None => Error(entityConfig->missingEntityError(~entityId, ~message))
           }
         )
         ->(Utils.magic: promise<unknown> => promise<Internal.entity>),
@@ -440,22 +447,22 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
     }
   }
 
-  Utils.StrictObject.make(
-    Utils.StrictObject.makePrototype(op =>
-      JsError.throwWithMessage(`Invalid context.${entityConfig.name}.${op} operation.`)
-    ),
-  )->Utils.StrictObject.assign(entityContext)
+  entityConfig->guardEntityContext(entityContext)
 }
 
-// One context for every handler run of an indexer.
-let makeHandlerContext = (params: params): Internal.handlerContext => {
-  let context = Utils.StrictObject.make(
+// Refuses what a handler's context doesn't have.
+let makeContextShell = () =>
+  Utils.StrictObject.make(
     Utils.StrictObject.makePrototype(prop =>
       JsError.throwWithMessage(
         `Invalid context access by '${prop}' property. ${EntityFilter.codegenHelpMessage}`,
       )
     ),
   )
+
+// One context for every handler run of an indexer.
+let makeHandlerContext = (params: params): Internal.handlerContext => {
+  let context = makeContextShell()
   let define = (name, get) =>
     context
     ->Utils.Object.defineProperty(

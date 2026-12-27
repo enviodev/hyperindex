@@ -4,6 +4,7 @@ type registrations = {
   handlerNames: array<string>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   readsIsPreload: bool,
+  usesOnlyRowsById: bool,
 }
 
 let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
@@ -17,7 +18,11 @@ let effectsOf: registration => array<Internal.effect>
 // The effects of the registration `startRegistration` installed.
 let activeEffects: unit => array<Internal.effect>
 let whileLoading: (unit => promise<unit>) => promise<unit>
-let finishRegistration: (~config: Config.t, ~readsIsPreload: bool) => registrations
+let finishRegistration: (
+  ~config: Config.t,
+  ~readsIsPreload: bool,
+  ~usesOnlyRowsById: bool=?,
+) => registrations
 let callbackAt: (registrations, int) => 'callback
 let handlerNameAt: (registrations, int) => string
 let throwIfFinishedRegistration: (~methodName: string) => unit

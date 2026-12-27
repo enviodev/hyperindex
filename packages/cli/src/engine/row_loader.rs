@@ -174,6 +174,11 @@ impl<W> RowLoader<W> {
         self.front = self.front.max(position);
     }
 
+    /// The front waits for rows that are on their way.
+    pub(crate) fn front_waits(&mut self) {
+        self.reach.was_late = true;
+    }
+
     /// Queues the rows for events from `position` to `wanted_until`. `read` is
     /// complete once all of them landed: false when it already is.
     pub(crate) fn want(

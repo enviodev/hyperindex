@@ -34,6 +34,7 @@ type deliveryRun = {logger: Logger.t}
 
 type t =
   | Handler(HandlerRun.run)
+  | PlannedHandler(PlannedRun.run)
   | ContractRegister(contractRegisterRun)
   | Effect(effectRun)
   | Delivery(deliveryRun)
@@ -103,6 +104,33 @@ let currentHandlerRunOrThrow = (~prop) =>
   | None => throwOutside(~prop)
   }
 
+let currentPlannedRun = () =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(PlannedHandler(run)) => Some(run)
+  | _ => None
+  }
+
+// The same for the runs Rust plans.
+let currentPlannedRunOrThrow = (~prop) =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(PlannedHandler(run)) =>
+    switch run.status {
+    | Running => run
+    | Stored => throwResolved(~prop, ~runName="handler", ~logger=run->PlannedRun.logger)
+    // Only the run that counts says so.
+    | Over =>
+      let error = resolvedError(~prop, ~runName="handler")
+      run->PlannedRun.print(() =>
+        error->ErrorHandling.make(~logger=run->PlannedRun.logger)->ErrorHandling.log
+      )
+      throw(error)
+    | Aborted | Failed(_) | Dropped =>
+      run.refusals = run.refusals + 1
+      run.refusals > PlannedRun.maxRefusals ? run : throw(PreloadAbort.error)
+    }
+  | _ => throwOutside(~prop)
+  }
+
 let currentContractRegisterRunOrThrow = (~prop) =>
   switch storage->getStore->Nullable.toOption {
   | Some(ContractRegister(run)) =>
@@ -110,20 +138,21 @@ let currentContractRegisterRunOrThrow = (~prop) =>
       throwResolved(~prop, ~runName="contract register", ~logger=run->contractRegisterLogger)
     }
     run
-  | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
+  | Some(Handler(_) | PlannedHandler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
 
 // For a rejection nobody handled. Returns whether it is of a handler run that isn't
 // stored. Of one that is, it ends the indexer: what the handler printed may tell why.
-let absorbRejection = () =>
-  switch currentHandlerRun() {
-  | Some(run) =>
+let absorbRejection = exn =>
+  switch storage->getStore->Nullable.toOption {
+  | Some(PlannedHandler(run)) => run->PlannedRun.absorbRejection(exn)
+  | Some(Handler(run)) =>
     let isAbsorbed = run->HandlerRun.absorbRejection
     if !isAbsorbed {
       run->HandlerRun.printHeldLines
     }
     isAbsorbed
-  | None => false
+  | _ => false
   }
 
 // The logger a `console` line goes through: the scope's, or `root` outside any. Work
@@ -132,6 +161,8 @@ let loggerFor = (root: Logger.t) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler({status: Dropped})) => root
   | Some(Handler(run)) => run->HandlerRun.handlerLogger
+  | Some(PlannedHandler({status: Dropped})) => root
+  | Some(PlannedHandler(run)) => run->PlannedRun.logger
   | Some(ContractRegister(run)) => run->contractRegisterLogger
   | Some(Effect(run)) => run->effectLogger
   | Some(Delivery({logger})) => logger
@@ -142,9 +173,10 @@ let loggerFor = (root: Logger.t) =>
 // indentation: in a handler once its run is stored. An effect runs once for every run
 // that calls it, so its lines print as they come.
 let print = line =>
-  switch currentHandlerRun() {
-  | Some(run) => run->HandlerRun.print(line)
-  | None => line()
+  switch storage->getStore->Nullable.toOption {
+  | Some(Handler(run)) => run->HandlerRun.print(line)
+  | Some(PlannedHandler(run)) => run->PlannedRun.print(line)
+  | _ => line()
   }
 
 // An effect context carries its effect run under a symbol, so it stays out of

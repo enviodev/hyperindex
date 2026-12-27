@@ -729,6 +729,22 @@ impl Arena {
 /// On the way in it is JavaScript that writes these same bytes, through the
 /// lent views.
 impl Column {
+    /// The rows of `sources`' columns at `column`, each by its place there.
+    fn gathered(sources: &[(&Arena, usize)], column: usize, kind: ColumnKind) -> Self {
+        let mut gathered = Self::reserving(kind, sources.len(), 0);
+        for (row, &(source, place)) in sources.iter().enumerate() {
+            let from = &source.columns[column];
+            if from.is_null(place) {
+                gathered.write_null(row);
+            } else if kind.is_variable() {
+                gathered.write_bytes(row, from.bytes_at(place));
+            } else {
+                gathered.write_word(row, from.words()[place]);
+            }
+        }
+        gathered
+    }
+
     fn write_word(&mut self, row: usize, bits: u64) {
         match &mut self.storage {
             Storage::Fixed(words) => words[row] = bits,
@@ -774,6 +790,29 @@ impl Column {
 }
 
 impl Arena {
+    /// The rows out of sealed batches of one layout, each by its place there, as one batch
+    /// to be sealed once `fill` changed what differs.
+    pub(crate) fn gathered(
+        rows: &[(&Arena, usize)],
+        names: &[String],
+        fill: impl FnOnce(&mut Arena),
+    ) -> Result<Arena> {
+        let (first, _) = rows.first().context("a batch needs at least one row")?;
+        let mut arena = Arena {
+            rows: rows.len(),
+            columns: first
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(column, of)| Column::gathered(rows, column, of.kind))
+                .collect(),
+            phase: Phase::Detached,
+        };
+        fill(&mut arena);
+        arena.seal(names)?;
+        Ok(arena)
+    }
+
     pub(crate) fn set_f64(&mut self, column: usize, row: usize, value: f64) {
         self.columns[column].write_word(row, value.to_bits());
     }

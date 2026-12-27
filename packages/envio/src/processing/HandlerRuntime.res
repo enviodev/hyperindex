@@ -45,8 +45,7 @@ let hasHandler = (item: Internal.item) =>
   | Event(_) => (item->Internal.castUnsafeEventItem).handler !== None
   }
 
-let invokeHandler = (runtime: t, item: Internal.item) => {
-  let context = runtime.handlerContext
+let invokeHandler = (runtime: t, ~context, item: Internal.item) => {
   let ecosystem = runtime->ecosystem
   switch item {
   | Block({handler, blockNumber, ?block}) =>
@@ -61,7 +60,7 @@ let invokeHandler = (runtime: t, item: Internal.item) => {
 
 let invoke = (runtime: t, subject: HandlerRun.subject) =>
   switch subject {
-  | Item(item) => runtime->invokeHandler(item)
+  | Item(item) => runtime->invokeHandler(~context=runtime.handlerContext, item)
   | Rollback({handler, rollback}) => handler({rollback, context: runtime.handlerContext})
   }
 

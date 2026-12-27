@@ -3,13 +3,14 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use tokio::sync::oneshot;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
+use super::entities::value::Key;
 use super::entities::{EntityRows, Table};
 use super::entity_rows::StagedChanges;
 use super::host::RuntimeActivity;
@@ -17,6 +18,7 @@ use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
+use super::run_planner::{BatchBlocks, PlannerInput, RunPlanner, WrittenRow};
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::entity_filter::Condition;
@@ -320,6 +322,26 @@ impl ChainState {
     }
 }
 
+/// The runs of handlers that Rust plans, where it does.
+#[derive(Default)]
+pub(super) struct Planning {
+    /// Lent to the one task that works through `inputs`.
+    pub(super) planner: Option<Box<RunPlanner>>,
+    /// JavaScript hands its runs over.
+    pub(super) is_used: bool,
+    pub(super) is_working: bool,
+    pub(super) inputs: Vec<PlannerInput>,
+    /// The entity of each table JavaScript numbered.
+    pub(super) table_entities: Vec<u32>,
+    /// What the events of the running batch left, or of the last one: memory has it once
+    /// the next batch starts.
+    pub(super) rows_stored: HashMap<(Table, Key), WrittenRow>,
+    /// Of the batch that runs.
+    pub(super) blocks: BatchBlocks,
+    /// The rows the batch changed, once its events are stored and until its write is made.
+    pub(super) batch: Vec<StagedRows>,
+}
+
 pub(crate) struct IndexerState {
     pub(crate) phase: Phase,
     pub(crate) reorg: Reorg,
@@ -360,6 +382,7 @@ pub(crate) struct IndexerState {
     pub(super) events_ahead: u64,
     /// How a read by id of each table those are of is written.
     pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
+    pub(super) planning: Planning,
     /// Numbers the chunks of items handed to JavaScript ahead of their batch.
     pub(super) next_chunk: u32,
     /// Queued by `handle`, handed out by `poll_task`.
@@ -402,6 +425,7 @@ impl IndexerState {
             changed_bytes: 0,
             events_ahead: LEAST_EVENTS_AHEAD,
             row_templates: BTreeMap::new(),
+            planning: Planning::default(),
             next_chunk: 0,
             tasks: Tasks::default(),
         }

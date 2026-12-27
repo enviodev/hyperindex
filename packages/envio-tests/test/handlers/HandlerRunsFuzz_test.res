@@ -545,6 +545,44 @@ indexer.onRollback(async ({ rollback, context }) => {
 });
 `
 
+// The same handlers without what Rust doesn't plan runs of yet: reads by a filter, effects and
+// `onRollback`. Their source must not name any of these.
+let handlersOfRowsById = {
+  let source = handlersWith(~readsIsPreload=false)
+  let between = (from, to) =>
+    source->String.slice(~start=source->String.indexOf(from), ~end=source->String.indexOf(to))
+  `
+import { indexer, BigDecimal } from "envio";
+
+const shared = globalThis as any;
+const tripled = (input: number) => input * 3;
+const labelled = (input: string) => {
+  if (input.length % 3 === 0) throw new Error("refused " + input);
+  return "<" + input + ">";
+};
+const agreeing = (input: string) => {
+  const [left, right] = input.split(" ");
+  if (left !== right) throw new Error("twins differ: " + left + " and " + right);
+  return true;
+};
+const notify = (_: { id: string; seen: number }) => {};
+const compute = async <I, O>(of: (input: I) => O, input: I) => of(input);
+const noRows = async (_: any): Promise<any[]> => [];
+` ++
+  between("const ids = ", "// Reads all there is")
+  ->String.replaceAll("context.effect(", "compute(")
+  ->String.replaceRegExp(/context\.\w+\.getWhere\(/g, "noRows(")
+  ->String.replaceRegExp(/^ *\/\/.*\n/gm, "")
+}
+
+type handlers = Any | ReadIsPreload | ReadRowsById
+let sourceOf = handlers =>
+  switch handlers {
+  | Any => handlersWith(~readsIsPreload=false)
+  | ReadIsPreload => handlersWith(~readsIsPreload=true)
+  | ReadRowsById => handlersOfRowsById
+  }
+
 // Three chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
 let chainIds = [1, 10, 137]
 let basePort = 18840
@@ -559,10 +597,10 @@ let selectorOf =
   ->Dict.fromArray
 let entityNames = ["Row", "Pool", "Token", "Account", "Twin", "Result"]
 
-let makeScenario = (~fullBatchSize, ~maxReorgDepth, ~perChain, ~readsIsPreload) =>
+let makeScenario = (~fullBatchSize, ~maxReorgDepth, ~perChain, ~handlers) =>
   Scenario.make(
     ~schema,
-    ~handlers=handlersWith(~readsIsPreload),
+    ~handlers=sourceOf(handlers),
     ~configYaml=`
 name: handler-runs-fuzz
 rollback_on_reorg: true
@@ -1205,17 +1243,34 @@ describe("Handlers under reorgs and restarts store what running in order does", 
     let _ = await servers->Array.map(server => server.closeAsync())->Promise.all
   })
   [
-    ("in batches of one", 1, 1000, false, false),
-    ("in small batches", 4, 1000, false, false),
-    ("in small batches of handlers that read isPreload", 4, 1000, false, true),
-    ("in large batches", 5000, 1000, false, false),
-    ("in large batches of handlers that read isPreload", 5000, 1000, false, true),
-    ("in small batches of rows per chain", 7, 1000, true, false),
-    ("in small batches of rows per chain and handlers that read isPreload", 7, 1000, true, true),
-    ("in large batches of rows per chain, pruning history", 5000, 12, true, false),
-    ("in small batches of rows per chain, pruning history", 5, 12, true, true),
-  ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain, readsIsPreload)) => {
-    let scenario = makeScenario(~fullBatchSize, ~maxReorgDepth, ~perChain, ~readsIsPreload)
+    ("in batches of one", 1, 1000, false, Any),
+    ("in small batches", 4, 1000, false, Any),
+    ("in small batches of handlers that read isPreload", 4, 1000, false, ReadIsPreload),
+    ("in large batches", 5000, 1000, false, Any),
+    ("in large batches of handlers that read isPreload", 5000, 1000, false, ReadIsPreload),
+    ("in small batches of rows per chain", 7, 1000, true, Any),
+    (
+      "in small batches of rows per chain and handlers that read isPreload",
+      7,
+      1000,
+      true,
+      ReadIsPreload,
+    ),
+    ("in large batches of rows per chain, pruning history", 5000, 12, true, Any),
+    ("in small batches of rows per chain, pruning history", 5, 12, true, ReadIsPreload),
+    ("in batches of one, reading rows by id only", 1, 1000, false, ReadRowsById),
+    ("in small batches, reading rows by id only", 4, 1000, false, ReadRowsById),
+    ("in large batches, reading rows by id only", 5000, 1000, false, ReadRowsById),
+    ("in small batches of rows per chain, reading rows by id only", 7, 1000, true, ReadRowsById),
+    (
+      "in large batches of rows per chain, pruning history and reading rows by id only",
+      5000,
+      12,
+      true,
+      ReadRowsById,
+    ),
+  ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain, handlers)) => {
+    let scenario = makeScenario(~fullBatchSize, ~maxReorgDepth, ~perChain, ~handlers)
     Async.it(
       name,
       async t => {
