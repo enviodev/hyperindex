@@ -580,7 +580,7 @@ impl Simulation {
                 keep_process_alive: false,
                 exit_after_first_event_block: false,
                 target_buffer_size: 100.,
-                items_ahead: u32::from(setup.batch_size) * 3,
+                hands_items_ahead: true,
             },
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
             state: IndexerState::new(

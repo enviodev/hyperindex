@@ -107,13 +107,13 @@ pub(crate) struct ProcessingSettings {
     pub(crate) exit_after_first_event_block: bool,
     /// Indexer-wide fetch buffer pool (item count), shared across all chains.
     pub(crate) target_buffer_size: f64,
-    /// Items built ahead of their batches, before the next are left to wait.
-    pub(crate) items_ahead: u32,
+    /// Whether JavaScript is handed the items of batches to come.
+    pub(crate) hands_items_ahead: bool,
 }
 
-/// Batches handed to JavaScript ahead of the one that runs, for its handlers to
-/// find out what they need while the front waits.
-pub(crate) const BATCHES_AHEAD: u32 = 3;
+/// Batches handed to JavaScript ahead of the one that runs at least, for its handlers
+/// to find out what they need while the front waits.
+const LEAST_BATCHES_AHEAD: u32 = 3;
 
 /// What an object of the in-memory objects target is taken to weigh, for the
 /// entity rows, which are kept by the memory they take: most are far lighter

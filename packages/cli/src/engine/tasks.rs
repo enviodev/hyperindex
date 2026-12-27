@@ -154,6 +154,8 @@ pub(crate) enum Outcome {
     /// `Err(None)`: the run stopped.
     BatchBuilt(Result<Batch, Option<String>>),
     Prebuilt,
+    /// Runs ahead of the front are to go further.
+    ReachedFurther,
     /// `Err(None)`: the run stopped.
     BatchRan(Result<Box<BatchRan>, Option<String>>),
     /// A chain's sources saw a block above its known height.
@@ -236,7 +238,7 @@ impl IndexerState {
             }
             Outcome::EventLoopTurned => self.turned_event_loop(lent),
             Outcome::BatchBuilt(built) => self.built_batch(lent, built),
-            Outcome::Prebuilt => self.prebuild(lent),
+            Outcome::Prebuilt | Outcome::ReachedFurther => self.prebuild(lent),
             Outcome::BatchRan(ran) => self.ran_batch(lent, ran),
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
@@ -250,8 +252,14 @@ impl IndexerState {
                 query,
                 response,
                 fetch_epoch,
-            } => self.apply_query_response(lent, chain_index, &query, &response, fetch_epoch),
-            Outcome::ContractRegisterRan(ran) => self.apply_contract_register(lent, *ran),
+            } => {
+                self.apply_query_response(lent, chain_index, &query, &response, fetch_epoch);
+                self.hand_over_arrived(lent);
+            }
+            Outcome::ContractRegisterRan(ran) => {
+                self.apply_contract_register(lent, *ran);
+                self.hand_over_arrived(lent);
+            }
             Outcome::ReorgDepthFound {
                 chain_index,
                 target_block_number,
@@ -330,7 +338,7 @@ pub(super) mod tests {
             keep_process_alive: false,
             exit_after_first_event_block: false,
             target_buffer_size: 300_000.,
-            items_ahead: 1,
+            hands_items_ahead: false,
         }
     }
 

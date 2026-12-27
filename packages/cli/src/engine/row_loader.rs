@@ -16,6 +16,11 @@ const MAX_QUERIES: usize = 4;
 /// How many events past the front run ahead at least. Further than they have to, more
 /// of what they leave outlives a garbage collection for nothing.
 pub(crate) const LEAST_EVENTS_AHEAD: u64 = 5_000;
+/// However slow the effects the front waits for are, the items of so many events are in
+/// memory at most.
+const MOST_EVENTS_AHEAD: u64 = 50_000;
+/// The same where it waits for storage, which more runs would only ask for more at once.
+const MOST_EVENTS_AHEAD_OF_STORAGE: u64 = 15_000;
 
 /// How many events past the front run ahead. It grows by half whenever the front waits
 /// for what more of them would have asked for in time, and goes back a little for every
@@ -39,8 +44,8 @@ impl Default for Reach {
 }
 
 impl Reach {
-    fn grow(&mut self, front: u64) {
-        self.events += self.events / 2;
+    fn grow(&mut self, front: u64, most: u64) {
+        self.events = (self.events + self.events / 2).min(most).max(self.events);
         self.changed_at = front;
         self.was_late = false;
     }
@@ -154,17 +159,17 @@ impl<W> RowLoader<W> {
     /// The front is at the event at `position`.
     pub(crate) fn front_reached(&mut self, position: u64, runs_ahead: RunsAhead) {
         self.reach.front_reached(position);
-        let is_short = match runs_ahead {
-            RunsAhead::GoOn | RunsAhead::AreOver => false,
+        let most = match runs_ahead {
+            RunsAhead::GoOn | RunsAhead::AreOver => None,
             // Where storage is what holds the front up, more needs only wait longer.
-            RunsAhead::AreFarEnough => {
-                self.reach.was_late && self.rows_owed() < self.turns * MAX_IDS_PER_QUERY / 2
-            }
+            RunsAhead::AreFarEnough => (self.reach.was_late
+                && self.rows_owed() < self.turns * MAX_IDS_PER_QUERY / 2)
+                .then_some(MOST_EVENTS_AHEAD_OF_STORAGE),
             // A run ahead that the front waits for may wait for some of them.
-            RunsAhead::WaitWithTheFront => self.rows_owed() == 0,
+            RunsAhead::WaitWithTheFront => (self.rows_owed() == 0).then_some(MOST_EVENTS_AHEAD),
         };
-        if is_short {
-            self.reach.grow(position);
+        if let Some(most) = most {
+            self.reach.grow(position, most);
         }
         self.front = self.front.max(position);
     }
@@ -561,6 +566,28 @@ mod tests {
                 reach_after(RunsAhead::GoOn, true, 0),
             ],
             [7_500, 5_000, 7_500, 5_000, 5_000, 5_000, 5_000]
+        );
+    }
+
+    #[test]
+    fn runs_go_no_further_ahead_than_the_items_of_so_many_events_fit_in_memory() {
+        let furthest = |runs_ahead: RunsAhead, waits_for_storage: bool| {
+            let mut loader = RowLoader::<()>::new(2);
+            for front in 1..20 {
+                if waits_for_storage {
+                    loader.want(table(2), vec![row("late")], front, front, 0);
+                    loader.read_at_front(table(2), vec![row("late")], || ((), ()));
+                }
+                loader.front_reached(front, runs_ahead);
+            }
+            loader.events_ahead()
+        };
+        assert_eq!(
+            [
+                furthest(RunsAhead::AreFarEnough, true),
+                furthest(RunsAhead::WaitWithTheFront, false)
+            ],
+            [15_000, 50_000]
         );
     }
 

@@ -695,7 +695,7 @@ impl Engine {
         let engine = self.clone();
         // Off the JavaScript thread, which goes on running handlers.
         self.clock.spawn(Box::pin(async move {
-            {
+            let reaches_further = {
                 let mut state = engine.state();
                 state.entities.front_reached(front);
                 let has_room = state.entities.has_room(state.row_loader.rows_owed());
@@ -710,11 +710,16 @@ impl Engine {
                 } else {
                     0
                 };
-                if std::mem::replace(&mut state.events_ahead, events) != events {
+                let before = std::mem::replace(&mut state.events_ahead, events);
+                if before != events {
                     engine.host.tell(HostRequest::LookAhead {
                         events: u64_to_js(events),
                     });
                 }
+                events > before
+            };
+            if reaches_further {
+                engine.drive(Outcome::ReachedFurther);
             }
             for rows in wanted {
                 engine.want_rows(rows);

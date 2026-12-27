@@ -194,6 +194,10 @@ and run = {
   mutable isRerun: bool,
   // It asked for something nobody had.
   mutable hasAskedAnew: bool,
+  // It called an effect nobody called for that input.
+  mutable hasCalledAnew: bool,
+  // It is to tell whether first runs so far ahead find anything out. Until its burst is over.
+  mutable isProbe: bool,
   // What it waits for that isn't there yet, and how much of it is rows.
   mutable missing: int,
   mutable missingRows: int,
@@ -234,6 +238,9 @@ and event = {
   // Early runs since something it read changed.
   mutable earlyRuns: int,
   mutable runsAtTurn: int,
+  // An early run of it waited for something. What the handler holds then stays in memory
+  // until the event is over.
+  mutable holdsRun: bool,
   // The early run that called effects. Another one is not to, unless nothing it read may
   // change any more.
   mutable calledBy: Null.t<run>,
@@ -258,6 +265,11 @@ and handler = {
   // For how many seconds more early runs may start again because something they read
   // changed, without finding anything out.
   mutable rerunSeconds: float,
+  // Far ahead only one event in so many starts, where most that did asked for nothing but what
+  // was on its way already. The others start nearer to their turn, and find it at hand.
+  mutable eventsPerProbe: int,
+  // Of the runs far ahead that missed something, the share that asked for what nobody had.
+  mutable newAskShare: float,
 }
 
 // Most lists of a run stay empty, and there are many runs.

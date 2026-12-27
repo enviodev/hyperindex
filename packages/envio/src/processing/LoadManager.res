@@ -59,9 +59,9 @@ let loadCollected = async (groups: t, key, {calls, collected, load} as group: gr
   }
 }
 
-// `canWait` is whether other runs may ask for more until the event loop turns. The run of
+// `onNew` hears of a call no other run made. `canWait` is whether other runs may ask for more until the event loop turns. The run of
 // the event being handled waits alone.
-let call = (groups: t, args: Internal.effectArgs, ~key, ~load, ~canWait) => {
+let call = (groups: t, args: Internal.effectArgs, ~key, ~load, ~canWait, ~onNew) => {
   let group = switch groups->Utils.Dict.dangerouslyGetNonOption(key) {
   | Some(group) => group
   | None =>
@@ -72,6 +72,7 @@ let call = (groups: t, args: Internal.effectArgs, ~key, ~load, ~canWait) => {
   switch group.calls->Map.get(args.cacheKey) {
   | Some({promise}) => promise
   | None =>
+    onNew()
     let {promise, resolve, reject} = Utils.Promise.withResolvers()
     let call = {args, promise, resolve, reject}
     group.calls->Map.set(args.cacheKey, call)

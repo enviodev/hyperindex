@@ -178,6 +178,7 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
       ~scope,
       ~hostState,
       ~canWait=!run.isAtTurn,
+      ~onNew=() => run.hasCalledAnew = true,
     )->RunWaits.settle(
       output => {
         // Nobody awaited it, and its event is stored.

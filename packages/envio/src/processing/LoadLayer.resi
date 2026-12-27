@@ -4,6 +4,7 @@ let loadEffect: (
   ~scope: Internal.chainScope,
   ~hostState: HostState.t,
   ~canWait: bool,
+  ~onNew: unit => unit,
 ) => promise<Internal.effectOutput>
 
 // One run of an effect's function, ended by its timeout when it has one. Also

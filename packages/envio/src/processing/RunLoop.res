@@ -10,21 +10,24 @@ open HandlerRun
 
 exception HandlerError({message: string, exn: exn, logger: Logger.t})
 
+// How far events started early, or needn't: all of them, and those that are to find out what
+// the others need.
+type started = {near: int, far: int}
+
 type chunk = {
   // Those that come later have higher ones, whatever their chain.
   number: int,
   chainId: ChainId.t,
   items: array<Internal.item>,
   events: array<event>,
-  // The events before it started early, or needn't.
-  mutable next: int,
+  mutable started: started,
 }
 
 type batch = {
   events: array<event>,
   // The event at its turn.
   mutable head: int,
-  mutable next: int,
+  mutable started: started,
   resolve: unit => unit,
   reject: exn => unit,
 }
@@ -44,6 +47,8 @@ type t = {
   // How many events past the last stored one start early at most. None while memory has no
   // room for the rows of more.
   mutable eventsAhead: float,
+  // How many not over have an early run that waited.
+  mutable eventsHoldingRuns: int,
   mutable walk: option<walk>,
   // Early runs and those left behind that have what they waited for.
   readyToGoOn: array<run>,
@@ -101,6 +106,14 @@ let eventsPerTrial = 16
 // How much one event counts in that share.
 let storedShareWeight = 0.02
 
+// Of the events that may start early, all of the nearest ones do. Further ahead, as many as
+// it takes to find out what they need.
+let shareAheadForAll = 0.5
+let mostEventsPerProbe = 16
+// However slow what they wait for is, handlers of no more events than this are paused.
+let mostEventsHoldingRuns = 20_000
+let probeWeight = 0.05
+
 let stuckLabel = "handler that is stuck"
 
 let keptPromiseMessage = "The handler waits for a promise that another run of a handler made, and an effect that run called failed. Handlers start for many events before their turn, and the effect is called again only for the event at its turn. So don't keep such a promise outside the handler, for example in a map at the top of the file: keep the value once it is there."
@@ -137,6 +150,8 @@ let handlerOf = (loop: t, subject) => {
     eventsSinceMiss: 0,
     storedShare: 0.5,
     rerunSeconds: 0.,
+    eventsPerProbe: 1,
+    newAskShare: 0.5,
   })
 }
 
@@ -159,6 +174,7 @@ let makeEvent = (loop: t, subject): event => {
     runs: 0,
     earlyRuns: 0,
     runsAtTurn: 0,
+    holdsRun: false,
     calledBy: Null.null,
     failedCalls: Null.null,
     unanswered: Null.null,
@@ -176,6 +192,24 @@ let eventsOf = (loop: t, items) => {
     }
   )
   events
+}
+
+// Has fewer events of the handler start far ahead where that finds little out, and more where
+// what they ask for is new.
+let learnFromProbe = ({event: {handler}} as run: run) => {
+  run.isProbe = false
+  if run.hasMissed {
+    let isNew = run.hasAskedAnew || run.hasCalledAnew
+    handler.newAskShare =
+      handler.newAskShare +. ((isNew ? 1. : 0.) -. handler.newAskShare) *. probeWeight
+    if handler.newAskShare < 0.25 && handler.eventsPerProbe < mostEventsPerProbe {
+      handler.eventsPerProbe = handler.eventsPerProbe * 2
+      handler.newAskShare = 0.5
+    } else if handler.newAskShare > 0.75 && handler.eventsPerProbe > 1 {
+      handler.eventsPerProbe = handler.eventsPerProbe / 2
+      handler.newAskShare = 0.5
+    }
+  }
 }
 
 // --- What becomes of a run. ---
@@ -207,6 +241,15 @@ let drop = (loop: t, event) =>
     run->clearRecord
   }
 
+// The event is stored, or isn't to be handled.
+let leaveEvent = (loop: t, event) => {
+  if event.holdsRun {
+    event.holdsRun = false
+    loop.eventsHoldingRuns = loop.eventsHoldingRuns - 1
+  }
+  loop.rows->HandlerRows.leaveEvent(event)
+}
+
 let stopWatching = (loop: t) =>
   switch loop.stuckTimer->Null.toOption {
   | Some(timer) =>
@@ -233,7 +276,7 @@ let store = (loop: t, run: run) => {
   run.writes = Null.null
   run.created = Null.null
   run->clearRecord
-  loop.rows->HandlerRows.leaveEvent(event)
+  loop->leaveEvent(event)
 }
 
 let eventError = (loop: t, {subject}: event, exn) => {
@@ -261,7 +304,7 @@ let eventError = (loop: t, {subject}: event, exn) => {
 
 // --- The loop. ---
 
-type next = Next(event) | TooFar | NoneLeft
+type next = Next({event: event, isProbe: bool}) | TooFar | NoneLeft
 
 // Not worth an early run: its handler lately had all at hand, and early runs of it were of
 // no use after.
@@ -291,35 +334,63 @@ let isReportingRollback = (loop: t) =>
     | Some({subject: Item(_)}) | None => false
     }
 
-// The next event to start early for the first time.
+// The next event to start early for the first time. Near the front that is every one, further
+// ahead those that are to find out what the others need.
 let findNext = (loop: t) => {
   let {lastStored} = loop.rows
-  let found = ref(NoneLeft)
-  let look = (events: array<event>, ~from) => {
+  let look = (events: array<event>, ~from, ~isProbe) => {
+    let ahead = isProbe ? loop.eventsAhead : loop.eventsAhead *. shareAheadForAll
+    let found = ref(NoneLeft)
     let at = ref(from)
     while found.contents === NoneLeft && at.contents < events->Array.length {
       let event = events->Array.getUnsafe(at.contents)
-      if event.position -. lastStored > loop.eventsAhead {
+      if event.position -. lastStored > ahead || loop.eventsHoldingRuns >= mostEventsHoldingRuns {
         found := TooFar
       } else {
-        if event.run === Null.null && !(loop->isSkipped(event)) {
-          found := Next(event)
+        if (
+          event.run === Null.null &&
+          !(loop->isSkipped(event)) &&
+          (!isProbe || mod(event.position->Float.toInt, event.handler.eventsPerProbe) === 0)
+        ) {
+          found := Next({event, isProbe})
         }
         at := at.contents + 1
       }
     }
-    at.contents
+    (found.contents, at.contents)
   }
-  switch loop.batch {
-  | Some(batch) => batch.next = batch.events->look(~from=Math.Int.max(batch.next, batch.head + 1))
-  | None => ()
-  }
-  loop.chunks->Array.forEach(chunk =>
-    if found.contents === NoneLeft {
-      chunk.next = chunk.events->look(~from=chunk.next)
+  let lookAll = (~isProbe) => {
+    let next = ref(NoneLeft)
+    switch loop.batch {
+    | Some({events, head, started} as batch) =>
+      let from = Math.Int.max(isProbe ? started.far : started.near, head + 1)
+      let (found, at) = events->look(~from, ~isProbe)
+      next := found
+      batch.started = isProbe
+        ? {...started, far: at}
+        : {near: at, far: Math.Int.max(started.far, at)}
+    | None => ()
     }
-  )
-  found.contents
+    loop.chunks->Array.forEach(({events, started} as chunk) =>
+      if next.contents === NoneLeft {
+        let (found, at) = events->look(~from=isProbe ? started.far : started.near, ~isProbe)
+        next := found
+        chunk.started = isProbe
+          ? {...started, far: at}
+          : {near: at, far: Math.Int.max(started.far, at)}
+      }
+    )
+    next.contents
+  }
+  // What the others need is asked for first, or they would find nothing at hand.
+  switch lookAll(~isProbe=true) {
+  | Next(_) as next => next
+  | (TooFar | NoneLeft) as noProbe =>
+    switch lookAll(~isProbe=false) {
+    | Next(_) as next => next
+    | TooFar | NoneLeft => noProbe
+    }
+  }
 }
 
 let mayStartAgain = (loop: t, handler) =>
@@ -349,7 +420,7 @@ let startedEvents = (loop: t) => {
   | Some({events, head}) => events->addStarted(~from=head, ~to=events->Array.length)
   | None => ()
   }
-  loop.chunks->Array.forEach(({events, next}) => events->addStarted(~from=0, ~to=next))
+  loop.chunks->Array.forEach(({events, started}) => events->addStarted(~from=0, ~to=started.far))
   startedEvents
 }
 
@@ -500,6 +571,13 @@ and awaitBurst = (loop: t, run) => {
 // The run asked for all it can without an answer.
 and endBurst = (loop: t, run: run) => {
   run.isBurstWatched = false
+  if run.isProbe {
+    run->learnFromProbe
+  }
+  if run.hasMissed && !run.isAtTurn && !run.event.holdsRun && run.event.run === run->Null.make {
+    run.event.holdsRun = true
+    loop.eventsHoldingRuns = loop.eventsHoldingRuns + 1
+  }
   if run.isRerun {
     let {handler} = run.event
     run.isRerun = false
@@ -586,7 +664,7 @@ and end = (loop: t, run: run, status) => {
   }
 }
 
-and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false) => {
+and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false, ~isProbe=false) => {
   let {runtime} = loop
   let {params} = runtime
   event.runs = event.runs + 1
@@ -620,6 +698,8 @@ and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false) => {
     isPreload: None,
     isRerun,
     hasAskedAnew: false,
+    hasCalledAnew: false,
+    isProbe,
     missing: 0,
     missingRows: 0,
     waits: Null.null,
@@ -898,8 +978,8 @@ and runEarly = (loop: t) =>
     false
   | (None, None) =>
     switch loop->isReportingRollback ? NoneLeft : loop->findNext {
-    | Next(event) =>
-      loop->start(event, ~isAtTurn=false)
+    | Next({event, isProbe}) =>
+      loop->start(event, ~isAtTurn=false, ~isProbe)
       true
     | TooFar | NoneLeft
       if loop.readyToStart > 0 ||
@@ -947,6 +1027,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     handlers: Map.make(),
     nextPosition: 1.,
     eventsAhead: 5_000.,
+    eventsHoldingRuns: 0,
     walk: None,
     readyToGoOn: [],
     readyToStart: 0,
@@ -1017,7 +1098,7 @@ let runBatch = (loop: t, events) => {
     loop.batch = Some({
       events,
       head: 0,
-      next: 0,
+      started: {near: 0, far: 0},
       resolve: () => resolve(loop.secondsWaited),
       reject,
     })
@@ -1046,7 +1127,7 @@ let dropWhere = (loop: t, isDropped: chunk => bool) =>
       if chunk->isDropped {
         chunk.events->Array.forEach(event => {
           loop->drop(event)
-          loop.rows->HandlerRows.leaveEvent(event)
+          loop->leaveEvent(event)
         })
         false
       } else {
@@ -1067,9 +1148,9 @@ let startAgainAll = (loop: t) => {
   loop.chunks->Array.forEach(chunk => {
     chunk.events->Array.forEach(event => {
       loop->drop(event)
-      loop.rows->HandlerRows.leaveEvent(event)
+      loop->leaveEvent(event)
     })
-    chunk.next = 0
+    chunk.started = {near: 0, far: 0}
   })
   loop.walk = None
 }
@@ -1085,7 +1166,9 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
       | None => true
       }
   )
-  loop.chunks->Array.push({number, chainId, items, events: loop->eventsOf(items), next: 0})->ignore
+  loop.chunks
+  ->Array.push({number, chainId, items, events: loop->eventsOf(items), started: {near: 0, far: 0}})
+  ->ignore
   loop->wake
 }
 

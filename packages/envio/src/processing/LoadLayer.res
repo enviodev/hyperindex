@@ -291,6 +291,7 @@ let loadEffect = (
   ~scope: Internal.chainScope,
   ~hostState,
   ~canWait,
+  ~onNew,
 ) => {
   let effectName = effect.name
   let loadManager = hostState->HostState.loadManager
@@ -391,5 +392,5 @@ let loadEffect = (
     }
   }
 
-  loadManager->LoadManager.call(effectArgs, ~key, ~load, ~canWait)
+  loadManager->LoadManager.call(effectArgs, ~key, ~load, ~canWait, ~onNew)
 }

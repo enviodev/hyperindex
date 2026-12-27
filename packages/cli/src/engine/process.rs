@@ -5,6 +5,7 @@
 
 use serde_json::json;
 
+use super::LEAST_BATCHES_AHEAD;
 use super::batch::{self, Batch, ChainBeforeBatch, Prebuild};
 use super::commits::{
     BatchCommit, ChainProgress, Checkpoint, Commit, DiffCheckpoint, PendingRollback,
@@ -575,6 +576,15 @@ impl IndexerState {
         }
     }
 
+    /// Items came while handlers run: those of the next batch may start early on them.
+    pub(super) fn hand_over_arrived(&mut self, lent: &Lent) {
+        if lent.settings.hands_items_ahead
+            && matches!(self.processing, Processing::RunningHandlers { .. })
+        {
+            self.prebuild(lent);
+        }
+    }
+
     /// Builds the items of the next batch, then full ones for the batches after
     /// it, one after another while there is room for more.
     pub(super) fn prebuild(&mut self, lent: &Lent) {
@@ -591,10 +601,21 @@ impl IndexerState {
             };
             items_ahead = items_ahead.saturating_add(built.count);
         }
-        if items_ahead >= lent.settings.items_ahead {
+        let target_items = lent.settings.batch_size;
+        // Past what runs ahead of the front get to, so that it is never the items that
+        // hold them up.
+        let most_items_ahead = if lent.settings.hands_items_ahead {
+            target_items.saturating_mul(LEAST_BATCHES_AHEAD).max(
+                u32::try_from(self.events_ahead)
+                    .unwrap_or(u32::MAX)
+                    .saturating_add(target_items),
+            )
+        } else {
+            1
+        };
+        if items_ahead >= most_items_ahead {
             return;
         }
-        let target_items = lent.settings.batch_size;
         let inputs: Vec<_> = lent
             .chains
             .iter()

@@ -24,7 +24,7 @@ use crate::engine::host::{
     Answered, Host, HostAnswer, HostRequest, RowsToRead, RunsAhead, RuntimeActivity, WantedRows,
 };
 use crate::engine::state::{ChainStart, ChainState};
-use crate::engine::{BATCHES_AHEAD, CommitSettings, Engine, EngineParts, ProcessingSettings};
+use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, ContractStartBlock, make_chain_parts};
 use crate::fetching::fetch_state::EventRegistration;
@@ -283,10 +283,7 @@ impl Indexer {
                 target_buffer_size: config.target_buffer_size,
                 // JavaScript is handed none of a store that is memory: every row
                 // is at hand there, and running ahead gains nothing.
-                items_ahead: match &stores {
-                    Stores::Database(_) => config.batch_size.saturating_mul(BATCHES_AHEAD),
-                    Stores::Memory(_) => 1,
-                },
+                hands_items_ahead: matches!(&stores, Stores::Database(_)),
             },
             hold_realtime: config.hold_realtime,
             logger: logger.bind(Vec::new()),

@@ -14,7 +14,6 @@ Async.afterAll(async () =>
   }
 )
 
-// JavaScript holds those of the running batch and of the two after it.
 let batchSize = 5_000
 let events = 3 * batchSize
 
@@ -29,6 +28,10 @@ contracts:
       - event: "Seed(uint256 rows)"
       - event: "Read(uint256 row)"
       - event: "Call(uint256 row)"
+      - event: "CallTogether(uint256 row)"
+      - event: "CallSlowly(uint256 row)"
+      - event: "Hold(uint256 row)"
+      - event: "Arrive(uint256 row)"
 chains:
   - id: 1
     rpc:
@@ -49,7 +52,7 @@ type Tally {
   ~handlers=`
 import { indexer, createEffect, S } from "envio";
 
-const seen = { furthestAhead: 0, mostCallsOpen: 0 };
+const seen = { furthestAhead: 0, mostCallsOpen: 0, runs: 0, order: [] as string[], release: () => {} };
 (globalThis as unknown as { howFarAhead: typeof seen }).howFarAhead = seen;
 
 indexer.onEvent({ contract: "Token", event: "Seed" }, async ({ event, context }) => {
@@ -88,10 +91,67 @@ indexer.onEvent({ contract: "Token", event: "Call" }, async ({ event, context })
   const row = Number(event.params.row);
   context.Tally.set({ id: String(row), count: 1 + (await context.effect(slow, row)) - row });
 });
+
+// Fifty events in a row need the same, such as the price at their block.
+const shared = createEffect(
+  { name: "shared", input: S.number, output: S.number, rateLimit: false, cache: false },
+  async ({ input }) => {
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    return input;
+  }
+);
+indexer.onEvent({ contract: "Token", event: "CallTogether" }, async ({ event, context }) => {
+  seen.runs++;
+  // Handlers that keep JavaScript busy, so that the answers come meanwhile.
+  for (const until = performance.now() + 0.05; performance.now() < until; );
+  const row = Number(event.params.row);
+  const group = Math.floor(row / 50);
+  context.Tally.set({ id: String(row), count: 1 + (await context.effect(shared, group)) - group });
+});
+
+const sharedSlowly = createEffect(
+  { name: "sharedSlowly", input: S.number, output: S.number, rateLimit: false, cache: false },
+  async ({ input }) => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return input;
+  }
+);
+indexer.onEvent({ contract: "Token", event: "CallSlowly" }, async ({ event, context }) => {
+  const row = Number(event.params.row);
+  seen.furthestAhead = Math.max(seen.furthestAhead, row - handled);
+  const group = Math.floor(row / 50);
+  const count = 1 + (await context.effect(sharedSlowly, group)) - group;
+  handled = Math.max(handled, row);
+  context.Tally.set({ id: String(row), count });
+});
+
+const held = createEffect(
+  { name: "held", input: S.number, output: S.number, rateLimit: false, cache: false },
+  async ({ input }) => {
+    seen.order.push("held");
+    await new Promise<void>((resolve) => (seen.release = resolve));
+    seen.order.push("released");
+    return input;
+  }
+);
+indexer.onEvent({ contract: "Token", event: "Hold" }, async ({ event, context }) => {
+  const row = Number(event.params.row);
+  context.Tally.set({ id: String(row), count: 1 + (await context.effect(held, row)) - row });
+});
+indexer.onEvent({ contract: "Token", event: "Arrive" }, async ({ event, context }) => {
+  if (!seen.order.includes("arrived")) seen.order.push("arrived");
+  context.Tally.set({ id: String(event.params.row), count: 1 });
+});
 `,
 )
 
-type seen = {furthestAhead: int, mostCallsOpen: int}
+type seen = {
+  furthestAhead: int,
+  mostCallsOpen: int,
+  runs: int,
+  order: array<string>,
+  release: unit => unit,
+}
 let seen: unit => seen = %raw(`() => globalThis.howFarAhead`)
 
 let item = (~event, ~block, ~logIndex=0, ~param, ~value): ScriptedSource.itemMock => {
@@ -104,7 +164,7 @@ let item = (~event, ~block, ~logIndex=0, ~param, ~value): ScriptedSource.itemMoc
 type tally = {id: string, count: int}
 
 // Creates the rows, restarts, for only storage to have them, and handles the events.
-let handle = async (~event, assert_) => {
+let handle = async (~event, ~events=events, assert_) => {
   let proxy = proxy.contents->Option.getOrThrow
   await scenario->Scenario.run(
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
@@ -165,5 +225,63 @@ describe("Events run ahead of the one being handled", () => {
             mostCallsOpen > 14 * batchSize / 5 ? "all" : mostCallsOpen->Int.toString,
           )).toEqual((events, "all")),
       ),
+  )
+
+  Async.it("only where that finds out what isn't asked for yet", ~timeout=90_000, async t =>
+    await handle(
+      ~event="CallTogether",
+      (counted, {runs}) =>
+        t.expect((
+          counted,
+          runs < events * 3 / 2 ? "mostly one run" : `${runs->Int.toString} runs`,
+        )).toEqual((events, "mostly one run")),
+    )
+  )
+
+  Async.it("much further where the front keeps waiting", ~timeout=90_000, async t =>
+    await handle(
+      ~event="CallSlowly",
+      ~events=12 * batchSize,
+      (counted, {furthestAhead}) =>
+        t.expect((
+          counted,
+          furthestAhead > 6 * batchSize ? "over six batches" : furthestAhead->Int.toString,
+        )).toEqual((12 * batchSize, "over six batches")),
+    )
+  )
+
+  Async.it("as soon as they arrive, while the batch before them waits", ~timeout=60_000, async t =>
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
+      ~virtualTime=false,
+      async (~indexer, ~source) => {
+        let source = source(1)
+        source.resolveGetHeightOrThrow(3)
+        let respond = async (~event, ~block) =>
+          await source.expectItemsQueries([
+            {
+              fromBlock: block,
+              reply: Respond({
+                items: [item(~event, ~block, ~param="row", ~value=block)],
+                latestFetchedBlockNumber: block,
+              }),
+            },
+          ])
+        await respond(~event="Hold", ~block=1)
+        let waitForOrder = async name =>
+          await Scenario.waitUntil(
+            () => seen().order->Array.includes(name),
+            ~message=`the handlers to get to "${name}"`,
+            ~timeoutMs=10_000.,
+          )
+        await waitForOrder("held")
+        await respond(~event="Arrive", ~block=2)
+        await waitForOrder("arrived")
+        seen().release()
+        await respond(~event="Arrive", ~block=3)
+        await indexer.getBatchWritePromise()
+        t.expect(seen().order).toEqual(["held", "arrived", "released"])
+      },
+    )
   )
 })
