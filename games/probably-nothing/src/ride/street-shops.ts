@@ -51,7 +51,7 @@ export const WARES: readonly Ware[] = [
       "The ducks have decided. It's a dog.",
       "One duck still says it isn't a dog.",
     ],
-    nod: company(OFFICIAL.kleros, ["https://blog.kleros.io/observations-from-our-decentralized-curated-list-pilot", "https://docs.kleros.io"]),
+    nod: company(OFFICIAL.kleros, ["https://envio.dev", "https://blog.kleros.io/observations-from-our-decentralized-curated-list-pilot", "https://docs.kleros.io"]),
     usesEnvio: true,
     isOn: true,
   },
