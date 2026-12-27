@@ -96,6 +96,7 @@ indexer.onEvent({ contract: "Token", event: "Call" }, async ({ event, context })
 const shared = createEffect(
   { name: "shared", input: S.number, output: S.number, rateLimit: false, cache: false },
   async ({ input }) => {
+    // Real time: a request that takes a while.
     await new Promise((resolve) => setTimeout(resolve, 30));
     return input;
   }
@@ -112,6 +113,7 @@ indexer.onEvent({ contract: "Token", event: "CallTogether" }, async ({ event, co
 const sharedSlowly = createEffect(
   { name: "sharedSlowly", input: S.number, output: S.number, rateLimit: false, cache: false },
   async ({ input }) => {
+    // Real time: a slow request, for the front to wait long.
     await new Promise((resolve) => setTimeout(resolve, 300));
     return input;
   }
@@ -253,7 +255,6 @@ describe("Events run ahead of the one being handled", () => {
   Async.it("as soon as they arrive, while the batch before them waits", ~timeout=60_000, async t =>
     await scenario->Scenario.run(
       ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
-      ~virtualTime=false,
       async (~indexer, ~source) => {
         let source = source(1)
         source.resolveGetHeightOrThrow(3)
