@@ -10,7 +10,7 @@ interface Way {
   pitch: number;
 }
 /** How hard an arm pulls the torch to where it should be, and how much of the swing it takes out: a little is left. */
-const ARM = { lazy: 6.5, busy: 26, steady: 0.72 };
+const ARM = { lazy: 6.5, led: 16, busy: 26, steady: 0.72 };
 /** It never swings all the way out of the picture, which is as far as this share of it. */
 const STAYS_IN = 0.86;
 const STEP = 1 / 120;
@@ -23,10 +23,10 @@ export class TrailingLight {
   private readonly way: Way = { yaw: 0, pitch: 0 };
   private readonly speed: Way = { yaw: 0, pitch: 0 };
 
-  /** `eye` is the way the picture looks, `half` the angles from its middle to its side and top, and `goal` a place in it. `isStill`: it goes there without a swing. */
-  update(dt: number, { eye, half, goal, isBusy, isStill }: { eye: Way; half: Point; goal: Point; isBusy: boolean; isStill: boolean }): void {
+  /** `eye` is the way the picture looks, `half` the angles from its middle to its side and top, and `goal` a place in it. `isHeld`: a finger on the glass leads it. `isStill`: it goes there without a swing. */
+  update(dt: number, { eye, half, goal, isBusy, isHeld, isStill }: { eye: Way; half: Point; goal: Point; isBusy: boolean; isHeld: boolean; isStill: boolean }): void {
     const wants: Way = { yaw: eye.yaw - Math.atan(goal.x * Math.tan(half.x)), pitch: eye.pitch + Math.atan(goal.y * Math.tan(half.y)) };
-    const pull = isBusy ? ARM.busy : ARM.lazy;
+    const pull = isBusy ? ARM.busy : isHeld ? ARM.led : ARM.lazy;
     const steady = isStill ? 1 : ARM.steady;
     for (let left = Math.min(dt, 0.25); left > 1e-6; left -= STEP) {
       const seconds = Math.min(left, STEP);

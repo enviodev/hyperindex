@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { expect, test, vi } from "vitest";
+import { MORNING_HALLS } from "../shared/chapters.ts";
 import type { LevelData } from "../shared/types.ts";
 import { hideGems } from "../src/ride/gems.ts";
 import { OddOne } from "../src/ride/odd-one.ts";
@@ -14,7 +15,7 @@ import type { Wagon } from "../src/world/wagon.ts";
 const ALWAYS_SHOWN = 3;
 function levelOf(ride: RideId): LevelData {
   const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
-  if (ride === "morning") level.blocks = level.blocks.slice(-15);
+  if (ride === "morning") level.blocks = level.blocks.slice(-MORNING_HALLS);
   return level;
 }
 

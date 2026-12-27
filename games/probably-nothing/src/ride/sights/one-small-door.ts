@@ -1,6 +1,6 @@
 import { board, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { sway } from "./sight.ts";
 
@@ -33,7 +33,7 @@ export const oneSmallDoor = scene({
   pose(stage, { front, left, packed }, time) {
     lay(front, [0, 0, -0.6]);
     lay(left, [0.06, 0, -0.4], {}, 1.15);
-    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: COATS.turtle };
+    const waits: Person = { x: -0.72, z: 0.55, size: 1.25, turn: 2.2, y: sway(time, 3.8) * 0.01, looks: 0.45 * Math.sin(time * 0.8), nods: 0.12, arms: [{ out: 0.02 }, { out: 0.02 }], color: DUCKS.hodler };
     stage.person(waits);
     lay(packed, [-0.62, 0, 1.05], { turn: 0.3 }, 1.2);
   },

@@ -5,7 +5,6 @@ import type { SightList } from "./list.ts";
 import { seriousPapers } from "./serious-papers.ts";
 
 export const head: SightList = {
-  wears: ["sweeper", "officeWorker"],
   sights: [
     { hall: 2, side: 1, x: 1.84, seenFrom: 5.6, load: afterTheFair },
     { hall: 10, side: 1, load: breadForABlueCoin },

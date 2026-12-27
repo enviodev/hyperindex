@@ -14,7 +14,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 async function machine() {
   const sounds = new Proxy({}, { get: () => () => {} }) as Parameters<typeof Scales.load>[0];
-  const made = await Scales.load(sounds, 4_680_024);
+  const made = await Scales.load(sounds);
   const wait = (seconds: number) => {
     for (let i = 0; i < seconds / DT; i++) made.update(DT);
   };

@@ -59,7 +59,6 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(12, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet."),
   ],
   head: [
-    note(5, "blue", "REORG", "The newest box can still change. Wait a minute before you believe it."),
     note(14, "yellow", "INDEXER", "It reads the whole notebook once and remembers."),
     note(22, "pink", "SECRET WORDS", "Twelve words that open everything. Never tell ANYBODY. Even if they say please."),
   ],

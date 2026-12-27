@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -52,11 +52,11 @@ export const heldBreath = scene({
     const standing = { size: 1.12, stretch: held * 0.07 };
     const up = 2.55 + held * 0.12;
     const three: Person[] = [
-      { ...standing, x: -0.64, z: 0.3, turn: 0.9, looks: 0.55 - glance * 1.3, color: COATS.whale, arms: [{ out: 0.15 }, { fore: up, out: 0.15 }] },
-      { ...standing, x: 0, z: -0.12, turn: 0.2, looks: 0.15 - glance * 0.3, color: COATS.crab, arms: [{ fore: up + 0.25, out: 0.75 }, { out: 0.15 }] },
-      { ...standing, x: 0.68, z: 0.28, turn: -0.9, looks: -0.55 + glance * 1.3, color: COATS.penguin, arms: [{ fore: up, out: 0.15 }, { out: 0.15 }] },
+      { ...standing, x: -0.64, z: 0.3, turn: 0.9, looks: 0.55 - glance * 1.3, color: DUCKS.whale, arms: [{ out: 0.15 }, { fore: up, out: 0.15 }] },
+      { ...standing, x: 0, z: -0.12, turn: 0.2, looks: 0.15 - glance * 0.3, color: DUCKS.crab, arms: [{ fore: up + 0.25, out: 0.75 }, { out: 0.15 }] },
+      { ...standing, x: 0.68, z: 0.28, turn: -0.9, looks: -0.55 + glance * 1.3, color: DUCKS.coldStorage, arms: [{ fore: up, out: 0.15 }, { out: 0.15 }] },
     ];
-    for (const [i, person] of three.entries()) stage.person(person, i === 1 ? "builder" : undefined);
+    for (const person of three) stage.person(person);
     stage.hold(left, three[0]!, 1, { lean: tremble * 4 }, [0, 0.1 + tremble, 0]);
     stage.hold(middle, three[1]!, 0, { lean: -tremble * 4 }, [0, 0.1 - tremble, 0]);
     stage.hold(right, three[2]!, 0, { lean: tremble * 3 }, [0, 0.1 + tremble, 0]);
@@ -68,32 +68,30 @@ const PAPERS = { count: 26, falls: 2.6 };
 const PAPER_COLORS = ["#e2604e", "#f2b93c", "#5fa364", "#4a82bd", "#f0909c"].map((color) => new THREE.Color(color));
 const CHEERS_EVERY = 0.9;
 const CLAPS_EVERY = 0.75;
-/** It has worked. Two of them jump, and behind them stands one who has taken his helmet off and claps for his machines. */
+/** It has worked. Two of them jump, and behind them stands one who claps for the machines. */
 export const theyCheer = scene({
   still: 0.3,
   looksAt: 1.3,
   make: async () => {
-    const helmet = new Workbench("helmet that was taken off").add("gloss", plain(new THREE.SphereGeometry(0.24, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2)), "#f5b92e").add("gloss", put(turned(0.29, 0.29, 0.03, 24, 0.01), 0, 0.015, 0), "#f5b92e").add("gloss", put(turned(0.07, 0.08, 0.07, 16, 0.015), 0, 0.12, 0.215, { tilt: Math.PI / 2 }), "#fff7d6");
     const crate = new Workbench("machine that is off").add("paint", put(board(0.62, 0.6, 0.5, 0.05), 0, 0.3, 0), "#5a6aa8", 0.4).add("paint", put(turned(0.2, 0.2, 0.04, 26, 0.01), 0, 0.32, 0.25, { tilt: Math.PI / 2 }), "#3a4470", 0);
     for (let i = 0; i < 4; i++) crate.add("paint", put(board(0.34, 0.05, 0.03, 0.01), 0, 0.32, 0.275).applyMatrix4(new THREE.Matrix4().makeTranslation(0, -0.32, 0)).rotateZ((i * Math.PI) / 4).translate(0, 0.32, 0), "#c8d0ee", 0);
-    const [pandas, hat, machine, paper] = await Promise.all([screen(true), helmet.glue(), crate.glue(), new Workbench("piece of paper").add("paper", board(0.07, 0.045, 0.004, 0.001)).glue()]);
+    const [pandas, machine, paper] = await Promise.all([screen(true), crate.glue(), new Workbench("piece of paper").add("paper", board(0.07, 0.045, 0.004, 0.001)).glue()]);
     const { geometry, material } = paper.children[0] as THREE.Mesh;
     const papers = new THREE.InstancedMesh(geometry, material, PAPERS.count);
     for (let i = 0; i < PAPERS.count; i++) papers.setColorAt(i, PAPER_COLORS[i % PAPER_COLORS.length]!);
     papers.frustumCulled = false;
-    return { pandas, hat, machine, papers };
+    return { pandas, machine, papers };
   },
-  pose: (stage, { pandas, hat, machine, papers }, time) => {
+  pose: (stage, { pandas, machine, papers }, time) => {
     const { side } = stage;
     lay(pandas, [side * 0.3, 0, -0.75]);
     lay(machine, [-side * 0.58, 0, 0.42], { turn: side * 0.3 });
-    lay(hat, [-side * 0.58, 0.6, 0.42], { turn: side * 0.5 });
     for (const [i, x] of [side * 0.08, side * 0.72].entries()) {
       const hop = Math.abs(Math.sin((time / CHEERS_EVERY + i * 0.4) * Math.PI));
-      stage.person({ x, z: 0.2 - i * 0.1, y: hop * 0.2, size: 1.05, turn: i ? -0.5 : 0.35, stretch: hop * 0.08, arms: [{ out: 2.5 + hop * 0.3 }, { out: 2.5 + hop * 0.3 }], color: i ? COATS.penguin : COATS.crab }, i ? undefined : "builder");
+      stage.person({ x, z: 0.2 - i * 0.1, y: hop * 0.2, size: 1.05, turn: i ? -0.5 : 0.35, stretch: hop * 0.08, arms: [{ out: 2.5 + hop * 0.3 }, { out: 2.5 + hop * 0.3 }], color: i ? DUCKS.coldStorage : DUCKS.crab });
     }
     const apart = Math.abs(Math.sin((time / CLAPS_EVERY) * Math.PI));
-    stage.person({ x: -side * 0.58, z: -0.22, size: 1.45, turn: side * 0.15, looks: side * 0.1, nods: 0.12, arms: [{ fore: 1.35, out: -0.5 + apart * 0.6 }, { fore: 1.35, out: -0.5 + apart * 0.6 }], color: COATS.dog });
+    stage.person({ x: -side * 0.58, z: -0.22, size: 1.45, turn: side * 0.15, looks: side * 0.1, nods: 0.12, arms: [{ fore: 1.35, out: -0.5 + apart * 0.6 }, { fore: 1.35, out: -0.5 + apart * 0.6 }], color: DUCKS.dog });
     const at = new THREE.Matrix4();
     for (let i = 0; i < PAPERS.count; i++) {
       const part = (time / PAPERS.falls + i * 0.618) % 1;

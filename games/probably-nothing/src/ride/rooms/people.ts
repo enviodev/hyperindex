@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { type BodyId, NECK, posed, Troupe } from "../../life/bodies.ts";
+import { NECK, posed, Troupe } from "../../life/bodies.ts";
 import { keepsItsColors } from "../../world/hall-light.ts";
 
 /** Where an arm points, in radians away from hanging down: `out` to its own side, and past the shoulder up, and `fore` to the front. */
@@ -32,7 +32,7 @@ const spare = new THREE.Matrix4();
 export class People {
   readonly group: THREE.Group;
   /** Everybody in this picture so far, and how each of them stands. */
-  drawn: { dressedAs: Troupe["dressedAs"]; root: THREE.Matrix4; size: number }[] = [];
+  drawn: { duck: Troupe["duck"]; root: THREE.Matrix4; size: number }[] = [];
   /** How flat somebody has pressed each of them, in the same order. */
   readonly squash: number[] = [];
   private readonly troupe: Troupe;
@@ -43,9 +43,9 @@ export class People {
     this.group = troupe.group;
   }
   /** `inTheirOwnColors`: no paint gets on them. */
-  static async load(wears: readonly BodyId[], { isPlain, isPlainlyDressed = false, inTheirOwnColors = false, moveTheirArms = false }: { isPlain: boolean; isPlainlyDressed?: boolean; inTheirOwnColors?: boolean; moveTheirArms?: boolean }): Promise<People> {
-    const troupe = await Troupe.load([...(moveTheirArms ? (["bodyNoArms", "arm"] as const) : (["body"] as const)), "head", "contact", ...wears], isPlain);
-    troupe.isPlainlyDressed = isPlainlyDressed;
+  static async load({ isPlain, areAllYellow = false, inTheirOwnColors = false, moveTheirArms = false }: { isPlain: boolean; areAllYellow?: boolean; inTheirOwnColors?: boolean; moveTheirArms?: boolean }): Promise<People> {
+    const troupe = await Troupe.load([...(moveTheirArms ? (["bodyNoArms", "arm"] as const) : (["body"] as const)), "head", "contact"], isPlain);
+    troupe.areAllYellow = areAllYellow;
     if (inTheirOwnColors) keepColors(troupe.group);
     return new People(troupe);
   }
@@ -56,24 +56,21 @@ export class People {
   end(): void {
     this.troupe.end();
   }
-  /** Returns where the head is, for a hat. */
+  /** Returns where the head is, for what is put on it. */
   draw({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch: stretches = 0, looks = 0, nods = 0, arms, color }: Person): THREE.Matrix4 {
     const stretch = stretches + (this.squash[this.drawn.length] ?? 0);
     const width = size / Math.sqrt(1 + stretch);
     posed(this.root, x, y, z, { tilt, turn, lean, size: [width, size * (1 + stretch), width] });
     this.troupe.add(arms ? "bodyNoArms" : "body", this.root, color);
-    this.drawn.push({ dressedAs: this.troupe.dressedAs, root: this.root.clone(), size });
+    this.drawn.push({ duck: this.troupe.duck, root: this.root.clone(), size });
     for (const [i, { out = 0, fore = 0 }] of (arms ?? []).entries()) {
       const side = i ? 1 : -1;
       this.troupe.add("arm", posed(spare, side * SHOULDER.x, SHOULDER.y, SHOULDER.z, { lean: side * out, tilt: -fore }).premultiply(this.root), color);
     }
     this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: nods, turn: looks }));
-    this.troupe.addHead(this.head);
+    this.troupe.add("head", this.head, color);
     if (y < 0.1) this.troupe.addContact(x, z, 0.78 * size);
     return this.head;
-  }
-  wear(id: BodyId, matrix: THREE.Matrix4, color?: THREE.Color): void {
-    this.troupe.add(id, matrix, color);
   }
   dispose(): void {
     this.troupe.dispose();

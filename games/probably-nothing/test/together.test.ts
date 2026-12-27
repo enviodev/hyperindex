@@ -43,9 +43,10 @@ test("what is said and printed is short and plain", () => {
 
 test("a link to a ride goes straight there, unless that would give the story away", () => {
   const visits = ["?ride=kitties", "?ride=kitties&hall=0", "?ride=genesis&hall=99", "?ride=locks", "?ride=morning", "?ride=dyor", "?ride=constructor", ""];
-  expect([visits.map((search) => visitFrom(search, [])), visitFrom("?ride=locks", ["locks"])]).toEqual([
+  expect([visits.map((search) => visitFrom(search, [])), visitFrom("?ride=locks", ["locks"]), visitFrom("?ride=morning&hall=99", [...RIDES])]).toEqual([
     [{ ride: "kitties", hall: 8 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 14 }, null, null, null, null, null],
     { ride: "locks", hall: 9 },
+    { ride: "morning", hall: 10 },
   ]);
 });
 

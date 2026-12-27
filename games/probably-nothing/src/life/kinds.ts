@@ -2,7 +2,6 @@
 
 export type Kind = "queuer" | "stallholder" | "postie" | "rig" | "elephant";
 export type PropId = "parcel" | "case" | "bulb" | "lemon" | "yam" | "envelope" | "satchel" | "shovel" | "mug" | "lamp" | "frame" | "tin" | "key";
-export type HatId = "cap" | "hardHat" | "nightcap";
 
 /** Metres from the middle of the line: `near` fits under every entrance, `wall` is for standing. */
 export const LANES = { near: 1.42, wall: 1.92 } as const;
@@ -34,7 +33,6 @@ export interface KindData {
   /** Metres. */
   height: number;
   colors: readonly string[];
-  hats: readonly HatId[];
   /** What it has to begin with. */
   prop: PropId | null;
   loop: readonly Beat[];
@@ -59,9 +57,9 @@ const PINK = "#e79aa2";
 const CREAM = "#f3e2bf";
 
 export const KINDS: Record<Kind, KindData> = {
-  rig: { body: "peg", height: 1, colors: [ORANGE], hats: ["hardHat"], prop: null, loop: staying("stand", "track"), onPass: null },
-  queuer: { body: "peg", height: 1, colors: [RED, YELLOW, PINK, TEAL, CREAM, GREEN, BLUE, ORANGE], hats: [], prop: null, loop: staying("stand", "ahead"), onPass: null },
-  stallholder: { body: "peg", height: 1.1, colors: [YELLOW, CREAM], hats: ["cap"], prop: "lemon", loop: [carry("lemon"), work("show", 1.6, "track"), work("stand", 0.4, "track"), carry("yam"), work("show", 1.6, "track"), work("stand", 0.4, "track")], onPass: "hide" },
-  postie: { body: "peg", height: 1.06, colors: [RED], hats: ["cap"], prop: "envelope", loop: [work("show", 0.8, "track"), walk(3.2), work("reach", 0.6, "wall"), carry(null), work("stand", 0.5, "wall"), carry("envelope")], onPass: "tip" },
-  elephant: { body: "elephant", height: 1.15, colors: ["#ffffff"], hats: [], prop: null, loop: [walk(9, "stroll", "wall")], onPass: null },
+  rig: { body: "peg", height: 1, colors: [ORANGE], prop: null, loop: staying("stand", "track"), onPass: null },
+  queuer: { body: "peg", height: 1, colors: [RED, YELLOW, PINK, TEAL, CREAM, GREEN, BLUE, ORANGE], prop: null, loop: staying("stand", "ahead"), onPass: null },
+  stallholder: { body: "peg", height: 1.1, colors: [YELLOW, CREAM], prop: "lemon", loop: [carry("lemon"), work("show", 1.6, "track"), work("stand", 0.4, "track"), carry("yam"), work("show", 1.6, "track"), work("stand", 0.4, "track")], onPass: "hide" },
+  postie: { body: "peg", height: 1.06, colors: [RED], prop: "envelope", loop: [work("show", 0.8, "track"), walk(3.2), work("reach", 0.6, "wall"), carry(null), work("stand", 0.5, "wall"), carry("envelope")], onPass: "tip" },
+  elephant: { body: "elephant", height: 1.15, colors: ["#ffffff"], prop: null, loop: [walk(9, "stroll", "wall")], onPass: null },
 };

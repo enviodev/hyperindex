@@ -4,7 +4,7 @@ import { board, Label, plain, put, turned, Workbench } from "../../world/worksho
 import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH } from "./counter.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -37,7 +37,7 @@ const slippers = (): Promise<THREE.Group> => {
   return bench.glue();
 };
 /** The same coat in both halls, and the same slippers. */
-const AT_HOME = { size: 1.42, color: COATS.whale };
+const AT_HOME = { size: 1.42, color: DUCKS.whale };
 
 const FALLS = { every: 1.5, lands: 0.55 };
 /** Somebody opens the front door, and there they are. One more comes down the hill of them. */

@@ -2,10 +2,9 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import type { Person } from "../rooms/people.ts";
-import { board, glassMaterial, Label, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, glassMaterial, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH } from "./counter.ts";
-import { longArm } from "./long-arm.ts";
-import { type At, COATS, lay, scene } from "./scene.ts";
+import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -36,17 +35,22 @@ export const glassLetterboxes = scene({
   still: 2.2,
   looksAt: 1.3,
   make: async () => {
-    const [mine, theirs] = await Promise.all([glassBox("#e2604e", "WAGES/$ 212"), glassBox("#4a82bd", "FROM/MUM")]);
-    return { mine, theirs };
+    // No glass in it: one sees the eye. Its handle ends at the origin.
+    const magnifier = new Workbench("magnifier").add("gloss", put(plain(new THREE.TorusGeometry(0.2, 0.034, 9, 32)), 0, 0.46, 0), "#e2604e").add("gloss", put(turned(0.04, 0.046, 0.3, 14, 0.012), 0, 0.09, 0), "#4a82bd");
+    const [mine, theirs, lens] = await Promise.all([glassBox("#e2604e", "WAGES/$ 212"), glassBox("#4a82bd", "FROM/MUM"), magnifier.glue()]);
+    return { mine, theirs, lens };
   },
-  pose: (stage, { mine, theirs }, time) => {
+  pose: (stage, { mine, theirs, lens }, time) => {
     const { side } = stage;
     lay(mine, [-side * 0.28, 0, 0.16], { turn: -side * 0.05 }, 1.1);
     lay(theirs, [side * 0.66, 0, -0.5], { turn: -side * 0.15 }, 1.1);
     const part = time % NODS;
     const bends = smoothstep(0.2, 0.9, part) * (1 - smoothstep(3.1, 3.5, part));
     const nods = part > 1.5 && part < 2.7 ? Math.sin((part - 1.5) * Math.PI * 3.33) ** 2 : 0;
-    stage.person({ x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: COATS.egg }, "nosyNeighbour", side);
+    const reader: Person = { x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: DUCKS.newcomer };
+    stage.person(reader);
+    // Turned a little to whoever comes by, or they see it from its edge.
+    stage.hold(lens, reader, side < 0 ? 0 : 1, { turn: 0.8 * side });
   },
 });
 
@@ -70,10 +74,10 @@ export const aSweetPerName = scene({
     for (let i = 0; i < 16; i++) bowl.add("gloss", ball(0.062, Math.sin(i * 2.4) * 0.05 * Math.sqrt(i), 0.23 - i * 0.004, Math.cos(i * 2.4) * 0.05 * Math.sqrt(i), [1, 1, 1], 12), ["#e2604e", "#f2b93c", "#5fa364", "#f0909c"][i % 4]!);
     const sweet = new Workbench("wrapped sweet").add("gloss", ball(0.09, 0, 0, 0, [1.1, 1, 1], 16), "#e2604e");
     for (const side of [-1, 1]) sweet.add("gloss", put(new THREE.ConeGeometry(0.075, 0.1, 12).toNonIndexed(), side * 0.135, 0, 0, { lean: side * (Math.PI / 2) }), "#ffd0da");
-    const [shop, sweets, arm, paid, glasses] = await Promise.all([counter({ wall: "#b9a3dd", trim: "#7a5a92", sign: "A SWEET PER NAME" }), bowl.glue(), longArm("#4a3a6a", "#fff0d8"), sweet.glue(), binoculars()]);
-    return { shop, sweets, arm, paid, glasses };
+    const [shop, sweets, paid, glasses] = await Promise.all([counter({ wall: "#b9a3dd", trim: "#7a5a92", sign: "A SWEET PER NAME" }), bowl.glue(), sweet.glue(), binoculars()]);
+    return { shop, sweets, paid, glasses };
   },
-  pose: (stage, { shop, sweets, arm, paid, glasses }, time) => {
+  pose: (stage, { shop, sweets, paid, glasses }, time) => {
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
     lay(sweets, [-side * 0.32, HATCH.hole.bottom + 0.01, -0.3], {}, 1.15);
@@ -83,12 +87,12 @@ export const aSweetPerName = scene({
     const reaches = smoothstep(1.8, 2.4, part) * (1 - smoothstep(2.9, 3.4, part));
     const has = smoothstep(2.5, 2.8, part);
     const hands = { fore: 0.8 + spies * 1.25, out: -0.28 };
-    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: COATS.turtle, arms: [hands, hands] };
+    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: DUCKS.hodler, arms: [hands, hands] };
     stage.person(spy);
     stage.pin(glasses, spy, [0, 0.42 + spies * 0.31, 0.36 + spies * 0.02], { tilt: (1 - spies) * 0.7, size: 0.95 });
-    const palm = between([side * 0.05, 1.1, -1.0], [side * 0.1, 1.12, 0.02], reaches);
-    lay(arm, palm, { turn: side * 0.12 });
-    arm.visible = reaches > 0.02;
+    const reach = { fore: 0.9 + reaches * 0.75, out: 0.05 };
+    stage.person({ x: side * 0.12, y: 0.68, z: -0.5, size: 1, tilt: reaches * 0.16, looks: side * 0.3 * reaches, nods: 0.08, color: DUCKS.bull, arms: [reach, reach] });
+    const palm = between([side * 0.02, HATCH.hole.bottom + 0.1, -0.32], [side * 0.12, 1.2, -0.08], reaches);
     const hand = new THREE.Object3D();
     stage.pin(hand, spy, [0, 0.62, 0.34]);
     lay(paid, between([palm[0], palm[1] + 0.05, palm[2]], hand.position.toArray(), has, 0.1), { turn: side * 0.5, lean: 0.3 }, part > 1.8 ? 1 - smoothstep(3.6, 3.9, part) : 0);

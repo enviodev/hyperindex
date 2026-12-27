@@ -1,4 +1,4 @@
-import { chapterById } from "../../shared/chapters.ts";
+import { chapterById, MORNING_HALLS } from "../../shared/chapters.ts";
 import { type CardId, CARDS } from "../collapse/cards.ts";
 import { FORKS, spoils } from "../collapse/forks.ts";
 import type { WareId } from "../ride/street-shops.ts";
@@ -63,5 +63,5 @@ export function visitFrom(search: string, completed: readonly string[], page: Pa
   const ride = query.get("ride");
   if (!isRide(ride) || spoils(ride, completed)) return null;
   const hall = query.get("hall");
-  return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), chapterById(ride)!.boxes.length - HALLS_LEFT) : STARTS_AT[ride] };
+  return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), (ride === "morning" ? MORNING_HALLS : chapterById(ride)!.boxes.length) - HALLS_LEFT) : STARTS_AT[ride] };
 }

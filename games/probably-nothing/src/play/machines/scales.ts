@@ -73,8 +73,7 @@ export class Scales extends Machine {
   /** How far things shake, squash and swing: 0 for whoever asked for less of that. */
   private readonly sway: number;
 
-  /** `number` is that of the real block. */
-  static async load(sounds: MachineSounds, number: number, isCalm = false): Promise<Scales> {
+  static async load(sounds: MachineSounds, isCalm = false): Promise<Scales> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const still = new Workbench("scales of justice");
     still.add("paint", put(lathed(0.15, 0.19, 0.05, 40, 0.014), SCALE.x, 0.025, SCALE.z - 0.04), PAINT.navy, 0.5).add("paint", put(lathed(0.026, 0.036, SCALE.high - 0.05, 24, 0.008), SCALE.x, SCALE.high / 2 + 0.02, SCALE.z - 0.04), PAINT.red, 0.5);
@@ -122,9 +121,9 @@ export class Scales extends Machine {
       still.glue(), beam.glue(), panOf("the cat's pan"), panOf("the envelope's pan"), box.glue(), envelopeOf(), catOf(LAST_COAT), Promise.all(COATS.map(catOf)),
       pile("paid by the cat", CAT_PAID, PAINT.red), pile("paid by the envelope", ENVELOPE_PAID, PAINT.blue), pile("given", GIVEN, PAINT.blue), Jury.load(JURY, isCalm),
     ]);
-    return new Scales(sounds, number, isCalm, { still: made, beam: crossbar, catPan, envelopePan, box: boxMade, envelope, cat, others, catPaid, envelopePaid, given, jury });
+    return new Scales(sounds, isCalm, { still: made, beam: crossbar, catPan, envelopePan, box: boxMade, envelope, cat, others, catPaid, envelopePaid, given, jury });
   }
-  private constructor(sounds: MachineSounds, number: number, isCalm: boolean, made: Record<"still" | "beam" | "catPan" | "envelopePan" | "box" | "envelope", THREE.Group> & { cat: Cat; others: Cat[]; catPaid: THREE.Group[]; envelopePaid: THREE.Group[]; given: THREE.Group[]; jury: Jury }) {
+  private constructor(sounds: MachineSounds, isCalm: boolean, made: Record<"still" | "beam" | "catPan" | "envelopePan" | "box" | "envelope", THREE.Group> & { cat: Cat; others: Cat[]; catPaid: THREE.Group[]; envelopePaid: THREE.Group[]; given: THREE.Group[]; jury: Jury }) {
     super(sounds);
     this.sway = isCalm ? 0 : 1;
     this.jury = made.jury;
@@ -135,7 +134,7 @@ export class Scales extends Machine {
       on.add(sign.mesh);
       return sign;
     };
-    this.name = label([`Box ${number.toLocaleString("en-US")}.`, "Six places."], 120, 0.86, 0.29, made.box, [0, BOX.back - 0.16, -BOX.depth / 2 + 0.013]);
+    this.name = label(["The next box.", "Six places."], 120, 0.86, 0.29, made.box, [0, BOX.back - 0.16, -BOX.depth / 2 + 0.013]);
     this.queueSign = label(["queue"], 86, 0.24, 0.1, this.group, [QUEUE.x - 0.01, 0.5, QUEUE.z - 0.12], PAINT.yellow);
     this.beam = this.moving(made.beam, SCALE.x, SCALE.high, SCALE.z);
     this.pans = { cat: this.moving(made.catPan), envelope: this.moving(made.envelopePan) };

@@ -88,10 +88,8 @@ interface Resident {
   isOnlooker?: true;
 }
 
-const RED = new THREE.Color("#c93c2c");
-const NAVY = new THREE.Color("#2f4a80");
 const WHITE = new THREE.Color("#fff");
-const dressed = (kind: Kind, { color, size = 1 }: { color: string; size?: number }): Looks => ({ color: new THREE.Color(color), hat: KINDS[kind].hats[0] ?? null, hatColor: kind === "postie" ? NAVY : RED, propColor: WHITE, size });
+const dressed = ({ color, size = 1 }: { color: string; size?: number }): Looks => ({ color: new THREE.Color(color), propColor: WHITE, size });
 
 /** Whoever stands in the halls and isn't in a scene. */
 export class Life {
@@ -137,7 +135,7 @@ export class Life {
     const toy = new Toy({ data, prop: null, side: 1, z: 0, behindDoor: LANES.wall });
     toy.orders = { goal: null, pace: "trot", as: "stand", look: null };
     toy.isGone = true;
-    this.actors.push({ toy, looks: dressed(kind, { color: data.colors[i % data.colors.length]! }), hall: -1, isQuiet: false });
+    this.actors.push({ toy, looks: dressed({ color: data.colors[i % data.colors.length]! }), hall: -1, isQuiet: false });
     this.loading.push(this.troupe.want([...bodyOf(kind), ...holds, ...holds.flatMap(flameOf)]));
     return new CastToy(toy);
   }
@@ -207,7 +205,7 @@ export class Life {
     if (posting.extra) toy.extra = posting.extra;
     toy.isFriendly = !isQuiet && friendly < 0.45;
     toy.isSelling = !isQuiet && kind === "stallholder";
-    const looks = dressed(kind, { color, size });
+    const looks = dressed({ color, size });
     const resident: Resident = { toy, looks, hall, isQuiet };
     if (isQueueing) resident.queue = { place, of, first: z + place * QUEUE_GAP };
     this.residents.push(resident);
@@ -225,7 +223,7 @@ export class Life {
     for (let i = 0; i < (services.gfx.quality === "low" ? 1 : onlookers.count); i++) {
       const loop = [work("stand", 2 + i * 0.4, "back"), work("show", 1.2, "track"), work("stand", 1.4, "track")];
       const toy = new Toy({ data: KINDS.queuer, side, z: stopAt - BESIDE_STAGE[i]!, behindDoor: 3, loop, head: i * 0.7 });
-      this.residents.push({ toy, looks: dressed("queuer", { color: colors[(i * 3 + hall) % colors.length]!, size: random.range(0.92, 1.06) }), hall, isQuiet: false, isOnlooker: true });
+      this.residents.push({ toy, looks: dressed({ color: colors[(i * 3 + hall) % colors.length]!, size: random.range(0.92, 1.06) }), hall, isQuiet: false, isOnlooker: true });
     }
   }
 
@@ -420,7 +418,7 @@ class CastToy implements Actor {
 
 // ---- What a ride needs ----
 
-const bodyOf = (kind: Kind): BodyId[] => (KINDS[kind].body === "peg" ? ["body", "head", ...KINDS[kind].hats] : ["elephant", "string"]);
+const bodyOf = (kind: Kind): BodyId[] => (KINDS[kind].body === "peg" ? ["body", "head"] : ["elephant", "string"]);
 const flameOf = (prop: PropId): BodyId[] => (prop === "lamp" ? ["flame"] : []);
 /** Only the shapes that this ride shows. */
 export function partsFor(look: StyleId): Set<BodyId> {

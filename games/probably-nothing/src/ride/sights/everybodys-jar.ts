@@ -2,8 +2,8 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, put, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { coinJar, JAR, littleCoin } from "./jar.ts";
-import { longArm } from "./long-arm.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
+import { ball, cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
 const oneCoin = (size: number) => new Workbench("one coin").add("gloss", put(littleCoin().scale(size, size, size), 0, 0, 0, { tilt: Math.PI / 2 }), "#ffc83d").glue();
@@ -23,12 +23,12 @@ export const everybodysJar = scene({
     const part = time % DROPS.every;
     const lifts = smoothstep(0.1, 0.8, part) * (1 - smoothstep(1.5, 2.1, part));
     const falls = clamp((part - DROPS.lets) / (DROPS.lands - DROPS.lets), 0, 1);
-    const giver: Person = { x: -0.58, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: COATS.bull };
+    const giver: Person = { x: -0.58, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: DUCKS.bull };
     stage.person(giver);
     if (falls <= 0) stage.hold(one, giver, 0, { turn: 1.2 }, [0.1, 0, 0.1]);
     else lay(one, [0.1, 1.5 - falls ** 2 * 0.42, 0.1], { tilt: falls * 3 }, 1);
     one.visible = part < DROPS.lands;
-    const waiting: Person = { x: -0.45, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: COATS.turtle };
+    const waiting: Person = { x: -0.45, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: DUCKS.hodler };
     stage.person(waiting);
     stage.hold(next, waiting, 1, { turn: -0.6 }, [-0.17, 0.05, 0.1]);
   },
@@ -37,32 +37,33 @@ export const everybodysJar = scene({
   },
 });
 
-const TAKES = { every: 2.1, there: 0.55, holds: 0.85, away: 1.5 };
+const TAKES = { every: 2.4, there: 0.6, holds: 0.9, away: 1.6 };
 const HOLE = { turn: 0.55, y: 0.55 };
 const LEAKS_FOR = 16;
-/** The same jar from behind. It has a hole, and a hand that has noticed. */
+/** The same jar from behind. It has a hole, and a duck with a sack has noticed. */
 export const holeInTheJar = scene({
   still: 1.05,
   looksAt: 0.8,
   make: async () => {
-    const [{ glass, coins }, arm, one] = await Promise.all([coinJar("", HOLE), longArm("#584a72", "#8b6bc4"), oneCoin(1.3)]);
-    return { glass, coins, arm, one };
+    const bag = new Workbench("sack for coins").add("felt", ball(0.27, 0, 0.22, 0, [1, 0.95, 0.9], 20), "#8b6bc4").add("felt", cutTorus(0.13, 0.05, Math.PI * 2).rotateX(Math.PI / 2).translate(0, 0.47, 0), "#a98be0").add("gloss", put(littleCoin(), 0, 0, 0, { tilt: 1.1, turn: 0.4 }).translate(0.03, 0.5, 0.03), "#ffc83d");
+    const [{ glass, coins }, sack, one] = await Promise.all([coinJar("", HOLE), bag.glue(), oneCoin(1.3)]);
+    return { glass, coins, sack, one };
   },
-  pose(_stage, { glass, coins, arm, one }, time) {
-    const x = -0.32;
+  pose(stage, { glass, coins, sack, one }, time) {
+    const x = -0.4;
     lay(glass, [x, 0, 0]);
     lay(coins, [x, 0, 0]);
     // What has gone is missing at the top.
     coins.scale.y = 1 - 0.62 * clamp((time + 2) / LEAKS_FOR, 0, 1);
     const part = time % TAKES.every;
     const near = smoothstep(0, TAKES.there, part) * (1 - smoothstep(TAKES.holds, TAKES.away, part));
-    const turn = -1.75;
-    const from = [x + Math.sin(HOLE.turn) * (JAR.radius + 0.08), HOLE.y - 0.03, Math.cos(HOLE.turn) * (JAR.radius + 0.1)] as const;
-    const away = (1 - near) * 0.95;
-    const at = [from[0] - Math.sin(turn) * away, from[1] + away * 0.12, from[2] - Math.cos(turn) * away] as const;
-    lay(arm, [at[0], at[1], at[2]], { turn });
-    one.visible = part > TAKES.there && part < TAKES.every - 0.15;
-    lay(one, [at[0], at[1] + 0.12, at[2]], { turn: 0.4, tilt: -0.3 });
+    const thief: Person = { x: 0.62 - near * 0.1, z: 0.42, size: 1.25, turn: -1.25 + (1 - near) * 1.1, tilt: near * 0.12, looks: (1 - near) * 0.35, nods: 0.15, arms: [{ fore: 1 + near * 0.5, out: -0.1 }, { fore: 0.6, out: 0.1 }], color: DUCKS.shill };
+    stage.person(thief);
+    lay(sack, [0.86, 0, 0.88], { turn: 0.3 });
+    one.visible = part > TAKES.there && part < TAKES.every - 0.2;
+    const hole = [x + Math.sin(HOLE.turn) * (JAR.radius + 0.08), HOLE.y + 0.05, Math.cos(HOLE.turn) * (JAR.radius + 0.1)] as const;
+    const goes = smoothstep(TAKES.holds, TAKES.away + 0.2, part);
+    lay(one, [hole[0] + (0.86 - hole[0]) * goes, hole[1] + Math.sin(goes * Math.PI) * 0.35, hole[2] + (0.88 - hole[2]) * goes], { turn: 0.4, tilt: -0.3 });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, TAKES.there, TAKES.every)) audio.pop(1.3, 0.55);

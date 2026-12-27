@@ -194,7 +194,7 @@ export class YamButton extends Machine {
       const root = posed(new THREE.Matrix4(), x, OWNER.y + hops, OWNER.z, { lean: sways, size: OWNER.size });
       troupe.add("body", root, this.color.set(color));
       const head = root.multiply(posed(this.matrix, 0, NECK, 0, { turn: Math.sin(this.time * 0.8 + i) * 0.25 }));
-      troupe.addHead(head, true);
+      troupe.add("head", head, this.color);
       const on = this.stall.matrix.clone().multiply(head).multiply(posed(this.matrix, 0, HEAD_TALL + 0.045, 0, { size: YAM / OWNER.size }));
       yams.add(on.clone(), SKINS[i]);
       if (came > 0) yams.add(on.multiply(posed(this.matrix, 0, 0.12 + (1 - came * came) * 1.1, 0, { lean: 0.12, turn: 0.35, size: Math.min(1, came * 3) })), SKINS[i + 1]);

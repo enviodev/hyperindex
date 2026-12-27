@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { board, cutOut, Label, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 
 /** Seconds from one can of sea to the next. The carpet drinks it. */
@@ -33,8 +33,8 @@ export const land = scene({
     sea.scale.set(wet + 0.001, 1, wet + 0.001);
     // As long as there is a sea, it is at sea.
     lay(boat, [POND.x, 0.07 + wet * 0.05 + Math.sin(time * 4) * 0.015 * wet, POND.z], { turn: 0.35, lean: 0.3 * (1 - smoothstep(0.1, 0.5, wet)) + Math.sin(time * 2.8) * 0.12 * wet });
-    const owner: Person = { x: -0.5, y: 0.1, z: -0.05, size: 1.1, turn: 0.75, tilt: pours * 0.12, looks: -0.15, nods: 0.12 + pours * 0.1, arms: [{ out: 2.8, fore: 0.2 }, { out: -0.15, fore: 1 + pours * 0.4 }], color: COATS.dog };
-    stage.person(owner, "holder");
+    const owner: Person = { x: -0.5, y: 0.1, z: -0.05, size: 1.1, turn: 0.75, tilt: pours * 0.12, looks: -0.15, nods: 0.12 + pours * 0.1, arms: [{ out: 2.8, fore: 0.2 }, { out: -0.15, fore: 1 + pours * 0.4 }], color: DUCKS.dog };
+    stage.person(owner);
     lay(can, [-0.08, 0.44 + pours * 0.12, 0.27], { turn: -0.35, lean: -0.75 * pours });
     drops.visible = pours > 0.9;
     lay(drops, [0.22, 0.48 - ((time * 1.6) % 0.085), 0.21]);

@@ -91,9 +91,9 @@ export const hasDripped = (before: number, time: number): boolean => Math.floor(
 /** The can in the middle of its tipping. */
 export const WATERING = 0.9;
 
-type Thing = "string" | "can" | "plant" | "flower" | "drop" | "bucket" | "crown" | "strawHat";
+type Thing = "string" | "can" | "plant" | "flower" | "drop" | "bucket" | "crown";
 /** Too small, or too high up, for anybody to miss their shadow. */
-const SHADOWLESS: ReadonlySet<Thing> = new Set(["string", "can", "flower", "drop", "crown", "strawHat"]);
+const SHADOWLESS: ReadonlySet<Thing> = new Set(["string", "can", "flower", "drop", "crown"]);
 
 /** Everybody and everything of both days. Whatever a hall has shown last stays, until it shows something else. */
 export class Market {
@@ -109,7 +109,7 @@ export class Market {
   static async load(ride: RoomHost): Promise<Market> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const [people, ...crowds] = await Promise.all([
-      People.load([], { isPlain: ride.services.gfx.quality === "low", inTheirOwnColors: true, moveTheirArms: true }),
+      People.load({ isPlain: ride.services.gfx.quality === "low", inTheirOwnColors: true, moveTheirArms: true }),
       ...Object.entries(SHAPES).map(async ([thing, make]) => {
         const crowd = crowdOf(await make().glue(), 4);
         keepColors(crowd.group);
@@ -184,8 +184,7 @@ export class Market {
     const k = (GARDENER.size / 1.3) * size;
     // He faces the plant, and nothing else.
     const holds = { fore: 1.05 + tips * 0.15, out: -0.2 };
-    const head = this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.06, nods: 0.1 + tips * 0.08, arms: [holds, holds], color: GARDENER_COAT });
-    things.strawHat.add(head);
+    this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.06, nods: 0.1 + tips * 0.08, arms: [holds, holds], color: GARDENER_COAT });
     things.can.add(posed(this.at, GARDENER.x + 0.3 * k, 0.6 * k + tips * 0.1, z + 0.28 * k, { turn: -0.74, lean: -0.1 - tips * 0.5, size: 1.15 * k }));
     things.plant.add(posed(this.at, PLANT.x, 0, z + PLANT.nearer, { size }));
     for (const [i, grown] of flowers.entries()) if (grown > 0) things.flower.add(posed(this.at, PLANT.x, (STOOL + (i ? 0.36 : 0.52)) * size, z + PLANT.nearer + 0.01, { lean: i ? -0.85 : 0.12, size: grown * size }));
@@ -267,12 +266,5 @@ const SHAPES: Record<Thing, () => Workbench> = {
       bench.add("paint", plain(new THREE.SphereGeometry(0.03, 8, 6).translate(Math.sin(angle) * 0.15, 0.5, Math.cos(angle) * 0.15 - 0.01)), PAINT.red, 0);
     }
     return bench;
-  },
-  /** As wide as a gardener's has to be. */
-  strawHat: () => {
-    const bench = new Workbench("straw hat");
-    bench.add("paint", put(turned(0.36, 0.385, 0.03, 26, 0.01), 0, 0.35, -0.03, { tilt: -0.12 }), "#f0c860", 0);
-    bench.add("paint", put(turned(0.19, 0.235, 0.2, 22, 0.05), 0, 0.42, -0.04, { tilt: -0.12 }), "#f0c860", 0);
-    return bench.add("paint", put(turned(0.232, 0.24, 0.055, 22, 0.01), 0, 0.375, -0.035, { tilt: -0.12 }), PAINT.red, 0);
   },
 };

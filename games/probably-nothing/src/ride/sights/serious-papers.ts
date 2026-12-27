@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, put, turned, Workbench } from "../../world/workshop.ts";
-import { type At, COATS, lay, scene } from "./scene.ts";
+import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
@@ -44,8 +44,8 @@ export const seriousPapers = scene({
     const busy = over * (1 - toPlant);
     // From the cupboard over the box to the plant, and back again.
     const turn = side * (1.9 - over * 2.35 - toPlant * 1.55 + back * 2.0);
-    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: COATS.penguin, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
-    stage.person(clerk, "officeWorker", side);
+    const clerk: Person = { x: side * 0.08, z: 0.12, size: 1.35, turn: turn * (1 - back) + side * 1.9 * back, tilt: 0.06 * busy, nods: 0.18, color: DUCKS.coldStorage, arms: [{ fore: 1.25, out: -0.2 }, { fore: 1.25, out: -0.2 }] };
+    stage.person(clerk);
     const hold = new THREE.Object3D();
     stage.pin(hold, clerk, [0, 0.47, 0.33]);
     const drops = smoothstep(puts - 0.25, puts + 0.1, part);

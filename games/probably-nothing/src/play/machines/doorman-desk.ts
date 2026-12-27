@@ -244,7 +244,7 @@ export class DoormanDesk extends Machine {
     const root = posed(new THREE.Matrix4(), at.x, at.y, at.z, { turn, size: [size * (1 - stretch * 0.4), size * (1 + stretch), size * (1 - stretch * 0.4)] });
     troupe.add("body", root, this.color.set(PAINT.navy));
     const head = root.multiply(posed(new THREE.Matrix4(), 0, NECK, 0, { tilt: nod }));
-    troupe.addHead(head);
+    troupe.add("head", head, this.color);
     const isRefused = moment !== null && moment >= HAT.at;
     if (isRefused) this.notices.show(NOT_TODAY, head.clone().multiply(posed(this.matrix, 0, 0.33, 0.262, { tilt: -0.3, size: 0.95 })));
     // Somebody takes it off, and gives it to the pigeon.
@@ -282,7 +282,7 @@ export class DoormanDesk extends Machine {
       const root = posed(new THREE.Matrix4(), x, y, z, { turn: facing, size: QUEUER * (0.9 + (i % 3) * 0.1) });
       troupe.add("body", root, this.color.set(color));
       const looks = isStill ? 0 : Math.sin(time * 0.9 + i * 2) * 0.35 * (1 - looksUp);
-      troupe.addHead(root.multiply(posed(this.matrix, 0, NECK, 0, { tilt: falls ? 0.6 : -0.35 * looksUp, turn: falls ? 0 : looks })));
+      troupe.add("head", root.multiply(posed(this.matrix, 0, NECK, 0, { tilt: falls ? 0.6 : -0.35 * looksUp, turn: falls ? 0 : looks })), this.color);
     };
     const shuffles = (i: number) => (isStill || since !== null ? 0 : Math.max(0, Math.sin(time * 2.1 - i * 0.9)) ** 8 * 0.05);
     const sinks = (i: number) => (moment !== null && moment >= HITS[i]!.at ? 0.05 * Math.exp(-(moment - HITS[i]!.at) * 6) : 0);

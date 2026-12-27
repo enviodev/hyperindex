@@ -16,7 +16,6 @@ import { morning } from "./in-morning.ts";
 import { peg } from "./in-peg.ts";
 import { weekend } from "./in-weekend.ts";
 import type { SightList } from "./list.ts";
-import { shapesOf } from "./outfits.ts";
 import type { Sight, SightHost, Spot } from "./sight.ts";
 
 const SIGHTS: Partial<Record<string, SightList>> = { genesis, dao, kitties, defi, jpegs, peg, merge, halt, weekend, letters, head, locks, morning };
@@ -30,8 +29,8 @@ export function sightSides(look: string): Map<number, (-1 | 1)[]> {
   for (const { hall, halls = 1, side } of [...sightSpots(look), ...flapsOf(look)] as readonly Pick<Spot, "hall" | "halls" | "side">[]) for (let i = 0; i < halls; i++) sides.set(hall + i, [...(sides.get(hall + i) ?? []), side]);
   return sides;
 }
-/** Years in which people lost what they had, or are about to: nobody is dressed up. */
+/** Years in which people lost what they had, or are about to: every duck is a plain yellow one. */
 const SERIOUS: ReadonlySet<string> = new Set<RideId>(["peg", "halt", "weekend", "letters", "locks"]);
 /** Everybody in the scenes of a ride, drawn together. Whoever loads them begins and ends each picture of them. */
-export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load(shapesOf(SIGHTS[look]?.wears ?? []), { isPlain: quality === "low", isPlainlyDressed: SERIOUS.has(look), moveTheirArms: true });
+export const loadPeople = (look: string, quality: Ride["services"]["gfx"]["quality"]): Promise<People> => People.load({ isPlain: quality === "low", areAllYellow: SERIOUS.has(look), moveTheirArms: true });
 export const loadSights = (look: string, host: SightHost): Promise<Sight[]> => Promise.all((SIGHTS[look]?.sights ?? []).map(({ load, ...spot }) => load(host, spot)));

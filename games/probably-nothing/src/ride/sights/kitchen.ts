@@ -3,7 +3,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -51,7 +51,7 @@ function layKitchen({ walls, pot, shade, front, back, paper, bulb }: Kitchen, fo
   lay(back, [0.5, TABLE + 0.01, 0.17 - 0.3 * Math.sin(spread)], { tilt: spread });
   lay(paper, [0.5 - folds * 0.04, TABLE + top + 0.02, 0.17 + folds * 0.3], { tilt: folds * 1.42, lean: folds * 0.1 });
 }
-const SAVER = { size: 1.4, color: COATS.turtle };
+const SAVER = { size: 1.4, color: DUCKS.hodler };
 const SAVES = { every: 3, lets: 1.3, lands: 1.65 };
 /** A coin for the roof, and a dollar that is said to stay one. */
 export const forTheRoof = scene({
@@ -89,7 +89,7 @@ export const theFold = scene({
     shine(parts.sky, 0.5);
     shine(parts.bulb, 1.5);
     // Breathing is all that happens.
-    stage.person({ ...SAVER, x: 0, z: -0.25, turn: 0.1, nods: 0.26, y: sway(time, 4) * 0.012, tilt: 0.05, arms: [{ out: -0.15, fore: 0.55 }, { out: -0.15, fore: 0.55 }] }, "gown");
+    stage.person({ ...SAVER, x: 0, z: -0.25, turn: 0.1, nods: 0.26, y: sway(time, 4) * 0.012, tilt: 0.05, arms: [{ out: -0.15, fore: 0.55 }, { out: -0.15, fore: 0.55 }] });
   },
 });
 
@@ -119,12 +119,12 @@ export const twoWindows = scene({
     lay(rooms, [0, 0, 0]);
     shine(rooms, 0.85);
     const part = time % ASKS.every;
-    for (const [cup, side, from, color, outfit] of [[left, -1, 0.4, COATS.turtle, "gown"], [right, 1, 1.6, COATS.moon, undefined]] as const) {
+    for (const [cup, side, from, color] of [[left, -1, 0.4, DUCKS.hodler], [right, 1, 1.6, DUCKS.moon]] as const) {
       const up = smoothstep(from, from + 0.7, part) * (1 - smoothstep(3.9, 4.6, part));
       const hand = side < 0 ? 1 : 0;
       const raised = { out: 0.1, fore: 0.3 + up * 1.75 };
       const one: Person = { x: side * (WINDOW.x + 0.11), y: 0.42, z: -0.44, size: 1.1, turn: -side * 0.3 * up, looks: -side * 0.45 * up, nods: 0.3 * (1 - up), arms: hand ? [{ out: 0.1 }, raised] : [raised, { out: 0.1 }], color };
-      stage.person(one, outfit);
+      stage.person(one);
       stage.hold(cup, one, hand, { size: 1.3 }, [0, 0.09, 0.05]);
     }
   },

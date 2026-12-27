@@ -2,21 +2,19 @@ import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { movingMaterial } from "../engine/raytrace-surface.ts";
 import { Crowd, type Model } from "../world/assets.ts";
-import { COATS, type CostumeId, COSTUMES, costume, costumeWith, DUCK_YELLOW, duckBody, duckHead, duckWing, HEAD, outfit, scarf } from "./costumes.ts";
+import { duckArm, duckBody, duckHead, type DuckId, duckWing, duckWith, DUCK_COLORS, HEAD } from "./ducks.ts";
 import { eggFront, face } from "../world/face.ts";
 import { loadPart, loadToyModel, metreUv } from "../world/toys.ts";
 import { board, cord, crumb, plain, put, tapered, turned, Workbench } from "../world/workshop.ts";
-import type { HatId, PropId } from "./kinds.ts";
+import type { PropId } from "./kinds.ts";
 import { atRest, pose, type Point, type Pose, type Toy } from "./moves.ts";
-import { WORN, type WornId } from "./worn.ts";
 
 // What toys are made of: painted wood, turned on a lathe, like the wagon. Many of each shape are drawn
 // at once. A toy a metre tall stands on the origin and faces +z.
 
 /** What isn't somebody, or held by somebody. */
-export type SceneryId = "duck" | "string" | "stall" | "domino" | "marble" | "sheet" | "bigParcel" | "puff" | "flame";
-/** Whoever has a `head` has a costume too, and which one goes with its coat. */
-export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "scarf" | `${"head" | "costume" | "outfit"}:${CostumeId}` | "head:plain" | "rat" | "elephant" | HatId | PropId | WornId | SceneryId | "contact";
+export type SceneryId = "duck" | "string" | "stall" | "domino" | "marble" | "sheet" | "bigParcel" | "puff" | "flame" | "cap";
+export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "rat" | "elephant" | PropId | SceneryId | "contact";
 
 /** Where nobody painted it. */
 export const HEAD_WOOD = "#ffe2bd";
@@ -46,41 +44,23 @@ export const HEAD_TALL = 0.48;
 export const TAIL = -0.52;
 /** The tip of it. */
 export const RAT_NOSE = { y: 0.605, z: 0.395 };
-export { HEAD } from "./costumes.ts";
-/** Hats were turned for a ball of 20 centimetres, and this puts them on the head as it is. */
-const onHead = (hat: THREE.BufferGeometry) => hat.translate(0, -0.15, 0).scale(HEAD.radius / 0.205, HEAD.radius / 0.205, HEAD.radius / 0.205).translate(0, HEAD.y, 0);
+export { HEAD };
 const SHAPES = {
-  ...WORN,
-  // A rubber duck in whatever colour it is.
+  // A rubber duck. Without a paint of its own it takes the colour of whoever it is.
   body: (bench: Workbench, hasArms = true) => {
-    bench.add("paint", duckBody(), "#ffffff", 0.15);
-    for (const side of [-1, 1] as const) if (hasArms) bench.add("paint", duckWing(side), "#efe6e4", 0.15);
+    bench.add("gloss", duckBody());
+    for (const side of [-1, 1] as const) if (hasArms) bench.add("gloss", duckWing(side));
   },
   bodyNoArms: (bench) => SHAPES.body(bench, false),
-  /** A wing, for somebody who does something with them. It hangs down from its shoulder, which is the origin. */
-  arm: (bench) => {
-    bench.add("paint", egg([0.05, 0.17, 0.12], 0, -0.12, -0.01), "#ece2e2", 0.2);
-  },
-  "head:plain": duckHead("plain"),
-  scarf,
-  ...(Object.fromEntries(COSTUMES.flatMap((id) => [[`costume:${id}`, costume(id)], [`outfit:${id}`, outfit(id)], [`head:${id}`, duckHead(id)]])) as Record<`${"head" | "costume" | "outfit"}:${CostumeId}`, (bench: Workbench) => void>),
-  /** Without a colour, everybody can wear it in their own. */
+  arm: (bench) => void bench.add("gloss", duckArm()),
+  head: duckHead,
+  /** What somebody is in charge with, and what is taken from them. Where it is on a head, its place is that of the head. */
   cap: (bench: Workbench, color?: string) => {
+    const onHead = (hat: THREE.BufferGeometry) => hat.translate(0, -0.15, 0).scale(HEAD.radius / 0.205, HEAD.radius / 0.205, HEAD.radius / 0.205).translate(0, HEAD.y, 0);
     bench.add("felt", onHead(plain(new THREE.SphereGeometry(0.213, 14, 5, 0, Math.PI * 2, 0, Math.PI * 0.42).scale(0.97, 0.8, 0.97).translate(0, 0.215, -0.012), 0.8)), color);
     bench.add("felt", onHead(put(turned(0.206, 0.206, 0.045, 14), 0, 0.262, -0.012)), PLUM);
     bench.add("felt", onHead(put(turned(0.115, 0.115, 0.022, 12, 0.005), 0, 0.262, 0.165, { tilt: 0.16 })), PLUM);
     bench.add("felt", onHead(ball(0.03, 0, 0.392, -0.012, 8, 5)), CREAM);
-  },
-  hardHat: (bench) => {
-    bench.add("gloss", onHead(plain(new THREE.SphereGeometry(0.222, 16, 6, 0, Math.PI * 2, 0, Math.PI * 0.42).scale(0.95, 0.95, 0.95).translate(0, 0.2, -0.01))), YELLOW);
-    bench.add("gloss", onHead(put(turned(0.246, 0.246, 0.024, 16, 0.006), 0, 0.252, 0.012)), YELLOW);
-    bench.add("gloss", onHead(put(board(0.05, 0.05, 0.3, 0.02), 0, 0.408, -0.01)), YELLOW);
-  },
-  /** For whoever works where it is warm, and was called out of bed for it. Its end hangs down, so that a hard hat goes on top. */
-  nightcap: (bench) => {
-    bench.add("felt", tapered([[0, 0.31, -0.01], [0.02, 0.43, -0.03], [0.13, 0.49, -0.04], [0.26, 0.43, -0.03], [0.32, 0.3, 0], [0.33, 0.2, 0.02]], 0.225, 0.035, { along: 14, sides: 14 }));
-    bench.add("felt", plain(new THREE.TorusGeometry(0.222, 0.036, 7, 22).rotateX(Math.PI / 2).translate(0, 0.335, 0), 0.4), CREAM);
-    bench.add("felt", ball(0.055, 0.33, 0.16, 0.025, 10, 7), CREAM);
   },
   // As big as whoever carries it: it is what says that this is a porter.
   parcel: (bench) => {
@@ -273,10 +253,10 @@ function load(id: BodyId): Promise<LoadedShape> {
       return loadPart(id as "domino" | "marble" | "bigParcel");
   }
 }
+/** What takes the paint of a duck, and no other colour. */
+const OF_A_DUCK: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "arm", "head"]);
 /** What throws a shadow in the lamp. Each costs another draw. */
-/** What goes on a head by itself. */
-const INSTEAD_OF_HOOD: ReadonlySet<BodyId> = new Set(["cap", "hardHat", "nightcap", "whiteHat", "catCap", "strawHat", "minersHelmet", "dogCap", "guardsHelmet", "hood"]);
-const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "elephant", "rat", "parcel", "domino", "stall"]);
+const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "head", "elephant", "rat", "parcel", "domino", "stall"]);
 
 // ---- How things are held ----
 
@@ -308,15 +288,12 @@ const GRIPS: Record<PropId, Grip> = {
 
 export interface Looks {
   color: THREE.Color;
-  hat: HatId | null;
-  hatColor: THREE.Color;
   propColor: THREE.Color;
   size: number;
 }
 
 const WHITE = new THREE.Color("#fff");
-const YELLOW_COAT = new THREE.Color(DUCK_YELLOW);
-const coatOf = Object.fromEntries(COSTUMES.map((id) => [id, new THREE.Color(COATS[id])])) as Record<CostumeId, THREE.Color>;
+const colorOf = Object.fromEntries(Object.entries(DUCK_COLORS).map(([id, color]) => [id, new THREE.Color(color)])) as Record<DuckId, THREE.Color>;
 /** Under an entrance it has to be lowered. */
 const FLAME = new THREE.Color(5.2, 3.1, 1.1);
 const euler = new THREE.Euler(0, 0, 0, "YXZ");
@@ -335,11 +312,9 @@ export class Troupe {
   readonly group = new THREE.Group();
   private readonly crowds = new Map<BodyId, Crowd>();
   private readonly isPlain: boolean;
-  /** Yellow, with a scarf: nobody is dressed up where it is serious. */
-  isPlainlyDressed = false;
-  private coat: CostumeId = "bear";
-  /** Waits for the next one, because a hat may still go on instead of it. */
-  private readonly costume = { matrix: new THREE.Matrix4(), isWorn: false };
+  /** Where it is serious there is nobody to laugh at. */
+  areAllYellow = false;
+  private last: DuckId = "newcomer";
 
   static async load(ids: Iterable<BodyId>, isPlain: boolean): Promise<Troupe> {
     const troupe = new Troupe(isPlain);
@@ -351,12 +326,11 @@ export class Troupe {
   }
   /** Has these ready too. Before the ride starts, or a shader is made on the way. */
   async want(ids: Iterable<BodyId>): Promise<void> {
-    const each = [...ids].flatMap((id): BodyId[] => (id === "head" ? ["head:plain", "scarf", ...COSTUMES.flatMap((who): BodyId[] => [`head:${who}`, `costume:${who}`, `outfit:${who}`])] : [id]));
-    const missing = [...new Set(each)].filter((id) => !this.crowds.has(id) && !(this.isPlain && id === "puff"));
+    const missing = [...new Set(ids)].filter((id) => !this.crowds.has(id) && !(this.isPlain && id === "puff"));
     for (const [i, shape] of (await Promise.all(missing.map(loadShape))).entries()) {
       const id = missing[i]!;
       if (this.crowds.has(id)) continue;
-      const crowd = new Crowd({ parts: shape.parts.map(({ geometry, material }) => ({ geometry, material: movingMaterial(material) })) }, 16, !this.isPlain && (SHADOWED.has(id) || id.startsWith("costume:") || id.startsWith("head:")));
+      const crowd = new Crowd({ parts: shape.parts.map(({ geometry, material }) => ({ geometry, material: movingMaterial(material) })) }, 16, !this.isPlain && SHADOWED.has(id));
       for (const mesh of crowd.meshes) mesh.receiveShadow = id !== "contact" && id !== "flame";
       this.crowds.set(id, crowd);
       this.group.add(crowd.group);
@@ -366,32 +340,16 @@ export class Troupe {
     for (const crowd of this.crowds.values()) crowd.begin();
   }
   end(): void {
-    this.dress();
     for (const crowd of this.crowds.values()) crowd.end();
   }
   add(id: BodyId, matrix: THREE.Matrix4, color: THREE.Color = WHITE): void {
-    if (INSTEAD_OF_HOOD.has(id)) this.costume.isWorn = false;
-    if (id !== "body" && id !== "bodyNoArms" && id !== "arm") return void this.crowds.get(id)?.add(matrix, color);
-    if (id !== "arm") {
-      this.dress();
-      this.coat = costumeWith(color);
-      this.add(this.isPlainlyDressed ? "scarf" : `outfit:${this.coat}`, matrix, this.isPlainlyDressed ? color : WHITE);
-    }
-    this.crowds.get(id)?.add(matrix, this.isPlainlyDressed ? YELLOW_COAT : coatOf[this.coat]);
-  }
-  /** Of the body that was added last. A bare one has something else on top of it. */
-  addHead(matrix: THREE.Matrix4, isBare = false): void {
-    this.add(`head:${this.dressedAs}`, matrix);
-    this.costume.matrix.copy(matrix);
-    this.costume.isWorn = !isBare && !this.isPlainlyDressed;
+    if (!OF_A_DUCK.has(id)) return void this.crowds.get(id)?.add(matrix, color);
+    this.last = duckWith(color);
+    this.crowds.get(id)?.add(matrix, colorOf[this.areAllYellow ? "newcomer" : this.last]);
   }
   /** Whoever was added last. */
-  get dressedAs(): CostumeId | "plain" {
-    return this.isPlainlyDressed ? "plain" : this.coat;
-  }
-  private dress(): void {
-    if (this.costume.isWorn) this.add(`costume:${this.coat}`, this.costume.matrix);
-    this.costume.isWorn = false;
+  get duck(): DuckId | "plain" {
+    return this.areAllYellow ? "plain" : this.last;
   }
   /** Something dark on the floor under a thing this wide. */
   addContact(x: number, z: number, width: number, long = width): void {
@@ -424,8 +382,7 @@ export class Troupe {
     gaze.turn = approach(gaze.turn, cares * clamp(Math.atan2(Math.sin(away), Math.cos(away)), -2.2, 2.2), 9, dt);
     gaze.nod = approach(gaze.nod, cares * clamp(-Math.atan2(gazeAt.y - toy.y - tall * 0.7, Math.hypot(dx, dz)), -0.6, 0.7), 9, dt);
     this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: now.nod + gaze.nod, turn: gaze.turn, lean: now.tip }));
-    this.addHead(this.head);
-    if (looks.hat) this.add(looks.hat, this.part.multiplyMatrices(this.head, posed(spare, 0, now.hatUp, now.hatUp * 0.7, { tilt: now.hatTilt })), looks.hatColor);
+    this.add("head", this.head, looks.color);
     if (toy.prop) this.drawProp(toy.prop, looks, toy.side);
     if (toy.extra) this.drawProp(toy.extra, looks, toy.side);
   }

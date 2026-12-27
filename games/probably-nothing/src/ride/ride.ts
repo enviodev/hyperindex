@@ -645,7 +645,7 @@ export class Ride implements Place {
     const { input, gfx } = this.services;
     line.seeThrough(this.camera, gfx.camera);
     const eye = scratchEuler.setFromQuaternion(this.camera.quaternion, "YXZ");
-    this.light.update(dt, { eye: { yaw: eye.y, pitch: eye.x }, half: this.halfView, goal: this.isFingerMeant ? input.finger : MIDDLE, isBusy: !input.byTouch || this.isFingerBusy, isStill: gfx.reducedMotion });
+    this.light.update(dt, { eye: { yaw: eye.y, pitch: eye.x }, half: this.halfView, goal: this.isFingerMeant ? input.finger : MIDDLE, isBusy: !input.byTouch || this.isFingerBusy, isHeld: this.touch.does === "stays", isStill: gfx.reducedMotion });
     this.ray.setFromCamera(new THREE.Vector2(this.light.at.x, this.light.at.y), gfx.camera);
     const { origin, direction } = this.ray.ray;
     this.cart.pointing.copy(this.ray.ray);

@@ -149,8 +149,8 @@ default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src
 ## Links worth posting
 
 - `/probably-nothing` is the front door.
-- `/probably-nothing/tin` and the other cards say what fell down, and take a friend to where it happened: beside the thing in the room, or on a ride eight halls before it. Those that would give the story away open the front door.
-- `/probably-nothing/sock` and the other toys and masks have a picture of their own, and start three halls before it. Those of the room, and those that would give the story away, open the front door.
+- `/probably-nothing/tin` and the other cards say what fell down, and take a friend to where it happened: beside the thing in the room, or on a ride four halls before it. Those that would give the story away open the front door.
+- `/probably-nothing/sock` and the other toys and masks have a picture of their own, and start two halls before it. Those of the room, and those that would give the story away, open the front door.
 - `/probably-nothing/sushi` and the other shop windows of the street have a picture, too, and open the front door.
 - `/probably-nothing?ride=kitties` starts shortly before the best moment of one ride, for somebody with 90 seconds. The rides: `genesis`, `dao`, `kitties`, `defi`, `jpegs`, `peg`, `merge`, `halt`, `weekend`, `letters`. The last two chapters would give the story away and open only for people who have been there. Such a ride doesn't count as progress.
 

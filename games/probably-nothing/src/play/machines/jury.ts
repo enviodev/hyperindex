@@ -77,7 +77,7 @@ export class Jury {
       troupe.add("body", this.root, COATS[i % COATS.length]);
       this.root.multiply(posed(this.spare, 0, NECK + pops, 0, { tilt: seat.nod, turn: seat.turn, lean: seat.lean }));
       this.heads[i]!.copy(this.root);
-      troupe.addHead(this.root);
+      troupe.add("head", this.root, COATS[i % COATS.length]);
       if (i !== 1) continue;
       this.part.multiplyMatrices(this.root, posed(this.spare, 0, pops * 0.5, 0));
       if (hat) for (const [k, to] of hat.to.toArray().entries()) this.part.elements[12 + k] = lerp(this.part.elements[12 + k]!, to, hat.out) + (k === 1 ? Math.sin(hat.out * Math.PI) * size * 0.5 : 0);

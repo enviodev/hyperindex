@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
-import { CHAPTERS, specFor, type Chapter, type ChapterId } from "../shared/chapters.ts";
+import { CHAPTERS, specFor, type Chapter, type ChapterId, MORNING_HALLS } from "../shared/chapters.ts";
 import type { LevelData } from "../shared/types.ts";
 import { PIECES } from "../shared/pieces.ts";
 import { Cabin, type ThingId } from "./cabin/cabin.ts";
@@ -834,7 +834,7 @@ export class Game {
       console.error("That part didn't load. Here's a recording.", error);
       source = await this.whileLoading(download(`./data/level-${chapter.id}.json`).then((response) => response.json()));
     }
-    if (look === "morning") source = { ...source, blocks: source.blocks.slice(-15) };
+    if (look === "morning") source = { ...source, blocks: source.blocks.slice(-MORNING_HALLS) };
     const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, trip));
     if (fromHall) ride.skipTo(fromHall);
     ride.hasBeenOutside = isVisit && save.data.cards.includes("stayed-up");
@@ -908,7 +908,7 @@ export class Game {
   async jump(id: string, look = id): Promise<Ride> {
     const chapter = CHAPTERS.find((entry) => entry.id === id)!;
     const level = await this.services.backend.level(chapter.id);
-    return this.goTo(() => Ride.load(this.services, chapter, look === "morning" ? { ...level, blocks: level.blocks.slice(-15) } : level, look));
+    return this.goTo(() => Ride.load(this.services, chapter, look === "morning" ? { ...level, blocks: level.blocks.slice(-MORNING_HALLS) } : level, look));
   }
   get current(): Place | null {
     return this.place;

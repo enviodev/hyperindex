@@ -3,7 +3,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, cutOut, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -43,8 +43,8 @@ function umbrella(color: string): Promise<THREE.Group> {
 }
 /** The same two on Friday and on Monday. */
 const THEY = [
-  { x: -0.54, z: 0.75, size: 1.06, turn: 2.5, color: COATS.bull, cloth: "#ffc83d" },
-  { x: 0.76, z: 0.8, size: 1.1, turn: -2.5, color: COATS.moon, cloth: "#5fb0ae" },
+  { x: -0.54, z: 0.75, size: 1.06, turn: 2.5, color: DUCKS.bull, cloth: "#ffc83d" },
+  { x: 0.76, z: 0.8, size: 1.1, turn: -2.5, color: DUCKS.moon, cloth: "#5fb0ae" },
 ] as const;
 const umbrellas = async () => Object.fromEntries((await Promise.all(THEY.map(({ cloth }) => umbrella(cloth)))).map((one, i) => [`umbrella${i}`, one])) as Record<`umbrella${0 | 1}`, THREE.Group>;
 
@@ -149,7 +149,7 @@ export const sundayRadio = scene({
     lay(sound, [0, 1.16, -0.1], { lean: -Math.PI / 2 }, 1 + talks * 0.16);
     // They hold their spoons, and their breath.
     const hears = smoothstep(NEWS.heard, NEWS.heard + 0.25, part) * (1 - smoothstep(4, 4.5, part));
-    for (const [spoon, pyjamas, side, color] of [[one, front, -1, COATS.whale], [two, otherFront, 1, COATS.dog]] as const) {
+    for (const [spoon, pyjamas, side, color] of [[one, front, -1, DUCKS.whale], [two, otherFront, 1, DUCKS.dog]] as const) {
       const hand = side < 0 ? 1 : 0;
       const lifts = { out: 0.1, fore: 0.7 + smoothstep(0.2, 0.9, part) * 0.95 * (1 - smoothstep(4, 4.5, part)) };
       const person: Person = { x: side * 0.68, z: 0.05 + sway(time, 3) * 0.004, size: 1.3, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };

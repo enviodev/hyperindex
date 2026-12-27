@@ -1,13 +1,13 @@
 import { approach } from "./math.ts";
 
-// On glass there is one finger for everything. One that slides turns the head, and one that stays holds the light there and brings it closer.
+// On glass there is one finger for everything. One that slides turns the head. One that stays holds the light there and brings it closer, and takes both along wherever it goes from then on.
 
 interface Point {
   x: number;
   y: number;
 }
-/** Pixels that a finger rolls about without going anywhere, those that one which stays may tremble, and seconds after which it is more than a tap. */
-const STAYS = { pixels: 10, trembles: 14, seconds: 0.22 };
+/** Pixels that a finger rolls about without going anywhere, and seconds after which it is more than a tap. */
+const STAYS = { pixels: 10, seconds: 0.28 };
 
 /** What a finger that has nothing in it is doing. */
 export class Finger {
@@ -26,10 +26,10 @@ export class Finger {
       this.seconds = 0;
       this.does = "touches";
     }
-    if (this.does === "slides") return;
+    if (this.does === "slides" || this.does === "stays") return;
     this.seconds += dt;
     const pixels = Math.hypot((at.x - this.cameDown.x) * size.width, (at.y - this.cameDown.y) * size.height) / 2;
-    if (pixels > (this.does === "stays" ? STAYS.trembles : STAYS.pixels)) this.does = "slides";
+    if (pixels > STAYS.pixels) this.does = "slides";
     else if (this.seconds > STAYS.seconds) this.does = "stays";
   }
 }

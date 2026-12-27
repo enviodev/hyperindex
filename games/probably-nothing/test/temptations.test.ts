@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CardId } from "../src/collapse/cards.ts";
+import { FORKS } from "../src/collapse/forks.ts";
 import type { Hands } from "../src/play/hands.ts";
 import { HelpfulRobot } from "../src/play/machines/helpful-robot.ts";
 import type { MachineSounds } from "../src/play/machines/machine.ts";
@@ -58,6 +59,13 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
       await Promise.resolve();
     }
   };
+  /** Throws where the wagon never gets there. */
+  const rollUntil = async (isThere: () => boolean) => {
+    for (let time = 0; !isThere(); time += DT) {
+      if (time > 60) throw new Error(`The wagon stands ${toIt().toFixed(1)} metres before it.`);
+      await roll(DT);
+    }
+  };
   /** What hands do with it, whenever it can be taken hold of. */
   const go = async (): Promise<boolean> => {
     const grip = grips.find((one) => one!.enabled);
@@ -78,12 +86,12 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   };
   /** Metres to where it stands. */
   const toIt = (): number => ride.z - temptation["at"].z;
-  return { ride, said, offers, told, seen, grips, toIt, roll, go };
+  return { ride, said, offers, told, seen, grips, toIt, roll, rollUntil, go };
 }
 
-test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "cats"], ["defi", 31, "yams"], ["head", 15, "robot"], ["locks", 2, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
-  const { ride, said, seen, roll, go } = await rideOf(look, hall);
-  while (ride.z > -(hall + 0.1) * HALL_LENGTH) await roll(DT);
+test.each([["merge", FORKS.twins.hall, "twins"], ["letters", FORKS.doorman.hall, "doorman"], ["kitties", FORKS.cats.hall, "cats"], ["defi", FORKS.yams.hall, "yams"], ["head", FORKS.robot.hall, "robot"], ["locks", FORKS.snooze.hall, "snooze"]] as const)("in %s the first go is answered with a warning, and only the second brings it down", async (look, hall, card) => {
+  const { ride, said, seen, roll, rollUntil, go } = await rideOf(look, hall);
+  await rollUntil(() => ride.z <= -(hall + 0.1) * HALL_LENGTH);
   const states: object[] = [];
   const note = (did: boolean) => states.push({ did, falling: [...seen.falling], down: [...seen.down] });
   note(await go());
@@ -111,10 +119,10 @@ test.each([["merge", 22, "twins"], ["letters", 11, "doorman"], ["kitties", 27, "
   });
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("whoever leaves it alone rolls past in %s, and whoever has done it once can still go on", async (look, hall) => {
+test.each([["merge", FORKS.twins.hall], ["letters", FORKS.doorman.hall], ["kitties", FORKS.cats.hall], ["defi", FORKS.yams.hall], ["head", FORKS.robot.hall], ["locks", FORKS.snooze.hall]] as const)("whoever leaves it alone rolls past in %s, and whoever has done it once can still go on", async (look, hall) => {
   const [kind, curious] = [await rideOf(look, hall), await rideOf(look, hall)];
   await kind.roll(16);
-  while (curious.ride.z > -(hall + 0.1) * HALL_LENGTH) await curious.roll(DT);
+  await curious.rollUntil(() => curious.ride.z <= -(hall + 0.1) * HALL_LENGTH);
   await curious.go();
   await curious.roll(LINE_SECONDS + 3);
   const stood = !curious.ride.isRolling;
@@ -125,14 +133,14 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head
   expect({ stood, kind: end(kind), curious: end(curious) }).toEqual({ stood: true, kind: untouched, curious: untouched });
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("in %s nobody can begin once they are nearly past it, or it would come down behind them", async (look, hall) => {
-  const { seen, toIt, roll, go } = await rideOf(look, hall);
-  while (toIt() > 1.4) await roll(DT);
+test.each([["merge", FORKS.twins.hall], ["letters", FORKS.doorman.hall], ["kitties", FORKS.cats.hall], ["defi", FORKS.yams.hall], ["head", FORKS.robot.hall], ["locks", FORKS.snooze.hall]] as const)("in %s nobody can begin once they are nearly past it, or it would come down behind them", async (look, hall) => {
+  const { seen, toIt, rollUntil, go } = await rideOf(look, hall);
+  await rollUntil(() => toIt() <= 1.4);
   expect([await go(), seen]).toEqual([false, { falling: [], down: [] }]);
 });
 
 test("whoever takes hold of it from too far away is still driven up to it, and the wagon stands once it is in the hand", async () => {
-  const { ride, grips, roll } = await rideOf("merge", 22);
+  const { ride, grips, roll } = await rideOf("merge", FORKS.twins.hall);
   const [grip] = grips;
   ride.hands.claimed = grip as never;
   await roll(DT);
@@ -142,21 +150,21 @@ test("whoever takes hold of it from too far away is still driven up to it, and t
   expect({ whileReaching, inTheHand: ride.isRolling }).toEqual({ whileReaching: true, inTheHand: false });
 });
 
-test.each([["kitties", 27], ["defi", 31]] as const)("in %s it moves a little by itself, once", async (look, hall) => {
+test.each([["kitties", FORKS.cats.hall], ["defi", FORKS.yams.hall]] as const)("in %s it moves a little by itself, once", async (look, hall) => {
   const { told, roll } = await rideOf(look, hall);
   await roll(16);
   expect(told).toEqual([{ stirs: 14 }]);
 });
 
-test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head", 15], ["locks", 2]] as const)("nothing that falls in %s switches a light on or off, or every shader would be compiled again", async (look, hall) => {
-  const { ride, seen, roll, go } = await rideOf(look, hall);
+test.each([["merge", FORKS.twins.hall], ["letters", FORKS.doorman.hall], ["kitties", FORKS.cats.hall], ["defi", FORKS.yams.hall], ["head", FORKS.robot.hall], ["locks", FORKS.snooze.hall]] as const)("nothing that falls in %s switches a light on or off, or every shader would be compiled again", async (look, hall) => {
+  const { ride, seen, roll, rollUntil, go } = await rideOf(look, hall);
   const counts = new Set<number>();
   const count = () => {
     let lights = 0;
     ride.scene.traverseVisible((thing) => (lights += Number(thing instanceof THREE.Light)));
     counts.add(lights);
   };
-  while (ride.z > -(hall + 0.1) * HALL_LENGTH) await roll(DT);
+  await rollUntil(() => ride.z <= -(hall + 0.1) * HALL_LENGTH);
   await go();
   await roll(LINE_SECONDS + 7);
   await go();
@@ -168,8 +176,8 @@ test.each([["merge", 22], ["letters", 11], ["kitties", 27], ["defi", 31], ["head
 });
 
 test.each([[[0, 1]], [[1, 0]]])("the odd ones of the merge can be swapped in any order, each of them once: %j", async (order) => {
-  const { ride, seen, roll, grips } = await rideOf("merge", 22);
-  while (ride.z > -22.1 * HALL_LENGTH) await roll(DT);
+  const { ride, seen, roll, rollUntil, grips } = await rideOf("merge", FORKS.twins.hall);
+  await rollUntil(() => ride.z <= -(FORKS.twins.hall + 0.1) * HALL_LENGTH);
   const free: boolean[][] = [];
   for (const i of order) {
     const grip = grips[0]!;
@@ -185,15 +193,15 @@ test.each([[[0, 1]], [[1, 0]]])("the odd ones of the merge can be swapped in any
 });
 
 test("it is offered to whoever looks at where it stands, and never of itself", async () => {
-  const { said, offers, roll } = await rideOf("letters", 11);
+  const { said, offers, roll } = await rideOf("letters", FORKS.doorman.hall);
   await roll(16);
-  expect({ said, offers }).toEqual({ said: [], offers: [{ hall: 11, about: [expect.any(Number), 1.15, expect.any(Number)], lines: [TEMPTED.doorman.offer] }] });
+  expect({ said, offers }).toEqual({ said: [], offers: [{ hall: FORKS.doorman.hall, about: [expect.any(Number), 1.15, expect.any(Number)], lines: [TEMPTED.doorman.offer] }] });
 });
 
 test("whoever has the card already is shown the first half three times as fast, and the rest as it is", async () => {
   const secondsOf = async (owned: CardId[]): Promise<number> => {
-    const { ride, seen, roll, go } = await rideOf("kitties", 27, owned);
-    while (ride.z > -27.1 * HALL_LENGTH) await roll(DT);
+    const { ride, seen, roll, rollUntil, go } = await rideOf("kitties", FORKS.cats.hall, owned);
+    await rollUntil(() => ride.z <= -(FORKS.cats.hall + 0.1) * HALL_LENGTH);
     await go();
     await roll(LINE_SECONDS + 7);
     await go();

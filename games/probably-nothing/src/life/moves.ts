@@ -62,8 +62,6 @@ export interface Pose {
   /** The head by itself: down, and to one side. */
   nod: number;
   tip: number;
-  hatUp: number;
-  hatTilt: number;
   propUp: number;
   propOut: number;
   propTilt: number;
@@ -71,7 +69,7 @@ export interface Pose {
   /** 0 to 1: how much of the head's turn towards the wagon is wanted. */
   attention: number;
 }
-export const atRest = (): Pose => ({ up: 0, tilt: 0, lean: 0, turn: 0, stretch: 0, nod: 0, tip: 0, hatUp: 0, hatTilt: 0, propUp: 0, propOut: 0, propTilt: 0, propTurn: 0, attention: 0 });
+export const atRest = (): Pose => ({ up: 0, tilt: 0, lean: 0, turn: 0, stretch: 0, nod: 0, tip: 0, propUp: 0, propOut: 0, propTilt: 0, propTurn: 0, attention: 0 });
 const REST = atRest();
 
 const wave = (time: number, hertz: number) => Math.sin(time * hertz * Math.PI * 2);
@@ -136,8 +134,6 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
   },
   tip: (time, _, pose) => {
     const up = held(time, 1.1);
-    pose.hatUp = 0.22 * up;
-    pose.hatTilt = -0.35 * up;
     pose.tilt = 0.14 * up;
     pose.attention = 1;
   },

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { HEAD, NECK } from "../life/bodies.ts";
-import { duckBody } from "../life/costumes.ts";
+import { duckBody } from "../life/ducks.ts";
 import type { Grip } from "../play/hands.ts";
 import type { Line } from "../story/script.ts";
 import { DUCK_WORDS } from "../story/duck-words.ts";
@@ -20,7 +20,7 @@ interface DuckHost {
 const WITHIN = 9;
 const SECONDS = 0.55;
 
-/** Whoever touches a duck in a scene hears it squeak, and what it is dressed up as. */
+/** Whoever touches a duck in a scene hears it squeak, and who it is. */
 export class TouchedDucks {
   private readonly host: DuckHost;
   private readonly ducks: { grip: PressGrip; since: number }[] = [];
@@ -44,7 +44,7 @@ export class TouchedDucks {
       ducks[i]!.since = 0;
       // The larger, the lower.
       host.audio.squeak(1.5 / Math.max(0.8, duck.size));
-      const word = DUCK_WORDS[duck.dressedAs];
+      const word = DUCK_WORDS[duck.duck];
       if (this.told.has(word)) return;
       this.told.add(word);
       host.answer(word);

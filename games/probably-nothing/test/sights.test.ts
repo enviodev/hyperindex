@@ -9,6 +9,7 @@ import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { ODD_TAGS } from "../src/story/hidden-gems.ts";
 import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
+import { FlameInTheWall } from "../src/ride/sights/passed-on.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { FoodCoins } from "../src/ride/sights/coin-maker.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
@@ -121,7 +122,7 @@ test("the coin maker makes a coin of whoever presses it, once at a time", async 
   expect(enabled).toEqual([true, false, true]);
 });
 
-/** Three make a story. More are a crowd, and nobody knows what a crowd is for. */
+/** Three make a story. More are a crowd, and nobody knows what a crowd is for: only the row that passes a flame on is as long as it looks. */
 const MOST_PEOPLE = 3;
 test("every scene that is spoken of is there, none of them is a crowd, and there is room between two", async () => {
   const draw = vi.spyOn(People.prototype, "draw");
@@ -136,7 +137,7 @@ test("every scene that is spoken of is there, none of them is a crowd, and there
       ride.z = groupOf(sight).position.z + 5;
       draw.mockClear();
       sight.update(DT);
-      if (draw.mock.calls.length > MOST_PEOPLE) wrong.push(`${look}, number ${i}: ${draw.mock.calls.length} people`);
+      if (draw.mock.calls.length > MOST_PEOPLE && !(sight instanceof FlameInTheWall)) wrong.push(`${look}, number ${i}: ${draw.mock.calls.length} people`);
       sight.dispose();
     }
   }

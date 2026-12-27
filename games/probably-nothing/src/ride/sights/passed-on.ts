@@ -1,10 +1,9 @@
 import * as THREE from "three";
-import { clamp, Random, smoothstep } from "../../engine/math.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import type { Person } from "../rooms/people.ts";
 import { board, glassMaterial, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Glow, glowing, scrapGlows, shine } from "./glow.ts";
-import { longArm } from "./long-arm.ts";
-import { type At, COATS, lay, scene } from "./scene.ts";
+import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
@@ -39,105 +38,88 @@ function flicker({ outer }: Flame, time: number): void {
 }
 
 const GIVES = 5.2;
-/** Snow, and somebody who gives a flame to a hand that belongs to nobody they know. */
+/** Snow, and somebody who gives a flame to somebody they don't know. */
 export const firstFlame = scene({
   still: 2.6,
   looksAt: 1,
   make: async () => {
     const drifts = new Workbench("snow on a quiet path");
     for (const [x, z, radius] of [[-0.75, -0.2, 0.36], [0.55, -0.35, 0.5], [0.1, -0.5, 0.4], [-0.3, 0.55, 0.18], [0.85, 0.3, 0.26]] as const) drifts.add("felt", ball(radius, x, 0.02, z, [1.2, 0.5, 1], 16), "#f8fbff");
-    const cap = new Workbench("snow on somebody").add("felt", ball(0.17, 0, 0.4, 0, [1.15, 0.5, 1.1]), "#f8fbff");
-    const scarf = new Workbench("scarf").add("felt", cutTorus(0.17, 0.055, Math.PI * 2).rotateX(Math.PI / 2), "#e2604e").add("felt", put(board(0.09, 0.26, 0.05, 0.02), 0.09, -0.13, 0.19, { lean: 0.1 }), "#e2604e");
-    const [snow, onHead, wool, arm, flame] = await Promise.all([drifts.glue(), cap.glue(), scarf.glue(), longArm("#4a82bd", "#fff0d8"), flameInAJar()]);
-    return { snow, onHead, wool, arm, jar: flame.jar, outer: flame.outer };
+    const cap = () => new Workbench("snow on somebody").add("felt", ball(0.17, 0, 0.42, 0, [1.15, 0.5, 1.1]), "#f8fbff").glue();
+    const [snow, onOne, onOther, flame] = await Promise.all([drifts.glue(), cap(), cap(), flameInAJar()]);
+    return { snow, onOne, onOther, jar: flame.jar, outer: flame.outer };
   },
-  pose: (stage, { snow, onHead, wool, arm, jar, outer }, time) => {
+  pose: (stage, { snow, onOne, onOther, jar, outer }, time) => {
     const { side } = stage;
     lay(snow, [0, 0, 0]);
     const part = time % GIVES;
-    const comes = smoothstep(0.2, 1, part), over = smoothstep(1.2, 2, part), leaves = smoothstep(3, 4, part), again = smoothstep(GIVES - 0.4, GIVES, part);
-    const giver: Person = { x: -side * 0.5, z: 0.2, size: 1.42, turn: side * 0.85, tilt: 0.07 * over * (1 - leaves), looks: side * 0.15, nods: 0.1 + 0.12 * over * (1 - leaves), color: COATS.turtle, arms: [{ fore: 1.2 + over * 0.25 - leaves * 0.6, out: -0.15 }, { fore: 1.2 + over * 0.25 - leaves * 0.6, out: -0.15 }] };
-    stage.person(giver);
-    stage.pin(onHead, giver, [0, 0.52, 0], { size: 1.05 });
-    stage.pin(wool, giver, [0, 0.53, 0]);
-    const palm = between([side * 1.45, 0.92, 0.2], [side * 0.34, 0.86, 0.36], comes * (1 - leaves));
-    lay(arm, palm, { turn: -side * (Math.PI / 2 - 0.1) });
-    const held: At = [-side * 0.06, 0.8, 0.52];
-    lay(jar, leaves > 0 ? [palm[0], palm[1], palm[2]] : between(held, palm, over, 0.1), {}, 1.15 * (1 - again) * (part < 0.3 ? smoothstep(0, 0.3, part) : 1));
+    const over = smoothstep(1, 1.9, part), warm = smoothstep(2, 2.6, part), again = smoothstep(GIVES - 0.4, GIVES, part);
+    const holds = (does: number) => ({ fore: 1.1 + does * 0.35, out: -0.15 });
+    const giver: Person = { x: -side * 0.52, z: 0.2, size: 1.35, turn: side * 1.15, tilt: 0.08 * over * (1 - warm), nods: 0.12, color: DUCKS.hodler, arms: [holds(over * (1 - warm)), holds(over * (1 - warm))] };
+    const taker: Person = { x: side * 0.56, z: 0.24, size: 1.2, turn: -side * 1.15, nods: 0.05 + warm * 0.2, y: Math.abs(Math.sin(warm * Math.PI)) * 0.05, color: DUCKS.newcomer, arms: [holds(over), holds(over)] };
+    for (const [person, cap] of [[giver, onOne], [taker, onOther]] as const) {
+      stage.person(person);
+      stage.pin(cap, person, [0, 0.52, 0], { size: 1.05 });
+    }
+    lay(jar, between([-side * 0.14, 0.62, 0.4], [side * 0.18, 0.56, 0.42], over, 0.1), {}, 1.15 * (1 - again) * smoothstep(0, 0.3, part));
     flicker({ jar, outer }, time);
   },
   sounds: (audio, before, time) => {
-    if (comesRound(before, time, 2, GIVES)) audio.pop(0.7, 0.3);
+    if (comesRound(before, time, 1.9, GIVES)) audio.pop(0.7, 0.3);
   },
 });
 
 const HALLS = 6;
-/** Metres from one hand to the next, and from the wagon to where the flame is. */
-const HANDS = { apart: 3, count: 25, y: 1.15, x: 1.6, wall: 3.09 };
+/** Metres from one duck to the next, and from the wagon to where they sit. */
+const ROW = { apart: 3, count: 25, y: 0.72, x: 2.12, size: 1.05 };
 const BEFORE = 4.4;
-const SLEEVES = ["#e2604e", "#4a82bd", "#5fa364", "#f2b93c", "#f0909c", "#3f9f9a", "#a58ad0"] as const;
-/** Only hands, out of the wall, one behind another, and the flame goes from each to the next as fast as the wagon does. */
+/** How many of them can be made out behind and ahead of the flame. */
+const SHOWN = { behind: 2, ahead: 7 };
+const IN_A_ROW = [DUCKS.bear, DUCKS.whale, DUCKS.bull, DUCKS.newcomer, DUCKS.crab, DUCKS.shill, DUCKS.hodler, DUCKS.moon, DUCKS.dog] as const;
+/** Ducks on a long shelf, one behind another, and the flame goes from each to the next as fast as the wagon does. */
 export class FlameInTheWall extends Sight {
   protected readonly still = 1;
-  private readonly arms: THREE.InstancedMesh;
   private readonly flame: Flame;
   private readonly side: -1 | 1;
-  private readonly at = new THREE.Matrix4();
-  private readonly tall: readonly number[];
   static async load(host: SightHost, spot: Spot): Promise<Sight> {
-    const [arm, hole, flame] = await Promise.all([longArm("#ffffff", "#ffe2bd"), new Workbench("hole in a wall for an arm").add("felt", put(turned(0.25, 0.25, 0.03, 24, 0.008), 0, 0, 0, { tilt: Math.PI / 2 }), "#584a72").add("gloss", cutTorus(0.25, 0.05, Math.PI * 2), "#fff6e8").glue(), flameInAJar()]);
-    return new FlameInTheWall(host, spot, arm, hole, flame);
+    const [perch, flame] = await Promise.all([new Workbench("perch on a wall").add("wood", put(turned(0.44, 0.4, 0.09, 26, 0.03), 0, -0.05, 0)).add("wood", put(board(0.12, 0.5, 0.14, 0.03), 0, -0.3, 0)).glue(), flameInAJar()]);
+    return new FlameInTheWall(host, spot, perch, flame);
   }
-  private constructor(host: SightHost, spot: Spot, arm: THREE.Group, hole: THREE.Group, flame: Flame) {
+  private constructor(host: SightHost, spot: Spot, perch: THREE.Group, flame: Flame) {
     // What is said about it is said in the middle of it, though it begins much earlier.
     const middle = HALLS / 2;
     super(host, { ...spot, hall: spot.hall + middle, into: (spot.into ?? 0) - middle * 13, x: 0, turn: 0 });
     [this.side, this.flame] = [spot.side, flame];
-    const random = new Random("hands in a wall");
-    this.tall = Array.from({ length: HANDS.count }, () => random.range(-0.16, 0.16));
-    const many = (group: THREE.Group) => {
-      const { geometry, material } = group.children[0] as THREE.Mesh;
-      const mesh = new THREE.InstancedMesh(geometry, material, HANDS.count);
-      mesh.frustumCulled = false;
-      mesh.name = group.name;
-      return mesh;
-    };
-    this.arms = many(arm);
-    // The sleeves take the colour of each arm, and the hands keep theirs.
-    const own = this.arms.geometry.getAttribute("aOwn");
-    for (let i = 0; i < own.count; i++) if (own.getX(i) === 1 && own.getY(i) === 1 && own.getZ(i) === 1) own.setW(i, 1);
-    const holes = many(hole);
-    for (let i = 0; i < HANDS.count; i++) {
-      this.arms.setColorAt(i, new THREE.Color(SLEEVES[(i * 3) % SLEEVES.length]));
-      holes.setMatrixAt(i, this.at.makeRotationY(-this.side * (Math.PI / 2)).setPosition(this.side * HANDS.wall, HANDS.y + this.tall[i]! - 0.04, -i * HANDS.apart));
-    }
-    this.show(this.arms, holes, flame.jar);
+    const { geometry, material } = perch.children[0] as THREE.Mesh;
+    const perches = new THREE.InstancedMesh(geometry, material, ROW.count);
+    perches.frustumCulled = false;
+    perches.name = perch.name;
+    const at = new THREE.Matrix4();
+    for (let i = 0; i < ROW.count; i++) perches.setMatrixAt(i, at.makeTranslation(this.side * ROW.x, ROW.y, -i * ROW.apart));
+    this.show(perches, flame.jar);
   }
   protected override get length(): number {
-    return (HANDS.count - 1) * HANDS.apart;
+    return (ROW.count - 1) * ROW.apart;
   }
   protected pose(time: number): void {
-    const { side, tall, flame, host } = this;
+    const { side, flame, host, group } = this;
     const { reducedMotion } = host.services.gfx;
-    // Whoever wants no motion sees it in one hand, until it is behind them.
-    const along = reducedMotion ? 1 : clamp((BEFORE - this.ahead) / HANDS.apart, 0, HANDS.count - 1);
-    const from = Math.min(Math.floor(along), HANDS.count - 2);
+    // Whoever wants no motion sees it with one of them, until it is behind them.
+    const along = reducedMotion ? 1 : clamp((BEFORE - this.ahead) / ROW.apart, 0, ROW.count - 1);
+    const from = Math.min(Math.floor(along), ROW.count - 2);
     const goes = smoothstep(0.45, 0.95, along - from);
-    const palmOf = (i: number): At => {
-      const near = 1 - smoothstep(0.7, 2.4, Math.abs(i - along));
-      return [side * (HANDS.x + (1 - near) * 0.75 + Math.sin(time * 1.7 + i * 2) * 0.03), HANDS.y + tall[i]!, -i * HANDS.apart];
-    };
-    for (let i = 0; i < HANDS.count; i++) {
-      const [x, y, z] = palmOf(i);
-      // The two that pass it on lean towards each other.
-      const leans = i === from ? goes : i === from + 1 ? goes - 1 : 0;
-      this.arms.setMatrixAt(i, this.at.makeRotationY(-side * (Math.PI / 2 + leans * 0.35)).setPosition(x, y, z - leans * 0.35));
+    for (let i = Math.max(0, from - SHOWN.behind); i < Math.min(ROW.count, from + SHOWN.ahead); i++) {
+      // The two that pass it on turn to each other, and whoever has it holds it up.
+      const has = i === from ? 1 - goes : i === from + 1 ? goes : 0;
+      const turns = i === from ? goes : i === from + 1 ? 1 - goes : 0;
+      const looks = i <= from ? -1 : 1;
+      const holds = { fore: 0.5 + Math.max(has, turns) * 1, out: -0.1 };
+      host.people.draw({ x: side * ROW.x, y: ROW.y + (reducedMotion ? 0 : Math.max(0, Math.sin(time * 2.2 - i)) ** 8 * 0.04), z: group.position.z - i * ROW.apart, size: ROW.size, turn: -side * (Math.PI / 2 + looks * turns * -0.7), looks: side * looks * -0.35 * (1 - has), arms: [holds, holds], color: IN_A_ROW[i % IN_A_ROW.length]! });
     }
-    this.arms.instanceMatrix.needsUpdate = true;
-    const [a, b] = [palmOf(from), palmOf(from + 1)];
-    lay(flame.jar, between([a[0], a[1], a[2] - goes * 0.35], [b[0], b[1], b[2] + (1 - goes) * 0.35], goes, 0.42), { turn: along * 2 }, 1.15);
+    const near = (i: number, towards: number): At => [side * (ROW.x - 0.42), ROW.y + 0.36, -i * ROW.apart + towards];
+    lay(flame.jar, between(near(from, -goes * 0.35), near(from + 1, (1 - goes) * 0.35), goes, 0.5), { turn: along * 2 }, 1.1);
     flicker(flame, time);
-    this.point.copy(flame.jar.position).add(this.group.position).setY(HANDS.y + 0.2);
+    this.point.copy(flame.jar.position).add(group.position).setY(ROW.y + 0.55);
   }
   override dispose(): void {
     super.dispose();
@@ -179,9 +161,9 @@ export const soupAtLast = scene({
     flicker({ jar, outer }, time);
     const part = time % LADLES;
     const lifts = smoothstep(0.5, 1.1, part) * (1 - smoothstep(2.6, 3.2, part)), over = smoothstep(1.1, 1.8, part) * (1 - smoothstep(2.4, 3, part));
-    const cook: Person = { x: side * 0.76, z: 0.08, size: 1.4, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: COATS.egg, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
+    const cook: Person = { x: side * 0.76, z: 0.08, size: 1.4, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: DUCKS.newcomer, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
     const eats = Math.sin(clamp((part - 2.6) / 1, 0, 1) * Math.PI);
-    const guest: Person = { x: -side * 0.38, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: COATS.dog, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
+    const guest: Person = { x: -side * 0.38, z: 0.42, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: DUCKS.dog, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
     for (const person of [cook, guest]) stage.person(person);
     stage.pin(plate, guest, [0, 0.42 + eats * 0.1, 0.3], { tilt: -eats * 0.35 });
     lay(ladle, between([potX + side * Math.sin(time * 3) * 0.08 * (1 - lifts), 0.74 + lifts * 0.22, 0.26], [-side * 0.24, 0.74, 0.5], over, 0.08), { lean: -side * 0.45 });

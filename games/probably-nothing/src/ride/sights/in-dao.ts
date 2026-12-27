@@ -4,7 +4,6 @@ import type { SightList } from "./list.ts";
 import { leftAsItWas, ONE_NOTEBOOK, oneNotebook, rubbedOut, TWO_NOTEBOOKS } from "./two-notebooks.ts";
 
 export const dao: SightList = {
-  wears: ["rescuer"],
   sights: [
     { hall: 2, side: 1, x: 2.22, turn: 0.2, seenFrom: 5.8, load: everybodysJar },
     { hall: 6, side: 1, x: 1.94, seenFrom: 6.2, load: holeInTheJar },

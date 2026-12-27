@@ -3,7 +3,7 @@ import { smoothstep } from "../../engine/math.ts";
 import { board, cutOut, PAINT, put, roundedShape, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH } from "./counter.ts";
 import type { Person } from "../rooms/people.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { cutTorus, sittingCat } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -16,7 +16,7 @@ function briefcase(): Promise<THREE.Group> {
 }
 const watch = (): Promise<THREE.Group> => new Workbench("watch").add("gloss", put(turned(0.075, 0.075, 0.03, 20, 0.008), 0, 0, 0, { tilt: Math.PI / 2 }), "#ffffff").add("gloss", cutTorus(0.075, 0.018, Math.PI * 2), "#ffc83d").add("gloss", put(board(0.012, 0.05, 0.01, 0.003), 0, 0.02, 0.02), "#4a3a6a").add("gloss", put(board(0.04, 0.012, 0.01, 0.003), 0.015, 0, 0.02), "#4a3a6a").glue();
 /** A coat of a colour that no cat has. */
-const SERIOUS = { size: 1.42, color: COATS.penguin };
+const SERIOUS = { size: 1.42, color: DUCKS.coldStorage };
 
 const LOOKS_AT = { every: 3.6, up: 0.5, down: 2.4 };
 /** Whoever sells stamps serves a cat. Then comes a cat, then somebody who has to send some money, and then a cat. */
@@ -71,7 +71,7 @@ export const secondWindow = scene({
     lay(body, [0.5, HATCH.hole.bottom + 0.01, 0.02], { turn: -0.5 }, CAT * 0.92);
     lay(head, [0.5, HATCH.hole.bottom + (0.29 + breath * 0.012) * CAT * 0.92, 0.02], { turn: -0.55, lean: 0.16 + strokes * 0.05, tilt: 0.12 }, CAT * 0.92);
     const sender: Person = { ...SERIOUS, x: -0.15, z: 0.35, turn: 1.1, looks: -0.25, nods: -0.08, arms: [{ out: 0.05, fore: 1.95 + strokes * 0.14 }, { out: 0.1, fore: 0 }] };
-    stage.person(sender, "catLover");
+    stage.person(sender);
     lay(bag, [-0.5, 0.42, 0.75], { turn: 0.5 }, 1.3);
   },
 });
@@ -103,6 +103,6 @@ export const twoCats = scene({
       lay(head, [x + way * 0.02 * tilt, 0.6 + 0.31 * 1.25, 0.3], { turn, lean: -way * (0.1 + 0.1 * tilt) }, 1.25);
     }
     const glad = Math.abs(Math.sin(time * 2)) * 0.03;
-    stage.person({ x: -0.52, y: glad, z: 0, size: 1.4, turn: 0.75, tilt: 0.1, nods: 0.15, lean: -tilt * 0.04, arms: [{ out: 0.25, fore: 1.2 }, { out: 0.25, fore: 1.2 }], color: COATS.whale }, "catLover");
+    stage.person({ x: -0.52, y: glad, z: 0, size: 1.4, turn: 0.75, tilt: 0.1, nods: 0.15, lean: -tilt * 0.04, arms: [{ out: 0.25, fore: 1.2 }, { out: 0.25, fore: 1.2 }], color: DUCKS.whale });
   },
 });

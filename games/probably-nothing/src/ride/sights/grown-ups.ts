@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, smallRobot } from "./shapes.ts";
 import { comesRound, Sight, type SightHost, type Spot, sway } from "./sight.ts";
 
@@ -26,7 +26,7 @@ export const nicerBox = scene({
     // It lets itself be looked at from both sides.
     lay(prized, [0, 1.27, 0.02], { tilt: -0.1, turn: Math.sin(time * 1.1) * 0.45 });
     const bows = sway(time, 3.4) ** 2;
-    stage.person({ x: -side * 0.63, z: 0.42, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: COATS.penguin }, "officeWorker", side > 0 ? -1 : 1);
+    stage.person({ x: -side * 0.63, z: 0.42, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: DUCKS.coldStorage });
   },
 });
 function jewelBox(): Promise<THREE.Group> {

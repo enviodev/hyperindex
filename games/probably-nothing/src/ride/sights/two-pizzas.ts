@@ -4,42 +4,46 @@ import { FONTS } from "../../engine/text.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
-import { longArm } from "./long-arm.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { counter, HATCH } from "./counter.ts";
+import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound } from "./sight.ts";
 
-/** Seconds: the pizzas come in, the coins go out, and somebody is glad. */
+/** Seconds: the pizzas come out of the hatch, the coins go in, and somebody is glad. */
 const EVERY = 7;
-const COMES = { from: 0.3, to: 1.5 };
-const PAYS = { from: 1.9, to: 3.3 };
+const COMES = { from: 0.4, to: 1.7 };
+const PAYS = { from: 2.2, to: 3.4 };
 const TOP = 0.56;
+const SHELF = HATCH.hole.bottom + 0.01;
 
 /** How much larger than usual the boxes are: on a phone the word on them is read from the hall before. */
-const BOXES = 1.36;
-/** Somebody has laid the table. An arm brings two pizzas, and takes ten thousand coins with it. */
+const BOXES = 1.3;
+const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
+/** A shop that bakes, and a table before it. The cook pushes two pizzas over, and gets ten thousand coins for them. */
 export const twoPizzas = scene({
   still: 4.4,
+  looksAt: 1.1,
   make: async () => {
-    const [table, pizzas, coins, front, arm] = await Promise.all([laidTable(), pizzaBoxes(), heapOfCoins(), coin("bitcoin", 0.19), longArm("#5fa364", "#ffe2bd")]);
+    const [shop, table, pizzas, coins, front] = await Promise.all([counter({ wall: "#ffd9a8", trim: "#e2604e", sign: "PIZZA" }), laidTable(), pizzaBoxes(), heapOfCoins(), coin("bitcoin", 0.19)]);
     coins.add(front);
     front.position.set(-0.1, 0.2, 0.3);
     front.rotation.x = -0.25;
-    return { table, pizzas, coins, arm };
+    return { shop, table, pizzas, coins };
   },
-  pose(stage, { table, pizzas, coins, arm }, time) {
+  pose(stage, { shop, table, pizzas, coins }, time) {
     const part = time % EVERY;
     const comes = smoothstep(COMES.from, COMES.to, part);
     const pays = smoothstep(PAYS.from, PAYS.to, part);
-    const again = smoothstep(EVERY - 0.35, EVERY - 0.1, part);
-    lay(table, [-0.05, 0, 0.1]);
-    lay(pizzas, [0.32 + (1 - comes) * 1.5, TOP, -0.02], { turn: -0.12 }, (1 - again) * BOXES);
-    lay(coins, [-0.42 + pays * 2.1, TOP, 0.18 + Math.sin(pays * Math.PI) * 0.14], { turn: pays * 0.4 }, pays >= 1 ? 0 : springs(clamp((part + 0.25) / 0.5, 0, 1)));
-    // It leaves with the coins before it.
-    const reach = pays > 0 ? 0.62 + pays * 1.6 : 0.62 + (1 - comes) * 1.5;
-    lay(arm, [reach - pays * 0.3, TOP + 0.13 - pays * 0.02, pays > 0 ? 0.3 : 0.05], { turn: -Math.PI / 2 });
+    const again = smoothstep(EVERY - 0.5, EVERY - 0.1, part);
+    lay(shop, [0.1, 0, -0.95]);
+    lay(table, [0.2, 0, 0.32], {}, 0.86);
+    const onTable = TOP * 0.86;
+    lay(pizzas, between([0.12, SHELF, -0.72], [0.42, onTable, 0.24], comes, 0.12), { turn: -0.12 }, (0.62 + comes * 0.38) * BOXES * (1 - again) * smoothstep(0, 0.35, part));
+    lay(coins, between([-0.12, onTable, 0.44], [0.1, SHELF, -0.66], pays, 0.35), { turn: pays * 0.4 }, (1 - again) * springs(clamp((part + 0.25) / 0.5, 0, 1)) * (1 - pays * 0.3));
+    const pushes = Math.sin(clamp((part - 0.1) / (COMES.to - 0.3), 0, 1) * Math.PI);
+    stage.person({ x: 0.1, y: 0.66, z: -0.86, size: 1, tilt: pushes * 0.14, nods: 0.1 + pays * 0.2 * (1 - again), arms: [{ fore: 0.7 + pushes * 0.7, out: 0.1 }, { fore: 0.7 + pushes * 0.7, out: 0.1 }], color: DUCKS.crab });
     const glad = pays * (1 - again) * Math.abs(Math.sin((part - PAYS.to) * 5));
-    const eater: Person = { x: -0.3, z: -0.5, y: 0.02 + glad * 0.09, size: 1.42, turn: 0.1, looks: 0.55 * (1 - pays), nods: 0.16, arms: [{ out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.5 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: COATS.whale };
+    const eater: Person = { x: -0.68, z: 0.36, y: 0.02 + glad * 0.09, size: 1.3, turn: 0.75, looks: 0.5 * (1 - pays), nods: 0.16, arms: [{ out: 0.4 + pays * (1.3 + glad * 0.5), fore: 0.6 }, { out: 0.4 + pays * (1.3 + glad * 0.5), fore: 0.6 }], color: DUCKS.dog };
     stage.person(eater);
   },
   sounds(audio, before, time) {

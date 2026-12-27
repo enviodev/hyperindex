@@ -64,7 +64,7 @@ export const friesEggs = scene({
     lay(frying, [x + shakes, top, 0], { turn: 0.35, tilt: 0.12, lean: -hop * 0.06 }, 1.2);
     lay(breakfast, [x + shakes, top + 0.125 + hop * EGG.high, 0.01], { turn: -0.35, tilt: 0.12 + hop * 0.5 }, 1.25);
     const cook: Person = { x: -0.6, z: 0.2, size: 1.35, turn: 0.75, nods: -0.2 - hop * 0.08, arms: [{ out: 0.1, fore: 0.3 }, { out: 0.3, fore: 2.1 + hop * 0.12 }], color: COAT };
-    stage.person(cook, "miner");
+    stage.person(cook);
     const age = (time % EVERY) - OUT;
     const flies = clamp(age / 0.4, 0, 1);
     const stands = springs(clamp((age - 0.4) / 0.5, 0, 1));

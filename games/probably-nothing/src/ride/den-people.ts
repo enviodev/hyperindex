@@ -1,18 +1,16 @@
 import * as THREE from "three";
 import { approach, smoothstep } from "../engine/math.ts";
 import { type Looks, posed, Troupe } from "../life/bodies.ts";
-import { type HatId, KINDS } from "../life/kinds.ts";
+import { KINDS } from "../life/kinds.ts";
 import { type Point, Toy } from "../life/moves.ts";
 import { line } from "../world/line.ts";
 import { ANSWERS } from "./good-ending/asked-and-answered.ts";
 import type { Ride } from "./ride.ts";
-import { otherColor } from "./visitors.ts";
 
 interface Friend {
   /** Metres from the middle of the line, above the floor, and into the den. */
   at: readonly [x: number, y: number, z: number];
   color: string;
-  hat?: HatId;
 }
 /** On a cushion they sink in a little. */
 const ON_CUSHION = 0.5;
@@ -20,9 +18,9 @@ const ON_CUSHION = 0.5;
 export const FRIENDS: readonly Friend[] = [
   { at: [-4, 0, -17.9], color: "#d2452f" },
   { at: [5.3, 0, -18.3], color: "#e79aa2" },
-  { at: [-5.5, ON_CUSHION, -20.5], color: "#57995a", hat: "cap" },
+  { at: [-5.5, ON_CUSHION, -20.5], color: "#57995a" },
   { at: [4.5, 0, -21.2], color: "#3b5a94" },
-  { at: [-4.65, ON_CUSHION, -14.6], color: "#efb52f", hat: "hardHat" },
+  { at: [-4.65, ON_CUSHION, -14.6], color: "#efb52f" },
   { at: [4.65, ON_CUSHION, -14.6], color: "#2f8a8c" },
 ];
 
@@ -64,16 +62,16 @@ export class DenPeople {
   private answered = -1;
 
   static load(): Promise<Troupe> {
-    return Troupe.load(["body", "head", "cap", "hardHat", "contact", "lamp", "flame"], false);
+    return Troupe.load(["body", "head", "contact", "lamp", "flame"], false);
   }
   constructor(troupe: Troupe, { mouth, isPlain, isStill }: { mouth: number; isPlain: boolean; isStill: boolean }) {
     [this.troupe, this.isStill] = [troupe, isStill];
     if (isPlain) troupe.group.traverse((mesh) => (mesh.castShadow = false));
     this.group.add(troupe.group);
-    this.sitters = FRIENDS.map(({ at: [x, y, z], color, hat = null }, i) => {
+    this.sitters = FRIENDS.map(({ at: [x, y, z], color }, i) => {
       const toy = new Toy({ data: { ...KINDS.queuer, colors: [color] }, side: x < 0 ? -1 : 1, z: mouth + z, lane: Math.abs(x), behindDoor: 0, head: i * 1.7, perch: y, prop: null });
       toy.orders = { goal: null, pace: "stroll", as: "stand", look: null };
-      return { toy, looks: { color: new THREE.Color(color), hat, hatColor: new THREE.Color(otherColor(i)), propColor: new THREE.Color("#fff"), size: 1 + ((i * 3) % 5) * 0.03 }, lit: 0, showing: Infinity, lamp: 0, up: 0, isLit: false };
+      return { toy, looks: { color: new THREE.Color(color), propColor: new THREE.Color("#fff"), size: 1 + ((i * 3) % 5) * 0.03 }, lit: 0, showing: Infinity, lamp: 0, up: 0, isLit: false };
     });
   }
 

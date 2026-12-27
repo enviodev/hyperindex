@@ -1,16 +1,15 @@
 import * as THREE from "three";
 import { clamp } from "../../engine/math.ts";
 import { posed } from "../../life/bodies.ts";
-import { COATS as COAT_COLORS, type CostumeId } from "../../life/costumes.ts";
+import { DUCK_COLORS, type DuckId } from "../../life/ducks.ts";
 import { scrapGlows } from "./glow.ts";
 import type { Person } from "../rooms/people.ts";
-import { type Outfit, OUTFITS } from "./outfits.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
 
 /** For a metre: where an arm hangs from, and how long it is. */
 const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
 const ARM = 0.25;
-/** From the middle of a doll a metre tall to its sides, and to the tail of whoever is dressed up as something that has a longer one. */
+/** From the middle of a duck a metre tall to its sides, and to its tail. */
 const ROUND = { across: 0.36, along: 0.5 };
 /** Metres from the line to where the wagon no longer brushes against anybody, and to the wall. */
 const ROOM = { from: 0.78, to: 3.05 };
@@ -24,8 +23,8 @@ export function fits(x: number, size: number, turn: number): number {
 type Pose = NonNullable<Parameters<typeof posed>[4]>;
 export type At = readonly [x: number, y: number, z: number];
 
-/** Those who come back in more than one scene keep their coat. */
-export const COATS = Object.fromEntries(Object.entries(COAT_COLORS).map(([id, color]) => [id, new THREE.Color(color)])) as Record<CostumeId, THREE.Color>;
+/** Those who come back in more than one scene keep their colour. */
+export const DUCKS = Object.fromEntries(Object.entries(DUCK_COLORS).map(([id, color]) => [id, new THREE.Color(color)])) as Record<DuckId, THREE.Color>;
 
 /** Where an arm ends, and how it lies there, for a doll a metre tall. */
 function armOf({ arms }: Person, hand: 0 | 1): THREE.Matrix4 {
@@ -46,23 +45,12 @@ export class Stage {
   constructor(host: SightHost, side: -1 | 1, group: THREE.Group) {
     [this.host, this.side, this.group] = [host, side, group];
   }
-  /** `outfit` needs to be in the list of the ride, or there is nothing to put on. `seen` is the side of the doll that whoever comes by sees. */
-  person(asked: Person, outfit?: Outfit, seen: -1 | 1 = 1): void {
+  person(asked: Person): void {
     const { group, at, host } = this;
     const person = this.fitted(asked);
     const { x: large } = group.scale;
     at.set(person.x, 0, person.z).multiplyScalar(large).applyEuler(group.rotation).add(group.position);
-    const head = host.people.draw({ ...person, x: at.x, y: (person.y ?? 0) * large, z: at.z, size: person.size * large, turn: (person.turn ?? 0) + group.rotation.y });
-    if (!outfit) return;
-    group.updateMatrix();
-    const body = new THREE.Matrix4().multiplyMatrices(group.matrix, this.rootOf(asked));
-    for (const { id, on, at: [x, y, z] = [0, 0, 0], pose = {}, isLikeCoat } of OUTFITS[outfit]) {
-      const wear = (on: THREE.Matrix4, [dx, dy, dz]: At = [0, 0, 0]) => host.people.wear(id, posed(new THREE.Matrix4(), x * seen + dx, y + dy, z + dz, { ...pose, turn: (pose.turn ?? 0) * seen }).premultiply(on), isLikeCoat && person.color);
-      if (on === "head") wear(head);
-      else if (on === "body") wear(body);
-      else if (on === "hand") wear(body, handOf(person, seen < 0 ? 0 : 1));
-      else for (const hand of [0, 1] as const) wear(armOf(person, hand).premultiply(body));
-    }
+    host.people.draw({ ...person, x: at.x, y: (person.y ?? 0) * large, z: at.z, size: person.size * large, turn: (person.turn ?? 0) + group.rotation.y });
   }
   /** Something that goes where a person goes. `at` is for one who is a metre tall. */
   pin(object: THREE.Object3D, person: Person, at: At, pose: Pose = {}): void {

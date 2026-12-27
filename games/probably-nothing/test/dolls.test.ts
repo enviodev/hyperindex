@@ -1,14 +1,13 @@
 // Who has what on in the scenes beside the line: one thing that says a trade, for one doll at a time, on the same body for everybody.
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { type BodyId, Troupe } from "../src/life/bodies.ts";
+import { Crowd } from "../src/world/assets.ts";
+import type { DuckId } from "../src/life/ducks.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { TouchedDucks } from "../src/ride/touched-ducks.ts";
 import { DUCK_WORDS } from "../src/story/duck-words.ts";
-import { WORN } from "../src/life/worn.ts";
-import { People } from "../src/ride/rooms/people.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
-import { COATS } from "../src/ride/sights/scene.ts";
+import { DUCKS } from "../src/ride/sights/scene.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import { paperOnly } from "./paper-only.ts";
@@ -27,90 +26,37 @@ async function along(look: RideId) {
   return { people, ride, sights: sights.map((sight) => ({ sight, group: (sight as unknown as { group: THREE.Group }).group })) };
 }
 
-/** The scenes in the order of their halls, and in each the dolls, by what is on them. A dash is somebody with nothing but a coat. */
-const WHO_WEARS_WHAT: Record<RideId, string> = {
-  genesis: "3 -, 5 minersHelmet, 7, 27",
-  dao: "3 - -, 8, 14 whiteHat, 21, 23 -, 23, 34 whiteHat -",
-  kitties: "2 catCap, 15 -, 38 catCap",
-  defi: "3 strawHat, 20, 35 nightcap nightcap, 40 -, 42",
-  jpegs: "2 -, 4 -, 6 - -, 9 - - -, 30 diamondMitten, 36",
-  // The quiet ones: ordinary people with ordinary things.
-  peg: "4 -, 13 gown, 30 -, 38 gown -",
-  halt: "1 -, 4 - -, 23, 41 - -",
-  weekend: "4 - -, 8, 34 - -, 41 - -",
-  morning: "2 -, 6, 9 - -",
-  merge: "4 minersHelmet, 16 - guardsHelmet, 27 - hood -, 36, 40 hood - -",
-  // In the second somebody holds binoculars, which are as large as a head.
-  letters: "3 magnifier, 19 -, 36",
-  head: "3 dogCap, 14 - -, 25 pencil, 29 pencil, 34",
-  locks: "6 - - hood, 10 -, 14 whiteHat -, 26 - -",
-};
-/** Half of a pair, that is told by the other half. */
-const NOT_BY_ITSELF: ReadonlySet<BodyId> = new Set(["hoodCords"]);
-
-test("a doll in a scene has at most one thing that says a trade, one doll in each and nobody in a quiet ride", async () => {
-  const dolls: Set<BodyId>[] = [];
-  const missing = new Set<BodyId>();
-  const add = Troupe.prototype.add;
-  vi.spyOn(Troupe.prototype, "add").mockImplementation(function (this: Troupe, id, matrix, color) {
-    if (!this.group.children.length || !(this as unknown as { crowds: Map<BodyId, unknown> }).crowds.has(id)) missing.add(id);
-    add.call(this, id, matrix, color);
-  });
-  const draw = People.prototype.draw;
-  vi.spyOn(People.prototype, "draw").mockImplementation(function (this: People, person) {
-    dolls.push(new Set());
-    return draw.call(this, person);
-  });
-  const wear = People.prototype.wear;
-  vi.spyOn(People.prototype, "wear").mockImplementation(function (this: People, id, matrix, color) {
-    if (!NOT_BY_ITSELF.has(id)) dolls.at(-1)!.add(id);
-    wear.call(this, id, matrix, color);
-  });
-  const worn: Record<string, string> = {};
-  for (const look of RIDES.filter((ride) => sightHalls(ride).length > 0)) {
-    const { ride, sights } = await along(look);
-    const scenes = sights.map(({ sight, group }) => {
-      ride.z = group.position.z + 5.5;
-      dolls.length = 0;
-      sight.update(1 / 30);
-      return [sight.hall, ...dolls.map((things) => [...things].join("+") || "-")].join(" ");
-    });
-    worn[look] = scenes.join(", ");
-  }
-  expect({ worn, missing: [...missing] }).toEqual({ worn: WHO_WEARS_WHAT, missing: [] });
-});
-
-test("a duck is dressed as what its coat says, a hat goes on instead of the hood, and nobody is dressed up where it is serious", async () => {
+test("every duck takes the colour that its paint comes nearest to, from its bill to its tail, and where it is serious all of them are yellow", async () => {
   const drawn = async (look: RideId) => {
     const people = await loadPeople(look, "low");
     const seen = new Set<string>();
-    const add = Troupe.prototype.add;
-    const spy = vi.spyOn(Troupe.prototype, "add").mockImplementation(function (this: Troupe, id, matrix, color) {
-      if (/^(costume|outfit|head|scarf)/.test(id)) seen.add(id);
-      add.call(this, id, matrix, color);
+    const add = Crowd.prototype.add;
+    const spy = vi.spyOn(Crowd.prototype, "add").mockImplementation(function (this: Crowd, matrix, color) {
+      if (color) seen.add(color.getHexString());
+      add.call(this, matrix, color);
     });
     people.begin();
-    people.draw({ x: 0, z: 0, size: 1, color: COATS.whale });
-    const head = people.draw({ x: 0, z: 0, size: 1, color: COATS.bear });
-    people.wear("minersHelmet", head);
+    people.draw({ x: 0, z: 0, size: 1, color: DUCKS.whale });
+    people.draw({ x: 0, z: 0, size: 1, color: new THREE.Color("#d2452f") });
     people.end();
     spy.mockRestore();
-    return { seen: [...seen].toSorted(), are: people.drawn.map(({ dressedAs }) => dressedAs) };
+    return { seen: [...seen].toSorted(), are: people.drawn.map(({ duck }) => duck) };
   };
+  const paint = (id: DuckId) => DUCKS[id].getHexString();
   expect([await drawn("genesis"), await drawn("peg")]).toEqual([
-    { seen: ["costume:whale", "head:bear", "head:whale", "outfit:bear", "outfit:whale"], are: ["whale", "bear"] },
-    { seen: ["head:plain", "scarf"], are: ["plain", "plain"] },
+    { seen: [paint("bear"), paint("whale")].toSorted(), are: ["whale", "bear"] },
+    { seen: [paint("newcomer")], are: ["plain", "plain"] },
   ]);
 });
 
-test("whoever touches a duck hears it squeak and once what it is dressed up as, and it is pressed flat for a moment", async () => {
+test("whoever touches a duck hears it squeak and once who it is, and it is pressed flat for a moment", async () => {
   const people = await loadPeople("genesis", "low");
   const [grips, heard]: [Grip[], unknown[]] = [[], []];
   const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (line) => heard.push(line), hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
   const draw = () => {
     people.begin();
-    people.draw({ x: 0, z: 0, size: 1, color: COATS.turtle });
-    people.draw({ x: 0, z: -20, size: 1, color: COATS.egg });
+    people.draw({ x: 0, z: 0, size: 1, color: DUCKS.hodler });
+    people.draw({ x: 0, z: -20, size: 1, color: DUCKS.newcomer });
     people.end();
     ducks.update(0.1);
   };
@@ -120,7 +66,7 @@ test("whoever touches a duck hears it squeak and once what it is dressed up as, 
   draw();
   const isFlat = people.squash.map((squash) => squash < 0);
   near!.onPress();
-  expect({ heard, canBeTouched: [near!.enabled, far!.enabled], isFlat }).toEqual({ heard: ["squeak", DUCK_WORDS.turtle, "squeak"], canBeTouched: [true, false], isFlat: [true, false] });
+  expect({ heard, canBeTouched: [near!.enabled, far!.enabled], isFlat }).toEqual({ heard: ["squeak", DUCK_WORDS.hodler, "squeak"], canBeTouched: [true, false], isFlat: [true, false] });
 });
 
 /** What of the wagon is in the picture, in pixels, as it was photographed: the whistle's post, the duck, the screen, the robot and the torch. The ends of its floor are below them. */
@@ -132,8 +78,6 @@ const SIZES = [
 ] as const satisfies readonly { name: string; width: number; height: number; fov: number; wagon: (side: number) => readonly Box[] }[];
 const STOPS_BEFORE = 5.5;
 const MOST_COVERED = 1 / 3;
-/** For the one thing that says a trade. */
-const MOST_OF_A_THING_COVERED = 1 / 4;
 const STEP = 8;
 
 /** The boxes in the picture of everything in a scene, each piece by itself. */
@@ -172,7 +116,7 @@ function coveredBy(wagon: readonly Box[], boxes: readonly Box[], width: number, 
   return hidden / Math.max(1, all);
 }
 
-test("the wagon is before less than a third of each scene, and hardly before what says a trade, lying down and upright", async () => {
+test("the wagon is before less than a third of each scene, lying down and upright", async () => {
   const covered: string[] = [];
   let scenes = 0;
   for (const look of RIDES.filter((ride) => sightHalls(ride).length > 0)) {
@@ -195,10 +139,6 @@ test("the wagon is before less than a third of each scene, and hardly before wha
         camera.updateMatrixWorld();
         const share = coveredBy(wagon(side), boxesOf([group, people.group], camera, width, height), width, height);
         if (share > MOST_COVERED) covered.push(`${look} ${sight.hall} at ${name}: ${Math.round(share * 100)} in a hundred`);
-        for (const id of Object.keys(WORN) as BodyId[]) {
-          const shape = (people as unknown as { troupe: { crowds: Map<BodyId, { group: THREE.Group }> } }).troupe.crowds.get(id);
-          if (shape && !NOT_BY_ITSELF.has(id) && coveredBy(wagon(side), boxesOf([shape.group], camera, width, height), width, height) > MOST_OF_A_THING_COVERED) covered.push(`${id} in ${look} ${sight.hall} at ${name}`);
-        }
       }
     }
   }

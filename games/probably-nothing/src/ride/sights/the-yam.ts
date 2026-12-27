@@ -4,8 +4,7 @@ import { FONTS } from "../../engine/text.ts";
 import { board, cord, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { longArm } from "./long-arm.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -32,32 +31,33 @@ export function pot(): Promise<THREE.Group> {
   return bench.add("matt", put(turned(0.41, 0.41, 0.04, 28, 0.02), 0, 0.51, 0), "#7a4a3a").glue();
 }
 
-const PLANTS = { every: 5, down: 1.3, gone: 3.3 };
-/** Somebody plants it. It is as long as a hand. */
+const PLANTS = { every: 5, down: 1.4, gone: 3.6 };
+/** Somebody plants it. It is as long as a wing. */
 export const yamIsPlanted = scene({
   still: 1.2,
   looksAt: 0.75,
   make: async () => {
-    const [earth, seed, arm] = await Promise.all([pot(), yam(), longArm("#8fc7ec", "#ffe2bd")]);
-    return { earth, seed, arm };
+    const [earth, seed] = await Promise.all([pot(), yam()]);
+    return { earth, seed };
   },
-  pose(_stage, { earth, seed, arm }, time) {
+  pose(stage, { earth, seed }, time) {
+    const { side } = stage;
     const part = time % PLANTS.every;
-    const down = smoothstep(0.3, PLANTS.down, part);
-    const away = smoothstep(PLANTS.gone, PLANTS.gone + 0.8, part) * (1 - smoothstep(PLANTS.every - 0.3, PLANTS.every, part));
-    lay(earth, [-0.1, 0, 0.1], {}, 1.35);
-    const pushes = smoothstep(PLANTS.down, PLANTS.down + 0.25, part) * (1 - smoothstep(PLANTS.gone - 0.2, PLANTS.gone, part));
-    const y = 1.35 - down * 0.4 - pushes * 0.1;
-    lay(seed, [-0.1, y - 0.12, 0.12], { lean: 0.35 + Math.sin(part * 9) * 0.03 * away }, 0.72 * (1 - smoothstep(PLANTS.every - 0.4, PLANTS.every - 0.1, part)));
-    // Out of the wall, and back into it.
-    lay(arm, [-0.26 - away * 0.75, y + 0.2 + away * 0.2, 0.12], { turn: Math.PI / 2, lean: Math.PI, tilt: 0.3 });
+    const down = smoothstep(0.4, PLANTS.down, part);
+    const again = smoothstep(PLANTS.gone, PLANTS.gone + 0.6, part);
+    lay(earth, [-side * 0.42, 0, 0.3], {}, 1.05);
+    const pats = part > PLANTS.down && part < PLANTS.gone ? Math.abs(Math.sin((part - PLANTS.down) * 4.3)) : 0;
+    const maker: Person = { x: side * 0.3, z: 0, size: 1.4, turn: -side * 0.7, tilt: down * (1 - again) * 0.16, nods: 0.25, arms: [{ fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }, { fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }], color: DUCKS.moon };
+    stage.person(maker);
+    // From its wings into the earth, and the next one out of there again.
+    lay(seed, [side * (0.02 - down * 0.42), 0.98 - down * 0.32 - pats * 0.04, 0.42 - down * 0.1], { lean: 0.35 * down }, 0.66 * (1 - smoothstep(PLANTS.gone - 0.4, PLANTS.gone, part) + smoothstep(PLANTS.every - 0.3, PLANTS.every, part)));
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, PLANTS.down + 0.2, PLANTS.every)) audio.pop(0.7, 0.5);
   },
 });
 
-/** The next night. It is wider than its corner of the hall, and two of the makers hold it together in their pyjamas. */
+/** The next night. It is wider than its corner of the hall, and two of the makers hold it together. */
 export const yamIsTooBig = scene({
   still: 0.5,
   make: async () => {
@@ -70,10 +70,10 @@ export const yamIsTooBig = scene({
     lay(earth, [0.05, 0, -0.45], {}, 1.15);
     lay(big, [0.05, 1.12, -0.35], { lean: 0.12 + Math.sin(time * 2.2) * 0.02 }, 1.85 + swells * 0.1);
     const push = 0.18 - swells * 0.08;
-    const left: Person = { x: -0.62, z: 0.42, size: 1.15, turn: 2.6, tilt: push, looks: -0.4, arms: [{ out: 0.4, fore: 1.9 }, { out: 0.4, fore: 1.9 }], color: COATS.moon };
-    stage.person(left, "nightcap");
-    const right: Person = { x: 0.62, z: 0.55, size: 1.15, turn: -2.4, tilt: push * 0.6, looks: 0.7, arms: [{ out: 0.5, fore: 2 }, { out: 0.1, fore: 1.3 }], color: COATS.turtle };
-    stage.person(right, "nightcap");
+    const left: Person = { x: -0.62, z: 0.42, size: 1.15, turn: 2.6, tilt: push, looks: -0.4, arms: [{ out: 0.4, fore: 1.9 }, { out: 0.4, fore: 1.9 }], color: DUCKS.moon };
+    stage.person(left);
+    const right: Person = { x: 0.62, z: 0.55, size: 1.15, turn: -2.4, tilt: push * 0.6, looks: 0.7, arms: [{ out: 0.5, fore: 2 }, { out: 0.1, fore: 1.3 }], color: DUCKS.hodler };
+    stage.person(right);
     for (const part of [held, light]) stage.hold(part, right, 1, { turn: 0.2, tilt: -0.5 });
     shine(light, 2.2);
   },
@@ -100,7 +100,7 @@ export const yamIsSorry = scene({
     const bows = smoothstep(0.4, 1, part) * (1 - smoothstep(2.6, 3.3, part));
     lay(earth, [0.58, 0, 0.25], {}, 1.05);
     lay(small, [0.58, 0.63 + springs(clamp(part / 0.6, 0, 1)) * 0.05, 0.27], { lean: 0.12, turn: -0.15 }, 0.62);
-    const maker: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.14, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.3 }, { out: 0.35, fore: 1.5 }], color: COATS.moon };
+    const maker: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.14, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.3 }, { out: 0.35, fore: 1.5 }], color: DUCKS.moon };
     stage.person(maker);
     // Overhead, where nothing on the wagon is before it.
     stage.pin(card, maker, [0.27, 1.14, 0.29], { tilt: -bows * 0.1 });

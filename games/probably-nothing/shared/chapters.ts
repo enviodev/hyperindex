@@ -451,6 +451,8 @@ export const CHAPTERS: Chapter[] = [
   },
 ];
 
+/** The last morning goes through the last boxes of the ride `head` once more. */
+export const MORNING_HALLS = 15;
 /** How many boxes there are from the first on the ride to the last, those that it leaves out as well. */
 export const rangeOf = ({ boxes }: Chapter): number => boxes.at(-1)! + 1;
 

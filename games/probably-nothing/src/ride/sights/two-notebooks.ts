@@ -2,7 +2,7 @@ import type * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
 import { bigPencil, onPage, openNotebook, Written } from "./notebook.ts";
-import { COATS, lay, scene } from "./scene.ts";
+import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
 import { sway } from "./sight.ts";
 
@@ -86,7 +86,7 @@ export const leftAsItWas = scene({
   pose(stage, { drawing, pencil, line }, time) {
     layRobbery(drawing);
     write(pencil, written.get(line)!, time, GOES_ON.from, GOES_ON.to);
-    stage.person({ x: -0.64, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: COATS.bear });
+    stage.person({ x: -0.64, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: DUCKS.bear });
   },
 });
 /** Three seconds at each. */
