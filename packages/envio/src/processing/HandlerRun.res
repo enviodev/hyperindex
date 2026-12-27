@@ -240,7 +240,7 @@ and event = {
   mutable runsAtTurn: int,
   // An early run of it waited for something. What the handler holds then stays in memory
   // until the event is over.
-  mutable holdsRun: bool,
+  mutable hasPausedRun: bool,
   // The early run that called effects. Another one is not to, unless nothing it read may
   // change any more.
   mutable calledBy: Null.t<run>,

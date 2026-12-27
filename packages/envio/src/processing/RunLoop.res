@@ -48,7 +48,7 @@ type t = {
   // room for the rows of more.
   mutable eventsAhead: float,
   // How many not over have an early run that waited.
-  mutable eventsHoldingRuns: int,
+  mutable eventsWithPausedRuns: int,
   mutable walk: option<walk>,
   // Early runs and those left behind that have what they waited for.
   readyToGoOn: array<run>,
@@ -111,7 +111,7 @@ let storedShareWeight = 0.02
 let shareAheadForAll = 0.5
 let mostEventsPerProbe = 16
 // However slow what they wait for is, handlers of no more events than this are paused.
-let mostEventsHoldingRuns = 20_000
+let mostEventsWithPausedRuns = 20_000
 let probeWeight = 0.05
 
 let stuckLabel = "handler that is stuck"
@@ -174,7 +174,7 @@ let makeEvent = (loop: t, subject): event => {
     runs: 0,
     earlyRuns: 0,
     runsAtTurn: 0,
-    holdsRun: false,
+    hasPausedRun: false,
     calledBy: Null.null,
     failedCalls: Null.null,
     unanswered: Null.null,
@@ -243,9 +243,9 @@ let drop = (loop: t, event) =>
 
 // The event is stored, or isn't to be handled.
 let leaveEvent = (loop: t, event) => {
-  if event.holdsRun {
-    event.holdsRun = false
-    loop.eventsHoldingRuns = loop.eventsHoldingRuns - 1
+  if event.hasPausedRun {
+    event.hasPausedRun = false
+    loop.eventsWithPausedRuns = loop.eventsWithPausedRuns - 1
   }
   loop.rows->HandlerRows.leaveEvent(event)
 }
@@ -344,7 +344,10 @@ let findNext = (loop: t) => {
     let at = ref(from)
     while found.contents === NoneLeft && at.contents < events->Array.length {
       let event = events->Array.getUnsafe(at.contents)
-      if event.position -. lastStored > ahead || loop.eventsHoldingRuns >= mostEventsHoldingRuns {
+      if (
+        event.position -. lastStored > ahead ||
+          loop.eventsWithPausedRuns >= mostEventsWithPausedRuns
+      ) {
         found := TooFar
       } else {
         if (
@@ -574,9 +577,9 @@ and endBurst = (loop: t, run: run) => {
   if run.isProbe {
     run->learnFromProbe
   }
-  if run.hasMissed && !run.isAtTurn && !run.event.holdsRun && run.event.run === run->Null.make {
-    run.event.holdsRun = true
-    loop.eventsHoldingRuns = loop.eventsHoldingRuns + 1
+  if run.hasMissed && !run.isAtTurn && !run.event.hasPausedRun && run.event.run === run->Null.make {
+    run.event.hasPausedRun = true
+    loop.eventsWithPausedRuns = loop.eventsWithPausedRuns + 1
   }
   if run.isRerun {
     let {handler} = run.event
@@ -1027,7 +1030,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     handlers: Map.make(),
     nextPosition: 1.,
     eventsAhead: 5_000.,
-    eventsHoldingRuns: 0,
+    eventsWithPausedRuns: 0,
     walk: None,
     readyToGoOn: [],
     readyToStart: 0,
