@@ -35,6 +35,7 @@ export class Steering {
   private looks: "ahead" | "aside" | "behind" = "ahead";
   /** Seconds that it has been so. */
   private since = 0;
+  private wasAtStop = false;
   private thing: number | null = null;
   private onThingFor = 0;
 
@@ -44,7 +45,10 @@ export class Steering {
       return { to: "stand" };
     }
     const looks = angle < (this.looks === "ahead" ? AHEAD.out : AHEAD.in) ? "ahead" : angle > (this.looks === "behind" ? BEHIND.out : BEHIND.in) ? "behind" : "aside";
-    this.since = looks === this.looks && !(isAtStop && isTold) ? this.since + dt : 0;
+    // The time that somebody has for a place begins when they get there.
+    const isArriving = isAtStop && !this.wasAtStop;
+    this.wasAtStop = isAtStop;
+    this.since = looks === this.looks && !(isAtStop && isTold) && !isArriving ? this.since + dt : 0;
     this.looks = looks;
     const isSame = thing !== null && this.thing === thing.z;
     this.onThingFor = isSame ? this.onThingFor + dt : 0;

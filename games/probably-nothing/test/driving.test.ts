@@ -135,3 +135,12 @@ test("reaching for what is too far away brings the wagon to the next stop, and c
   const again = drives({ 0: go, 1: reach, 2: reach }, 60);
   expect({ once: once.z, again: again.z }).toEqual({ once: -10, again: -10 });
 });
+
+test("the wagon doesn't roll past something worth seeing to get to a thing that somebody looks at behind it", () => {
+  const goalFrom = (z: number, thing: number) => {
+    const driver = new Driver(0);
+    driver.goTo(thing, { z, speed: 1, stops: [-10, -30], end: -100 });
+    return driver.goesTo;
+  };
+  expect({ before: goalFrom(-4, -8), behind: goalFrom(-4, -14), justBeforeIt: goalFrom(-9.5, -14), fromThere: goalFrom(-10, -14), back: goalFrom(-14, -8) }).toEqual({ before: -8, behind: -10, justBeforeIt: -10, fromThere: -14, back: -8 });
+});

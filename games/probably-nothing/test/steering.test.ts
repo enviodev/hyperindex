@@ -62,3 +62,11 @@ test("a mouse at the edge and a finger that drags both turn the head all the way
   turn(slight, 0.15, () => ({ pointer: { x: 1, y: 0 }, isAtEdge: true }));
   expect({ isMouseRound: byMouse > 170, staysThere: stays === byMouse, isFingerRound: turned(finger) > 120, comesBack: turn(slight, 4, () => ({})), isLedBack: turn(mouse, 3, () => ({ isLed: true })) }).toEqual({ isMouseRound: true, staysThere: true, isFingerRound: true, comesBack: 0, isLedBack: 0 });
 });
+
+test("whoever has looked ahead all the way to something worth seeing still has time for it", () => {
+  const steering = new Steering();
+  const ahead = { angle: 0, thing: null, isAtRest: false };
+  const wishes = (seconds: number, isAtStop: boolean) => Array.from({ length: seconds * 10 }, () => steering.update(0.1, ahead, { isAtStop, isTold: false }).to);
+  wishes(20, false);
+  expect([...new Set(wishes(2, true)), wishes(1, true).at(-1)]).toEqual(["wait", "on"]);
+});

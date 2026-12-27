@@ -102,10 +102,10 @@ export class Driver {
   reach({ z, stops, end }: Way): void {
     this.goesTo ??= nextStop(stops, z) ?? end;
   }
-  /** Up to a place that somebody looks at, on or back. */
-  goTo(z: number, { end }: Way): void {
+  /** Up to a place that somebody looks at, on or back, but not past the next one to stand at: what is told there would never be heard. */
+  goTo(place: number, { z, stops, end }: Way): void {
     this.isFast = this.isRolled = false;
-    this.goesTo = clamp(z, end, this.start);
+    this.goesTo = clamp(place, Math.max(end, ...stops.filter((stop) => stop < z)), this.start);
   }
   stop(): void {
     this.goesTo = null;
