@@ -16,9 +16,9 @@ export interface FlapWords {
 
 /**
  * Boards with a flap to lift, as in a book for a small child: outside it asks, and inside is the answer.
- * Send one and get two back: https://www.sec.gov/resources-for-investors/investor-alerts-bulletins/digital-asset-crypto-asset-securities-investor-alert
+ * Send one and get two back: https://consumer.ftc.gov/articles/what-know-about-cryptocurrency-and-scams
  * Two addresses that look like twins: https://support.metamask.io/stay-safe/protect-yourself/wallet-and-hardware/address-poisoning-scams/
- * As much electricity as a country before, and as a small town after: https://ethereum.org/energy-consumption/
+ * As much electricity as a country before, and as a small town after, 2.6 GWh a year, or 7.9 as Cambridge counts: https://ethereum.org/energy-consumption/
  */
 export const FLAPS: Record<FlapId, FlapWords> = {
   boss: { ride: "genesis", hall: 14, side: 1, asks: ["WHO IS THE BOSS?"], answers: ["NOBODY"], line: ["gm9", "No boss. Thousands of computers all keep the same notebook."] },
