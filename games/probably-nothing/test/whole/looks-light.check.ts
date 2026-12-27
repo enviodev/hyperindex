@@ -5,8 +5,8 @@ import { boardRide, goToHall } from "./look-around.ts";
 import type { Spot } from "./probe.ts";
 import { savedBefore } from "./story.ts";
 
-/** What may be off: heights of the picture for the middle of the light, a share for the sharpest distance, and the softness of what is pointed at. */
-const MOST = { lampOff: 0.015, soft: 0.05 };
+/** What may be off: heights of the picture for the middle of the light, more of them while the wagon rolls and an arch may only just have come under the pointer, and the softness of what is pointed at. */
+const MOST = { lampOff: 0.015, lampOffGoing: 0.04, soft: 0.05 };
 /** Seconds after a pointer has come to a place. */
 const SOON = 0.15;
 /** And after the head, which turns a little longer than that, has brought something else under it. */
@@ -31,7 +31,7 @@ async function isAtEdge(game: WholeGame, { x, y }: Spot, metres: number): Promis
 }
 
 /** Goes over the picture and looks, wherever the pointer has come to, whether everything is there soon after. */
-async function lookAround(game: WholeGame, where: string, grid = GRID): Promise<void> {
+async function lookAround(game: WholeGame, where: string, grid = GRID, most = MOST.lampOff): Promise<void> {
   const { width, height } = game.size;
   const isTouch = game.hand === "touch";
   const wrong: string[] = [];
@@ -52,13 +52,13 @@ async function lookAround(game: WholeGame, where: string, grid = GRID): Promise<
       return game.page.evaluate((spot) => window.wholeLooks!.light(spot), at);
     };
     let light = await lightAfter(SOON);
-    if (light?.lampOff && light.lampOff > MOST.lampOff) light = await lightAfter(THEN);
+    if (light?.lampOff && light.lampOff > most) light = await lightAfter(THEN);
     if (!light) continue;
     looked++;
     if (light.lampOff !== null) lit++;
     const { on, metres, sharpAt, lampOff, soft, thing, glows } = light;
     const told = `${share.x} x ${share.y} on ${on.slice(0, 50)} at ${metres.toFixed(1)} m`;
-    if (lampOff !== null && lampOff > MOST.lampOff && !(await isAtEdge(game, at, metres))) wrong.push(`${told}: the light is ${(lampOff * 100).toFixed(1)}% of the height away`);
+    if (lampOff !== null && lampOff > most && !(await isAtEdge(game, at, metres))) wrong.push(`${told}: the light is ${(lampOff * 100).toFixed(1)}% of the height away`);
     if (soft > MOST.soft) wrong.push(`${told}: it is soft (${soft.toFixed(2)}), and sharp is what is at ${sharpAt.toFixed(1)} m`);
     if (!isTouch && thing !== null && glows !== thing) wrong.push(`${told}: that is "${thing}", and what glows is ${glows ?? "nothing"}`);
   }
@@ -84,7 +84,7 @@ for (const quality of ["low", "high"]) {
       if (isHigh) continue;
       await hold(game, false);
       await game.step(1);
-      await lookAround(game, `${where}, going`, grid);
+      await lookAround(game, `${where}, going`, grid, MOST.lampOffGoing);
     }
   }, { address: `?ride=kitties&hall=0&quality=${quality}`, save: savedBefore("kitties"), drawOneOf: 1, pictureSeconds: isHigh ? 1 / 30 : 1 / 60, hands: isHigh ? ["mouse"] : ["mouse", "touch"] });
 }

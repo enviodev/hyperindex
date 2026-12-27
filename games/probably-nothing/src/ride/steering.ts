@@ -85,7 +85,7 @@ export interface Turn {
   isLed: boolean;
   /** Where the picture looks now, which is where a finger takes hold of it. */
   looks: { yaw: number; pitch: number };
-  /** The way ahead goes by. Otherwise there is time to look at what is a little beside it. */
+  /** The way ahead goes by, or a mouse looks along it. A finger that has turned to something a little beside it, standing, means that. */
   isRolling: boolean;
 }
 /** How far somebody has turned round, all the way if they like. Left is more than nothing. */

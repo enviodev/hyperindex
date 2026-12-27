@@ -16,7 +16,7 @@ const PAYS = { from: 1.9, to: 3.3 };
 const TOP = 0.56;
 
 /** How much larger than usual the boxes are: on a phone the word on them is read from the hall before. */
-const BOXES = 1.3;
+const BOXES = 1.36;
 /** Somebody has laid the table. An arm brings two pizzas, and takes ten thousand coins with it. */
 export const twoPizzas = scene({
   still: 4.4,

@@ -999,7 +999,7 @@ export class Ride implements Place {
     // A finger that has nothing in it drags the picture round. Otherwise it is where the driver looks, as a mouse is.
     const isDragging = this.touch.does === "slides" && !hands.leaningTo;
     this.looksAbout = this.isStanding && (this.looksAbout || isDragging);
-    this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed: this.isLed, looks: { yaw: this.look.yaw, pitch: this.look.pitch + LOOKS_DOWN }, isRolling: this.speed !== 0 });
+    this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed: this.isLed, looks: { yaw: this.look.yaw, pitch: this.look.pitch + LOOKS_DOWN }, isRolling: !input.byTouch || this.speed !== 0 });
     const isFollowed = !input.byTouch || this.isKeptAhead || hands.held !== null;
     this.turnedBy = !isFollowed ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
     let yaw = this.head.yaw + this.turnedBy;
