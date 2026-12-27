@@ -54,6 +54,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/commits.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/row_loader.rs", &["crate::storage", "napi", "tokio"]),
+    ("engine/event_runs.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
     // The entity rows between batches: what they are read from and written
     // to is the engine's.

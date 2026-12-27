@@ -32,6 +32,7 @@ mod contract_register;
 mod contract_register_executor;
 mod entity_reads;
 mod entity_rows;
+mod event_runs;
 mod fetch;
 mod fetch_executor;
 mod phases;
