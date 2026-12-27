@@ -671,8 +671,8 @@ and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false, ~isProbe=false) =
   let {runtime} = loop
   let {params} = runtime
   event.runs = event.runs + 1
-  if event.runs === 1 {
-    // Another run finds at hand what this one missed.
+  if event.runs === 1 && (isProbe || event.handler.eventsPerProbe === 1) {
+    // Another run finds at hand what this one missed, and any run what the probes asked for.
     event.handler.eventsSinceMiss = event.handler.eventsSinceMiss + 1
   }
   if isAtTurn {
