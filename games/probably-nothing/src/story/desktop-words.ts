@@ -6,7 +6,7 @@ export const DESKTOP = {
   goOn: "GO ON",
   fromTheStart: "From the start",
   about: "A toy train that goes back in time.",
-  promise: "Free. No coins, no wallet, no sign-in, ever.",
+  promise: "Free. No\u00a0coins, no\u00a0wallet, no\u00a0sign-in, ever.",
   maker: "Made by Envio",
   system: "Envio OS",
   settings: "Settings",

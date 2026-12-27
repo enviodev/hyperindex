@@ -233,10 +233,12 @@ export class Desktop {
       context.restore();
     };
     const letters = Math.min(44, Math.max(24, height * 0.062), (width - 40) / 8.4);
-    const middle = height * (isTall ? 0.46 : 0.5);
+    const mark = Math.min(width, height) * 0.085;
+    // Below the line under the title, which shines through.
+    const middle = Math.max(height * (isTall ? 0.46 : 0.5), this.layout.about + this.layout.small * 2 + mark * 1.25);
     hides(middle + letters, Math.min(width * 0.62, letters * 7), Math.min(width, height) * 0.24 + letters);
     hides(height, letters * 3, letters * 3);
-    drawPowerMark(context, width / 2, middle, Math.min(width, height) * 0.085, "#ffd08a");
+    drawPowerMark(context, width / 2, middle, mark, "#ffd08a");
     const line = middle + Math.min(width, height) * 0.15 + letters;
     hand.words(DESKTOP.pressToTurnOn, width / 2, line, letters, "#ffe3b0", { bold: 0.02 });
     // Down to the button on the frame, which is where one looks for it.
