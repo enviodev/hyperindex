@@ -38,6 +38,8 @@ export const ROW = { x: 1.9, z: -20 } as const;
 export const STOPS_AT = -(INTO - 13);
 /** From how far its things can be lifted: the wagon stops too far from the row for an ordinary arm. */
 export const ARM = 6.2;
+/** Metres before the den from which on the wagon is in the light of its lamp. */
+const SHADOWS_MOVE_WITHIN = 4;
 /** Where the one light of the den is that belongs to nobody. */
 const LAMP = new THREE.Vector3(0.3, 4, -16.6);
 /** It was a lampshade all along, so that is what it does, on a stand of its own. */
@@ -78,6 +80,8 @@ interface Made {
 export class Outside implements Ending {
   readonly stopShort = STOPS_AT;
   private readonly lamp = new THREE.PointLight("#ffd9a0", 0, 26, 1.35);
+  private isShadowDue = false;
+  private hasShadows = false;
   private readonly glow = new THREE.HemisphereLight("#ffdfb8", "#c98a5c", 0);
   private readonly made: Made;
   private readonly machine = new Machine();
@@ -262,8 +266,11 @@ export class Outside implements Ending {
     const asBrightAs = ([dark, lit]: readonly [number, number]) => (dark + (lit - dark) * this.bright) * inside * (1 - day);
     lamp.intensity = asBrightAs(BRIGHT.lamp);
     this.glow.intensity = asBrightAs(BRIGHT.glow);
-    // It looks six ways, so its shadows are half of all there is to draw. Once the wagon stands nothing moves but what the player holds.
-    lamp.shadow.needsUpdate = ride.speed > 0.1 || (day < 1 && (giant.isPlaying || ride.hands.held !== null));
+    // It looks six ways, so its shadows are two thirds of all there is to draw. From up the line nobody sees one move, and every second picture is enough.
+    const moves = (ride.speed > 0.1 && ride.z < this.made.room.group.position.z + SHADOWS_MOVE_WITHIN) || (day < 1 && (giant.isPlaying || ride.hands.held !== null));
+    this.isShadowDue = moves && !this.isShadowDue;
+    lamp.shadow.needsUpdate ||= this.isShadowDue || (lamp.intensity > 0 && !this.hasShadows);
+    this.hasShadows ||= lamp.intensity > 0;
     room.lid.rotation.x = isOpen ? lid * OPEN.lid : 0;
     room.lid.visible = !isOpen || lid < 1;
     if (!isOpen) return;

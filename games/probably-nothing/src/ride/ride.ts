@@ -108,7 +108,7 @@ export const LOOKS: Record<DaylightChapter, { style: StyleId; song: SongId; fog:
   merge: { style: "winter", song: "engine", fog: 0.034 },
   halt: { style: "makeBelieve", song: "grief", fog: 0.03 },
   weekend: { style: "bank", song: "uneasy", fog: 0.03 },
-  letters: { style: "cutouts", song: "uneasy", fog: 0.044 },
+  letters: { style: "cutouts", song: "uneasy", fog: 0.034 },
   head: { style: "unfinished", song: "engine", fog: 0.036 },
   locks: { style: "lightsOn", song: "uneasy", fog: 0.03 },
   dyor: { style: "denim", song: "cabin", fog: 0.028 },

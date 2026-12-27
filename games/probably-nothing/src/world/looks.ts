@@ -643,17 +643,25 @@ const curtains = (colors: readonly string[]): Build => (hall) => {
   }
 };
 const mix = (from: string, to: string, t: number) => new THREE.Color(from).lerp(new THREE.Color(to), t);
-const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, forBeam: "paperPanelWindow", color: (hall) => mix("#9fcdd8", "#f3b9a4", (Math.sin(hall.site.along * Math.PI * 5) + 1) / 2), out: 0.75, roof: 0 });
+const paperSides = panelWalls({ whole: "paperPanel", cut: CUT_PAPER, forBeam: "paperPanelWindow", color: (hall) => mix("#3f8fc0", "#f0876c", (Math.sin(hall.site.along * Math.PI * 5) + 1) / 2), out: 0.75, roof: 0 });
 const cutouts = (near: string, far: string): Build => (hall) => {
   const { random, site } = hall;
   paperSides(hall);
-  for (let i = 0; i < 3; i++) hall.put("paperLid", 0, ROOF + 0.05, (i + 0.5) * PANEL_LENGTH, { color: hall.shade("#bfe0e4") });
+  for (let i = 0; i < 3; i++) hall.put("paperLid", 0, ROOF + 0.05, (i + 0.5) * PANEL_LENGTH, { color: hall.shade("#5a9fd0") });
   for (let i = 0; i < 9; i++) {
     const t = (Math.sin(site.along * Math.PI * 5 + i * 0.45) + 1) / 2;
     const size = i % 2 ? 1 : 1.05;
     hall.put((["paper0", "paper1", "paper2", "paper3"] as const)[(i + site.index) % 4]!, random.range(-0.06, 0.06), random.range(-0.05, 0.05), 0.7 + i * 1.42, { lean: random.range(-0.02, 0.02), tilt: random.range(-0.012, 0.012) * (1 + hall.damage * 3), size: [size, size, 1], color: hall.shade(i % 3 === 1 ? "#fbe3bd" : mix(near, far, t), 0.05) });
   }
   for (let i = 0; i < 4; i++) hall.put("cloud", random.range(-1.8, 1.8), random.range(2.9, 3.3), random.range(1, 12), { size: random.range(0.35, 0.6), turn: random.range(-0.4, 0.4), color: "#fdf3e0" });
+};
+/** The stars that a child sticks on the wall over the bed. */
+const starryWalls = (count: number): Build => (hall) => {
+  const { random } = hall;
+  for (let i = 0; i < count; i++) {
+    const [side, y, into] = [random.pick([-1, 1]), random.range(2, 3.6), random.range(0.8, 12.2)];
+    if (!hall.isHole(side, into, y, 0.3)) hall.stickOnWall("star", side, y, into, random.range(0.2, 0.42), { lean: random.range(-0.5, 0.5) });
+  }
 };
 const snowdrifts = (count: number): Build => (hall) => {
   const { random } = hall;
@@ -846,7 +854,7 @@ export const STYLES: Record<StyleId, Style> = {
     holes: blocksOut(true),
     walls: blockWalls({ color: (hall, row) => (row === 0 || row === 5 ? NAVY : hall.random.chance(0.12) ? "#6f8fc0" : CREAM), letters: 0.1, cornice: RED }),
     entranceDepth: 0.44,
-    roof: blanket(["plainSheet"], [RED, NAVY], ["#9db8e6", "#e9d9b5"]),
+    roof: blanket(["denimSheet", "mintBlanket"], [RED, NAVY]),
     entrance: (hall) => {
       const color = hall.shade(CREAM, 0.03);
       for (const x of [-2.75, -1.98, 1.98, 2.75]) hall.put("column", x, 0, 0, { color, lean: hall.random.range(-0.015, 0.015) * (1 + hall.damage * 2) });
@@ -967,8 +975,8 @@ export const STYLES: Record<StyleId, Style> = {
   }),
   /** A shop made of boxes. There is nothing in the boxes. */
   makeBelieve: place({
-    lamp: "#ffe0b8",
-    brightness: 20,
+    lamp: "#ffcf98",
+    brightness: 26,
     damage: 0.55,
     beams: "narrow",
     wall: 3.2,
@@ -988,7 +996,7 @@ export const STYLES: Record<StyleId, Style> = {
     walls: cardboard("#dfe3ea"),
     roof: lids("#dfe3ea"),
     entrance: woodenArch([CORAL, "#8fb0dc"], [CREAM]),
-    dressing: [pictures(0.3, ["shut", "tally", "wetPaint", "sun"], 0.8), mending, litter(12, ["paperBall", "paperBall", "crumb", "fluff", "coin"])],
+    dressing: [pictures(0.6, ["shut", "tally", "wetPaint", "sun"], 0.95), mending, litter(12, ["paperBall", "paperBall", "crumb", "fluff", "coin"])],
     lampshade: CORAL,
   }),
   /** Marble, or paint that says it is. Closed. */
@@ -1015,26 +1023,26 @@ export const STYLES: Record<StyleId, Style> = {
   }),
   /** Paper hills, one behind another, and a night light. Good for secrets. */
   cutouts: place({
-    lamp: "#ffdcc0",
-    brightness: 19,
+    lamp: "#ffcf9a",
+    brightness: 27,
     damage: 0.25,
-    beams: "narrow",
+    beams: "usual",
     wall: 2.9,
     bounce: { walls: "#f3d9cc", floor: "#c4dedb" },
     strings: { colors: ["#ffd592", "#ffc56e", "#cfe0ff"], waiting: 0.12, lit: 0.55 },
-    floor: [layFloor("paperFloor", (hall) => mix("#b5d9d6", "#f0cdb4", hall.site.along))],
+    floor: [layFloor("paperFloor", (hall) => mix("#86c9d4", "#f2b48c", hall.site.along))],
     track: woodenTrack("#e9dcc0"),
     quietFrom: 28,
     events: happens(flags, spill, dominoes),
     shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.4, junk: ["box", "smallBook", "marble"] },
     entranceDepth: 0.05,
-    walls: cutouts("#8fc3cf", "#f8bfa6"),
+    walls: cutouts("#4f9fce", "#ff9d78"),
     entrance: (hall) => {
       hall.put("paper1", 0, 0, 0, { color: "#f0c987", size: [1.02, 1, 2] });
       // Before the last paper hill of the hall in front, which would cover half of it.
       putYear(hall, 3.2, [CREAM, "#f0c987"], -1.15);
     },
-    dressing: [litter(8, ["paperBall", "paperBall", "crayon", "crayon", "button"])],
+    dressing: [starryWalls(9), pictures(0.35, ["monster", "sun", "robot"], 0.9), litter(8, ["paperBall", "paperBall", "crayon", "crayon", "button"])],
     lampshade: "#f59bb0",
   }),
   /** As far as anybody has got. The tools are still out. */
