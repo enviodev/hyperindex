@@ -15,7 +15,7 @@ class OneBall extends TrayJob<MarbleTower> {
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
-    super({ id: "dao-bell", page: "dao", hall: 12, intoHall: 7.65, trayWords: "it only does what it says" });
+    super({ id: "dao-bell", page: "dao", hall: 9, intoHall: 7.65, trayWords: "it only does what it says" });
   }
   protected build({ services: { audio, gfx } }: Ride): Promise<MarbleTower> {
     return MarbleTower.load(audio, gfx.reducedMotion);

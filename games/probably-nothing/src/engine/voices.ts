@@ -42,10 +42,10 @@ export class Voices {
     for (const name of names) void this.reel(name);
   }
 
-  /** Starts a line. Resolves once it is playing, or once its voice has kept everybody waiting, with how long it lasts: no time at all without a recording. */
+  /** Starts a line. Resolves once it is playing, or once its voice has kept everybody waiting, with how long it lasts: no time at all where nobody hears it. */
   async say([who, text]: Line, pan: number): Promise<{ seconds: number; stop: () => void }> {
     const found = await Promise.race([this.find(voiceKey(who, text)), new Promise<null>((done) => setTimeout(done, WAITS_FOR_VOICE, null))]);
-    if (!found) return { seconds: 0, stop: () => {} };
+    if (!found || !this.audio.areVoicesHeard) return { seconds: 0, stop: () => {} };
     const { reel, cue: [start, seconds] } = found;
     return { seconds, stop: this.audio.speak(reel, start, seconds, CAST[who].device, pan) };
   }

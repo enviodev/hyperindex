@@ -4,7 +4,6 @@ import type { LevelBlock, Target } from "../../shared/types.ts";
 import { ATLAS_SIDE, portraitAtlas } from "../engine/jpeg.ts";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
-import { TAG_WORDS } from "../story/notes.ts";
 import { Crowd, type Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
@@ -13,7 +12,7 @@ import { HallPaint } from "./hall-paint.ts";
 import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
 import { scrapWithPictures } from "./workshop.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
-import { tagLabel } from "./tag-label.ts";
+import { tagOf } from "./tag-label.ts";
 import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, plainBlock, SHELF_DEEP, type StickyNote, stickyNote } from "./toys.ts";
 import { isStill } from "../settings.ts";
 import { wayIn } from "./way-in.ts";
@@ -324,6 +323,12 @@ export class Tunnel {
     return plan;
   }
 
+  /** Only where another day begins: the same card on every arch tells nobody anything. */
+  private hasDate(hall: Hall): boolean {
+    if (hall === this.entrance) return false;
+    const before = this.halls[hall.index - 1];
+    return dateOf(hall) !== null && (!before || dateOf(before) !== dateOf(hall));
+  }
   /** The card on the arch of a hall. */
   dateAt(hall: number): THREE.Vector3 {
     const { dateSide, entranceDepth } = this.style;
@@ -407,8 +412,8 @@ export class Tunnel {
     const shown = new Set(halls);
     const crowds = [...this.crowds.values(), ...this.farCrowds.values(), ...this.frames.values()];
     for (const crowd of crowds) crowd.begin();
-    this.tags.begin(halls.flatMap((hall) => hall.records));
-    this.dates.begin(halls.filter((hall) => hall !== this.entrance));
+    this.tags.begin(halls.flatMap((hall) => hall.records.filter(({ data }) => tagOf(data))));
+    this.dates.begin(halls.filter((hall) => this.hasDate(hall)));
     this.door!.visible = halls.includes(this.entrance);
     for (const [hall, pinned] of this.pins)
       for (const [i, { mesh }] of pinned.entries()) {
@@ -429,7 +434,7 @@ export class Tunnel {
         else void this.load(part);
       }
       for (const [i, record] of hall.records.entries()) {
-        this.tags.add(record, at(record.tag, "tag", hall, recordAt(i, "tag")));
+        if (tagOf(record.data)) this.tags.add(record, at(record.tag, "tag", hall, recordAt(i, "tag")));
         if (record.thing) {
           const crowd = this.crowds.get(record.thing);
           if (crowd) crowd.add(at(record.matrix, "thing", hall, recordAt(i, "thing")), record.color, NO_PRINT);
@@ -441,7 +446,7 @@ export class Tunnel {
         this.frames.get("frame")?.add(at(record.matrix, "thing", hall, recordAt(i, "thing")));
         this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing", hall, recordAt(i, "picture")), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
       }
-      if (hall === this.entrance || hall.data.drawn?.card === null) continue;
+      if (!this.hasDate(hall)) continue;
       const { x, y, z } = this.dateAt(hall.index);
       this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date", hall, PLACES.date));
     }
@@ -475,7 +480,7 @@ export class Tunnel {
       }
       // The hall's light comes from here, whether or not somebody has bumped into the shade.
       lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), inPaint(hall.color).multiplyScalar(0.05 + level * LAMP_GLOW));
-      for (const [i, { bulb, read, cold }] of hall.records.entries()) tagBulbs?.add(at(bulb, "tagBulb", hall, recordAt(i, "bulb")), read ? READ : cold ? TAKEN : UNREAD);
+      for (const [i, { data, bulb, read, cold }] of hall.records.entries()) if (tagOf(data)) tagBulbs?.add(at(bulb, "tagBulb", hall, recordAt(i, "bulb")), read ? READ : cold ? TAKEN : UNREAD);
     }
     for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();
   }
@@ -521,7 +526,7 @@ function drawWord(context: CanvasRenderingContext2D, word: string, width: number
   context.font = `400 ${Math.round(height * 0.8)}px ${FONTS.hand}`;
   context.fillText(word, width / 2, height * 0.54, width * 0.92);
 }
-/** On the shelf: the label it has once indexed, and what that means. */
+/** On the shelf: what it says, and a smaller line under that. */
 function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width: number, height: number): void {
   context.fillStyle = "#fbf0d6";
   context.fillRect(0, 0, width, height);
@@ -531,45 +536,31 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.textAlign = "left";
   context.textBaseline = "middle";
   context.font = `400 57px ${FONTS.hand}`;
-  context.fillText(tagLabel(data.label), 14, 43, width - 28);
+  const { title, under } = tagOf(data)!;
+  context.fillText(title, 14, 43, width - 28);
   context.fillStyle = "#8a5a3c";
   context.font = `400 30px ${FONTS.hand}`;
-  context.fillText(TAG_WORDS[data.kind], 14, 89, width - 28 - (data.kind === "envelope" ? 0 : 84));
-  // Everything on these shelves happened, except the envelopes from Ines, who we made up.
-  if (data.kind === "envelope") return;
-  context.translate(width - 48, 87);
-  context.rotate(-0.12);
-  context.strokeStyle = context.fillStyle = "#2f7d4f";
-  context.lineWidth = 4;
-  context.strokeRect(-38, -18, 76, 36);
-  context.textAlign = "center";
-  context.fillText("REAL", 0, 1);
+  context.fillText(under, 14, 89, width - 28);
 }
 const CARD_PAPER = ["#fff3cf", "#ffe0dc", "#dff0ff", "#e3f3d3"] as const;
-const DAY = { size: 118, least: 72, small: 50 };
-/** On the entrance, beside its year: the day, and for a real box the time, its number and whatever its maker wrote in the margin. */
-function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, number, graffiti, fullness }, index }: Hall, width: number, height: number): void {
-  context.fillStyle = CARD_PAPER[index % CARD_PAPER.length]!;
+const DAY = { size: 118, least: 72 };
+/** The day that a hall shows, without its year: that is on the arch. Null: nothing but the year. */
+function dateOf({ data: { drawn, time } }: Hall): string | null {
+  if (drawn) return drawn.card && drawn.card.replace(/ \d{4}$/, "");
+  return new Date(time * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+}
+/** On the entrance, beside its year. */
+function drawDate(context: CanvasRenderingContext2D, hall: Hall, width: number, height: number): void {
+  const day = dateOf(hall)!;
+  context.fillStyle = CARD_PAPER[hall.index % CARD_PAPER.length]!;
   context.fillRect(0, 0, width, height);
   context.fillStyle = "#dcb975";
   context.fillRect(width / 2 - 62, 0, 124, 20);
+  context.fillStyle = "#31508a";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  const date = new Date(time * 1000);
-  const line = (text: string, y: number, size: number, color: string) => {
-    context.fillStyle = color;
-    context.font = `400 ${size}px ${FONTS.hand}`;
-    context.fillText(text, width / 2, y, width - 32);
-  };
-  if (drawn) {
-    // The year is on the arch.
-    const day = drawn.card!.replace(/ \d{4}$/, "");
-    line(day, 118, day.length > 14 ? DAY.least : DAY.size, "#31508a");
-    return;
-  }
-  line(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }), 68, DAY.size, "#31508a");
-  line(`${date.toISOString().slice(11, 16)}   box ${number.toLocaleString("en-GB")}`, 146, DAY.small, INK);
-  line(graffiti ? `"${graffiti}"` : `${Math.round(fullness * 100)}% full`, 198, DAY.small, "#c4473a");
+  context.font = `400 ${day.length > 14 ? DAY.least : DAY.size}px ${FONTS.hand}`;
+  context.fillText(day, width / 2, 118, width - 32);
 }
 
 /** Drawn once, however many rides have them. */

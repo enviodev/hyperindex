@@ -1,3 +1,4 @@
+import { chapterById } from "../../shared/chapters.ts";
 import { type CardId, CARDS } from "../collapse/cards.ts";
 import { FORKS, spoils } from "../collapse/forks.ts";
 import type { WareId } from "../ride/street-shops.ts";
@@ -6,14 +7,16 @@ import { type Lies, MASK_IDS, MASK_STOP, WARE_IDS, WHERE } from "../toys/where.t
 import { RIDES, type RideId } from "./rides.ts";
 
 /** Halls before the job of a ride, for somebody who came for one ride: about a quarter of a minute, enough to learn the lamp. */
-const STARTS_AT: Record<RideId, number> = { genesis: 2, dao: 4, kitties: 16, defi: 5, jpegs: 32, peg: 16, merge: 11, halt: 0, weekend: 17, letters: 5, head: 12, locks: 11, morning: 0 };
+const STARTS_AT: Record<RideId, number> = { genesis: 2, dao: 3, kitties: 8, defi: 4, jpegs: 18, peg: 7, merge: 7, halt: 0, weekend: 10, letters: 3, head: 10, locks: 9, morning: 0 };
 
 export interface Visit {
   ride: RideId;
   hall: number;
 }
+/** A link never starts at the very end. */
+const HALLS_LEFT = 5;
 /** Halls before the wrong thing on a card, for the friend it was sent to: long enough to learn the lamp first. */
-const HALLS_BEFORE_FORK = 8;
+const HALLS_BEFORE_FORK = 4;
 
 const isRide = (id: string | null): id is RideId => (RIDES as readonly string[]).includes(id ?? "");
 
@@ -21,7 +24,7 @@ const isRide = (id: string | null): id is RideId => (RIDES as readonly string[])
 export type PageOf = CardId | PlaythingId | WareId;
 const PAGES: readonly PageOf[] = [...CARDS.map(({ id }) => id), ...(Object.keys(WHERE) as (keyof typeof WHERE)[]), ...MASK_IDS, ...WARE_IDS];
 /** Halls before a toy or the mirror, for the same friend. */
-const HALLS_BEFORE_TOY = 3;
+const HALLS_BEFORE_TOY = 2;
 
 /** Every card, toy, mask and shop has a page of its own, such as `/probably-nothing/tin`, or `tin.html` on a host that keeps the ending. A copy that was built without an address has `#card=tin` instead. */
 export function cardFrom(page: string, hash = ""): PageOf | null {
@@ -60,5 +63,5 @@ export function visitFrom(search: string, completed: readonly string[], page: Pa
   const ride = query.get("ride");
   if (!isRide(ride) || spoils(ride, completed)) return null;
   const hall = query.get("hall");
-  return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), 38) : STARTS_AT[ride] };
+  return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), chapterById(ride)!.boxes.length - HALLS_LEFT) : STARTS_AT[ride] };
 }

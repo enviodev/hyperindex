@@ -10,7 +10,7 @@ const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/
 const recorded = Object.assign({}, ...Object.values(read<Record<string, object>>("audio/voices.json"))) as Record<string, [start: number, length: number]>;
 const runs = read<Record<string, RecordedRun>>("data/indexers.json");
 
-const BETWEEN_LINES = 0.28;
+const BETWEEN_LINES = 0.12;
 const seconds = (lines: readonly Line[]) =>
   lines.reduce((sum, [who, text]) => sum + (recorded[voiceKey(who, text)]?.[1] ?? 1 + text.length * 0.055) + BETWEEN_LINES, 0);
 

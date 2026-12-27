@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import type { LevelData, Target } from "../../shared/types.ts";
+import type { Target } from "../../shared/types.ts";
 import { cutOutOdd } from "../cabin/odd-drawings.ts";
 import type { GameAudio } from "../engine/audio.ts";
 import { smoothstep } from "../engine/math.ts";
@@ -12,32 +12,6 @@ import { readable } from "../world/toys.ts";
 import type { Tunnel } from "../world/tunnel.ts";
 import type { Wagon } from "../world/wagon.ts";
 import { Spot } from "./spot.ts";
-
-/** Tags, by how their transaction begins, each with what has to stand on it to be understood; what whoever filled a box wrote on it, or what a tag looks like. */
-type Whereabouts = { tags: Record<string, string | null> } | { signed: string } | { says: RegExp };
-/** What is odd, on every ride. All of it happened, and each was chosen by hand: nothing else that a stranger wrote may get in here. */
-export const ODD_ONES: Record<RideId, Whereabouts> = {
-  genesis: { signed: "Age - On the blockchain bitches!" },
-  // "Seven-coloured fish of the gods": what a discus fish is called, and the signature of a pool of miners.
-  dao: { signed: "七彩神仙鱼" },
-  kitties: { tags: { "0x702c3e58": null } },
-  defi: { signed: "BABELPOOL/HELLO_ETH" },
-  // To pay oneself is how a payment that is stuck is taken back.
-  jpegs: { tags: { "0xe9f961c0": "Sent 0.10 ETH to themselves", "0xc5a1975e": "Sent 0.0008 ETH to themselves" } },
-  peg: { signed: "Flexpool/H1/US-East - Dubai" },
-  // A name that was bought twelve boxes after the change.
-  merge: { tags: { "0x339af6c8": "Bought the name \"wesurvivedthemerge\"" } },
-  // "Illuminate Democratize Distribute" has 33 letters, and a box has room for 32.
-  halt: { signed: "Illuminate Dmocratize Dstribute" },
-  weekend: { signed: "s0e2ts3e6f" },
-  // Nobody picks what is on a seal: it comes out of the sums.
-  letters: { tags: { "0xbede62bf": null } },
-  // Less than a tenth of a cent, in either.
-  head: { says: /^Transfer 0\.000\d+ USDC$|^Sent \d\.\de-([89]|\d\d) ETH$/ },
-  // One wei.
-  locks: { says: /^Sent 1\.0e-18 ETH$/ },
-  morning: { signed: "✨ Quasar (quasar.win) ✨" },
-};
 
 /** Where it goes when it has been seen: down behind the television, on its way to the exercise book. */
 const HOME = new THREE.Vector3(-0.1, 0.85, -0.95);
@@ -79,42 +53,10 @@ const TURNS: Record<RideId, (t: number) => Pose> = {
   morning: (t) => ({ wide: 1 + hop(t, 3) * 0.14, tall: 1 + hop(t, 3) * 0.14, roll: wave(t, 1) * 0.16 }),
 };
 
-/** With every nought in its place, for nobody can see how small "1.0e-18" is, and a dollar called a dollar. */
-const inFull = (label: string): string => label.replace(/(\d)\.(\d)e-(\d+)/, (_, whole: string, tenth: string, noughts: string) => `0.${"0".repeat(Number(noughts) - 1)}${whole}${tenth === "0" ? "" : tenth}`).replace(/^Transfer (.*) USDC$/, "Sent $1 dollars (USDC)");
-/** What is to stand on a tag if it is the odd one, and null if it isn't. */
-function oddLabel(where: Whereabouts, { kind, tx, label }: Target, graffiti: string): string | null {
-  if ("signed" in where) return kind === "reward" && graffiti === where.signed ? label : null;
-  if ("says" in where) return where.says.test(label) ? inFull(label) : null;
-  const start = Object.keys(where.tags).find((beginning) => tx.startsWith(beginning));
-  return start ? (where.tags[start] ?? label) : null;
-}
-
-/** Puts the odd tags first in their halls, where they are always on show: a hall has more to tell than it has shelves for. Returns them. */
-export function showTheOddOne(level: LevelData, ride: RideId): ReadonlySet<Target> {
-  const oddTags = new Set<Target>();
-  for (const block of level.blocks) {
-    const rest: Target[] = [];
-    const first: Target[] = [];
-    for (const target of block.targets) {
-      const label = oddLabel(ODD_ONES[ride], target, block.graffiti);
-      if (label === null) rest.push(target);
-      else first.push({ ...target, label });
-    }
-    block.targets = [...first, ...rest];
-    for (const target of first) oddTags.add(target);
-  }
-  return oddTags;
-}
-/** Where the lamp finds it, in line space. More than one place may do. */
-function oddPlaces(tunnel: Tunnel, ride: RideId, oddTags: ReadonlySet<Target>): THREE.Vector3[] {
-  const where = ODD_ONES[ride];
-  return tunnel.halls.flatMap(({ index, data: { graffiti }, records }) => [...("signed" in where && graffiti === where.signed ? [tunnel.dateAt(index)] : []), ...records.filter(({ data }) => oddTags.has(data)).map(({ position }) => position)]);
-}
-
 interface OddParts {
   ride: RideId;
-  /** What `showTheOddOne` found. */
-  oddTags: ReadonlySet<Target>;
+  /** The one that `hideGems` put there. */
+  oddTag: Target;
   tunnel: Tunnel;
   wagon: Wagon;
   sounds: Pick<GameAudio, "bell" | "plate" | "pop">;
@@ -128,7 +70,7 @@ interface OddParts {
 export class OddOne {
   readonly spots: readonly Spot[];
   private readonly ride: RideId;
-  private readonly oddTags: ReadonlySet<Target>;
+  private readonly oddTag: Target;
   private readonly sounds: OddParts["sounds"];
   private readonly isStill: boolean;
   private readonly saying: OddParts["saying"];
@@ -145,12 +87,12 @@ export class OddOne {
 
   /** Null on a line that has none: a day out, or the last blocks when it isn't among them. */
   static make(parts: OddParts): OddOne | null {
-    const places = oddPlaces(parts.tunnel, parts.ride, parts.oddTags);
+    const places = parts.tunnel.halls.flatMap(({ records }) => records.filter(({ data }) => data === parts.oddTag).map(({ position }) => position));
     return places.length ? new OddOne(parts, places) : null;
   }
-  private constructor({ ride, oddTags, wagon, sounds, isFound, isStill, saying, onFound }: OddParts, places: THREE.Vector3[]) {
+  private constructor({ ride, oddTag, wagon, sounds, isFound, isStill, saying, onFound }: OddParts, places: THREE.Vector3[]) {
     this.ride = ride;
-    this.oddTags = oddTags;
+    this.oddTag = oddTag;
     this.sounds = sounds;
     this.isStill = isStill;
     this.saying = saying;
@@ -174,7 +116,7 @@ export class OddOne {
 
   /** Metres from which this tag may be lit, if not the usual ones: one that was lit from further away would look as if it weren't the odd one. */
   reachOf(tag: Target): number | undefined {
-    return this.spots.length > 0 && this.since === null && this.oddTags.has(tag) ? FOUND.reach : undefined;
+    return this.spots.length > 0 && this.since === null && tag === this.oddTag ? FOUND.reach : undefined;
   }
 
   update(dt: number): void {

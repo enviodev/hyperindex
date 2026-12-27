@@ -32,24 +32,26 @@ test("the train is spoken of to say where we are going, and nothing else of what
   expect(aboutTheLine).toEqual(["This train goes back in time. Shall we go and look?", "The train is through that door. Come on!", "I never saw you on the train."]);
 });
 
-test("the card shows one part at a time for as long as it takes to read, and the last one stays until the player goes on", async () => {
-  const talk = new Talk({ say: async () => ({ seconds: 4, stop() {} }) } as unknown as Voices);
-  const written: [number, string | null][] = [];
-  let [now, isOver] = [0, false];
-  talk.onSaying = (saying) => void written.push([Math.round(now), saying && `${saying.name}: ${saying.text}`]);
-  void talk.say([["gm9", "This is a sentence that takes up half of all there is to say. This is the other half of it, and it is as long as the first."]]).then(() => void (isOver = true));
-  for (; now < 30; now += 0.1) {
-    talk.update(0.1);
-    await Promise.resolve();
-    await Promise.resolve();
+test("the card shows each part for as long as it is said, or as it takes to read where no voice is heard, and the last one stays until the player goes on", async () => {
+  const written: Record<string, [number, string | null][]> = {};
+  const stays: unknown[] = [];
+  for (const seconds of [4, 0]) {
+    const talk = new Talk({ say: async () => ({ seconds, stop() {} }) } as unknown as Voices);
+    let [now, isOver] = [0, false];
+    talk.onSaying = (saying) => void (written[seconds] ??= []).push([Math.round(now), saying && `${saying.name}: ${saying.text}`]);
+    void talk.say([["gm9", "This is a sentence that takes up half of all there is to say. This is the other half of it, and it is as long as the first."]]).then(() => void (isOver = true));
+    for (; now < 30; now += 0.1) {
+      talk.update(0.1);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    const before = { isOver, isBusy: talk.busy, isUp: talk.isUp };
+    talk.goOn();
+    stays.push({ before, after: talk.isUp });
   }
-  const stays = { isOver, isBusy: talk.busy, isUp: talk.isUp };
-  talk.goOn();
-  expect({ written, stays, isUp: talk.isUp }).toEqual({
-    written: [[0, "GM-9: This is a sentence that takes up half of all there is to say."], [9, "GM-9: This is the other half of it, and it is as long as the first."], [30, null]],
-    stays: { isOver: true, isBusy: false, isUp: true },
-    isUp: false,
-  });
+  const parts = ["GM-9: This is a sentence that takes up half of all there is to say.", "GM-9: This is the other half of it, and it is as long as the first."] as const;
+  const stay = { before: { isOver: true, isBusy: false, isUp: true }, after: false };
+  expect({ written, stays }).toEqual({ written: { 4: [[0, parts[0]], [2, parts[1]], [30, null]], 0: [[0, parts[0]], [9, parts[1]], [30, null]] }, stays: [stay, stay] });
 });
 
 /** The room as the first call sees it, with a player who does what they like. */

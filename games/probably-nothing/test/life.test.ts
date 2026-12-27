@@ -73,7 +73,7 @@ test("the halls of a job are left alone", () => {
 
 test("nobody stands in a hall without a reason", () => {
   const most = Object.fromEntries(looks.map((look) => [look, [Math.max(...halls.map((hall) => crewOf(look, hall).length)), halls.filter((hall) => crewOf(look, hall).length > 0).length]]));
-  expect(most).toEqual({ courthouse: [2, 1], market: [2, 4], makeBelieve: [8, 42], cutouts: [1, 8], lightsOn: [4, 17] });
+  expect(most).toEqual({ courthouse: [2, 1], market: [2, 3], makeBelieve: [8, 17], cutouts: [1, 6], lightsOn: [4, 7] });
 });
 
 test("the same block is always the same crowd", () => {

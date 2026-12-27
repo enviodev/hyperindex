@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
-import { chapterById } from "../shared/chapters.ts";
+import { chapterById, rangeOf } from "../shared/chapters.ts";
 import { assertSafeSpec, UnsafeSpecError } from "../shared/generate.ts";
 import type { Access, LevelBlock, LevelData } from "../shared/types.ts";
 import { research, ResearchError } from "./dyor.ts";
@@ -148,12 +148,12 @@ async function api(request: IncomingMessage, response: ServerResponse, url: URL)
   if (resource === "level" && id) {
     const chapter = chapterById(id);
     if (!chapter) return send(response, 404, { error: `There is no chapter called ${id}.` });
-    const file = levelFile(`${id} ${chapter.chainId} ${chapter.fromBlock} ${chapter.blocks}`);
+    const file = levelFile(`${id} ${chapter.chainId} ${chapter.fromBlock} ${chapter.boxes.join()}`);
     const kept = id === "head" ? null : levels.read(file);
     if (kept) return send(response, 200, JSON.parse(kept.toString()));
-    const from = id === "head" ? (await chainHeight(chapter.chainId)) - chapter.blocks - 1 : chapter.fromBlock;
-    const range = await readBlocks(chapter.chainId, from, from + chapter.blocks);
-    const level: LevelData = buildLevel(range, { chapter: id, chainId: chapter.chainId, chainName: chapter.chainId === 1 ? "Ethereum" : "Base", source: "live" });
+    const from = id === "head" ? (await chainHeight(chapter.chainId)) - rangeOf(chapter) - 1 : chapter.fromBlock;
+    const range = await readBlocks(chapter.chainId, from, from + rangeOf(chapter));
+    const level: LevelData = buildLevel(range, { chapter: id, chainId: chapter.chainId, chainName: chapter.chainId === 1 ? "Ethereum" : "Base", source: "live", boxes: chapter.boxes });
     if (id !== "head") levels.write(file, Buffer.from(JSON.stringify(level)));
     return send(response, 200, level);
   }

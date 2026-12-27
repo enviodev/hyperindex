@@ -7,7 +7,7 @@ import { KnobPuzzle } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
 
-const HALL = 24;
+const HALL = 11;
 const ID = "peg-coin";
 /** Seconds to look at what is there, before anybody says anything about it. */
 const LOOKING = 1.1;

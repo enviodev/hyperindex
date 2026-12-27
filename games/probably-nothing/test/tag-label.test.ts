@@ -18,5 +18,5 @@ test("nobody has to know a computer word to read a tag", () => {
 
 test("only somebody who lets a machine take everything is warned about it", () => {
   const recorded = ["Approved unlimited DAI. To a stranger.", "Approved ALL of BoredApeYachtClub", "Approval on DAI", "Transfer 2,000 USDT"];
-  expect(recorded.map(mayTakeAll)).toEqual([true, true, false, false]);
+  expect(recorded.map((label) => mayTakeAll({ kind: "approval", label }))).toEqual([true, true, false, false]);
 });

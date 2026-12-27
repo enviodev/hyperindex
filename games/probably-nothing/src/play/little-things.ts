@@ -260,7 +260,7 @@ class ProudFrogs extends LittleThing {
 }
 
 /** One in a ride, in a hall that nobody else needs. The quiet rides have none. */
-const PLACES = { genesis: 21, kitties: 12, merge: 11, head: 24 } as const;
+const PLACES = { genesis: 14, kitties: 8, merge: 5, head: 15 } as const;
 const LOADS: Record<keyof typeof PLACES, (ride: LittleHost) => Promise<LittleThing>> = { genesis: SleepingChick.load, kitties: SmallerBox.load, merge: HamsterWave.load, head: ProudFrogs.load };
 const has = (look: string): look is keyof typeof PLACES => look in PLACES;
 

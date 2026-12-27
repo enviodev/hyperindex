@@ -1,14 +1,12 @@
 // The street of open shops: its words, whom it names, where it is, what it costs, and that the wagon waits for whoever takes something out of a window.
-import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { LevelData } from "../shared/types.ts";
 import { FORKS } from "../src/collapse/forks.ts";
 import type { GameAudio } from "../src/engine/audio.ts";
 import { Input } from "../src/engine/input.ts";
 import { type Grip, Hands } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
-import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
+import { ODD_TAGS } from "../src/story/hidden-gems.ts";
 import { layoutFor } from "../src/ride/street-hand.ts";
 import { type Ware, WARES, openShops, theyDidntAsk } from "../src/ride/street-shops.ts";
 import { makeShopTrim, makeShopFront, makeWare, WARE_SIZE } from "../src/ride/street-models.ts";
@@ -63,15 +61,13 @@ test("a shop that is switched off is shut, and two shops are no street", () => {
 
 test("in the street there is no job, no temptation, no toy and no odd one, and only one thing is said", () => {
   const isThere = (hall: number) => hall >= STREET[0] && hall <= STREET[1];
-  const level = JSON.parse(readFileSync(new URL("../public/data/level-head.json", import.meta.url), "utf8")) as LevelData;
-  const oddTags = showTheOddOne(level, "head");
   expect({
     jobs: jobsFor("head").filter((make) => ((claims) => claims[0] <= STREET[1] && claims[1] >= STREET[0])(make().claims)).length,
     temptations: Object.values(FORKS).filter((fork) => fork && "ride" in fork && fork.ride === "head" && isThere(fork.hall)),
     lines: STORY.head.ride.filter(({ hall }) => isThere(hall!)).map(({ hall }) => hall),
     toys: TOYS.filter(({ at }) => "ride" in at && at.ride === "head" && isThere(at.hall)),
-    odd: "says" in ODD_ONES.head ? level.blocks.flatMap(({ targets }, hall) => (isThere(hall) && targets.some((target) => oddTags.has(target)) ? [hall] : [])) : "signed",
-  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0]], toys: [], odd: [] });
+    odd: isThere(ODD_TAGS.head.hall),
+  }).toEqual({ jobs: 0, temptations: [], lines: [STREET[0]], toys: [], odd: false });
 });
 
 test("all of it together is one mesh a ware and keeps to its budget, and every ware stands on its board", async () => {
@@ -105,7 +101,7 @@ function emptyRide(reducedMotion: boolean) {
   const grips: Grip[] = [];
   return {
     grips,
-    z: -72, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), isRolling: true, stop() { this.isRolling = false; }, onWhistle: null,
+    z: -40, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), isRolling: true, stop() { this.isRolling = false; }, onWhistle: null,
     tunnel: { halls: Array.from({ length: 40 }), walk: () => {}, hallAt: () => null },
     hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null, hovered: null, under: null, breathing: [], letGo() {}, lookAway() {} },
     services: {

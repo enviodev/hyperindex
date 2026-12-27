@@ -4,7 +4,7 @@ import { JackInTheBox } from "../machines.ts";
 import type { Job, Step } from "../quest.ts";
 import { TrayJob } from "./tray-job.ts";
 
-const HALL = 20;
+const HALL = 14;
 const ID = "head-jack";
 
 /** One round of a crank, for somebody who reads everything once. */

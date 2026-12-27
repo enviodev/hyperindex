@@ -4,8 +4,8 @@ import type { SightList } from "./list.ts";
 export const letters: SightList = {
   wears: ["nosyNeighbour"],
   sights: [
-    { hall: 3, side: -1, load: glassLetterboxes },
-    { hall: 19, side: 1, load: aSweetPerName },
-    { hall: 36, side: -1, load: theyLookAtUs },
+    { hall: 2, side: -1, load: glassLetterboxes },
+    { hall: 9, side: 1, load: aSweetPerName },
+    { hall: 13, side: -1, load: theyLookAtUs },
   ],
 };

@@ -3,7 +3,7 @@ import type { PieceFact, PieceId, PieceRow } from "./pieces.ts";
 // What the server hands the game. Recorded levels in public/data have the same shape.
 
 export type TargetKind =
-  | "reward" // the miner's block reward, with the graffiti they left in extraData
+  | "reward" // the miner's block reward
   | "eth" // a plain ETH transfer
   | "token" // an ERC-20 Transfer
   | "mint" // an ERC-721 minted out of the zero address
@@ -27,6 +27,8 @@ export interface Target {
   tx: string;
   /** The token id, for things that hang on a wall. */
   tokenId?: string;
+  /** Written by hand for the ride: what its tag says, or null for no tag. Whatever has neither shows its label in plain words. */
+  tag?: { title: string; under: string } | null;
 }
 
 export interface LevelBlock {

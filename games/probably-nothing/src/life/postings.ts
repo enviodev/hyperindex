@@ -35,32 +35,32 @@ const RUNNING_ALONG: readonly Beat[] = [walk(3 * 13, "trot")];
 
 export const POSTINGS: Partial<Record<StyleId, readonly Posting[]>> = {
   /** The DAO. Two posters that say the same, and two people. */
-  courthouse: [{ kind: "queuer", halls: [27, 27], count: 2, formation: "pairs", into: 5.6 }],
+  courthouse: [{ kind: "queuer", halls: [17, 17], count: 2, formation: "pairs", into: 5.6 }],
   market: [
-    { kind: "stallholder", halls: [4, 7], side: -1, count: 1, into: 8.4, lane: 2.12 },
-    { kind: "stallholder", halls: [4, 7], side: 1, count: 1, into: 5.8, lane: 2.12 },
+    { kind: "stallholder", halls: [3, 5], side: -1, count: 1, into: 8.4, lane: 2.12 },
+    { kind: "stallholder", halls: [3, 5], side: 1, count: 1, into: 5.8, lane: 2.12 },
   ],
   /** The halt. The queue is real: it moves when somebody was paid, and then nobody is. */
   makeBelieve: [
-    { kind: "queuer", halls: [2, 24], side: -1, count: { most: 7 }, formation: "queue", loop: QUEUEING, into: 2.4 },
-    { kind: "queuer", halls: [25, 35], side: -1, count: { most: 7 }, formation: "queue", loop: staying("stand", "ahead"), into: 2.4, isQuiet: true },
-    { kind: "queuer", halls: [36, 43], side: -1, count: { most: 6 }, formation: "queue", loop: staying("sit", "track"), into: 2.4, isQuiet: true },
+    { kind: "queuer", halls: [2, 10], side: -1, count: { most: 7 }, formation: "queue", loop: QUEUEING, into: 2.4 },
+    { kind: "queuer", halls: [11, 14], side: -1, count: { most: 7 }, formation: "queue", loop: staying("stand", "ahead"), into: 2.4, isQuiet: true },
+    { kind: "queuer", halls: [15, 18], side: -1, count: { most: 6 }, formation: "queue", loop: staying("sit", "track"), into: 2.4, isQuiet: true },
     // He has been to the shop, and has a string with nothing on it.
-    { kind: "elephant", halls: [28, 28], side: 1, count: 1, isLead: true, into: 2.5, loop: [walk(9, "stroll"), ...staying("stand", "ahead")], isQuiet: true },
+    { kind: "elephant", halls: [13, 13], side: 1, count: 1, isLead: true, into: 2.5, loop: [walk(9, "stroll"), ...staying("stand", "ahead")], isQuiet: true },
   ],
-  cutouts: [{ kind: "postie", halls: [2, 9], count: 1, extra: "satchel", into: 2.2 }],
-  /** Locks. Everybody who came with a lamp when somebody asked, in hall 19. */
+  cutouts: [{ kind: "postie", halls: [1, 6], count: 1, extra: "satchel", into: 2.2 }],
+  /** Locks. Everybody who came with a lamp when somebody asked, in hall 14. */
   lightsOn: [
-    { kind: "queuer", halls: [23, 30], side: 0, count: 2, prop: "lamp", loop: RUNNING_ALONG, into: 2.2 },
-    { kind: "queuer", halls: [31, 39], side: 0, count: 2, prop: "lamp", loop: staying("stand", "back"), into: 2.2, isQuiet: true },
+    { kind: "queuer", halls: [16, 17], side: 0, count: 2, prop: "lamp", loop: RUNNING_ALONG, into: 2.2 },
+    { kind: "queuer", halls: [18, 22], side: 0, count: 2, prop: "lamp", loop: staying("stand", "back"), into: 2.2, isQuiet: true },
   ],
 };
 
 /** Whoever stops at a job to watch. They stand beside the stage. Sad jobs have none, and neither has one with a cast. */
 export const ONLOOKERS: Partial<Record<StyleId, { hall: number; count: number }>> = {
-  nursery: { hall: 10, count: 2 },
-  courthouse: { hall: 12, count: 2 },
-  wool: { hall: 24, count: 2 },
+  nursery: { hall: 9, count: 2 },
+  courthouse: { hall: 9, count: 2 },
+  wool: { hall: 11, count: 2 },
 };
 
 /** One toy, before there is one. */

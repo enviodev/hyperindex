@@ -1,7 +1,7 @@
 import type * as THREE from "three";
 import type { Chapter } from "../../shared/chapters.ts";
-import type { TargetKind } from "../../shared/types.ts";
-import { TAG_WORDS } from "./notes.ts";
+import type { Target } from "../../shared/types.ts";
+import { tagOf } from "../world/tag-label.ts";
 import { READ_YOU, type Line } from "./script.ts";
 
 /**
@@ -37,14 +37,9 @@ const FULLY_LIT = 0.45;
 const AHEAD = 2;
 
 interface Thing {
-  data: { kind: TargetKind; label: string };
+  data: Pick<Target, "tag" | "kind" | "label">;
   read: boolean;
   position: THREE.Vector3;
-}
-/** For somebody who doesn't know the words: what sort of thing it is, and how much of it or which one. */
-export function plainName({ kind, label }: Thing["data"]): string {
-  const which = /#\d[\d,]*|\d[\d,.]* [A-Z]{3,}/.exec(label)?.[0];
-  return `${kind === "reward" ? "Pay for making a box" : TAG_WORDS[kind]}${which ? `, ${which}` : ""}`;
 }
 interface Ridden {
   hallIndex: number;
@@ -75,12 +70,12 @@ export class Noticing {
     let [lit, light]: [Thing | null, number] = [null, FULLY_LIT];
     for (const { records } of tunnel.halls.slice(this.hall, hallIndex + AHEAD + 1)) {
       for (const thing of records) {
-        if (!thing.read) continue;
+        const tag = tagOf(thing.data);
+        if (!thing.read || !tag) continue;
         if (!seen.has(thing)) {
           seen.add(thing);
           noticed.read++;
-          const name = plainName(thing.data);
-          if (noticed.first.length < FIRSTS && !noticed.first.includes(name)) noticed.first.push(name);
+          if (noticed.first.length < FIRSTS && !noticed.first.includes(tag.title)) noticed.first.push(tag.title);
         }
         const share = ride.cart.lights(thing.position);
         if (share > light) [lit, light] = [thing, share];
@@ -93,10 +88,10 @@ export class Noticing {
     const { seconds } = this;
     const stayed = (seconds.get(thing) ?? 0) + dt;
     seconds.set(thing, stayed);
-    if (stayed > (noticed.longest?.seconds ?? 0)) noticed.longest = { label: plainName(thing.data), seconds: stayed };
+    if (stayed > (noticed.longest?.seconds ?? 0)) noticed.longest = { label: tagOf(thing.data)!.title, seconds: stayed };
   }
   private leave(noticed: Noticed, records: Thing[]): void {
-    noticed.passed += records.filter(({ read }) => !read).length;
+    noticed.passed += records.filter(({ read, data }) => !read && tagOf(data)).length;
   }
 }
 

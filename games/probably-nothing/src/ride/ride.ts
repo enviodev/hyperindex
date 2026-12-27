@@ -55,7 +55,8 @@ import type { SetPiece } from "./set-piece.ts";
 import { loadSetPiece } from "./set-pieces.ts";
 import { DressingUp, mirrorHall } from "./dressing-up.ts";
 import { LyingToy, lyingHall } from "./lying-toys.ts";
-import { OddOne, showTheOddOne } from "./odd-one.ts";
+import { hideGems } from "./gems.ts";
+import { OddOne } from "./odd-one.ts";
 import { loadRooms, roomHalls } from "./rooms/index.ts";
 import type { Room } from "./rooms/room.ts";
 import type { People } from "./rooms/people.ts";
@@ -140,16 +141,13 @@ const LEFT_UP_FOR = 5;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
-const ANYWHERE: readonly (RideLines & { only?: string; isJoke?: true })[] = [
+const ANYWHERE: readonly RideLines[] = [
   { hall: 0, about: "approval", lines: BARKS["approval"]! },
   { hall: 0, about: "approval", lines: BARKS["approvalAgain"]! },
-  { hall: 0, about: "deploy", lines: BARKS["deploy"]! },
-  { hall: 0, about: "deploy", lines: BARKS["deployAgain"]!, isJoke: true },
-  { hall: 0, about: "eth", lines: BARKS["firstPayment"]!, only: "genesis" },
 ];
 /** Rides on which people lost what they had, and the hall from which it gets frightening. */
 const QUIET_RIDES: readonly string[] = ["peg", "halt", "weekend"];
-const FRIGHTENING_FROM: Partial<Record<string, number>> = { letters: 8, head: 33 };
+const FRIGHTENING_FROM: Partial<Record<string, number>> = { letters: 4, head: 20 };
 /** Metres ahead between which GM-9 glances at a scene that rushes by. */
 const RUSHES_BY = { from: 12, to: 4 };
 /** Radians beside the way ahead at which something is as far to the side as he looks. */
@@ -343,7 +341,7 @@ export class Ride implements Place {
     const level = structuredClone(source);
     const odd = trip ? undefined : RIDES.find((ride) => ride === look);
     if (!trip) drawOtherDays(level, look);
-    const oddTags = odd && showTheOddOne(level, odd);
+    const oddTag = odd && hideGems(level, odd);
     const jobs = jobsFor(look).map((make) => make());
     const envelope = look === chapter.id ? ENVELOPES[chapter.id] : undefined;
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
@@ -364,10 +362,10 @@ export class Ride implements Place {
     const { wagon } = cart;
     const [duck, slip, souvenir] = await Promise.all([Duck.load({ wagon, hands, sounds: audio, say: (line) => services.talk.say([line]) }), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
     const { save, talk } = services;
-    const oddOne = odd && oddTags ? OddOne.make({ ride: odd, oddTags, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
+    const oddOne = odd && oddTag ? OddOne.make({ ride: odd, oddTag, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
       save.data.oddOnes.push(odd);
       save.write();
-      ride.told.answer([said], { isBusy: talk.busy });
+      ride.told.answer([said], { isBusy: !talk.isFreeForThings });
     } }) : null;
     for (const { hall, note } of trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : [])) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
@@ -425,10 +423,10 @@ export class Ride implements Place {
     this.spots.push(...(aboard.oddOne?.spots ?? []));
     this.teaches = trip?.teaches ?? false;
     const lines: RideLines[] = look === "morning" ? MORNING.ride : look === chapter.id ? STORY[chapter.id].ride : [];
-    const anywhere = trip ? [] : ANYWHERE.filter(({ only, isJoke }) => (!only || only === look) && !(isJoke && QUIET_RIDES.includes(look))).map((entry) => ({ ...entry, kind: "remark" as const }));
+    const anywhere = trip ? [] : ANYWHERE.map((entry) => ({ ...entry, kind: "remark" as const }));
     // On a trip everything is about the day that one is in.
     const entries: Entry[] = trip ? trip.lines.map((entry) => ({ ...entry, kind: "where" })) : entriesOf(lines);
-    this.told = new ToldWhenSeen([...entries, ...anywhere], { told: services.save, say: (said, givesWay) => void services.talk.say(said, { givesWay }) });
+    this.told = new ToldWhenSeen([...entries, ...anywhere], { told: services.save, say: (said, isAboutThing) => (isAboutThing ? talk.sayOfThing(said) : void talk.say(said)) });
     this.stops = trip ? stopsOnTrip(trip.lines) : stopsOf(look);
     this.plainSight = new PlainSight(scene, [cart.group]);
     this.years = new YearCounter(this.home, services.gfx.reducedMotion);
@@ -610,7 +608,7 @@ export class Ride implements Place {
   }
   /** Says something about what has just been touched or read, if nobody speaks. */
   private answer(lines: RideLines["lines"], onlyEver = false): void {
-    this.told.answer(lines, { isBusy: this.isBusy || this.temptations.some(({ isNear }) => isNear), onlyEver });
+    this.told.answer(lines, { isBusy: !this.services.talk.isFreeForThings || this.isStanding || this.isHolding || this.temptations.some(({ isNear }) => isNear), onlyEver });
   }
 
   private lit(hall: Hall): void {
@@ -707,7 +705,7 @@ export class Ride implements Place {
     }
     if (typeof about === "string" && about !== "scene") {
       if (!isAsked || this.hallIndex < hall) return { is: "ahead" };
-      const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing && (about !== "approval" || mayTakeAll(data.label)));
+      const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing && (about !== "approval" || mayTakeAll(data)));
       return lit && this.looksAt(lit.position, RECORD_RADIUS) ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
     }
     // It stays where it is, so whoever comes back to its stop finds it again.
@@ -1151,7 +1149,7 @@ export class Ride implements Place {
     }
     save.data.played += dt;
     this.plainSight.update(dt);
-    this.told.update(dt, { isBusy: this.isBusy, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
+    this.told.update(dt, { isBusy: this.isBusy, isFreeForThings: talk.isFreeForThings && !this.isStanding && !this.isHolding, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
     this.turnTheYear(dt);
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);
@@ -1186,7 +1184,7 @@ export class Ride implements Place {
     write(context, String(this.years.year), SCREEN.width / 2, SCREEN.year, SCREEN.yearSize, undefined, 600);
     const { run } = this.services.backend;
     const decimals = run?.spec.measure.kind === "sum" ? run.spec.measure.decimals : 0;
-    const fact = run ? `${run.spec.contract.name}: ${formatAnswer(run.progress.answer, decimals)}` : this.years.isRunning || this.arrived || data.drawn ? "" : (this.setPiece.fact?.(this) ?? thingsIn(data.transactions));
+    const fact = run ? `${run.spec.contract.name}: ${formatAnswer(run.progress.answer, decimals)}` : this.years.isRunning || this.arrived || data.drawn ? "" : (this.setPiece.fact?.(this) ?? "");
     context.font = `600 ${SCREEN.factSize}px ${FONTS.screen}`;
     for (const [i, row] of wrap(context, fact, SCREEN.width - 40).entries()) write(context, row, SCREEN.width / 2, SCREEN.fact + i * SCREEN.factRow, SCREEN.factSize, PHOSPHOR_DIM, 600, SCREEN.width - 40);
     context.restore();
@@ -1250,7 +1248,6 @@ export class Ride implements Place {
 
 /** The wagon's screen, in the units that it is written in. */
 const SCREEN = { width: 512, height: 384, year: 196, yearSize: 184, fact: 274, factSize: 46, factRow: 56 };
-const thingsIn = (count: number): string => (count === 0 ? "an empty box" : count === 1 ? "1 thing in this box" : `${count} things in this box`);
 
 /** Frees what was made for one ride only, and its materials. What they share with others comes back by itself when it is next drawn. */
 function scrapWithMaterials(root: THREE.Object3D): void {

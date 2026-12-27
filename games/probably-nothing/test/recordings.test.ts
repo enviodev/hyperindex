@@ -10,7 +10,6 @@ import type { Research } from "../server/dyor.ts";
 import { everyRecording, voiceKey } from "../src/story/lines.ts";
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8"));
-const countingFrom = (first: number, count: number) => Array.from({ length: count }, (_, index) => first + index);
 
 const runs = read<Record<string, RecordedRun>>("data/indexers.json");
 const pieceRuns = read<Record<string, RecordedRun>>("data/pieces.json");
@@ -30,8 +29,6 @@ const lastFrame = (id: string) => {
 describe("levels", () => {
   it.each(CHAPTERS)("$id has a recording of its own blocks", (chapter) => {
     const level = read<LevelData>(`data/level-${chapter.id}.json`);
-    // The head is wherever it was when it was recorded.
-    const first = chapter.id === "head" ? level.blocks[0]!.number : chapter.fromBlock;
     expect({
       chapter: level.chapter,
       chainId: level.chainId,
@@ -42,7 +39,8 @@ describe("levels", () => {
       chapter: chapter.id,
       chainId: chapter.chainId,
       source: "recorded",
-      blocks: countingFrom(first, chapter.blocks),
+      // The head is wherever it was when it was recorded.
+      blocks: chapter.id === "head" ? level.blocks.map(({ number }) => number) : chapter.boxes.map((box) => chapter.fromBlock + box),
       hallsWithNothingToRead: 0,
     });
   });

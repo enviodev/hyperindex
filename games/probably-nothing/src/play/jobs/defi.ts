@@ -27,7 +27,7 @@ class HitTheYam extends TrayJob<HammerBench> {
   private time = 0;
 
   constructor() {
-    super({ id: "defi-yams", page: "defi", hall: 13, trayWords: "mind your thumb" });
+    super({ id: "defi-yams", page: "defi", hall: 11, trayWords: "mind your thumb" });
   }
   protected async build(ride: Ride): Promise<HammerBench> {
     const { audio, gfx } = ride.services;

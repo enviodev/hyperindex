@@ -23,7 +23,9 @@ test("every postcard tells the truth: the block, the second and the answer are t
   const wrong = RIDES.flatMap((ride) => {
     const { block, time, answer } = POSTCARDS[ride];
     const { blocks } = read<LevelData>(`level-${ride === "morning" ? "head" : ride}`);
-    const isThere = blocks.some((one) => one.number === block && one.time === time);
+    // The ride leaves out some of the boxes between its first and its last.
+    const [first, last] = [blocks[0]!, blocks.at(-1)!];
+    const isThere = block >= first.number && block <= last.number && time >= first.time && time <= last.time;
     const question = CHAPTERS.find(({ id }) => id === ride)?.question;
     if (!question) return isThere ? [] : [ride];
     const { contract, event, measure } = question.answer;
@@ -42,8 +44,8 @@ test("what is said and printed is short and plain", () => {
 test("a link to a ride goes straight there, unless that would give the story away", () => {
   const visits = ["?ride=kitties", "?ride=kitties&hall=0", "?ride=genesis&hall=99", "?ride=locks", "?ride=morning", "?ride=dyor", "?ride=constructor", ""];
   expect([visits.map((search) => visitFrom(search, [])), visitFrom("?ride=locks", ["locks"])]).toEqual([
-    [{ ride: "kitties", hall: 16 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 38 }, null, null, null, null, null],
-    { ride: "locks", hall: 11 },
+    [{ ride: "kitties", hall: 8 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 14 }, null, null, null, null, null],
+    { ride: "locks", hall: 9 },
   ]);
 });
 
@@ -52,24 +54,24 @@ test("a link to a card starts shortly before the thing on it, unless that is in 
   expect(pages.map((page) => [page, cardFrom(page), visitFrom("", [], cardFrom(page))])).toEqual([
     ...CARDS.map(({ id }) => {
       const fork = FORKS[id];
-      const starts = fork && "ride" in fork && !["head", "locks", "morning"].includes(fork.ride) ? { ride: fork.ride, hall: Math.max(0, fork.hall - 8) } : null;
+      const starts = fork && "ride" in fork && !["head", "locks", "morning"].includes(fork.ride) ? { ride: fork.ride, hall: Math.max(0, fork.hall - 4) } : null;
       return [`/probably-nothing/${id}`, id, starts];
     }),
     ["/games/tin.html", "tin", null], ["/probably-nothing/", null, null], ["/probably-nothing/tins", null, null], ["/tin/", null, null],
   ]);
 });
 
-test("a link to a toy or a mask starts three halls before it, unless that is in the room or gives the story away", () => {
+test("a link to a toy or a mask starts two halls before it, unless that is in the room or gives the story away", () => {
   const places = [...Object.entries(WHERE), ...MASK_IDS.filter((id) => !(id in WHERE)).map((id) => [id, MASK_STOP] as const)];
-  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/probably-nothing/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: at.hall - 3 } : null]));
+  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/probably-nothing/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: at.hall - 2 } : null]));
 });
 
 test("a link to a card leads to it with a page of its own or without one, and says nothing about whoever sent it", () => {
   const page = "https://envio.dev/probably-nothing/";
   const links = [{ page, address: page }, { page }].map((where) => new Together({ ridden: null, ...where }).cardLink("cats"));
   expect(links.map((link) => [link, new Together({ ridden: null, page: link }).firstVisit([], "")])).toEqual([
-    ["https://envio.dev/probably-nothing/cats", { ride: "kitties", hall: 19 }],
-    ["https://envio.dev/probably-nothing/#card=cats", { ride: "kitties", hall: 19 }],
+    ["https://envio.dev/probably-nothing/cats", { ride: "kitties", hall: 10 }],
+    ["https://envio.dev/probably-nothing/#card=cats", { ride: "kitties", hall: 10 }],
   ]);
 });
 

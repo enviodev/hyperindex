@@ -7,15 +7,15 @@ export type Fork = { room: "tin" | "rubber" } | { ride: RideId; hall: number };
 export const FORKS = {
   tin: { room: "tin" },
   rubber: { room: "rubber" },
-  cats: { ride: "kitties", hall: 27 },
-  yams: { ride: "defi", hall: 31 },
-  twins: { ride: "merge", hall: 22 },
-  doorman: { ride: "letters", hall: 11 },
-  robot: { ride: "head", hall: 15 },
+  cats: { ride: "kitties", hall: 14 },
+  yams: { ride: "defi", hall: 19 },
+  twins: { ride: "merge", hall: 12 },
+  doorman: { ride: "letters", hall: 5 },
+  robot: { ride: "head", hall: 11 },
   words: null,
   snooze: { ride: "locks", hall: 2 },
   /** Straight to the end of the line. */
-  "stayed-up": { ride: "morning", hall: 20 },
+  "stayed-up": { ride: "morning", hall: 14 },
 } satisfies Record<CardId, Fork | null>;
 
 /** Where the biggest tag on a card leads. Saved, so nothing in it may change its name. */

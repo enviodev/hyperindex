@@ -10,7 +10,7 @@ import { littleHall } from "../src/play/little-things.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { sightHalls } from "../src/ride/sights/index.ts";
 import { STREET } from "../src/ride/street.ts";
-import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
+import { ODD_TAGS } from "../src/story/hidden-gems.ts";
 import { RIDE_NOTES } from "../src/story/notes.ts";
 import { ENVELOPES, MORNING, STORY } from "../src/story/script.ts";
 import { RIDES, type RideId } from "../src/together/rides.ts";
@@ -42,7 +42,7 @@ test("there are thirteen toys and eight hooks, bare face first, and none has the
 });
 
 test("a ride has at most two toys, far apart, and the hard days have none", () => {
-  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 11], ["dao", 5], ["kitties", 28], ["genesis", 4], ["defi", 7], ["jpegs", 18], ["locks", 31], ["morning", 14]]);
+  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 9], ["dao", 4], ["kitties", 15], ["genesis", 3], ["defi", 5], ["jpegs", 9], ["locks", 18], ["morning", 11]]);
 });
 
 test("after a ride at most one toy turns up in the room, never after a hard day or in the dark room that follows the head, and never where another one is", () => {
@@ -129,9 +129,6 @@ test("no toy lies where there is a job, a temptation, something else to look at 
   };
   const crowded = onTheLine.flatMap(({ id, ride, hall }) => {
     const level = levelOf(ride);
-    const oddTags = showTheOddOne(level, ride);
-    const odd = ODD_ONES[ride];
-    const oddHalls = level.blocks.flatMap(({ graffiti, targets }, at) => (("signed" in odd ? graffiti === odd.signed : targets.some((target) => oddTags.has(target))) ? [at] : []));
     const spoken = ride === "morning" ? MORNING.ride : [...STORY[ride].ride, ...(ENVELOPES[ride] ? [ENVELOPES[ride]] : [])];
     const tempting = [...Object.values(FORKS), BIG_SWITCH].flatMap((fork) => (fork && "ride" in fork && fork.ride === ride ? [fork.hall] : []));
     const reasons = {
@@ -146,7 +143,7 @@ test("no toy lies where there is a job, a temptation, something else to look at 
       "a note": ride !== "morning" && RIDE_NOTES[ride].some((note) => note.hall === hall),
       "too near the mirror": ride === MASK_STOP.ride && [...spoken, ...RIDE_NOTES[MASK_STOP.ride]].some((said) => Math.abs(said.hall - MASK_STOP.hall) < 2),
       "in view with the mirror": ride === MASK_STOP.ride && Math.abs(hall - MASK_STOP.hall) < 4,
-      "the odd one": oddHalls.some((at) => Math.abs(at - hall) < 2),
+      "the odd one": Math.abs(ODD_TAGS[ride].hall - hall) < 2,
     };
     return Object.entries(reasons).flatMap(([reason, isSo]) => (isSo ? [`${id}: ${reason}`] : []));
   });

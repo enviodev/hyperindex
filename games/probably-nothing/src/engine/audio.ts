@@ -192,6 +192,12 @@ export class GameAudio {
     this.glide(this.boxVolume.gain, musicLevel(music), 0.1);
     this.glide(this.effects.gain, effects, 0.1);
     this.glide(this.voices.gain, voices * 1.5, 0.1);
+    this.voiceLevel = voices;
+  }
+  private voiceLevel = 1;
+  /** Whether somebody who speaks now can be heard: a browser keeps quiet until the page has been touched. */
+  get areVoicesHeard(): boolean {
+    return this.voiceLevel > 0 && this.context.state === "running";
   }
   /** 0 is a small warm room, 1 is a mine. */
   setSpace(size: number): void {

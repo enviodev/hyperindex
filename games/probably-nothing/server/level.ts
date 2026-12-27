@@ -187,7 +187,8 @@ function pickVaried(byKind: Map<TargetKind, Target[]>, limit: number): Target[] 
 
 export function buildLevel(
   range: BlockRange,
-  about: { chapter: string; chainId: number; chainName: string; source: "live" | "recorded" },
+  /** `boxes`: the places of those that are on the ride, counted from the first. All of them, if absent. */
+  { boxes, ...about }: { chapter: string; chainId: number; chainName: string; source: "live" | "recorded"; boxes?: readonly number[] },
 ): LevelData {
   const transactionsOf = new Map<number, RawTransaction[]>();
   for (const transaction of range.transactions) {
@@ -236,6 +237,7 @@ export function buildLevel(
       const ether = Number(BigInt(transaction.value) / 10n ** 15n) / 1000;
       if (ether >= 100 && (whale === null || ether > whale.ether)) whale = { block: block.number, ether, tx: transaction.hash };
     }
+    if (boxes && !boxes.includes(seen.size - 1)) continue;
     blocks.push({
       number: block.number,
       hash: block.hash,

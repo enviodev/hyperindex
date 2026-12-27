@@ -1,10 +1,8 @@
-import { clamp, smoothstep } from "../engine/math.ts";
+import { clamp } from "../engine/math.ts";
 import { line } from "../world/line.ts";
 
-/** Metres a second: calm enough to look round on the way. */
-export const CRUISE = 4;
-/** What it works up to where there is nothing ahead for a long while, and from how many metres. */
-const LONG_WAY = { speed: 5.5, from: 25, to: 55 };
+/** Metres a second: slow enough to look round on the way, even with a telephone held upright, where a thing beside the line is only seen for a moment. */
+export const CRUISE = 3;
 /** For whoever presses the key again while it rolls. */
 const FAST = 10;
 /** Metres a second at most while the driver reaches for something beside the line, or hears about something that is still ahead. */
@@ -48,7 +46,7 @@ export function drive({ z, speed }: Driving, { goesTo, isFast, isLingering, tell
   const left = goesTo === null ? 0 : Math.abs(z - goesTo);
   const share = [...brakes].reduce((all, brake) => all * brake, 1);
   const isTelling = tellsOf !== null && !isFast && way > 0;
-  let wanted = isFast ? FAST : CRUISE + (LONG_WAY.speed - CRUISE) * smoothstep(LONG_WAY.from, LONG_WAY.to, left);
+  let wanted = isFast ? FAST : CRUISE;
   wanted = Math.min(wanted, MOST_TURN / line.sharpest(z, LOOKS_AHEAD)) * share;
   if (isLingering) wanted = Math.min(wanted, LINGERING);
   if (isTelling) wanted = Math.min(wanted, clamp((tellsOf.ahead - TOLD.ahead) / Math.max(tellsOf.secondsLeft, 0.1), TOLD.slowest, LINGERING));

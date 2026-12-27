@@ -15,7 +15,7 @@ import { LatchShed } from "../machines.ts";
 import type { Job, Quests, Step } from "../quest.ts";
 
 const ID = "locks-whistle";
-const HALL = 19;
+const HALL = 14;
 const STOP_AT = -(HALL * HALL_LENGTH + 3.4);
 /** Metres before the stop at which the wheel comes off. */
 const BREAKS_AT = 1.2;

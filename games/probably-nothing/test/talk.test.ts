@@ -23,6 +23,25 @@ test("a remark stops after its sentence for whatever has to be said, and nobody 
   expect(heard).toEqual(["Two pizzas.", "Mind the step."]);
 });
 
+test("what is said about the next thing cuts off the last one at once, and never what somebody has to hear", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ append: () => {}, childElementCount: 0 }), createElement: () => ({}) });
+  const talk = new Talk({ say: async () => ({ seconds: 5, stop: () => {} }) } as unknown as Voices);
+  const [pizzas, eggs, job]: Line[] = [["gm9", "Two pizzas."], ["gm9", "Fried eggs."], ["helpline", "Mind the step."]];
+  const heard: string[] = [];
+  for (let i = 0; i < 80; i++) {
+    if (i === 0) talk.sayOfThing([pizzas!]);
+    if (i === 10) talk.sayOfThing([eggs!]);
+    if (i === 20) talk.hush();
+    if (i === 21) void talk.say([job!]);
+    if (i === 40) talk.sayOfThing([pizzas!]);
+    talk.update(0.1);
+    await Promise.resolve();
+    await Promise.resolve();
+    if (talk.line && !heard.at(-1)?.endsWith(talk.line[1])) heard.push(`${i} ${talk.line[1]}`);
+  }
+  expect(heard).toEqual(["0 Two pizzas.", "10 Fried eggs.", "21 Mind the step."]);
+});
+
 test("on the way only what the wagon waits for, an ending and what comes of a temptation speak without being looked at", () => {
   const speaks = ["ride", "play"].flatMap((folder) =>
     readdirSync(new URL(`../src/${folder}/`, import.meta.url), { recursive: true, encoding: "utf8" })

@@ -39,7 +39,7 @@ function lineWith(answers: Answer[]): { asked: () => number } {
 /** Says both lines, and once that is over both again. */
 async function sayTwice(): Promise<{ shown: string[]; spoken: number; seconds: number }> {
   const [shown, sounds] = [[] as string[], { spoken: 0 }];
-  const audio = { context: { decodeAudioData: async () => ({}) }, speak: () => (sounds.spoken++, () => {}) };
+  const audio = { context: { decodeAudioData: async () => ({}) }, areVoicesHeard: true, speak: () => (sounds.spoken++, () => {}) };
   const talk = new Talk(new Voices(audio as never));
   talk.onSaying = (saying) => void (saying && shown.push(saying.text));
   let seconds = 0;
@@ -71,7 +71,7 @@ test("somebody whose voice hangs is still read, and one whose voice came late or
   lineWith(["comes"]);
   const comes = await sayTwice();
   const shown = ["One.", "Two.", "One.", "Two."];
-  expect({ hangs, failsAtFirst, comes }).toEqual({ hangs: { shown, spoken: 0, seconds: 17 }, failsAtFirst: { shown, spoken: 3, seconds: 11 }, comes: { shown, spoken: 4, seconds: 11 } });
+  expect({ hangs, failsAtFirst, comes }).toEqual({ hangs: { shown, spoken: 0, seconds: 17 }, failsAtFirst: { shown, spoken: 3, seconds: 9 }, comes: { shown, spoken: 4, seconds: 9 } });
 });
 
 test("a file that goes silent is asked for three times, a slow one is waited for, and a missing one says so", async () => {

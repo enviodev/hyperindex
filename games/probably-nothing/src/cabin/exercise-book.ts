@@ -2,7 +2,7 @@ import { wrap } from "../world/screen.ts";
 import * as THREE from "three";
 import { approach, smoothstep } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
-import { ODD_LINES, ODD_TITLE, ODD_WHERE } from "../story/odd-lines.ts";
+import { ODD_LINES, ODD_TITLE } from "../story/odd-lines.ts";
 import { PAGES, type PageId } from "../story/pages.ts";
 import { type RideId, RIDES } from "../together/rides.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -43,7 +43,6 @@ function writePage(context: CanvasRenderingContext2D, id: PageId): void {
     { text: page.word, size: 82, color: "#c23f2d", gap: 2 },
     { text: page.wordMeans, size: 40, color: "#33271d", gap: 10 },
     { text: `True: ${page.fact}`, size: 37, color: "#2f6b45", gap: 34 },
-    { text: `Box ${page.box.toLocaleString("en-GB")}. You can check.`, size: 32, color: "#8b7c69", gap: 16 },
   ];
   /** Smaller, if it won't all go on. */
   const lay = (scale: number, isDrawn: boolean): number => {
@@ -97,8 +96,8 @@ function writeOdd(context: CanvasRenderingContext2D, ride: RideId, isFound: bool
   context.fillText(ODD_TITLE, left, top + 46);
   context.fillStyle = isFound ? "#8b7c69" : "#24407a";
   context.font = `400 42px ${FONTS.hand}`;
-  const { riddle, where } = ODD_LINES[ride];
-  for (const [i, line] of wrap(context, `${riddle} ${ODD_WHERE[where]}`, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
+  const { riddle } = ODD_LINES[ride];
+  for (const [i, line] of wrap(context, riddle, HALF_PAGE - side - 56 - left - 44).entries()) context.fillText(line, left, top + 94 + i * 42);
 }
 
 /** An exercise book, and a rubber. Whatever is rubbed out comes back, and each ride leaves a page in it. */

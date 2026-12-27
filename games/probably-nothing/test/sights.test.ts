@@ -1,20 +1,17 @@
 // The scenes beside the line. Each is a stop of the wagon, and they are in nobody's way.
-import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { LevelData } from "../shared/types.ts";
 import { FORKS } from "../src/collapse/forks.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
-import { ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
+import { ODD_TAGS } from "../src/story/hidden-gems.ts";
 import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { FoodCoins } from "../src/ride/sights/coin-maker.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
-import { drawOtherDays } from "../src/ride/when.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { MORNING, STORY } from "../src/story/script.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
@@ -147,15 +144,6 @@ test("every scene that is spoken of is there, none of them is a crowd, and there
 });
 
 test("each has a hall that nobody else wants", () => {
-  const oddHalls = (ride: RideId) => {
-    const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
-    if (ride === "morning") level.blocks = level.blocks.slice(-20);
-    drawOtherDays(level, ride);
-    const [tags, where] = [showTheOddOne(level, ride), ODD_ONES[ride]];
-    const halls = level.blocks.flatMap(({ graffiti, targets }, hall) => (("signed" in where && graffiti === where.signed) || targets.some((target) => tags.has(target)) ? [hall] : []));
-    // Where the same is on many arches, one of them may be passed over.
-    return halls.every((hall) => sightHalls(ride).includes(hall)) ? halls : [];
-  };
   const others = (ride: RideId): [string, readonly number[]][] => [
     ["job", jobsFor(ride).flatMap((make) => Array.from({ length: make().claims[1] - make().claims[0] + 1 }, (_, i) => make().claims[0] + i))],
     ["fork", Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === ride ? [fork.hall] : []))],
@@ -163,7 +151,7 @@ test("each has a hall that nobody else wants", () => {
     ["mask stop", [mirrorHall(ride)].filter((hall) => hall !== null)],
     ["little thing", [littleHall(ride)].filter((hall) => hall !== null)],
     ["room", roomHalls(ride)],
-    ["odd one", oddHalls(ride)],
+    ["odd one", [ODD_TAGS[ride].hall]],
     ["street", ride === "head" ? Array.from({ length: STREET[1] - STREET[0] + 1 }, (_, i) => STREET[0] + i) : []],
     // A hall has two walls.
     ["two other sights", sightHalls(ride).filter((hall, _, halls) => halls.filter((other) => other === hall).length > 2)],

@@ -14,7 +14,7 @@ test("nobody, then one, then six, then everybody, and the rest of the ride finds
   const steps = [{ id: "a" }, { id: "b" }, { id: "c" }, { id: "see" }];
   const at = (id: string, step: number) => ({ current: { job: { id, steps }, step: steps[step] } }) as unknown as Pick<Quests, "current">;
   const nothing: Pick<Quests, "current"> = { current: null };
-  expect({ after: [0, 1, 2, 3, 4].map(helpersAfter), during: steps.map((_, i) => helpersIn(at("locks-whistle", i), 19)), before: helpersIn(nothing, 18), later: helpersIn(nothing, 25) }).toEqual({ after: [0, 1, 6, 40, 40], during: [0, 1, 6, 40], before: 0, later: 40 });
+  expect({ after: [0, 1, 2, 3, 4].map(helpersAfter), during: steps.map((_, i) => helpersIn(at("locks-whistle", i), 14)), before: helpersIn(nothing, 13), later: helpersIn(nothing, 25) }).toEqual({ after: [0, 1, 6, 40, 40], during: [0, 1, 6, 40], before: 0, later: 40 });
 });
 
 /** A ride with nothing drawn and nothing heard, that writes down what is done to it. */
@@ -68,7 +68,7 @@ test("each call is answered by more than the one before, and with the last one t
       { here: 6, done: [true, true, false, false], act: "pull" },
       { here: 20, done: [true, true, true, true], act: "wait" },
     ],
-    happened: ["wheel off", "gm9: Behind you! Somebody heard it. Pull it again!", "gm9: Look who came! You know them all.", "hall 19", "hall 20", "hall 21", "hall 22", "bun", "gm9: They've brought your wheel back!", "wheel on"],
+    happened: ["wheel off", "gm9: Behind you! Somebody heard it. Pull it again!", "gm9: Look who came! You know them all.", "hall 14", "hall 15", "hall 16", "hall 17", "bun", "gm9: They've brought your wheel back!", "wheel on"],
   });
 });
 
@@ -77,7 +77,7 @@ test("whoever would rather go finds the wheel on and everybody there", async () 
   run(3);
   job.leave();
   run(3);
-  expect({ here: here(), happened }).toEqual({ here: 20, happened: ["wheel off", "hall 19", "hall 20", "hall 21", "hall 22", "wheel on"] });
+  expect({ here: here(), happened }).toEqual({ here: 20, happened: ["wheel off", "hall 14", "hall 15", "hall 16", "hall 17", "wheel on"] });
 });
 
 test("somebody who can't wait is still answered every time", async () => {

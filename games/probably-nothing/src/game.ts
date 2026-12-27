@@ -470,7 +470,7 @@ export class Game {
     const ending = new DayEnding({ date: inWords(day), fact, isFamous: ride !== null, isSomebodyElses: isSent, farewell: farewellFor(day, isSent), send: () => together.sendDay(day, fact) });
     const teaches = isSent && !save.started;
     const lesson = teaches ? LAMP_LESSON : null;
-    const chapter: Chapter = { id: "dyor", number: 99, title: inWords(day), era: "", chainId: 1, fromBlock: level.blocks[0]!.number, blocks: level.blocks.length, question: null };
+    const chapter: Chapter = { id: "dyor", number: 99, title: inWords(day), era: "", chainId: 1, fromBlock: level.blocks[0]!.number, boxes: level.blocks.map((_, i) => i), question: null };
     return { chapter, level: Promise.resolve(level), look: "day", isVisit: true, trip: { ...dressOf(day), lines: linesFor(found, { miss, lesson }), notes: notesFor(found), way: DAY_WAY, ending, after: ride, teaches } };
   }
   private visitTo({ ride, hall }: Visit): Destination {
@@ -556,7 +556,7 @@ export class Game {
       if (data.keepsakes.length === 1 && !talk.busy) void talk.say([FIRST_EVIDENCE]);
     };
     cabin.onPage = (id) => {
-      if (!talk.busy) void talk.say([["gm9", PAGES[id]!.so]]);
+      talk.sayOfThing([["gm9", PAGES[id]!.so]]);
     };
     cabin.onWarned = (card) => {
       talk.hush();
@@ -643,7 +643,7 @@ export class Game {
       }
       const looks = LOOK[id === "lamp" || id === "phone" ? "" : id];
       const line = looks?.filter(({ from }) => progress >= from).at(-1)?.line;
-      if (line && !talk.busy) void talk.say([line]);
+      if (line) talk.sayOfThing([line]);
     };
 
     const say = (lines: Line[]) => here(talk.say(lines));
@@ -820,7 +820,7 @@ export class Game {
     });
     const chapter: Chapter = {
       id: "dyor", number: 99, title: found.name, era: found.level.chainName, chainId: found.chainId,
-      fromBlock: found.level.blocks[0]!.number, blocks: found.level.blocks.length, question: null,
+      fromBlock: found.level.blocks[0]!.number, boxes: found.level.blocks.map((_, i) => i), question: null,
     };
     return { chapter, level: Promise.resolve(found.level), look: "dyor" };
   }
@@ -834,7 +834,7 @@ export class Game {
       console.error("That part didn't load. Here's a recording.", error);
       source = await this.whileLoading(download(`./data/level-${chapter.id}.json`).then((response) => response.json()));
     }
-    if (look === "morning") source = { ...source, blocks: source.blocks.slice(-20) };
+    if (look === "morning") source = { ...source, blocks: source.blocks.slice(-15) };
     const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, trip));
     if (fromHall) ride.skipTo(fromHall);
     ride.hasBeenOutside = isVisit && save.data.cards.includes("stayed-up");
@@ -908,7 +908,7 @@ export class Game {
   async jump(id: string, look = id): Promise<Ride> {
     const chapter = CHAPTERS.find((entry) => entry.id === id)!;
     const level = await this.services.backend.level(chapter.id);
-    return this.goTo(() => Ride.load(this.services, chapter, look === "morning" ? { ...level, blocks: level.blocks.slice(-20) } : level, look));
+    return this.goTo(() => Ride.load(this.services, chapter, look === "morning" ? { ...level, blocks: level.blocks.slice(-15) } : level, look));
   }
   get current(): Place | null {
     return this.place;

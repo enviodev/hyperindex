@@ -2,46 +2,37 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { expect, test, vi } from "vitest";
 import type { LevelData } from "../shared/types.ts";
-import { OddOne, ODD_ONES, showTheOddOne } from "../src/ride/odd-one.ts";
+import { hideGems } from "../src/ride/gems.ts";
+import { OddOne } from "../src/ride/odd-one.ts";
+import { HIDDEN_GEMS, ODD_TAGS } from "../src/story/hidden-gems.ts";
 import { ODD_LINES } from "../src/story/odd-lines.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
 import type { Tunnel } from "../src/world/tunnel.ts";
 import type { Wagon } from "../src/world/wagon.ts";
-import { drawOtherDays } from "../src/ride/when.ts";
-import { type RideId, RIDES } from "../src/together/rides.ts";
 
-/** As many of a hall's tags as are on show wherever there is the least room for them. */
+/** As many of a hall's things as stand on its shelves wherever there is the least room for them. */
 const ALWAYS_SHOWN = 3;
 function levelOf(ride: RideId): LevelData {
   const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
-  if (ride === "morning") level.blocks = level.blocks.slice(-20);
-  drawOtherDays(level, ride);
+  if (ride === "morning") level.blocks = level.blocks.slice(-15);
   return level;
 }
 
-test("every ride has one thing that doesn't match the rest, it is in what was recorded, on show, and never by the first arch, which is passed before anybody has read the riddle", () => {
-  const found = RIDES.map((ride) => {
+test("every written tag of a ride is on show, the riddle's is past the first two arches, and nothing else has one", () => {
+  const wrong = RIDES.filter((ride) => {
     const level = levelOf(ride);
-    const oddTags = showTheOddOne(level, ride);
-    const where = ODD_ONES[ride];
-    if ("signed" in where) return [ride, level.blocks.flatMap(({ graffiti }, hall) => (graffiti === where.signed ? [hall] : []))];
-    return [ride, level.blocks.flatMap(({ targets }, hall) => targets.slice(0, ALWAYS_SHOWN).filter((target) => oddTags.has(target)).map(({ label }) => `${hall}: ${label}`))];
+    const odd = hideGems(level, ride);
+    const shown = level.blocks.flatMap(({ targets }) => targets.slice(0, ALWAYS_SHOWN).flatMap(({ tag }) => (tag ? [tag.title] : [])));
+    const tagged = level.blocks.flatMap(({ targets }) => targets.filter(({ tag }) => tag !== null)).length;
+    const written = [...HIDDEN_GEMS[ride], ODD_TAGS[ride]].map(({ title }) => title);
+    return shown.toSorted().join() !== written.toSorted().join() || tagged !== written.length || !level.blocks[ODD_TAGS[ride].hall]!.targets.includes(odd) || ODD_TAGS[ride].hall < 2;
   });
-  const wei = "Sent 0.000000000000000001 ETH";
-  expect(Object.fromEntries(found)).toEqual({
-    genesis: [15],
-    dao: [12, 19, 20],
-    kitties: ["21: Birth of Kitty #88,688"],
-    defi: [2, 5],
-    jpegs: ["12: Sent 0.10 ETH to themselves", "14: Sent 0.0008 ETH to themselves"],
-    peg: [25],
-    merge: ["35: Bought the name \"wesurvivedthemerge\""],
-    halt: [2, 6, 8, 11, 15, 17, 21, 23, 24, 25, 27, 31, 36],
-    weekend: [25],
-    letters: ["27: Sealed. 37101010…"],
-    head: ["19: Sent 0.00000000000000016 ETH", "21: Sent 0.00027 dollars (USDC)", "23: Sent 0.000066 dollars (USDC)", "30: Sent 0.00024 dollars (USDC)", "32: Sent 0.00060 dollars (USDC)", "37: Sent 0.0000000068 ETH"],
-    locks: [6, 8, 9, 9, 25, 25].map((hall) => `${hall}: ${wei}`),
-    morning: [16],
-  });
+  expect(wrong).toEqual([]);
+});
+
+test("a tag can be read at a glance", () => {
+  const long = Object.values(HIDDEN_GEMS).flat().concat(Object.values(ODD_TAGS)).filter(({ title, under }) => title.length > 26 || under.length > 46);
+  expect(long).toEqual([]);
 });
 
 test("the odd tag can't be lit from further away than it can be found, until it has been", async () => {
@@ -52,16 +43,15 @@ test("the odd tag can't be lit from further away than it can be found, until it 
   };
   vi.stubGlobal("document", { createElement: makeCanvas });
   const level = levelOf("merge");
-  const oddTags = showTheOddOne(level, "merge");
-  const [odd] = oddTags;
+  const oddTag = hideGems(level, "merge");
   const ordinary = level.blocks[0]!.targets[0]!;
-  const tunnel = { halls: [{ index: 0, data: level.blocks[35], records: [{ data: odd, position: new THREE.Vector3() }] }] } as unknown as Tunnel;
-  const oddOne = OddOne.make({ ride: "merge", oddTags, tunnel, wagon: { body: new THREE.Group() } as unknown as Wagon, sounds: { bell: () => {}, plate: () => {}, pop: () => {} }, isFound: false, isStill: false, saying: () => null, onFound: () => {} })!;
-  const before = [oddOne.reachOf(odd!), oddOne.reachOf(ordinary)];
+  const tunnel = { halls: [{ records: [{ data: oddTag, position: new THREE.Vector3() }] }] } as unknown as Tunnel;
+  const oddOne = OddOne.make({ ride: "merge", oddTag, tunnel, wagon: { body: new THREE.Group() } as unknown as Wagon, sounds: { bell: () => {}, plate: () => {}, pop: () => {} }, isFound: false, isStill: false, saying: () => null, onFound: () => {} })!;
+  const before = [oddOne.reachOf(oddTag), oddOne.reachOf(ordinary)];
   oddOne.spots[0]!.light();
   await Promise.resolve();
   vi.unstubAllGlobals();
-  expect([before, oddOne.reachOf(odd!)]).toEqual([[10, undefined], undefined]);
+  expect([before, oddOne.reachOf(oddTag)]).toEqual([[10, undefined], undefined]);
 });
 
 test("a riddle is short", () => {

@@ -7,29 +7,29 @@ const slope = (halls: number, turn: number, climb: number): Stretch => ({ halls,
 /** Which way the line goes in each chapter: halls, degrees to the left, metres up. */
 export const LINES: Record<string, Stretch[]> = {
   // The drop at 12 is the prize for the first repair.
-  genesis: [lay(2), lay(3, 35, -3), lay(3, -60, 1), lay(4), lay(3, 0, -5), lay(4, 70), lay(4), lay(4, -65, -1), lay(4), lay(4, 55, 3), lay(9)],
+  genesis: [lay(1), lay(3, 35, -3), lay(3, -60, 1), lay(3), lay(2, 0, -3.3), lay(1), lay(1), lay(2, 30, 1.5), lay(3)],
   // Straight through the fork.
-  dao: [lay(2), lay(4, 60, -2), lay(3, -40), lay(6), lay(3, 45, -3), lay(9), lay(2, -25), lay(3), lay(4, 50, 2), lay(3, 0, -4), lay(5)],
+  dao: [lay(1), lay(4, 60, -2), lay(2, -25), lay(5), lay(5), lay(1, -10), lay(2, 25, 1), lay(1, 0, -1.3), lay(3)],
   // Traffic.
-  kitties: [lay(2), lay(2, 35), lay(3, -60), lay(3, 60), lay(3, -60), lay(3, 60, 2), lay(2), lay(3, -45, 2), lay(2), lay(3), lay(3, 50), lay(3, 0, -4), lay(3, -45), lay(9)],
+  kitties: [lay(2), lay(1, 20), lay(2, -40), lay(1, 20), lay(1, -20), lay(1, 20, 0.7), lay(2, -30, 1.3), lay(1), lay(2), lay(3, 50), lay(2, -30), lay(4)],
   // A helter-skelter, from 21 to 30.
-  defi: [lay(2), lay(3, 40, 2), lay(3, -50, -2), lay(3), lay(1, 0, 1), lay(4), lay(2, -20, 2), lay(3), lay(3, 65, -6), lay(3, -65, -4), lay(3, 45, -1), lay(3), lay(4, -40, 2), lay(7)],
+  defi: [lay(1), lay(2, 25, 1.3), lay(3, -50, -2), lay(3), lay(1, 0, 1), lay(2), lay(2), lay(2, 45, -4), lay(1, -20, -1.3), lay(1, 15, -0.3), lay(2), lay(2, -20, 1), lay(5)],
   // The fee rose by about an eighth a hall, and so does the floor.
-  jpegs: [lay(4), lay(4, 35), slope(5, -45, 3.2), slope(4, 50, 2.6), slope(4, -40, 2.6), slope(4, 0, 2.6), slope(4, 55, 2.6), slope(4, 0, 2.6), slope(5, -50, 3.2), slope(3, 40, 1.9), lay(3)],
+  jpegs: [lay(4), lay(3, 25), slope(3, -25, 1.9), slope(2, 25, 1.3), slope(3, -30, 2), slope(2, 0, 1.3), slope(1, 15, 0.7), slope(2, 0, 1.3), slope(2, -20, 1.3), slope(1, 15, 0.6)],
   // Two and a half metres for every cent that was lost.
-  peg: [lay(1), slope(11, -60, -2.2), slope(8, -80, -3.8), slope(3, -15, -2), slope(3, 0, -1.5), slope(10, -85, -4), slope(7, -30, -3.8), lay(1)],
+  peg: [lay(1), slope(4, -20, -0.8), slope(4, -40, -1.9), slope(1, -5, -0.7), slope(2, 0, -1), slope(2, -15, -0.8), slope(4, -15, -2.2)],
   // Rattling, then smooth.
-  merge: [lay(2), lay(5, 60, 2), lay(4, -60, -2), lay(5, 60, 2), lay(28)],
+  merge: [lay(1), lay(3, 35, 1.2), lay(1, -15, -0.5), lay(5, 60, 2), lay(16)],
   // You never see round it.
-  halt: [lay(6), lay(18, 100), lay(5), lay(14, 80), lay(1)],
+  halt: [lay(4), lay(6, 35), lay(3), lay(5, 30), lay(1)],
   // Dips to 83.6 cents and comes back.
-  weekend: [lay(8), lay(8, 20), lay(7), lay(2, 0, -3.5), lay(2), lay(2, 0, 3.5), lay(15, -25)],
+  weekend: [lay(6), lay(3, 10), lay(2), lay(11, -20)],
   // Who's round the bend?
-  letters: [lay(5), lay(4, 55), lay(6), lay(4, -65, -2), lay(4, 65), lay(4, -50, -3), lay(6), lay(5, 60), lay(6)],
+  letters: [lay(3), lay(2, 30), lay(3), lay(1, -15, -0.5), lay(1, 15), lay(2, -25, -1.5), lay(1), lay(2, 25), lay(1)],
   // Climbing to now.
-  head: [lay(2), lay(4, 45, 3), lay(4, -55, 2), lay(12), lay(4, 45, 3), lay(6), lay(4, -45, 3), lay(4)],
+  head: [lay(1), lay(3, 35, 2.2), lay(4, -55, 2), lay(7), lay(2, 20, 1.5), lay(2), lay(3, -35, 2.2), lay(1)],
   // Down, until help comes.
-  locks: [lay(3), lay(3, 45, -2), lay(3, -60), lay(3, 60, -2), lay(3, -45, -2), lay(7), lay(6, 50, 2), lay(12)],
+  locks: [lay(3), lay(3, 45, -2), lay(1, -20), lay(3, 60, -2), lay(2, -30, -1.3), lay(3), lay(2, 15, 0.7), lay(6)],
   // Uphill, into the sun.
-  morning: [lay(5, 0, 3), lay(4, 60, 2), lay(6, 0, 4), lay(5)],
+  morning: [lay(4, 0, 2.4), lay(4, 60, 2), lay(4, 0, 2.7), lay(3)],
 };

@@ -22,19 +22,19 @@ const LEVELS = RIDES.map((ride) => [ride, levelOf(ride)] as const);
 test("every ride shows its years, and says where one ends", () => {
   const years = LEVELS.map(([ride, { blocks }]) => [ride, blocks.flatMap((block, hall) => (hall === 0 || yearOf(block) !== yearOf(blocks[hall - 1]!) ? [`${hall}: ${yearOf(block)}`] : [])).join(", ")]);
   expect(Object.fromEntries(years)).toEqual({
-    genesis: "0: 2010, 5: 2011, 7: 2015",
+    genesis: "0: 2010, 4: 2011, 6: 2015",
     dao: "0: 2016",
-    kitties: "0: 2017, 38: 2018",
+    kitties: "0: 2017, 19: 2018",
     defi: "0: 2020",
     jpegs: "0: 2021, 7: 2022",
     peg: "0: 2022",
     merge: "0: 2022",
-    halt: "0: 2014, 2: 2022, 40: 2025",
+    halt: "0: 2014, 2: 2022, 15: 2025",
     weekend: "0: 2023",
     letters: "0: 2023",
     head: "0: 2026",
     locks: "0: 2026",
-    morning: "0: 2019, 10: 2026",
+    morning: "0: 2019, 9: 2026",
   });
 });
 
@@ -49,7 +49,7 @@ test("the entrance that one rolls towards says the same year as the screen, or n
     const screen = [...String(yearOf(blocks[i]!))].map(glyphIndex);
     return sign.join() === screen.join() ? [] : [`${ride} ${i}: ${sign.length === 0 ? "none" : "another"}`];
   }));
-  expect(signs).toEqual(["genesis 4: none", "genesis 6: none", "kitties 37: none", "jpegs 6: none", "halt 1: none", "halt 39: none", "morning 9: none"]);
+  expect(signs).toEqual(["genesis 3: none", "genesis 5: none", "kitties 18: none", "jpegs 6: none", "halt 1: none", "halt 14: none", "morning 8: none"]);
 });
 
 test("time never goes backwards within a ride", () => {
@@ -57,10 +57,9 @@ test("time never goes backwards within a ride", () => {
   expect(backwards).toEqual([]);
 });
 
-test("nothing real stands in a hall that is only drawn", () => {
-  const real = LEVELS.flatMap(([ride, { blocks }]) => blocks.flatMap(({ drawn, targets, graffiti }, hall) => (drawn && (targets.length > 0 || graffiti) ? [`${ride} ${hall}`] : [])));
+test("every other day begins before it ends", () => {
   const outside = LEVELS.flatMap(([ride]) => (OTHER_DAYS[ride] ?? []).filter(({ halls: [from, to] }) => from > to).map(() => ride));
-  expect([real, outside]).toEqual([[], []]);
+  expect(outside).toEqual([]);
 });
 
 test("the year on the screen runs to the next one, ticks on the way, lands once, and stands still for whoever wants that", () => {

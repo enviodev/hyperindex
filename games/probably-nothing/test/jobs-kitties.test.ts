@@ -106,7 +106,7 @@ test("a cat on the line gives way to a wagon whose lamp is not on it", () => {
 });
 
 test("gm-9 only wonders about the envelope for somebody who hasn't gone past it yet", async () => {
-  const said = await Promise.all([24, 25].map(async (hall) => {
+  const said = await Promise.all([13, 14].map(async (hall) => {
     const lines: Line[] = [];
     const audio = new Proxy({}, { get: () => () => {} });
     const ride = {

@@ -6,36 +6,35 @@ import type { RideLines } from "../src/story/script.ts";
 
 const about = (hall: number, text: string, what?: RideLines["about"]): RideLines => ({ hall, lines: [["gm9", text]], ...(what && { about: what }) });
 /** Rides for some seconds. `eyes` says which hall's thing is looked at and when somebody is busy. */
-function ride(lines: readonly RideLines[], seconds: number, eyes: (time: number) => { at: number | null; past?: number; isBusy?: boolean }, told: Told = { data: { told: {}, played: 0 }, write() {} }) {
+function ride(lines: readonly RideLines[], seconds: number, eyes: (time: number) => { at: number | null; past?: number; isBusy?: boolean; isFreeForThings?: boolean }, told: Told = { data: { told: {}, played: 0 }, write() {} }) {
   const said: string[] = [];
   let now = 0;
   const teller = new ToldWhenSeen(entriesOf(lines), { say: ([line]) => void said.push(`${now.toFixed(1)} ${line![1]}`), told });
   for (let tick = 0; tick < seconds * 10; tick++) {
     now = tick / 10;
     told.data.played += 0.1;
-    const { at, past = -1, isBusy = false } = eyes(now);
-    teller.update(0.1, { isBusy, find: (_, hall): Sighting => (hall <= past ? { is: "past" } : hall === at ? { is: "lookedAt", at: null } : { is: "ahead" }) });
+    const { at, past = -1, isBusy = false, isFreeForThings = false } = eyes(now);
+    teller.update(0.1, { isBusy, isFreeForThings, find: (_, hall): Sighting => (hall <= past ? { is: "past" } : hall === at ? { is: "lookedAt", at: null } : { is: "ahead" }) });
   }
   return said;
 }
 
-test("a thing is spoken of once somebody has looked at it for half a second, and only once", () => {
+test("a thing is spoken of once somebody has looked at it for a moment, and only once", () => {
   const scene = about(1, "Two pizzas.", "kitty");
   expect({
     looks: ride([scene], 30, (time) => ({ at: time >= 1 ? 1 : null })),
-    glances: ride([scene], 30, (time) => ({ at: time % 1 < 0.3 ? 1 : null })),
+    glances: ride([scene], 30, (time) => ({ at: time % 1 < 0.05 ? 1 : null })),
     neverLooks: ride([scene], 30, (time) => ({ at: null, past: time > 5 ? 1 : 0 })),
-  }).toEqual({ looks: ["1.4 Two pizzas."], glances: [], neverLooks: [] });
+  }).toEqual({ looks: ["1.1 Two pizzas."], glances: [], neverLooks: [] });
 });
 
-test("two remarks have six quiet seconds between them, and what is gone by then is never said", () => {
-  const scenes = [about(1, "One.", "kitty"), about(2, "Two.", "kitty"), about(3, "Three.", "kitty")];
-  const eyes = (time: number) => ({ at: time < 2 ? 1 : time < 4 ? 2 : 3, past: time < 2 ? 0 : time < 4 ? 1 : 2, isBusy: time > 0.5 && time < 1.5 });
-  expect(ride(scenes, 20, eyes)).toEqual(["0.4 One.", "7.5 Three."]);
+test("whoever turns to the next thing is told about it at once, in the middle of what is said about the last, and a scene lets go a little later", () => {
+  const eyes = (time: number) => ({ at: time < 2 ? 1 : time < 4 ? 2 : 3, isBusy: time > 0.2, isFreeForThings: true });
+  expect(ride([about(1, "One.", "kitty"), about(2, "Two.", "kitty"), about(3, "Three.", "kitty")], 20, eyes)).toEqual(["0.1 One.", "2.1 Two.", "4.1 Three."]);
 });
 
-test("after what somebody else has said, or what the wagon waits for, one quiet second is enough", () => {
-  expect(ride([about(1, "Two pizzas.", "kitty")], 20, (time) => ({ at: 1, isBusy: time < 1 }))).toEqual(["2.0 Two pizzas."]);
+test("a remark waits while the wagon waits for something, or somebody is told what to do, and then it is made", () => {
+  expect(ride([about(1, "Two pizzas.", "kitty")], 20, (time) => ({ at: 1, isBusy: time < 1 }))).toEqual(["1.1 Two pizzas."]);
 });
 
 test("what was said isn't said again for ten minutes of riding, unless the wagon waits for it", () => {
@@ -49,7 +48,7 @@ test("what was said isn't said again for ten minutes of riding, unless the wagon
 
 test("looking away and back a hundred times gives it once, and a hand that only passes over it never does", () => {
   const scene = about(1, "Two pizzas.", "kitty");
-  expect([ride([scene], 200, (time) => ({ at: time % 2 < 1 ? 1 : null })).length, ride([scene], 200, (time) => ({ at: time % 1 < 0.35 ? 1 : null })).length]).toEqual([1, 0]);
+  expect([ride([scene], 200, (time) => ({ at: time % 2 < 1 ? 1 : null })).length, ride([scene], 200, (time) => ({ at: time % 1 < 0.05 ? 1 : null })).length]).toEqual([1, 0]);
 });
 
 test("in ten rides in a row nobody hears a remark twice within ten minutes", () => {
@@ -84,7 +83,7 @@ test("a line that names no thing says where one is", () => {
 test("of two remarks about one thing the one that was made longest ago is made, and the other isn't kept for later", () => {
   const lines = [about(1, "Old.", "kitty"), about(1, "Older.", "kitty")];
   const told: Told = { data: { told: { [voiceKey("gm9", "Old.")]: 100, [voiceKey("gm9", "Older.")]: 50 }, played: 5000 }, write() {} };
-  expect(ride(lines, 60, () => ({ at: 1 }), told)).toEqual(["0.4 Older."]);
+  expect(ride(lines, 60, () => ({ at: 1 }), told)).toEqual(["0.1 Older."]);
 });
 
 test("an answer comes once in a ride, and never into what somebody is saying", () => {

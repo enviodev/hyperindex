@@ -56,9 +56,9 @@ test("the Helpline says something true to anybody, however they got there", () =
   });
 });
 
-test("what somebody lit, stayed with and rode past is noticed, and a halt isn't a long look", () => {
-  const thing = (kind: TargetKind, label: string, x: number) => ({ data: { kind, label }, read: false, position: new THREE.Vector3(x, 0, 0) });
-  const [reward, kitty, permission, failed, sent] = [thing("reward", 'Block reward. Miner says "Geth/v1.0.0/linux/go1.4.2"', 0), thing("kitty", "Birth of Kitty #88,624", 1), thing("approval", "Approved unlimited 0x0ba4…a2e5. To a stranger.", 2), thing("failed", "Reverted", 3), thing("eth", "Sent 5.04 ETH", 4)];
+test("what somebody lit, stayed with and rode past is noticed by its tag, and a halt isn't a long look", () => {
+  const thing = (kind: TargetKind, title: string | null, x: number) => ({ data: { kind, label: "", tag: title === null ? null : { title, under: "" } }, read: false, position: new THREE.Vector3(x, 0, 0) });
+  const [reward, kitty, permission, failed, sent] = [thing("reward", "Chocolate money", 0), thing("kitty", "Can't catch mice", 1), thing("approval", "The machine says yes", 2), thing("failed", null, 3), thing("eth", "To the moon!", 4)];
   const lit = { x: -1 };
   const ride = { hallIndex: 0, isStanding: false, isPaused: false, tunnel: { halls: [{ records: [reward, kitty] }, { records: [permission, failed] }, { records: [sent] }] }, cart: { lights: ({ x }: THREE.Vector3) => (x === lit.x ? 1 : 0) } };
   const noticed = nothingNoticed(true);
@@ -74,7 +74,7 @@ test("what somebody lit, stayed with and rode past is noticed, and a halt isn't 
   shineOn(kitty, 30);
   Object.assign(ride, { isStanding: false, hallIndex: 2 });
   shineOn(sent, 1);
-  expect(noticed).toEqual({ isWhole: true, first: ["Pay for making a box", "A cartoon kitten was born, #88,624", "Somebody sent somebody money, 5.04 ETH"], read: 3, longest: { label: "A cartoon kitten was born, #88,624", seconds: 2 }, passed: 2, wrongs: 0, wrong: null });
+  expect(noticed).toEqual({ isWhole: true, first: ["Chocolate money", "Can't catch mice", "To the moon!"], read: 3, longest: { label: "Can't catch mice", seconds: 2 }, passed: 1, wrongs: 0, wrong: null });
 });
 
 test("a wrong answer is kept in words that anybody knows", () => {

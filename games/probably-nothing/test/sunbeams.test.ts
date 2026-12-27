@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { Random } from "../src/engine/math.ts";
 import { LOOKS } from "../src/ride/ride.ts";
-import { sightSides } from "../src/ride/sights/index.ts";
+import { sightSides, sightSpots } from "../src/ride/sights/index.ts";
 import { HOURS, lightWay, PASSAGES, sunnySide } from "../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { type Bay, BAYS, bayZ, HallPlan, SCENE_BAYS } from "../src/world/hall-plan.ts";
@@ -40,13 +40,14 @@ describe.each(RIDES)("%s", (ride) => {
     expect({ ride, without }).toEqual({ ride, without: [] });
   });
   test("has light on or beside every scene", () => {
-    const scenes = [...sightSides(ride)].filter(([hall]) => plans.get(ride)![hall]);
-    const inTheDark = scenes.filter(([hall]) => {
+    // The row of flames in a wall goes on for halls and lights them itself, from its second one on.
+    const scenes = sightSpots(ride).filter(({ hall }) => plans.get(ride)![hall]);
+    const inTheDark = scenes.filter(({ hall }) => {
       const middle = -hall * HALL_LENGTH - 6.4;
       const nearby = [hall, hall + 1].flatMap((index) => plans.get(ride)![index]?.openings ?? []);
       return !waysOf(ride).every((way) => nearby.some((hole) => lightThrough(hole, way) > 0.4 && Math.abs(landingOf(hole, way).at.z - middle) < 4.5));
     });
-    expect({ ride, inTheDark: inTheDark.map(([hall]) => hall) }).toEqual({ ride, inTheDark: [] });
+    expect({ ride, inTheDark: inTheDark.map(({ hall }) => hall) }).toEqual({ ride, inTheDark: [] });
   });
 });
 

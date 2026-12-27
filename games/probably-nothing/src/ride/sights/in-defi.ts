@@ -6,10 +6,10 @@ import { yamIsPlanted, yamIsSorry, yamIsTooBig } from "./the-yam.ts";
 export const defi: SightList = {
   wears: ["gardener", "nightcap"],
   sights: [
-    { hall: 3, side: 1, x: 2.18, turn: 0.2, load: plantsMoney },
-    { hall: 20, side: -1, x: 1.95, turn: 0.3, seenFrom: 6, load: yamIsPlanted },
-    { hall: 35, side: 1, x: 2.1, turn: 0.25, load: yamIsTooBig },
-    { hall: 40, side: -1, x: 2.22, turn: 0.3, load: yamIsSorry },
-    { hall: 42, side: 1, seenFrom: 6.2, load: FoodCoins.load },
+    { hall: 2, side: 1, x: 2.18, turn: 0.2, load: plantsMoney },
+    { hall: 13, side: -1, x: 1.95, turn: 0.3, seenFrom: 6, load: yamIsPlanted },
+    { hall: 21, side: 1, x: 2.1, turn: 0.25, load: yamIsTooBig },
+    { hall: 23, side: -1, x: 2.22, turn: 0.3, load: yamIsSorry },
+    { hall: 25, side: 1, seenFrom: 6.2, load: FoodCoins.load },
   ],
 };

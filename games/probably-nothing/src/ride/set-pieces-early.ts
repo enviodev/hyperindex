@@ -19,7 +19,7 @@ const TROT = { speed: 2.4, high: 0.09 };
 /** Where the wagon stops for a cat, in metres. Nose to nose, it gives way by itself, this many times slower than in the light. */
 const STANDS_AT = 2.3;
 /** Halls, and metres. */
-const QUEUES = [[13, 14], [16, 21]] as const;
+const QUEUES = [[6, 6], [8, 10]] as const;
 const QUEUES_APART = 2.6;
 /** What they all do when they hear a whistle, but one, who is late: seconds in which they sit up, and in which they have had enough of it. */
 const HEARS = { up: 1.5, down: 1.2, late: 0.8, taller: 1.3, flatter: 0.62 };
@@ -43,7 +43,7 @@ export class Cats implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.crowd.group);
-    for (let hall = 3; hall < 36; hall += 1) if (!ride.isClaimed(hall)) this.add(hall, this.random.range(-0.5, 0.5), -hall * HALL_LENGTH - this.random.range(2, 11));
+    for (let hall = 3; hall < 18; hall += 1) if (!ride.isClaimed(hall)) this.add(hall, this.random.range(-0.5, 0.5), -hall * HALL_LENGTH - this.random.range(2, 11));
     // The queue for the counter where he only wants to send some money: one behind another, and nobody else gets in.
     for (const [first, last] of QUEUES) for (let z = -first * HALL_LENGTH - 1.5; z > -(last + 1) * HALL_LENGTH + 1; z -= QUEUES_APART) this.cats.push({ position: new THREE.Vector3(1.5, 0.02, z), turn: Math.PI, hall: Math.floor(-z / HALL_LENGTH), watched: 0, counted: true });
   }

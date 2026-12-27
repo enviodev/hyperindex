@@ -25,7 +25,7 @@ afterEach(() => vi.unstubAllGlobals());
 test("a flap opens once, over the top, and GM-9 says what is behind it", async () => {
   const [grips, heard]: [Grip[], unknown[]] = [[], []];
   const host = {
-    scene: new THREE.Scene(), z: -14 * HALL_LENGTH - 2, fast: false, isNarrow: false, glanceAt: null, brakes: new Map<string, number>(), tunnel: { falls: null },
+    scene: new THREE.Scene(), z: -11 * HALL_LENGTH - 2, fast: false, isNarrow: false, glanceAt: null, brakes: new Map<string, number>(), tunnel: { falls: null },
     hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) },
     services: { input: { held: new Set() }, audio: { creak: () => heard.push("creak"), tock: () => heard.push("tock") }, talk: { busy: false }, gfx: { quality: "high", reducedMotion: false } },
     answer: (line: unknown) => heard.push(line),
