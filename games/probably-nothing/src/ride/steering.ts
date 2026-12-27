@@ -1,3 +1,4 @@
+import { DraggedView } from "../engine/finger.ts";
 import { approach, clamp } from "../engine/math.ts";
 
 const degrees = Math.PI / 180;
@@ -64,8 +65,8 @@ export class Steering {
 const EDGE = 0.8;
 /** Radians a second at the very edge. */
 const TURNS = 1.9;
-/** How much further the head goes than a finger that drags the picture round, how long it goes on after that, and how far up and down. */
-const DRAG = { gain: 1.8, stops: 10, up: 0.4 };
+/** Radians up and down. */
+const NODS = 0.5;
 /** Whoever looks about straight ahead means straight ahead. */
 const STRAIGHTENS = { within: 20 * degrees, rate: 1.5 };
 const FACES_AHEAD = 4;
@@ -82,37 +83,40 @@ export interface Turn {
   half: { x: number; y: number };
   /** Something wants all of the eyes: they come back to the way ahead. */
   isLed: boolean;
+  /** Where the picture looks now, which is where a finger takes hold of it. */
+  looks: { yaw: number; pitch: number };
+  /** The way ahead goes by. Otherwise there is time to look at what is a little beside it. */
+  isRolling: boolean;
 }
 /** How far somebody has turned round, all the way if they like. Left is more than nothing. */
 export class Head {
   yaw = 0;
   pitch = 0;
-  private spin = 0;
-  private last: { x: number; y: number } | null = null;
+  private readonly view = new DraggedView();
+  private wasDragging = false;
 
-  update(dt: number, { pointer, isDragging, isAtEdge, half, isLed }: Turn): void {
+  /** A finger turns it, or has just done so. */
+  get isDragged(): boolean {
+    return this.view.isMoving;
+  }
+  update(dt: number, { pointer, isDragging, isAtEdge, half, isLed, looks, isRolling }: Turn): void {
+    const takesHold = isDragging && !this.wasDragging;
+    this.wasDragging = isDragging;
     if (isLed) {
       this.yaw = approach(this.yaw, 0, FACES_AHEAD, dt);
       this.pitch = approach(this.pitch, 0, FACES_AHEAD, dt);
-      this.spin = 0;
-      this.last = null;
+      this.view.stop();
       return;
     }
-    if (isDragging) {
-      const { last } = this;
-      this.last = { ...pointer };
-      if (!last) return;
-      const turned = (pointer.x - last.x) * half.x * DRAG.gain;
-      this.yaw = wrapped(this.yaw + turned);
-      this.pitch = clamp(this.pitch - (pointer.y - last.y) * half.y, -DRAG.up, DRAG.up);
-      this.spin = approach(this.spin, turned / Math.max(dt, 1e-3), 20, dt);
-      return;
-    }
-    this.last = null;
-    this.spin = approach(this.spin, 0, DRAG.stops, dt);
+    if (takesHold) [this.yaw, this.pitch] = [looks.yaw, looks.pitch];
+    const { left, up } = this.view.update(dt, isDragging ? pointer : null, half);
+    this.yaw = wrapped(this.yaw + left);
+    this.pitch = clamp(this.pitch + up, -NODS, NODS);
+    if (this.isDragged) return;
     const past = isAtEdge ? Math.max(0, Math.abs(pointer.x) - EDGE) / (1 - EDGE) : 0;
-    const isStraight = past === 0 && Math.abs(this.yaw) < STRAIGHTENS.within;
-    this.yaw = isStraight && Math.abs(this.spin) < 0.05 ? approach(this.yaw, 0, STRAIGHTENS.rate, dt) : wrapped(this.yaw + (this.spin - Math.sign(pointer.x) * past * TURNS) * dt);
-    if (isStraight) this.pitch = approach(this.pitch, 0, STRAIGHTENS.rate, dt);
+    this.yaw = wrapped(this.yaw - Math.sign(pointer.x) * past * TURNS * dt);
+    if (!isRolling || past > 0 || Math.abs(this.yaw) > STRAIGHTENS.within) return;
+    this.yaw = approach(this.yaw, 0, STRAIGHTENS.rate, dt);
+    this.pitch = approach(this.pitch, 0, STRAIGHTENS.rate, dt);
   }
 }

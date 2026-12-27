@@ -1,6 +1,6 @@
 import type { LevelData } from "../../shared/types.ts";
 
-/** Halls that show another day than the box in them, first and last, and what stands on their card. Null: nothing but the year. */
+/** Halls that show another day than the box in them, first and last, and what stands on the card where it begins. Null: nothing but the year. */
 interface OtherDay {
   halls: readonly [from: number, to: number];
   year: number;
@@ -25,8 +25,9 @@ export const OTHER_DAYS: Partial<Record<string, readonly OtherDay[]>> = {
 /** Empties the halls of other days: nobody may take a drawn day for a real box. */
 export function drawOtherDays(level: LevelData, look: string): void {
   for (const { halls: [from, to], year, card } of OTHER_DAYS[look] ?? []) {
-    for (const block of level.blocks.slice(from, to + 1)) {
-      block.drawn = { year, card };
+    for (const [i, block] of level.blocks.slice(from, to + 1).entries()) {
+      // The wagon starts past the card of the first hall of all.
+      block.drawn = { year, card: from + i === Math.max(from, 1) ? card : null };
       block.targets = [];
       block.graffiti = "";
       delete block.price;

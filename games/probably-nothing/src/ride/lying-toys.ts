@@ -93,7 +93,7 @@ export class LyingToy {
     markMoving(model.group);
     ride.scene.add(stand, this.spot);
     layDown(model.group, this.spot);
-    this.grip = { id: `lying-${toy.id}`, verb: "press", on: ride.scene, object: this.spot, radius: 0.17, isWhole: true, needsTap: true, enabled: false, onPress: () => this.take() };
+    this.grip = { id: `lying-${toy.id}`, verb: "press", on: ride.scene, object: this.spot, radius: 0.17, isWhole: true, isLookedAt: true, enabled: false, onPress: () => this.take() };
     ride.hands.add(this.grip);
   }
   /** It is in the hand, and the hands are nobody else's. */

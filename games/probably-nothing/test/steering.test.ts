@@ -45,10 +45,10 @@ test("at something worth seeing it waits until all has been said and a little lo
 });
 
 test("a mouse at the edge and a finger that drags both turn the head all the way round, and near the way ahead it comes back to it", () => {
-  const still: Turn = { pointer: { x: 0, y: 0 }, isDragging: false, isAtEdge: false, half: { x: 0.36, y: 0.68 }, isLed: false };
+  const still: Turn = { pointer: { x: 0, y: 0 }, isDragging: false, isAtEdge: false, half: { x: 0.36, y: 0.68 }, isLed: false, looks: { yaw: 0, pitch: 0 }, isRolling: true };
   const turned = (head: Head) => Math.round(Math.abs(head.yaw) / degrees);
   const turn = (head: Head, seconds: number, at: (now: number) => Partial<Turn>) => {
-    for (let now = 0; now < seconds; now += STEP) head.update(STEP, { ...still, ...at(now) });
+    for (let now = 0; now < seconds; now += STEP) head.update(STEP, { ...still, looks: head, ...at(now) });
     return turned(head);
   };
   const mouse = new Head(), finger = new Head();
@@ -58,9 +58,10 @@ test("a mouse at the edge and a finger that drags both turn the head all the way
     turn(finger, 0.5, (now) => ({ pointer: { x: -0.9 + now * 3.6, y: 0 }, isDragging: true }));
     turn(finger, 0.5, () => ({}));
   }
-  const slight = new Head();
+  const slight = new Head(), standing = new Head();
   turn(slight, 0.15, () => ({ pointer: { x: 1, y: 0 }, isAtEdge: true }));
-  expect({ isMouseRound: byMouse > 170, staysThere: stays === byMouse, isFingerRound: turned(finger) > 120, comesBack: turn(slight, 4, () => ({})), isLedBack: turn(mouse, 3, () => ({ isLed: true })) }).toEqual({ isMouseRound: true, staysThere: true, isFingerRound: true, comesBack: 0, isLedBack: 0 });
+  const beside = turn(standing, 0.15, () => ({ pointer: { x: 1, y: 0 }, isAtEdge: true }));
+  expect({ isMouseRound: byMouse > 170, staysThere: stays === byMouse, isFingerRound: turned(finger) > 120, comesBack: turn(slight, 4, () => ({})), staysWhileStanding: turn(standing, 4, () => ({ isRolling: false })) === beside, isLedBack: turn(mouse, 3, () => ({ isLed: true })) }).toEqual({ isMouseRound: true, staysThere: true, isFingerRound: true, comesBack: 0, staysWhileStanding: true, isLedBack: 0 });
 });
 
 test("whoever has looked ahead all the way to something worth seeing still has time for it", () => {

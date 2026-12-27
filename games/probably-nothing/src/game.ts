@@ -945,6 +945,8 @@ export async function boot({ sound, theme, ...wayIn }: WayIn): Promise<string> {
   const quality = query.get("quality");
   if (quality === "low" || quality === "medium" || quality === "high") gfx.choose(quality);
   const backend = await Backend.connect();
+  // Or a phone takes a finger that stays for one that selects text, and shows its magnifier.
+  canvas.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });
   const game = new Game({ gfx, input: new Input(canvas), audio, cueCard, voices, talk: new Talk(voices), backend, together: new Together({ ridden: lastRidden(save.data) }), save, environment }, wayIn);
   Object.assign(window, { game });
   if (import.meta.env.MODE === "whole") (await import("../test/whole/probe.ts")).openProbe(game, game.shared());

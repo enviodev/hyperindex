@@ -1,38 +1,9 @@
 import { clamp } from "../engine/math.ts";
 
-// On glass there is one finger for everything. One that slides turns the head, and one that stays holds the light there and brings it closer.
-
 interface Point {
   x: number;
   y: number;
 }
-/** Pixels that a finger rolls about without going anywhere, and seconds after which one that stays is more than a tap. */
-const STAYS = { pixels: 14, seconds: 0.22 };
-
-/** What a finger that has nothing in it is doing. */
-export class Finger {
-  does: "nothing" | "touches" | "slides" | "stays" = "nothing";
-  private readonly cameDown = { x: 0, y: 0 };
-  private seconds = 0;
-
-  /** `isFree`: it is on the glass, and on nothing that it could pull or carry. `size` is the picture, in pixels. */
-  update(dt: number, at: Point, isFree: boolean, size: { width: number; height: number }): void {
-    if (!isFree) {
-      this.does = "nothing";
-      return;
-    }
-    if (this.does === "nothing") {
-      Object.assign(this.cameDown, { x: at.x, y: at.y });
-      this.seconds = 0;
-      this.does = "touches";
-    }
-    if (this.does !== "touches") return;
-    this.seconds += dt;
-    if (Math.hypot((at.x - this.cameDown.x) * size.width, (at.y - this.cameDown.y) * size.height) / 2 > STAYS.pixels) this.does = "slides";
-    else if (this.seconds > STAYS.seconds) this.does = "stays";
-  }
-}
-
 /** Radians. */
 interface Way {
   yaw: number;

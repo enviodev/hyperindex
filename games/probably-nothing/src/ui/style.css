@@ -1,7 +1,9 @@
 * { box-sizing: border-box; }
 body { text-wrap: pretty; }
 h1, h2, h3, button, figcaption { text-wrap: balance; }
-html, body { margin: 0; height: 100%; overflow: hidden; background: #f0b86d; }
+/* A finger that is held on the picture zooms. It must not select what is only there to be heard. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: #f0b86d; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+input, textarea { user-select: text; -webkit-user-select: text; }
 #game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 /* Whoever comes here with a key sees that it is here, and then the picture. */
 #game:focus-visible { outline: 3px solid #ffd08a; outline-offset: -3px; animation: seen 1.5s 1s forwards; }

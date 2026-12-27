@@ -441,7 +441,7 @@ export class Tunnel {
         this.frames.get("frame")?.add(at(record.matrix, "thing", hall, recordAt(i, "thing")));
         this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing", hall, recordAt(i, "picture")), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
       }
-      if (hall === this.entrance) continue;
+      if (hall === this.entrance || hall.data.drawn?.card === null) continue;
       const { x, y, z } = this.dateAt(hall.index);
       this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date", hall, PLACES.date));
     }
@@ -563,9 +563,8 @@ function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, numb
   };
   if (drawn) {
     // The year is on the arch.
-    const day = drawn.card?.replace(/ \d{4}$/, "") ?? "Some time later";
-    line(day, 98, day.length > 14 ? DAY.least : DAY.size, "#31508a");
-    line("drawn from memory", 178, DAY.small, "#8a5a3c");
+    const day = drawn.card!.replace(/ \d{4}$/, "");
+    line(day, 118, day.length > 14 ? DAY.least : DAY.size, "#31508a");
     return;
   }
   line(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }), 68, DAY.size, "#31508a");

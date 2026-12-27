@@ -44,6 +44,8 @@ const SAVE_KEY = "probably-nothing-2";
 /** Megabytes that have to be free for a page. */
 const NEEDS_MEMORY = 1200;
 /** Seconds of the game. */
+/** Pixels. */
+const FINGER_WIDE = 48;
 const PATIENCE = { until: 20, turnsHead: 8, reaches: 3, settles: 0.8 };
 const ON_THE_WAGON = ["whistle", "television"];
 /** Pixels from the middle of a thing that count as on it. */
@@ -225,7 +227,7 @@ export class WholeGame {
   }
   async state(): Promise<Seen> {
     const state = await this.page.evaluate(() => ({ second: window.wholeClock.now, probe: window.wholeProbe?.state() ?? null }));
-    const nothing: GameState = { place: "first screen", ride: null, hall: null, isFalling: false, card: null, things: [], buttons: [], darkWords: [], wagon: null, pointedAt: null, held: null, waitedFor: null, pressed: [], saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
+    const nothing: GameState = { place: "first screen", ride: null, hall: null, isFalling: false, card: null, things: [], buttons: [], darkWords: [], view: { left: 0, up: 0, high: 0 }, wagon: null, pointedAt: null, held: null, waitedFor: null, pressed: [], saying: null, said: [], mostVoices: 0, saved: { completed: [], answered: [], cards: [], toys: [], worn: null, byHand: [], finished: false, onTheWay: null }, costs: { drawCalls: 0, triangles: 0, geometries: 0, textures: 0, shaders: 0, megabytes: 0 } };
     const seen = { ...(state.probe ?? nothing), second: round(state.second) };
     // A page that has been opened again has said nothing yet.
     if (seen.said.length < this.spoken) this.spoken = 0;
@@ -286,7 +288,7 @@ export class WholeGame {
   private async thing(id: string): Promise<Thing | undefined> {
     return (await this.state()).things.find((thing) => thing.id === id);
   }
-  /** On the wagon a finger drags the picture round: so many widths of it to the right, or to the left if less than nothing. */
+  /** A finger drags the picture round: so many widths of it to the right, or to the left if less than nothing. */
   async swipe(widths: number): Promise<void> {
     const { width, height } = this.size;
     const [from, y] = [width * (0.5 - widths / 2), height * 0.4];
@@ -304,11 +306,12 @@ export class WholeGame {
     let thing = await this.thing(id);
     if (!thing) throw new Error(`There is no "${id}" to touch now. There are: ${(await this.state()).things.map((other) => other.id).join(", ") || "none"}.`);
     let hasTurned = false;
-    // Halfway up an upright room is the television, and a finger on that leans in to it.
-    const isOnFloor = this.hand === "touch" && (await this.state()).place === "room";
-    const isAboard = (await this.state()).place === "ride" && this.hand === "touch";
-    for (let swipes = 0; isAboard && !thing.isInPicture && swipes < 8; swipes++) {
-      await this.swipe(thing.side === "left" ? 0.3 : -0.3);
+    const { place } = await this.state();
+    const isDragged = this.hand === "touch" && (place === "ride" || place === "room");
+    // Nobody goes after what is only just in the picture.
+    const isAtEdge = ({ x }: Thing) => x < FINGER_WIDE || x > width - FINGER_WIDE;
+    for (let swipes = 0; isDragged && (!thing.isInPicture || isAtEdge(thing)) && swipes < 8; swipes++) {
+      await this.swipe((thing.side === "left" ? 1 : -1) * (thing.isInPicture ? 0.15 : 0.3));
       thing = (await this.thing(id)) ?? thing;
     }
     for (let turned = 0; !thing.isInPicture; turned += 0.2) {
@@ -318,7 +321,7 @@ export class WholeGame {
         else await this.found(`"${id}" can't be brought into the picture: ${Math.round(turned)} s of turning to the ${thing.side} weren't enough.`, thing);
         break;
       }
-      const edge = { x: width * (thing.side === "left" ? 0.03 : 0.97), y: height * (isOnFloor ? 0.94 : 0.5) };
+      const edge = { x: width * (thing.side === "left" ? 0.03 : 0.97), y: height * 0.5 };
       if (this.hand === "touch" && !hasTurned) await this.down(edge);
       hasTurned = true;
       await this.move(edge, true);

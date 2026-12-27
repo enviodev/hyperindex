@@ -62,7 +62,8 @@ import type { People } from "./rooms/people.ts";
 import { loadPeople, loadSights, sightHalls, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
-import { Finger, TrailingLight } from "./touch.ts";
+import { TrailingLight } from "./trailing-light.ts";
+import { Finger } from "../engine/finger.ts";
 import { TouchedDucks } from "./touched-ducks.ts";
 import { beside, Head, type Looking, Steering } from "./steering.ts";
 import { type FlapBoard, loadFlaps } from "./flap-board.ts";
@@ -168,6 +169,10 @@ const EYES_AGAIN = 0.15;
 const LOOKS_ROUND = 0.9;
 /** Radians. Whoever has turned the head this far doesn't want it led anywhere. */
 const TURNED = 0.12;
+/** Radians below the way ahead that the driver looks, to see the wagon as well. */
+const LOOKS_DOWN = 0.09;
+/** How closely the picture follows the finger that drags it. */
+const DRAGGED = 30;
 /** Metres to the furthest thing that the wagon goes up to. */
 const COMES_FROM = 16;
 /** Whoever drives by key and comes to a job may still be pressing it. */
@@ -882,11 +887,19 @@ export class Ride implements Place {
   }
   /** Something wants all of the eyes. */
   private get isLed(): boolean {
-    return this.isStuck || this.isHolding || this.isStanding || this.isPaused || this.headroom > 0;
+    return this.isKeptAhead || (this.isStanding && !this.looksAbout);
   }
-  /** There is something to do, or something in the hand: then a finger is what a mouse is. */
+  /** Nobody can look anywhere else now. */
+  private get isKeptAhead(): boolean {
+    return this.isStuck || this.isHolding || this.isPaused || this.headroom > 0;
+  }
+  /** A finger has turned the head where there is something to do, and it isn't turned back. */
+  private looksAbout = false;
+  /** What the view was led to when a finger turned it away. */
+  private turnedFrom: THREE.Vector3 | null = null;
+  /** There is something in the hand: then a finger is what a mouse is. */
   private get isFingerBusy(): boolean {
-    return this.isLed || this.hands.held !== null || this.hands.claimed !== null;
+    return this.isKeptAhead || this.hands.held !== null || this.hands.claimed !== null;
   }
   /** The light belongs where the pointer is, and not in the middle of what somebody looks at. */
   private get isFingerMeant(): boolean {
@@ -983,16 +996,18 @@ export class Ride implements Place {
     // What is to be pressed stays where it is while the hand goes there.
     const follows = this.isHolding ? 0.12 : 1;
     const { hands, headroom } = this;
-    const { isLed } = this;
     // A finger that has nothing in it drags the picture round. Otherwise it is where the driver looks, as a mouse is.
     const isDragging = this.touch.does === "slides" && !hands.leaningTo;
-    this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed });
-    this.turnedBy = input.byTouch && !isLed && !hands.held ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
+    this.looksAbout = this.isStanding && (this.looksAbout || isDragging);
+    this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed: this.isLed, looks: { yaw: this.look.yaw, pitch: this.look.pitch + LOOKS_DOWN }, isRolling: this.speed !== 0 });
+    const isFollowed = !input.byTouch || this.isKeptAhead || hands.held !== null;
+    this.turnedBy = !isFollowed ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
     let yaw = this.head.yaw + this.turnedBy;
-    let pitch = this.head.pitch + (input.byTouch && !isLed && !hands.held ? 0 : turnsFor(input.finger.y) * follows * 0.2) - 0.09;
+    let pitch = this.head.pitch + (isFollowed ? turnsFor(input.finger.y) * follows * 0.2 : 0) - LOOKS_DOWN;
     const { leaningTo } = this.hands;
     // The view is only led as long as nobody turns it.
-    const lookAt = leaningTo?.at ?? (isDragging || (input.byTouch && Math.abs(this.head.yaw) > TURNED) ? null : this.glanceAt);
+    if (isDragging || this.glanceAt === null) this.turnedFrom = this.glanceAt;
+    const lookAt = leaningTo?.at ?? (this.head.isDragged || (input.byTouch && (this.glanceAt === this.turnedFrom || Math.abs(this.head.yaw) > TURNED)) ? null : this.glanceAt);
     if (lookAt) {
       const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
@@ -1001,9 +1016,9 @@ export class Ride implements Place {
     // A finger comes down out of nowhere, and what it is on mustn't jump from under it.
     const isCut = gfx.reducedMotion && this.wasLeaning !== (leaningTo !== null);
     this.wasLeaning = leaningTo !== null;
-    const rate = isCut ? 1000 : leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
+    const rate = isCut ? 1000 : this.head.isDragged ? DRAGGED : leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
     // The short way round.
-    this.look.yaw = approach(this.look.yaw, this.look.yaw + Math.atan2(Math.sin(yaw - this.look.yaw), Math.cos(yaw - this.look.yaw)), isDragging ? 30 : rate, dt);
+    this.look.yaw = approach(this.look.yaw, this.look.yaw + Math.atan2(Math.sin(yaw - this.look.yaw), Math.cos(yaw - this.look.yaw)), rate, dt);
     this.look.pitch = approach(this.look.pitch, pitch, rate, dt);
     const { eye, body } = this.cart;
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + this.z);

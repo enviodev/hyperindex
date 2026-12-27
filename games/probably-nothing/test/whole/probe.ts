@@ -82,6 +82,8 @@ export interface GameState {
   buttons: DrawnButton[];
   /** In the dark room, what the lamp is to be on and hasn't been: the words on the wall, or the paper that crawls out of it. */
   darkWords: Spot[];
+  /** The way the picture looks, in degrees to the left and up, and from its foot to its top. */
+  view: { left: number; up: number; high: number };
   wagon: WagonState | null;
   /** What the pointer is on, and what is in the hand. */
   pointedAt: string | null;
@@ -376,6 +378,10 @@ export function openProbe(game: unknown, services: Services): void {
       goesTo: grip.verb === "carry" ? grip.sockets.filter((socket) => socket.accepts(grip)).map(({ id, on, at }) => ({ id, ...justSpot(spotOf(on.localToWorld(at.clone()))) })).concat(rubbedOut(grip)) : [],
     }));
 
+  const viewOf = (camera: THREE.PerspectiveCamera): GameState["view"] => {
+    const { x, y } = new THREE.Euler().setFromQuaternion(camera.quaternion, "YXZ");
+    return { left: THREE.MathUtils.radToDeg(y), up: THREE.MathUtils.radToDeg(x), high: camera.fov };
+  };
   openLooks(services, () => insides.place);
   window.wholeProbe = {
     state() {
@@ -392,6 +398,7 @@ export function openProbe(game: unknown, services: Services): void {
         things: hands ? thingsIn(hands) : [],
         buttons: place ? buttonsIn(place) : [],
         darkWords: place instanceof Cabin && place.dark?.isReading ? [justSpot(spotOf(place.dark.list.newest))] : [],
+        view: viewOf(place instanceof Ride ? place.camera : gfx.camera),
         wagon: place instanceof Ride ? wagonOf(place) : null,
         pointedAt: hands?.hovered?.id ?? null,
         held: hands?.held?.id ?? null,

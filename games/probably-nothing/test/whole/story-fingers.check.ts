@@ -17,9 +17,11 @@ async function getsHoldOf(game: WholeGame, id: string): Promise<boolean> {
   const at: Spot = { x: x + Math.sign(x - game.size.width / 2) * BESIDE, y };
   await game.down(at);
   await game.step(SLOW_PHONE);
-  const now = await game.state();
+  const { held, waitedFor } = await game.state();
   await game.up();
   await game.step(1);
+  // A button is pressed by a finger that lets go of it again.
+  const now = { ...(await game.state()), held, waitedFor };
   const isTaken = now.held === id || now.waitedFor === id || now.pressed.slice(pressed.length).includes(id);
   if (!isTaken) await game.found(`A finger comes down ${BESIDE} pixels beside the middle of "${id}" on a slow phone, and gets ${now.held ?? now.waitedFor ?? now.pressed[pressed.length] ?? "nothing"}.`, { id, ...at });
   return isTaken;

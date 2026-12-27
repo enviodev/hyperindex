@@ -38,7 +38,7 @@ export class TouchedDucks {
     const { host, ducks } = this;
     const i = ducks.length;
     const object = new THREE.Group().add(...this.shape.map((shape) => new THREE.Mesh(shape, this.unseen)));
-    const grip: PressGrip = { id: `duck-${i}`, verb: "press", owner: "nobody", within: WITHIN, on: object, object, radius: 0.5, enabled: false, onPress: () => {
+    const grip: PressGrip = { id: `duck-${i}`, verb: "press", owner: "nobody", isLookedAt: true, within: WITHIN, on: object, object, radius: 0.5, enabled: false, onPress: () => {
       const duck = host.people.drawn[i];
       if (!duck) return;
       ducks[i]!.since = 0;

@@ -1,6 +1,7 @@
 // One finger: what it means, and where the light is meanwhile.
 import { expect, test } from "vitest";
-import { Finger, TrailingLight } from "../src/ride/touch.ts";
+import { DraggedView, Finger } from "../src/engine/finger.ts";
+import { TrailingLight } from "../src/ride/trailing-light.ts";
 
 const SIZE = { width: 390, height: 844 };
 const FRAME = 1 / 60;
@@ -13,7 +14,21 @@ test("a finger that slides turns the head, one that stays is there to hold, and 
   };
   const busy = new Finger();
   busy.update(1, { x: 0, y: 0 }, false, SIZE);
-  expect({ tap: after(0.1, 0), stays: after(0.5, 0.02), slides: after(0.15, 0.5), staysAndThenMoves: after(3, 0.5), busy: busy.does }).toEqual({ tap: "touches", stays: "stays", slides: "slides", staysAndThenMoves: "stays", busy: "nothing" });
+  expect({ tap: after(0.1, 0), stays: after(0.5, 0.02), slides: after(0.15, 0.5), staysAndThenMoves: after(3, 0.5), busy: busy.does }).toEqual({ tap: "touches", stays: "stays", slides: "slides", staysAndThenMoves: "slides", busy: "nothing" });
+});
+
+test("the picture goes along with a finger that drags it, on a little after that, and then stands still", () => {
+  const view = new DraggedView();
+  let left = 0, up = 0;
+  const drag = (finger: { x: number; y: number } | null) => {
+    const goes = view.update(FRAME, finger, { x: 0.4, y: 0.7 });
+    left += goes.left;
+    up += goes.up;
+  };
+  for (let i = 0; i <= 10; i++) drag({ x: i / 10, y: -i / 20 });
+  const under = { left, up };
+  for (let i = 0; i < 60; i++) drag(null);
+  expect({ left: under.left, up: under.up, goesOn: left > under.left + 0.1 && left < under.left + 0.7, isUpDone: up === under.up, isMoving: view.isMoving }).toEqual({ left: expect.closeTo(0.72), up: expect.closeTo(0.49), goesOn: true, isUpDone: true, isMoving: false });
 });
 
 test("the light comes after a head that turns, late and a little too far, and goes to a finger that stays", () => {

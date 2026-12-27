@@ -80,8 +80,8 @@ interface PullGrip {
 }
 interface PressGrip {
   verb: "press";
-  /** A finger on it may be pointing the lamp: only one that lets go where it came down has pressed it. */
-  needsTap?: true;
+  /** A finger that stays on it wants to see it from near, and hasn't pressed it. */
+  isLookedAt?: true;
   onPress(): void;
 }
 export type Grip = Held & (CarryGrip | PullGrip | PressGrip);
@@ -244,7 +244,7 @@ export class Hands {
   readables: () => Iterable<Readable> = () => [];
   /** What the driver leans in to, until the next press, and where the pointer was. */
   private lean: { to: Readable; x: number; y: number } | null = null;
-  /** A finger that may turn out to be a tap. It holds nothing until then: a drag is the lamp's. */
+  /** A finger that may turn out to be a tap. It holds nothing until then: one that slides turns the head. */
   private touch: { on: Carry | (Held & PressGrip) | Readable; x: number; y: number; seconds: number } | null = null;
   private slowFor = 0;
   private misses = 0;
@@ -459,25 +459,25 @@ export class Hands {
     const { lean } = this;
     this.lean = null;
     if (lean && !grip) return;
-    if (byTouch && (readable || grip?.owner === "nobody" || (grip?.verb === "press" && grip.needsTap))) {
+    if (byTouch && (readable || grip?.owner === "nobody" || grip?.verb === "press")) {
       const on = readable ?? grip;
       this.touch = on && ("at" in on || on.verb !== "pull") ? { on, ...finger, seconds: 0 } : null;
     } else if (readable) this.lean = { to: readable, ...finger };
     else this.claimed = grip;
   }
-  /** A finger that lets go where it came down has tapped something. */
+  /** A finger that lets go where it came down has tapped something. However slowly, if that is a button. */
   private waitForTap(dt: number, isDown: boolean): void {
     const { touch, input } = this;
     if (!touch) return;
     const { width, height } = input.size;
     touch.seconds += dt;
-    const isDrag = Math.hypot(((input.finger.x - touch.x) * width) / 2, ((input.finger.y - touch.y) * height) / 2) > TAP.pixels || touch.seconds > TAP.seconds;
+    const isDrag = Math.hypot(((input.finger.x - touch.x) * width) / 2, ((input.finger.y - touch.y) * height) / 2) > TAP.pixels || (touch.seconds > TAP.seconds && ("at" in touch.on || touch.on.verb !== "press" || touch.on.isLookedAt === true));
     if (isDown && !isDrag) return;
     this.touch = null;
     if (isDrag) return;
     if ("at" in touch.on) this.lean = { to: touch.on, ...input.finger };
     else if (touch.on.verb === "carry") this.tap(touch.on);
-    else if (this.states.has(touch.on) && touch.on.enabled) this.press(touch.on);
+    else if (this.states.has(touch.on) && touch.on.enabled) touch.on.isLookedAt ? this.press(touch.on) : this.take(touch.on);
   }
   /** One tug at something on elastic. Anything else is flicked by whoever owns it. */
   private tap(grip: Carry): void {

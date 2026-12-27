@@ -31,6 +31,7 @@ import { TUBE as SMALL_TUBE } from "../world/television-size.ts";
 import { television } from "../world/wagon.ts";
 import { powerOfSet } from "./power-of-set.ts";
 import { Gm9 } from "../world/gm9.ts";
+import { DraggedView, Finger } from "../engine/finger.ts";
 import { Storyteller } from "../ride/storyteller.ts";
 import { PAINT, plain, scrapWithPictures, Workbench } from "../world/workshop.ts";
 import { CardString, type Hanging } from "./card-string.ts";
@@ -86,6 +87,8 @@ const TAP = { seconds: 0.35, moves: 0.06 };
 /** What only says something when it is pressed, so that the same press can come closer to it. */
 const READS_WITH: ReadonlySet<string> = new Set(["shelf", "board", "poster", "coats", "clock", "plug"]);
 const TURNS = { right: -1.55, toBlanket: -2.35, left: 1.75 };
+/** Radians that a finger tilts it up and down, below what somebody looks at who does neither, and how closely the picture follows that finger. */
+const NODS = { most: 0.5, rest: 0.13, follows: 30 };
 /** The lamp's light, borrowed for the blanket, from where it hangs. */
 const LIGHT_ON_BLANKET = { from: new THREE.Vector3(0.75, 0.95, 2.1), color: new THREE.Color("#fff3e4"), intensity: 21 };
 const LAMP = { from: new THREE.Vector3(0.4, DESK + 0.62, -0.88), to: new THREE.Vector3(0.42, DESK, -0.72), color: "#ffdcb4", intensity: 0.6 };
@@ -879,6 +882,7 @@ export class Cabin implements Place {
   showOnString(card: CardId): void {
     this.string.swing(card);
     const at = this.string.hanging.find(({ id }) => id === card)!.object.getWorldPosition(new THREE.Vector3());
+    this.nod = 0;
     this.turn = Math.atan2(-(at.x - EYE.x), -(at.z - EYE.z));
     this.isLookingUp = true;
   }
@@ -886,6 +890,7 @@ export class Cabin implements Place {
   lookAt(card: RoomCard | CardId | null): void {
     const object = card === "tin" ? this.furniture.tin : card === "rubber" ? this.furniture.book.group : null;
     this.isLookingUp = false;
+    this.nod = 0;
     if (object) this.turn = clamp(Math.atan2(-(object.position.x - EYE.x), -(object.position.z - EYE.z)), this.turnsRight, TURNS.left);
   }
 
@@ -914,6 +919,7 @@ export class Cabin implements Place {
     // A note that is held up would lie over it, and take the press.
     this.reading = null;
     const at = this.hands.pointOf(grip);
+    this.nod = 0;
     this.turn = clamp(Math.atan2(-(at.x - EYE.x), -(at.z - EYE.z)), this.turnsRight, TURNS.left);
     Object.assign(this.pointedWas, this.services.input.finger);
   }
@@ -1438,12 +1444,41 @@ export class Cabin implements Place {
     const { camera } = this.services.gfx;
     return this.worthReading.flatMap(({ id, box }) => frameOf(id, box, camera) ?? []);
   }
+  /** What a finger that has nothing in it is doing, and the picture that it drags. */
+  private readonly touch = new Finger();
+  private readonly dragged = new DraggedView();
+  /** Radians that a finger has left the head tilted, up is more than nothing. */
+  private nod = 0;
+  private dragAbout(dt: number): void {
+    const { input, gfx: { camera } } = this.services;
+    const { touch, dragged, look } = this;
+    const isFree = !this.isTakenUp && !this.fallen && !this.comingOut && !this.dark?.isReading && !this.closer.isPinned;
+    const { does } = touch;
+    touch.update(dt, input.finger, isFree && input.byTouch && input.held.has("press") && !this.hands.held && !this.hands.claimed, input.size);
+    if (!isFree) {
+      dragged.stop();
+      this.nod = 0;
+      return;
+    }
+    const slides = touch.does === "slides";
+    // From where the picture is now, whatever the head was on its way to.
+    if (slides && does !== "slides") {
+      this.isLookingUp = false;
+      this.turn = look.yaw;
+      this.nod = look.pitch + NODS.rest;
+    }
+    const up = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+    const goes = dragged.update(dt, slides ? input.finger : null, { x: Math.atan(up * camera.aspect), y: Math.atan(up) });
+    this.turn += goes.left;
+    this.nod = clamp(this.nod + goes.up, -NODS.most, NODS.most);
+  }
   private comeCloser(dt: number): void {
     const { input, gfx } = this.services;
     const frames = this.framesToRead;
     this.closer.update(dt, {
       pointer: input.finger, aspect: gfx.camera.aspect, under: smallestAt(frames, input.finger), find: (id) => frames.find((frame) => frame.id === id) ?? null, isCut: gfx.reducedMotion,
       isFree: !this.isTakenUp && !this.fallen && !this.comingOut && !this.dark?.isReading && !this.hands.held && !input.byTouch && !input.held.has("press"),
+      isHeld: this.touch.does === "stays",
     });
   }
   private moveCamera(dt: number): void {
@@ -1455,14 +1490,18 @@ export class Cabin implements Place {
     if (Math.hypot(input.finger.x - pointedWas.x, input.finger.y - pointedWas.y) > STIRRED) pointedWas.x = pointedWas.y = Infinity;
     // Not while it is only still lying where it last pressed on something.
     const push = pointedWas.x === Infinity ? Math.sign(input.finger.x) * Math.max(0, Math.abs(input.finger.x) - 0.5) * 2 : 0;
-    const turning = this.isTakenUp || this.closer.isPinned || ((this.hands.hovered || this.closer.isClose) && !this.hands.held && Math.abs(input.finger.x) < AT_THE_EDGE) || (input.usesTouch && !input.held.has("press")) ? 0 : push;
+    // One finger is there for looking about as well: it drags the picture round, until there is something in it.
+    const isPointing = !input.byTouch || this.hands.held !== null;
+    this.dragAbout(dt);
+    const turning = !isPointing || this.isTakenUp || this.closer.isPinned || ((this.hands.hovered || this.closer.isClose) && !this.hands.held && Math.abs(input.finger.x) < AT_THE_EDGE) ? 0 : push;
     this.turn = clamp(this.turn - turning * dt * 1.4, this.turnsRight, TURNS.left);
     // What is held up goes along with the head. A small thing is easier to hit when it keeps still, and the lamp over the table would be in the way.
     const sway = this.machine?.isHeld ? 0.1 : 1;
     // A finger comes down out of nowhere, and what it is on mustn't jump from under it.
-    const rate = input.byTouch ? 6 : 9;
-    this.look.yaw = approach(this.look.yaw, this.turn - turnsFor(input.finger.x) * 0.16 * sway, rate, dt);
-    this.look.pitch = approach(this.look.pitch, turnsFor(input.finger.y) * 0.34 * sway - (this.isLookingUp ? -0.1 : this.machine?.isHeld ? 0.2 : 0.13), this.isLookingUp ? 3 : rate, dt);
+    const rate = this.dragged.isMoving ? NODS.follows : input.byTouch ? 6 : 9;
+    const [across, up] = isPointing ? [turnsFor(input.finger.x) * 0.16 * sway, turnsFor(input.finger.y) * 0.34 * sway] : [0, 0];
+    this.look.yaw = approach(this.look.yaw, this.turn - across, rate, dt);
+    this.look.pitch = approach(this.look.pitch, this.nod + up - (this.isLookingUp ? -0.1 : this.machine?.isHeld ? 0.2 : NODS.rest), this.isLookingUp ? 3 : rate, dt);
     this.lean = approach(this.lean, this.seated ? 1 : 0, 4.5, dt);
     if (this.seated && this.lean > 0.995) this.lean = 1;
     const wide = clamp(62 + (1.5 - camera.aspect) * 14, 62, 78);
