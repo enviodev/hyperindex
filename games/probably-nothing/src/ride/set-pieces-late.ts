@@ -59,7 +59,7 @@ export class Dials implements SetPiece {
       const disc = new THREE.Mesh(new THREE.CircleGeometry(0.4, 40), face);
       const needle = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.37, 0.008).translate(0, 0.13, 0), red);
       needle.position.set(0, -0.012, 0.03);
-      dial.add(disc, solid(new THREE.TorusGeometry(0.41, 0.035, 12, 44), this.rim), solid(beam(0.05, 0.5, 0.05, 0, 0.62, -0.05), this.rim), needle);
+      dial.add(disc, solid(new THREE.TorusGeometry(0.41, 0.035, 12, 44), this.rim), solid(beam(0.05, 0.5, 0.22, 0, 0.62, -0.12), this.rim), needle);
       dial.position.set(1.72, 2.6, -hall.index * HALL_LENGTH + ride.tunnel.style.entranceDepth + 0.14);
       dial.rotation.y = -0.2;
       ride.scene.add(dial);

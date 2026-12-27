@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { clamp } from "../../engine/math.ts";
 import { posed } from "../../life/bodies.ts";
 import { COATS as COAT_COLORS, type CostumeId } from "../../life/costumes.ts";
 import { scrapGlows } from "./glow.ts";
@@ -9,6 +10,17 @@ import { Sight, type SightHost, type Spot } from "./sight.ts";
 /** For a metre: where an arm hangs from, and how long it is. */
 const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
 const ARM = 0.25;
+/** From the middle of a doll a metre tall to its sides, and to the tail of whoever is dressed up as something that has a longer one. */
+const ROUND = { across: 0.36, along: 0.5 };
+/** Metres from the line to where the wagon no longer brushes against anybody, and to the wall. */
+const ROOM = { from: 0.78, to: 3.05 };
+/** A smaller doll than this no longer belongs to the things about it. */
+const LEAST = 0.76;
+/** The share of its size that a doll can have where it stands. `turn` is the way it faces, in line space. */
+export function fits(x: number, size: number, turn: number): number {
+  const reach = size * Math.hypot(ROUND.across * Math.cos(turn), ROUND.along * Math.sin(turn));
+  return clamp(Math.min(Math.abs(x) - ROOM.from, ROOM.to - Math.abs(x)) / reach, LEAST, 1);
+}
 type Pose = NonNullable<Parameters<typeof posed>[4]>;
 export type At = readonly [x: number, y: number, z: number];
 
@@ -35,14 +47,15 @@ export class Stage {
     [this.host, this.side, this.group] = [host, side, group];
   }
   /** `outfit` needs to be in the list of the ride, or there is nothing to put on. `seen` is the side of the doll that whoever comes by sees. */
-  person(person: Person, outfit?: Outfit, seen: -1 | 1 = 1): void {
+  person(asked: Person, outfit?: Outfit, seen: -1 | 1 = 1): void {
     const { group, at, host } = this;
+    const person = this.fitted(asked);
     const { x: large } = group.scale;
     at.set(person.x, 0, person.z).multiplyScalar(large).applyEuler(group.rotation).add(group.position);
     const head = host.people.draw({ ...person, x: at.x, y: (person.y ?? 0) * large, z: at.z, size: person.size * large, turn: (person.turn ?? 0) + group.rotation.y });
     if (!outfit) return;
     group.updateMatrix();
-    const body = new THREE.Matrix4().multiplyMatrices(group.matrix, this.rootOf(person));
+    const body = new THREE.Matrix4().multiplyMatrices(group.matrix, this.rootOf(asked));
     for (const { id, on, at: [x, y, z] = [0, 0, 0], pose = {}, isLikeCoat } of OUTFITS[outfit]) {
       const wear = (on: THREE.Matrix4, [dx, dy, dz]: At = [0, 0, 0]) => host.people.wear(id, posed(new THREE.Matrix4(), x * seen + dx, y + dy, z + dz, { ...pose, turn: (pose.turn ?? 0) * seen }).premultiply(on), isLikeCoat && person.color);
       if (on === "head") wear(head);
@@ -61,7 +74,15 @@ export class Stage {
     const [x, y, z] = handOf(person, hand);
     this.pin(object, person, [x + off[0], y + off[1], z + off[2]], pose);
   }
-  private rootOf({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch = 0 }: Person): THREE.Matrix4 {
+  /** As large as there is room for between the wagon and the wall. */
+  private fitted(person: Person): Person {
+    const { group, at } = this;
+    const { x: large } = group.scale;
+    const { x } = at.set(person.x, 0, person.z).multiplyScalar(large).applyEuler(group.rotation).add(group.position);
+    return { ...person, size: person.size * fits(x, person.size * large, (person.turn ?? 0) + group.rotation.y) };
+  }
+  private rootOf(person: Person): THREE.Matrix4 {
+    const { x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch = 0 } = this.fitted(person);
     const width = size / Math.sqrt(1 + stretch);
     return posed(this.root, x, y, z, { tilt, turn, lean, size: [width, size * (1 + stretch), width] });
   }

@@ -212,7 +212,7 @@ export class WholeGame {
     }
   }
   /** The game goes on by so many seconds of its own. */
-  async step(seconds: number): Promise<void> {
+  async step(seconds: number, drawOneOf = this.drawOneOf): Promise<void> {
     for (let left = Math.max(1, Math.round(seconds / this.pictureSeconds)); left > 0; ) {
       await this.arrived();
       // What the page fetches as code can't be waited for in there, so not much happens between two looks at that.
@@ -220,7 +220,7 @@ export class WholeGame {
       await this.page.evaluate(async ({ pictures, seconds, every }) => {
         window.wholeProbe?.drawOneOf(every);
         await window.wholeClock.step(pictures, seconds);
-      }, { pictures, seconds: this.pictureSeconds, every: this.drawOneOf });
+      }, { pictures, seconds: this.pictureSeconds, every: drawOneOf });
       left -= pictures;
     }
     await this.arrived();

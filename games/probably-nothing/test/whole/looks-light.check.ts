@@ -11,6 +11,8 @@ const MOST = { lampOff: 0.015, lampOffGoing: 0.04, soft: 0.05 };
 const SOON = 0.15;
 /** And after the head, which turns a little longer than that, has brought something else under it. */
 const THEN = 0.05;
+/** A finger that slides turns the head. It shines where it stays, once the lamp has swung there. */
+const SWINGS = 1.4;
 const GRID = [0.06, 0.28, 0.5, 0.72, 0.94].flatMap((x) => [0.16, 0.4, 0.62].map((y) => ({ x, y })));
 /** Heights of the picture beside the pointer: where that is something nearer or further by this share, there is an edge, and either is right. */
 const EDGE = { beside: 0.012, by: 0.1 };
@@ -34,13 +36,20 @@ async function isAtEdge(game: WholeGame, { x, y }: Spot, metres: number): Promis
 async function lookAround(game: WholeGame, where: string, grid = GRID, most = MOST.lampOff): Promise<void> {
   const { width, height } = game.size;
   const isTouch = game.hand === "touch";
+  const isAboard = (await game.state()).place === "ride";
   const wrong: string[] = [];
   let [looked, lit] = [0, 0];
   let was: Spot | null = null;
   // From one side to the other each time, so that everything has the furthest to go.
   for (const share of grid.flatMap((_, i) => (i % 2 ? [] : [grid[i]!, grid[grid.length - 1 - i]!])).slice(0, grid.length)) {
     const at = { x: Math.round(width * share.x), y: Math.round(height * share.y) };
-    if (isTouch && !was) await game.down(at);
+    if (isTouch && (isAboard || !was)) {
+      if (was) await game.up();
+      await game.step(0.1, 60);
+      await game.down(at);
+      if (isAboard) await game.step(SWINGS, 60);
+      was = at;
+    }
     // Not even a quick hand is on the other side at once.
     for (const share of was ? [0.2, 0.4, 0.6, 0.8, 1] : [1]) {
       await game.move({ x: at.x + ((was?.x ?? at.x) - at.x) * (1 - share), y: at.y + ((was?.y ?? at.y) - at.y) * (1 - share) }, true);

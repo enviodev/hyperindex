@@ -9,7 +9,7 @@ export const jpegs: SightList = {
   wears: ["holder"],
   sights: [
     { hall: 2, side: 1, x: 1.97, turn: 0.25, seenFrom: 6, load: halfTheDogs },
-    { hall: 4, side: 1, x: 1.99, turn: 0.25, load: forHospitals },
+    { hall: 4, side: 1, x: 2.1, turn: 0.25, load: forHospitals },
     { hall: 6, side: 1, x: 2.05, turn: 0.25, load: monkeysOnTheWall },
     { hall: 9, side: 1, x: 1.93, turn: 0.2, load: doorToLand },
     { hall: 30, side: -1, x: 2.05, turn: 0.25, seenFrom: 6.8, load: land },

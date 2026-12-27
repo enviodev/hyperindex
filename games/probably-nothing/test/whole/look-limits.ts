@@ -70,6 +70,8 @@ export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** 
   { what: "is in the wagon's way", thing: /ride's sights/, halls: ["halt 1"], why: "It snows." },
   { what: "floats", thing: /ride's (sights|people)/, halls: ["merge 40"], why: "Bits of paper are thrown into the air, and two of them jump for joy." },
   { what: "floats", thing: /^what the radio says/, halls: ["weekend 34"], why: "Three arcs over a radio, as one draws a sound." },
+  { what: "floats", thing: /^front of pyjamas/, why: "Buttoned over the belly of a duck, which breathes under it." },
+  { what: "is in another thing", thing: /^one of a million yams/, halls: ["defi 13"], why: "The tag of a shelf hangs before the yams of the job." },
   { what: "floats", thing: /^cloud$/, why: "A cloud of paper." },
   { what: "floats", thing: /^jar/, halls: ["dao 8"], why: "The rim and the coins of a jar of glass, and glass counts as nothing here." },
   { what: "is through the wall", thing: /^long arm/, why: "Somebody unseen behind the wall reaches in: see src/ride/sights/long-arm.ts." },

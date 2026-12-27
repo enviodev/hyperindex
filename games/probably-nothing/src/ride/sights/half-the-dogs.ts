@@ -69,6 +69,8 @@ export const halfTheDogs = scene({
   },
 });
 
+/** How much larger than usual the bottle of air is, or nobody can read what it is. */
+const BOTTLE = 1.35;
 const TIPS = { every: 5.4, up: 0.5, over: 1.4, gives: 2, given: 2.7, back: 4.4 };
 /** They are tipped in, and bottles of air for people who can't breathe come out of the other end. */
 export const forHospitals = scene({
@@ -79,7 +81,7 @@ export const forHospitals = scene({
     barrow.add("gloss", put(turned(0.17, 0.17, 0.08, 20, 0.025), 0, 0.17, 0.52, { lean: Math.PI / 2 }), "#4a3a6a").add("gloss", put(turned(0.07, 0.07, 0.1, 14, 0.02), 0, 0.17, 0.52, { lean: Math.PI / 2 }), "#ffc83d");
     const bottle = new Workbench("bottle of oxygen").add("gloss", put(turned(0.13, 0.14, 0.58, 24, 0.05), 0, 0.3, 0), "#7cc4ee").add("gloss", ball(0.13, 0, 0.58, 0, [1, 0.7, 1]), "#ffffff").add("gloss", put(turned(0.04, 0.04, 0.12, 12, 0.01), 0, 0.7, 0), "#c9d3df").add("gloss", put(board(0.16, 0.05, 0.05, 0.02), 0, 0.77, 0), "#e2604e");
     const [shop, cart, load, air, feet] = await Promise.all([counter({ wall: "#f4fbff", trim: "#6fbdb0", sign: "HOSPITAL" }), barrow.glue(), mountain("a barrow of dogs", 16, 0.34, 0.34), bottle.glue(), slippers()]);
-    const { mesh } = new Label([{ text: "AIR", size: 92 }], 0.22, 0.13, { background: "#ffffff", ink: "#2f6f9f" }, 0.25);
+    const { mesh } = new Label([{ text: "AIR", size: 150 }], 0.25, 0.17, { background: "#ffffff", ink: "#2f6f9f" }, 0.25);
     mesh.position.set(0, 0.32, 0.142);
     air.add(mesh);
     return { shop, cart, load, air, feet };
@@ -94,8 +96,8 @@ export const forHospitals = scene({
     lay(load, [0.02 + goes * 0.1, 0.38 + goes * (HATCH.hole.bottom - 0.3) + Math.sin(goes * Math.PI) * 0.3, 0.13 - goes * 0.8], {}, goes >= 1 ? 0 : 1 - smoothstep(TIPS.every - 0.01, TIPS.every, part));
     if (part > TIPS.back + 0.7) lay(load, [0.02, 0.38, 0.13], {}, smoothstep(TIPS.back + 0.7, TIPS.every, part));
     const gives = smoothstep(TIPS.gives, TIPS.given, part);
-    lay(air, [0.32, HATCH.hole.bottom + 0.02, -0.66 + gives * 0.3], { lean: Math.sin(clamp((part - TIPS.given) / 0.6, 0, 1) * Math.PI * 3) * 0.08 * (1 - clamp((part - TIPS.given) / 0.6, 0, 1)) }, gives * (1 - smoothstep(TIPS.every - 0.4, TIPS.every, part)));
-    const owner: Person = { ...AT_HOME, x: -0.52, z: 0.5, turn: 2.05, tilt: tips * 0.12, looks: -0.7 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
+    lay(air, [0.32, HATCH.hole.bottom + 0.02, -0.66 + gives * 0.3], { lean: Math.sin(clamp((part - TIPS.given) / 0.6, 0, 1) * Math.PI * 3) * 0.08 * (1 - clamp((part - TIPS.given) / 0.6, 0, 1)) }, BOTTLE * gives * (1 - smoothstep(TIPS.every - 0.4, TIPS.every, part)));
+    const owner: Person = { ...AT_HOME, size: 1.05, x: -0.36, z: 0.5, turn: 2.05, tilt: tips * 0.12, looks: -0.7 * gives, nods: 0.1, arms: [{ out: 0.05, fore: 0.7 + tips * 0.9 }, { out: 0.05, fore: 0.7 + tips * 0.9 }] };
     stage.person(owner);
     stage.pin(feet, owner, [0, 0, 0]);
   },

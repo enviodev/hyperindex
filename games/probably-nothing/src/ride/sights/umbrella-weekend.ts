@@ -152,7 +152,7 @@ export const sundayRadio = scene({
     for (const [spoon, pyjamas, side, color] of [[one, front, -1, COATS.whale], [two, otherFront, 1, COATS.dog]] as const) {
       const hand = side < 0 ? 1 : 0;
       const lifts = { out: 0.1, fore: 0.7 + smoothstep(0.2, 0.9, part) * 0.95 * (1 - smoothstep(4, 4.5, part)) };
-      const person: Person = { x: side * 0.71, z: 0.05 + sway(time, 3) * 0.004, size: 1.36, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
+      const person: Person = { x: side * 0.68, z: 0.05 + sway(time, 3) * 0.004, size: 1.3, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
       stage.person(person);
       stage.pin(pyjamas, person, [0, 0.4, 0.178]);
       stage.hold(spoon, person, hand, { lean: side * 0.35 }, [0, 0.03, 0.06]);
