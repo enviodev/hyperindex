@@ -656,7 +656,7 @@ test("a handle that goes by itself after a tap neither glows nor can be had on t
     Object.assign(bench.input.finger, { x: -0.9, y: 0.9 });
     bench.step();
     const [breath] = bench.hands["breaths"];
-    return breath!["shells"].some(({ visible }) => visible);
+    return breath!["shells"].some(({ edge }) => edge.visible);
   };
   const before = glows();
   bench.pointAt(object.position);

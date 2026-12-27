@@ -1008,7 +1008,8 @@ function middleOf(object: THREE.Object3D): THREE.Vector3 | null {
 /** A warm line round whatever would come along if you pressed now. */
 class Rim {
   private readonly scene: THREE.Scene;
-  private readonly shells: THREE.Mesh<THREE.BufferGeometry, RimMaterial>[] = [];
+  private readonly shells: { edge: THREE.Mesh<THREE.BufferGeometry, RimMaterial>; inside: THREE.Mesh }[] = [];
+  private readonly insideMaterial = insideOfRim();
   /** With normals, or the shader is made a second time for the first thing that has them. */
   private readonly none = new THREE.BoxGeometry(0, 0, 0);
   private grip: Grip | null = null;
@@ -1019,10 +1020,14 @@ class Rim {
     // Four from the start, so that their shader is ready before anything is pointed at.
     for (let i = 0; i < 4; i++) this.addShell();
   }
-  private addShell(): THREE.Mesh<THREE.BufferGeometry, RimMaterial> {
-    const shell = new THREE.Mesh(this.none, new RimMaterial());
-    shell.matrixAutoUpdate = shell.matrixWorldAutoUpdate = shell.visible = false;
-    this.scene.add(shell);
+  private addShell(): (typeof this.shells)[number] {
+    const shell = { edge: new THREE.Mesh(this.none, new RimMaterial()), inside: new THREE.Mesh(this.none, this.insideMaterial) };
+    // All of the thing is marked before any edge of it is drawn.
+    shell.inside.renderOrder = -1;
+    for (const mesh of [shell.edge, shell.inside]) {
+      mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = mesh.visible = false;
+      this.scene.add(mesh);
+    }
     this.shells.push(shell);
     return shell;
   }
@@ -1033,22 +1038,28 @@ class Rim {
       grip?.object.traverse((node) => {
         if (node instanceof THREE.Mesh && !(node.material as THREE.Material).transparent) this.meshes.push(node);
       });
-      for (const [i, mesh] of this.meshes.entries()) (this.shells[i] ?? this.addShell()).geometry = mesh.geometry;
-      for (const [i, shell] of this.shells.entries()) shell.visible = i < this.meshes.length;
+      for (const [i, { geometry }] of this.meshes.entries()) {
+        const { edge, inside } = this.shells[i] ?? this.addShell();
+        edge.geometry = inside.geometry = geometry;
+      }
+      for (const [i, { edge, inside }] of this.shells.entries()) edge.visible = inside.visible = i < this.meshes.length;
     }
     for (const [i, { matrixWorld }] of this.meshes.entries()) {
-      const shell = this.shells[i]!;
-      shell.matrixWorld.copy(matrixWorld);
-      shell.material.color.setRGB(2.1 * strength, 1 * strength, 0.3 * strength);
+      const { edge, inside } = this.shells[i]!;
+      edge.matrixWorld.copy(matrixWorld);
+      inside.matrixWorld.copy(matrixWorld);
+      edge.material.color.setRGB(2.1 * strength, 1 * strength, 0.3 * strength);
       const distance = line.toWorld(new THREE.Vector3().setFromMatrixPosition(matrixWorld)).distanceTo(camera.position);
-      shell.material.grow.value = clamp(distance * 0.006, 0.004, Math.min(0.03, grip!.radius * 0.07)) / matrixWorld.getMaxScaleOnAxis();
+      edge.material.grow.value = clamp(distance * 0.006, 0.004, Math.min(0.03, grip!.radius * 0.07)) / matrixWorld.getMaxScaleOnAxis();
     }
   }
   dispose(): void {
-    for (const shell of this.shells) {
-      shell.removeFromParent();
-      shell.material.dispose();
+    for (const { edge, inside } of this.shells) {
+      edge.removeFromParent();
+      inside.removeFromParent();
+      edge.material.dispose();
     }
+    this.insideMaterial.dispose();
     this.none.dispose();
   }
 }
@@ -1113,14 +1124,28 @@ function edgesOf(box: THREE.Box3, isDashed: boolean): THREE.BufferGeometry {
   return mergeGeometries(rods)!;
 }
 
-/** The inside of a slightly bigger copy: all that shows of it is its edge. Transparent, so that no ray takes it for a lamp. */
+/** What a lit thing covers of the picture is marked, so that its rim goes round it and never across it. */
+const COVERED = 1;
+const insideOfRim = () =>
+  follow(new THREE.MeshBasicMaterial({ transparent: true, colorWrite: false, depthWrite: false, depthTest: false, fog: false, stencilWrite: true, stencilRef: COVERED, stencilZPass: THREE.ReplaceStencilOp }));
+/** The inside of a slightly bigger copy: all that shows of it is its edge. Transparent, so that no ray takes it for a lamp, and drawn after stairs are smoothed, so it smooths its own. */
 class RimMaterial extends THREE.MeshBasicMaterial {
   readonly grow = { value: 0 };
   constructor() {
-    super({ color: new THREE.Color(2.2, 0.75, 0.12), side: THREE.BackSide, transparent: true, depthWrite: false, fog: false });
+    super({ color: new THREE.Color(2.2, 0.75, 0.12), side: THREE.BackSide, transparent: true, depthWrite: false, fog: false, stencilWrite: true, stencilRef: COVERED, stencilFunc: THREE.NotEqualStencilFunc });
     this.onBeforeCompile = (shader) => {
       shader.uniforms["uGrow"] = this.grow;
-      shader.vertexShader = `uniform float uGrow;\n${shader.vertexShader}`.replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed += normalize(normal) * uGrow;");
+      const passed = "varying vec3 vRimNormal;\nvarying vec3 vRimSeen;\n";
+      shader.vertexShader = `uniform float uGrow;\n${passed}${shader.vertexShader}`
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed += normalize(normal) * uGrow;")
+        // `follow` bends the first normal that it finds, which has to be this one.
+        .replace("#include <color_vertex>", "#include <color_vertex>\n#include <beginnormal_vertex>\n#include <defaultnormal_vertex>\nvRimNormal = transformedNormal;")
+        .replace("#include <fog_vertex>", "#include <fog_vertex>\nvRimSeen = mvPosition.xyz;");
+      // Where a surface turns away from the eye it ends, and the square of that grows evenly from there: divided by its change it is pixels.
+      shader.fragmentShader = `${passed}${shader.fragmentShader}`.replace(
+        "#include <opaque_fragment>",
+        "float turned = dot(normalize(vRimNormal), normalize(vRimSeen));\nturned *= turned;\ndiffuseColor.a *= clamp(turned / max(fwidth(turned), 1e-5), 0.0, 1.0);\n#include <opaque_fragment>",
+      );
     };
     this.customProgramCacheKey = () => "rim";
     follow(this);

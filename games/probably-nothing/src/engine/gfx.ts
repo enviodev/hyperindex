@@ -107,7 +107,7 @@ export class Gfx {
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.03, 900);
   scene = new THREE.Scene();
   /** The finished picture in linear light, before the lens. */
-  private readonly picture = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+  private readonly picture = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, stencilBuffer: true });
   private rays!: Raytrace;
   private blur!: Focus;
   private bloom: UnrealBloomPass | null = null;
