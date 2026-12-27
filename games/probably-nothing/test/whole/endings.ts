@@ -110,7 +110,9 @@ const words: WayToEnding = {
   save: DARK,
   async bringDown(game, player) {
     await player.start();
-    await player.until("the television that asks for the words", ({ said }) => said.some(({ text }) => /secret words|twelve words/i.test(text)), { seconds: 400, meanwhile: player.doWhatIsLitNow });
+    // The telephone can be put down as soon as it asks, so nobody does what is lit any more once the list has burnt.
+    await player.until("the list burnt", ({ said }) => said.some(({ text }) => /my only copy/.test(text)), { seconds: 400, meanwhile: player.doWhatIsLitNow });
+    await player.until("the television that asks for the words", ({ said }) => said.some(({ text }) => /twelve words/.test(text)), { seconds: 60 });
     await player.until("somebody who has said what there is to choose", ({ saying }) => saying === null, { seconds: 60 });
     await game.press("terminal");
     await player.pressDrawn("Type them in");
