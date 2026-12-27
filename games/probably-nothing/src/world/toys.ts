@@ -703,10 +703,12 @@ function tinKey(): THREE.BufferGeometry {
 // ---- Toys that stand for a record ----
 // About 0.4 m tall, with whatever they look at along +z.
 
-const ball = (radius: number, x: number, y: number, z: number, [wide, tall, deep]: readonly [number, number, number] = [1, 1, 1]) => new THREE.SphereGeometry(radius, 16, 11).scale(wide, tall, deep).translate(x, y, z);
+/** Metres. Nobody sees the corners of a part that is smaller, and a coin with twenty round crumbs had eight thousand triangles. */
+const CRUMB = 0.06;
+const ball = (radius: number, x: number, y: number, z: number, [wide, tall, deep]: readonly [number, number, number] = [1, 1, 1]) => new THREE.SphereGeometry(radius, ...(radius < CRUMB ? [9, 6] : [16, 11])).scale(wide, tall, deep).translate(x, y, z);
 const HAND_INK = "#2a1a1c";
 const stitched = (parts: THREE.BufferGeometry[]) => metreUv(merged(parts), 0.8);
-const softBox = (width: number, height: number, depth: number, x: number, y: number, z: number, bevel = Math.min(width, height, depth) * 0.3) => roundedBox(width, height, depth, bevel, 1, 2).translate(x, y, z);
+const softBox = (width: number, height: number, depth: number, x: number, y: number, z: number, bevel = Math.min(width, height, depth) * 0.3) => roundedBox(width, height, depth, bevel, 1, Math.min(width, height, depth) < CRUMB ? 1 : 2).translate(x, y, z);
 const disc = (radius: number, thick: number, x: number, y: number, z: number) => new THREE.CylinderGeometry(radius, radius * 1.06, thick, 22).rotateX(Math.PI / 2).translate(x, y, z);
 
 const till = () => stitched([
