@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expect, inject, test } from "vitest";
+import { isInShare } from "./check.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const inFile = join(ROOT, ".env");
@@ -12,7 +13,7 @@ const MUST_NOT = {
   "somebody's key for the live chain": (text: string) => (KEY ? text.includes(KEY) : false),
 };
 
-test("what is published has no way in for tests, and no key", () => {
+test.runIf(isInShare())("what is published has no way in for tests, and no key", () => {
   const folder = join(inject("folder"), "published");
   execFileSync(process.execPath, [join(ROOT, "node_modules/vite/bin/vite.js"), "build", "--outDir", folder, "--emptyOutDir", "--logLevel", "warn"], { cwd: ROOT, stdio: "inherit", env: { ...process.env, NODE_ENV: "production" } });
   const files = globSync("**/*.{js,html,css,json}", { cwd: folder });

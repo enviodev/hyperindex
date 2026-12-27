@@ -12,7 +12,7 @@ let isStill = false;
 beforeEach(() => {
   isStill = false;
   paperOnly();
-  vi.stubGlobal("matchMedia", () => ({ matches: isStill }));
+  vi.stubGlobal("matchMedia", () => ({ get matches() { return isStill; } }));
 });
 afterEach(() => vi.unstubAllGlobals());
 

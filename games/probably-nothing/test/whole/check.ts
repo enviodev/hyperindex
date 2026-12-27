@@ -17,6 +17,8 @@ declare module "vitest" {
     told?: Told;
   }
   export interface ProvidedContext {
+    /** This run of the file plays every so-manieth check of it, from this one on. */
+    share: { nth: number; of: number };
     origin: string;
     folder: string;
     build: string;
@@ -24,6 +26,9 @@ declare module "vitest" {
 }
 
 let browser: Browser | null = null;
+let checks = 0;
+/** Whether the next check of this file belongs to this run of it. */
+export const isInShare = (): boolean => checks++ % inject("share").of === inject("share").nth;
 afterAll(async () => {
   await browser?.close();
   browser = null;
@@ -42,7 +47,7 @@ const openBrowser = async () =>
 export function check(title: string, play: (game: WholeGame) => Promise<void>, { hands = ["mouse", "touch"], ...opening }: Opening & { hands?: readonly Hand[] } = {}): void {
   for (const hand of hands) {
     const name = `${title}, by ${hand}`;
-    test(name, async ({ task }) => {
+    test.runIf(isInShare())(name, async ({ task }) => {
       const folder = join(inject("folder"), "pictures", name.replace(/\W+/g, "-"));
       const game = await WholeGame.open(await openBrowser(), { origin: inject("origin"), build: inject("build"), folder, hand, opening });
       const told: Told = { findings: game.findings, picture: null, log: join(folder, "log.txt"), played: 0 };

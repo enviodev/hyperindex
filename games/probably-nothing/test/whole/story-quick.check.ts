@@ -3,12 +3,12 @@ import { expect, inject, test } from "vitest";
 import { CHAPTERS } from "../../shared/chapters.ts";
 import { LINK_IDS } from "../../src/cards/words.ts";
 import { DESKTOP, ENTRANCES } from "../../src/story/desktop-words.ts";
-import { check } from "./check.ts";
+import { check, isInShare } from "./check.ts";
 import { Player, savedBefore } from "./story.ts";
 
 const PAGES = LINK_IDS.map((id) => (id === "front" ? "index" : id));
 
-test("everything that has a link has a page of its own, with a picture that is there", async () => {
+test.runIf(isInShare())("everything that has a link has a page of its own, with a picture that is there", async () => {
   const origin = inject("origin");
   const wrong = await Promise.all(PAGES.map(async (page) => {
     const html = await (await fetch(new URL(`${page}.html`, origin))).text();

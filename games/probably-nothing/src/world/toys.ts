@@ -281,6 +281,14 @@ export function roundedBox(width: number, height: number, depth: number, bevel =
 }
 /** A box for the paint to wear off. */
 export const block = (width: number, height: number, depth: number, bevel = 0.04, smooth = 1) => withConstant(roundedBox(width, height, depth, bevel, 1.7, smooth), "aHalf", [width / 2, height / 2, depth / 2]);
+/** The same box with sharp corners, for where a round one is no more than a pixel. A ninth of the triangles. Null for whatever isn't a box. */
+export function plainBlock(rounded: THREE.BufferGeometry): THREE.BufferGeometry | null {
+  const half = rounded.getAttribute("aHalf");
+  rounded.computeBoundingBox();
+  const [size, middle] = [rounded.boundingBox!.getSize(new THREE.Vector3()), rounded.boundingBox!.getCenter(new THREE.Vector3())];
+  if (!half || Math.max(Math.abs(size.x - half.getX(0) * 2), Math.abs(size.y - half.getY(0) * 2), Math.abs(size.z - half.getZ(0) * 2)) > 1e-3) return null;
+  return withConstant(metreUv(new THREE.BoxGeometry(size.x, size.y, size.z).translate(middle.x, middle.y, middle.z), 1.7), "aHalf", [half.getX(0), half.getY(0), half.getZ(0)]);
+}
 /** Painted, but not a box: it only wears in patches. */
 const lacquered = (geometry: THREE.BufferGeometry, metres = 1.7) => withConstant(metreUv(geometry, metres), "aHalf", [99, 99, 99]);
 

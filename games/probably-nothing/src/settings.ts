@@ -55,8 +55,10 @@ export function keepSettings(change: Partial<Settings>): void {
 }
 
 let chosen: Settings["isStill"] = null;
+/** Asked for once: every picture wants to know, and to ask took a third of its time. */
+let system: MediaQueryList | null = null;
 /** Nothing is to sway, flicker or fly: by the settings, or else by the system. */
-export const isStill = (): boolean => chosen ?? matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const isStill = (): boolean => chosen ?? (system ??= matchMedia("(prefers-reduced-motion: reduce)")).matches;
 /** The class is for the style sheets. */
 export function setStill(still: Settings["isStill"]): void {
   chosen = still;

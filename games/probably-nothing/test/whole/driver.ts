@@ -174,7 +174,9 @@ export class WholeGame {
     page.on("requestfinished", (request) => void asked.delete(request));
     page.on("requestfailed", (request) => {
       asked.delete(request);
-      report(`A file didn't come (${request.failure()?.errorText}): ${request.url()}`);
+      const why = request.failure()?.errorText;
+      // The page itself has let go of it. src/engine/download.ts asks again, and says so if nothing comes in the end.
+      if (why !== "net::ERR_ABORTED") report(`A file didn't come (${why}): ${request.url()}`);
     });
     page.on("response", (response) => {
       if (response.status() >= 400) report(`A file isn't there (${response.status()}): ${response.url()}`);

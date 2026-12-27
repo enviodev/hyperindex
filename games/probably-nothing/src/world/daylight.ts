@@ -523,6 +523,7 @@ export class Daylight {
     this.splashes.push(splash);
   }
 
+  private isShadowDue = false;
   /** One shadow map, long and narrow, over the line around the cart. */
   private fitShadow(z: number): void {
     const { shadow, target } = this.sun;
@@ -541,6 +542,10 @@ export class Daylight {
     }
     // It only grows and moves by whole steps, or its edges would crawl.
     const { camera, mapSize } = shadow;
+    // Half as often as pictures are drawn, for nothing in the sun moves fast. A picture that isn't drawn leaves it to the next.
+    shadow.autoUpdate = false;
+    this.isShadowDue = !this.isShadowDue;
+    shadow.needsUpdate ||= this.isShadowDue;
     bounds.getSize(corner);
     const [wide, high, deep] = [Math.ceil(corner.x / 8) * 8, Math.ceil(corner.y / 4) * 4, corner.z / 2 + 8];
     bounds.getCenter(corner);

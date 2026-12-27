@@ -145,6 +145,8 @@ export class Gfx {
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance", preserveDrawingBuffer: location.search.includes("capture") });
     canvas.addEventListener("webglcontextlost", () => this.onGone?.());
+    // To ask is to wait for the graphics card, once for each of a hundred shaders. The checks still ask.
+    this.renderer.debug.checkShaderErrors = import.meta.env.MODE !== "production";
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.build();

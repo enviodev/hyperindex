@@ -14,7 +14,7 @@ import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCEN
 import { scrapWithPictures } from "./workshop.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { tagLabel } from "./tag-label.ts";
-import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, SHELF_DEEP, type StickyNote, stickyNote } from "./toys.ts";
+import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, plainBlock, SHELF_DEEP, type StickyNote, stickyNote } from "./toys.ts";
 import { isStill } from "../settings.ts";
 import { wayIn } from "./way-in.ts";
 import { startsAnotherYear } from "./year.ts";
@@ -91,6 +91,8 @@ const BUILT_LIKE = 3;
 const BEHIND = { usual: 2, lookingBack: 7 };
 /** Halls ahead, and one behind, that are near enough for the lamp's shadows to be seen. */
 const IN_LAMPLIGHT = 2;
+/** Halls ahead that the sun gives shadows in: src/world/daylight.ts fits them to three and a half. */
+const IN_SUNLIGHT = 4;
 /** Metres. The card and the entrance are both turned a little, and what is written at one end of it mustn't end up in the wood. */
 const CLEAR_OF_ENTRANCE = 0.12;
 /** The rest of a hall's bays are for holes, notes and pictures. */
@@ -128,6 +130,8 @@ export class Tunnel {
   private readonly built = new Map<Hall, Built>();
   private readonly pins = new Map<Hall, Pinned[]>();
   private readonly crowds = new Map<PartId | Thing, Crowd>();
+  /** What is drawn of a part from where nobody can tell the difference. */
+  private readonly farCrowds = new Map<PartId | Thing, Crowd>();
   private readonly loading = new Map<PartId | Thing, Promise<void>>();
   private readonly frames = new Map<"frame" | "picture", Crowd>();
   private readonly tags: Cards<ThingRecord>;
@@ -195,6 +199,13 @@ export class Tunnel {
         if (this.disposed) return crowd.dispose();
         this.crowds.set(kind, crowd);
         this.group.add(crowd.group);
+        const [{ geometry, material }] = loaded.parts as [(typeof loaded.parts)[number]];
+        const plain = plainBlock(geometry);
+        if (plain) {
+          const farCrowd = new Crowd({ parts: [{ geometry: plain, material }] }, 32, loaded.shadow, loaded.extra);
+          this.farCrowds.set(kind, farCrowd);
+          this.group.add(farCrowd.group);
+        }
         this.changed = true;
       });
       this.loading.set(kind, entry);
@@ -394,7 +405,7 @@ export class Tunnel {
     const at = this.whereItIs;
     const halls = this.visible;
     const shown = new Set(halls);
-    const crowds = [...this.crowds.values(), ...this.frames.values()];
+    const crowds = [...this.crowds.values(), ...this.farCrowds.values(), ...this.frames.values()];
     for (const crowd of crowds) crowd.begin();
     this.tags.begin(halls.flatMap((hall) => hall.records));
     this.dates.begin(halls.filter((hall) => hall !== this.entrance));
@@ -408,10 +419,12 @@ export class Tunnel {
       }
     const isInLamplight = ({ index }: Hall) => index >= this.first + this.behind - 1 && index <= this.first + this.behind + IN_LAMPLIGHT;
     const far = halls.filter((hall) => !isInLamplight(hall));
+    const firstInShade = far.find(({ index }) => index > this.first + this.behind + IN_SUNLIGHT);
     for (const hall of [...halls.filter(isInLamplight), ...far]) {
       if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
+      if (hall === firstInShade) for (const crowd of crowds) crowd.endOfSunlight();
       for (const [i, { part, matrix, color, extra, isOnlyInk }] of this.build(hall).placed.entries()) {
-        const crowd = this.crowds.get(part);
+        const crowd = (far.includes(hall) && this.farCrowds.get(part)) || this.crowds.get(part);
         if (crowd) crowd.add(at(matrix, isOnlyInk ? "ink" : part, hall, PLACES.built + i), color, extra);
         else void this.load(part);
       }
@@ -469,7 +482,7 @@ export class Tunnel {
 
   dispose(): void {
     this.disposed = true;
-    for (const crowd of [...this.crowds.values(), ...this.frames.values()]) crowd.dispose();
+    for (const crowd of [...this.crowds.values(), ...this.farCrowds.values(), ...this.frames.values()]) crowd.dispose();
     const pinned = [...this.pins.values()].flat().map(({ mesh }) => mesh);
     for (const mesh of this.portraits ? [...pinned, this.portraits] : pinned) {
       mesh.geometry.dispose();
