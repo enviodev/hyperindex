@@ -157,11 +157,12 @@ let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
 // once the first is known, for a run whose sources answer over real I/O.
 let firstKnownHeights = async (indexer: IndexerRunner.t) => {
   let knownHeights = ref([])
-  // The height is read over real I/O.
+  // The height is read over real I/O, some of it from a live server: long enough for the
+  // indexer to ask again after a request that got no answer.
   await waitUntilAsync(async () => {
     knownHeights := (await indexer.metric("envio_source_known_height"))
     knownHeights.contents->Utils.Array.notEmpty
-  }, ~message="a source to report its known height")
+  }, ~message="a source to report its known height", ~timeoutMs=20_000.)
   knownHeights.contents
 }
 
