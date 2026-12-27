@@ -1,7 +1,7 @@
 //! Hands the planner what JavaScript did and what storage answered, off the JavaScript
 //! thread, and does what it plans.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -25,8 +25,8 @@ struct RowsOfEngine<'a>(&'a Engine);
 impl StoredRows for RowsOfEngine<'_> {
     fn find(&mut self, table: Table, key: &Key, until: u64) -> Found<StagedChanges> {
         let mut state = self.0.state();
-        match state.planning.rows_stored.get(&(table, key.clone())) {
-            Some(row) => Found::Known(row.row()),
+        match state.planning.rows_stored.get(table, &key.as_ref()) {
+            Some(row) => Found::Known(row),
             None => state.entities.want(table, &key.as_ref(), until),
         }
     }
@@ -34,7 +34,7 @@ impl StoredRows for RowsOfEngine<'_> {
     fn store(&mut self, table: Table, key: &Key, row: &WrittenRow) {
         let mut state = self.0.state();
         let rows = &mut state.planning.rows_stored;
-        rows.insert((table, key.clone()), row.clone());
+        rows.insert(table, &key.as_ref(), row.clone());
     }
 }
 
@@ -44,10 +44,15 @@ impl Engine {
     pub(crate) fn hand_over(self: &Arc<Self>, handed: HandedOver) -> Result<()> {
         // Memory has what the last batch changed by the time another starts.
         let forgets_stored = handed.is_rolled_back || handed.batch_end.is_some();
-        let handed = self.runs_handed_over(handed)?;
+        let starts_over = handed.starts_over_at.is_some();
+        let mut handed = self.runs_handed_over(handed)?;
         {
             let planning = &mut self.state().planning;
             planning.is_used = true;
+            let found = std::mem::take(&mut planning.rows_found);
+            if !starts_over {
+                handed.found = found;
+            }
             if forgets_stored {
                 planning.rows_stored.clear();
             }
@@ -106,6 +111,7 @@ impl Engine {
                     Box::new(RunPlanner::new(
                         FIRST_POSITION,
                         self.commit.in_memory_objects_target,
+                        planning.hashers.clone(),
                     ))
                 });
                 (
@@ -240,6 +246,7 @@ impl Engine {
             named,
             first_position: first_position.cast_unsigned(),
             log: log.to_vec(),
+            found: VecDeque::new(),
             written: written
                 .into_iter()
                 .map(|WrittenRows { entity, handle }| {

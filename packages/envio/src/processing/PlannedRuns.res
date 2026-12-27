@@ -14,14 +14,15 @@ type logEntry =
   | @as(1) GoesOnWith
   | @as(2) Reads
   | @as(3) AsksFor
-  | @as(4) Writes
-  | @as(5) Spoils
-  | @as(6) IsOver
-  | @as(7) IsAborted
-  | @as(8) Fails
-  | @as(9) ReadsTooMuch
-  | @as(10) GoesOnByItself
-  | @as(11) ForgetsRows
+  | @as(4) Finds
+  | @as(5) Writes
+  | @as(6) Spoils
+  | @as(7) IsOver
+  | @as(8) IsAborted
+  | @as(9) Fails
+  | @as(10) ReadsTooMuch
+  | @as(11) GoesOnByItself
+  | @as(12) ForgetsRows
 
 // Numbers of rows from here on are places among those the hand-over names.
 let firstNamed = 2147483648.
@@ -220,6 +221,9 @@ let tableFor = (loop: t, ~entityConfig: Internal.entityConfig, ~scope) =>
       scope,
       toEntity: entityConfig.table->EntityBuilder.of_,
       cells: Map.make(),
+      // Worth asking for until it shows otherwise.
+      foundShare: 0.5,
+      readsNotAtHand: 0,
     }
     loop.tables->Array.push(table)->ignore
     loop.addedTables
@@ -762,30 +766,63 @@ and end = (loop: t, run: run, status) => {
   }
 }
 
+// Asking Rust for a row takes about as long as a short handler. Runs do where it had so large
+// a share lately of those not at hand here, and otherwise one time in so many, to tell when
+// that changes.
+let foundShareWorthAsking = 0.1
+let readsPerTrial = 16
+// How much one row counts in that share.
+let foundShareWeight = 0.02
+
+// Puts the row at hand if it is in memory, as the last event stored left it.
+let findInRust = (loop: t, run: run, cell: cell) => {
+  let {table} = cell
+  let {entityConfig, scope, toEntity} = table
+  let row = switch loop.runtime.params.hostState
+  ->HostState.runtime
+  ->Runtime.findRow(
+    ~entity=entityConfig.index,
+    ~chainId=scope->Internal.chainScopeChainId,
+    ~id=cell->idText,
+  ) {
+  | Undefined => None
+  | Null => Some(Null.null)
+  | Value(values) => Some(toEntity(values)->Null.make)
+  }
+  table.foundShare =
+    table.foundShare +. ((row === None ? 0. : 1.) -. table.foundShare) *. foundShareWeight
+  switch row {
+  | Some(row) =>
+    loop->goOnTellingOf(run)
+    loop->pushCell(Finds, cell)
+    cell.isAtHand = true
+    cell.row = row
+  | None => ()
+  }
+  row
+}
+
 // The row the run has without a wait.
 let find = (loop: t, run: run, cell: cell) =>
   switch run.ownRows->Null.toOption {
   | Some(ownRows) =>
     switch ownRows->Map.get(cell) {
-    | None if run.awaitsAnswers =>
-      let {entityConfig, scope, toEntity} = cell.table
-      // Every event before it is stored, and none after it.
-      let row = switch loop.runtime.params.hostState
-      ->HostState.runtime
-      ->Runtime.findRow(
-        ~entity=entityConfig.index,
-        ~chainId=scope->Internal.chainScopeChainId,
-        ~id=cell->idText,
-      ) {
-      | Undefined => None
-      | Null => Some(Null.null)
-      | Value(values) => Some(toEntity(values)->Null.make)
-      }
+    // Every event before it is stored, and none after it.
+    | None =>
+      let row = loop->findInRust(run, cell)
       row->Option.forEach(row => ownRows->Map.set(cell, row))
       row
     | found => found
     }
-  | None => cell.isAtHand ? Some(cell.row) : None
+  | None if cell.isAtHand => Some(cell.row)
+  | None =>
+    let {table} = cell
+    table.readsNotAtHand = table.readsNotAtHand + 1
+    if table.foundShare >= foundShareWorthAsking || mod(table.readsNotAtHand, readsPerTrial) === 0 {
+      loop->findInRust(run, cell)
+    } else {
+      None
+    }
   }
 
 // Has the run ask for the row, whose event is run again once it is there.

@@ -24,7 +24,7 @@ use super::host::{
     RunsAhead, WantedRows,
 };
 use super::row_loader::{FrontRead, Landed, NamedRow, RowsQuery};
-use super::run_planner::WrittenRow;
+use super::run_planner::version_of;
 use super::tasks::{Failure, Outcome};
 use super::write::{
     LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
@@ -189,19 +189,23 @@ impl Engine {
         };
         let found = {
             let mut state = self.state();
-            let row = (!state.planning.rows_stored.is_empty())
-                .then(|| (table, key.clone().into_owned()))
-                .and_then(|named| state.planning.rows_stored.get(&named))
-                .map(WrittenRow::row);
+            let row = state.planning.rows_stored.get(table, &key);
             match row {
                 Some(row) => Found::Known(row),
                 None => state.entities.find_one(table, key)?,
             }
         };
-        match found {
+        match &found {
             Found::Unknown => tape.undefined(),
             Found::Known(None) => tape.null(),
-            Found::Known(Some(row)) => write_row(&mut tape, &row)?,
+            Found::Known(Some(row)) => write_row(&mut tape, row)?,
+        }
+        if let Found::Known(row) = &found {
+            let planning = &mut self.state().planning;
+            if planning.is_used {
+                let version = version_of(row.as_ref(), &planning.hashers)?;
+                planning.rows_found.push_back(version);
+            }
         }
         Ok(tape)
     }
@@ -818,7 +822,8 @@ impl Engine {
         loop {
             let (query, template) = {
                 let mut state = self.state();
-                let Some(query) = state.row_loader.next() else {
+                let is_planned = state.planning.is_used;
+                let Some(query) = state.row_loader.next_or_for_front(is_planned) else {
                     return;
                 };
                 let template = state.row_templates.get(&query.table).cloned();

@@ -118,7 +118,7 @@ pub(crate) struct Landed<W> {
 
 pub(crate) struct RowLoader<W> {
     tables: BTreeMap<Table, TableQueue>,
-    in_flight: HashMap<u64, InFlight<W>>,
+    in_flight: BTreeMap<u64, InFlight<W>>,
     /// Rows each read still waits for.
     reads: HashMap<u32, usize>,
     asked: u64,
@@ -135,7 +135,7 @@ impl<W> RowLoader<W> {
     pub(crate) fn new(connections: usize) -> RowLoader<W> {
         RowLoader {
             tables: BTreeMap::new(),
-            in_flight: HashMap::new(),
+            in_flight: BTreeMap::new(),
             reads: HashMap::new(),
             asked: 0,
             next_query: 0,
@@ -216,12 +216,16 @@ impl<W> RowLoader<W> {
         owed > 0
     }
 
-    /// The query to start, if there is a turn for it.
+    #[cfg(test)]
     pub(crate) fn next(&mut self) -> Option<RowsQuery> {
-        if self.turns_taken >= self.turns {
-            return None;
-        }
-        let (&table, _) = self
+        self.next_or_for_front(false)
+    }
+
+    /// The query to start, if there is a turn for it. Where the event at the front may wait for
+    /// rows wanted like any other, those need none, one query at a time.
+    pub(crate) fn next_or_for_front(&mut self, may_be_for_front: bool) -> Option<RowsQuery> {
+        let has_turn = self.turns_taken < self.turns;
+        let (&table, (position, _)) = self
             .tables
             .iter()
             .filter_map(|(table, queue)| {
@@ -229,8 +233,15 @@ impl<W> RowLoader<W> {
                 Some((table, place))
             })
             .min_by_key(|&(_, place)| place)?;
-        self.turns_taken += 1;
-        Some(self.start(table, Vec::new(), true))
+        if has_turn {
+            self.turns_taken += 1;
+        } else if !may_be_for_front
+            || position > self.front + 1
+            || self.in_flight.values().any(|query| !query.takes_turn)
+        {
+            return None;
+        }
+        Some(self.start(table, Vec::new(), has_turn))
     }
 
     /// The front asks for rows. Those no query reads yet go into one that starts

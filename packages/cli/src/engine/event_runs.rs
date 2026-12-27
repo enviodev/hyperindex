@@ -8,7 +8,7 @@
 //!
 //! So how many threads run handlers, and in which order, changes nothing about the result.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// A row by its table and id, or anything else a run can read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -86,8 +86,15 @@ const MOST_RUNS_AT_FRONT: u32 = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EventState {
+    /// It never ran, or the rows its last run asked for are there.
     ReadyToRun,
-    Running,
+    /// It read a row that has changed since. It runs once every event before it saw what it
+    /// should: sooner, that may change again, and every event after it with it.
+    Stale,
+    Running {
+        /// Every event before it saw what it should as it started.
+        on_settled_rows: bool,
+    },
     WaitingForRows {
         missing: u32,
     },
@@ -114,6 +121,9 @@ struct Event {
     has_own_rows: bool,
     /// So did the one before it.
     had_own_rows_before: bool,
+    /// Its latest run started right after one likely to leave another version of this row,
+    /// which it read before.
+    follows: Option<CellId>,
     /// On the same rows it asked for others than before.
     asks_at_random: bool,
 }
@@ -127,6 +137,7 @@ impl Event {
             runs_at_front: 0,
             has_own_rows: false,
             had_own_rows_before: false,
+            follows: None,
             asks_at_random: false,
         }
     }
@@ -140,6 +151,11 @@ struct Cell {
     written_by: BTreeMap<u64, Version>,
     read_by: BTreeSet<u64>,
     wanted_by: Vec<u64>,
+    /// Some event wrote what it read here.
+    is_rewritten: bool,
+    /// The last run that found another version here than the one before it asked for other
+    /// rows then: what a handler reads next depends on this one.
+    misleads: bool,
     /// What JavaScript has, as far as the runs told.
     in_javascript: Option<Version>,
 }
@@ -151,12 +167,17 @@ pub(crate) struct EventRuns {
     events: VecDeque<Event>,
     cells: Vec<Cell>,
     ready: BTreeSet<u64>,
+    stale: BTreeSet<u64>,
+    /// The events that may leave other rows than their last run did.
+    unsettled: BTreeSet<u64>,
 }
 
 impl EventRuns {
     pub(crate) fn add_events(&mut self, count: u64) {
         for _ in 0..count {
-            self.ready.insert(self.front + self.events.len() as u64);
+            let position = self.front + self.events.len() as u64;
+            self.ready.insert(position);
+            self.unsettled.insert(position);
             self.events.push_back(Event::new());
         }
     }
@@ -186,6 +207,18 @@ impl EventRuns {
 
     pub(crate) fn front(&self) -> u64 {
         self.front
+    }
+
+    /// The first event that may leave other rows than its last run did, if it had one.
+    pub(crate) fn settled_until(&self) -> u64 {
+        let end = self.front + self.events.len() as u64;
+        self.unsettled.first().copied().unwrap_or(end)
+    }
+
+    pub(crate) fn is_front_done(&self) -> bool {
+        self.events
+            .front()
+            .is_some_and(|event| event.state == EventState::Finished)
     }
 
     /// The nearest event that waits for nothing but a turn to run.
@@ -251,14 +284,33 @@ impl EventRuns {
     ) -> StartedRuns<R> {
         let mut wanted = Vec::new();
         let mut started: Vec<RunToStart<R>> = Vec::new();
+        let mut likely_over: HashSet<u64> = HashSet::new();
         while started.len() < most {
-            let Some(position) = self.ready.first().copied().filter(|&next| next <= until) else {
+            let stale = self.stale.first().copied();
+            let next = self
+                .ready
+                .first()
+                .copied()
+                .into_iter()
+                .chain(stale.filter(|&stale| self.is_settled_before(stale)))
+                .min();
+            let Some(position) = next.filter(|&next| next <= until) else {
                 break;
             };
-            self.ready.remove(&position);
-            if let Some(writer) = self.unfinished_writer(position, &started) {
-                self.event(position).state = EventState::WaitingForEvent;
-                self.event(writer).waited_for_by.push(position);
+            if stale == Some(position) && self.is_right_after_all(position) {
+                self.set_state(position, EventState::Finished);
+                self.wake_waiting(position);
+                continue;
+            }
+            let follows = self.unfinished_rewriter(position);
+            let is_ready_to_follow =
+                |&(rewriter, _): &(u64, CellId)| !likely_over.contains(&rewriter);
+            let waits_for = self
+                .unfinished_writer(position, &started)
+                .max(follows.filter(is_ready_to_follow).map(|(event, _)| event));
+            if let Some(event) = waits_for {
+                self.set_state(position, EventState::WaitingForEvent);
+                self.event(event).waited_for_by.push(position);
                 continue;
             }
             let RunRecord { reads, misses, .. } = &self.event(position).last_run;
@@ -301,9 +353,8 @@ impl EventRuns {
                 }
             }
             if !lost.is_empty() {
-                self.event(position).state = EventState::WaitingForRows {
-                    missing: u32::try_from(lost.len()).expect("a run reads fewer than 2^32 rows"),
-                };
+                let missing = u32::try_from(lost.len()).expect("a run reads fewer than 2^32 rows");
+                self.set_state(position, EventState::WaitingForRows { missing });
                 for id in lost {
                     if self.cell(id).wanted_by.is_empty() {
                         wanted.push((id, position));
@@ -318,7 +369,23 @@ impl EventRuns {
             let event = self.event(position);
             event.runs_at_front += u32::from(is_at_front);
             event.has_own_rows = sees != RowsSeen::AtHand;
-            event.state = EventState::Running;
+            let on_settled_rows = self.is_settled_before(position);
+            self.set_state(position, EventState::Running { on_settled_rows });
+            // It is likely to leave other rows than before. So those who read them run again
+            // right after it, rather than one after another, each once it heard of the last.
+            let writes = std::mem::take(&mut self.event(position).last_run.writes);
+            for &(id, _) in &writes {
+                for reader in self.finished_readers(id, position) {
+                    self.set_state(reader, EventState::Stale);
+                }
+            }
+            self.event(position).last_run.writes = writes;
+            let follows = follows.map(|(_, cell)| cell);
+            self.event(position).follows = follows;
+            if follows.is_none_or(|cell| !self.cell(cell).misleads) {
+                likely_over.insert(position);
+                self.wake_waiting(position);
+            }
             started.push(RunToStart {
                 position,
                 rows,
@@ -333,10 +400,15 @@ impl EventRuns {
 
     /// Takes what the run of the event did. Returns the cells to bring from storage for it.
     pub(crate) fn finish_run(&mut self, position: u64, record: RunRecord) -> Vec<CellId> {
-        if position < self.front || self.event(position).state != EventState::Running {
+        if position < self.front
+            || !matches!(self.event(position).state, EventState::Running { .. })
+        {
             return Vec::new();
         }
         let is_over = record.end == RunEnd::Over;
+        if let Some(cell) = self.event(position).follows.take() {
+            self.cell(cell).misleads = record.end == RunEnd::AskedForMissingRows;
+        }
         // What was sent for one run may have come after another wrote the row, so what the runs
         // saw tells better which version JavaScript has.
         if !self.event(position).has_own_rows {
@@ -369,21 +441,29 @@ impl EventRuns {
             writes,
             misses,
             end,
-        } = self.event(position).last_run.clone();
-        for &(cell, _) in &reads {
-            self.cell(cell).read_by.insert(position);
+        } = std::mem::take(&mut self.event(position).last_run);
+        for &(id, _) in &reads {
+            let is_rewritten = is_over && writes.iter().any(|&(cell, _)| cell == id);
+            let cell = self.cell(id);
+            cell.read_by.insert(position);
+            cell.is_rewritten |= is_rewritten;
         }
         // What a run that ended early wrote so far is no word on what the event leaves. Until
         // it runs again, its last whole run tells which events are to wait for it.
-        if is_over {
+        let writes = if is_over {
             self.replace_writes(position, &before.writes, &writes);
+            writes
         } else {
-            self.event(position).last_run.writes = before.writes;
-        }
+            before.writes
+        };
         let mut wanted = Vec::new();
         let mut missing = 0;
         // A row it read may be one only a later event left so far.
-        for cell in reads.iter().map(|&(cell, _)| cell).chain(misses) {
+        for cell in reads
+            .iter()
+            .map(|&(cell, _)| cell)
+            .chain(misses.iter().copied())
+        {
             if self.version_before(cell, position).is_none() {
                 if self.cell(cell).wanted_by.is_empty() {
                     wanted.push(cell);
@@ -392,25 +472,28 @@ impl EventRuns {
                 missing += 1;
             }
         }
+        self.event(position).last_run = RunRecord {
+            reads,
+            writes,
+            misses,
+            end,
+        };
         if missing > 0 {
-            self.event(position).state = EventState::WaitingForRows { missing };
+            self.set_state(position, EventState::WaitingForRows { missing });
         } else if end == RunEnd::ReadTooMuch {
-            self.event(position).state = EventState::WaitingForItsTurn;
+            self.set_state(position, EventState::WaitingForItsTurn);
         } else if end != RunEnd::AskedForMissingRows && self.saw_right_rows(position) {
-            self.event(position).state = if is_over {
+            let state = if is_over {
                 EventState::Finished
             } else {
                 EventState::FailedOnRightRows
             };
+            self.set_state(position, state);
         } else {
             self.make_ready(position);
         }
         if is_over {
-            for waiting in std::mem::take(&mut self.event(position).waited_for_by) {
-                if self.event(waiting).state == EventState::WaitingForEvent {
-                    self.make_ready(waiting);
-                }
-            }
+            self.wake_waiting(position);
         }
         wanted
     }
@@ -448,7 +531,8 @@ impl EventRuns {
                 return Front::NotYet;
             }
             EventState::ReadyToRun
-            | EventState::Running
+            | EventState::Stale
+            | EventState::Running { .. }
             | EventState::WaitingForRows { .. }
             | EventState::WaitingForEvent => return Front::NotYet,
         }
@@ -525,8 +609,51 @@ impl EventRuns {
     }
 
     fn make_ready(&mut self, position: u64) {
-        self.event(position).state = EventState::ReadyToRun;
-        self.ready.insert(position);
+        let state = match self.event(position).last_run.end {
+            RunEnd::AskedForMissingRows => EventState::ReadyToRun,
+            RunEnd::Over | RunEnd::Failed | RunEnd::ReadTooMuch => EventState::Stale,
+        };
+        self.set_state(position, state);
+    }
+
+    fn set_state(&mut self, position: u64, state: EventState) {
+        let before = std::mem::replace(&mut self.event(position).state, state);
+        match before {
+            EventState::ReadyToRun => self.ready.remove(&position),
+            EventState::Stale => self.stale.remove(&position),
+            EventState::Running { .. }
+            | EventState::WaitingForRows { .. }
+            | EventState::WaitingForEvent
+            | EventState::WaitingForItsTurn
+            | EventState::Finished
+            | EventState::FailedOnRightRows => false,
+        };
+        let is_settled = match state {
+            EventState::ReadyToRun => {
+                self.ready.insert(position);
+                false
+            }
+            EventState::Stale => {
+                self.stale.insert(position);
+                false
+            }
+            EventState::Running { on_settled_rows } => on_settled_rows,
+            EventState::WaitingForRows { .. }
+            | EventState::WaitingForEvent
+            | EventState::WaitingForItsTurn => false,
+            EventState::Finished | EventState::FailedOnRightRows => true,
+        };
+        if is_settled {
+            self.unsettled.remove(&position);
+        } else {
+            self.unsettled.insert(position);
+        }
+    }
+
+    fn is_settled_before(&self, position: u64) -> bool {
+        self.unsettled
+            .first()
+            .is_none_or(|&unsettled| unsettled >= position)
     }
 
     /// The event leaves other rows than before: whoever read one of them runs again.
@@ -549,27 +676,76 @@ impl EventRuns {
             }
         }
         for id in changed {
-            let cell = self.cell(id);
-            let next_writer = cell
-                .written_by
-                .range(position + 1..)
-                .next()
-                .map_or(u64::MAX, |(&writer, _)| writer);
-            let readers: Vec<u64> = cell
-                .read_by
-                .range(position + 1..=next_writer)
-                .copied()
-                .collect();
-            for reader in readers {
-                if matches!(
-                    self.event(reader).state,
-                    EventState::Finished | EventState::FailedOnRightRows
-                ) && !self.saw_right_rows(reader)
-                {
+            for reader in self.finished_readers(id, position) {
+                if !self.saw_right_rows(reader) {
                     self.make_ready(reader);
                 }
             }
         }
+    }
+
+    /// The nearest event before it that isn't done and read a row it read as well, of those
+    /// that who reads them writes, for one that ended early: until that event is done, what this
+    /// one reads there may lead it to rows it doesn't need.
+    fn unfinished_rewriter(&self, position: u64) -> Option<(u64, CellId)> {
+        let RunRecord { reads, end, .. } = &self.events[self.index_of(position)].last_run;
+        if *end != RunEnd::AskedForMissingRows {
+            return None;
+        }
+        reads
+            .iter()
+            .filter_map(|&(id, _)| {
+                let CellId(number) = id;
+                let cell = &self.cells[number as usize];
+                let (true, Some(&reader)) = (
+                    cell.is_rewritten,
+                    cell.read_by.range(..position).next_back(),
+                ) else {
+                    return None;
+                };
+                let is_done = self.events[self.index_of(reader)].state == EventState::Finished;
+                (!is_done).then_some((reader, id))
+            })
+            .max()
+    }
+
+    fn wake_waiting(&mut self, position: u64) {
+        for waiting in std::mem::take(&mut self.event(position).waited_for_by) {
+            if self.event(waiting).state == EventState::WaitingForEvent {
+                self.make_ready(waiting);
+            }
+        }
+    }
+
+    /// The events it read from ran again, and left the same rows.
+    fn is_right_after_all(&self, position: u64) -> bool {
+        let RunRecord { reads, end, .. } = &self.events[self.index_of(position)].last_run;
+        *end == RunEnd::Over
+            && self.saw_right_rows(position)
+            && reads.iter().all(|&(cell, _)| {
+                self.last_writer(cell, position).is_none_or(|writer| {
+                    self.events[self.index_of(writer)].state == EventState::Finished
+                })
+            })
+    }
+
+    /// The events done that read what the one at `position` leaves in the cell, or left.
+    fn finished_readers(&self, CellId(id): CellId, position: u64) -> Vec<u64> {
+        let cell = &self.cells[id as usize];
+        let next_writer = cell
+            .written_by
+            .range(position + 1..)
+            .next()
+            .map_or(u64::MAX, |(&writer, _)| writer);
+        let readers = cell.read_by.range(position + 1..=next_writer).copied();
+        readers
+            .filter(|&reader| {
+                matches!(
+                    self.events[self.index_of(reader)].state,
+                    EventState::Finished | EventState::FailedOnRightRows
+                )
+            })
+            .collect()
     }
 }
 

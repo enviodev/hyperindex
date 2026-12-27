@@ -9,9 +9,11 @@ use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
+use hashbrown::HashTable;
+use hashbrown::hash_table::Entry;
 
 use super::commits::{StagedPart, StagedTable};
-use super::entities::value::Key;
+use super::entities::value::{Key, KeyRef};
 use super::entities::{Changes, Found, Held, Table};
 use super::entity_rows::{BatchChange, StagedChanges, gather_changes};
 use super::entity_rows::{hash_row, write_key, write_row};
@@ -26,15 +28,16 @@ use crate::js_value::JsTape;
 use crate::storage::schema::Schema;
 
 /// A row, or none where it is deleted or there never was one.
-type FoundRow = Option<Held<StagedChanges>>;
+pub(crate) type FoundRow = Option<Held<StagedChanges>>;
 
 /// Numbers of rows from here on are places among those the hand-over names.
 const FIRST_NAMED: u32 = 1 << 31;
 
-/// Runs JavaScript is told of and hasn't done yet: twice what it lately did between two
+/// Runs JavaScript is told of and hasn't done yet: so many times what it does between two
 /// hand-overs, for it to find some while the next ones are planned.
-const LEAST_RUNS_TOLD: usize = 16;
-const MOST_RUNS_TOLD: usize = 2_000;
+const TURNS_TOLD: usize = 3;
+const LEAST_RUNS_A_TURN: usize = 8;
+const MOST_RUNS_A_TURN: usize = 1_500;
 
 /// An entry of the log. Its place here is its number there.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +48,8 @@ enum LogEntry {
     GoesOnWith,
     Reads,
     AsksFor,
+    /// JavaScript took the row from memory, by `find_row`.
+    Finds,
     /// The next row of its table among those handed over is what the run leaves in this one.
     Writes,
     /// The run failed on what it wrote there, which others may have read.
@@ -59,11 +64,12 @@ enum LogEntry {
     ForgetsRows,
 }
 
-const LOG_ENTRIES: [LogEntry; 12] = [
+const LOG_ENTRIES: [LogEntry; 13] = [
     LogEntry::Starts,
     LogEntry::GoesOnWith,
     LogEntry::Reads,
     LogEntry::AsksFor,
+    LogEntry::Finds,
     LogEntry::Writes,
     LogEntry::Spoils,
     LogEntry::IsOver,
@@ -87,6 +93,8 @@ pub(crate) struct RunsHandedOver {
     pub(crate) named: Vec<(u32, Key, String)>,
     pub(crate) first_position: u64,
     pub(crate) log: Vec<u32>,
+    /// Of the rows JavaScript found, in order.
+    pub(crate) found: VecDeque<Version>,
     /// By entity.
     pub(crate) written: BTreeMap<u32, Arc<StagedChanges>>,
 }
@@ -155,6 +163,44 @@ impl WrittenRow {
     }
 }
 
+/// What the events of a batch left, by table and key.
+#[derive(Default)]
+pub(crate) struct RowsStored {
+    /// With the hash of each.
+    rows: HashTable<(u64, Table, WrittenRow)>,
+    hasher: RandomState,
+}
+
+impl RowsStored {
+    pub(crate) fn insert(&mut self, table: Table, key: &KeyRef<'_>, row: WrittenRow) {
+        let hash = self.hasher.hash_one((table, key));
+        let is_same = |(_, of, stored): &(u64, Table, WrittenRow)| {
+            *of == table && stored.changes.has_key(stored.index, key)
+        };
+        match self.rows.entry(hash, is_same, |&(hash, ..)| hash) {
+            Entry::Occupied(mut stored) => stored.get_mut().2 = row,
+            Entry::Vacant(place) => {
+                place.insert((hash, table, row));
+            }
+        }
+    }
+
+    pub(crate) fn get(&self, table: Table, key: &KeyRef<'_>) -> Option<FoundRow> {
+        if self.rows.is_empty() {
+            return None;
+        }
+        let hash = self.hasher.hash_one((table, key));
+        let (.., stored) = self.rows.find(hash, |(_, of, stored)| {
+            *of == table && stored.changes.has_key(stored.index, key)
+        })?;
+        Some(stored.row())
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.rows.clear();
+    }
+}
+
 /// What names the row of a cell.
 struct NamedCell {
     table: u32,
@@ -218,11 +264,31 @@ pub(crate) struct RunPlanner {
     refused: BTreeMap<CellId, Refusal>,
     /// Told of, and neither over nor waiting for something of their own.
     runs_told: usize,
-    most_runs_told: usize,
+    /// The most it lately did between two hand-overs.
+    runs_a_turn: usize,
     answers: u32,
     numbers: Vec<u32>,
     told_front: u64,
-    hashers: [RandomState; 2],
+    hashers: RowHashers,
+}
+
+/// Tells rows apart.
+pub(crate) type RowHashers = [RandomState; 2];
+
+pub(crate) fn version_of(
+    row: Option<&Held<StagedChanges>>,
+    hashers: &RowHashers,
+) -> Result<Version> {
+    let mut parts = [0; 2];
+    for (part, hasher) in parts.iter_mut().zip(hashers) {
+        let mut hasher = hasher.build_hasher();
+        row.is_some().hash(&mut hasher);
+        if let Some(row) = row {
+            hash_row(row, &mut hasher)?;
+        }
+        *part = hasher.finish();
+    }
+    Ok(Version(u128::from(parts[0]) << 64 | u128::from(parts[1])))
 }
 
 /// The rows as the last event stored left them.
@@ -234,7 +300,7 @@ pub(crate) trait StoredRows {
 }
 
 impl RunPlanner {
-    pub(crate) fn new(front: u64, most_cells: usize) -> RunPlanner {
+    pub(crate) fn new(front: u64, most_cells: usize, hashers: RowHashers) -> RunPlanner {
         RunPlanner {
             epoch: 0,
             runs: EventRuns::starting_at(front),
@@ -259,11 +325,11 @@ impl RunPlanner {
             next_read: 0,
             refused: BTreeMap::new(),
             runs_told: 0,
-            most_runs_told: LEAST_RUNS_TOLD,
+            runs_a_turn: LEAST_RUNS_A_TURN,
             answers: 0,
             numbers: Vec::new(),
             told_front: front,
-            hashers: [RandomState::new(), RandomState::new()],
+            hashers,
         }
     }
 
@@ -295,31 +361,32 @@ impl RunPlanner {
                 }
             }
         }
-        let has_failed = self.store_finished(stored);
+        let mut missing: Vec<(CellId, u64)> = Vec::new();
+        let mut started: Vec<RunToStart<FoundRow>> = Vec::new();
+        self.bring(wanted, &mut missing, stored)?;
+        let has_failed = loop {
+            if self.store_finished(stored) {
+                break true;
+            }
+            let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
+            started.extend(runs);
+            // An event turns out done as well where it was to run again.
+            let is_front_done = self.runs.is_front_done() && self.runs.front() < self.batch_end;
+            if wanted.is_empty() && !is_front_done {
+                break false;
+            }
+            self.bring(wanted, &mut missing, stored)?;
+        };
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;
             Some(self.finish_batch(schema, blocks)?)
         } else {
             None
         };
-        let mut missing: Vec<(CellId, u64)> = Vec::new();
-        let mut started: Vec<RunToStart<FoundRow>> = Vec::new();
-        self.bring(wanted, &mut missing, stored)?;
-        loop {
-            if has_failed {
-                break;
-            }
-            let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
-            started.extend(runs);
-            if wanted.is_empty() {
-                break;
-            }
-            self.bring(wanted, &mut missing, stored)?;
-        }
         let answers = self.answer(&mut missing, stored)?;
         let front = self.runs.front();
         let runs_ahead = match self.runs.next_ready() {
-            Some(next) if next > front + events_ahead => {
+            Some(next) if next > self.runs_until(events_ahead) => {
                 if self
                     .under_way
                     .get(&front)
@@ -357,19 +424,6 @@ impl RunPlanner {
             .iter()
             .find(|&(&cell, _)| is_awaited(cell) || self.runs.is_wanted_by(cell, front))
             .map(|(_, refusal)| refusal.clone())
-    }
-
-    fn version_of(&self, row: Option<&Held<StagedChanges>>) -> Result<Version> {
-        let mut parts = [0; 2];
-        for (part, hasher) in parts.iter_mut().zip(&self.hashers) {
-            let mut hasher = hasher.build_hasher();
-            row.is_some().hash(&mut hasher);
-            if let Some(row) = row {
-                hash_row(row, &mut hasher)?;
-            }
-            *part = hasher.finish();
-        }
-        Ok(Version(u128::from(parts[0]) << 64 | u128::from(parts[1])))
     }
 
     fn event(&mut self, position: u64) -> Result<&mut PlannedEvent> {
@@ -420,6 +474,7 @@ impl RunPlanner {
             handed.first_position,
             &named,
             &handed.written,
+            handed.found,
             wanted,
         )
     }
@@ -489,6 +544,7 @@ impl RunPlanner {
         first_position: u64,
         named: &[CellId],
         written: &BTreeMap<u32, Arc<StagedChanges>>,
+        mut found: VecDeque<Version>,
         wanted: &mut Vec<(CellId, u64)>,
     ) -> Result<()> {
         let mut rows_written: BTreeMap<u32, usize> = BTreeMap::new();
@@ -547,6 +603,23 @@ impl RunPlanner {
                     }
                     continue;
                 }
+                LogEntry::Finds => {
+                    let cell = cell();
+                    let version = found
+                        .pop_front()
+                        .context("JavaScript found a row nobody looked up")?;
+                    // Unless an event stored since left another.
+                    self.runs.row_arrived(cell, version);
+                    self.is_at_hand(cell, version);
+                    if let Some(run) = &mut self.on_own_rows
+                        && run.position == position
+                    {
+                        // No event was stored since, though storage may spell the row otherwise.
+                        let version = self.runs.stored_version(cell).unwrap_or(version);
+                        run.rows.insert(cell, version);
+                    }
+                    continue;
+                }
                 LogEntry::Writes => {
                     let cell = cell();
                     let CellId(number) = cell;
@@ -560,7 +633,7 @@ impl RunPlanner {
                         index: *index,
                     };
                     *index += 1;
-                    let version = self.version_of(row.row().as_ref())?;
+                    let version = version_of(row.row().as_ref(), &self.hashers)?;
                     let run = current.get_or_insert_default();
                     run.record.writes.push((cell, version));
                     run.written.push((cell, row));
@@ -619,12 +692,12 @@ impl RunPlanner {
         if runs_done > 0 {
             // It did all it was told of before it had to hand over.
             let has_run_out = self.runs_told == 0;
-            self.most_runs_told = if has_run_out {
-                self.most_runs_told.max(runs_done) * 2
+            self.runs_a_turn = if has_run_out {
+                self.runs_a_turn * 2
             } else {
-                runs_done * 2
+                runs_done.max(self.runs_a_turn - self.runs_a_turn / 8)
             }
-            .clamp(LEAST_RUNS_TOLD, MOST_RUNS_TOLD);
+            .clamp(LEAST_RUNS_A_TURN, MOST_RUNS_A_TURN);
         }
         Ok(())
     }
@@ -782,7 +855,7 @@ impl RunPlanner {
     fn row_arrived(&mut self, cell: CellId, row: FoundRow) -> Result<()> {
         let version = match self.runs.stored_version(cell) {
             Some(version) => version,
-            None => self.version_of(row.as_ref())?,
+            None => version_of(row.as_ref(), &self.hashers)?,
         };
         self.rows_found.insert(cell, row);
         self.runs.row_arrived(cell, version);
@@ -808,27 +881,32 @@ impl RunPlanner {
         }
     }
 
+    /// The last event to run for now. Those done wait for their batch, and cost little.
+    fn runs_until(&self, events_ahead: u64) -> u64 {
+        match events_ahead {
+            0 => self.runs.front(),
+            events_ahead => self.runs.settled_until().saturating_add(events_ahead),
+        }
+    }
+
     fn start_runs(
         &mut self,
         events_ahead: u64,
         stored: &mut dyn StoredRows,
     ) -> StartedRuns<FoundRow> {
+        let until = self.runs_until(events_ahead);
         let mut runs = std::mem::take(&mut self.runs);
         let front = runs.front();
-        let most = self.most_runs_told.saturating_sub(self.runs_told);
-        let started = runs.start_runs(
-            most,
-            front.saturating_add(events_ahead),
-            |cell, writer, position| match writer {
-                Some(writer) => {
-                    let place = usize::try_from(writer - front).ok()?;
-                    let mut written = self.events[place].written.iter();
-                    let (_, row) = written.find(|&&(other, _)| other == cell)?;
-                    Some(row.row())
-                }
-                None => self.find_stored(cell, position, stored),
-            },
-        );
+        let most = (self.runs_a_turn * TURNS_TOLD).saturating_sub(self.runs_told);
+        let started = runs.start_runs(most, until, |cell, writer, position| match writer {
+            Some(writer) => {
+                let place = usize::try_from(writer - front).ok()?;
+                let mut written = self.events[place].written.iter();
+                let (_, row) = written.find(|&&(other, _)| other == cell)?;
+                Some(row.row())
+            }
+            None => self.find_stored(cell, position, stored),
+        });
         self.runs = runs;
         self.runs_told += started.runs.len();
         for run in &started.runs {
@@ -837,7 +915,9 @@ impl RunPlanner {
                 self.rows_found.remove(cell);
             }
             let rows = || run.rows.iter().map(|&(cell, version, _)| (cell, version));
-            self.rows_told.insert(run.position, rows().collect());
+            if !run.rows.is_empty() {
+                self.rows_told.insert(run.position, rows().collect());
+            }
             if run.sees != RowsSeen::AtHand {
                 self.on_own_rows = Some(RunOnOwnRows {
                     position: run.position,
@@ -937,7 +1017,8 @@ impl RunPlanner {
             return Ok(None);
         }
         self.told_front = front;
-        let first_position = started.first().map_or(front, |run| run.position);
+        let positions = started.iter().map(|run| run.position);
+        let first_position = positions.min().unwrap_or(front);
         let on_own_rows = started.iter().find(|run| run.sees != RowsSeen::AtHand);
         let awaits_answers = on_own_rows.is_some_and(|run| run.sees == RowsSeen::ItsOwnAndAnswers);
         let on_own_rows = on_own_rows.map(|run| u64_to_js(run.position));

@@ -23,6 +23,9 @@ type rec table = {
   toEntity: EntityBuilder.t,
   // By row key.
   mutable cells: Map.t<string, cell>,
+  // The share of rows not at hand that Rust had in memory lately, and how often one wasn't.
+  mutable foundShare: float,
+  mutable readsNotAtHand: int,
 }
 
 // A row at hand: of all versions the runs so far left, the one of the last.

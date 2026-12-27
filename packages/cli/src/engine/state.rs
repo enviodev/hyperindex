@@ -3,22 +3,22 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 
 use tokio::sync::oneshot;
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
-use super::entities::value::Key;
 use super::entities::{EntityRows, Table};
 use super::entity_rows::StagedChanges;
+use super::event_runs::Version;
 use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
-use super::run_planner::{BatchBlocks, PlannerInput, RunPlanner, WrittenRow};
+use super::run_planner::{BatchBlocks, PlannerInput, RowHashers, RowsStored, RunPlanner};
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::entity_filter::Condition;
@@ -335,7 +335,10 @@ pub(super) struct Planning {
     pub(super) table_entities: Vec<u32>,
     /// What the events of the running batch left, or of the last one: memory has it once
     /// the next batch starts.
-    pub(super) rows_stored: HashMap<(Table, Key), WrittenRow>,
+    pub(super) rows_stored: RowsStored,
+    /// The versions of those JavaScript found by itself since it last handed over.
+    pub(super) rows_found: VecDeque<Version>,
+    pub(super) hashers: RowHashers,
     /// Of the batch that runs.
     pub(super) blocks: BatchBlocks,
     /// The rows the batch changed, once its events are stored and until its write is made.
