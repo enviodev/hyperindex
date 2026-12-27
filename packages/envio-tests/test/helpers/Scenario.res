@@ -327,24 +327,30 @@ let run = async (
   // already cached.
   let logger = Logger.makeInMemory()
   let registration = HandlerRegister.makeRegistration(~config, ~logger)
-  let handlersFile = ref(None)
+  let handlersFile =
+    scenario.handlers->Option.map(source =>
+      UserModule.write(~kind="handlers", ~site=scenario.site, ~source)
+    )
+  let readsIsPreload =
+    (
+      await HandlerLoader.findIsPreloadIn(handlersFile->Option.mapOr([], file => [file]))
+    )->Option.isSome
+  let imported = ref(false)
 
   await IndexerRunner.run(
     ~config,
     ~logger,
+    // Awaits nothing past the first pass: siblings start at once, and the registration
+    // they make active is one for the process.
     ~resolveRegistrations=(~config) =>
       registration->HandlerRegister.useRegistration(async () => {
-        switch (scenario.handlers, handlersFile.contents) {
-        | (Some(source), None) =>
-          let file = UserModule.write(~kind="handlers", ~site=scenario.site, ~source)
-          handlersFile := Some(file)
+        switch (handlersFile, imported.contents) {
+        | (Some(file), false) =>
+          imported := true
           await UserModule.importModule(file)
         | _ => ()
         }
-        let isPreloadFile = await HandlerLoader.findIsPreloadIn(
-          handlersFile.contents->Option.mapOr([], file => [file]),
-        )
-        HandlerRegister.finishRegistration(~config, ~readsIsPreload=isPreloadFile->Option.isSome)
+        HandlerRegister.finishRegistration(~config, ~readsIsPreload)
       }),
     ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,
