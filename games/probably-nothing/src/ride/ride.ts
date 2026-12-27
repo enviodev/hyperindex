@@ -30,6 +30,7 @@ import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
 import { BARKS, ENVELOPES, MORNING, type RideLines, STORY } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
+import { flapsOf } from "../story/flap-words.ts";
 import { type Note, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
@@ -64,6 +65,7 @@ import type { Spot } from "./spot.ts";
 import { Finger, TrailingLight } from "./touch.ts";
 import { TouchedDucks } from "./touched-ducks.ts";
 import { beside, Head, type Looking, Steering } from "./steering.ts";
+import { type FlapBoard, loadFlaps } from "./flap-board.ts";
 import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
 import { Storyteller } from "./storyteller.ts";
@@ -186,7 +188,8 @@ export interface Trip {
 /** The hall in which this can be brought down, if there is one. */
 const temptedIn = (look: string): number | undefined => Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look ? [fork.hall] : []))[0];
 /** Halls with a toy that somebody forgot, or with the mirror. */
-const toyHalls = (look: string): number[] => [lyingHall(look), mirrorHall(look)].filter((hall) => hall !== null);
+const flapHalls = (look: string): number[] => flapsOf(look).map(({ hall }) => hall);
+const toyHalls = (look: string): number[] => [...[lyingHall(look), mirrorHall(look)].filter((hall) => hall !== null), ...flapHalls(look)];
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
 /** Down the mine and as far as the chapter goes. */
@@ -321,6 +324,8 @@ export class Ride implements Place {
   /** Something to touch, for a laugh. */
   private littleThing: LittleThing | null = null;
   private readonly littleHall: number | null;
+  /** What asks something, and has the answer behind it. */
+  private flaps: readonly FlapBoard[] = [];
   private lyingToy: LyingToy | null = null;
   private dressingUp: DressingUp | null = null;
   private readonly toyHalls: readonly number[];
@@ -364,7 +369,7 @@ export class Ride implements Place {
     const tempted = trip ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
     if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look)]) tunnel.claim(hall);
-    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look)]);
+    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look), ...flapHalls(look)]);
     const little = trip ? null : littleHall(look);
     if (little !== null) tunnel.claim(little);
     if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);
@@ -377,6 +382,7 @@ export class Ride implements Place {
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
     if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToy, ride.dressingUp, ride.sights] = await Promise.all([loadTemptations(look, ride), loadRooms(look, ride), loadLittleThing(look, ride), LyingToy.load(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride)]);
+    if (!trip) ride.flaps = await loadFlaps(look, { brakes: ride.brakes, scene, tunnel, hands, services, people: ride.people, get z() { return ride.z; }, get fast() { return ride.fast; }, get isNarrow() { return ride.isNarrow; }, get glanceAt() { return ride.glanceAt; }, set glanceAt(at) { ride.glanceAt = at; }, answer: (line) => talk.answer(line) });
     ride.ducks = new TouchedDucks({
       scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
       get z() { return ride.z; },
@@ -1105,6 +1111,7 @@ export class Ride implements Place {
     this.people.end();
     this.ducks.update(dt);
     this.littleThing?.update(dt);
+    for (const flap of this.flaps) flap.update(dt);
     this.lyingToy?.update(dt);
     this.dressingUp?.update(dt);
     this.maskOn.isAtMirror = this.dressingUp?.isBefore === true;
@@ -1200,6 +1207,7 @@ export class Ride implements Place {
     this.ducks.dispose();
     this.people.dispose();
     this.littleThing?.dispose();
+    for (const flap of this.flaps) flap.dispose();
     this.lyingToy?.dispose();
     this.dressingUp?.dispose();
     this.maskOn.dispose();

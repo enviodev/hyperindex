@@ -6,6 +6,7 @@ import { CHAPTERS } from "../../shared/chapters.ts";
 import type { Speaker } from "./cast.ts";
 import { fill, formatAnswer } from "./filled.ts";
 import { DUCK_WORDS } from "./duck-words.ts";
+import { FLAPS } from "./flap-words.ts";
 import { BUN_IS_BACK, DUCK_LANDS, FIRST_EVIDENCE, FIRST_TIMES, JOB_LINES, type JobWords, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
@@ -74,6 +75,7 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const [id, { said }] of Object.entries(ODD_LINES)) add(id, said);
   for (const [id, { so }] of Object.entries(PAGES)) add(id, ["gm9", so]);
   for (const line of linesIn(Object.values(DAY_LINES))) add("day", line);
+  for (const { ride, line } of Object.values(FLAPS)) add(ride, line);
   add("genesis", DUCK_LANDS);
   add("locks", YOU_HAVE_MET);
   add("locks", BUN_IS_BACK);

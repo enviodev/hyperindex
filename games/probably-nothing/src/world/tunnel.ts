@@ -546,7 +546,7 @@ function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width
   context.fillText("REAL", 0, 1);
 }
 const CARD_PAPER = ["#fff3cf", "#ffe0dc", "#dff0ff", "#e3f3d3"] as const;
-const DAY = { size: 118, least: 72 };
+const DAY = { size: 118, least: 72, small: 50 };
 /** On the entrance, beside its year: the day, and for a real box the time, its number and whatever its maker wrote in the margin. */
 function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, number, graffiti, fullness }, index }: Hall, width: number, height: number): void {
   context.fillStyle = CARD_PAPER[index % CARD_PAPER.length]!;
@@ -565,12 +565,12 @@ function drawDate(context: CanvasRenderingContext2D, { data: { drawn, time, numb
     // The year is on the arch.
     const day = drawn.card?.replace(/ \d{4}$/, "") ?? "Some time later";
     line(day, 98, day.length > 14 ? DAY.least : DAY.size, "#31508a");
-    line("drawn from memory", 178, 42, "#8a5a3c");
+    line("drawn from memory", 178, DAY.small, "#8a5a3c");
     return;
   }
   line(date.toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" }), 68, DAY.size, "#31508a");
-  line(`${date.toISOString().slice(11, 16)}   box ${number.toLocaleString("en-GB")}`, 144, 42, INK);
-  line(graffiti ? `"${graffiti}"` : `${Math.round(fullness * 100)}% full`, 194, 42, "#c4473a");
+  line(`${date.toISOString().slice(11, 16)}   box ${number.toLocaleString("en-GB")}`, 146, DAY.small, INK);
+  line(graffiti ? `"${graffiti}"` : `${Math.round(fullness * 100)}% full`, 198, DAY.small, "#c4473a");
 }
 
 /** Drawn once, however many rides have them. */

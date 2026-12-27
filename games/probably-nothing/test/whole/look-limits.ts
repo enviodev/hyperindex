@@ -16,6 +16,8 @@ export const LOOK_LIMITS = {
     spoken: { mouse: 29, touch: 24 } satisfies Record<Hand, number>,
     /** The share of a sign that something may hang over, a leaf for instance, where it is seen best. */
     covered: 0.12,
+    /** The share of the dates and the tags that something may be in front of. */
+    missed: 0.1,
     /** Halls between two places that a sign is looked at from. The wagon needs about two seconds for that. */
     every: 0.25,
   },

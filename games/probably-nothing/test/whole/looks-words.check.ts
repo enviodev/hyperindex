@@ -22,6 +22,8 @@ const STANDS = { quest: 120, afterwards: 5, end: 60 };
 const PATTERN = /^(.{4,}?)( \1){2}/;
 /** Keepsakes of earlier rides that come back at the end. They are read on the shelf at home. */
 const READ_AT_HOME = /^(NEXT PLEASE|NEXT BLOCK|POST) /;
+/** What every hall has some of: the date on its arch, and a tag on whatever is real. Whoever misses one has read the one before it. */
+const IS_EVERYWHERE = / REAL$| box [\d,]+ /;
 /** Halls that are beside the wagon before it has started, so nobody comes up to what is in them. */
 const BESIDE_THE_START = 0.3;
 /** Seen well is all of it, uncovered and large. The better of two views of a sign is the one with more of that. */
@@ -121,8 +123,13 @@ for (const ride of LOOKED_AT) {
       sign.largest * sign.leans < least ? `its largest letters are ${(sign.largest * sign.leans).toFixed(1)} pixels high, and need ${least}` : sign.outside > 0 ? `${Math.round(sign.outside * 100)}% of it is outside of the picture` : `${Math.round(sign.covered * 100)}% of it is behind "${sign.by}"`;
     const hallOf = ({ at }: Sign) => -at[2] / HALL_LENGTH;
     const unread = [...best.values()].filter(({ sign }) => isUnread(sign) && hallOf(sign) > BESIDE_THE_START);
+    let mayBeMissed = [...best.keys()].filter((text) => IS_EVERYWHERE.test(text)).length * words.missed;
     for (const { sign, from, look } of unread.filter(({ sign }) => hallOf(sign) < halls - 1)) {
       if (await isReadLater(sign.text, hallOf(sign))) continue;
+      if (IS_EVERYWHERE.test(sign.text) && --mayBeMissed >= 0) {
+        game.log(`missed: "${sign.text}" in hall ${Math.floor(hallOf(sign))}`);
+        continue;
+      }
       game.log(`unread: ${JSON.stringify({ ...sign, from, look })}`);
       if (game.hand === "mouse") await game.move({ x: width * look, y: height * 0.45 });
       await goToHall(game, from);

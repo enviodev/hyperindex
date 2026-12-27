@@ -4,6 +4,7 @@ import { TEMPTING_INTO } from "../play/temptations/where.ts";
 import { MORNING, type RideLines, STORY } from "../story/script.ts";
 import { STOPS_BEFORE as BEFORE_MIRROR } from "../toys/mask-stop.ts";
 import { MASK_STOP } from "../toys/where.ts";
+import { flapsOf } from "../story/flap-words.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { MIRROR_INTO } from "./dressing-up.ts";
 import { roomHalls } from "./rooms/index.ts";
@@ -13,9 +14,9 @@ import { shopsAt, STREET } from "./street.ts";
 
 /**
  * `scene` is one of src/ride/sights, `job` what there is to do, `tempting` what is better left alone, `street` a pair
- * of its shops, and `place` whatever else a line of the story is about.
+ * of its shops, `flap` a board that asks something, and `place` whatever else a line of the story is about.
  */
-export type StopKind = "scene" | "job" | "tempting" | "mirror" | "street" | "place";
+export type StopKind = "scene" | "job" | "tempting" | "mirror" | "street" | "flap" | "place";
 export interface Stop {
   /** `scene 3`: its kind and its hall. The shops are `street 6`, `street 7` and so on. */
   id: string;
@@ -27,7 +28,7 @@ export interface Stop {
 }
 
 /** Metres from the wagon to what it stands for: near enough to be large, and far enough to be clear of the desk. */
-const BEFORE: Record<Exclude<StopKind, "job" | "mirror">, number> = { scene: 4.4, tempting: 3.2, street: 2.8, place: 4 };
+const BEFORE: Record<Exclude<StopKind, "job" | "mirror">, number> = { scene: 4.4, tempting: 3.2, street: 2.8, flap: 3.7, place: 4 };
 /** A place that is nearer than this to another stop is seen from there. */
 const SEEN_FROM_NEXT = 9;
 
@@ -46,6 +47,7 @@ function linesOn(look: string): readonly RideLines[] {
 export function stopsOf(look: string): Stop[] {
   const stops: Stop[] = sightSpots(look).map(({ hall, halls = 1, into = 6.4, seenFrom }) => before("scene", hall + Math.floor(halls / 2), into, seenFrom));
   for (const hall of roomHalls(look)) stops.push(before("place", hall, PEOPLE_AT));
+  for (const { hall } of flapsOf(look)) stops.push(before("flap", hall, 6.4));
   for (const { stopAt, claims } of jobsFor(look).map((make) => make())) if (stopAt !== null) stops.push(at("job", claims[1], stopAt));
   for (const [card, into] of Object.entries(TEMPTING_INTO)) {
     const fork: Fork | null = FORKS[card as keyof typeof TEMPTING_INTO];

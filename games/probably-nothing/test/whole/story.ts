@@ -107,9 +107,9 @@ export class Player {
     await this.read(seen);
     return seen;
   }
-  /** Reads each card once it hangs. It swings after the eyes, so it is only wrong if it still is at the next look. */
-  private async read({ saying, second, isFalling, place }: Seen): Promise<void> {
-    if (!saying || isFalling || (place !== "room" && place !== "ride")) return void (this.spoken = null);
+  /** Reads each card once it hangs. It swings after the eyes, so it is only wrong if it still is at the next look. A pause puts it away. */
+  private async read({ saying, second, isFalling, place, wagon }: Seen): Promise<void> {
+    if (!saying || isFalling || wagon?.isPaused || (place !== "room" && place !== "ride")) return void (this.spoken = null);
     if (this.spoken?.text !== saying.text) return void (this.spoken = { text: saying.text, since: second, unread: 0 });
     const { spoken, game } = this;
     if (spoken.unread < 0 || second - spoken.since < LIMITS.cardComes) return;

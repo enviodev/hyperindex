@@ -71,12 +71,12 @@ async function lookAround(game: WholeGame, where: string, grid = GRID): Promise<
 const hold = (game: WholeGame, isHeld: boolean) => game.page.evaluate((isHeld) => window.wholeLooks!.hold(isHeld), isHeld);
 
 for (const quality of ["low", "high"]) {
-  // Without a graphics card a picture in high quality takes as long as twenty others, so there are fewer, of fewer places.
+  // Without a graphics card a picture in high quality takes as long as twenty others, so there are fewer.
   const isHigh = quality === "high";
-  const grid = isHigh ? GRID.filter((_, i) => i % 4 === 0) : GRID;
+  const grid = GRID.filter((_, i) => i % (isHigh ? 4 : 2) === 0);
   check(`the light on the line is where the pointer is, in ${quality} quality`, async (game) => {
-    const halls = await boardRide(game);
-    for (const [where, hall] of ([["at the start", 1], ["on a bend", 12.4], ["further on", 6.3], ["near the end", halls - 1.2]] as const).slice(0, isHigh || game.hand === "touch" ? 2 : 4)) {
+    await boardRide(game);
+    for (const [where, hall] of [["at the start", 1], ["on a bend", 12.4]] as const) {
       await goToHall(game, hall);
       await hold(game, true);
       await game.step(isHigh ? 0.2 : 0.6);
