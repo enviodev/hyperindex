@@ -1,0 +1,175 @@
+open Vitest
+
+// Handlers that read nothing but rows by their id: Rust plans their runs, for many events
+// before their turn. What a user sees is that of the one run that counts.
+let scenario = (~name, ~handler) =>
+  Scenario.make(
+    ~configYaml=`
+name: ${name}
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+`,
+    ~schema=`
+type Step {
+  id: ID!
+  path: String!
+}
+`,
+    ~handlers=`
+import { indexer } from "envio";
+
+const shared = globalThis as any;
+indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
+  const block = event.block.number;
+${handler}
+});
+`,
+  )
+
+let answerBlocks = async (~source: int => ScriptedSource.t, ~from, ~blocks) => {
+  let mock = source(1)
+  await mock.expectItemsQueries([
+    {
+      fromBlock: from,
+      reply: Respond({
+        items: blocks->Array.map((blockNumber): ScriptedSource.itemMock => {
+          event: "Token.Transfer",
+          blockNumber,
+          logIndex: 0,
+        }),
+        latestFetchedBlockNumber: from + 99,
+      }),
+    },
+  ])
+}
+
+let handlerMessages = (indexer: IndexerRunner.t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    switch (line->Dict.get("level"), line->Dict.get("msg")) {
+    | (Some(String("uinfo")), Some(String(message))) => Some(message)
+    | _ => None
+    }
+  )
+
+// Each event names the rows it reads by what the ones before it wrote.
+let followsPath = `
+  context.log.info("start " + block);
+  const last = await context.Step.getOrCreate({ id: "last", path: "" });
+  const before = await context.Step.get("at" + last.path);
+  const path = last.path + "/" + block;
+  console.log("from [" + (before?.path ?? "nowhere") + "] to " + path);
+  context.Step.set({ id: "last", path });
+  context.Step.set({ id: "at" + path, path });`
+
+describe("Handlers that read rows by their id", () => {
+  scenario(~name="planned-runs", ~handler=followsPath)->Scenario.it(
+    "leave the rows and lines of one run per event, in order, over a restart",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
+      await indexer.getBatchWritePromise()
+      let first = indexer->handlerMessages
+      await indexer.stop()
+      let indexer = await indexer.restart()
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=101, ~blocks=[102, 103])
+      await indexer.getBatchWritePromise()
+      let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
+      t.expect((
+        first,
+        indexer->handlerMessages->Array.slice(~start=first->Array.length),
+        steps->Array.map(step => step["id"] ++ "=" ++ step["path"])->Array.toSorted(String.compare),
+      )).toEqual((
+        [
+          "start 2",
+          "from [nowhere] to /2",
+          "start 3",
+          "from [/2] to /2/3",
+          "start 4",
+          "from [/2/3] to /2/3/4",
+        ],
+        [
+          "start 102",
+          "from [/2/3/4] to /2/3/4/102",
+          "start 103",
+          "from [/2/3/4/102] to /2/3/4/102/103",
+        ],
+        [
+          "at/2/3/4/102/103=/2/3/4/102/103",
+          "at/2/3/4/102=/2/3/4/102",
+          "at/2/3/4=/2/3/4",
+          "at/2/3=/2/3",
+          "at/2=/2",
+          "last=/2/3/4/102/103",
+        ],
+      ))
+    },
+  )
+
+  let failure: ref<option<ErrorHandling.t>> = ref(None)
+  scenario(
+    ~name="planned-runs-failure",
+    ~handler=followsPath ++ `
+  if (block === 3) throw new Error("no way from " + last.path);`,
+  )->Scenario.it(
+    "stop the indexer with the handler's error, after what it printed",
+    ~sources=[{chain: 1}],
+    ~onError=error => failure := Some(error),
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
+      await Scenario.waitUntil(() => failure.contents->Option.isSome, ~message="the handler to fail")
+      let reason =
+        failure.contents->Option.map(error =>
+          (error.exn->Utils.prettifyExn->(Utils.magic: exn => {"message": string}))["message"]
+        )
+      t.expect((reason, indexer->handlerMessages)).toEqual((
+        Some("no way from /2"),
+        ["start 2", "from [nowhere] to /2", "start 3", "from [/2] to /2/3"],
+      ))
+    },
+  )
+
+  scenario(
+    ~name="planned-runs-stuck",
+    ~handler=`
+  console.log("before the wait");
+  await shared.plannedRunsGate;
+  console.log("after the wait");`,
+  )->Scenario.it(
+    "print after 5 seconds where they are stuck",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let release: unit => unit = %raw(`(() => {
+        let release;
+        globalThis.plannedRunsGate = new Promise((resolve) => (release = resolve));
+        return release;
+      })()`)
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2])
+      await indexer.advanceTime(4_999)
+      let early = indexer->handlerMessages
+      await indexer.advanceTime(1)
+      let stuck = indexer->handlerMessages
+      release()
+      await indexer.getBatchWritePromise()
+      t.expect((early, stuck, indexer->handlerMessages)).toEqual((
+        [],
+        ["before the wait"],
+        ["before the wait", "after the wait"],
+      ))
+    },
+  )
+})
