@@ -6,6 +6,9 @@
 // the record of an early run is stored then if everything it read is still so, and
 // the event runs again otherwise. Nothing a run does shows before that.
 
+// A run that tries again after each abort hears of so many. Then it only waits, and is let go of.
+let maxAborts = 100
+
 // What a handler run handles: an item of a batch, or the rollback of a chain for
 // `indexer.onRollback`.
 type subject =
@@ -163,6 +166,10 @@ and wait = {
   mutable isAnsweredAlone: bool,
   // Used without an await, as in `promise.then(use)`.
   mutable isUnawaited: bool,
+  // Somebody waits for the answer.
+  mutable isAsked: bool,
+  // The run is over for Envio: who asks for the answer gets the abort.
+  mutable isAborted: bool,
 }
 
 and waitedFor =
@@ -170,8 +177,6 @@ and waitedFor =
   | RowOf({cell: cell, written: option<row>, answer: row => result<unknown, exn>})
   | RowsOf({answer: filterAnswer, written: Null.t<writes>})
   | OutputOf({mutable outcome: option<result<unknown, exn>>})
-  // Of an effect that isn't called without need.
-  | OutputNotCalledFor
 
 and run = {
   event: event,
@@ -184,8 +189,6 @@ and run = {
   // It asked for something that wasn't at hand.
   mutable hasMissed: bool,
   mutable storing: storing,
-  // An effect it called failed: whatever it asks `context` for is an error from then on.
-  mutable isAborted: bool,
   // How often it asked for rows since it last waited.
   mutable asksWithoutWait: int,
   // What `context.isPreload` is in it, once read.
@@ -235,21 +238,13 @@ and event = {
   // The latest.
   mutable run: Null.t<run>,
   mutable runs: int,
-  // Early runs since something it read changed.
-  mutable earlyRuns: int,
   mutable runsAtTurn: int,
-  // An early run of it waited for something. What the handler holds then stays in memory
-  // until the event is over.
-  mutable hasPausedRun: bool,
   // The early run that called effects. Another one is not to, unless nothing it read may
   // change any more.
   mutable calledBy: Null.t<run>,
   // What effect calls at its turn failed with, by effect and input: a run told so waits
   // for nothing.
   mutable failedCalls: Null.t<Map.t<string, exn>>,
-  // What its runs left behind wait for. They get it once the event is over, or sooner where
-  // somebody waits for them.
-  mutable unanswered: Null.t<array<wait>>,
   // It has waited at its turn for long: its lines print as they come.
   mutable isStuck: bool,
   // How many of its log lines are printed: its next run makes the same first.

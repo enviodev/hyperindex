@@ -23,8 +23,6 @@ type listener = {
   burstStarted: run => unit,
 }
 
-type withheldCall = {waitForIt: wait, make: unit => unit}
-
 type t = {
   hostState: HostState.t,
   tables: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
@@ -54,13 +52,8 @@ type t = {
   mutable isReadingAnswers: bool,
   mutable cellsAtTurn: array<cell>,
   mutable answersAtTurn: array<filterAnswer>,
-  // Runs left behind get what they wait for, since it showed that others may wait for them.
-  mutable answersRunsLeftBehind: bool,
-  // Events that are over, stored or not to be handled, with a run left behind that still
-  // waits for something. The loop has it answered next.
-  mutable unansweredEvents: array<event>,
-  // The calls of effects runs left behind are not to make without need, the latest last.
-  mutable withheldCalls: array<withheldCall>,
+  // What aborted runs wait for. They hear of the abort once the event loop turned.
+  mutable toAbort: array<wait>,
 }
 
 // Of a cell or an answer, beside its rows.
@@ -94,9 +87,7 @@ let make = (~hostState): t => {
   isReadingAnswers: false,
   cellsAtTurn: [],
   answersAtTurn: [],
-  answersRunsLeftBehind: false,
-  unansweredEvents: [],
-  withheldCalls: [],
+  toAbort: [],
 }
 
 let tableOf = (rows: t, ~entityConfig: Internal.entityConfig, ~scope) =>
@@ -597,7 +588,7 @@ let refuseAnswer = (rows: t, answer: filterAnswer) => {
       rows.listener.refused(run, waitedFor =>
         switch waitedFor {
         | RowsOf({answer: refused}) => refused === answer
-        | RowOf(_) | OutputOf(_) | OutputNotCalledFor => false
+        | RowOf(_) | OutputOf(_) => false
         }
       )
     }
@@ -861,7 +852,7 @@ and takeBrought = (rows: t, cells: array<cell>, ~isRefused) => {
             waitedFor =>
               switch waitedFor {
               | RowOf({cell: refused}) => refused === cell
-              | RowsOf(_) | OutputOf(_) | OutputNotCalledFor => false
+              | RowsOf(_) | OutputOf(_) => false
               },
           )
         } else {
@@ -983,25 +974,25 @@ let afterBatch = (rows: t, ~lastBatch, ~changedBytes) => {
   }
 }
 
-// The event is over. What its runs left behind wait for can't be let go of: any event to
-// come may await a promise one of them keeps outside the handler, though the run that was
-// stored never asked for it.
-let leaveEvent = (rows: t, event: event) =>
-  if event.unanswered !== Null.null {
-    rows.unansweredEvents->Array.push(event)->ignore
-  }
-
-// Keeps what a run left behind waits for until its event is over. Mostly the rows are at
-// hand by then, as the run that is stored asked for the same.
-let leaveUnanswered = (rows: t, {askedBy: {event}} as wait: wait) => {
-  event.unanswered = event.unanswered->push(wait)
-  if event.run === Null.null || rows.answersRunsLeftBehind {
-    rows->leaveEvent(event)
+// Ends what waits for an answer that a run Envio is done with asked for: by an error, for the
+// run not to stay in memory. All its branches asked for what they need before the event loop
+// turns.
+let abortWait = (rows: t, wait: wait) => {
+  wait.isAborted = true
+  if wait.isAsked {
+    if rows.toAbort->Utils.Array.isEmpty {
+      NodeJs.setImmediate(() => {
+        let {toAbort} = rows
+        rows.toAbort = []
+        toAbort->Array.forEach(({reject}) => reject(PreloadAbort.error))
+      })
+    }
+    rows.toAbort->Array.push(wait)->ignore
   }
 }
 
 // A rollback changed rows. Nothing read before it is of any use, and as long as it isn't
-// over, nothing read is. What runs left behind still wait for is asked again once needed.
+// over, nothing read is.
 let startRollback = (rows: t) => {
   let askAgain = (run: run) => {
     let {waits} = run
@@ -1010,8 +1001,8 @@ let startRollback = (rows: t) => {
     run.missingRows = 0
     waits->forEach(wait =>
       switch wait.what {
-      | OutputOf(_) | OutputNotCalledFor => run.waits = run.waits->push(wait)
-      | RowOf(_) | RowsOf(_) => rows->leaveUnanswered(wait)
+      | OutputOf(_) => run.waits = run.waits->push(wait)
+      | RowOf(_) | RowsOf(_) => rows->abortWait(wait)
       }
     )
   }
@@ -1042,7 +1033,3 @@ let startRollback = (rows: t) => {
 
 let afterRollback = (rows: t, ~lastBatch) => rows.leastBatch = lastBatch
 let isRollingBack = (rows: t) => rows.leastBatch === infinity
-
-// Whether what the run asks for after it was left behind is brought for it.
-let goesOnLeftBehind = (rows: t, {event}: run) =>
-  (rows.answersRunsLeftBehind || event.run === Null.null) && !(rows->isRollingBack)

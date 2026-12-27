@@ -404,31 +404,20 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           see(await context.Row.get(id));
           break;
         case 22: {
-          // What an effect returned, kept with a fallback in case it fails, which it doesn't.
+          // What an effect returned, kept once it is there. A fallback kept in its place, or a
+          // promise, may be of a run Envio aborted, which handlers are told not to do.
           const input = random(2) === 0 ? seen % 50 : Number(index % 50n);
-          if (hasFailed) break;
-          let known = kept["value-" + input];
-          if (known === undefined) {
-            try {
-              known = await context.effect(tripled, input);
-            } catch {
-              known = "failed";
-            }
-            kept["value-" + input] = known;
-          }
-          mix(String(known));
+          mix(String((kept["value-" + input] ??= await context.effect(tripled, input))));
           break;
         }
         case 23: {
-          // The promise of a function that asks, of whichever run came first.
+          // The same of a function that asks for one thing after another.
           const input = random(2) === 0 ? seen % 50 : Number(index % 50n);
           const load = async () => {
             const row = await context.Row.get("absent-" + input);
             return show(row) + (await context.effect(tripled, input));
           };
-          const falls = random(2) === 0;
-          if (hasFailed) break;
-          mix(await (kept["load-" + input] ??= falls ? load().catch(() => "failed") : load()));
+          mix((kept["load-" + input] ??= await load()));
           break;
         }
         case 24: {

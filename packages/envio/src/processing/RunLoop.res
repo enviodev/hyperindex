@@ -47,8 +47,6 @@ type t = {
   // How many events past the last stored one start early at most. None while memory has no
   // room for the rows of more.
   mutable eventsAhead: float,
-  // How many not over have an early run that waited.
-  mutable eventsWithPausedRuns: int,
   mutable walk: option<walk>,
   // Early runs and those left behind that have what they waited for.
   readyToGoOn: array<run>,
@@ -82,10 +80,6 @@ let stepsBetweenClockReads = 16
 // An event whose runs keep asking for something new, such as a row by a random id, waits
 // for storage as often. So this one of them at its turn counts whatever it waits for.
 let maxRunsAtTurn = 2
-// An early run that misses something is left behind, which costs less than to go on after a
-// wait. An event that misses so often asks for one thing after another: this run goes to its
-// end.
-let earlyRunsThatStop = 2
 // The event at its turn is stuck: what its handler printed is shown, and effects hold up
 // nothing any more.
 let millisUntilStuck = 5_000
@@ -110,13 +104,11 @@ let storedShareWeight = 0.02
 // it takes to find out what they need.
 let shareAheadForAll = 0.5
 let mostEventsPerProbe = 16
-// However slow what they wait for is, handlers of no more events than this are paused.
-let mostEventsWithPausedRuns = 20_000
 let probeWeight = 0.05
 
 let stuckLabel = "handler that is stuck"
 
-let keptPromiseMessage = "The handler waits for a promise that another run of a handler made, and an effect that run called failed. Handlers start for many events before their turn, and the effect is called again only for the event at its turn. So don't keep such a promise outside the handler, for example in a map at the top of the file: keep the value once it is there."
+let keptPromiseMessage = "The handler waits for a promise that another run of a handler made and that Envio aborted. Handlers start for many events before their turn, and such a run ends once it asks `context` for something that has to be loaded. So don't keep a promise outside the handler, for example in a map at the top of the file: keep the value once it is there. An effect with `cache: true` keeps its output for you."
 
 let refusalMessage = "Storage couldn't read what the handler asked for."
 
@@ -172,12 +164,9 @@ let makeEvent = (loop: t, subject): event => {
     position,
     run: Null.null,
     runs: 0,
-    earlyRuns: 0,
     runsAtTurn: 0,
-    hasPausedRun: false,
     calledBy: Null.null,
     failedCalls: Null.null,
-    unanswered: Null.null,
     isStuck: false,
     linesPrinted: 0,
   }
@@ -241,15 +230,6 @@ let drop = (loop: t, event) =>
     run->clearRecord
   }
 
-// The event is stored, or isn't to be handled.
-let leaveEvent = (loop: t, event) => {
-  if event.hasPausedRun {
-    event.hasPausedRun = false
-    loop.eventsWithPausedRuns = loop.eventsWithPausedRuns - 1
-  }
-  loop.rows->HandlerRows.leaveEvent(event)
-}
-
 let stopWatching = (loop: t) =>
   switch loop.stuckTimer->Null.toOption {
   | Some(timer) =>
@@ -276,7 +256,6 @@ let store = (loop: t, run: run) => {
   run.writes = Null.null
   run.created = Null.null
   run->clearRecord
-  loop->leaveEvent(event)
 }
 
 let eventError = (loop: t, {subject}: event, exn) => {
@@ -344,10 +323,7 @@ let findNext = (loop: t) => {
     let at = ref(from)
     while found.contents === NoneLeft && at.contents < events->Array.length {
       let event = events->Array.getUnsafe(at.contents)
-      if (
-        event.position -. lastStored > ahead ||
-          loop.eventsWithPausedRuns >= mostEventsWithPausedRuns
-      ) {
+      if event.position -. lastStored > ahead {
         found := TooFar
       } else {
         if (
@@ -502,39 +478,6 @@ let stop = (loop: t, run, until) => {
   loop.rows->RunWaits.stop(run, until)
 }
 
-// Whether a run of the event waits for something that isn't of `context`.
-let isHeldUpFromOutside = ({run}: event) =>
-  switch run->Null.toOption {
-  | Some({status: Running} as run) => !(run->RunWaits.isHeldUp)
-  | _ => false
-  }
-
-// Runs left behind go on, now and from here on: others may wait for what they keep outside
-// the handler.
-let answerRunsLeftBehind = (loop: t) => {
-  let {rows} = loop
-  rows.answersRunsLeftBehind = true
-  loop->startedEvents->Array.forEach(event => rows->RunWaits.answerUnanswered(event))
-}
-
-// With nothing to do, every run got as far as it can. What one waits for that isn't of
-// `context` may be of a run left behind.
-let answerWhoeverIsNeeded = (loop: t) => {
-  if !loop.rows.answersRunsLeftBehind && loop->startedEvents->Array.some(isHeldUpFromOutside) {
-    loop->answerRunsLeftBehind
-  }
-  switch loop->eventAtTurn {
-  // Mostly it waits for something of its own, such as a request. Events yet to be handled are
-  // likely to need the calls their runs didn't make. But the one that was stored for an event
-  // that is over never made this one, so it is made only where the event is stuck.
-  | Some(event) if event->isHeldUpFromOutside =>
-    loop.rows->RunWaits.makeWithheldCalls(({waitForIt: {askedBy}}, _) =>
-      event.isStuck || askedBy.event.run !== Null.null
-    )
-  | _ => ()
-  }
-}
-
 let rec wake = (loop: t) =>
   if loop.isIdle {
     loop.isIdle = false
@@ -576,10 +519,6 @@ and endBurst = (loop: t, run: run) => {
   run.isBurstWatched = false
   if run.isProbe {
     run->learnFromProbe
-  }
-  if run.hasMissed && !run.isAtTurn && !run.event.hasPausedRun && run.event.run === run->Null.make {
-    run.event.hasPausedRun = true
-    loop.eventsWithPausedRuns = loop.eventsWithPausedRuns + 1
   }
   if run.isRerun {
     let {handler} = run.event
@@ -677,8 +616,6 @@ and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false, ~isProbe=false) =
   }
   if isAtTurn {
     event.runsAtTurn = event.runsAtTurn + 1
-  } else {
-    event.earlyRuns = event.earlyRuns + 1
   }
   let run = {
     event,
@@ -686,10 +623,9 @@ and start = (loop: t, event: event, ~isAtTurn, ~isRerun=false, ~isProbe=false) =
     isAtTurn,
     // What handlers that read isPreload leave outside is right only at the event's turn. So
     // early runs of such an indexer are for what they find out, and one goes to its end.
-    stopsAtMisses: !isAtTurn && !params.readsIsPreload && event.earlyRuns <= earlyRunsThatStop,
+    stopsAtMisses: !isAtTurn && !params.readsIsPreload,
     status: Running,
     hasMissed: false,
-    isAborted: false,
     asksWithoutWait: 0,
     storing: if !isAtTurn {
       params.readsIsPreload ? Never : IfItWaitsForNothing
@@ -879,7 +815,6 @@ and walkTo = (loop: t, event, run) => {
       rows->HandlerRows.leaveWrites(run)
       false
     } else {
-      event.earlyRuns = 0
       startEarly(
         ~isRerun=switch run.status {
         | Stopped(UntilNextWalk) => false
@@ -943,7 +878,6 @@ and runUntilBusy = (loop: t) => {
   }
   let isOver = ref(loop.isBatchBeingTaken)
   while !isOver.contents {
-    loop.rows->RunWaits.answerEventsOver
     loop.stepsSinceTurn = loop.stepsSinceTurn + 1
     if loop->isStopped {
       loop.batch->Option.forEach(batch => loop->failBatch(batch, HostState.stoppedWhileReading()))
@@ -990,7 +924,6 @@ and runEarly = (loop: t) =>
       loop->startWalk
       false
     | (TooFar | NoneLeft) as next =>
-      loop->answerWhoeverIsNeeded
       loop.isIdle = true
       loop.idleSince = loop->clock->Clock.readTimeRef
       loop->watchForStuck(~onStuck=event => loop->goOnWhereStuck(event))
@@ -1001,8 +934,6 @@ and runEarly = (loop: t) =>
 
 and goOnWhereStuck = (loop: t, event) => {
   event.isStuck = true
-  loop->answerRunsLeftBehind
-  loop.rows->RunWaits.makeWithheldCalls((_, _) => true)
   // Those that asked for too much before their turn: the event may wait for one of them.
   loop
   ->startedEvents
@@ -1030,7 +961,6 @@ let make = (runtime: HandlerRuntime.t): t => {
     handlers: Map.make(),
     nextPosition: 1.,
     eventsAhead: 5_000.,
-    eventsWithPausedRuns: 0,
     walk: None,
     readyToGoOn: [],
     readyToStart: 0,
@@ -1057,10 +987,7 @@ let make = (runtime: HandlerRuntime.t): t => {
         loop->goOnLater(run)
       }
     },
-    effectFailed: run => {
-      run.isAborted = true
-      loop->stopUntilItsTurn(run)
-    },
+    effectFailed: run => loop->stopUntilItsTurn(run),
     readAtTurnFailed: exn => {
       loop.readFailure = Some(exn)
       loop
@@ -1130,7 +1057,6 @@ let dropWhere = (loop: t, isDropped: chunk => bool) =>
       if chunk->isDropped {
         chunk.events->Array.forEach(event => {
           loop->drop(event)
-          loop->leaveEvent(event)
         })
         false
       } else {
@@ -1151,7 +1077,6 @@ let startAgainAll = (loop: t) => {
   loop.chunks->Array.forEach(chunk => {
     chunk.events->Array.forEach(event => {
       loop->drop(event)
-      loop->leaveEvent(event)
     })
     chunk.started = {near: 0, far: 0}
   })

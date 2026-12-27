@@ -81,8 +81,6 @@ let currentHandlerRun = () =>
   | _ => None
   }
 
-let maxAbortedAsks = 1_000
-
 // The handler run a `context.${prop}` call belongs to. Work a run started without
 // awaiting it is caught here once its handler has resolved.
 let currentHandlerRunOrThrow = (~prop) =>
@@ -96,9 +94,9 @@ let currentHandlerRunOrThrow = (~prop) =>
       error->ErrorHandling.make(~logger=run->HandlerRun.handlerLogger)->ErrorHandling.log
     )
     throw(error)
-  // One that tries again until it works would never let the event loop turn: at some point
-  // it only waits.
-  | Some({isAborted: true} as run) if run.asksWithoutWait < maxAbortedAsks =>
+  // Its event starts again. One that tries again until it works would never let the event
+  // loop turn: at some point it only waits.
+  | Some({status: Stopped(_) | Dropped} as run) if run.asksWithoutWait < HandlerRun.maxAborts =>
     run.asksWithoutWait = run.asksWithoutWait + 1
     throw(PreloadAbort.error)
   | Some(run) => run
