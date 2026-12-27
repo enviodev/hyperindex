@@ -49,7 +49,7 @@ test("the light comes after a head that turns, late and a little too far, and go
   const turned = run(2, { yaw: 0.3, pitch: 0 }, { x: 0, y: 0 });
   run(2, { yaw: 0.3, pitch: 0 }, { x: -0.6, y: 0.5 });
   const onFinger = [Math.round(light.at.x * 10) / 10, Math.round(light.at.y * 10) / 10];
-  const follows = run(0.2, { yaw: 0.3, pitch: 0 }, { x: 0.4, y: 0.5 }, true).at(-1)!;
-  expect({ isLate: turned[0]! > 0.6, goesTooFar: Math.min(...turned) < -0.01 && Math.min(...turned) > -0.1, arrives: Math.abs(turned.at(-1)!) < 0.01, onFinger, isStillOnIt: Math.abs(follows - 0.4) < 0.1 })
+  const follows = run(0.6, { yaw: 0.3, pitch: 0 }, { x: 0.95, y: 0.5 }, true).at(-1)!;
+  expect({ isLate: turned[0]! > 0.6, goesTooFar: Math.min(...turned) < -0.01 && Math.min(...turned) > -0.1, arrives: Math.abs(turned.at(-1)!) < 0.01, onFinger, isStillOnIt: Math.abs(follows - 0.95) < 0.03 })
     .toEqual({ isLate: true, goesTooFar: true, arrives: true, onFinger: [-0.6, 0.5], isStillOnIt: true });
 });

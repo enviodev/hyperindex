@@ -84,11 +84,13 @@ export class Player {
     }
     const isToldWhatToDo = saying !== null || held !== null || buttons.length > 0 || things.some(({ id, isLit }) => isLit || READABLE.test(id)) || seen.darkWords.length > 0 || isAtPlate(wagon);
     const isRolling = wagon !== null && wagon.speed > 0.2;
+    // Whoever turns away from the line does that of their own accord, and knows what to do: turn back.
+    const looksAside = Math.abs(wagon?.turned ?? 0) > 45;
     if (isRolling && !isToldWhatToDo) {
       this.rollsInSilenceSince ??= second;
       this.longestRollInSilence = Math.max(this.longestRollInSilence, second - this.rollsInSilenceSince);
     } else this.rollsInSilenceSince = null;
-    if (isToldWhatToDo || isRolling || isFalling || (place !== "room" && place !== "ride")) {
+    if (isToldWhatToDo || isRolling || looksAside || isFalling || (place !== "room" && place !== "ride")) {
       this.quietSince = null;
       this.wasToldOfQuiet = false;
       return;

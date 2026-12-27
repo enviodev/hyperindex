@@ -1,4 +1,6 @@
 import { expect } from "vitest";
+import { STREET } from "../../src/ride/street.ts";
+import { MASK_STOP, WHERE } from "../../src/toys/where.ts";
 import { check } from "./check.ts";
 import { Player, savedAtHall } from "./story.ts";
 
@@ -21,8 +23,8 @@ check("the mirror stops the wagon until somebody has a mask on, and goes out of 
   await game.pressButton("Back to the mirror");
   await player.pressDrawn("Go on");
   const gone = await player.rideUntil("the wagon going on", ({ wagon }) => (wagon?.speed ?? 0) > 1, 25);
-  expect({ hall: stands.hall, worn: [first.saved.worn, second.saved.worn, gone.saved.worn], card }).toEqual({ hall: 24, worn: ["ghost", "cow", "cow"], card: "cow" });
-}, { save: savedAtHall("jpegs", 24), drawOneOf: 60 });
+  expect({ hall: stands.hall, worn: [first.saved.worn, second.saved.worn, gone.saved.worn], card }).toEqual({ hall: MASK_STOP.hall, worn: ["ghost", "cow", "cow"], card: "cow" });
+}, { save: savedAtHall(MASK_STOP.ride, MASK_STOP.hall), drawOneOf: 60 });
 
 check("a forgotten toy is taken, looked at, put back, taken again and kept", async (game) => {
   const player = new Player(game);
@@ -43,7 +45,7 @@ check("a forgotten toy is taken, looked at, put back, taken again and kept", asy
   await player.pressDrawn("Keep it");
   const kept = await player.rideUntil("the wagon going on", ({ wagon, buttons }) => buttons.length === 0 && (wagon?.speed ?? 0) > 1);
   expect({ card, stoodMeanwhile: held.wagon!.speed, unreadable, whenPutBack: back.saved.toys, whenKept: kept.saved.toys, isStillThere: kept.things.some(({ id }) => id === "lying-sock") }).toEqual({ card: "sock", stoodMeanwhile: 0, unreadable: [], whenPutBack: [], whenKept: ["sock"], isStillThere: false });
-}, { save: savedAtHall("locks", 12), drawOneOf: 60 });
+}, { save: savedAtHall(WHERE.sock.ride, WHERE.sock.hall - 1), drawOneOf: 60 });
 
 check("something is taken out of a shop window and put back", async (game) => {
   const player = new Player(game);
@@ -59,9 +61,9 @@ check("something is taken out of a shop window and put back", async (game) => {
   await game.pressButton("Close the card");
   await player.pressDrawn("Put it back");
   await player.rideUntil("it back in its window", ({ buttons, wagon }) => buttons.length === 0 && (wagon?.speed ?? 0) > 0.5);
-  const past = await player.rideUntil("the hall behind the street", ({ hall }) => hall! >= 12);
-  expect({ firstSeenIn: passing.hall! >= 6 && passing.hall! <= 10, stoodMeanwhile: inHand.wagon!.speed < 0.3, ride: past.ride, isItsOwn }).toEqual({ isItsOwn: true, firstSeenIn: true, stoodMeanwhile: true, ride: "head" });
-}, { save: savedAtHall("head", 8), drawOneOf: 60 });
+  const past = await player.rideUntil("the hall behind the street", ({ hall }) => hall! >= STREET[1] + 2);
+  expect({ firstSeenIn: passing.hall! >= STREET[0] - 2 && passing.hall! <= STREET[1], stoodMeanwhile: inHand.wagon!.speed < 0.3, ride: past.ride, isItsOwn }).toEqual({ isItsOwn: true, firstSeenIn: true, stoodMeanwhile: true, ride: "head" });
+}, { save: savedAtHall("head", STREET[0] - 1), drawOneOf: 60 });
 
 check("the television of the wagon has the settings, and the way home", async (game) => {
   const player = new Player(game);

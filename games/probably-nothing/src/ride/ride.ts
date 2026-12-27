@@ -710,8 +710,9 @@ export class Ride implements Place {
     }
     // It stays where it is, so whoever comes back to its stop finds it again.
     const at = about === "scene" ? this.sights.map((one) => one.pointIn(hall)).find((point) => point) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
-    const stop = at && stopFor(this.stops, at.z);
-    return stop && this.standsAt === stop ? { is: "stop", at } : { is: "ahead" };
+    // Some scenes go along with the wagon, so where one is now doesn't say which stop is its own.
+    const stop = about === "scene" ? this.stops.find(({ id }) => id === `scene ${hall}`) : stopFor(this.stops, at!.z);
+    return at && stop && this.standsAt === stop ? { is: "stop", at } : { is: "ahead" };
   }
   /** What the eye is on instead of what the pointer is on. */
   private get seen(): Look | null {
@@ -997,7 +998,7 @@ export class Ride implements Place {
     // A finger that has nothing in it drags the picture round. Otherwise it is where the driver looks, as a mouse is.
     const isDragging = this.touch.does === "slides" && !hands.leaningTo;
     this.looksAbout = this.isStanding && (this.looksAbout || isDragging);
-    this.head.update(dt, { pointer: input.finger, isDragging, isAtEdge: !input.byTouch && input.isHere && !hands.held && !hands.hovered && !hands.readableUnderPointer, half: this.halfView, isLed: this.isLed, looks: { yaw: this.look.yaw, pitch: this.look.pitch + LOOKS_DOWN }, isRolling: !input.byTouch || this.speed !== 0 });
+    this.head.update(dt, { pointer: input.finger, isDragging, isByMouse: !input.byTouch && input.isHere && !hands.held, isOnThing: Boolean(hands.hovered || hands.readableUnderPointer), half: this.halfView, isLed: this.isLed, looks: { yaw: this.look.yaw, pitch: this.look.pitch + LOOKS_DOWN }, isRolling: !input.byTouch || this.speed !== 0 });
     const isFollowed = !input.byTouch || this.isKeptAhead || hands.held !== null;
     this.turnedBy = !isFollowed ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((this.isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * this.atWork);
     let yaw = this.head.yaw + this.turnedBy;

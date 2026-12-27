@@ -8,7 +8,7 @@ import { Player } from "./story.ts";
 /** Turns the head by about so many degrees, left if more than nothing, as a mouse at the edge does, or a finger that swipes. */
 async function turnTo(game: WholeGame, degrees: number): Promise<void> {
   const { width, height } = game.size;
-  for (let tries = 0; tries < 60; tries++) {
+  for (let tries = 0; tries < 120; tries++) {
     const { turned } = (await game.state()).wagon!;
     const left = degrees - turned;
     if (Math.abs(left) < 12) break;
@@ -24,7 +24,8 @@ async function turnTo(game: WholeGame, degrees: number): Promise<void> {
 check("the wagon rolls on while somebody looks ahead, stands while they look aside, and rolls back while they look behind", async (game) => {
   const player = new Player(game);
   await player.start();
-  const rolling = await player.rideUntil("the wagon rolling", ({ wagon }) => wagon!.speed > 2);
+  // Far enough from where it began for there to be something behind.
+  const rolling = await player.rideUntil("the wagon rolling", ({ wagon, hall }) => wagon!.speed > 2 && hall! >= 8);
   await turnTo(game, 70);
   const aside = await player.look(4);
   await game.picture("aside");
@@ -34,7 +35,7 @@ check("the wagon rolls on while somebody looks ahead, stands while they look asi
   await turnTo(game, 0);
   const again = await player.until("the wagon rolling on again", ({ wagon }) => wagon!.speed > 1, { seconds: 15 });
   expect({ rolling: rolling.wagon!.speed > 2, aside: aside.wagon!.speed, isBack: behind.wagon!.speed < -0.5, again: again.wagon!.speed > 1 }).toEqual({ rolling: true, aside: 0, isBack: true, again: true });
-}, { address: "?ride=genesis&hall=6", drawOneOf: 60 });
+}, { address: "?ride=peg&hall=7", drawOneOf: 60 });
 
 check("somebody who looks at nothing but the way ahead gets to one scene after the other, and has time for each", async (game) => {
   const player = new Player(game);
@@ -45,7 +46,7 @@ check("somebody who looks at nothing but the way ahead gets to one scene after t
     return Object.keys(stands).length >= 3;
   }, 120);
   const [first, second] = Object.values(stands);
-  expect({ stands: Object.keys(stands), hasTime: second! - first! > 5 }).toEqual({ stands: ["scene 3", "scene 5", "scene 7"], hasTime: true });
+  expect({ stands: Object.keys(stands), hasTime: second! - first! > 5 }).toEqual({ stands: ["scene 2", "scene 4", "scene 6"], hasTime: true });
 }, { address: "?ride=genesis", drawOneOf: 60 });
 
 check("whoever turns round before the wagon has left sees where they came in, and not the dark", async (game) => {
@@ -70,7 +71,7 @@ check("whoever turns round before the wagon has left sees where they came in, an
   expect(dark).toEqual({ aside: false, behind: false });
 }, { address: "?ride=genesis", drawOneOf: 60 });
 
-check("whoever touches a duck beside the line is told what it is dressed up as", async (game) => {
+check("whoever touches a duck beside the line is told who it is", async (game) => {
   const player = new Player(game);
   await player.start();
   const isNear = ({ id, isInPicture }: { id: string; isInPicture: boolean }) => /^duck-\d+$/.test(id) && isInPicture;

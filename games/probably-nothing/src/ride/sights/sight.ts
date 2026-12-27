@@ -42,15 +42,14 @@ const GLANCES = { from: 11, to: 3, share: 0.75 };
  */
 export abstract class Sight {
   readonly hall: number;
-  private readonly halls: number;
   /** It stands on y = 0 and faces +z, to whoever is coming. */
   protected readonly group = new THREE.Group();
   protected readonly host: SightHost;
   private since: number | null = null;
   private readonly glance = new THREE.Vector3();
 
-  constructor(host: SightHost, { hall, halls = 1, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
-    [this.host, this.hall, this.halls] = [host, hall, halls];
+  constructor(host: SightHost, { hall, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
+    [this.host, this.hall] = [host, hall];
     this.group.position.set(side * x, 0, -hall * HALL_LENGTH - into);
     this.group.rotation.y = -side * turn;
     this.group.visible = false;
@@ -61,10 +60,9 @@ export abstract class Sight {
   protected readonly point: THREE.Vector3;
   /** Metres from there to its edge. */
   readonly radius: number = USUAL_RADIUS;
-  /** What there is to look at in a hall. Whoever has the lamp near it hears what is said about it. */
+  /** What there is to look at, if this is its hall. Whoever has the lamp near it hears what is said about it. */
   pointIn(hall: number): THREE.Vector3 | null {
-    const further = hall - this.hall;
-    return further >= 0 && further < this.halls ? this.point.clone().setZ(this.point.z - further * HALL_LENGTH) : null;
+    return hall === this.hall ? this.point.clone() : null;
   }
   /** The second at which it is shown to whoever wants no motion: the joke, just after it has been made. */
   protected abstract readonly still: number;

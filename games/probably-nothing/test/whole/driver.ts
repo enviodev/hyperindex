@@ -48,6 +48,8 @@ const NEEDS_MEMORY = 1200;
 const FINGER_WIDE = 48;
 const PATIENCE = { until: 20, turnsHead: 8, reaches: 3, settles: 0.8 };
 const ON_THE_WAGON = ["whistle", "television"];
+/** From a rolling wagon a thing beside the line may be too far away, or past, by the time the hand is there. */
+const isRollingPast = (id: string, wagon: { speed: number } | null): boolean => (wagon?.speed ?? 0) > 1 && !ON_THE_WAGON.includes(id);
 /** Pixels from the middle of a thing that count as on it. */
 const ON_IT = 6;
 /** Said of a machine without a graphics card, or because a picture is being read back. No player gets to see these. */
@@ -353,8 +355,8 @@ export class WholeGame {
       thing = now;
       if (isThere) break;
     }
-    const { pointedAt } = await this.state();
-    if (pointedAt !== id) await this.found(`The pointer is on "${id}", but the game takes it for ${pointedAt ? `"${pointedAt}"` : "nothing"}.`, thing);
+    const { pointedAt, wagon } = await this.state();
+    if (pointedAt !== id && !isRollingPast(id, wagon)) await this.found(`The pointer is on "${id}", but the game takes it for ${pointedAt ? `"${pointedAt}"` : "nothing"}.`, thing);
     return thing;
   }
   /** Presses a thing of the world, or taps a handle. Whoever misses it sees that, and tries again. */
@@ -384,8 +386,7 @@ export class WholeGame {
     const { wagon } = await this.state();
     const why = !now.isInPicture && !thing.isInPicture ? ": it is out of the picture again as soon as the finger lets go of the edge" : Math.hypot(now.x - thing.x, now.y - thing.y) > ON_IT ? `: the view turns under the ${this.hand === "touch" ? "finger" : "pointer"} as it comes down` : "";
     this.log(`misses "${id}"${why}`);
-    // From a rolling wagon it may be too far away, or past, unless it rolls along.
-    if (this.missed.has(id) || ((wagon?.speed ?? 0) > 1 && !ON_THE_WAGON.includes(id))) return;
+    if (this.missed.has(id) || isRollingPast(id, wagon)) return;
     this.missed.add(id);
     await this.found(`Somebody presses on the middle of "${id}" and ${instead ? `gets "${instead}"` : "misses it"}${why}.`, thing);
   }

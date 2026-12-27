@@ -11,7 +11,7 @@ interface Way {
 }
 /** How hard an arm pulls the torch to where it should be, and how much of the swing it takes out: a little is left. */
 const ARM = { lazy: 6.5, led: 16, busy: 26, steady: 0.72 };
-/** It never swings all the way out of the picture, which is as far as this share of it. */
+/** It never swings all the way out of the picture, which is as far as this share of it. A finger takes it to the very edge. */
 const STAYS_IN = 0.86;
 const STEP = 1 / 120;
 const wrapped = (angle: number) => Math.atan2(Math.sin(angle), Math.cos(angle));
@@ -35,10 +35,11 @@ export class TrailingLight {
         this.way[axis] = wrapped(this.way[axis] + this.speed[axis] * seconds);
       }
     }
-    const inPicture = (angle: number, side: number) => clamp(Math.tan(clamp(angle, -1.5, 1.5)) / Math.tan(side), -STAYS_IN, STAYS_IN);
+    const edge = isHeld ? 1 : STAYS_IN;
+    const inPicture = (angle: number, side: number) => clamp(Math.tan(clamp(angle, -1.5, 1.5)) / Math.tan(side), -edge, edge);
     this.at.x = isBusy ? goal.x : inPicture(wrapped(eye.yaw - this.way.yaw), half.x);
     this.at.y = isBusy ? goal.y : inPicture(wrapped(this.way.pitch - eye.pitch), half.y);
     // What has left the picture waits at its edge.
-    if (Math.abs(this.at.x) === STAYS_IN) this.way.yaw = wrapped(eye.yaw - Math.atan(this.at.x * Math.tan(half.x)));
+    if (Math.abs(this.at.x) === edge) this.way.yaw = wrapped(eye.yaw - Math.atan(this.at.x * Math.tan(half.x)));
   }
 }

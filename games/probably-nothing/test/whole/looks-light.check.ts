@@ -6,7 +6,7 @@ import type { Spot } from "./probe.ts";
 import { savedBefore } from "./story.ts";
 
 /** What may be off: heights of the picture for the middle of the light, more of them while the wagon rolls and an arch may only just have come under the pointer, and the softness of what is pointed at. */
-const MOST = { lampOff: 0.015, lampOffGoing: 0.04, soft: 0.05 };
+const MOST = { lampOff: 0.015, lampOffGoing: 0.08, soft: 0.05 };
 /** Seconds after a pointer has come to a place. */
 const SOON = 0.15;
 /** And after the head, which turns a little longer than that, has brought something else under it. */

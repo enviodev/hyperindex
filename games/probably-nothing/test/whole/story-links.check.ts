@@ -1,16 +1,19 @@
 import { expect } from "vitest";
 import { FORKS } from "../../src/collapse/forks.ts";
+import { ENVELOPES } from "../../src/story/script.ts";
 import { MASK_STOP, WHERE } from "../../src/toys/where.ts";
 import { check } from "./check.ts";
 import { Player } from "./story.ts";
 
+/** The hall in which the cats are in the way of an envelope. */
+const QUEST = ENVELOPES.kitties!.hall;
 check("a friend's link to a ride opens that ride, and goes on into the railway", async (game) => {
   const player = new Player(game);
   await player.start();
   const { ride, hall } = await player.look(1);
   await player.rideToTheEnd();
   const home = await player.until("the room", ({ place }) => place === "room", { seconds: 60 });
-  expect({ ride, isNearTheQuest: hall! >= 16 && hall! < 24, completed: home.saved.completed }).toEqual({ ride: "kitties", isNearTheQuest: true, completed: [] });
+  expect({ ride, isNearTheQuest: hall! >= QUEST - 6 && hall! < QUEST, completed: home.saved.completed }).toEqual({ ride: "kitties", isNearTheQuest: true, completed: [] });
 }, { address: "?ride=kitties", drawOneOf: 60 });
 
 check("a friend's link to a day rides that day to its signs, and then the whole ride", async (game) => {
@@ -49,7 +52,7 @@ check("a link to today's box: opened, answered and sent, and then into the railw
 }, { address: "?today", drawOneOf: 60 });
 
 /** So many halls before what the page is about does its link lead to. */
-const BEFORE = { fall: 8, toy: 3 };
+const BEFORE = { fall: 4, toy: 3 };
 const PAGES = [["cats", "kitties", FORKS.cats.hall - BEFORE.fall], ["kitten", WHERE.kitten.ride, WHERE.kitten.hall - BEFORE.toy], ["cow", MASK_STOP.ride, MASK_STOP.hall - BEFORE.toy]] as const;
 for (const [page, ride, hall] of PAGES) {
   check(`the page of ${page} leads to shortly before it`, async (game) => {

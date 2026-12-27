@@ -3,7 +3,7 @@ import type { SightList } from "./list.ts";
 
 export const letters: SightList = {
   sights: [
-    { hall: 2, side: -1, load: glassLetterboxes },
+    { hall: 2, side: -1, seenFrom: 5.4, load: glassLetterboxes },
     { hall: 9, side: 1, load: aSweetPerName },
     { hall: 13, side: -1, load: theyLookAtUs },
   ],

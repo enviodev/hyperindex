@@ -84,7 +84,7 @@ check("the wooden machine in somebody else's page is played with the keys, and l
 check("a short visit: a quest done, a look at the wagon, and the first words", async (game) => {
   const player = new Player(game);
   await player.start();
-  await player.rideUntil("the wagon standing at the blocks", ({ wagon }) => wagon?.quest === "genesis-blocks" && wagon.speed === 0);
+  await player.rideUntil("the wagon standing at the blocks", ({ wagon }) => wagon?.quest === "genesis-blocks" && wagon.standsAt?.startsWith("job") === true);
   await game.picture("the wagon at the blocks");
   // Far from the middle, where the view turns most under a finger.
   await game.press("whistle");

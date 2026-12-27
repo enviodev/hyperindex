@@ -7,12 +7,13 @@ import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
 import { ODD_TAGS } from "../src/story/hidden-gems.ts";
+import { stopsOf } from "../src/ride/stops.ts";
 import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { FlameAlongTheRow } from "../src/ride/sights/passed-on.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import { FoodCoins } from "../src/ride/sights/coin-maker.ts";
-import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
+import { loadPeople, loadSights, sightHalls, sightSpots } from "../src/ride/sights/index.ts";
 import type { SightHost } from "../src/ride/sights/sight.ts";
 import { MORNING, STORY } from "../src/story/script.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
@@ -131,7 +132,14 @@ test("every scene that is spoken of is there, none of them is a crowd, and there
     const { ride, sights, groupOf } = await along(look);
     const halls = [...new Set(sightHalls(look))].sort((a, b) => a - b);
     const lines = look === "morning" ? MORNING.ride : STORY[look].ride;
-    for (const { hall, about } of lines) if (about === "scene" && !halls.includes(hall)) wrong.push(`${look} ${hall}: spoken of, and not there`);
+    for (const { hall, about } of lines) {
+      if (about !== "scene") continue;
+      const spokenOf = sights.filter((sight) => sight.pointIn(hall)).length;
+      // Two can be face to face, and one that goes on for halls is spoken of in its middle.
+      const made = sightSpots(look).filter((spot) => spot.hall + Math.floor((spot.halls ?? 1) / 2) === hall).length;
+      if (spokenOf !== made || made === 0) wrong.push(`${look} ${hall}: spoken of, and ${spokenOf} scenes are there and not ${made}`);
+      if (!stopsOf(look).some(({ id }) => id === `scene ${hall}`)) wrong.push(`${look} ${hall}: spoken of, and the wagon doesn't stop for it`);
+    }
     if (!["morning", "locks"].includes(look)) for (const [i, hall] of halls.entries()) if (hall - (halls[i - 1] ?? -9) < 2) wrong.push(`${look} ${hall}: right behind another`);
     for (const [i, sight] of sights.entries()) {
       ride.z = groupOf(sight).position.z + 5;

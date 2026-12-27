@@ -63,6 +63,8 @@ export class Steering {
 
 /** Shares of half the picture: a mouse that is further out than this turns the head on and on. */
 const EDGE = 0.8;
+/** Further out than this it does so over anything: whatever rolls along at the edge of the picture would hold the head for ever. */
+const VERY_EDGE = 0.96;
 /** Radians a second at the very edge. */
 const TURNS = 1.9;
 /** Radians up and down. */
@@ -77,8 +79,10 @@ export interface Turn {
   pointer: { x: number; y: number };
   /** A finger that isn't busy with anything drags the picture round. */
   isDragging: boolean;
-  /** A mouse that isn't on anything to press or to read turns the head from the edge. */
-  isAtEdge: boolean;
+  /** A mouse turns the head from the edge. */
+  isByMouse: boolean;
+  /** It is on something to press or to read, which would be gone if the head turned. */
+  isOnThing: boolean;
   /** Radians from the middle of the picture to its side, and to its top. */
   half: { x: number; y: number };
   /** Something wants all of the eyes: they come back to the way ahead. */
@@ -99,7 +103,7 @@ export class Head {
   get isDragged(): boolean {
     return this.view.isMoving;
   }
-  update(dt: number, { pointer, isDragging, isAtEdge, half, isLed, looks, isRolling }: Turn): void {
+  update(dt: number, { pointer, isDragging, isByMouse, isOnThing, half, isLed, looks, isRolling }: Turn): void {
     const takesHold = isDragging && !this.wasDragging;
     this.wasDragging = isDragging;
     if (isLed) {
@@ -113,7 +117,7 @@ export class Head {
     this.yaw = wrapped(this.yaw + left);
     this.pitch = clamp(this.pitch + up, -NODS, NODS);
     if (this.isDragged) return;
-    const past = isAtEdge ? Math.max(0, Math.abs(pointer.x) - EDGE) / (1 - EDGE) : 0;
+    const past = isByMouse && (!isOnThing || Math.abs(pointer.x) > VERY_EDGE) ? Math.max(0, Math.abs(pointer.x) - EDGE) / (1 - EDGE) : 0;
     this.yaw = wrapped(this.yaw - Math.sign(pointer.x) * past * TURNS * dt);
     if (!isRolling || past > 0 || Math.abs(this.yaw) > STRAIGHTENS.within) return;
     this.yaw = approach(this.yaw, 0, STRAIGHTENS.rate, dt);

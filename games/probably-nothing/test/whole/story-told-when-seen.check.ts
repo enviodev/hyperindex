@@ -31,5 +31,5 @@ for (const ride of LOOKED_AT) {
       else if (!(await game.page.evaluate(({ about, hall }) => window.wholeLooks!.spotOf(about as "scene", hall), { about, hall }))) unseen.push(key);
     }
     expect({ unheard, unseen }).toEqual({ unheard: [], unseen: [] });
-  }, { save: savedAtHall(ride as RideId | "morning", 2), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse"] });
+  }, { save: savedAtHall(ride as RideId | "morning", 0), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse"] });
 }
