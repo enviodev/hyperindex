@@ -68,8 +68,14 @@ const notify = createEffect(
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const id = String(event.block.number);
-  const { effect } = event.params as unknown as { effect: keyof typeof effects };
+  const { effect } = event.params as unknown as { effect: keyof typeof effects | "two" };
   context.effect(notify, id);
+  if (effect === "two") {
+    const order: string[] = [];
+    await Promise.all(["held", "in-5"].map((input) => context.effect(read, input).then(() => order.push(input))));
+    context.Result.set({ id, value: order.join() });
+    return;
+  }
   try {
     context.Result.set({ id, value: await context.effect(effects[effect], "in-" + id) });
   } catch (error) {
@@ -112,19 +118,20 @@ type state = {calls: array<string>, caught: array<string>}
 let setSteps: array<string> => unit = %raw(`(steps) => {
   globalThis.plannedEffects = { steps, calls: [], caught: [], hung: [] };
 }`)
+let release: unit => unit = %raw(`() => globalThis.plannedEffects.hung.shift()("released")`)
 let state: unit => state = %raw(`() => {
   const { calls, caught } = globalThis.plannedEffects;
   return { calls: [...calls], caught: [...caught] };
 }`)
 
 // Handles an event of each block, whose handler calls the effect.
-let deliver = async (source: ScriptedSource.t, ~from=1, ~blocks, effect) => {
+let deliverEach = async (source: ScriptedSource.t, ~from=1, events) => {
   source.resolveGetHeightOrThrow(from + 99)
   await source.expectItemsQueries([
     {
       fromBlock: from,
       reply: Respond({
-        items: blocks->Array.map((blockNumber): ScriptedSource.itemMock => {
+        items: events->Array.map(((blockNumber, effect)): ScriptedSource.itemMock => {
           event: "Token.Transfer",
           blockNumber,
           logIndex: 0,
@@ -135,6 +142,9 @@ let deliver = async (source: ScriptedSource.t, ~from=1, ~blocks, effect) => {
     },
   ])
 }
+
+let deliver = (source, ~from=?, ~blocks, effect) =>
+  source->deliverEach(~from?, blocks->Array.map(block => (block, effect)))
 
 let results = async (indexer: IndexerRunner.t) =>
   (await indexer.query("Result"): array<result>)
@@ -260,6 +270,19 @@ describe("The effects of handlers that don't read isPreload", () => {
         [JSON.String("read(in-5)"), JSON.String("read(in-105)")],
         ["105: read(in-105)", "5: nested read(in-5)"],
       ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "give their outputs in the order they were called, whichever is there first",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      setSteps(["return", "hang"])
+      await source(1)->deliverEach([(5, "read"), (6, "two")])
+      await indexer.advanceTime(0)
+      release()
+      await indexer.getBatchWritePromise()
+      t.expect(await indexer->results).toEqual(["5: read(in-5)", "6: held,in-5"])
     },
   )
 

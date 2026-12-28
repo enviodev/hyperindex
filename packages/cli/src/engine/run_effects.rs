@@ -141,6 +141,8 @@ struct Call {
     /// The nearest of them, or of those the calls that await it are for.
     position: u64,
     last_asked_by: u64,
+    /// How many started to wait for a slot before it did.
+    waits_since: u64,
     awaited_by: Vec<CallId>,
     /// Some attempt awaited it. The next one of that call will as well, so it is made even where
     /// that one timed out.
@@ -166,12 +168,13 @@ struct Call {
 
 impl Call {
     fn turn(&self, id: CallId) -> Turn {
-        (self.position, !self.is_nested, id)
+        (self.position, !self.is_nested, self.waits_since, id)
     }
 }
 
-/// In which order calls are made: by the nearest event, and then what another call needs first.
-type Turn = (u64, bool, CallId);
+/// In which order calls are made: by the nearest event, then what another call needs first, and
+/// then those that have waited for longer.
+type Turn = (u64, bool, u64, CallId);
 
 #[derive(Debug)]
 struct Effect {
@@ -224,6 +227,8 @@ pub(crate) struct RunEffects {
     /// The attempts that go on, and how many of them only await others.
     running: usize,
     awaiting: usize,
+    /// How many calls ever started to wait for a slot.
+    waited: u64,
     most_at_once: usize,
     /// So many outputs are too much for JavaScript to keep.
     most_outputs: usize,
@@ -244,6 +249,7 @@ impl RunEffects {
             timers: BTreeSet::new(),
             running: 0,
             awaiting: 0,
+            waited: 0,
             most_at_once,
             most_outputs,
             turn: None,
@@ -273,6 +279,7 @@ impl RunEffects {
                 wanted_by: BTreeSet::new(),
                 position: u64::MAX,
                 last_asked_by: 0,
+                waits_since: 0,
                 awaited_by: Vec::new(),
                 is_nested: false,
                 awaits: Vec::new(),
@@ -458,6 +465,26 @@ impl RunEffects {
         }
         self.moved(id);
         self.starts_again_at_turn(id);
+        // It failed before, so it would keep the caller waiting past its own turn.
+        if self
+            .calls
+            .get(&id)
+            .is_some_and(|call| call.state == CallState::FailedEarly)
+        {
+            self.fails_for_caller(id, caller, true);
+        }
+    }
+
+    fn fails_for_caller(&mut self, id: CallId, caller: CallId, is_abort: bool) {
+        self.to_do.failed_for_callers.push(FailedForCaller {
+            call: id,
+            caller,
+            is_abort,
+        });
+        self.stops_awaiting(caller, id);
+        if let Some(call) = self.calls.get_mut(&id) {
+            call.awaited_by.retain(|&other| other != caller);
+        }
     }
 
     fn stops_awaiting(&mut self, caller: CallId, id: CallId) {
@@ -557,7 +584,11 @@ impl RunEffects {
         }
         match state {
             CallState::WaitingForSlot => {
-                self.effects[effect].waiting.insert(turn);
+                self.waited += 1;
+                if let Some(call) = self.calls.get_mut(&id) {
+                    call.waits_since = self.waited;
+                    self.effects[effect].waiting.insert(call.turn(id));
+                }
             }
             CallState::Running { until_ms, .. } => {
                 self.running += 1;
@@ -579,7 +610,9 @@ impl RunEffects {
     /// it: another attempt has the input it is to have.
     fn is_at_turn(&self, call: &Call) -> bool {
         let is_reached = |&position: &u64| self.turn.is_some_and(|turn| position <= turn);
-        call.wanted_by.first().is_some_and(is_reached)
+        // What awaited it may have timed out, and comes again.
+        call.is_nested && is_reached(&call.position)
+            || call.wanted_by.first().is_some_and(is_reached)
             || call
                 .awaited_by
                 .iter()
@@ -717,15 +750,7 @@ impl RunEffects {
             if is_caller_at_turn && (!is_at_turn || backoff.is_some()) {
                 continue;
             }
-            self.to_do.failed_for_callers.push(FailedForCaller {
-                call: id,
-                caller,
-                is_abort: !is_caller_at_turn,
-            });
-            self.stops_awaiting(caller, id);
-            if let Some(call) = self.calls.get_mut(&id) {
-                call.awaited_by.retain(|&other| other != caller);
-            }
+            self.fails_for_caller(id, caller, !is_caller_at_turn);
         }
         if is_at_turn && had_failed {
             self.fails_for_events(id);
@@ -1133,10 +1158,18 @@ mod tests {
             callers.chain(events).min()
         }
 
-        /// The same, or the nearest one that an attempt of another awaited it for.
+        /// The same. One that an attempt of another awaited keeps the nearest there ever was.
         fn place(&self, input: usize) -> Option<usize> {
-            let awaited = self.model.awaited.get(&input).copied();
-            self.position(input).into_iter().chain(awaited).min()
+            let Some(&awaited) = self.model.awaited.get(&input) else {
+                return self.position(input);
+            };
+            let mut events = self.case.events.iter();
+            let ever = events.position(|(inputs, _)| inputs.contains(&input));
+            let callers = self.model.running.keys().copied();
+            let callers = callers
+                .filter(|&caller| self.case.inputs[caller].child == Some(input))
+                .filter_map(|caller| self.place(caller));
+            callers.chain(ever).chain([awaited]).min()
         }
 
         fn ends(&mut self, input: usize, attempt: u32, end: AttemptEnd) {
