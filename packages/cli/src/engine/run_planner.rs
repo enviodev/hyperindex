@@ -281,6 +281,8 @@ pub(crate) struct RunPlanner {
     may_start_until: u64,
     /// Counts what JavaScript handed over.
     hand_overs: u32,
+    /// The front as JavaScript had heard before it did what it last handed over.
+    front_heard: u64,
     /// JavaScript was told since it last did anything else that it may go on in order.
     is_settled_told: bool,
     answers: u32,
@@ -344,6 +346,7 @@ impl RunPlanner {
             refused: BTreeMap::new(),
             may_start_until: front.saturating_sub(1),
             hand_overs: 0,
+            front_heard: front,
             is_settled_told: false,
             answers: 0,
             numbers: Vec::new(),
@@ -470,6 +473,7 @@ impl RunPlanner {
 
     fn take(&mut self, handed: RunsHandedOver, wanted: &mut Vec<(CellId, u64)>) -> Result<()> {
         self.hand_overs = self.hand_overs.wrapping_add(1);
+        self.front_heard = handed.first_position;
         if let Some(end) = handed.starts_over_at {
             self.start_over(end);
             self.epoch = handed.epoch;
@@ -726,6 +730,7 @@ impl RunPlanner {
                 LogEntry::ForgetsRows => {
                     self.is_settled_told = false;
                     self.at_hand.fill(None);
+                    self.runs.rows_are_forgotten();
                     self.forgets_done += 1;
                     self.free_unused_cells(named, current.as_ref());
                     continue;
@@ -1026,7 +1031,7 @@ impl RunPlanner {
             return None;
         }
         let at_hand = |CellId(number): CellId| self.at_hand[number as usize];
-        let wrong = self.runs.wrong_rows_at_hand(at_hand)?;
+        let wrong = self.runs.wrong_rows_at_hand(self.front_heard, at_hand)?;
         self.is_settled_told = wrong.is_empty();
         let wrong: Vec<u32> = wrong.iter().map(|&CellId(number)| number).collect();
         Some(Settled {

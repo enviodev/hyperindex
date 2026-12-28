@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 58287163e6eb9784c1626209e70db2b16b7be7713153d896036f89d0521afd58 # shrinks to handlers = [[ReadNamed(1), Write(2, 1), Write(4, 1), Read(5)], [Read(3), ReadNamed(4), ReadNamed(3), Write(4, 1)], [Read(3), Read(3), ReadNamed(2), Write(3, 1)], [Read(5)], [ReadNamed(4), ReadNamed(5), Read(5)], [Read(5), Read(3)], [Read(0)], [Read(0), ReadNamed(1), Write(5, 1), Write(3, 1)], [Read(5), Read(3)], [Read(4), Write(5, 1), Read(0)], [ReadNamed(5), Write(1, 1)], [], [], [], [ReadNamed(1)]], ahead = 3, a_turn = 1, late = 3, forgets = 37, a_batch = 1, behind = 2, finds = 1
