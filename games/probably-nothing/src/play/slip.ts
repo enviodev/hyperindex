@@ -36,6 +36,16 @@ const STICK = { from: 0.82, high: 0.62, behind: 0.02 };
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
 
+/** How far letters reach over the line they stand on and under it, and from one line to the next, in their size. */
+const LETTERS = { over: 0.78, under: 0.24, apart: 1 };
+/** How large so many lines can be between two heights, and where each of them stands. */
+export function standsBetween(count: number, { from, to, most }: { from: number; to: number; most: number }): { size: number; lines: number[] } {
+  const high = LETTERS.over + LETTERS.under + (count - 1) * LETTERS.apart;
+  const size = Math.min(most, Math.floor((to - from) / high));
+  const first = (from + to - size * high) / 2 + size * LETTERS.over;
+  return { size, lines: Array.from({ length: count }, (_, i) => first + i * size * LETTERS.apart) };
+}
+
 /** What to do, on a piece of paper that is torn off the till roll and pegged where the driver can read it. */
 export class Slip {
   private readonly paper = new THREE.Group();
@@ -192,7 +202,8 @@ export class Slip {
     line("WAS IT NOTHING?", 140, 76, "#8b4a2c");
     context.font = `400 112px ${FONTS.hand}`;
     const said = wrap(context, found, width - 170);
-    for (const [i, text] of said.entries()) line(text, 330 + (i - (said.length - 1) / 2) * 112, 112, "#2a1d14");
+    const { size, lines } = standsBetween(said.length, { from: 166, to: height - 124, most: 112 });
+    for (const [i, text] of said.entries()) line(text, lines[i]!, size, "#2a1d14");
     line(`Evidence number ${number}, found by ${by}`, height - 76, 46, "#8b4a2c");
     // A gold star, stuck on by somebody in a hurry.
     context.fillStyle = "#efb52f";
