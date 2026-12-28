@@ -36,8 +36,8 @@ export const makersTiptoeOut = scene({
       return gear.glue();
     };
     const [shop, large, small] = await Promise.all([bench.glue(), wheel(0.2, 12, "#ffc83d"), wheel(0.13, 8, "#5fa364")]);
-    const { mesh: sign } = new Label([{ text: "IT RUNS BY ITSELF", size: 120 }], 1.3, 0.28, { background: "#fff6df", ink: "#4a3a6a", border: "#e2604e" }, 0.25);
-    sign.position.set(0, 2.12, -0.24);
+    const { mesh: sign } = new Label([{ text: "IT RUNS BY ITSELF", size: 100 }], 1.08, 0.23, { background: "#fff6df", ink: "#4a3a6a", border: "#e2604e" }, 0.25);
+    sign.position.set(0, 2.08, -0.24);
     shop.add(sign);
     return { shop, large, small };
   },

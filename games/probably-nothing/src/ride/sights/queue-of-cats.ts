@@ -28,7 +28,7 @@ export const queueOfCats = scene({
     return { post, first, firstHead, last, lastHead, bag, clock };
   },
   pose(stage, { post, first, firstHead, last, lastHead, bag, clock }, time) {
-    lay(post, [0.05, 0, -1.15]);
+    lay(post, [-0.1, 0, -1.15]);
     const cat = (body: THREE.Object3D, head: THREE.Object3D, x: number, y: number, z: number, turn: number, looks: number) => {
       const breath = sway(time + x * 3, 2.8);
       lay(body, [x, y, z], { turn }, CAT);
@@ -36,7 +36,7 @@ export const queueOfCats = scene({
       lay(head, [x, y + (0.31 + breath * 0.012) * CAT, z], { turn: turn + looks, lean: Math.sin(time * 0.9 + x) * 0.08 }, CAT);
     };
     // One sits in the hatch, and is being served.
-    cat(first, firstHead, 0.16, HATCH.hole.bottom + 0.01, -0.85, -0.3, 0.35 * Math.sin(time * 0.8));
+    cat(first, firstHead, 0.01, HATCH.hole.bottom + 0.01, -0.85, -0.3, 0.35 * Math.sin(time * 0.8));
     cat(last, lastHead, 0.42, 0, 0.62, -0.5, 0.6 * smoothstep(0.4, 0.8, time % 3) * (1 - smoothstep(1.9, 2.3, time % 3)));
     const part = time % LOOKS_AT.every;
     const up = smoothstep(0, LOOKS_AT.up, part) * (1 - smoothstep(LOOKS_AT.down, LOOKS_AT.down + 0.5, part));
@@ -64,13 +64,13 @@ export const secondWindow = scene({
     return { post, wall, body, head, bag };
   },
   pose(stage, { post, wall, body, head, bag }, time) {
-    lay(post, [0.3, 0, -0.35], { turn: 0 });
-    lay(wall, [-0.72, 0, -1.7], { turn: 0.15 });
+    lay(post, [0.02, 0, -0.35], { turn: 0 });
+    lay(wall, [-0.7, 0, -1.7], { turn: 0.15 });
     const strokes = Math.sin(time * 2.2);
     const breath = sway(time, 3);
-    lay(body, [0.5, HATCH.hole.bottom + 0.01, 0.02], { turn: -0.5 }, CAT * 0.92);
-    lay(head, [0.5, HATCH.hole.bottom + (0.29 + breath * 0.012) * CAT * 0.92, 0.02], { turn: -0.55, lean: 0.16 + strokes * 0.05, tilt: 0.12 }, CAT * 0.92);
-    const sender: Person = { ...SERIOUS, x: -0.15, z: 0.35, turn: 1.1, looks: -0.25, nods: -0.08, arms: [{ out: 0.05, fore: 1.95 + strokes * 0.14 }, { out: 0.1, fore: 0 }] };
+    lay(body, [0.22, HATCH.hole.bottom + 0.01, 0.02], { turn: -0.5 }, CAT * 0.92);
+    lay(head, [0.22, HATCH.hole.bottom + (0.29 + breath * 0.012) * CAT * 0.92, 0.02], { turn: -0.55, lean: 0.16 + strokes * 0.05, tilt: 0.12 }, CAT * 0.92);
+    const sender: Person = { ...SERIOUS, x: -0.38, z: 0.4, turn: 1.1, looks: -0.25, nods: -0.08, arms: [{ out: 0.05, fore: 1.95 + strokes * 0.14 }, { out: 0.1, fore: 0 }] };
     stage.person(sender);
     lay(bag, [-0.5, 0.42, 0.75], { turn: 0.5 }, 1.3);
   },

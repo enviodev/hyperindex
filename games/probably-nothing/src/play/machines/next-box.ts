@@ -28,6 +28,8 @@ const STOOL = { x: -1.05, z: 1.25, high: 0.7, radius: 0.46, apart: 0.32 };
 /** Somebody with a pair of scissors has cut a square into the front. */
 const HOLE = { y: 0.32, half: 0.15 };
 const CARD = { height: 0.5, thick: 0.022 };
+/** Metres from which anybody sees what is in a box. */
+const SEEN_INSIDE = 20;
 /** Seconds from in front of the hole to behind it. */
 const GOES_THROUGH = 0.32;
 /** Metres from the floor of the tenth box up to where its strings are held together. */
@@ -57,6 +59,8 @@ export class NextBox extends Machine {
   readonly tenth: THREE.Object3D;
   readonly strings: THREE.Object3D;
   private readonly hinges: THREE.Group[];
+  /** What is in the boxes, bulbs and all. */
+  private readonly inside: THREE.Object3D[] = [];
   private readonly bulb = new THREE.MeshStandardMaterial({ color: "#fff1cf", emissive: "#ffb347", emissiveIntensity: 1.6, roughness: 0.4 });
   private readonly lastBulb = new THREE.MeshStandardMaterial({ color: "#fff1cf", emissive: "#ffb347", emissiveIntensity: 0, roughness: 0.4 });
   private isOpen = false;
@@ -82,9 +86,11 @@ export class NextBox extends Machine {
       const globe = new THREE.Mesh(BULB, i < PLAYERS_BOX ? this.bulb : this.lastBulb);
       globe.position.set(0, BOX.height - 0.075, 0.05);
       box.add(globe);
+      this.inside.push(globe);
       const thing = before[i];
       if (!thing) return hinge;
       box.add(thing);
+      this.inside.push(thing);
       thing.position.set(0, FLOOR, 0.05);
       thing.rotation.y = 0.2;
       thing.scale.multiplyScalar(THING_SCALE);
@@ -146,6 +152,10 @@ export class NextBox extends Machine {
   /** Leans every box over to the left. `degrees` is asked for each, by how many are to the right of it. */
   lean(degrees: (along: number) => number): void {
     for (const [i, hinge] of this.hinges.entries()) hinge.rotation.z = THREE.MathUtils.degToRad(degrees(PLAYERS_BOX - i));
+  }
+  /** From so many metres away. What is in a box is a few pixels high from far off, and as much to draw as the box. */
+  seenFrom(metres: number): void {
+    for (const object of this.inside) object.visible = metres < SEEN_INSIDE;
   }
   override update(dt: number): void {
     super.update(dt);

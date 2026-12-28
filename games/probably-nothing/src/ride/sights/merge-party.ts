@@ -27,8 +27,8 @@ async function screen(areGlad: boolean): Promise<THREE.Group> {
     }
     bench.add("felt", ball(0.035, x, y - 0.075, 0.18, [1.3, 0.8, 0.6], 10), INK);
   }
-  const { mesh: sign } = new Label([{ text: areGlad ? "IT WORKED!" : "THE BIG SWITCH", size: 150 }], 1.3, 0.24, { background: "#fff6df", ink: "#4a3a6a", border: "#d9793f" }, 0.25);
-  sign.position.set(0, 2.26, 0.09);
+  const { mesh: sign } = new Label([{ text: areGlad ? "IT WORKED!" : "THE BIG SWITCH", size: 115 }], 1, 0.19, { background: "#fff6df", ink: "#4a3a6a", border: "#d9793f" }, 0.25);
+  sign.position.set(0, 2.2, 0.09);
   return (await bench.glue()).add(sign);
 }
 const mug = (color: string): Promise<THREE.Group> =>

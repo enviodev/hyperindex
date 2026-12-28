@@ -244,6 +244,7 @@ export class Outside implements Ending {
     ride.headroom = clamp(after / 8, 0, 1);
     this.machine.update(dt);
     this.nextBox!.update(dt);
+    this.nextBox!.seenFrom(ride.camera.position.distanceTo(this.nextBox!.group.position));
     this.lookAt(ride);
     this.people!.update(ride, dt, this.isHere);
     asked.update(ride, dt);

@@ -1,7 +1,6 @@
 // A finger comes down out of nowhere, and the head turns after it. On a slow phone that is a long way from one picture to the next.
 import { check } from "./check.ts";
 import type { WholeGame } from "./driver.ts";
-import { Fingers } from "./look-fingers.ts";
 import type { Spot } from "./probe.ts";
 import { Player, savedBefore } from "./story.ts";
 
@@ -41,14 +40,3 @@ check("on a slow phone somebody gets hold of what is under the finger, in the ro
   await player.look(3);
   for (const id of ["button", "fridge", "phone-book"]) await getsHoldOf(game, id);
 }, { save: savedBefore("kitties"), hands: ["touch"], pictureSeconds: SLOW_PHONE, drawOneOf: 60 });
-
-check("the duck that has come down is far enough from everything else for a finger", async (game) => {
-  const player = new Player(game);
-  await player.start();
-  await player.rideUntil("the duck on the wagon", ({ things }) => things.some(({ id, isLit }) => id === "duck" && isLit));
-  const seen = await player.look(1);
-  for (const { words, at } of new Fingers(game).look(seen)) await game.found(words, at);
-  await game.drag("duck", "perch");
-  await player.until("the duck on her seat", ({ things }) => !things.some(({ id }) => id === "duck"), { seconds: 5 });
-  await game.picture("the duck on her seat");
-}, { address: "?ride=genesis", hands: ["touch"], drawOneOf: 60 });

@@ -130,7 +130,6 @@ interface Aboard {
   souvenir: Souvenir | null;
   oddOne: OddOne | null;
 }
-/** The hall of the first ride in which the duck turns up. */
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
 const HALLS_OF_LESSON = 3;
 /** Seconds that the year takes to get there: at the start and the end of a ride, and between two halls. The wagon waits for the first. */

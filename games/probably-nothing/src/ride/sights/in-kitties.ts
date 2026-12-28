@@ -4,7 +4,7 @@ import { queueOfCats, secondWindow, twoCats } from "./queue-of-cats.ts";
 export const kitties: SightList = {
   sights: [
     { hall: 1, side: 1, x: 2.05, turn: 0.25, seenFrom: 6.8, load: twoCats },
-    { hall: 2, side: 1, x: 2.1, turn: 0.2, load: queueOfCats },
+    { hall: 2, side: 1, x: 2, turn: 0.2, load: queueOfCats },
     { hall: 7, side: 1, x: 2.05, turn: 0.2, load: secondWindow },
   ],
 };
