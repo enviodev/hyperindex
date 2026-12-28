@@ -460,8 +460,9 @@ impl IndexerState {
             return;
         }
         let queue = &self.commits.queue;
-        let has_room =
-            !queue.has_queued_batch() || queue.staged_rows() < self.in_memory_objects_target(lent);
+        let has_room = (!queue.has_queued_batch()
+            || queue.staged_rows() < self.in_memory_objects_target(lent))
+            && !self.would_lose_blocks_to_a_kill(lent, thread_index);
         let thread = &mut self.handler_threads[thread_index];
         thread.stalled_on_fetch.settle(lent.now_ms);
         if !has_room {

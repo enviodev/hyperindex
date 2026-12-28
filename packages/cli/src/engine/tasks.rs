@@ -222,6 +222,8 @@ pub(crate) enum Outcome {
     Failed(Failure),
 }
 
+pub(super) const BLOCK_RETRY: &str = "block retry";
+
 /// The tasks queued, in order, and the deadline a wake-up is out for.
 #[derive(Default)]
 pub(crate) struct Tasks {
@@ -329,7 +331,8 @@ impl IndexerState {
             .chain_meta_throttle
             .due_ms()
             .map(|at_ms| (at_ms, "throttled write"));
-        [retry, throttle]
+        let block_retry = self.next_block_retry_ms().map(|at_ms| (at_ms, BLOCK_RETRY));
+        [retry, throttle, block_retry]
             .into_iter()
             .flatten()
             .min_by(|(left, _), (right, _)| left.total_cmp(right))

@@ -394,7 +394,7 @@ fn chain_metrics_of(chain: &Chain, state: &ChainState) -> ChainMetrics {
         powered_by_hyper_sync: source_manager.active_source().powered_by_hyper_sync(),
         first_event_block_number: fetch_state.first_event_block,
         ready_at: state.ready_at,
-        indexing_error_at_block: state.indexing_error_at_block,
+        indexing_error_at_block: state.indexing_error.map(|error| error.at_block),
         num_events_processed: state.num_events_processed,
         start_block: fetch_state.start_block,
         end_block: fetch_state.end_block,

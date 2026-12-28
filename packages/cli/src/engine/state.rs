@@ -13,6 +13,7 @@ use super::commits::{
 };
 use super::handler_threads::ThreadPlan;
 use super::host::RuntimeActivity;
+use super::indexing_error::IndexingError;
 use super::process::{HandlerThread, RunStep};
 use super::prune::PruneSchedule;
 use super::tasks::{Lent, Tasks};
@@ -302,9 +303,7 @@ pub(crate) struct ChainState {
     /// The block that ran out of memory with no other beside it. The thread may
     /// have been full of something else, so it gets one more try on another.
     pub(crate) block_lost_on_its_own: Option<i64>,
-    /// The block that needs more memory than there is, even on its own. No
-    /// more of the chain is indexed.
-    pub(crate) indexing_error_at_block: Option<i64>,
+    pub(crate) indexing_error: Option<IndexingError>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
     pub(crate) counters: ChainCounters,
@@ -340,7 +339,7 @@ impl ChainState {
             killed_around: None,
             has_saved_running_batch: false,
             block_lost_on_its_own: None,
-            indexing_error_at_block: None,
+            indexing_error: None,
             reported_finished: false,
             counters: ChainCounters::default(),
         }

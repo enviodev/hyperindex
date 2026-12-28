@@ -75,6 +75,8 @@ pub(crate) struct ThreadPlan {
     /// Handlers didn't load on another thread.
     cannot_start: bool,
     no_start_before_ms: f64,
+    /// A block tried again once live has a second one for a while.
+    has_told_of_one_thread: bool,
     last_given_up_ms: Option<f64>,
     /// How full the memory or the fullest heap was, for what is asked outside
     /// an outcome.
@@ -121,6 +123,7 @@ impl IndexerState {
             .map(|thread| thread.heap_use)
             .fold(0., f64::max);
         self.thread_plan.memory_use = lent.resources.memory.max(fullest_heap);
+        self.end_pauses_before_retries(lent.now_ms);
         if self.stopped || self.run_step.is_some() {
             return;
         }
@@ -129,6 +132,7 @@ impl IndexerState {
             self.choose_threads_to_give_up(lent);
             self.finish_chain_move(lent);
             self.empty_threads_given_up(lent);
+            self.retry_blocks(lent);
         }
         self.tell_once_others_wait(lent);
     }
@@ -151,7 +155,7 @@ impl IndexerState {
             .push(HandlerThread::new(Vec::new(), lent.now_ms));
         let thread_count = self.running_handler_threads();
         // The only one replaces one given up, which was logged.
-        if thread_count > 1 {
+        if thread_count > 1 && !self.is_retrying_a_block() {
             lent.logger.log(
                 Level::INFO,
                 &format!("Handlers run on {thread_count} threads, each running different chains."),
@@ -185,6 +189,10 @@ impl IndexerState {
         let has_other = (0..self.handler_threads.len())
             .any(|other| other != thread_index && self.handler_threads[other].is_running());
         lent.settings.can_move_chains && (has_other || !self.thread_plan.cannot_start)
+    }
+
+    pub(super) fn can_start_handler_threads(&self) -> bool {
+        !self.thread_plan.cannot_start
     }
 
     /// Memory ran out: what filled it is likely still being indexed.
@@ -313,6 +321,10 @@ impl IndexerState {
     }
 
     fn choose_threads_to_give_up(&mut self, lent: &Lent) {
+        // The block may fill the memory, and ends its own thread at most.
+        if self.is_retrying_a_block() {
+            return;
+        }
         // A caught-up run handles a few events a second, which one thread does
         // for a fraction of the memory.
         if self.is_realtime() && self.running_handler_threads() > 1 {
@@ -320,11 +332,14 @@ impl IndexerState {
             for thread in running.filter(|thread| thread.is_running()).skip(1) {
                 thread.lifetime = Lifetime::GivingUpChains;
             }
-            lent.logger.log(
-                Level::INFO,
-                "Every chain has caught up. Handlers run on one thread from now on.",
-                &json!({}),
-            );
+            if !self.thread_plan.has_told_of_one_thread {
+                self.thread_plan.has_told_of_one_thread = true;
+                lent.logger.log(
+                    Level::INFO,
+                    "Every chain has caught up. Handlers run on one thread from now on.",
+                    &json!({}),
+                );
+            }
         }
         let is_any_given_up = self
             .handler_threads
@@ -479,7 +494,11 @@ impl IndexerState {
         let needs_empty = self.handler_threads[from_thread_index].lifetime
             == Lifetime::WaitingForReplacement
             && !self.is_realtime()
-            && !self.thread_plan.cannot_start;
+            && !self.thread_plan.cannot_start
+            && self.handler_threads[from_thread_index]
+                .chain_indexes
+                .iter()
+                .any(|&chain_index| !self.is_stopped_by_indexing_error(chain_index));
         if needs_empty {
             find(|thread| thread.chain_indexes.is_empty())
         } else {
@@ -510,7 +529,7 @@ impl IndexerState {
         self.kick_handler_thread(lent, to_thread_index);
     }
 
-    fn start_handler_thread(&mut self) {
+    pub(super) fn start_handler_thread(&mut self) {
         if !self.thread_plan.is_starting && !self.thread_plan.cannot_start {
             self.thread_plan.is_starting = true;
             self.tasks.push(Task::StartHandlerThread {
@@ -564,7 +583,7 @@ impl IndexerState {
             .is_some_and(|chain_move| chain_move.chain_index == chain_index)
     }
 
-    fn move_chain(&mut self, lent: &Lent, chain_index: usize, to_thread_index: usize) {
+    pub(super) fn move_chain(&mut self, lent: &Lent, chain_index: usize, to_thread_index: usize) {
         let from_thread_index = self.handler_thread_of(chain_index);
         let chain = &lent.chains[chain_index];
         self.handler_threads[from_thread_index]

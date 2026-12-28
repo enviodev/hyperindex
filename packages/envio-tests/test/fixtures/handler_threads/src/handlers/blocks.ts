@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isMainThread, threadId } from "node:worker_threads";
 import { createEffect, indexer, S } from "envio";
@@ -81,7 +81,8 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
       process.exit(Number(failure.slice("exit ".length)));
     }
   }
-  if (context.chain.id === greedyChain && block.number === greedyBlock) {
+  const fitsNow = existsSync(process.env.TEST_GREEDY_UNTIL_FILE ?? "");
+  if (context.chain.id === greedyChain && block.number === greedyBlock && !fitsNow) {
     // Nobody catches it, as when a handler fails before it awaits every call.
     void (async () => {
       for (let step = 0; ; step++) {

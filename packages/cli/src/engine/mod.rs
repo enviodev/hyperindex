@@ -33,6 +33,7 @@ mod contract_register_executor;
 mod fetch;
 mod fetch_executor;
 mod handler_threads;
+mod indexing_error;
 mod out_of_memory;
 mod phases;
 mod process;
@@ -295,7 +296,7 @@ impl Engine {
         }
         let (mut with_indexing_error, mut ended) = (Vec::new(), Vec::new());
         for (chain, chain_state) in self.chains.iter().zip(&self.state().chains) {
-            let chain_ids = if chain_state.indexing_error_at_block.is_some() {
+            let chain_ids = if chain_state.indexing_error.is_some() {
                 &mut with_indexing_error
             } else {
                 &mut ended

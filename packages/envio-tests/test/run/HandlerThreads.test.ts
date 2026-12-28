@@ -1,6 +1,6 @@
 import { spawn } from "child_process";
 import { createServer, type Server } from "http";
-import { mkdtempSync, readdirSync, rmSync } from "fs";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir, totalmem } from "os";
 import path from "path";
 import { strict as assert } from "assert";
@@ -137,7 +137,7 @@ const runAndRead = async (
 // What a chain that stopped at an indexing error is told by, on a run that
 // stays up: the log, and the metric to alert on.
 const othersWait = /The other chains have indexed what they can without this one/;
-const nothingMoreIsIndexed = /Nothing more is indexed until then/;
+const nothingMoreIsIndexed = /Nothing more is indexed until it gets past the block/;
 const chainsWithIndexingError = (metrics: string | undefined) =>
   [...(metrics ?? "").matchAll(/^envio_indexing_error\{chainId="(\d+)"\} 1$/gm)].map(
     (match) => match[1],
@@ -668,6 +668,75 @@ describe("Handlers of chains that have all caught up", () => {
       server.close();
     }
   });
+});
+
+describe("A chain that stopped at a block once live", () => {
+  it("goes on within about a minute of when the block fits, beside the others", async () => {
+    const { server, url, setHead } = await startRpc();
+    const port = await freePort();
+    const pgSchema = TestPgSchema.make();
+    const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
+    const directory = mkdtempSync(path.join(tmpdir(), "envio-fits-"));
+    const fits = path.join(directory, "fits");
+    let output = "";
+    const child = start(
+      {
+        ENVIO_PG_SCHEMA: pgSchema,
+        ENVIO_TEST_RPC_URL: url,
+        ENVIO_INDEXER_PORT: `${port}`,
+        ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
+        TEST_GREEDY_BLOCK: "137:10005",
+        TEST_GREEDY_UNTIL_FILE: fits,
+      },
+      ["--config", "config.head.yaml", "-r"],
+    );
+    child.stdout.on("data", (chunk) => (output += chunk));
+    child.stderr.on("data", (chunk) => (output += chunk));
+    const lastBlocks = async () =>
+      (
+        await Sql.queryForTests(
+          sql,
+          `SELECT "chainId"::text AS chain, MAX(id::int)::text AS block
+           FROM "${pgSchema}"."HandledBlock" GROUP BY 1 ORDER BY 1;`,
+        )
+      ).map((row: { chain: string; block: string }) => `${row.chain}: ${row.block}`);
+    const waitForLastBlocks = (expected: string[], timeout: number) =>
+      vi.waitFor(async () => assert.deepEqual(await lastBlocks(), expected, output), {
+        timeout,
+        interval: 200,
+      });
+    const withError = async () =>
+      chainsWithIndexingError(await (await fetch(`http://127.0.0.1:${port}/metrics`)).text());
+    try {
+      await vi.waitFor(() => assert.equal(output.match(/Fully indexed for queries/g)?.length, 2), {
+        timeout: 30_000,
+      });
+      setHead(10_010);
+      await waitForLastBlocks(["1: 10010", "137: 10004"], 30_000);
+      await vi.waitFor(() => assert.match(output, /Indexing error at block 10005/), {
+        timeout: 30_000,
+      });
+      const stopped = await withError();
+      writeFileSync(fits, "");
+      setHead(10_020);
+      await waitForLastBlocks(["1: 10020", "137: 10004"], 10_000);
+      await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
+      assert.deepEqual(
+        {
+          stopped,
+          after: await withError(),
+          saysSo: /The chain is past block 10005/.test(output),
+        },
+        { stopped: ["137"], after: [], saysSo: true },
+        output,
+      );
+    } finally {
+      child.kill("SIGKILL");
+      rmSync(directory, { recursive: true, force: true });
+      await TestPgSchema.drop(sql, pgSchema);
+      server.close();
+    }
+  }, 180_000);
 });
 
 describe("Handlers of a run told how much to use", () => {
