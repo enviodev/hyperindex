@@ -16,9 +16,9 @@ export type LittleHost = Pick<Ride, "scene" | "brakes" | "fast" | "z"> & {
 
 const IN_SIGHT = 45;
 const BEHIND = 26;
-/** Metres ahead from which the wagon goes a little slower, so that a finger gets there. */
-const SLOWS_WITHIN = 11;
-const PACE = 0.35;
+/** Metres ahead between which the wagon goes a little slower, so that a finger gets there while it is in the picture. */
+const SLOWS = { from: 9, to: 4 };
+const PACE = 0.7;
 const LONG_AGO = 1000;
 
 const ball = (radius: number, x: number, y: number, z: number, [wide, high, deep] = [1, 1, 1]) => put(plain(new THREE.SphereGeometry(radius, 20, 14).scale(wide!, high!, deep!), 0.2), x, y, z);
@@ -66,7 +66,7 @@ abstract class LittleThing {
     const ahead = ride.z - group.position.z;
     group.visible = ahead < IN_SIGHT && ahead > -BEHIND;
     grip.enabled = group.visible && this.isReady;
-    if (!ride.fast && ahead > 0 && ahead < SLOWS_WITHIN) ride.brakes.set(this.brake, PACE);
+    if (!ride.fast && ahead > SLOWS.to && ahead < SLOWS.from) ride.brakes.set(this.brake, PACE);
     else ride.brakes.delete(this.brake);
     if (!group.visible) return;
     const before = this.since;
@@ -260,7 +260,7 @@ class ProudFrogs extends LittleThing {
 }
 
 /** One in a ride, in a hall that nobody else needs. The quiet rides have none. */
-const PLACES = { genesis: 14, kitties: 8, merge: 5, head: 15 } as const;
+const PLACES = { genesis: 0, kitties: 0, merge: 0, head: 0 } as const;
 const LOADS: Record<keyof typeof PLACES, (ride: LittleHost) => Promise<LittleThing>> = { genesis: SleepingChick.load, kitties: SmallerBox.load, merge: HamsterWave.load, head: ProudFrogs.load };
 const has = (look: string): look is keyof typeof PLACES => look in PLACES;
 

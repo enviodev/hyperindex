@@ -7,8 +7,8 @@ import { ball } from "./shapes.ts";
 import { sway } from "./sight.ts";
 
 /** Halls. In the first there is still one notebook. */
-export const ONE_NOTEBOOK = 13;
-export const TWO_NOTEBOOKS = 15;
+export const ONE_NOTEBOOK = 5;
+export const TWO_NOTEBOOKS = 6;
 /** Where on the right page the robbery is, and how large. */
 const DRAWN = { x: 0.36, line: 0.75 };
 

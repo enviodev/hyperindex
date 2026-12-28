@@ -12,7 +12,7 @@ export const PACES = { stroll: 0.7, trot: 1.6, run: 3.2 } as const;
 export type Pace = keyof typeof PACES;
 
 /** What a toy does while it stands somewhere. */
-export type Work = "stand" | "argue" | "wave" | "sit" | "reach" | "show"
+export type Work = "stand" | "wave" | "sit" | "reach" | "show"
   /** What happens to it when a train comes by. */
   | "hide" | "tip";
 /** `ahead` is the way the wagon goes, and `back` is towards whoever drives it. */

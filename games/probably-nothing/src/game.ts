@@ -36,7 +36,7 @@ import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
 import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/helpline-has-read-you.ts";
 import { BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, PICTURE_IS_GONE, STILL_LOADING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
 import { nudge } from "./story/nudge.ts";
-import { LAMP_LESSON, LOCKED, LOOK, MORNING, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
+import { LAMP_LESSON, LOCKED, LOOK, MORNING, isAsked, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
@@ -495,7 +495,7 @@ export class Game {
     return [...(completed as PageId[]).filter((id) => PAGES[id]), ...(finished ? ["morning" as const] : [])];
   }
   private isReady(chapter: Chapter): boolean {
-    return !chapter.question || this.services.save.data.answered.includes(chapter.id);
+    return !isAsked(chapter.id) || this.services.save.data.answered.includes(chapter.id);
   }
   /** What the Helpline has to go on. Null once it has been torn up. */
   private get noticed(): Noticed | null {
@@ -534,7 +534,7 @@ export class Game {
 
     voices.prepare("cabin", "collapse", ...(next ? [next.id] : ["morning"]), ...(dark ? ["zero"] : []));
     const cabin = await this.goTo(() =>
-      Cabin.load(this.services, { completed: data.completed, progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next?.question && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, cards: data.cards, tempts, sentFor, isAfterTin, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
+      Cabin.load(this.services, { completed: data.completed, progress, mood: dark ? "dark" : morning || data.finished ? "morning" : "ordinary", isOver: !next && data.finished, kept: new Set(data.keepsakes as ChapterId[]), fresh: this.freshKeepsake, leadsTo: next ?? null, asks: !isToday && next && !this.isReady(next) ? next : null, pages: this.pages, oddOnes: data.oddOnes, cards: data.cards, tempts, sentFor, isAfterTin, hasTodaysBox: isToday || (progress > 0 && !dark && !morning && !isVisitor), hasBlanket: data.completed.includes("dao") && !dark && !morning && !isVisitor, hasPhoneBook: progress > 0 && !dark && !morning && !isVisitor, score: this.marked }, {
         ride: (ride) => to(CHAPTERS.find(({ id }) => id === (ride === "morning" ? "head" : ride))!, ride),
         rideDay: async (day) => {
           const destination = await this.dayTrip(day);
@@ -732,7 +732,7 @@ export class Game {
           await pause(0.5);
           if (this.place !== cabin) return;
           // Whoever has the answer already needn't be asked.
-          if (!next.question || !this.isReady(next)) await say(briefing);
+          if (!this.isReady(next)) await say(briefing);
           if (this.place !== cabin) return;
           this.remember(scene);
           cabin.isTold = true;
@@ -826,7 +826,7 @@ export class Game {
   }
 
   private async ride({ chapter, level, look, fromHall, isVisit = false, trip }: Destination): Promise<Next> {
-    const { save, talk, together } = this.services;
+    const { save, talk, together, backend } = this.services;
     let source: LevelData;
     try {
       source = await this.whileLoading(level);
@@ -871,7 +871,11 @@ export class Game {
       }
       return HOME;
     }
-    return look === "morning" && data.finished && !isVisit ? { go: "down", card: "stayed-up", back: { to: "room", beside: null } } : HOME;
+    if (look === "morning" && data.finished && !isVisit) return { go: "down", card: "stayed-up", back: { to: "room", beside: null } };
+    const { next } = this;
+    // Straight on, unless something happens in the room first.
+    if (!isVisit && look === chapter.id && chapter.id !== "dyor" && next && STORY[next.id].debrief.length === 0) return { go: "ride", destination: { chapter: next, level: backend.level(next.id), look: next.id } };
+    return HOME;
   }
 
   private async morning(cabin: Cabin, { act, say, pause }: { act: Act; say: (lines: Line[]) => Promise<void>; pause: (seconds: number) => Promise<void> }): Promise<void> {

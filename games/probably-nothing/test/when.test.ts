@@ -1,6 +1,7 @@
 // Which year every hall shows, and which of them show a day that is only drawn.
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import { MORNING_HALLS } from "../shared/chapters.ts";
 import type { LevelData } from "../shared/types.ts";
 import { OTHER_DAYS, drawOtherDays } from "../src/ride/when.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
@@ -13,7 +14,7 @@ import { YearCounter } from "../src/ride/year-counter.ts";
 
 const levelOf = (ride: RideId): LevelData => {
   const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
-  if (ride === "morning") level.blocks = level.blocks.slice(-20);
+  if (ride === "morning") level.blocks = level.blocks.slice(-MORNING_HALLS);
   drawOtherDays(level, ride);
   return level;
 };
@@ -22,19 +23,19 @@ const LEVELS = RIDES.map((ride) => [ride, levelOf(ride)] as const);
 test("every ride shows its years, and says where one ends", () => {
   const years = LEVELS.map(([ride, { blocks }]) => [ride, blocks.flatMap((block, hall) => (hall === 0 || yearOf(block) !== yearOf(blocks[hall - 1]!) ? [`${hall}: ${yearOf(block)}`] : [])).join(", ")]);
   expect(Object.fromEntries(years)).toEqual({
-    genesis: "0: 2010, 4: 2011, 6: 2015",
+    genesis: "0: 2010, 2: 2011, 3: 2015",
     dao: "0: 2016",
-    kitties: "0: 2017, 19: 2018",
+    kitties: "0: 2017, 7: 2018",
     defi: "0: 2020",
-    jpegs: "0: 2021, 7: 2022",
+    jpegs: "0: 2021, 3: 2022",
     peg: "0: 2022",
     merge: "0: 2022",
-    halt: "0: 2014, 2: 2022, 15: 2025",
+    halt: "0: 2014, 2: 2022, 7: 2025",
     weekend: "0: 2023",
     letters: "0: 2023",
     head: "0: 2026",
     locks: "0: 2026",
-    morning: "0: 2019, 9: 2026",
+    morning: "0: 2019, 7: 2026",
   });
 });
 
@@ -49,7 +50,7 @@ test("the entrance that one rolls towards says the same year as the screen, or n
     const screen = [...String(yearOf(blocks[i]!))].map(glyphIndex);
     return sign.join() === screen.join() ? [] : [`${ride} ${i}: ${sign.length === 0 ? "none" : "another"}`];
   }));
-  expect(signs).toEqual(["genesis 3: none", "genesis 5: none", "kitties 18: none", "jpegs 6: none", "halt 1: none", "halt 14: none", "morning 8: none"]);
+  expect(signs).toEqual(["genesis 1: none", "genesis 2: none", "kitties 6: none", "jpegs 2: none", "halt 1: none", "halt 6: none", "morning 6: none"]);
 });
 
 test("time never goes backwards within a ride", () => {

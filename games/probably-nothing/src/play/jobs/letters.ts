@@ -11,7 +11,7 @@ class Letters extends TrayJob<BeadMaze> {
   ];
 
   constructor() {
-    super({ id: "letters-bead", page: "letters", hall: 7, trayWords: "no peeking" });
+    super({ id: "letters-bead", page: "letters", hall: 5, trayWords: "no peeking" });
   }
   protected build({ services: { audio, gfx } }: Ride): Promise<BeadMaze> {
     return BeadMaze.load(audio, gfx.reducedMotion);

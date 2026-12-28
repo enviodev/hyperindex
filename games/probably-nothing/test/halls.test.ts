@@ -4,6 +4,7 @@ import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { bayZ, HallPlan, type HallSite, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
 import { STYLES, type StyleId } from "../src/world/looks.ts";
+import { decalCell } from "../src/world/prints.ts";
 import { RULER_THICK, SHELF_DEEP, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
 
 const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
@@ -85,4 +86,11 @@ test("no word on a tag is inside of its shelf, or under the bulb beside it", () 
     return deepest < front && y - TAG.bulb > TAG.height / 2 - 0.02 ? [] : [{ side, lean, deepest, y }];
   }));
   expect(wrong).toEqual([]);
+});
+
+test("nothing that is written on a wall, a shelf or an arch is there twice in the whole game", () => {
+  const cells = styles.flatMap((style) => Array.from({ length: 11 }, (_, index) => build(style, index).placed.filter(({ part }) => part.toLowerCase().endsWith("sticker")).map(({ extra }) => extra.join()))).flat();
+  const wordless = new Set((["paper", "ruled", "tape", "crack", "scuff", "crumbs", "ring", "paws", "star", "plaster", "bluePlaster"] as const).map((decal) => decalCell(decal).join()));
+  const written = cells.filter((cell) => !wordless.has(cell));
+  expect({ twice: written.filter((cell, i) => written.indexOf(cell) !== i), areMany: written.length > 70 }).toEqual({ twice: [], areMany: true });
 });

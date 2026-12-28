@@ -47,7 +47,7 @@ export interface Job {
   slip: SlipWords;
   /** No bell, no ticks and no chord, for what isn't a game. */
   isQuiet?: true;
-  /** What it has shown, held up while everybody claps. Only then is it said what it meant. */
+  /** What it has shown, held up while everybody claps, and it is said what it meant. */
   evidence?: EvidenceWords;
   /** Whoever watches on the tray claps. */
   applaud?(): void;
@@ -197,6 +197,7 @@ export class Quests {
         this.praisedFor = 0;
         this.stage.slip?.award(words, this.byHand.has(job.id));
         job.applaud?.();
+        this.sayEnding(job);
       },
       isDone: () => this.praisedFor >= PRAISE.seconds,
       act: () => ({ do: "wait" }),
@@ -230,7 +231,11 @@ export class Quests {
     hands.breathing = [];
     slip?.takeOff(isDone && !job.isQuiet && !job.evidence);
     this.onFinished?.(job, this.byHand.has(job.id));
-    if (says && job.ending) void this.stage.talk.say([job.ending]);
+    // With evidence it has been said while that was held up.
+    if (says && !job.evidence) this.sayEnding(job);
+  }
+  private sayEnding({ ending }: Job): void {
+    if (ending) void this.stage.talk.say([ending]);
   }
 
   /** What somebody has to be told the first time, and never again. Only while it is quiet: it is no use to anybody once it has been done. */

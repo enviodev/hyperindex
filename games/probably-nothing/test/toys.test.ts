@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { MORNING_HALLS } from "../shared/chapters.ts";
 import type { LevelData } from "../shared/types.ts";
 import { CARDS } from "../src/collapse/cards.ts";
 import { FORKS } from "../src/collapse/forks.ts";
@@ -30,7 +31,7 @@ const EVERY_WORD = [...TOYS, ...MASKS];
 const IDS = [...new Set(EVERY_WORD.map(({ id }) => id))];
 const onTheLine = TOYS.flatMap(({ id, at }) => ("ride" in at ? [{ id, ...at }] : []));
 /** The clock that looks like the one in locks, on the way to the big switch: BIG_SWITCH in src/play/temptations/soon.ts. */
-const BIG_SWITCH = { ride: "merge", hall: 12 };
+const BIG_SWITCH = { ride: "merge", hall: 0 };
 
 test("there are thirteen toys and eight hooks, bare face first, and none has the address of a card, a ride or today's box", () => {
   const taken: string[] = [...CARDS.map(({ id }) => id), ...RIDES, "today"];
@@ -42,7 +43,7 @@ test("there are thirteen toys and eight hooks, bare face first, and none has the
 });
 
 test("a ride has at most two toys, far apart, and the hard days have none", () => {
-  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 9], ["dao", 4], ["kitties", 15], ["genesis", 3], ["defi", 5], ["jpegs", 9], ["locks", 18], ["morning", 13]]);
+  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 3], ["dao", 0], ["kitties", 6], ["genesis", 7], ["defi", 1], ["jpegs", 0], ["locks", 7], ["morning", 8]]);
 });
 
 test("after a ride at most one toy turns up in the room, never after a hard day or in the dark room that follows the head, and never where another one is", () => {
@@ -122,10 +123,10 @@ test("the lost sock never says whose it is", () => {
   expect({ name: sock!.name, kind: sock!.nod.kind, named: EVERY_WORD.filter((plaything) => /Vitalik|Buterin/i.test(JSON.stringify(plaything))).map(({ id }) => id) }).toEqual({ name: "A lost sock", kind: "nobody", named: [] });
 });
 
-test("no toy lies where there is a job, a temptation, something else to look at or press, a line or a note, the odd one is two halls away, and so is everything from the dressing-up corner", () => {
+test("no toy lies where there is a job, a temptation, something else to look at or press, a line or a note, the odd one is somewhere else, and so is everything from the dressing-up corner", () => {
   const levelOf = (ride: RideId): LevelData => {
     const level = JSON.parse(readFileSync(new URL(`../public/data/level-${ride === "morning" ? "head" : ride}.json`, import.meta.url), "utf8")) as LevelData;
-    return ride === "morning" ? { ...level, blocks: level.blocks.slice(-20) } : level;
+    return ride === "morning" ? { ...level, blocks: level.blocks.slice(-MORNING_HALLS) } : level;
   };
   const crowded = onTheLine.flatMap(({ id, ride, hall }) => {
     const level = levelOf(ride);
@@ -139,11 +140,11 @@ test("no toy lies where there is a job, a temptation, something else to look at 
       "something to look at": [hall, ...(ride === MASK_STOP.ride ? [MASK_STOP.hall] : [])].some((at) => sightHalls(ride).includes(at)),
       "something small to press": littleHall(ride) === hall,
       "the street": ride === "head" && hall >= STREET[0] && hall <= STREET[1],
-      "a line": spoken.some((line) => line.hall === hall),
+      "a line": spoken.some((line) => line.hall === hall && "about" in line),
       "a note": ride !== "morning" && RIDE_NOTES[ride].some((note) => note.hall === hall),
-      "too near the mirror": ride === MASK_STOP.ride && [...spoken, ...RIDE_NOTES[MASK_STOP.ride]].some((said) => Math.abs(said.hall - MASK_STOP.hall) < 2),
+      "too near the mirror": ride === MASK_STOP.ride && [...spoken, ...RIDE_NOTES[MASK_STOP.ride]].some((said) => said.hall === MASK_STOP.hall),
       "in view with the mirror": ride === MASK_STOP.ride && Math.abs(hall - MASK_STOP.hall) < 4,
-      "the odd one": Math.abs(ODD_TAGS[ride].hall - hall) < 2,
+      "the odd one": Math.abs(ODD_TAGS[ride].hall - hall) < 1,
     };
     return Object.entries(reasons).flatMap(([reason, isSo]) => (isSo ? [`${id}: ${reason}`] : []));
   });

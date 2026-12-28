@@ -6,7 +6,7 @@ import { TrayJob } from "./tray-job.ts";
 
 const ID = "merge-engine";
 /** The last block that was made by guessing. */
-const HALL = 13;
+const HALL = 5;
 
 /** The battery has clicked on, and everybody watches what comes of it. The hall's own machines stop with the hamsters. */
 export const isBatteryOn = ({ current }: Pick<Quests, "current">): boolean => current?.job.id === ID && current.step.id === "see";

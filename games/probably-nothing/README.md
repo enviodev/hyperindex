@@ -1,6 +1,6 @@
 # Probably Nothing
 
-Everybody says blockchain is probably nothing, so GM-9 and you ride back through its history on a toy train to see for yourselves, while a too friendly Helpline on the telephone keeps after your twelve secret words. The train runs through halls of blocks, blankets and cardboard, in a forest. The screen on the wagon runs back to the year you are in. Beside the line, small wooden people act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. Between rides you sit in a den under a bed and answer questions about it all by building real [Envio](https://envio.dev) indexers on a toy television. They run while you ride.
+Everybody says blockchain is probably nothing, so GM-9 and you ride back through its history on a toy train to see for yourselves, while a too friendly Helpline on the telephone keeps after your twelve secret words. The train runs through halls of blocks, blankets and cardboard, in a forest. The screen on the wagon runs back to the year you are in. Beside the line, rubber ducks act out what happened in that year, drawn from reports and marked with their own day. In between, every hall is a real Ethereum block. You read what people left there by holding a torch on it, and in each ride you do one small job with your own hands that shows how something works: a fee, a vote, a price, a promise. One ride runs into the next. Now and then you sit in a den under a bed, and twice you answer a question about it all by building a real [Envio](https://envio.dev) indexer on a wooden machine. From START to the good ending it takes about twenty minutes.
 
 Twelve rides, from August 2015 to the newest block there was, and one more in the morning. It starts as a joke, gets serious, then a little frightening, and ends well.
 
@@ -21,7 +21,7 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | Press on a thing | One click or tap is enough for a handle, a button and most toys. Dragging works too. What moves the story on has a light round it |
 | Rest on something to read | The view comes closer by itself, and goes back when you look away |
 | Click or tap it | It stays close until the next click |
-| Look ahead | The wagon rolls on. At something worth seeing it stops by itself, and goes on a little after all has been said |
+| Look ahead | The wagon rolls on, softly at first. It stops by itself for a job, for the mirror and at the end of the line |
 | Look at a thing | It rolls up to that and stands, for as long as you look. It also stands while the mouse is on the wagon |
 | Hold a finger on something | The torch goes there, the view comes closer, and the wagon stands. Both go along with the finger. Let go, and all of it goes back |
 | Look round | All the way, with the mouse at the edge of the picture, or a finger that slides. The torch comes after, a little late. The wagon rolls back while you look back |
@@ -146,7 +146,7 @@ Every ride has one job, at a toy for a two-year-old. It is understood from its s
 | locks | Latch board | With nobody in charge, you ask everybody |
 | morning | The square hole, once more | The next box is empty until somebody does something |
 
-- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the duck do it. The wagon waits until it is done.
+- `src/play/quest.ts` runs them: where the wagon stops, what comes next, help for whoever is stuck, and going on without it. Whoever touches nothing sees the yellow duck do it, who sits on the television of the wagon from the first metre. The wagon waits until it is done.
 - A job is a file in `src/play/jobs`, and nearly all of them are one machine on a tray (`tray-job.ts`). The machines are in `src/play/machines`. Each has `open`, `next`, `finish` and mostly `applaud`, and draws nothing that isn't in the project's own shapes. Only people and animals have faces.
 - Wrong goes are part of it. The round block really is tried in the square hole, and the peg people watch (`jury.ts`). Nothing that somebody does ends it or takes anything away.
 - Every word is in `src/story/job-lines.ts`. `why` is said first: who wants what, and why, in at most 18 words. Then `what` is on the slip, in at most 12. What it meant about the real event is `so` in `src/story/pages.ts`, and `found` is the same in six words: it is held up with applause and stands on the shelf in the room, under WAS IT NOTHING? peg, halt and weekend have no `evidence` number and `isQuiet`, so nobody claps: people lost money there.
@@ -159,10 +159,16 @@ GM-9 stands to the right of the television and says what there is to say. `src/w
 `src/ride/told-when-seen.ts` is the one place that decides whether he speaks on the way:
 
 - An entry without `about` says where one is as a hall begins.
-- `about: "scene"`, or a place in the hall, belongs to a stop of the wagon (`src/ride/stops.ts` makes one for each, `seenFrom` of a scene says from how far, `src/ride/driving.ts` goes from one to the next, and `src/ride/steering.ts` tells from where somebody looks whether it should). It is said once the wagon stands there, and again to somebody who goes away and comes back.
+- `about: "scene"`, or a place in the hall, belongs to a stop of the wagon (`src/ride/stops.ts` makes one for each, `seenFrom` of a scene says from how far, `src/ride/driving.ts` goes from one to the next, and `src/ride/steering.ts` tells from where somebody looks whether it should). For somebody who only looks ahead, the wagon rolls past without stopping, and it is said on the way. Whoever looks at it has the wagon stand before it.
 - An entry about a kind of thing, and everything in `ANYWHERE` in `src/ride/ride.ts`, is a remark: only said to somebody who looks straight at that thing for half a second (`src/ride/looked-at.ts`), not when they rush by, six quiet seconds after the last remark and one after anything else. The wagon then goes so slowly that the thing is still ahead at the last word (`tellsOf` in `src/ride/driving.ts`).
 - A remark comes once in a ride, and not again for ten minutes of riding. Nothing waits in a queue. Two entries about the same thing take turns.
 - `"lamp"` is for what the wagon waits for. `test/talk.test.ts` lists every other file that may make somebody speak.
+
+## Jokes and notes
+
+- `HIDDEN_GEMS` in `src/story/hidden-gems.ts` are the tags on the shelves, about two in a hall. `src/ride/gems.ts` hangs them up.
+- What is written on walls, shelves, boxes and arches is in `src/world/prints.ts`. `only` in `src/world/hall-plan.ts` gives each hall its own.
+- Nothing is there twice in the whole game: `test/odd-one.test.ts` and `test/halls.test.ts` look.
 
 ## The odd one out
 
@@ -197,7 +203,7 @@ That somebody is the giant in `src/collapse/smash/the-giant.ts`: one body of 45 
 
 ## Forgotten toys and masks
 
-Toys lie about, one a ride at most and a few in the room. Each is a nod to something real. Nobody speaks about them, nothing counts them, and the game is whole without them. One press takes one: the wagon stops, it can be turned round, has something on its other side and a card, and is kept or put back. Kept ones look out of the toy chest in the room.
+Toys lie about, one a ride at most and a few in the room. Each is a nod to something real. Nobody speaks about them, nothing counts them, and the game is whole without them. One press takes one: the wagon stops, it can be turned round, has something on its other side and a card, and is kept. They look out of the toy chest in the room.
 
 - `src/toys/toys.ts` and `masks.ts` have every word, and `isOn: false` takes one out of everything. `where.ts` says where each is. The first screen reads that file to know where a link leads, so no words go into it.
 - `src/ride/lying-toys.ts` puts the toy into its hall, `src/cabin/forgotten-toys.ts` those of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
@@ -237,7 +243,7 @@ The page opens on a toy computer that is off. Its power button, any other place 
 
 - Only GM-9 and the Helpline tell it, in `src/story/script.ts`. A line says first what is seen and what really happened, and has one light joke at most. Whatever needs to be known beforehand to be funny goes on a sign or a tag in the halls, never into somebody's mouth.
 - The first minute: GM-9 says why you are here, the telephone rings, the Helpline asks for the words and is told no, and the door opens. `src/story/first-call.ts` waits for each of these.
-- After every ride GM-9 says what it was, sometimes the telephone rings, and then comes the question on the wooden machine. `briefing` in the script says why it is asked, and `wrong` what was counted by mistake.
+- Most rides run straight into the next one. The room comes before the rides with a `briefing` in the script, and before the last one: GM-9 says what the ride was, sometimes the telephone rings, and then comes the question on the wooden machine. `briefing` says why it is asked, and `wrong` what was counted by mistake.
 - After the head ride the room is dark (`src/story/dark-story.ts`): one thing to do at a time, each said once and lit. It ends with hanging up on the Helpline.
 - The last ride warns everybody, and then it is morning. GM-9 asks "So, was it nothing?", and the giant comes.
 - One small thread runs beside it: Ines sends her mother envelopes, one a ride, and hears in the morning that all of them came.
@@ -268,12 +274,13 @@ Whatever can be done between two rides is a thing to touch:
 `pnpm test:whole [part of a file's name]` builds the game, plays it in a browser with a mouse and with a finger, and measures what a player gets to see. It takes minutes, so `pnpm test` leaves it out. What it found is in `.cache/whole/report.md`, in plain words with a picture and a log for each, and in `report.json`.
 
 - A check is a file `test/whole/<name>.check.ts` that calls `check(title, async (game) => ...)`. `game` is `test/whole/driver.ts`: `press`, `drag` and `pressButton` do what a hand does, `until` waits for something in `state()`, `picture` keeps one for `measure` and `difference`, and `found` writes down a fault and goes on. Whoever presses on the middle of something and misses it tries again, as a player does, and that is a fault too, unless it stands beside the line and the wagon rolls. `first-fall.check.ts` is one to copy.
+- `pnpm test:whole story-whole-game` plays from START to the good ending in one go, and fails if that takes more than twenty minutes of the game. Its log says how long each ride and each room took.
 - `pnpm test:whole story-quick` is the one to run after every change: every link's page and first screen, the settings, the machine for other pages and one short visit with a quest. The other `story-*` files are the whole story, and take hours without a graphics card: every ride from the room to its end and back (`story-rides`), every quest wrong and right (`story-quests`), every ending (`story-endings`), a new player's way (`story-room`), links, and what there is to do on the way. `-t "the ride defi"` or `-t "by touch"` picks some of them.
 - `Player` in `test/whole/story.ts` does only what is lit or can be read, and finds it wrong if a place stands still for ten seconds with nothing lit and nobody speaking, if two voices speak at once, or if the card with what is being said is covered, cut off or too small. While the wagon rolls such a silence is only written into the log.
 - Always wrong, without asking for it: an error or a warning in the console, a file that isn't there, a request to anybody else, an empty picture, a page that hangs in a loop, something lit that the pointer can't get hold of.
 - Never wait for real time. The page has the clock of `test/whole/clock.ts`: nothing moves between two `step`s, what comes by chance is the same each time, and a step ends once every file it asked for is there.
 - What is in the scene comes from `test/whole/probe.ts`, which is only in a build made with `--mode whole`. `published.check.ts` looks that it isn't in the other one. It only tells: whatever a check does, it does with the pointer or the keys.
-- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats, stands in the way or is a hole with nothing behind it (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), which scene is behind the wagon where that stops for it (`looks-stops`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), whether sunlight falls into enough of what one sees (`looks-sunbeams`), what flashes or flickers (`looks-flashes`, and `looks-flashes-in-endings` for all ten endings up to their cards), what ten rides and ten falls leave behind, by name (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
+- `looks-*` go through every hall of every ride and measure what somebody would otherwise look for: what floats, stands in the way or is a hole with nothing behind it (`looks-built`), what can't be read (`looks-words`), what a finger can't hit (`looks-buttons`), which scene is behind the wagon where that stands for whoever looks at it (`looks-stops`), what is burnt out, murky or jagged and what a picture costs (`looks-pictures`), whether sunlight falls into enough of what one sees (`looks-sunbeams`), what flashes or flickers (`looks-flashes`, and `looks-flashes-in-endings` for all ten endings up to their cards), what ten rides and ten falls leave behind, by name (`looks-ten-rides`) and what has to come over the line (`looks-loading`). Every limit is in `look-limits.ts`, with where it comes from. So is what is odd on purpose. `WHOLE_RIDES=defi,peg` looks at those rides only, and `WHOLE_HALLS=all` takes a picture of every hall and not of every fourth.
 - `story-saves` opens the game with everything a browser may have kept that is no good any more: half a save, one of a newer game, a card that never was.
 - `story-fingers` presses beside the middle of things on a phone that draws eight pictures a second. The view turns after a finger, and at sixty pictures a second nobody notices if the game looks too late what is under it.
 - An error is told with the line of the source that it came from. When a check misses something that was wrong, put the fault back into a copy, watch the check miss it, and make the check stronger before the fault is mended.

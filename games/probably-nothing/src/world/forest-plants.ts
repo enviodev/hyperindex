@@ -42,6 +42,9 @@ const [a, b, c, side, up] = [new THREE.Vector3(), new THREE.Vector3(), new THREE
 const UP = new THREE.Vector3(0, 1, 0);
 const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
+/** Metres from the wall that a root goes flat at, however wide its foot is: on the other side of it is the room. */
+const CLEAR_OF_WALL = 0.03;
+
 /** Grows things around one hole. All of them are given where they are around it, and end up in line space. */
 export class Grower {
   readonly planted = nothing();
@@ -94,7 +97,7 @@ export class Grower {
       const bark = 1 + 0.07 * Math.sin(angle * 3 + wave) + 0.04 * Math.sin(angle * 5 - wave + level * 1.4);
       const thick = radius * (bark * (1 - 0.055 * Math.max(0, level)) + flare * (level < 0 ? 1.25 : 1));
       const [awayX, awayZ] = [lean[0] * level + bend * Math.sin(level * 0.9), lean[1] * level];
-      const spot = v3(along + awayX + Math.cos(angle + turn) * thick, ground + level, out + awayZ - Math.sin(angle + turn) * thick);
+      const spot = v3(along + awayX + Math.cos(angle + turn) * thick, ground + level, Math.max(CLEAR_OF_WALL, out + awayZ - Math.sin(angle + turn) * thick));
       const [u, v] = inCell(SOLIDS.bark, 0.006 + 0.988 * (column / SIDES), 1 - level / (Math.PI * 2 * radius));
       return { spot, uv: [u, v], traits: { open: lerp(0.3, 1, smoothstep(-0.05, 0.7, level)), tint: moss * smoothstep(1.7, 0, level) } };
     });

@@ -44,9 +44,9 @@ test("what is said and printed is short and plain", () => {
 test("a link to a ride goes straight there, unless that would give the story away", () => {
   const visits = ["?ride=kitties", "?ride=kitties&hall=0", "?ride=genesis&hall=99", "?ride=locks", "?ride=morning", "?ride=dyor", "?ride=constructor", ""];
   expect([visits.map((search) => visitFrom(search, [])), visitFrom("?ride=locks", ["locks"]), visitFrom("?ride=morning&hall=99", [...RIDES])]).toEqual([
-    [{ ride: "kitties", hall: 8 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 14 }, null, null, null, null, null],
-    { ride: "locks", hall: 9 },
-    { ride: "morning", hall: 10 },
+    [{ ride: "kitties", hall: 0 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 3 }, null, null, null, null, null],
+    { ride: "locks", hall: 0 },
+    { ride: "morning", hall: 5 },
   ]);
 });
 
@@ -64,15 +64,15 @@ test("a link to a card starts shortly before the thing on it, unless that is in 
 
 test("a link to a toy or a mask starts two halls before it, unless that is in the room or gives the story away", () => {
   const places = [...Object.entries(WHERE), ...MASK_IDS.filter((id) => !(id in WHERE)).map((id) => [id, MASK_STOP] as const)];
-  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/probably-nothing/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: at.hall - 2 } : null]));
+  expect(places.map(([id]) => [id, visitFrom("", [], cardFrom(`/probably-nothing/${id}`))])).toEqual(places.map(([id, at]) => [id, "ride" in at && !["head", "locks", "morning"].includes(at.ride) ? { ride: at.ride, hall: Math.max(0, at.hall - 2) } : null]));
 });
 
 test("a link to a card leads to it with a page of its own or without one, and says nothing about whoever sent it", () => {
   const page = "https://envio.dev/probably-nothing/";
   const links = [{ page, address: page }, { page }].map((where) => new Together({ ridden: null, ...where }).cardLink("cats"));
   expect(links.map((link) => [link, new Together({ ridden: null, page: link }).firstVisit([], "")])).toEqual([
-    ["https://envio.dev/probably-nothing/cats", { ride: "kitties", hall: 10 }],
-    ["https://envio.dev/probably-nothing/#card=cats", { ride: "kitties", hall: 10 }],
+    ["https://envio.dev/probably-nothing/cats", { ride: "kitties", hall: 1 }],
+    ["https://envio.dev/probably-nothing/#card=cats", { ride: "kitties", hall: 1 }],
   ]);
 });
 

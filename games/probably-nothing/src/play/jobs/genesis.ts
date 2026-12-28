@@ -13,7 +13,7 @@ class IntelligenceTest extends TrayJob<ShapeSorter> {
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
   ];
   constructor() {
-    super({ id: "genesis-blocks", page: "genesis", hall: 9, trayWords: "do not lick the blocks" });
+    super({ id: "genesis-blocks", page: "genesis", hall: 5, trayWords: "do not lick the blocks" });
   }
   protected build({ services: { audio, gfx } }: Ride): Promise<ShapeSorter> {
     return ShapeSorter.load(audio, gfx.reducedMotion);

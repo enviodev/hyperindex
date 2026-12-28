@@ -6,9 +6,6 @@ import type { PlaythingId } from "../toys/masks.ts";
 import { type Lies, MASK_IDS, MASK_STOP, WARE_IDS, WHERE } from "../toys/where.ts";
 import { RIDES, type RideId } from "./rides.ts";
 
-/** Halls before the job of a ride, for somebody who came for one ride: about a quarter of a minute, enough to learn the lamp. */
-const STARTS_AT: Record<RideId, number> = { genesis: 2, dao: 3, kitties: 8, defi: 4, jpegs: 18, peg: 7, merge: 7, halt: 0, weekend: 10, letters: 3, head: 10, locks: 9, morning: 0 };
-
 export interface Visit {
   ride: RideId;
   hall: number;
@@ -63,5 +60,5 @@ export function visitFrom(search: string, completed: readonly string[], page: Pa
   const ride = query.get("ride");
   if (!isRide(ride) || spoils(ride, completed)) return null;
   const hall = query.get("hall");
-  return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), (ride === "morning" ? MORNING_HALLS : chapterById(ride)!.boxes.length) - HALLS_LEFT) : STARTS_AT[ride] };
+  return { ride, hall: hall !== null && /^\d{1,2}$/.test(hall) ? Math.min(Number(hall), (ride === "morning" ? MORNING_HALLS : chapterById(ride)!.boxes.length) - HALLS_LEFT) : 0 };
 }

@@ -55,7 +55,7 @@ test("each has a hall that nobody else wants", () => {
     ...jobsFor(look).flatMap((make) => (hall >= make().claims[0] && hall <= make().claims[1] ? ["job"] : [])),
     ...Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look && fork.hall === hall ? ["fork"] : [])),
     ...TOYS.flatMap(({ at }) => ("ride" in at && at.ride === look && at.hall === hall ? ["toy"] : [])),
-    ...STORY[look].ride.flatMap((said) => (said.hall === hall ? ["line"] : [])),
+    ...STORY[look].ride.flatMap((said) => (said.hall === hall && said.about ? ["line"] : [])),
     ...(roomHalls(look).includes(hall) ? ["room"] : []),
     ...(look === "head" && hall >= STREET[0] && hall <= STREET[1] ? ["the street"] : []),
     ...RIDES[look].keptBays(hall).map(() => "sign"),

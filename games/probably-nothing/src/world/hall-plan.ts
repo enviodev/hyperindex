@@ -143,6 +143,8 @@ export const FLOOR_FROM = { usually: 1.06, claimed: 1.72, walked: 2.15 };
 export const floorFrom = ({ walked, claimed }: Pick<HallSite, "walked" | "claimed">): number => (walked ? FLOOR_FROM.walked : claimed ? FLOOR_FROM.claimed : FLOOR_FROM.usually);
 /** As high as a door has to be for a train of this size. */
 const DOOR = { y: 1.3, width: 1.95, height: 2.6 };
+/** How many halls it has. */
+const SHORTEST_RIDE = 8;
 const LEAST_WEAR = 0.12;
 const isSame = (a: Bay, b: Bay) => a.bay === b.bay && a.side === b.side;
 export const isAmong = (bays: readonly Bay[], bay: Bay) => bays.some((other) => isSame(other, bay));
@@ -223,6 +225,11 @@ export class HallPlan {
     this.stick(decal, x, y, into, height, { tilt: -Math.PI / 2, turn });
   }
 
+  /** The one of a ride's `all` that is in this hall, if it has one: they are spread over the first eight, and none is there twice. */
+  only<T>(all: readonly T[]): T | undefined {
+    const every = Math.max(1, Math.floor(SHORTEST_RIDE / all.length));
+    return this.site.index % every === 0 ? all[this.site.index / every] : undefined;
+  }
   /** An empty bay that nobody else will get. */
   takeBay(from = 0, side?: -1 | 1): Bay | undefined {
     const isFree = ({ bay }: Bay) => bay >= from;

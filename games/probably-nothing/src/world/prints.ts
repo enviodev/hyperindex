@@ -173,6 +173,66 @@ const DRAWINGS = {
     c.circle(RED, 512, 90, 22);
     c.circle(YELLOW, 512, 640, 80);
   },
+  /** Up, up, up. */
+  chart(c: Crayon) {
+    c.line(INK, [[140, 130], [140, 790], [900, 790]], 16);
+    c.line(GREEN, [[160, 740], [300, 610], [380, 660], [520, 430], [600, 480], [760, 190]], 24);
+    c.line(RED, [[760, 190], [800, 150], [812, 760]], 24);
+    c.words("IT WAS GOING UP", 512, 930, 112, INK);
+  },
+  piggy(c: Crayon) {
+    c.fill("#f5b0b8", 280, 400, 420, 270);
+    c.circle("#e0788a", 490, 530, 250, 20);
+    c.circle("#e0788a", 730, 540, 62, 18);
+    for (const x of [712, 748]) c.circle(INK, x, 540, 6, 12);
+    c.circle(INK, 640, 460, 10, 14);
+    for (const x of [350, 440, 560, 640]) c.line("#e0788a", [[x, 740], [x, 830]], 30);
+    c.line(INK, [[430, 300], [550, 296]], 18);
+    c.circle(YELLOW, 490, 180, 62);
+    c.words("NEEDS A PASSWORD", 512, 950, 104, BLUE);
+  },
+  snowman(c: Crayon) {
+    c.circle("#7fb1e0", 512, 610, 190, 20);
+    c.circle("#7fb1e0", 512, 330, 125, 20);
+    for (const x of [470, 554]) c.circle(INK, x, 300, 8, 14);
+    c.line("#ef8b2c", [[512, 340], [620, 362], [512, 372]], 16);
+    c.fill("#8a5a34", 440, 520, 150, 100);
+    c.words("COLD WALLET", 512, 930, 128, BLUE);
+  },
+  umbrella(c: Crayon) {
+    c.fill("#d9574a", 250, 330, 520, 110);
+    c.line(RED, [[190, 450], [270, 290], [512, 190], [750, 290], [830, 450], [190, 450]], 20);
+    c.line(INK, [[512, 190], [512, 720], [570, 770], [620, 710]], 18);
+    c.circle(YELLOW, 850, 140, 62, 20);
+    c.words("GOOD WEATHER ONLY", 512, 900, 100, PURPLE);
+  },
+  bubble(c: Crayon) {
+    c.circle("#7fb1e0", 512, 400, 290, 18);
+    c.line("#cfe3f5", [[350, 290], [400, 220], [470, 180]], 26);
+    c.line(INK, [[690, 700], [640, 610]], 14);
+    c.words("NOT A BUBBLE", 512, 900, 122, RED);
+  },
+  bridge(c: Crayon) {
+    c.line("#7a4b2a", [[60, 480], [280, 480], [280, 760]], 26);
+    c.line("#7a4b2a", [[960, 480], [740, 480], [740, 760]], 26);
+    c.line("#7a4b2a", [[330, 480], [430, 500]], 26);
+    c.line(BLUE, [[60, 800], [200, 770], [340, 800], [480, 770], [620, 800], [760, 770], [960, 800]], 18);
+    c.words("NEARLY A BRIDGE", 512, 930, 112, INK);
+  },
+  ghost(c: Crayon) {
+    c.fill("#f2ecff", 340, 260, 340, 420);
+    c.line(PURPLE, [[300, 760], [300, 380], [400, 210], [620, 210], [720, 380], [720, 760], [650, 690], [580, 760], [512, 690], [440, 760], [370, 690], [300, 760]], 20);
+    for (const x of [430, 590]) c.circle(INK, x, 400, 26, 22);
+    c.words("PRIVATE PERSON", 512, 930, 116, PURPLE);
+  },
+  cake(c: Crayon) {
+    c.fill("#f5d9a8", 260, 480, 500, 230);
+    c.line("#c98a5a", [[250, 480], [770, 480], [770, 720], [250, 720], [250, 480]], 20);
+    c.line("#e0788a", [[250, 500], [330, 560], [420, 500], [512, 560], [600, 500], [690, 560], [770, 500]], 22);
+    c.line(BLUE, [[512, 470], [512, 340]], 22);
+    c.line("#ef8b2c", [[512, 320], [540, 270], [512, 210], [484, 270], [512, 320]], 14);
+    c.words("CUT IN 1,000,000", 512, 900, 112, RED);
+  },
   /** The front of a bank, for a cardboard box to pretend with. */
   front(c: Crayon) {
     c.line(INK, [[40, 330], [512, 60], [984, 330], [40, 330]], 20);
@@ -190,6 +250,58 @@ const DRAWINGS = {
 export type Drawing = keyof typeof DRAWINGS;
 
 
+/** Hung on the edge of a shelf: what it says, what it says in small, and on which paper. */
+const PRICES = {
+  freeForNow: ["0 DOLLARS", "(for now)", "#f2d23c"],
+  newMoney: ["NEW MONEY", "slightly used", "#8fd6b0"],
+  notPrinted: ["NOT PRINTED", "typed, one by one", "#f5a878"],
+  everybodys: ["EVERYBODY'S", "please dust it", "#8fd6b0"],
+  tieBreak: ["VOTE HERE", "(it's over)", "#f2d23c"],
+  splitInTwo: ["SPLITS IN 2", "both are the real one", "#f5a878"],
+  lastOne: ["LAST ONE", "of fifty thousand", "#f2d23c"],
+  purrs: ["CAN PURR", "sound sold apart", "#f5a878"],
+  cute: ["TOO CUTE", "to do the sums", "#8fd6b0"],
+  freshToday: ["FRESH TODAY", "(today only)", "#f2d23c"],
+  madeByAMachine: ["MADE BY A MACHINE", "(it's sweet)", "#f5a878"],
+  sale: ["2 FOR 1", "(it is 1)", "#8fd6b0"],
+  wasOne: ["WAS $1, NOW $3", "because it's Tuesday", "#a9cbee"],
+  sold: ["SOLD", "(to himself)", "#f2d23c"],
+  justCopyIt: ["DON'T TOUCH", "just copy it", "#8fd6b0"],
+  soon: ["SOON", "it said so last year", "#a9cbee"],
+  nightWork: ["TIRED COMPUTER", "worked nights, wants sun", "#f5a878"],
+  soldOut: ["SOLD OUT", "we never had any", "#f2d23c"],
+  trustUs: ["TRUST US", "(please)", "#f5a878"],
+  ninetyCents: ["ONE DOLLAR", "(ask me on Monday)", "#f2d23c"],
+  monToFri: ["MON TO FRI", "like the money", "#8fd6b0"],
+  payWithYou: ["FREE!", "you pay with you", "#f2d23c"],
+  passItOn: ["SECRET", "(pass it on)", "#f5a878"],
+  onTime: ["ON TIME", "nobody noticed", "#8fd6b0"],
+  banana: ["PAY BY PHONE", "(it's a banana)", "#f2d23c"],
+  penny: ["HALF A CENT", "robots pay by the crumb", "#a9cbee"],
+  hurry: ["HURRY! HURRY!", "so it's a trick", "#f5a878"],
+  sendOne: ["SEND 1, GET 2", "you get 0", "#f2d23c"],
+  paid: ["PAID", "while you yawned", "#8fd6b0"],
+  yours: ["NOT FOR SALE", "it's yours", "#f2d23c"],
+  practice: ["PRACTICE", "costs nothing. good!", "#a9cbee"],
+} satisfies Record<string, [string, string, string]>;
+/** Pinned to a wall: two lines, and one in small. */
+const NOTICES = {
+  guess: ["GUESS", "HARDER", "(to the computer)"],
+  comeIn: ["KEEP OUT.", "COME IN.", "(we're voting on it)"],
+  meeting: ["MEETING", "ABOUT MEETINGS", "bring a chair"],
+  manager: ["TALK TO THE", "MANAGER", "(he's a till)"],
+  shut: ["BACK IN", "5 MINUTES", "since Friday"],
+  cash: ["CASH ONLY", "NO CASH", "have a nice day"],
+  noRunning: ["NO RUNNING", "ON THE BANK", "walk on it, calmly"],
+  smile: ["SMILE!", "YOU'RE ON FILE", "page 61"],
+  peeking: ["NO PEEKING", "WE DO THAT", "for you"],
+  itsDead: ["DAYS SINCE", "\"IT'S DEAD\": 0", "new record!"],
+  wetPaint: ["WET", "PAINT", "do not lick"],
+  cheese: ["FREE CHEESE", "(IN A TRAP)", "the cheese is free"],
+  pressOne: ["PRESS 1", "TO WAIT", "press 2 to wait more"],
+  ownership: ["UNDER NEW", "OWNERSHIP", "yours"],
+  knock: ["KNOCK KNOCK", "WHO'S THERE?", "everybody"],
+} satisfies Record<string, [string, string, string]>;
 const PRINTS = {
   up: ["THIS WAY UP", "(PLEASE)"],
   fragile: ["CAREFUL:", "CAKE"],
@@ -199,6 +311,14 @@ const PRINTS = {
   shake: ["DO NOT SHAKE", "THE DUCK"],
   vibes: ["CONTENTS:", "1 KG OF AIR"],
   batteries: ["DUCK", "NOT INCLUDED"],
+  lemons: ["LEMONS.", "PROBABLY"],
+  spring: ["OPEN SLOWLY.", "OR DON'T"],
+  sideways: ["THIS SIDE", "FELL OVER"],
+  heavy: ["VERY HEAVY.", "IT'S DEBT"],
+  boxes: ["BOXES,", "IN BOXES"],
+  nobody: ["RETURN TO:", "NOBODY"],
+  inside: ["PLEASE OPEN", "FROM INSIDE"],
+  pyramid: ["NOT A PYRAMID.", "A BOX"],
   sourceFrog: ["IT'S TRUE.", "A FROG TOLD ME"],
 } satisfies Record<string, [string, string]>;
 
@@ -206,6 +326,7 @@ export const BOOK_TITLES = [
   "GOODNIGHT, LEMON", "THE LITTLE YAM THAT COULD NOT STOP", "ARE YOU MY DUCK?",
   "BEDTIME, ROBOT", "THE DUCK WHO SAID NO", "FORTY PAGES, NO SHOP YET", "TWO HAMSTERS PLAY SHOP", "WHO HAS THE KEYS TO THE BRIDGE?",
   "WHO DREW ON THE MONEY?", "1,000 GOLD STARS: A MYSTERY", "ONE ALARM CLOCK, FOUR DOORS", "WILL IT RAIN? YES. NO.", "MY FIRST BIG BORING BOOK",
+  "RICH BY THURSDAY", "POOR BY FRIDAY", "HOW TO BE EARLY, TEN YEARS LATE", "WHERE THE YIELD COMES FROM (BLANK)", "THE BANK THAT WAS A TENT", "ALL ABOUT CARPETS, AND WHAT TO PUT UNDER THEM", "COUNTING SHEEP, AND THEIR INTEREST",
 ] as const;
 
 interface CardText {
@@ -220,26 +341,16 @@ const [KRAFT, BRASS, BLUSH, SKY] = ["#e2c08a", "#c9a24e", "#ffdcd8", "#dcecfb"];
 /** Notices somebody has put up. Each belongs in one hall: see `planted` in looks.ts. */
 const CARDS = {
   niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], small: "love, Grandad" },
-  dearAll: { lines: ["I TOOK IT.", "THE RULES SAID", "I COULD."], small: "yours, a member" },
-  realOne: { lines: ["THE REAL ONE", "IS HERE"], paper: SKY },
-  lemonade: { lines: ["LEMONADE"], small: "was $1, now $3", paper: "#fff09a" },
   keysMinded: { lines: ["I'LL LOOK AFTER", "YOUR KEYS"], small: "free!", paper: BRASS },
   somebodysUp: { lines: ["SOMEBODY'S UP.", "COME AND SIT."], paper: "#ffd873" },
-  soon: { lines: ["SOON"], small: "(it said that last year)" },
   fine: { lines: ["EVERYTHING", "IS FINE"], underlined: 1 },
-  finer: { lines: ["EVERYTHING", "IS FINE"], underlined: 2 },
-  finest: { lines: ["EVERYTHING", "IS FINE"], underlined: 3 },
+  finest: { lines: ["STILL", "FINE"], underlined: 3 },
   refunds: { lines: ["ALWAYS OPEN"], small: "refunds: Monday" },
   steady: { lines: ["STANDS STILL"], small: "(nearly)", paper: KRAFT },
   allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
-  nothingToDo: { lines: ["NOTHING", "TO DO."], small: "sit down", paper: BLUSH },
   oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], paper: SKY },
-  nicerBox: { lines: ["SAME COIN.", "NICER BOX."], paper: "#ffe7a8" },
-  sorry: { lines: ["SORRY."], small: "(page 1 of 4)" },
+  changedMyMind: { lines: ["FINE.", "IT WORKED."], small: "love, Grandad" },
   generousPigeon: { lines: ["EVER MET", "A GENEROUS", "PIGEON?"], paper: SKY },
-  toaster: { lines: ["DON'T TRY THIS", "WITH A TOASTER"], paper: BLUSH },
-  yourCall: { lines: ["YOUR CALL IS", "IMPORTANT"], small: "you are no. 8,000,000,001", paper: "#ffe7a8" },
-  perCrumb: { lines: ["ROBOTS PAY", "BY THE CRUMB"], paper: SKY },
 } satisfies Record<string, CardText>;
 
 /** Everything else, by the size of its place in the picture, in units of 128 pixels. */
@@ -255,16 +366,10 @@ const STICKERS = {
   ring: { size: [2, 2], draw: ring },
   paws: { size: [4, 2], draw: paws },
   star: { size: [1, 1], draw: goldStar },
-  freshToday: { size: [2, 1], draw: (g) => priceTag(g, "FRESH TODAY", "(today only)", "#f2d23c") },
-  madeByAMachine: { size: [2, 1], draw: (g) => priceTag(g, "MADE BY A MACHINE", "(it's sweet)", "#f5a878") },
-  sale: { size: [2, 1], draw: (g) => priceTag(g, "2 FOR 1", "(it is 1)", "#8fd6b0") },
-  shut: { size: [3, 2], draw: (g) => notice(g, "BACK IN", "5 MINUTES", "since Friday") },
-  wetPaint: { size: [3, 2], draw: (g) => notice(g, "WET", "PAINT", "do not lick") },
   arrow: { size: [3, 1], draw: (g) => new Crayon(g, "arrow").line(RED, [[30, 66], [330, 62], [270, 24], [335, 62], [280, 106]], 15) },
   tally: { size: [3, 1], draw: tally },
-  screwHoles: { size: [4, 3], draw: screwHoles },
 } satisfies Record<string, { size: readonly [number, number]; draw: (g: CanvasRenderingContext2D) => void }>;
-export type Decal = Drawing | keyof typeof PRINTS | keyof typeof CARDS | keyof typeof STICKERS | `title${number}`;
+export type Decal = Drawing | keyof typeof PRINTS | keyof typeof CARDS | keyof typeof STICKERS | keyof typeof PRICES | keyof typeof NOTICES | `title${number}`;
 
 /** Where in the picture something is: left, bottom, width, height, from 0 to 1. */
 export type Cell = readonly [number, number, number, number];
@@ -288,6 +393,8 @@ const ALL = new Map<Decal, Print>([
   ]),
   ...Object.entries(PRINTS).map(([name, lines]): [Decal, Print] => [name as keyof typeof PRINTS, { size: [4, 2], draw: (g) => boxPrint(g, lines) }]),
   ...Object.entries(CARDS).map(([name, text]): [Decal, Print] => [name as keyof typeof CARDS, { size: [4, 3], draw: (g) => card(g, text) }]),
+  ...Object.entries(PRICES).map(([name, [line, small, color]]): [Decal, Print] => [name as keyof typeof PRICES, { size: [2, 1], draw: (g) => priceTag(g, line, small, color) }]),
+  ...Object.entries(NOTICES).map(([name, [first, second, small]]): [Decal, Print] => [name as keyof typeof NOTICES, { size: [3, 2], draw: (g) => notice(g, first, second, small) }]),
   ...BOOK_TITLES.map((title, i): [Decal, Print] => [`title${i}`, { size: [8, 1], draw: (g) => bookTitle(g, title) }]),
   ...Object.entries(STICKERS).map(([name, sticker]): [Decal, Print] => [name as keyof typeof STICKERS, sticker as Print]),
 ]);
@@ -311,7 +418,7 @@ export function decalCell(decal: Decal): Cell {
   const [[x, y], { size }] = [places.get(decal)!, ALL.get(decal)!];
   return [x / COLUMNS, 1 - (y + size[1]) / ROWS, size[0] / COLUMNS, size[1] / ROWS];
 }
-const INK_ON_ITS_OWN: ReadonlySet<Decal> = new Set<Decal>(["crack", "scuff", "crumbs", "ring", "paws", "arrow", "tally", "screwHoles", ...(Object.keys(DRAWINGS) as Drawing[]), ...(Object.keys(PRINTS) as (keyof typeof PRINTS)[]), ...BOOK_TITLES.map((_, i): Decal => `title${i}`)]);
+const INK_ON_ITS_OWN: ReadonlySet<Decal> = new Set<Decal>(["crack", "scuff", "crumbs", "ring", "paws", "arrow", "tally", ...(Object.keys(DRAWINGS) as Drawing[]), ...(Object.keys(PRINTS) as (keyof typeof PRINTS)[]), ...BOOK_TITLES.map((_, i): Decal => `title${i}`)]);
 /** It has no paper: without what it is on, it would hang in the air. */
 export const isOnlyInk = (decal: Decal): boolean => INK_ON_ITS_OWN.has(decal);
 /** Width over height. */
@@ -382,18 +489,6 @@ function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", in
   g.fillStyle = "#5a2a20";
   g.font = `400 56px ${FONTS.hand}`;
   g.fillText(small, 256, 334, 460);
-}
-function screwHoles(g: CanvasRenderingContext2D): void {
-  for (const [x, y] of [[70, 80], [442, 80], [70, 304], [442, 304]] as const) {
-    g.fillStyle = "#20140d";
-    g.beginPath();
-    g.arc(x, y, 15, 0, 7);
-    g.fill();
-  }
-  // Paint that hasn't seen the sun since.
-  g.strokeStyle = "rgba(255,244,220,.55)";
-  g.lineWidth = 9;
-  g.strokeRect(34, 44, 444, 296);
 }
 function bookTitle(g: CanvasRenderingContext2D, title: string): void {
   g.fillStyle = "#f7e6bd";

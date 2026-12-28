@@ -69,7 +69,7 @@ check("a finger slides to look about and stays to come closer, in the room", asy
   await player.start();
   await player.look(3);
   expect({ wrong: await slideAbout(game), held: await hold(game) }).toEqual({ wrong: [], held: HELD });
-}, { save: savedBefore("kitties"), hands: ["touch"], drawOneOf: 60 });
+}, { save: savedBefore("dao"), hands: ["touch"], drawOneOf: 60 });
 
 check("a finger slides to look about and stays to come closer, on the wagon", async (game) => {
   const player = new Player(game);
@@ -77,7 +77,7 @@ check("a finger slides to look about and stays to come closer, on the wagon", as
   await player.rideUntil("the wagon rolling along", ({ wagon }) => wagon?.quest === null && wagon.speed > 1);
   await game.swipe(0.5);
   expect({ wrong: await slideAbout(game), held: await hold(game) }).toEqual({ wrong: [], held: HELD });
-}, { address: "?ride=genesis&hall=3", hands: ["touch"], drawOneOf: 60 });
+}, { address: "?ride=genesis&hall=1", hands: ["touch"], drawOneOf: 60 });
 
 check("a finger slides to look about where there is something to do", async (game) => {
   const player = new Player(game);
@@ -85,4 +85,4 @@ check("a finger slides to look about where there is something to do", async (gam
   await player.rideUntil("a quest", ({ wagon }) => wagon?.quest !== null, 200);
   await player.look(3);
   expect(await slideAbout(game)).toEqual([]);
-}, { address: "?ride=genesis&hall=8", hands: ["touch"], drawOneOf: 60 });
+}, { address: "?ride=genesis&hall=2", hands: ["touch"], drawOneOf: 60 });

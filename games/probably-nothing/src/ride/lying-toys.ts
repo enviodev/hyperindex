@@ -12,10 +12,11 @@ import type { Ride } from "./ride.ts";
 
 const IN_SIGHT = 45;
 const BEHIND = 26;
-/** Metres ahead at which it can be taken, and from which the wagon goes a little slower. */
-const REACH = { most: 9, least: 0.4 };
-const SLOWS_WITHIN = 8;
-const PACE = 0.35;
+/** Metres ahead at which it can be taken. */
+const REACH = { most: 13, least: 0.4 };
+/** Metres ahead between which the wagon goes a little slower: any nearer, and on an upright telephone it is beside the picture. Whoever looks at it stops anyway. */
+const SLOWS = { from: 10, to: 5 };
+const PACE = 0.7;
 /** Beside the track, where a claimed hall has nothing else. On the left a phone sees it for longest. */
 const X = -1.7;
 /** A toy of twenty centimetres is only a dot from the wagon, and what stands on the desk hides whatever is low. */
@@ -112,11 +113,10 @@ export class LyingToy {
     const { play, ride } = this;
     if (!play) return;
     this.play = null;
-    this.isTaken = play.isKept;
+    this.isTaken = true;
     play.dispose();
     ride.services.input.releaseAll();
     layDown(this.model.group, this.spot);
-    if (!this.isTaken) return;
     const { save } = ride.services;
     if (!save.data.toys.includes(this.toy.id)) save.data.toys.push(this.toy.id);
     save.write();
@@ -134,7 +134,7 @@ export class LyingToy {
     }
     spot.visible = isInSight && !this.isTaken;
     grip.enabled = spot.visible && ahead < REACH.most && ahead > REACH.least;
-    if (spot.visible && !ride.fast && ahead > 0 && ahead < SLOWS_WITHIN) ride.brakes.set("near a toy", PACE);
+    if (spot.visible && !ride.fast && ahead > SLOWS.to && ahead < SLOWS.from) ride.brakes.set("near a toy", PACE);
     else ride.brakes.delete("near a toy");
   }
   /** For whoever goes somewhere else with it in the hand: it is back where it lay. */

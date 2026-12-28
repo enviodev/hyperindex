@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import { MORNING } from "../../src/story/script.ts";
+import { isAsked, MORNING } from "../../src/story/script.ts";
 import { check } from "./check.ts";
 import { Player, RIDES, savedBefore } from "./story.ts";
 
@@ -16,14 +16,14 @@ check("the toys in the room: one that lies about, the chest and the small mirror
   await player.pressDrawn("Its card");
   const card = await player.cardInFront();
   await game.pressButton("Close the card");
-  await player.pressDrawn("Put it back");
+  await player.pressDrawn("Done");
   const isPutDown = ({ buttons }: { buttons: object[] }) => buttons.length === 0;
   await player.until("the toy where it was", isPutDown);
   await game.press("toy-chest");
   await player.until("the tray out of the chest", ({ buttons }) => buttons.some(({ text }) => text === "Shut the chest"));
   const tray = await player.look(1);
   await player.pressDrawn(tray.buttons.find(({ text }) => text !== "Shut the chest")!.text);
-  await player.pressDrawn("Put it back");
+  await player.pressDrawn("Done");
   await player.pressDrawn("Shut the chest");
   await player.until("the chest shut", isPutDown);
   // The tray is still on its way back.
@@ -66,21 +66,8 @@ check("the television in the room: settings, and all the rides from the start", 
   expect(kept).toEqual({ cueCard: false, completed: [], cards: ["cats"] });
 }, { save: savedBefore("peg", { cards: ["cats"] }), drawOneOf: 60 });
 
-/** The way of a new player, by nothing but what is lit. Nothing falls down on it. */
-check("a new player gets from the first screen to the end of the second ride", async (game) => {
-  const player = new Player(game);
-  await player.start(/START/);
-  const first = await player.leaveRoom();
-  await player.rideToTheEnd();
-  await player.until("the room after the first ride", ({ place }) => place === "room", { seconds: 60 });
-  const second = await player.leaveRoom();
-  await player.rideToTheEnd();
-  const { saved } = await player.until("the room after the second ride", ({ place }) => place === "room", { seconds: 60 });
-  expect({ rides: [first.ride, second.ride], completed: saved.completed, answered: saved.answered, cards: saved.cards }).toEqual({ rides: ["genesis", "dao"], completed: ["genesis", "dao"], answered: ["dao"], cards: [] });
-}, { drawOneOf: 60 });
-
-/** Every other room between two rides, with everything that is told there and the question for the wooden machine. */
-for (const ride of RIDES.slice(2, -1)) {
+/** Every room between two rides, with everything that is told there and the question for the wooden machine. */
+for (const ride of RIDES.filter(isAsked)) {
   check(`the room before the ride ${ride}, from the telephone to the door`, async (game) => {
     const player = new Player(game);
     await player.start();

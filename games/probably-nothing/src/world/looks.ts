@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { Random } from "../engine/math.ts";
 import type { TargetKind } from "../../shared/types.ts";
 import type { ModelId } from "./assets.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
@@ -223,22 +224,21 @@ const woodenArch = (colors: readonly string[], digits: readonly string[] = PLAIN
 /** Gold on a dark book and plum on a pale one: whichever stands out more. */
 const titleOn = ({ r, g, b }: THREE.Color): string => (r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.19 ? "#4a2a44" : "#fff");
 /** Two piles of books and a long one across. */
-const bookPortal = (colors: readonly string[]): Build => (hall) => {
+/** `from` is which title the first of them has: the next has the next one. */
+const bookPortal = (colors: readonly string[], from: number): Build => (hall) => {
   const { random } = hall;
-  const title = (): Decal => `title${random.int(0, BOOK_TITLES.length - 1)}`;
   for (const side of [-1, 1]) {
     for (let y = 0; y < 2.62; ) {
       const thick = Math.min(random.range(0.24, 0.5), 2.87 - y);
       const [x, into, turn] = [side * (2.95 + random.range(-0.09, 0.09)), random.range(-0.06, 0.06), random.range(-0.1, 0.1)];
       const [size, color] = [[random.range(1, 1.3), thick * 0.97, 1.05] as const, hall.shade(random.pick(colors))];
       hall.put("book", x, y + thick / 2, into, { size, turn, color });
-      if (thick > 0.3 && random.chance(0.45)) hall.stick(title(), x + Math.sin(turn) * 0.55, y + thick / 2, into - Math.cos(turn) * 0.55, 0.12, { turn, color: titleOn(color) });
       y += thick;
     }
   }
   const color = new THREE.Color(random.pick(colors));
   hall.put("longBook", 0, 3.04, 0, { turn: random.range(-0.02, 0.02), lean: random.range(-0.012, 0.012), color });
-  hall.stick(title(), 0, 3.04, -0.63, 0.3, { color: titleOn(color) });
+  if (hall.site.index < BOOK_TITLES.length / 2) hall.stick(`title${from + hall.site.index}`, 0, 3.04, -0.63, 0.3, { color: titleOn(color) });
   putYear(hall, 3.22, PLAIN);
 };
 const TORN = { quilt: "tornQuilt", mintBlanket: "tornMintBlanket", tartanBlanket: "tornTartanBlanket", denimSheet: "tornDenimSheet", awning: "tornAwning", plainSheet: "tornPlainSheet" } as const satisfies Partial<Record<PartId, PartId>>;
@@ -260,14 +260,14 @@ interface Shelving {
   spare: number;
   /** 0 to 1: how much is on them besides. */
   full: number;
+  /** What there is on them. No two rides have the same toys. */
   junk: readonly PartId[];
+  prices: readonly Decal[];
 }
 /** Metres that a price on the edge of a shelf is high, so that it can be read from the line. */
 const PRICE_TAG = 0.28;
-const TOY_JUNK = ["box", "box", "marble", "woolBall", "smallBook", "smallBook", "domino", "coin", "crayon"] as const satisfies readonly PartId[];
-const PARCELS = ["parcel", "parcel", "parcel", "smallBook", "box"] as const satisfies readonly PartId[];
 
-const shelve = ({ colors, spare, full, junk }: Shelving): Build => (hall) => {
+const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall) => {
   const { random, site, damage } = hall;
   const extra: Bay[] = [];
   for (let i = hall.freeBays.length; i > 0; i--) {
@@ -276,6 +276,9 @@ const shelve = ({ colors, spare, full, junk }: Shelving): Build => (hall) => {
     if (bay) extra.push(bay);
   }
   hall.flat.push(...extra);
+  let price = hall.only(prices);
+  // Of their own, so that more or fewer toys move no hole and no tree.
+  const toys = new Random(`${site.data.hash}shelves`);
   for (const bay of [...site.shelved, ...extra]) {
     const { side } = bay;
     const into = bayZ(bay.bay);
@@ -291,20 +294,22 @@ const shelve = ({ colors, spare, full, junk }: Shelving): Build => (hall) => {
       hall.put(sags ? "saggingShelf" : "shelf", side * SHELF_X, top - (isSlipped ? 0.2 : SHELF_THICK / 2), into, { turn, lean, color: hall.shade(WOOD, 0.08) });
       if (isSlipped || (needed && (level === 1 || level === 2))) continue;
       for (const along of [-0.42, -0.14, 0.14, 0.42]) {
-        if (!random.chance(full * (0.35 + site.data.fullness * 0.65))) continue;
-        const part = random.pick(junk);
+        if (!toys.chance(full * (0.35 + site.data.fullness * 0.65))) continue;
+        const part = toys.pick(junk);
         const isRound = part === "marble" || part === "woolBall";
-        const x = side * (SHELF_X + random.range(-0.08, 0.06));
-        const beside = along + random.range(-0.05, 0.05);
+        const x = side * (SHELF_X + toys.range(-0.08, 0.06));
+        const beside = along + toys.range(-0.05, 0.05);
         hall.put(part, x, top - (sags ? shelfSag(beside) : 0) + side * beside * lean, into + beside, {
-          turn: turn + random.range(-0.5, 0.5),
-          size: isRound ? random.range(0.75, 0.95) : random.range(0.8, 1),
-          color: hall.shade(part === "parcel" ? "#fff" : random.pick(PAINTBOX), 0.1),
-          ...(part === "box" && random.chance(0.5) && { glyph: random.pick(LETTERS) }),
+          turn: -turn + toys.range(-0.5, 0.5),
+          size: isRound ? toys.range(0.75, 0.95) : toys.range(0.8, 1),
+          color: hall.shade(part === "parcel" ? "#fff" : toys.pick(PAINTBOX), 0.1),
+          ...(part === "box" && toys.chance(0.5) && { glyph: toys.pick(LETTERS) }),
         });
       }
     }
-    if (!site.quiet && random.chance(0.06)) hall.stick(random.pick(["freshToday", "sale", "madeByAMachine", "star"]), side * (SHELF_X - SHELF_DEEP / 2 - 0.012), SHELF_TOPS[3] - PRICE_TAG / 2, into + random.range(-0.4, 0.4), PRICE_TAG, { turn: -turn, lean: random.range(-0.2, 0.2) });
+    if (site.quiet || !price) continue;
+    hall.stick(price, side * (SHELF_X - SHELF_DEEP / 2 - 0.012), SHELF_TOPS[3] - PRICE_TAG / 2, into + random.range(-0.4, 0.4), PRICE_TAG, { turn: -turn, lean: random.range(-0.2, 0.2) });
+    price = undefined;
   }
 };
 
@@ -428,33 +433,21 @@ const happens = (...all: readonly Build[]): Build => (hall) => {
   for (const event of hall.random.shuffle([...events]).slice(0, count)) event(hall);
 };
 
-const DRAWN = ["moon", "bank", "family", "eth", "whale", "sun", "monster", "robot"] as const satisfies readonly Decal[];
-/** Whatever fits the mood, where there are jokes at all. */
-const pictures = (chance: number, drawings?: readonly Decal[], height?: number): Build => {
-  const put = hang(chance, drawings, height);
-  return (hall) => {
-    if (!hall.site.quiet) put(hall);
-  };
-};
-const PLAIN_PAPER: ReadonlySet<Decal> = new Set([...DRAWN, "tally", "arrow"]);
-/** On paper, with tape, wherever nobody has put a shelf. */
-const hang = (chance: number, drawings: readonly Decal[] = DRAWN, height = 1.05): Build => (hall) => {
+/** These are drawn on a sheet. The rest is on paper of its own already. */
+const NEEDS_PAPER: ReadonlySet<Decal> = new Set(["moon", "bank", "family", "eth", "whale", "sun", "monster", "robot", "chart", "piggy", "snowman", "umbrella", "bubble", "bridge", "ghost", "cake", "tally", "arrow"] satisfies readonly Decal[]);
+/** With tape, wherever nobody has put a shelf: one in a hall, and each of them once. A hall without jokes has none of the `jokes`. */
+const pictures = (drawings: readonly Decal[], { height = 1.05, areJokes = true } = {}): Build => (hall) => {
   const { random, damage } = hall;
-  for (const bay of hall.freeBays) {
-    if (!random.chance(chance)) continue;
-    const { side } = bay;
-    if (hall.isHole(side, bayZ(bay.bay), 1.7, 0.6)) continue;
-    hall.flat.push(bay);
-    const [y, into, lean] = [random.range(1.45, 1.95), bayZ(bay.bay) + random.range(-0.25, 0.25), random.range(-0.13, 0.13)];
-    const drawing = random.pick(drawings);
-    const peeled = random.chance(0.35 + damage * 0.3);
-    // A price is already on paper of its own.
-    if (PLAIN_PAPER.has(drawing)) {
-      hall.stickOnWall(random.pick(["paper", "ruled"]), side, y, into, height, { lean, peeled, color: random.pick(["#fff", "#fff2cf", "#ffe3e0", "#e3f0ff"]) });
-    }
-    hall.stickOnWall(drawing, side, y, into, drawing === "tally" || drawing === "arrow" ? height * 0.3 : height * 0.93, { lean, peeled, layer: 1 });
-    for (const corner of peeled ? [-1] : [-1, 1]) hall.stickOnWall("tape", side, y + height * 0.47, into + corner * side * height * 0.42, 0.12, { lean: corner * 0.7 + random.range(-0.3, 0.3), layer: 2 });
-  }
+  const drawing = hall.only(drawings);
+  const bay = hall.freeBays.find(({ side, bay }) => !hall.isHole(side, bayZ(bay), 1.7, 0.6));
+  if (!drawing || !bay || (areJokes && hall.site.quiet)) return;
+  const { side } = bay;
+  hall.flat.push(bay);
+  const [y, into, lean] = [random.range(1.45, 1.95), bayZ(bay.bay) + random.range(-0.25, 0.25), random.range(-0.13, 0.13)];
+  const peeled = random.chance(0.35 + damage * 0.3);
+  if (NEEDS_PAPER.has(drawing)) hall.stickOnWall(random.pick(["paper", "ruled"]), side, y, into, height, { lean, peeled, color: random.pick(["#fff", "#fff2cf", "#ffe3e0", "#e3f0ff"]) });
+  hall.stickOnWall(drawing, side, y, into, drawing === "tally" || drawing === "arrow" ? height * 0.3 : height * 0.93, { lean, peeled, layer: 1 });
+  for (const corner of peeled ? [-1] : [-1, 1]) hall.stickOnWall("tape", side, y + height * 0.47, into + corner * side * height * 0.42, 0.12, { lean: corner * 0.7 + random.range(-0.3, 0.3), layer: 2 });
 };
 /** Cracks, and what is done about cracks with sticky tape. */
 const mending: Build = (hall) => {
@@ -538,7 +531,6 @@ const CUT_PAPER: readonly CutPanel[] = [
   { part: "paperPanelStar", hole: { along: 0, y: 2.72, width: 1.1, height: 1.1 } },
   { part: "paperPanelWindow", hole: { along: 0, y: 2.67, width: 1.85, height: 1.35 } },
 ];
-const SHIPPING = ["up", "fragile", "leverage", "trust", "shake", "vibes", "batteries"] as const satisfies readonly Decal[];
 interface Panels {
   whole: PartId;
   /** Which of `cut` lets the beam in, where the others are too small for one. */
@@ -578,21 +570,25 @@ const panelWalls = ({ whole, cut, forBeam, color, out, roof }: Panels): Build =>
     hall.boardUp(side, Math.abs(x) + 0.26, () => ROOF + 0.2, OUTSIDE_THE_WALL);
   }
 };
-const printing: Build = (hall) => {
+const printing = (words: readonly Decal[]): Build => (hall) => {
   const { random } = hall;
+  let word = hall.only(words);
   for (const side of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
       const [y, into] = [random.range(2.3, 3.1), (i + 0.5) * PANEL_LENGTH + random.range(-1, 1)];
-      if (!hall.site.quiet && random.chance(0.35) && !hall.isHole(side, into, y, 0.7)) hall.stickOnWall(random.pick(SHIPPING), side, y, into, random.range(0.45, 0.8), { lean: random.range(-0.12, 0.12), layer: 4 });
+      if (word && !hall.site.quiet && !hall.isHole(side, into, y, 0.7)) {
+        hall.stickOnWall(word, side, y, into, random.range(0.55, 0.8), { lean: random.range(-0.12, 0.12), layer: 4 });
+        word = undefined;
+      }
       if (random.chance(0.75)) hall.stickOnWall("tape", side, random.range(1.4, 3.4), i * PANEL_LENGTH, 0.32, { lean: random.range(-0.3, 0.3), layer: 4 });
     }
   }
 };
-const cardboard = (color: string): Build => {
-  const walls = panelWalls({ whole: "panel", cut: CUT_CARD, color: () => color, out: 0.06, roof: 0.25 });
+const cardboard = (color: string, words: readonly Decal[]): Build => {
+  const [walls, print] = [panelWalls({ whole: "panel", cut: CUT_CARD, color: () => color, out: 0.06, roof: 0.25 }), printing(words)];
   return (hall) => {
     walls(hall);
-    printing(hall);
+    print(hall);
   };
 };
 const lids = (color: string): Build => (hall) => {
@@ -683,33 +679,14 @@ const show = (decal: Decal, side?: -1 | 1): Build => (hall) => {
 const both = (...builds: readonly Build[]): Build => (hall) => {
   for (const build of builds) build(hall);
 };
-/** Somebody looked after everybody's keys here, or did once. */
-const keyHooks = (plaque: Decal, hasKeys: boolean): Build => (hall) => {
+/** Somebody offers to look after everybody's keys here. */
+const keyHooks: Build = (hall) => {
   const { side, into, y } = hall.showpiece();
-  hall.stickOnWall(plaque, side, y + 0.32, into, 0.6);
+  hall.stickOnWall("keysMinded", side, y + 0.32, into, 0.6);
   for (let i = 0; i < 5; i++) {
     const [along, x] = [into + (i - 2) * 0.26, side * (hall.wall - 0.01)];
     hall.put("hook", x, y - 0.18, along, { turn: facing(side), color: YELLOW });
-    if (hasKeys) hall.put("doorKey", x - side * 0.06, y - 0.29, along, { turn: facing(side), lean: hall.random.range(-0.2, 0.2), color: YELLOW });
-  }
-};
-const drawingOverScrewHoles: Build = (hall) => {
-  const { side, into, y } = hall.showpiece();
-  hall.stickOnWall("screwHoles", side, y, into, 1);
-  hall.stickOnWall("paper", side, y, into, 0.72, { lean: 0.05, layer: 1, color: "#fff2cf" });
-  hall.stickOnWall("sun", side, y, into, 0.68, { lean: 0.05, layer: 2 });
-  hall.stickOnWall("tape", side, y + 0.35, into, 0.11, { layer: 3 });
-};
-/** A great many pages about a shop. All of them have the same name. */
-const whitePapers: Build = (hall) => {
-  const { random } = hall;
-  const { side, into } = hall.showpiece();
-  const title: Decal = `title${BOOK_TITLES.indexOf("FORTY PAGES, NO SHOP YET")}`;
-  for (let i = 0; i < 5; i++) {
-    const [y, turn] = [0.16 + i * 0.31, -side * 0.5 + random.range(-0.12, 0.12)];
-    const color = new THREE.Color([CREAM, "#f5b8b0", "#a9d6c4", "#f7cf7a", "#a9cbe8"][i]);
-    hall.put("book", side * 2.5, y, into, { size: [1.05, 0.3, 0.75], turn, color });
-    hall.stick(title, side * 2.5 + Math.sin(turn) * 0.39, y, into - Math.cos(turn) * 0.39, 0.12, { turn, color: titleOn(color) });
+    hall.put("doorKey", x - side * 0.06, y - 0.29, along, { turn: facing(side), lean: hall.random.range(-0.2, 0.2), color: YELLOW });
   }
 };
 /** Two of them, side by side, and nothing said about it. */
@@ -829,14 +806,14 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: WARM_LIGHTS, waiting: 0.1, lit: 0.55 },
     floor: [layFloor("floor"), layFloor("rug", "#9cc3ae", 0.02)],
     track: woodenTrack(CREAM, WOOD),
-    planted: { 1: show("niceIdea") },
+    planted: { 7: show("niceIdea") },
     events: happens(doorsAcross, doorway, rulerBridge, bookRamp, spill, flags, dominoes),
-    shelves: { colors: SHELF_PAINT, spare: 0.12, full: 0.5, junk: TOY_JUNK },
+    shelves: { colors: SHELF_PAINT, spare: 0.12, full: 0.75, junk: ["box", "box", "spinningTop", "toyCar", "stackingRings", "marble", "smallBook", "abacus"], prices: ["freeForNow", "newMoney", "notPrinted"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([WOOD, WOOD, WOOD, WOOD, "#d9b283", CREAM, YELLOW, TEAL, RED]), letters: 0.4, cornice: WOOD }),
     roof: blanket(["quilt", "quilt", "mintBlanket"], PENCILS),
     entrance: woodenArch([TEAL, YELLOW, RED, BLUE]),
-    dressing: [pictures(0.3), mending, litter(9)],
+    dressing: [pictures(["moon", "guess", "piggy", "eth"]), mending, litter(9)],
     lampshade: RED,
   }),
   /** Where grown-ups go to disagree. It has columns, because it is serious. */
@@ -848,9 +825,8 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: WARM_LIGHTS, waiting: 0.09, lit: 0.5 },
     floor: [layFloor("floor"), layFloor("rug", "#dc6a5c", 0.02)],
     track: woodenTrack(CREAM),
-    planted: { 7: show("dearAll"), 17: both(show("realOne", -1), show("realOne", 1)) },
     events: happens(doorsAcross, collapse("clothCorner"), doorway, dominoes, bookRamp, rulerBridge, spill),
-    shelves: { colors: [CREAM, NAVY], spare: 0.3, full: 0.7, junk: ["smallBook", "smallBook", "smallBook", "box", "domino"] },
+    shelves: { colors: [CREAM, NAVY], spare: 0.3, full: 0.95, junk: ["smallBook", "smallBook", "domino", "dice", "gavel", "box", "pocketWatch"], prices: ["everybodys", "tieBreak", "splitInTwo"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: (hall, row) => (row === 0 || row === 5 ? NAVY : hall.random.chance(0.12) ? "#6f8fc0" : CREAM), letters: 0.1, cornice: RED }),
     entranceDepth: 0.44,
@@ -864,7 +840,7 @@ export const STYLES: Record<StyleId, Style> = {
       putYear(hall, 3.21, [CREAM, WOOD]);
       if (hall.site.index % 4 === 0) hall.put("pediment", 0, 3.24, 0.5, { size: [1, 1.1, 0.5], color: NAVY });
     },
-    dressing: [pictures(0.2, ["bank", "robot", "family", "monster", "tally"]), mending, litter(8, ["domino", "domino", "coin", "crumb", "looseCube", "paperBall", "shortPencil"])],
+    dressing: [pictures(["comeIn", "bubble", "meeting", "robot"], { height: 0.95 }), mending, litter(8, ["domino", "domino", "coin", "crumb", "looseCube", "paperBall", "shortPencil"])],
     lampshade: NAVY,
   }),
   /** Knitted, by somebody who couldn't stop. */
@@ -878,9 +854,8 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.61 },
     floor: [layFloor("feltFloor", "#8dba76")],
     track: woolTrack(RED, "#b98a5e"),
-    planted: { 4: whitePapers, 9: show("lemonade") },
     events: happens(spill, dominoes, flags),
-    shelves: { colors: [ORANGE, PINK, YELLOW], spare: 0.25, full: 0.7, junk: ["woolBall", "woolBall", "woolBall", "button", "box"] },
+    shelves: { colors: [ORANGE, PINK, YELLOW], spare: 0.25, full: 0.95, junk: ["woolBall", "woolBall", "button", "yoyo", "xylophone", "bowlOfMilk", "box"], prices: ["lastOne", "purrs", "cute"] },
     walls: knitted(["#e8836b", "#f3d9b0", "#6fa8a0", "#f3d9b0", "#f0b45a", "#f3d9b0"]),
     roof: pompoms(["#e8836b", "#f0b45a", "#6fa8a0", PINK, CREAM], 7),
     entrance: plushArch("#f0a04b"),
@@ -898,15 +873,15 @@ export const STYLES: Record<StyleId, Style> = {
     things: { token: [...FOOD, COINS], eth: FOOD },
     floor: [layFloor("floor"), layFloor("runner", "#fff", 0.02)],
     track: woodenTrack(CREAM, WOOD),
-    planted: { 15: keyHooks("keysMinded", true), 24: show("sorry") },
+    planted: { 0: keyHooks },
     events: happens(doorway, doorsAcross, spill, bookRamp, flags, rulerBridge),
-    shelves: { colors: [RED, GREEN], spare: 0.45, full: 0.9, junk: [...PARCELS, "coin", "marble"] },
+    shelves: { colors: [RED, GREEN], spare: 0.45, full: 1, junk: ["parcel", "jamJar", "jamJar", "whisk", "scales", "coin", "smallBook", "marble"], prices: ["freshToday", "madeByAMachine", "sale", "wasOne"] },
     doorAt: doorInPanel,
-    walls: cardboard("#fff"),
+    walls: cardboard("#fff", ["up", "trust", "lemons", "vibes", "spring"]),
     roof: blanket(["awning"], [RED, WOOD]),
     entranceDepth: 0.6,
-    entrance: bookPortal([RED, TEAL, NAVY, GREEN, "#d98f4a", "#b86a94"]),
-    dressing: [pictures(0.25, ["freshToday", "sale", "madeByAMachine", "arrow"], 0.6), mending, litter(12, ["crumb", "crumb", "crumb", "coin", "coin", "paperBall", "button", "marble"])],
+    entrance: bookPortal([RED, TEAL, NAVY, GREEN, "#d98f4a", "#b86a94"], 0),
+    dressing: [pictures(["chart", "manager"], { height: 0.8 }), mending, litter(12, ["crumb", "crumb", "crumb", "coin", "coin", "paperBall", "button", "marble"])],
     lampshade: GREEN,
   }),
   /** Velvet, gold frames, and pictures you could also just look at. */
@@ -921,12 +896,12 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("rug", "#a9d6c4", 0.02)],
     track: woodenTrack("#e2b86a"),
     events: happens(doorway, flags, dominoes),
-    shelves: { colors: [BUTTER], spare: 0, full: 0.4, junk: TOY_JUNK },
+    shelves: { colors: [BUTTER], spare: 0, full: 0.65, junk: ["paintPot", "paintPot", "crayon", "trumpet", "spinningTop", "box", "coin"], prices: ["sold", "justCopyIt"] },
     walls: curtains(["#f398a8", "#f7b0b8", "#fbdcc0"]),
     roof: blanket(["plainSheet"], [YELLOW], ["#fbe3bd"]),
     entrance: woodenArch([BUTTER], [CREAM, "#f398a8"]),
     dressing: [litter(6, ["coin", "coin", "crumb", "button", "paperBall"])],
-    planted: { 19: show("generousPigeon") },
+    planted: { 3: show("generousPigeon") },
     lampshade: BUTTER,
   }),
   /** Towers that were level on Monday. */
@@ -942,14 +917,14 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack(CREAM, WOOD),
     quietFrom: 0,
     leaning: (along) => 0.12 + along * 0.85,
-    planted: { 16: both(show("somebodysUp"), twoMugs) },
+    planted: { 2: both(show("somebodysUp"), twoMugs) },
     events: happens(collapse("quiltCorner"), collapse("mintCorner"), doorway, spill, dominoes),
-    shelves: { colors: [CREAM, BLUE], spare: 0.3, full: 0.6, junk: [...TOY_JUNK, "coin", "coin"] },
+    shelves: { colors: [CREAM, BLUE], spare: 0.3, full: 0.85, junk: ["box", "marble", "toyBoat", "smallBook", "stackingRings", "coin", "coin"], prices: [] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([CREAM, "#e6d3ae", "#8fb6d6", CREAM, PINK]), letters: 0.2, cornice: "#8fb6d6" }),
     roof: blanket(["quilt", "mintBlanket"], [BLUE, CREAM]),
     entrance: woodenArch([BLUE, CREAM], [CREAM, PINK]),
-    dressing: [hang(0.3, ["family", "sun"]), litter(12, ["coin", "coin", "looseCube", "crumb", "fluff", "marble"])],
+    dressing: [pictures(["family", "sun"], { areJokes: false }), litter(12, ["coin", "coin", "looseCube", "crumb", "fluff", "marble"])],
     lampshade: BLUE,
   }),
   /** A snow fort, for machines that run hot. */
@@ -964,9 +939,8 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#cfe0ff", "#ffffff", "#ffb45e", "#a9c8ff"], waiting: 0.11, lit: 0.55 },
     floor: [layFloor("feltFloor", "#cfd8e6")],
     track: woodenTrack("#dfe6f2", "#b9c8e0"),
-    planted: { 8: show("soon"), 17: show("toaster"), 18: show("nothingToDo") },
     events: happens(flags, dominoes),
-    shelves: { colors: [CREAM, "#8fa6df"], spare: 0.3, full: 0.6, junk: ["woolBall", "box", "parcel", "marble"] },
+    shelves: { colors: [CREAM, "#8fa6df"], spare: 0.3, full: 0.85, junk: ["woolBall", "fan", "fan", "snowGlobe", "parcel", "marble", "box"], prices: ["soon", "nightWork"] },
     walls: knitted(["#8fa6df", "#b3bff0", "#f5c7d6", "#eef3ff"]),
     roof: pompoms(["#f4f7ff", "#cfd8e6"], 12),
     entrance: plushArch("#eef2fb"),
@@ -986,17 +960,17 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor", "#f3e6cf"), layFloor("rug", "#8fb0dc", 0.02)],
     track: woodenTrack(CREAM, WOOD),
     quietFrom: 11,
-    planted: { 5: show("fine"), 6: show("finer"), 8: show("finest"), 13: keyHooks("screwHoles", false) },
+    planted: { 0: show("fine"), 3: show("finest") },
     events: (hall) => {
-      if (hall.site.index % 2 && !hall.site.claimed) makeBelieveBank(hall);
+      if (hall.site.index === 1) makeBelieveBank(hall);
       happens(doorway, spill, collapse("clothCorner"))(hall);
     },
-    shelves: { colors: ["#8fb0dc", CREAM], spare: 0.6, full: 0.12, junk: ["parcel", "coin", "fluff"] },
+    shelves: { colors: ["#8fb0dc", CREAM], spare: 0.6, full: 0.12, junk: ["parcel", "coin", "fluff", "umbrellaStand"], prices: ["soldOut", "trustUs"] },
     doorAt: doorInPanel,
-    walls: cardboard("#dfe3ea"),
+    walls: cardboard("#dfe3ea", ["fragile", "sideways", "heavy", "boxes"]),
     roof: lids("#dfe3ea"),
     entrance: woodenArch([CORAL, "#8fb0dc"], [CREAM]),
-    dressing: [pictures(0.6, ["shut", "tally", "wetPaint", "sun"], 0.95), mending, litter(12, ["paperBall", "paperBall", "crumb", "fluff", "coin"])],
+    dressing: [pictures(["shut", "umbrella", "cash", "cake"], { height: 0.95 }), mending, litter(12, ["paperBall", "paperBall", "crumb", "fluff", "coin"])],
     lampshade: CORAL,
   }),
   /** Marble, or paint that says it is. Closed. */
@@ -1010,15 +984,15 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#ffe6b8", "#ffd592"], waiting: 0.07, lit: 0.44 },
     floor: [layFloor("floor"), layFloor("rug", "#5fb0a0", 0.02)],
     track: woodenTrack(CREAM),
-    planted: { 5: show("oneInOneOut"), 7: show("refunds"), 9: show("steady") },
+    planted: { 0: show("steady"), 2: show("oneInOneOut"), 4: show("refunds") },
     events: happens(doorway, bookRamp, dominoes, spill),
-    shelves: { colors: [NAVY, "#d9a441"], spare: 0.35, full: 0.7, junk: ["box", "smallBook", "coin", "coin", "parcel"] },
+    shelves: { colors: [NAVY, "#d9a441"], spare: 0.35, full: 0.95, junk: ["box", "smallBook", "coin", "coin", "scales", "pocketWatch", "stamp"], prices: ["ninetyCents", "monToFri"] },
     holes: both(blocksOut(true), oneForTheSun),
     walls: blockWalls({ color: (_, row, column) => (row < 2 ? NAVY : (row + column) % 5 === 0 ? "#a9bcd8" : CREAM), letters: 0.06, cornice: "#d9a441" }),
     roof: blanket(["tartanBlanket", "plainSheet"], [NAVY, "#d9a441"], ["#fff", "#5fb0a0"]),
     entranceDepth: 0.6,
-    entrance: bookPortal([NAVY, "#5fb0a0", "#d9687c", "#a68be0"]),
-    dressing: [pictures(0.3, ["bank", "shut", "family", "tally"], 0.85), litter(7, ["coin", "coin", "shortPencil", "paperBall", "button"])],
+    entrance: bookPortal([NAVY, "#5fb0a0", "#d9687c", "#a68be0"], BOOK_TITLES.length / 2),
+    dressing: [pictures(["bank", "noRunning", "tally"], { height: 0.85 }), litter(7, ["coin", "coin", "shortPencil", "paperBall", "button"])],
     lampshade: "#5fb0a0",
   }),
   /** Paper hills, one behind another, and a night light. Good for secrets. */
@@ -1034,7 +1008,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack("#e9dcc0"),
     quietFrom: 12,
     events: happens(flags, spill, dominoes),
-    shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.4, junk: ["box", "smallBook", "marble"] },
+    shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.65, junk: ["smallBook", "toyTelephone", "toyTelephone", "stamp", "marble", "box"], prices: ["payWithYou", "passItOn"] },
     entranceDepth: 0.05,
     walls: cutouts("#4f9fce", "#ff9d78"),
     entrance: (hall) => {
@@ -1042,7 +1016,7 @@ export const STYLES: Record<StyleId, Style> = {
       // Before the last paper hill of the hall in front, which would cover half of it.
       putYear(hall, 3.2, [CREAM, "#f0c987"], -1.15);
     },
-    dressing: [starryWalls(9), pictures(0.35, ["monster", "sun", "robot"], 0.9), litter(8, ["paperBall", "paperBall", "crayon", "crayon", "button"])],
+    dressing: [starryWalls(9), pictures(["monster", "smile", "ghost", "peeking"], { height: 0.9 }), litter(8, ["paperBall", "paperBall", "crayon", "crayon", "button"])],
     lampshade: "#f59bb0",
   }),
   /** As far as anybody has got. The tools are still out. */
@@ -1054,14 +1028,13 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.55 },
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),
-    planted: { 16: show("nicerBox"), 17: show("yourCall"), 21: show("perCrumb") },
     events: happens(rulerBridge, bookRamp, spill, doorsAcross, flags, doorway),
-    shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.6, junk: [...PARCELS, "crayon", "crayon"] },
+    shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.85, junk: ["parcel", "toyCar", "rocket", "toyTelephone", "crayon", "box", "teapot"], prices: ["onTime", "banana", "penny"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([RED, ORANGE, YELLOW, "#86c492", "#74c0ba", "#86b6e4", PERIWINKLE, PINK, CREAM, CREAM, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
     roof: blanket(["mintBlanket", "denimSheet", "quilt"], PENCILS),
     entrance: woodenArch([ORANGE, GREEN, WOOD]),
-    dressing: [pictures(0.25, ["wetPaint", "robot", "arrow", "sun", "tally"], 0.85), litter(18, ["looseCube", "looseCube", "looseCube", "crayon", "crayon", "shortPencil", "crumb", "button"])],
+    dressing: [pictures(["wetPaint", "itsDead", "arrow"], { height: 0.85 }), litter(18, ["looseCube", "looseCube", "looseCube", "crayon", "crayon", "shortPencil", "crumb", "button"])],
     lampshade: YELLOW,
   }),
   /** Every light in the house is on, because of the noise. */
@@ -1073,14 +1046,14 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: ["#ff8f6b", "#ffb45e", "#ffd592"], waiting: 0.07, lit: 0.66 },
     floor: [layFloor("floor"), layFloor("rug", PERIWINKLE, 0.02)],
     track: woodenTrack("#d8c3a0"),
-    planted: { 4: show("allFine") },
+    planted: { 0: show("allFine") },
     events: happens(collapse("quiltCorner"), collapse("clothCorner"), doorway, doorsAcross, spill),
-    shelves: { colors: [RED, PERIWINKLE], spare: 0.3, full: 0.6, junk: [...TOY_JUNK, "coin"] },
+    shelves: { colors: [RED, PERIWINKLE], spare: 0.3, full: 0.85, junk: ["padlock", "padlock", "torch", "box", "marble", "smallBook", "dice"], prices: ["hurry", "sendOne"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf(["#9aa8ea", "#b2a6ea", "#8abce6", "#d3b0e8", "#f4a08e"]), letters: 0.2, cornice: RED }),
     roof: blanket(["denimSheet", "tartanBlanket"], [RED, PERIWINKLE]),
     entrance: woodenArch([RED]),
-    dressing: [pictures(0.3, ["monster", "monster", "wetPaint", "family", "tally"]), mending, litter(14, ["key", "key", "looseCube", "crumb", "fluff", "marble"])],
+    dressing: [pictures(["cheese", "snowman", "pressOne"]), mending, litter(14, ["key", "key", "looseCube", "crumb", "fluff", "marble"])],
     lampshade: RED,
   }),
   /** The practice line: shoe boxes, and somebody's old jeans. */
@@ -1093,14 +1066,14 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.12, lit: 0.61 },
     floor: [layFloor("floor"), layFloor("denimRunner", "#fff", 0.02)],
     track: woodenTrack(YELLOW, CREAM, WOOD),
-    planted: { 6: show("sourceFrog") },
+    planted: { 2: show("sourceFrog") },
     events: happens(doorway, doorsAcross, rulerBridge, bookRamp, spill, dominoes, flags),
-    shelves: { colors: SHELF_PAINT, spare: 0.3, full: 0.7, junk: [...TOY_JUNK, "parcel"] },
+    shelves: { colors: SHELF_PAINT, spare: 0.3, full: 0.95, junk: ["toyBoat", "yoyo", "dice", "trumpet", "box", "domino", "jamJar", "parcel"], prices: ["practice"] },
     doorAt: doorInPanel,
-    walls: cardboard("#fff1dc"),
+    walls: cardboard("#fff1dc", ["shake", "batteries", "leverage", "nobody", "inside", "pyramid"]),
     roof: blanket(["denimSheet", "mintBlanket", "denimSheet"], PENCILS),
     entrance: woodenArch([ORANGE, TEAL, PINK]),
-    dressing: [pictures(0.4), mending, litter(12)],
+    dressing: [mending, litter(12)],
     lampshade: YELLOW,
   }),
   /** Somebody has opened the curtains. */
@@ -1113,14 +1086,14 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.15, lit: 0.61 },
     floor: [layFloor("floor"), layFloor("rug", "#f0c9a0", 0.02)],
     track: woodenTrack(CREAM, WOOD),
-    planted: { 4: twoMugs, 8: drawingOverScrewHoles, 10: show("niceIdea") },
+    planted: { 0: twoMugs, 7: show("changedMyMind") },
     events: happens(doorway, doorsAcross, rulerBridge, flags, bookRamp),
-    shelves: { colors: [PINK, YELLOW, "#9fd0c0"], spare: 0.2, full: 0.6, junk: TOY_JUNK },
+    shelves: { colors: [PINK, YELLOW, "#9fd0c0"], spare: 0.2, full: 0.85, junk: ["teapot", "snowGlobe", "rocket", "toyBoat", "xylophone", "smallBook", "marble"], prices: ["paid", "yours"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf(["#f7dcae", "#f5b8b0", "#a9d6c4", "#a9cbe8", CREAM, "#f7cf7a"]), letters: 0.3, cornice: "#f5b8b0" }),
     roof: blanket(["quilt", "awning"], PENCILS),
     entrance: woodenArch([YELLOW, PINK, "#7fc4ae"]),
-    dressing: [pictures(0.5, ["sun", "family", "eth", "whale", "moon"]), litter(7)],
+    dressing: [pictures(["whale", "ownership", "bridge", "knock"]), litter(7)],
     lampshade: YELLOW,
   }),
 };

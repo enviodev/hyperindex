@@ -101,7 +101,7 @@ function emptyRide(reducedMotion: boolean) {
   const grips: Grip[] = [];
   return {
     grips,
-    z: -40, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), isRolling: true, stop() { this.isRolling = false; }, onWhistle: null,
+    z: 0, fast: false, isNarrow: false, glanceAt: null, spots: [], scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62), isRolling: true, stop() { this.isRolling = false; }, onWhistle: null,
     tunnel: { halls: Array.from({ length: 40 }), walk: () => {}, hallAt: () => null },
     hands: { add: (grip: Grip) => void grips.push(grip), remove: () => {}, find: () => undefined, claimed: null, hovered: null, under: null, breathing: [], letGo() {}, lookAway() {} },
     services: {

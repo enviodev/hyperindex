@@ -23,8 +23,6 @@ export type WheelState = "fine" | "off" | "bun" | "perfect";
 const ANCHORS = {
   /** The seat of the duck. */
   perch: [0.09, 1.155, -0.88],
-  /** Where the duck comes down: on the front rim, to the left of the television. */
-  landing: [-0.34, 0.838, -1.06],
   /** Where a keepsake rides home. */
   shelf: [0.8, 0.875, -0.76],
   whistle: [-0.72, 1.06, -1.02],
@@ -38,8 +36,6 @@ const ANCHORS = {
 export type AnchorId = keyof typeof ANCHORS;
 /** An upright picture is too narrow for the sides of the wagon. */
 const NARROW = { whistle: [-0.42, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
-/** The rim there is behind the whistle, and a finger needs room, so the duck comes down before the television. */
-const LANDING_NARROW = [-0.04, SHELF, -0.6] as const;
 type HandleId = keyof typeof NARROW;
 export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
 
@@ -274,8 +270,6 @@ export class Wagon {
   private readonly lens = new THREE.MeshBasicMaterial({ color: "#000" });
   private turnedBy = 0;
   private time = 0;
-  /** 0 to 1: how loudly the seat asks for the duck. */
-  seatGlow = 0;
 
   static async load(): Promise<Wagon> {
     const pieces = {
@@ -343,7 +337,6 @@ export class Wagon {
 
     this.seat = made.seat;
     this.seat.color.set(PAINT.pink);
-    this.seat.emissive.set("#ff8a5c");
     const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.085, 24, 12).scale(1, 0.24, 0.9), this.seat);
     cushion.castShadow = cushion.receiveShadow = true;
     body.add(cushion);
@@ -421,7 +414,6 @@ export class Wagon {
     this.gm9.group.scale.setScalar(size);
     const aside = this.isNarrow ? MAKES_ROOM : 0;
     this.set.position.x = TELEVISION_X - aside;
-    this.anchors.landing.position.fromArray(this.isNarrow ? LANDING_NARROW : ANCHORS.landing);
     this.anchors.perch.position.x = ANCHORS.perch[0] - aside;
     this.cushion.position.copy(this.anchors.perch.position).y -= 0.012;
   }
@@ -454,8 +446,6 @@ export class Wagon {
     this.charge.update(dt);
     this.speed.value = clamp(Math.abs(speed) / 14, 0, 1);
     this.speed.update(dt, 0.015 * run);
-    const pulse = 0.65 + 0.35 * Math.sin(this.time * 4);
-    this.seat.emissiveIntensity = this.seatGlow * pulse * 1.2;
   }
 
   dispose(): void {

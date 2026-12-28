@@ -1,14 +1,13 @@
 import { expect, test } from "vitest";
-import { beside, Head, type Looking, type Standing, Steering, type Turn } from "../src/ride/steering.ts";
+import { beside, Head, type Looking, Steering, type Turn } from "../src/ride/steering.ts";
 
 const STEP = 1 / 30;
 const degrees = Math.PI / 180;
 const looking = (angle: number, more: Partial<Looking> = {}): Looking => ({ angle: angle * degrees, thing: null, isAtRest: false, ...more });
-const ON_THE_WAY: Standing = { isAtStop: false, isTold: false };
 /** What the wagon does after somebody has looked there for so long. */
-function after(seconds: number, look: Looking, standing = ON_THE_WAY, steering = new Steering()) {
-  let wish = steering.update(STEP, look, standing);
-  for (let now = STEP; now < seconds; now += STEP) wish = steering.update(STEP, look, standing);
+function after(seconds: number, look: Looking, steering = new Steering()) {
+  let wish = steering.update(STEP, look);
+  for (let now = STEP; now < seconds; now += STEP) wish = steering.update(STEP, look);
   return wish;
 }
 
@@ -27,21 +26,18 @@ test("the wagon goes on where somebody looks ahead, back where they look behind,
     aside: { to: "stand" },
     behind: { to: "back" },
     thing: { to: "thing", z: beside(thing) },
-    thingInPassing: { to: "wait" },
+    thingInPassing: { to: "on" },
     thingUnderAnEyeThatRests: { to: "on" },
     wagon: { to: "stand" },
   });
 });
 
-test("at something worth seeing it waits until all has been said and a little longer, and whoever looks at it has it for as long as they like", () => {
+test("whoever looks ahead again after a look aside is on their way in a moment, whatever is being said", () => {
   const steering = new Steering();
-  const seen = {
-    told: after(20, looking(5), { isAtStop: true, isTold: true }, steering),
-    justTold: after(1, looking(5), { isAtStop: true, isTold: false }, steering),
-    later: after(2, looking(5), { isAtStop: true, isTold: false }, steering),
-    looksAtIt: after(60, looking(50), { isAtStop: true, isTold: false }),
-  };
-  expect(seen).toEqual({ told: { to: "wait" }, justTold: { to: "wait" }, later: { to: "on" }, looksAtIt: { to: "stand" } });
+  const aside = after(20, looking(60), steering);
+  let seconds = 0;
+  while (steering.update(STEP, looking(5)).to !== "on" && seconds < 10) seconds += STEP;
+  expect({ aside, isAtOnce: seconds < 0.2 }).toEqual({ aside: { to: "stand" }, isAtOnce: true });
 });
 
 test("a mouse at the edge and a finger that drags both turn the head all the way round, and near the way ahead it comes back to it", () => {
@@ -71,12 +67,4 @@ test("a thing that rolls along at the edge of the picture doesn't hold the head 
     return head.yaw !== 0;
   };
   expect({ nearIt: turnedOn(0.9), atIt: turnedOn(0.99) }).toEqual({ nearIt: false, atIt: true });
-});
-
-test("whoever has looked ahead all the way to something worth seeing still has time for it", () => {
-  const steering = new Steering();
-  const ahead = { angle: 0, thing: null, isAtRest: false };
-  const wishes = (seconds: number, isAtStop: boolean) => Array.from({ length: seconds * 10 }, () => steering.update(0.1, ahead, { isAtStop, isTold: false }).to);
-  wishes(20, false);
-  expect([...new Set(wishes(2, true)), wishes(1, true).at(-1)]).toEqual(["wait", "on"]);
 });

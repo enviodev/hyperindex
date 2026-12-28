@@ -7,11 +7,12 @@ import { monkeysOnTheWall } from "./pictures-of-monkeys.ts";
 
 export const jpegs: SightList = {
   sights: [
-    { hall: 2, side: 1, x: 1.97, turn: 0.25, seenFrom: 6, load: halfTheDogs },
-    { hall: 4, side: 1, x: 2.1, turn: 0.25, load: forHospitals },
-    { hall: 6, side: 1, x: 2.05, turn: 0.25, load: monkeysOnTheWall },
-    { hall: 8, side: 1, x: 1.93, turn: 0.2, load: doorToLand },
-    { hall: 18, side: -1, x: 2.05, turn: 0.25, seenFrom: 6.8, load: land },
-    { hall: 20, side: 1, x: 1.98, turn: 0.25, seenFrom: 5.6, load: moneyBack },
+    { hall: 1, side: 1, x: 1.97, turn: 0.25, seenFrom: 6, load: halfTheDogs },
+    { hall: 2, side: 1, x: 2.05, turn: 0.25, load: monkeysOnTheWall },
+    { hall: 7, side: -1, x: 2.05, turn: 0.25, seenFrom: 5, load: land },
+    { hall: 8, side: 1, x: 1.98, turn: 0.25, seenFrom: 5.6, load: moneyBack },
+    // Nobody speaks of these. They are there for whoever looks at the other side.
+    { hall: 1, side: -1, x: 2.1, turn: 0.25, load: forHospitals },
+    { hall: 7, side: 1, x: 1.93, turn: 0.2, load: doorToLand },
   ],
 };

@@ -88,7 +88,7 @@ const dialAngle = (price: number) => 2.05 - (clamp(price, 0.58, 1.01) - 0.6) * (
 /** March 2023. Closed until Monday, on both sides. */
 export class Bank extends Dials {
   /** The first hall of Monday. */
-  private static readonly OPENS = 19;
+  private static readonly OPENS = 8;
   private readonly shutter: THREE.MeshStandardMaterial;
   constructor(shutter: THREE.MeshStandardMaterial, rim: THREE.Material) {
     super(rim, false);
@@ -128,11 +128,10 @@ export class Bank extends Dials {
   }
 }
 
-/** September 2022. Rows of the computer from the first ride, and then they may all sleep, except for one. */
+/** September 2022. Rows of the computer from the first ride, and then they may all sleep. */
 export class Rigs implements SetPiece {
   /** The first block without them, 15,537,394. */
-  private static readonly QUIET = 14;
-  private static readonly LEFT_ON = 24;
+  private static readonly QUIET = 6;
   private readonly digging: Crowd;
   private readonly asleep: Crowd;
   private off = false;
@@ -166,13 +165,12 @@ export class Rigs implements SetPiece {
     this.asleep.begin();
     const first = Math.max(0, ride.hallIndex - 1);
     for (let hall = first; hall < Math.min(ride.tunnel.halls.length, first + 7); hall++) {
-      // Where something else happens, there is no room for them.
-      if (ride.isClaimed(hall)) continue;
-      for (const bay of [1, 3]) {
-        for (const side of [-1, 1]) {
+      for (const side of [-1, 1] as const) {
+        // Where something else happens, there is no room for them.
+        if (ride.isClaimed(hall, side)) continue;
+        for (const bay of [1, 3]) {
           const z = -hall * HALL_LENGTH - bayZ(bay);
-          const on = !this.off || (hall === Rigs.LEFT_ON && bay === 3 && side === 1);
-          (on ? this.digging : this.asleep).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35));
+          (this.off ? this.asleep : this.digging).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35));
         }
       }
     }
@@ -190,19 +188,16 @@ export class Rigs implements SetPiece {
       if (Math.random() < dt * 5) gfx.addShake(0.05);
       return;
     }
-    if (this.darkFor > 0) {
-      this.darkFor -= dt;
-      if (this.darkFor > 0) return;
-      // Every lamp back on, and it costs next to nothing.
-      for (const hall of ride.tunnel.halls) {
-        if (hall.index < Rigs.QUIET - 2) continue;
-        hall.bright = 0.9;
-        ride.tunnel.switchOn(hall, "#fff0d8");
-      }
-      audio.play("bright");
+    if (this.darkFor <= 0) return;
+    this.darkFor -= dt;
+    if (this.darkFor > 0) return;
+    // Every lamp back on, and it costs next to nothing.
+    for (const hall of ride.tunnel.halls) {
+      if (hall.index < Rigs.QUIET - 2) continue;
+      hall.bright = 0.9;
+      ride.tunnel.switchOn(hall, "#fff0d8");
     }
-    const near = ride.z + (Rigs.LEFT_ON + 0.6) * HALL_LENGTH;
-    audio.setRigs(clamp(1 - Math.abs(near) / 45, 0, 1) * 0.13);
+    audio.play("bright");
   }
   dispose(): void {
     this.digging.dispose();
@@ -223,14 +218,16 @@ export class Withdrawals implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.suitcases.group);
-    // A sheet of paper beside every third arch. The box with the date is on the other side.
-    const map = plateTexture([{ text: "YOUR MONEY IS", size: 34 }, { text: "ON ITS WAY", size: 44 }], 256, 160, { background: "#fff6df", ink: "#4a3a6a" });
-    const paper = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.25, roughness: 0.85 });
-    litByHalls(paper);
+    const paperSaying = (first: string, second: string) => {
+      const map = plateTexture([{ text: first, size: 34 }, { text: second, size: 44 }], 256, 160, { background: "#fff6df", ink: "#4a3a6a" });
+      const paper = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.25, roughness: 0.85 });
+      litByHalls(paper);
+      return paper;
+    };
     const shape = new THREE.PlaneGeometry(0.72, 0.45);
-    for (const { index, data } of ride.tunnel.halls) {
-      if (index % 3 !== 2 || data.drawn) continue;
-      const sheet = new THREE.Mesh(shape, paper);
+    // Beside an arch. The box with the date is on the other side.
+    for (const [index, first, second] of [[2, "YOUR MONEY IS", "ON ITS WAY"], [5, "IT STOPPED", "FOR LUNCH"]] as const) {
+      const sheet = new THREE.Mesh(shape, paperSaying(first, second));
       sheet.receiveShadow = true;
       sheet.position.set(-2.5, 1.62 + (index % 2) * 0.12, -index * HALL_LENGTH + 0.36);
       sheet.rotation.z = (index % 4) * 0.03 - 0.045;
@@ -240,11 +237,11 @@ export class Withdrawals implements SetPiece {
   enter(ride: Ride, hall: Hall): void {
     this.strokes = hall.data.paidOut ?? 0;
     this.spacing = clamp(1.7 / Math.max(1, this.strokes), 0.13, 0.6);
-    if (hall.index === 11) {
+    if (hall.index === 5) {
       ride.services.audio.gateMusic(0, 0.6);
       ride.services.audio.setWind(0.02);
     }
-    for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 13 ? 1 : 0); i++) {
+    for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 6 ? 1 : 0); i++) {
       const z = ride.z - 38 - i * 1.6;
       // On another day nobody packs.
       if (!ride.tunnel.halls[Math.floor(-z / HALL_LENGTH)]?.data.drawn) this.rolling.push({ x: 1.51, z });
@@ -280,25 +277,25 @@ export class OtherReader implements SetPiece {
     const { audio } = ride.services;
     const { halls } = ride.tunnel;
     const random = new Random(hall.data.hash);
-    if (hall.index === 3) for (const ahead of [halls[4], halls[8]]) if (ahead) ride.tunnel.chill(ahead);
-    if (hall.index >= 5) {
-      const ahead = halls[hall.index + 3];
-      if (ahead && !ahead.lit && (hall.index > 9 || hall.index % 2 === 0)) {
-        ride.tunnel.chill(ahead, ahead.records.filter(() => random.chance(clamp(hall.index / 14, 0.3, 1))));
+    if (hall.index === 2) for (const ahead of [halls[3], halls[5]]) if (ahead) ride.tunnel.chill(ahead);
+    if (hall.index >= 3) {
+      const ahead = halls[hall.index + 2];
+      if (ahead && !ahead.lit && (hall.index > 4 || hall.index % 2 === 0)) {
+        ride.tunnel.chill(ahead, ahead.records.filter(() => random.chance(clamp(hall.index / 7, 0.3, 1))));
       }
     }
-    if (hall.index === 10) audio.gateMusic(0, 6);
-    if (hall.index >= 11) audio.cryo(clamp((hall.index - 10) / 6, 0, 1) * 0.16);
+    if (hall.index === 5) audio.gateMusic(0, 6);
+    if (hall.index >= 6) audio.cryo(clamp((hall.index - 5) / 3, 0, 1) * 0.16);
   }
   dispose(): void {}
 }
 
-/** Tonight. A race that one lamp loses. In hall 14 somebody asks for help: src/play/jobs/locks.ts. */
+/** Tonight. A race that one lamp loses. In hall 5 somebody asks for help: src/play/jobs/locks.ts. */
 export class ManyLamps implements SetPiece {
-  private static readonly HELP_COMES = 14;
-  private static readonly STOPPED = 19;
+  private static readonly HELP_COMES = 5;
+  private static readonly STOPPED = 8;
   /** How many halls it has got through. */
-  private front = 4;
+  private front = 2;
   private readonly visitors = new Visitors(90);
   private warned = 0;
   private taken = 0;
@@ -311,10 +308,10 @@ export class ManyLamps implements SetPiece {
     const { audio } = ride.services;
     if (hall.index > ManyLamps.HELP_COMES) {
       audio.play("together");
-      audio.gateMusic(clamp((hall.index - ManyLamps.HELP_COMES) / 5, 0.6, 1), 2);
+      audio.gateMusic(clamp((hall.index - ManyLamps.HELP_COMES) / 3, 0.6, 1), 2);
       // From here on somebody else gets to some of them first.
-      for (const other of ride.tunnel.halls.slice(hall.index + 1, hall.index + 5)) {
-        if (other.lit || new Random(other.data.hash).next() > (hall.index - ManyLamps.HELP_COMES) / 4) continue;
+      for (const other of ride.tunnel.halls.slice(hall.index + 1, hall.index + 4)) {
+        if (other.lit || new Random(other.data.hash).next() > (hall.index - ManyLamps.HELP_COMES) / 3) continue;
         ride.tunnel.switchOn(other, otherColor(other.index * 3));
         for (const record of other.records) if (!record.read) this.help(ride, record);
         break;
@@ -380,7 +377,7 @@ export class EverybodyElse implements SetPiece {
     ride.charge = 1;
     this.visitors.update(dt, ride.camera);
     // One by one they go out behind the cart. Nobody needs them.
-    const from = ride.tunnel.halls.length - 6;
+    const from = ride.tunnel.halls.length - 5;
     const behind = ride.tunnel.halls[ride.hallIndex - 1];
     if (behind && behind.index > from && behind.lit) ride.tunnel.switchOff(behind);
   }

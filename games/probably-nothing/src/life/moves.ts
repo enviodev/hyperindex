@@ -88,14 +88,6 @@ const WORKING: Record<Work, (time: number, seconds: number, pose: Pose) => void>
   stand: (time, _, pose) => {
     pose.tip = wave(time, 0.17) * 0.05;
   },
-  // Leans in, hops once to make a point, and leans back while the other one does.
-  argue: (time, _, pose) => {
-    const turn = time % 2.8;
-    pose.tilt = turn < 1.4 ? 0.2 * held(turn, 1.4) : -0.1 * held(turn - 1.4, 1.4);
-    pose.up = turn < 0.385 ? hop(turn, 0.12) : 0;
-    pose.nod = turn < 1.4 ? Math.max(0, wave(turn, 1.4)) * 0.16 : 0;
-    pose.tip = turn < 1.4 ? 0 : wave(turn, 0.9) * 0.14;
-  },
   wave: (time, _, pose) => {
     pose.lean = wave(time, 1.3) * 0.2;
     pose.up = hop(time, 0.06);

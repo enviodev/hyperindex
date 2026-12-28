@@ -241,7 +241,7 @@ test("words and cracks that are only ink are gone as soon as what they were on g
     const placed = new THREE.Matrix4();
     return (["aside", "down"] satisfies Way[]).map((how) => (flightOf(matrix, "ink", key, { ...ASIDE, how }, EYE)!.place(0.1, placed), `${part}: ${placed.getMaxScaleOnAxis()}`));
   });
-  expect([...new Set(seen)].sort()).toEqual(["peeledSticker: 0", "sticker: 0"]);
+  expect([seen.length > 0, seen.filter((one) => !one.endsWith(": 0"))]).toEqual([true, []]);
 });
 
 test("a lamp comes to lie on its side: its cord never stands up like a pole", () => {

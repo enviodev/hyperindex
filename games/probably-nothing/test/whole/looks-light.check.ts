@@ -85,7 +85,7 @@ for (const quality of ["low", "high"]) {
   const grid = GRID.filter((_, i) => i % (isHigh ? 4 : 2) === 0);
   check(`the light on the line is where the pointer is, in ${quality} quality`, async (game) => {
     await boardRide(game);
-    for (const [where, hall] of [["at the start", 1], ["on a bend", 12.4]] as const) {
+    for (const [where, hall] of [["at the start", 1], ["on a bend", 5.4]] as const) {
       await goToHall(game, hall);
       await hold(game, true);
       await game.step(isHigh ? 0.2 : 0.6);

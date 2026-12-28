@@ -58,3 +58,8 @@ test("the odd tag can't be lit from further away than it can be found, until it 
 test("a riddle is short", () => {
   expect(RIDES.filter((ride) => ODD_LINES[ride].riddle.split(" ").length > 12)).toEqual([]);
 });
+
+test("no joke is told twice", () => {
+  const titles = Object.values(HIDDEN_GEMS).flat().concat(Object.values(ODD_TAGS)).flatMap(({ title, under }) => [title, under]);
+  expect(titles.filter((words, i) => titles.indexOf(words) !== i)).toEqual([]);
+});

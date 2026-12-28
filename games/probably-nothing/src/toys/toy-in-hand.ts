@@ -9,7 +9,7 @@ import { TOY_SIZE, type ToyModel } from "./toy-model.ts";
 import type { Toy } from "./toys.ts";
 
 /** What is written on the tags. */
-export const IN_HAND = { turn: "Turn it round", turnBack: "Turn it back", card: "Its card", keep: "Keep it", putBack: "Put it back" } as const;
+export const IN_HAND = { turn: "Turn it round", turnBack: "Turn it back", card: "Its card", take: "Take it", done: "Done" } as const;
 
 const SECONDS = { comes: 0.7, goes: 0.6, wriggles: 0.8 };
 /** Nobody has touched it for this long: it looks round by itself, once, as far as this. */
@@ -78,7 +78,6 @@ export class ToyInHand {
   /** Its pictures are fetched while the toy is looked at, so that nobody waits for them. */
   private nextCard: CardPage | null = null;
   private openCard: CardPage | null = null;
-  private hasKept = false;
   private isDisposed = false;
 
   /** Whoever loaded `model` frees it, once this is disposed of. `home` is where it lies, in the space of the scene: it hops out of there, and goes back there or wherever that is by then. One that can be kept goes to whoever took it instead. */
@@ -110,13 +109,11 @@ export class ToyInHand {
 
   private hangTags(): void {
     const { layout: { tags: [first, left, right, over] }, alsoDo, canBeKept } = this;
-    const putBack = { text: IN_HAND.putBack, press: () => this.putAway() };
-    const above = canBeKept ? putBack : alsoDo;
     this.tags.hang([
-      { ...(canBeKept ? { text: IN_HAND.keep, press: () => this.keep() } : putBack), at: first, isFirst: true },
+      { text: canBeKept ? IN_HAND.take : IN_HAND.done, press: () => this.putAway(), at: first, isFirst: true },
       { text: this.isTurnedRound ? IN_HAND.turnBack : IN_HAND.turn, at: left, press: () => this.turnRound() },
       { text: IN_HAND.card, at: right, press: () => void this.showCard() },
-      ...(above ? [{ ...above, at: over }] : []),
+      ...(alsoDo ? [{ ...alsoDo, at: over }] : []),
     ]);
   }
   private turnRound(): void {
@@ -142,15 +139,7 @@ export class ToyInHand {
 
   // ---- The hand ----
 
-  /** Whoever took it has it from now on. */
-  get isKept(): boolean {
-    return this.hasKept;
-  }
-  private keep(): void {
-    this.hasKept = this.goingFor === null || this.hasKept;
-    this.putAway();
-  }
-  /** Back to where it lives. Again before it is there does no harm. */
+  /** Back to where it lives, or into the lap of whoever found it: nothing that was picked up has to be put down again. Again before it is there does no harm. */
   putAway(): void {
     if (this.goingFor !== null) return;
     this.goingFor = 0;
@@ -309,7 +298,7 @@ export class ToyInHand {
       const [from, faced, was] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
       before.fromScene(this.home()).decompose(from, faced, was);
       // Into the lap of whoever has it now.
-      if (this.hasKept) from.set(0, -0.75, 0);
+      if (this.canBeKept) from.set(0, -0.75, 0);
       at.lerp(from, away).y += Math.sin(away * Math.PI) * (this.isHeavy ? 0.02 : 0.1);
       turn.slerp(faced, away);
       size.lerp(was, away);

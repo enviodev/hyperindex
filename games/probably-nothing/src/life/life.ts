@@ -55,7 +55,7 @@ export interface LifeHost {
   readonly quests: { readonly current: { job: LifeJob; step: { id: string } } | null; readonly stopAt: number | null; readonly lookAt: THREE.Vector3 | null };
   readonly physics: { strikes(at: THREE.Vector3, radius: number): boolean };
   readonly services: { audio: Pick<GameAudio, "impact">; talk: { readonly busy: boolean }; gfx: { quality: Quality; reducedMotion: boolean } };
-  isClaimed(hall: number): boolean;
+  isClaimed(hall: number, side?: -1 | 1): boolean;
 }
 
 /** A toy that a job moves. Points are in line space, and y is from the floor. */
@@ -159,7 +159,7 @@ export class Life {
     this.puffs = [];
     this.next = Math.max(0, Math.floor(-this.host.z / HALL_LENGTH));
   }
-  private readonly isClaimed = (hall: number) => this.host.isClaimed(hall);
+  private readonly isClaimed = (hall: number, side?: -1 | 1) => this.host.isClaimed(hall, side);
   private crewOf(hall: number): Member[] {
     const { tunnel, services } = this.host;
     const { hash, fullness } = tunnel.halls[hall]!.data;
@@ -338,11 +338,9 @@ export class Life {
     for (const { toy, looks, isQuiet } of [...this.residents, ...this.actors]) {
       if (toy.isGone || this.isBehind(toy.z)) continue;
       const ahead = host.z - toy.z;
-      const { beat } = toy.shown;
-      const isAbsorbed = "as" in beat && beat.as === "argue";
       const isWatching = toy.doing === "watch" || toy.orders?.look;
       // All the heads turn when the wagon goes by. After the bells have stopped, they don't.
-      const isPassing = !isQuiet && !isAbsorbed && !toy.isMoving && ahead > -2 && ahead < 9;
+      const isPassing = !isQuiet && !toy.isMoving && ahead > -2 && ahead < 9;
       troupe.draw(toy, looks, { gazeAt: this.gazeOf(toy), attention: isWatching || isPassing ? 1 : 0, dt });
       if (toy.data.body === "elephant") this.drawString(toy);
     }

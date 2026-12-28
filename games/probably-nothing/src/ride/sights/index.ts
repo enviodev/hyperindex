@@ -1,4 +1,3 @@
-import { flapsOf } from "../../story/flap-words.ts";
 import type { RideId } from "../../together/rides.ts";
 import type { Ride } from "../ride.ts";
 import { People } from "../rooms/people.ts";
@@ -23,10 +22,10 @@ const SIGHTS: Partial<Record<string, SightList>> = { genesis, dao, kitties, defi
 /** Where the scenes of a ride are, in the order of their halls. */
 export const sightSpots = (look: string): readonly Spot[] => SIGHTS[look]?.sights ?? [];
 export const sightHalls = (look: string): number[] => (SIGHTS[look]?.sights ?? []).flatMap(({ hall, halls = 1 }) => Array.from({ length: halls }, (_, i) => hall + i));
-/** On which sides of each hall something is that nothing may stand in front of: a scene, or a board with a flap. */
+/** On which sides of each hall something is that nothing may stand in front of: a scene. */
 export function sightSides(look: string): Map<number, (-1 | 1)[]> {
   const sides = new Map<number, (-1 | 1)[]>();
-  for (const { hall, halls = 1, side } of [...sightSpots(look), ...flapsOf(look)] as readonly Pick<Spot, "hall" | "halls" | "side">[]) for (let i = 0; i < halls; i++) sides.set(hall + i, [...(sides.get(hall + i) ?? []), side]);
+  for (const { hall, halls = 1, side } of sightSpots(look)) for (let i = 0; i < halls; i++) sides.set(hall + i, [...(sides.get(hall + i) ?? []), side]);
   return sides;
 }
 /** Years in which people lost what they had, or are about to: every duck is a plain yellow one. */

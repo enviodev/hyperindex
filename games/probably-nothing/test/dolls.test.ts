@@ -142,5 +142,5 @@ test("the wagon is before less than a third of each scene, lying down and uprigh
       }
     }
   }
-  expect({ covered, scenes }).toEqual({ covered: [], scenes: 57 });
+  expect({ covered, scenes }).toEqual({ covered: [], scenes: 56 });
 });

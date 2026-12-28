@@ -2,7 +2,6 @@ import * as THREE from "three";
 import { cardAbout } from "../cards/card-about.ts";
 import type { CardPage } from "../cards/card-page.ts";
 import { clamp, smoothstep } from "../engine/math.ts";
-import { WAYS_BACK } from "../story/collapse-lines.ts";
 import { Aloud, BeforeEyes, type Holding, type Spot } from "../toys/before-eyes.ts";
 import { PaperTags, type TagPlace } from "../toys/paper-tags.ts";
 import { IN_HAND } from "../toys/toy-in-hand.ts";
@@ -84,7 +83,7 @@ export class WareInHand {
     this.nextCard = cardAbout(ware.id, holding);
     this.tags = new PaperTags({ before: this.before, input: holding.input, audio: holding.audio, isStill: this.isStill, about: ware.name });
     const [first, second] = this.layout.tags;
-    this.tags.hang([{ text: WAYS_BACK.close, at: first, isFirst: true, press: () => this.putBack() }, { text: IN_HAND.card, at: second, press: () => void this.showCard() }]);
+    this.tags.hang([{ text: IN_HAND.done, at: first, isFirst: true, press: () => this.putBack() }, { text: IN_HAND.card, at: second, press: () => void this.showCard() }]);
     this.aloud.say(`${ware.name}. ${ware.looks}`);
     holding.audio.pop(1.1);
   }

@@ -10,7 +10,7 @@ import { Temptation } from "./temptation.ts";
 import { TEMPTING_INTO } from "./where.ts";
 
 const LOCKS = { hall: FORKS.snooze.hall, into: TEMPTING_INTO.snooze, side: 1, x: 1.42 } as const;
-const BIG_SWITCH = { hall: 6, into: 6.4, side: 1, x: 1.62 } as const;
+const BIG_SWITCH = { hall: 0, into: 9.4, side: 1, x: 1.62 } as const;
 /** From the clock to the first pair of doors. */
 const DOORS_AFTER = 2.1;
 /** Metres that the light goes along the doors while they open. */

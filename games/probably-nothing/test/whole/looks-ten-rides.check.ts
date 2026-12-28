@@ -20,7 +20,7 @@ function whatGrew(game: WholeGame, before: Record<string, number>, after: Record
   }
   return [...more].filter(([, { count }]) => count > 0).sort(([, a], [, b]) => b.count - a.count).map(([place, { count, called }]) => `${count} of ${called}, made at ${place}`);
 }
-const SMALL = { save: savedBefore("defi"), size: { width: 640, height: 360 }, sharpness: 0.25, drawOneOf: 100_000 };
+const SMALL = { save: savedBefore("dao"), size: { width: 640, height: 360 }, sharpness: 0.25, drawOneOf: 100_000 };
 
 /** `away` leaves the room by one way or another and comes back to it. */
 async function goAndCount(game: WholeGame, what: "ride" | "fall", away: (player: Player) => Promise<void>): Promise<void> {

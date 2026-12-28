@@ -6,6 +6,7 @@ import { CardPage } from "../../src/cards/card-page.ts";
 import type { Curtain } from "../../src/collapse/curtain.ts";
 import { type Grip, Hands } from "../../src/play/hands.ts";
 import type { LevelBlock } from "../../shared/types.ts";
+import { STANDS_AT } from "../../src/ride/driving.ts";
 import { Ride } from "../../src/ride/ride.ts";
 import type { Sight } from "../../src/ride/sights/sight.ts";
 import type { YearCounter } from "../../src/ride/year-counter.ts";
@@ -346,7 +347,7 @@ export function openProbe(game: unknown, services: Services): void {
     toGo: Math.round(ride.remaining * 10) / 10,
     isFast: ride.fast,
     turned: Math.round(THREE.MathUtils.radToDeg((ride as unknown as { head: { yaw: number } }).head.yaw)),
-    standsAt: ride.standsAt?.id ?? null,
+    standsAt: ride.speed === 0 ? (ride.stops.find(({ z }) => Math.abs(z - ride.z) < STANDS_AT)?.id ?? null) : null,
     isPaused: ride.isPaused,
     quest: ride.quests.current?.job.id ?? null,
     step: ride.quests.current?.step.id ?? null,

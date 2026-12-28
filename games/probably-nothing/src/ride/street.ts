@@ -11,7 +11,7 @@ import { makeShopTrim, makeShopFront, makeWare, SHOP, WARE_SIZE } from "./street
 import { openShops, type Ware } from "./street-shops.ts";
 
 /** The halls that it has to itself, first and last. Nothing is asked there. */
-export const STREET = [4, 8] as const;
+export const STREET = [1, 4] as const;
 /** Two shops between one arch and the next, so that none stands under an arch. Metres into the hall. */
 const PLACES = [3.6, 9.4] as const;
 /** On the right, turned to whoever comes. */

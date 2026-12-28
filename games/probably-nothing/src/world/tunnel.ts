@@ -84,8 +84,8 @@ interface Pinned {
 }
 
 const AHEAD = 7;
-/** The entrance is built like this hall, and then moved to before the first. */
-const BUILT_LIKE = 3;
+/** The entrance is built like a hall that no ride has, so that nothing of theirs is in it twice, and then moved to before the first. */
+const BUILT_LIKE = 43;
 /** While somebody looks back it is as far that way. */
 const BEHIND = { usual: 2, lookingBack: 7 };
 /** Halls ahead, and one behind, that are near enough for the lamp's shadows to be seen. */
@@ -315,7 +315,7 @@ export class Tunnel {
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
     const index = hall === this.entrance ? BUILT_LIKE : hall.index;
-    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
+    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: hall === this.entrance ? 0 : clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     if (hall === this.entrance) plan.move(HALL_LENGTH * (BUILT_LIKE + 1));

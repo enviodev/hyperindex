@@ -6,7 +6,7 @@ import { crew, POSTINGS } from "../src/life/postings.ts";
 import type { StyleId } from "../src/world/looks.ts";
 
 const DT = 1 / 30;
-const HALLS = 44;
+const HALLS = 11;
 const looks = Object.keys(POSTINGS) as StyleId[];
 const halls = Array.from({ length: HALLS }, (_, hall) => hall);
 const nowhere = () => false;
@@ -73,7 +73,7 @@ test("the halls of a job are left alone", () => {
 
 test("nobody stands in a hall without a reason", () => {
   const most = Object.fromEntries(looks.map((look) => [look, [Math.max(...halls.map((hall) => crewOf(look, hall).length)), halls.filter((hall) => crewOf(look, hall).length > 0).length]]));
-  expect(most).toEqual({ courthouse: [2, 1], market: [2, 3], makeBelieve: [8, 17], cutouts: [1, 6], lightsOn: [4, 7] });
+  expect(most).toEqual({ market: [2, 2], makeBelieve: [7, 8], cutouts: [1, 6], lightsOn: [4, 3] });
 });
 
 test("the same block is always the same crowd", () => {

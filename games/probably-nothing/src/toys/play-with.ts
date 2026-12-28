@@ -58,10 +58,6 @@ export class PlayWith {
   get isGone(): boolean {
     return this.hand?.isGone ?? false;
   }
-  /** Somebody has taken it along, and not put it back. */
-  get isKept(): boolean {
-    return this.hand?.isKept ?? false;
-  }
   /** Once the eyes are where they will look from. */
   update(dt: number): void {
     this.hand?.update(dt);

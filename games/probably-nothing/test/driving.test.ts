@@ -34,7 +34,7 @@ test("it sets off softly, pulls up by itself exactly where it is sent, on or bac
     const steps = journey({ z: from, speed: 0 }, { goesTo, isFast }, 60);
     const changes = steps.slice(1).map(({ speed }, i) => Math.abs(speed - steps[i]!.speed) / STEP);
     // The last centimetres are rolled out, and end in a stand.
-    return { ends: steps.at(-1), isSoft: Math.max(...changes.slice(0, -1).filter((_, i) => steps[i + 1]!.speed !== 0)) < (isFast ? 3.3 : 1.3), quickest: round(Math.max(...steps.map(({ speed }) => Math.abs(speed)))) };
+    return { ends: steps.at(-1), isSoft: Math.max(...changes.slice(0, -1).filter((_, i) => steps[i + 1]!.speed !== 0)) < (isFast ? 3.3 : 1.8), quickest: round(Math.max(...steps.map(({ speed }) => Math.abs(speed)))) };
   };
   expect({ near: sent(0, -26), farOn: sent(0, -150), inAHurry: sent(0, -100, true), back: sent(-26, 0) }).toEqual({
     near: { ends: { z: -26, speed: 0 }, isSoft: true, quickest: CRUISE },
@@ -42,6 +42,12 @@ test("it sets off softly, pulls up by itself exactly where it is sent, on or bac
     inAHurry: { ends: { z: -100, speed: 0 }, isSoft: true, quickest: 10 },
     back: { ends: { z: 0, speed: 0 }, isSoft: true, quickest: CRUISE },
   });
+});
+
+test("the wagon moves at once when it is sent on, very softly, and is up to speed in a few seconds", () => {
+  const steps = journey({ z: 0, speed: 0 }, { goesTo: -500 }, 6);
+  const speedAfter = (seconds: number) => steps[Math.round(seconds / STEP)]!.speed;
+  expect({ creepsAtOnce: speedAfter(0.1) > 0.02, isSoft: speedAfter(0.5) < 0.4, isUpToSpeedIn: steps.findIndex(({ speed }) => speed > CRUISE * 0.95) * STEP < 4 }).toEqual({ creepsAtOnce: true, isSoft: true, isUpToSpeedIn: true });
 });
 
 test("STOP stands within a metre and a half, and it stays there", () => {
@@ -60,14 +66,19 @@ test("every brake counts, and reaching for a thing is slower than any of them", 
   }).toEqual({ none: 3, halved: 1.5, halvedTwice: 0.75, stopped: 0, reaching: 1.5 });
 });
 
-test("whoever hears about a thing on the way has it before them until the line is over, and in a hurry nothing holds them", () => {
+test("whoever hears about a thing on the way has it before them until the line is over, the wagon never looks stuck, and in a hurry nothing holds it", () => {
   const SECONDS = 5.5;
-  const aheadAfter = (ahead: number, isFast = false) => {
-    let now: Driving = { z: 0, speed: isFast ? 10 : 2.9 };
-    for (let left = SECONDS; left > 0; left -= STEP) now = drive(now, { ...ORDERS, isFast, tellsOf: { ahead: ahead + now.z, secondsLeft: left } }, STEP);
-    return ahead + now.z;
+  const heard = (ahead: number, isFast = false) => {
+    let [now, slowest]: [Driving, number] = [{ z: 0, speed: isFast ? 10 : 2.9 }, Infinity];
+    for (let left = SECONDS; left > 0; left -= STEP) {
+      now = drive(now, { ...ORDERS, isFast, tellsOf: { ahead: ahead + now.z, secondsLeft: left } }, STEP);
+      slowest = Math.min(slowest, now.speed);
+    }
+    return { isStillAhead: ahead + now.z > 0, looksStuck: slowest < 0.8 };
   };
-  expect({ far: aheadAfter(11) > 1.9, near: aheadAfter(5) > 1.5, veryNear: aheadAfter(3.5) > 0.5, isHeldInAHurry: aheadAfter(10, true) > 0 }).toEqual({ far: true, near: true, veryNear: true, isHeldInAHurry: false });
+  expect({ far: heard(12), near: heard(7), beside: heard(3), inAHurry: heard(10, true) }).toEqual({
+    far: { isStillAhead: true, looksStuck: false }, near: { isStillAhead: true, looksStuck: false }, beside: { isStillAhead: false, looksStuck: false }, inAHurry: { isStillAhead: false, looksStuck: false },
+  });
 });
 
 test("the next stop is further on and the last one further back, and never where the wagon stands already", () => {

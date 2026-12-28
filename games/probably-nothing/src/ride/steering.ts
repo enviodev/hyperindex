@@ -7,8 +7,8 @@ const AHEAD = { in: 24 * degrees, out: 34 * degrees };
 const BEHIND = { in: 130 * degrees, out: 110 * degrees };
 /** A thing that is nearer to the way ahead than this only passes under an eye that rests. */
 const MEANT = 11 * degrees;
-/** Seconds that the eye is on a thing before the wagon goes there, and that it is on the way ahead before it goes on: from anywhere, and once all has been said at a place worth seeing. */
-const TAKES = { thing: 0.4, goingOn: 0.3, leaving: 2.2 };
+/** Seconds that the eye is on a thing before the wagon goes there, and that it is on the way ahead before it goes on: so few that nobody waits, and enough for a head that only turns past it. */
+const TAKES = { thing: 0.4, goingOn: 0.1 };
 /** The wagon stands where a thing beside the line is so far to the side, and so many metres before it. */
 const SEEN_FROM = { angle: 40 * degrees, least: 1.6, most: 5 };
 
@@ -17,46 +17,36 @@ export interface Looking {
   /** Radians, 0 straight ahead and more than a right angle for what is behind. */
   angle: number;
   thing: { x: number; z: number } | null;
-  /** The wagon itself, or nothing at all: the mouse is somewhere else, or a finger holds everything still. */
+  /** The mouse is somewhere else, or a finger holds everything still. */
   isAtRest: boolean;
-}
-export interface Standing {
-  /** The wagon has come to something worth seeing. */
-  isAtStop: boolean;
-  /** Somebody speaks. */
-  isTold: boolean;
 }
 export type Wish = { to: "on" } | { to: "back" } | { to: "stand" } | { to: "wait" } | { to: "thing"; z: number };
 
 /** Where the wagon stands for a thing, in line space. */
 export const beside = ({ x, z }: { x: number; z: number }): number => z + clamp(Math.abs(x) / Math.tan(SEEN_FROM.angle), SEEN_FROM.least, SEEN_FROM.most);
 
-/** The wagon goes where somebody looks: on, back, or up to a thing, and it stands for whatever is beside it. */
+/** The wagon goes where somebody looks: on, back, or up to a thing, and it stands for whatever is beside it. Nobody who looks ahead ever waits for it, not even while they are told something. */
 export class Steering {
   private looks: "ahead" | "aside" | "behind" = "ahead";
   /** Seconds that it has been so. */
   private since = 0;
-  private wasAtStop = false;
   private thing: number | null = null;
   private onThingFor = 0;
 
-  update(dt: number, { angle, thing, isAtRest }: Looking, { isAtStop, isTold }: Standing): Wish {
+  update(dt: number, { angle, thing, isAtRest }: Looking): Wish {
     if (isAtRest) {
       this.since = this.onThingFor = 0;
       return { to: "stand" };
     }
     const looks = angle < (this.looks === "ahead" ? AHEAD.out : AHEAD.in) ? "ahead" : angle > (this.looks === "behind" ? BEHIND.out : BEHIND.in) ? "behind" : "aside";
-    // The time that somebody has for a place begins when they get there.
-    const isArriving = isAtStop && !this.wasAtStop;
-    this.wasAtStop = isAtStop;
-    this.since = looks === this.looks && !(isAtStop && isTold) && !isArriving ? this.since + dt : 0;
+    this.since = looks === this.looks ? this.since + dt : 0;
     this.looks = looks;
     const isSame = thing !== null && this.thing === thing.z;
     this.onThingFor = isSame ? this.onThingFor + dt : 0;
     this.thing = thing?.z ?? null;
     if (thing && looks === "ahead" && angle > MEANT && this.onThingFor > TAKES.thing) return { to: "thing", z: beside(thing) };
     if (looks === "aside") return { to: "stand" };
-    if (this.since < (isAtStop && looks === "ahead" ? TAKES.leaving : TAKES.goingOn)) return { to: "wait" };
+    if (this.since < TAKES.goingOn) return { to: "wait" };
     return { to: looks === "ahead" ? "on" : "back" };
   }
 }

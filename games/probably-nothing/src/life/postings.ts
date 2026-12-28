@@ -14,8 +14,8 @@ export interface Posting {
   side?: -1 | 0 | 1;
   /** On each side it is on. Of customers, that many times how full the block was. */
   count: number | { most: number };
-  /** Of a `queue` the first is at the far end, and `pairs` look at each other. */
-  formation?: "spread" | "queue" | "pairs";
+  /** Of a `queue` the first is at the far end. */
+  formation?: "spread" | "queue";
   /** Metres into the hall where the first one stands. */
   into: number;
   /** Metres from the middle of the line. */
@@ -34,33 +34,31 @@ const QUEUEING: readonly Beat[] = [{ do: "wait" }, walk(0)];
 const RUNNING_ALONG: readonly Beat[] = [walk(3 * 13, "trot")];
 
 export const POSTINGS: Partial<Record<StyleId, readonly Posting[]>> = {
-  /** The DAO. Two posters that say the same, and two people. */
-  courthouse: [{ kind: "queuer", halls: [17, 17], count: 2, formation: "pairs", into: 5.6 }],
   market: [
-    { kind: "stallholder", halls: [3, 5], side: -1, count: 1, into: 8.4, lane: 2.12 },
-    { kind: "stallholder", halls: [3, 5], side: 1, count: 1, into: 5.8, lane: 2.12 },
+    { kind: "stallholder", halls: [0, 1], side: -1, count: 1, into: 8.4, lane: 2.12 },
+    { kind: "stallholder", halls: [0, 1], side: 1, count: 1, into: 5.8, lane: 2.12 },
   ],
   /** The halt. The queue is real: it moves when somebody was paid, and then nobody is. */
   makeBelieve: [
-    { kind: "queuer", halls: [2, 10], side: -1, count: { most: 7 }, formation: "queue", loop: QUEUEING, into: 2.4 },
-    { kind: "queuer", halls: [11, 14], side: -1, count: { most: 7 }, formation: "queue", loop: staying("stand", "ahead"), into: 2.4, isQuiet: true },
-    { kind: "queuer", halls: [15, 18], side: -1, count: { most: 6 }, formation: "queue", loop: staying("sit", "track"), into: 2.4, isQuiet: true },
+    { kind: "queuer", halls: [0, 3], side: -1, count: { most: 7 }, formation: "queue", loop: QUEUEING, into: 2.4 },
+    { kind: "queuer", halls: [4, 6], side: -1, count: { most: 7 }, formation: "queue", loop: staying("stand", "ahead"), into: 2.4, isQuiet: true },
+    { kind: "queuer", halls: [7, 7], side: -1, count: { most: 6 }, formation: "queue", loop: staying("sit", "track"), into: 2.4, isQuiet: true },
     // He has been to the shop, and has a string with nothing on it.
-    { kind: "elephant", halls: [13, 13], side: 1, count: 1, isLead: true, into: 2.5, loop: [walk(9, "stroll"), ...staying("stand", "ahead")], isQuiet: true },
+    { kind: "elephant", halls: [7, 7], side: 1, count: 1, isLead: true, into: 2.5, loop: [walk(9, "stroll"), ...staying("stand", "ahead")], isQuiet: true },
   ],
-  cutouts: [{ kind: "postie", halls: [1, 6], count: 1, extra: "satchel", into: 2.2 }],
-  /** Locks. Everybody who came with a lamp when somebody asked, in hall 14. */
+  cutouts: [{ kind: "postie", halls: [0, 5], count: 1, extra: "satchel", into: 2.2 }],
+  /** Locks. Everybody who came with a lamp when somebody asked, in hall 5. */
   lightsOn: [
-    { kind: "queuer", halls: [16, 17], side: 0, count: 2, prop: "lamp", loop: RUNNING_ALONG, into: 2.2 },
-    { kind: "queuer", halls: [18, 22], side: 0, count: 2, prop: "lamp", loop: staying("stand", "back"), into: 2.2, isQuiet: true },
+    { kind: "queuer", halls: [6, 7], side: 0, count: 2, prop: "lamp", loop: RUNNING_ALONG, into: 2.2 },
+    { kind: "queuer", halls: [8, 8], side: 0, count: 2, prop: "lamp", loop: staying("stand", "back"), into: 2.2, isQuiet: true },
   ],
 };
 
 /** Whoever stops at a job to watch. They stand beside the stage. Sad jobs have none, and neither has one with a cast. */
 export const ONLOOKERS: Partial<Record<StyleId, { hall: number; count: number }>> = {
-  nursery: { hall: 9, count: 2 },
-  courthouse: { hall: 9, count: 2 },
-  wool: { hall: 11, count: 2 },
+  nursery: { hall: 5, count: 2 },
+  courthouse: { hall: 4, count: 2 },
+  wool: { hall: 4, count: 2 },
 };
 
 /** One toy, before there is one. */
@@ -85,7 +83,7 @@ interface HallFacts {
   hall: number;
   hash: string;
   fullness: number;
-  isClaimed: (hall: number) => boolean;
+  isClaimed: (hall: number, side?: -1 | 1) => boolean;
   /** Whether something of the hall's own stands here. */
   isTaken?: (side: -1 | 1, into: number) => boolean;
   /** Half as many customers, for machines that can't have more. */
@@ -96,27 +94,23 @@ export const QUEUE_GAP = 0.82;
 /** Metres into the hall of one of them. */
 function standsAt({ into, formation }: Posting, place: number, of: number, random: Random): number {
   if (formation === "queue") return into + place * QUEUE_GAP;
-  if (formation === "pairs") return into + place * 1.05;
   const gap = (11.4 - into) / of;
   return into + place * gap + (of > 1 ? random.range(0, gap * 0.4) : 0);
 }
 
 /** Everybody in one hall. The same block, the same people. */
 export function crew({ look, hall, hash, fullness, isClaimed, isTaken = () => false, isPlain = false }: HallFacts): Member[] {
-  if (isClaimed(hall)) return [];
   const random = new Random(`${hash}life`);
   const usual = random.pick([-1, 1] as const);
   return (POSTINGS[look] ?? []).flatMap((posting) => {
-    const { kind, count, halls: [from, to], side: wanted, into: first, formation } = posting;
+    const { kind, count, halls: [from, to], side: wanted, into: first } = posting;
     if (hall < from || hall > to) return [];
     const of = typeof count === "number" ? count : Math.round(count.most * fullness * (isPlain ? 0.5 : 1));
     const sides = wanted === 0 ? ([-1, 1] as const) : [wanted ?? (isTaken(usual, first) ? (-usual as -1 | 1) : usual)];
-    return sides.flatMap((side) =>
+    return sides.filter((side) => !isClaimed(hall, side)).flatMap((side) =>
       Array.from({ length: of }, (_, place): Member => {
         const { colors, loop } = KINDS[kind];
-        const member = { posting, side, place, of, into: standsAt(posting, place, of, random), color: random.pick(colors), friendly: random.next(), size: random.range(0.92, 1.06), head: random.range(0, 3), loop: posting.loop ?? loop };
-        // One leans in while the other leans back.
-        return formation === "pairs" ? { ...member, head: place % 2 ? 1.4 : 0, loop: staying("argue", place % 2 ? "back" : "ahead") } : member;
+        return { posting, side, place, of, into: standsAt(posting, place, of, random), color: random.pick(colors), friendly: random.next(), size: random.range(0.92, 1.06), head: random.range(0, 3), loop: posting.loop ?? loop };
       }).filter(({ into }) => posting.isLead || !isTaken(side, into)),
     );
   });

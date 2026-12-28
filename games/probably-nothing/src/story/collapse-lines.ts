@@ -55,7 +55,7 @@ export const WAYS_BACK = {
   again: "Start again",
   /** To somebody who came by a friend's link and hasn't started. */
   railway: "Come and look",
-  close: "Put it back",
+  close: "Done",
   /** Of a toy or a mask, which is still there behind it. */
   closeCard: "Close the card",
 };

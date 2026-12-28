@@ -5,7 +5,7 @@ import type { RideId } from "../together/rides.ts";
 /** Things that stand on the shelves of every hall at least, with a tag or without. */
 const LEAST_THINGS = 5;
 /** Halls in which something large stands before the shelves: the doorman, a switch, and a row of ducks. Nobody could read a tag there. */
-const COVERED: Partial<Record<RideId, readonly number[]>> = { letters: [5], merge: [6], morning: [2, 3, 4, 5, 6, 7] };
+const COVERED: Partial<Record<RideId, readonly number[]>> = { letters: [3], merge: [3], morning: [2, 3, 4, 5] };
 /** What fills a shelf that has less on it. */
 const FILLERS: readonly TargetKind[] = ["eth", "deploy", "reward", "token", "approval"];
 

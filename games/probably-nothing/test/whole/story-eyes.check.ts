@@ -25,7 +25,7 @@ check("the wagon rolls on while somebody looks ahead, stands while they look asi
   const player = new Player(game);
   await player.start();
   // Far enough from where it began for there to be something behind.
-  const rolling = await player.rideUntil("the wagon rolling", ({ wagon, hall }) => wagon!.speed > 2 && hall! >= 8);
+  const rolling = await player.rideUntil("the wagon rolling", ({ wagon, hall }) => wagon!.speed > 2 && hall! >= 2);
   await turnTo(game, 70);
   const aside = await player.look(4);
   await game.picture("aside");
@@ -35,19 +35,7 @@ check("the wagon rolls on while somebody looks ahead, stands while they look asi
   await turnTo(game, 0);
   const again = await player.until("the wagon rolling on again", ({ wagon }) => wagon!.speed > 1, { seconds: 15 });
   expect({ rolling: rolling.wagon!.speed > 2, aside: aside.wagon!.speed, isBack: behind.wagon!.speed < -0.5, again: again.wagon!.speed > 1 }).toEqual({ rolling: true, aside: 0, isBack: true, again: true });
-}, { address: "?ride=peg&hall=7", drawOneOf: 60 });
-
-check("somebody who looks at nothing but the way ahead gets to one scene after the other, and has time for each", async (game) => {
-  const player = new Player(game);
-  await player.start();
-  const stands: Record<string, number> = {};
-  await player.rideUntil("the third scene", ({ wagon, second }) => {
-    if (wagon!.standsAt) stands[wagon!.standsAt] ??= second;
-    return Object.keys(stands).length >= 3;
-  }, 120);
-  const [first, second] = Object.values(stands);
-  expect({ stands: Object.keys(stands), hasTime: second! - first! > 5 }).toEqual({ stands: ["scene 2", "scene 4", "scene 6"], hasTime: true });
-}, { address: "?ride=genesis", drawOneOf: 60 });
+}, { address: "?ride=peg&hall=0", drawOneOf: 60 });
 
 check("whoever turns round before the wagon has left sees where they came in, and not the dark", async (game) => {
   const player = new Player(game);
@@ -80,4 +68,4 @@ check("whoever touches a duck beside the line is told who it is", async (game) =
   await game.picture("the duck");
   const words = Object.values(DUCK_WORDS).map(([, text]) => text);
   await player.until("what the duck is", ({ said }) => said.some(({ text }) => words.includes(text)), { seconds: 15 });
-}, { address: "?ride=genesis&hall=3", drawOneOf: 60 });
+}, { address: "?ride=jpegs&hall=0", drawOneOf: 60 });

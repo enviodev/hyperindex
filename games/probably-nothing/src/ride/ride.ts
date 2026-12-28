@@ -30,7 +30,6 @@ import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
 import { BARKS, ENVELOPES, MORNING, type RideLines, STORY } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
-import { flapsOf } from "../story/flap-words.ts";
 import { type Note, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
@@ -40,7 +39,7 @@ import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
-import { Driver, type Orders, STANDS_AT, type Way } from "./driving.ts";
+import { Driver, type Orders, type Way } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { answerOf, Answers } from "./answers.ts";
 import { clearScreen, PHOSPHOR_DIM, wrap, write } from "../world/screen.ts";
@@ -67,7 +66,6 @@ import { TrailingLight } from "./trailing-light.ts";
 import { Finger } from "../engine/finger.ts";
 import { TouchedDucks } from "./touched-ducks.ts";
 import { beside, Head, type Looking, Steering } from "./steering.ts";
-import { type FlapBoard, loadFlaps } from "./flap-board.ts";
 import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
 import { Storyteller } from "./storyteller.ts";
@@ -131,13 +129,14 @@ interface Aboard {
   oddOne: OddOne | null;
 }
 /** The hall of the first ride in which the duck turns up. */
-const DUCK_LANDS_IN = 1;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
 const HALLS_OF_LESSON = 3;
 /** Seconds that the year takes to get there: at the start and the end of a ride, and between two halls. The wagon waits for the first. */
 const YEARS_RUN = { far: 1.6, near: 0.8 };
 /** Metres that the last words stay up for, once the wagon goes on. */
 const LEFT_UP_FOR = 5;
+/** Metres before a stop from which its scene is told of, so that the wagon need not dawdle there until all is said, and past it. */
+const [TOLD_FROM, TOLD_UNTIL] = [9, 2.5];
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
@@ -191,8 +190,7 @@ export interface Trip {
 /** The hall in which this can be brought down, if there is one. */
 const temptedIn = (look: string): number | undefined => Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look ? [fork.hall] : []))[0];
 /** Halls with a toy that somebody forgot, or with the mirror. */
-const flapHalls = (look: string): number[] => flapsOf(look).map(({ hall }) => hall);
-const toyHalls = (look: string): number[] => [...[lyingHall(look), mirrorHall(look)].filter((hall) => hall !== null), ...flapHalls(look)];
+const toyHalls = (look: string): number[] => [lyingHall(look), mirrorHall(look)].filter((hall) => hall !== null);
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
 /** Down the mine and as far as the chapter goes. */
@@ -224,7 +222,6 @@ export class Ride implements Place {
   private keysFrom: { x: number; y: number } | null = null;
   private readonly touch = new Finger();
   private readonly light = new TrailingLight();
-  private pointsAtWagon = false;
   /** Radians that the head is turned towards the pointer, on top of that. */
   private turnedBy = 0;
   /** Decides what is said on the way. */
@@ -327,8 +324,6 @@ export class Ride implements Place {
   /** Something to touch, for a laugh. */
   private littleThing: LittleThing | null = null;
   private readonly littleHall: number | null;
-  /** What asks something, and has the answer behind it. */
-  private flaps: readonly FlapBoard[] = [];
   private lyingToy: LyingToy | null = null;
   private dressingUp: DressingUp | null = null;
   private readonly toyHalls: readonly number[];
@@ -360,7 +355,7 @@ export class Ride implements Place {
     const damage = await Damage.load({ cart, scene, sounds: audio });
     damage.set(wheelFor(chapter.id));
     const { wagon } = cart;
-    const [duck, slip, souvenir] = await Promise.all([Duck.load({ wagon, hands, sounds: audio, say: (line) => services.talk.say([line]) }), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
+    const [duck, slip, souvenir] = await Promise.all([Duck.load(wagon), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
     const { save, talk } = services;
     const oddOne = odd && oddTag ? OddOne.make({ ride: odd, oddTag, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
       save.data.oddOnes.push(odd);
@@ -372,7 +367,7 @@ export class Ride implements Place {
     const tempted = trip ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
     if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look)]) tunnel.claim(hall);
-    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look), ...flapHalls(look)]);
+    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look)]);
     const little = trip ? null : littleHall(look);
     if (little !== null) tunnel.claim(little);
     if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);
@@ -385,7 +380,6 @@ export class Ride implements Place {
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
     if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToy, ride.dressingUp, ride.sights] = await Promise.all([loadTemptations(look, ride), loadRooms(look, ride), loadLittleThing(look, ride), LyingToy.load(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride)]);
-    if (!trip) ride.flaps = await loadFlaps(look, { brakes: ride.brakes, scene, tunnel, hands, services, people: ride.people, get z() { return ride.z; }, get fast() { return ride.fast; }, get isNarrow() { return ride.isNarrow; }, get glanceAt() { return ride.glanceAt; }, set glanceAt(at) { ride.glanceAt = at; }, answer: (line) => talk.answer(line) });
     ride.ducks = new TouchedDucks({
       scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
       get z() { return ride.z; },
@@ -470,10 +464,9 @@ export class Ride implements Place {
     const { duck } = aboard;
     this.maskOn = new MaskOn({ holding: holdingIn(services, { scene, eyes: this.camera, wordsFrom: "above" }), worn: services.save.data.worn, duck: duck.object });
     // Before she has sat down there is nobody to help.
-    duck.onSeated = () => (this.quests.helper = duck.object);
+    this.quests.helper = duck.object;
     cart.wagon.narrow = this.isNarrow;
     cart.wagon.hasKeyCard = this.teaches || (look === "genesis" && !services.save.data.completed.includes("genesis"));
-    if (look !== "genesis") duck.sit();
     const controls = cart.wagon.controls({ onWhistle: () => this.blowWhistle(), onPoke: () => (talk.busy ? talk.skip() : this.storyteller.poke()), onTelevision: () => this.pause() });
     for (const grip of controls) hands.add(grip);
     this.controls = Object.fromEntries(controls.map((grip) => [grip.id, grip]));
@@ -498,10 +491,10 @@ export class Ride implements Place {
   get hall(): Hall {
     return this.tunnel.halls[this.hallIndex]!;
   }
-  /** Whether a job, or something that is better left alone, needs this hall for itself. Everybody else keeps out of it. */
-  isClaimed(hall: number): boolean {
+  /** Whether a job, a scene, or something that is better left alone needs this hall, or this side of it, for itself. Everybody else keeps out of it. `0` is the line in the middle, where no scene is. */
+  isClaimed(hall: number, side?: -1 | 0 | 1): boolean {
     const { claims } = this.setPiece;
-    return hall === this.tempted || hall === this.littleHall || this.toyHalls.includes(hall) || this.roomHalls.includes(hall) || this.sightHalls.includes(hall) || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
+    return hall === this.tempted || hall === this.littleHall || this.toyHalls.includes(hall) || this.roomHalls.includes(hall) || (this.sightHalls.includes(hall) && (side === undefined || sightSides(this.chapterLook).get(hall)!.some((taken) => taken === side))) || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
   }
   /** Something is in the hand, or the wagon stands before the mirror: the hands belong to that. */
   private get isHolding(): boolean {
@@ -677,8 +670,8 @@ export class Ride implements Place {
     // What is outside is too far for the lamp, and all there is to see of its light is the rim of the hole.
     if (isHole) along = Math.min(along, toWall);
     const at = line.toLine(ray.at(along, new THREE.Vector3()), this.z - along);
-    this.pointsAtWagon = Math.abs(at.x) < WAGON.side && Math.abs(at.z - this.camera.position.z) < WAGON.front;
-    if (this.pointsAtWagon) along = toWall;
+    const isOnWagon = Math.abs(at.x) < WAGON.side && Math.abs(at.z - this.camera.position.z) < WAGON.front;
+    if (isOnWagon) along = toWall;
     // Where one thing ends and the next is further away, the light goes over in a moment and doesn't jump.
     this.lampReaches = 1 / approach(1 / this.lampReaches, 1 / along, LAMP_TURNS, dt);
     line.toLine(ray.at(this.lampReaches, at), this.z - this.lampReaches, this.aimPoint);
@@ -712,7 +705,7 @@ export class Ride implements Place {
     const at = about === "scene" ? this.sights.map((one) => one.pointIn(hall)).find((point) => point) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
     // Some scenes go along with the wagon, so where one is now doesn't say which stop is its own.
     const stop = about === "scene" ? this.stops.find(({ id }) => id === `scene ${hall}`) : stopFor(this.stops, at!.z);
-    return at && stop && this.standsAt === stop ? { is: "stop", at } : { is: "ahead" };
+    return at && stop && !this.fast && stop.z - this.z > -TOLD_FROM && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
   }
   /** What the eye is on instead of what the pointer is on. */
   private get seen(): Look | null {
@@ -813,10 +806,6 @@ export class Ride implements Place {
   get fast(): boolean {
     return this.driver.isFast;
   }
-  /** The stop that the wagon stands at, and whatever is there to be seen. Null while it rolls, and between two of them. */
-  get standsAt(): Stop | null {
-    return this.speed === 0 ? (this.stops.find(({ z }) => Math.abs(z - this.z) < STANDS_AT) ?? null) : null;
-  }
   /** The end of the line, where its ending is. */
   private get end(): number {
     return this.tunnel.endZ + this.ending.stopShort;
@@ -824,6 +813,11 @@ export class Ride implements Place {
   private get way(): Way {
     const isThere = ({ kind, z }: Stop) => (kind === "job" ? this.quests.isToDo(z) : kind === "mirror" ? this.dressingUp?.stopAt != null : kind === "street" ? this.setPiece.claims != null : true);
     return { z: this.z, speed: this.speed, stops: this.stops.filter(isThere).map(({ z }) => z), end: this.end };
+  }
+  /** The same for eyes that look ahead: they are only stopped where there is something to do. It rolls past the rest slowly, as it is told of. */
+  private get wayAhead(): Way {
+    const { way } = this;
+    return { ...way, stops: this.stops.filter(({ kind, z }) => (kind === "job" || kind === "mirror") && way.stops.includes(z)).map(({ z }) => z) };
   }
   /** Something comes down, or the line has ended: there is nowhere to go to. */
   private get isStuck(): boolean {
@@ -881,7 +875,7 @@ export class Ride implements Place {
     const angle = Math.abs(Math.atan2(Math.sin(head.yaw + this.turnedBy - across), Math.cos(head.yaw + this.turnedBy - across)));
     const at = hands.leaningTo?.at ?? (input.byTouch ? null : (hands.readableUnderPointer?.at ?? aimedAt.thing));
     const thing = at && Math.abs(z - at.z) < COMES_FROM ? at : null;
-    const isAtRest = input.byTouch ? this.touch.does === "stays" : this.pointsAtWagon || !input.isHere;
+    const isAtRest = input.byTouch ? this.touch.does === "stays" : !input.isHere;
     return { angle, thing, isAtRest: isAtRest || hands.held !== null };
   }
   /** Something wants all of the eyes. */
@@ -906,19 +900,19 @@ export class Ride implements Place {
   }
   /** On, back or up to a thing: the wagon goes where the driver looks. */
   private steer(dt: number): void {
-    const { driver, hands, services: { input, talk } } = this;
+    const { driver, hands, services: { input } } = this;
     this.touch.update(dt, input.finger, input.byTouch && !this.isFingerBusy && input.held.has("press"), input.size);
     if (this.isPaused || this.isStuck || this.isHolding || this.isStanding || this.keysFrom || hands.claimed) return;
     if (this.temptations.some(({ isThoughtAbout }) => isThoughtAbout)) return this.stop();
     const { leaningTo } = hands;
     // Whoever has pressed a thing means it, wherever it is.
-    if (leaningTo) return leaningTo.isOutside ? this.stop() : driver.goTo(beside(leaningTo.at), this.way);
-    const wish = this.steering.update(dt, this.looking, { isAtStop: this.standsAt !== null || this.z > STARTS_AT - 0.1, isTold: talk.busy });
+    if (leaningTo) return leaningTo.isOutside ? this.stop() : driver.goTo(beside(leaningTo.at), this.wayAhead);
+    const wish = this.steering.update(dt, this.looking);
     if (wish.to === "stand") this.stop();
-    else if (wish.to === "thing") driver.goTo(wish.z, this.way);
+    else if (wish.to === "thing") driver.goTo(wish.z, this.wayAhead);
     else if (wish.to === "back") {
       if (driver.canGoBack(this.z) && (driver.goesTo === null || driver.goesTo < this.z)) driver.back(this.way);
-    } else if (wish.to === "on" && (driver.goesTo === null || driver.goesTo > this.z)) driver.go(this.way);
+    } else if (wish.to === "on" && (driver.goesTo === null || driver.goesTo > this.z)) driver.go(this.wayAhead);
   }
 
   private drive(dt: number): void {
@@ -1111,9 +1105,7 @@ export class Ride implements Place {
     this.cart.update(dt, this.z, this.speed, this.aimPoint);
     this.shelves.update(this.hallIndex);
     this.teachTheLamp();
-    // One thing at a time: she doesn't ask for anything once there is a job.
-    if (this.quests.current) this.aboard.duck.settle();
-    this.aboard.duck.update(dt);
+    this.aboard.duck.update();
     // At a job he stands right behind what there is to do.
     this.controls["gm9"]!.enabled = talk.busy || !this.isStanding;
     if (!this.isHolding) this.hands.update(dt);
@@ -1125,7 +1117,6 @@ export class Ride implements Place {
     this.people.end();
     this.ducks.update(dt);
     this.littleThing?.update(dt);
-    for (const flap of this.flaps) flap.update(dt);
     this.lyingToy?.update(dt);
     this.dressingUp?.update(dt);
     this.maskOn.isAtMirror = this.dressingUp?.isBefore === true;
@@ -1145,7 +1136,6 @@ export class Ride implements Place {
       this.lastHall = index;
       const { data } = this.hall;
       audio.setHash(data.hash);
-      if (index >= DUCK_LANDS_IN) this.aboard.duck.land();
       this.setPiece.enter?.(this, this.hall);
     }
     save.data.played += dt;
@@ -1221,7 +1211,6 @@ export class Ride implements Place {
     this.ducks.dispose();
     this.people.dispose();
     this.littleThing?.dispose();
-    for (const flap of this.flaps) flap.dispose();
     this.lyingToy?.dispose();
     this.dressingUp?.dispose();
     this.maskOn.dispose();

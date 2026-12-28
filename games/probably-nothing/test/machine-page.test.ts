@@ -8,10 +8,8 @@ import { chapterById } from "../shared/chapters.ts";
 import { sayable } from "../shared/indexer-toy.ts";
 import type { RecordedRun } from "../shared/recording.ts";
 import { blocksASecond } from "../shared/speed.ts";
-import { KITTIES_WRONG } from "../src/story/kitties-wrong.ts";
 import { formatAnswer } from "../src/story/filled.ts";
 import { MACHINE } from "../src/story/machine-words.ts";
-import { STORY } from "../src/story/script.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 type Built = { output: ({ type: "chunk"; fileName: string; code: string; imports: string[]; modules: Record<string, unknown> } | { type: "asset" })[] };
@@ -34,10 +32,4 @@ it("ends with what the recorded run really counted, and how fast", () => {
   expect([MACHINE.counted(formatAnswer(counted)), MACHINE.speed(formatAnswer(String(endBlock - startBlock + 1)), sayable(blocksASecond({ block, startBlock, elapsed }))), MACHINE.behind]).toEqual([
     "370,788 kittens!", "It read 154,834 boxes, 47,000 a second.", "There's a toy train behind this door.",
   ]);
-});
-
-it("says to a wrong choice what the game says, but for the door that isn't there", () => {
-  const { measure, ...same } = STORY.kitties.wrong;
-  const { measure: alone, ...here } = MACHINE.wrong;
-  expect({ here, alone }).toEqual({ here: same, alone: [measure![0], KITTIES_WRONG["measure"]![1].replace("But the door wants the cats.", "But we wanted the cats.")] });
 });

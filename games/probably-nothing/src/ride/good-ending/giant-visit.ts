@@ -35,7 +35,7 @@ const FROM_ABOVE = new THREE.Quaternion().setFromEuler(new THREE.Euler(1.22, -0.
 /** From the last joint of the forefinger to its tip, and to where the skin is. */
 const [TIP, SKIN] = [0.62, 0.3];
 /** How far the lamp has to be moved, as a share of half the picture, how many seconds it has to be on the row, how squarely, when somebody says so, and when everybody else's lamps will do. */
-const LAMP = { moves: 0.06, holds: 1.5, squarely: 0.12, says: 7, enough: 14 } as const;
+const LAMP = { moves: 0.06, holds: 1.5, squarely: 0.12, says: 5, enough: 10 } as const;
 const FADE = 0.5;
 
 /**

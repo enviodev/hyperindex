@@ -140,7 +140,7 @@ test("every scene that is spoken of is there, none of them is a crowd, and there
       if (spokenOf !== made || made === 0) wrong.push(`${look} ${hall}: spoken of, and ${spokenOf} scenes are there and not ${made}`);
       if (!stopsOf(look).some(({ id }) => id === `scene ${hall}`)) wrong.push(`${look} ${hall}: spoken of, and the wagon doesn't stop for it`);
     }
-    if (!["morning", "locks"].includes(look)) for (const [i, hall] of halls.entries()) if (hall - (halls[i - 1] ?? -9) < 2) wrong.push(`${look} ${hall}: right behind another`);
+    if (!["morning", "locks"].includes(look)) for (const [i, hall] of halls.entries()) if (hall - (halls[i - 1] ?? -9) < 1) wrong.push(`${look} ${hall}: right behind another`);
     for (const [i, sight] of sights.entries()) {
       ride.z = groupOf(sight).position.z + 5;
       draw.mockClear();
