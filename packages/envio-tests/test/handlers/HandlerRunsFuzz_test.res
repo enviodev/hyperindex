@@ -249,7 +249,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
     return filter;
   };
 
-  if (random(5) === 0) await pause();
+  if (kind !== "Tally" && random(5) === 0) await pause();
 
   // Once an effect failed an early run, all that run asks for is an error, which it can't
   // tell from a failure of what it asks for.
@@ -495,6 +495,14 @@ ${readsIsPreload
     if (random(2) === 0) await pause();
     context.Row.set(newRow(ids[random(ids.length)]!));
   }
+  if (kind === "Tally") {
+    // Waits for nothing but rows, which hold what every event before did to them.
+    for (const id of [Number(index % 7n), 10 + Number((a - 1000n) * 9n + (b - 5000n))]) {
+      const token = await context.Token.getOrCreate({ id, swaps: 0, volume: 0n });
+      see(token);
+      context.Token.set({ id, swaps: token.swaps + 1, volume: (token.volume * 31n + index) % 1_000_003n });
+    }
+  }
   if (kind === "Race") {
     // Rows at hand come before the event loop turns, and rows waited for after. All it needs
     // is asked for at once, so the run that counts has it at hand.
@@ -523,6 +531,7 @@ indexer.onEvent({ contract: "Fuzz", event: "Drop" }, ({ event, context }) => han
 indexer.onEvent({ contract: "Fuzz", event: "Pair" }, ({ event, context }) => handle("Pair", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Sum" }, ({ event, context }) => handle("Sum", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Race" }, ({ event, context }) => handle("Race", event, context, pause));
+indexer.onEvent({ contract: "Fuzz", event: "Tally" }, ({ event, context }) => handle("Tally", event, context, pause));
 
 // Reads all there is, for it to be compared with what the blocks left hold.
 indexer.onRollback(async ({ rollback, context }) => {
@@ -590,7 +599,7 @@ let portOf = chainId => basePort + chainId
 // Between the indexer and Postgres, for rows to be answered late.
 let proxyPort = basePort + 5
 let contractAddress = "0x2b2f78c5bf6d9c12ee1225d5f374aa91204580c3"
-let eventKinds = ["Step", "Swap", "Repoint", "Drop", "Pair", "Sum", "Race"]
+let eventKinds = ["Step", "Swap", "Repoint", "Drop", "Pair", "Sum", "Race", "Tally"]
 let selectorOf =
   eventKinds
   ->Array.map(kind => (kind, toEventSelector(`event ${kind}(uint256, uint256, uint256)`)))
@@ -840,6 +849,9 @@ type stats = {
 
 external toUnknown: 'a => unknown = "%identity"
 
+// What the blocks hold: events of every kind, or many that only add to rows they read. Those
+// run in order for long, and past where JavaScript lets go of its rows.
+type events = Mixed | Tallies
 let runSeed = async (
   ~seed,
   ~t: Vitest.testContext,
@@ -847,6 +859,7 @@ let runSeed = async (
   ~scenario,
   ~maxReorgDepth,
   ~perChain,
+  ~events,
   ~stats,
   ~proxy: PostgresOutage.t,
 ) => {
@@ -858,6 +871,10 @@ let runSeed = async (
     [None, Some(0), Some(0), Some(1), Some(60), Some(400)][below(6)]->Option.flatMap(target =>
       target
     )
+  let inMemoryObjectsTarget = switch events {
+  | Mixed => inMemoryObjectsTarget
+  | Tallies => Some([60, 150, 400][below(3)]->Option.getOr(60))
+  }
   let superviseRun = chance(0.3)
   let slowsStorage = chance(0.5)
   let slowsAnswers = chance(0.5)
@@ -868,6 +885,10 @@ let runSeed = async (
   | 1 => ["Swap", "Swap", "Swap", "Swap", "Swap", "Repoint", "Drop"]
   | 2 => ["Sum", "Sum", "Step", "Race"]
   | _ => ["Step", "Step", "Swap", "Swap", "Swap", "Pair", "Pair", "Repoint", "Drop", "Sum", "Race"]
+  }
+  let (eventsPerBlock, kinds) = switch events {
+  | Mixed => (eventsPerBlock, kinds)
+  | Tallies => (300, ["Tally"])
   }
   let finalHead = 20 + below(30)
   let nextIndex = ref(0)
@@ -1243,33 +1264,44 @@ describe("Handlers under reorgs and restarts store what running in order does", 
     let _ = await servers->Array.map(server => server.closeAsync())->Promise.all
   })
   [
-    ("in batches of one", 1, 1000, false, Any),
-    ("in small batches", 4, 1000, false, Any),
-    ("in small batches of handlers that read isPreload", 4, 1000, false, ReadIsPreload),
-    ("in large batches", 5000, 1000, false, Any),
-    ("in large batches of handlers that read isPreload", 5000, 1000, false, ReadIsPreload),
-    ("in small batches of rows per chain", 7, 1000, true, Any),
+    ("in batches of one", 1, 1000, false, Any, Mixed),
+    ("in small batches", 4, 1000, false, Any, Mixed),
+    ("in small batches of handlers that read isPreload", 4, 1000, false, ReadIsPreload, Mixed),
+    ("in large batches", 5000, 1000, false, Any, Mixed),
+    ("in large batches of handlers that read isPreload", 5000, 1000, false, ReadIsPreload, Mixed),
+    ("in small batches of rows per chain", 7, 1000, true, Any, Mixed),
     (
       "in small batches of rows per chain and handlers that read isPreload",
       7,
       1000,
       true,
       ReadIsPreload,
+      Mixed,
     ),
-    ("in large batches of rows per chain, pruning history", 5000, 12, true, Any),
-    ("in small batches of rows per chain, pruning history", 5, 12, true, ReadIsPreload),
-    ("in batches of one, reading rows by id only", 1, 1000, false, ReadRowsById),
-    ("in small batches, reading rows by id only", 4, 1000, false, ReadRowsById),
-    ("in large batches, reading rows by id only", 5000, 1000, false, ReadRowsById),
-    ("in small batches of rows per chain, reading rows by id only", 7, 1000, true, ReadRowsById),
+    ("in large batches of rows per chain, pruning history", 5000, 12, true, Any, Mixed),
+    ("in small batches of rows per chain, pruning history", 5, 12, true, ReadIsPreload, Mixed),
+    ("in batches of one, reading rows by id only", 1, 1000, false, ReadRowsById, Mixed),
+    ("in small batches, reading rows by id only", 4, 1000, false, ReadRowsById, Mixed),
+    ("in large batches, reading rows by id only", 5000, 1000, false, ReadRowsById, Mixed),
+    (
+      "in small batches of rows per chain, reading rows by id only",
+      7,
+      1000,
+      true,
+      ReadRowsById,
+      Mixed,
+    ),
     (
       "in large batches of rows per chain, pruning history and reading rows by id only",
       5000,
       12,
       true,
       ReadRowsById,
+      Mixed,
     ),
-  ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain, handlers)) => {
+    ("of tallies in small batches", 50, 1000, false, ReadRowsById, Tallies),
+    ("of tallies in large batches of rows per chain", 5000, 1000, true, ReadRowsById, Tallies),
+  ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain, handlers, events)) => {
     let scenario = makeScenario(~fullBatchSize, ~maxReorgDepth, ~perChain, ~handlers)
     Async.it(
       name,
@@ -1284,6 +1316,7 @@ describe("Handlers under reorgs and restarts store what running in order does", 
             ~scenario,
             ~maxReorgDepth,
             ~perChain,
+            ~events,
             ~stats,
             ~proxy=proxy.contents->Option.getOrThrow,
           ) {
