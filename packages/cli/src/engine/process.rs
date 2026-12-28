@@ -53,6 +53,8 @@ pub(crate) struct HandlerThread {
     pub(crate) is_busy: bool,
     pub(crate) busy_or_idle_since_ms: f64,
     pub(crate) started_ms: f64,
+    /// It took over from another one, or runs beside it.
+    pub(crate) started_during_the_run: bool,
     /// It loads what `pending_rollback` restores, as the thread that had it was
     /// cut off.
     pub(crate) is_repeating_rollback: bool,
@@ -122,6 +124,7 @@ impl HandlerThread {
             is_busy: false,
             busy_or_idle_since_ms: now_ms,
             started_ms: now_ms,
+            started_during_the_run: false,
             is_repeating_rollback: false,
             lost_work: BTreeMap::new(),
             saves_batch_first: false,

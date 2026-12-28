@@ -359,7 +359,7 @@ impl Indexer {
         if let Some(why) = why_one_thread.filter(|_| !self.is_realtime()) {
             logger.bind(Vec::new()).log(Level::INFO, &why, &json!({}));
         }
-        if memory_limit_bytes > 0. && !crate::heap_guard::can_guard() {
+        if memory_limit_bytes > 0. && crate::heap_guard::is_node_unsupported() {
             logger.bind(Vec::new()).log(
                 Level::WARN,
                 "This version of Node.js doesn't let the indexer go on after its handlers run out of memory: the process ends then. Use the latest Node.js 22 or 24.",

@@ -290,10 +290,10 @@ const WATCH_CLOSELY_INTERVAL: Duration = Duration::from_millis(3);
 /// memory.
 const WORTH_ENDING_PART: f64 = 1. / 3.;
 
-/// Whether a worker can be guarded. Nowhere on Windows, which nobody runs an
-/// indexer in production on.
-pub(crate) fn can_guard() -> bool {
-    cfg!(windows) || find_v8().is_some()
+/// Whether this version of Node lacks what guarding a worker takes. On Windows
+/// every version does, which nobody runs an indexer in production on.
+pub(crate) fn is_node_unsupported() -> bool {
+    cfg!(unix) && find_v8().is_none()
 }
 
 /// Guards the worker this is called on, which ends after `before_end` once it

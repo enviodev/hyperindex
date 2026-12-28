@@ -173,6 +173,7 @@ impl IndexerState {
         self.thread_plan.is_starting = false;
         self.thread_plan.failed_replacements = 0;
         let mut started = HandlerThread::new(Vec::new(), lent.now_ms);
+        started.started_during_the_run = true;
         match self.handler_threads.get_mut(thread_index) {
             Some(place) => {
                 // Counted for the whole run.
@@ -392,18 +393,16 @@ impl IndexerState {
             && let Some(full) = self
                 .handler_threads
                 .iter_mut()
-                .enumerate()
-                .filter(|(_, thread)| thread.is_running())
-                .find(|&(index, ref thread)| {
+                .filter(|thread| thread.is_running())
+                .find(|thread| {
                     // One that takes over from it alone would fill up as fast.
                     let is_replacement_as_full = !has_other
-                        && index > 0
+                        && thread.started_during_the_run
                         && lent.now_ms < thread.started_ms + FILLED_UP_SOON_MS;
                     thread.heap_use >= GIVE_UP_FROM_HEAP
                         && !can_heaps_grow(lent)
                         && !is_replacement_as_full
                 })
-                .map(|(_, thread)| thread)
         {
             full.lifetime = Lifetime::GivingUpChains;
             lent.logger.log(

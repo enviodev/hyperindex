@@ -2056,6 +2056,86 @@ fn a_lone_thread_full_right_after_its_start_goes_on() {
     );
 }
 
+// The third thread takes the place the first one had.
+#[test]
+fn a_replacement_full_right_after_its_start_goes_on_wherever_it_is() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![400],
+        handler_threads: 1,
+        ..three_chains().setup
+    });
+    simulation.resources.memory = 0.75;
+    simulation.state.handler_threads[0].heap_use = 0.8;
+    simulation.step_until("the first thread gone", |simulation| {
+        simulation.state.handler_threads[0].has_exited
+    });
+    simulation.now_ms += 100_000.;
+    simulation.state.handler_threads[1].heap_use = 0.9;
+    simulation.step_until("the second thread gone", |simulation| {
+        simulation.state.handler_threads[1].has_exited
+    });
+    simulation.state.handler_threads[0].heap_use = 0.9;
+    simulation.decide(IndexerState::review_handler_threads);
+    assert_eq!(
+        simulation.lifetimes(),
+        vec![Lifetime::Running, Lifetime::Ended]
+    );
+}
+
+// The height comes in while the chain waits, and nothing else would have it
+// fetch once the other chain is done.
+#[test]
+fn a_chain_fetches_what_arrived_while_it_waited_for_the_last_block_of_another() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![30, 30],
+        shared_sequence: true,
+        end_block: Some(40),
+        ..three_chains().setup
+    });
+    simulation.settle();
+    simulation.never_fits = Some((2, 40));
+    simulation.throws = true;
+    simulation.grow(1, 40);
+    simulation.settle();
+    simulation.grow(0, 35);
+    simulation.settle();
+    simulation.never_fits = None;
+    simulation.waits_for_block_retries = true;
+    simulation.settle();
+    assert_eq!((simulation.held(0).0, simulation.held(1).0), (35, 40));
+}
+
+// It lands while the block runs, so the chain seems to have more to do as the
+// block fails.
+#[test]
+fn a_block_is_tried_every_minute_though_another_chain_gets_a_block_meanwhile() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![40, 40],
+        handler_threads: 1,
+        ..three_chains().setup
+    });
+    simulation.never_fits = Some((2, 10));
+    simulation.throws = true;
+    simulation.settle();
+    let mut minutes = Vec::new();
+    for height in 41..49 {
+        let (due_ms, _) = simulation.state.next_deadline().unwrap();
+        minutes.push((due_ms - simulation.now_ms) / 60_000.);
+        simulation.now_ms = due_ms;
+        simulation.run(Event::Advance { ms: 0 });
+        simulation.step_until("the block on its way again", |simulation| {
+            simulation
+                .outstanding
+                .iter()
+                .any(|task| runs_block(task, 2, 10))
+        });
+        simulation.grow(0, height);
+        simulation.settle_but(|task| runs_block(task, 2, 10));
+        simulation.settle();
+    }
+    assert!(minutes.iter().all(|&pause| pause <= 1.), "{minutes:?}");
+}
+
 #[test]
 fn a_heap_that_may_still_grow_leaves_what_is_kept_as_it_is() {
     let mut simulation = three_chains();

@@ -270,8 +270,14 @@ impl Engine {
         self.hosts.read().by_thread_index.clone()
     }
 
-    pub(crate) fn replaced_threads_counters(&self) -> HostCounters {
-        self.hosts.read().replaced_threads_counters.clone()
+    /// The threads, and what those counted whose place another one took. Read
+    /// together, or one replaced in between would count twice.
+    pub(crate) fn hosts_and_replaced_threads_counters(&self) -> (Vec<Arc<Host>>, HostCounters) {
+        let hosts = self.hosts.read();
+        (
+            hosts.by_thread_index.clone(),
+            hosts.replaced_threads_counters.clone(),
+        )
     }
 
     /// The thread `Task::StartHandlerThread` asked for.

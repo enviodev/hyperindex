@@ -202,6 +202,8 @@ impl IndexerState {
             && progress_block_number >= at_block
         {
             *error = None;
+            // Others may have waited for it with blocks left to fetch.
+            self.plan_fetch(lent);
             lent.chains[chain_index].logger.log(
                 Level::INFO,
                 &format!(
@@ -362,11 +364,7 @@ impl IndexerState {
     /// says what they wait for, and the block gets a try with the memory they
     /// needed.
     pub(super) fn tell_once_others_wait(&mut self, lent: &Lent) {
-        if self.has_told_others_wait
-            || !self.can_others_go_on()
-            || !self.is_processing_idle()
-            || !self.commits_idle()
-        {
+        if !self.can_others_go_on() || !self.is_processing_idle() || !self.commits_idle() {
             return;
         }
         let mut stopped_at = None;
@@ -388,25 +386,30 @@ impl IndexerState {
         else {
             return;
         };
-        self.has_told_others_wait = true;
-        lent.chains[chain_index].logger.log(
-            Level::ERROR,
-            &format!(
-                "Indexing error at block {at_block} holds up the indexer. The other chains have indexed what they can without this one, and wait for it. To go on, {}",
-                cause.what_to_fix()
-            ),
-            &json!({}),
-        );
+        let is_first_time = !std::mem::replace(&mut self.has_told_others_wait, true);
+        if is_first_time {
+            lent.chains[chain_index].logger.log(
+                Level::ERROR,
+                &format!(
+                    "Indexing error at block {at_block} holds up the indexer. The other chains have indexed what they can without this one, and wait for it. To go on, {}",
+                    cause.what_to_fix()
+                ),
+                &json!({}),
+            );
+        }
         for error in self
             .chains
             .iter_mut()
             .filter_map(|chain| chain.indexing_error.as_mut())
         {
-            // The first pause is short anyway.
-            if error.failed_retries > 0
-                && let Retry::AfterPause { until_ms } = &mut error.retry
-            {
-                *until_ms = lent.now_ms;
+            if let Retry::AfterPause { until_ms } = &mut error.retry {
+                // The first pause is short anyway.
+                let pause_seconds = if is_first_time && error.failed_retries > 0 {
+                    0
+                } else {
+                    pause_seconds(error.cause, false, error.failed_retries)
+                };
+                *until_ms = until_ms.min(lent.now_ms + f64::from(pause_seconds) * 1000.);
             }
         }
     }

@@ -213,7 +213,7 @@ impl Indexing {
     /// Sampling the runtime resets the event loop histogram, so only a
     /// runtime scrape asks for it. A thread that ended has no sample.
     async fn ask_hosts(&self, runtime: bool) -> Option<Vec<(HostCounters, Option<RuntimeSample>)>> {
-        let hosts = self.engine.hosts();
+        let (hosts, replaced_threads_counters) = self.engine.hosts_and_replaced_threads_counters();
         let asked = hosts.into_iter().map(|host| async move {
             let answer = host
                 .ask(|request| HostRequest::ReportMetrics { request, runtime })
@@ -237,7 +237,7 @@ impl Indexing {
             .await
             .into_iter()
             .collect::<Option<Vec<_>>>()?;
-        answers.push((self.engine.replaced_threads_counters(), None));
+        answers.push((replaced_threads_counters, None));
         Some(answers)
     }
 
