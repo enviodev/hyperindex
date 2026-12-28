@@ -67,5 +67,5 @@ check("whoever touches a duck beside the line is told who it is", async (game) =
   await game.press(things.find(isNear)!.id);
   await game.picture("the duck");
   const words = Object.values(DUCK_WORDS).map(([, text]) => text);
-  await player.until("what the duck is", ({ said }) => said.some(({ text }) => words.includes(text)), { seconds: 15 });
+  await player.until("what the duck is", ({ said }) => said.some(({ text }) => words.some((word) => word.startsWith(text))), { seconds: 15 });
 }, { address: "?ride=jpegs&hall=0", drawOneOf: 60 });

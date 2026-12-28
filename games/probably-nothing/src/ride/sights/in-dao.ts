@@ -5,7 +5,7 @@ import { leftAsItWas, ONE_NOTEBOOK, oneNotebook, rubbedOut, TWO_NOTEBOOKS } from
 
 export const dao: SightList = {
   sights: [
-    { hall: 1, side: 1, x: 2.22, turn: 0.2, seenFrom: 5.8, load: everybodysJar },
+    { hall: 1, side: 1, x: 2.22, turn: 0.2, seenFrom: 6.4, load: everybodysJar },
     { hall: 2, side: 1, x: 1.94, seenFrom: 6.2, load: holeInTheJar },
     { hall: ONE_NOTEBOOK, side: 1, x: 2.05, turn: 0.25, load: oneNotebook },
     { hall: TWO_NOTEBOOKS, side: 1, x: 2.07, turn: 0.25, load: leftAsItWas },

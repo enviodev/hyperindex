@@ -28,8 +28,8 @@ export const LINES: Record<string, Stretch[]> = {
   letters: [lay(2), lay(1, 20), lay(3), lay(1, 15), lay(1, 15)],
   // Climbing to now.
   head: [lay(1), lay(4, -55, 2), lay(4), lay(1), lay(1, -15, 1)],
-  // Down, until help comes.
-  locks: [lay(2), lay(2, 50, -1.7), lay(2), lay(1, 10, 0.5), lay(2)],
+  // Down, until help comes. Straight again where the sock lies, or an upright telephone never has it in the picture.
+  locks: [lay(1), lay(2, 50, -1.7), lay(3), lay(1, 10, 0.5), lay(2)],
   // Uphill, into the sun.
   morning: [lay(4, 0, 2.4), lay(2, 40, 1.3), lay(2, 0, 1.8), lay(2)],
 };

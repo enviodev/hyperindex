@@ -63,6 +63,7 @@ export const wrongWithCard = ({ outside, smallest, covered, by }: Sign, hand: Ha
 export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** The only places where it is, as "genesis 7": in others it is a fault. */ halls?: readonly string[]; why: string }[] = [
   { what: "floats", thing: /^lampBulb$/, why: "Hangs inside of its shade, which hides the wire." },
   { what: "floats", thing: /ride's sights/, halls: ["genesis 3", "dao 5", "dao 6"], why: "A pencil that writes by itself." },
+  { what: "floats", thing: /^egg on a computer/, halls: ["genesis 2"], why: "It is tossed out of its pan." },
   { what: "floats", thing: /\(plane,/, halls: ["defi 2", "defi 3"], why: "Arrows clipped to a cord, which is only a line and no thing." },
   { what: "floats", thing: /./, halls: [`${MASK_STOP.ride} ${MASK_STOP.hall}`], why: "The board with the masks hangs there from above." },
   { what: "is in the wagon's way", thing: /./, halls: [`${MASK_STOP.ride} ${MASK_STOP.hall}`], why: "The board with the masks is across the line until somebody has chosen one, and swings out of the way." },
