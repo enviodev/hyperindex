@@ -119,12 +119,15 @@ describe("Height subscription", () => {
       let mock = source(1337)
       mock.resolveGetHeightOrThrow(100)
       await mock->answerQuery(~fromBlock=1, ~toBlock=100)
+      // The realtime wait takes over the poll the last backfill wait left in
+      // flight, but only if it starts before the answer.
       await mock.expectNewHeightCalls(2)
+      await indexer.waitUntilReady()
+      await indexer.waitUntilIdle()
       mock.setAutoHeight(100)
-      // The realtime wait's own first poll, then one a millisecond, each
-      // answered with the head the chain has.
+      // One a millisecond, each answered with the head the chain has.
       await indexer.advanceTime(2)
-      await mock.expectNewHeightCalls(3)
+      await mock.expectNewHeightCalls(2)
       mock.setAutoHeight(101)
       await indexer.advanceTime(1)
       await mock.expectNewHeightCalls(1)
