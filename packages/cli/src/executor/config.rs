@@ -9,7 +9,11 @@ pub(super) fn run_view(
     parsed_project_paths: &ParsedProjectPaths,
 ) -> Result<()> {
     let config = IndexerConfig::parse_project_written_for(written_for, parsed_project_paths)
-        .context("Failed parsing config")?;
+        .with_context(|| {
+            written_for
+                .and_then(EnvioVersion::newer_project_hint)
+                .unwrap_or_else(|| "Failed parsing config".to_string())
+        })?;
     println!(
         "{}",
         serde_json::to_string_pretty(&config.config_record()?)?

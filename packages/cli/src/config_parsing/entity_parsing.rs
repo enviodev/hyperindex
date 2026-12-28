@@ -1,7 +1,7 @@
 use super::{
     field_types::{Field as PGField, Primitive as PGPrimitive},
     numeric::{Precision, Scale},
-    older_versions::{EnvioVersion, upgrade_schema},
+    older_versions::{EnvioVersion, refuse_unknown_directives, upgrade_schema},
     validation::{check_names_from_schema_for_reserved_words, is_valid_postgres_db_name},
 };
 use crate::{
@@ -185,6 +185,9 @@ impl Schema {
             .context("Failed to parse schema as document")?;
         if let Some(written_for) = written_for {
             upgrade_schema(&mut schema_doc, written_for);
+            if written_for.is_newer_than_this_release() {
+                refuse_unknown_directives(&schema_doc, source)?;
+            }
         }
 
         Self::from_document(schema_doc, default_scope, bytes_type, source)

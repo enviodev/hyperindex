@@ -8,7 +8,9 @@ use super::{
 };
 use crate::constants::links;
 use anyhow::{Result, anyhow};
-use graphql_parser::schema::{Definition, Document, Type, TypeDefinition, Value as GraphqlValue};
+use graphql_parser::schema::{
+    Definition, Directive, Document, Type, TypeDefinition, Value as GraphqlValue,
+};
 use serde_yaml::{Mapping, Value};
 use std::{collections::HashSet, fmt, str::FromStr};
 
@@ -54,19 +56,47 @@ impl EnvioVersion {
         numbers.next().is_none().then_some(version)
     }
 
-    fn refuse_newer_than(self, this_release: Option<Self>) -> Result<()> {
+    /// A later minor release adds keys, and an unknown key fails to parse. Only
+    /// a major release changes what an existing or a missing key means.
+    fn refuse_newer_major_than(self, this_release: Option<Self>) -> Result<()> {
         match this_release {
-            Some(this) if this < self => Err(anyhow!(
-                "This is envio {this}, which can't know what a later version accepts. Run the \
-                 command with envio {self} or later"
+            Some(this) if this.major < self.major => Err(anyhow!(
+                "This is envio {this}, which can't read a project of a later major version. Run \
+                 the command with envio {self} or later"
             )),
             Some(_) | None => Ok(()),
         }
     }
 
-    /// Printed beside the record. Nothing for the version of this command itself.
+    pub(crate) fn is_newer_than_this_release(self) -> bool {
+        self.is_newer_than(Self::this_release())
+    }
+
+    fn is_newer_than(self, this_release: Option<Self>) -> bool {
+        this_release.is_some_and(|this| this < self)
+    }
+
+    /// Why a project newer than this release may fail to parse.
+    pub(crate) fn newer_project_hint(self) -> Option<String> {
+        self.newer_project_hint_for(Self::this_release())
+    }
+
+    fn newer_project_hint_for(self, this_release: Option<Self>) -> Option<String> {
+        this_release.filter(|this| *this < self).map(|this| {
+            format!(
+                "The project is on envio {self} and this is envio {this}, which doesn't know what \
+                 later versions added. Run the command with envio {self} or later"
+            )
+        })
+    }
+
+    /// Printed beside the record. Nothing for this version or a later one.
     pub(crate) fn upgrade_tip(self) -> Option<String> {
-        if Self::this_release() == Some(self) {
+        self.upgrade_tip_for(Self::this_release())
+    }
+
+    fn upgrade_tip_for(self, this_release: Option<Self>) -> Option<String> {
+        if this_release.is_some_and(|this| this <= self) {
             return None;
         }
         let how = if self.major < 3 {
@@ -114,7 +144,7 @@ impl FromStr for EnvioVersion {
                 Self::OLDEST_SUPPORTED
             ));
         }
-        parsed.refuse_newer_than(Self::this_release())?;
+        parsed.refuse_newer_major_than(Self::this_release())?;
         Ok(parsed)
     }
 }
@@ -499,6 +529,86 @@ pub(crate) fn upgrade_schema(schema: &mut Document<'_, String>, written_for: Env
     }
 }
 
+const ENTITY_DIRECTIVES: &[&str] = &["crossChain", "index", "internal", "storage"];
+const FIELD_DIRECTIVES: &[&str] = &["config", "derivedFrom", "index"];
+
+/// Refuses what the schema parser passes over in silence. Only for a project
+/// newer than this release: an older one may carry a directive that envio never
+/// read, such as a subgraph's `@entity`.
+pub(crate) fn refuse_unknown_directives(schema: &Document<'_, String>, source: &str) -> Result<()> {
+    let refuse_unknown = |directives: &[Directive<'_, String>], known: &[&str], on: String| {
+        directives
+            .iter()
+            .find(|directive| !known.contains(&directive.name.as_str()))
+            .map_or(Ok(()), |directive| {
+                Err(anyhow!(
+                    "{source}:{}: unknown directive `@{}` on {on}",
+                    directive.position,
+                    directive.name
+                ))
+            })
+    };
+
+    for definition in &schema.definitions {
+        match definition {
+            Definition::TypeDefinition(TypeDefinition::Object(entity)) => {
+                refuse_unknown(
+                    &entity.directives,
+                    ENTITY_DIRECTIVES,
+                    format!("`{}`", entity.name),
+                )?;
+                for field in &entity.fields {
+                    let on = format!("`{}.{}`", entity.name, field.name);
+                    refuse_unknown(&field.directives, FIELD_DIRECTIVES, on.clone())?;
+                    // The other directives refuse an unknown argument themselves.
+                    for directive in &field.directives {
+                        let known: &[&str] = match directive.name.as_str() {
+                            "derivedFrom" => &["field"],
+                            "index" => &[],
+                            _ => continue,
+                        };
+                        if let Some((argument, _)) = directive
+                            .arguments
+                            .iter()
+                            .find(|(argument, _)| !known.contains(&argument.as_str()))
+                        {
+                            return Err(anyhow!(
+                                "{source}:{}: unknown argument `{argument}` of `@{}` on {on}",
+                                directive.position,
+                                directive.name
+                            ));
+                        }
+                    }
+                }
+            }
+            Definition::TypeDefinition(TypeDefinition::Enum(definition)) => {
+                refuse_unknown(
+                    &definition.directives,
+                    &[],
+                    format!("`{}`", definition.name),
+                )?;
+                for value in &definition.values {
+                    refuse_unknown(
+                        &value.directives,
+                        &[],
+                        format!("`{}.{}`", definition.name, value.name),
+                    )?;
+                }
+            }
+            Definition::TypeDefinition(
+                TypeDefinition::Scalar(_)
+                | TypeDefinition::Interface(_)
+                | TypeDefinition::Union(_)
+                | TypeDefinition::InputObject(_),
+            )
+            | Definition::SchemaDefinition(_)
+            | Definition::TypeExtension(_)
+            | Definition::DirectiveDefinition(_) => {}
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,22 +835,109 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_version_newer_than_this_one() {
-        let project = EnvioVersion::new(3, 22, 0);
+    fn reads_a_newer_version_up_to_the_next_major() {
+        let this = Some(EnvioVersion::new(3, 21, 1));
+        let read = |project: EnvioVersion, this: Option<EnvioVersion>| {
+            (
+                project
+                    .refuse_newer_major_than(this)
+                    .err()
+                    .map(|error| error.to_string()),
+                project.is_newer_than(this),
+                project.newer_project_hint_for(this),
+                project.upgrade_tip_for(this),
+            )
+        };
 
         assert_eq!(
-            [Some(EnvioVersion::new(3, 21, 1)), Some(project), None].map(|this| project
-                .refuse_newer_than(this)
-                .err()
-                .map(|error| error.to_string())),
             [
-                Some(
-                    "This is envio 3.21.1, which can't know what a later version accepts. Run the \
-                     command with envio 3.22.0 or later"
-                        .to_string()
+                read(EnvioVersion::new(3, 21, 0), this),
+                read(EnvioVersion::new(3, 21, 1), this),
+                read(EnvioVersion::new(3, 22, 0), this),
+                read(EnvioVersion::new(4, 0, 0), this),
+                read(EnvioVersion::new(4, 0, 0), None),
+            ],
+            [
+                (
+                    None,
+                    false,
+                    None,
+                    Some(
+                        "Tip: this project is on envio 3.21.0. Later releases sync faster and fix \
+                         known issues: pnpm add envio@latest"
+                            .to_string()
+                    )
                 ),
+                (None, false, None, None),
+                (
+                    None,
+                    true,
+                    Some(
+                        "The project is on envio 3.22.0 and this is envio 3.21.1, which doesn't \
+                         know what later versions added. Run the command with envio 3.22.0 or later"
+                            .to_string()
+                    ),
+                    None
+                ),
+                (
+                    Some(
+                        "This is envio 3.21.1, which can't read a project of a later major version. \
+                         Run the command with envio 4.0.0 or later"
+                            .to_string()
+                    ),
+                    true,
+                    Some(
+                        "The project is on envio 4.0.0 and this is envio 3.21.1, which doesn't \
+                         know what later versions added. Run the command with envio 4.0.0 or later"
+                            .to_string()
+                    ),
+                    None
+                ),
+                (
+                    None,
+                    false,
+                    None,
+                    Some(
+                        "Tip: this project is on envio 4.0.0. Later releases sync faster and fix \
+                         known issues: pnpm add envio@latest"
+                            .to_string()
+                    )
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn refuses_schema_directives_it_does_not_know() {
+        let refusal = |schema: &str| {
+            let document = graphql_parser::parse_schema::<String>(schema).expect("schema");
+            refuse_unknown_directives(&document, "schema.graphql")
+                .err()
+                .map(|error| error.to_string())
+        };
+        let refused = |message: &str| Some(message.to_string());
+
+        assert_eq!(
+            [
+                r#"type A @crossChain @internal @storage(postgres: true) @index(fields: ["b"]) {
+                     id: ID! b: BigInt! @index @config(precision: 5) c: [C!]! @derivedFrom(field: "a")
+                   } enum E { ONE }"#,
+                "type A @new { id: ID! }",
+                "type A { id: ID! @new }",
+                "type A { id: ID! b: Int! @index(new: true) }",
+                r#"type A { id: ID! c: [C!]! @derivedFrom(field: "a", new: true) }"#,
+                "enum E @new { ONE }",
+                "enum E { ONE @new }",
+            ]
+            .map(refusal),
+            [
                 None,
-                None
+                refused("schema.graphql:1:8: unknown directive `@new` on `A`"),
+                refused("schema.graphql:1:18: unknown directive `@new` on `A.id`"),
+                refused("schema.graphql:1:26: unknown argument `new` of `@index` on `A.b`"),
+                refused("schema.graphql:1:27: unknown argument `new` of `@derivedFrom` on `A.c`"),
+                refused("schema.graphql:1:8: unknown directive `@new` on `E`"),
+                refused("schema.graphql:1:14: unknown directive `@new` on `E.ONE`"),
             ]
         );
     }

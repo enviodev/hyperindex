@@ -483,7 +483,7 @@ Print the config record as JSON: everything in config.yaml and schema.graphql th
 
 ###### **Options:**
 
-* `--envio-version <ENVIO_VERSION>`: The envio version the project is written for, such as 2.32.12. The files are read by the rules of that version, and the record is the same as one read from an up-to-date project. Defaults to the version of this command
+* `--envio-version <ENVIO_VERSION>`: The envio version the project is written for, such as 2.32.12. The files are read by the rules of that version, and the record is the same as one read from an up-to-date project. A version later than this command is read too, unless the project uses something added since. Defaults to the version of this command
 
 
 
