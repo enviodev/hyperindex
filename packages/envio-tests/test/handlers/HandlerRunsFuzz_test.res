@@ -1294,7 +1294,8 @@ describe("Handlers under reorgs and restarts store what running in order does", 
               `FAIL ${name} seed ${seed->Int.toString}: ${exn
                 ->Utils.prettifyExn
                 ->Utils.exnMessage
-                ->Option.getOr("unknown")}`,
+                // Of what no handler threw, such as the indexer's own exceptions.
+                ->Option.getOr(exn->NodeJs.Util.inspect({depth: Int(4)}))}`,
             )
           }
         }
