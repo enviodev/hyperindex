@@ -34,6 +34,15 @@ test("every written tag of a ride is on show, the riddle's is past the first two
   expect(wrong).toEqual([]);
 });
 
+test("no written tag is in the last hall, where the wagon stops before anybody can read it", () => {
+  const wrong = RIDES.flatMap((ride) => {
+    const level = levelOf(ride);
+    hideGems(level, ride);
+    return level.blocks.at(-1)!.targets.flatMap(({ tag }) => (tag ? [`${ride}: ${tag.title}`] : []));
+  });
+  expect(wrong).toEqual([]);
+});
+
 test("what has no tag belongs to the ride: hardly any two rides share a shelf, nothing stands in a hall twice, and nobody mistakes it for a thing with a joke on it", () => {
   const wrong = RIDES.flatMap((ride) => {
     const level = levelOf(ride);

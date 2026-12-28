@@ -239,7 +239,15 @@ export class Tunnel {
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 || this.scenes.has(index) ? 1 : SPARE_BAYS)));
     // The arch is in front of the first bay, so nothing that is written goes there as long as there is another one.
     bays.sort((one, other) => Number(one.bay === 0) - Number(other.bay === 0));
-    for (const [i, target] of targets.entries()) hall.records.push(this.record(target, hall, bays[i]!, random));
+    const before = this.halls[index - 1]?.records.filter(({ data }) => tagOf(data)).map(({ bay }) => bay) ?? [];
+    const tagged: Bay[] = [];
+    for (const target of targets) {
+      // Tags of two neighbours are before each other, and too close together for a finger. So is one at nearly the same place in the hall before.
+      const isClear = (bay: Bay) => [...before, ...tagged].every((other) => other.side !== bay.side || Math.abs(other.bay - bay.bay) > 1);
+      const [bay] = bays.splice(tagOf(target) ? Math.max(0, bays.findIndex((bay) => bay.bay !== 0 && isClear(bay))) : 0, 1);
+      if (tagOf(target)) tagged.push(bay!);
+      hall.records.push(this.record(target, hall, bay!, random));
+    }
     this.halls[index] = hall;
     this.changed = true;
     return hall;
@@ -628,12 +636,12 @@ function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
     context.fillStyle = "#f2bd3c";
     context.fillRect(380, 22, 108, 112);
     context.fillStyle = "#7a5200";
-    context.font = `400 72px ${FONTS.hand}`;
-    context.fillText("140", 386, 102, 96);
+    context.font = `400 84px ${FONTS.hand}`;
+    context.fillText("140", 384, 106, 100);
     context.fillStyle = INK;
-    context.font = `400 144px ${FONTS.hand}`;
-    context.fillText("LUCÍA", 60, 286, 400);
-    context.font = `400 66px ${FONTS.hand}`;
+    context.font = `400 190px ${FONTS.hand}`;
+    context.fillText("LUCÍA", 26, 300, 460);
+    context.font = `400 84px ${FONTS.hand}`;
     context.fillText("from Ines", 28, 84, 330);
   } else {
     context.beginPath();

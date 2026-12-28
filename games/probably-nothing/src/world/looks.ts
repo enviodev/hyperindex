@@ -263,7 +263,8 @@ interface Shelving {
   full: number;
   /** What there is on them. No two rides have the same toys. */
   junk: readonly PartId[];
-  prices: readonly PriceSign[];
+  /** One to a hall, spread over the first eight. Null where shops stand before the shelves. */
+  prices: readonly (PriceSign | null)[];
 }
 /** What each sign on a shelf is about. It stands right behind it. */
 export const SOLD: Record<PriceSign, PartId> = {
@@ -579,6 +580,8 @@ interface Panels {
   out: number;
   roof: number;
 }
+/** Radians that a cardboard door is short of standing straight into the hall: any wider open, and it hides the shelves behind it. */
+const DOOR_AJAR = 0.95;
 /** Sides of boxes, with whatever holes somebody has cut in them. */
 const panelWalls = ({ whole, cut, forBeam, color, out, roof }: Panels): Build => (hall) => {
   const { random, site } = hall;
@@ -603,7 +606,7 @@ const panelWalls = ({ whole, cut, forBeam, color, out, roof }: Panels): Build =>
       const isDoor = hall.doorNear(side, into);
       hall.put(isDoor ? "panelDoor" : (cutPanel?.part ?? whole), x, random.range(-0.02, 0.02), into, { turn: (side * Math.PI) / 2 + random.range(-0.012, 0.012), lean: random.range(-0.008, 0.008), color: hall.shade(color(hall), 0.05) });
       if (cutPanel) hall.cut({ ...cutPanel.hole, side, into: into + side * cutPanel.hole.along, behind: out });
-      if (isDoor) hall.put("doorFlap", side * (hall.wall - 0.02), 0.03, into + 0.95, { turn: side > 0 ? Math.PI + 0.4 : -0.4, color: hall.shade(color(hall), 0.05) });
+      if (isDoor) hall.put("doorFlap", side * (hall.wall - 0.02), 0.03, into + 0.95, { turn: side > 0 ? Math.PI + DOOR_AJAR : -DOOR_AJAR, color: hall.shade(color(hall), 0.05) });
     }
     hall.boardUp(side, Math.abs(x) + 0.26, () => ROOF + 0.2, OUTSIDE_THE_WALL);
   }
@@ -614,7 +617,8 @@ const printing = (words: readonly Decal[]): Build => (hall) => {
   for (const side of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
       const [y, into] = [random.range(2.3, 3.1), (i + 0.5) * PANEL_LENGTH + random.range(-1, 1)];
-      if (word && !hall.site.quiet && !hall.isHole(side, into, y, 0.7)) {
+      // The arch is before the first of them, and a scene before all of its side.
+      if (word && i > 0 && !hall.site.scenes?.includes(side as -1 | 1) && !hall.site.quiet && !hall.isHole(side, into, y, 0.7)) {
         hall.stickOnWall(word, side, y, into, random.range(0.95, 1.05), { lean: random.range(-0.12, 0.12), layer: 4 });
         word = undefined;
       }
@@ -1067,7 +1071,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),
     events: happens(rulerBridge, bookRamp, spill, doorsAcross, flags, doorway),
-    shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.85, junk: ["parcel", "toyCar", "rocket", "toyTelephone", "crayon", "box", "teapot"], prices: ["onTime", "toyPhone", "penny"] },
+    shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.85, junk: ["parcel", "toyCar", "rocket", "toyTelephone", "crayon", "box", "teapot"], prices: ["onTime", null, null, null, null, "toyPhone", null, "penny"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([RED, ORANGE, YELLOW, "#86c492", "#74c0ba", "#86b6e4", PERIWINKLE, PINK, CREAM, CREAM, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
     roof: blanket(["mintBlanket", "denimSheet", "quilt"], PENCILS),

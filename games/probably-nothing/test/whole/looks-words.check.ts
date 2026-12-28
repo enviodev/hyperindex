@@ -12,10 +12,10 @@ import { Player } from "./story.ts";
 const { words } = LOOK_LIMITS;
 /** Shares of the picture where the pointer is, and so the way that the head turns. */
 const LOOKS = [0.5, 0.03, 0.97];
-/** Halls before a sign from which it gets another look, and the seconds of it: a scene begins when somebody comes, and a tray takes a while to come down. */
-const SECOND_LOOK = { from: [1, 0.7, 0.4], seconds: 7 };
-/** Widths of the picture that a finger drags to turn to one side, where an upright picture shows only the way ahead. */
-const TURNS_TO_IT = [0.2, 0.45];
+/** Halls before a sign, or past it, from which it gets another look, and the seconds of it: a scene begins when somebody comes, and a tray takes a while to come down. */
+const SECOND_LOOK = { from: [1, 0.7, 0.4, 0.05, -0.25], seconds: 7 };
+/** How often a finger drags until a sign is in the middle of an upright picture, how far that is for each width that it is off, and at most. */
+const TURNS_TO_IT = { times: 4, share: 0.5, most: 0.45, near: 0.12 };
 /** Seconds that the view takes to come closer to what somebody points at. */
 const COMES_CLOSER = 3;
 /** Seconds that a quest may take, that the view takes after it to follow the pointer as far as before, and that somebody has at the end of the line. */
@@ -24,8 +24,8 @@ const STANDS = { quest: 120, afterwards: 5, end: 150 };
 const PATTERN = /^(.{4,}?)( \1){2}/;
 /** Keepsakes of earlier rides that come back at the end. They are read on the shelf at home. */
 const READ_AT_HOME = /^(NEXT PLEASE|NEXT BLOCK|POST) /;
-/** On the toy mug, which is taken in the hand to be read. */
-const READ_IN_HAND = /^g[mn]$/;
+/** On the toy mug and in the toy cap, which are taken in the hand to be read. */
+const READ_IN_HAND = /^(g[mn]|MORGAN)$/;
 /** Halls that are beside the wagon before it has started, so nobody comes up to what is in them. */
 const BESIDE_THE_START = 0.3;
 /** Seen well is all of it, uncovered and large. The better of two views of a sign is the one with more of that. */
@@ -120,9 +120,12 @@ for (const ride of LOOKED_AT) {
           isRead = (await signsNow()).some((sign) => sign.text === text && !isUnread(sign));
         }
         isRead ||= await isReadCloser(text);
-        for (const widths of game.hand === "touch" && !isRead ? TURNS_TO_IT : []) {
-          await game.swipe(-side * widths);
-          isRead ||= (await signsNow()).some((sign) => sign.text === text && !isUnread(sign)) || (await isReadCloser(text));
+        for (let turn = 0; turn < TURNS_TO_IT.times && game.hand === "touch" && !isRead; turn++) {
+          const sign = (await signsNow()).find((one) => one.text === text);
+          const off = sign ? sign.spot.x / width - 0.5 : side / 2;
+          if (Math.abs(off) < TURNS_TO_IT.near) break;
+          await game.swipe(Math.max(-TURNS_TO_IT.most, Math.min(TURNS_TO_IT.most, -off * TURNS_TO_IT.share)));
+          isRead = (await signsNow()).some((one) => one.text === text && !isUnread(one)) || (await isReadCloser(text));
         }
         await game.page.evaluate(() => window.wholeLooks!.hold(false));
         if (isRead) return true;

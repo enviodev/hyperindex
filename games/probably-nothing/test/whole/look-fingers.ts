@@ -5,6 +5,9 @@ import type { Spot } from "./probe.ts";
 const { finger } = LOOK_LIMITS;
 /** A loose toy on the floor is somewhere else a moment later. */
 const ROLLS_BY = /^toy-\d+$/;
+/** What stands on a shelf of another hall is so far behind that the nearer thing is always the one that is hit. */
+const hallOf = (id: string): string | undefined => /^shelf-(\d+)-/.exec(id)?.[1];
+const isFarBehind = (one: string, other: string): boolean => hallOf(one) !== undefined && hallOf(other) !== undefined && hallOf(one) !== hallOf(other);
 
 /** Watches whether a finger can hit what it is after. Each fault is told once. */
 export class Fingers {
@@ -25,7 +28,7 @@ export class Fingers {
     const apart = (a: Spot, b: Spot) => Math.hypot(a.x - b.x, a.y - b.y);
     const seen = things.filter(({ isInPicture }) => isInPicture);
     for (const thing of seen.filter(({ isLit }) => isLit)) {
-      const near = seen.find((other) => !other.isLit && !ROLLS_BY.test(other.id) && other !== thing && apart(other, thing) < finger);
+      const near = seen.find((other) => !other.isLit && !ROLLS_BY.test(other.id) && !isFarBehind(thing.id, other.id) && other !== thing && apart(other, thing) < finger);
       if (near) note(`${thing.id} ${near.id}`, `"${thing.id}" is lit, and "${near.id}" is only ${Math.round(apart(near, thing))} pixels away from it. A finger needs ${finger}.`, thing);
     }
     for (const [i, button] of buttons.entries()) {
