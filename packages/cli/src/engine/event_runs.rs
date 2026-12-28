@@ -371,6 +371,8 @@ pub(crate) struct EventRuns {
     probing: Probing,
     /// The last event that ran for the first time without being named.
     last_probe: u64,
+    /// Those left out to run after one, some of which did.
+    left_out: BTreeSet<u64>,
 }
 
 impl EventRuns {
@@ -547,6 +549,7 @@ impl EventRuns {
             } else {
                 self.set_state(left_out, EventState::WaitingForEvent);
                 self.event(probe).waited_for_by.push(left_out);
+                self.left_out.insert(left_out);
             }
         }
         self.starts_fresh();
@@ -687,6 +690,19 @@ impl EventRuns {
     /// What the events stored so far left in the cell, as far as somebody read it.
     pub(crate) fn stored_version(&self, CellId(id): CellId) -> Option<Version> {
         self.cells[id as usize].stored
+    }
+
+    /// The events up to this one run whatever the ones before them found out: what they alone ask
+    /// for would come late otherwise.
+    pub(crate) fn start_all_until(&mut self, near: u64) {
+        while let Some(&position) = self.left_out.first()
+            && position <= near
+        {
+            self.left_out.pop_first();
+            if position >= self.front && self.event(position).state == EventState::WaitingForEvent {
+                self.make_ready(position);
+            }
+        }
     }
 
     /// The nearest events to run again, at most `most`, none past `until`. `row_of` finds the row
@@ -2117,6 +2133,7 @@ mod tests {
             if runs.front() == count {
                 break;
             }
+            runs.start_all_until(runs.settled_until() + pace.ahead as u64 / 2);
             let started = runs.start_runs(pace.a_turn, u64::MAX, |_, writer, _| {
                 looked_up = (looked_up * 25_173 + 13_849) % 65_536;
                 (writer.is_some() || looked_up / 64 % (pace.forgets * 8) != 0).then_some(())
