@@ -1,35 +1,36 @@
-// Whoever rides from stop to stop hears about each scene there, with the scene in the picture.
+// Whoever only rides along, and does what there is to do, hears about every scene, with the scene in the picture.
 import { expect } from "vitest";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { MORNING, STORY } from "../../src/story/script.ts";
 import { check } from "./check.ts";
-import { boardRide, goToHall, LOOKED_AT, UNDRAWN } from "./look-around.ts";
+import { boardRide, LOOKED_AT, onto, UNDRAWN } from "./look-around.ts";
 import { LOOK_LIMITS } from "./look-limits.ts";
-import { type RideId, savedAtHall } from "./story.ts";
+import { Player } from "./story.ts";
 
-/** Halls before that of a scene from which somebody sets out. */
-const FROM = 1;
-/** Seconds that they ride and stand until something is said about it. There may be a stop with words of its own on the way. */
-const WAITS = 70;
+/** Seconds that a ride takes at most. */
+const RIDE = 260;
 
 for (const ride of LOOKED_AT) {
-  check(`every scene beside the line is spoken of to whoever stops there in the ride ${ride}`, async (game) => {
+  check(`nobody who rides along misses a scene in the ride ${ride}`, async (game) => {
     const halls = await boardRide(game);
-    const lines = (ride === "morning" ? MORNING.ride : STORY[ride as ChapterId].ride).filter(({ hall, about }) => hall < halls && (about === "scene" || typeof about === "object"));
-    const [unheard, unseen]: [string[], string[]] = [[], []];
-    for (const { hall, about, lines: [first] } of lines) {
-      const isHeard = (text: string) => first![1].startsWith(text);
-      await goToHall(game, Math.max(0, hall - FROM));
-      const before = (await game.state()).said.length;
-      let isSaid = false;
-      for (let waited = 0; waited < WAITS && !isSaid; waited += 0.5) {
-        await game.step(0.5);
-        isSaid = (await game.state()).said.slice(before).some(({ text }) => isHeard(text));
+    const player = new Player(game);
+    const scenes = (ride === "morning" ? MORNING.ride : STORY[ride as ChapterId].ride).filter(({ hall, about }) => hall < halls && (about === "scene" || typeof about === "object"));
+    const unheard = new Map(scenes.map((scene) => [scene.lines[0]![1], scene]));
+    const unseen: string[] = [];
+    let state = await game.state();
+    let count = 0;
+    for (let seconds = 0; seconds < RIDE && state.place === "ride" && unheard.size > 0; seconds += 0.5) {
+      if (state.wagon?.quest || state.buttons.some(({ text }) => text === "mask fox")) await player.goAlong(state);
+      await game.step(0.5);
+      state = await game.state();
+      const said = state.said.slice(count).map(({ text }) => text);
+      count = state.said.length;
+      for (const [first, { hall, about }] of [...unheard]) {
+        if (!said.some((text) => first.startsWith(text))) continue;
+        unheard.delete(first);
+        if (!(await game.page.evaluate(({ about, hall }) => window.wholeLooks!.spotOf(about as "scene", hall), { about, hall }))) unseen.push(first);
       }
-      const key = `${hall}: ${first![1]}`;
-      if (!isSaid) unheard.push(key);
-      else if (!(await game.page.evaluate(({ about, hall }) => window.wholeLooks!.spotOf(about as "scene", hall), { about, hall }))) unseen.push(key);
     }
-    expect({ unheard, unseen }).toEqual({ unheard: [], unseen: [] });
-  }, { save: savedAtHall(ride as RideId | "morning", 0), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse"] });
+    expect({ unheard: [...unheard.keys()], unseen }).toEqual({ unheard: [], unseen: [] });
+  }, { ...onto(ride), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse"] });
 }

@@ -92,3 +92,14 @@ test("an answer comes once in a ride, and never into what somebody is saying", (
   for (const [text, isBusy] of [["Hello.", true], ["Hello.", false], ["Hello.", false], ["Bye.", false]] as const) teller.answer([["gm9", text]], { isBusy });
   expect(said).toEqual(["Hello.", "Bye."]);
 });
+
+test("two scenes that stand close together are both told: the second waits until the first is over, or the wagon has gone on from it", () => {
+  const rides = [6, 20].map((speaksFor) => {
+    const said: string[] = [];
+    let [now, busyUntil] = [0, 0];
+    const teller = new ToldWhenSeen(entriesOf([about(1, "The bank has broken.", "scene"), about(2, "The dollar falls.", "scene")]), { say: ([line]) => { said.push(`${now} ${line![1]}`); busyUntil = now + speaksFor; }, told: { data: { told: {}, played: 0 }, write() {} } });
+    for (; now < 30; now++) teller.update(1, { isBusy: now < busyUntil, isFreeForThings: true, find: (_, hall): Sighting => ((hall === 1 ? now >= 2 && now < 12 : now >= 3 && now < 18) ? { is: "stop", at: null } : { is: "ahead" }) });
+    return said;
+  });
+  expect(rides).toEqual([["2 The bank has broken.", "8 The dollar falls."], ["2 The bank has broken.", "12 The dollar falls."]]);
+});

@@ -55,6 +55,9 @@ const subjectOf = ({ hall, about }: RideLines): string => JSON.stringify([hall, 
 export class ToldWhenSeen {
   private waiting: Waiting[];
   private remark: { lines: readonly Line[]; at: THREE.Vector3 | null; isScene: boolean } | null = null;
+  /** The scene that was told last. */
+  private scene: Waiting | null = null;
+  private readonly toldScenes = new Set<Waiting>();
   private readonly answered = new Set<string>();
   /** `isAboutThing`: it takes the place of what was said about the last thing, and gives way to the next. */
   private readonly say: (lines: Line[], isAboutThing: boolean) => void;
@@ -86,17 +89,23 @@ export class ToldWhenSeen {
     this.answered.add(key);
     this.tell(lines, true);
   }
+  /** Whether the scene of a hall has never been told on this ride. */
+  owesScene(hall: number): boolean {
+    return this.waiting.some((entry) => entry.about === "scene" && entry.hall === hall && !this.toldScenes.has(entry));
+  }
 
   update(dt: number, { isBusy, isFreeForThings = false, find }: Now): void {
     const mayTell = !isBusy || isFreeForThings;
     const dwell = isBusy && this.remark?.isScene ? DWELL.duringScene : DWELL.usual;
+    // Two scenes may stand so close together that the wagon is at both of them.
+    const isTelling = isBusy && this.remark?.isScene === true && this.scene !== null && find(this.scene.about, this.scene.hall, true).is === "stop";
     const ready: { entry: Waiting; at: THREE.Vector3 | null }[] = [];
     for (const entry of [...this.waiting]) {
       const isRemark = entry.kind === "remark";
       const seen = find(entry.about, entry.hall, !isRemark || mayTell);
       if (entry.kind === "scene") {
         if (seen.is !== "stop") entry.isToldHere = false;
-        else if (!entry.isToldHere && mayTell) ready.push({ entry, at: seen.at });
+        else if (!entry.isToldHere && mayTell && !isTelling) ready.push({ entry, at: seen.at });
         continue;
       }
       if (seen.is === "past" || (isRemark && !this.mayBeSaid(entry))) {
@@ -111,8 +120,11 @@ export class ToldWhenSeen {
     const [first] = ready.sort((one, other) => one.entry.lookedFor - other.entry.lookedFor || this.saidAt(one.entry) - this.saidAt(other.entry));
     if (!first) return;
     const { entry, at } = first;
-    if (entry.kind === "scene") entry.isToldHere = true;
-    else {
+    if (entry.kind === "scene") {
+      entry.isToldHere = true;
+      this.toldScenes.add(entry);
+      this.scene = entry;
+    } else {
       const subject = entry.kind === "remark" ? subjectOf(entry) : null;
       this.waiting = this.waiting.filter((other) => other !== entry && subjectOf(other) !== subject);
     }

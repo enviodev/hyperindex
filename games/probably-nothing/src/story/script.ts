@@ -254,7 +254,7 @@ export const NO_OLD_LOCKS: Line[] = [
 ];
 
 /** While the telephone rings and nobody goes. */
-export const UNANSWERED: Nudges = [["gm9", "That's the telephone. It's on the desk, on the right."], ["gm9", "Press the telephone. My arms are too short."]];
+export const UNANSWERED: Nudges = [["gm9", "That's the telephone. It's over the fridge, on the right."], ["gm9", "Press the telephone. My arms are too short."]];
 /** Said when the door is tried before it has its answer: once the machine can be asked, and while the telephone still rings. */
 export const LOCKED = {
   asked: ["gm9", "It wants a number. Ask the wooden machine."],

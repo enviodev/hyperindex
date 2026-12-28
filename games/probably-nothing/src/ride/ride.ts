@@ -39,7 +39,7 @@ import { SplashLights } from "../world/splash-lights.ts";
 import { Dust } from "../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
-import { Driver, type Orders, type Way } from "./driving.ts";
+import { CRUISE, Driver, type Orders, type Way } from "./driving.ts";
 import { LINES } from "./lines.ts";
 import { answerOf, Answers } from "./answers.ts";
 import { clearScreen, PHOSPHOR_DIM, wrap, write } from "../world/screen.ts";
@@ -1106,10 +1106,17 @@ export class Ride implements Place {
     line.seeThrough(this.camera, this.services.gfx.camera);
   }
 
-  /** Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away from it. */
+  /**
+   * Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away from it. Nor may it pass a
+   * scene that nobody has been told of while something else is still being said.
+   */
   private get tellsOf(): Orders["tellsOf"] {
     const { speaksOf, z, services: { talk } } = this;
-    return speaksOf && z - speaksOf.z > -1 ? { ahead: z - speaksOf.z, secondsLeft: talk.secondsLeft } : null;
+    const { busy, secondsLeft } = talk;
+    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z, secondsLeft };
+    if (!busy) return null;
+    const owed = this.stops.find((stop) => stop.kind === "scene" && stop.z < z && z - stop.z < CRUISE * secondsLeft && this.told.owesScene(stop.hall));
+    return owed ? { ahead: z - owed.z, secondsLeft } : null;
   }
   private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
     if (!this.fast) return null;

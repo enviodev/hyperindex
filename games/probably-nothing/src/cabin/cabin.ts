@@ -696,16 +696,20 @@ export class Cabin implements Place {
     set(furniture.pillow, -0.95, 0, 1.6, 0.7);
 
     // ---- The notes ----
+    writing.updateWorldMatrix(true, false);
+    const onBoard = writing.localToWorld(new THREE.Vector3(0.24, -0.27, 0.012));
     const pinned: [keyof typeof ROOM_NOTES, number, number, number, number][] = [
-      ["window", -1.17, 1.6, BACK + 0.012, 0],
-      ["stove", -HALF + 0.012, 1.5, -0.38, Math.PI / 2], ["board", -HALF + 0.012, 1.42, 1.06, Math.PI / 2],
-      ["tin", -0.86, 1.6, BACK + 0.012, 0], ["notebook", -0.57, DESK + 0.74, BACK + 0.012, 0],
+      ["window", -1.14, 1.6, BACK + 0.012, 0],
+      ["stove", -HALF + 0.012, 1.5, -0.95, Math.PI / 2], ["board", onBoard.x, onBoard.y, onBoard.z, 0],
+      ["tin", -0.86, 1.6, BACK + 0.012, 0], ["notebook", -0.6, 1.6, BACK + 0.012, 0],
     ];
     for (const [i, [id, x, y, z, turn]] of pinned.entries()) {
       const mesh = stickyNote(ROOM_NOTES[id]!);
       const scale = NOTE_WIDTH / NOTE_SIZE;
       mesh.scale.setScalar(scale);
       set(mesh, x, y, z, turn);
+      // The board leans, and what sticks to it does too.
+      if (id === "board") writing.getWorldQuaternion(mesh.quaternion);
       mesh.rotateZ(Math.sin(i * 5.7) * 0.09);
       const note: Note = { mesh, home: { position: mesh.position.clone(), turn: mesh.quaternion.clone(), scale }, lifted: 0 };
       this.notes.push(note);
@@ -1091,7 +1095,10 @@ export class Cabin implements Place {
     if (!this.fallen) this.blanket?.open();
   }
   private get turnsRight(): number {
-    return this.blanket ? TURNS.toBlanket : TURNS.right;
+    if (this.blanket) return TURNS.toBlanket;
+    // An upright picture is so narrow that the shelf has to be in its middle to be in it whole.
+    const { x, z } = this.furniture.shelf.group.position;
+    return this.services.gfx.camera.aspect < 1 ? Math.min(TURNS.right, Math.atan2(-(x - EYE.x), -(z - EYE.z))) : TURNS.right;
   }
 
   /** Sits down at the television. */
@@ -1472,13 +1479,16 @@ export class Cabin implements Place {
     this.turn += goes.left;
     this.nod = clamp(this.nod + goes.up, -NODS.most, NODS.most);
   }
+  /** What a finger stays on. It is still that once the view has brought it in from the edge. */
+  private heldOn: unknown = null;
   private comeCloser(dt: number): void {
     const { input, gfx } = this.services;
     const frames = this.framesToRead;
+    this.heldOn = this.touch.does === "stays" ? (this.heldOn ?? smallestAt(frames, input.finger)?.id ?? null) : null;
     this.closer.update(dt, {
       pointer: input.finger, aspect: gfx.camera.aspect, under: smallestAt(frames, input.finger), find: (id) => frames.find((frame) => frame.id === id) ?? null, isCut: gfx.reducedMotion,
       isFree: !this.isTakenUp && !this.fallen && !this.comingOut && !this.dark?.isReading && !this.hands.held && !input.byTouch && !input.held.has("press"),
-      isHeld: this.touch.does === "stays",
+      isHeld: this.touch.does === "stays", words: frames.find(({ id }) => id === this.heldOn) ?? null,
     });
   }
   private moveCamera(dt: number): void {

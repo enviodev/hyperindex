@@ -1,4 +1,5 @@
 import { expect } from "vitest";
+import { ROOM_NOTES } from "../../src/story/notes.ts";
 import { isAsked, MORNING } from "../../src/story/script.ts";
 import { check } from "./check.ts";
 import { Player, RIDES, savedBefore } from "./story.ts";
@@ -80,3 +81,46 @@ check("the last morning's room: the Helpline asks how it can help, and the door 
   // A long line is shown a sentence at a time.
   expect({ ride, helpline: said.filter(({ who }) => who === "helpline").map(({ text }) => text).join(" ") }).toEqual({ ride: "head", helpline: MORNING.call.filter(([who]) => who === "helpline").map(([, text]) => text).join(" ") });
 }, { save: savedBefore("morning"), drawOneOf: 60 });
+
+check("somebody with a phone can turn until all of the shelf with the evidence is in the picture, and hold a finger on a note to read it", async (game) => {
+  const player = new Player(game);
+  await inRoom(player);
+  const signs = () => game.page.evaluate(() => window.wholeLooks!.signs(1));
+  const isWhole = async (text: string) => (await signs()).filter((sign) => sign.text === text).every(({ outside }) => outside === 0);
+  let hasSeenShelf = false;
+  for (let swipe = 0; swipe < 6 && !hasSeenShelf; swipe++) {
+    await game.swipe(-0.3);
+    await player.look(1);
+    const titles = (await signs()).filter(({ text }) => /^20\d\d \?$/.test(text));
+    hasSeenShelf = titles.length === 12 && titles.every(({ outside }) => outside === 0) && (await isWhole("WAS IT NOTHING?"));
+  }
+  await game.picture("the shelf");
+  let note: Awaited<ReturnType<typeof signs>>[number] | undefined;
+  for (let swipe = 0; swipe < 9 && !note; swipe++) {
+    await game.swipe(0.3);
+    await player.look(1);
+    note = (await signs()).find(({ text, outside }) => text.startsWith("BLOCKCHAIN") && outside === 0);
+  }
+  await game.down(note!.spot);
+  await player.look(3);
+  const held = (await signs()).find(({ text }) => text === note!.text)!;
+  await game.picture("the note");
+  await game.up();
+  expect({ hasSeenShelf, isRead: held.smallest > 12, hidden: held.outside + held.covered }).toEqual({ hasSeenShelf: true, isRead: true, hidden: 0 });
+}, { save: savedBefore("dao"), hands: ["touch"], drawOneOf: 60 });
+
+check("every note in the room can be seen from where somebody sits, with nothing before it", async (game) => {
+  const player = new Player(game);
+  await inRoom(player);
+  const titles = Object.values(ROOM_NOTES).map(({ title }) => title);
+  const hidden = new Map(titles.map((title) => [title, 1]));
+  for (let swipe = 0; swipe < 14; swipe++) {
+    for (const { text, outside, covered } of await game.page.evaluate(() => window.wholeLooks!.signs(1))) {
+      const title = titles.find((title) => text.startsWith(`${title} `));
+      if (title) hidden.set(title, Math.min(hidden.get(title)!, outside + covered));
+    }
+    await game.swipe(0.25);
+    await player.look(1);
+  }
+  expect([...hidden].filter(([, share]) => share > 0)).toEqual([]);
+}, { save: savedBefore("dao"), hands: ["touch"], drawOneOf: 60 });
