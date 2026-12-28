@@ -263,8 +263,9 @@ describe("Postgres going away mid-run", () => {
       t.expect((
         tallies,
         (await indexer.queryChains())->Array.map(chain => chain.progressBlock),
-        indexer->retriedOperations,
-      )).toEqual(([{id: "1", count: 1.}], [50], ["Score.get, Tally.get"]))
+        // One query each, in no fixed order.
+        indexer->retriedOperations->Array.toSorted(String.compare),
+      )).toEqual(([{id: "1", count: 1.}], [50], ["Score.get", "Tally.get"]))
     },
   )
 

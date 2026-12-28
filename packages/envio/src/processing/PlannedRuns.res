@@ -282,11 +282,38 @@ let awaitingRuns = (loop: t) => {
   loop.awaiting
 }
 
+// The runs that find out what later events need go by what this one wrote so far.
+let leaveExpected = (loop: t, {writes, event: {position}}: run) =>
+  writes
+  ->Null.toOption
+  ->Option.forEach(writes =>
+    writes->Map.forEachWithKey((row, cell) =>
+      switch loop.expectedRows->Map.get(cell) {
+      | Some((_, leftAt)) if leftAt > position => ()
+      | _ => loop.expectedRows->Map.set(cell, (row, position))
+      }
+    )
+  )
+
+// Unless its event was handled since.
+let expectedBy = (loop: t, {isPreload, event: {position}}: run, cell) =>
+  if isPreload {
+    switch loop.expectedRows->Map.get(cell) {
+    | Some((row, leftAt)) if leftAt < position && leftAt >= loop.nextFresh => Some(row)
+    | _ => None
+    }
+  } else {
+    None
+  }
+
 // The run asked for all it can without an answer.
 let endBurst = (loop: t, run: run) => {
   run.isBurstWatched = false
   switch run.status {
   | Running if run.isPreload || (run.isInOrder && run.awaitsAnswers) =>
+    if run.isPreload {
+      loop->leaveExpected(run)
+    }
     if run.hasReadTooMuch {
       run.status = Aborted
       loop->recordSeconds(run)
@@ -480,11 +507,6 @@ let nextInOrder = (loop: t) => {
   }
 }
 
-let nextToStart = (loop: t) =>
-  loop->readsIsPreload
-    ? loop->nextAfterPreloads
-    : loop->nextInOrder->Option.map(position => {position, isPreload: false})
-
 let rec turn = (loop: t) => {
   loop.turnedAt = loop->clock->Clock.readTimeRef
   loop->step
@@ -523,33 +545,43 @@ and step = (loop: t) => {
     }
     NodeJs.setImmediate(() => loop->turn)
   } else {
-    switch (loop.told->Array.get(0), loop->nextToStart) {
-    | (None, Some({position, isPreload: true})) =>
-      loop.nextPreload = Math.max(loop.nextPreload, position +. 1.)
-      loop->start(position, ~isFresh=true, ~isPreload=true, ~awaitsAnswers=true, ~startedAt=now)
-    | (None, Some({position})) if loop->readsIsPreload =>
-      loop.nextFresh = position +. 1.
-      if loop.stretch === Null.null {
-        loop->startStretch(~from=position)
+    switch loop.told->Array.get(0) {
+    | Some(told) => loop->goOnWith(told, ~now)
+    | None if loop->readsIsPreload =>
+      switch loop->nextAfterPreloads {
+      | Some({position, isPreload: true}) =>
+        loop.nextPreload = Math.max(loop.nextPreload, position +. 1.)
+        loop->start(position, ~isFresh=true, ~isPreload=true, ~awaitsAnswers=true, ~startedAt=now)
+      | Some({position}) =>
+        loop.nextFresh = position +. 1.
+        if loop.stretch === Null.null {
+          loop->startStretch(~from=position)
+        }
+        loop->start(position, ~isFresh=true, ~awaitsAnswers=true, ~startedAt=now)
+      | None => loop->rest(~now)
       }
-      loop->start(position, ~isFresh=true, ~awaitsAnswers=true, ~startedAt=now)
-    | (None, Some({position})) =>
-      if position > loop.nextFresh {
-        // Rust is to have those left out run first.
-        loop->isIrregular
+    | None =>
+      switch loop->nextInOrder {
+      | Some(position) =>
+        if position > loop.nextFresh {
+          // Rust is to have those left out run first.
+          loop->isIrregular
+        }
+        loop.nextFresh = position +. 1.
+        loop->start(position, ~isFresh=true, ~startedAt=now)
+      | None => loop->rest(~now)
       }
-      loop.nextFresh = position +. 1.
-      loop->start(position, ~isFresh=true, ~startedAt=now)
-    | (None, None) =>
-      loop->tellOfStretch(~end=loop->ranUntil)
-      loop->tellOfFailure
-      loop->handOver
-      loop.isIdle = true
-      loop.idleSince = now
-      loop->watchForStuck
-    | (Some(told), _) => loop->goOnWith(told, ~now)
     }
   }
+}
+
+and rest = (loop: t, ~now) => {
+  loop->tellOfStretch(~end=loop->ranUntil)
+  loop->tellOfFailure
+  loop->handOver
+  loop.isIdle = true
+  loop.idleSince = now
+  loop->watchForStuck
 }
 
 // The event at the front has nothing to do but wait, maybe for good.
@@ -1004,6 +1036,7 @@ and end = (loop: t, run: run, status) => {
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch => loop->endBurst(run)
   | Running if run.isPreload =>
+    loop->leaveExpected(run)
     run.status = status
     loop->recordSeconds(run)
     run.refusedRead->Option.forEach(exn => loop->failBatch(exn))
@@ -1178,7 +1211,10 @@ let hasReadTooMuch = (run: run) =>
 let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unknown, exn>): promise<
   unknown,
 > => {
-  let written = run->writtenIn(cell)
+  let written = switch run->writtenIn(cell) {
+  | None => loop->expectedBy(run, cell)
+  | written => written
+  }
   switch written === None ? loop->find(run, cell) : written {
   | exception exn => toPromise(Error(exn))
   | _ if run.status !== Running => loop->makeAbort(run)
@@ -1261,8 +1297,9 @@ let rowsWhere = (run: run, {matches}: filter, cells: array<cell>, ~table, ~writt
   let rows = []
   let take = (row: row) =>
     switch row->Null.toOption {
-    | Some(entity) => rows->Array.push(entity)->ignore
-    | None => ()
+    // Rust goes by the values as storage takes them, and leaves out what text can't hold.
+    | Some(entity) if matches(entity) => rows->Array.push(entity)->ignore
+    | _ => ()
     }
   let written = written->Null.toOption
   cells->Array.forEach(cell =>
@@ -1277,9 +1314,8 @@ let rowsWhere = (run: run, {matches}: filter, cells: array<cell>, ~table, ~writt
   )
   written->Option.forEach(written =>
     written->Map.forEachWithKey((row, cell) =>
-      switch row->Null.toOption {
-      | Some(entity) if cell.table === table && matches(entity) => take(row)
-      | _ => ()
+      if cell.table === table {
+        take(row)
       }
     )
   )
@@ -1377,6 +1413,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     forgottenIn: -1,
     heardOf: 0,
     forgottenUntil: 0.,
+    expectedRows: Map.make(),
     foundIsPreload: false,
     handlers: Map.make(),
     eventsPerProbe: 1.,

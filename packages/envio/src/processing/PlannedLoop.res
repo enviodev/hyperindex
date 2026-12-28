@@ -73,6 +73,9 @@ type t = {
   // How many hand-overs Rust had taken as it told last.
   mutable heardOf: int,
   mutable forgottenUntil: float,
+  // What preload runs left of rows, for those of the events after them, each with the last
+  // event that did.
+  expectedRows: Map.t<cell, (row, float)>,
   // Some run read `context.isPreload`, which no source told. Every event starts over.
   mutable foundIsPreload: bool,
   handlers: Map.t<unknown, handlerUse>,
@@ -356,6 +359,7 @@ let forgetRows = (loop: t) => {
   loop.unnumbered->Array.forEach(release)
   release(loop.named)
   loop.cellsByNumber = Map.make()
+  loop.expectedRows->Map.clear
   loop->noteLost
   loop.tables->Array.forEach(table => {
     table.cells = Map.make()
