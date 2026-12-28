@@ -46,7 +46,7 @@ use crate::storage::types::Bounds;
 const MAX_VALUES_NAMED: usize = 3;
 
 /// What a load filtered on, for an error to name.
-fn describe(conditions: &[Condition]) -> String {
+pub(super) fn describe(conditions: &[Condition]) -> String {
     conditions
         .iter()
         .filter(|condition| !condition.is_chain_id)
@@ -583,6 +583,45 @@ impl Engine {
         snapshot.merge(shape, filter, stored)
     }
 
+    /// The rows of the table that match any of the queries, each with its key, as `read_rows`
+    /// answers them. One may come twice.
+    pub(super) async fn read_where_any(
+        self: &Arc<Self>,
+        table: Table,
+        queries: &[Vec<Condition>],
+    ) -> TaskResult<Vec<(Key, Row)>> {
+        let queries: Arc<[Vec<Condition>]> = queries.into();
+        self.until_reachable(
+            || {
+                let named = queries.iter().map(|query| (table.entity, query.as_slice()));
+                self.operations_of(named)
+            },
+            |engine| {
+                let queries = queries.clone();
+                async move {
+                    let (entity, shape) = engine.entity_of(table.entity)?;
+                    let uncommitted = &engine.uncommitted(std::iter::once(table));
+                    let read = queries.iter().map(async |query| {
+                        let filter = Filter::compile(shape, query)?;
+                        engine
+                            .read_where(entity, shape, &filter, table, query.clone(), uncommitted)
+                            .await
+                            .with_context(|| engine.refused(table, &describe(query)))
+                    });
+                    let rows = futures_util::future::try_join_all(read).await?;
+                    rows.into_iter()
+                        .flatten()
+                        .map(|row| {
+                            let key = Key::of(&row[shape.id]);
+                            Ok((key.context("A row storage has has no id")?, row))
+                        })
+                        .collect()
+                }
+            },
+        )
+        .await
+    }
+
     async fn load_stored(
         &self,
         entity: &Entity,
@@ -646,7 +685,7 @@ impl Engine {
     }
 
     /// What a read that failed was, for its error, which says why after it.
-    fn refused(&self, table: Table, described: &str) -> String {
+    pub(super) fn refused(&self, table: Table, described: &str) -> String {
         let entity = self
             .entity_of(table.entity)
             .map_or("an entity", |(entity, _)| &entity.name);

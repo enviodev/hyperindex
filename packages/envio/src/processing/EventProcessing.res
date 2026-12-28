@@ -98,10 +98,10 @@ let processEventBatch = async (~batch: Batch.t, ~hostState: HostState.t, ~run) =
     )
     switch hostState->InMemoryStore.stageBatch(~batch) {
     | staged => Ok(staged)
-    | exception (Persistence.StorageError(_) as exn) => throw(PlannedRuns.RefusedRows(exn))
+    | exception (Persistence.StorageError(_) as exn) => throw(RunLog.RefusedRows(exn))
     }
   } catch {
-  | PlannedRuns.RefusedRows(exn) =>
+  | RunLog.RefusedRows(exn) =>
     exn->ErrorHandling.make(~logger, ~msg="Failed writing batch to the database")->Error
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error

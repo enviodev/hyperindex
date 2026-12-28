@@ -17,7 +17,7 @@ type registrations = {
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
   // It names nothing but rows by their id.
-  usesOnlyRowsById: bool,
+  usesOnlyRows: bool,
 }
 
 // The one registration, made once and reused. Handlers register into it at
@@ -682,7 +682,7 @@ let whileLoading = (load: unit => promise<unit>) =>
 let finishRegistration = (
   ~config: Config.t,
   ~readsIsPreload,
-  ~usesOnlyRowsById=false,
+  ~usesOnlyRows=false,
 ): registrations => {
   switch getActiveRegistration() {
   | Some(r) =>
@@ -713,7 +713,7 @@ let finishRegistration = (
       handlerNames: r.handlerNames,
       onRollbackHandlers: r.onRollbackHandlers,
       readsIsPreload,
-      usesOnlyRowsById: usesOnlyRowsById && r.onRollbackHandlers->Utils.Array.isEmpty,
+      usesOnlyRows: usesOnlyRows && r.onRollbackHandlers->Utils.Array.isEmpty,
     }
   | None =>
     JsError.throwWithMessage(

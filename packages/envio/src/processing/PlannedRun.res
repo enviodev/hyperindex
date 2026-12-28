@@ -23,12 +23,16 @@ type rec table = {
   toEntity: EntityBuilder.t,
   // By row key.
   mutable cells: Map.t<string, cell>,
+  // Those that stand for a filter, by its text, and of those the ones whose matches are at
+  // hand.
+  mutable filters: Map.t<string, cell>,
+  mutable knownFilters: Null.t<knownFilters>,
   // The share of rows not at hand that Rust had in memory lately, and how often one wasn't.
   mutable foundShare: float,
   mutable readsNotAtHand: int,
 }
 
-// A row at hand: of all versions the runs so far left, the one of the last.
+// A row at hand: of all versions the runs so far left, the one of the last. Or a filter.
 and cell = {
   table: table,
   key: string,
@@ -42,7 +46,32 @@ and cell = {
   mutable row: row,
   // The position of the event that left it. 0 where it came from Rust.
   mutable leftAt: float,
+  filter: Null.t<filter>,
 }
+
+and filter = {
+  parsed: EntityFilter.t,
+  matches: EntityFilter.matcher,
+  conditions: array<LoadCondition.t>,
+  // The rows at hand that match. No other row does once it is known.
+  mutable matching: Set.t<cell>,
+  mutable isKnown: bool,
+  // The first event told which do.
+  mutable toldTo: float,
+}
+
+// For a row to be compared with few of them.
+and knownFilters = {byField: array<filteredField>, others: array<cell>}
+
+// The filters that name the values a field is to be equal to.
+and filteredField = {
+  fieldName: string,
+  keyOf: unknown => unknown,
+  byValue: Map.t<unknown, array<cell>>,
+}
+
+// What a run asked for.
+type found = Row(row) | Matching(array<cell>)
 
 type rec run = {
   event: event,
@@ -57,6 +86,8 @@ type rec run = {
   mutable readsCount: int,
   // All it sees, where that isn't whatever is at hand: each row as every event before left it.
   ownRows: Null.t<Map.t<cell, row>>,
+  // The rows that match what its event filtered by before, as every event before left them.
+  mutable ownFilters: Null.t<Map.t<cell, array<cell>>>,
   // It gets an answer to all else it asks for.
   awaitsAnswers: bool,
   // What it waits for, in order. Never changed in place.
@@ -84,8 +115,8 @@ and asked = {
   inRound: int,
   // It had written the row itself.
   isOwnWrite: bool,
-  mutable answered: option<row>,
-  answer: row => unit,
+  mutable answered: option<found>,
+  answer: found => unit,
 }
 
 and event = {

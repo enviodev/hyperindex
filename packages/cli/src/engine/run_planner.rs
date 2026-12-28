@@ -14,14 +14,17 @@ use hashbrown::hash_table::Entry;
 use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
 
 use super::commits::{StagedPart, StagedTable};
-use super::entities::value::{Key, KeyRef};
+use super::entities::filter::Shape;
+use super::entities::value::{Key, KeyRef, Row};
 use super::entities::{Changes, Found, Held, Table};
 use super::entity_rows::{BatchChange, StagedChanges, gather_changes};
 use super::entity_rows::{hash_row, write_key, write_row};
 use super::event_runs::{
-    CellId, EventRuns, Front, RowsSeen, RunEnd, RunRecord, RunToStart, StartedRuns, Version,
+    CellId, EventRuns, FilterAnswer, Front, RowsSeen, RunEnd, RunRecord, RunToStart, StartedRuns,
+    Version, version_of_members,
 };
-use super::host::{HostRequest, Refusal, RunsAhead, Settled};
+use super::host::{FiltersToRuns, HostRequest, Refusal, RunsAhead, Settled};
+use super::run_filters::{FiltersLanded, FiltersWanted, NamedFilter, RunFilters};
 use super::state::StagedRows;
 use crate::entity_filter::Condition;
 use crate::js_number::u64_to_js;
@@ -47,6 +50,10 @@ enum LogEntry {
     AsksFor,
     /// JavaScript took the row from memory, by `find_row`.
     Finds,
+    /// What follows are the rows the filter matched.
+    Filters,
+    /// The run read the row, which the filter matched.
+    Matches,
     /// The next row of its table among those handed over is what the run leaves in this one.
     Writes,
     IsOver,
@@ -67,13 +74,15 @@ enum LogEntry {
     RanInOrderUntil,
 }
 
-const LOG_ENTRIES: [LogEntry; 17] = [
+const LOG_ENTRIES: [LogEntry; 19] = [
     LogEntry::Starts,
     LogEntry::StartsInItsTurn,
     LogEntry::GoesOnWith,
     LogEntry::Reads,
     LogEntry::AsksFor,
     LogEntry::Finds,
+    LogEntry::Filters,
+    LogEntry::Matches,
     LogEntry::Writes,
     LogEntry::IsOver,
     LogEntry::IsAborted,
@@ -90,6 +99,13 @@ const LOG_ENTRIES: [LogEntry; 17] = [
 /// What a run read that JavaScript wasn't known to have: right for none.
 const UNKNOWN: Version = Version([u64::MAX; 2]);
 
+/// What JavaScript names in a table.
+pub(crate) enum Named {
+    Row(Key, String),
+    /// With a text no other filter has.
+    Filter(String, Result<NamedFilter, Refusal>),
+}
+
 /// `host::HandedOver`, out of JavaScript's hands.
 pub(crate) struct RunsHandedOver {
     pub(crate) epoch: u32,
@@ -97,7 +113,7 @@ pub(crate) struct RunsHandedOver {
     pub(crate) added_events: Vec<(u64, Vec<u32>)>,
     pub(crate) batch_end: Option<u64>,
     pub(crate) added_tables: Vec<(Table, Vec<Condition>)>,
-    pub(crate) named: Vec<(u32, Key, String)>,
+    pub(crate) named: Vec<(u32, Named)>,
     pub(crate) first_position: u64,
     pub(crate) log: Vec<u32>,
     /// Of the rows JavaScript found, in order.
@@ -112,6 +128,9 @@ pub(crate) enum PlannerInput {
     /// All rows of these reads are in memory.
     RowsLanded(Vec<u32>),
     RowsRefused(Vec<u32>, Refusal),
+    /// What storage has for a read of `Plan::filters_wanted`.
+    FiltersLanded(u32, Vec<(Key, Row)>),
+    FiltersRefused(u32, Refusal),
 }
 
 /// Rows of one table to bring from storage.
@@ -129,6 +148,7 @@ pub(crate) struct RowsWanted {
 pub(crate) struct Plan {
     pub(crate) request: Option<HostRequest>,
     pub(crate) wanted: Vec<RowsWanted>,
+    pub(crate) filters_wanted: Vec<FiltersWanted>,
     pub(crate) runs_ahead: RunsAhead,
     pub(crate) last_stored: u64,
     /// The event at the front waits for rows.
@@ -208,13 +228,57 @@ impl RowsStored {
     }
 }
 
-/// What names the row of a cell.
+/// `host::FiltersToRuns`, as it is put together.
+#[derive(Default)]
+struct FiltersTold {
+    run_ends: Vec<u32>,
+    numbers: Vec<u32>,
+    row_ends: Vec<u32>,
+    rows: Vec<u32>,
+    introduced: Vec<(u32, u32, String)>,
+}
+
+impl FiltersTold {
+    fn push(&mut self, answer: FilterAnswer) -> Result<()> {
+        let CellId(number) = answer.filter;
+        self.numbers.push(number);
+        for rows in [answer.matching, answer.left_later] {
+            self.rows.extend(rows.into_iter().map(|CellId(row)| row));
+            self.row_ends.push(u32::try_from(self.rows.len())?);
+        }
+        Ok(())
+    }
+}
+
+impl From<FiltersTold> for FiltersToRuns {
+    fn from(told: FiltersTold) -> FiltersToRuns {
+        let introduced = || told.introduced.iter();
+        FiltersToRuns {
+            run_ends: told.run_ends.into(),
+            numbers: told.numbers.into(),
+            row_ends: told.row_ends.into(),
+            rows: told.rows.into(),
+            introduced_numbers: introduced()
+                .map(|&(number, ..)| number)
+                .collect::<Vec<_>>()
+                .into(),
+            introduced_tables: introduced()
+                .map(|&(_, table, _)| table)
+                .collect::<Vec<_>>()
+                .into(),
+            introduced_texts: introduced().map(|(.., text)| text.clone()).collect(),
+        }
+    }
+}
+
+/// What names the row or the filter of a cell.
 struct NamedCell {
     table: u32,
+    is_filter: bool,
     key: Key,
     id: String,
-    /// The last time JavaScript let go of its numbers before it learned this one.
-    known_since: u32,
+    /// The last time JavaScript let go of its numbers before it learned this one, if it did.
+    known_since: Option<u32>,
 }
 
 #[derive(Default)]
@@ -238,6 +302,13 @@ struct RunOnOwnRows {
     awaits_answers: bool,
     /// What it waits for.
     asked: Vec<CellId>,
+}
+
+/// What the run at the front is told while it goes on: what it filtered by, and rows.
+#[derive(Default)]
+struct Answers {
+    filters: Vec<FilterAnswer>,
+    rows: Vec<(CellId, FoundRow)>,
 }
 
 struct StoredChange {
@@ -277,6 +348,7 @@ pub(crate) struct RunPlanner {
     reads: BTreeMap<u32, Vec<(CellId, u64)>>,
     next_read: u32,
     refused: BTreeMap<CellId, Refusal>,
+    filters: RunFilters,
     /// JavaScript starts the events that never ran by itself, up to this one.
     may_start_until: u64,
     /// Counts what JavaScript handed over.
@@ -319,7 +391,12 @@ pub(crate) trait StoredRows {
 }
 
 impl RunPlanner {
-    pub(crate) fn new(front: u64, most_cells: usize, hashers: RowHashers) -> RunPlanner {
+    pub(crate) fn new(
+        front: u64,
+        most_cells: usize,
+        hashers: RowHashers,
+        shapes: impl Iterator<Item = (u32, Arc<Shape>)>,
+    ) -> RunPlanner {
         RunPlanner {
             epoch: 0,
             runs: EventRuns::starting_at(front),
@@ -344,6 +421,7 @@ impl RunPlanner {
             reads: BTreeMap::new(),
             next_read: 0,
             refused: BTreeMap::new(),
+            filters: RunFilters::new(shapes),
             may_start_until: front.saturating_sub(1),
             hand_overs: 0,
             front_heard: front,
@@ -381,6 +459,16 @@ impl RunPlanner {
                         self.refused.insert(cell, refusal.clone());
                     }
                 }
+                PlannerInput::FiltersLanded(read, rows) => {
+                    if let Some(landed) = self.filters.landed(read, rows) {
+                        self.filters_landed(landed)?;
+                    }
+                }
+                PlannerInput::FiltersRefused(read, refusal) => {
+                    for cell in self.filters.refused(read) {
+                        self.refused.insert(cell, refusal.clone());
+                    }
+                }
             }
         }
         let mut missing: Vec<(CellId, u64)> = Vec::new();
@@ -403,6 +491,7 @@ impl RunPlanner {
         let reaches_further = may_start_until > self.may_start_until;
         self.may_start_until = may_start_until;
         let settled = self.settled();
+        self.rest_filters()?;
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;
             Some(self.finish_batch(schema, blocks)?)
@@ -439,6 +528,7 @@ impl RunPlanner {
                 refusal,
             )?,
             wanted: self.want(missing),
+            filters_wanted: self.start_filter_reads(),
             runs_ahead,
             last_stored: front.saturating_sub(1),
             is_front_late,
@@ -447,16 +537,15 @@ impl RunPlanner {
     }
 
     fn refusal_at_front(&self) -> Option<Refusal> {
-        let front = self.runs.front();
-        let is_awaited = |cell: CellId| {
-            self.on_own_rows
-                .as_ref()
-                .is_some_and(|run| run.asked.contains(&cell))
-        };
-        self.refused
-            .iter()
-            .find(|&(&cell, _)| is_awaited(cell) || self.runs.is_wanted_by(cell, front))
-            .map(|(_, refusal)| refusal.clone())
+        let mut refused = self.refused.iter();
+        let (_, refusal) = refused.find(|&(&cell, _)| self.front_waits_for(cell))?;
+        Some(refusal.clone())
+    }
+
+    fn front_waits_for(&self, cell: CellId) -> bool {
+        let own = self.on_own_rows.as_ref();
+        own.is_some_and(|run| run.asked.contains(&cell))
+            || self.runs.is_wanted_by(cell, self.runs.front())
     }
 
     fn event(&mut self, position: u64) -> Result<&mut PlannedEvent> {
@@ -492,13 +581,11 @@ impl RunPlanner {
         if let Some(end) = handed.batch_end {
             self.batch_end = end;
             self.is_batch_over = false;
+            // Storage and memory have what the last one changed.
+            self.batch.clear();
         }
         self.tables.extend(handed.added_tables);
-        let named: Vec<CellId> = handed
-            .named
-            .into_iter()
-            .map(|(table, key, id)| self.cell_named(table, key, id))
-            .collect::<Result<_>>()?;
+        let named = self.cells_named(handed.named)?;
         self.answers += 1;
         self.numbers
             .extend(named.iter().map(|&CellId(number)| number));
@@ -530,6 +617,7 @@ impl RunPlanner {
         self.rows_found.clear();
         self.reads.clear();
         self.refused.clear();
+        self.filters.clear();
         self.may_start_until = self.runs.front().saturating_sub(1);
         self.is_settled_told = false;
         // JavaScript waits for no answer from before.
@@ -537,26 +625,115 @@ impl RunPlanner {
         self.numbers.clear();
     }
 
-    fn cell_named(&mut self, table: u32, key: Key, id: String) -> Result<CellId> {
+    /// JavaScript gets to know the number of each.
+    fn cells_named(&mut self, named: Vec<(u32, Named)>) -> Result<Vec<CellId>> {
+        let mut cells = Vec::with_capacity(named.len());
+        let mut new_filters: HashSet<CellId> = HashSet::new();
+        for (table, named) in named {
+            cells.push(match named {
+                Named::Row(key, id) => self.cell_named(table, key, id, false)?,
+                Named::Filter(text, filter) => {
+                    let key = Key::Text(text.into());
+                    let cell = self.cell_named(table, key, String::new(), true)?;
+                    if !self.runs.is_filter(cell) {
+                        self.runs.make_filter(cell);
+                        let (of, _) = self.tables[table as usize];
+                        match filter {
+                            Ok(filter) => self.filters.add(cell, (table, of), filter)?,
+                            Err(refusal) => {
+                                self.refused.insert(cell, refusal);
+                            }
+                        }
+                        new_filters.insert(cell);
+                    }
+                    cell
+                }
+            });
+        }
+        for &CellId(number) in &cells {
+            let known_since = &mut self.cells[number as usize].known_since;
+            *known_since = Some(self.forgets_done).max(*known_since);
+        }
+        self.match_events_with(&new_filters)?;
+        Ok(cells)
+    }
+
+    /// These filters were asked for only now, after events ran.
+    fn match_events_with(&mut self, new_filters: &HashSet<CellId>) -> Result<()> {
+        if new_filters.is_empty() {
+            return Ok(());
+        }
+        let this = &*self;
+        let events = this.events.iter().zip(this.runs.front()..);
+        let left = events.flat_map(|(event, position)| {
+            let written = event.written.iter();
+            written.map(move |left| (position, this.table_of(left.0), left))
+        });
+        let matching = this.filters.matching_before(new_filters, left)?;
+        for (position, filter, row) in matching {
+            self.runs.add_match(position, filter, row);
+        }
+        Ok(())
+    }
+
+    /// The event asked for these. A filter that rests is compared with rows again.
+    fn asked_for(&mut self, position: u64, cells: impl Iterator<Item = CellId>) -> Result<()> {
+        let mut woken: HashSet<CellId> = HashSet::new();
+        for cell in cells {
+            let CellId(number) = cell;
+            if self.cells[number as usize].is_filter {
+                self.filters.asked(cell, position);
+                if !self.runs.is_filter(cell) {
+                    self.runs.make_filter(cell);
+                    self.filters.wake(cell)?;
+                    woken.insert(cell);
+                }
+            }
+        }
+        self.match_events_with(&woken)
+    }
+
+    fn rest_filters(&mut self) -> Result<()> {
+        let unread: HashSet<CellId> = self
+            .filters
+            .costly()
+            .filter(|&cell| {
+                self.runs.is_unread(cell)
+                    && !self.filters.is_read(cell)
+                    && !self.front_waits_for(cell)
+            })
+            .collect();
+        for &cell in &unread {
+            self.filters.rest(cell)?;
+        }
+        if !unread.is_empty() {
+            self.runs.remove_filters(&unread);
+        }
+        Ok(())
+    }
+
+    fn table_of(&self, CellId(number): CellId) -> Table {
+        self.tables[self.cells[number as usize].table as usize].0
+    }
+
+    fn cell_named(&mut self, table: u32, key: Key, id: String, is_filter: bool) -> Result<CellId> {
         if table as usize >= self.tables.len() {
             bail!("JavaScript named a row of a table it never told of");
         }
-        let hash = self.key_hasher.hash_one((table, &key));
+        let hash = self.key_hasher.hash_one((table, is_filter, &key));
         let known = self.cells_by_key.find(hash, |&CellId(number)| {
             let cell = &self.cells[number as usize];
-            cell.table == table && cell.key == key
+            cell.table == table && cell.is_filter == is_filter && cell.key == key
         });
         if let Some(&cell) = known {
-            let CellId(number) = cell;
-            let known_since = &mut self.cells[number as usize].known_since;
-            *known_since = self.forgets_done.max(*known_since);
             return Ok(cell);
         }
         let named = NamedCell {
             table,
+            is_filter,
             key,
             id,
-            known_since: self.forgets_done,
+            known_since: None,
         };
         let cell = match self.free_cells.pop() {
             Some(cell) => {
@@ -578,8 +755,13 @@ impl RunPlanner {
             ..
         } = self;
         cells_by_key.insert_unique(hash, cell, |&CellId(number)| {
-            let NamedCell { table, key, .. } = &cells[number as usize];
-            key_hasher.hash_one((*table, key))
+            let NamedCell {
+                table,
+                is_filter,
+                key,
+                ..
+            } = &cells[number as usize];
+            key_hasher.hash_one((*table, *is_filter, key))
         });
         self.cells_since_forgotten += 1;
         Ok(cell)
@@ -599,6 +781,8 @@ impl RunPlanner {
         // None once it is over, or goes on by itself.
         let mut current: Option<RunUnderWay> = None;
         let mut stretch: Option<Stretch> = None;
+        // By what the run that goes on filtered since the log told of it last.
+        let mut filtered: Vec<(CellId, Vec<CellId>)> = Vec::new();
         for &[kind, of] in log.as_chunks::<2>().0 {
             let kind = LOG_ENTRIES
                 .get(kind as usize)
@@ -609,7 +793,8 @@ impl RunPlanner {
             };
             let end = match kind {
                 LogEntry::Starts | LogEntry::StartsInItsTurn | LogEntry::GoesOnWith => {
-                    if let Some(run) = current.take() {
+                    if let Some(mut run) = current.take() {
+                        self.keep_filtered(position, &mut filtered, &mut run.record);
                         self.under_way.insert(position, run);
                     }
                     position = first_position + u64::from(of);
@@ -623,9 +808,18 @@ impl RunPlanner {
                     }
                     continue;
                 }
-                LogEntry::Reads => {
+                LogEntry::Filters => {
+                    filtered.push((cell(), Vec::new()));
+                    continue;
+                }
+                LogEntry::Reads | LogEntry::Matches => {
                     let cell = cell();
                     let CellId(number) = cell;
+                    if matches!(kind, LogEntry::Matches)
+                        && let Some((_, matching)) = filtered.last_mut()
+                    {
+                        matching.push(cell);
+                    }
                     // It found the row as the last event stored left it, which is the one before.
                     let is_awaiting = self
                         .on_own_rows
@@ -732,7 +926,7 @@ impl RunPlanner {
                     self.at_hand.fill(None);
                     self.runs.rows_are_forgotten();
                     self.forgets_done += 1;
-                    self.free_unused_cells(named, current.as_ref());
+                    self.free_unused_cells(named, current.as_ref())?;
                     continue;
                 }
                 LogEntry::IsOver => RunEnd::Over,
@@ -745,11 +939,13 @@ impl RunPlanner {
                 written,
                 ..
             } = current.take().unwrap_or_default();
+            self.keep_filtered(position, &mut filtered, &mut record);
             record.end = end;
             if end == RunEnd::Over {
                 for &(cell, version) in &record.writes {
                     self.is_at_hand(cell, version);
                 }
+                record.matched = self.matches_of(&written)?;
                 self.event(position)?.written = written;
             } else {
                 self.is_settled_told = false;
@@ -761,13 +957,47 @@ impl RunPlanner {
             {
                 self.on_own_rows = None;
             }
+            if !self.filters.is_empty() {
+                let reads = record.reads.iter().map(|&(cell, _)| cell);
+                let asked: Vec<CellId> = reads.chain(record.misses.iter().copied()).collect();
+                self.asked_for(position, asked.into_iter())?;
+            }
             let cells = self.runs.finish_run(position, record);
             wanted.extend(cells.into_iter().map(|cell| (cell, position)));
         }
-        if let Some(run) = current {
+        if let Some(mut run) = current {
+            self.keep_filtered(position, &mut filtered, &mut run.record);
             self.under_way.insert(position, run);
         }
         Ok(())
+    }
+
+    fn keep_filtered(
+        &self,
+        position: u64,
+        filtered: &mut Vec<(CellId, Vec<CellId>)>,
+        record: &mut RunRecord,
+    ) {
+        let own = self.on_own_rows.as_ref();
+        let is_awaiting = own.is_some_and(|run| run.position == position && run.awaits_answers);
+        for (filter, matching) in filtered.drain(..) {
+            if !is_awaiting {
+                let version = version_of_members(matching.into_iter());
+                record.reads.push((filter, version));
+            }
+        }
+    }
+
+    /// Which filters each row matches.
+    fn matches_of(&self, written: &[(CellId, WrittenRow)]) -> Result<Vec<(CellId, CellId)>> {
+        let mut matched = Vec::new();
+        if !self.filters.is_empty() {
+            for (cell, row) in written {
+                let filters = self.filters.matching(self.table_of(*cell), &row.row())?;
+                matched.extend(filters.into_iter().map(|filter| (filter, *cell)));
+            }
+        }
+        Ok(matched)
     }
 
     /// Every event of it counts as it is.
@@ -776,13 +1006,18 @@ impl RunPlanner {
             self.event(position)?.written.clear();
         }
         let mut writes = Vec::with_capacity(rows.len());
+        let mut matched = Vec::new();
         for (position, cell, row) in rows {
             let version = version_of(row.row().as_ref(), &self.hashers)?;
             self.is_at_hand(cell, version);
             writes.push((position, cell, version));
+            if !self.filters.is_empty() {
+                let filters = self.filters.matching(self.table_of(cell), &row.row())?;
+                matched.extend(filters.into_iter().map(|filter| (position, (filter, cell))));
+            }
             self.event(position)?.written.push((cell, row));
         }
-        self.runs.finish_in_order(from, until, &writes);
+        self.runs.finish_in_order(from, until, &writes, &matched);
         Ok(())
     }
 
@@ -792,7 +1027,7 @@ impl RunPlanner {
 
     /// JavaScript has no number from before any more, so those of rows nothing here names
     /// can be another's.
-    fn free_unused_cells(&mut self, named: &[CellId], current: Option<&RunUnderWay>) {
+    fn free_unused_cells(&mut self, named: &[CellId], current: Option<&RunUnderWay>) -> Result<()> {
         let mut is_used = self.runs.named_cells();
         let mut use_cell = |CellId(number): CellId| is_used[number as usize] = true;
         named.iter().copied().for_each(&mut use_cell);
@@ -814,16 +1049,33 @@ impl RunPlanner {
             let cells = run.rows.keys().chain(&run.asked);
             cells.copied().for_each(&mut use_cell);
         }
+        self.filters.under_way().for_each(&mut use_cell);
+        self.filters.changed_rows().for_each(&mut use_cell);
+        // Rows are kept as long as a filter that matches them.
+        let mut unused: HashSet<CellId> = HashSet::new();
+        for (cell, named) in (0..).map(CellId).zip(&self.cells) {
+            let CellId(number) = cell;
+            let is_used = is_used[number as usize] || named.known_since >= Some(self.forgets_done);
+            if named.is_filter && !is_used {
+                self.filters.remove(cell)?;
+                unused.insert(cell);
+            }
+        }
+        self.runs.remove_filters(&unused);
+        for CellId(number) in self.runs.matching_cells() {
+            is_used[number as usize] = true;
+        }
         for (cell, is_used) in (0..).map(CellId).zip(is_used) {
             let CellId(number) = cell;
             let NamedCell {
                 table,
+                is_filter,
                 key,
                 known_since,
                 ..
             } = &self.cells[number as usize];
-            if !is_used && *known_since < self.forgets_done {
-                let hash = self.key_hasher.hash_one((*table, key));
+            if !is_used && *known_since < Some(self.forgets_done) {
+                let hash = self.key_hasher.hash_one((*table, *is_filter, key));
                 if let Ok(known) = self.cells_by_key.find_entry(hash, |&other| other == cell) {
                     known.remove();
                 }
@@ -832,6 +1084,7 @@ impl RunPlanner {
                 self.free_cells.push(cell);
             }
         }
+        Ok(())
     }
 
     // --- What that decides. ---
@@ -859,6 +1112,7 @@ impl RunPlanner {
                 .expect("an event for each that is planned");
             for (cell, row) in written {
                 self.rows_found.remove(&cell);
+                self.filters.row_stored(self.table_of(cell), cell, &row);
                 self.batch.push(StoredChange {
                     cell,
                     chain_id,
@@ -889,7 +1143,7 @@ impl RunPlanner {
             .collect();
         let mut later: HashSet<(CellId, Option<(u64, u32)>)> = HashSet::new();
         let mut by_table: BTreeMap<Table, Vec<BatchChange>> = BTreeMap::new();
-        for change in std::mem::take(&mut self.batch).into_iter().rev() {
+        for change in self.batch.iter().rev() {
             let CellId(number) = change.cell;
             let (table, _) = &self.tables[self.cells[number as usize].table as usize];
             let keeps_every_change = schema.entity(table.entity)?.clickhouse.is_some()
@@ -910,7 +1164,7 @@ impl RunPlanner {
                         change.block_number, change.chain_id
                     )
                 })?;
-            let WrittenRow { changes, index } = change.row;
+            let WrittenRow { changes, index } = change.row.clone();
             by_table
                 .entry(*table)
                 .or_default()
@@ -940,6 +1194,10 @@ impl RunPlanner {
         stored: &mut dyn StoredRows,
     ) -> Result<()> {
         for (cell, position) in wanted {
+            if self.runs.is_filter(cell) {
+                self.filters.want(cell);
+                continue;
+            }
             match self.find_stored(cell, position, stored) {
                 Some(row) => self.row_arrived(cell, row)?,
                 None => missing.push((cell, position)),
@@ -955,6 +1213,58 @@ impl RunPlanner {
         };
         self.rows_found.insert(cell, row);
         self.runs.row_arrived(cell, version);
+        Ok(())
+    }
+
+    fn start_filter_reads(&mut self) -> Vec<FiltersWanted> {
+        let mut filters = std::mem::take(&mut self.filters);
+        let wanted = filters.start_reads(
+            |cell| self.front_waits_for(cell),
+            |table| {
+                let changes = self.batch.iter();
+                changes
+                    .filter(|change| self.table_of(change.cell) == table)
+                    .map(|change| (change.cell, change.row.clone()))
+                    .collect()
+            },
+        );
+        self.filters = filters;
+        wanted
+    }
+
+    fn filters_landed(&mut self, landed: FiltersLanded) -> Result<()> {
+        let FiltersLanded {
+            table_number,
+            rows,
+            changed,
+            filters,
+        } = landed;
+        let (table, _) = self.tables[table_number as usize];
+        let mut matching: HashMap<CellId, Vec<CellId>> =
+            filters.into_iter().map(|cell| (cell, Vec::new())).collect();
+        let mut add = |filters: Vec<CellId>, row: CellId| {
+            for filter in filters {
+                if let Some(rows) = matching.get_mut(&filter) {
+                    rows.push(row);
+                }
+            }
+        };
+        for (key, row) in rows {
+            let id = key.text();
+            let cell = self.cell_named(table_number, key, id, false)?;
+            if changed.contains_key(&cell) {
+                continue;
+            }
+            let row = Some(Held::Read(row));
+            add(self.filters.matching(table, &row)?, cell);
+            self.row_arrived(cell, row)?;
+        }
+        for (cell, row) in changed {
+            add(self.filters.matching(table, &row.row())?, cell);
+        }
+        for (filter, rows) in matching {
+            self.runs.filter_arrived(filter, rows.into_iter());
+        }
         Ok(())
     }
 
@@ -1035,7 +1345,6 @@ impl RunPlanner {
         self.is_settled_told = wrong.is_empty();
         let wrong: Vec<u32> = wrong.iter().map(|&CellId(number)| number).collect();
         Some(Settled {
-            hand_overs: self.hand_overs,
             position: u64_to_js(self.runs.fresh_from()),
             wrong_rows: wrong.into(),
         })
@@ -1046,28 +1355,55 @@ impl RunPlanner {
         &mut self,
         missing: &mut Vec<(CellId, u64)>,
         stored: &mut dyn StoredRows,
-    ) -> Result<Vec<(CellId, FoundRow)>> {
+    ) -> Result<Answers> {
+        let mut answers = Answers::default();
         let Some(mut run) = self.on_own_rows.take() else {
-            return Ok(Vec::new());
+            return Ok(answers);
         };
-        let mut answers = Vec::new();
-        for cell in std::mem::take(&mut run.asked) {
-            if let Some(row) = self.find_stored(cell, run.position, stored) {
-                self.row_arrived(cell, row.clone())?;
-                self.rows_found.remove(&cell);
-                let version = self
-                    .runs
-                    .stored_version(cell)
-                    .context("a row that arrived has a version")?;
-                run.rows.insert(cell, version);
-                answers.push((cell, row));
+        self.asked_for(run.position, run.asked.iter().copied())?;
+        for asked in std::mem::take(&mut run.asked) {
+            let filter = if self.runs.is_filter(asked) {
+                let Some(answer) = self.runs.answer_of(asked, run.position) else {
+                    self.filters.want(asked);
+                    run.asked.push(asked);
+                    continue;
+                };
+                Some(answer)
             } else {
-                run.asked.push(cell);
+                None
+            };
+            let cells = match &filter {
+                Some(answer) => answer.matching.clone(),
+                None => vec![asked],
+            };
+            let mut rows = Vec::with_capacity(cells.len());
+            let mut is_there = true;
+            for cell in cells {
+                if let Some(row) = self.find_stored(cell, run.position, stored) {
+                    rows.push((cell, row));
+                    continue;
+                }
+                is_there = false;
                 let is_asked = |&(other, _): &(CellId, u64)| other == cell;
                 if !missing.iter().any(is_asked) && !self.reads.values().flatten().any(is_asked) {
                     missing.push((cell, run.position));
                 }
             }
+            if !is_there {
+                run.asked.push(asked);
+                continue;
+            }
+            for (cell, row) in &rows {
+                self.row_arrived(*cell, row.clone())?;
+                self.rows_found.remove(cell);
+                let version = self
+                    .runs
+                    .stored_version(*cell)
+                    .context("a row that arrived has a version")?;
+                run.rows.insert(*cell, version);
+            }
+            answers.rows.extend(rows);
+            answers.filters.extend(filter);
         }
         self.on_own_rows = Some(run);
         Ok(answers)
@@ -1111,7 +1447,7 @@ impl RunPlanner {
     fn tell(
         &mut self,
         started: Vec<RunToStart<FoundRow>>,
-        answers: Vec<(CellId, FoundRow)>,
+        answers: Answers,
         settled: Option<Settled>,
         reaches_further: bool,
         has_failed: bool,
@@ -1120,7 +1456,8 @@ impl RunPlanner {
         let front = self.runs.front();
         let forgets_rows = self.cells_since_forgotten > self.most_cells;
         let is_news = !started.is_empty()
-            || !answers.is_empty()
+            || !answers.filters.is_empty()
+            || !answers.rows.is_empty()
             || !self.numbers.is_empty()
             || front != self.told_front
             || forgets_rows
@@ -1140,25 +1477,45 @@ impl RunPlanner {
         let mut positions = Vec::with_capacity(started.len());
         let mut row_ends = Vec::with_capacity(started.len());
         let mut rows = Vec::new();
+        let mut filters = FiltersTold::default();
         for run in started {
             positions.push(u32::try_from(run.position - first_position)?);
             rows.extend(run.rows.into_iter().map(|(cell, _, row)| (cell, row)));
             row_ends.push(u32::try_from(rows.len())?);
+            for answer in run.answers {
+                filters.push(answer)?;
+            }
+            filters.run_ends.push(u32::try_from(filters.numbers.len())?);
         }
-        rows.extend(answers);
+        rows.extend(answers.rows);
+        for answer in answers.filters {
+            filters.push(answer)?;
+        }
         let mut introduced_numbers = Vec::new();
         let mut introduced_tables = Vec::new();
         let mut introduced_ids = Vec::new();
-        let mut tape = JsTape::new();
-        tape.arr(rows.len());
-        for (CellId(number), row) in &rows {
-            let cell = &mut self.cells[*number as usize];
-            if cell.known_since < self.forgets_told {
-                cell.known_since = self.forgets_told;
-                introduced_numbers.push(*number);
+        let numbers = rows.iter().map(|&(CellId(number), _)| number);
+        let named = numbers
+            .chain(filters.rows.iter().copied())
+            .chain(filters.numbers.iter().copied());
+        for number in named {
+            let cell = &mut self.cells[number as usize];
+            if cell.known_since >= Some(self.forgets_told) {
+                continue;
+            }
+            cell.known_since = Some(self.forgets_told);
+            if cell.is_filter {
+                let text = cell.key.text();
+                filters.introduced.push((number, cell.table, text));
+            } else {
+                introduced_numbers.push(number);
                 introduced_tables.push(cell.table);
                 introduced_ids.push(cell.key.clone());
             }
+        }
+        let mut tape = JsTape::new();
+        tape.arr(rows.len());
+        for (_, row) in &rows {
             match row {
                 Some(row) => write_row(&mut tape, row)?,
                 None => tape.null(),
@@ -1190,6 +1547,8 @@ impl RunPlanner {
                 .collect::<Vec<u32>>()
                 .into(),
             rows: tape,
+            filters: filters.into(),
+            hand_overs: self.hand_overs,
             first_position: u64_to_js(first_position),
             on_own_rows,
             awaits_answers,

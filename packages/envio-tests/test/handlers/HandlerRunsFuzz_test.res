@@ -502,6 +502,11 @@ ${readsIsPreload
       see(token);
       context.Token.set({ id, swaps: token.swaps + 1, volume: (token.volume * 31n + index) % 1_000_003n });
     }
+    // Rows that move from one filter's matches to another's, most of them unread.
+    if (random(4) === 0) seeAll(await context.Account.getWhere({ token: { _eq: random(5) } }));
+    if (random(60) === 0) seeAll(await context.Account.getWhere({ balance: { _gt: index - 40n } }));
+    if (random(2) === 0) context.Account.set({ id: "tally-" + a + "-" + b, token: random(5), balance: index });
+    else if (random(9) === 0) context.Account.deleteUnsafe("tally-" + a + "-" + b);
   }
   if (kind === "Race") {
     // Rows at hand come before the event loop turns, and rows waited for after. All it needs
@@ -554,9 +559,9 @@ indexer.onRollback(async ({ rollback, context }) => {
 });
 `
 
-// The same handlers without what Rust doesn't plan runs of yet: reads by a filter, effects and
-// `onRollback`. Their source must not name any of these.
-let handlersOfRowsById = {
+// The same handlers without what Rust doesn't plan runs of yet: effects and `onRollback`.
+// Their source must not name any of these. Without filters, runs in order last longer.
+let handlersOfRows = (~readsByFilter) => {
   let source = handlersWith(~readsIsPreload=false)
   let between = (from, to) =>
     source->String.slice(~start=source->String.indexOf(from), ~end=source->String.indexOf(to))
@@ -580,16 +585,18 @@ const noRows = async (_: any): Promise<any[]> => [];
 ` ++
   between("const ids = ", "// Reads all there is")
   ->String.replaceAll("context.effect(", "compute(")
-  ->String.replaceRegExp(/context\.\w+\.getWhere\(/g, "noRows(")
+  ->(source =>
+    readsByFilter ? source : source->String.replaceRegExp(/context\.\w+\.getWhere\(/g, "noRows("))
   ->String.replaceRegExp(/^ *\/\/.*\n/gm, "")
 }
 
-type handlers = Any | ReadIsPreload | ReadRowsById
+type handlers = Any | ReadIsPreload | ReadRowsById | ReadRows
 let sourceOf = handlers =>
   switch handlers {
   | Any => handlersWith(~readsIsPreload=false)
   | ReadIsPreload => handlersWith(~readsIsPreload=true)
-  | ReadRowsById => handlersOfRowsById
+  | ReadRowsById => handlersOfRows(~readsByFilter=false)
+  | ReadRows => handlersOfRows(~readsByFilter=true)
   }
 
 // Three chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
@@ -1301,6 +1308,27 @@ describe("Handlers under reorgs and restarts store what running in order does", 
     ),
     ("of tallies in small batches", 50, 1000, false, ReadRowsById, Tallies),
     ("of tallies in large batches of rows per chain", 5000, 1000, true, ReadRowsById, Tallies),
+    ("in batches of one, reading rows alone", 1, 1000, false, ReadRows, Mixed),
+    ("in small batches, reading rows alone", 4, 1000, false, ReadRows, Mixed),
+    ("in large batches, reading rows alone", 5000, 1000, false, ReadRows, Mixed),
+    ("in small batches of rows per chain, reading rows alone", 7, 1000, true, ReadRows, Mixed),
+    (
+      "in large batches of rows per chain, pruning history and reading rows alone",
+      5000,
+      12,
+      true,
+      ReadRows,
+      Mixed,
+    ),
+    ("of tallies by filters in small batches", 50, 1000, false, ReadRows, Tallies),
+    (
+      "of tallies by filters in large batches of rows per chain",
+      5000,
+      1000,
+      true,
+      ReadRows,
+      Tallies,
+    ),
   ]->Array.forEach(((name, fullBatchSize, maxReorgDepth, perChain, handlers, events)) => {
     let scenario = makeScenario(~fullBatchSize, ~maxReorgDepth, ~perChain, ~handlers)
     Async.it(

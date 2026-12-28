@@ -1,5 +1,5 @@
-// The handler context for the runs Rust plans: rows by id, and logs. An indexer whose
-// sources name anything else runs on `RunLoop` (see `HandlerLoader.usesOnlyRowsById`).
+// The handler context for the runs Rust plans: rows by id or by a filter, and logs. An indexer whose
+// sources name anything else runs on `RunLoop` (see `HandlerLoader.usesOnlyRows`).
 
 let throwUnplanned = (~prop) =>
   JsError.throwWithMessage(
@@ -7,27 +7,26 @@ let throwUnplanned = (~prop) =>
   )
 
 let makeEntityContext = (
-  loop: PlannedRuns.t,
+  loop: PlannedLoop.t,
   ~entityConfig: Internal.entityConfig,
 ): UserContext.entityContext => {
   let prop = entityConfig.name
   // Most runs are of the chain the one before was.
   let lastTable = ref(None)
-  let cellOf = ({event: {item}}: PlannedRun.run, id) => {
-    let chainId = item->Internal.getItemChainId
-    let table = switch lastTable.contents {
+  let tableOf = chainId =>
+    switch lastTable.contents {
     | Some((of_, table)) if of_ === chainId => table
     | _ =>
       let table =
-        loop->PlannedRuns.tableFor(
+        loop->PlannedLoop.tableFor(
           ~entityConfig,
           ~scope=entityConfig->InMemoryStore.entityScope(~chainId),
         )
       lastTable := Some((chainId, table))
       table
     }
-    table->PlannedRuns.cellOf(id)
-  }
+  let cellOf = ({event: {item}}: PlannedRun.run, id) =>
+    tableOf(item->Internal.getItemChainId)->PlannedLoop.cellOf(id)
   let found = (_: PlannedRun.run, row: PlannedRun.row) => Ok(
     row->Null.toOption->(Utils.magic: 'a => unknown),
   )
@@ -63,7 +62,19 @@ let makeEntityContext = (
           ->EntityId.unsafeOfString
           ->get(~answer=found)
           ->(Utils.magic: promise<unknown> => promise<option<Internal.entity>>),
-        getWhere: _ => throwUnplanned(~prop=`${prop}.getWhere`),
+        getWhere: filter => {
+          let {event: {item}} as run = RunScope.currentPlannedRunOrThrow(~prop)
+          let table = tableOf(item->Internal.getItemChainId)
+          // Rejecting rather than throwing keeps a bad filter failing only its own
+          // call, even when the caller batches several with Promise.all.
+          switch loop->PlannedLoop.filterOf(
+            table,
+            filter->EntityFilter.parseOrThrow(~entityName=prop, ~table=entityConfig.table),
+          ) {
+          | exception exn => Promise.reject(exn->Utils.prettifyExn)
+          | cell => loop->PlannedRuns.askWhere(run, cell, cell.filter->Null.getUnsafe)
+          }
+        },
         getOrThrow: (entityId, ~message=?) =>
           entityId
           ->EntityId.unsafeOfString
@@ -98,7 +109,7 @@ let makeEntityContext = (
   )
 }
 
-let make = (loop: PlannedRuns.t): Internal.handlerContext => {
+let make = (loop: PlannedLoop.t): Internal.handlerContext => {
   let {params} = loop.runtime
   let context = UserContext.makeContextShell()
   let define = (name, get) =>

@@ -93,16 +93,16 @@ let findIsPreloadIn = async files =>
     ->Promise.all
   )->Array.findMap(file => file)
 
-let namesMoreThanRowsById = /getWhere|isPreload|effect|onRollback/i
+let namesMoreThanRows = /isPreload|effect|onRollback/i
 
-// Whether the handlers read nothing but rows by their id, as far as their source tells.
+// Whether the handlers ask for nothing but rows, as far as their source tells.
 // Rust plans their runs then, unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.
-let usesOnlyRowsById = async files =>
+let usesOnlyRows = async files =>
   (
     await files
     ->Array.map(async file =>
       switch await file->readFile {
-      | source => !(namesMoreThanRowsById->RegExp.test(source))
+      | source => !(namesMoreThanRows->RegExp.test(source))
       // What is wrong with a handler file, importing it says.
       | exception _ => true
       }
@@ -161,6 +161,6 @@ let registerAllHandlers = async (
   HandlerRegister.finishRegistration(
     ~config,
     ~readsIsPreload=isPreloadFile->Option.isSome,
-    ~usesOnlyRowsById=await files->usesOnlyRowsById,
+    ~usesOnlyRows=await files->usesOnlyRows,
   )
 }

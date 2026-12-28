@@ -4,7 +4,7 @@
 // errorExit, which stops the runtime.
 
 // Who runs the handlers.
-type runner = RunsLoop(RunLoop.t) | PlannedInRust(PlannedRuns.t)
+type runner = RunsLoop(RunLoop.t) | PlannedInRust(PlannedLoop.t)
 
 let readItems = (state: HostState.t, ~chainId, items) =>
   items->StoredItems.read(~context=(state->HostState.getChain(~chainId)).itemContext)
@@ -60,11 +60,11 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~runner, ~batch: Runt
     // No handler is to hear of one.
     state->HostState.takeRollbackForHandlers->ignore
     let (items, end) =
-      runs->PlannedRuns.takeBatch(~chains=batch.chains, ~startsOver=hasRefreshed, ~read=(
+      runs->PlannedBatches.takeBatch(~chains=batch.chains, ~startsOver=hasRefreshed, ~read=(
         ~chainId,
         items,
       ) => state->readItems(~chainId, items))
-    (items, () => runs->PlannedRuns.whenStored(~end))
+    (items, () => runs->PlannedBatches.whenStored(~end))
   }
   let batch = batch->toBatch(~items)
   state->HostState.setRunningHandlers(true)
@@ -251,7 +251,7 @@ let start = (state: HostState.t) => {
         switch runner {
         | RunsLoop(loop) => loop->RunLoop.receiveChunk(~chainId, ~number=chunk, ~follows, items)
         | PlannedInRust(runs) =>
-          runs->PlannedRuns.receiveChunk(~chainId, ~number=chunk, ~follows, items)
+          runs->PlannedBatches.receiveChunk(~chainId, ~number=chunk, ~follows, items)
         }
       }
     | RowsAnswer({read, rows, times, ?refusal}) =>
@@ -302,9 +302,22 @@ let start = (state: HostState.t) => {
       )
     | RunHandlers(_) as request =>
       switch runner {
-      | PlannedInRust(runs) => runs->PlannedRuns.receive(request->Runtime.runHandlersOf)
+      | PlannedInRust(runs) => runs->PlannedBatches.receive(request->Runtime.runHandlersOf)
       | RunsLoop(_) => ()
       }
+    | FiltersRead({entity, operation, time, queries, values, rows}) =>
+      let entityConfig =
+        (state->HostState.config).userEntities
+        ->Array.find(entityConfig => entityConfig.index === entity)
+        ->Option.getOrThrow
+      state->HostState.recordStorageRead(
+        ~storage=(state->HostState.storage).entityStoreName(entityConfig),
+        ~operation,
+        ~time,
+        ~whereSize=values,
+        ~size=rows,
+        ~queries,
+      )
     | LookAhead({events}) =>
       switch runner {
       | RunsLoop(loop) => loop->RunLoop.setEventsAhead(events)
@@ -323,7 +336,7 @@ let start = (state: HostState.t) => {
       }) =>
       switch runner {
       | RunsLoop(loop) => loop->RunLoop.dropChunks
-      | PlannedInRust(runs) => runs->PlannedRuns.rollBack
+      | PlannedInRust(runs) => runs->PlannedBatches.rollBack
       }
       answerWith(
         request,

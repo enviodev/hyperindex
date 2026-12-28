@@ -145,7 +145,7 @@ impl FieldShape {
 
     /// The same for two values exactly when they are equal. None for a value that
     /// equals nothing, itself included.
-    fn equal_key<'a>(&self, value: &'a Value) -> Option<KeyRef<'a>> {
+    pub(crate) fn equal_key<'a>(&self, value: &'a Value) -> Option<KeyRef<'a>> {
         Some(match (&self.compare, value) {
             (Compare::Float, Value::Number(number))
             | (Compare::Timestamp, Value::Timestamp(number)) => {
@@ -312,6 +312,30 @@ impl Filter {
                 },
             ] if *field == shape.id => Some(vec![Key::of(value)?]),
             _ => None,
+        }
+    }
+
+    /// The field that has to be equal to one of these values, by [`FieldShape::equal_key`],
+    /// where that is all it takes to match.
+    pub(crate) fn equal_to(&self, shape: &Shape) -> Option<(usize, Vec<KeyRef<'static>>)> {
+        let [check] = self.checks.as_slice() else {
+            return None;
+        };
+        match check {
+            Check::In {
+                field,
+                keys: Some(keys),
+                ..
+            } => Some((*field, keys.iter().cloned().collect())),
+            Check::Compare {
+                field,
+                operator: Operator::Eq,
+                value,
+            } if shape.fields[*field].has_equal_keys() => {
+                let key = shape.fields[*field].equal_key(value);
+                Some((*field, key.map(KeyRef::into_static).into_iter().collect()))
+            }
+            Check::In { .. } | Check::Compare { .. } => None,
         }
     }
 

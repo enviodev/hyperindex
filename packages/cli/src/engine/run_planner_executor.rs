@@ -1,21 +1,26 @@
 //! Hands the planner what JavaScript did and what storage answered, off the JavaScript
 //! thread, and does what it plans.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
+use super::entities::filter::Filter;
 use super::entities::value::Key;
 use super::entities::{Found, Table};
+use super::entity_reads::describe;
 use super::entity_rows::StagedChanges;
-use super::host::{HandedOver, Refusal, RowTable, WrittenRows};
+use super::host::{FilterToName, HandedOver, HostRequest, Refusal, RowTable, WrittenRows};
+use super::run_filters::{FiltersWanted, NamedFilter};
 use super::run_planner::{
-    Plan, PlannerInput, RowsWanted, RunPlanner, RunsHandedOver, StoredRows, WrittenRow,
+    Named, Plan, PlannerInput, RowsWanted, RunPlanner, RunsHandedOver, StoredRows, WrittenRow,
 };
 use super::tasks::{Failure, Outcome};
-use super::{Engine, failing_on_panic};
-use crate::js_number::chain_id_from_js;
+use super::{Engine, TaskError, failing_on_panic};
+use crate::entity_filter::Condition;
+use crate::js_number::{chain_id_from_js, count_to_js};
+use crate::storage::postgres::error::message_of;
 
 /// JavaScript numbers its events from here.
 const FIRST_POSITION: u64 = 1;
@@ -38,6 +43,15 @@ impl StoredRows for RowsOfEngine<'_> {
             stored.insert(table, &key.as_ref(), row.clone());
         }
     }
+}
+
+/// How many values the queries name.
+fn values_of(queries: &[Vec<Condition>]) -> usize {
+    let conditions = queries.iter().flatten();
+    conditions
+        .filter(|condition| !condition.is_chain_id)
+        .map(|condition| condition.values.len())
+        .sum()
 }
 
 impl Engine {
@@ -114,6 +128,11 @@ impl Engine {
                         FIRST_POSITION,
                         self.commit.in_memory_objects_target,
                         planning.hashers.clone(),
+                        (0..).zip(
+                            self.entities
+                                .iter()
+                                .map(|(_, shape)| Arc::new(shape.clone())),
+                        ),
                     ))
                 });
                 (
@@ -145,6 +164,7 @@ impl Engine {
         let Plan {
             request,
             wanted,
+            filters_wanted,
             runs_ahead,
             last_stored,
             is_front_late,
@@ -181,9 +201,47 @@ impl Engine {
             self.host.tell(request);
         }
         self.start_wanted();
+        for wanted in filters_wanted {
+            self.read_by_filters(wanted);
+        }
         if reaches_further {
             self.drive(Outcome::ReachedFurther);
         }
+    }
+
+    fn read_by_filters(self: &Arc<Self>, wanted: FiltersWanted) {
+        let engine = self.clone();
+        self.clock.spawn(Box::pin(async move {
+            let FiltersWanted {
+                read,
+                table,
+                operation,
+                conditions,
+            } = wanted;
+            let started_ms = engine.clock.now_ms();
+            let input = match engine.read_where_any(table, &conditions).await {
+                Ok(rows) => {
+                    engine.host.tell(HostRequest::FiltersRead {
+                        entity: table.entity,
+                        operation,
+                        time: engine.read_since(started_ms),
+                        queries: count_to_js(conditions.len()),
+                        values: count_to_js(values_of(&conditions)),
+                        rows: count_to_js(rows.len()),
+                    });
+                    PlannerInput::FiltersLanded(read, rows)
+                }
+                Err(TaskError::Stopped) => return,
+                Err(TaskError::Failed(error)) => {
+                    let refusal = Refusal {
+                        message: error.to_string(),
+                        reason: message_of(&error),
+                    };
+                    PlannerInput::FiltersRefused(read, refusal)
+                }
+            };
+            engine.plan_on(input);
+        }));
     }
 
     fn runs_handed_over(&self, handed: HandedOver) -> Result<RunsHandedOver> {
@@ -196,6 +254,7 @@ impl Engine {
             added_tables,
             named_tables,
             named_ids,
+            named_filters,
             first_position,
             log,
             written,
@@ -205,20 +264,50 @@ impl Engine {
         };
         let schema = self.commit.stores.schema();
         let mut state = self.state();
-        let tables = &mut state.planning.table_entities;
-        tables.extend(added_tables.iter().map(|table| table.entity));
-        let named = named_tables
-            .iter()
-            .zip(named_ids.split('\0'))
-            .map(|(&table, id)| {
-                let entity = *tables
+        let tables = &mut state.planning.tables;
+        for RowTable {
+            entity,
+            chain_id: of_chain,
+            ..
+        } in &added_tables
+        {
+            tables.push(Table {
+                entity: *entity,
+                chain_id: of_chain.map(chain_id).transpose()?,
+            });
+        }
+        let mut filters: HashMap<u32, FilterToName> = named_filters
+            .into_iter()
+            .map(|filter| (filter.place, filter))
+            .collect();
+        let named = (0..)
+            .zip(named_tables.iter().zip(named_ids.split('\0')))
+            .map(|(place, (&table, id))| {
+                let of_table = *tables
                     .get(table as usize)
                     .context("JavaScript named a row of a table it never told of")?;
-                let (_, shape) = self.entity_of(entity)?;
+                let (_, shape) = self.entity_of(of_table.entity)?;
+                if let Some(FilterToName {
+                    conditions,
+                    operation,
+                    ..
+                }) = filters.remove(&place)
+                {
+                    let filter = Filter::compile(shape, &conditions).map_err(|error| Refusal {
+                        message: self.refused(of_table, &describe(&conditions)),
+                        reason: message_of(&error),
+                    });
+                    let filter = filter.map(|filter| NamedFilter {
+                        conditions,
+                        filter,
+                        operation,
+                    });
+                    return Ok((table, Named::Filter(id.to_owned(), filter)));
+                }
                 let key = shape
                     .key_of_text(id)
                     .with_context(|| format!("`{id}` is no id"))?;
-                Ok((table, key.into_owned(), id.to_owned()))
+                Ok((table, Named::Row(key.into_owned(), id.to_owned())))
             })
             .collect::<Result<_>>()?;
         drop(state);

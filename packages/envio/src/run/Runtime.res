@@ -193,7 +193,18 @@ type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.quer
 
 // What `PlannedRuns` does next. Rows are named by numbers and events by their position.
 // `Settled` in Rust.
-type settled = {handOvers: int, position: float, wrongRows: Uint32Array.t}
+type settled = {position: float, wrongRows: Uint32Array.t}
+
+// `FiltersToRuns` in Rust.
+type filtersToRuns = {
+  runEnds: Uint32Array.t,
+  numbers: Uint32Array.t,
+  rowEnds: Uint32Array.t,
+  rows: Uint32Array.t,
+  introducedNumbers: Uint32Array.t,
+  introducedTables: Uint32Array.t,
+  introducedTexts: array<string>,
+}
 
 type runHandlers = {
   epoch: int,
@@ -210,6 +221,9 @@ type runHandlers = {
   rowEnds: Uint32Array.t,
   rowNumbers: Uint32Array.t,
   rows: array<Null.t<array<unknown>>>,
+  filters: filtersToRuns,
+  // How often JavaScript had handed over by then.
+  handOvers: int,
   // What `positions` count from.
   firstPosition: float,
   // The event among them whose run sees no rows but those told with it, and whether it gets
@@ -259,6 +273,15 @@ type request =
   // Run the handlers of these events, in this order, each once its rows are at hand: see
   // `HostRequest`. Not answered, but handed over.
   | RunHandlers({})
+  // Storage was read by filters runs asked for, by so many values.
+  | FiltersRead({
+      entity: int,
+      operation: string,
+      time: readTime,
+      queries: int,
+      values: int,
+      rows: int,
+    })
   // How many events past the front to run ahead, when that changed: none while memory
   // has no room for the rows of more. Not answered.
   | LookAhead({events: float})
@@ -361,6 +384,9 @@ type rowTable = {entity: int, chainId?: ChainId.t, conditions: array<LoadConditi
 type addedEvents = {chainId: ChainId.t, blockNumbers: Uint32Array.t}
 type writtenRows = {entity: int, handle: int}
 
+// `FilterToName` in Rust.
+type filterToName = {place: int, conditions: array<LoadCondition.t>, operation: string}
+
 // All that runs did since the last time: see `HandedOver`.
 type handedOver = {
   epoch: int,
@@ -371,6 +397,7 @@ type handedOver = {
   addedTables: array<rowTable>,
   namedTables: Uint32Array.t,
   namedIds: string,
+  namedFilters: array<filterToName>,
   firstPosition: float,
   log: Uint32Array.t,
   written: array<writtenRows>,

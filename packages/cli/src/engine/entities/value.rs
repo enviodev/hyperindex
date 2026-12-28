@@ -93,6 +93,15 @@ impl Key {
         }
     }
 
+    /// As a filter spells the id.
+    pub(crate) fn text(&self) -> String {
+        match self {
+            Key::Text(text) => text.to_string(),
+            Key::Bytes(bytes) => format!("0x{}", crate::hex::encode(bytes)),
+            Key::Number(bits) => f64::from_bits(*bits).to_string(),
+        }
+    }
+
     pub(crate) fn as_ref(&self) -> KeyRef<'_> {
         match self {
             Key::Text(text) => KeyRef::Text(Cow::Borrowed(text)),

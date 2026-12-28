@@ -224,6 +224,33 @@ pub struct WrittenRows {
     pub handle: u32,
 }
 
+/// A filter among what a hand-over names.
+#[napi(object, object_to_js = false)]
+pub struct FilterToName {
+    /// Its place there. Its id is a text no other filter of the table has.
+    pub place: u32,
+    pub conditions: Vec<Condition>,
+    /// What metrics call reads by filters of its kind.
+    pub operation: String,
+}
+
+/// The rows filters match as the events before a run leave them.
+#[napi(object, object_from_js = false)]
+pub struct FiltersToRuns {
+    /// Where the filters of each run end in `numbers`. Those past the last are what the run
+    /// that awaits answers asked for.
+    pub run_ends: Uint32Array,
+    pub numbers: Uint32Array,
+    /// Two for each filter: where the rows that match end in `rows`, and then those the event
+    /// or a later one may have left so that they do.
+    pub row_ends: Uint32Array,
+    pub rows: Uint32Array,
+    /// Filters JavaScript has let go of the numbers of, with their tables and texts.
+    pub introduced_numbers: Uint32Array,
+    pub introduced_tables: Uint32Array,
+    pub introduced_texts: Vec<String>,
+}
+
 /// All that runs of handlers did since the last time, in one go. Events are named by their
 /// position, tables and rows by numbers.
 #[napi(object, object_to_js = false)]
@@ -245,6 +272,8 @@ pub struct HandedOver {
     pub named_tables: Uint32Array,
     /// Between NULs, which no id storage takes has: one string crosses faster than many.
     pub named_ids: String,
+    /// Those of them that are filters.
+    pub named_filters: Vec<FilterToName>,
     /// What positions in `log` count from.
     pub first_position: i64,
     /// What the runs did, in order: pairs of a `LogEntry` and what it is of.
@@ -266,8 +295,6 @@ pub struct Refusal {
 /// and finds its rows.
 #[napi(object, object_from_js = false)]
 pub struct Settled {
-    /// How often it had handed over by then.
-    pub hand_overs: u32,
     /// The first event those runs don't cover.
     pub position: i64,
     /// Those not written since are to be let go of, and only the runs after that count.
@@ -349,6 +376,9 @@ pub enum HostRequest {
         row_numbers: Uint32Array,
         /// The values of each in field order, or null where there is none.
         rows: JsTape,
+        filters: FiltersToRuns,
+        /// How often JavaScript had handed over by then.
+        hand_overs: u32,
         /// What `positions` count from.
         first_position: i64,
         /// The event among them whose run sees no rows but those told with it.
@@ -366,6 +396,16 @@ pub enum HostRequest {
         has_failed: bool,
         /// Storage refused what it asks for.
         refusal: Option<Refusal>,
+    },
+    /// Storage was read by filters runs asked for, `values` of them by `size` values. Not
+    /// answered.
+    FiltersRead {
+        entity: u32,
+        operation: String,
+        time: ReadTime,
+        queries: u32,
+        values: u32,
+        rows: u32,
     },
     /// How many events past the front to run ahead, when that changed: none while memory
     /// has no room for the rows of more. Not answered.

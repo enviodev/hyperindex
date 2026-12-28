@@ -330,8 +330,8 @@ pub(super) struct Planning {
     pub(super) is_used: bool,
     pub(super) is_working: bool,
     pub(super) inputs: Vec<PlannerInput>,
-    /// The entity of each table JavaScript numbered.
-    pub(super) table_entities: Vec<u32>,
+    /// Those JavaScript numbered.
+    pub(super) tables: Vec<Table>,
     /// What the events of the running batch left, or of the last one: memory has it once
     /// the next batch starts.
     pub(super) rows_stored: RowsStored,

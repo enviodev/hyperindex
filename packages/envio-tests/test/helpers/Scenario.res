@@ -336,8 +336,8 @@ let run = async (
     (
       await HandlerLoader.findIsPreloadIn(handlersFile->Option.mapOr([], file => [file]))
     )->Option.isSome
-  let usesOnlyRowsById = switch handlersFile {
-  | Some(file) => await HandlerLoader.usesOnlyRowsById([file])
+  let usesOnlyRows = switch handlersFile {
+  | Some(file) => await HandlerLoader.usesOnlyRows([file])
   // The handlers are the test's own functions, whose source nobody reads.
   | None => false
   }
@@ -356,7 +356,7 @@ let run = async (
           await UserModule.importModule(file)
         | _ => ()
         }
-        HandlerRegister.finishRegistration(~config, ~readsIsPreload, ~usesOnlyRowsById)
+        HandlerRegister.finishRegistration(~config, ~readsIsPreload, ~usesOnlyRows)
       }),
     ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,

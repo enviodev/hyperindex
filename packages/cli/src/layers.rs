@@ -55,6 +55,7 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/prune.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/row_loader.rs", &["crate::storage", "napi", "tokio"]),
     ("engine/event_runs.rs", &["crate::storage", "napi", "tokio"]),
+    ("engine/run_filters.rs", &["napi", "tokio", "crate::clock"]),
     // It lays rows out and tells JavaScript, but looks nothing up on its own.
     ("engine/run_planner.rs", &["napi", "tokio", "crate::clock"]),
     ("engine/history.rs", &["crate::storage", "napi", "tokio"]),
