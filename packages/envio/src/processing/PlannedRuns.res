@@ -414,12 +414,13 @@ and takeFilters = (
         // Each row is compared with any that names no values, and a handler may filter by
         // another range for each event.
         if !filter.isKnown && (isShared || filter.parsed->KnownFilters.valuesNamed !== None) {
-          let left =
-            loop.leftSince->Array.filterMap(({leftIn, leftCell}) =>
-              leftIn >= handOvers && leftCell.table === cell.table ? Some(leftCell) : None
-            )
+          let since = loop.leftSince->Array.filter(({leftIn}) => leftIn >= handOvers)
           let later = loop->cellsTold(message, ~from=endAt(2 * at), ~end=endAt(2 * at + 1))
-          cell->learnFilter(filter, ~mayMatch=[matching, later, left]->Array.flat)
+          if !(since->Array.some(({isAnyLost}) => isAnyLost)) {
+            let left =
+              since->Array.flatMap(left => left->KnownFilters.mayMatch(cell.table, filter.parsed))
+            cell->learnFilter(filter, ~mayMatch=[matching, later, left]->Array.flat)
+          }
         }
       })
     // It let go of the filter, and asks again.
@@ -519,6 +520,7 @@ and start = (
     for at in from to rowEnds->TypedArray.get(at)->Option.getUnsafe - 1 {
       loop->takeRow(message, at, (cell, row) => {
         cell->putRow(row, ~leftAt=0.)
+        loop->noteLeft(cell)
         run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
       })
     }
@@ -885,6 +887,8 @@ let make = (runtime: HandlerRuntime.t): t => {
     named: {namedCells: [], keptFrom: 0},
     written: Map.make(),
     addedTables: [],
+    filterKinds: Map.make(),
+    addedKinds: [],
     unnumbered: [],
     current: Null.null,
     isTickAsked: false,

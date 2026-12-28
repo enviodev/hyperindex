@@ -53,6 +53,8 @@ and filter = {
   parsed: EntityFilter.t,
   matches: EntityFilter.matcher,
   conditions: array<LoadCondition.t>,
+  // Of those that differ in their values alone, as Rust numbers them.
+  kind: int,
   // The rows at hand that match. No other row does once it is known.
   mutable matching: Set.t<cell>,
   mutable isKnown: bool,

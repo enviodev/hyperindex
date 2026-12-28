@@ -12,12 +12,13 @@ use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
 use super::entities::{EntityRows, Table};
 use super::entity_rows::StagedChanges;
-use super::host::RuntimeActivity;
+use super::host::{FilterKind, RuntimeActivity};
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
 use super::run_planner::{BatchBlocks, FoundRow, PlannerInput, RowHashers, RowsStored, RunPlanner};
+use super::run_planner_executor::NamesHandedOver;
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::entity_filter::Condition;
@@ -329,9 +330,10 @@ pub(super) struct Planning {
     /// JavaScript hands its runs over.
     pub(super) is_used: bool,
     pub(super) is_working: bool,
-    pub(super) inputs: Vec<PlannerInput>,
+    pub(super) inputs: Vec<(PlannerInput, Option<NamesHandedOver>)>,
     /// Those JavaScript numbered.
     pub(super) tables: Vec<Table>,
+    pub(super) filter_kinds: Vec<FilterKind>,
     /// What the events of the running batch left, or of the last one: memory has it once
     /// the next batch starts.
     pub(super) rows_stored: RowsStored,

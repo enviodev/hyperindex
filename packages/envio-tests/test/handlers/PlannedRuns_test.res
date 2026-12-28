@@ -1,6 +1,6 @@
 open Vitest
 
-// Handlers that read nothing but rows by their id: Rust plans their runs, for many events
+// Handlers that ask for nothing but rows: Rust plans their runs, for many events
 // before their turn. What a user sees is that of the one run that counts.
 let scenario = (~name, ~handler) =>
   Scenario.make(
@@ -24,6 +24,10 @@ chains:
 type Step {
   id: ID!
   path: String!
+}
+type Seat {
+  id: ID!
+  row: Int! @index
 }
 `,
     ~handlers=`
@@ -72,7 +76,7 @@ let followsPath = `
   context.Step.set({ id: "last", path });
   context.Step.set({ id: "at" + path, path });`
 
-describe("Handlers that read rows by their id", () => {
+describe("Handlers that ask for nothing but rows", () => {
   scenario(
     ~name="planned-runs",
     ~handler=followsPath,
@@ -145,6 +149,47 @@ describe("Handlers that read rows by their id", () => {
         Some("no way from /2"),
         ["start 2", "from [nowhere] to /2", "start 3", "from [/2] to /2/3"],
       ))
+    },
+  )
+
+  scenario(
+    ~name="planned-runs-filter",
+    // Every event moves a seat between two rows, takes one away or puts it back.
+    ~handler=`
+  const seat = "seat" + (block % 5);
+  const own = { id: "own", row: block % 2 };
+  context.Seat.set(own);
+  const seats = await context.Seat.getWhere({ row: { _eq: block % 2 } });
+  const front = await context.Seat.getWhere({ row: { _lt: 1 } });
+  const names = (seats: { id: string }[]) => seats.map(({ id }) => id).sort().join();
+  context.log.info(block + ": " + names(seats) + " / " + names(front));
+  if (seats.length > 3) context.Seat.deleteUnsafe(seat);
+  else context.Seat.set({ id: seat, row: (block >> 1) % 2 });
+  context.Seat.deleteUnsafe("own");`,
+  )->Scenario.it(
+    "find the rows that match as the events before left them, over a restart",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4, 5, 6, 7])
+      await indexer.getBatchWritePromise()
+      await indexer.stop()
+      let indexer = await indexer.restart()
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=101, ~blocks=[108, 109, 110, 111])
+      await indexer.getBatchWritePromise()
+      t.expect(indexer->handlerMessages).toEqual([
+        "2: own / own",
+        "3: own,seat2 / ",
+        "4: own / own",
+        "5: own,seat2,seat3 / seat4",
+        "6: own,seat0,seat4 / own,seat0,seat4",
+        "7: own,seat1,seat2,seat3 / seat0,seat4",
+        "108: own,seat0,seat4 / own,seat0,seat4",
+        "109: own,seat1 / seat0,seat3,seat4",
+        "110: own,seat0,seat3,seat4 / own,seat0,seat3,seat4",
+        "111: own,seat1 / seat3,seat4",
+      ])
     },
   )
 

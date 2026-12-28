@@ -36,8 +36,6 @@ type named = {namedCells: array<cell>, mutable keptFrom: int}
 // left.
 type stretch = {mutable from: float, mutable changed: array<cell>}
 
-type left = {leftIn: int, leftCell: cell}
-
 type abort = {promise: promise<unknown>, reject: exn => unit}
 
 type t = {
@@ -73,7 +71,7 @@ type t = {
   // Runs read by filters, so what they leave is noted until Rust knows: with the hand-over that
   // tells of it.
   mutable usesFilters: bool,
-  mutable leftSince: array<left>,
+  mutable leftSince: array<KnownFilters.left>,
   // --- To hand over. ---
   mutable log: Uint32Array.t,
   mutable logLength: int,
@@ -84,6 +82,9 @@ type t = {
   mutable named: named,
   written: Map.t<Internal.entityConfig, writtenRows>,
   mutable addedTables: array<Runtime.rowTable>,
+  // By the operation that names them in metrics.
+  filterKinds: Map.t<string, int>,
+  mutable addedKinds: array<Runtime.filterKind>,
   // What Rust is yet to number, by hand-over.
   mutable unnumbered: array<named>,
   // --- The run that goes on now, until no microtask is left that could be its. ---
@@ -141,6 +142,27 @@ let filterOf = (loop: t, table: table, parsed: EntityFilter.t) => {
   | Some(cell) => cell
   | None =>
     loop.usesFilters = true
+    let conditions = LoadFilter.make(
+      ~filter=parsed->EntityFilter.scoped(~table=entityConfig.table, ~scope),
+      ~table=entityConfig.table,
+      ~column=field => field.pgDbFieldName,
+    )
+    let operation =
+      parsed->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++
+        scope->InMemoryStore.scopeSuffix
+    let kind = switch loop.filterKinds->Map.get(operation) {
+    | Some(kind) => kind
+    | None =>
+      let kind = loop.filterKinds->Map.size
+      loop.filterKinds->Map.set(operation, kind)
+      loop.addedKinds
+      ->Array.push({
+        operation,
+        conditions: conditions->Array.map(condition => {...condition, values: []}),
+      })
+      ->ignore
+      kind
+    }
     let cell = {
       table,
       key,
@@ -154,11 +176,8 @@ let filterOf = (loop: t, table: table, parsed: EntityFilter.t) => {
       filter: {
         parsed,
         matches: parsed->EntityFilter.makeMatcher(~table=entityConfig.table),
-        conditions: LoadFilter.make(
-          ~filter=parsed->EntityFilter.scoped(~table=entityConfig.table, ~scope),
-          ~table=entityConfig.table,
-          ~column=field => field.pgDbFieldName,
-        ),
+        conditions,
+        kind,
         matching: Set.make(),
         isKnown: false,
         toldTo: 0.,
@@ -194,10 +213,31 @@ let forgetFilters = (table: table) =>
     )
   }
 
+// Notes a row put at hand that a filter may match Rust tells of without knowing the row.
+let noteLeft = (loop: t, cell: cell) =>
+  if loop.usesFilters {
+    let left = switch loop.leftSince->Array.last {
+    | Some({leftIn} as left) if leftIn === loop.handOvers => left
+    | _ =>
+      let left: KnownFilters.left = {
+        leftIn: loop.handOvers,
+        cells: [],
+        indexes: [],
+        isAnyLost: false,
+      }
+      loop.leftSince->Array.push(left)->ignore
+      left
+    }
+    left.cells->Array.push(cell)->ignore
+  }
+
+let noteLost = (loop: t) => loop.leftSince->Array.forEach(left => left.isAnyLost = true)
+
 // Which filters match the right row nobody here can tell.
-let letGoOf = (cell: cell) => {
+let letGoOf = (loop: t, cell: cell) => {
   cell.isAtHand = false
   cell.table->forgetFilters
+  loop->noteLost
 }
 
 // Keeps which rows match from now on, told as of some event, where every row at hand that may
@@ -230,6 +270,7 @@ let forgetRows = (loop: t) => {
   loop.unnumbered->Array.forEach(release)
   release(loop.named)
   loop.cellsByNumber = Map.make()
+  loop->noteLost
   loop.tables->Array.forEach(table => {
     table.cells = Map.make()
     table->forgetFilters

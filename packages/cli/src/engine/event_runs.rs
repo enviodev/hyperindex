@@ -12,7 +12,7 @@
 //! those left, need no such comparison. Whoever runs them says from which to which it did, and
 //! what the last of them left.
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 /// A row by its table and id, or a filter of a table's rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -284,9 +284,9 @@ struct Cell {
 #[derive(Debug, Default)]
 struct Filter {
     /// As the last stored event left them. None as long as nobody read it from storage.
-    stored: Option<HashSet<CellId>>,
+    stored: Option<BTreeSet<CellId>>,
     /// The events not stored yet that leave a row so that it matches.
-    left_by: HashMap<CellId, ByEvent<()>>,
+    left_by: BTreeMap<CellId, ByEvent<()>>,
 }
 
 #[derive(Debug, Default)]
@@ -343,7 +343,7 @@ impl EventRuns {
     }
 
     /// Nobody asks for these filters any more.
-    pub(crate) fn remove_filters(&mut self, filters: &HashSet<CellId>) {
+    pub(crate) fn remove_filters(&mut self, filters: &BTreeSet<CellId>) {
         for &id in filters {
             let Some(filter) = self.cell(id).filter.take() else {
                 continue;
@@ -458,7 +458,7 @@ impl EventRuns {
         matched: &[(u64, (CellId, CellId))],
     ) {
         self.started(until);
-        let mut before: HashMap<u64, RunRecord> = HashMap::new();
+        let mut before: BTreeMap<u64, RunRecord> = BTreeMap::new();
         for position in from..=until {
             let last_run = std::mem::take(&mut self.event(position).last_run);
             if last_run != RunRecord::default() {
@@ -791,7 +791,7 @@ impl EventRuns {
 
     /// Storage told which rows match the filter, but for those events stored since left.
     pub(crate) fn filter_arrived(&mut self, id: CellId, members: impl Iterator<Item = CellId>) {
-        let members: HashSet<CellId> = members.collect();
+        let members: BTreeSet<CellId> = members.collect();
         for &row in &members {
             self.joins(id, row);
         }
@@ -1400,7 +1400,7 @@ mod tests {
         /// The event after which each row at hand was written.
         written_at: HashMap<usize, u64>,
         /// The rows at hand each filter it knows matches.
-        known: HashMap<usize, BTreeSet<usize>>,
+        known: BTreeMap<usize, BTreeSet<usize>>,
         /// The rows its runs left, each with the turn that told of it.
         left_in: Vec<(usize, usize)>,
         turn: usize,
@@ -1704,10 +1704,7 @@ mod tests {
                 for did in &mut handed.did {
                     if let Did::Finish(_, record) = did {
                         let read = record.reads.iter().map(|&(cell, _)| cell);
-                        let named: Vec<CellId> =
-                            read.chain(record.misses.iter().copied()).collect();
-                        named
-                            .into_iter()
+                        read.chain(record.misses.iter().copied())
                             .for_each(|cell| name_filter(&mut runs, cell));
                     }
                 }
@@ -1756,7 +1753,11 @@ mod tests {
             for (_, cell) in arrived {
                 let CellId(id) = cell;
                 if let Some(left_over) = (id as usize).checked_sub(CELLS) {
-                    let row = |cell: usize| runs.cells[cell].stored.map_or(initial(cell), value_of);
+                    let row = |cell: usize| {
+                        runs.cells[cell]
+                            .stored
+                            .map_or_else(|| initial(cell), value_of)
+                    };
                     let matching: Vec<(CellId, Version)> = (0..CELLS)
                         .filter(|&cell| filter_of(row(cell)) == left_over)
                         .map(|cell| (id_of(cell), version(row(cell))))

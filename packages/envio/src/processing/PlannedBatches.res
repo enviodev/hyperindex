@@ -49,7 +49,7 @@ let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.settled, ~handOvers) 
     wrongRows->TypedArray.forEach(number =>
       switch loop.cellsByNumber->Map.get(number) {
       | Some({isAtHand: true, leftAt} as cell) if leftAt < position =>
-        cell->letGoOf
+        loop->letGoOf(cell)
         loop->pushCell(LetsGoOf, cell)
         loop->isIrregular
       | _ => ()

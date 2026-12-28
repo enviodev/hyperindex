@@ -16,7 +16,7 @@ type registrations = {
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
-  // It names nothing but rows by their id.
+  // It asks for nothing but rows.
   usesOnlyRows: bool,
 }
 

@@ -92,9 +92,7 @@ let writtenOf = (loop: t, entityConfig: Internal.entityConfig) =>
 
 let pushWritten = (loop: t, cell: cell, row) => {
   loop->pushCell(Writes, cell)
-  if loop.usesFilters {
-    loop.leftSince->Array.push({leftIn: loop.handOvers, leftCell: cell})->ignore
-  }
+  loop->noteLeft(cell)
   let {writtenCells, left} = loop->writtenOf(cell.table.entityConfig)
   writtenCells->Array.push(cell)->ignore
   left->Array.push(row)->ignore
@@ -221,23 +219,20 @@ let forgetRuns = (loop: t) => {
   loop->forgetRows
 }
 
-let filtersToName = (cells: array<cell>) => {
-  let filters: array<Runtime.filterToName> = []
-  cells->Array.forEachWithIndex(({filter, table: {entityConfig, scope}}, place) =>
+// Of those that are filters, their places and kinds, and the values of their conditions.
+let filtersNamed = (cells: array<cell>) => {
+  let filters = []
+  let values = []
+  cells->Array.forEachWithIndex(({filter}, place) =>
     switch filter->Null.toOption {
-    | Some({parsed, conditions}) =>
-      filters
-      ->Array.push({
-        place,
-        conditions,
-        operation: parsed->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++
-          scope->InMemoryStore.scopeSuffix,
-      })
-      ->ignore
+    | Some({kind, conditions}) =>
+      filters->Array.push(place)->ignore
+      filters->Array.push(kind)->ignore
+      values->Array.push(conditions->Array.map(({values}) => values))->ignore
     | None => ()
     }
   )
-  filters
+  (filters, values)
 }
 
 let rec handOver = (
@@ -264,6 +259,7 @@ let rec handOver = (
       loop->handOver(~startsOverAt, ~isRolledBack, ~addedEvents, ~batchEnd?)
     | written =>
       let {named, addedTables} = loop
+      let (namedFilters, filterValues) = named.namedCells->filtersNamed
       loop.runtime.params.hostState
       ->HostState.runtime
       ->Runtime.handOver({
@@ -277,7 +273,11 @@ let rec handOver = (
           named.namedCells->Array.map(({table: {tableNumber}}) => tableNumber),
         ),
         namedIds: named.namedCells->Array.map(idText)->Array.join("\x00"),
-        namedFilters: named.namedCells->filtersToName,
+        namedFilters: Uint32Array.fromArray(namedFilters),
+        filterValues: namedFilters->Utils.Array.isEmpty
+          ? ""
+          : filterValues->JSON.stringifyAny->Option.getUnsafe,
+        addedKinds: loop.addedKinds,
         firstPosition: loop.logFrom,
         log: loop.log->TypedArray.subarray(~start=0, ~end=loop.logLength),
         written,
@@ -286,6 +286,7 @@ let rec handOver = (
       loop.handOvers = loop.handOvers + 1
       loop.named = {namedCells: [], keptFrom: 0}
       loop.addedTables = []
+      loop.addedKinds = []
       loop->clearLog
       loop.written->Map.forEach(written => {
         written.writtenCells = []

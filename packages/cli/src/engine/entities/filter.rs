@@ -324,9 +324,19 @@ impl Filter {
         match check {
             Check::In {
                 field,
-                keys: Some(keys),
-                ..
-            } => Some((*field, keys.iter().cloned().collect())),
+                keys: Some(_),
+                values: named,
+            } => Some((
+                *field,
+                named
+                    .iter()
+                    .filter_map(|value| {
+                        shape.fields[*field]
+                            .equal_key(value)
+                            .map(KeyRef::into_static)
+                    })
+                    .collect(),
+            )),
             Check::Compare {
                 field,
                 operator: Operator::Eq,

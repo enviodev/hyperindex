@@ -5,7 +5,7 @@
 //! So what it hands over is a log: played back, it tells which version every read saw. Of
 //! events it ran in order, on rows it was told are right, the log has only what they left.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 
@@ -628,7 +628,7 @@ impl RunPlanner {
     /// JavaScript gets to know the number of each.
     fn cells_named(&mut self, named: Vec<(u32, Named)>) -> Result<Vec<CellId>> {
         let mut cells = Vec::with_capacity(named.len());
-        let mut new_filters: HashSet<CellId> = HashSet::new();
+        let mut new_filters: BTreeSet<CellId> = BTreeSet::new();
         for (table, named) in named {
             cells.push(match named {
                 Named::Row(key, id) => self.cell_named(table, key, id, false)?,
@@ -659,7 +659,7 @@ impl RunPlanner {
     }
 
     /// These filters were asked for only now, after events ran.
-    fn match_events_with(&mut self, new_filters: &HashSet<CellId>) -> Result<()> {
+    fn match_events_with(&mut self, new_filters: &BTreeSet<CellId>) -> Result<()> {
         if new_filters.is_empty() {
             return Ok(());
         }
@@ -678,7 +678,7 @@ impl RunPlanner {
 
     /// The event asked for these. A filter that rests is compared with rows again.
     fn asked_for(&mut self, position: u64, cells: impl Iterator<Item = CellId>) -> Result<()> {
-        let mut woken: HashSet<CellId> = HashSet::new();
+        let mut woken: BTreeSet<CellId> = BTreeSet::new();
         for cell in cells {
             let CellId(number) = cell;
             if self.cells[number as usize].is_filter {
@@ -694,7 +694,7 @@ impl RunPlanner {
     }
 
     fn rest_filters(&mut self) -> Result<()> {
-        let unread: HashSet<CellId> = self
+        let unread: BTreeSet<CellId> = self
             .filters
             .costly()
             .filter(|&cell| {
@@ -959,8 +959,7 @@ impl RunPlanner {
             }
             if !self.filters.is_empty() {
                 let reads = record.reads.iter().map(|&(cell, _)| cell);
-                let asked: Vec<CellId> = reads.chain(record.misses.iter().copied()).collect();
-                self.asked_for(position, asked.into_iter())?;
+                self.asked_for(position, reads.chain(record.misses.iter().copied()))?;
             }
             let cells = self.runs.finish_run(position, record);
             wanted.extend(cells.into_iter().map(|cell| (cell, position)));
@@ -1052,7 +1051,7 @@ impl RunPlanner {
         self.filters.under_way().for_each(&mut use_cell);
         self.filters.changed_rows().for_each(&mut use_cell);
         // Rows are kept as long as a filter that matches them.
-        let mut unused: HashSet<CellId> = HashSet::new();
+        let mut unused: BTreeSet<CellId> = BTreeSet::new();
         for (cell, named) in (0..).map(CellId).zip(&self.cells) {
             let CellId(number) = cell;
             let is_used = is_used[number as usize] || named.known_since >= Some(self.forgets_done);
@@ -1240,7 +1239,7 @@ impl RunPlanner {
             filters,
         } = landed;
         let (table, _) = self.tables[table_number as usize];
-        let mut matching: HashMap<CellId, Vec<CellId>> =
+        let mut matching: BTreeMap<CellId, Vec<CellId>> =
             filters.into_iter().map(|cell| (cell, Vec::new())).collect();
         let mut add = |filters: Vec<CellId>, row: CellId| {
             for filter in filters {

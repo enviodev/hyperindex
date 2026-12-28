@@ -384,8 +384,8 @@ type rowTable = {entity: int, chainId?: ChainId.t, conditions: array<LoadConditi
 type addedEvents = {chainId: ChainId.t, blockNumbers: Uint32Array.t}
 type writtenRows = {entity: int, handle: int}
 
-// `FilterToName` in Rust.
-type filterToName = {place: int, conditions: array<LoadCondition.t>, operation: string}
+// `FilterKind` in Rust.
+type filterKind = {conditions: array<LoadCondition.t>, operation: string}
 
 // All that runs did since the last time: see `HandedOver`.
 type handedOver = {
@@ -397,7 +397,9 @@ type handedOver = {
   addedTables: array<rowTable>,
   namedTables: Uint32Array.t,
   namedIds: string,
-  namedFilters: array<filterToName>,
+  namedFilters: Uint32Array.t,
+  filterValues: string,
+  addedKinds: array<filterKind>,
   firstPosition: float,
   log: Uint32Array.t,
   written: array<writtenRows>,

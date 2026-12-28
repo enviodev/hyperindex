@@ -224,11 +224,11 @@ pub struct WrittenRows {
     pub handle: u32,
 }
 
-/// A filter among what a hand-over names.
+/// Filters of a table that differ in the values alone.
 #[napi(object, object_to_js = false)]
-pub struct FilterToName {
-    /// Its place there. Its id is a text no other filter of the table has.
-    pub place: u32,
+#[derive(Clone)]
+pub struct FilterKind {
+    /// Without their values.
     pub conditions: Vec<Condition>,
     /// What metrics call reads by filters of its kind.
     pub operation: String,
@@ -272,8 +272,13 @@ pub struct HandedOver {
     pub named_tables: Uint32Array,
     /// Between NULs, which no id storage takes has: one string crosses faster than many.
     pub named_ids: String,
-    /// Those of them that are filters.
-    pub named_filters: Vec<FilterToName>,
+    /// Of the filters among them, two numbers each: its place, and its kind. Its id is a text no
+    /// other filter of the table has.
+    pub named_filters: Uint32Array,
+    /// JSON: for each of those, the values of its conditions.
+    pub filter_values: String,
+    /// Numbered on from those before.
+    pub added_kinds: Vec<FilterKind>,
     /// What positions in `log` count from.
     pub first_position: i64,
     /// What the runs did, in order: pairs of a `LogEntry` and what it is of.
@@ -324,6 +329,10 @@ pub struct RowsToRead {
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a few a turn, each moved once, and napi takes no box"
+)]
 pub enum HostRequest {
     /// Run the batch's handlers and stage what they changed. Answered
     /// `BatchDone`.

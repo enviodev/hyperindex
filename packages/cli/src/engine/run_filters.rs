@@ -1,7 +1,7 @@
 //! The filters runs of handlers read by: which of them a row matches, and what storage is to
 //! be asked for them.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -14,6 +14,11 @@ use super::entity_rows::StagedChanges;
 use super::event_runs::CellId;
 use super::run_planner::{FoundRow, WrittenRow};
 use crate::entity_filter::{Condition, Operator};
+
+const MOST_READS: usize = 3;
+/// Fewer wait for the reads under way to be over.
+const FEWEST_FILTERS_PER_READ: usize = 500;
+const MOST_FILTERS_PER_READ: usize = 2_000;
 
 /// A filter of a table's rows, as JavaScript names it.
 pub(crate) struct NamedFilter {
@@ -56,14 +61,14 @@ struct FilterRead {
     filters: Vec<CellId>,
     /// The rows events stored since it started left, or may have left shortly before: what
     /// storage answers may be older.
-    changed: HashMap<CellId, WrittenRow>,
+    changed: BTreeMap<CellId, WrittenRow>,
 }
 
 /// What storage told.
 pub(crate) struct FiltersLanded {
     pub(crate) table_number: u32,
     pub(crate) rows: Vec<(Key, Row)>,
-    pub(crate) changed: HashMap<CellId, WrittenRow>,
+    pub(crate) changed: BTreeMap<CellId, WrittenRow>,
     pub(crate) filters: Vec<CellId>,
 }
 
@@ -71,9 +76,11 @@ pub(crate) struct FiltersLanded {
 pub(crate) struct RunFilters {
     shapes: HashMap<u32, Arc<Shape>>,
     known: HashMap<CellId, KnownFilter>,
-    by_table: HashMap<Table, Index>,
+    by_table: BTreeMap<Table, Index>,
     /// To be read, in the order asked.
     wanted: Vec<CellId>,
+    /// Those, and the ones being read.
+    under_way: BTreeSet<CellId>,
     reads: BTreeMap<u32, FilterRead>,
     next_read: u32,
 }
@@ -203,7 +210,10 @@ impl RunFilters {
     pub(crate) fn remove(&mut self, cell: CellId) -> Result<()> {
         self.rest(cell)?;
         self.known.remove(&cell);
-        self.wanted.retain(|&other| other != cell);
+        if self.under_way.contains(&cell) {
+            self.wanted.retain(|&other| other != cell);
+            self.under_way.remove(&cell);
+        }
         Ok(())
     }
 
@@ -212,6 +222,7 @@ impl RunFilters {
         self.known.clear();
         self.by_table.clear();
         self.wanted.clear();
+        self.under_way.clear();
         self.reads.clear();
     }
 
@@ -252,10 +263,10 @@ impl RunFilters {
     /// the event and the row.
     pub(crate) fn matching_before<'a>(
         &self,
-        filters: &HashSet<CellId>,
+        filters: &BTreeSet<CellId>,
         left: impl Iterator<Item = (u64, Table, &'a (CellId, WrittenRow))>,
     ) -> Result<Vec<(u64, CellId, CellId)>> {
-        let mut by_table: HashMap<Table, Index> = HashMap::new();
+        let mut by_table: BTreeMap<Table, Index> = BTreeMap::new();
         for cell in filters {
             if let Some(known) = self.known.get(cell) {
                 let shape = self.shape(known.table)?;
@@ -276,11 +287,11 @@ impl RunFilters {
     // --- What to ask storage. ---
 
     pub(crate) fn is_read(&self, cell: CellId) -> bool {
-        self.wanted.contains(&cell) || self.reads.values().any(|read| read.filters.contains(&cell))
+        self.under_way.contains(&cell)
     }
 
     pub(crate) fn want(&mut self, cell: CellId) {
-        if !self.is_read(cell) {
+        if self.under_way.insert(cell) {
             self.wanted.push(cell);
         }
     }
@@ -292,18 +303,27 @@ impl RunFilters {
         }
     }
 
-    /// The reads to start now. One for runs ahead at a time: many small ones would take the
+    /// The reads to start now, a few at a time for runs ahead: many small ones would take the
     /// connections the event at the front needs, for which `is_at_front` tells what it waits
     /// for. `changed` has the rows of the running batch.
     pub(crate) fn start_reads(
         &mut self,
         is_at_front: impl Fn(CellId) -> bool,
-        changed: impl Fn(Table) -> HashMap<CellId, WrittenRow>,
+        changed: impl Fn(Table) -> BTreeMap<CellId, WrittenRow>,
     ) -> Vec<FiltersWanted> {
-        let mut to_read = std::mem::take(&mut self.wanted);
-        if !self.reads.is_empty() {
-            (to_read, self.wanted) = to_read.into_iter().partition(|&cell| is_at_front(cell));
+        let is_turn = match self.reads.len() {
+            0 => true,
+            under_way => under_way < MOST_READS && self.wanted.len() >= FEWEST_FILTERS_PER_READ,
+        };
+        let wanted = std::mem::take(&mut self.wanted);
+        let (mut to_read, mut later): (Vec<CellId>, Vec<CellId>) =
+            wanted.into_iter().partition(|&cell| is_at_front(cell));
+        if is_turn {
+            let rest = later.split_off(later.len().min(MOST_FILTERS_PER_READ));
+            to_read.append(&mut later);
+            later = rest;
         }
+        self.wanted = later;
         let mut by_kind: BTreeMap<(Table, String), Vec<CellId>> = BTreeMap::new();
         for cell in to_read {
             if let Some(KnownFilter { table, named, .. }) = self.known.get(&cell) {
@@ -318,7 +338,7 @@ impl RunFilters {
                 self.next_read = read.wrapping_add(1);
                 let known = filters.iter().map(|cell| &self.known[cell]);
                 let table_number = self.known[&filters[0]].table_number;
-                let conditions = merged(known.map(|known| known.named.conditions.clone()));
+                let conditions = merged(known.map(|known| known.named.conditions.as_slice()));
                 let under_way = FilterRead {
                     table_number,
                     table,
@@ -344,6 +364,9 @@ impl RunFilters {
             changed,
             ..
         } = self.reads.remove(&read)?;
+        for cell in &filters {
+            self.under_way.remove(cell);
+        }
         Some(FiltersLanded {
             table_number,
             rows,
@@ -354,13 +377,16 @@ impl RunFilters {
 
     pub(crate) fn refused(&mut self, read: u32) -> Vec<CellId> {
         let read = self.reads.remove(&read);
-        read.map_or_else(Vec::new, |read| read.filters)
+        let filters = read.map_or_else(Vec::new, |read| read.filters);
+        for cell in &filters {
+            self.under_way.remove(cell);
+        }
+        filters
     }
 
     /// Those storage is asked for.
     pub(crate) fn under_way(&self) -> impl Iterator<Item = CellId> {
-        let read = self.reads.values().flat_map(|read| &read.filters);
-        read.chain(&self.wanted).copied()
+        self.under_way.iter().copied()
     }
 
     /// The rows kept for what storage answers.
@@ -371,25 +397,29 @@ impl RunFilters {
 }
 
 /// Filters of one kind as few queries: those that only name the values of one field are one.
-fn merged(filters: impl Iterator<Item = Vec<Condition>>) -> Vec<Vec<Condition>> {
+fn merged<'a>(filters: impl Iterator<Item = &'a [Condition]>) -> Vec<Vec<Condition>> {
     let mut queries: Vec<Vec<Condition>> = Vec::new();
     for conditions in filters {
-        let mut own = conditions.iter().filter(|condition| !condition.is_chain_id);
-        let names_values = matches!(
-            (own.next(), own.next()),
-            (Some(condition), None) if matches!(condition.operator, Operator::Eq | Operator::In)
-        );
-        match queries.last_mut() {
-            Some(query) if names_values => {
-                let values = conditions.into_iter().filter(|other| !other.is_chain_id);
-                for condition in query.iter_mut().filter(|other| !other.is_chain_id) {
-                    condition.operator = Operator::In;
-                    condition
-                        .values
-                        .extend(values.clone().flat_map(|own| own.values));
-                }
+        let own = |condition: &&Condition| !condition.is_chain_id;
+        let mut of_fields = conditions.iter().filter(own);
+        let named = match (of_fields.next(), of_fields.next()) {
+            (Some(condition), None)
+                if matches!(condition.operator, Operator::Eq | Operator::In) =>
+            {
+                Some(&condition.values)
             }
-            _ => queries.push(conditions),
+            _ => None,
+        };
+        let query = queries.last_mut().into_iter().flatten();
+        match (
+            named,
+            query.into_iter().find(|condition| !condition.is_chain_id),
+        ) {
+            (Some(values), Some(condition)) => {
+                condition.operator = Operator::In;
+                condition.values.extend_from_slice(values);
+            }
+            _ => queries.push(conditions.to_vec()),
         }
     }
     queries
