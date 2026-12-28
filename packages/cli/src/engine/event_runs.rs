@@ -161,6 +161,30 @@ impl Probing {
     }
 }
 
+/// How many events run again at once that read rows changed since. They run one after another,
+/// each on what the one before it left. But an event may read other rows this time: then one that
+/// is left out may have to run again too, and all those after it with it.
+#[derive(Debug)]
+struct Reruns {
+    from: u64,
+    /// No event past so many from there on.
+    reach: u64,
+    /// The last of them.
+    last: u64,
+}
+
+const FEWEST_RERUNS: u64 = 16;
+
+impl Default for Reruns {
+    fn default() -> Reruns {
+        Reruns {
+            from: 0,
+            reach: u64::MAX,
+            last: 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum EventState {
     /// It never ran, as far as told: JavaScript starts such events by itself.
@@ -373,6 +397,7 @@ pub(crate) struct EventRuns {
     last_probe: u64,
     /// Those left out to run after one, some of which did.
     left_out: BTreeSet<u64>,
+    reruns: Reruns,
 }
 
 impl EventRuns {
@@ -728,8 +753,9 @@ impl EventRuns {
         let mut started: Vec<RunToStart<R>> = Vec::new();
         let mut likely_over: HashSet<u64> = HashSet::new();
         let mut asked: Vec<CellId> = Vec::new();
+        let mut may_rerun = true;
         while started.len() < most {
-            let stale = self.stale.first().copied();
+            let stale = self.stale.first().copied().filter(|_| may_rerun);
             let next = self
                 .ready
                 .first()
@@ -753,6 +779,10 @@ impl EventRuns {
                     }
                     RunEnd::Failed | RunEnd::ReadTooMuch => {}
                 }
+            }
+            if stale == Some(position) && !self.may_rerun(position) {
+                may_rerun = false;
+                continue;
             }
             let follows = self.unfinished_rewriter(position);
             let is_ready_to_follow =
@@ -864,6 +894,25 @@ impl EventRuns {
             runs: started,
             wanted,
         }
+    }
+
+    /// Whether the event, which read a row that changed since, is to run again now. Every one
+    /// before it did, as far as they have to.
+    fn may_rerun(&mut self, position: u64) -> bool {
+        let Reruns { from, reach, last } = self.reruns;
+        if position <= last {
+            // So many turned out right.
+            self.reruns.reach = (2 * position.saturating_sub(from)).max(FEWEST_RERUNS);
+            self.reruns.from = position;
+        } else if position - from >= reach {
+            if last >= self.front && matches!(self.event(last).state, EventState::Running { .. }) {
+                return false;
+            }
+            self.reruns.reach = reach.saturating_mul(2);
+            self.reruns.from = position;
+        }
+        self.reruns.last = position;
+        true
     }
 
     /// Takes what the run of the event did. Returns the cells to bring from storage for it.
@@ -2276,5 +2325,38 @@ mod tests {
             Step::Write(2, 1),
         ];
         assert_eq!((count(counter), count(chain)), ((1_400, 600), (2_200, 600)));
+    }
+
+    /// Which row an event reads next depends on a value every event changes, so what it read last
+    /// tells little about what it reads once those before it ran again. One event in twenty waits.
+    #[test]
+    fn runs_an_event_a_few_times_where_it_seldom_reads_the_same_rows_again() {
+        let events = 2_000;
+        let handlers: Vec<Vec<Step>> = (0..events)
+            .map(|event| {
+                let row = event % CELLS;
+                let mut steps = vec![Step::Read(row), Step::ReadNamed(1), Step::Write(row, 1)];
+                if event % 20 == 0 {
+                    steps.insert(0, Step::Call(event / 20));
+                }
+                steps
+            })
+            .collect();
+        let pace = Pace {
+            ahead: 1_000,
+            a_turn: 2_000,
+            late: 1,
+            forgets: 1_000_000,
+            a_batch: 100,
+            behind: 1,
+            finds: 1,
+            events_per_probe: 1,
+        };
+        let Handled { rows, runs, .. } = handle(&handlers, &pace);
+        assert_eq!(
+            (rows, runs.min(4 * events)),
+            (handle_in_order(&handlers), runs),
+            "at most four runs an event"
+        );
     }
 }
