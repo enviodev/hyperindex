@@ -4,6 +4,7 @@
 //! (`entity_filter`), and are read once, by the field's type, when the filter
 //! is compiled.
 
+use std::borrow::Borrow;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::HashSet;
@@ -67,6 +68,25 @@ enum Check {
 #[derive(Debug)]
 pub(crate) struct Filter {
     checks: Vec<Check>,
+}
+
+/// The numbers between two, each of them included or not.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NumberRange {
+    pub(crate) field: usize,
+    from: (f64, bool),
+    until: (f64, bool),
+}
+
+impl NumberRange {
+    pub(crate) fn matches(&self, value: &Value) -> bool {
+        let (Value::Number(number) | Value::Timestamp(number)) = value else {
+            return false;
+        };
+        let NumberRange { from, until, .. } = self;
+        (*number > from.0 || from.1 && *number == from.0)
+            && (*number < until.0 || until.1 && *number == until.0)
+    }
 }
 
 impl Compare {
@@ -331,6 +351,52 @@ impl Filter {
         }
     }
 
+    /// What a number has to be within, where that is all it takes to match.
+    pub(crate) fn number_range(&self, shape: &Shape) -> Option<NumberRange> {
+        let mut range = NumberRange {
+            field: self.checks.first()?.field(),
+            from: (f64::NEG_INFINITY, true),
+            until: (f64::INFINITY, true),
+        };
+        let FieldShape {
+            compare, is_list, ..
+        } = &shape.fields[range.field];
+        if *is_list || !matches!(compare, Compare::Float | Compare::Timestamp) {
+            return None;
+        }
+        for check in &self.checks {
+            let Check::Compare {
+                field,
+                operator,
+                value: Value::Number(bound) | Value::Timestamp(bound),
+            } = check
+            else {
+                return None;
+            };
+            if *field != range.field {
+                return None;
+            }
+            if bound.is_nan() {
+                return None;
+            }
+            let is_included = matches!(operator, Operator::Gte | Operator::Lte);
+            let (end, tighter) = match operator {
+                Operator::Gt | Operator::Gte => (&mut range.from, Ordering::Greater),
+                Operator::Lt | Operator::Lte => (&mut range.until, Ordering::Less),
+                Operator::Eq | Operator::In => return None,
+            };
+            // Not -0, which is 0 as well.
+            let bound = *bound + 0.0;
+            let order = bound.total_cmp(&end.0);
+            if order == tighter {
+                *end = (bound, is_included);
+            } else if order == Ordering::Equal {
+                end.1 &= is_included;
+            }
+        }
+        Some(range)
+    }
+
     pub(crate) fn matches(&self, shape: &Shape, row: &Row) -> bool {
         self.checks
             .iter()
@@ -339,13 +405,13 @@ impl Filter {
 
     /// Whether the row whose fields `value` reads matches, reading no field
     /// past the first that doesn't.
-    pub(crate) fn matches_values(
+    pub(crate) fn matches_values<V: Borrow<Value>>(
         &self,
         shape: &Shape,
-        value: impl Fn(usize) -> Result<Value>,
+        value: impl Fn(usize) -> Result<V>,
     ) -> Result<bool> {
         for check in &self.checks {
-            if !check.matches(shape, &value(check.field())?) {
+            if !check.matches(shape, value(check.field())?.borrow()) {
                 return Ok(false);
             }
         }
@@ -709,6 +775,44 @@ mod tests {
     }
 
     proptest! {
+        /// A range says of a value what the conditions it is made of do.
+        #[test]
+        fn a_number_range_matches_what_every_condition_does(
+            conditions in prop::collection::vec(
+                (
+                    prop::sample::select(vec![Operator::Gt, Operator::Gte, Operator::Lt, Operator::Lte]),
+                    prop::sample::select(values_of_every_kind()),
+                ),
+                1..4,
+            ),
+        ) {
+            for compare in [Compare::Float, Compare::Timestamp] {
+                let field = FieldShape { column: "field".into(), compare, is_list: false };
+                let shape = Shape { fields: vec![field], id: 0 };
+                let checks = conditions.iter().map(|(operator, value)| Check::Compare {
+                    field: 0,
+                    operator: *operator,
+                    value: value.clone(),
+                });
+                let filter = Filter { checks: checks.collect() };
+                let is_timestamp = shape.fields[0].compare == Compare::Timestamp;
+                let is_of_field = |value: &Value| match value {
+                    Value::Timestamp(_) => is_timestamp,
+                    Value::Number(_) => !is_timestamp,
+                    Value::Null | Value::Bool(_) | Value::Text(_) | Value::Bytes(_) | Value::List(_) => true,
+                };
+                // A filter and a row have only values of their field's kind.
+                let Some(range) = filter.number_range(&shape) else { continue };
+                if !conditions.iter().all(|(_, value)| is_of_field(value)) {
+                    continue;
+                }
+                for value in values_of_every_kind().into_iter().filter(is_of_field) {
+                    let expected = filter.matches_values(&shape, |_| Ok(&value)).unwrap();
+                    prop_assert_eq!(range.matches(&value), expected, "{:?} in {:?}", value, range);
+                }
+            }
+        }
+
         /// Looking a value up among those of an `_in` says what comparing it with each
         /// of them does.
         #[test]

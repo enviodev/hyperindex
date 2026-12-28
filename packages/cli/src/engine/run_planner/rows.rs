@@ -28,6 +28,12 @@ impl RunPlanner {
             || self.runs.is_wanted_by(cell, self.runs.front())
     }
 
+    /// Compares the filters that woke since the last time with what events left.
+    pub(super) fn match_events_with_woken(&mut self) -> Result<()> {
+        let woken = std::mem::take(&mut self.woken_filters);
+        self.match_events_with(&woken)
+    }
+
     /// These filters were asked for only now, after events ran.
     pub(super) fn match_events_with(&mut self, new_filters: &BTreeSet<CellId>) -> Result<()> {
         if new_filters.is_empty() {
@@ -46,13 +52,13 @@ impl RunPlanner {
         Ok(())
     }
 
-    /// The event asked for these. A filter that rests is compared with rows again.
+    /// The event asked for these. A filter that rests is compared with rows again, and
+    /// `match_events_with_woken` is to follow.
     pub(super) fn asked_for(
         &mut self,
         position: u64,
         cells: impl Iterator<Item = CellId>,
     ) -> Result<()> {
-        let mut woken: BTreeSet<CellId> = BTreeSet::new();
         for cell in cells {
             let CellId(number) = cell;
             if self.cells[number as usize].is_filter {
@@ -60,11 +66,11 @@ impl RunPlanner {
                 if !self.runs.is_filter(cell) {
                     self.runs.make_filter(cell);
                     self.filters.wake(cell)?;
-                    woken.insert(cell);
+                    self.woken_filters.insert(cell);
                 }
             }
         }
-        self.match_events_with(&woken)
+        Ok(())
     }
 
     pub(super) fn rest_filters(&mut self) -> Result<()> {
@@ -199,6 +205,7 @@ impl RunPlanner {
             return Ok(answers);
         };
         self.asked_for(run.position, run.asked.iter().copied())?;
+        self.match_events_with_woken()?;
         for asked in std::mem::take(&mut run.asked) {
             if let Some(id) = self.call_of(asked) {
                 // JavaScript had it first.
@@ -279,6 +286,7 @@ impl RunPlanner {
                 continue;
             }
             self.asked_for(position, std::iter::once(cell))?;
+            self.match_events_with_woken()?;
             let filter = if self.runs.is_filter(cell) {
                 let Some(answer) = self.runs.answer_of(cell, position) else {
                     self.filters.want(cell);

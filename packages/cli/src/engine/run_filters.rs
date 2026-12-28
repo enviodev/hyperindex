@@ -1,13 +1,14 @@
 //! The filters runs of handlers read by: which of them a row matches, and what storage is to
 //! be asked for them.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use hashbrown::HashMap;
 
-use super::entities::filter::{Filter, Shape};
+use super::entities::filter::{Filter, NumberRange, Shape};
 use super::entities::value::{Key, KeyRef, Row, Value};
 use super::entities::{Changes, Held, Table};
 use super::entity_rows::StagedChanges;
@@ -23,7 +24,7 @@ const MOST_FILTERS_PER_READ: usize = 2_000;
 /// A filter of a table's rows, as JavaScript names it.
 pub(crate) struct NamedFilter {
     pub(crate) conditions: Vec<Condition>,
-    pub(crate) filter: Filter,
+    pub(crate) filter: Arc<Filter>,
     /// What metrics call reads by filters of its kind.
     pub(crate) operation: String,
 }
@@ -52,7 +53,15 @@ struct KnownFilter {
 struct Index {
     /// Those that name the values a field is to be equal to, by field and value.
     by_value: Vec<(usize, HashMap<KeyRef<'static>, Vec<CellId>>)>,
-    others: Vec<CellId>,
+    others: Vec<Other>,
+}
+
+/// A filter every row is compared with.
+struct Other {
+    cell: CellId,
+    filter: Arc<Filter>,
+    /// In place of it. There may be thousands, one for each event.
+    range: Option<NumberRange>,
 }
 
 struct FilterRead {
@@ -93,9 +102,13 @@ fn value_of(row: &Held<StagedChanges>, field: usize) -> Result<Value> {
 }
 
 impl Index {
-    fn add(&mut self, cell: CellId, filter: &Filter, shape: &Shape) {
+    fn add(&mut self, cell: CellId, filter: &Arc<Filter>, shape: &Shape) {
         let Some((field, values)) = filter.equal_to(shape) else {
-            self.others.push(cell);
+            self.others.push(Other {
+                cell,
+                filter: filter.clone(),
+                range: filter.number_range(shape),
+            });
             return;
         };
         let place = match self.by_value.iter().position(|&(other, _)| other == field) {
@@ -115,7 +128,7 @@ impl Index {
 
     fn remove(&mut self, cell: CellId, filter: &Filter, shape: &Shape) {
         let Some((field, values)) = filter.equal_to(shape) else {
-            self.others.retain(|&other| other != cell);
+            self.others.retain(|other| other.cell != cell);
             return;
         };
         for (_, by_value) in self
@@ -183,7 +196,7 @@ impl RunFilters {
     pub(crate) fn costly(&self) -> impl Iterator<Item = CellId> {
         let filters = self.by_table.values().flat_map(|index| &index.others);
         filters
-            .copied()
+            .map(|other| other.cell)
             .filter(|cell| self.known.get(cell).is_some_and(|known| !known.is_shared))
     }
 
@@ -250,10 +263,29 @@ impl RunFilters {
                 matching.extend(filters);
             }
         }
-        for &cell in &index.others {
-            let filter = &self.known[&cell].named.filter;
-            if filter.matches_values(&shape, |field| value_of(row, field))? {
-                matching.push(cell);
+        if index.others.is_empty() {
+            return Ok(matching);
+        }
+        let values: Vec<OnceCell<Value>> = vec![OnceCell::new(); shape.fields.len()];
+        let read = |field: usize| -> Result<&Value> {
+            if let Some(value) = values[field].get() {
+                return Ok(value);
+            }
+            let value = value_of(row, field)?;
+            Ok(values[field].get_or_init(|| value))
+        };
+        for Other {
+            cell,
+            filter,
+            range,
+        } in &index.others
+        {
+            let is_match = match range {
+                Some(range) => range.matches(read(range.field)?),
+                None => filter.matches_values(&shape, read)?,
+            };
+            if is_match {
+                matching.push(*cell);
             }
         }
         Ok(matching)

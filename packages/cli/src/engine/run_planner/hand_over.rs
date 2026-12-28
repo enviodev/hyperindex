@@ -280,6 +280,7 @@ impl RunPlanner {
         self.reads.clear();
         self.refused.clear();
         self.filters.clear();
+        self.woken_filters.clear();
         self.may_start_until = self.runs.front().saturating_sub(1);
         self.is_settled_told = false;
         // JavaScript waits for no answer from before.
@@ -632,8 +633,7 @@ impl RunPlanner {
             for &(cell, version) in &record.writes {
                 self.is_at_hand(cell, version);
             }
-            // Before the event leaves its rows: a filter that wakes is compared with those of the
-            // run before it, whose record is still there.
+            // Before the event leaves its rows, which are compared with a filter that wakes.
             if !self.filters.is_empty() {
                 let reads = record.reads.iter().map(|&(cell, _)| cell);
                 self.asked_for(position, reads.chain(record.misses.iter().copied()))?;
@@ -671,7 +671,7 @@ impl RunPlanner {
             self.keep_filtered(position, &mut filtered, &mut run.record);
             self.under_way.insert(position, run);
         }
-        Ok(())
+        self.match_events_with_woken()
     }
 
     /// Whether the run of the event gets answers to what it asks for.

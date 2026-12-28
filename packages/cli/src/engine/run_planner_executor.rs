@@ -489,7 +489,7 @@ impl Engine {
                     });
                     let filter = filter.map(|filter| NamedFilter {
                         conditions,
-                        filter,
+                        filter: Arc::new(filter),
                         operation,
                     });
                     return Ok((table, Named::Filter(id.to_owned(), filter)));

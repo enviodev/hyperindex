@@ -217,6 +217,9 @@ pub(crate) struct RunPlanner {
     next_read: u32,
     refused: BTreeMap<CellId, Refusal>,
     filters: RunFilters,
+    /// Not compared yet with what events left. Storage is yet to tell what they match, and
+    /// nothing goes by them before.
+    woken_filters: BTreeSet<CellId>,
     effects: RunEffects,
     cells_of_calls: HashMap<CallId, CellId>,
     /// JavaScript starts the events that never ran by itself, up to this one.
@@ -310,6 +313,7 @@ impl RunPlanner {
             next_read: 0,
             refused: BTreeMap::new(),
             filters: RunFilters::new(shapes),
+            woken_filters: BTreeSet::new(),
             effects: RunEffects::new(MOST_CALLS_AT_ONCE, most_cells),
             cells_of_calls: HashMap::new(),
             may_start_until: front.saturating_sub(1),
