@@ -20,6 +20,7 @@ external makeWorker: (NodeJs.Url.t, workerOptions) => worker = "Worker"
 @send external onError: (worker, @as("error") _, exn => unit) => unit = "on"
 @send external onExit: (worker, @as("exit") _, int => unit) => unit = "on"
 @send external postMessage: (worker, HandlerWorker.toWorker) => unit = "postMessage"
+@send external terminate: worker => promise<int> = "terminate"
 
 @new external makeUrl: (string, string) => NodeJs.Url.t = "URL"
 @val external importMetaUrl: string = "import.meta.url"
@@ -64,7 +65,9 @@ type t = {
 
 // Settles once the thread is ready, with how long it took to load the handlers,
 // or with why it can't be.
-let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<float, string>> => {
+let startWorker = (self: t, ~threadIndex, ~isFirst, ~loadTimeoutMs=?): promise<
+  result<float, string>,
+> => {
   setV8Flags(
     `--max-old-space-size=${(self.heapBytes /. 1024. /. 1024.)->Math.floor->Float.toString}`,
   )
@@ -78,7 +81,7 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
           ~threadIndex,
         ),
         autoLoadFiles: self.autoLoadFiles,
-        ?loadTimeoutMs,
+        isFirst,
       },
       name: `envio handlers ${(threadIndex + 1)->Int.toString}`,
       env: sharedEnvironment,
@@ -86,11 +89,33 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
     },
   )
   let hasLoggedWhy = ref(false)
+  let hasRunHandlers = ref(false)
   Promise.make((resolve, _) => {
+    // A file can wait forever for what another thread's copy of it holds, such
+    // as a lock, and the run may wait for this thread.
+    let loadTimeout = loadTimeoutMs->Option.map(loadTimeoutMs =>
+      setTimeout(
+        () => {
+          resolve(
+            Error(
+              `they were still loading after ${(loadTimeoutMs / 1000)
+                  ->Int.toString} seconds. Look for code outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
+            ),
+          )
+          worker->terminate->Promise.ignore
+        },
+        loadTimeoutMs,
+      )
+    )
+    let resolve = loaded => {
+      loadTimeout->Option.forEach(clearTimeout)
+      resolve(loaded)
+    }
     worker->onMessage(message =>
       switch message {
       | Ready({loadedInMs}) =>
         self.running->Utils.Set.add(worker)->ignore
+        hasRunHandlers := true
         resolve(Ok(loadedInMs))
       | FailedToLoad({reason}) => resolve(Error(reason))
       | Failed(_) => hasLoggedWhy := true
@@ -112,7 +137,9 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
     })
     worker->onExit(code => {
       let isRunning = self.running->Utils.Set.delete(worker)
-      if isRunning && !self.isRunOver && !(self.indexer->Indexer.hasRunOutOfMemory(~threadIndex)) {
+      let isGivenUp =
+        hasRunHandlers.contents && self.indexer->Indexer.handlerThreadExited(~threadIndex)
+      if isRunning && !self.isRunOver && !isGivenUp {
         if !hasLoggedWhy.contents {
           self.logger->Logger.warn(
             `Stopping the indexer: a handler called process.exit(${code->Int.toString}).`,
@@ -121,7 +148,11 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
         self.onThreadEnd(code)
       }
       resolve(
-        Error(`The handler files called process.exit(${code->Int.toString}) while they loaded.`),
+        Error(
+          code === 0
+            ? "The handler files wait for something that never comes, or called process.exit(0), while they loaded. Look for an `await` outside of the handlers."
+            : `The handler files called process.exit(${code->Int.toString}) while they loaded.`,
+        ),
       )
     })
   })
@@ -129,13 +160,10 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
 
 // Handlers that load on one thread only go on on the threads there are.
 let startAnother = async (self: t, ~threadIndex, ~loadTimeoutMs) =>
-  switch await self->startWorker(~threadIndex, ~loadTimeoutMs) {
+  switch await self->startWorker(~threadIndex, ~isFirst=false, ~loadTimeoutMs) {
   | Ok(_) => ()
   | Error(reason) =>
-    self.logger->Logger.warn(
-      `The handler files failed to load on another thread, so handlers run on no more threads than now: ${reason}\nMake the handler files loadable on several threads for faster indexing, and for the indexer to go on when handlers run out of memory.`,
-    )
-    self.indexer->Indexer.refuseHandlerThread
+    self.indexer->Indexer.refuseHandlerThread(~reason, ~logger=self.logger.output.native)
   }
 
 let make = (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
@@ -173,7 +201,7 @@ let end = async (self: t) => {
 // Starts the run on a first worker, and settles once it runs, or with why the
 // handler files don't load.
 let start = async (self: t, ~onError, ~onExit) =>
-  switch await self->startWorker(~threadIndex=0) {
+  switch await self->startWorker(~threadIndex=0, ~isFirst=true) {
   | Error(_) as failure => failure
   | Ok(loadedInMs) =>
     // Another one, beside running handlers, gets ten times as long.

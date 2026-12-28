@@ -687,7 +687,9 @@ impl Storage {
     /// transaction to lock the parent table, so it is truncated and its own
     /// indexes dropped, which leaves it as good as new for the backfill. Both
     /// come last, so a query over every chain waits on their locks only briefly.
-    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
+    ///
+    /// Returns whether the schema is of an older version, and got what it lacked.
+    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<bool> {
         let schema = self.schema();
         let chain_ids = inputs
             .iter()
@@ -730,10 +732,10 @@ impl Storage {
         // the middle of.
         let read_running = internal::read_running_batches(schema);
         let params = [chain_ids_param(&[])];
-        if missing_as_none(self.client.query(&read_running, &params))
+        let is_of_older_version = missing_as_none(self.client.query(&read_running, &params))
             .await?
-            .is_none()
-        {
+            .is_none();
+        if is_of_older_version {
             self.add_what_older_versions_lack().await?;
         }
         let transaction = self.client.begin().await?;
@@ -753,7 +755,8 @@ impl Storage {
             anyhow::Ok(())
         }
         .await;
-        finish(transaction, outcome).await
+        finish(transaction, outcome).await?;
+        Ok(is_of_older_version)
     }
 
     /// None for a schema an older envio built, which keeps none.
@@ -970,7 +973,8 @@ impl Storage {
         let created = self
             .client
             .batch(&format!(
-                "{}\n{}\n{}",
+                "{}\n{}\n{}\n{}",
+                internal::lock_views(schema),
                 self.create_table(&internal::running_batches()),
                 internal::add_indexing_error_block(schema),
                 internal::views(schema)

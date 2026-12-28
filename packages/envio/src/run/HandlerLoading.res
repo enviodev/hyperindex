@@ -12,10 +12,12 @@ type loaded = {
 // Makes `native` the thread's config, and gets it ready to load handler files:
 // they log through `console` as they load and run, so routed, their lines reach
 // the run's log, its levels and the display like the indexer's, and nothing in
-// the process writes the terminal behind the display's back.
-let prepare = (~logger, native) => {
+// the process writes the terminal behind the display's back. Until `isHeard`
+// they repeat what an earlier thread has logged.
+let prepare = (~logger, ~isHeard=() => true, native) => {
   Config.setLoaded(native)
-  let _: unit => unit = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
+  let _: unit => unit =
+    logger->Logger.routeConsole(~loggerFor=root => isHeard() ? root->RunScope.loggerFor : None)
   // An unsupported Node fails here, before the database is touched.
   HandlerLoader.registerTsHooks()
 }

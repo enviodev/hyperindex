@@ -121,6 +121,8 @@ impl Hasura {
             relationships,
         } = operations(schema, &self.pg_schema, &self.settings);
 
+        // Without it Hasura may not have seen the tables just created, and
+        // tracking them fails with `metadata-warnings`.
         self.reload().await;
         match self.send(&track).await {
             Ok(answer) => self.trace(
@@ -264,8 +266,6 @@ fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraSettings) -> Op
         .collect();
     Operations {
         table_names: table_names.iter().map(|name| name.to_string()).collect(),
-        // Without it Hasura may not have seen the tables just created, and
-        // tracking them fails with `metadata-warnings`.
         track: json!({"type": "pg_track_tables", "args": {"allow_warnings": false, "tables": tables}}),
         permissions,
         relationships,

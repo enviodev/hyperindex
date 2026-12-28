@@ -30,11 +30,12 @@ mod chain_meta;
 mod commit_executor;
 mod contract_register;
 mod contract_register_executor;
+mod cut_off_threads;
 mod fetch;
 mod fetch_executor;
-mod handler_threads;
+pub(crate) mod handler_threads;
 mod indexing_error;
-mod out_of_memory;
+mod killed_process;
 mod phases;
 mod process;
 mod prune;
@@ -55,12 +56,13 @@ use futures_util::FutureExt;
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
-use self::process::HandlerThread;
+use self::process::{CutOffBy, HandlerThread};
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
 use self::tasks::{Failure, Lent, Outcome, Task};
 use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
+use crate::indexer::metrics::{HostCounters, merge_host_counters};
 use crate::js_number::u64_to_js;
 use crate::logger::BoundLogger;
 use crate::process_resources::ProcessResources;
@@ -114,10 +116,16 @@ pub(crate) struct ProcessingSettings {
     pub(crate) max_handler_threads: usize,
     /// Whether chains can go on on another thread than the one they are on.
     pub(crate) can_move_chains: bool,
-    /// Whether what runs is saved, for a start after the process was killed.
     /// Whether a handler thread's full heap may get a higher limit.
     pub(crate) can_heaps_grow: bool,
+    /// Whether what runs is saved, for a start after the process was killed.
     pub(crate) saves_running_batches: bool,
+}
+
+struct Hosts {
+    by_thread_index: Vec<Arc<Host>>,
+    /// What the threads counted whose place another one took.
+    replaced_threads_counters: HostCounters,
 }
 
 pub(crate) struct Engine {
@@ -125,11 +133,11 @@ pub(crate) struct Engine {
     /// By chain id, ascending, like `IndexerState.chains`.
     pub(crate) chains: Vec<Chain>,
     /// The main thread's, which starts handler threads and hears how the run
-    /// ends. It runs no handlers, unless they load on no other thread: then it
-    /// is the one of `hosts` too.
+    /// ends. It runs no handlers, but for a test: then it is the one of `hosts`
+    /// too.
     main_host: Arc<Host>,
     /// One per handler thread, like `IndexerState.handler_threads`.
-    hosts: RwLock<Vec<Arc<Host>>>,
+    hosts: RwLock<Hosts>,
     config: ProcessingSettings,
     logger: BoundLogger,
     clock: Arc<dyn Clock>,
@@ -147,7 +155,7 @@ pub(crate) enum TaskError {
     Stopped,
     /// The thread it asked runs no more handlers, as it ran out of memory or
     /// one of them threw.
-    HandlersCutOff(process::CutOffBy),
+    HandlersCutOff(CutOffBy),
     Failed(anyhow::Error),
 }
 
@@ -236,7 +244,10 @@ impl Engine {
             state: Mutex::new(state),
             chains,
             main_host,
-            hosts: RwLock::new(hosts),
+            hosts: RwLock::new(Hosts {
+                by_thread_index: hosts,
+                replaced_threads_counters: HostCounters::default(),
+            }),
             config,
             logger,
             clock,
@@ -252,25 +263,51 @@ impl Engine {
     }
 
     pub(crate) fn host(&self, thread_index: usize) -> Arc<Host> {
-        self.hosts.read()[thread_index].clone()
+        self.hosts.read().by_thread_index[thread_index].clone()
     }
 
     pub(crate) fn hosts(&self) -> Vec<Arc<Host>> {
-        self.hosts.read().clone()
+        self.hosts.read().by_thread_index.clone()
+    }
+
+    pub(crate) fn replaced_threads_counters(&self) -> HostCounters {
+        self.hosts.read().replaced_threads_counters.clone()
     }
 
     /// The thread `Task::StartHandlerThread` asked for.
-    pub(crate) fn add_handler_thread(self: &Arc<Self>, host: Arc<Host>) {
-        self.hosts.write().push(host.clone());
-        self.drive(Outcome::HandlerThreadStarted);
+    pub(crate) fn add_handler_thread(self: &Arc<Self>, thread_index: usize, host: Arc<Host>) {
+        {
+            let Hosts {
+                by_thread_index,
+                replaced_threads_counters,
+            } = &mut *self.hosts.write();
+            match by_thread_index.get_mut(thread_index) {
+                Some(place) => {
+                    let ended = std::mem::replace(place, host.clone());
+                    *replaced_threads_counters = merge_host_counters(vec![
+                        std::mem::take(replaced_threads_counters),
+                        ended.last_counters(),
+                    ]);
+                }
+                None => by_thread_index.push(host.clone()),
+            }
+        }
+        self.drive(Outcome::HandlerThreadStarted { thread_index });
         // A stop before it was listed missed it.
         if self.state().stopped {
             host.stop();
         }
     }
 
-    pub(crate) fn refuse_handler_thread(self: &Arc<Self>) {
-        self.drive(Outcome::HandlerThreadRefused);
+    pub(crate) fn refuse_handler_thread(self: &Arc<Self>, reason: String) {
+        self.drive(Outcome::HandlerThreadRefused { reason });
+    }
+
+    /// Its JavaScript is gone, and whether the run knew that it would be.
+    pub(crate) fn handler_thread_exited(self: &Arc<Self>, thread_index: usize) -> bool {
+        let is_expected = self.host(thread_index).has_been_cut_off();
+        self.drive(Outcome::HandlerThreadExited { thread_index });
+        is_expected
     }
 
     /// The thread's handlers take all the memory they may, so it ends after
@@ -281,7 +318,10 @@ impl Engine {
         let engine = self.clone();
         let decide = async move {
             engine.host(thread_index).stop();
-            engine.drive(Outcome::HandlerThreadOutOfMemory { thread_index });
+            engine.drive(Outcome::HandlerThreadCutOff {
+                thread_index,
+                by: CutOffBy::OutOfMemory,
+            });
         };
         self.task_thread.spawn(
             self.clock.clone(),

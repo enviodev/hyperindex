@@ -26,7 +26,7 @@ use crate::config_parsing::public_config::{
     RpcConfig, SvmEventItem,
 };
 use crate::config_parsing::run_settings::{
-    ClickHouseSettings, HasuraSettings, RunCommand, RunSettings, ThrottleSettings,
+    ClickHouseSettings, HasuraSettings, RunCommand, RunSettings,
 };
 use crate::sources::evm_hypersync::config::SerializationFormat;
 use crate::sources::source::{
@@ -443,11 +443,6 @@ pub(crate) struct HostConfig {
     pub(crate) chains: Vec<HostChain>,
     pub(crate) enums: BTreeMap<String, Vec<String>>,
     pub(crate) entities: Vec<EntityJson>,
-    /// Read by the runtime alone, as the throttle is.
-    #[serde(skip)]
-    pub(crate) in_memory_objects_target: u32,
-    #[serde(skip)]
-    pub(crate) throttle: ThrottleSettings,
 }
 
 #[derive(Serialize, Debug)]
@@ -813,8 +808,6 @@ impl RunConfig {
             chains: host_chains,
             enums,
             entities,
-            in_memory_objects_target: settings.in_memory_objects_target,
-            throttle: settings.throttle.clone(),
         };
 
         Ok(RunConfig {

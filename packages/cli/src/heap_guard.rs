@@ -290,6 +290,12 @@ const WATCH_CLOSELY_INTERVAL: Duration = Duration::from_millis(3);
 /// memory.
 const WORTH_ENDING_PART: f64 = 1. / 3.;
 
+/// Whether a worker can be guarded. Nowhere on Windows, which nobody runs an
+/// indexer in production on.
+pub(crate) fn can_guard() -> bool {
+    cfg!(windows) || find_v8().is_some()
+}
+
 /// Guards the worker this is called on, which ends after `before_end` once it
 /// takes all of the `memory_bytes` the process may use, in or outside its heap,
 /// or its heap all of `max_heap_bytes`.

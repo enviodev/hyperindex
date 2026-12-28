@@ -466,7 +466,13 @@ enum Outstanding {
     },
     RunBatch(Box<BatchRun>),
     RunContractRegister(ContractRegisterRun),
-    StartHandlerThread,
+    StartHandlerThread {
+        thread_index: usize,
+    },
+    /// JavaScript ends the thread, after whatever it still had to do.
+    HandlerThreadExit {
+        thread_index: usize,
+    },
     /// The engine is yet to hear of it.
     RanOutOfMemory {
         thread_index: usize,
@@ -486,7 +492,8 @@ impl Outstanding {
             Outstanding::BuildBatch { .. } => "the build of a batch",
             Outstanding::RunBatch(_) => "a batch",
             Outstanding::RunContractRegister(_) => "a contractRegister run",
-            Outstanding::StartHandlerThread => "the start of a handler thread",
+            Outstanding::StartHandlerThread { .. } => "the start of a handler thread",
+            Outstanding::HandlerThreadExit { .. } => "the exit of a handler thread",
             Outstanding::RanOutOfMemory { .. } => "a thread out of memory",
         }
     }
@@ -526,13 +533,18 @@ struct Simulation {
     /// How often a chain moved to another handler thread.
     moved_chains: u32,
     failures: u32,
-    has_refused_a_thread: bool,
     expects_failure: bool,
     /// The next write is refused, which fails the run.
     refuses_writes: bool,
     has_refused_a_write: bool,
     /// Runs the batch building, the one thing here that is really built.
     runtime: tokio::runtime::Runtime,
+}
+
+fn refused() -> Outcome {
+    Outcome::HandlerThreadRefused {
+        reason: "they throw".to_string(),
+    }
 }
 
 fn is_fetch_of(task: &Outstanding, of_chain_index: usize) -> bool {
@@ -827,7 +839,6 @@ impl Simulation {
             exits: 0,
             moved_chains: 0,
             failures: 0,
-            has_refused_a_thread: false,
             expects_failure: false,
             refuses_writes: false,
             has_refused_a_write: false,
@@ -1005,8 +1016,16 @@ impl Simulation {
                 return;
             }
             Task::StartHandlerThread { thread_index } => {
-                assert_eq!(thread_index, self.state.handler_threads.len());
-                Outstanding::StartHandlerThread
+                assert!(
+                    self.state
+                        .handler_threads
+                        .get(thread_index)
+                        .map_or(thread_index == self.state.handler_threads.len(), |ended| {
+                            ended.lifetime == Lifetime::Ended && ended.has_exited
+                        }),
+                    "started in place of thread {thread_index}, which goes on"
+                );
+                Outstanding::StartHandlerThread { thread_index }
             }
             Task::EndHandlerThread { thread_index } => {
                 assert!(
@@ -1017,7 +1036,10 @@ impl Simulation {
                             || is_register_of(task, thread_index)),
                     "thread {thread_index} ended while it ran handlers"
                 );
-                return;
+                if self.cut_off.get(&thread_index) == Some(&CutOffBy::OutOfMemory) {
+                    return;
+                }
+                Outstanding::HandlerThreadExit { thread_index }
             }
             Task::ReadRollback(read) => {
                 let own_thread = self.state.handler_thread_of(read.chain_index);
@@ -1028,8 +1050,9 @@ impl Simulation {
                     Outstanding::WaitForBlock { .. }
                     | Outstanding::Query { .. }
                     | Outstanding::RunContractRegister(_)
-                    | Outstanding::StartHandlerThread
+                    | Outstanding::StartHandlerThread { .. }
                     | Outstanding::RanOutOfMemory { .. }
+                    | Outstanding::HandlerThreadExit { .. }
                     | Outstanding::FindReorgDepth { .. } => false,
                     Outstanding::ReadRollback(other) => other
                         .chain_ids
@@ -1192,8 +1215,9 @@ impl Simulation {
             | Outstanding::FindReorgDepth { .. }
             | Outstanding::Write { .. }
             | Outstanding::Prune(_)
-            | Outstanding::StartHandlerThread
+            | Outstanding::StartHandlerThread { .. }
             | Outstanding::RanOutOfMemory { .. }
+            | Outstanding::HandlerThreadExit { .. }
             | Outstanding::RunContractRegister(_)
             | Outstanding::RunBatch(_) => false,
         });
@@ -1269,24 +1293,12 @@ impl Simulation {
         }
     }
 
-    /// Not twice in a row for one chain or rollback, which would give it up, nor
-    /// with no thread to go on on.
+    /// Not twice in a row for one chain or rollback, which would give it up.
     fn can_run_out_of_memory(&self, thread_index: usize) -> bool {
         let thread = &self.state.handler_threads[thread_index];
-        let has_other = self
-            .state
-            .handler_threads
-            .iter()
-            .enumerate()
-            .any(|(other, thread)| {
-                other != thread_index
-                    && thread.lifetime == Lifetime::Running
-                    && !self.cut_off.contains_key(&other)
-            });
         !self.state.stopped
             && !self.cut_off.contains_key(&thread_index)
             && thread.lifetime != Lifetime::Ended
-            && (has_other || !self.has_refused_a_thread)
             && thread
                 .pending_rollback
                 .as_ref()
@@ -1408,7 +1420,10 @@ impl Simulation {
             Lifetime::Running | Lifetime::GivingUpChains
         );
         if self.cut_off.get(&thread_index) == Some(&CutOffBy::OutOfMemory) && is_untold {
-            self.tell(Outcome::HandlerThreadOutOfMemory { thread_index });
+            self.tell(Outcome::HandlerThreadCutOff {
+                thread_index,
+                by: CutOffBy::OutOfMemory,
+            });
         }
     }
 
@@ -1514,7 +1529,15 @@ impl Simulation {
                 }
             }
             Outstanding::RanOutOfMemory { thread_index } => {
-                Outcome::HandlerThreadOutOfMemory { thread_index }
+                self.outstanding
+                    .push(Outstanding::HandlerThreadExit { thread_index });
+                Outcome::HandlerThreadCutOff {
+                    thread_index,
+                    by: CutOffBy::OutOfMemory,
+                }
+            }
+            Outstanding::HandlerThreadExit { thread_index } => {
+                Outcome::HandlerThreadExited { thread_index }
             }
             Outstanding::Write {
                 moved,
@@ -1523,15 +1546,12 @@ impl Simulation {
                 self.answer_write(&moved, may_have_landed, how)
                     .map_err(Some),
             ),
-            Outstanding::StartHandlerThread => match how {
-                How::Lost | How::LostLanded
-                    if self.cut_off.is_empty() && self.never_fits.is_none() =>
-                {
-                    self.has_refused_a_thread = true;
-                    Outcome::HandlerThreadRefused
-                }
-                How::Fully | How::Partly | How::Lost | How::LostLanded => {
-                    Outcome::HandlerThreadStarted
+            Outstanding::StartHandlerThread { thread_index } => match how {
+                How::Lost | How::LostLanded => refused(),
+                How::Fully | How::Partly => {
+                    self.cut_off.remove(&thread_index);
+                    self.loaded_rollbacks.remove(&thread_index);
+                    Outcome::HandlerThreadStarted { thread_index }
                 }
             },
             Outstanding::Prune(run) => {
@@ -1680,8 +1700,6 @@ impl Simulation {
         })
     }
 
-    /// The chains stand still and everything is answered, until nothing is
-    /// left to do but wait for the next block.
     /// Answers the chain's fetches until one shows its reorg.
     fn answer_until_depth_search(&mut self, chain_index: usize) {
         for _ in 0..100 {
@@ -1701,6 +1719,8 @@ impl Simulation {
         panic!("chain {chain_index} found no reorg");
     }
 
+    /// The chains stand still and everything is answered, until nothing is
+    /// left to do but wait for the next block.
     fn settle(&mut self) {
         self.settle_but(|_| false);
     }
@@ -1734,6 +1754,7 @@ impl Simulation {
             && matches!(self.state.next_deadline(), Some((_, BLOCK_RETRY)))
             // Due later, and a thread's chains wait for it to move.
             && self.state.write_retry_due_ms().is_none()
+            && self.state.next_replacement_ms().is_none()
         {
             return false;
         } else if let Some(at_ms) = self.wake_at_ms {
@@ -1935,7 +1956,7 @@ fn a_backfill_short_on_memory_gives_threads_up_one_at_a_time() {
     simulation.step_until("two threads", |simulation| {
         simulation.state.handler_threads.len() == 2
     });
-    simulation.tell(Outcome::HandlerThreadStarted);
+    simulation.tell(Outcome::HandlerThreadStarted { thread_index: 2 });
     simulation.resources.memory = 0.9;
     let ended = |simulation: &Simulation| {
         let lifetimes = simulation.lifetimes();
@@ -2079,11 +2100,11 @@ fn a_full_thread_goes_on_when_handlers_load_on_no_other() {
     let mut simulation = three_chains();
     simulation.resources.memory = 0.75;
     simulation.state.handler_threads[0].heap_use = 0.8;
-    simulation.settle_but(|task| matches!(task, Outstanding::StartHandlerThread));
+    simulation.settle_but(|task| matches!(task, Outstanding::StartHandlerThread { .. }));
     simulation
         .outstanding
-        .retain(|task| !matches!(task, Outstanding::StartHandlerThread));
-    simulation.tell(Outcome::HandlerThreadRefused);
+        .retain(|task| !matches!(task, Outstanding::StartHandlerThread { .. }));
+    simulation.tell(refused());
     simulation.settle();
     assert_eq!(
         (
@@ -2185,7 +2206,8 @@ fn goes_on_once_the_block_fits(setup: Setup, is_realtime: bool, pauses: u32, thr
     assert_eq!(
         (
             errors,
-            minutes.iter().all(|&pause| !is_realtime || pause <= 1.),
+            // The others are done by then.
+            minutes.iter().all(|&pause| pause <= 1.),
             (0..3).map(|index| simulation.held(index).0).collect(),
             simulation.state.is_realtime(),
             !is_realtime || running == 1,
@@ -2249,6 +2271,62 @@ fn a_handler_that_throws_costs_one_thread_and_leaves_no_block_before_it_out() {
     );
 }
 
+// A file can fail to load for a while, as when a service it asks is down.
+#[test]
+fn handlers_that_dont_load_after_one_threw_are_loaded_again() {
+    let mut simulation = Simulation::new(Setup {
+        handler_threads: 1,
+        ..three_chains().setup
+    });
+    simulation.never_fits = Some((2, 10));
+    simulation.throws = true;
+    let mut pauses_in_seconds = Vec::new();
+    for _ in 0..4 {
+        simulation.step_until("the start of a thread", |simulation| {
+            simulation
+                .outstanding
+                .iter()
+                .any(|task| matches!(task, Outstanding::StartHandlerThread { .. }))
+        });
+        simulation
+            .outstanding
+            .retain(|task| !matches!(task, Outstanding::StartHandlerThread { .. }));
+        simulation.tell(refused());
+        let due_ms = simulation.state.next_replacement_ms().unwrap();
+        #[expect(clippy::cast_possible_truncation, reason = "a minute at most")]
+        pauses_in_seconds.push(((due_ms - simulation.now_ms) / 1000.) as i64);
+    }
+    simulation.never_fits = None;
+    simulation.waits_for_block_retries = true;
+    simulation.settle();
+    assert_eq!(
+        (
+            pauses_in_seconds,
+            (0..3).map(|index| simulation.held(index).0).collect(),
+            simulation.failures,
+        ),
+        (vec![5, 15, 60, 60], vec![40, 40, 40], 0)
+    );
+}
+
+// Each try ends a thread, and there is one a minute.
+#[test]
+fn a_block_that_keeps_failing_leaves_no_ended_threads_behind() {
+    let mut simulation = three_chains();
+    simulation.never_fits = Some((2, 10));
+    simulation.throws = true;
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        for _ in 0..20 {
+            simulation.settle();
+            simulation.now_ms = simulation.state.next_deadline().unwrap().0;
+            simulation.run(Event::Advance { ms: 0 });
+        }
+        threads.push(simulation.state.handler_threads.len());
+    }
+    assert_eq!(threads[0], threads[1]);
+}
+
 // Only what the block itself is on is cut off when it fails again.
 #[test]
 fn a_block_is_tried_again_on_a_thread_without_chains_that_go_on() {
@@ -2285,10 +2363,11 @@ fn a_block_that_never_fits_stops_chains_that_read_each_other() {
             simulation.state.chains[1]
                 .indexing_error
                 .map(|error| error.at_block),
+            (0..3).map(|index| simulation.held(index).0).collect(),
             simulation.failures,
             simulation.exits,
         ),
-        (Some(10), 0, 0)
+        (Some(10), vec![38, 9, 3], 0, 0)
     );
 }
 
@@ -2691,8 +2770,7 @@ fn a_rollback_is_loaded_again_once_the_thread_has_run_its_batches() {
             .is_some(),
         simulation.state.handler_threads[0].is_idle(),
     );
-    simulation.tell(Outcome::HandlerThreadRefused);
-    simulation.has_refused_a_thread = true;
+    simulation.tell(refused());
     simulation.run_out_of_memory(1);
     simulation.settle_but(|task| is_batch_of(task, 0));
     simulation.settle();
@@ -2767,10 +2845,10 @@ fn a_rollback_that_never_fits_fails_the_run() {
             simulation.state.handler_threads.len(),
             simulation.failure_message.as_str(),
         ),
-        // The backfill had a second one, and the rollback two more.
+        // Each new one takes the place of one that ended.
         (
             1,
-            4,
+            2,
             "The rows a reorg brings back need more memory than there is. Give the indexer more memory, and start it again."
         )
     );
@@ -2913,7 +2991,7 @@ fn a_block_that_may_end_the_process_runs_once_those_before_are_written() {
     assert_eq!((missing_before, simulation.held(0).0), (vec![], 40));
 }
 
-// What the next start finds of it says which block, and how often it ran.
+// What the next start finds of it says which block.
 #[test]
 fn a_chain_with_an_indexing_error_stays_saved_as_running() {
     let mut simulation = Simulation::new(Setup {
@@ -2940,7 +3018,8 @@ fn a_chain_with_an_indexing_error_stays_saved_as_running() {
                 chain_id: 2,
                 from_block: 10,
                 to_block: 10,
-                is_on_its_own: true,
+                // It didn't have the process killed, so the next start tries it.
+                is_on_its_own: false,
             })
         )
     );
@@ -3318,6 +3397,8 @@ proptest! {
         throws in any::<bool>(),
         events in prop::collection::vec(event(), 0..400),
     ) {
+        let blocks_per_item = i64::from(setup.blocks_per_item);
+        let block = block / blocks_per_item * blocks_per_item;
         let mut simulation = Simulation::new(setup);
         let chain_index = chain % simulation.chains.len();
         simulation.throws = throws;

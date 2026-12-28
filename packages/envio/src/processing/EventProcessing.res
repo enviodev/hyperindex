@@ -4,7 +4,6 @@ exception HandlerError({message: string, exn: exn, logger: Logger.t, item: Inter
 type failure =
   | HandlerThrew({error: ErrorHandling.t, item: Internal.item})
   | Unrecoverable(ErrorHandling.t)
-// A batch its handlers ran whose rows could not be staged for the write.
 
 // An event registered only for its contract register has no handler to run.
 let hasHandler = (item: Internal.item) =>

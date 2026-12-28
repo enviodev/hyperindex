@@ -184,7 +184,11 @@ const MOST_STARTS = 10;
 const runUntilNotKilledAndRead = async (
   env: Record<string, string>,
   args: string[] = [],
-  { orderlyEnds = 1, isDone }: { orderlyEnds?: number; isDone?: RegExp } = {},
+  {
+    orderlyEnds = 1,
+    isDone,
+    changedOnRestart = {},
+  }: { orderlyEnds?: number; isDone?: RegExp; changedOnRestart?: Record<string, string> } = {},
 ) => {
   const { server, url } = await startRpc();
   const port = await freePort();
@@ -200,6 +204,7 @@ const runUntilNotKilledAndRead = async (
             ENVIO_TEST_RPC_URL: url,
             ENVIO_INDEXER_PORT: `${port}`,
             ...env,
+            ...(runs.length === 0 ? {} : changedOnRestart),
           },
           [...(runs.length === 0 ? ["-r"] : []), ...args],
           isDone,
@@ -758,6 +763,65 @@ describe("A handler that throws", () => {
   });
 });
 
+describe("A handler that throws, of the only chain", () => {
+  const onlyChain = ["--config", "config.greedy.yaml"];
+
+  it("goes on after a restart with the handler fixed", async () => {
+    const { runs, counts, meta } = await runUntilNotKilledAndRead(
+      { TEST_GREEDY_BLOCK: "1:15", TEST_GREEDY_HOW: "throws" },
+      onlyChain,
+      { orderlyEnds: 2, isDone: nothingMoreIsIndexed, changedOnRestart: { TEST_GREEDY_BLOCK: "" } },
+    );
+    assert.deepEqual(
+      { withError: runs.map(({ metrics }) => chainsWithIndexingError(metrics)), counts, meta },
+      {
+        withError: [["1"], []],
+        counts: [{ chain: "1", blocks: 40 }],
+        meta: [{ chain: "1", hasIndexingError: false, indexingErrorBlock: null }],
+      },
+      runs.map(({ output }) => output).join("\nRestarted\n"),
+    );
+  });
+
+  it("goes on once the handler files load again, when they first fail to", async () => {
+    const { exitCode, counts, output } = await runAndRead(
+      {
+        TEST_GREEDY_BLOCK: "1:15",
+        TEST_GREEDY_HOW: "throws on the first thread",
+        TEST_WORKER_FAILURE: "loading on the second",
+      },
+      onlyChain,
+    );
+    assert.deepEqual(
+      {
+        exitCode,
+        counts,
+        says: /Indexing is on hold: the handler files failed to load again.*the service this file asks is down/s.test(
+          output,
+        ),
+      },
+      { exitCode: 0, counts: [{ chain: "1", blocks: 40 }], says: true },
+      output,
+    );
+  });
+
+  it("stops the indexer that sends deliveries", async () => {
+    const { exitCode, output } = await runAndRead(
+      { TEST_GREEDY_BLOCK: "137:15", TEST_GREEDY_HOW: "throws", TEST_DELIVERS: "yes" },
+      ["--config", "config.busy.yaml"],
+    );
+    assert.deepEqual(
+      {
+        exitCode,
+        says: /All chains run on one thread, as an effect has `?mode/.test(output.replaceAll("\\", "")),
+        error: /block 15 is bad/.test(output),
+      },
+      { exitCode: 1, says: true, error: true },
+      output,
+    );
+  });
+});
+
 describe("A contractRegister that throws", () => {
   it("stops only its chain, once the blocks before are indexed", async () => {
     const { counts, output, metrics } = await runAndRead(
@@ -845,9 +909,9 @@ describe("A chain that stopped at a block once live", () => {
           interval: 200,
         });
       await waitForError({ metric: ["137"], meta: [null, 10_005] });
-      writeFileSync(fits, "");
       setHead(10_020);
       await waitForLastBlocks(["1: 10020", "137: 10004"], 10_000);
+      writeFileSync(fits, "");
       await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
       await waitForError({ metric: [], meta: [null, null] });
       assert.match(output, /The chain is past block 10005/);
@@ -873,7 +937,7 @@ describe("Handlers of a run told how much to use", () => {
     );
   });
 
-  // 40 blocks of 60 MB at once fit the heap a thread otherwise gets.
+  // 40 blocks of 20 MB at once fit the heap a thread otherwise gets.
   it("have no larger heap than --max-old-space-size", async () => {
     const heapFills = async (env: Record<string, string>) => {
       const { exitCode, counts, output } = await runAndRead(

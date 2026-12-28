@@ -2313,7 +2313,8 @@ export type IndexerFromConfig<Config extends IndexerConfigTypes = GlobalConfig> 
      * Register a handler that runs once for every chain a rollback moves back, for example on a
      * reorg with `rollback_on_reorg: true`. It runs at the start of the next batch, before that
      * batch's onEvent handlers, and reads entities as the rollback left them. It can't change
-     * entities. A throw stops the indexer like an onEvent handler error.
+     * entities. A throw stops the whole indexer, unlike in an onEvent
+     * handler, which stops only its chain and is tried again.
      *
      * Like onEvent, it first runs in the preload pass: send messages through a delivery effect,
      * which sends after the data is saved, not on each run.

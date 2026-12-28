@@ -7,10 +7,10 @@
 
 use serde_json::json;
 
-use super::out_of_memory::CANNOT_MOVE_MESSAGE;
+use super::indexing_error::in_words;
 use super::process::{HandlerThread, Lifetime, NextBatch};
 use super::state::{ChainState, IndexerState};
-use super::tasks::{Failure, Lent, Task};
+use super::tasks::{Lent, Task};
 use crate::logger::Level;
 use crate::process_resources::{FULL_MEMORY, ResourceUse};
 
@@ -48,6 +48,9 @@ const GIVE_UP_INTERVAL_MS: f64 = 1_000.;
 /// After memory ran out, no thread starts for this long: what filled it is
 /// likely still being indexed.
 const NO_START_AFTER_GIVE_UP_MS: f64 = 300_000.;
+/// Seconds after the only thread failed to be replaced once, twice, and so on.
+/// The last one repeats.
+const PAUSES_BEFORE_REPLACEMENT: [u32; 3] = [5, 15, 60];
 
 /// What is kept in memory shrinks from the first of these parts of the memory
 /// on, down to `LEAST_KEPT` at the second.
@@ -72,8 +75,13 @@ pub(crate) struct ThreadPlan {
     last_chain_move_ms: f64,
     /// JavaScript is starting one.
     is_starting: bool,
-    /// Handlers didn't load on another thread.
-    cannot_start: bool,
+    /// The handlers didn't load on a thread beside another, so none is started
+    /// but to replace the only one.
+    load_on_one_thread_only: bool,
+    /// When to load the handlers again, after they failed to with no thread left
+    /// to run them. None once it is time.
+    replacement_due_ms: Option<f64>,
+    failed_replacements: usize,
     no_start_before_ms: f64,
     /// A block tried again once live has a second one for a while.
     has_told_of_one_thread: bool,
@@ -81,6 +89,12 @@ pub(crate) struct ThreadPlan {
     /// How full the memory or the fullest heap was, for what is asked outside
     /// an outcome.
     memory_use: f64,
+}
+
+pub(crate) fn no_more_threads_message(reason: &str) -> String {
+    format!(
+        "The handler files failed to load on another thread, so handlers run on no more threads than now: {reason}\nMake the handler files loadable on several threads for faster indexing."
+    )
 }
 
 fn percent(part: f64) -> i64 {
@@ -108,7 +122,7 @@ impl HandlerThread {
     pub(super) fn has_been_cut_off(&self) -> bool {
         matches!(
             self.lifetime,
-            Lifetime::TakingBackUnfinishedWork | Lifetime::WaitingForReplacement
+            Lifetime::TakingBackUnfinishedWork { .. } | Lifetime::WaitingForReplacement
         )
     }
 }
@@ -116,14 +130,20 @@ impl HandlerThread {
 impl IndexerState {
     /// Asked after every outcome, as each may free what a thread waits for.
     pub(super) fn review_handler_threads(&mut self, lent: &Lent) {
-        let fullest_heap = self
-            .handler_threads
-            .iter()
-            .filter(|thread| thread.lifetime != Lifetime::Ended && !can_heaps_grow(lent))
-            .map(|thread| thread.heap_use)
-            .fold(0., f64::max);
+        let fullest_heap = if can_heaps_grow(lent) {
+            0.
+        } else {
+            self.handler_threads
+                .iter()
+                .filter(|thread| thread.lifetime != Lifetime::Ended)
+                .map(|thread| thread.heap_use)
+                .fold(0., f64::max)
+        };
         self.thread_plan.memory_use = lent.resources.memory.max(fullest_heap);
         self.end_pauses_before_retries(lent.now_ms);
+        self.thread_plan
+            .replacement_due_ms
+            .take_if(|due_ms| *due_ms <= lent.now_ms);
         if self.stopped || self.run_step.is_some() {
             return;
         }
@@ -149,10 +169,18 @@ impl IndexerState {
     }
 
     /// JavaScript loaded the handlers on another thread.
-    pub(super) fn handler_thread_started(&mut self, lent: &Lent) {
+    pub(super) fn handler_thread_started(&mut self, lent: &Lent, thread_index: usize) {
         self.thread_plan.is_starting = false;
-        self.handler_threads
-            .push(HandlerThread::new(Vec::new(), lent.now_ms));
+        self.thread_plan.failed_replacements = 0;
+        let mut started = HandlerThread::new(Vec::new(), lent.now_ms);
+        match self.handler_threads.get_mut(thread_index) {
+            Some(place) => {
+                // Counted for the whole run.
+                started.stalled_on_fetch = std::mem::take(&mut place.stalled_on_fetch);
+                *place = started;
+            }
+            None => self.handler_threads.push(started),
+        }
         let thread_count = self.running_handler_threads();
         // The only one replaces one given up, which was logged.
         if thread_count > 1 && !self.is_retrying_a_block() {
@@ -164,35 +192,45 @@ impl IndexerState {
         }
     }
 
-    pub(super) fn handler_thread_refused(&mut self, lent: &Lent) {
+    pub(super) fn handler_thread_refused(&mut self, lent: &Lent, reason: &str) {
         self.thread_plan.is_starting = false;
-        self.thread_plan.cannot_start = true;
-        if self.running_handler_threads() > 0 {
-            return;
-        }
         // A full thread goes on when no other can take its chains.
-        match self
+        let full_index = self
             .handler_threads
             .iter()
-            .position(|thread| thread.lifetime == Lifetime::GivingUpChains)
-        {
-            Some(full_index) => {
+            .position(|thread| thread.lifetime == Lifetime::GivingUpChains);
+        let has_running = self.running_handler_threads() > 0;
+        if has_running || full_index.is_some() {
+            self.thread_plan.load_on_one_thread_only = true;
+            lent.logger
+                .log(Level::WARN, &no_more_threads_message(reason), &json!({}));
+            if !has_running && let Some(full_index) = full_index {
                 self.handler_threads[full_index].lifetime = Lifetime::Running;
                 self.start_contract_registers(full_index);
                 self.kick_handler_thread(lent, full_index);
             }
-            None => self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None)),
+            return;
         }
+        let pauses = PAUSES_BEFORE_REPLACEMENT;
+        let pause_seconds = pauses[self.thread_plan.failed_replacements.min(pauses.len() - 1)];
+        self.thread_plan.failed_replacements += 1;
+        self.thread_plan.replacement_due_ms = Some(lent.now_ms + f64::from(pause_seconds) * 1000.);
+        lent.logger.log(
+            Level::ERROR,
+            &format!(
+                "Indexing is on hold: the handler files failed to load again, which they do on a new thread after a handler failed. {reason}\nThey are loaded again in {}. If it keeps failing, fix the handler files and start the indexer again.",
+                in_words(pause_seconds)
+            ),
+            &json!({}),
+        );
     }
 
-    pub(super) fn can_go_on_without(&self, lent: &Lent, thread_index: usize) -> bool {
-        let has_other = (0..self.handler_threads.len())
-            .any(|other| other != thread_index && self.handler_threads[other].is_running());
-        lent.settings.can_move_chains && (has_other || !self.thread_plan.cannot_start)
+    pub(super) fn next_replacement_ms(&self) -> Option<f64> {
+        self.thread_plan.replacement_due_ms
     }
 
-    pub(super) fn can_start_handler_threads(&self) -> bool {
-        !self.thread_plan.cannot_start
+    pub(super) fn can_start_more_threads(&self) -> bool {
+        !self.thread_plan.load_on_one_thread_only
     }
 
     /// Memory ran out: what filled it is likely still being indexed.
@@ -348,8 +386,8 @@ impl IndexerState {
         if is_any_given_up {
             return;
         }
-        let is_replaceable = !self.thread_plan.cannot_start || self.running_handler_threads() > 1;
         let has_other = self.running_handler_threads() > 1;
+        let is_replaceable = has_other || self.can_start_more_threads();
         if is_replaceable
             && let Some(full) = self
                 .handler_threads
@@ -463,7 +501,9 @@ impl IndexerState {
     fn can_be_emptied(&self, lent: &Lent, thread_index: usize) -> bool {
         let thread = &self.handler_threads[thread_index];
         let is_done = match thread.lifetime {
-            Lifetime::Running | Lifetime::TakingBackUnfinishedWork | Lifetime::Ended => false,
+            Lifetime::Running | Lifetime::TakingBackUnfinishedWork { .. } | Lifetime::Ended => {
+                false
+            }
             Lifetime::GivingUpChains => {
                 thread.is_idle()
                     && thread.pending_rollback.is_none()
@@ -494,7 +534,7 @@ impl IndexerState {
         let needs_empty = self.handler_threads[from_thread_index].lifetime
             == Lifetime::WaitingForReplacement
             && !self.is_realtime()
-            && !self.thread_plan.cannot_start
+            && self.can_start_more_threads()
             && self.handler_threads[from_thread_index]
                 .chain_indexes
                 .iter()
@@ -530,12 +570,30 @@ impl IndexerState {
     }
 
     pub(super) fn start_handler_thread(&mut self) {
-        if !self.thread_plan.is_starting && !self.thread_plan.cannot_start {
-            self.thread_plan.is_starting = true;
-            self.tasks.push(Task::StartHandlerThread {
-                thread_index: self.handler_threads.len(),
-            });
+        let may_load = self.can_start_more_threads() || self.running_handler_threads() == 0;
+        let plan = &mut self.thread_plan;
+        if plan.is_starting || !may_load || plan.replacement_due_ms.is_some() {
+            return;
         }
+        plan.is_starting = true;
+        // A block that keeps failing ends a thread with each try.
+        let thread_index = self
+            .handler_threads
+            .iter()
+            .position(|thread| thread.lifetime == Lifetime::Ended && thread.has_exited)
+            .unwrap_or(self.handler_threads.len());
+        self.tasks.push(Task::StartHandlerThread { thread_index });
+    }
+
+    /// Storage holds everything its handlers changed, and none of them runs.
+    pub(super) fn is_everything_run_written(&self, lent: &Lent, chain_index: usize) -> bool {
+        let chain_state = &self.chains[chain_index];
+        chain_state.processing_block_number == chain_state.committed_progress_block_number
+            && !chain_state.fetch.is_registering_contracts()
+            && !self
+                .commits
+                .ids
+                .has_unwritten(lent.chains[chain_index].config.chain_id)
     }
 
     /// Hands the leaving chain over once storage holds everything run of it. A
@@ -549,7 +607,6 @@ impl IndexerState {
         else {
             return;
         };
-        let chain_id = lent.chains[chain_index].config.chain_id;
         let from_thread_index = self.handler_thread_of(chain_index);
         if !(self.handler_threads[from_thread_index].is_running()
             && self.handler_threads[to_thread_index].is_running())
@@ -560,13 +617,9 @@ impl IndexerState {
             self.kick_handler_thread(lent, from_thread_index);
             return;
         }
-        let chain_state = &self.chains[chain_index];
-        // A batch being built has no checkpoints yet, and may hold the chain. One
-        // that runs has none of a chain it only moves over empty blocks.
+        // A batch being built has no checkpoints yet, and may hold the chain.
         if self.handler_threads[from_thread_index].next_batch == NextBatch::Building
-            || chain_state.processing_block_number != chain_state.committed_progress_block_number
-            || self.commits.ids.has_unwritten(chain_id)
-            || chain_state.fetch.is_registering_contracts()
+            || !self.is_everything_run_written(lent, chain_index)
         {
             return;
         }

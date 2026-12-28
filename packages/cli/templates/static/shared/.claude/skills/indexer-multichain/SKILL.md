@@ -48,11 +48,11 @@ type GlobalCounter @crossChain {   # one row shared by every chain
 `@crossChain` is only valid when `disable_default_cross_chain: true`. Without
 the flag entities are already cross-chain.
 
-With no `@crossChain` entity left, `envio start` and `envio dev` also backfill
+With no `@crossChain` entity left, and no `durableDeliveryAfterCommit` effect, `envio start` and `envio dev` also backfill
 different chains on up to 4 threads, as many as the chains keep busy and the
 memory allows, and go on with one once every chain has caught up. Handler files
 load again on each thread that starts, and chains move between them. In any
-indexer, handlers that run out of memory may go on on a new thread. So never count on
+indexer, handlers go on on a new thread after one throws or runs out of memory. So never count on
 a module-level variable to hold what an earlier handler left in it: keep state in
 entities.
 

@@ -31,7 +31,8 @@ pub(crate) type QueuedBatch = BatchCommit<Arena>;
 /// One table's rows as JavaScript staged them for a batch.
 pub(crate) type StagedRows = StagedPart<Arena>;
 
-/// Where the run is. Only moves forward.
+/// Where the run is. Only moves forward, but for blocks counted in that have to
+/// run again (`cut_off_threads`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Phase {
     Backfill,

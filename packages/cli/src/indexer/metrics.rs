@@ -1311,7 +1311,7 @@ pub(crate) fn render_runtime(
     }
     b.series(
         "envio_memory_limit_bytes",
-        "The memory the indexer may use, which the threads and what it keeps in memory adjust to: the container's limit, or what the machine has. 0 when neither is known. Compare it with process_resident_memory_bytes.",
+        "The memory the indexer may use: the container's limit, or all the machine has. The indexer uses fewer threads and keeps less in memory as process_resident_memory_bytes gets near it.",
         "gauge",
         &process,
         |_| memory_limit_bytes,

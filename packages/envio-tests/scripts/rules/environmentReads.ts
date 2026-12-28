@@ -15,7 +15,7 @@ export const environmentAllowed: { file: string; code: string; reason: string }[
   {
     file: "Core.res",
     code: "process.env.ENVIO_DEV_ADDON = nodePath;",
-    reason: "it hands the addon it built to the workers it forks",
+    reason: "the processes a test starts take the addon it built",
   },
   {
     file: "Core.res",

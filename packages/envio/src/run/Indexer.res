@@ -26,14 +26,16 @@ external allowHandlerThreads: (t, float, ~nodeFlags: array<string>) => float = "
 // Read once the first one has loaded the handlers.
 @send external handlerThreadsAtStart: t => int = "handlerThreadsAtStart"
 // Says that another thread can't run handlers.
-@send external refuseHandlerThread: t => unit = "refuseHandlerThread"
+@send
+external refuseHandlerThread: (t, ~reason: string, ~logger: Logger.native) => unit =
+  "refuseHandlerThread"
 // Whether the run goes on on another thread when a handler throws on this one.
 // Otherwise it stops.
 @send external canReplaceHandlerThread: t => bool = "canReplaceHandlerThread"
-// Whether the thread ended because its memory ran out, and the run goes on
-// without it.
+// Says that a thread that ran handlers is gone, and returns whether the run had
+// given it up, and goes on without it.
 @send
-external hasRunOutOfMemory: (t, ~threadIndex: int) => bool = "hasRunOutOfMemory"
+external handlerThreadExited: (t, ~threadIndex: int) => bool = "handlerThreadExited"
 // How many changes this thread may keep in memory before it drops those
 // written.
 @send external inMemoryObjectsTarget: t => float = "inMemoryObjectsTarget"

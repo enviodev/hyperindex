@@ -50,14 +50,9 @@ let runContractRegister = async (
 ) => {
   let chain = state->HostState.getChain(~chainId)
   let items = items->StoredItems.read(~context=chain.itemContext)
-  switch await ContractRegistration.runOrThrow(
-    items,
-    ~runtime=handlerRuntime,
-    ~chainLogger=chain.logger,
-  ) {
-  | registrations => Some(Runtime.Registrations({registrations: registrations}))
-  | exception ContractRegistration.Threw({error, item}) =>
-    state->HostState.handlerThrew(error, ~item)
+  switch await ContractRegistration.run(items, ~runtime=handlerRuntime, ~chainLogger=chain.logger) {
+  | Ok(registrations) => Some(Runtime.Registrations({registrations: registrations}))
+  | Error({error, item}) => state->HostState.handlerThrew(error, ~item)
   }
 }
 
@@ -242,7 +237,11 @@ let start = (state: HostState.t) => {
         (state->HostState.onExit)()
       }
     // Only a main thread that runs no handlers itself starts others.
-    | StartHandlerThread(_) => runtime->Indexer.refuseHandlerThread
+    | StartHandlerThread(_) =>
+      runtime->Indexer.refuseHandlerThread(
+        ~reason="only the main thread starts others.",
+        ~logger=(state->HostState.logger).output.native,
+      )
     | Failed({message, ?cause, ?refusedWhile}) =>
       state->HostState.errorExit(
         failureOf(~message, ~cause, ~refusedWhile, ~logger=state->HostState.logger),

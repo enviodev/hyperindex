@@ -57,12 +57,8 @@ impl IndexerState {
             || (self.runs_one_thing_at_a_time(thread_index)
                 && !(thread.is_idle() && !self.is_registering_contracts(thread_index)));
         let chain_state = &mut self.chains[chain_index];
+        let up_to_block = chain_state.last_block_to_run();
         let fetch_state = &mut chain_state.fetch;
-        // The block it stopped at is tried again on its own later.
-        let up_to_block = chain_state
-            .indexing_error
-            .filter(|error| !error.is_running())
-            .map_or(i64::MAX, |error| error.at_block - 1);
         let has_none_to_run = fetch_state
             .contract_register_backlog
             .iter()

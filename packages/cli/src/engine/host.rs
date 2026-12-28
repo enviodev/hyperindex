@@ -389,8 +389,8 @@ impl Host {
         self.cut_off_by.send_replace(Some(CutOffBy::OutOfMemory));
     }
 
-    pub(crate) fn is_out_of_memory(&self) -> bool {
-        *self.cut_off_by.borrow() == Some(CutOffBy::OutOfMemory)
+    pub(crate) fn has_been_cut_off(&self) -> bool {
+        self.cut_off_by.borrow().is_some()
     }
 
     /// Whether it is asked nothing more.

@@ -140,8 +140,8 @@ impl Engine {
                 // Loaded again on the thread that takes the chains over. Told
                 // first, or the end of the rollback would hand this thread its
                 // next batch.
-                Err(TaskError::HandlersCutOff(_)) => {
-                    engine.drive(Outcome::HandlerThreadOutOfMemory { thread_index });
+                Err(TaskError::HandlersCutOff(by)) => {
+                    engine.drive(Outcome::HandlerThreadCutOff { thread_index, by });
                     Ok(())
                 }
                 loaded => loaded,

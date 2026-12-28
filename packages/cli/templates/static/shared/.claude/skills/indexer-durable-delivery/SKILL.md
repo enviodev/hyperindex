@@ -20,6 +20,7 @@ What you can rely on:
 - **Nothing is sent early.** The function runs only after the block's data is committed, never in the preload pass.
 - **Reorg-aware.** A message of a block that a reorg removes is not sent if it hasn't gone out yet, and `indexer.onRollback` can tell the receiver about the reorg (see below).
 - **Indexing never waits.** Messages go out alongside indexing. At the end block, the indexer exits once everything is sent.
+- **One thread.** All chains of the indexer run on one thread, and a handler that throws or runs out of memory stops the whole process, which has to be started again.
 - **At least once.** Give each message an id so the receiver can skip a repeat, for example after a restart mid-send.
 
 ```ts

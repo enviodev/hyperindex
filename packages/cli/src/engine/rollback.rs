@@ -400,7 +400,7 @@ impl IndexerState {
 
 impl IndexerState {
     /// Has the thread load again what a rollback restores, since the one that
-    /// had it ran out of memory before its write.
+    /// had it was cut off before its write.
     pub(super) fn repeat_rollback(&mut self, thread_index: usize, rollback: PendingRollback) {
         self.tasks.push(Task::LoadRollback(LoadRollback::new(
             thread_index,

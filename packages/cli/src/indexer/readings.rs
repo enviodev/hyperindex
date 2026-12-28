@@ -233,10 +233,12 @@ impl Indexing {
                 Err(Stopped) => Some((host.last_counters(), None)),
             }
         });
-        futures_util::future::join_all(asked)
+        let mut answers = futures_util::future::join_all(asked)
             .await
             .into_iter()
-            .collect()
+            .collect::<Option<Vec<_>>>()?;
+        answers.push((self.engine.replaced_threads_counters(), None));
+        Some(answers)
     }
 
     fn snapshot(&self, host: HostCounters) -> Snapshot {

@@ -240,11 +240,9 @@ impl ChainState {
 
     /// A chain that stopped at a block goes up to the one before.
     pub(crate) fn last_block_to_build(&self) -> i64 {
-        let buffered = self.fetch.buffer_block_number();
-        match self.indexing_error {
-            Some(error) if !error.is_running() => buffered.min(error.at_block - 1),
-            _ => buffered,
-        }
+        self.fetch
+            .buffer_block_number()
+            .min(self.last_block_to_run())
     }
 
     /// The chain as a batch begins: the frontier as it stood, while responses

@@ -56,8 +56,6 @@ pub(crate) struct HandlerThread {
     /// It loads what `pending_rollback` restores, as the thread that had it was
     /// cut off.
     pub(crate) is_repeating_rollback: bool,
-    /// Why what it ran was cut off.
-    pub(crate) cut_off_by: Option<CutOffBy>,
     /// The first block of what was cut off, by chain index.
     pub(crate) lost_work: BTreeMap<usize, i64>,
     /// Its last batch is saved as running before it is handed over, which one
@@ -65,6 +63,8 @@ pub(crate) struct HandlerThread {
     pub(crate) saves_batch_first: bool,
     /// Whether it goes on.
     pub(crate) lifetime: Lifetime,
+    /// Its JavaScript is gone.
+    pub(crate) has_exited: bool,
 }
 
 /// What a handler that threw ran on.
@@ -88,7 +88,9 @@ pub(crate) enum Lifetime {
     GivingUpChains,
     /// What it ran was cut off, and its chains go back to their last finished
     /// batch once nothing asked of it is left unanswered.
-    TakingBackUnfinishedWork,
+    TakingBackUnfinishedWork {
+        by: CutOffBy,
+    },
     /// Its chains are back there, and go on on another thread.
     WaitingForReplacement,
     /// It runs no handlers anymore.
@@ -121,10 +123,10 @@ impl HandlerThread {
             busy_or_idle_since_ms: now_ms,
             started_ms: now_ms,
             is_repeating_rollback: false,
-            cut_off_by: None,
             lost_work: BTreeMap::new(),
             saves_batch_first: false,
             lifetime: Lifetime::Running,
+            has_exited: false,
         }
     }
 
@@ -134,7 +136,7 @@ impl HandlerThread {
         match self.lifetime {
             Lifetime::Running => true,
             Lifetime::GivingUpChains => self.pending_rollback.is_some(),
-            Lifetime::TakingBackUnfinishedWork
+            Lifetime::TakingBackUnfinishedWork { .. }
             | Lifetime::WaitingForReplacement
             | Lifetime::Ended => false,
         }
@@ -537,7 +539,7 @@ impl IndexerState {
                 return;
             }
         };
-        if self.handler_threads[thread_index].lifetime == Lifetime::TakingBackUnfinishedWork {
+        if self.handler_threads[thread_index].has_been_cut_off() {
             self.take_back_unfinished_work(lent, thread_index);
             return;
         }
@@ -629,7 +631,7 @@ impl IndexerState {
                 delivery.mark_delivered(&chain_items.items.meta);
             }
         }
-        let is_realtime = self.chains.iter().all(ChainState::is_ready);
+        let is_realtime = self.is_realtime();
         let saved_as_running = self.save_as_running(lent, thread_index, &batch);
         let thread = &mut self.handler_threads[thread_index];
         thread.saves_batch_first = saved_as_running.is_some();

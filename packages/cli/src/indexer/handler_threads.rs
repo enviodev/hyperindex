@@ -1,9 +1,9 @@
 //! The JavaScript threads that run one indexer's handlers: Node workers, which
 //! the main thread starts when the run asks for them (the engine's
 //! `handler_threads.rs`). Node can end a worker that runs out of memory, and
-//! not the main thread, so that one runs handlers only in a test. All threads are handles on the same indexer, so they
-//! share its engine, its storage and its connections; each keeps the in-memory
-//! entities of its own chains.
+//! not the main thread, so that one runs handlers only in a test. All threads
+//! are handles on the same indexer, so they share its engine, its storage and
+//! its connections; each keeps the in-memory entities of its own chains.
 //!
 //! Only an indexer without a cross-chain entity runs on several: no handler
 //! can then read what another chain's handler wrote, so no order between
@@ -16,6 +16,7 @@ use napi::Env;
 use napi::bindgen_prelude::Function;
 use napi_derive::napi;
 use parking_lot::Mutex;
+use serde_json::json;
 
 use super::config::RunConfigHandle;
 use super::registration::{ChainInputs, CompiledRegistrations};
@@ -23,10 +24,11 @@ use super::runtime::StartChain;
 use super::{Indexer, SharedIndexer};
 use crate::clock::ClockHandle;
 use crate::engine::commits::Sequence;
+use crate::engine::handler_threads::no_more_threads_message;
 use crate::engine::host::{Host, HostRequest};
 use crate::heap_guard::guard_worker;
 use crate::js_thread::{JsCallback, JsThread};
-use crate::logger::Logger;
+use crate::logger::{Level, Logger};
 use crate::storage::types::Sequence as StoredSequence;
 use std::sync::Arc;
 
@@ -37,10 +39,20 @@ const MEMORY_PER_THREAD_BYTES: f64 = 1024. * 1024. * 1024.;
 /// what Rust and Node keep outside them.
 const HEAPS_PART: f64 = 0.75;
 
-const SHARED_ENTITIES_BY_DEFAULT: &str = "All chains run on one thread, as they share entities. For faster indexing, set `disable_default_cross_chain: true` in config.yaml if no chain needs what another one saves, and index from the start again: each chain then has entities of its own.";
-const SHARED_ENTITIES: &str = "All chains run on one thread, as they share entities. For faster indexing, remove `@crossChain` from the schema if no chain needs what another one saves, and index from the start again: each chain then has entities of its own.";
-const SENDS_DELIVERIES: &str = "All chains run on one thread, as an effect with `mode: \"durableDeliveryAfterCommit\"` sends its deliveries from there.";
-const LITTLE_MEMORY: &str = "All chains run on one thread, as another one needs 2 GB of memory in total. Give the indexer more memory for faster indexing.";
+const SENDS_DELIVERIES: &str = "All chains run on one thread, as an effect has `mode: \"durableDeliveryAfterCommit\"`. An error in a handler stops all of them then, and not only its own chain.";
+const LITTLE_MEMORY: &str = "All chains run on one thread, as a second one takes at least 2 GB of memory. Give the indexer more memory for faster indexing.";
+
+/// `restart` is the command that indexes from the start again.
+fn shared_entities(is_by_default: bool, restart: &str) -> String {
+    let change = if is_by_default {
+        "set `disable_default_cross_chain: true` in config.yaml"
+    } else {
+        "remove `@crossChain` from schema.graphql"
+    };
+    format!(
+        "All chains run on one thread, as they share entities. If no chain needs what another one saves, {change} for faster indexing, and run `{restart}`, which indexes from the start again. Each chain then has entities of its own."
+    )
+}
 
 /// How many threads may run the handlers of `chain_count` chains: at most one
 /// per chain, and as many as the memory is for and the settings allow.
@@ -90,7 +102,7 @@ pub(super) struct HandlerThreads {
     /// What no thread's heap grows past, as the user asks.
     max_heap_bytes: Option<f64>,
     /// Why all chains share a thread that could each have their own.
-    why_one_thread: Option<&'static str>,
+    why_one_thread: Option<String>,
     /// An effect saves deliveries, which the thread that ran the handler keeps
     /// sending: the chains stay on the first thread.
     pub sends_deliveries: bool,
@@ -111,7 +123,7 @@ pub(super) struct StartingThreads {
     pub memory_limit_bytes: f64,
     /// Whether a full heap may get a higher limit.
     pub can_heaps_grow: bool,
-    pub why_one_thread: Option<&'static str>,
+    pub why_one_thread: Option<String>,
 }
 
 impl HandlerThreads {
@@ -149,9 +161,9 @@ impl HandlerThreads {
             memory_limit_bytes: self.memory_limit_bytes,
             can_heaps_grow: self.max_heap_bytes.is_none(),
             why_one_thread: if self.sends_deliveries && self.most > 1 {
-                Some(SENDS_DELIVERIES)
+                Some(SENDS_DELIVERIES.to_string())
             } else {
-                self.why_one_thread
+                self.why_one_thread.take()
             },
         })
     }
@@ -202,15 +214,13 @@ impl Indexer {
         threads.why_one_thread = if chain_count < 2 {
             None
         } else if !can_split {
-            Some(if config.host.default_cross_chain {
-                SHARED_ENTITIES_BY_DEFAULT
-            } else {
-                SHARED_ENTITIES
-            })
+            let run = config.startup.run_command.name();
+            let restart = config.startup.command(&format!("{run} --restart"));
+            Some(shared_entities(config.host.default_cross_chain, &restart))
         } else {
             let has_little_memory = memory_bytes < 2. * MEMORY_PER_THREAD_BYTES;
             (threads.most == 1 && has_little_memory && !config.startup.isolated)
-                .then_some(LITTLE_MEMORY)
+                .then(|| LITTLE_MEMORY.to_string())
         };
         threads.can_start = true;
         threads.memory_limit_bytes = memory_bytes;
@@ -275,7 +285,7 @@ impl Indexer {
         }
         self.guard_worker_heap(env)?;
         match self.engine_if_started() {
-            Some(engine) => engine.add_handler_thread(host),
+            Some(engine) => engine.add_handler_thread(self.thread_index, host),
             None => {
                 let mut threads = self.handler_threads.lock();
                 threads.before_start.push((self.thread_index, host));
@@ -284,12 +294,12 @@ impl Indexer {
         Ok(())
     }
 
-    /// Whether the thread ended because its memory ran out, and the run goes on
-    /// without it.
+    /// Says that a thread that ran handlers is gone, and returns whether the run
+    /// had given it up, and goes on without it.
     #[napi]
-    pub fn has_run_out_of_memory(&self, thread_index: u32) -> bool {
+    pub fn handler_thread_exited(&self, thread_index: u32) -> bool {
         self.engine_if_started()
-            .is_some_and(|engine| engine.host(thread_index as usize).is_out_of_memory())
+            .is_some_and(|engine| engine.handler_thread_exited(thread_index as usize))
     }
 
     /// Whether the run goes on on another thread when a handler throws on this
@@ -301,13 +311,17 @@ impl Indexer {
 
     /// Another thread can't run handlers.
     #[napi]
-    pub fn refuse_handler_thread(&self) {
+    pub fn refuse_handler_thread(&self, reason: String, logger: &Logger) {
         match self.engine_if_started() {
-            Some(engine) => engine.refuse_handler_thread(),
+            Some(engine) => engine.refuse_handler_thread(reason),
             None => {
+                logger.bind(Vec::new()).log(
+                    Level::WARN,
+                    &no_more_threads_message(&reason),
+                    &json!({}),
+                );
                 let mut threads = self.handler_threads.lock();
                 threads.most = 1;
-                threads.can_start = false;
             }
         }
     }

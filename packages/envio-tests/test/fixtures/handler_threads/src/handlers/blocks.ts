@@ -21,6 +21,9 @@ if (failure === "loading twice" && !isFirstWorker) {
   setInterval(() => console.log("the thread that failed to load goes on"), 100);
   throw new Error("this file loads once only");
 }
+if (failure === "loading on the second" && threadId === 2) {
+  throw new Error("the service this file asks is down");
+}
 if (failure === "waiting" && !isFirstWorker) {
   // Asks again and again for a lock that the first thread never lets go.
   setInterval(() => {}, 100);
@@ -68,6 +71,22 @@ const countCall = createEffect(
   async ({ input }) => input,
 );
 
+if (process.env.TEST_DELIVERS) {
+  createEffect(
+    {
+      name: "tell",
+      mode: "durableDeliveryAfterCommit",
+      crossChain: false,
+      ordering: "unordered",
+      input: S.number,
+      rateLimit: false,
+      timeout: { seconds: 10 },
+      retry: { backoff: { initial: { seconds: 1 }, factor: 2, max: { minutes: 5 } }, giveUpAfter: "never" },
+    },
+    async () => {},
+  );
+}
+
 indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
   if (block.number === 5) {
     if (failure === "unhandled rejection" && !context.isPreload) {
@@ -81,9 +100,10 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
       process.exit(Number(failure.slice("exit ".length)));
     }
   }
+  const isBadHere = process.env.TEST_GREEDY_HOW !== "throws on the first thread" || isFirstWorker;
   const fitsNow = existsSync(process.env.TEST_GREEDY_UNTIL_FILE ?? "");
-  if (context.chain.id === greedyChain && block.number === greedyBlock && !fitsNow) {
-    if (process.env.TEST_GREEDY_HOW === "throws") {
+  if (context.chain.id === greedyChain && block.number === greedyBlock && !fitsNow && isBadHere) {
+    if (process.env.TEST_GREEDY_HOW?.startsWith("throws")) {
       // Not to be left behind by the failed run.
       context.HandledBlock.set({ id: "half done", process: process.pid, thread: threadId });
       throw new Error(`block ${block.number} is bad`);

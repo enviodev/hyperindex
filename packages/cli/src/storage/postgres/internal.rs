@@ -463,6 +463,15 @@ pub(crate) fn add_indexing_error_block(pg_schema: &str) -> String {
     )
 }
 
+/// Before their table is locked to add a column: who reads a view locks it
+/// first, and would wait for this while this waits for them.
+pub(crate) fn lock_views(pg_schema: &str) -> String {
+    format!(
+        "LOCK TABLE \"{pg_schema}\".\"{META_VIEW}\", \"{pg_schema}\".\"{CHAIN_METADATA_VIEW}\" \
+         IN ACCESS EXCLUSIVE MODE;"
+    )
+}
+
 /// Replaced on a schema of an older version, which only takes new columns after
 /// those it has.
 pub(crate) fn views(pg_schema: &str) -> String {

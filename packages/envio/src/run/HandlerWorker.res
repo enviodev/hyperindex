@@ -5,8 +5,7 @@
 type workerData = {
   runId: int,
   autoLoadFiles: array<string>,
-  // Undefined for the first thread: no other holds what the files may wait for.
-  loadTimeoutMs?: int,
+  isFirst: bool,
 }
 
 // Told by the main thread.
@@ -48,7 +47,7 @@ let refuseSignalListeners: unit => unit = %raw(`() => {
         const caller = new Error().stack.split("\n")[2] ?? "";
         if (!/[\\/]node_modules[\\/]/.test(caller)) {
           throw new Error(
-            "\`process." + method + "(\"" + event + "\")\` is never called in a handler file: Envio handles signals itself, and stops the indexer. Remove the listener. To close what the file opened, listen for \"exit\" instead, which is called on every orderly end."
+            "\`process." + method + "(\"" + event + "\")\` is never called in a handler file: Envio handles signals itself, and stops the indexer. Remove the listener. What the file opened closes with the process."
           );
         }
       }
@@ -57,8 +56,7 @@ let refuseSignalListeners: unit => unit = %raw(`() => {
   }
 }`)
 
-let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
-  let isFirst = loadTimeoutMs === None
+let run = async ({runId, autoLoadFiles, isFirst}) => {
   let shared = Core.getAddon()->Indexer.openSharedRun(runId)
   let logger = shared->Indexer.sharedLogger->Logger.flushedOnExit
   let isReady = ref(false)
@@ -85,21 +83,10 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
       failToLoad(reason->HandlerLoader.failureMessage)
     }
   )
-  // A file can wait forever for what the first thread's copy of it holds, such
-  // as a lock, and the run may wait for this thread.
-  let loadTimeout =
-    loadTimeoutMs->Option.map(loadTimeoutMs =>
-      setTimeout(
-        () =>
-          failToLoad(
-            `they were still loading after ${(loadTimeoutMs / 1000)
-                ->Int.toString} seconds. Look for an \`await\` outside of the handlers that waits for something only one thread can have, such as a lock or a port.`,
-          ),
-        loadTimeoutMs,
-      )
-    )
   switch {
-    HandlerLoading.prepare(~logger, shared->Indexer.sharedConfig)
+    shared
+    ->Indexer.sharedConfig
+    ->HandlerLoading.prepare(~logger, ~isHeard=() => isFirst || isReady.contents, _)
     refuseSignalListeners()
     let indexer = shared->Indexer.sharedIndexer
     let startedAt = Clock.real->Clock.readTimeRef
@@ -110,7 +97,6 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
       ~autoLoadFiles,
     )
     let loadedInMs = Clock.real->Clock.secondsSince(startedAt) *. 1000.
-    loadTimeout->Option.forEach(clearTimeout)
     if !isFirst {
       await Utils.delay(failsSoonAfterLoadingMs)
     }

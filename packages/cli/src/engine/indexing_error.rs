@@ -1,13 +1,14 @@
 //! What follows a block that can't be indexed: its handler throws, or needs more
-//! memory than there is, even on its own (`out_of_memory`). The chain is indexed
+//! memory than there is, even on its own (`cut_off_threads`). The chain is indexed
 //! up to that block and stops there with an indexing error, and the others go on
 //! without it. The process stays up, whatever is left: one that ends is only
 //! started again, until its hosting platform gives up on it.
 //!
 //! What failed may pass, such as an API that is down or what else was in memory,
-//! so the block is tried again after a pause: a short one once live, when every
-//! minute counts, and longer ones in a backfill, which has other chains to index
-//! and whose memory frees up once they are done. A try that fails takes its
+//! so the block is tried again after a pause: a short one when nothing else is
+//! left to do or the run is live, when every minute counts, and longer ones while
+//! a backfill has other chains to index, whose memory frees up once they are
+//! done. A try that fails takes its
 //! thread along, so it has one to itself, where nothing else is lost. A block that
 //! got the process killed waits for the next start instead, as another try could
 //! end the others.
@@ -22,8 +23,8 @@ use crate::logger::Level;
 
 /// Seconds after the first failure, the second, and so on. The last one repeats.
 /// An error often passes at once, which memory doesn't.
-const REALTIME_PAUSES: [u32; 3] = [5, 15, 60];
-const BACKFILL_PAUSES: [u32; 6] = [5, 15, 60, 5 * 60, 15 * 60, 60 * 60];
+const SHORT_PAUSES: [u32; 3] = [5, 15, 60];
+const PAUSES_BESIDE_A_BACKFILL: [u32; 6] = [5, 15, 60, 5 * 60, 15 * 60, 60 * 60];
 const FIRST_PAUSE_OF_MEMORY: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,11 +62,11 @@ enum Retry {
     Running,
 }
 
-fn pause_seconds(cause: Cause, is_realtime: bool, failed_retries: usize) -> u32 {
-    let pauses: &[u32] = if is_realtime {
-        &REALTIME_PAUSES
+fn pause_seconds(cause: Cause, is_beside_a_backfill: bool, failed_retries: usize) -> u32 {
+    let pauses: &[u32] = if is_beside_a_backfill {
+        &PAUSES_BESIDE_A_BACKFILL
     } else {
-        &BACKFILL_PAUSES
+        &SHORT_PAUSES
     };
     let first = match cause {
         Cause::HandlerThrew => 0,
@@ -74,7 +75,7 @@ fn pause_seconds(cause: Cause, is_realtime: bool, failed_retries: usize) -> u32 
     pauses[(first + failed_retries).min(pauses.len() - 1)]
 }
 
-fn in_words(seconds: u32) -> String {
+pub(super) fn in_words(seconds: u32) -> String {
     match seconds {
         0..60 => format!("{seconds} seconds"),
         60 => "1 minute".to_string(),
@@ -108,6 +109,18 @@ impl ChainState {
         self.indexing_error
             .is_some_and(|error| error.cause != Cause::HandlerThrew)
     }
+
+    /// Up to the one before the block it stopped at, which is tried on its own
+    /// later.
+    pub(super) fn last_block_to_run(&self) -> i64 {
+        self.indexing_error
+            .filter(|error| !error.is_running())
+            .map_or(i64::MAX, |error| error.at_block - 1)
+    }
+
+    fn is_at_its_indexing_error(&self) -> bool {
+        self.processing_block_number >= self.last_block_to_run()
+    }
 }
 
 impl IndexerState {
@@ -122,9 +135,12 @@ impl IndexerState {
             .indexing_error
             .filter(IndexingError::is_running)
             .map_or(0, |error| error.failed_retries + 1);
-        let pause_seconds = pause_seconds(cause, self.is_realtime(), failed_retries);
-        // With no thread to go on on, another failure ends the run.
-        let is_retried = cause != Cause::KilledProcess && self.can_start_handler_threads();
+        let pause_seconds = pause_seconds(
+            cause,
+            self.is_backfilling_beside(lent, chain_index),
+            failed_retries,
+        );
+        let is_retried = cause != Cause::KilledProcess;
         self.chains[chain_index].indexing_error = Some(IndexingError {
             at_block,
             cause,
@@ -205,14 +221,13 @@ impl IndexerState {
     /// entities it may read, stopped at a block. It gets to that block first.
     pub(super) fn is_stopped_by_indexing_error(&self, chain_index: usize) -> bool {
         let chain_state = &self.chains[chain_index];
-        let is_before_its_block = chain_state
-            .indexing_error
-            .is_some_and(|error| chain_state.processing_block_number < error.at_block - 1);
-        !is_before_its_block
-            && self.chains[self.chains_rolled_back_with(chain_index)]
-                .iter()
-                .filter_map(|chain| chain.indexing_error)
-                .any(|error| !error.is_running())
+        if chain_state.indexing_error.is_some() {
+            return chain_state.is_at_its_indexing_error();
+        }
+        // Until the other is past the block, which nothing is to run beside.
+        self.chains[self.chains_rolled_back_with(chain_index)]
+            .iter()
+            .any(|chain| chain.indexing_error.is_some())
     }
 
     /// A block has, or is about to have, a thread to itself.
@@ -232,6 +247,7 @@ impl IndexerState {
     pub(super) fn next_block_retry_ms(&self) -> Option<f64> {
         self.chains
             .iter()
+            .filter(|chain| chain.is_at_its_indexing_error())
             .filter_map(|chain| match chain.indexing_error?.retry {
                 Retry::AfterPause { until_ms } => Some(until_ms),
                 Retry::OnNextStart | Retry::WaitingForHandlerThread | Retry::Running => None,
@@ -243,6 +259,7 @@ impl IndexerState {
         for error in self
             .chains
             .iter_mut()
+            .filter(|chain| chain.is_at_its_indexing_error())
             .filter_map(|chain| chain.indexing_error.as_mut())
         {
             if let Retry::AfterPause { until_ms } = error.retry
@@ -263,24 +280,13 @@ impl IndexerState {
             else {
                 continue;
             };
-            // Another failure would then end the run.
-            if !self.can_start_handler_threads() {
-                self.set_retry(chain_index, error, Retry::OnNextStart);
-                continue;
-            }
             let from_thread_index = self.handler_thread_of(chain_index);
             let from = &self.handler_threads[from_thread_index];
-            let chain_state = &self.chains[chain_index];
-            if !from.is_running()
-                || !self.is_stopped_by_indexing_error(chain_index)
-                || chain_state.processing_block_number
-                    != chain_state.committed_progress_block_number
+            if !from.takes_work()
                 || self.is_rolling_back(chain_index)
-                || chain_state.fetch.is_registering_contracts()
-                || self
-                    .commits
-                    .ids
-                    .has_unwritten(lent.chains[chain_index].config.chain_id)
+                // Taken back meanwhile, a batch being built may hold the chain.
+                || !self.is_stopped_by_indexing_error(chain_index)
+                || !self.is_everything_run_written(lent, chain_index)
             {
                 continue;
             }
@@ -289,7 +295,7 @@ impl IndexerState {
                     && !self.has_nothing_left_without_others(lent, other)
             });
             let mut thread_index = from_thread_index;
-            if has_others_beside {
+            if has_others_beside && self.can_start_more_threads() {
                 // The next batch there writes what it restores.
                 if from.pending_rollback.is_some() {
                     continue;
@@ -313,8 +319,11 @@ impl IndexerState {
                 self.move_chain(lent, chain_index, empty);
                 thread_index = empty;
             }
-            self.set_retry(chain_index, error, Retry::Running);
             let chain_state = &mut self.chains[chain_index];
+            chain_state.indexing_error = Some(IndexingError {
+                retry: Retry::Running,
+                ..error
+            });
             chain_state.item_limit = Some(1);
             // It had its tries, so one more failure is enough.
             chain_state.block_lost_on_its_own = Some(error.at_block);
@@ -324,8 +333,15 @@ impl IndexerState {
         }
     }
 
-    fn set_retry(&mut self, chain_index: usize, error: IndexingError, retry: Retry) {
-        self.chains[chain_index].indexing_error = Some(IndexingError { retry, ..error });
+    /// Whether other chains have a backfill to go on with meanwhile.
+    fn is_backfilling_beside(&self, lent: &Lent, chain_index: usize) -> bool {
+        !self.is_realtime()
+            && self.can_others_go_on()
+            && (0..self.chains.len()).any(|other| {
+                other != chain_index
+                    && self.chains[other].indexing_error.is_none()
+                    && !self.has_nothing_left_without_others(lent, other)
+            })
     }
 
     /// The chain is at its end block. In a backfill it can also be at its head,
@@ -402,17 +418,17 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     #[test]
-    fn pauses_grow_in_a_backfill_and_stay_short_once_live() {
-        let pauses = |cause, is_realtime| {
+    fn pauses_grow_only_beside_a_backfill() {
+        let pauses = |cause, is_beside_a_backfill| {
             [0, 1, 2, 3, 4, 9]
-                .map(|failed_retries| pause_seconds(cause, is_realtime, failed_retries))
+                .map(|failed_retries| pause_seconds(cause, is_beside_a_backfill, failed_retries))
         };
         assert_eq!(
             [
-                pauses(Cause::HandlerThrew, false),
                 pauses(Cause::HandlerThrew, true),
-                pauses(Cause::OutOfMemory, false),
+                pauses(Cause::HandlerThrew, false),
                 pauses(Cause::OutOfMemory, true),
+                pauses(Cause::OutOfMemory, false),
             ],
             [
                 [5, 15, 60, 300, 900, 3600],

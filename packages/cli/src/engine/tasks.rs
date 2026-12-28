@@ -107,7 +107,8 @@ pub(crate) enum Task {
         from_thread_index: usize,
         chain_id: u64,
     },
-    /// Load the handlers on another thread. Answered with
+    /// Load the handlers on another thread, in place of one that ended if there
+    /// is any. Answered with
     /// `HandlerThreadStarted` or `HandlerThreadRefused`.
     StartHandlerThread { thread_index: usize },
     /// End a handler thread that has no chain left.
@@ -169,13 +170,21 @@ pub(crate) enum Outcome {
         thread_index: usize,
         ran: RanBatch,
     },
-    /// Another thread is ready to run handlers.
-    HandlerThreadStarted,
-    /// Handlers don't load on another thread.
-    HandlerThreadRefused,
-    /// What a handler thread ran was cut off, as it took all the memory it
-    /// could get.
-    HandlerThreadOutOfMemory {
+    /// The thread asked for is ready to run handlers.
+    HandlerThreadStarted {
+        thread_index: usize,
+    },
+    /// The handlers didn't load on it.
+    HandlerThreadRefused {
+        reason: String,
+    },
+    /// What a handler thread ran was cut off.
+    HandlerThreadCutOff {
+        thread_index: usize,
+        by: CutOffBy,
+    },
+    /// Its JavaScript is gone, so another may take its place.
+    HandlerThreadExited {
         thread_index: usize,
     },
     /// A chain's sources saw a block above its known height.
@@ -266,10 +275,15 @@ impl IndexerState {
                 built,
             } => self.built_batch(lent, thread_index, built),
             Outcome::BatchRan { thread_index, ran } => self.ran_batch(lent, thread_index, ran),
-            Outcome::HandlerThreadStarted => self.handler_thread_started(lent),
-            Outcome::HandlerThreadRefused => self.handler_thread_refused(lent),
-            Outcome::HandlerThreadOutOfMemory { thread_index } => {
-                self.cut_off_handler_thread(lent, thread_index, CutOffBy::OutOfMemory);
+            Outcome::HandlerThreadStarted { thread_index } => {
+                self.handler_thread_started(lent, thread_index);
+            }
+            Outcome::HandlerThreadRefused { reason } => self.handler_thread_refused(lent, &reason),
+            Outcome::HandlerThreadCutOff { thread_index, by } => {
+                self.cut_off_handler_thread(lent, thread_index, by);
+            }
+            Outcome::HandlerThreadExited { thread_index } => {
+                self.handler_threads[thread_index].has_exited = true;
             }
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
@@ -333,7 +347,10 @@ impl IndexerState {
             .due_ms()
             .map(|at_ms| (at_ms, "throttled write"));
         let block_retry = self.next_block_retry_ms().map(|at_ms| (at_ms, BLOCK_RETRY));
-        [retry, throttle, block_retry]
+        let replacement = self
+            .next_replacement_ms()
+            .map(|at_ms| (at_ms, "handler thread retry"));
+        [retry, throttle, block_retry, replacement]
             .into_iter()
             .flatten()
             .min_by(|(left, _), (right, _)| left.total_cmp(right))

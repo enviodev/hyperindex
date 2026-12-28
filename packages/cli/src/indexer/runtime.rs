@@ -312,17 +312,19 @@ impl Indexer {
                     save_full_history: host_config.should_save_full_history,
                     sequence,
                 },
-                in_memory_objects_target: host_config.in_memory_objects_target as usize,
+                in_memory_objects_target: startup.settings.in_memory_objects_target as usize,
                 chain_meta_interval_ms: u64::from(
-                    host_config.throttle.chain_metadata_interval_millis,
+                    startup.settings.throttle.chain_metadata_interval_millis,
                 ),
-                prune_interval_ms: f64::from(host_config.throttle.prune_stale_data_interval_millis),
+                prune_interval_ms: f64::from(
+                    startup.settings.throttle.prune_stale_data_interval_millis,
+                ),
                 storage_hook: self.storage_hook.lock().clone(),
             },
             checkpoint_ids: CheckpointIds::new(sequence, committed),
         })
         .map_err(|error| {
-            napi::Error::from_reason(format!("Failed to start the engine's thread: {error}"))
+            napi::Error::from_reason(format!("Failed to start a thread for the indexer: {error}. Raise the limit on threads or processes, or free some memory, and start it again."))
         })?;
         // Runs before the hook napi stops the tokio runtime in: hooks run last
         // added first.
@@ -355,7 +357,14 @@ impl Indexer {
         });
         // A caught-up run keeps to one thread anyway.
         if let Some(why) = why_one_thread.filter(|_| !self.is_realtime()) {
-            logger.bind(Vec::new()).log(Level::INFO, why, &json!({}));
+            logger.bind(Vec::new()).log(Level::INFO, &why, &json!({}));
+        }
+        if memory_limit_bytes > 0. && !crate::heap_guard::can_guard() {
+            logger.bind(Vec::new()).log(
+                Level::WARN,
+                "This version of Node.js doesn't let the indexer go on after its handlers run out of memory: the process ends then. Use the latest Node.js 22 or 24.",
+                &json!({}),
+            );
         }
         engine.start();
         // Once the run's readings have started: the display draws its first

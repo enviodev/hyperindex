@@ -152,7 +152,17 @@ impl Storage {
     /// the chains' frontier is back at 0, so it trims all their rows, and does
     /// so on the next start should this one die in between.
     pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
-        self.postgres.reset_chains(inputs).await
+        let has_added = self.postgres.reset_chains(inputs).await?;
+        self.show_added_columns(has_added).await;
+        Ok(())
+    }
+
+    /// Hasura reads a table's columns once, so it misses those a schema of an
+    /// older version got since.
+    async fn show_added_columns(&self, has_added: bool) {
+        if has_added && let Some(hasura) = &self.hasura {
+            hasura.reload().await;
+        }
     }
 
     pub(crate) async fn read_stored_config(&self) -> Result<StoredConfig> {
@@ -187,11 +197,8 @@ impl Storage {
     /// store holds as it was.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         let resumed = self.postgres.resume(chain_ids).await?;
-        if resumed.has_added_what_older_versions_lack
-            && let Some(hasura) = &self.hasura
-        {
-            hasura.reload().await;
-        }
+        self.show_added_columns(resumed.has_added_what_older_versions_lack)
+            .await;
         Ok(resumed)
     }
 
