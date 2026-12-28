@@ -20,33 +20,27 @@ type logEntry =
   | @as(4) AsksFor
   | @as(5) Finds
   | @as(6) Writes
-  | @as(7) Spoils
-  | @as(8) IsOver
-  | @as(9) IsAborted
-  | @as(10) Fails
-  | @as(11) ReadsTooMuch
-  | @as(12) GoesOnByItself
-  | @as(13) ForgetsRows
-  | @as(14) LetsGoOf
-  | @as(15) RanInOrderFrom
-  | @as(16) LeftBy
-  | @as(17) RanInOrderUntil
+  | @as(7) IsOver
+  | @as(8) IsAborted
+  | @as(9) Fails
+  | @as(10) ReadsTooMuch
+  | @as(11) GoesOnByItself
+  | @as(12) ForgetsRows
+  | @as(13) LetsGoOf
+  | @as(14) RanInOrderFrom
+  | @as(15) LeftBy
+  | @as(16) RanInOrderUntil
 
 // Numbers of rows from here on are places among those the hand-over names.
 let firstNamed = 2147483648.
 
 // The rows of one entity that the runs since the last hand-over left, as they are staged.
-type rec writtenRows = {
+type writtenRows = {
   entityConfig: Internal.entityConfig,
   writers: array<StagedRows.writer>,
   mutable cells: array<cell>,
   mutable rows: array<row>,
-  // Which run left each, where it isn't of a stretch.
-  mutable by: array<Null.t<runLogged>>,
 }
-
-// Where the log tells what a run wrote, and how it ended.
-and runLogged = {writer: run, firstWrite: int, endsAt: int}
 
 type chunk = {
   // Those that come later have higher ones, whatever their chain.
@@ -102,8 +96,9 @@ type t = {
   mutable irregularIn: int,
   // Some store keeps what every block left.
   mutable keepsBlocks: bool,
-  // Not once a stretch left a row no store takes: only the run that did is to fail.
-  mutable runsInOrder: bool,
+  // Once a run left a row no store takes, each tells of what it wrote whether they do: the one
+  // that did is to fail.
+  mutable checksRows: bool,
   // --- To hand over. ---
   mutable log: Uint32Array.t,
   mutable logLength: int,
@@ -277,14 +272,12 @@ let writtenOf = (loop: t, entityConfig: Internal.entityConfig) =>
     writers: loop.entityWriters(entityConfig.index),
     cells: [],
     rows: [],
-    by: [],
   })
 
 // No store takes a value the handlers set.
 exception RefusedRows(exn)
-exception RefusedRow({by: Null.t<runLogged>, error: exn})
 
-let stageWritten = (loop: t, {entityConfig, writers, cells, rows, by}: writtenRows) => {
+let stageWritten = (loop: t, {entityConfig, writers, cells, rows}: writtenRows) => {
   let client = loop.runtime.params.hostState->HostState.runtime
   let handle =
     client
@@ -302,13 +295,7 @@ let stageWritten = (loop: t, {entityConfig, writers, cells, rows, by}: writtenRo
             ~entityId=(cells->Array.getUnsafe(row)).id->(Utils.magic: EntityId.t => unknown),
             entity,
           ) catch {
-          | error =>
-            throw(
-              RefusedRow({
-                by: by->Array.getUnsafe(row),
-                error: RefusedRows(entityConfig->Storage.changesErrorOf(error)),
-              }),
-            )
+          | error => throw(RefusedRows(entityConfig->Storage.changesErrorOf(error)))
           }
         ),
     )
@@ -321,44 +308,24 @@ let clearLog = (loop: t) => {
   loop.logOf = -1.
 }
 
-// The run fails on what it wrote. Others may have read it since.
-let refuse = (loop: t, {writer, firstWrite, endsAt} as by: runLogged, error) => {
-  writer.status = Failed(error)
-  let at = ref(firstWrite)
-  while at.contents < endsAt {
-    loop.log->setAt(at.contents, (Spoils :> int)->Int.toFloat)
-    at := at.contents + 2
-  }
-  loop.log->setAt(endsAt, (Fails :> int)->Int.toFloat)
-  loop.written->Map.forEach(written => {
-    let isKept = written.by->Array.map(other => other->Null.toOption !== Some(by))
-    let keep = array => array->Array.filterWithIndex((_, at) => isKept->Array.getUnsafe(at))
-    written.cells = keep(written.cells)
-    written.rows = keep(written.rows)
-    written.by = keep(written.by)
-  })
-}
+let discard = (loop: t, staged: array<Runtime.writtenRows>) =>
+  loop.runtime.params.hostState
+  ->HostState.runtime
+  ->StorageClient.discardStaged(staged->Array.map(({handle}) => handle))
 
-exception RefusedStretch
-
-let rec stageAll = (loop: t) => {
+let stageAll = (loop: t) => {
   let staged = []
-  switch loop.written->Map.forEach(written =>
-    if written.rows->Array.length > 0 {
-      staged->Array.push(loop->stageWritten(written))->ignore
-    }
-  ) {
-  | () => staged
-  | exception RefusedRow({by, error}) =>
-    loop.runtime.params.hostState
-    ->HostState.runtime
-    ->StorageClient.discardStaged(staged->Array.map(({handle}) => handle))
-    switch by->Null.toOption {
-    | Some(by) =>
-      loop->refuse(by, error)
-      loop->stageAll
-    | None => throw(RefusedStretch)
-    }
+  try {
+    loop.written->Map.forEach(written =>
+      if written.rows->Array.length > 0 {
+        staged->Array.push(loop->stageWritten(written))->ignore
+      }
+    )
+    staged
+  } catch {
+  | exn =>
+    loop->discard(staged)
+    throw(exn)
   }
 }
 
@@ -376,10 +343,9 @@ let tellOfStretch = (loop: t, ~end) =>
         loop->push(LeftBy, cell.leftAt -. loop.logFrom)
       }
       loop->pushCell(Writes, cell)
-      let {cells, rows, by} = loop->writtenOf(cell.table.entityConfig)
+      let {cells, rows} = loop->writtenOf(cell.table.entityConfig)
       cells->Array.push(cell)->ignore
       rows->Array.push(cell.row)->ignore
-      by->Array.push(Null.null)->ignore
     })
     loop->push(RanInOrderUntil, end -. 1. -. loop.logFrom)
     loop.logOf = -1.
@@ -442,8 +408,8 @@ let rec handOver = (
     batchEnd !== None
   if hasNews && !(loop.runtime.params.hostState->HostState.isStopped) {
     switch loop->stageAll {
-    | exception RefusedStretch =>
-      loop.runsInOrder = false
+    | exception RefusedRows(_) =>
+      loop.checksRows = true
       let added =
         addedEvents->Array.reduce(0, (sum, {blockNumbers}) => sum + blockNumbers->TypedArray.length)
       let known = loop.events->Array.length - added
@@ -477,7 +443,6 @@ let rec handOver = (
       loop.written->Map.forEach(written => {
         written.cells = []
         written.rows = []
-        written.by = []
       })
     }
   }
@@ -663,12 +628,17 @@ let isLastOfBlock = (loop: t, {item, position}: event) =>
   | None => true
   }
 
-let checkIds = writes =>
-  writes->Map.forEachWithKey((_, cell: cell) =>
+let check = (loop: t, writes) =>
+  writes->Map.forEachWithKey((row, cell: cell) => {
     if cell.number === None {
       cell->idText->ignore
     }
-  )
+    if loop.checksRows {
+      let {table: {entityConfig}} = cell
+      let writers = loop.entityWriters(entityConfig.index)
+      loop->discard([loop->stageWritten({entityConfig, writers, cells: [cell], rows: [row]})])
+    }
+  })
 
 // Of a run in order.
 let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
@@ -676,7 +646,7 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
   switch writes->Null.toOption {
   | None => ()
   | Some(writes) =>
-    checkIds(writes)
+    loop->check(writes)
     run.writes = Null.null
     writes->Map.forEachWithKey((row, cell) => {
       if cell.leftAt < stretch.from {
@@ -687,10 +657,7 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
       cell.leftAt = position
     })
   }
-  if event.isLastOfChunk {
-    loop->tellOfStretch(~end=position +. 1.)
-    loop->handOver
-  } else if loop.keepsBlocks && loop->isLastOfBlock(event) {
+  if event.isLastOfChunk || (loop.keepsBlocks && loop->isLastOfBlock(event)) {
     loop->tellOfStretch(~end=position +. 1.)
   }
 }
@@ -700,18 +667,15 @@ let keepWritten = (loop: t, run: run) =>
   | None => loop->push(IsOver, 0.)
   | Some(writes) =>
     run.writes = Null.null
-    let firstWrite = loop.logLength
-    let logged = {writer: run, firstWrite, endsAt: firstWrite + 2 * writes->Map.size}->Null.make
-    checkIds(writes)
+    loop->check(writes)
     writes->Map.forEachWithKey((row, cell) => {
       loop->pushCell(Writes, cell)
       cell.isAtHand = true
       cell.row = row
       cell.leftAt = run.event.position
-      let {cells, rows, by} = loop->writtenOf(cell.table.entityConfig)
+      let {cells, rows} = loop->writtenOf(cell.table.entityConfig)
       cells->Array.push(cell)->ignore
       rows->Array.push(row)->ignore
-      by->Array.push(logged)->ignore
     })
     loop->push(IsOver, 0.)
   }
@@ -961,6 +925,11 @@ and end = (loop: t, run: run, status) => {
   }
   if loop.current->Null.toOption === Some(run) {
     loop.current = Null.null
+
+    // What the batch waits for.
+    if run.isInOrder && run.event.isLastOfChunk {
+      loop->handOver
+    }
     loop->step
   } else {
     loop->wake(~turn)
@@ -1122,7 +1091,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     reads: [],
     irregularIn: -1,
     keepsBlocks: runtime.params.config.userEntities->Array.some(({storage}) => storage.clickhouse),
-    runsInOrder: true,
+    checksRows: false,
     log: Uint32Array.fromLength(4_096),
     logLength: 0,
     logFrom: 1.,
@@ -1183,7 +1152,7 @@ let handlerError = (loop: t, item: Internal.item, exn) => {
 // found its rows, and those to come.
 let goOnInOrder = (loop: t, {handOvers, position, wrongRows}: Runtime.settled) =>
   if wrongRows->TypedArray.length === 0 {
-    if loop.runsInOrder && loop.irregularIn < handOvers && loop.stretch === Null.null {
+    if !loop.checksRows && loop.irregularIn < handOvers && loop.stretch === Null.null {
       loop.stretch = {from: loop.nextFresh, changed: []}->Null.make
     }
   } else {

@@ -148,6 +148,26 @@ describe("Handlers that read rows by their id", () => {
     },
   )
 
+  let refusal = Scenario.captureRefusal()
+  scenario(
+    ~name="planned-runs-refused",
+    ~handler=followsPath ++ `
+  if (block === 3) context.Step.set({ id: "odd", path: Symbol("odd") as any });`,
+  )->Scenario.it(
+    "stop the indexer at a row no store takes, though later events ran with it",
+    ~sources=[{chain: 1}],
+    ~onError=refusal.onError,
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
+      let error = await refusal.awaitStorageError()
+      t.expect((error->Option.map(((message, _)) => message), indexer->handlerMessages)).toEqual((
+        Some(`Failed to insert items into table "Step"`),
+        ["start 2", "from [nowhere] to /2", "start 3", "from [/2] to /2/3"],
+      ))
+    },
+  )
+
   scenario(
     ~name="planned-runs-stuck",
     ~handler=`
