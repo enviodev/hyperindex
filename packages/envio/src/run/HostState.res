@@ -336,10 +336,7 @@ let makeFromDbState = (
     ~scriptedSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~readsIsPreload=registrations.readsIsPreload,
-    // The test indexer keeps what it staged, and has no storage to plan reads of.
-    ~plansRunsInRust=config.plansRunsInRust &&
-    registrations.mayPlanRunsInRust &&
-    onStaged->Option.isNone,
+    ~plansRunsInRust=config.plansRunsInRust && registrations.mayPlanRunsInRust,
     ~effectRetries?,
     ~effectCallRecorder?,
     ~runsDeliveries?,

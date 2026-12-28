@@ -25,8 +25,8 @@ let makeEntityContext = (
       lastTable := Some((chainId, table))
       table
     }
-  let cellOf = ({event: {item}}: PlannedRun.run, id) =>
-    tableOf(item->Internal.getItemChainId)->PlannedLoop.cellOf(id)
+  let cellOf = ({event: {subject}}: PlannedRun.run, id) =>
+    tableOf(subject->PlannedRun.chainIdOf)->PlannedLoop.cellOf(id)
   let found = (_: PlannedRun.run, row: PlannedRun.row) => Ok(
     row->Null.toOption->(Utils.magic: 'a => unknown),
   )
@@ -36,13 +36,14 @@ let makeEntityContext = (
       ? PlannedRuns.toPromise(run->answer(Null.null))
       : loop->PlannedRuns.ask(run, run->cellOf(entityId), ~answer)
   }
-  let write = (id, row) => {
+  let write = (id, row, ~op) => {
     let run = RunScope.currentPlannedRunOrThrow(~prop)
+    run.event.subject->UserContext.throwIfRollback(~prop, ~op)
     run->PlannedRuns.write(run->cellOf(id), row)
   }
   let set = (entity: Internal.entity) =>
-    write(entity.id->EntityId.unsafeOfString, entity->Null.make)
-  let deleteUnsafe = id => write(id, Null.null)
+    write(entity.id->EntityId.unsafeOfString, entity->Null.make, ~op="set")
+  let deleteUnsafe = id => write(id, Null.null, ~op="deleteUnsafe")
   let throwExpires = op => entityConfig->UserContext.throwExpiresUnread(op)
 
   entityConfig->UserContext.guardEntityContext(
@@ -63,8 +64,8 @@ let makeEntityContext = (
           ->get(~answer=found)
           ->(Utils.magic: promise<unknown> => promise<option<Internal.entity>>),
         getWhere: filter => {
-          let {event: {item}} as run = RunScope.currentPlannedRunOrThrow(~prop)
-          let table = tableOf(item->Internal.getItemChainId)
+          let {event: {subject}} as run = RunScope.currentPlannedRunOrThrow(~prop)
+          let table = tableOf(subject->PlannedRun.chainIdOf)
           // Rejecting rather than throwing keeps a bad filter failing only its own
           // call, even when the caller batches several with Promise.all.
           switch loop->PlannedLoop.filterOf(
@@ -86,6 +87,7 @@ let makeEntityContext = (
           ->(Utils.magic: promise<unknown> => promise<Internal.entity>),
         getOrCreate: entity => {
           let run = RunScope.currentPlannedRunOrThrow(~prop)
+          run.event.subject->UserContext.throwIfRollback(~prop, ~op="getOrCreate")
           let cell = run->cellOf(entity.id->EntityId.unsafeOfString)
           loop
           ->PlannedRuns.ask(run, cell, ~answer=(run, row) =>
@@ -125,9 +127,9 @@ let make = (loop: PlannedLoop.t): Internal.handlerContext => {
     ->Logger.asContextLog(~print=RunScope.print)
     ->(Utils.magic: Envio.logger => unknown)
   )
-  define("chain", ({event: {item}}) =>
+  define("chain", ({event: {subject}}) =>
     params.chains
-    ->ChainId.Dict.dangerouslyGetNonOption(item->Internal.getItemChainId)
+    ->ChainId.Dict.dangerouslyGetNonOption(subject->PlannedRun.chainIdOf)
     ->(Utils.magic: option<Internal.chainInfo> => unknown)
   )
   // Reads the run when called: a kept `context.effect` is refused once its handler resolved.

@@ -194,12 +194,34 @@ let check = (loop: t, writes) =>
     }
   })
 
+// Has what the run left of each row noted once it counts, where somebody wants to know.
+let recordWrites = (loop: t, run: run, writes) => {
+  let {hostState} = loop.runtime.params
+  if hostState->HostState.onStaged !== None {
+    let {subject} = run.event
+    run->onStored(() =>
+      writes->Map.forEachWithKey((row, {table: {entityConfig, scope}, id, key}: cell) =>
+        hostState->InMemoryStore.recordChange(
+          ~entityConfig,
+          ~scope,
+          ~chainId=subject->chainIdOf,
+          ~block=subject->blockOf,
+          ~entityId=id,
+          ~key,
+          row,
+        )
+      )
+    )
+  }
+}
+
 let keepWritten = (loop: t, run: run) =>
   switch run.writes->Null.toOption {
   | None => ()
   | Some(writes) =>
     run.writes = Null.null
     loop->check(writes)
+    loop->recordWrites(run, writes)
     writes->Map.forEachWithKey((row, cell) => {
       cell->putRow(row, ~leftAt=run.event.position)
       loop->pushWritten(cell, row)
@@ -240,7 +262,7 @@ let endBurst = (loop: t, run: run) => {
 let wake = (loop: t, ~turn) =>
   if loop.isIdle {
     loop.isIdle = false
-    if loop.batch !== None {
+    if loop.batch !== None && loop.isFrontWaiting {
       loop.secondsWaited = loop.secondsWaited +. loop->clock->Clock.secondsSince(loop.idleSince)
     }
     RunWaits.onMicrotasksOver(() => RunScope.outside(() => turn(loop)))
@@ -267,11 +289,10 @@ let stopWatching = (loop: t) =>
   | None => ()
   }
 
-let isLastOfBlock = (loop: t, {item, position}: event) =>
+let isLastOfBlock = (loop: t, {subject, position}: event) =>
   switch loop.events->Array.get((position -. loop.front)->Float.toInt + 1) {
-  | Some({item: next}) =>
-    next->Internal.getItemBlockNumber !== item->Internal.getItemBlockNumber ||
-      next->Internal.getItemChainId !== item->Internal.getItemChainId
+  | Some({subject: next}) =>
+    next->blockOf !== subject->blockOf || next->chainIdOf !== subject->chainIdOf
   | None => true
   }
 
@@ -282,6 +303,7 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
   | None => ()
   | Some(writes) =>
     loop->check(writes)
+    loop->recordWrites(run, writes)
     run.writes = Null.null
     writes->Map.forEachWithKey((row, cell) => {
       if cell.leftAt < stretch.from {
@@ -300,13 +322,28 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
   }
 }
 
-let invoke = ({runtime, context}: t, item) => runtime->HandlerRuntime.invokeHandler(~context, item)
+let invoke = ({runtime, context}: t, subject: HandlerRun.subject) =>
+  switch subject {
+  | Item(item) => runtime->HandlerRuntime.invokeHandler(~context, item)
+  | Rollback({handler, rollback}) => handler({rollback, context})
+  }
+
+// An onRollback handler is over before any other handler starts.
+let isReportingRollback = ({events, nextFresh, front}: t) =>
+  switch events->Array.get((nextFresh -. front)->Float.toInt - 1) {
+  | Some({subject: Rollback(_), run}) =>
+    switch run->Null.toOption {
+    | Some({status: Over | Stored}) => false
+    | _ => true
+    }
+  | Some({subject: Item(_)}) | None => false
+  }
 
 // Those run early may have to run again, so only so many do.
 let nextToStart = (loop: t) => {
   let {nextFresh, eventsPerProbe} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
-  if nextFresh >= end {
+  if nextFresh >= end || loop->isReportingRollback {
     None
   } else if loop.stretch !== Null.null {
     Some(nextFresh)
@@ -574,6 +611,7 @@ and start = (
     hostState: loop.runtime.params.hostState,
     status: Running,
     isInOrder,
+    isAtTurn: isInOrder || position === loop.front,
     hasMissed: false,
     hasReadTooMuch: false,
     readsCount: 0,
@@ -587,7 +625,7 @@ and start = (
     goesOnByItself: false,
     isBurstWatched: false,
     writes: Null.null,
-    deliveries: Null.null,
+    onStored: Null.null,
     lines: Null.null,
     linesMade: 0,
     refusals: 0,
@@ -622,7 +660,7 @@ and start = (
     loop.awaiting = run->Null.make
   }
   loop.current = run->Null.make
-  switch RunScope.enter(PlannedHandler(run), invoke, loop, event.item) {
+  switch RunScope.enter(PlannedHandler(run), invoke, loop, event.subject) {
   | handled =>
     handled->RunLoop.onOutcome(
       () => loop->end(run, Over),
@@ -679,11 +717,14 @@ and end = (loop: t, run: run, status) => {
       loop->isIrregular
       loop->push(Fails, 0.)
     }
-    run.event.stat->Option.forEach(stat =>
-      stat->HostState.recordHandlerDuration(
-        ~duration=loop->clock->Clock.secondsSince(run.startedAt),
-      )
-    )
+    run.event.stat->Option.forEach(stat => {
+      let to = loop->clock->Clock.readTimeRef
+      run.isAtTurn
+        ? stat->HostState.recordHandlerDuration(
+            ~duration=Clock.secondsBetween(~from=run.startedAt, ~to),
+          )
+        : stat->HostState.recordPreload(~from=run.startedAt, ~to)
+    })
   | Aborted | Over | Failed(_) | Stored | Dropped => ()
   }
   if loop.current->Null.toOption === Some(run) {
@@ -997,6 +1038,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     current: Null.null,
     isTickAsked: false,
     isIdle: true,
+    isFrontWaiting: false,
     turnedAt: now,
     idleSince: now,
     secondsWaited: 0.,

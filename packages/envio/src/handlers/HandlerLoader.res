@@ -93,7 +93,7 @@ let findIsPreloadIn = async files =>
     ->Promise.all
   )->Array.findMap(file => file)
 
-let namesUnplanned = /isPreload|onRollback/i
+let namesUnplanned = /isPreload/i
 
 // Whether the handlers ask for nothing Rust can't plan runs with yet, as far as their source
 // tells. It does unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.

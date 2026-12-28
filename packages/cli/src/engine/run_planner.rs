@@ -480,6 +480,7 @@ pub(crate) struct RunPlanner {
     answers: u32,
     numbers: Vec<u32>,
     told_front: u64,
+    told_waiting: bool,
     hashers: RowHashers,
 }
 
@@ -551,6 +552,7 @@ impl RunPlanner {
             answers: 0,
             numbers: Vec::new(),
             told_front: front,
+            told_waiting: false,
             hashers,
         }
     }
@@ -1797,12 +1799,16 @@ impl RunPlanner {
         refusal: Option<Refusal>,
     ) -> Result<Option<HostRequest>> {
         let front = self.runs.front();
+        let goes_on = |run: &RunUnderWay| run.goes_on_by_itself;
+        let is_front_waiting = front < self.batch_end
+            && (self.runs.is_front_waiting() || self.under_way.get(&front).is_some_and(goes_on));
         let forgets_rows = self.cells_since_forgotten > self.most_cells;
         let is_news = !started.is_empty()
             || !answers.filters.is_empty()
             || !answers.rows.is_empty()
             || !self.numbers.is_empty()
             || front != self.told_front
+            || is_front_waiting != self.told_waiting
             || forgets_rows
             || settled.is_some()
             || effects != EffectsToDo::default()
@@ -1813,6 +1819,7 @@ impl RunPlanner {
             return Ok(None);
         }
         self.told_front = front;
+        self.told_waiting = is_front_waiting;
         let positions = started.iter().map(|run| run.position);
         let first_position = positions.min().unwrap_or(front);
         let on_own_rows = started.iter().find(|run| run.sees != RowsSeen::AtHand);
@@ -1902,6 +1909,7 @@ impl RunPlanner {
             events_per_probe: u64_to_js(self.runs.events_per_probe()),
             settled,
             front: u64_to_js(front),
+            is_front_waiting,
             has_failed,
             refusal,
         }))

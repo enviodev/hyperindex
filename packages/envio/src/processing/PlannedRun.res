@@ -80,7 +80,7 @@ type rec call = {
   cacheKey: string,
   input: Internal.effectInput,
   // The one whose handler called first.
-  calledFor: Internal.item,
+  calledFor: HandlerRun.subject,
   mutable hasOutput: bool,
   mutable output: Internal.effectOutput,
   // Rust knows all about what is to be stored of it.
@@ -132,6 +132,8 @@ type rec run = {
   // The next of a stretch in order: it counts if it ends by itself and finds every row, so
   // Rust hears of no more than that.
   mutable isInOrder: bool,
+  // Every event before its own was handled as it started.
+  isAtTurn: bool,
   // It asked for a row that isn't at hand.
   mutable hasMissed: bool,
   mutable hasReadTooMuch: bool,
@@ -155,8 +157,8 @@ type rec run = {
   mutable isBurstWatched: bool,
   // Of each row the last.
   mutable writes: Null.t<Map.t<cell, row>>,
-  // The deliveries it called.
-  mutable deliveries: Null.t<array<unit => unit>>,
+  // What is to happen once it is stored, in order.
+  mutable onStored: Null.t<array<unit => unit>>,
   // Its log lines.
   mutable lines: Null.t<array<unit => unit>>,
   mutable linesMade: int,
@@ -179,7 +181,7 @@ and asked = {
 }
 
 and event = {
-  item: Internal.item,
+  subject: HandlerRun.subject,
   stat: option<HostState.handlerStat>,
   // Its place among all the events of this start of the indexer.
   position: float,
@@ -195,7 +197,27 @@ and event = {
   mutable failedCalls: Null.t<Map.t<call, exn>>,
 }
 
-let logger = ({event: {item}, hostState}: run) => hostState->HostState.loggerForItem(item)
+let chainIdOf = (subject: HandlerRun.subject) =>
+  switch subject {
+  | Item(item) => item->Internal.getItemChainId
+  | Rollback({chainId}) => chainId
+  }
+
+// What the changes of its handler belong to: the block, or the rollback's diff.
+let blockOf = (subject: HandlerRun.subject): ChangeBlock.t =>
+  switch subject {
+  | Item(item) => Block(item->Internal.getItemBlockNumber)
+  | Rollback(_) => RollbackDiff
+  }
+
+let loggerFor = (hostState, subject: HandlerRun.subject) =>
+  switch subject {
+  | Item(item) => hostState->HostState.loggerForItem(item)
+  | Rollback({chainId}) =>
+    (hostState->HostState.getChain(~chainId)).logger->Logger.withFields({"handler": "onRollback"})
+  }
+
+let logger = ({event: {subject}, hostState}: run) => hostState->loggerFor(subject)
 
 let print = (run: run, line: unit => unit) =>
   switch run.status {
@@ -230,15 +252,22 @@ let printHeldLines = (run: run) => {
 let drop = (run: run) => {
   run.status = Dropped
   run.lines = Null.null
-  run.deliveries = Null.null
+  run.onStored = Null.null
   run.writes = Null.null
 }
 
-let deliver = (run: run) =>
-  switch run.deliveries->Null.toOption {
-  | Some(deliveries) =>
-    run.deliveries = Null.null
-    deliveries->Array.forEach(queue => queue())
+// Has it done once the run is stored.
+let onStored = (run: run, apply) =>
+  switch run.onStored->Null.toOption {
+  | Some(applied) => applied->Array.push(apply)->ignore
+  | None => run.onStored = [apply]->Null.make
+  }
+
+let applyStored = (run: run) =>
+  switch run.onStored->Null.toOption {
+  | Some(applied) =>
+    run.onStored = Null.null
+    applied->Array.forEach(apply => apply())
   | None => ()
   }
 

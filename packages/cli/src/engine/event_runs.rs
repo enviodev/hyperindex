@@ -645,6 +645,16 @@ impl EventRuns {
         })
     }
 
+    /// Whether the event at the front waits for rows or outputs.
+    pub(crate) fn is_front_waiting(&self) -> bool {
+        self.events.front().is_some_and(|event| {
+            matches!(
+                event.state,
+                EventState::WaitingForRows { .. } | EventState::WaitingForOutputs { .. }
+            )
+        })
+    }
+
     /// Whether an event waits for the outputs of effects, the one at `position`.
     pub(crate) fn is_waiting_for_outputs(&self, position: u64) -> bool {
         self.events

@@ -315,6 +315,16 @@ let throwExpiresUnread = (entityConfig: Internal.entityConfig, op: string) => {
   )
 }
 
+// An onRollback run only reads.
+let throwIfRollback = (subject: HandlerRun.subject, ~prop, ~op) =>
+  switch subject {
+  | Rollback(_) =>
+    JsError.throwWithMessage(
+      `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
+    )
+  | Item(_) => ()
+  }
+
 type entityContext = {
   get: string => promise<option<Internal.entity>>,
   getWhere: dict<dict<unknown>> => promise<array<Internal.entity>>,
@@ -375,19 +385,9 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
       )
     }
 
-  // An onRollback run only reads.
-  let throwIfRollback = (run: HandlerRun.run, ~op) =>
-    switch run.event.subject {
-    | Rollback(_) =>
-      JsError.throwWithMessage(
-        `context.${prop}.${op}() is unavailable in indexer.onRollback: the rollback already restored the entities. Only read them there, with get, getOrThrow or getWhere.`,
-      )
-    | Item(_) => ()
-    }
-
   let write = (~op, entityId, row: HandlerRun.row) => {
     let run = RunScope.currentHandlerRunOrThrow(~prop)
-    run->throwIfRollback(~op)
+    run.event.subject->throwIfRollback(~prop, ~op)
     rows->HandlerRows.write(run, rows->HandlerRows.cellOf(run->tableOf, entityId), row)
   }
   let set = (entity: Internal.entity) =>
@@ -395,7 +395,7 @@ let makeEntityContext = (params: params, ~entityConfig: Internal.entityConfig) =
   let deleteUnsafe = entityId => write(~op="deleteUnsafe", entityId, Null.null)
 
   let rec getOrCreate = (run: HandlerRun.run, entity: Internal.entity): promise<unknown> => {
-    run->throwIfRollback(~op="getOrCreate")
+    run.event.subject->throwIfRollback(~prop, ~op="getOrCreate")
     let cell = rows->HandlerRows.cellOf(run->tableOf, entity.id->EntityId.unsafeOfString)
     if run->HandlerRun.writtenIn(cell) === Some(Null.null) {
       // The run deleted it.

@@ -713,7 +713,7 @@ let finishRegistration = (
       handlerNames: r.handlerNames,
       onRollbackHandlers: r.onRollbackHandlers,
       readsIsPreload,
-      mayPlanRunsInRust: mayPlanRunsInRust && r.onRollbackHandlers->Utils.Array.isEmpty,
+      mayPlanRunsInRust,
     }
   | None =>
     JsError.throwWithMessage(

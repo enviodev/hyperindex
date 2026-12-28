@@ -204,6 +204,27 @@ let takeUnstagedEffects = (state: HostState.t): array<Persistence.updatedEffectC
   acc
 }
 
+// Notes what an event left in a row, for whoever is told what each batch changed.
+let recordChange = (
+  state: HostState.t,
+  ~entityConfig: Internal.entityConfig,
+  ~scope,
+  ~chainId,
+  ~block,
+  ~entityId: EntityId.t,
+  ~key,
+  row: Null.t<Internal.entity>,
+) =>
+  state
+  ->getInMemTable(~entityConfig, ~scope)
+  ->InMemoryTable.Entity.set(
+    key,
+    switch row->Null.toOption {
+    | Some(entity) => Set({entityId, entity, chainId, block})
+    | None => Delete({entityId, chainId, block})
+    },
+  )
+
 // Stages everything the batch's handlers changed for the runtime to commit.
 // The rows stay in Rust from here, so the batch's own are dropped.
 let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
@@ -227,7 +248,8 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   let staged = (state->HostState.stageBatch)(
     ~batch,
     ~rawEvents,
-    ~updatedEntities,
+    // Rust has the rows whose runs it plans.
+    ~updatedEntities=state->HostState.plansRunsInRust ? [] : updatedEntities,
     ~deliveries=state->HostState.stageDeliveries(~batch),
     ~effectCaches=state->takeUnstagedEffects,
   )

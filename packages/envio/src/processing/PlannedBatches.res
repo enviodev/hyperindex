@@ -5,10 +5,10 @@ open PlannedLoop
 open RunLog
 open PlannedRuns
 
-// Returns the last item stored so.
+// Returns what the last event stored so is of.
 let storeUpTo = (loop: t, front) => {
   let count = (front -. loop.front)->Float.toInt
-  let last = loop.events->Array.get(count - 1)->Option.map(({item}) => item)
+  let last = loop.events->Array.get(count - 1)->Option.map(({subject}) => subject)
   if count > 0 {
     loop->stopWatching
     for at in 0 to count - 1 {
@@ -17,7 +17,7 @@ let storeUpTo = (loop: t, front) => {
       | Some(run) =>
         run.status = Stored
         run->printHeldLines
-        run->deliver
+        run->applyStored
       | None => ()
       }
       stat->Option.forEach(HostState.countHandled)
@@ -29,16 +29,26 @@ let storeUpTo = (loop: t, front) => {
   last
 }
 
-let handlerError = (loop: t, item: Internal.item, exn) => {
-  let kind = switch item {
-  | Block(_) => "block"
-  | Event(_) => "event"
-  | Transaction({name}) => `"${name}" transaction`
+let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
+  let {hostState} = loop.runtime.params
+  let (handler, logger) = switch subject {
+  | Item(item) => (
+      switch item {
+      | Block(_) => "block handler"
+      | Event(_) => "event handler"
+      | Transaction({name}) => `"${name}" transaction handler`
+      },
+      hostState->HostState.loggerForItem(item),
+    )
+  | Rollback({chainId}) => (
+      `onRollback handler for chain ${chainId->ChainId.toString}`,
+      (hostState->HostState.getChain(~chainId)).logger,
+    )
   }
   RunLoop.HandlerError({
-    message: `Unexpected error in the ${kind} handler. Please handle the error to keep the indexer running smoothly.`,
+    message: `Unexpected error in the ${handler}. Please handle the error to keep the indexer running smoothly.`,
     exn,
-    logger: loop.runtime.params.hostState->HostState.loggerForItem(item),
+    logger,
   })
 }
 
@@ -72,6 +82,7 @@ let receive = (
     eventsPerProbe,
     ?settled,
     front,
+    isFrontWaiting,
     hasFailed,
     ?refusal,
     ?effects,
@@ -91,6 +102,9 @@ let receive = (
     }
   }
   if epoch === loop.epoch && !(loop.runtime.params.hostState->HostState.isStopped) {
+    // It ends what was waited for so far.
+    loop->wake(~turn)
+    loop.isFrontWaiting = isFrontWaiting
     let at = ref(0)
     for _ in 1 to answers {
       loop.unnumbered
@@ -109,10 +123,10 @@ let receive = (
     switch (refusal, loop.events->Array.get(0)) {
     | (Some({message, reason}), _) =>
       loop->failBatch(Persistence.StorageError({message, reason: Utils.Error.make(reason)}))
-    | (None, Some({item, run})) if hasFailed =>
+    | (None, Some({subject, run})) if hasFailed =>
       switch run->Null.toOption {
       | Some({status: Failed(RefusedRows(_) as exn)}) => loop->failBatch(exn)
-      | Some({status: Failed(exn)}) => loop->failBatch(loop->handlerError(item, exn))
+      | Some({status: Failed(exn)}) => loop->failBatch(loop->handlerError(subject, exn))
       | _ => ()
       }
     | _ => ()
@@ -130,52 +144,52 @@ let receive = (
   }
 }
 
-let eventsOf = (loop: t, items) => {
+let eventsOf = (loop: t, subjects: array<HandlerRun.subject>) => {
   let first = loop.front +. loop.events->Array.length->Int.toFloat
-  let events = []
-  let items = items->Array.filter(HandlerRuntime.hasHandler)
-  items->Array.forEachWithIndex((item, at) =>
-    events
-    ->Array.push({
-      item,
-      stat: switch item {
-      | Internal.Event({eventConfig}) =>
-        Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
-      | Block(_) | Transaction(_) => None
-      },
-      position: first +. at->Int.toFloat,
-      isLastOfChunk: at === items->Array.length - 1,
-      run: Null.null,
-      isStuck: false,
-      linesPrinted: 0,
-      failedCalls: Null.null,
-    })
-    ->ignore
-  )
-  events
+  subjects->Array.mapWithIndex((subject, at) => {
+    subject,
+    stat: switch subject {
+    | Item(Event({eventConfig})) =>
+      Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
+    | Item(Block(_) | Transaction(_)) | Rollback(_) => None
+    },
+    position: first +. at->Int.toFloat,
+    isLastOfChunk: at === subjects->Array.length - 1,
+    run: Null.null,
+    isStuck: false,
+    linesPrinted: 0,
+    failedCalls: Null.null,
+  })
 }
 
-// Puts the items after all others.
-let addItems = (loop: t, items: array<Internal.item>): array<Runtime.addedEvents> => {
-  let events = loop->eventsOf(items)
+// Puts the events after all others.
+let addEvents = (loop: t, subjects): array<Runtime.addedEvents> => {
+  let events = loop->eventsOf(subjects)
   loop.events->Array.pushMany(events)
   // It may start them already.
   loop->wake(~turn)
   let added = []
   let from = ref(0)
-  events->Array.forEachWithIndex(({item}, at) => {
-    let chainId = item->Internal.getItemChainId
-    if (
-      at === events->Array.length - 1 ||
-        (events->Array.getUnsafe(at + 1)).item->Internal.getItemChainId !== chainId
-    ) {
+  subjects->Array.forEachWithIndex((subject, at) => {
+    let chainId = subject->chainIdOf
+    let isLast = switch subjects->Array.get(at + 1) {
+    | Some(next) => next->chainIdOf !== chainId
+    | None => true
+    }
+    if isLast {
       added
       ->Array.push({
         Runtime.chainId,
         blockNumbers: Uint32Array.fromArray(
-          events
+          subjects
           ->Array.slice(~start=from.contents, ~end=at + 1)
-          ->Array.map(({item}) => item->Internal.getItemBlockNumber),
+          ->Array.map(subject =>
+            switch subject {
+            | Item(item) => item->Internal.getItemBlockNumber
+            // It changes no row.
+            | Rollback(_) => 0
+            }
+          ),
         ),
       })
       ->ignore
@@ -184,6 +198,11 @@ let addItems = (loop: t, items: array<Internal.item>): array<Runtime.addedEvents
   })
   added
 }
+
+let handledItems = (items): array<HandlerRun.subject> =>
+  items->Array.filter(HandlerRuntime.hasHandler)->Array.map(item => HandlerRun.Item(item))
+
+let addItems = (loop: t, items) => loop->addEvents(items->handledItems)
 
 // Forgets every run and row, and the events from `end` on. Those of the chunks left follow
 // again.
@@ -219,7 +238,10 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
   let isAnyDropped = left->Array.length < loop.chunks->Array.length
   loop.chunks = left
   loop.chunks->Array.push({chunkNumber: number, chainId, items})->ignore
-  if isAnyDropped {
+  if loop.runtime.params.hostState->HostState.hasRollbackToReport {
+    // The onRollback handlers go first, once the next batch starts over with them.
+    ()
+  } else if isAnyDropped {
     loop->startOverWithChunks
   } else {
     let addedEvents = loop->addItems(items)
@@ -239,6 +261,8 @@ let takeBatch = (
   loop: t,
   ~chains: array<Runtime.chainItems>,
   ~startsOver,
+  // Of the rollback the batch carries, which come first.
+  ~rollbackEvents: array<HandlerRun.subject>,
   ~read: (~chainId: ChainId.t, ChainBuffer.builtItems) => array<Internal.item>,
 ) => {
   // What ran ahead may have left out what a block left.
@@ -246,7 +270,8 @@ let takeBatch = (
     !loop.keepsBlocks &&
     loop.runtime.params.hostState->HostState.historyChainIds->Utils.Array.notEmpty
   loop.keepsBlocks = loop.keepsBlocks || isBlockLost
-  let startsOver = startsOver || (isBlockLost && loop.nextFresh > loop.front)
+  let startsOver =
+    startsOver || rollbackEvents->Utils.Array.notEmpty || (isBlockLost && loop.nextFresh > loop.front)
   let before = loop.chunks
   let taken = chains->Array.map(ofChain =>
     switch ofChain {
@@ -273,8 +298,8 @@ let takeBatch = (
       before->Array.get(at)->Option.getOr(chunk) === chunk
     ) && loop.chunks->Array.length === Math.Int.max(0, before->Array.length - taken->Array.length)
   let items = taken->Array.flatMap(({items}) => items)
-  let count = items->Array.filter(HandlerRuntime.hasHandler)->Array.length->Int.toFloat
-  let batchEnd = loop.front +. count
+  let events = rollbackEvents->Array.concat(items->handledItems)
+  let batchEnd = loop.front +. events->Array.length->Int.toFloat
   if areNext && !startsOver {
     let unknown = taken->Array.slice(~start=before->Array.length)->Array.flatMap(({items}) => items)
     let addedEvents = loop->addItems(unknown)
@@ -283,9 +308,9 @@ let takeBatch = (
     let {front} = loop
     loop->startOver(~end=front)
     let addedEvents =
-      [items]
-      ->Array.concat(loop.chunks->Array.map(({items}) => items))
-      ->Array.flatMap(items => loop->addItems(items))
+      [events]
+      ->Array.concat(loop.chunks->Array.map(({items}) => items->handledItems))
+      ->Array.flatMap(events => loop->addEvents(events))
     loop->handOver(~startsOverAt=front, ~addedEvents, ~batchEnd)
   }
   (items, batchEnd)

@@ -116,6 +116,8 @@ type t = {
   mutable isTickAsked: bool,
   // Nothing to do until something comes.
   mutable isIdle: bool,
+  // Not for Rust to plan, but for storage, an effect or something of its handler's own.
+  mutable isFrontWaiting: bool,
   mutable turnedAt: Clock.timeRef,
   // How long the running batch had nothing to do but wait.
   mutable idleSince: Clock.timeRef,

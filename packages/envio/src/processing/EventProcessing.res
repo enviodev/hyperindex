@@ -35,17 +35,19 @@ let rollbackSubjects = (
 }
 
 // The events of a rollback to report, before those of the batch.
-let runOnLoop = (loop: RunLoop.t, events) => {
-  let {runtime} = loop
-  let rollbackEvents = switch runtime.params.hostState->HostState.takeRollbackForHandlers {
-  | Some(rollback) =>
-    runtime
-    ->rollbackSubjects(rollback)
-    ->Array.map(subject => loop->RunLoop.makeEvent(subject))
+let takeRollbackSubjects = (runtime: HandlerRuntime.t) =>
+  switch runtime.params.hostState->HostState.takeRollbackForHandlers {
+  | Some(rollback) => runtime->rollbackSubjects(rollback)
   | None => []
   }
-  loop->RunLoop.runBatch(rollbackEvents->Array.concat(events))
-}
+
+let runOnLoop = (loop: RunLoop.t, events) =>
+  loop->RunLoop.runBatch(
+    loop.runtime
+    ->takeRollbackSubjects
+    ->Array.map(subject => loop->RunLoop.makeEvent(subject))
+    ->Array.concat(events),
+  )
 
 // `run` handles the events of the batch, and tells for how many seconds there was nothing to
 // do but wait.

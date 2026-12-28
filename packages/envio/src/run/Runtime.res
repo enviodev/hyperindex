@@ -266,6 +266,8 @@ type runHandlers = {
   settled?: settled,
   // The position of the first event not stored.
   front: float,
+  // Its event waits for rows, outputs or something of its handler's own.
+  isFrontWaiting: bool,
   // The handler of the event at the front fails, for good.
   hasFailed: bool,
   // Storage refused what it asks for.

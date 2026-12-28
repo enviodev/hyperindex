@@ -23,7 +23,7 @@ let callsOf = (loop: t, outputs: EffectState.effectCacheInMemTable) =>
       switch effect.mode {
       | ReadWithSpeculativeInput({timeoutMs, backoff}) => {
           Runtime.timeoutMs,
-          backoff,
+          backoff: ?(hostState->HostState.effectRetries ? Some(backoff) : None),
           ?rateLimit,
           hasStoredOutputs,
         }
@@ -205,30 +205,61 @@ and awaitOutput = (loop: t, run: run, call) =>
     }
   }
 
+let setOutputOnceThere = (recorded, call) =>
+  if call.hasOutput {
+    recorded->HostState.setEffectCallOutput(call.output)
+  } else {
+    call
+    ->whenLate
+    ->RunWaits.settle(output => recorded->HostState.setEffectCallOutput(output), _ => ())
+  }
+
+// Notes the call, with its output once there is one, if the run counts.
+let record = (loop: t, run: run, effect: Internal.effect, input) =>
+  loop.runtime.params.hostState
+  ->HostState.effectCallRecorder
+  ->Option.map(record => {
+    let {subject} = run.event
+    let call: HostState.effectCall = {input: input}
+    switch subject {
+    | Item(item) =>
+      run->onStored(() =>
+        record(
+          ~effectName=effect.name,
+          ~chainId=item->Internal.getItemChainId,
+          ~blockNumber=item->Internal.getItemBlockNumber,
+          call,
+        )
+      )
+    | Rollback(_) => ()
+    }
+    call
+  })
+
 let rec call = (loop: t, run: run, effect: Internal.effect, input) => {
   let {params} = loop.runtime
-  let {item} = run.event
-  let chainId = item->Internal.getItemChainId
+  let {subject} = run.event
+  let chainId = subject->chainIdOf
+  let recorded = loop->record(run, effect, input)
   switch effect.mode {
   | DurableDeliveryAfterCommit(_) =>
     params->UserContext.callDelivery(
       ~chainId,
-      ~block=Block(item->Internal.getItemBlockNumber),
-      ~isRollbackBoundary=false,
-      ~onStored=queue =>
-        switch run.deliveries->Null.toOption {
-        | Some(deliveries) => deliveries->Array.push(queue)->ignore
-        | None => run.deliveries = [queue]->Null.make
-        },
+      ~block=subject->blockOf,
+      ~isRollbackBoundary=switch subject {
+      | Rollback(_) => true
+      | Item(_) => false
+      },
+      ~onStored=queue => run->onStored(queue),
       ~caller=None,
       effect,
       input,
     )
   | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
     let scope = params->UserContext.scopeOf(effect, ~caller=None, ~chainId)
-    loop->askOutput(run, loop->callOf(effect, input, ~scope, ~calledFor=item), ~askFor=asker =>
-      loop->call(asker, effect, input)
-    )
+    let called = loop->callOf(effect, input, ~scope, ~calledFor=subject)
+    recorded->Option.forEach(recorded => run->onStored(() => recorded->setOutputOnceThere(called)))
+    loop->askOutput(run, called, ~askFor=asker => loop->call(asker, effect, input))
   }
 }
 
@@ -288,7 +319,7 @@ let takeOutput = (loop: t, call, output) => {
 let rec makeAttempt = (loop: t, call, number) => {
   let {outputs: {effect, scope, stats}, input, calledFor} = call
   let effectRun: RunScope.effectRun = {
-    makeLogger: () => loop.runtime.params.hostState->HostState.loggerForItem(calledFor),
+    makeLogger: () => loop.runtime.params.hostState->loggerFor(calledFor),
     effectName: effect.name,
     isForgiven: false,
     sawAbort: false,
@@ -335,12 +366,12 @@ and callFromEffect = (loop: t, {ofCall, uses} as attempt, effect: Internal.effec
   let {params} = loop.runtime
   let {calledFor} = ofCall
   let caller = Some(ofCall.outputs.effect)
-  let chainId = calledFor->Internal.getItemChainId
+  let chainId = calledFor->chainIdOf
   switch effect.mode {
   | DurableDeliveryAfterCommit(_) =>
     params->UserContext.callDelivery(
       ~chainId,
-      ~block=Block(calledFor->Internal.getItemBlockNumber),
+      ~block=calledFor->blockOf,
       ~isRollbackBoundary=false,
       ~onStored=_ => (),
       ~caller,
@@ -460,15 +491,11 @@ let failForFront = (loop: t, call) =>
   | _ => ()
   }
 
-let store = (call, lastStored: option<Internal.item>) => {
+let store = (call, lastStored: option<HandlerRun.subject>) => {
   let {cacheKey, output, outputs} = call
   outputs.itemsToStore->Map.set(cacheKey, {id: cacheKey, output})
   call.isStored = true
-  call.storedAt =
-    lastStored->Option.map(item => (
-      item->Internal.getItemChainId,
-      ChangeBlock.Block(item->Internal.getItemBlockNumber),
-    ))
+  call.storedAt = lastStored->Option.map(subject => (subject->chainIdOf, subject->blockOf))
 }
 
 // Once nothing here uses the output any more, and the next one to ask for it can read it.

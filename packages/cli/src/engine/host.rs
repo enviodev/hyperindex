@@ -481,6 +481,8 @@ pub enum HostRequest {
         settled: Option<Settled>,
         /// The position of the first event not stored.
         front: i64,
+        /// That event waits for rows, outputs or something of its handler's own.
+        is_front_waiting: bool,
         /// The handler of the event at the front fails, for good.
         has_failed: bool,
         /// Storage refused what it asks for.

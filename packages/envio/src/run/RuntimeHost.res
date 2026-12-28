@@ -57,10 +57,9 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~runner, ~batch: Runt
     let (items, events) = state->takeItems(~loop, batch.chains)
     (items, () => loop->EventProcessing.runOnLoop(events))
   | PlannedInRust(runs) =>
-    // No handler is to hear of one.
-    state->HostState.takeRollbackForHandlers->ignore
+    let rollbackEvents = handlerRuntime->EventProcessing.takeRollbackSubjects
     let (items, end) =
-      runs->PlannedBatches.takeBatch(~chains=batch.chains, ~startsOver=hasRefreshed, ~read=(
+      runs->PlannedBatches.takeBatch(~chains=batch.chains, ~startsOver=hasRefreshed, ~rollbackEvents, ~read=(
         ~chainId,
         items,
       ) => state->readItems(~chainId, items))
