@@ -202,10 +202,10 @@ impl Storage {
     pub(crate) async fn end_running_batches(
         &self,
         ended_chain_ids: &[i64],
-        chain_ids_on_hold: &[i64],
+        chain_ids_with_indexing_error: &[i64],
     ) -> Result<()> {
         self.postgres
-            .end_running_batches(ended_chain_ids, chain_ids_on_hold)
+            .end_running_batches(ended_chain_ids, chain_ids_with_indexing_error)
             .await
     }
 

@@ -788,6 +788,7 @@ impl Simulation {
                 target_buffer_size: 100.,
                 max_handler_threads,
                 can_move_chains: true,
+                can_heaps_grow: true,
                 saves_running_batches: setup.saves_running_batches,
             },
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
@@ -2068,12 +2069,13 @@ fn a_full_thread_goes_on_when_handlers_load_on_no_other() {
 
 /// The only thing the handlers can't do is run block 10 of the second chain.
 /// The others still run when that is settled.
-fn put_a_chain_on_hold(simulation: &mut Simulation) {
+fn stop_a_chain_at_a_block(simulation: &mut Simulation) {
     let has_block = |task: &Outstanding| {
         matches!(task, Outstanding::RunBatch(run) if run.batch.chains.iter().any(|items|
             items.chain_id == 2 && items.items.meta.iter().any(|meta| meta.block_number == 10)))
     };
-    while !simulation.state.stopped && simulation.state.chains[1].on_hold_at_block.is_none() {
+    while !simulation.state.stopped && simulation.state.chains[1].indexing_error_at_block.is_none()
+    {
         simulation.step_until("block 10 on its way", |simulation| {
             simulation.outstanding.iter().any(has_block)
         });
@@ -2087,47 +2089,45 @@ fn put_a_chain_on_hold(simulation: &mut Simulation) {
 }
 
 fn settle_with_a_block_that_never_fits(simulation: &mut Simulation) {
-    put_a_chain_on_hold(simulation);
+    stop_a_chain_at_a_block(simulation);
     simulation.settle();
 }
 
 #[test]
-fn a_block_that_never_fits_stops_its_chain_and_the_run_once_the_others_are_done() {
+fn a_block_that_never_fits_stops_its_chain_and_the_others_go_on() {
     let mut simulation = Simulation::new(Setup {
         heights: vec![400, 40, 400],
         ..three_chains().setup
     });
-    simulation.expects_failure = true;
     settle_with_a_block_that_never_fits(&mut simulation);
     assert_eq!(
         (
             (0..3)
                 .map(|index| simulation.held(index).0)
                 .collect::<Vec<_>>(),
-            simulation.state.chains[1].on_hold_at_block,
+            simulation.state.chains[1].indexing_error_at_block,
             simulation.failures,
             simulation.exits,
         ),
         // The blocks after are inside the window the chains enter together.
-        (vec![398, 9, 398], Some(10), 1, 0)
+        (vec![398, 9, 398], Some(10), 0, 0)
     );
 }
 
 #[test]
-fn a_block_that_never_fits_fails_the_run_of_chains_that_read_each_other() {
+fn a_block_that_never_fits_stops_chains_that_read_each_other() {
     let mut simulation = Simulation::new(Setup {
         shared_sequence: true,
         ..three_chains().setup
     });
-    simulation.expects_failure = true;
     settle_with_a_block_that_never_fits(&mut simulation);
     assert_eq!(
         (
-            simulation.state.chains[1].on_hold_at_block,
+            simulation.state.chains[1].indexing_error_at_block,
             simulation.failures,
             simulation.exits,
         ),
-        (Some(10), 1, 0)
+        (Some(10), 0, 0)
     );
 }
 
@@ -2226,12 +2226,12 @@ fn a_chain_with_nothing_left_keeps_no_other_to_small_batches() {
 }
 
 #[test]
-fn a_chain_on_hold_slows_no_other_down() {
+fn a_chain_with_an_indexing_error_slows_no_other_down() {
     let mut simulation = three_chains();
     let runs_one_thing = |simulation: &Simulation| simulation.state.runs_one_thing_at_a_time(0);
     simulation.state.chains[1].item_limit = Some(1);
     let before = runs_one_thing(&simulation);
-    simulation.state.chains[1].on_hold_at_block = Some(10);
+    simulation.state.chains[1].indexing_error_at_block = Some(10);
     assert_eq!((before, runs_one_thing(&simulation)), (true, false));
 }
 
@@ -2392,28 +2392,27 @@ fn a_chain_goes_on_where_it_is_once_the_thread_it_moves_to_ran_out_of_memory() {
     assert_eq!(progress, vec![40, 40, 40]);
 }
 
-// What was fetched of the chain leaves the others no room until it is on hold.
+// What was fetched of the chain leaves the others no room until it stops.
 #[test]
-fn chains_go_on_fetching_beside_one_on_hold() {
+fn chains_go_on_fetching_beside_one_with_an_indexing_error() {
     let mut simulation = Simulation::new(Setup {
         heights: vec![300, 300],
         in_memory_objects_target: 1,
         ..three_chains().setup
     });
     simulation.never_fits = Some((1, 0));
-    simulation.expects_failure = true;
     simulation.settle();
     assert_eq!(
         (simulation.held(1).0, simulation.failures),
         // The last block is inside the window the chains enter together.
-        (298, 1),
+        (298, 0),
         "{}",
         simulation.failure_message
     );
 }
 
 #[test]
-fn a_block_that_never_fits_ends_a_run_in_realtime_once_the_others_are_at_their_end() {
+fn a_block_that_never_fits_in_realtime_stops_only_its_chain() {
     let mut simulation = Simulation::new(Setup {
         end_block: Some(50),
         ..three_chains().setup
@@ -2421,7 +2420,6 @@ fn a_block_that_never_fits_ends_a_run_in_realtime_once_the_others_are_at_their_e
     simulation.settle();
     let is_realtime = simulation.state.is_realtime();
     simulation.never_fits = Some((1, 45));
-    simulation.expects_failure = true;
     for chain_index in 0..3 {
         simulation.grow(chain_index, 60);
     }
@@ -2433,7 +2431,7 @@ fn a_block_that_never_fits_ends_a_run_in_realtime_once_the_others_are_at_their_e
             simulation.failures,
             simulation.exits,
         ),
-        (true, vec![44, 50, 50], 1, 0)
+        (true, vec![44, 50, 50], 0, 0)
     );
 }
 
@@ -2629,8 +2627,7 @@ fn after_a_kill_nothing_runs_beside_the_blocks_that_ran_then() {
         chain_id,
         from_block,
         to_block,
-        item_limit: 16,
-        starts_on_its_own: 1,
+        is_on_its_own: false,
     };
     // What chain 3 ran then is written.
     simulation.state.resume_with_small_batches(
@@ -2678,7 +2675,7 @@ fn after_a_kill_nothing_runs_beside_the_blocks_that_ran_then() {
     );
 }
 
-// The third start on chain 2's block 7: it is known by then.
+// The start after the kill on chain 2's block 7: it is known by then.
 #[test]
 fn a_block_known_to_end_the_process_holds_only_its_chain_back() {
     let mut simulation = Simulation::new(Setup {
@@ -2689,11 +2686,8 @@ fn a_block_known_to_end_the_process_holds_only_its_chain_back() {
         chain_id: 2,
         from_block: 7,
         to_block: 7,
-        item_limit: 1,
-        starts_on_its_own: 2,
+        is_on_its_own: true,
     });
-    // Once the other chains are done.
-    simulation.expects_failure = true;
     simulation.tell(Outcome::Started);
     let mut saves = 0;
     let mut batches = 0;
@@ -2709,7 +2703,7 @@ fn a_block_known_to_end_the_process_holds_only_its_chain_back() {
     }
     assert_eq!(
         (
-            simulation.state.chains[1].on_hold_at_block,
+            simulation.state.chains[1].indexing_error_at_block,
             saves < batches,
             (0..3).map(|index| simulation.held(index).0).collect(),
         ),
@@ -2720,7 +2714,7 @@ fn a_block_known_to_end_the_process_holds_only_its_chain_back() {
 
 // What the next start finds of it says which block, and how often it ran.
 #[test]
-fn a_chain_put_on_hold_stays_saved_as_running() {
+fn a_chain_with_an_indexing_error_stays_saved_as_running() {
     let mut simulation = Simulation::new(Setup {
         heights: vec![400, 40, 400],
         saves_running_batches: true,
@@ -2728,14 +2722,13 @@ fn a_chain_put_on_hold_stays_saved_as_running() {
         batch_size: 32,
         ..three_chains().setup
     });
-    simulation.expects_failure = true;
-    put_a_chain_on_hold(&mut simulation);
+    stop_a_chain_at_a_block(&mut simulation);
     // The chains that go on beside it are saved after it.
     simulation.state.chains[2].item_limit = Some(1);
     simulation.settle();
     assert_eq!(
         (
-            simulation.state.chains[1].on_hold_at_block,
+            simulation.state.chains[1].indexing_error_at_block,
             simulation.saved_as_running.get(&2),
         ),
         (
@@ -2744,8 +2737,7 @@ fn a_chain_put_on_hold_stays_saved_as_running() {
                 chain_id: 2,
                 from_block: 10,
                 to_block: 10,
-                item_limit: 1,
-                starts_on_its_own: 1,
+                is_on_its_own: true,
             })
         )
     );
@@ -3073,7 +3065,6 @@ proptest! {
         let block = i64::from(block) / blocks_per_item * blocks_per_item;
         let mut simulation = Simulation::new(setup);
         simulation.never_fits = Some((chain_id_at(chain_index), block));
-        simulation.expects_failure = true;
         for event in events {
             simulation.run(event);
         }
@@ -3084,32 +3075,40 @@ proptest! {
         }
         simulation.settle();
         let chain_count = simulation.chains.len();
-        let mut on_hold: Vec<Option<i64>> =
-            simulation.state.chains.iter().map(|chain| chain.on_hold_at_block).collect();
-        if simulation.failures > 0 {
-            let blamed = format!("Chain {}: Block {block} needs", chain_id_at(chain_index));
-            on_hold[chain_index] = None;
-            prop_assert_eq!(
-                (simulation.failure_message.get(..blamed.len()), on_hold),
-                (Some(blamed.as_str()), vec![None; chain_count]),
-            );
-        } else {
-            let progress: Vec<i64> = (0..chain_count).map(|index| simulation.held(index).0).collect();
-            let mut expected: Vec<i64> =
-                (0..chain_count).map(|index| simulation.last_block(index)).collect();
-            let mut expected_on_hold = vec![None; chain_count];
-            if expected[chain_index] >= block {
-                // What it registers may not fit, with blocks before it to run.
-                let lowest = if simulation.setup.registers_contracts {
-                    -1
-                } else {
-                    block - blocks_per_item
-                };
-                expected[chain_index] = progress[chain_index].clamp(lowest, block - 1);
-                expected_on_hold[chain_index] = Some(block);
+        let progress: Vec<i64> = (0..chain_count).map(|index| simulation.held(index).0).collect();
+        let errors: Vec<Option<i64>> = simulation
+            .state
+            .chains
+            .iter()
+            .map(|chain| chain.indexing_error_at_block)
+            .collect();
+        let mut expected: Vec<i64> =
+            (0..chain_count).map(|index| simulation.last_block(index)).collect();
+        let mut expected_errors = vec![None; chain_count];
+        let is_reached = expected[chain_index] >= block;
+        if is_reached {
+            // What it registers may not fit, with blocks before it to run.
+            let lowest = if simulation.setup.registers_contracts {
+                -1
+            } else {
+                block - blocks_per_item
+            };
+            expected[chain_index] = progress[chain_index].clamp(lowest, block - 1);
+            expected_errors[chain_index] = Some(block);
+            // Others stop where they need this one: in a backfill before the
+            // window the chains enter together, and with a shared order at once.
+            let others_need_it = simulation.setup.shared_sequence
+                || (!simulation.state.is_realtime() && simulation.state.has_told_others_wait);
+            if others_need_it {
+                for index in (0..chain_count).filter(|&index| index != chain_index) {
+                    expected[index] = progress[index].min(expected[index]);
+                }
             }
-            prop_assert_eq!((progress, on_hold), (expected, expected_on_hold));
         }
+        prop_assert_eq!(
+            (progress, errors, simulation.failures, simulation.exits > 0 && is_reached),
+            (expected, expected_errors, 0, false)
+        );
     }
 
     #[test]

@@ -20,7 +20,8 @@ external inMemoryNative: (
 // Lets the run use several threads, within the memory in bytes the process may
 // use, and returns how many bytes of heap each may take. Called before the
 // first one starts.
-@send external allowHandlerThreads: (t, float) => float = "allowHandlerThreads"
+@send
+external allowHandlerThreads: (t, float, ~nodeFlags: array<string>) => float = "allowHandlerThreads"
 // How many threads to have before the run starts, which asks for more itself.
 // Read once the first one has loaded the handlers.
 @send external handlerThreadsAtStart: t => int = "handlerThreadsAtStart"

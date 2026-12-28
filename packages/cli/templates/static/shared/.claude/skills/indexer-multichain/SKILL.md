@@ -49,7 +49,7 @@ type GlobalCounter @crossChain {   # one row shared by every chain
 the flag entities are already cross-chain.
 
 With no `@crossChain` entity left, `envio start` and `envio dev` also backfill
-different chains on several threads, as many as the chains keep busy and the
+different chains on up to 4 threads, as many as the chains keep busy and the
 memory allows, and go on with one once every chain has caught up. Handler files
 load again on each thread that starts, and chains move between them. In any
 indexer, handlers that run out of memory may go on on a new thread. So never count on

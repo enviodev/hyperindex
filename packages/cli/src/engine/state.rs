@@ -244,6 +244,7 @@ pub(crate) struct RunCounters {
     pub(crate) rollback_seconds: f64,
     pub(crate) rollback_count: u32,
     pub(crate) rollback_events_count: f64,
+    pub(crate) handlers_out_of_memory_count: u32,
 }
 
 /// A chain's counters behind its metrics.
@@ -302,8 +303,8 @@ pub(crate) struct ChainState {
     /// have been full of something else, so it gets one more try on another.
     pub(crate) block_lost_on_its_own: Option<i64>,
     /// The block that needs more memory than there is, even on its own. No
-    /// more of the chain is indexed, while the others go on.
-    pub(crate) on_hold_at_block: Option<i64>,
+    /// more of the chain is indexed.
+    pub(crate) indexing_error_at_block: Option<i64>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
     pub(crate) counters: ChainCounters,
@@ -339,7 +340,7 @@ impl ChainState {
             killed_around: None,
             has_saved_running_batch: false,
             block_lost_on_its_own: None,
-            on_hold_at_block: None,
+            indexing_error_at_block: None,
             reported_finished: false,
             counters: ChainCounters::default(),
         }
@@ -380,6 +381,8 @@ pub(crate) struct IndexerState {
     /// still in flight, or a step while the host waits for its deliveries to
     /// be sent, can find every chain done again.
     pub(crate) has_exited: bool,
+    /// Once for each indexing error (`tell_once_others_wait`).
+    pub(crate) has_told_others_wait: bool,
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
@@ -410,6 +413,7 @@ impl IndexerState {
             stopped: false,
             processed_batches_count: 0,
             has_exited: false,
+            has_told_others_wait: false,
             counters: RunCounters::default(),
             chains,
             tasks: Tasks::default(),
@@ -450,7 +454,7 @@ impl IndexerState {
 
     /// Whether nothing is fetched or built of the chain for now.
     pub(crate) fn is_paused(&self, chain_index: usize) -> bool {
-        self.chains[chain_index].on_hold_at_block.is_some() || self.is_rolling_back(chain_index)
+        self.is_stopped_by_indexing_error(chain_index) || self.is_rolling_back(chain_index)
     }
 
     /// Whether any chain has a reorg being resolved. The steps the whole run

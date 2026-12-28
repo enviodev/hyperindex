@@ -20,8 +20,8 @@ pub(crate) struct ChainMetrics {
     /// When the chain caught up to its head or end block, in milliseconds
     /// since the epoch.
     pub ready_at: Option<f64>,
-    /// The block it stopped at, as it needs more memory than there is.
-    pub on_hold_at_block: Option<i64>,
+    /// The block it stopped at, as its handlers can't get through it.
+    pub indexing_error_at_block: Option<i64>,
     pub num_events_processed: f64,
     pub start_block: i64,
     pub end_block: Option<i64>,
@@ -267,6 +267,10 @@ pub(crate) struct Snapshot {
     pub rollback_seconds: f64,
     pub rollback_count: u32,
     pub rollback_events_count: f64,
+    pub handler_threads_count: usize,
+    pub handlers_out_of_memory_count: u32,
+    /// What the process may use. 0 when nothing says.
+    pub memory_limit_bytes: f64,
     pub chains: Vec<ChainMetrics>,
     pub source_requests: Vec<SourceRequestMetrics>,
     /// A source with no height yet is left out.
@@ -703,11 +707,31 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         |m| if m.is_ready() { 1. } else { 0. },
     );
     b.series(
-        "envio_progress_on_hold",
-        "Whether the chain stopped at a block that needs more memory than there is, while the other chains go on. The log names the block.",
+        "envio_indexing_error",
+        "Whether the chain stopped at a block its handlers can't get through, such as one that needs more memory than there is. The log names the block and what to do. Alert on it: the process stays up, and the other chains go on.",
         "gauge",
         &chains,
-        |m| if m.on_hold_at_block.is_some() { 1. } else { 0. },
+        |m| if m.indexing_error_at_block.is_some() { 1. } else { 0. },
+    );
+    #[expect(clippy::cast_precision_loss, reason = "a handful of threads")]
+    let handler_threads_count = metrics.handler_threads_count as f64;
+    b.single(
+        "envio_handler_threads",
+        "How many threads run handlers, each those of different chains.",
+        "gauge",
+        handler_threads_count,
+    );
+    b.single(
+        "envio_handlers_out_of_memory_total",
+        "How often handlers ran out of memory, and what they were on ran again with fewer events at a time. If it keeps growing, keep less in memory in the handlers, or give the indexer more memory.",
+        "counter",
+        f64::from(metrics.handlers_out_of_memory_count),
+    );
+    b.single(
+        "envio_memory_limit_bytes",
+        "The memory the indexer may use, which the threads and what it keeps in memory adjust to: the container's limit, or what the machine has. Compare it with process_resident_memory_bytes of /metrics/runtime.",
+        "gauge",
+        metrics.memory_limit_bytes,
     );
     // The legacy name, kept for the dashboards built on it.
     b.single(

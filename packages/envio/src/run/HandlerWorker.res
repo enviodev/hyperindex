@@ -38,6 +38,25 @@ type port
 // first thread doesn't wait for it, which every start would.
 let failsSoonAfterLoadingMs = 500
 
+// A worker's `process` takes listeners for a signal and never calls them. What a
+// package sets up is not the user's to change, so only their own code hears.
+let refuseSignalListeners: unit => unit = %raw(`() => {
+  for (const method of ["on", "once", "addListener", "prependListener", "prependOnceListener"]) {
+    const listen = process[method];
+    process[method] = function (event, listener) {
+      if (/^SIG[A-Z]/.test(event)) {
+        const caller = new Error().stack.split("\n")[2] ?? "";
+        if (!/[\\/]node_modules[\\/]/.test(caller)) {
+          throw new Error(
+            "\`process." + method + "(\"" + event + "\")\` is never called in a handler file: Envio handles signals itself, and stops the indexer. Remove the listener. To close what the file opened, listen for \"exit\" instead, which is called on every orderly end."
+          );
+        }
+      }
+      return listen.call(this, event, listener);
+    };
+  }
+}`)
+
 let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
   let isFirst = loadTimeoutMs === None
   let shared = Core.getAddon()->Indexer.openSharedRun(runId)
@@ -81,6 +100,7 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
     )
   switch {
     HandlerLoading.prepare(~logger, shared->Indexer.sharedConfig)
+    refuseSignalListeners()
     let indexer = shared->Indexer.sharedIndexer
     let startedAt = Clock.real->Clock.readTimeRef
     let loaded = await HandlerLoading.load(
@@ -97,7 +117,6 @@ let run = async ({runId, autoLoadFiles, ?loadTimeoutMs}) => {
     loaded->HandlerLoading.start(
       ~logger,
       ~indexer,
-      ~isMainThread=false,
       ~onError=errHandler => {
         errHandler->ErrorHandling.log
         fail()

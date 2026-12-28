@@ -70,15 +70,9 @@ let run = async (~logger, ~indexer) => {
   )
   switch await threads->HandlerThreads.start(~onError, ~onExit) {
   | Ok() => ()
-  // What loads on no worker may still load here. Files that load nowhere fail
-  // here as they would anywhere.
   | Error(reason) =>
-    indexer->Indexer.refuseHandlerThread
-    let loaded = await HandlerLoading.load(~logger, ~indexer, ~autoLoadFiles)
-    logger->Logger.warn(
-      `The handler files load on the main thread only, so the indexer handles one batch at a time and stops when the handlers run out of memory. On a worker thread they failed: ${reason}\nMake them loadable on a worker thread for faster indexing, and for the indexer to go on when handlers run out of memory.`,
-    )
-    loaded->HandlerLoading.start(~logger, ~indexer, ~isMainThread=true, ~onError, ~onExit)
+    logger->Logger.error(reason)
+    end.resolve(FailedAndLogged)
   }
   let runEnd = await end.promise
   await threads->HandlerThreads.end

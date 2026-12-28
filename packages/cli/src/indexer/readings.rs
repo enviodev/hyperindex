@@ -52,6 +52,7 @@ pub(crate) struct Indexing {
     pub clock: Arc<dyn Clock>,
     pub rollback_enabled: bool,
     pub max_batch_size: u32,
+    pub memory_limit_bytes: f64,
     pub target_buffer_size: f64,
 }
 
@@ -247,6 +248,8 @@ impl Indexing {
             rollback_seconds,
             rollback_count,
             rollback_events_count,
+            handler_threads_count,
+            handlers_out_of_memory_count,
             chains,
         ) = {
             let state = engine.state();
@@ -281,6 +284,8 @@ impl Indexing {
                 state.counters.rollback_seconds,
                 state.counters.rollback_count,
                 state.counters.rollback_events_count,
+                state.running_handler_threads(),
+                state.counters.handlers_out_of_memory_count,
                 chain_metrics_under(engine, &state),
             )
         };
@@ -299,6 +304,9 @@ impl Indexing {
             rollback_seconds,
             rollback_count,
             rollback_events_count,
+            handler_threads_count,
+            handlers_out_of_memory_count,
+            memory_limit_bytes: self.memory_limit_bytes,
             chains,
             source_requests: engine
                 .chains
@@ -386,7 +394,7 @@ fn chain_metrics_of(chain: &Chain, state: &ChainState) -> ChainMetrics {
         powered_by_hyper_sync: source_manager.active_source().powered_by_hyper_sync(),
         first_event_block_number: fetch_state.first_event_block,
         ready_at: state.ready_at,
-        on_hold_at_block: state.on_hold_at_block,
+        indexing_error_at_block: state.indexing_error_at_block,
         num_events_processed: state.num_events_processed,
         start_block: fetch_state.start_block,
         end_block: fetch_state.end_block,

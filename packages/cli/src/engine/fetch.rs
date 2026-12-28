@@ -9,7 +9,7 @@ use crate::fetching::source_manager::BlockRangeFetchResponse;
 use crate::fetching::tick::{TickChain, plan_tick};
 
 impl IndexerState {
-    /// A fetch tick, unless the run stopped. A chain on hold is left out, and
+    /// A fetch tick, unless the run stopped. A paused chain is left out, and
     /// one a reorg takes back: a query planned for it is never sent, and the
     /// rollback would find it in flight.
     pub(super) fn plan_fetch(&mut self, lent: &Lent) {

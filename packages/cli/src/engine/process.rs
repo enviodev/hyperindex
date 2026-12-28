@@ -406,7 +406,7 @@ impl IndexerState {
     }
 
     /// The thread's chains but one that is leaving it, those a reorg takes back
-    /// and those on hold.
+    /// and those stopped by an indexing error.
     fn chains_to_build_from(&self, thread_index: usize) -> impl Iterator<Item = usize> {
         let thread = &self.handler_threads[thread_index];
         let takes_work = thread.takes_work();

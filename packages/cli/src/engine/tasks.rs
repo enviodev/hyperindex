@@ -249,7 +249,7 @@ impl IndexerState {
     pub(crate) fn handle(&mut self, lent: &Lent, outcome: Outcome) {
         match outcome {
             Outcome::Started => {
-                self.put_blocks_that_end_the_process_on_hold(lent);
+                self.stop_at_blocks_that_end_the_process(lent);
                 self.plan_fetch(lent);
                 self.kick_processing(lent);
             }
@@ -361,6 +361,7 @@ pub(super) mod tests {
         ProcessingSettings {
             max_handler_threads: 1,
             can_move_chains: false,
+            can_heaps_grow: true,
             saves_running_batches: false,
             batch_size: 5_000,
             should_rollback_on_reorg: true,

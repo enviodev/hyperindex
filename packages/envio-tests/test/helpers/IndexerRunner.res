@@ -523,7 +523,7 @@ let run = async (
 
     // The storage of each further handler thread, on the same indexer.
     let registeredEffects = await DeliveryLoop.registerEffects(~storage, ~effects=resolveEffects())
-    let _ = client->Indexer.allowHandlerThreads(0.)
+    let _ = client->Indexer.allowHandlerThreads(0., ~nodeFlags=[])
     let threads = Array.fromInitializer(
       ~length=client->Indexer.handlerThreadsAtStart - 1,
       index => {

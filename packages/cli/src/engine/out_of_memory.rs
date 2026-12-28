@@ -1,14 +1,17 @@
 //! What follows a handler thread running out of memory. What it ran is cut off
 //! (`heap_guard`), so its chains go back to their last finished batch, whose
 //! next rows the buffer still holds, and go on on another thread with fewer
-//! items at a time. A chain whose block doesn't fit even on its own, twice, is
-//! put on hold while others have something left to index, and fails the run
-//! otherwise.
+//! items at a time. A chain whose block doesn't fit even on its own, twice,
+//! stops at that block with an indexing error, and the others go on without it.
+//! The process stays up, whatever is left: one that ends is only started again,
+//! until its hosting platform gives up on it.
 //!
 //! What can't be cut off in time gets the process killed. The next one finds
 //! what ran then (`RunningBatch`), and goes through the same steps from start to
-//! start: fewer items at a time, one thread and one block at a time, and the
-//! chain on hold.
+//! start: one thread and one block at a time, and then the chain stopped at the
+//! block that does it. That is three kills at most, as a hosting platform gives
+//! up on an indexer after a few: something else may have ended one of them, but
+//! the block gets another try whenever the indexer is started again in order.
 
 use std::collections::BTreeMap;
 
@@ -39,33 +42,19 @@ const ROLLBACK_MESSAGE: &str = "The rows a reorg brings back need more memory th
 /// smaller parts, but the first thread may have been full of something else.
 const ROLLBACK_REPEATS: u32 = 2;
 
-/// How many processes have to end on a block, with nothing beside it: something
-/// else may have ended one.
-const STARTS_ON_ITS_OWN: i32 = 2;
-
-fn block_message(chain_state: &ChainState, block_number: i64) -> String {
-    if chain_state.has_ended_the_process() {
-        format!(
-            "Block {block_number} ended the process each time it ran, even with no other block beside it. Most likely its handlers need more memory than there is: keep less in memory in them, or give the indexer more memory, and start it again."
-        )
-    } else {
-        format!(
-            "Block {block_number} needs more memory than there is, even with no other block beside it. Keep less in memory in the handlers that run on it, or give the indexer more memory, and start it again."
-        )
-    }
-}
+const FIX_MESSAGE: &str = "Keep less in memory in the handlers that run on it, or give the indexer more memory, and start it again.";
 
 impl ChainState {
     /// Something among the blocks it is at had the process killed, and it
     /// isn't known yet which one.
     pub(super) fn is_looking_for_a_block(&self) -> bool {
-        self.killed_around.is_some() && self.on_hold_at_block.is_none()
+        self.killed_around.is_some() && self.indexing_error_at_block.is_none()
     }
 
     fn has_ended_the_process(&self) -> bool {
         self.killed_around
             .as_ref()
-            .is_some_and(|killed| killed.starts_on_its_own >= STARTS_ON_ITS_OWN)
+            .is_some_and(|killed| killed.is_on_its_own)
     }
 }
 
@@ -93,14 +82,14 @@ impl IndexerState {
                 // It was written before the process ended.
                 && chain_state.committed_progress_block_number < killed.to_block
             {
-                let size = u32::try_from(killed.item_limit).unwrap_or(settings.batch_size);
-                chain_state.item_limit = Some((size.min(settings.batch_size) / SMALLER_BY).max(1));
+                // Getting there in steps would take a kill for each.
+                chain_state.item_limit = Some(1);
                 chain_state.killed_around = Some(killed);
             }
         }
     }
 
-    pub(super) fn put_blocks_that_end_the_process_on_hold(&mut self, lent: &Lent) {
+    pub(super) fn stop_at_blocks_that_end_the_process(&mut self, lent: &Lent) {
         for chain_index in 0..self.chains.len() {
             let chain_state = &self.chains[chain_index];
             if let Some(killed) = &chain_state.killed_around
@@ -147,22 +136,11 @@ impl IndexerState {
             chain_state.has_saved_running_batch = true;
             let from_block = u64_to_js(first.block_number);
             let to_block = u64_to_js(last.block_number);
-            let starts_before = chain_state
-                .killed_around
-                .as_ref()
-                .filter(|killed| (killed.from_block, killed.to_block) == (from_block, to_block))
-                .map_or(0, |killed| killed.starts_on_its_own);
-            let item_limit = chain_state.item_limit.unwrap_or(lent.settings.batch_size);
             running.push(RunningBatch {
                 chain_id: u64_to_js(chain_items.chain_id),
                 from_block,
                 to_block,
-                item_limit: item_limit.into(),
-                starts_on_its_own: if item_limit == 1 {
-                    starts_before + 1
-                } else {
-                    0
-                },
+                is_on_its_own: chain_state.item_limit == Some(1),
             });
         }
         let ended_chain_ids = self.handler_threads[thread_index]
@@ -170,7 +148,7 @@ impl IndexerState {
             .iter()
             .filter(|&&chain_index| {
                 let chain_state = &self.chains[chain_index];
-                chain_state.has_saved_running_batch && chain_state.on_hold_at_block.is_none()
+                chain_state.has_saved_running_batch && chain_state.indexing_error_at_block.is_none()
             })
             .map(|&chain_index| u64_to_js(lent.chains[chain_index].config.chain_id))
             .filter(|&chain_id| running.iter().all(|batch| batch.chain_id != chain_id))
@@ -209,6 +187,7 @@ impl IndexerState {
             let thread = &mut self.handler_threads[thread_index];
             thread.lifetime = Lifetime::OutOfMemory;
             thread.stalled_on_fetch.settle(lent.now_ms);
+            self.counters.handlers_out_of_memory_count += 1;
             self.start_no_more_threads_for_now(lent);
         }
         self.take_back_lost_work(lent, thread_index);
@@ -253,8 +232,8 @@ impl IndexerState {
             .chain_indexes
             .iter()
             .any(|&chain_index| {
-                let chain_state = &self.chains[chain_index];
-                chain_state.item_limit == Some(1) && chain_state.on_hold_at_block.is_none()
+                self.chains[chain_index].item_limit == Some(1)
+                    && !self.is_stopped_by_indexing_error(chain_index)
             })
     }
 
@@ -351,45 +330,42 @@ impl IndexerState {
         }
     }
 
-    /// The block fit neither thread that ran it on its own.
+    /// The block fit neither thread that ran it on its own, or ended the process
+    /// each time.
     fn give_up_block(&mut self, lent: &Lent, chain_index: usize, block_number: i64) {
-        // No chain goes on without one whose entities it may read.
-        let can_others_go_on = self.commits.ids.sequence == Sequence::PerChain
-            && (0..self.chains.len()).any(|other| {
-                other != chain_index
-                    && self.chains[other].on_hold_at_block.is_none()
-                    && !self.has_nothing_left_without_others(lent, other)
-            });
-        // Also when the run ends with it, so that the next start knows the block.
-        self.chains[chain_index].on_hold_at_block = Some(block_number);
-        if !can_others_go_on {
-            self.fail_on_block(lent, chain_index, block_number);
-            return;
-        }
+        let chain_state = &mut self.chains[chain_index];
+        chain_state.indexing_error_at_block = Some(block_number);
+        let reason = if chain_state.has_ended_the_process() {
+            "the process was killed each time it ran, even with no other block beside it. Most likely its handlers need more memory than there is."
+        } else {
+            "its handlers need more memory than there is, even with no other block beside it."
+        };
+        let what_follows = if self.can_others_go_on() {
+            format!("This chain stops there, and the other chains go on without it. {FIX_MESSAGE}")
+        } else {
+            format!("{FIX_MESSAGE} Nothing more is indexed until then.")
+        };
         lent.chains[chain_index].logger.log(
             Level::ERROR,
-            &format!(
-                "{} This chain is on hold, and the other chains go on without it.",
-                block_message(&self.chains[chain_index], block_number)
-            ),
+            &format!("Indexing error at block {block_number}: {reason} {what_follows}"),
             &json!({}),
         );
+        self.has_told_others_wait = false;
         // What was fetched of it may have left the others no room.
         self.plan_fetch(lent);
     }
 
-    fn fail_on_block(&mut self, lent: &Lent, chain_index: usize, block_number: i64) {
-        self.fail(
-            lent,
-            Failure::new(
-                format!(
-                    "Chain {}: {}",
-                    lent.chains[chain_index].config.chain_id,
-                    block_message(&self.chains[chain_index], block_number)
-                ),
-                None,
-            ),
-        );
+    /// No chain goes on without one whose entities it may read.
+    fn can_others_go_on(&self) -> bool {
+        self.chains.len() > 1 && self.commits.ids.sequence == Sequence::PerChain
+    }
+
+    /// Whether no more of the chain is indexed, as it, or one whose entities it
+    /// may read, stopped at a block.
+    pub(super) fn is_stopped_by_indexing_error(&self, chain_index: usize) -> bool {
+        self.chains[self.chains_rolled_back_with(chain_index)]
+            .iter()
+            .any(|chain| chain.indexing_error_at_block.is_some())
     }
 
     /// The chain is at its end block. In a backfill it can also be at its head,
@@ -405,22 +381,34 @@ impl IndexerState {
             || state.is_ready_to_enter_reorg_threshold(chain, state.committed_progress_block_number)
     }
 
-    /// A run is never over with a chain on hold. Once the others have
-    /// nothing left to index, and it is written, the run says so.
-    pub(super) fn fail_if_only_held_chains_are_left(&mut self, lent: &Lent) {
-        if !self.is_processing_idle() || !self.commits_idle() {
+    /// The run isn't over with a chain stopped at an indexing error. Once the
+    /// others have nothing left to index without it, and it is written, the last
+    /// line of the log says what they wait for.
+    pub(super) fn tell_once_others_wait(&mut self, lent: &Lent) {
+        if self.has_told_others_wait
+            || !self.can_others_go_on()
+            || !self.is_processing_idle()
+            || !self.commits_idle()
+        {
             return;
         }
-        let mut held = None;
+        let mut stopped_at = None;
         for (chain_index, state) in self.chains.iter().enumerate() {
-            match state.on_hold_at_block {
-                Some(block_number) => held = Some((chain_index, block_number)),
+            match state.indexing_error_at_block {
+                Some(block_number) => stopped_at = Some((chain_index, block_number)),
                 None if self.has_nothing_left_without_others(lent, chain_index) => {}
                 None => return,
             }
         }
-        if let Some((chain_index, block_number)) = held {
-            self.fail_on_block(lent, chain_index, block_number);
+        if let Some((chain_index, block_number)) = stopped_at {
+            self.has_told_others_wait = true;
+            lent.chains[chain_index].logger.log(
+                Level::ERROR,
+                &format!(
+                    "Indexing error at block {block_number} holds up the indexer. The other chains have indexed what they can without this one, and wait for it. {FIX_MESSAGE}"
+                ),
+                &json!({}),
+            );
         }
     }
 }

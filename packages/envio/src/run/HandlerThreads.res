@@ -31,6 +31,8 @@ external makeWorker: (NodeJs.Url.t, workerOptions) => worker = "Worker"
 // thread keeps the limit it started with.
 @module("node:v8") external setV8Flags: string => unit = "setFlagsFromString"
 @module("node:os") external totalMemory: unit => float = "totalmem"
+@val @scope("process") external execArgv: array<string> = "execArgv"
+@val @scope(("process", "env")) external nodeOptions: option<string> = "NODE_OPTIONS"
 
 // What the process may use, not what is free: free memory moves between
 // restarts, and in a container it leaves out what the disk cache holds.
@@ -118,7 +120,9 @@ let startWorker = (self: t, ~threadIndex, ~loadTimeoutMs=?): promise<result<floa
         }
         self.onThreadEnd(code)
       }
-      resolve(Error(`it exited with code ${code->Int.toString}`))
+      resolve(
+        Error(`The handler files called process.exit(${code->Int.toString}) while they loaded.`),
+      )
     })
   })
 }
@@ -139,7 +143,11 @@ let make = (~indexer, ~logger, ~config, ~autoLoadFiles, ~onThreadEnd): t => {
   logger,
   config,
   autoLoadFiles,
-  heapBytes: indexer->Indexer.allowHandlerThreads(memoryLimit()),
+  heapBytes: indexer->Indexer.allowHandlerThreads(
+    memoryLimit(),
+    // In the order Node reads them.
+    ~nodeFlags=nodeOptions->Option.getOr("")->String.split(" ")->Array.concat(execArgv),
+  ),
   onThreadEnd,
   running: Utils.Set.make(),
   isRunOver: false,
@@ -163,7 +171,7 @@ let end = async (self: t) => {
 }
 
 // Starts the run on a first worker, and settles once it runs, or with why the
-// handler files don't load on a worker.
+// handler files don't load.
 let start = async (self: t, ~onError, ~onExit) =>
   switch await self->startWorker(~threadIndex=0) {
   | Error(_) as failure => failure

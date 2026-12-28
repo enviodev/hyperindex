@@ -7,6 +7,7 @@ use std::sync::Arc;
 use napi::Env;
 use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
+use serde_json::json;
 
 use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
 use super::handler_threads::{StartingThreads, chains_with_handlers};
@@ -31,7 +32,7 @@ use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
-use crate::logger::Logger;
+use crate::logger::{Level, Logger};
 use crate::process_resources::ProcessResources;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
@@ -194,6 +195,8 @@ impl Indexer {
             max_handler_threads,
             can_move_chains,
             memory_limit_bytes,
+            can_heaps_grow,
+            why_one_thread,
         } = self.handler_threads.lock().take_starting(registrations)?;
         let hosts: Vec<Arc<Host>> = runs_handlers
             .then(|| main_host.clone())
@@ -293,6 +296,7 @@ impl Indexer {
                 target_buffer_size: config.target_buffer_size,
                 max_handler_threads: max_handler_threads.max(hosts.len()),
                 can_move_chains,
+                can_heaps_grow,
                 saves_running_batches: memory_limit_bytes > 0.,
             },
             logger: logger.bind(Vec::new()),
@@ -346,10 +350,12 @@ impl Indexer {
             clock: run_clock,
             rollback_enabled: config.should_rollback_on_reorg,
             max_batch_size: config.batch_size,
+            memory_limit_bytes,
             target_buffer_size: config.target_buffer_size,
         });
-        if runs_handlers {
-            self.guard_main_heap(logger);
+        // A caught-up run keeps to one thread anyway.
+        if let Some(why) = why_one_thread.filter(|_| !self.is_realtime()) {
+            logger.bind(Vec::new()).log(Level::INFO, why, &json!({}));
         }
         engine.start();
         // Once the run's readings have started: the display draws its first

@@ -1,8 +1,7 @@
 //! The JavaScript threads that run one indexer's handlers: Node workers, which
 //! the main thread starts when the run asks for them (the engine's
 //! `handler_threads.rs`). Node can end a worker that runs out of memory, and
-//! not the main thread, so that one runs handlers only when they load on no
-//! worker, and in a test. All threads are handles on the same indexer, so they
+//! not the main thread, so that one runs handlers only in a test. All threads are handles on the same indexer, so they
 //! share its engine, its storage and its connections; each keeps the in-memory
 //! entities of its own chains.
 //!
@@ -17,7 +16,6 @@ use napi::Env;
 use napi::bindgen_prelude::Function;
 use napi_derive::napi;
 use parking_lot::Mutex;
-use serde_json::json;
 
 use super::config::RunConfigHandle;
 use super::registration::{ChainInputs, CompiledRegistrations};
@@ -26,9 +24,9 @@ use super::{Indexer, SharedIndexer};
 use crate::clock::ClockHandle;
 use crate::engine::commits::Sequence;
 use crate::engine::host::{Host, HostRequest};
-use crate::heap_guard::{guard_main_thread, guard_worker};
+use crate::heap_guard::guard_worker;
 use crate::js_thread::{JsCallback, JsThread};
-use crate::logger::{Level, Logger};
+use crate::logger::Logger;
 use crate::storage::types::Sequence as StoredSequence;
 use std::sync::Arc;
 
@@ -39,18 +37,24 @@ const MEMORY_PER_THREAD_BYTES: f64 = 1024. * 1024. * 1024.;
 /// what Rust and Node keep outside them.
 const HEAPS_PART: f64 = 0.75;
 
-const MAIN_THREAD_OUT_OF_MEMORY_MESSAGE: &str = "The handlers ran out of memory. Start the indexer again: it goes on after the last blocks it saved, with fewer of them at a time. If this repeats, keep less in entities, effect results and variables of the handler files, or give the indexer more memory.";
+const SHARED_ENTITIES_BY_DEFAULT: &str = "All chains run on one thread, as they share entities. For faster indexing, set `disable_default_cross_chain: true` in config.yaml if no chain needs what another one saves, and index from the start again: each chain then has entities of its own.";
+const SHARED_ENTITIES: &str = "All chains run on one thread, as they share entities. For faster indexing, remove `@crossChain` from the schema if no chain needs what another one saves, and index from the start again: each chain then has entities of its own.";
+const SENDS_DELIVERIES: &str = "All chains run on one thread, as an effect with `mode: \"durableDeliveryAfterCommit\"` sends its deliveries from there.";
+const LITTLE_MEMORY: &str = "All chains run on one thread, as another one needs 2 GB of memory in total. Give the indexer more memory for faster indexing.";
 
 /// How many threads may run the handlers of `chain_count` chains: at most one
-/// per chain, and as many as the memory is for.
-fn most_threads(chain_count: usize, memory_bytes: f64) -> usize {
+/// per chain, and as many as the memory is for and the settings allow.
+fn most_threads(chain_count: usize, memory_bytes: f64, max_handler_threads: u32) -> usize {
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a positive number of gigabytes"
     )]
     let by_memory = (memory_bytes / MEMORY_PER_THREAD_BYTES) as usize;
-    chain_count.min(by_memory).max(1)
+    chain_count
+        .min(by_memory)
+        .min(max_handler_threads as usize)
+        .max(1)
 }
 
 /// What each of `thread_count` heaps may take to begin with: it grows past it
@@ -62,6 +66,19 @@ fn heap_bytes(thread_count: usize, memory_bytes: f64) -> f64 {
     HEAPS_PART * memory_bytes / heap_count
 }
 
+/// The largest heap the user lets a thread have, as `flags` of Node say.
+fn max_heap_bytes(flags: &[String]) -> Option<f64> {
+    flags
+        .iter()
+        .filter_map(|flag| {
+            let (name, megabytes) = flag.split_once('=')?;
+            let is_max_heap = name.replace('_', "-") == "--max-old-space-size";
+            is_max_heap.then(|| megabytes.parse::<f64>().ok()).flatten()
+        })
+        .rfind(|&megabytes| megabytes > 0.)
+        .map(|megabytes| megabytes * 1024. * 1024.)
+}
+
 /// The threads of one indexer.
 pub(super) struct HandlerThreads {
     /// Those ready before the run starts, which take them.
@@ -70,6 +87,10 @@ pub(super) struct HandlerThreads {
     pub most: usize,
     /// What the process may use. 0 when nothing limits it.
     pub memory_limit_bytes: f64,
+    /// What no thread's heap grows past, as the user asks.
+    max_heap_bytes: Option<f64>,
+    /// Why all chains share a thread that could each have their own.
+    why_one_thread: Option<&'static str>,
     /// An effect saves deliveries, which the thread that ran the handler keeps
     /// sending: the chains stay on the first thread.
     pub sends_deliveries: bool,
@@ -88,6 +109,9 @@ pub(super) struct StartingThreads {
     /// Whether chains can go on on another thread than the one they are on.
     pub can_move_chains: bool,
     pub memory_limit_bytes: f64,
+    /// Whether a full heap may get a higher limit.
+    pub can_heaps_grow: bool,
+    pub why_one_thread: Option<&'static str>,
 }
 
 impl HandlerThreads {
@@ -96,6 +120,8 @@ impl HandlerThreads {
             before_start: Vec::new(),
             most: 1,
             memory_limit_bytes: 0.,
+            max_heap_bytes: None,
+            why_one_thread: None,
             sends_deliveries: false,
             can_start: false,
             registered: None,
@@ -121,6 +147,12 @@ impl HandlerThreads {
             max_handler_threads: self.max_threads(),
             can_move_chains: self.can_start && !self.sends_deliveries,
             memory_limit_bytes: self.memory_limit_bytes,
+            can_heaps_grow: self.max_heap_bytes.is_none(),
+            why_one_thread: if self.sends_deliveries && self.most > 1 {
+                Some(SENDS_DELIVERIES)
+            } else {
+                self.why_one_thread
+            },
         })
     }
 
@@ -132,10 +164,14 @@ impl HandlerThreads {
 #[napi]
 impl Indexer {
     /// Lets the run use several threads, within the memory the process may
-    /// use, and returns how many bytes of heap each may take. Called before the
-    /// first one starts.
+    /// use, and returns how many bytes of heap each may take. `node_flags` are
+    /// those the process started with. Called before the first one starts.
     #[napi]
-    pub fn allow_handler_threads(&self, memory_bytes: f64) -> napi::Result<f64> {
+    pub fn allow_handler_threads(
+        &self,
+        memory_bytes: f64,
+        node_flags: Vec<String>,
+    ) -> napi::Result<f64> {
         let config = &self.indexing()?.chains.config;
         let memory_bytes = config
             .settings
@@ -153,16 +189,37 @@ impl Indexer {
             Some(count) => count,
             // Whoever starts a process per `--chain` already splits the machine.
             None if config.startup.isolated => 1,
-            None => most_threads(chain_count, memory_bytes),
+            None => most_threads(
+                chain_count,
+                memory_bytes,
+                config.settings.max_handler_threads,
+            ),
+        };
+        threads.why_one_thread = if chain_count < 2 {
+            None
+        } else if !can_split {
+            Some(if config.host.default_cross_chain {
+                SHARED_ENTITIES_BY_DEFAULT
+            } else {
+                SHARED_ENTITIES
+            })
+        } else {
+            let has_little_memory = memory_bytes < 2. * MEMORY_PER_THREAD_BYTES;
+            (threads.most == 1 && has_little_memory && !config.startup.isolated)
+                .then_some(LITTLE_MEMORY)
         };
         threads.can_start = true;
         threads.memory_limit_bytes = memory_bytes;
+        threads.max_heap_bytes = max_heap_bytes(&node_flags);
         let heap_bytes = heap_bytes(threads.most, memory_bytes);
-        Ok(match by_test {
+        let heap_bytes = match by_test {
             // A test forces more threads than the memory is for.
             Some(_) => heap_bytes.max(HEAPS_PART * MEMORY_PER_THREAD_BYTES),
             None => heap_bytes,
-        })
+        };
+        Ok(threads
+            .max_heap_bytes
+            .map_or(heap_bytes, |max| heap_bytes.min(max)))
     }
 
     /// How many threads to have before the run starts, which asks for more
@@ -265,25 +322,12 @@ impl Indexer {
 
 /// How the run survives a thread's heap filling up (`heap_guard`).
 impl Indexer {
-    pub(super) fn guard_main_heap(&self, logger: &Logger) {
-        let logger = logger.clone();
-        let end_process = Box::new(move || {
-            let bound = logger.bind(Vec::new());
-            bound.log(Level::ERROR, MAIN_THREAD_OUT_OF_MEMORY_MESSAGE, &json!({}));
-            logger.flush();
-            // SAFETY: ends the process without running any more of this thread,
-            // whose JavaScript has no memory to run in.
-            unsafe { libc::_exit(1) }
-        });
-        let memory_bytes = self.handler_threads.lock().memory_limit_bytes;
-        // A test's run has no limit to keep to.
-        if memory_bytes > 0. {
-            guard_main_thread(memory_bytes, end_process);
-        }
-    }
-
     fn guard_worker_heap(&self, env: Env) -> napi::Result<()> {
-        let memory_bytes = self.handler_threads.lock().memory_limit_bytes;
+        let (memory_bytes, max_heap_bytes) = {
+            let threads = self.handler_threads.lock();
+            (threads.memory_limit_bytes, threads.max_heap_bytes)
+        };
+        // A test's run has no limit to keep to.
         if memory_bytes == 0. {
             return Ok(());
         }
@@ -302,7 +346,7 @@ impl Indexer {
                 engine.run_out_of_memory(thread_index);
             }
         });
-        guard_worker(env, memory_bytes, before_end)
+        guard_worker(env, memory_bytes, max_heap_bytes, before_end)
     }
 }
 
@@ -385,12 +429,31 @@ mod tests {
     fn takes_as_many_threads_as_the_chains_and_the_memory_allow() {
         assert_eq!(
             [
-                most_threads(1, 64. * GB),
-                most_threads(8, 64. * GB),
-                most_threads(8, 2.9 * GB),
-                most_threads(8, 0.5 * GB),
+                most_threads(1, 64. * GB, 4),
+                most_threads(8, 64. * GB, 4),
+                most_threads(8, 64. * GB, 6),
+                most_threads(8, 2.9 * GB, 4),
+                most_threads(8, 0.5 * GB, 4),
             ],
-            [1, 8, 2, 1]
+            [1, 4, 6, 2, 1]
+        );
+    }
+
+    #[test]
+    fn reads_the_largest_heap_the_user_allows() {
+        let read = |flags: &[&str]| {
+            let flags: Vec<String> = flags.iter().map(|&flag| flag.to_string()).collect();
+            max_heap_bytes(&flags)
+        };
+        assert_eq!(
+            [
+                read(&["--enable-source-maps"]),
+                read(&["--max-old-space-size=4096", "--no-warnings"]),
+                // Node takes the last one, however it is spelled.
+                read(&["--max-old-space-size=4096", "--max_old_space_size=512"]),
+                read(&["--max-old-space-size="]),
+            ],
+            [None, Some(4. * GB), Some(0.5 * GB), None]
         );
     }
 

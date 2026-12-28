@@ -945,8 +945,7 @@ impl Storage {
                         chain_id: cell(row, 0)?,
                         from_block: cell(row, 1)?,
                         to_block: cell(row, 2)?,
-                        item_limit: cell(row, 3)?,
-                        starts_on_its_own: cell(row, 4)?,
+                        is_on_its_own: cell(row, 3)?,
                     })
                 })
                 .collect::<Result<_>>()?,
@@ -989,21 +988,24 @@ impl Storage {
                     column(|batch| batch.chain_id),
                     column(|batch| batch.from_block),
                     column(|batch| batch.to_block),
-                    column(|batch| batch.item_limit),
-                    column(|batch| batch.starts_on_its_own.into()),
+                    array_literal(
+                        running
+                            .iter()
+                            .map(|batch| Some(batch.is_on_its_own.to_string())),
+                    ),
                 ],
             )
             .await?;
         Ok(())
     }
 
-    /// The process ends, and not because of what it ran. A chain on hold gets
-    /// one more start on its block, as whoever starts it again may have changed
-    /// what stopped it.
+    /// The process ends, and not because of what it ran. A chain with an
+    /// indexing error gets one more start on its block, as whoever starts it
+    /// again may have changed what stopped it.
     pub(crate) async fn end_running_batches(
         &self,
         ended_chain_ids: &[i64],
-        chain_ids_on_hold: &[i64],
+        chain_ids_with_indexing_error: &[i64],
     ) -> Result<()> {
         // Handlers still run, so this waits for the save under way.
         *self.have_running_batches_ended.lock().await = true;
@@ -1017,7 +1019,7 @@ impl Storage {
         self.client
             .execute(
                 &internal::give_running_batches_another_start(schema),
-                &[chain_ids_param(chain_ids_on_hold)],
+                &[chain_ids_param(chain_ids_with_indexing_error)],
             )
             .await?;
         Ok(())

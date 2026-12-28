@@ -274,7 +274,7 @@ fn percentage(chain: &Chain, palette: Palette) -> Spans {
     vec![match chain.progress {
         Progress::Synced { .. } => span("✓", palette.green()),
         Progress::SearchingForEvents => span("…", palette.dim()),
-        Progress::OnHold { .. } => span("!", palette.red()),
+        Progress::IndexingError { .. } => span("!", palette.red()),
         Progress::Syncing { .. } => span(
             format!(
                 "{}%",
@@ -330,8 +330,8 @@ fn blocks(chain: &Chain, form: Blocks, unit: &str, palette: Palette) -> Spans {
             )],
         ),
         Progress::SearchingForEvents => label("searching ", of(chain.buffer_block)),
-        Progress::OnHold { at_block, .. } => label(
-            "on hold at ",
+        Progress::IndexingError { at_block, .. } => label(
+            "error at ",
             vec![span(format::number(at_block as f64), palette.red())],
         ),
         Progress::Syncing { .. } if form == Blocks::WithUnit => [
@@ -365,7 +365,7 @@ fn bar(chain: &Chain, width: usize, palette: Palette) -> Spans {
     let (lit, buffered) = match chain.progress {
         Progress::Synced { .. } => (width, width),
         Progress::SearchingForEvents => (0, cells(chain.buffer_block)),
-        Progress::Syncing { .. } | Progress::OnHold { .. } => {
+        Progress::Syncing { .. } | Progress::IndexingError { .. } => {
             let lit = cells(chain.progress_block);
             (lit, cells(chain.buffer_block).max(lit))
         }
@@ -469,7 +469,7 @@ fn chain_rows(
                 Progress::Syncing { .. } => Align::Right,
                 Progress::SearchingForEvents
                 | Progress::Synced { .. }
-                | Progress::OnHold { .. } => Align::Center,
+                | Progress::IndexingError { .. } => Align::Center,
             };
             let mut cells = Vec::with_capacity(4);
             if bar_width > 0 {
@@ -577,8 +577,8 @@ fn summary(
             span("ETA ", palette.dim()),
             span(eta, palette.text().bold()),
         ],
-        Eta::OnHold => vec![
-            span("! on hold", palette.red()),
+        Eta::IndexingError => vec![
+            span("! indexing error", palette.red()),
             separator(),
             span("the other chains are synced", palette.dim()),
         ],
@@ -1049,23 +1049,26 @@ mod tests {
     }
 
     #[test]
-    fn tells_a_chain_on_hold_apart_from_a_synced_one() {
-        let on_hold = ChainMetrics {
-            on_hold_at_block: Some(18_456_122),
+    fn tells_a_chain_with_an_indexing_error_apart_from_a_synced_one() {
+        let with_error = ChainMetrics {
+            indexing_error_at_block: Some(18_456_122),
             ..synced(ethereum(), None)
         };
         assert_screen(
-            "on_hold_syncing",
+            "indexing_error_syncing",
             &state(
-                &[on_hold.clone(), synced(base(), None), arbitrum()],
+                &[with_error.clone(), synced(base(), None), arbitrum()],
                 Messages::Loaded(vec![]),
             ),
             100,
             ColorLevel::TrueColor,
         );
         assert_screen(
-            "on_hold_synced",
-            &state(&[on_hold, synced(base(), None)], Messages::Loaded(vec![])),
+            "indexing_error_synced",
+            &state(
+                &[with_error, synced(base(), None)],
+                Messages::Loaded(vec![]),
+            ),
             100,
             ColorLevel::TrueColor,
         );

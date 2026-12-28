@@ -5,8 +5,8 @@
 //! offer: it is found by name among what the node binary exports. The answer
 //! here is more while the process has memory left. After that a worker ends,
 //! wherever its JavaScript is, as `worker.terminate()` ends one, with enough on
-//! top to unwind. The main thread can't be ended: Node doesn't survive its
-//! JavaScript being cut off.
+//! top to unwind. The main thread can't be ended that way, so it runs no
+//! handlers.
 //!
 //! What a thread keeps outside its heap, such as a `Buffer`, has no such limit,
 //! and a container ends the process that goes past its own. So a thread of its
@@ -15,7 +15,6 @@
 //!
 //! Without the V8 functions, as on Windows, a full heap ends the process.
 
-use std::convert::Infallible;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -129,23 +128,17 @@ fn find_v8() -> Option<V8> {
     None
 }
 
-/// What a thread that takes all memory leads to. Each is called on the thread
-/// itself, where its JavaScript is: it may not call into JavaScript or take a
-/// lock held while JavaScript runs.
-enum WhenFull {
-    /// The thread ends after the call.
-    EndThread(Box<dyn Fn()>),
-    /// The call ends the process.
-    EndProcess(Box<dyn Fn() -> Infallible>),
-}
-
 struct HeapGuard {
     v8: V8,
     isolate: Isolate,
     environment: Environment,
     /// What the process may use.
     memory_bytes: f64,
-    when_full: WhenFull,
+    /// What the heap doesn't grow past, as the user asks.
+    max_heap_bytes: Option<f64>,
+    /// Called on the thread before it ends, where its JavaScript is: it may not
+    /// call into JavaScript or take a lock held while JavaScript runs.
+    before_end: Box<dyn Fn()>,
     /// Told to end. It takes until its JavaScript has unwound.
     is_ending: AtomicBool,
     /// What the thread held in and outside its heap when it was last asked.
@@ -156,14 +149,17 @@ struct HeapGuard {
 }
 
 // SAFETY: the thread that watches reads what never changes and the atomics, and
-// calls only the V8 function made to be called from other threads. `when_full`
+// calls only the V8 function made to be called from other threads. `before_end`
 // is called on the guarded thread alone.
 unsafe impl Sync for HeapGuard {}
 
 /// Guards the heap of the JavaScript thread this is called on, for as long as
-/// it lives, in a process that may use `memory_bytes`. None when V8 has no such
-/// function.
-fn guard_heap(memory_bytes: f64, when_full: WhenFull) -> Option<&'static HeapGuard> {
+/// it lives. None when V8 has no such function.
+fn guard_heap(
+    memory_bytes: f64,
+    max_heap_bytes: Option<f64>,
+    before_end: Box<dyn Fn()>,
+) -> Option<&'static HeapGuard> {
     let v8 = find_v8()?;
     // SAFETY: called from JavaScript, so on its thread and with a context
     // entered, both of which outlive everything that runs on the thread.
@@ -184,7 +180,8 @@ fn guard_heap(memory_bytes: f64, when_full: WhenFull) -> Option<&'static HeapGua
         isolate,
         environment,
         memory_bytes,
-        when_full,
+        max_heap_bytes,
+        before_end,
         is_ending: AtomicBool::new(false),
         used_bytes: AtomicUsize::new(0),
         is_asked: AtomicBool::new(false),
@@ -209,8 +206,13 @@ unsafe extern "C" fn near_heap_limit(
     // SAFETY: what `guard_heap` passed, read on the thread it was made on.
     let guard = unsafe { &*guard.cast::<HeapGuard>() };
     let is_ending = guard.is_ending.load(Ordering::Relaxed);
-    if !is_ending && has_memory_for_heap_growth(guard.memory_bytes) {
-        return limit_bytes + HEAP_GROWTH_BYTES;
+    let grown_bytes = limit_bytes + HEAP_GROWTH_BYTES;
+    #[expect(clippy::cast_precision_loss, reason = "a number of megabytes")]
+    let may_grow = guard
+        .max_heap_bytes
+        .is_none_or(|max_bytes| grown_bytes as f64 <= max_bytes);
+    if !is_ending && may_grow && has_memory_for_heap_growth(guard.memory_bytes) {
+        return grown_bytes;
     }
     guard.end();
     limit_bytes + UNWIND_BYTES
@@ -219,18 +221,11 @@ unsafe extern "C" fn near_heap_limit(
 impl HeapGuard {
     /// On the guarded thread.
     fn end(&self) {
-        match &self.when_full {
-            WhenFull::EndThread(before_end) => {
-                if !self.is_ending.swap(true, Ordering::Relaxed) {
-                    before_end();
-                    // SAFETY: Node calls it from its own heap limit callback,
-                    // to end a worker that ran out of memory.
-                    unsafe { (self.v8.stop)(self.environment, 0) };
-                }
-            }
-            WhenFull::EndProcess(end_process) => {
-                end_process();
-            }
+        if !self.is_ending.swap(true, Ordering::Relaxed) {
+            (self.before_end)();
+            // SAFETY: Node calls it from its own heap limit callback, to end a
+            // worker that ran out of memory.
+            unsafe { (self.v8.stop)(self.environment, 0) };
         }
     }
 
@@ -273,12 +268,6 @@ unsafe extern "C" fn end_if_still_full(_isolate: Isolate, guard: *mut c_void) {
     }
 }
 
-/// Guards the main thread, which `end_process` ends the process for once it
-/// takes all of `memory_bytes`.
-pub(crate) fn guard_main_thread(memory_bytes: f64, end_process: Box<dyn Fn() -> Infallible>) {
-    guard_heap(memory_bytes, WhenFull::EndProcess(end_process));
-}
-
 /// The workers `watch` looks after.
 static WATCHED: Mutex<Watched> = Mutex::new(Watched {
     workers: Vec::new(),
@@ -302,13 +291,15 @@ const WATCH_CLOSELY_INTERVAL: Duration = Duration::from_millis(3);
 const WORTH_ENDING_PART: f64 = 1. / 3.;
 
 /// Guards the worker this is called on, which ends after `before_end` once it
-/// takes all of `memory_bytes`, in or outside its heap.
+/// takes all of the `memory_bytes` the process may use, in or outside its heap,
+/// or its heap all of `max_heap_bytes`.
 pub(crate) fn guard_worker(
     env: Env,
     memory_bytes: f64,
+    max_heap_bytes: Option<f64>,
     before_end: Box<dyn Fn()>,
 ) -> napi::Result<()> {
-    let Some(guard) = guard_heap(memory_bytes, WhenFull::EndThread(before_end)) else {
+    let Some(guard) = guard_heap(memory_bytes, max_heap_bytes, before_end) else {
         return Ok(());
     };
     // Runs on the thread while its isolate is still there.

@@ -166,8 +166,7 @@ pub(crate) fn running_batches() -> TableSpec {
             key("chain_id", FieldType::ChainId),
             column("from_block", FieldType::Int32),
             column("to_block", FieldType::Int32),
-            column("item_limit", FieldType::Int32),
-            column("starts_on_its_own", FieldType::Int32),
+            column("is_on_its_own", FieldType::Boolean),
         ],
     )
 }
@@ -175,7 +174,7 @@ pub(crate) fn running_batches() -> TableSpec {
 pub(crate) fn read_running_batches(pg_schema: &str) -> String {
     format!(
         "SELECT \"chain_id\"::int8, \"from_block\"::int8, \"to_block\"::int8, \
-         \"item_limit\"::int8, \"starts_on_its_own\" FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
+         \"is_on_its_own\" FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
          WHERE \"chain_id\" = ANY($1::int8[]);"
     )
 }
@@ -186,11 +185,11 @@ pub(crate) fn replace_running_batches(pg_schema: &str) -> String {
     format!(
         "WITH envio_ended AS (DELETE FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" WHERE \
          \"chain_id\" = ANY($1::int8[]))\nINSERT INTO \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
-         (\"chain_id\", \"from_block\", \"to_block\", \"item_limit\", \"starts_on_its_own\")\n\
-         SELECT * FROM unnest($2::int8[], $3::int4[], $4::int4[], $5::int4[], $6::int4[])\n\
+         (\"chain_id\", \"from_block\", \"to_block\", \"is_on_its_own\")\n\
+         SELECT * FROM unnest($2::int8[], $3::int4[], $4::int4[], $5::bool[])\n\
          ON CONFLICT(\"chain_id\") DO UPDATE SET \"from_block\" = EXCLUDED.\"from_block\", \
-         \"to_block\" = EXCLUDED.\"to_block\", \"item_limit\" = EXCLUDED.\"item_limit\", \
-         \"starts_on_its_own\" = EXCLUDED.\"starts_on_its_own\";"
+         \"to_block\" = EXCLUDED.\"to_block\", \
+         \"is_on_its_own\" = EXCLUDED.\"is_on_its_own\";"
     )
 }
 
@@ -202,8 +201,8 @@ pub(crate) fn delete_running_batches(pg_schema: &str) -> String {
 
 pub(crate) fn give_running_batches_another_start(pg_schema: &str) -> String {
     format!(
-        "UPDATE \"{pg_schema}\".\"{RUNNING_BATCHES}\" SET \"starts_on_its_own\" = 1 WHERE \
-         \"chain_id\" = ANY($1::int8[]) AND \"starts_on_its_own\" > 1;"
+        "UPDATE \"{pg_schema}\".\"{RUNNING_BATCHES}\" SET \"is_on_its_own\" = false WHERE \
+         \"chain_id\" = ANY($1::int8[]);"
     )
 }
 

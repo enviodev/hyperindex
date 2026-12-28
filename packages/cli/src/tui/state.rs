@@ -95,7 +95,7 @@ pub(super) enum Progress {
         caught_up_at: f64,
     },
     /// It indexes nothing more until the next start.
-    OnHold {
+    IndexingError {
         first_event_block: i64,
         latest_processed_block: i64,
         at_block: i64,
@@ -168,7 +168,7 @@ impl Chain {
                 latest_processed_block,
                 ..
             }
-            | Progress::OnHold {
+            | Progress::IndexingError {
                 first_event_block,
                 latest_processed_block,
                 ..
@@ -187,8 +187,8 @@ impl Chain {
         };
         // A chain can reach its head or end block without ever matching an
         // event, so it still renders as synced.
-        let progress = if let Some(at_block) = m.on_hold_at_block {
-            Progress::OnHold {
+        let progress = if let Some(at_block) = m.indexing_error_at_block {
+            Progress::IndexingError {
                 first_event_block,
                 latest_processed_block,
                 at_block,
@@ -236,8 +236,8 @@ pub(super) enum Eta {
     Syncing(String),
     /// How long this run took to sync; `None` when it resumed already synced.
     Synced(Option<String>),
-    /// Every chain that is not on hold is synced.
-    OnHold,
+    /// A chain stopped at a block, and the others are synced.
+    IndexingError,
 }
 
 const EVENTS_PER_SECOND_WINDOW_MS: f64 = 60_000.;
@@ -329,7 +329,7 @@ impl State {
     fn remaining_blocks(&self) -> i64 {
         self.chains
             .iter()
-            .filter(|chain| !matches!(chain.progress, Progress::OnHold { .. }))
+            .filter(|chain| !matches!(chain.progress, Progress::IndexingError { .. }))
             .map(|chain| chain.end_block.unwrap_or(chain.known_height) - chain.covered_range().1)
             .sum()
     }
@@ -353,7 +353,7 @@ impl State {
                     Progress::Synced { caught_up_at, .. } => Some(caught_up_at),
                     Progress::SearchingForEvents
                     | Progress::Syncing { .. }
-                    | Progress::OnHold { .. } => None,
+                    | Progress::IndexingError { .. } => None,
                 })
                 .fold(0., f64::max);
             let took = caught_up_at - self.start_time;
@@ -363,11 +363,11 @@ impl State {
             && self.chains.iter().all(|chain| {
                 matches!(
                     chain.progress,
-                    Progress::Synced { .. } | Progress::OnHold { .. }
+                    Progress::Synced { .. } | Progress::IndexingError { .. }
                 )
             })
         {
-            return Eta::OnHold;
+            return Eta::IndexingError;
         }
         let processed = self.processed_blocks();
         if !self.eta_ready || processed <= 0 {

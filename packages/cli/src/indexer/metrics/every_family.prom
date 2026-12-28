@@ -34,9 +34,21 @@ envio_processing_stalled_on_storage_write_seconds 1.33
 # TYPE envio_progress_ready gauge
 envio_progress_ready{chainId="1"} 1
 
-# HELP envio_progress_on_hold Whether the chain stopped at a block that needs more memory than there is, while the other chains go on. The log names the block.
-# TYPE envio_progress_on_hold gauge
-envio_progress_on_hold{chainId="1"} 0
+# HELP envio_indexing_error Whether the chain stopped at a block its handlers can't get through, such as one that needs more memory than there is. The log names the block and what to do. Alert on it: the process stays up, and the other chains go on.
+# TYPE envio_indexing_error gauge
+envio_indexing_error{chainId="1"} 0
+
+# HELP envio_handler_threads How many threads run handlers, each those of different chains.
+# TYPE envio_handler_threads gauge
+envio_handler_threads 2
+
+# HELP envio_handlers_out_of_memory_total How often handlers ran out of memory, and what they were on ran again with fewer events at a time. If it keeps growing, keep less in memory in the handlers, or give the indexer more memory.
+# TYPE envio_handlers_out_of_memory_total counter
+envio_handlers_out_of_memory_total 1
+
+# HELP envio_memory_limit_bytes The memory the indexer may use, which the threads and what it keeps in memory adjust to: the container's limit, or what the machine has. Compare it with process_resident_memory_bytes of /metrics/runtime.
+# TYPE envio_memory_limit_bytes gauge
+envio_memory_limit_bytes 4294967296
 
 # HELP hyperindex_synced_to_head All chains fully synced
 # TYPE hyperindex_synced_to_head gauge

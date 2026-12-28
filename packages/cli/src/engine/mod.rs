@@ -114,6 +114,8 @@ pub(crate) struct ProcessingSettings {
     /// Whether chains can go on on another thread than the one they are on.
     pub(crate) can_move_chains: bool,
     /// Whether what runs is saved, for a start after the process was killed.
+    /// Whether a handler thread's full heap may get a higher limit.
+    pub(crate) can_heaps_grow: bool,
     pub(crate) saves_running_batches: bool,
 }
 
@@ -291,10 +293,10 @@ impl Engine {
         if !self.config.saves_running_batches {
             return;
         }
-        let (mut on_hold, mut ended) = (Vec::new(), Vec::new());
+        let (mut with_indexing_error, mut ended) = (Vec::new(), Vec::new());
         for (chain, chain_state) in self.chains.iter().zip(&self.state().chains) {
-            let chain_ids = if chain_state.on_hold_at_block.is_some() {
-                &mut on_hold
+            let chain_ids = if chain_state.indexing_error_at_block.is_some() {
+                &mut with_indexing_error
             } else {
                 &mut ended
             };
@@ -302,7 +304,11 @@ impl Engine {
         }
         // What isn't deleted only makes the next start more careful.
         crate::addon_runtime::handle().block_on(async {
-            let ended = std::pin::pin!(self.commit.stores.end_running_batches(&ended, &on_hold));
+            let ended = std::pin::pin!(
+                self.commit
+                    .stores
+                    .end_running_batches(&ended, &with_indexing_error)
+            );
             let is_late = self
                 .clock
                 .sleep("endRunningBatches", END_RUNNING_BATCHES_WITHIN_MS);

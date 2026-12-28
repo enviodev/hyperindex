@@ -10,6 +10,12 @@ const isFirstWorker = threadId === 1;
 if (failure === "loading on a worker") {
   process.chdir("..");
 }
+if (failure === "listening for a signal") {
+  process.on("SIGTERM", () => {});
+}
+if (failure === "exiting as it loads") {
+  process.exit(3);
+}
 if (failure === "loading twice" && !isFirstWorker) {
   // Holds the thread open.
   setInterval(() => console.log("the thread that failed to load goes on"), 100);

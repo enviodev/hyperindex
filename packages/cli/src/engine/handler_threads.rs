@@ -93,7 +93,9 @@ fn can_heaps_grow(lent: &Lent) -> bool {
         heap_growth,
         ..
     } = lent.resources;
-    memory < FULL_HEAPS_GROW_BELOW_MEMORY && memory + heap_growth < FULL_MEMORY
+    lent.settings.can_heaps_grow
+        && memory < FULL_HEAPS_GROW_BELOW_MEMORY
+        && memory + heap_growth < FULL_MEMORY
 }
 
 impl HandlerThread {
@@ -128,7 +130,7 @@ impl IndexerState {
             self.finish_chain_move(lent);
             self.empty_threads_given_up(lent);
         }
-        self.fail_if_only_held_chains_are_left(lent);
+        self.tell_once_others_wait(lent);
     }
 
     fn watch_idle_threads(&mut self, lent: &Lent) {
@@ -190,7 +192,7 @@ impl IndexerState {
         self.thread_plan.no_start_before_ms = lent.now_ms + NO_START_AFTER_GIVE_UP_MS;
     }
 
-    fn running_handler_threads(&self) -> usize {
+    pub(crate) fn running_handler_threads(&self) -> usize {
         self.handler_threads
             .iter()
             .filter(|thread| thread.is_running())
@@ -305,9 +307,8 @@ impl IndexerState {
             && thread.is_idle()
             && !self.is_held_by_rollback(thread_index)
             && !thread.chain_indexes.iter().any(|&chain_index| {
-                let chain_state = &self.chains[chain_index];
-                chain_state.on_hold_at_block.is_none()
-                    && chain_state.has_ready_item(&lent.chains[chain_index])
+                !self.is_stopped_by_indexing_error(chain_index)
+                    && self.chains[chain_index].has_ready_item(&lent.chains[chain_index])
             })
     }
 
