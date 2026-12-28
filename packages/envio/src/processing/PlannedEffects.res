@@ -87,7 +87,10 @@ let giveOutcome = (loop: t, run: run, call, outcome) => {
 
 let whenLate = call =>
   switch call.late->Null.toOption {
-  | _ if call.hasOutput => Promise.resolve(call.output)
+  // Whoever awaits what comes of it does so in a microtask, and then it has to wait for the
+  // outputs called for before.
+  | _ if call.hasOutput =>
+    Promise.make((resolve, _) => RunWaits.onMicrotasksOver(() => resolve(call.output)))
   | Some({awaitedLate}) => awaitedLate
   | None =>
     let {promise, resolve, reject} = Utils.Promise.withResolvers()
