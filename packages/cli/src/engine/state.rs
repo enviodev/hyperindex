@@ -330,6 +330,8 @@ pub(super) struct Planning {
     /// JavaScript hands its runs over.
     pub(super) is_used: bool,
     pub(super) is_working: bool,
+    /// The next time it goes on without any input.
+    pub(super) wakes_at_ms: Option<u64>,
     pub(super) inputs: Vec<(PlannerInput, Option<NamesHandedOver>)>,
     /// Those JavaScript numbered.
     pub(super) tables: Vec<Table>,

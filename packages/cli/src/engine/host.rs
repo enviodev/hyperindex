@@ -251,6 +251,70 @@ pub struct FiltersToRuns {
     pub introduced_texts: Vec<String>,
 }
 
+/// An effect within one chain scope, as its calls name it from here on.
+#[napi(object, object_to_js = false)]
+pub struct EffectToCall {
+    pub timeout_ms: Option<u32>,
+    /// None without a mode.
+    pub backoff: Option<EffectBackoff>,
+    pub rate_limit: Option<EffectRateLimit>,
+    pub has_stored_outputs: bool,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct EffectBackoff {
+    pub initial_ms: f64,
+    pub factor: f64,
+    pub max_ms: f64,
+}
+
+#[napi(object, object_to_js = false)]
+pub struct EffectRateLimit {
+    pub calls: u32,
+    pub per_ms: u32,
+}
+
+/// An attempt that failed at the turn of its event, after which there is another.
+#[napi(object, object_from_js = false)]
+pub struct RetriedCall {
+    pub call: u32,
+    pub failures: u32,
+    pub failing_for_ms: i64,
+    pub wait_ms: i64,
+}
+
+/// How many calls wait for the rate limit of an effect, and how long any did so far.
+#[napi(object, object_from_js = false)]
+pub struct WaitingForLimit {
+    pub effect: u32,
+    pub calls: u32,
+    pub waited_ms: i64,
+}
+
+/// What to do about calls of effects, which `HandedOver` numbers.
+#[napi(object, object_from_js = false)]
+pub struct EffectsToDo {
+    /// To read the stored outputs of.
+    pub reads: Uint32Array,
+    /// To make, each with the number of its attempt.
+    pub calls: Uint32Array,
+    /// Those no longer waited for, the same way.
+    pub timed_out: Uint32Array,
+    pub retried: Vec<RetriedCall>,
+    /// Three numbers each: the call, the one whose attempt awaits it, and 1 where that is over
+    /// with it.
+    pub failed_for_callers: Uint32Array,
+    /// The handler of the event at the front is to get their errors.
+    pub failed_for_front: Uint32Array,
+    /// Handlers of events stored before went on without their outputs, which won't come.
+    pub failed_for_stored: Uint32Array,
+    /// Events that used their outputs are stored.
+    pub to_store: Uint32Array,
+    /// To let go of, but for those a run used since.
+    pub to_let_go_of: Uint32Array,
+    pub waiting_for_limits: Vec<WaitingForLimit>,
+}
+
 /// All that runs of handlers did since the last time, in one go. Events are named by their
 /// position, tables and rows by numbers.
 #[napi(object, object_to_js = false)]
@@ -284,6 +348,18 @@ pub struct HandedOver {
     /// What the runs did, in order: pairs of a `LogEntry` and what it is of.
     pub log: Uint32Array,
     pub written: Vec<WrittenRows>,
+    /// Numbered on from those before.
+    pub added_effects: Vec<EffectToCall>,
+    /// Which effect each new call is of. They are numbered from the first on, and no two calls
+    /// ever have the same number.
+    pub first_added_call: u32,
+    pub added_calls: Uint32Array,
+    /// Two numbers each: a call whose attempt goes on, and the one whose output it awaits.
+    pub awaited_outputs: Uint32Array,
+    /// Of each attempt or read of an output that is over: the call, the attempt, how it ended (see
+    /// `EndOfCall`), and how many calls it made whose numbers follow.
+    pub calls_over: Uint32Array,
+    pub outputs_let_go_of: Uint32Array,
 }
 
 /// Why storage refused a read.
@@ -386,6 +462,7 @@ pub enum HostRequest {
         /// The values of each in field order, or null where there is none.
         rows: JsTape,
         filters: FiltersToRuns,
+        effects: Option<EffectsToDo>,
         /// How often JavaScript had handed over by then.
         hand_overs: u32,
         /// What `positions` count from.

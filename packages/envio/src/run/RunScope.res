@@ -13,20 +13,7 @@ type contractRegisterRun = {
   registrations: array<AddressStore.registration>,
 }
 
-// An effect call is shared by the runs that asked for it, so it is told by the
-// run that triggered it.
-type effectRun = {
-  caller: HandlerRun.run,
-  effectName: string,
-  // The handler run's call it is of makes one attempt, and so do the calls the
-  // effect makes.
-  isForgiven: bool,
-  // An effect this one called aborted during its attempt, so the attempt's
-  // output is discarded even if the function caught the abort and returned.
-  mutable sawAbort: bool,
-  // Of the effects this one called.
-  usedOutputs: array<EffectState.usedOutput>,
-}
+type effectRun = EffectState.effectRun
 
 // A saved delivery's function, run by the delivery loop after its block
 // committed. No handler is waiting on it.
@@ -53,7 +40,7 @@ let contractRegisterLogger = (run: contractRegisterRun) =>
   run.item->Ecosystem.loggerForItem(~ecosystem=run.ecosystem, ~logger=run.chainLogger)
 
 let effectLogger = (run: effectRun) =>
-  run.caller->HandlerRun.handlerLogger->Logger.withFields({"effect": run.effectName})
+  run.makeLogger()->Logger.withFields({"effect": run.effectName})
 
 // Runs user code inside `scope`. Code that throws before its first await throws
 // here. `f` takes its arguments rather than closing over them, so a caller passes

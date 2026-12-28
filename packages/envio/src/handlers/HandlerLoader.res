@@ -93,7 +93,7 @@ let findIsPreloadIn = async files =>
     ->Promise.all
   )->Array.findMap(file => file)
 
-let namesMoreThanRows = /isPreload|effect|onRollback/i
+let namesMoreThanRows = /isPreload|onRollback/i
 
 // Whether the handlers ask for nothing but rows, as far as their source tells.
 // Rust plans their runs then, unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.

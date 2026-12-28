@@ -1,4 +1,4 @@
-// The handler context for the runs Rust plans: rows by id or by a filter, and logs. An indexer whose
+// The handler context for the runs Rust plans: rows, effects and logs. An indexer whose
 // sources name anything else runs on `RunLoop` (see `HandlerLoader.usesOnlyRows`).
 
 let throwUnplanned = (~prop) =>
@@ -130,7 +130,22 @@ let make = (loop: PlannedLoop.t): Internal.handlerContext => {
     ->ChainId.Dict.dangerouslyGetNonOption(item->Internal.getItemChainId)
     ->(Utils.magic: option<Internal.chainInfo> => unknown)
   )
-  define("effect", _ => throwUnplanned(~prop="effect"))
+  // Reads the run when called: a kept `context.effect` is refused once its handler resolved.
+  let effect = (effect: Internal.effect, input) =>
+    loop->PlannedEffects.call(RunScope.currentPlannedRunOrThrow(~prop="effect"), effect, input)
+  context
+  ->Utils.Object.definePropertyWithValue(
+    "effect",
+    {
+      enumerable: true,
+      value: effect->(
+        Utils.magic: (
+          (Internal.effect, Internal.effectInput) => promise<Internal.effectOutput>
+        ) => unknown
+      ),
+    },
+  )
+  ->ignore
   define("isPreload", _ => throwUnplanned(~prop="isPreload"))
   params.config.userEntitiesByName->Utils.Dict.forEachWithKey((entityConfig, name) => {
     let entityContext =

@@ -5,8 +5,10 @@ open PlannedLoop
 open RunLog
 open PlannedRuns
 
+// Returns the last item stored so.
 let storeUpTo = (loop: t, front) => {
   let count = (front -. loop.front)->Float.toInt
+  let last = loop.events->Array.get(count - 1)->Option.map(({item}) => item)
   if count > 0 {
     loop->stopWatching
     for at in 0 to count - 1 {
@@ -15,6 +17,7 @@ let storeUpTo = (loop: t, front) => {
       | Some(run) =>
         run.status = Stored
         run->printHeldLines
+        run->deliver
       | None => ()
       }
       stat->Option.forEach(HostState.countHandled)
@@ -23,6 +26,7 @@ let storeUpTo = (loop: t, front) => {
     loop.front = front
     loop.nextFresh = Math.max(loop.nextFresh, front)
   }
+  last
 }
 
 let handlerError = (loop: t, item: Internal.item, exn) => {
@@ -43,7 +47,7 @@ let handlerError = (loop: t, item: Internal.item, exn) => {
 let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.settled, ~handOvers) =>
   if wrongRows->TypedArray.length === 0 {
     if !loop.checksRows && loop.irregularIn < handOvers && loop.stretch === Null.null {
-      loop.stretch = {from: loop.nextFresh, changed: []}->Null.make
+      loop.stretch = {from: loop.nextFresh, changed: [], used: Map.make()}->Null.make
     }
   } else {
     wrongRows->TypedArray.forEach(number =>
@@ -69,11 +73,15 @@ let receive = (
     front,
     hasFailed,
     ?refusal,
+    ?effects,
   } as message: Runtime.runHandlers,
 ) => {
   if !(loop.runtime.params.hostState->HostState.isStopped) {
     // Whatever it started over since, these events are stored.
-    loop->storeUpTo(front)
+    let lastStored = loop->storeUpTo(front)
+    effects->Option.forEach(effects =>
+      loop->PlannedEffects.receive(effects, ~lastStored, ~isCurrent=epoch === loop.epoch)
+    )
     switch loop.batch {
     | Some({end, resolve}) if front >= end =>
       loop.batch = None
@@ -138,6 +146,7 @@ let eventsOf = (loop: t, items) => {
       run: Null.null,
       isStuck: false,
       linesPrinted: 0,
+      failedCalls: Null.null,
     })
     ->ignore
   )
@@ -219,6 +228,7 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
 // Every item handed over may be of blocks a rollback took back.
 let rollBack = (loop: t) => {
   loop.chunks = []
+  loop->forgetCalls
   loop->startOverWithChunks(~isRolledBack=true)
 }
 

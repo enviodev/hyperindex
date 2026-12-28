@@ -4,7 +4,7 @@ open Vitest
 let effectContextForTest = () => {
   let context = {"cache": false}->(Utils.magic: {..} => Internal.effectContext)
   context->RunScope.attachEffectRun({
-    caller: %raw(`undefined`),
+    makeLogger: %raw(`undefined`),
     effectName: "test",
     isForgiven: false,
     sawAbort: false,

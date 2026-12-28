@@ -11,7 +11,11 @@ use super::entities::value::Key;
 use super::entities::{Found, Table};
 use super::entity_reads::describe;
 use super::entity_rows::StagedChanges;
-use super::host::{FilterKind, HandedOver, HostRequest, Refusal, RowTable, WrittenRows};
+use super::host::{
+    EffectBackoff, EffectRateLimit, EffectToCall, FilterKind, HandedOver, HostRequest, Refusal,
+    RowTable, WrittenRows,
+};
+use super::run_effects::{Backoff, EffectSettings, RateLimit};
 use super::run_filters::{FiltersWanted, NamedFilter};
 use super::run_planner::{
     Named, Plan, PlannerInput, RowsWanted, RunPlanner, RunsHandedOver, StoredRows, WrittenRow,
@@ -63,6 +67,35 @@ fn values_of(queries: &[Vec<Condition>]) -> usize {
         .filter(|condition| !condition.is_chain_id)
         .map(|condition| condition.values.len())
         .sum()
+}
+
+fn settings_of(effect: EffectToCall) -> EffectSettings {
+    let EffectToCall {
+        timeout_ms,
+        backoff,
+        rate_limit,
+        has_stored_outputs,
+    } = effect;
+    EffectSettings {
+        timeout_ms: timeout_ms.map(u64::from),
+        backoff: backoff.map(|backoff| {
+            let EffectBackoff {
+                initial_ms,
+                factor,
+                max_ms,
+            } = backoff;
+            Backoff {
+                initial_ms,
+                factor,
+                max_ms,
+            }
+        }),
+        rate_limit: rate_limit.map(|EffectRateLimit { calls, per_ms }| RateLimit {
+            calls,
+            per_ms: u64::from(per_ms),
+        }),
+        has_stored_outputs,
+    }
 }
 
 impl Engine {
@@ -165,6 +198,7 @@ impl Engine {
             let plan = inputs.collect::<Result<_>>().and_then(|inputs| {
                 planner.plan(
                     inputs,
+                    self.now_in_ms(),
                     events_ahead,
                     self.commit.stores.schema(),
                     &blocks,
@@ -182,6 +216,42 @@ impl Engine {
         }
     }
 
+    fn now_in_ms(&self) -> u64 {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a clock starts at 0 and runs for years at most"
+        )]
+        let now_ms = self.clock.now_ms() as u64;
+        now_ms
+    }
+
+    /// Has the planner go on at that time.
+    fn wake_at(self: &Arc<Self>, at_ms: u64) {
+        {
+            let planning = &mut self.state().planning;
+            if planning.wakes_at_ms.is_some_and(|wakes| wakes <= at_ms) {
+                return;
+            }
+            planning.wakes_at_ms = Some(at_ms);
+        }
+        let engine = self.clone();
+        let millis = at_ms.saturating_sub(self.now_in_ms());
+        self.clock.spawn(Box::pin(async move {
+            engine.clock.sleep("calls of effects", millis).await;
+            let is_next = {
+                let planning = &mut engine.state().planning;
+                planning
+                    .wakes_at_ms
+                    .take_if(|wakes| *wakes == at_ms)
+                    .is_some()
+            };
+            if is_next {
+                engine.plan_on(PlannerInput::TimeCame, None);
+            }
+        }));
+    }
+
     fn carry_out(self: &Arc<Self>, plan: Plan) {
         let Plan {
             request,
@@ -191,7 +261,11 @@ impl Engine {
             last_stored,
             is_front_late,
             batch,
+            wake_at_ms,
         } = plan;
+        if let Some(at_ms) = wake_at_ms {
+            self.wake_at(at_ms);
+        }
         let reaches_further = {
             let mut state = self.state();
             // Before JavaScript hears that the batch is over.
@@ -270,7 +344,7 @@ impl Engine {
         let HandedOver {
             epoch,
             starts_over_at,
-            is_rolled_back: _,
+            is_rolled_back,
             added_events,
             batch_end,
             added_tables,
@@ -282,6 +356,12 @@ impl Engine {
             first_position,
             log,
             written,
+            added_effects,
+            first_added_call,
+            added_calls,
+            awaited_outputs,
+            calls_over,
+            outputs_let_go_of,
         } = handed;
         let chain_id = |chain_id: i64| {
             chain_id_from_js(chain_id).map_err(|error| anyhow::anyhow!("{}", error.reason))
@@ -311,6 +391,7 @@ impl Engine {
         let handed = RunsHandedOver {
             epoch,
             starts_over_at: starts_over_at.map(i64::cast_unsigned),
+            is_rolled_back,
             added_events: added_events
                 .into_iter()
                 .map(|added| Ok((chain_id(added.chain_id)?, added.block_numbers.to_vec())))
@@ -348,6 +429,12 @@ impl Engine {
                     Ok((entity, Arc::new(rows)))
                 })
                 .collect::<Result<BTreeMap<_, _>>>()?,
+            added_effects: added_effects.into_iter().map(settings_of).collect(),
+            first_added_call,
+            added_calls: added_calls.to_vec(),
+            awaited_outputs: awaited_outputs.to_vec(),
+            calls_over: calls_over.to_vec(),
+            outputs_let_go_of: outputs_let_go_of.to_vec(),
         };
         Ok((handed, names))
     }

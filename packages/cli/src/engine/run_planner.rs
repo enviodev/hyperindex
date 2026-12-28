@@ -20,10 +20,14 @@ use super::entities::{Changes, Found, Held, Table};
 use super::entity_rows::{BatchChange, StagedChanges, gather_changes};
 use super::entity_rows::{hash_row, write_key, write_row};
 use super::event_runs::{
-    CellId, EventRuns, FilterAnswer, Front, RowsSeen, RunEnd, RunRecord, RunToStart, StartedRuns,
-    Version, version_of_members,
+    CellId, EventRuns, FilterAnswer, Front, OUTPUT, RowsSeen, RunEnd, RunRecord, RunToStart,
+    StartedRuns, Version, version_of_members,
 };
-use super::host::{FiltersToRuns, HostRequest, Refusal, RunsAhead, Settled};
+use super::host::{self, FiltersToRuns, HostRequest, Refusal, RunsAhead, Settled};
+use super::run_effects::{
+    AttemptEnd, CallId, EffectSettings, EffectsToDo, FailedForCaller, RetriedCall, RunEffects,
+    WaitingForLimit,
+};
 use super::run_filters::{FiltersLanded, FiltersWanted, NamedFilter, RunFilters};
 use super::state::StagedRows;
 use crate::entity_filter::Condition;
@@ -72,9 +76,16 @@ enum LogEntry {
     /// The rows that follow are of the event at the position.
     LeftBy,
     RanInOrderUntil,
+    // What follows names a call of an effect.
+    /// The run found the output, or in order the one the last `LeftBy` names.
+    ReadsOutput,
+    /// The run awaits an output that isn't there.
+    AsksForOutput,
+    /// The run called for one that isn't there, and may go on without.
+    Calls,
 }
 
-const LOG_ENTRIES: [LogEntry; 19] = [
+const LOG_ENTRIES: [LogEntry; 22] = [
     LogEntry::Starts,
     LogEntry::StartsInItsTurn,
     LogEntry::GoesOnWith,
@@ -94,7 +105,13 @@ const LOG_ENTRIES: [LogEntry; 19] = [
     LogEntry::RanInOrderFrom,
     LogEntry::LeftBy,
     LogEntry::RanInOrderUntil,
+    LogEntry::ReadsOutput,
+    LogEntry::AsksForOutput,
+    LogEntry::Calls,
 ];
+
+/// One for each event that may run ahead.
+const MOST_CALLS_AT_ONCE: usize = 50_000;
 
 /// What a run read that JavaScript wasn't known to have: right for none.
 const UNKNOWN: Version = Version([u64::MAX; 2]);
@@ -110,6 +127,7 @@ pub(crate) enum Named {
 pub(crate) struct RunsHandedOver {
     pub(crate) epoch: u32,
     pub(crate) starts_over_at: Option<u64>,
+    pub(crate) is_rolled_back: bool,
     pub(crate) added_events: Vec<(u64, Vec<u32>)>,
     pub(crate) batch_end: Option<u64>,
     pub(crate) added_tables: Vec<(Table, Vec<Condition>)>,
@@ -120,6 +138,35 @@ pub(crate) struct RunsHandedOver {
     pub(crate) found: VecDeque<FoundRow>,
     /// By entity.
     pub(crate) written: BTreeMap<u32, Arc<StagedChanges>>,
+    /// Numbered on from those before.
+    pub(crate) added_effects: Vec<EffectSettings>,
+    /// The number of the first call that is new, and of which effect each is from there on.
+    pub(crate) first_added_call: u32,
+    pub(crate) added_calls: Vec<u32>,
+    /// See `host::HandedOver`.
+    pub(crate) awaited_outputs: Vec<u32>,
+    pub(crate) calls_over: Vec<u32>,
+    pub(crate) outputs_let_go_of: Vec<u32>,
+}
+
+/// What became of a call. Its place here is its number in `calls_over`.
+const ENDS_OF_CALLS: [EndOfCall; 6] = [
+    EndOfCall::Attempt(AttemptEnd::Returned {
+        is_to_be_stored: true,
+    }),
+    EndOfCall::Attempt(AttemptEnd::Returned {
+        is_to_be_stored: false,
+    }),
+    EndOfCall::Attempt(AttemptEnd::Failed),
+    EndOfCall::Attempt(AttemptEnd::Aborted),
+    EndOfCall::Read { is_there: true },
+    EndOfCall::Read { is_there: false },
+];
+
+#[derive(Clone, Copy, Debug)]
+enum EndOfCall {
+    Attempt(AttemptEnd),
+    Read { is_there: bool },
 }
 
 /// What the planner hears of.
@@ -131,6 +178,8 @@ pub(crate) enum PlannerInput {
     /// What storage has for a read of `Plan::filters_wanted`.
     FiltersLanded(u32, Vec<(Key, Row)>),
     FiltersRefused(u32, Refusal),
+    /// It is as late as `Plan::wake_at_ms` said.
+    TimeCame,
 }
 
 /// Rows of one table to bring from storage.
@@ -155,6 +204,8 @@ pub(crate) struct Plan {
     pub(crate) is_front_late: bool,
     /// What the batch changed, once it is over.
     pub(crate) batch: Option<Vec<StagedRows>>,
+    /// Then there is more to do for effects.
+    pub(crate) wake_at_ms: Option<u64>,
 }
 
 /// The blocks of the batch that runs, as columns, each with its checkpoint.
@@ -172,6 +223,8 @@ struct PlannedEvent {
     block_number: u32,
     /// What its last whole run left in memory.
     written: Vec<(CellId, WrittenRow)>,
+    /// The outputs that run used, or called for without waiting.
+    outputs: Vec<CallId>,
 }
 
 /// Where a run's row is among those handed over with it.
@@ -271,8 +324,70 @@ impl From<FiltersTold> for FiltersToRuns {
     }
 }
 
-/// What names the row or the filter of a cell.
+impl From<EffectsToDo> for host::EffectsToDo {
+    fn from(to_do: EffectsToDo) -> host::EffectsToDo {
+        let numbers = |calls: Vec<CallId>| -> Vec<u32> {
+            let calls = calls.into_iter();
+            calls.map(|CallId(number)| number).collect()
+        };
+        let attempts = |calls: Vec<(CallId, u32)>| -> Vec<u32> {
+            let calls = calls.into_iter();
+            calls
+                .flat_map(|(CallId(number), attempt)| [number, attempt])
+                .collect()
+        };
+        let retried = to_do.retried.into_iter().map(|retried| {
+            let RetriedCall {
+                call: CallId(call),
+                failures,
+                failing_for_ms,
+                wait_ms,
+            } = retried;
+            host::RetriedCall {
+                call,
+                failures,
+                failing_for_ms: u64_to_js(failing_for_ms),
+                wait_ms: u64_to_js(wait_ms),
+            }
+        });
+        let failed_for_callers = to_do.failed_for_callers.into_iter().flat_map(|failed| {
+            let FailedForCaller {
+                call: CallId(call),
+                caller: CallId(caller),
+                is_abort,
+            } = failed;
+            [call, caller, u32::from(is_abort)]
+        });
+        let waiting = to_do.waiting_for_limits.into_iter().map(|waiting| {
+            let WaitingForLimit {
+                effect,
+                calls,
+                waited_ms,
+            } = waiting;
+            host::WaitingForLimit {
+                effect,
+                calls,
+                waited_ms: u64_to_js(waited_ms),
+            }
+        });
+        host::EffectsToDo {
+            reads: numbers(to_do.reads).into(),
+            calls: attempts(to_do.calls).into(),
+            timed_out: attempts(to_do.timed_out).into(),
+            retried: retried.collect(),
+            failed_for_callers: failed_for_callers.collect::<Vec<_>>().into(),
+            failed_for_front: numbers(to_do.failed_for_front).into(),
+            failed_for_stored: numbers(to_do.failed_for_stored).into(),
+            to_store: numbers(to_do.to_store).into(),
+            to_let_go_of: numbers(to_do.to_let_go_of).into(),
+            waiting_for_limits: waiting.collect(),
+        }
+    }
+}
+
+/// What names the row or the filter of a cell, or the call whose output it stands for.
 struct NamedCell {
+    call: Option<CallId>,
     table: u32,
     is_filter: bool,
     key: Key,
@@ -285,6 +400,8 @@ struct NamedCell {
 struct RunUnderWay {
     record: RunRecord,
     written: Vec<(CellId, WrittenRow)>,
+    outputs: Vec<CallId>,
+    calls: Vec<CallId>,
     goes_on_by_itself: bool,
 }
 
@@ -293,6 +410,7 @@ struct Stretch {
     from: u64,
     left_by: u64,
     rows: Vec<(u64, CellId, WrittenRow)>,
+    outputs: Vec<(u64, CallId)>,
 }
 
 /// The run at the front that sees no rows but its own.
@@ -349,6 +467,8 @@ pub(crate) struct RunPlanner {
     next_read: u32,
     refused: BTreeMap<CellId, Refusal>,
     filters: RunFilters,
+    effects: RunEffects,
+    cells_of_calls: HashMap<CallId, CellId>,
     /// JavaScript starts the events that never ran by itself, up to this one.
     may_start_until: u64,
     /// Counts what JavaScript handed over.
@@ -422,6 +542,8 @@ impl RunPlanner {
             next_read: 0,
             refused: BTreeMap::new(),
             filters: RunFilters::new(shapes),
+            effects: RunEffects::new(MOST_CALLS_AT_ONCE, most_cells),
+            cells_of_calls: HashMap::new(),
             may_start_until: front.saturating_sub(1),
             hand_overs: 0,
             front_heard: front,
@@ -437,6 +559,7 @@ impl RunPlanner {
     pub(crate) fn plan(
         &mut self,
         inputs: Vec<PlannerInput>,
+        now_ms: u64,
         events_ahead: u64,
         schema: &Schema,
         blocks: &BatchBlocks,
@@ -445,7 +568,8 @@ impl RunPlanner {
         let mut wanted: Vec<(CellId, u64)> = Vec::new();
         for input in inputs {
             match input {
-                PlannerInput::HandedOver(handed) => self.take(*handed, &mut wanted)?,
+                PlannerInput::HandedOver(handed) => self.take(*handed, &mut wanted, now_ms)?,
+                PlannerInput::TimeCame => {}
                 PlannerInput::RowsLanded(reads) => {
                     let rows = reads.iter().filter_map(|read| self.reads.remove(read));
                     wanted.extend(rows.flatten());
@@ -471,6 +595,8 @@ impl RunPlanner {
                 }
             }
         }
+        self.effects.time_passed(now_ms);
+        self.tell_front_of_failures();
         let mut missing: Vec<(CellId, u64)> = Vec::new();
         let mut started: Vec<RunToStart<FoundRow>> = Vec::new();
         self.bring(wanted, &mut missing, stored)?;
@@ -494,18 +620,22 @@ impl RunPlanner {
         self.rest_filters()?;
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;
+            self.effects.let_go_of_unused(self.runs.front());
             Some(self.finish_batch(schema, blocks)?)
         } else {
             None
         };
         let answers = self.answer(&mut missing, stored)?;
         let front = self.runs.front();
+        self.effects
+            .let_call(|position| self.runs.may_call_effects(position));
+        let turn = Some(front).filter(|&front| front < self.batch_end);
+        let (effects, wake_at_ms) = self.effects.plan(now_ms, turn);
         let runs_ahead = match self.runs.next_ready(self.may_start_until) {
             Some(next) if next > self.runs_until(events_ahead) => {
-                if self
-                    .under_way
-                    .get(&front)
-                    .is_some_and(|run| run.goes_on_by_itself)
+                let goes_on = |run: &RunUnderWay| run.goes_on_by_itself;
+                if self.under_way.get(&front).is_some_and(goes_on)
+                    || self.runs.is_waiting_for_outputs(front)
                 {
                     RunsAhead::WaitWithTheFront
                 } else {
@@ -516,12 +646,13 @@ impl RunPlanner {
             Some(_) | None => RunsAhead::GoOn,
         };
         let is_batch_waiting = front < self.batch_end;
-        let is_front_late = is_batch_waiting && self.runs.is_waiting_for_rows(front);
+        let is_front_late = is_batch_waiting && self.runs.is_front_late();
         let refusal = is_batch_waiting.then(|| self.refusal_at_front()).flatten();
         Ok(Plan {
             request: self.tell(
                 started,
                 answers,
+                effects,
                 settled,
                 reaches_further,
                 has_failed,
@@ -533,6 +664,7 @@ impl RunPlanner {
             last_stored: front.saturating_sub(1),
             is_front_late,
             batch,
+            wake_at_ms,
         })
     }
 
@@ -560,11 +692,16 @@ impl RunPlanner {
 
     // --- What JavaScript handed over. ---
 
-    fn take(&mut self, handed: RunsHandedOver, wanted: &mut Vec<(CellId, u64)>) -> Result<()> {
+    fn take(
+        &mut self,
+        handed: RunsHandedOver,
+        wanted: &mut Vec<(CellId, u64)>,
+        now_ms: u64,
+    ) -> Result<()> {
         self.hand_overs = self.hand_overs.wrapping_add(1);
         self.front_heard = handed.first_position;
         if let Some(end) = handed.starts_over_at {
-            self.start_over(end);
+            self.start_over(end, handed.is_rolled_back);
             self.epoch = handed.epoch;
         } else if handed.epoch != self.epoch {
             bail!("JavaScript started over without a word");
@@ -576,6 +713,7 @@ impl RunPlanner {
                     chain_id,
                     block_number,
                     written: Vec::new(),
+                    outputs: Vec::new(),
                 }));
         }
         if let Some(end) = handed.batch_end {
@@ -585,6 +723,16 @@ impl RunPlanner {
             self.batch.clear();
         }
         self.tables.extend(handed.added_tables);
+        for settings in handed.added_effects {
+            self.effects.add_effect(settings, now_ms);
+        }
+        for (number, effect) in (handed.first_added_call..).zip(handed.added_calls) {
+            self.add_call(CallId(number), effect);
+        }
+        for &[caller, awaited] in handed.awaited_outputs.as_chunks::<2>().0 {
+            self.effects.is_awaited_by(CallId(awaited), CallId(caller));
+        }
+        self.calls_are_over(&handed.calls_over, now_ms)?;
         let named = self.cells_named(handed.named)?;
         self.answers += 1;
         self.numbers
@@ -596,16 +744,122 @@ impl RunPlanner {
             &handed.written,
             handed.found,
             wanted,
-        )
+        )?;
+        for id in handed.outputs_let_go_of.into_iter().map(CallId) {
+            self.effects.is_let_go_of(id);
+            if let Some(cell) = self.cells_of_calls.remove(&id) {
+                let CellId(number) = cell;
+                self.cells[number as usize].call = None;
+                self.free_cells.push(cell);
+            }
+        }
+        Ok(())
     }
 
-    fn start_over(&mut self, end: u64) {
+    fn add_call(&mut self, id: CallId, effect: u32) {
+        let named = NamedCell {
+            call: Some(id),
+            table: 0,
+            is_filter: false,
+            key: Key::Text("".into()),
+            id: String::new(),
+            known_since: None,
+        };
+        let cell = match self.free_cells.pop() {
+            Some(cell) => {
+                let CellId(number) = cell;
+                self.runs.reuse_cell(cell);
+                self.at_hand[number as usize] = None;
+                self.cells[number as usize] = named;
+                cell
+            }
+            None => {
+                self.cells.push(named);
+                self.at_hand.push(None);
+                self.runs.add_cell()
+            }
+        };
+        self.runs.make_output(cell);
+        self.cells_of_calls.insert(id, cell);
+        self.effects.add_call(id, effect);
+    }
+
+    fn call_of(&self, CellId(number): CellId) -> Option<CallId> {
+        self.cells[number as usize].call
+    }
+
+    fn cell_of(&self, number: u32) -> Result<(CallId, CellId)> {
+        let id = CallId(number);
+        let cell = self.cells_of_calls.get(&id);
+        let cell = cell.context("JavaScript named a call of an effect it never told of")?;
+        Ok((id, *cell))
+    }
+
+    fn calls_are_over(&mut self, calls_over: &[u32], now_ms: u64) -> Result<()> {
+        let mut left = calls_over;
+        while let Some((&[number, attempt, end, uses], after)) = left.split_first_chunk::<4>() {
+            let (uses, after) = after
+                .split_at_checked(uses as usize)
+                .context("The calls that are over end within one")?;
+            left = after;
+            let id = CallId(number);
+            let end = ENDS_OF_CALLS
+                .get(end as usize)
+                .with_context(|| format!("A call of an effect ended in the way {end}"))?;
+            let is_there = match *end {
+                EndOfCall::Attempt(end) => {
+                    let uses = uses.iter().map(|&number| CallId(number)).collect();
+                    self.effects.attempt_ended(id, attempt, end, uses, now_ms)
+                }
+                EndOfCall::Read { is_there } => self.effects.was_read(id, is_there),
+            };
+            // One from before a rollback is nobody's.
+            if is_there && let Some(&cell) = self.cells_of_calls.get(&id) {
+                self.runs.output_arrived(cell);
+            }
+        }
+        Ok(())
+    }
+
+    fn tell_front_of_failures(&mut self) {
+        let front = self.runs.front();
+        for id in self.effects.failed_for_front() {
+            let Some(cell) = self.cells_of_calls.get(id) else {
+                continue;
+            };
+            self.runs.output_failed(*cell, front);
+            if let Some(run) = &mut self.on_own_rows {
+                run.asked.retain(|asked| asked != cell);
+            }
+        }
+    }
+
+    fn start_over(&mut self, end: u64, is_rolled_back: bool) {
         self.runs.start_over(end);
+        self.effects.start_over(self.runs.front(), is_rolled_back);
+        for (cell, named) in (0..).map(CellId).zip(&mut self.cells) {
+            let Some(id) = named.call else {
+                continue;
+            };
+            if is_rolled_back {
+                named.call = None;
+                self.free_cells.push(cell);
+                continue;
+            }
+            self.runs.make_output(cell);
+            if self.effects.has_output(id) {
+                self.runs.output_arrived(cell);
+            }
+        }
+        if is_rolled_back {
+            self.cells_of_calls.clear();
+        }
         let left = end.saturating_sub(self.runs.front());
         self.events
             .truncate(usize::try_from(left).unwrap_or(usize::MAX));
         for event in &mut self.events {
             event.written.clear();
+            event.outputs.clear();
         }
         self.forgets_told += 1;
         self.forgets_done = self.forgets_told;
@@ -729,6 +983,7 @@ impl RunPlanner {
             return Ok(cell);
         }
         let named = NamedCell {
+            call: None,
             table,
             is_filter,
             key,
@@ -821,10 +1076,7 @@ impl RunPlanner {
                         matching.push(cell);
                     }
                     // It found the row as the last event stored left it, which is the one before.
-                    let is_awaiting = self
-                        .on_own_rows
-                        .as_ref()
-                        .is_some_and(|run| run.position == position && run.awaits_answers);
+                    let is_awaiting = self.is_awaiting(position);
                     let version = match &self.on_own_rows {
                         Some(run) if run.position == position => run.rows.get(&cell).copied(),
                         _ => self.at_hand[number as usize],
@@ -907,6 +1159,7 @@ impl RunPlanner {
                         from,
                         left_by: from,
                         rows: Vec::new(),
+                        outputs: Vec::new(),
                     });
                     continue;
                 }
@@ -919,6 +1172,42 @@ impl RunPlanner {
                 LogEntry::RanInOrderUntil => {
                     let stretch = stretch.take().context("A stretch ends that never began")?;
                     self.finish_stretch(stretch, first_position + u64::from(of))?;
+                    continue;
+                }
+                LogEntry::ReadsOutput => {
+                    let (id, cell) = self.cell_of(of)?;
+                    if let Some(stretch) = &mut stretch {
+                        stretch.outputs.push((stretch.left_by, id));
+                        continue;
+                    }
+                    self.effects.asked(id, position);
+                    let is_awaiting = self.is_awaiting(position);
+                    let run = current.get_or_insert_default();
+                    if !is_awaiting {
+                        run.record.reads.push((cell, OUTPUT));
+                    }
+                    run.outputs.push(id);
+                    continue;
+                }
+                LogEntry::AsksForOutput => {
+                    let (id, cell) = self.cell_of(of)?;
+                    let run = current.get_or_insert_default();
+                    run.calls.retain(|&other| other != id);
+                    match &mut self.on_own_rows {
+                        Some(run) if run.position == position && run.awaits_answers => {
+                            run.asked.push(cell);
+                            self.effects.wants_too(position, id, true);
+                        }
+                        _ => run.record.misses.push(cell),
+                    }
+                    continue;
+                }
+                LogEntry::Calls => {
+                    let (id, _) = self.cell_of(of)?;
+                    current.get_or_insert_default().calls.push(id);
+                    // One that goes on by itself may do so for long.
+                    let may_call = self.runs.may_call_effects(position);
+                    self.effects.wants_too(position, id, may_call);
                     continue;
                 }
                 LogEntry::ForgetsRows => {
@@ -937,16 +1226,21 @@ impl RunPlanner {
             let RunUnderWay {
                 mut record,
                 written,
+                outputs,
+                calls,
                 ..
             } = current.take().unwrap_or_default();
             self.keep_filtered(position, &mut filtered, &mut record);
             record.end = end;
+            for &(cell, version) in &record.writes {
+                self.is_at_hand(cell, version);
+            }
             if end == RunEnd::Over {
-                for &(cell, version) in &record.writes {
-                    self.is_at_hand(cell, version);
-                }
                 record.matched = self.matches_of(&written)?;
-                self.event(position)?.written = written;
+                let event = self.event(position)?;
+                event.written = written;
+                event.outputs = outputs;
+                event.outputs.extend(&calls);
             } else {
                 self.is_settled_told = false;
             }
@@ -961,8 +1255,18 @@ impl RunPlanner {
                 let reads = record.reads.iter().map(|&(cell, _)| cell);
                 self.asked_for(position, reads.chain(record.misses.iter().copied()))?;
             }
+            let missed = if self.effects.is_empty() {
+                Vec::new()
+            } else {
+                let misses = record.misses.iter();
+                misses.filter_map(|&cell| self.call_of(cell)).collect()
+            };
             let cells = self.runs.finish_run(position, record);
             wanted.extend(cells.into_iter().map(|cell| (cell, position)));
+            if !self.effects.is_empty() {
+                let may_call = self.runs.may_call_effects(position);
+                self.effects.wants(position, missed, calls, may_call);
+            }
         }
         if let Some(mut run) = current {
             self.keep_filtered(position, &mut filtered, &mut run.record);
@@ -971,14 +1275,20 @@ impl RunPlanner {
         Ok(())
     }
 
+    /// Whether the run of the event gets answers to what it asks for.
+    fn is_awaiting(&self, position: u64) -> bool {
+        self.on_own_rows
+            .as_ref()
+            .is_some_and(|run| run.position == position && run.awaits_answers)
+    }
+
     fn keep_filtered(
         &self,
         position: u64,
         filtered: &mut Vec<(CellId, Vec<CellId>)>,
         record: &mut RunRecord,
     ) {
-        let own = self.on_own_rows.as_ref();
-        let is_awaiting = own.is_some_and(|run| run.position == position && run.awaits_answers);
+        let is_awaiting = self.is_awaiting(position);
         for (filter, matching) in filtered.drain(..) {
             if !is_awaiting {
                 let version = version_of_members(matching.into_iter());
@@ -1000,9 +1310,21 @@ impl RunPlanner {
     }
 
     /// Every event of it counts as it is.
-    fn finish_stretch(&mut self, Stretch { from, rows, .. }: Stretch, until: u64) -> Result<()> {
+    fn finish_stretch(&mut self, stretch: Stretch, until: u64) -> Result<()> {
+        let Stretch {
+            from,
+            rows,
+            outputs,
+            ..
+        } = stretch;
         for position in from..=until {
-            self.event(position)?.written.clear();
+            let event = self.event(position)?;
+            event.written.clear();
+            event.outputs.clear();
+        }
+        for (position, id) in outputs {
+            self.effects.asked(id, position);
+            self.event(position)?.outputs.push(id);
         }
         let mut writes = Vec::with_capacity(rows.len());
         let mut matched = Vec::new();
@@ -1055,6 +1377,9 @@ impl RunPlanner {
         for (cell, named) in (0..).map(CellId).zip(&self.cells) {
             let CellId(number) = cell;
             let is_used = is_used[number as usize] || named.known_since >= Some(self.forgets_done);
+            if named.call.is_some() {
+                continue;
+            }
             if named.is_filter && !is_used {
                 self.filters.remove(cell)?;
                 unused.insert(cell);
@@ -1067,13 +1392,14 @@ impl RunPlanner {
         for (cell, is_used) in (0..).map(CellId).zip(is_used) {
             let CellId(number) = cell;
             let NamedCell {
+                call,
                 table,
                 is_filter,
                 key,
                 known_since,
                 ..
             } = &self.cells[number as usize];
-            if !is_used && *known_since < Some(self.forgets_done) {
+            if !is_used && call.is_none() && *known_since < Some(self.forgets_done) {
                 let hash = self.key_hasher.hash_one((*table, *is_filter, key));
                 if let Ok(known) = self.cells_by_key.find_entry(hash, |&other| other == cell) {
                     known.remove();
@@ -1093,6 +1419,7 @@ impl RunPlanner {
         let stored_before = self.batch.len();
         let mut has_failed = false;
         while self.runs.front() < self.batch_end {
+            let position = self.runs.front();
             match self.runs.store_front() {
                 Front::Stored(_) => {}
                 Front::Failed => {
@@ -1105,10 +1432,17 @@ impl RunPlanner {
                 chain_id,
                 block_number,
                 written,
+                outputs,
             } = self
                 .events
                 .pop_front()
                 .expect("an event for each that is planned");
+            if !self.effects.is_empty() {
+                self.effects.event_stored(position);
+                for id in outputs {
+                    self.effects.used_by_stored(id);
+                }
+            }
             for (cell, row) in written {
                 self.rows_found.remove(&cell);
                 self.filters.row_stored(self.table_of(cell), cell, &row);
@@ -1290,7 +1624,7 @@ impl RunPlanner {
     fn runs_until(&self, events_ahead: u64) -> u64 {
         match events_ahead {
             0 => self.runs.front(),
-            events_ahead => self.runs.settled_until().saturating_add(events_ahead),
+            events_ahead => self.runs.settled_until().saturating_add(events_ahead - 1),
         }
     }
 
@@ -1361,6 +1695,13 @@ impl RunPlanner {
         };
         self.asked_for(run.position, run.asked.iter().copied())?;
         for asked in std::mem::take(&mut run.asked) {
+            if let Some(id) = self.call_of(asked) {
+                // JavaScript had it first.
+                if !self.effects.has_output(id) {
+                    run.asked.push(asked);
+                }
+                continue;
+            }
             let filter = if self.runs.is_filter(asked) {
                 let Some(answer) = self.runs.answer_of(asked, run.position) else {
                     self.filters.want(asked);
@@ -1447,6 +1788,7 @@ impl RunPlanner {
         &mut self,
         started: Vec<RunToStart<FoundRow>>,
         answers: Answers,
+        effects: EffectsToDo,
         settled: Option<Settled>,
         reaches_further: bool,
         has_failed: bool,
@@ -1461,6 +1803,7 @@ impl RunPlanner {
             || front != self.told_front
             || forgets_rows
             || settled.is_some()
+            || effects != EffectsToDo::default()
             || reaches_further
             || has_failed
             || refusal.is_some();
@@ -1547,6 +1890,7 @@ impl RunPlanner {
                 .into(),
             rows: tape,
             filters: filters.into(),
+            effects: (effects != EffectsToDo::default()).then(|| effects.into()),
             hand_overs: self.hand_overs,
             first_position: u64_to_js(first_position),
             on_own_rows,

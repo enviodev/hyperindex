@@ -90,6 +90,22 @@ and effectCacheInMemTable = {
   stats: effectStats,
 }
 
+// An effect call is shared by the runs that asked for it, so it is told by the
+// run that triggered it.
+type effectRun = {
+  // Of that run.
+  makeLogger: unit => Logger.t,
+  effectName: string,
+  // The handler run's call it is of makes one attempt, and so do the calls the
+  // effect makes.
+  isForgiven: bool,
+  // An effect this one called aborted during its attempt, so the attempt's
+  // output is discarded even if the function caught the abort and returned.
+  mutable sawAbort: bool,
+  // Of the effects this one called.
+  usedOutputs: array<usedOutput>,
+}
+
 // Cache-row count loaded from the db on restart for an effect whose in-mem
 // table hasn't been created yet this session, keyed by cache table name. Enough
 // to render envio_effect_cache until the effect runs; consumed (and removed) at
@@ -176,6 +192,12 @@ let recordRetriedFailure = (stats: effectStats) => {
 let queueEnqueued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount + count
 
 let queueDequeued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount - count
+
+// Rust decides who waits for the rate limit of effects whose calls it plans.
+let setQueue = (stats: effectStats, ~count, ~waitSeconds) => {
+  stats.queueCount = count
+  stats.queueWaitSeconds = waitSeconds
+}
 
 // Bumps both the per-write invalidation count (consumed by the cache
 // persistence math) and the monotonic metric counter.

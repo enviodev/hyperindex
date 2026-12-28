@@ -15,6 +15,13 @@ let makeTimeoutError: string => exn = %raw(`(message) => {
   return error;
 }`)
 
+let timeoutError = (~effect: Internal.effect, ~timeoutMs) =>
+  makeTimeoutError(
+    `Effect "${effect.name}" did not finish within its timeout of ${EffectOptions.formatDuration(
+        timeoutMs,
+      )}.`,
+  )
+
 // One run of an effect's function, ended by its timeout when it has one.
 // JavaScript can't stop a timed-out run, so its later outcome is ignored.
 let runWithTimeout = (
@@ -42,15 +49,7 @@ let runWithTimeout = (
             () =>
               if !isSettled.contents {
                 stats->EffectState.recordTimeout
-                settle(
-                  Error(
-                    makeTimeoutError(
-                      `Effect "${effect.name}" did not finish within its timeout of ${EffectOptions.formatDuration(
-                          timeoutMs,
-                        )}.`,
-                    ),
-                  ),
-                )
+                settle(Error(timeoutError(~effect, ~timeoutMs)))
               },
             timeoutMs,
           ),
@@ -112,7 +111,8 @@ let failureWarning = `failed and is being retried. Indexing waits until its func
 
 let warnFailure = (
   ~effect: Internal.effect,
-  ~arg: Internal.effectArgs,
+  ~input,
+  ~cacheKey,
   ~exn,
   ~effectRun,
   ~attempt,
@@ -120,8 +120,8 @@ let warnFailure = (
   ~retryInMillis,
   ~failedAttemptsNotLogged,
 ) => {
-  let input = try arg.input->S.reverseConvertToJsonStringOrThrow(effect.input) catch {
-  | _ => arg.cacheKey
+  let input = try input->S.reverseConvertToJsonStringOrThrow(effect.input) catch {
+  | _ => cacheKey
   }
   effectRun
   ->RunScope.effectLogger
@@ -237,7 +237,8 @@ let rec runCall = (
         | Some(failedAttemptsNotLogged) =>
           warnFailure(
             ~effect,
-            ~arg,
+            ~input=arg.input,
+            ~cacheKey=arg.cacheKey,
             ~exn,
             ~effectRun,
             ~attempt=failures,
@@ -285,6 +286,66 @@ let rec runCall = (
   )
 }
 
+// The operation key must differ per scope so chain-scoped calls with the same
+// input never dedup across chains. Cross-chain keeps the bare effect name so
+// the storage-load metric stays stable.
+let operationOf = ({effect, scope}: EffectState.effectCacheInMemTable) =>
+  switch scope {
+  | CrossChain => `${effect.name}.effect`
+  | Chain(chainId) => `${effect.name}.effect.${chainId->ChainId.toString}`
+  }
+
+// Reads the outputs storage has for those inputs. The effect is called for the others, and for
+// those whose output its schema refuses by now.
+let readStored = async (
+  hostState,
+  {effect, scope, table} as inMemTable: EffectState.effectCacheInMemTable,
+  cacheKeys,
+  ~onOutput: (string, Internal.effectOutput) => unit,
+) => {
+  let operation = inMemTable->operationOf
+  let storage = hostState->HostState.storage
+  let timerRef = hostState->HostState.startStorageLoad(~storage=storage.name, ~operation)
+  let {outputSchema} = effect.storageMeta
+
+  let dbEntities = try {
+    (await storage.loadEffectCacheOrThrow(~table, ~filter=EntityFilter.byIds(cacheKeys)))->(
+      Utils.magic: array<unknown> => array<Internal.effectCacheItem>
+    )
+  } catch {
+  | exn =>
+    hostState
+    ->HostState.loggerForScope(scope)
+    ->Logger.warn(
+      `Failed to load cache effect cache. The indexer will continue working, but the effect will not be able to use the cache.`,
+      ~params={"err": exn->Utils.prettifyExn, "effect": effect.name},
+    )
+    []
+  }
+
+  dbEntities->Array.forEach(dbEntity =>
+    switch dbEntity.output->S.parseOrThrow(outputSchema) {
+    | output => onOutput(dbEntity.id, output)
+    | exception S.Raised(error) =>
+      inMemTable->EffectState.recordInvalidation
+      hostState
+      ->HostState.loggerForScope(scope)
+      ->Logger.trace(
+        "Invalidated effect cache",
+        ~params={"input": dbEntity.id, "effect": effect.name, "err": error->S.Error.message},
+      )
+    }
+  )
+
+  hostState->HostState.endStorageLoad(
+    timerRef,
+    ~storage=storage.name,
+    ~operation,
+    ~whereSize=cacheKeys->Array.length,
+    ~size=dbEntities->Array.length,
+  )
+}
+
 let loadEffect = (
   ~effect: Internal.effect,
   ~effectArgs: Internal.effectArgs,
@@ -293,18 +354,10 @@ let loadEffect = (
   ~canWait,
   ~onNew,
 ) => {
-  let effectName = effect.name
   let loadManager = hostState->HostState.loadManager
   let inMemTable = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
-  let table = inMemTable.table
-  let tableName = table.tableName
-  // The operation key must differ per scope so chain-scoped calls with the same
-  // input never dedup across chains. Cross-chain keeps the bare effect name so
-  // the storage-load metric stays stable.
-  let key = switch scope {
-  | CrossChain => `${effectName}.effect`
-  | Chain(chainId) => `${effectName}.effect.${chainId->ChainId.toString}`
-  }
+  let {tableName} = inMemTable.table
+  let key = inMemTable->operationOf
 
   let load: LoadManager.load = async (args, ~onOutput, ~onError) => {
     // Some outputs came since they were asked for.
@@ -321,61 +374,24 @@ let loadEffect = (
     let idsFromCache = Utils.Set.make()
 
     if args->Utils.Array.notEmpty && hostState->HostState.storedEffectCaches->Dict.has(tableName) {
-      let idsToLoad = args->Array.map(({cacheKey}) => cacheKey)
-      let storage = hostState->HostState.storage
-      let timerRef = hostState->HostState.startStorageLoad(~storage=storage.name, ~operation=key)
-      let {outputSchema} = effect.storageMeta
-
-      let dbEntities = try {
-        (await storage.loadEffectCacheOrThrow(~table, ~filter=EntityFilter.byIds(idsToLoad)))->(
-          Utils.magic: array<unknown> => array<Internal.effectCacheItem>
-        )
-      } catch {
-      | exn =>
-        hostState
-        ->HostState.loggerForScope(scope)
-        ->Logger.warn(
-          `Failed to load cache effect cache. The indexer will continue working, but the effect will not be able to use the cache.`,
-          ~params={"err": exn->Utils.prettifyExn, "effect": effectName},
-        )
-        []
-      }
-
       let argByKey = Map.fromArray(args->Array.map(arg => (arg.cacheKey, arg)))
-      dbEntities->Array.forEach(dbEntity => {
-        try {
-          let output = dbEntity.output->S.parseOrThrow(outputSchema)
-          idsFromCache->Utils.Set.add(dbEntity.id)->ignore
-          if loadManager->isCurrent(~hostState) {
-            let {chainId, block, makesOneAttempt}: Internal.effectArgs =
-              argByKey->Map.get(dbEntity.id)->Option.getUnsafe
-            inMemTable->InMemoryStore.initEffectOutputFromDb(
-              ~chainId,
-              ~block=makesOneAttempt ? block : LoadedFromDb,
-              ~cacheKey=dbEntity.id,
-              ~output,
-            )
-          }
-          onOutput(~inputKey=dbEntity.id, ~output)
-        } catch {
-        | S.Raised(error) =>
-          inMemTable->EffectState.recordInvalidation
-          hostState
-          ->HostState.loggerForScope(scope)
-          ->Logger.trace(
-            "Invalidated effect cache",
-            ~params={"input": dbEntity.id, "effect": effectName, "err": error->S.Error.message},
+      await hostState->readStored(inMemTable, args->Array.map(({cacheKey}) => cacheKey), ~onOutput=(
+        cacheKey,
+        output,
+      ) => {
+        idsFromCache->Utils.Set.add(cacheKey)->ignore
+        if loadManager->isCurrent(~hostState) {
+          let {chainId, block, makesOneAttempt}: Internal.effectArgs =
+            argByKey->Map.get(cacheKey)->Option.getUnsafe
+          inMemTable->InMemoryStore.initEffectOutputFromDb(
+            ~chainId,
+            ~block=makesOneAttempt ? block : LoadedFromDb,
+            ~cacheKey,
+            ~output,
           )
         }
+        onOutput(~inputKey=cacheKey, ~output)
       })
-
-      hostState->HostState.endStorageLoad(
-        timerRef,
-        ~storage=storage.name,
-        ~operation=key,
-        ~whereSize=idsToLoad->Array.length,
-        ~size=dbEntities->Array.length,
-      )
     }
 
     let argsToCall = args->Array.filter(({cacheKey}) => !(idsFromCache->Utils.Set.has(cacheKey)))

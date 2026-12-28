@@ -44,12 +44,16 @@ EffectContext.prototype = effectContextPrototype;
 `)
 
 @new
-external makeEffectContext: (
+external newEffectContext: (
   ~chainId: option<ChainId.t>,
   ~effectName: string,
   ~defaultShouldCache: bool,
   ~callEffect: (Internal.effect, Internal.effectInput) => promise<Internal.effectOutput>,
 ) => Internal.effectContext = "EffectContext"
+
+let makeEffectContext = (~chainId, ~effectName, ~defaultShouldCache, ~callEffect) =>
+  newEffectContext(~chainId, ~effectName, ~defaultShouldCache, ~callEffect)
+
 
 // An effect that didn't state a scope follows the config: cross-chain by
 // default, per-chain under `disable_default_cross_chain`.
@@ -62,14 +66,17 @@ let deliveryResult: promise<Internal.effectOutput> = Promise.resolve(%raw(`undef
 // the call returns nothing and starts nothing. Only the run that is stored
 // saves it.
 let callDelivery = (
-  params: params,
-  ~run: HandlerRun.run,
-  ~caller: option<(Internal.effect, RunScope.effectRun)>,
+  {hostState}: params,
+  ~chainId,
+  ~block,
+  ~isRollbackBoundary,
+  ~onStored: (unit => unit) => unit,
+  ~caller: option<Internal.effect>,
   effect: Internal.effect,
   input: Internal.effectInput,
 ) => {
   switch caller {
-  | Some((callerEffect, _)) =>
+  | Some(callerEffect) =>
     JsError.throwWithMessage(
       `The effect "${callerEffect.name}" cannot call "${effect.name}", an effect with mode "${EffectOptions.deliveryMode}": an effect's function also runs ahead of time, before anything is committed. Return the value from "${callerEffect.name}" and call "${effect.name}" from the handler.`,
     )
@@ -78,29 +85,39 @@ let callDelivery = (
 
   // Saved under its effect's id, which storage gave each effect the handler
   // files created as the run started. A run that sends nothing has no ids.
-  let effectId = params.hostState->HostState.effectIdOf(effect)
-  if params.hostState->HostState.runsDeliveries && effectId->Option.isNone {
+  let effectId = hostState->HostState.effectIdOf(effect)
+  if hostState->HostState.runsDeliveries && effectId->Option.isNone {
     JsError.throwWithMessage(
       `The effect "${effect.name}" was created after the indexer started, so its deliveries can't be saved. Create every effect with mode "${EffectOptions.deliveryMode}" at the top level of a handler file.`,
     )
   }
   let inputJson = input->S.reverseConvertToJsonStringOrThrow(effect.input)
   effectId->Option.forEach(effectId =>
-    run->HandlerRun.onStored(() =>
-      params.hostState->HostState.queueDelivery({
+    onStored(() =>
+      hostState->HostState.queueDelivery({
         effectId,
-        chainId: run.event.chainId,
-        block: run.event.block,
-        isRollbackBoundary: switch run.event.subject {
-        | Rollback(_) => true
-        | Item(_) => false
-        },
+        chainId,
+        block,
+        isRollbackBoundary,
         inputJson,
       })
     )
   )
   deliveryResult
 }
+
+// Where the effect's outputs are kept when it is called for an event of the chain.
+let scopeOf = (params: params, effect, ~caller: option<Internal.effect>, ~chainId) =>
+  switch caller {
+  | _ if params->isCrossChain(effect) => Internal.CrossChain
+  | Some(callerEffect) if params->isCrossChain(callerEffect) =>
+    // A cross-chain effect isn't tied to a single chain, so it has no chain
+    // to resolve a chain-scoped child against. Reject before any cache work.
+    JsError.throwWithMessage(
+      `The cross-chain effect "${callerEffect.name}" cannot call the chain-scoped effect "${effect.name}", because a cross-chain effect isn't tied to a single chain. Make "${effect.name}" cross-chain (\`crossChain: true\`), or make "${callerEffect.name}" chain-scoped (\`crossChain: false\`).`,
+    )
+  | _ => Chain(chainId)
+  }
 
 // A chain-scoped effect always resolves against the chain of the handler run
 // that triggered the call, even several effects deep.
@@ -119,7 +136,20 @@ let rec callEffect = (
   input: Internal.effectInput,
 ): promise<Internal.effectOutput> =>
   switch effect.mode {
-  | DurableDeliveryAfterCommit(_) => params->callDelivery(~run, ~caller, effect, input)
+  | DurableDeliveryAfterCommit(_) =>
+    let {chainId, block, subject} = run.event
+    params->callDelivery(
+      ~chainId,
+      ~block,
+      ~isRollbackBoundary=switch subject {
+      | Rollback(_) => true
+      | Item(_) => false
+      },
+      ~onStored=apply => run->HandlerRun.onStored(apply),
+      ~caller=caller->Option.map(((effect, _)) => effect),
+      effect,
+      input,
+    )
   | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
     params->callRead(~run, ~caller, ~onOutput, effect, input)
   }
@@ -127,17 +157,8 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
   let {hostState, rows} = params
   let {event} = run
   let {chainId, block} = event
-  let scope = params->isCrossChain(effect) ? Internal.CrossChain : Internal.Chain(chainId)
-
-  switch (caller, scope) {
-  | (Some((callerEffect, _)), Chain(_)) if params->isCrossChain(callerEffect) =>
-    // A cross-chain effect isn't tied to a single chain, so it has no chain
-    // to resolve a chain-scoped child against. Reject before any cache work.
-    JsError.throwWithMessage(
-      `The cross-chain effect "${callerEffect.name}" cannot call the chain-scoped effect "${effect.name}", because a cross-chain effect isn't tied to a single chain. Make "${effect.name}" cross-chain (\`crossChain: true\`), or make "${callerEffect.name}" chain-scoped (\`crossChain: false\`).`,
-    )
-  | _ => ()
-  }
+  let scope =
+    params->scopeOf(effect, ~caller=caller->Option.map(((effect, _)) => effect), ~chainId)
 
   let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
   let outputs = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
@@ -151,7 +172,7 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
         input,
         makeContext: () => {
           let effectRun: RunScope.effectRun = {
-            caller: run,
+            makeLogger: () => run->HandlerRun.handlerLogger,
             effectName: effect.name,
             isForgiven,
             sawAbort: false,

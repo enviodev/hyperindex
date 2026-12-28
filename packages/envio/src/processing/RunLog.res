@@ -25,6 +25,9 @@ type logEntry =
   | @as(16) RanInOrderFrom
   | @as(17) LeftBy
   | @as(18) RanInOrderUntil
+  | @as(19) ReadsOutput
+  | @as(20) AsksForOutput
+  | @as(21) Calls
 
 // Numbers of rows from here on are places among those the hand-over names.
 let firstNamed = 2147483648.
@@ -66,6 +69,8 @@ let pushCell = (loop: t, entry, cell: cell) =>
     }
     loop->push(entry, firstNamed +. cell.namedAt->Int.toFloat)
   }
+
+let pushCall = (loop: t, entry, {callNumber}: call) => loop->push(entry, callNumber->Int.toFloat)
 
 // The run read the row, or the rows the filter matches.
 let pushRead = (loop: t, cell: cell, ~matching: option<array<cell>>=?) =>
@@ -161,7 +166,7 @@ let isIrregular = (loop: t) => loop.irregularIn = loop.handOvers
 // Tells of the events of the stretch before the one at `end`, and has it go on from there.
 let tellOfStretch = (loop: t, ~end) =>
   switch loop.stretch->Null.toOption {
-  | Some({from, changed} as stretch) if end > from =>
+  | Some({from, changed, used} as stretch) if end > from =>
     loop->push(RanInOrderFrom, from -. loop.logFrom)
     let leftBy = ref(from)
     changed->Array.forEach(cell => {
@@ -171,6 +176,13 @@ let tellOfStretch = (loop: t, ~end) =>
       }
       loop->pushWritten(cell, cell.row)
     })
+    if used->Map.size > 0 {
+      used->Map.forEachWithKey((position, call) => {
+        loop->push(LeftBy, position -. loop.logFrom)
+        loop->pushCall(ReadsOutput, call)
+      })
+      used->Map.clear
+    }
     loop->push(RanInOrderUntil, end -. 1. -. loop.logFrom)
     loop.logOf = -1.
     stretch.from = end
@@ -192,6 +204,7 @@ let leaveOrder = (loop: t, run: run) =>
     loop->endStretch(~end=position)
     loop->tellOf(StartsInItsTurn, position)
     loop.reads->Array.forEach(cell => loop->pushRead(cell))
+    loop.outputsRead->Array.forEach(call => loop->pushCall(ReadsOutput, call))
   }
 
 // Lets go of every run and row. All events run anew.
@@ -219,6 +232,19 @@ let forgetRuns = (loop: t) => {
   loop->forgetRows
 }
 
+// What those of blocks a rollback took back returned is nobody's.
+let forgetCalls = (loop: t) => {
+  loop.callsByNumber->Map.forEach(({attempt}) =>
+    attempt->Null.toOption->Option.forEach(attempt => attempt.isOver = true)
+  )
+  loop.callsByNumber = Map.make()
+  loop.callsOf->Map.forEach(calls => calls.byKey = Map.make())
+  loop.addedCalls = []
+  loop.awaitedOutputs = []
+  loop.callsOver = []
+  loop.outputsLetGoOf = []
+}
+
 // Of those that are filters, their places and kinds, and the values of their conditions.
 let filtersNamed = (cells: array<cell>) => {
   let filters = []
@@ -244,6 +270,9 @@ let rec handOver = (
 ) => {
   let hasNews =
     loop.logLength > 0 ||
+    loop.callsOver->Utils.Array.notEmpty ||
+    loop.awaitedOutputs->Utils.Array.notEmpty ||
+    loop.outputsLetGoOf->Utils.Array.notEmpty ||
     startsOverAt !== None ||
     addedEvents->Utils.Array.notEmpty ||
     batchEnd !== None
@@ -281,7 +310,18 @@ let rec handOver = (
         firstPosition: loop.logFrom,
         log: loop.log->TypedArray.subarray(~start=0, ~end=loop.logLength),
         written,
+        addedEffects: loop.addedEffects,
+        firstAddedCall: loop.nextCall - loop.addedCalls->Array.length,
+        addedCalls: Uint32Array.fromArray(loop.addedCalls),
+        awaitedOutputs: Uint32Array.fromArray(loop.awaitedOutputs),
+        callsOver: Uint32Array.fromArray(loop.callsOver),
+        outputsLetGoOf: Uint32Array.fromArray(loop.outputsLetGoOf),
       })
+      loop.addedEffects = []
+      loop.addedCalls = []
+      loop.awaitedOutputs = []
+      loop.callsOver = []
+      loop.outputsLetGoOf = []
       loop.unnumbered->Array.push(named)->ignore
       loop.handOvers = loop.handOvers + 1
       loop.named = {namedCells: [], keptFrom: 0}

@@ -34,7 +34,14 @@ type named = {namedCells: array<cell>, mutable keptFrom: int}
 
 // Events run in order that Rust hasn't heard of, from the one at `from` on, and the rows they
 // left.
-type stretch = {mutable from: float, mutable changed: array<cell>}
+type stretch = {
+  mutable from: float,
+  mutable changed: array<cell>,
+  // The outputs those used Rust is to have stored, each with the first event that did.
+  used: Map.t<call, float>,
+}
+
+type effectCalls = {effectNumber: int, mutable byKey: Map.t<string, call>}
 
 type abort = {promise: promise<unknown>, reject: exn => unit}
 
@@ -61,6 +68,7 @@ type t = {
   mutable stretch: Null.t<stretch>,
   // What the run in order that goes on read, in case it won't count.
   reads: array<cell>,
+  outputsRead: array<call>,
   // The last hand-over that tells of anything but events run to their end one after another.
   mutable irregularIn: int,
   // Some store keeps what every block left.
@@ -85,6 +93,19 @@ type t = {
   // By the operation that names them in metrics.
   filterKinds: Map.t<string, int>,
   mutable addedKinds: array<Runtime.filterKind>,
+  // --- Calls of effects. ---
+  callsOf: Map.t<EffectState.effectCacheInMemTable, effectCalls>,
+  // As Rust numbers them.
+  effects: array<EffectState.effectCacheInMemTable>,
+  mutable callsByNumber: Map.t<int, call>,
+  mutable nextCall: int,
+  mutable addedEffects: array<Runtime.effectToCall>,
+  // The effect of each of the last calls, up to `nextCall`.
+  mutable addedCalls: array<int>,
+  // See `HandedOver` in Rust.
+  mutable awaitedOutputs: array<int>,
+  mutable callsOver: array<int>,
+  mutable outputsLetGoOf: array<int>,
   // What Rust is yet to number, by hand-over.
   mutable unnumbered: array<named>,
   // --- The run that goes on now, until no microtask is left that could be its. ---
@@ -291,7 +312,12 @@ let forgetRows = (loop: t) => {
         ->Null.toOption
         ->Option.forEach(rows => rows->Map.forEachWithKey((_, cell) => keep(cell)))
       )
-      asked->Array.forEach(({askedFor}) => keep(askedFor))
+      asked->Array.forEach(({askedFor}) =>
+        switch askedFor {
+        | Cell(cell) => keep(cell)
+        | OutputOf(_) => ()
+        }
+      )
     | _ => ()
     }
   )

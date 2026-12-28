@@ -72,8 +72,58 @@ and filteredField = {
   byValue: Map.t<unknown, array<cell>>,
 }
 
+// A call of an effect, of all calls with that input. An output never changes once it is there.
+type rec call = {
+  // As Rust names it.
+  callNumber: int,
+  outputs: EffectState.effectCacheInMemTable,
+  cacheKey: string,
+  input: Internal.effectInput,
+  // The one whose handler called first.
+  calledFor: Internal.item,
+  mutable hasOutput: bool,
+  mutable output: Internal.effectOutput,
+  // Rust knows all about what is to be stored of it.
+  mutable isStored: bool,
+  // The last event a run of which used it or asked for it.
+  mutable usedAt: float,
+  // Where the last event stored that used it is.
+  mutable storedAt: option<(ChainId.t, ChangeBlock.t)>,
+  // The latest.
+  mutable attempt: Null.t<attempt>,
+  // What that failed with.
+  mutable error: option<exn>,
+  mutable awaitedBy: array<awaitingAttempt>,
+  // For handlers that go on without the output, and do something with it once it comes.
+  mutable late: Null.t<lateOutput>,
+}
+
+and attempt = {
+  number: int,
+  ofCall: call,
+  effectRun: EffectState.effectRun,
+  // What it called.
+  uses: array<call>,
+  // Nobody waits for it any more.
+  mutable isOver: bool,
+}
+
+and lateOutput = {
+  awaitedLate: promise<Internal.effectOutput>,
+  giveLate: Internal.effectOutput => unit,
+  refuseLate: exn => unit,
+}
+
+and awaitingAttempt = {
+  waits: attempt,
+  give: Internal.effectOutput => unit,
+  refuse: exn => unit,
+}
+
 // What a run asked for.
-type found = Row(row) | Matching(array<cell>)
+type askedFor = Cell(cell) | OutputOf(call)
+
+type found = Row(row) | Matching(array<cell>) | Outcome(result<Internal.effectOutput, exn>)
 
 type rec run = {
   event: event,
@@ -92,6 +142,9 @@ type rec run = {
   mutable ownFilters: Null.t<Map.t<cell, array<cell>>>,
   // It gets an answer to all else it asks for.
   awaitsAnswers: bool,
+  // It called for an output that wasn't there. In one that awaits answers, those there come no
+  // sooner than that.
+  mutable lacksOutput: bool,
   // What it waits for, in order. Never changed in place.
   mutable asked: array<asked>,
   // Of what it asks for now, and whether more of that round may come.
@@ -102,6 +155,8 @@ type rec run = {
   mutable isBurstWatched: bool,
   // Of each row the last.
   mutable writes: Null.t<Map.t<cell, row>>,
+  // The deliveries it called.
+  mutable deliveries: Null.t<array<unit => unit>>,
   // Its log lines.
   mutable lines: Null.t<array<unit => unit>>,
   mutable linesMade: int,
@@ -111,13 +166,15 @@ type rec run = {
 }
 
 and asked = {
-  askedFor: cell,
+  askedFor: askedFor,
   // Those of a lower round are answered first: the branches of the run go on in the order
   // they would with everything at hand.
   inRound: int,
   // It had written the row itself.
   isOwnWrite: bool,
   mutable answered: option<found>,
+  // The others go on without: an effect may never end.
+  mutable isAlone: bool,
   answer: found => unit,
 }
 
@@ -134,6 +191,8 @@ and event = {
   mutable isStuck: bool,
   // How many of its log lines are printed: its next run makes the same first.
   mutable linesPrinted: int,
+  // What calls of effects failed with at its turn. A run of it gets that in place of an output.
+  mutable failedCalls: Null.t<Map.t<call, exn>>,
 }
 
 let logger = ({event: {item}, hostState}: run) => hostState->HostState.loggerForItem(item)
@@ -171,11 +230,20 @@ let printHeldLines = (run: run) => {
 let drop = (run: run) => {
   run.status = Dropped
   run.lines = Null.null
+  run.deliveries = Null.null
   run.writes = Null.null
 }
 
-// A run that tries again after each refusal hears of so many. Then it only waits, for the
-// event loop to turn.
+let deliver = (run: run) =>
+  switch run.deliveries->Null.toOption {
+  | Some(deliveries) =>
+    run.deliveries = Null.null
+    deliveries->Array.forEach(queue => queue())
+  | None => ()
+  }
+
+// A run that tries again after each refusal hears of so many. Then it only waits, and is let
+// go of.
 let maxRefusals = 100
 
 // The run made a promise that was rejected, and nobody handles it. Returns whether that is

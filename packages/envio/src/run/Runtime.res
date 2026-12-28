@@ -206,6 +206,32 @@ type filtersToRuns = {
   introducedTexts: array<string>,
 }
 
+// `EffectsToDo` in Rust.
+type retriedCall = {call: int, failures: int, failingForMs: float, waitMs: int}
+type waitingForLimit = {effect: int, calls: int, waitedMs: float}
+
+type effectsToDo = {
+  // To read the stored outputs of.
+  reads: Uint32Array.t,
+  // To make, each with the number of its attempt.
+  calls: Uint32Array.t,
+  // Those no longer waited for, the same way.
+  timedOut: Uint32Array.t,
+  retried: array<retriedCall>,
+  // Three numbers each: the call, the one whose attempt awaits it, and 1 where that is over
+  // with it.
+  failedForCallers: Uint32Array.t,
+  // The handler of the event at the front is to get their errors.
+  failedForFront: Uint32Array.t,
+  // Handlers of events stored before went on without their outputs, which won't come.
+  failedForStored: Uint32Array.t,
+  // Events that used their outputs are stored.
+  toStore: Uint32Array.t,
+  // To let go of, but for those a run used since.
+  toLetGoOf: Uint32Array.t,
+  waitingForLimits: array<waitingForLimit>,
+}
+
 type runHandlers = {
   epoch: int,
   // Answers so many hand-overs, oldest first, with the numbers of the rows they named.
@@ -222,6 +248,7 @@ type runHandlers = {
   rowNumbers: Uint32Array.t,
   rows: array<Null.t<array<unknown>>>,
   filters: filtersToRuns,
+  effects?: effectsToDo,
   // How often JavaScript had handed over by then.
   handOvers: int,
   // What `positions` count from.
@@ -387,6 +414,16 @@ type writtenRows = {entity: int, handle: int}
 // `FilterKind` in Rust.
 type filterKind = {conditions: array<LoadCondition.t>, operation: string}
 
+// An effect within one chain scope, as its calls name it from here on.
+type effectRateLimit = {calls: int, perMs: int}
+type effectToCall = {
+  timeoutMs?: int,
+  // None without a mode.
+  backoff?: Internal.effectBackoff,
+  rateLimit?: effectRateLimit,
+  hasStoredOutputs: bool,
+}
+
 // All that runs did since the last time: see `HandedOver`.
 type handedOver = {
   epoch: int,
@@ -403,6 +440,12 @@ type handedOver = {
   firstPosition: float,
   log: Uint32Array.t,
   written: array<writtenRows>,
+  addedEffects: array<effectToCall>,
+  firstAddedCall: int,
+  addedCalls: Uint32Array.t,
+  awaitedOutputs: Uint32Array.t,
+  callsOver: Uint32Array.t,
+  outputsLetGoOf: Uint32Array.t,
 }
 @send external handOver: (t, handedOver) => unit = "handOver"
 

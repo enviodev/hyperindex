@@ -139,6 +139,43 @@ const agreeing = createEffect(
 );
 effects.set(agreeing, agree);
 
+const readOptions = {
+  mode: "readWithSpeculativeInput",
+  crossChain: false,
+  input: S.number,
+  output: S.number,
+  timeout: { seconds: 10 },
+  retry: {
+    backoff: { initial: { milliseconds: 1 }, factor: 2, max: { milliseconds: 4 } },
+    giveUpAfter: "neverSoUnhandledErrorsBlockIndexing",
+  },
+} as const;
+const fourfold = (input: number) => input * 4;
+const flaky = createEffect({ ...readOptions, name: "flaky", rateLimit: false, cache: true }, async ({ input }) => {
+  if (Math.random() < 0.5) await new Promise((resolve) => setTimeout(resolve, Math.random() * 3));
+  if (Math.random() < 0.4) throw new Error("try again");
+  return fourfold(input);
+});
+effects.set(flaky, fourfold);
+const limited = createEffect(
+  { ...readOptions, name: "limited", rateLimit: { calls: 3, per: 5 }, cache: false },
+  async ({ input }) => {
+    if (Math.random() < 0.2) throw new Error("try again");
+    return input + 5;
+  }
+);
+effects.set(limited, (input) => input + 5);
+// Awaits others, of which one may fail for good before its turn.
+const nested = createEffect(
+  { ...readOptions, name: "nested", rateLimit: false, cache: true },
+  async ({ input, context }) => {
+    const [one, two] = await Promise.all([context.effect(flaky, input), context.effect(tripled, input % 7)]);
+    const three = await context.effect(limited, one % 50);
+    return one + two + three;
+  }
+);
+effects.set(nested, (input) => fourfold(input) + triple(input % 7) + (fourfold(input) % 50) + 5);
+
 const deliveryOptions = {
   mode: "durableDeliveryAfterCommit",
   crossChain: false,
@@ -298,7 +335,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           break;
         }
         case 10:
-          mix(String(await context.effect(tripled, seen % 50)));
+          mix(String(await context.effect([tripled, flaky, limited, nested][random(4)]!, Math.abs(seen) % 50)));
           break;
         case 11:
           try {
@@ -559,7 +596,7 @@ indexer.onRollback(async ({ rollback, context }) => {
 });
 `
 
-// The same handlers without what Rust doesn't plan runs of yet: effects and `onRollback`.
+// The same handlers without effects and `onRollback`.
 // Their source must not name any of these. Without filters, runs in order last longer.
 let handlersOfRows = (~readsByFilter) => {
   let source = handlersWith(~readsIsPreload=false)
@@ -570,6 +607,7 @@ import { indexer, BigDecimal } from "envio";
 
 const shared = globalThis as any;
 const tripled = (input: number) => input * 3;
+const [flaky, limited, nested] = [tripled, tripled, tripled];
 const labelled = (input: string) => {
   if (input.length % 3 === 0) throw new Error("refused " + input);
   return "<" + input + ">";
@@ -590,13 +628,22 @@ const noRows = async (_: any): Promise<any[]> => [];
   ->String.replaceRegExp(/^ *\/\/.*\n/gm, "")
 }
 
-type handlers = Any | ReadIsPreload | ReadRowsById | ReadRows
+// Without `onRollback` alone.
+let handlersOfEffects = () => {
+  let source = handlersWith(~readsIsPreload=false)
+  source
+  ->String.slice(~start=0, ~end=source->String.indexOf("// Reads all there is"))
+  ->String.replaceRegExp(/^ *\/\/.*\n/gm, "")
+}
+
+type handlers = Any | ReadIsPreload | ReadRowsById | ReadRows | CallEffects
 let sourceOf = handlers =>
   switch handlers {
   | Any => handlersWith(~readsIsPreload=false)
   | ReadIsPreload => handlersWith(~readsIsPreload=true)
   | ReadRowsById => handlersOfRows(~readsByFilter=false)
   | ReadRows => handlersOfRows(~readsByFilter=true)
+  | CallEffects => handlersOfEffects()
   }
 
 // Three chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
@@ -1318,6 +1365,18 @@ describe("Handlers under reorgs and restarts store what running in order does", 
       12,
       true,
       ReadRows,
+      Mixed,
+    ),
+    ("in batches of one, calling effects", 1, 1000, false, CallEffects, Mixed),
+    ("in small batches, calling effects", 4, 1000, false, CallEffects, Mixed),
+    ("in large batches, calling effects", 5000, 1000, false, CallEffects, Mixed),
+    ("in small batches of rows per chain, calling effects", 7, 1000, true, CallEffects, Mixed),
+    (
+      "in large batches of rows per chain, pruning history and calling effects",
+      5000,
+      12,
+      true,
+      CallEffects,
       Mixed,
     ),
     ("of tallies by filters in small batches", 50, 1000, false, ReadRows, Tallies),

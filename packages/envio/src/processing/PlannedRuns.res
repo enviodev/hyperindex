@@ -26,8 +26,10 @@ let millisUntilStuck = 5_000
 // Most runs await nothing.
 let noneAsked = []
 
-let makeAbort = (loop: t) =>
+let makeAbort = (loop: t, run: run) =>
   switch loop.abort->Null.toOption {
+  // One that tries until it works would never end.
+  | _ if run.refusals > maxRefusals => Promise.make((_, _) => ())
   | Some({promise}) => promise
   | None =>
     let {promise, reject} = Utils.Promise.withResolvers()
@@ -66,33 +68,69 @@ let read = (loop: t, run: run, cell, ~matching: option<array<cell>>=?) => {
   }
 }
 
+let readOutput = (loop: t, run: run, call) => {
+  call.usedAt = Math.max(call.usedAt, run.event.position)
+  if run.isInOrder {
+    loop.outputsRead->Array.push(call)->ignore
+  } else {
+    loop->goOnTellingOf(run)
+    loop->pushCall(ReadsOutput, call)
+  }
+}
+
+let isForOutput = askedFor =>
+  switch askedFor {
+  | OutputOf(_) => true
+  | Cell(_) => false
+  }
+
+let isOutput = found =>
+  switch found {
+  | Outcome(Ok(_)) => true
+  | Outcome(Error(_)) | Row(_) | Matching(_) => false
+  }
+
 // Answers what the run asked for first, once all it waits for is there. What its branches ask
 // for then belongs to the next round.
-let rec answerRound = (loop: t, run: run) =>
-  switch run.asked->Array.get(0) {
-  | Some({inRound}) if run.asked->Array.every(({answered}) => answered !== None) =>
+let rec answerRound = (loop: t, run: run) => {
+  let lacks = isOf =>
+    run.asked->Array.some(({askedFor, answered, isAlone}) =>
+      answered === None && !isAlone && askedFor->isOf
+    )
+  let lacksRow = lacks(askedFor => !(askedFor->isForOutput))
+  let lacksOutput = lacks(isForOutput)
+  // Rows wait for no effect: it may take long, or never end.
+  let mayGo = ({askedFor, answered, isAlone}: asked) =>
+    answered !== None && (isAlone || (!lacksRow && !(lacksOutput && askedFor->isForOutput)))
+  switch run.asked->Array.find(mayGo) {
+  | Some({inRound}) =>
+    let isNext = (asked: asked) => asked.inRound === inRound && asked->mayGo
     let {asked} = run
-    run.asked = asked->Array.filter(asked => asked.inRound > inRound)
-    run.round = inRound + 1
+    run.asked = asked->Array.filter(asked => !isNext(asked))
+    run.round = Math.Int.max(run.round, inRound + 1)
     asked->Array.forEach(({askedFor, isOwnWrite, answered, answer} as asked) =>
-      if asked.inRound === inRound {
+      if isNext(asked) {
         let found = answered->Option.getUnsafe
-        if !isOwnWrite {
+        switch askedFor {
+        | Cell(cell) if !isOwnWrite =>
           loop->read(
             run,
-            askedFor,
+            cell,
             ~matching=?switch found {
             | Matching(cells) => Some(cells)
-            | Row(_) => None
+            | Row(_) | Outcome(_) => None
             },
           )
+        | OutputOf(call) if found->isOutput => loop->readOutput(run, call)
+        | Cell(_) | OutputOf(_) => ()
         }
         answer(found)
       }
     )
     loop->answerNextRound(run)
-  | _ => ()
+  | None => ()
   }
+}
 
 and answerNextRound = (loop: t, run: run) =>
   if !run.isBurstWatched {
@@ -105,7 +143,7 @@ and answerNextRound = (loop: t, run: run) =>
     )
   }
 
-let waitFor = (loop: t, run: run, cell, ~isOwnWrite, ~answered, ~answer) => {
+let waitFor = (loop: t, run: run, askedFor: askedFor, ~isOwnWrite, ~answered, ~answer) => {
   if !run.isRoundOpen {
     run.isRoundOpen = true
     RunWaits.resolved
@@ -116,7 +154,8 @@ let waitFor = (loop: t, run: run, cell, ~isOwnWrite, ~answered, ~answer) => {
     ->ignore
   }
   let {round: inRound} = run
-  let asked = {askedFor: cell, inRound, isOwnWrite, answered, answer}
+  let isAlone = run.event.isStuck && askedFor->isForOutput
+  let asked: asked = {askedFor, inRound, isOwnWrite, answered, answer, isAlone}
   run.asked = switch run.asked->Array.findIndex(other => other.inRound > inRound) {
   | -1 => run.asked->Array.concat([asked])
   | later => run.asked->Array.toSpliced(~start=later, ~remove=0, ~insert=[asked])
@@ -124,10 +163,47 @@ let waitFor = (loop: t, run: run, cell, ~isOwnWrite, ~answered, ~answer) => {
   loop->answerNextRound(run)
 }
 
+// What other branches of the run wait for comes first.
+let isHeldUp = ({asked}: run, ~byOutputs) =>
+  asked->Array.some(({isAlone, askedFor, answered}) =>
+    !isAlone && (byOutputs || answered !== None || !(askedFor->isForOutput))
+  )
+
 let toPromise = answer =>
   switch answer {
   | Ok(value) => Promise.resolve(value)
   | Error(exn) => Promise.reject(exn->Utils.prettifyExn)
+  }
+
+let check = (loop: t, writes) =>
+  writes->Map.forEachWithKey((row, cell: cell) => {
+    if cell.number === None {
+      cell->idText->ignore
+    }
+    if loop.checksRows {
+      let {table: {entityConfig}} = cell
+      let writers = loop.entityWriters(entityConfig.index)
+      loop->discard([
+        loop->stageWritten({
+          writtenEntity: entityConfig,
+          writers,
+          writtenCells: [cell],
+          left: [row],
+        }),
+      ])
+    }
+  })
+
+let keepWritten = (loop: t, run: run) =>
+  switch run.writes->Null.toOption {
+  | None => ()
+  | Some(writes) =>
+    run.writes = Null.null
+    loop->check(writes)
+    writes->Map.forEachWithKey((row, cell) => {
+      cell->putRow(row, ~leftAt=run.event.position)
+      loop->pushWritten(cell, row)
+    })
   }
 
 // The run asked for all it can without an answer.
@@ -136,6 +212,13 @@ let endBurst = (loop: t, run: run) => {
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch =>
     loop->goOnTellingOf(run)
+    // Its event is likely to leave the same once it has all, so the ones after it go by that.
+    if run.hasMissed {
+      try loop->keepWritten(run) catch {
+      // Whether a row can be stored is up to the run that counts.
+      | _ => ()
+      }
+    }
     loop->push(run.hasMissed ? IsAborted : ReadsTooMuch, 0.)
     loop->isIrregular
     run.status = Aborted
@@ -183,24 +266,6 @@ let stopWatching = (loop: t) =>
   | None => ()
   }
 
-// The event at the front has nothing to do but wait, maybe for good.
-let watchForStuck = (loop: t) =>
-  switch (loop.batch, loop.events->Array.get(0)) {
-  | (Some({end}), Some({isStuck: false} as event))
-    if event.position < end && loop.stuckTimer === Null.null =>
-    loop.stuckTimer =
-      (loop->clock).setTimeout(
-        ~label=RunLoop.stuckLabel,
-        () => {
-          loop.stuckTimer = Null.null
-          event.isStuck = true
-          event.run->Null.toOption->Option.forEach(printHeldLines)
-        },
-        millisUntilStuck,
-      )->Null.make
-  | _ => ()
-  }
-
 let isLastOfBlock = (loop: t, {item, position}: event) =>
   switch loop.events->Array.get((position -. loop.front)->Float.toInt + 1) {
   | Some({item: next}) =>
@@ -208,25 +273,6 @@ let isLastOfBlock = (loop: t, {item, position}: event) =>
       next->Internal.getItemChainId !== item->Internal.getItemChainId
   | None => true
   }
-
-let check = (loop: t, writes) =>
-  writes->Map.forEachWithKey((row, cell: cell) => {
-    if cell.number === None {
-      cell->idText->ignore
-    }
-    if loop.checksRows {
-      let {table: {entityConfig}} = cell
-      let writers = loop.entityWriters(entityConfig.index)
-      loop->discard([
-        loop->stageWritten({
-          writtenEntity: entityConfig,
-          writers,
-          writtenCells: [cell],
-          left: [row],
-        }),
-      ])
-    }
-  })
 
 // Of a run in order.
 let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
@@ -243,23 +289,15 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
       cell->putRow(row, ~leftAt=position)
     })
   }
+  loop.outputsRead->Array.forEach(call =>
+    if !call.isStored && !(stretch.used->Map.has(call)) {
+      stretch.used->Map.set(call, position)
+    }
+  )
   if event.isLastOfChunk || (loop.keepsBlocks && loop->isLastOfBlock(event)) {
     loop->tellOfStretch(~end=position +. 1.)
   }
 }
-
-let keepWritten = (loop: t, run: run) =>
-  switch run.writes->Null.toOption {
-  | None => loop->push(IsOver, 0.)
-  | Some(writes) =>
-    run.writes = Null.null
-    loop->check(writes)
-    writes->Map.forEachWithKey((row, cell) => {
-      cell->putRow(row, ~leftAt=run.event.position)
-      loop->pushWritten(cell, row)
-    })
-    loop->push(IsOver, 0.)
-  }
 
 let invoke = ({runtime, context}: t, item) => runtime->HandlerRuntime.invokeHandler(~context, item)
 
@@ -279,8 +317,8 @@ and step = (loop: t) => {
   if loop.runtime.params.hostState->HostState.isStopped {
     loop->failBatch(HostState.stoppedWhileReading())
   } else if Clock.secondsBetween(~from=loop.turnedAt, ~to=now) >= maxSecondsWithoutTurn {
-    // Rust can do nothing about part of a stretch.
-    if loop.stretch === Null.null {
+    // Rust can do nothing about part of a stretch, but calls wait for others.
+    if loop.stretch === Null.null || loop.callsOver->Utils.Array.notEmpty {
       loop->handOver
     }
     NodeJs.setImmediate(() => loop->turn)
@@ -300,6 +338,28 @@ and step = (loop: t) => {
     }
   }
 }
+
+// The event at the front has nothing to do but wait, maybe for good.
+and watchForStuck = (loop: t) =>
+  switch (loop.batch, loop.events->Array.get(0)) {
+  | (Some({end}), Some({isStuck: false} as event))
+    if event.position < end && loop.stuckTimer === Null.null =>
+    loop.stuckTimer =
+      (loop->clock).setTimeout(
+        ~label=RunLoop.stuckLabel,
+        () => {
+          loop.stuckTimer = Null.null
+          event.isStuck = true
+          event.run->Null.toOption->Option.forEach(run => {
+            printHeldLines(run)
+            run.asked->Array.forEach(asked => asked.isAlone = asked.askedFor->isForOutput)
+            loop->answerNextRound(run)
+          })
+        },
+        millisUntilStuck,
+      )->Null.make
+  | _ => ()
+  }
 
 and goOnWith = (loop: t, {message, at} as told, ~now) => {
   let {positions, firstPosition, ?onOwnRows, awaitsAnswers} = message
@@ -446,18 +506,24 @@ and takeAnswers = (
       loop->takeRow(message, at, (cell, row) => {
         run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
         run.asked
-        ->Array.find(({askedFor, answered}) => askedFor === cell && answered === None)
+        ->Array.find(({askedFor, answered}) =>
+          answered === None &&
+            switch askedFor {
+            | Cell(asked) => asked === cell
+            | OutputOf(_) => false
+            }
+        )
         ->Option.forEach(asked => asked.answered = Some(Row(row)))
       })
     }
     loop->takeFilters(run, message, ~from=filtersFrom, ~end=numbers->TypedArray.length)
     run.asked->Array.forEach(asked =>
       if asked.answered === None {
-        asked.answered =
-          run.ownFilters
-          ->Null.toOption
-          ->Option.flatMap(ownFilters => ownFilters->Map.get(asked.askedFor))
-          ->Option.map(cells => Matching(cells))
+        asked.answered = switch (asked.askedFor, run.ownFilters->Null.toOption) {
+        | (Cell(cell), Some(ownFilters)) =>
+          ownFilters->Map.get(cell)->Option.map(cells => Matching(cells))
+        | _ => None
+        }
       }
     )
     loop->answerRound(run)
@@ -497,12 +563,14 @@ and start = (
     ownRows: hasOwnRows ? Map.make()->Null.make : Null.null,
     ownFilters: Null.null,
     awaitsAnswers,
+    lacksOutput: false,
     asked: noneAsked,
     round: 0,
     isRoundOpen: false,
     goesOnByItself: false,
     isBurstWatched: false,
     writes: Null.null,
+    deliveries: Null.null,
     lines: Null.null,
     linesMade: 0,
     refusals: 0,
@@ -511,6 +579,7 @@ and start = (
   event.run = run->Null.make
   if isInOrder {
     loop.reads->setLength(0)
+    loop.outputsRead->setLength(0)
   } else {
     loop->tellOf(Starts, position)
   }
@@ -578,7 +647,9 @@ and end = (loop: t, run: run, status) => {
     | Over =>
       switch switch loop.stretch->Null.toOption {
       | Some(stretch) if run.isInOrder => loop->addToStretch(run, stretch)
-      | _ => loop->keepWritten(run)
+      | _ =>
+        loop->keepWritten(run)
+        loop->push(IsOver, 0.)
       } {
       | () => Over
       | exception exn => Failed(exn)
@@ -675,11 +746,8 @@ let find = (loop: t, run: run, cell: cell) =>
     }
   }
 
-// Has the run ask for the row, whose event is run again once it is there.
-let miss = (loop: t, run: run, cell) => {
-  loop->leaveOrder(run)
-  loop->goOnTellingOf(run)
-  loop->pushCell(AsksFor, cell)
+// The event runs again once what the run asked for is there.
+let missed = (loop: t, run: run) => {
   run.hasMissed = true
   if run.goesOnByItself && !run.isBurstWatched {
     run.isBurstWatched = true
@@ -690,6 +758,13 @@ let miss = (loop: t, run: run, cell) => {
       })
     )
   }
+}
+
+let miss = (loop: t, run: run, cell) => {
+  loop->leaveOrder(run)
+  loop->goOnTellingOf(run)
+  loop->pushCell(AsksFor, cell)
+  loop->missed(run)
 }
 
 // A run in order sees rows that were together.
@@ -703,15 +778,15 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
   let written = run->writtenIn(cell)
   switch written === None ? loop->find(run, cell) : written {
   | exception exn => toPromise(Error(exn))
-  | _ if run.status !== Running => loop->makeAbort
+  | _ if run.status !== Running => loop->makeAbort(run)
   // What other branches of it wait for comes first.
-  | Some(row) if run.asked->Utils.Array.isEmpty =>
+  | Some(row) if !(run->isHeldUp(~byOutputs=false)) =>
     if written === None {
       loop->read(run, cell)
     }
     if run->hasReadTooMuch {
       run.hasReadTooMuch = true
-      loop->makeAbort
+      loop->makeAbort(run)
     } else {
       toPromise(run->answer(row))
     }
@@ -727,7 +802,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
       Promise.make((resolve, reject) =>
         loop->waitFor(
           run,
-          cell,
+          Cell(cell),
           ~isOwnWrite=written !== None,
           ~answered=found->Option.map(row => Row(row)),
           ~answer=found =>
@@ -737,7 +812,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
               | Ok(value) => resolve(value)
               | Error(exn) => reject(exn->Utils.prettifyExn)
               }
-            | Matching(_) => ()
+            | Matching(_) | Outcome(_) => ()
             },
         )
       )
@@ -749,7 +824,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
         switch RunScope.currentPlannedRun() {
         | Some({status: Running} as asker) if asker !== run =>
           loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
-        | _ => loop->makeAbort
+        | _ => loop->makeAbort(run)
         }
       )
     }
@@ -803,12 +878,12 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
 > => {
   let {table} = cell
   switch loop->findWhere(run, cell, filter) {
-  | _ if run.status !== Running => loop->makeAbort->(Utils.magic: promise<unknown> => _)
-  | Some((matching, [])) if run.asked->Utils.Array.isEmpty =>
+  | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
+  | Some((matching, [])) if !(run->isHeldUp(~byOutputs=false)) =>
     loop->read(run, cell, ~matching)
     if run->hasReadTooMuch {
       run.hasReadTooMuch = true
-      loop->makeAbort->(Utils.magic: promise<unknown> => _)
+      loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
     } else {
       Promise.resolve(run->rowsWhere(filter, matching, ~table, ~written=run.writes))
     }
@@ -826,13 +901,13 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
     Promise.make((resolve, _) =>
       loop->waitFor(
         run,
-        cell,
+        Cell(cell),
         ~isOwnWrite=false,
         ~answered=found->Option.map(((matching, _)) => Matching(matching)),
         ~answer=found =>
           switch found {
           | Matching(matching) => resolve(run->rowsWhere(filter, matching, ~table, ~written))
-          | Row(_) => ()
+          | Row(_) | Outcome(_) => ()
           },
       )
     )
@@ -847,7 +922,7 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
       | Some({status: Running} as asker) if asker !== run =>
         let cell = loop->filterOf(table, filter.parsed)
         loop->askWhere(asker, cell, cell.filter->Null.getUnsafe)
-      | _ => loop->makeAbort->(Utils.magic: promise<unknown> => _)
+      | _ => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
       }
     )
   }
@@ -876,6 +951,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     mayStartUntil: 0.,
     stretch: Null.null,
     reads: [],
+    outputsRead: [],
     irregularIn: -1,
     keepsBlocks: runtime.params.config.userEntities->Array.some(({storage}) => storage.clickhouse),
     checksRows: false,
@@ -889,6 +965,15 @@ let make = (runtime: HandlerRuntime.t): t => {
     addedTables: [],
     filterKinds: Map.make(),
     addedKinds: [],
+    callsOf: Map.make(),
+    effects: [],
+    callsByNumber: Map.make(),
+    nextCall: 0,
+    addedEffects: [],
+    addedCalls: [],
+    awaitedOutputs: [],
+    callsOver: [],
+    outputsLetGoOf: [],
     unnumbered: [],
     current: Null.null,
     isTickAsked: false,

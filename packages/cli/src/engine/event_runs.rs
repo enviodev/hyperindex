@@ -41,6 +41,9 @@ pub(crate) fn version_of_members(members: impl Iterator<Item = CellId>) -> Versi
     Version(parts)
 }
 
+/// The version of every output of an effect: it never changes once it is there.
+pub(crate) const OUTPUT: Version = Version([0; 2]);
+
 /// How a run ended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum RunEnd {
@@ -136,6 +139,11 @@ enum EventState {
     WaitingForRows {
         missing: u32,
     },
+    /// It had every row it asked for, and waits for outputs of effects. That may take long, so it
+    /// runs again as soon as a row it read turns out wrong.
+    WaitingForOutputs {
+        missing: u32,
+    },
     /// The last event before it that writes a row it reads has to run first.
     WaitingForEvent,
     /// It read too much for a run on rows that may be wrong.
@@ -175,8 +183,16 @@ struct Event {
     /// Its latest run started right after one likely to leave another version of this row,
     /// which it read before.
     follows: Option<CellId>,
+    /// It asked for rows before it was at the front.
+    asked_ahead: bool,
     /// On the same rows it asked for others than before.
     asks_at_random: bool,
+    /// Its runs go on at outputs that aren't there, as far as they can without.
+    awaits_outputs: bool,
+    /// The rows its runs that called effects saw.
+    called_on: Option<Vec<(CellId, Version)>>,
+    /// One of them saw others than those before.
+    called_on_others: bool,
 }
 
 impl Event {
@@ -189,7 +205,11 @@ impl Event {
             has_own_rows: false,
             had_own_rows_before: false,
             follows: None,
+            asked_ahead: false,
             asks_at_random: false,
+            awaits_outputs: false,
+            called_on: None,
+            called_on_others: false,
         }
     }
 }
@@ -276,6 +296,8 @@ struct Cell {
     /// What JavaScript has, as far as the runs told.
     in_javascript: Option<Version>,
     filter: Option<Box<Filter>>,
+    /// It stands for the output of an effect.
+    is_output: bool,
     /// The filters the row matches, as some event or storage left it.
     in_filters: Vec<CellId>,
 }
@@ -328,6 +350,42 @@ impl EventRuns {
 
     pub(crate) fn is_filter(&self, CellId(id): CellId) -> bool {
         self.cells[id as usize].filter.is_some()
+    }
+
+    /// The cell stands for the output of an effect, which `row_arrived` tells of.
+    pub(crate) fn make_output(&mut self, id: CellId) {
+        self.cell(id).is_output = true;
+    }
+
+    fn is_output(&self, CellId(id): CellId) -> bool {
+        self.cells[id as usize].is_output
+    }
+
+    pub(crate) fn output_arrived(&mut self, id: CellId) {
+        self.row_arrived(id, OUTPUT);
+    }
+
+    /// The event is told the error of an effect in place of the output.
+    pub(crate) fn output_failed(&mut self, id: CellId, position: u64) {
+        let wanted_by = &mut self.cell(id).wanted_by;
+        let before = wanted_by.len();
+        wanted_by.retain(|&other| other != position);
+        if wanted_by.len() < before {
+            self.one_less_missing(position);
+        }
+    }
+
+    /// Whether the last run of the event may call effects, or the one that goes on.
+    ///
+    /// One ahead of the front may see rows an earlier event is about to change, and what it
+    /// calls an effect with may come of them. That is made up for by what is gained where the
+    /// rows are right, once per event: each later run could call with yet another input. So an
+    /// event may call as long as its runs see the rows the first that did saw, and otherwise once
+    /// no event before it that ran is to change what it read. At the front every row is right.
+    pub(crate) fn may_call_effects(&self, position: u64) -> bool {
+        let event = &self.events[self.index_of(position)];
+        position == self.front
+            || !event.asks_at_random && (!event.called_on_others || self.saw_final_rows(position))
     }
 
     /// The last run of the event left the row so that the filter, asked for only now, matches.
@@ -505,11 +563,18 @@ impl EventRuns {
         self.ready.first().copied().or(fresh)
     }
 
-    /// Whether an event waits for a row, the one at `position`.
-    pub(crate) fn is_waiting_for_rows(&self, position: u64) -> bool {
+    /// Whether the event at the front waits for rows it asked for before its turn.
+    pub(crate) fn is_front_late(&self) -> bool {
+        self.events.front().is_some_and(|event| {
+            event.asked_ahead && matches!(event.state, EventState::WaitingForRows { .. })
+        })
+    }
+
+    /// Whether an event waits for the outputs of effects, the one at `position`.
+    pub(crate) fn is_waiting_for_outputs(&self, position: u64) -> bool {
         self.events
             .get(self.index_of(position))
-            .is_some_and(|event| matches!(event.state, EventState::WaitingForRows { .. }))
+            .is_some_and(|event| matches!(event.state, EventState::WaitingForOutputs { .. }))
     }
 
     /// Whether the event at `position` is among those that wait for the cell.
@@ -577,10 +642,19 @@ impl EventRuns {
             let Some(position) = next.filter(|&next| next <= until) else {
                 break;
             };
-            if stale == Some(position) && self.is_right_after_all(position) {
-                self.set_state(position, EventState::Finished);
-                self.wake_waiting(position);
-                continue;
+            if stale == Some(position) && self.saw_right_rows_after_all(position) {
+                match self.event(position).last_run.end {
+                    RunEnd::Over => {
+                        self.set_state(position, EventState::Finished);
+                        self.wake_waiting(position);
+                        continue;
+                    }
+                    RunEnd::AskedForMissingRows => {
+                        self.waits_for_outputs(position);
+                        continue;
+                    }
+                    RunEnd::Failed | RunEnd::ReadTooMuch => {}
+                }
             }
             let follows = self.unfinished_rewriter(position);
             let is_ready_to_follow =
@@ -610,7 +684,9 @@ impl EventRuns {
             }
             let is_at_front = position == self.front;
             let event = self.event(position);
-            let sees = if !is_at_front
+            let sees = if is_at_front && event.awaits_outputs {
+                RowsSeen::ItsOwnAndAnswers
+            } else if !is_at_front
                 || event.runs_at_front == 0 && event.last_run.end != RunEnd::ReadTooMuch
             {
                 RowsSeen::AtHand
@@ -622,7 +698,8 @@ impl EventRuns {
             let mut rows: Vec<(CellId, Version, R)> = Vec::new();
             let mut lost = Vec::new();
             for &id in &asked {
-                if self.is_filter(id) {
+                // JavaScript keeps every output.
+                if self.is_filter(id) || self.is_output(id) {
                     continue;
                 }
                 let writer = self.last_writer(id, position);
@@ -711,10 +788,8 @@ impl EventRuns {
                 }
             }
         }
-        if is_over {
-            for &(cell, version) in &record.writes {
-                self.cell(cell).in_javascript = Some(version);
-            }
+        for &(cell, version) in &record.writes {
+            self.cell(cell).in_javascript = Some(version);
         }
         for &cell in &record.misses {
             self.cell(cell).in_javascript = None;
@@ -732,6 +807,7 @@ impl EventRuns {
             self.cell(cell).read_by.remove(position);
         }
         let mut now = std::mem::take(&mut self.event(position).last_run);
+        self.note_asks(position, &before, &now);
         for &(id, _) in &now.reads {
             let is_rewritten = is_over && now.writes.iter().any(|&(cell, _)| cell == id);
             let cell = self.cell(id);
@@ -746,12 +822,26 @@ impl EventRuns {
             now.writes = before.writes;
             now.matched = before.matched;
         }
+        if now.end == RunEnd::AskedForMissingRows
+            && position != self.front
+            && self.event(position).asks_at_random
+        {
+            // Whatever came for it, it would ask for something else.
+            self.event(position).last_run = now;
+            self.set_state(position, EventState::WaitingForItsTurn);
+            return Vec::new();
+        }
         let mut wanted = Vec::new();
         let mut missing = 0;
+        let mut lacks_output = false;
         // A row it read may be one only a later event left so far.
         let read = now.reads.iter().map(|&(cell, _)| cell);
         for cell in read.chain(now.misses.iter().copied()) {
             if self.version_before(cell, position).is_none() {
+                if self.is_output(cell) {
+                    lacks_output = true;
+                    continue;
+                }
                 if self.cell(cell).wanted_by.is_empty() {
                     wanted.push(cell);
                 }
@@ -762,9 +852,17 @@ impl EventRuns {
         let end = now.end;
         self.event(position).last_run = now;
         if missing > 0 {
+            let is_ahead = position != self.front;
+            self.event(position).asked_ahead |= is_ahead;
             self.set_state(position, EventState::WaitingForRows { missing });
         } else if end == RunEnd::ReadTooMuch {
             self.set_state(position, EventState::WaitingForItsTurn);
+        } else if end == RunEnd::AskedForMissingRows && lacks_output {
+            if self.saw_right_rows(position) {
+                self.waits_for_outputs(position);
+            } else {
+                self.set_state(position, EventState::Stale);
+            }
         } else if end != RunEnd::AskedForMissingRows && self.saw_right_rows(position) {
             let state = if is_over {
                 EventState::Finished
@@ -779,6 +877,56 @@ impl EventRuns {
             self.wake_waiting(position);
         }
         wanted
+    }
+
+    /// Compares a run that asked for what isn't there with the one before it.
+    fn note_asks(&mut self, position: u64, before: &RunRecord, now: &RunRecord) {
+        if now.end != RunEnd::AskedForMissingRows {
+            return;
+        }
+        let still_asks = |cell: &CellId| {
+            now.misses.contains(cell) || now.reads.iter().any(|(read, _)| read == cell)
+        };
+        let asks_others =
+            now.reads.starts_with(&before.reads) && !before.misses.iter().all(still_asks);
+        self.event(position).asks_at_random |= asks_others;
+        if !now.misses.iter().any(|&cell| self.is_output(cell)) {
+            return;
+        }
+        let rows: Vec<(CellId, Version)> = now
+            .reads
+            .iter()
+            .filter(|&&(cell, _)| !self.is_output(cell))
+            .copied()
+            .collect();
+        let event = self.event(position);
+        event.called_on_others |= event
+            .called_on
+            .as_ref()
+            .is_some_and(|called_on| !rows.starts_with(called_on));
+        event.called_on = Some(rows);
+    }
+
+    fn waits_for_outputs(&mut self, position: u64) {
+        let mut missing = 0;
+        for cell in self.event(position).last_run.misses.clone() {
+            if self.is_output(cell) && self.version_before(cell, position).is_none() {
+                self.cell(cell).wanted_by.push(position);
+                missing += 1;
+            }
+        }
+        if missing > 0 {
+            self.set_state(position, EventState::WaitingForOutputs { missing });
+        } else {
+            self.make_ready(position);
+        }
+    }
+
+    /// The event runs again without the outputs it waits for: they may be of no use to it.
+    fn stops_waiting_for_outputs(&mut self, position: u64) {
+        for cell in self.event(position).last_run.misses.clone() {
+            self.cell(cell).wanted_by.retain(|&other| other != position);
+        }
     }
 
     /// Storage told what the cell holds.
@@ -803,14 +951,19 @@ impl EventRuns {
 
     fn has_arrived(&mut self, id: CellId) {
         for position in std::mem::take(&mut self.cell(id).wanted_by) {
-            if position < self.front {
-                continue;
+            if position >= self.front {
+                self.one_less_missing(position);
             }
-            if let EventState::WaitingForRows { missing } = &mut self.event(position).state {
-                *missing -= 1;
-                if *missing == 0 {
-                    self.make_ready(position);
-                }
+        }
+    }
+
+    fn one_less_missing(&mut self, position: u64) {
+        if let EventState::WaitingForRows { missing } | EventState::WaitingForOutputs { missing } =
+            &mut self.event(position).state
+        {
+            *missing -= 1;
+            if *missing == 0 {
+                self.make_ready(position);
             }
         }
     }
@@ -835,6 +988,14 @@ impl EventRuns {
             | EventState::Running { .. }
             | EventState::WaitingForRows { .. }
             | EventState::WaitingForEvent => return Front::NotYet,
+            // Its handler may go on where something else is over before the effect is, such as a
+            // timer.
+            EventState::WaitingForOutputs { .. } => {
+                self.stops_waiting_for_outputs(position);
+                self.event(position).awaits_outputs = true;
+                self.set_state(position, EventState::ReadyToRun);
+                return Front::NotYet;
+            }
         }
         let RunRecord { reads, writes, .. } = std::mem::take(&mut self.events[0].last_run);
         for (cell, _) in reads {
@@ -1008,6 +1169,12 @@ impl EventRuns {
     }
 
     fn set_state(&mut self, position: u64, state: EventState) {
+        if matches!(
+            (self.event(position).state, state),
+            (EventState::WaitingForOutputs { .. }, EventState::Stale)
+        ) {
+            self.stops_waiting_for_outputs(position);
+        }
         let before = std::mem::replace(&mut self.event(position).state, state);
         self.unfinished += usize::from(before == EventState::Finished);
         self.unfinished -= usize::from(state == EventState::Finished);
@@ -1017,6 +1184,7 @@ impl EventRuns {
             EventState::Fresh
             | EventState::Running { .. }
             | EventState::WaitingForRows { .. }
+            | EventState::WaitingForOutputs { .. }
             | EventState::WaitingForEvent
             | EventState::WaitingForItsTurn
             | EventState::Finished
@@ -1099,7 +1267,7 @@ impl EventRuns {
                     .after(position)
                     .next();
                 for reader in self.finished_readers_until(filter, position, until) {
-                    self.make_ready(reader);
+                    self.set_state(reader, EventState::Stale);
                 }
             }
         }
@@ -1121,7 +1289,7 @@ impl EventRuns {
     fn rerun_misled_readers(&mut self, id: CellId, position: u64) {
         for reader in self.finished_readers(id, position) {
             if !self.saw_right_rows(reader) {
-                self.make_ready(reader);
+                self.set_state(reader, EventState::Stale);
             }
         }
     }
@@ -1158,12 +1326,16 @@ impl EventRuns {
     }
 
     /// The events it read from ran again, and left the same rows.
-    fn is_right_after_all(&self, position: u64) -> bool {
-        let RunRecord { reads, end, .. } = &self.events[self.index_of(position)].last_run;
-        *end == RunEnd::Over
-            // Which events left what a filter matches is not looked up here.
-            && !reads.iter().any(|&(cell, _)| self.is_filter(cell))
-            && self.saw_right_rows(position)
+    fn saw_right_rows_after_all(&self, position: u64) -> bool {
+        let RunRecord { reads, .. } = &self.events[self.index_of(position)].last_run;
+        // Which events left what a filter matches is not looked up here.
+        !reads.iter().any(|&(cell, _)| self.is_filter(cell)) && self.saw_final_rows(position)
+    }
+
+    /// No event before it that ran is to leave another version of a row it read.
+    fn saw_final_rows(&self, position: u64) -> bool {
+        let RunRecord { reads, .. } = &self.events[self.index_of(position)].last_run;
+        self.saw_right_rows(position)
             && reads.iter().all(|&(cell, _)| {
                 self.last_writer(cell, position).is_none_or(|writer| {
                     self.events[self.index_of(writer)].state == EventState::Finished
@@ -1195,7 +1367,9 @@ impl EventRuns {
             .filter(|&reader| {
                 matches!(
                     self.events[self.index_of(reader)].state,
-                    EventState::Finished | EventState::FailedOnRightRows
+                    EventState::Finished
+                        | EventState::FailedOnRightRows
+                        | EventState::WaitingForOutputs { .. }
                 )
             })
             .collect()
@@ -1217,8 +1391,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        CellId, EventRuns, FilterAnswer, Front, RowsSeen, RunEnd, RunRecord, RunToStart, Version,
-        version_of_members,
+        CellId, EventRuns, FilterAnswer, Front, OUTPUT, RowsSeen, RunEnd, RunRecord, RunToStart,
+        Version, version_of_members,
     };
 
     /// A handler over `CELLS` rows of one number each.
@@ -1231,10 +1405,18 @@ mod tests {
         Write(usize, u64),
         /// The rows whose number leaves this over.
         ReadWhere(usize),
+        /// An effect with an input that sum names.
+        Call(usize),
     }
     const CELLS: usize = 6;
     /// Cells past those of the rows, one for each number left over.
     const FILTERS: usize = 3;
+    /// And for each input of the effect.
+    const INPUTS: usize = 8;
+
+    fn output_of(input: usize) -> CellId {
+        id_of(CELLS + FILTERS + input)
+    }
 
     fn id_of(cell: usize) -> CellId {
         CellId(u32::try_from(cell).expect("a few cells"))
@@ -1254,15 +1436,18 @@ mod tests {
             (0..CELLS).prop_map(Step::ReadNamed),
             (0..CELLS, 1..4_u64).prop_map(|(cell, unless)| Step::Write(cell, unless)),
             (0..FILTERS).prop_map(Step::ReadWhere),
+            (0..INPUTS).prop_map(Step::Call),
         ]
     }
 
     /// Runs the handler. `read` is None where the row isn't at hand, which ends the run, and so
-    /// is `find_where`, which tells the rows a filter matches.
+    /// is `find_where`, which tells the rows a filter matches. `has_output` is whether that of the
+    /// input is there.
     fn run(
         steps: &[Step],
         read: impl Fn(usize) -> Option<u64>,
         find_where: impl Fn(usize) -> Option<Vec<usize>>,
+        has_output: impl Fn(usize) -> bool,
     ) -> (RunRecord, Vec<(usize, u64)>) {
         let mut record = RunRecord::default();
         let mut written: Vec<(usize, u64)> = Vec::new();
@@ -1319,6 +1504,17 @@ mod tests {
                     sum += own
                         .map(|&(cell, value)| value * (cell as u64 + 2))
                         .sum::<u64>();
+                    continue;
+                }
+                Step::Call(input) => {
+                    let input = (input + usize::try_from(sum % 5).expect("below 5")) % INPUTS;
+                    if !has_output(input) {
+                        record.misses.push(output_of(input));
+                        record.end = RunEnd::AskedForMissingRows;
+                        break;
+                    }
+                    record.reads.push((output_of(input), OUTPUT));
+                    sum += input as u64 * 5 + 1;
                     continue;
                 }
                 Step::Read(cell) => cell,
@@ -1399,6 +1595,7 @@ mod tests {
         rows: HashMap<usize, u64>,
         /// The event after which each row at hand was written.
         written_at: HashMap<usize, u64>,
+        outputs: BTreeSet<usize>,
         /// The rows at hand each filter it knows matches.
         known: BTreeMap<usize, BTreeSet<usize>>,
         /// The rows its runs left, each with the turn that told of it.
@@ -1571,21 +1768,22 @@ mod tests {
                     ),
                 }
             };
-            let (mut record, written) = run(&handlers[position], read, find_where);
+            let has_output = |input: usize| {
+                start.sees == RowsSeen::ItsOwnAndAnswers || this.borrow().outputs.contains(&input)
+            };
+            let (mut record, written) = run(&handlers[position], read, find_where, has_output);
             if start.sees == RowsSeen::ItsOwnAndAnswers {
                 // Every event before it is stored, and Rust answered what it read.
                 record.reads.clear();
             }
             self.did.append(&mut found.into_inner());
             let is_over = record.misses.is_empty();
-            // What a run that ended early wrote is dropped with it.
-            if is_over {
-                for &(cell, value) in &written {
-                    self.put(cell, value);
-                    self.written_at.insert(cell, start.position);
-                    if self.in_order_from.is_none() {
-                        self.left_in.push((cell, turn));
-                    }
+            // One that ended early is likely to leave the same in the end.
+            for &(cell, value) in &written {
+                self.put(cell, value);
+                self.written_at.insert(cell, start.position);
+                if self.in_order_from.is_none() || !is_over {
+                    self.left_in.push((cell, turn));
                 }
             }
             let is_in_order = self.in_order_from.is_some();
@@ -1662,7 +1860,7 @@ mod tests {
 
     /// Some run asks for the filter, if it is one, for the first time.
     fn name_filter(runs: &mut EventRuns, id: CellId) {
-        if (id.0 as usize) < CELLS || runs.is_filter(id) {
+        if (id.0 as usize) < CELLS || runs.is_filter(id) || runs.is_output(id) {
             return;
         }
         runs.make_filter(id);
@@ -1689,6 +1887,13 @@ mod tests {
         for _ in 0..FILTERS {
             runs.add_cell();
         }
+        for _ in 0..INPUTS {
+            let id = runs.add_cell();
+            runs.make_output(id);
+        }
+        // Those calls that wait for leave to be made, by the event, and those on their way.
+        let mut held_back: Vec<(u64, CellId)> = Vec::new();
+        let mut called: BTreeMap<CellId, usize> = BTreeMap::new();
         let count = handlers.len() as u64;
         runs.add_events(count);
         let mut javascript = JavaScript::default();
@@ -1725,7 +1930,11 @@ mod tests {
                             }
                         }
                         Did::Finish(position, record) => {
+                            let missed = record.misses.iter().filter(|&&cell| runs.is_output(cell));
+                            let missed: Vec<CellId> = missed.copied().collect();
                             let cells = runs.finish_run(position, record);
+                            held_back.retain(|&(event, _)| event != position);
+                            held_back.extend(missed.into_iter().map(|cell| (position, cell)));
                             asked.extend(cells.into_iter().map(|cell| (turn + pace.late, cell)));
                         }
                         Did::RunInOrder(from, until, writes) => {
@@ -1769,6 +1978,19 @@ mod tests {
                 } else {
                     runs.row_arrived(cell, version(initial(id as usize)));
                 }
+            }
+            let front = runs.front();
+            held_back.retain(|&(event, cell)| {
+                let may_call = event >= front && runs.may_call_effects(event);
+                if may_call {
+                    called.entry(cell).or_insert(turn + pace.late * 3);
+                }
+                event >= front && !may_call
+            });
+            for (&cell, _) in called.iter().filter(|&(_, &at)| at == turn) {
+                runs.output_arrived(cell);
+                let CellId(id) = cell;
+                javascript.outputs.insert(id as usize - CELLS - FILTERS);
             }
             let a_batch = pace.a_batch as u64;
             let batch_end = (runs.front() / a_batch + 1) * a_batch;
@@ -1835,7 +2057,7 @@ mod tests {
                 let matching = (0..CELLS).filter(|&cell| filter_of(rows[cell]) == left_over);
                 Some(matching.collect())
             };
-            let (_, written) = run(steps, |cell| Some(rows[cell]), find_where);
+            let (_, written) = run(steps, |cell| Some(rows[cell]), find_where, |_| true);
             for (cell, value) in written {
                 rows[cell] = value;
             }
