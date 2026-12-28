@@ -383,13 +383,19 @@ pub(crate) async fn make(
     target_items: u32,
     is_realtime: bool,
 ) -> Result<Batch> {
-    let order = sort_for_batch(
+    let mut order = sort_for_batch(
         &chains
             .iter()
             .map(ChainBeforeBatch::order_input)
             .collect::<Vec<_>>(),
         target_items,
     );
+    // Those of the items built ahead in the order they were: JavaScript runs them ahead in that
+    // one, and all over again in any other.
+    order.sort_by_key(|&index| {
+        let next = chains[index].prebuilt.front();
+        next.map_or(u32::MAX, |prebuilt| prebuilt.chunk)
+    });
     let mut total_batch_size: u32 = 0;
     let mut checkpoints = Checkpoints::default();
     let mut built_chains = Vec::new();
@@ -402,6 +408,10 @@ pub(crate) async fn make(
             break;
         }
         let chain = &mut chains[index];
+        // Those built ahead are for a batch of their own.
+        if total_batch_size > 0 && !chain.prebuilt.is_empty() {
+            break;
+        }
         let chain_id = chain.chain_id;
         let from_block = chain.progress_block_number + 1;
         let max_block = chain.buffer_block_number;
