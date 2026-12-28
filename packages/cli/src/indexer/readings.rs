@@ -52,6 +52,7 @@ pub(crate) struct Indexing {
     pub clock: Arc<dyn Clock>,
     pub rollback_enabled: bool,
     pub max_batch_size: u32,
+    /// What the process may use. 0 when nothing says.
     pub memory_limit_bytes: f64,
     pub target_buffer_size: f64,
 }
@@ -161,7 +162,7 @@ impl Readings {
     /// several.
     pub(crate) async fn render_runtime_metrics(&self) -> String {
         let Phase::Indexing(indexing) = self.phase() else {
-            return metrics::render_runtime(&[]);
+            return metrics::render_runtime(0., &[]);
         };
         let samples = indexing.runtime_samples().await.unwrap_or_default();
         let workers: Vec<Option<String>> = samples
@@ -169,6 +170,7 @@ impl Readings {
             .map(|(thread_index, _)| (samples.len() > 1).then(|| (thread_index + 1).to_string()))
             .collect();
         metrics::render_runtime(
+            indexing.memory_limit_bytes,
             &workers
                 .iter()
                 .zip(&samples)
@@ -307,7 +309,6 @@ impl Indexing {
             rollback_events_count,
             handler_threads_count,
             handlers_out_of_memory_count,
-            memory_limit_bytes: self.memory_limit_bytes,
             chains,
             source_requests: engine
                 .chains

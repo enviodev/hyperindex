@@ -46,10 +46,6 @@ envio_handler_threads 2
 # TYPE envio_handlers_out_of_memory_total counter
 envio_handlers_out_of_memory_total 1
 
-# HELP envio_memory_limit_bytes The memory the indexer may use, which the threads and what it keeps in memory adjust to: the container's limit, or what the machine has. Compare it with process_resident_memory_bytes of /metrics/runtime.
-# TYPE envio_memory_limit_bytes gauge
-envio_memory_limit_bytes 4294967296
-
 # HELP hyperindex_synced_to_head All chains fully synced
 # TYPE hyperindex_synced_to_head gauge
 hyperindex_synced_to_head 1

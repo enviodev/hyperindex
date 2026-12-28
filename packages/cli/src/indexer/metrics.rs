@@ -269,8 +269,6 @@ pub(crate) struct Snapshot {
     pub rollback_events_count: f64,
     pub handler_threads_count: usize,
     pub handlers_out_of_memory_count: u32,
-    /// What the process may use. 0 when nothing says.
-    pub memory_limit_bytes: f64,
     pub chains: Vec<ChainMetrics>,
     pub source_requests: Vec<SourceRequestMetrics>,
     /// A source with no height yet is left out.
@@ -726,12 +724,6 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "How often handlers ran out of memory, and what they were on ran again with fewer events at a time. If it keeps growing, keep less in memory in the handlers, or give the indexer more memory.",
         "counter",
         f64::from(metrics.handlers_out_of_memory_count),
-    );
-    b.single(
-        "envio_memory_limit_bytes",
-        "The memory the indexer may use, which the threads and what it keeps in memory adjust to: the container's limit, or what the machine has. Compare it with process_resident_memory_bytes of /metrics/runtime.",
-        "gauge",
-        metrics.memory_limit_bytes,
     );
     // The legacy name, kept for the dashboards built on it.
     b.single(
@@ -1243,7 +1235,10 @@ type Reading<T> = (&'static str, &'static str, fn(&T) -> f64);
 /// (`worker="2"`), or None for a run on one thread. The names are
 /// the ones prom-client's default collectors exposed, so existing dashboards
 /// keep working.
-pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> String {
+pub(crate) fn render_runtime(
+    memory_limit_bytes: f64,
+    samples: &[(Option<&str>, &RuntimeSample)],
+) -> String {
     let samples: Vec<(String, &RuntimeSample)> = samples
         .iter()
         .map(|(worker, sample)| {
@@ -1314,6 +1309,13 @@ pub(crate) fn render_runtime(samples: &[(Option<&str>, &RuntimeSample)]) -> Stri
     for (name, help, value) in process_gauges {
         b.series(name, help, "gauge", &process, |s| value(s));
     }
+    b.series(
+        "envio_memory_limit_bytes",
+        "The memory the indexer may use, which the threads and what it keeps in memory adjust to: the container's limit, or what the machine has. 0 when neither is known. Compare it with process_resident_memory_bytes.",
+        "gauge",
+        &process,
+        |_| memory_limit_bytes,
+    );
     let gauges: [Reading<RuntimeSample>; 11] = [
         (
             "nodejs_heap_size_total_bytes",

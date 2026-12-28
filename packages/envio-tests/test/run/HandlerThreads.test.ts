@@ -669,6 +669,9 @@ describe("Handlers of chains that have all caught up", () => {
         backfill: (await handled(9801, 10_000)).map((row) => row.firstThread),
         head: await handled(10_001, 10_010),
         hasWorkerLabel: /worker="/.test(runtimeMetrics),
+        memoryLimits: [runtimeMetrics, metrics].map(
+          (body) => /^envio_memory_limit_bytes (\d+)$/m.exec(body)?.[1],
+        ),
         // Of both threads, the one that ended included.
         effectCalls: [...metrics.matchAll(/^envio_effect_call_total\{.*\} (\d+)$/gm)]
           .map((match) => Number(match[1]))
@@ -687,6 +690,7 @@ describe("Handlers of chains that have all caught up", () => {
           startsThreads: /Handlers run on \d+ threads/.test(output),
         },
         {
+          memoryLimits: [`${memoryLimit()}`, undefined],
           backfill: ["200", "0"],
           head: allOnFirstThread,
           hasWorkerLabel: false,

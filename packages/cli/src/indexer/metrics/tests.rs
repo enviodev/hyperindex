@@ -231,7 +231,6 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
         rollback_events_count: 42.,
         handler_threads_count: 2,
         handlers_out_of_memory_count: 1,
-        memory_limit_bytes: 4294967296.,
         chains: vec![ChainMetrics {
             chain_id: 1,
             powered_by_hyper_sync: true,
@@ -507,8 +506,8 @@ fn renders_one_thread_without_labels_and_several_under_a_worker_label() {
     );
     assert_eq!(
         (
-            runtime_samples(&render_runtime(&[(None, &one)])),
-            runtime_samples(&render_runtime(&[
+            runtime_samples(&render_runtime(4294967296., &[(None, &one)])),
+            runtime_samples(&render_runtime(4294967296., &[
                 (Some("1"), &worker_1),
                 (Some("2"), &worker_137),
             ])),
@@ -520,6 +519,7 @@ fn renders_one_thread_without_labels_and_several_under_a_worker_label() {
                 "process_cpu_seconds_total 2",
                 "process_start_time_seconds 1700000000",
                 "process_resident_memory_bytes 300",
+                "envio_memory_limit_bytes 4294967296",
                 "nodejs_heap_size_total_bytes 200",
                 "nodejs_heap_size_used_bytes 150",
                 "nodejs_external_memory_bytes 10",
@@ -546,6 +546,7 @@ fn renders_one_thread_without_labels_and_several_under_a_worker_label() {
                 "process_cpu_seconds_total 2",
                 "process_start_time_seconds 1700000000",
                 "process_resident_memory_bytes 300",
+                "envio_memory_limit_bytes 4294967296",
                 "nodejs_heap_size_total_bytes{worker=\"1\"} 200",
                 "nodejs_heap_size_total_bytes{worker=\"2\"} 200",
                 "nodejs_heap_size_used_bytes{worker=\"1\"} 50",
@@ -593,5 +594,5 @@ fn renders_one_thread_without_labels_and_several_under_a_worker_label() {
 /// consumer, which drops the whole body rather than its last sample.
 #[test]
 fn ends_the_runtime_body_with_a_line_feed() {
-    assert!(render_runtime(&[(None, &runtime_sample(150., vec![]))]).ends_with('\n'));
+    assert!(render_runtime(4294967296., &[(None, &runtime_sample(150., vec![]))]).ends_with('\n'));
 }
