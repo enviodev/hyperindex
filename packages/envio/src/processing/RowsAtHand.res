@@ -96,6 +96,14 @@ let putRow = (cell: cell, row, ~leftAt) => {
   cell.leftAt = leftAt
 }
 
+// The same for a run of the event at `position`, which later ones may have run before.
+let putRowOf = (loop: t, cell: cell, row, ~position, ~leftAt) => {
+  if cell.isAtHand && cell.leftAt > position {
+    loop.rowsPutBackIn = loop.handOvers
+  }
+  cell->putRow(row, ~leftAt)
+}
+
 let forgetFilters = (table: table) =>
   if table.knownFilters !== Null.null {
     table.knownFilters = Null.null

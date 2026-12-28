@@ -2,7 +2,7 @@ open Vitest
 
 // Handlers that ask for nothing but rows: Rust plans their runs, for many events
 // before their turn. What a user sees is that of the one run that counts.
-let scenario = (~name, ~handler) =>
+let scenario = (~name, ~effects="", ~handler) =>
   Scenario.make(
     ~configYaml=`
 name: ${name}
@@ -31,9 +31,10 @@ type Seat {
 }
 `,
     ~handlers=`
-import { indexer } from "envio";
+import { indexer, createEffect, S } from "envio";
 
 const shared = globalThis as any;
+${effects}
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const block = event.block.number;
 ${handler}
@@ -57,6 +58,31 @@ let answerBlocks = async (~source: int => ScriptedSource.t, ~from, ~blocks) => {
     },
   ])
 }
+
+// 4,000 events in 40 blocks, which are stored after.
+let answerThousands = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
+  source.resolveGetHeightOrThrow(1_000)
+  await source.expectItemsQueries([
+    {
+      fromBlock: 1,
+      reply: Respond({
+        items: Array.fromInitializer(~length=4_000, (at): ScriptedSource.itemMock => {
+          event: "Token.Transfer",
+          blockNumber: 1 + at / 100,
+          logIndex: mod(at, 100),
+        }),
+        latestFetchedBlockNumber: 100,
+      }),
+    },
+  ])
+  await Scenario.waitUntilAsync(
+    async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock === 100),
+    ~message="every event to be stored",
+  )
+}
+
+@val external startedOnOlderRow: array<int> = "globalThis.startedOnOlderRow"
+@val external startedAsItWrote: int = "globalThis.startedAsItWrote"
 
 let handlerMessages = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
@@ -194,6 +220,83 @@ describe("Handlers that ask for nothing but rows", () => {
   )
 
   let refusal = Scenario.captureRefusal()
+  // JavaScript has one version of each row at hand, and a run of an event again puts back those
+  // it leaves. A new event that started on them would run again too, and put back rows as well,
+  // for each of the events after it. Here the second event goes on once a thousand later ones ran,
+  // each of which read what the one before it left. The first is at the front until the last ran.
+  scenario(
+    ~name="row-reads-of-a-row-put-back",
+    ~effects=`
+const wait = (Promise as any).withResolvers();
+const thousandRan = (Promise as any).withResolvers();
+const started = new Set<number>();
+shared.startedOnOlderRow = [];`,
+    ~handler=`
+  const number = (block - 1) * 100 + event.logIndex;
+  const isFirstRun = !started.has(number);
+  started.add(number);
+  if (number === 0) return void (await wait.promise);
+  if (number === 1) await thousandRan.promise;
+  else {
+    const seat = await context.Seat.getOrCreate({ id: "seat", row: 1 });
+    if (isFirstRun && seat.row !== number - 1) shared.startedOnOlderRow.push(number);
+  }
+  context.Seat.set({ id: "seat", row: number });
+  if (number === 1_000) setImmediate(thousandRan.resolve);
+  if (number === 3_999) wait.resolve();`,
+  )->Scenario.it(
+    "start no new event on a row an earlier one put back",
+    ~sources=[{chain: 1}],
+    // Real time: a handler goes on in between the others.
+    ~virtualTime=false,
+    async (~t, ~indexer, ~source) => {
+      await answerThousands(~indexer, ~source=source(1))
+      let seats: array<{"id": string, "row": int}> = await indexer.query("Seat")
+      t.expect((startedOnOlderRow, seats)).toEqual(([], [{"id": "seat", "row": 3_999}]))
+    },
+  )
+
+  // The third event waits for something of its own while later ones leave the row it leaves then,
+  // which nobody reads. Those before it wait for an effect until the last ran, so nothing but that
+  // is news to Rust.
+  scenario(
+    ~name="row-reads-put-back-by-a-first-run",
+    ~effects=`
+const wait = (Promise as any).withResolvers();
+const thousandRan = (Promise as any).withResolvers();
+const ofLast = createEffect(
+  { name: "ofLast", input: S.number, output: S.number, rateLimit: false },
+  async ({ input }) => {
+    await wait.promise;
+    return input;
+  }
+);`,
+    ~handler=`
+  const number = (block - 1) * 100 + event.logIndex;
+  if (number < 2) await context.effect(ofLast, number);
+  if (number === 2) await thousandRan.promise;
+  context.Seat.set({ id: "seat", row: number });
+  if (number === 2) shared.startedAsItWrote = shared.lastStarted;
+  shared.lastStarted = number;
+  // For Rust to hear of the row, and answer, before a thousand of them ran.
+  for (const start = performance.now(); performance.now() - start < 0.02; );
+  if (number === 1_000) setImmediate(thousandRan.resolve);
+  if (number === 3_999) wait.resolve();`,
+  )->Scenario.it(
+    "go on starting events after one put back a row in its first run",
+    ~sources=[{chain: 1}],
+    // Real time: a handler goes on in between the others.
+    ~virtualTime=false,
+    async (~t, ~indexer, ~source) => {
+      await answerThousands(~indexer, ~source=source(1))
+      let seats: array<{"id": string, "row": int}> = await indexer.query("Seat")
+      t.expect((startedAsItWrote >= 1_000 && startedAsItWrote < 3_999, seats)).toEqual((
+        true,
+        [{"id": "seat", "row": 3_999}],
+      ))
+    },
+  )
+
   // The first event is at the front until the others ran. The second leaves a row that matches
   // what it filters by itself, and the third filters by the same once the second is over.
   scenario(

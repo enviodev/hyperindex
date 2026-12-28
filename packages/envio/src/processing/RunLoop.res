@@ -265,7 +265,7 @@ and start = (
     let from = at === 0 ? 0 : rowEnds->TypedArray.get(at - 1)->Option.getUnsafe
     for at in from to rowEnds->TypedArray.get(at)->Option.getUnsafe - 1 {
       loop->takeRow(message, at, (cell, row) => {
-        cell->putRow(row, ~leftAt=0.)
+        loop->putRowOf(cell, row, ~position, ~leftAt=0.)
         loop->noteLeft(cell)
         run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
       })
@@ -435,6 +435,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     mayStartUntil: 0.,
     nextPreload: 1.,
     forgottenIn: -1,
+    rowsPutBackIn: -1,
     heardOf: 0,
     forgottenUntil: 0.,
     expectedRows: Map.make(),

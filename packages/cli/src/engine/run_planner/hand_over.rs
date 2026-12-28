@@ -412,6 +412,10 @@ impl RunPlanner {
                     }
                     position = first_position + u64::from(of);
                     looks_up = None;
+                    // A run that puts back a row comes after one of these in the log, whether it
+                    // runs again or goes on after a wait. JavaScript starts no new event until
+                    // it hears that this was taken in.
+                    self.is_answer_due |= position < self.runs.fresh_from();
                     self.runs.started(position);
                     if matches!(kind, LogEntry::StartsInItsTurn) {
                         self.runs.runs_in_its_turn(position);

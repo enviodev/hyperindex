@@ -54,7 +54,8 @@ let keepWritten = (loop: t, run: run) =>
     loop->check(writes)
     loop->recordWrites(run, writes)
     writes->Map.forEachWithKey((row, cell) => {
-      cell->putRow(row, ~leftAt=run.event.position)
+      let {position} = run.event
+      loop->putRowOf(cell, row, ~position, ~leftAt=position)
       loop->pushWritten(cell, row)
     })
   }

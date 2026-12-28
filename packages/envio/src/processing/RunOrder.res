@@ -69,7 +69,9 @@ let nextAfterPreloads = (loop: t) => {
   }
 }
 
-// Those run early may have to run again, so only so many do.
+// Those run early may have to run again, so only so many do. None starts on rows that a run of an
+// event before others had put back, or it would have to run again, and put back rows as well:
+// Rust first names those others.
 let nextInOrder = (loop: t) => {
   let {nextFresh, eventsPerProbe} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
@@ -77,6 +79,8 @@ let nextInOrder = (loop: t) => {
     None
   } else if loop.stretch !== Null.null {
     Some(nextFresh)
+  } else if loop.heardOf <= loop.rowsPutBackIn {
+    None
   } else {
     let probe = Math.ceil(nextFresh /. eventsPerProbe) *. eventsPerProbe
     // The front waits for nobody.

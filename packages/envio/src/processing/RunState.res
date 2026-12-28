@@ -70,6 +70,8 @@ type t = {
   // for the rows Rust has in memory to be the right ones since.
   mutable nextPreload: float,
   mutable forgottenIn: int,
+  // The last hand-over that tells of a run that put back a row a later event had left.
+  mutable rowsPutBackIn: int,
   // How many hand-overs Rust had taken as it told last.
   mutable heardOf: int,
   mutable forgottenUntil: float,

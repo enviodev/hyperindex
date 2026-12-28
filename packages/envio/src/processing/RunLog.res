@@ -255,6 +255,7 @@ let forgetRuns = (loop: t) => {
   loop.nextFresh = loop.front
   loop.nextPreload = loop.front
   loop.forgottenIn = -1
+  loop.rowsPutBackIn = -1
   loop.forgottenUntil = 0.
   loop.mayStartUntil = loop.front -. 1.
   loop->forgetRows
