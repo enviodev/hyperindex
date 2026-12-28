@@ -483,9 +483,12 @@ impl Engine {
                     for (condition, values) in conditions.iter_mut().zip(values) {
                         condition.values = values;
                     }
-                    let filter = Filter::compile(shape, &conditions).map_err(|error| Refusal {
-                        message: self.refused(of_table, &describe(&conditions)),
-                        reason: message_of(&error),
+                    let filter = Filter::compile(shape, &conditions).map_err(|error| {
+                        let message = self.refused(of_table, &describe(&conditions));
+                        Refusal {
+                            reason: format!("{message}: {}", message_of(&error)),
+                            message,
+                        }
                     });
                     let filter = filter.map(|filter| NamedFilter {
                         conditions,

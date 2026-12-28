@@ -93,23 +93,6 @@ let findIsPreloadIn = async files =>
     ->Promise.all
   )->Array.findMap(file => file)
 
-let namesUnplanned = /isPreload/i
-
-// Whether the handlers ask for nothing Rust can't plan runs with yet, as far as their source
-// tells. It does unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.
-let mayPlanRunsInRust = async files =>
-  (
-    await files
-    ->Array.map(async file =>
-      switch await file->readFile {
-      | source => !(namesUnplanned->RegExp.test(source))
-      // What is wrong with a handler file, importing it says.
-      | exception _ => true
-      }
-    )
-    ->Promise.all
-  )->Array.every(isOnly => isOnly)
-
 // The file that names context.isPreload, if any does. Handlers that never read it may be
 // stored from a run that started before their event's turn, and one that does reads what
 // the others left in variables outside handlers. By the time some handler did read it,
@@ -158,9 +141,5 @@ let registerAllHandlers = async (
         )}, so no handler run that starts before its event's turn is kept, and indexing is slower. If no handler needs it, remove it from the files in src, comments included.`,
     )
   )
-  HandlerRegister.finishRegistration(
-    ~config,
-    ~readsIsPreload=isPreloadFile->Option.isSome,
-    ~mayPlanRunsInRust=await files->mayPlanRunsInRust,
-  )
+  HandlerRegister.finishRegistration(~config, ~readsIsPreload=isPreloadFile->Option.isSome)
 }

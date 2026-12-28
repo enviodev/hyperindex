@@ -336,11 +336,6 @@ let run = async (
     (
       await HandlerLoader.findIsPreloadIn(handlersFile->Option.mapOr([], file => [file]))
     )->Option.isSome
-  let mayPlanRunsInRust = switch handlersFile {
-  | Some(file) => await HandlerLoader.mayPlanRunsInRust([file])
-  // The handlers are the test's own functions, whose source nobody reads.
-  | None => false
-  }
   let imported = ref(false)
 
   await IndexerRunner.run(
@@ -356,7 +351,7 @@ let run = async (
           await UserModule.importModule(file)
         | _ => ()
         }
-        HandlerRegister.finishRegistration(~config, ~readsIsPreload, ~mayPlanRunsInRust)
+        HandlerRegister.finishRegistration(~config, ~readsIsPreload)
       }),
     ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,

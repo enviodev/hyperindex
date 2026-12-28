@@ -68,9 +68,11 @@ let callOf = (loop: t, effect: Internal.effect, input, ~scope, ~calledFor) => {
 
 // --- What handlers call. ---
 
-let outcomeFor = (call, {failedCalls}: event) =>
+let outcomeFor = (call, {event: {failedCalls}, isPreload}: run) =>
   if call.hasOutput {
     Some(Ok(call.output))
+  } else if isPreload {
+    None
   } else {
     failedCalls
     ->Null.toOption
@@ -84,6 +86,16 @@ let giveOutcome = (loop: t, run: run, call, outcome) => {
   }
   toPromise(outcome)
 }
+
+// A preload run waits for no other attempt: that one may have the input of another run.
+let abortPreload = (loop: t, run) => {
+  loop->recordSeconds(run)
+  run->leaveBehind(Aborted)
+  loop->wake(~turn)
+}
+
+let hasFailedEarly = ({error, attempt}) =>
+  error !== None && attempt->Null.toOption->Option.mapOr(false, ({isOver}) => isOver)
 
 let whenLate = call =>
   switch call.late->Null.toOption {
@@ -133,17 +145,18 @@ let rec goOnLater = (output: promise<unknown>, ~awaited: unit => option<promise<
 
 let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectOutput> => {
   call.usedAt = Math.max(call.usedAt, run.event.position)
-  switch call->outcomeFor(run.event) {
+  switch call->outcomeFor(run) {
   | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
   | Some(outcome) if !run.lacksOutput && !(run->isHeldUp(~byOutputs=true)) =>
     loop->giveOutcome(run, call, outcome)
   | outcome =>
     if outcome === None {
       run.lacksOutput = true
-      loop->leaveOrder(run)
-      loop->goOnTellingOf(run)
+      run->noteWait
+      loop->tellWhoAsks(run)
       loop->pushCall(Calls, call)
     }
+    let ask = run->makeAsk
     // A run may go on without: it waits only once it awaits the output. One that awaits what
     // another was given asks for itself.
     let awaited = ref(None)
@@ -151,7 +164,7 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
       switch awaited.contents {
       | Some(promise) => promise
       | None =>
-        let promise = loop->awaitOutput(run, call)
+        let promise = loop->awaitOutput(run, call, ~ask)
         awaited := Some(promise)
         promise
       }
@@ -174,13 +187,16 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
   }
 }
 
-and awaitOutput = (loop: t, run: run, call) =>
-  switch call->outcomeFor(run.event) {
+and awaitOutput = (loop: t, run: run, call, ~ask) =>
+  switch call->outcomeFor(run) {
   | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
+  | None if run.isPreload && call->hasFailedEarly =>
+    loop->abortPreload(run)
+    loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
   | Some(outcome) if !(run->isHeldUp(~byOutputs=true)) => loop->giveOutcome(run, call, outcome)
   | outcome =>
     if outcome === None {
-      loop->goOnTellingOf(run)
+      loop->tellWhoAsks(run)
       loop->pushCall(AsksForOutput, call)
     }
     if run.awaitsAnswers {
@@ -189,6 +205,7 @@ and awaitOutput = (loop: t, run: run, call) =>
         loop->waitFor(
           run,
           OutputOf(call),
+          ~ask,
           ~isOwnWrite=false,
           ~answered=outcome->Option.map(outcome => Outcome(outcome)),
           ~answer=found =>
@@ -290,19 +307,42 @@ let isOver = (loop: t, {callNumber}, end: endOfCall, ~attempt=0, ~uses=[]) => {
   loop->wakeOnceAllAreOver
 }
 
-let answerAwaitingRun = (loop: t, call, outcome) =>
-  switch loop.awaiting->Null.toOption {
-  | Some({status: Running} as run) =>
-    run.asked->Array.forEach(asked =>
-      switch asked.askedFor {
-      | OutputOf(other) if other === call && asked.answered === None =>
-        asked.answered = Some(Outcome(outcome))
-      | OutputOf(_) | Cell(_) => ()
+let answerAwaitingRuns = (loop: t, call, ~isTold=_ => true, found) =>
+  loop
+  ->awaitingRuns
+  ->Array.forEach(run =>
+    if run->isTold {
+      let isAnyAnswered = ref(false)
+      run.asked->Array.forEach(asked =>
+        switch asked.askedFor {
+        | OutputOf(other) if other === call && asked.answered === None =>
+          asked.answered = Some(found)
+          isAnyAnswered := true
+        | OutputOf(_) | Cell(_) => ()
+        }
+      )
+      if isAnyAnswered.contents {
+        loop->answerNextRound(run)
       }
-    )
-    loop->answerNextRound(run)
-  | _ => ()
-  }
+    }
+  )
+
+let abortPreloads = (loop: t, call) =>
+  loop
+  ->awaitingRuns
+  ->Array.forEach(({isPreload, asked} as run) =>
+    if (
+      isPreload &&
+      asked->Array.some(({askedFor}) =>
+        switch askedFor {
+        | OutputOf(other) => other === call
+        | Cell(_) => false
+        }
+      )
+    ) {
+      loop->abortPreload(run)
+    }
+  )
 
 let takeOutput = (loop: t, call, output) => {
   call.hasOutput = true
@@ -313,7 +353,7 @@ let takeOutput = (loop: t, call, output) => {
   awaitedBy->Array.forEach(({give}) => give(output))
   call.late->Null.toOption->Option.forEach(late => late.giveLate(output))
   call.late = Null.null
-  loop->answerAwaitingRun(call, Ok(output))
+  loop->answerAwaitingRuns(call, Outcome(Ok(output)))
 }
 
 let rec makeAttempt = (loop: t, call, number) => {
@@ -344,12 +384,16 @@ let rec makeAttempt = (loop: t, call, number) => {
     if !attempt.isOver {
       attempt.isOver = true
       let end = switch outcome {
-      | Ok(_) if effectRun.sawAbort => Aborted
+      | Ok(_) if effectRun.sawAbort =>
+        call.error = Some(PreloadAbort.error)
+        loop->abortPreloads(call)
+        Aborted
       | Ok(output) =>
         loop->takeOutput(call, output)
         context.cache ? ReturnedToBeStored : Returned
       | Error(exn) =>
         call.error = Some(exn)
+        loop->abortPreloads(call)
         effectRun.sawAbort ? Aborted : Failed
       }
       loop->isOver(call, end, ~attempt=number, ~uses=attempt.uses)
@@ -427,7 +471,7 @@ let forEachCallOf = (loop: t, numbers: Uint32Array.t, ~fields, f) =>
     loop.callsByNumber->Map.get(field(0))->Option.forEach(call => f(call, field))
   }
 
-let timeOut = (call: call, number) =>
+let timeOut = (loop: t, call: call, number) =>
   switch call.attempt->Null.toOption {
   | Some(attempt) if attempt.number === number && !attempt.isOver =>
     attempt.isOver = true
@@ -436,6 +480,7 @@ let timeOut = (call: call, number) =>
     switch effect.mode {
     | ReadWithSpeculativeInput({timeoutMs}) =>
       call.error = Some(LoadLayer.timeoutError(~effect, ~timeoutMs))
+      loop->abortPreloads(call)
     | DeprecatedReadWithSpeculativeInput | DurableDeliveryAfterCommit(_) => ()
     }
   | _ => ()
@@ -487,7 +532,11 @@ let failForFront = (loop: t, call) =>
       failedCalls
     }
     failedCalls->Map.set(call, exn)
-    loop->answerAwaitingRun(call, Error(exn))
+    loop->answerAwaitingRuns(
+      call,
+      ~isTold=run => !run.isPreload && run.event === event,
+      Outcome(Error(exn)),
+    )
   | _ => ()
   }
 
@@ -533,7 +582,7 @@ let receive = (
   ~lastStored,
   ~isCurrent,
 ) => {
-  loop->forEachCallOf(timedOut, ~fields=2, (call, field) => call->timeOut(field(1)))
+  loop->forEachCallOf(timedOut, ~fields=2, (call, field) => loop->timeOut(call, field(1)))
   retried->Array.forEach(retried => loop->warnOfRetry(retried))
   loop->forEachCallOf(failedForCallers, ~fields=3, (call, field) =>
     call->failForCaller(~caller=field(1), ~isAbort=field(2) === 1)

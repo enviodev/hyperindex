@@ -120,6 +120,7 @@ type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
 type readTime = {startedMs: float, seconds: float}
 
 type refusal = {message: string, reason: string}
+type refusedLookup = {number: int, refusal: refusal}
 
 // What `RunLoop` calls the event at its turn is the front to Rust, and early runs are runs
 // ahead of it. JavaScript says where the front is by the position of the last event stored,
@@ -272,6 +273,8 @@ type runHandlers = {
   hasFailed: bool,
   // Storage refused what it asks for.
   refusal?: refusal,
+  // The rows and filters storage refused to read that runs wait for as they go on.
+  refusedLookups: array<refusedLookup>,
 }
 
 // `HostRequest`. One with `request` waits for `answer` with it.

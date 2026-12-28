@@ -28,6 +28,8 @@ type logEntry =
   | @as(19) ReadsOutput
   | @as(20) AsksForOutput
   | @as(21) Calls
+  | @as(22) LooksUpFor
+  | @as(23) LooksUpAtItsTurn
 
 // Numbers of rows from here on are places among those the hand-over names.
 let firstNamed = 2147483648.
@@ -203,31 +205,56 @@ let leaveOrder = (loop: t, run: run) =>
     let {position} = run.event
     loop->endStretch(~end=position)
     loop->tellOf(StartsInItsTurn, position)
-    loop.reads->Array.forEach(cell => loop->pushRead(cell))
-    loop.outputsRead->Array.forEach(call => loop->pushCall(ReadsOutput, call))
+
+    // One that awaited what it asked for found it as the events before left it.
+    if !run.awaitsAnswers {
+      loop.reads->Array.forEach(cell => loop->pushRead(cell))
+      run.outputsUsed
+      ->Null.toOption
+      ->Option.forEach(calls => calls->Array.forEach(call => loop->pushCall(ReadsOutput, call)))
+    }
+  }
+
+// Before an entry that tells what the run asks for.
+let tellWhoAsks = (loop: t, {event: {position}} as run: run) =>
+  if run.isPreload || (run.isInOrder && run.awaitsAnswers) {
+    if !run.isPreload {
+      // The answer is to be as those before left it.
+      loop->tellOfStretch(~end=loop->ranUntil)
+    }
+    run.lookedUpIn = loop.handOvers
+    loop->tellOf(run.isPreload ? LooksUpFor : LooksUpAtItsTurn, position)
+    loop.logOf = -1.
+  } else {
+    loop->leaveOrder(run)
+    loop->goOnTellingOf(run)
   }
 
 // Lets go of every run and row. All events run anew.
 let forgetRuns = (loop: t) => {
-  loop.events->Array.forEach(({run}) =>
+  loop.events->Array.forEach(({run} as event) => {
+    event.hadPreload = false
     switch run->Null.toOption {
     // It may count: Rust tells later than it stores.
     | Some({status: Over}) | None => ()
     | Some(run) => run->drop
     }
-  )
+  })
   loop.epoch = loop.epoch + 1
   loop.told = []
   loop->clearLog
   loop.named = {namedCells: [], keptFrom: 0}
   loop.unnumbered = []
-  loop.awaiting = Null.null
+  loop.awaiting = []
   loop.written->Map.clear
   loop.leftSince = []
   loop.current = Null.null
   loop.stretch = Null.null
   loop->isIrregular
   loop.nextFresh = loop.front
+  loop.nextPreload = loop.front
+  loop.forgottenIn = -1
+  loop.forgottenUntil = 0.
   loop.mayStartUntil = loop.front -. 1.
   loop->forgetRows
 }

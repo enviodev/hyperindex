@@ -1,10 +1,4 @@
-// The handler context for the runs Rust plans: rows, effects and logs. An indexer whose
-// sources name anything else runs on `RunLoop` (see `HandlerLoader.mayPlanRunsInRust`).
-
-let throwUnplanned = (~prop) =>
-  JsError.throwWithMessage(
-    `context.${prop} is used in a way Envio didn't find in the source of the handlers, for example in a package they import. Start the indexer with the environment variable ENVIO_PLANS_RUNS_IN_RUST=false.`,
-  )
+// The handler context for the runs Rust plans: rows, effects and logs.
 
 let makeEntityContext = (
   loop: PlannedLoop.t,
@@ -148,7 +142,7 @@ let make = (loop: PlannedLoop.t): Internal.handlerContext => {
     },
   )
   ->ignore
-  define("isPreload", _ => throwUnplanned(~prop="isPreload"))
+  define("isPreload", run => loop->PlannedRuns.readIsPreload(run)->(Utils.magic: bool => unknown))
   params.config.userEntitiesByName->Utils.Dict.forEachWithKey((entityConfig, name) => {
     let entityContext =
       loop->makeEntityContext(~entityConfig)->(Utils.magic: UserContext.entityContext => unknown)

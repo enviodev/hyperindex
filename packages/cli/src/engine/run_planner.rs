@@ -23,7 +23,7 @@ use super::event_runs::{
     CellId, EventRuns, FilterAnswer, Front, OUTPUT, RowsSeen, RunEnd, RunRecord, RunToStart,
     StartedRuns, Version, version_of_members,
 };
-use super::host::{self, FiltersToRuns, HostRequest, Refusal, RunsAhead, Settled};
+use super::host::{self, FiltersToRuns, HostRequest, Refusal, RefusedLookup, RunsAhead, Settled};
 use super::run_effects::{
     AttemptEnd, CallId, EffectSettings, EffectsToDo, FailedForCaller, RetriedCall, RunEffects,
     WaitingForLimit,
@@ -83,9 +83,14 @@ enum LogEntry {
     AsksForOutput,
     /// The run called for one that isn't there, and may go on without.
     Calls,
+    /// What follows is asked for the event at the position by a run that goes on until it gets it,
+    /// and that is told of no more than that: it finds out what the event needs.
+    LooksUpFor,
+    /// The same, by the run that counts. Those of every event before it are told.
+    LooksUpAtItsTurn,
 }
 
-const LOG_ENTRIES: [LogEntry; 22] = [
+const LOG_ENTRIES: [LogEntry; 24] = [
     LogEntry::Starts,
     LogEntry::StartsInItsTurn,
     LogEntry::GoesOnWith,
@@ -108,6 +113,8 @@ const LOG_ENTRIES: [LogEntry; 22] = [
     LogEntry::ReadsOutput,
     LogEntry::AsksForOutput,
     LogEntry::Calls,
+    LogEntry::LooksUpFor,
+    LogEntry::LooksUpAtItsTurn,
 ];
 
 /// One for each event that may run ahead.
@@ -422,11 +429,20 @@ struct RunOnOwnRows {
     asked: Vec<CellId>,
 }
 
-/// What the run at the front is told while it goes on: what it filtered by, and rows.
+/// What a run asked for that goes on until it gets it.
+struct Lookup {
+    cell: CellId,
+    position: u64,
+    /// It asked before the turn of its event.
+    is_ahead: bool,
+}
+
+/// What runs are told while they go on: what they filtered by, and rows.
 #[derive(Default)]
 struct Answers {
     filters: Vec<FilterAnswer>,
     rows: Vec<(CellId, FoundRow)>,
+    refused: Vec<RefusedLookup>,
 }
 
 struct StoredChange {
@@ -452,6 +468,11 @@ pub(crate) struct RunPlanner {
     rows_told: HashMap<u64, Vec<(CellId, Version)>>,
     under_way: BTreeMap<u64, RunUnderWay>,
     on_own_rows: Option<RunOnOwnRows>,
+    lookups: Vec<Lookup>,
+    /// JavaScript waits to hear that a lookup was taken in.
+    is_answer_due: bool,
+    /// The events whose run that counts looked something up, where runs do.
+    at_their_turn: Option<BTreeSet<u64>>,
     /// Counts how often JavaScript was told to let go of its rows, and how often it did.
     forgets_told: u32,
     forgets_done: u32,
@@ -531,6 +552,9 @@ impl RunPlanner {
             rows_told: HashMap::new(),
             under_way: BTreeMap::new(),
             on_own_rows: None,
+            lookups: Vec::new(),
+            is_answer_due: false,
+            at_their_turn: None,
             forgets_told: 0,
             forgets_done: 0,
             cells_since_forgotten: 0,
@@ -606,6 +630,9 @@ impl RunPlanner {
             if self.store_finished(stored) {
                 break true;
             }
+            for &cell in self.refused.keys() {
+                self.runs.is_refused(cell);
+            }
             let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
             started.extend(runs);
             // An event turns out done as well where it was to run again.
@@ -627,17 +654,27 @@ impl RunPlanner {
         } else {
             None
         };
-        let answers = self.answer(&mut missing, stored)?;
+        let mut answers = self.answer(&mut missing, stored)?;
+        self.answer_lookups(&mut answers, &mut missing, stored)?;
         let front = self.runs.front();
         self.effects
             .let_call(|position| self.runs.may_call_effects(position));
         let turn = Some(front).filter(|&front| front < self.batch_end);
+        // Until the run that counts is there, what the front calls may fail.
+        let turn = turn.map(|front| match &mut self.at_their_turn {
+            Some(at_their_turn) => {
+                *at_their_turn = at_their_turn.split_off(&front);
+                front - u64::from(!at_their_turn.contains(&front))
+            }
+            None => front,
+        });
         let (effects, wake_at_ms) = self.effects.plan(now_ms, turn);
         let runs_ahead = match self.runs.next_ready(self.may_start_until) {
             Some(next) if next > self.runs_until(events_ahead) => {
                 let goes_on = |run: &RunUnderWay| run.goes_on_by_itself;
                 if self.under_way.get(&front).is_some_and(goes_on)
                     || self.runs.is_waiting_for_outputs(front)
+                    || self.effects.is_waited_for_by(front)
                 {
                     RunsAhead::WaitWithTheFront
                 } else {
@@ -648,7 +685,9 @@ impl RunPlanner {
             Some(_) | None => RunsAhead::GoOn,
         };
         let is_batch_waiting = front < self.batch_end;
-        let is_front_late = is_batch_waiting && self.runs.is_front_late();
+        let is_late = |lookup: &Lookup| lookup.is_ahead && lookup.position == front;
+        let is_front_late =
+            is_batch_waiting && (self.runs.is_front_late() || self.lookups.iter().any(is_late));
         let refusal = is_batch_waiting.then(|| self.refusal_at_front()).flatten();
         Ok(Plan {
             request: self.tell(
@@ -679,6 +718,10 @@ impl RunPlanner {
     fn front_waits_for(&self, cell: CellId) -> bool {
         let own = self.on_own_rows.as_ref();
         own.is_some_and(|run| run.asked.contains(&cell))
+            || self
+                .lookups
+                .iter()
+                .any(|lookup| lookup.cell == cell && lookup.position == self.runs.front())
             || self.runs.is_wanted_by(cell, self.runs.front())
     }
 
@@ -870,6 +913,7 @@ impl RunPlanner {
         self.rows_told.clear();
         self.under_way.clear();
         self.on_own_rows = None;
+        self.lookups.clear();
         self.rows_found.clear();
         self.reads.clear();
         self.refused.clear();
@@ -957,6 +1001,7 @@ impl RunPlanner {
                 self.runs.is_unread(cell)
                     && !self.filters.is_read(cell)
                     && !self.front_waits_for(cell)
+                    && !self.lookups.iter().any(|lookup| lookup.cell == cell)
             })
             .collect();
         for &cell in &unread {
@@ -1038,6 +1083,8 @@ impl RunPlanner {
         // None once it is over, or goes on by itself.
         let mut current: Option<RunUnderWay> = None;
         let mut stretch: Option<Stretch> = None;
+        // The event that is looked up for, and whether it is at its turn.
+        let mut looks_up: Option<(u64, bool)> = None;
         // By what the run that goes on filtered since the log told of it last.
         let mut filtered: Vec<(CellId, Vec<CellId>)> = Vec::new();
         for &[kind, of] in log.as_chunks::<2>().0 {
@@ -1055,6 +1102,7 @@ impl RunPlanner {
                         self.under_way.insert(position, run);
                     }
                     position = first_position + u64::from(of);
+                    looks_up = None;
                     self.runs.started(position);
                     if matches!(kind, LogEntry::StartsInItsTurn) {
                         self.runs.runs_in_its_turn(position);
@@ -1090,7 +1138,26 @@ impl RunPlanner {
                     }
                     continue;
                 }
+                LogEntry::LooksUpFor | LogEntry::LooksUpAtItsTurn => {
+                    let is_at_turn = matches!(kind, LogEntry::LooksUpAtItsTurn);
+                    let position = first_position + u64::from(of);
+                    looks_up = Some((position, is_at_turn));
+                    self.is_answer_due = true;
+                    let at_their_turn = self.at_their_turn.get_or_insert_default();
+                    if is_at_turn {
+                        at_their_turn.insert(position);
+                    }
+                    continue;
+                }
                 LogEntry::AsksFor => {
+                    if let Some((position, is_at_turn)) = looks_up {
+                        self.lookups.push(Lookup {
+                            cell: cell(),
+                            position,
+                            is_ahead: !is_at_turn,
+                        });
+                        continue;
+                    }
                     match &mut self.on_own_rows {
                         Some(run) if run.position == position && run.awaits_answers => {
                             run.asked.push(cell());
@@ -1193,6 +1260,10 @@ impl RunPlanner {
                 }
                 LogEntry::AsksForOutput => {
                     let (id, cell) = self.cell_of(of)?;
+                    if let Some((position, _)) = looks_up {
+                        self.effects.wants_too(position, id, true);
+                        continue;
+                    }
                     let run = current.get_or_insert_default();
                     run.calls.retain(|&other| other != id);
                     match &mut self.on_own_rows {
@@ -1206,6 +1277,15 @@ impl RunPlanner {
                 }
                 LogEntry::Calls => {
                     let (id, _) = self.cell_of(of)?;
+                    if let Some((position, is_at_turn)) = looks_up {
+                        if is_at_turn {
+                            self.event(position)?.outputs.push(id);
+                            self.effects.wants_at_its_turn(position, id);
+                        } else {
+                            self.effects.wants_too(position, id, true);
+                        }
+                        continue;
+                    }
                     current.get_or_insert_default().calls.push(id);
                     // One that goes on by itself may do so for long.
                     let may_call = self.runs.may_call_effects(position);
@@ -1217,6 +1297,8 @@ impl RunPlanner {
                     self.at_hand.fill(None);
                     self.runs.rows_are_forgotten();
                     self.forgets_done += 1;
+                    // JavaScript asks for them again.
+                    self.lookups.clear();
                     self.free_unused_cells(named, current.as_ref())?;
                     continue;
                 }
@@ -1320,9 +1402,13 @@ impl RunPlanner {
             ..
         } = stretch;
         for position in from..=until {
+            let holds_calls = self.at_their_turn.is_some();
             let event = self.event(position)?;
             event.written.clear();
-            event.outputs.clear();
+            // Else it holds what the run called and went on without.
+            if !holds_calls {
+                event.outputs.clear();
+            }
         }
         for (position, id) in outputs {
             self.effects.asked(id, position);
@@ -1372,6 +1458,7 @@ impl RunPlanner {
             let cells = run.rows.keys().chain(&run.asked);
             cells.copied().for_each(&mut use_cell);
         }
+        self.lookups.iter().for_each(|lookup| use_cell(lookup.cell));
         self.filters.under_way().for_each(&mut use_cell);
         self.filters.changed_rows().for_each(&mut use_cell);
         // Rows are kept as long as a filter that matches them.
@@ -1753,6 +1840,91 @@ impl RunPlanner {
         Ok(answers)
     }
 
+    /// What is looked up and is there, as the events told so far leave it.
+    fn answer_lookups(
+        &mut self,
+        answers: &mut Answers,
+        missing: &mut Vec<(CellId, u64)>,
+        stored: &mut dyn StoredRows,
+    ) -> Result<()> {
+        let mut last_asked_by: BTreeMap<CellId, u64> = BTreeMap::new();
+        for lookup in &self.lookups {
+            let position = last_asked_by.entry(lookup.cell).or_default();
+            *position = lookup.position.max(*position);
+        }
+        let mut answered: BTreeSet<CellId> = BTreeSet::new();
+        let mut rows: BTreeMap<CellId, FoundRow> = BTreeMap::new();
+        for (cell, position) in last_asked_by {
+            if let Some(refusal) = self.refused.get(&cell) {
+                let CellId(number) = cell;
+                answers.refused.push(RefusedLookup {
+                    number,
+                    refusal: refusal.clone(),
+                });
+                answered.insert(cell);
+                continue;
+            }
+            self.asked_for(position, std::iter::once(cell))?;
+            let filter = if self.runs.is_filter(cell) {
+                let Some(answer) = self.runs.answer_of(cell, position) else {
+                    self.filters.want(cell);
+                    continue;
+                };
+                Some(answer)
+            } else {
+                None
+            };
+            let cells = match &filter {
+                Some(answer) => answer.matching.clone(),
+                None => vec![cell],
+            };
+            let mut is_there = true;
+            for cell in cells {
+                if rows.contains_key(&cell) {
+                    continue;
+                }
+                let row = self.find_left(cell);
+                if let Some(row) = row.or_else(|| self.find_stored(cell, position, stored)) {
+                    rows.insert(cell, row);
+                    continue;
+                }
+                is_there = false;
+                let is_asked = |&(other, _): &(CellId, u64)| other == cell;
+                if !missing.iter().any(is_asked) && !self.reads.values().flatten().any(is_asked) {
+                    missing.push((cell, position));
+                }
+            }
+            if is_there {
+                answered.insert(cell);
+                answers.filters.extend(filter);
+            }
+        }
+        self.lookups
+            .retain(|lookup| !answered.contains(&lookup.cell));
+        for (cell, row) in rows {
+            if self.runs.stored_version(cell).is_none()
+                && self.runs.last_writer(cell, u64::MAX).is_none()
+            {
+                self.row_arrived(cell, row.clone())?;
+            }
+            self.rows_found.remove(&cell);
+            if let Some(version) = self.runs.version_before(cell, u64::MAX) {
+                self.is_at_hand(cell, version);
+            }
+            answers.rows.push((cell, row));
+        }
+        Ok(())
+    }
+
+    /// The row as the last event left it that isn't stored.
+    fn find_left(&self, cell: CellId) -> Option<FoundRow> {
+        let writer = self.runs.last_writer(cell, u64::MAX)?;
+        let place = usize::try_from(writer - self.runs.front()).ok()?;
+        let mut written = self.events.get(place)?.written.iter();
+        let (_, row) = written.find(|&&(other, _)| other == cell)?;
+        Some(row.row())
+    }
+
     fn want(&mut self, missing: Vec<(CellId, u64)>) -> Vec<RowsWanted> {
         let mut by_table: BTreeMap<u32, Vec<(CellId, u64)>> = BTreeMap::new();
         for (cell, position) in missing {
@@ -1803,9 +1975,11 @@ impl RunPlanner {
         let is_front_waiting = front < self.batch_end
             && (self.runs.is_front_waiting() || self.under_way.get(&front).is_some_and(goes_on));
         let forgets_rows = self.cells_since_forgotten > self.most_cells;
+        let is_answer_due = std::mem::take(&mut self.is_answer_due);
         let is_news = !started.is_empty()
             || !answers.filters.is_empty()
             || !answers.rows.is_empty()
+            || !answers.refused.is_empty()
             || !self.numbers.is_empty()
             || front != self.told_front
             || is_front_waiting != self.told_waiting
@@ -1814,7 +1988,8 @@ impl RunPlanner {
             || effects != EffectsToDo::default()
             || reaches_further
             || has_failed
-            || refusal.is_some();
+            || refusal.is_some()
+            || is_answer_due;
         if !is_news {
             return Ok(None);
         }
@@ -1912,6 +2087,7 @@ impl RunPlanner {
             is_front_waiting,
             has_failed,
             refusal,
+            refused_lookups: answers.refused,
         }))
     }
 }

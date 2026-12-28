@@ -59,10 +59,12 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~runner, ~batch: Runt
   | PlannedInRust(runs) =>
     let rollbackEvents = handlerRuntime->EventProcessing.takeRollbackSubjects
     let (items, end) =
-      runs->PlannedBatches.takeBatch(~chains=batch.chains, ~startsOver=hasRefreshed, ~rollbackEvents, ~read=(
-        ~chainId,
-        items,
-      ) => state->readItems(~chainId, items))
+      runs->PlannedBatches.takeBatch(
+        ~chains=batch.chains,
+        ~startsOver=hasRefreshed,
+        ~rollbackEvents,
+        ~read=(~chainId, items) => state->readItems(~chainId, items),
+      )
     (items, () => runs->PlannedBatches.whenStored(~end))
   }
   let batch = batch->toBatch(~items)
@@ -196,13 +198,9 @@ let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
   let isRealtime = runtime->Runtime.isRealtime
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
-  let runner = if state->HostState.plansRunsInRust {
-    let runs = PlannedRuns.make(handlerRuntime)
-    runs.context = PlannedContext.make(runs)
-    PlannedInRust(runs)
-  } else {
-    RunsLoop(RunLoop.make(handlerRuntime))
-  }
+  let runs = PlannedRuns.make(handlerRuntime)
+  runs.context = PlannedContext.make(runs)
+  let runner = PlannedInRust(runs)
 
   let failUnexpectedly = exn =>
     state->HostState.errorExit(

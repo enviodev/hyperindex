@@ -507,8 +507,10 @@ indexer.onEvent({ contract: "Counter", event: "NeverAwaited" }, async ({ event, 
 
 const refusals = ((globalThis as unknown as { refusals: string[] }).refusals = []) as string[];
 
-// Storage refuses NaN, and the handler catches it.
+// Storage refuses NaN, and the handler catches it. Any other run than the one that counts may
+// catch that Envio aborted it.
 indexer.onEvent({ contract: "Counter", event: "CaughtRefusal" }, async ({ context }) => {
+  if (context.isPreload) return;
   try {
     await context.Price.getWhere({ value: { _eq: new BigDecimal(NaN) } });
   } catch (error) {

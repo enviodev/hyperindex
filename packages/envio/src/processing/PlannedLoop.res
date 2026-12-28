@@ -65,12 +65,22 @@ type t = {
   mutable nextFresh: float,
   // Unless in order.
   mutable mayStartUntil: float,
+  // For handlers that read `context.isPreload`: the first event that may need a preload run,
+  // the last hand-over that let go of rows, and the event before which all have to be stored
+  // for the rows Rust has in memory to be the right ones since.
+  mutable nextPreload: float,
+  mutable forgottenIn: int,
+  // How many hand-overs Rust had taken as it told last.
+  mutable heardOf: int,
+  mutable forgottenUntil: float,
+  // Some run read `context.isPreload`, which no source told. Every event starts over.
+  mutable foundIsPreload: bool,
+  handlers: Map.t<unknown, handlerUse>,
   // One in so many of them.
   mutable eventsPerProbe: float,
   mutable stretch: Null.t<stretch>,
   // What the run in order that goes on read, in case it won't count.
   reads: array<cell>,
-  outputsRead: array<call>,
   // The last hand-over that tells of anything but events run to their end one after another.
   mutable irregularIn: int,
   // Some store keeps what every block left.
@@ -123,8 +133,8 @@ type t = {
   mutable idleSince: Clock.timeRef,
   mutable secondsWaited: float,
   mutable stuckTimer: Null.t<Clock.timer>,
-  // The one that awaits answers.
-  mutable awaiting: Null.t<run>,
+  // Those that await answers.
+  mutable awaiting: array<run>,
   // What everything asked for in vain in this turn of the event loop gets.
   mutable abort: Null.t<abort>,
 }
@@ -132,6 +142,56 @@ type t = {
 @set external setLength: (array<'a>, int) => unit = "length"
 
 let clock = (loop: t) => loop.runtime.params.hostState->HostState.clock
+
+// Of handlers that read `context.isPreload`, runs early are for what they find out alone. The
+// one that counts comes at the event's turn, one after another, and is never aborted.
+let readsIsPreload = (loop: t) => loop.runtime.params.readsIsPreload
+
+let eventAt = (loop: t, position) => loop.events->Array.get((position -. loop.front)->Float.toInt)
+
+// Those come first in a batch.
+let isAfterRollback = ({events}: t) =>
+  switch events->Array.get(0) {
+  | Some({subject: Rollback(_)}) => true
+  | Some({subject: Item(_)}) | None => false
+  }
+
+// The first event no run that counts is over for. More than one goes on for `onRollback` alone.
+let ranUntil = ({nextFresh, front} as loop: t) => {
+  let until = ref(loop->isAfterRollback ? front : Math.max(front, nextFresh -. 1.))
+  while (
+    until.contents < nextFresh &&
+      switch loop->eventAt(until.contents)->Option.flatMap(({run}) => run->Null.toOption) {
+      | Some({status: Running | Failed(_)}) => false
+      | _ => true
+      }
+  ) {
+    until := until.contents +. 1.
+  }
+  until.contents
+}
+
+// Handlers of `onRollback` are over before any other starts. They only read, so those of
+// other chains don't wait for each other.
+let waitsForRollback = (loop: t, position) =>
+  loop->isAfterRollback && {
+      let chainId = switch loop->eventAt(position) {
+      | Some({subject: Rollback({chainId})}) => Some(chainId)
+      | Some({subject: Item(_)}) | None => None
+      }
+      loop.events->Array.some(event =>
+        switch event {
+        | {subject: Rollback({chainId: of_}), run} =>
+          event.position < position &&
+          (chainId === None || chainId === Some(of_)) &&
+          switch run->Null.toOption {
+          | Some({status: Over | Stored, isPreload: false}) => false
+          | _ => true
+          }
+        | {subject: Item(_)} => false
+        }
+      )
+    }
 
 let cellOf = (table: table, id: EntityId.t) => {
   let key = table.entityConfig.table.entityIdToKey(id)

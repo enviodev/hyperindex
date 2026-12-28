@@ -1074,6 +1074,18 @@ impl EventRuns {
         }
     }
 
+    /// Storage refuses to read the cell. Where the event at the front asked for it on rows events
+    /// before it changed since, it runs again without.
+    pub(crate) fn is_refused(&mut self, id: CellId) {
+        let front = self.front;
+        if self.is_wanted_by(id, front) && !self.saw_right_rows(front) {
+            self.cell(id)
+                .wanted_by
+                .retain(|&position| position != front);
+            self.one_less_missing(front);
+        }
+    }
+
     fn one_less_missing(&mut self, position: u64) {
         if let EventState::WaitingForRows { missing } | EventState::WaitingForOutputs { missing } =
             &mut self.event(position).state
@@ -1148,13 +1160,13 @@ impl EventRuns {
         &mut self.cells[id as usize]
     }
 
-    fn last_writer(&self, CellId(id): CellId, position: u64) -> Option<u64> {
+    pub(crate) fn last_writer(&self, CellId(id): CellId, position: u64) -> Option<u64> {
         let (writer, _) = self.cells[id as usize].written_by.before(position)?;
         Some(writer)
     }
 
     /// What the events before `position` leave in the cell, as far as they ran.
-    fn version_before(&self, CellId(id): CellId, position: u64) -> Option<Version> {
+    pub(crate) fn version_before(&self, CellId(id): CellId, position: u64) -> Option<Version> {
         let cell = &self.cells[id as usize];
         if let Some(filter) = &cell.filter {
             return Some(version_of_members(self.members_before(filter, position)?));

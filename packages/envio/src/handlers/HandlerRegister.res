@@ -17,7 +17,6 @@ type registrations = {
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
   // It asks for nothing Rust can't plan runs with.
-  mayPlanRunsInRust: bool,
 }
 
 // The one registration, made once and reused. Handlers register into it at
@@ -679,11 +678,7 @@ let whileLoading = (load: unit => promise<unit>) =>
     )
   }
 
-let finishRegistration = (
-  ~config: Config.t,
-  ~readsIsPreload,
-  ~mayPlanRunsInRust=false,
-): registrations => {
+let finishRegistration = (~config: Config.t, ~readsIsPreload): registrations => {
   switch getActiveRegistration() {
   | Some(r) =>
     r.finished = true
@@ -713,7 +708,6 @@ let finishRegistration = (
       handlerNames: r.handlerNames,
       onRollbackHandlers: r.onRollbackHandlers,
       readsIsPreload,
-      mayPlanRunsInRust,
     }
   | None =>
     JsError.throwWithMessage(

@@ -442,7 +442,6 @@ pub(crate) struct HostConfig {
     pub(crate) entities: Vec<EntityJson>,
     /// The run's settings that processing reads.
     pub(crate) in_memory_objects_target: u32,
-    pub(crate) plans_runs_in_rust: bool,
     /// Read by the runtime alone.
     #[serde(skip)]
     pub(crate) throttle: ThrottleSettings,
@@ -812,7 +811,6 @@ impl RunConfig {
             enums,
             entities,
             in_memory_objects_target: settings.in_memory_objects_target,
-            plans_runs_in_rust: settings.plans_runs_in_rust,
             throttle: settings.throttle.clone(),
         };
 

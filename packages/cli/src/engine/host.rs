@@ -362,6 +362,14 @@ pub struct HandedOver {
     pub outputs_let_go_of: Uint32Array,
 }
 
+/// A row or a filter storage refused to read, which runs that go on wait for.
+#[derive(Clone)]
+#[napi(object, object_from_js = false)]
+pub struct RefusedLookup {
+    pub number: u32,
+    pub refusal: Refusal,
+}
+
 /// Why storage refused a read.
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
@@ -487,6 +495,7 @@ pub enum HostRequest {
         has_failed: bool,
         /// Storage refused what it asks for.
         refusal: Option<Refusal>,
+        refused_lookups: Vec<RefusedLookup>,
     },
     /// Storage was read by filters runs asked for, `values` of them by `size` values. Not
     /// answered.

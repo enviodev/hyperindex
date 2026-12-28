@@ -141,8 +141,6 @@ type t = {
   mutable isStopped: bool,
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
-  // Rust plans the runs of handlers (`PlannedRuns`), else `RunLoop` does.
-  plansRunsInRust: bool,
   // Whether a read effect's failed attempt in a handler's run is retried. Off
   // for the test indexer, which reports the function's error instead.
   effectRetries: bool,
@@ -203,7 +201,6 @@ let make = (
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~readsIsPreload,
-  ~plansRunsInRust=false,
   ~effectRetries=true,
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
@@ -250,7 +247,6 @@ let make = (
     onArrivedAtHead,
     isStopped: false,
     readsIsPreload,
-    plansRunsInRust,
     effectRetries,
     effectCallRecorder,
     runsDeliveries,
@@ -336,7 +332,6 @@ let makeFromDbState = (
     ~scriptedSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~readsIsPreload=registrations.readsIsPreload,
-    ~plansRunsInRust=config.plansRunsInRust && registrations.mayPlanRunsInRust,
     ~effectRetries?,
     ~effectCallRecorder?,
     ~runsDeliveries?,
@@ -496,7 +491,6 @@ let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let readsIsPreload = (state: t) => state.readsIsPreload
-let plansRunsInRust = (state: t) => state.plansRunsInRust
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
 let resumedEffects = (state: t) => state.resumedEffects

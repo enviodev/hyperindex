@@ -636,11 +636,17 @@ let handlersOfEffects = () => {
   ->String.replaceRegExp(/^ *\/\/.*\n/gm, "")
 }
 
-type handlers = Any | ReadIsPreload | ReadRowsById | ReadRows | CallEffects
+type handlers = Any | ReadIsPreload | HideIsPreload | ReadRowsById | ReadRows | CallEffects
 let sourceOf = handlers =>
   switch handlers {
   | Any => handlersWith(~readsIsPreload=false)
   | ReadIsPreload => handlersWith(~readsIsPreload=true)
+  // As a package the handlers import may, which nobody looks through.
+  | HideIsPreload =>
+    handlersWith(~readsIsPreload=true)->String.replaceAll(
+      "context.isPreload",
+      `context[("isPre" + "load") as "isPreload"]`,
+    )
   | ReadRowsById => handlersOfRows(~readsByFilter=false)
   | ReadRows => handlersOfRows(~readsByFilter=true)
   | CallEffects => handlersOfEffects()
@@ -1334,6 +1340,15 @@ describe("Handlers under reorgs and restarts store what running in order does", 
     ),
     ("in large batches of rows per chain, pruning history", 5000, 12, true, Any, Mixed),
     ("in small batches of rows per chain, pruning history", 5, 12, true, ReadIsPreload, Mixed),
+    ("in small batches of handlers that hide isPreload", 4, 1000, false, HideIsPreload, Mixed),
+    (
+      "in large batches of rows per chain and handlers that hide isPreload",
+      5000,
+      1000,
+      true,
+      HideIsPreload,
+      Mixed,
+    ),
     ("in batches of one, reading rows by id only", 1, 1000, false, ReadRowsById, Mixed),
     ("in small batches, reading rows by id only", 4, 1000, false, ReadRowsById, Mixed),
     ("in large batches, reading rows by id only", 5000, 1000, false, ReadRowsById, Mixed),

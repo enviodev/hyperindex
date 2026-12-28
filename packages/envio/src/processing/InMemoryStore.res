@@ -248,8 +248,8 @@ let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
   let staged = (state->HostState.stageBatch)(
     ~batch,
     ~rawEvents,
-    // Rust has the rows whose runs it plans.
-    ~updatedEntities=state->HostState.plansRunsInRust ? [] : updatedEntities,
+    // Rust has them: it plans the runs that change them.
+    ~updatedEntities=[],
     ~deliveries=state->HostState.stageDeliveries(~batch),
     ~effectCaches=state->takeUnstagedEffects,
   )

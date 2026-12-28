@@ -12,7 +12,7 @@ let storeUpTo = (loop: t, front) => {
   if count > 0 {
     loop->stopWatching
     for at in 0 to count - 1 {
-      let {run, stat} = loop.events->Array.getUnsafe(at)
+      let {run, handler: {stat}} = loop.events->Array.getUnsafe(at)
       switch run->Null.toOption {
       | Some(run) =>
         run.status = Stored
@@ -55,9 +55,12 @@ let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
 // Every run up to a hand-over counts. So do those since, if each was the next event's and
 // found its rows, and those to come.
 let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.settled, ~handOvers) =>
-  if wrongRows->TypedArray.length === 0 {
+  if loop->readsIsPreload {
+    // They run in order anyway.
+    ()
+  } else if wrongRows->TypedArray.length === 0 {
     if !loop.checksRows && loop.irregularIn < handOvers && loop.stretch === Null.null {
-      loop.stretch = {from: loop.nextFresh, changed: [], used: Map.make()}->Null.make
+      loop->startStretch(~from=loop.nextFresh)
     }
   } else {
     wrongRows->TypedArray.forEach(number =>
@@ -105,6 +108,7 @@ let receive = (
     // It ends what was waited for so far.
     loop->wake(~turn)
     loop.isFrontWaiting = isFrontWaiting
+    loop.heardOf = handOvers
     let at = ref(0)
     for _ in 1 to answers {
       loop.unnumbered
@@ -125,7 +129,8 @@ let receive = (
       loop->failBatch(Persistence.StorageError({message, reason: Utils.Error.make(reason)}))
     | (None, Some({subject, run})) if hasFailed =>
       switch run->Null.toOption {
-      | Some({status: Failed(RefusedRows(_) as exn)}) => loop->failBatch(exn)
+      | Some({status: Failed((RefusedRows(_) | Persistence.StorageError(_)) as exn)}) =>
+        loop->failBatch(exn)
       | Some({status: Failed(exn)}) => loop->failBatch(loop->handlerError(subject, exn))
       | _ => ()
       }
@@ -144,18 +149,33 @@ let receive = (
   }
 }
 
-let eventsOf = (loop: t, subjects: array<HandlerRun.subject>) => {
-  let first = loop.front +. loop.events->Array.length->Int.toFloat
-  subjects->Array.mapWithIndex((subject, at) => {
-    subject,
+let handlerUseOf = (loop: t, subject: HandlerRun.subject) => {
+  let key = switch subject {
+  | Item(Event({eventConfig})) => eventConfig->(Utils.magic: Internal.eventConfig => unknown)
+  | Item(Block({handler})) => handler->Obj.magic
+  | Item(Transaction({handler})) => handler->Obj.magic
+  | Rollback({handler}) => handler->Obj.magic
+  }
+  loop.handlers->Utils.Map.getOrAdd(key, () => {
     stat: switch subject {
     | Item(Event({eventConfig})) =>
       Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
     | Item(Block(_) | Transaction(_)) | Rollback(_) => None
     },
+    eventsSinceMiss: 0,
+  })
+}
+
+let eventsOf = (loop: t, subjects: array<HandlerRun.subject>) => {
+  let first = loop.front +. loop.events->Array.length->Int.toFloat
+  subjects->Array.mapWithIndex((subject, at) => {
+    subject,
+    handler: loop->handlerUseOf(subject),
     position: first +. at->Int.toFloat,
     isLastOfChunk: at === subjects->Array.length - 1,
     run: Null.null,
+    hadPreload: false,
+    repeatedRuns: 0,
     isStuck: false,
     linesPrinted: 0,
     failedCalls: Null.null,
@@ -271,7 +291,9 @@ let takeBatch = (
     loop.runtime.params.hostState->HostState.historyChainIds->Utils.Array.notEmpty
   loop.keepsBlocks = loop.keepsBlocks || isBlockLost
   let startsOver =
-    startsOver || rollbackEvents->Utils.Array.notEmpty || (isBlockLost && loop.nextFresh > loop.front)
+    startsOver ||
+    rollbackEvents->Utils.Array.notEmpty ||
+    (isBlockLost && loop.nextFresh > loop.front)
   let before = loop.chunks
   let taken = chains->Array.map(ofChain =>
     switch ofChain {
@@ -326,7 +348,10 @@ let whenStored = (loop: t, ~end) =>
     loop.idleSince = loop->clock->Clock.readTimeRef
     Promise.make((resolve, reject) => {
       loop.batch = Some({end, resolve: () => resolve(loop.secondsWaited), reject})
-      if loop.isIdle {
+      if loop->readsIsPreload {
+        // The runs that count waited for it.
+        loop->wake(~turn)
+      } else if loop.isIdle {
         loop->watchForStuck
       }
     })

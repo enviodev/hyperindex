@@ -125,6 +125,12 @@ type askedFor = Cell(cell) | OutputOf(call)
 
 type found = Row(row) | Matching(array<cell>) | Outcome(result<Internal.effectOutput, exn>)
 
+type handlerUse = {
+  stat: option<HostState.handlerStat>,
+  // How many events in a row found at hand all their first run asked for.
+  mutable eventsSinceMiss: int,
+}
+
 type rec run = {
   event: event,
   hostState: HostState.t,
@@ -134,6 +140,12 @@ type rec run = {
   mutable isInOrder: bool,
   // Every event before its own was handled as it started.
   isAtTurn: bool,
+  // It only finds out what the event needs, for a handler that reads `context.isPreload`:
+  // another run follows. Rust hears of what it looks up.
+  mutable isPreload: bool,
+  // The handler read `context.isPreload`, and what it was.
+  mutable toldIsPreload: bool,
+  mutable toldItCounts: bool,
   // It asked for a row that isn't at hand.
   mutable hasMissed: bool,
   mutable hasReadTooMuch: bool,
@@ -143,20 +155,34 @@ type rec run = {
   // The rows that match what its event filtered by before, as every event before left them.
   mutable ownFilters: Null.t<Map.t<cell, array<cell>>>,
   // It gets an answer to all else it asks for.
-  awaitsAnswers: bool,
+  mutable awaitsAnswers: bool,
   // It called for an output that wasn't there. In one that awaits answers, those there come no
   // sooner than that.
   mutable lacksOutput: bool,
+  // It went on once it got what wasn't at hand, and whether that were rows.
+  mutable hasWaited: bool,
+  mutable hasWaitedForRows: bool,
+  // The last hand-over that tells what a run looks up. -1 for none.
+  mutable lookedUpIn: int,
+  // Its rows come no sooner than its outputs. A run that goes on by itself may have given up
+  // on an effect, as `Promise.race` does.
+  mutable holdsForOutputs: bool,
+  // Storage refused what it asked for at its event's turn, which fails the batch whatever the
+  // handler makes of it.
+  mutable refusedRead: option<exn>,
   // What it waits for, in order. Never changed in place.
   mutable asked: array<asked>,
   // Of what it asks for now, and whether more of that round may come.
   mutable round: int,
+  mutable asksMade: int,
   mutable isRoundOpen: bool,
   // Nothing of it was left to do, and it waits for something of its own.
   mutable goesOnByItself: bool,
   mutable isBurstWatched: bool,
   // Of each row the last.
   mutable writes: Null.t<Map.t<cell, row>>,
+  // The outputs it used, if it is in order.
+  mutable outputsUsed: Null.t<array<call>>,
   // What is to happen once it is stored, in order.
   mutable onStored: Null.t<array<unit => unit>>,
   // Its log lines.
@@ -172,8 +198,12 @@ and asked = {
   // Those of a lower round are answered first: the branches of the run go on in the order
   // they would with everything at hand.
   inRound: int,
+  // How many asks the run made before this one. It may await an output later.
+  asksBefore: int,
   // It had written the row itself.
   isOwnWrite: bool,
+  // The hand-over that tells Rust of it.
+  mutable askedIn: int,
   mutable answered: option<found>,
   // The others go on without: an effect may never end.
   mutable isAlone: bool,
@@ -182,13 +212,17 @@ and asked = {
 
 and event = {
   subject: HandlerRun.subject,
-  stat: option<HostState.handlerStat>,
+  handler: handlerUse,
   // Its place among all the events of this start of the indexer.
   position: float,
   // The last of the items handed over at once, which are stored together.
   isLastOfChunk: bool,
   // The latest.
   mutable run: Null.t<run>,
+  // A preload run started since all started over.
+  mutable hadPreload: bool,
+  // How many runs that were to count didn't.
+  mutable repeatedRuns: int,
   // It has waited at the front for long: its lines print as they come.
   mutable isStuck: bool,
   // How many of its log lines are printed: its next run makes the same first.
@@ -222,6 +256,8 @@ let logger = ({event: {subject}, hostState}: run) => hostState->loggerFor(subjec
 let print = (run: run, line: unit => unit) =>
   switch run.status {
   | Stored => line()
+  // Only the run in which `context.isPreload` is true does what it left going.
+  | Dropped if run.toldIsPreload && !run.hasWaited => line()
   | Aborted | Dropped => ()
   | Running | Over | Failed(_) =>
     let {event} = run
@@ -249,12 +285,30 @@ let printHeldLines = (run: run) => {
   run.event.linesPrinted = Math.Int.max(run.event.linesPrinted, run.linesMade)
 }
 
+let leaveBehind = (run: run, status) => {
+  run.status = status
+
+  // Others may wait for it to be over.
+  let {asked} = run
+  if asked->Utils.Array.notEmpty {
+    run.asked = []
+    asked->Array.forEach(({answer}) => answer(Outcome(Error(PreloadAbort.error))))
+  }
+}
+
 let drop = (run: run) => {
-  run.status = Dropped
+  run->leaveBehind(Dropped)
   run.lines = Null.null
   run.onStored = Null.null
   run.writes = Null.null
 }
+
+// What so many events in a row that miss nothing show: their handler finds all it asks for at
+// hand, and needs no preload run.
+let eventsToTrustHandler = 64
+
+let needsPreload = ({hadPreload, handler}: event) =>
+  !hadPreload && handler.eventsSinceMiss < eventsToTrustHandler
 
 // Has it done once the run is stored.
 let onStored = (run: run, apply) =>

@@ -154,6 +154,8 @@ struct Call {
     /// Some attempt failed since anyone was told. The first one is forgiven, and there is another
     /// at the turn of an event: the next failure at one counts.
     has_failed: bool,
+    /// The next attempt is not to be forgiven.
+    is_called_to_count: bool,
     /// Of the attempts at the turn of an event, since the first.
     failures: u32,
     failing_since_ms: u64,
@@ -286,6 +288,7 @@ impl RunEffects {
                 was_read: false,
                 attempts: 0,
                 has_failed: false,
+                is_called_to_count: false,
                 failures: 0,
                 failing_since_ms: 0,
                 is_used: false,
@@ -374,6 +377,7 @@ impl RunEffects {
         if !wants.calls.contains(&id) {
             wants.calls.push(id);
         }
+        wants.unawaited.retain(|&other| other != id);
         self.by_event.insert(position, wants);
         if may_call {
             self.held_back.remove(&position);
@@ -381,6 +385,30 @@ impl RunEffects {
             self.held_back.insert(position);
         }
         self.want(id, position, may_call);
+    }
+
+    /// The run of the event at its turn called this, which counts whatever comes of it. It may go
+    /// on without the output.
+    pub(crate) fn wants_at_its_turn(&mut self, position: u64, id: CallId) {
+        let wants = self.by_event.get(&position);
+        let was_called_ahead = wants.is_some_and(|wants| wants.calls.contains(&id));
+        // One the event called ahead of its turn has an attempt that is forgiven.
+        if !was_called_ahead && let Some(call) = self.calls.get_mut(&id) {
+            call.is_called_to_count = true;
+        }
+        self.wants_too(position, id, true);
+        if let Some(wants) = self.by_event.get_mut(&position) {
+            wants.calls.retain(|&other| other != id);
+            if !wants.unawaited.contains(&id) {
+                wants.unawaited.push(id);
+            }
+        }
+    }
+
+    /// Whether the event waits for outputs.
+    pub(crate) fn is_waited_for_by(&self, position: u64) -> bool {
+        let wants = self.by_event.get(&position);
+        wants.is_some_and(|wants| wants.calls.iter().any(|&id| !self.has_output(id)))
     }
 
     /// Lets those events call that may now.
@@ -768,6 +796,7 @@ impl RunEffects {
             return;
         };
         call.has_failed = false;
+        call.is_called_to_count = false;
         while let Some(&position) = call.wanted_by.first()
             && position <= turn
         {
@@ -795,12 +824,9 @@ impl RunEffects {
         self.held_back.remove(&position);
         self.turn = self.turn.max(Some(position));
         self.failed_at_turn.clear();
-        for id in self
-            .by_event
-            .remove(&position)
-            .unwrap_or_default()
-            .unawaited
-        {
+        let wants = self.by_event.remove(&position).unwrap_or_default();
+        self.drop_wants(position, &wants, &wants.unawaited);
+        for &id in &wants.unawaited {
             self.want(id, position, true);
             self.starts_again_at_turn(id);
         }
@@ -940,6 +966,7 @@ impl RunEffects {
                 continue;
             };
             call.attempts += 1;
+            call.has_failed |= call.is_called_to_count;
             self.to_do.calls.push((id, call.attempts));
             let is_at_turn = self
                 .calls
