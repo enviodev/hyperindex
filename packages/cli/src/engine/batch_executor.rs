@@ -47,7 +47,7 @@ impl Engine {
         self.launch_answered(answer(RanBatch::Stopped), async move {
             answer(match engine.ask_to_run(&mut run).await {
                 Ok(ran) => RanBatch::Finished(Box::new(run.ran(ran, engine.commit.history_policy))),
-                Err(TaskError::OutOfMemory) => RanBatch::OutOfMemory(run),
+                Err(TaskError::HandlersCutOff(by)) => RanBatch::CutOff(run, by),
                 Err(TaskError::Stopped) => RanBatch::Stopped,
                 Err(TaskError::Failed(error)) => RanBatch::Failed(format!("{error:#}")),
             })

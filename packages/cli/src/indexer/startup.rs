@@ -471,6 +471,7 @@ mod tests {
                 caches: vec![],
                 effects: Default::default(),
                 left_running: Vec::new(),
+                has_added_what_older_versions_lack: false,
             })
         }
         async fn take_over_clickhouse(&self, _: Frontier) -> Result<()> {

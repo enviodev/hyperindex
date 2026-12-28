@@ -58,14 +58,19 @@ impl IndexerState {
                 && !(thread.is_idle() && !self.is_registering_contracts(thread_index)));
         let chain_state = &mut self.chains[chain_index];
         let fetch_state = &mut chain_state.fetch;
-        if self.stopped
-            || is_paused
-            || fetch_state.contract_register_backlog.is_empty()
-            || fetch_state.is_registering_contracts()
-        {
+        // The block it stopped at is tried again on its own later.
+        let up_to_block = chain_state
+            .indexing_error
+            .filter(|error| !error.is_running())
+            .map_or(i64::MAX, |error| error.at_block - 1);
+        let has_none_to_run = fetch_state
+            .contract_register_backlog
+            .iter()
+            .all(|&block_number| block_number > up_to_block);
+        if self.stopped || is_paused || has_none_to_run || fetch_state.is_registering_contracts() {
             return;
         }
-        let block_numbers = fetch_state.begin_contract_register_run();
+        let block_numbers = fetch_state.begin_contract_register_run(up_to_block);
         self.tasks
             .push(Task::RunContractRegister(ContractRegisterRun {
                 thread_index,
@@ -99,14 +104,14 @@ impl IndexerState {
         let registered = match result {
             Ok(registered) => registered,
             Err(TaskError::Stopped) => return,
-            Err(TaskError::OutOfMemory) => {
+            Err(TaskError::HandlersCutOff(by)) => {
                 if let Some(&block_number) = run.block_numbers.iter().min() {
                     self.handler_threads[run.thread_index]
                         .lost_work
                         .entry(chain_index)
                         .or_insert(block_number);
                 }
-                self.handler_thread_out_of_memory(lent, run.thread_index);
+                self.cut_off_handler_thread(lent, run.thread_index, by);
                 return;
             }
             Err(TaskError::Failed(error)) => {

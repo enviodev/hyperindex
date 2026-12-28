@@ -168,6 +168,7 @@ pub(crate) struct ChainMeta {
     /// Milliseconds since the epoch.
     pub(crate) ready_at: Option<f64>,
     pub(crate) is_hyper_sync: bool,
+    pub(crate) indexing_error_block: Option<i64>,
 }
 
 /// An address a batch registered.
@@ -972,6 +973,7 @@ mod tests {
                         buffer_block: i64::from(self.next_label),
                         ready_at: None,
                         is_hyper_sync: false,
+                        indexing_error_block: None,
                     }]);
                     self.next_label += 1;
                     self.queue.enqueue(Commit::ChainMeta(Vec::new()));
@@ -1038,6 +1040,7 @@ mod tests {
             buffer_block,
             ready_at: None,
             is_hyper_sync: false,
+            indexing_error_block: None,
         };
         let mut model = Model::new(Sequence::PerChain);
         let mut written = Vec::new();

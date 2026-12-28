@@ -726,7 +726,16 @@ impl Storage {
                 .map(EffectCache::table_name),
         );
 
-        self.create_running_batches_table().await?;
+        // Not otherwise: a new column waits for every write another process is in
+        // the middle of.
+        let read_running = internal::read_running_batches(schema);
+        let params = [chain_ids_param(&[])];
+        if missing_as_none(self.client.query(&read_running, &params))
+            .await?
+            .is_none()
+        {
+            self.add_what_older_versions_lack().await?;
+        }
         let transaction = self.client.begin().await?;
         let outcome = async {
             for delete in &deletes {
@@ -886,8 +895,9 @@ impl Storage {
             self.effect_caches(|cache| cache.serves(chain_ids)),
             self.indexes.reload(),
         )?;
-        if running.is_none() {
-            self.create_running_batches_table().await?;
+        let has_added_what_older_versions_lack = running.is_none();
+        if has_added_what_older_versions_lack {
+            self.add_what_older_versions_lack().await?;
         }
         let mut addresses = Addresses::default();
         for row in &address_rows {
@@ -949,14 +959,22 @@ impl Storage {
                     })
                 })
                 .collect::<Result<_>>()?,
+            has_added_what_older_versions_lack,
         })
     }
 
-    /// For a schema an envio without the table created.
-    async fn create_running_batches_table(&self) -> Result<()> {
+    /// For a schema an envio before indexing errors created, which its data
+    /// needs no resync for.
+    async fn add_what_older_versions_lack(&self) -> Result<()> {
+        let schema = self.schema();
         let created = self
             .client
-            .batch(&self.create_table(&internal::running_batches()))
+            .batch(&format!(
+                "{}\n{}\n{}",
+                self.create_table(&internal::running_batches()),
+                internal::add_indexing_error_block(schema),
+                internal::views(schema)
+            ))
             .await;
         match created {
             // Another process that indexes other chains created it meanwhile,
@@ -2003,6 +2021,8 @@ fn meta_params(meta: &ChainMeta) -> Vec<Param> {
         meta.ready_at
             .map_or(Param::Null, |time| Param::Text(time.to_string())),
         Param::Text(meta.is_hyper_sync.to_string()),
+        meta.indexing_error_block
+            .map_or(Param::Null, |block| Param::Text(block.to_string())),
     ]
 }
 

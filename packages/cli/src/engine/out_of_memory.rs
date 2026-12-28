@@ -2,7 +2,9 @@
 //! (`heap_guard`), so its chains go back to their last finished batch, whose
 //! next rows the buffer still holds, and go on on another thread with fewer
 //! items at a time. A chain whose block doesn't fit even on its own, twice,
-//! stops at that block (`indexing_error`).
+//! stops at that block (`indexing_error`). A thread whose handler threw is cut
+//! off the same way, but the error names the block, so its chain stops there at
+//! once.
 //!
 //! What can't be cut off in time gets the process killed. The next one finds
 //! what ran then (`RunningBatch`), and goes through the same steps from start to
@@ -17,11 +19,12 @@ use serde_json::json;
 
 use super::ProcessingSettings;
 use super::batch::Batch;
-use super::process::{BatchRun, Lifetime, SavedAsRunning};
+use super::indexing_error::Cause;
+use super::process::{BatchRun, CutOffBy, Lifetime, SavedAsRunning};
 use super::state::{ChainState, IndexerState, Phase, Reorg};
-use super::tasks::{Failure, Lent};
+use super::tasks::{Failure, Lent, Task};
 use crate::fetching::chain::Chain;
-use crate::js_number::u64_to_js;
+use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::logger::Level;
 use crate::running_batch::RunningBatch;
 
@@ -33,6 +36,8 @@ const SMALLER_BY: u32 = 16;
 const GROWS_BY: u32 = 8;
 
 pub(super) const CANNOT_MOVE_MESSAGE: &str = "The handlers ran out of memory. Give the indexer more memory, or keep less in entities, effect results and variables of the handler files, and start it again.";
+
+const HANDLER_THREW_MESSAGE: &str = "A handler threw the error above, and the handler files load on no other thread to go on on. Fix the handler and start the indexer again.";
 
 const ROLLBACK_MESSAGE: &str = "The rows a reorg brings back need more memory than there is. Give the indexer more memory, and start it again.";
 /// How often loading a rollback again may run out of memory. It can't be done in
@@ -90,7 +95,8 @@ impl IndexerState {
             if let Some(killed) = &chain_state.killed_around
                 && chain_state.has_ended_the_process()
             {
-                self.stop_at_block(lent, chain_index, killed.from_block);
+                let from_block = killed.from_block;
+                self.stop_at_block(lent, chain_index, from_block, Cause::KilledProcess);
             }
         }
     }
@@ -159,7 +165,7 @@ impl IndexerState {
             .iter()
             .filter(|&&chain_index| {
                 let chain_state = &self.chains[chain_index];
-                chain_state.has_saved_running_batch && chain_state.indexing_error.is_none()
+                chain_state.has_saved_running_batch && !chain_state.has_block_that_does_not_fit()
             })
             .map(|&chain_index| u64_to_js(lent.chains[chain_index].config.chain_id))
             .filter(|&chain_id| running.iter().all(|batch| batch.chain_id != chain_id))
@@ -171,8 +177,14 @@ impl IndexerState {
     }
 
     /// Asked by whichever of its unanswered requests, or the thread itself,
-    /// comes first.
-    pub(super) fn handler_thread_out_of_memory(&mut self, lent: &Lent, thread_index: usize) {
+    /// comes first. A thread whose handler threw goes the same way as one out of
+    /// memory: what the failed run changed in its memory goes with it.
+    pub(super) fn cut_off_handler_thread(
+        &mut self,
+        lent: &Lent,
+        thread_index: usize,
+        by: CutOffBy,
+    ) {
         if self.stopped {
             return;
         }
@@ -181,7 +193,11 @@ impl IndexerState {
             Lifetime::Running | Lifetime::GivingUpChains
         ) {
             if !self.can_go_on_without(lent, thread_index) {
-                self.fail(lent, Failure::new(CANNOT_MOVE_MESSAGE, None));
+                let message = match by {
+                    CutOffBy::OutOfMemory => CANNOT_MOVE_MESSAGE,
+                    CutOffBy::HandlerThatThrew(_) => HANDLER_THREW_MESSAGE,
+                };
+                self.fail(lent, Failure::new(message, None));
                 return;
             }
             let thread = &mut self.handler_threads[thread_index];
@@ -196,16 +212,19 @@ impl IndexerState {
             }
             self.end_storage_wait(thread_index, lent.now_ms);
             let thread = &mut self.handler_threads[thread_index];
-            thread.lifetime = Lifetime::OutOfMemory;
+            thread.lifetime = Lifetime::TakingBackUnfinishedWork;
             thread.stalled_on_fetch.settle(lent.now_ms);
-            self.counters.handlers_out_of_memory_count += 1;
-            self.start_no_more_threads_for_now(lent);
+            thread.cut_off_by = Some(by);
+            if by == CutOffBy::OutOfMemory {
+                self.counters.handlers_out_of_memory_count += 1;
+                self.start_no_more_threads_for_now(lent);
+            }
         }
-        self.take_back_lost_work(lent, thread_index);
+        self.take_back_unfinished_work(lent, thread_index);
     }
 
     /// A batch cut off: nothing of it was staged.
-    pub(super) fn take_back_batch(&mut self, lent: &Lent, run: BatchRun) {
+    pub(super) fn take_back_batch(&mut self, lent: &Lent, run: BatchRun, by: CutOffBy) {
         let thread = &mut self.handler_threads[run.thread_index];
         for chain_items in &run.batch.chains {
             if let (Some(chain_index), Some(first)) = (
@@ -233,7 +252,7 @@ impl IndexerState {
             .copied()
             .zip(run.checkpoint_ids.iter().copied());
         self.commits.ids.take_back(diff_ids.chain(own_ids));
-        self.handler_thread_out_of_memory(lent, run.thread_index);
+        self.cut_off_handler_thread(lent, run.thread_index, by);
     }
 
     /// With a chain down to its last try, what doesn't fit has nothing beside
@@ -243,8 +262,12 @@ impl IndexerState {
             .chain_indexes
             .iter()
             .any(|&chain_index| {
-                self.chains[chain_index].item_limit == Some(1)
-                    && !self.is_stopped_by_indexing_error(chain_index)
+                let chain_state = &self.chains[chain_index];
+                // The last batch before the block it stopped at may still run.
+                let has_batch = chain_state.processing_block_number
+                    != chain_state.committed_progress_block_number;
+                chain_state.item_limit == Some(1)
+                    && (has_batch || !self.is_stopped_by_indexing_error(chain_index))
             })
     }
 
@@ -263,11 +286,11 @@ impl IndexerState {
             })
     }
 
-    /// Once nothing asked of a thread out of memory is left unanswered, its
+    /// Once nothing asked of a thread cut off is left unanswered, its
     /// chains go back to where they can start again.
-    pub(super) fn take_back_lost_work(&mut self, lent: &Lent, thread_index: usize) {
+    pub(super) fn take_back_unfinished_work(&mut self, lent: &Lent, thread_index: usize) {
         if self.stopped
-            || self.handler_threads[thread_index].lifetime != Lifetime::OutOfMemory
+            || self.handler_threads[thread_index].lifetime != Lifetime::TakingBackUnfinishedWork
             || !self.has_given_up_everything(thread_index)
         {
             return;
@@ -275,6 +298,7 @@ impl IndexerState {
         let thread = &mut self.handler_threads[thread_index];
         thread.lifetime = Lifetime::WaitingForReplacement;
         let lost_work = std::mem::take(&mut thread.lost_work);
+        let cut_off_by = thread.cut_off_by;
         for &chain_index in &thread.chain_indexes {
             self.chains[chain_index].take_back_unfinished_batches();
         }
@@ -284,6 +308,24 @@ impl IndexerState {
             // The other threads were held for the step that comes with it.
             self.kick_processing(lent);
         }
+        match cut_off_by {
+            Some(CutOffBy::HandlerThatThrew(thrown_at)) => {
+                self.tasks.push(Task::EndHandlerThread { thread_index });
+                let chain_index = chain_id_from_js(thrown_at.chain_id)
+                    .ok()
+                    .and_then(|chain_id| lent.chain_index(chain_id));
+                if let Some(chain_index) = chain_index {
+                    let block_number = thrown_at.block_number;
+                    self.stop_at_block(lent, chain_index, block_number, Cause::HandlerThrew);
+                }
+            }
+            Some(CutOffBy::OutOfMemory) | None => self.shrink_batches(lent, lost_work),
+        }
+    }
+
+    /// Runs what didn't fit again in smaller parts, up to the block it is on its
+    /// own.
+    fn shrink_batches(&mut self, lent: &Lent, lost_work: BTreeMap<usize, i64>) {
         let from_blocks: BTreeMap<String, i64> = lost_work
             .iter()
             .map(|(&chain_index, &block_number)| {
@@ -312,7 +354,7 @@ impl IndexerState {
             if *item_limit == Some(1) {
                 let lost_before = chain_state.block_lost_on_its_own.replace(block_number);
                 if lost_before == Some(block_number) {
-                    self.stop_at_block(lent, chain_index, block_number);
+                    self.stop_at_block(lent, chain_index, block_number, Cause::OutOfMemory);
                 }
             } else {
                 let size = item_limit.unwrap_or(lent.settings.batch_size);

@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=../../../../envio/evm.schema.json
+name: handler_threads_factory
+description: Two chains with a contract whose events add addresses
+disable_default_cross_chain: true
+contracts:
+  - name: Factory
+    events:
+      - event: Created(address token)
+  - name: Token
+    events:
+      - event: Used()
+chains:
+  - id: 1
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 20
+    contracts:
+      - name: Factory
+        address: "0x00000000000000000000000000000000000000fa"
+      - name: Token
+  - id: 137
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 20
+    contracts:
+      - name: Factory
+        address: "0x00000000000000000000000000000000000000fa"
+      - name: Token

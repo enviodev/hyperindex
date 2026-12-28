@@ -191,6 +191,9 @@ type staged = {
 @tag("kind")
 type answer =
   | Done(unit)
+  // A handler threw, which is logged. This thread runs no more
+  // handlers, and answers no other request for them.
+  | HandlerThrew({chainId: ChainId.t, blockNumber: int})
   | BatchDone({staged: staged, heapUse: float})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})

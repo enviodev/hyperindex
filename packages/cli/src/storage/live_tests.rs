@@ -690,6 +690,7 @@ async fn chain_metadata_from_before_the_ready_stamp_keeps_it() {
         buffer_block: 100,
         ready_at: None,
         is_hyper_sync: false,
+        indexing_error_block: None,
     };
     storage.finalize_backfill(&[1], 1_000.0).await.unwrap();
     storage.set_chain_meta(&[before_ready]).await.unwrap();

@@ -92,19 +92,9 @@ impl Hasura {
         Ok(())
     }
 
-    /// Tracks a schema Postgres has just created, on metadata
-    /// `clear_metadata` emptied. Never fails: what Hasura doesn't take is
-    /// logged, and the requests after it still go.
-    pub(crate) async fn track(&self, schema: &Schema) {
-        let Operations {
-            table_names,
-            reload,
-            track,
-            permissions,
-            relationships,
-        } = operations(schema, &self.pg_schema, &self.settings);
-
-        match self.send(&reload).await {
+    /// Has it read the columns of what it tracks again. Never fails, as `track`.
+    pub(crate) async fn reload(&self) {
+        match self.send(&reload_metadata()).await {
             Ok(answer) => self.trace(
                 answer,
                 "Hasura metadata reloaded",
@@ -118,6 +108,20 @@ impl Hasura {
                 &json!({"err": err}),
             ),
         }
+    }
+
+    /// Tracks a schema Postgres has just created, on metadata
+    /// `clear_metadata` emptied. Never fails: what Hasura doesn't take is
+    /// logged, and the requests after it still go.
+    pub(crate) async fn track(&self, schema: &Schema) {
+        let Operations {
+            table_names,
+            track,
+            permissions,
+            relationships,
+        } = operations(schema, &self.pg_schema, &self.settings);
+
+        self.reload().await;
         match self.send(&track).await {
             Ok(answer) => self.trace(
                 answer,
@@ -201,10 +205,13 @@ fn is_already_done(body: &str) -> bool {
         .is_ok_and(|error| ALREADY_DONE_CODES.contains(&error.code.as_str()))
 }
 
+fn reload_metadata() -> Value {
+    json!({"type": "reload_metadata", "args": {"reload_sources": ["default"]}})
+}
+
 struct Operations {
     /// The tables tracked, as the track request's log names them.
     table_names: Vec<String>,
-    reload: Value,
     track: Value,
     permissions: Vec<Value>,
     relationships: Vec<Value>,
@@ -259,7 +266,6 @@ fn operations(schema: &Schema, pg_schema: &str, settings: &HasuraSettings) -> Op
         table_names: table_names.iter().map(|name| name.to_string()).collect(),
         // Without it Hasura may not have seen the tables just created, and
         // tracking them fails with `metadata-warnings`.
-        reload: json!({"type": "reload_metadata", "args": {"reload_sources": ["default"]}}),
         track: json!({"type": "pg_track_tables", "args": {"allow_warnings": false, "tables": tables}}),
         permissions,
         relationships,

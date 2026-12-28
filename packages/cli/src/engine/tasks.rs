@@ -17,6 +17,7 @@ use super::batch::{Batch, ChainBeforeBatch};
 use super::commits::Commit;
 use super::contract_register::ContractRegisterRun;
 use super::history::HistoryPolicy;
+use super::process::CutOffBy;
 use super::process::{BatchRun, RanBatch};
 use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, RollbackRead};
@@ -268,7 +269,7 @@ impl IndexerState {
             Outcome::HandlerThreadStarted => self.handler_thread_started(lent),
             Outcome::HandlerThreadRefused => self.handler_thread_refused(lent),
             Outcome::HandlerThreadOutOfMemory { thread_index } => {
-                self.handler_thread_out_of_memory(lent, thread_index);
+                self.cut_off_handler_thread(lent, thread_index, CutOffBy::OutOfMemory);
             }
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),
@@ -457,6 +458,7 @@ pub(super) mod tests {
             buffer_block,
             ready_at: None,
             is_hyper_sync: true,
+            indexing_error_block: None,
         }
     }
 

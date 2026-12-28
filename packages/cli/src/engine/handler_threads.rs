@@ -105,10 +105,10 @@ impl HandlerThread {
         self.lifetime == Lifetime::Running
     }
 
-    pub(super) fn has_run_out_of_memory(&self) -> bool {
+    pub(super) fn has_been_cut_off(&self) -> bool {
         matches!(
             self.lifetime,
-            Lifetime::OutOfMemory | Lifetime::WaitingForReplacement
+            Lifetime::TakingBackUnfinishedWork | Lifetime::WaitingForReplacement
         )
     }
 }
@@ -463,7 +463,7 @@ impl IndexerState {
     fn can_be_emptied(&self, lent: &Lent, thread_index: usize) -> bool {
         let thread = &self.handler_threads[thread_index];
         let is_done = match thread.lifetime {
-            Lifetime::Running | Lifetime::OutOfMemory | Lifetime::Ended => false,
+            Lifetime::Running | Lifetime::TakingBackUnfinishedWork | Lifetime::Ended => false,
             Lifetime::GivingUpChains => {
                 thread.is_idle()
                     && thread.pending_rollback.is_none()
@@ -508,7 +508,7 @@ impl IndexerState {
 
     fn empty_thread(&mut self, lent: &Lent, from_thread_index: usize, to_thread_index: usize) {
         let from = &mut self.handler_threads[from_thread_index];
-        let is_out_of_memory = from.lifetime == Lifetime::WaitingForReplacement;
+        let has_ended = from.lifetime == Lifetime::WaitingForReplacement;
         from.lifetime = Lifetime::Ended;
         let chain_indexes = from.chain_indexes.clone();
         let rollback = from.pending_rollback.take();
@@ -518,8 +518,8 @@ impl IndexerState {
         if let Some(rollback) = rollback {
             self.repeat_rollback(to_thread_index, rollback);
         }
-        // One out of memory is stopped already.
-        if !is_out_of_memory {
+        // One cut off has ended already.
+        if !has_ended {
             self.tasks.push(Task::EndHandlerThread {
                 thread_index: from_thread_index,
             });

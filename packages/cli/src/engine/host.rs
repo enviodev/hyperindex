@@ -13,6 +13,7 @@ use napi::bindgen_prelude::BigInt;
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
+use super::process::{CutOffBy, ThrownAt};
 use super::{TaskError, TaskResult};
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
@@ -186,6 +187,13 @@ pub enum HostRequest {
 )]
 pub enum HostAnswer {
     Done,
+    /// A handler threw, which JavaScript has logged. The thread runs no more
+    /// handlers, and answers no other request for them: what the failed run
+    /// changed in memory is not to be read.
+    HandlerThrew {
+        chain_id: i64,
+        block_number: i64,
+    },
     BatchDone {
         staged: StagedBatch,
         /// The part of the thread's heap limit its last full garbage
@@ -224,7 +232,21 @@ pub(crate) struct Host {
     stopped: watch::Sender<bool>,
     /// How many requests wait for an answer.
     waiting_count: watch::Sender<usize>,
-    is_out_of_memory: watch::Sender<bool>,
+    /// Why it runs no more handlers.
+    cut_off_by: watch::Sender<Option<CutOffBy>>,
+}
+
+/// Until it is answered, or nothing waits for its answer any more: the thread
+/// isn't to stay for one that was cut off.
+struct WaitingRequest<'a> {
+    host: &'a Host,
+    id: u32,
+}
+
+impl Drop for WaitingRequest<'_> {
+    fn drop(&mut self) {
+        self.host.take_waiting(self.id);
+    }
 }
 
 impl Host {
@@ -240,7 +262,7 @@ impl Host {
             pending: Mutex::default(),
             stopped: watch::channel(false).0,
             waiting_count: watch::channel(0).0,
-            is_out_of_memory: watch::channel(false).0,
+            cut_off_by: watch::channel(None).0,
         }
     }
 
@@ -268,7 +290,7 @@ impl Host {
         request: impl FnOnce(u32) -> HostRequest,
     ) -> Result<HostAnswer, Stopped> {
         let (sender, receiver) = oneshot::channel();
-        let request = {
+        let (waiting, request) = {
             let mut pending = self.pending.lock();
             if pending.stopped {
                 return Err(Stopped);
@@ -277,37 +299,57 @@ impl Host {
             pending.next_request = pending.next_request.wrapping_add(1);
             pending.waiting.insert(id, sender);
             self.waiting_count.send_replace(pending.waiting.len());
-            request(id)
+            (WaitingRequest { host: self, id }, request(id))
         };
         self.tell(request);
-        receiver.await.map_err(|_| Stopped)
+        let answer = receiver.await.map_err(|_| Stopped);
+        drop(waiting);
+        answer
     }
 
     /// Asks for what only runs with the thread's handlers and the entities it
-    /// keeps. A thread that ran out of memory runs none from then on.
+    /// keeps. A thread that ran out of memory, or whose handler threw, runs none
+    /// from then on.
     pub(crate) async fn ask_handlers(
         &self,
         request: impl FnOnce(u32) -> HostRequest,
     ) -> TaskResult<HostAnswer> {
-        let mut is_out_of_memory = self.is_out_of_memory.subscribe();
+        let mut cut_off_by = self.cut_off_by.subscribe();
         tokio::select! {
             biased;
-            _ = is_out_of_memory.wait_for(|is_out| *is_out) => Err(TaskError::OutOfMemory),
+            Ok(by) = async { cut_off_by.wait_for(Option::is_some).await.map(|by| *by) } => {
+                Err(by.map_or(TaskError::Stopped, TaskError::HandlersCutOff))
+            }
             answer = self.ask(request) => answer.map_err(TaskError::from),
         }
     }
 
     /// An answer to a request nothing waits for any more is dropped.
     pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
-        let sender = {
-            let mut pending = self.pending.lock();
-            let sender = pending.waiting.remove(&request);
-            self.waiting_count.send_replace(pending.waiting.len());
-            sender
-        };
-        if let Some(sender) = sender {
+        // Before the answer, so whatever waits for the handlers ends for the one
+        // reason.
+        if let HostAnswer::HandlerThrew {
+            chain_id,
+            block_number,
+        } = answer
+        {
+            let thrown_at = ThrownAt {
+                chain_id,
+                block_number,
+            };
+            self.cut_off_by
+                .send_replace(Some(CutOffBy::HandlerThatThrew(thrown_at)));
+        }
+        if let Some(sender) = self.take_waiting(request) {
             let _ = sender.send(answer);
         }
+    }
+
+    fn take_waiting(&self, request: u32) -> Option<oneshot::Sender<HostAnswer>> {
+        let mut pending = self.pending.lock();
+        let sender = pending.waiting.remove(&request);
+        self.waiting_count.send_replace(pending.waiting.len());
+        sender
     }
 
     /// Ends its thread before the run ends, once it has answered everything
@@ -344,11 +386,11 @@ impl Host {
 
     /// Its handlers answer nothing from here on.
     pub(crate) fn run_out_of_memory(&self) {
-        self.is_out_of_memory.send_replace(true);
+        self.cut_off_by.send_replace(Some(CutOffBy::OutOfMemory));
     }
 
     pub(crate) fn is_out_of_memory(&self) -> bool {
-        *self.is_out_of_memory.borrow()
+        *self.cut_off_by.borrow() == Some(CutOffBy::OutOfMemory)
     }
 
     /// Whether it is asked nothing more.

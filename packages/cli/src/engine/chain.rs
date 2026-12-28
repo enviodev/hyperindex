@@ -238,10 +238,19 @@ impl ChainState {
         self.fetch.block_lag = chain.config.block_lag;
     }
 
+    /// A chain that stopped at a block goes up to the one before.
+    pub(crate) fn last_block_to_build(&self) -> i64 {
+        let buffered = self.fetch.buffer_block_number();
+        match self.indexing_error {
+            Some(error) if !error.is_running() => buffered.min(error.at_block - 1),
+            _ => buffered,
+        }
+    }
+
     /// The chain as a batch begins: the frontier as it stood, while responses
     /// keep advancing the fetch state.
     pub(crate) fn before_batch(&self, chain: &Chain) -> ChainBeforeBatch {
-        let buffer_block_number = self.fetch.buffer_block_number();
+        let buffer_block_number = self.last_block_to_build();
         let known_height = self.fetch.known_height;
         let hashed = chain.chain_buffer.get_block_hashes(
             0.max(known_height - chain.config.max_reorg_depth),

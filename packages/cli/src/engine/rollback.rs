@@ -220,7 +220,7 @@ impl IndexerState {
             if self.commits.ids.has_unwritten(chain_id)
                 || self.run_step.is_some()
                 || !thread.is_idle()
-                || thread.has_run_out_of_memory()
+                || thread.has_been_cut_off()
                 || thread.is_repeating_rollback
                 || self.commits.writer.is_pruning()
             {
@@ -389,7 +389,7 @@ impl IndexerState {
         self.handler_threads[thread_index].keep_rollback(*rollback);
         self.plan_fetch(lent);
         self.kick_processing(lent);
-        self.take_back_lost_work(lent, thread_index);
+        self.take_back_unfinished_work(lent, thread_index);
         // A contractRegister run that ended during the rollback was dropped;
         // the backlog the rollback kept still runs.
         for chain_index in self.chains_rolled_back_with(chain_index) {
@@ -420,7 +420,7 @@ impl IndexerState {
         {
             rollback.repeats_out_of_memory = 0;
         }
-        self.take_back_lost_work(lent, thread_index);
+        self.take_back_unfinished_work(lent, thread_index);
         self.advance_rollbacks(lent);
         self.start_contract_registers(thread_index);
         self.kick_handler_thread(lent, thread_index);

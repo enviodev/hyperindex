@@ -145,7 +145,7 @@ impl HandlerThreads {
             hosts: threads.into_iter().map(|(_, host)| host).collect(),
             registrations,
             max_handler_threads: self.max_threads(),
-            can_move_chains: self.can_start && !self.sends_deliveries,
+            can_move_chains: self.can_replace(),
             memory_limit_bytes: self.memory_limit_bytes,
             can_heaps_grow: self.max_heap_bytes.is_none(),
             why_one_thread: if self.sends_deliveries && self.most > 1 {
@@ -154,6 +154,10 @@ impl HandlerThreads {
                 self.why_one_thread
             },
         })
+    }
+
+    fn can_replace(&self) -> bool {
+        self.can_start && !self.sends_deliveries
     }
 
     fn max_threads(&self) -> usize {
@@ -286,6 +290,13 @@ impl Indexer {
     pub fn has_run_out_of_memory(&self, thread_index: u32) -> bool {
         self.engine_if_started()
             .is_some_and(|engine| engine.host(thread_index as usize).is_out_of_memory())
+    }
+
+    /// Whether the run goes on on another thread when a handler throws on this
+    /// one. Otherwise it stops.
+    #[napi]
+    pub fn can_replace_handler_thread(&self) -> bool {
+        self.handler_threads.lock().can_replace()
     }
 
     /// Another thread can't run handlers.

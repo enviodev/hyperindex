@@ -53,17 +53,32 @@ pub(crate) struct HandlerThread {
     pub(crate) is_busy: bool,
     pub(crate) busy_or_idle_since_ms: f64,
     pub(crate) started_ms: f64,
-    /// It loads what `pending_rollback` restores, as the thread that had it ran
-    /// out of memory.
+    /// It loads what `pending_rollback` restores, as the thread that had it was
+    /// cut off.
     pub(crate) is_repeating_rollback: bool,
-    /// The first block of what was cut off as it ran out of memory, by chain
-    /// index.
+    /// Why what it ran was cut off.
+    pub(crate) cut_off_by: Option<CutOffBy>,
+    /// The first block of what was cut off, by chain index.
     pub(crate) lost_work: BTreeMap<usize, i64>,
     /// Its last batch is saved as running before it is handed over, which one
     /// that isn't would overtake.
     pub(crate) saves_batch_first: bool,
     /// Whether it goes on.
     pub(crate) lifetime: Lifetime,
+}
+
+/// What a handler that threw ran on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ThrownAt {
+    pub(crate) chain_id: i64,
+    pub(crate) block_number: i64,
+}
+
+/// The first reason counts: what else the thread was asked ends with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum CutOffBy {
+    OutOfMemory,
+    HandlerThatThrew(ThrownAt),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,7 +88,7 @@ pub(crate) enum Lifetime {
     GivingUpChains,
     /// What it ran was cut off, and its chains go back to their last finished
     /// batch once nothing asked of it is left unanswered.
-    OutOfMemory,
+    TakingBackUnfinishedWork,
     /// Its chains are back there, and go on on another thread.
     WaitingForReplacement,
     /// It runs no handlers anymore.
@@ -106,6 +121,7 @@ impl HandlerThread {
             busy_or_idle_since_ms: now_ms,
             started_ms: now_ms,
             is_repeating_rollback: false,
+            cut_off_by: None,
             lost_work: BTreeMap::new(),
             saves_batch_first: false,
             lifetime: Lifetime::Running,
@@ -118,7 +134,9 @@ impl HandlerThread {
         match self.lifetime {
             Lifetime::Running => true,
             Lifetime::GivingUpChains => self.pending_rollback.is_some(),
-            Lifetime::OutOfMemory | Lifetime::WaitingForReplacement | Lifetime::Ended => false,
+            Lifetime::TakingBackUnfinishedWork
+            | Lifetime::WaitingForReplacement
+            | Lifetime::Ended => false,
         }
     }
 
@@ -254,8 +272,9 @@ pub(crate) struct HandlersRan {
 
 pub(crate) enum RanBatch {
     Finished(Box<BatchRan>),
-    /// Its thread ran out of memory: what it was given is taken back.
-    OutOfMemory(Box<BatchRun>),
+    /// Its thread ran out of memory or a handler threw: what it was given is
+    /// taken back.
+    CutOff(Box<BatchRun>, CutOffBy),
     /// The run stopped meanwhile.
     Stopped,
     Failed(String),
@@ -384,7 +403,7 @@ impl IndexerState {
             .chain_buffer
             .count_items_in_block_range(
                 chain_state.processing_block_number + 1,
-                chain_state.fetch.buffer_block_number(),
+                chain_state.last_block_to_build(),
             )
     }
 
@@ -518,8 +537,8 @@ impl IndexerState {
                 return;
             }
         };
-        if self.handler_threads[thread_index].lifetime == Lifetime::OutOfMemory {
-            self.take_back_lost_work(lent, thread_index);
+        if self.handler_threads[thread_index].lifetime == Lifetime::TakingBackUnfinishedWork {
+            self.take_back_unfinished_work(lent, thread_index);
             return;
         }
         for chain_items in &batch.chains {
@@ -636,8 +655,8 @@ impl IndexerState {
             heap_use,
         } = match ran {
             RanBatch::Finished(ran) => *ran,
-            RanBatch::OutOfMemory(run) => {
-                self.take_back_batch(lent, *run);
+            RanBatch::CutOff(run, by) => {
+                self.take_back_batch(lent, *run, by);
                 return;
             }
             RanBatch::Failed(cause) => {
@@ -670,7 +689,7 @@ impl IndexerState {
         // it has nothing to finalize or exit after.
         self.apply_batch_progress(lent, &batch);
         self.grow_item_limits(lent, &batch);
-        self.take_back_lost_work(lent, thread_index);
+        self.take_back_unfinished_work(lent, thread_index);
         self.batch_ended(lent, thread_index, true);
     }
 

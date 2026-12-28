@@ -14,6 +14,7 @@ use crate::storage::types::{
 
 pub(crate) const CONTRACTS: &str = "envio_contracts";
 pub(crate) const ADDRESSES: &str = "envio_addresses";
+const INDEXING_ERROR_BLOCK: &str = "indexing_error_block";
 const RUNNING_BATCHES: &str = "envio_running_batches";
 pub(crate) const META_VIEW: &str = "_meta";
 pub(crate) const CHAIN_METADATA_VIEW: &str = "chain_metadata";
@@ -87,6 +88,9 @@ pub(crate) fn tables(sequence: Sequence) -> Vec<TableSpec> {
                 // current state through every id ever handed out, so a resume
                 // has to continue the sequence where no row backs it.
                 column("checkpoint_id", FieldType::UInt64),
+                // The block the chain stopped at, as its handlers fail on it.
+                // Last, as `add_indexing_error_block` adds it.
+                nullable(INDEXING_ERROR_BLOCK, FieldType::Int32),
             ],
         ),
         // A singleton, which the fixed default and the key on it make sure of.
@@ -452,9 +456,18 @@ pub(crate) fn insert_chains(pg_schema: &str, chains: &[ChainConfig]) -> Option<S
     ))
 }
 
+pub(crate) fn add_indexing_error_block(pg_schema: &str) -> String {
+    format!(
+        "ALTER TABLE \"{pg_schema}\".\"{CHAINS}\" ADD COLUMN IF NOT EXISTS \"{INDEXING_ERROR_BLOCK}\" \
+         INTEGER;"
+    )
+}
+
+/// Replaced on a schema of an older version, which only takes new columns after
+/// those it has.
 pub(crate) fn views(pg_schema: &str) -> String {
     format!(
-        "CREATE VIEW \"{pg_schema}\".\"{META_VIEW}\" AS \n\
+        "CREATE OR REPLACE VIEW \"{pg_schema}\".\"{META_VIEW}\" AS \n\
          SELECT \n  \
          \"id\" AS \"chainId\",\n  \
          \"ecosystem\" AS \"ecosystem\",\n  \
@@ -467,10 +480,12 @@ pub(crate) fn views(pg_schema: &str) -> String {
          \"events_processed\"::float4 AS \"eventsProcessed\",\n  \
          \"source_block\" AS \"sourceBlock\",\n  \
          \"ready_at\" AS \"readyAt\",\n  \
-         (\"ready_at\" IS NOT NULL) AS \"isReady\"\n\
+         (\"ready_at\" IS NOT NULL) AS \"isReady\",\n  \
+         (\"{INDEXING_ERROR_BLOCK}\" IS NOT NULL) AS \"hasIndexingError\",\n  \
+         \"{INDEXING_ERROR_BLOCK}\" AS \"indexingErrorBlock\"\n\
          FROM \"{pg_schema}\".\"{CHAINS}\"\n\
          ORDER BY \"id\";\n\
-         CREATE VIEW \"{pg_schema}\".\"{CHAIN_METADATA_VIEW}\" AS \n\
+         CREATE OR REPLACE VIEW \"{pg_schema}\".\"{CHAIN_METADATA_VIEW}\" AS \n\
          SELECT \n  \
          \"source_block\" AS \"block_height\",\n  \
          \"id\" AS \"chain_id\",\n  \
@@ -585,7 +600,7 @@ pub(crate) fn set_meta(pg_schema: &str) -> String {
         "UPDATE \"{pg_schema}\".\"{CHAINS}\"\nSET \"buffer_block\" = $2,\n    \
          \"first_event_block\" = $3,\n    \
          \"ready_at\" = COALESCE(to_timestamp($4::float8 / 1000), \"ready_at\"),\n    \
-         \"_is_hyper_sync\" = $5\nWHERE \"id\" = $1;"
+         \"_is_hyper_sync\" = $5,\n    \"{INDEXING_ERROR_BLOCK}\" = $6\nWHERE \"id\" = $1;"
     )
 }
 
@@ -795,7 +810,7 @@ mod tests {
                  INTEGER, \"ready_at\" TIMESTAMP WITH TIME ZONE NULL, \"events_processed\" BIGINT \
                  NOT NULL, \"_is_hyper_sync\" BOOLEAN NOT NULL, \"progress_block\" INTEGER NOT \
                  NULL, \"progress_block_time\" TIMESTAMP WITH TIME ZONE NULL, \"checkpoint_id\" \
-                 BIGINT NOT NULL, PRIMARY KEY(\"id\"));"
+                 BIGINT NOT NULL, \"indexing_error_block\" INTEGER, PRIMARY KEY(\"id\"));"
                     .to_string(),
                 "CREATE TABLE IF NOT EXISTS \"test_schema\".\"envio_addresses\"(\"chain_id\" \
                  INTEGER NOT NULL, \"address\" BYTEA NOT NULL, \"contract_id\" SMALLINT NOT NULL, \

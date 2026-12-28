@@ -124,6 +124,7 @@ impl IndexerState {
                 buffer_block: state.fetch.buffer_block_number(),
                 ready_at: state.ready_at,
                 is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
+                indexing_error_block: state.indexing_error.map(|error| error.at_block),
             })
             .collect()
     }

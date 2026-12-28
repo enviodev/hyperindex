@@ -18,11 +18,13 @@ let invokeContractRegister = (runtime: HandlerRuntime.t, item: Internal.item) =>
   })
 }
 
+exception Threw({error: ErrorHandling.t, item: Internal.item})
+
 // Runs every item's contractRegister concurrently, collecting what they add.
 let runOrThrow = async (items: array<Internal.item>, ~runtime, ~chainLogger) => {
   let registrations: array<AddressStore.registration> = []
   let ecosystem = runtime->HandlerRuntime.ecosystem
-  let _ = await items
+  let failures = await items
   ->Array.map(async item => {
     let run: RunScope.contractRegisterRun = {
       item,
@@ -35,13 +37,24 @@ let runOrThrow = async (items: array<Internal.item>, ~runtime, ~chainLogger) => 
     switch await RunScope.enter(scope, invokeContractRegister, runtime, item) {
     | exception exn =>
       scope->RunScope.resolve
-      exn->ErrorHandling.mkLogAndRaise(
-        ~msg="Event contractRegister failed, please fix the error to keep the indexer running smoothly",
-        ~logger=run->RunScope.contractRegisterLogger,
+      Some(
+        Threw({
+          error: exn->ErrorHandling.make(
+            ~msg="Event contractRegister failed, please fix the error to keep the indexer running smoothly",
+            ~logger=run->RunScope.contractRegisterLogger,
+          ),
+          item,
+        }),
       )
-    | () => scope->RunScope.resolve
+    | () =>
+      scope->RunScope.resolve
+      None
     }
   })
   ->Promise.all
-  registrations
+  // The first in block order.
+  switch failures->Array.findMap(failure => failure) {
+  | Some(failure) => throw(failure)
+  | None => registrations
+  }
 }

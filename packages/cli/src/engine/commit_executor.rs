@@ -593,6 +593,7 @@ fn chain_meta_to_storage(meta: &commits::ChainMeta) -> Result<types::ChainMeta> 
         buffer_block: stored_block(meta.buffer_block)?,
         ready_at: meta.ready_at,
         is_hyper_sync: meta.is_hyper_sync,
+        indexing_error_block: meta.indexing_error_block.map(stored_block).transpose()?,
     })
 }
 

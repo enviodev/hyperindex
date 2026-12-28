@@ -1,4 +1,9 @@
 exception ProcessingError({message: string, exn: exn, logger: Logger.t})
+exception HandlerError({message: string, exn: exn, logger: Logger.t, item: Internal.item})
+
+type failure =
+  | HandlerThrew({error: ErrorHandling.t, item: Internal.item})
+  | Unrecoverable(ErrorHandling.t)
 // A batch its handlers ran whose rows could not be staged for the write.
 
 // An event registered only for its contract register has no handler to run.
@@ -59,10 +64,11 @@ let runHandlerOrThrow = async (item: Internal.item, ~runtime: HandlerRuntime.t) 
     | exception exn =>
       scope->RunScope.resolve
       throw(
-        ProcessingError({
+        HandlerError({
           message: item->handlerErrorMessage,
           exn,
           logger: runtime.params.hostState->HostState.loggerForItem(item),
+          item,
         }),
       )
     | () =>
@@ -302,23 +308,31 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     Ok()
   } catch {
   | Persistence.StorageError({message, reason}) =>
-    reason->ErrorHandling.make(~msg=message, ~logger)->Error
-  | ProcessingError({message, exn, logger}) => exn->ErrorHandling.make(~msg=message, ~logger)->Error
-  | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
+    Error(Unrecoverable(reason->ErrorHandling.make(~msg=message, ~logger)))
+  | HandlerError({message, exn, logger, item}) =>
+    Error(HandlerThrew({error: exn->ErrorHandling.make(~msg=message, ~logger), item}))
+  | ProcessingError({message, exn, logger}) =>
+    Error(Unrecoverable(exn->ErrorHandling.make(~msg=message, ~logger)))
+  | exn => Error(Unrecoverable(exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)))
   }
   switch processed {
   | Error(_) as error => error
+  // A contractRegister beside it threw: another thread runs the batch again.
+  | Ok() if hostState->HostState.hasHandlerThrown => Ok(None)
   | Ok() =>
     switch hostState->InMemoryStore.stageBatch(~batch) {
-    | staged => Ok(staged)
+    | staged => Ok(Some(staged))
     | exception (Persistence.StorageError(_) as exn) =>
-      exn
-      ->ErrorHandling.make(
-        ~logger=hostState->HostState.logger,
-        ~msg="Failed writing batch to the database",
+      Error(
+        Unrecoverable(
+          exn->ErrorHandling.make(
+            ~logger=hostState->HostState.logger,
+            ~msg="Failed writing batch to the database",
+          ),
+        ),
       )
-      ->Error
-    | exception exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
+    | exception exn =>
+      Error(Unrecoverable(exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)))
     }
   }
 }

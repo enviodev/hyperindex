@@ -223,6 +223,7 @@ impl Indexing {
                 }
                 Ok(
                     HostAnswer::Done
+                    | HostAnswer::HandlerThrew { .. }
                     | HostAnswer::BatchDone { .. }
                     | HostAnswer::Registrations { .. },
                 ) => None,

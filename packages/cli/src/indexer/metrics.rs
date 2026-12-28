@@ -708,7 +708,7 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
     );
     b.series(
         "envio_indexing_error",
-        "Whether the chain stopped at a block its handlers can't get through, such as one that needs more memory than there is. The log names the block and what to do. Alert on it: the process stays up, and the other chains go on.",
+        "Whether the chain stopped at a block its handlers fail on: one throws, or needs more memory than there is. The block is tried again until it passes. The log names the block and what to do. Alert on it: the process stays up, and the other chains go on.",
         "gauge",
         &chains,
         |m| if m.indexing_error_at_block.is_some() { 1. } else { 0. },

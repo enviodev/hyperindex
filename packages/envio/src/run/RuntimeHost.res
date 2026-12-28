@@ -33,10 +33,12 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
   state->HostState.setRunningHandlers(false)
   switch result {
-  | Error(errHandler) =>
-    state->HostState.errorExit(errHandler)
+  | Error(HandlerThrew({error, item})) => state->HostState.handlerThrew(error, ~item)
+  | Error(Unrecoverable(error)) =>
+    state->HostState.errorExit(error)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged, heapUse: NodeRuntime.heapUse()}))
+  | Ok(None) => None
+  | Ok(Some(staged)) => Some(Runtime.BatchDone({staged, heapUse: NodeRuntime.heapUse()}))
   }
 }
 
@@ -54,9 +56,8 @@ let runContractRegister = async (
     ~chainLogger=chain.logger,
   ) {
   | registrations => Some(Runtime.Registrations({registrations: registrations}))
-  | exception exn =>
-    state->HostState.errorExit(exn->ErrorHandling.make(~logger=chain.logger))
-    None
+  | exception ContractRegistration.Threw({error, item}) =>
+    state->HostState.handlerThrew(error, ~item)
   }
 }
 
@@ -193,7 +194,9 @@ let start = (state: HostState.t) => {
       answerWith(request, () =>
         inBatchOrder(
           async () =>
-            state->HostState.isStopped ? None : await runBatch(state, ~handlerRuntime, ~batch),
+            state->HostState.isStopped || state->HostState.hasHandlerThrown
+              ? None
+              : await runBatch(state, ~handlerRuntime, ~batch),
         )
       )
     | RunContractRegister({request, chainId, items}) =>

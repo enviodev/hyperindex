@@ -145,6 +145,11 @@ type t = {
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
+  // A handler threw, and left the in-memory store as no batch should: another
+  // thread goes on instead.
+  mutable hasHandlerThrown: bool,
+  // It has nothing but the handlers of its chains, so another can take over.
+  isWorkerThread: bool,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -169,6 +174,7 @@ let make = (
   ~committedFrontier=Frontier.empty(),
   ~resumedEffects: StorageClient.resumedEffects={effects: [], pending: [], rollbackBoundaries: []},
   ~onError: ErrorHandling.t => unit,
+  ~isWorkerThread=false,
   ~onExit,
   ~clock=Clock.real,
   ~isMainThread=true,
@@ -229,6 +235,8 @@ let make = (
     onStaged,
     onCommitted,
     isRunningHandlers: false,
+    hasHandlerThrown: false,
+    isWorkerThread,
     preloadSeconds: 0.,
     processingSeconds: 0.,
     handlerStatBySeries: Dict.make(),
@@ -245,6 +253,7 @@ let makeFromDbState = (
   ~registrations: HandlerRegister.registrations,
   ~sourceTiming=?,
   ~onError,
+  ~isWorkerThread=?,
   ~onExit,
   // Whether this thread starts the run, rather than hands itself to the run
   // the main thread starts.
@@ -310,6 +319,7 @@ let makeFromDbState = (
     ~committedFrontier=indexer->Indexer.committedFrontier,
     ~resumedEffects=indexer->Indexer.resumedEffects,
     ~onError,
+    ~isWorkerThread?,
     ~onExit,
     ~isMainThread?,
     ~clock,
@@ -335,6 +345,28 @@ let errorExit = (state: t, errHandler) =>
     state.runtime->Runtime.stop
     state.onError(errHandler)
   }
+
+// None stops the indexer, where no other thread can go on after the error.
+let handlerThrew = (state: t, errHandler, ~item: Internal.item): option<Runtime.answer> =>
+  // What a handler waited for fails as the indexer stops. And what else ran as
+  // the first one threw runs again with it.
+  if state.isStopped || state.hasHandlerThrown {
+    None
+  } else if state.isWorkerThread && state.runtime->Indexer.canReplaceHandlerThread {
+    state.hasHandlerThrown = true
+    errHandler->ErrorHandling.log
+    Some(
+      HandlerThrew({
+        chainId: item->Internal.getItemChainId,
+        blockNumber: item->Internal.getItemBlockNumber,
+      }),
+    )
+  } else {
+    state->errorExit(errHandler)
+    None
+  }
+
+let hasHandlerThrown = (state: t) => state.hasHandlerThrown
 
 let unexpectedErrorMsg = "Indexer has failed with an unexpected error"
 

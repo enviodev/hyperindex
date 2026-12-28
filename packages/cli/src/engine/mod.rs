@@ -145,8 +145,9 @@ pub(crate) struct Engine {
 /// has, whatever it was waiting on.
 pub(crate) enum TaskError {
     Stopped,
-    /// The thread it asked ran out of memory.
-    OutOfMemory,
+    /// The thread it asked runs no more handlers, as it ran out of memory or
+    /// one of them threw.
+    HandlersCutOff(process::CutOffBy),
     Failed(anyhow::Error),
 }
 
@@ -154,7 +155,7 @@ impl TaskError {
     /// What its outcome reports: nothing once the run stopped.
     fn into_cause(self) -> Option<String> {
         match self {
-            TaskError::Stopped | TaskError::OutOfMemory => None,
+            TaskError::Stopped | TaskError::HandlersCutOff(_) => None,
             TaskError::Failed(error) => Some(format!("{error:#}")),
         }
     }
@@ -296,7 +297,7 @@ impl Engine {
         }
         let (mut with_indexing_error, mut ended) = (Vec::new(), Vec::new());
         for (chain, chain_state) in self.chains.iter().zip(&self.state().chains) {
-            let chain_ids = if chain_state.indexing_error.is_some() {
+            let chain_ids = if chain_state.has_block_that_does_not_fit() {
                 &mut with_indexing_error
             } else {
                 &mut ended

@@ -793,6 +793,7 @@ impl Indexer {
                     caches,
                     effects,
                     left_running,
+                    has_added_what_older_versions_lack: _,
                 } = *resumed;
                 IndexerChains::indexing(
                     ConfigChains {

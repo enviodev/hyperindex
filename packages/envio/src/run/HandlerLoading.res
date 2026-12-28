@@ -52,6 +52,7 @@ let start = (loaded, ~logger, ~indexer, ~onError, ~onExit) => {
     ~registeredEffects=loaded.registeredEffects,
     ~isMainThread=false,
     ~onError,
+    ~isWorkerThread=true,
     ~onExit,
   )->RuntimeHost.start
 }

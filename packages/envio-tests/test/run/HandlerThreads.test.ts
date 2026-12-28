@@ -18,12 +18,35 @@ const HEAD = 10_000;
 const hex = (value: number, bytes?: number) =>
   "0x" + (bytes ? value.toString(16).padStart(bytes * 2, "0") : value.toString(16));
 
+const FACTORY = "0x00000000000000000000000000000000000000fa";
+type LogsFilter = {
+  address: string | string[];
+  topics: (string | string[])[];
+  fromBlock: string;
+  toBlock: string;
+};
+
 const answer = (head: number, method: string, params: unknown[]) => {
   switch (method) {
     case "eth_blockNumber":
       return hex(head);
-    case "eth_getLogs":
-      return [];
+    // One of the factory in every block.
+    case "eth_getLogs": {
+      const [{ address, topics, fromBlock, toBlock }] = params as [LogsFilter];
+      if (![address].flat().some((asked) => asked.toLowerCase() === FACTORY)) return [];
+      const [from, to] = [Number(fromBlock), Math.min(Number(toBlock), head)];
+      return Array.from({ length: Math.max(0, to - from + 1) }, (_, index) => ({
+        address: FACTORY,
+        topics: [[topics[0]].flat()[0]],
+        data: hex(from + index, 32),
+        blockNumber: hex(from + index),
+        blockHash: hex(from + index + 1, 32),
+        transactionHash: hex(from + index, 32),
+        transactionIndex: "0x0",
+        logIndex: "0x0",
+        removed: false,
+      }));
+    }
     case "eth_getBlockByNumber": {
       const block = params[0] === "latest" ? head : Number(params[0]);
       return {
@@ -143,6 +166,16 @@ const chainsWithIndexingError = (metrics: string | undefined) =>
     (match) => match[1],
   );
 
+const readIndexingErrors = (
+  sql: ReturnType<typeof TestPgSchema.client>,
+  pgSchema: string,
+): Promise<{ chain: string; hasIndexingError: boolean; indexingErrorBlock: number | null }[]> =>
+  Sql.queryForTests(
+    sql,
+    `SELECT "chainId"::text AS chain, "hasIndexingError", "indexingErrorBlock"
+     FROM "${pgSchema}"."_meta" ORDER BY "chainId";`,
+  );
+
 const wasKilled = ({ output }: Run) => output.endsWith("Ended by SIGKILL");
 const MOST_STARTS = 10;
 
@@ -188,7 +221,8 @@ const runUntilNotKilledAndRead = async (
       `SELECT to_jsonb(block)->>'chainId' AS chain, COUNT(*)::text AS blocks, "process", "thread"
        FROM "${pgSchema}"."HandledBlock" AS block GROUP BY 1, 3, 4 ORDER BY 1;`,
     );
-    return { runs, rows, counts };
+    const meta = await readIndexingErrors(sql, pgSchema);
+    return { runs, rows, counts, meta };
   } finally {
     await TestPgSchema.drop(sql, pgSchema);
     server.close();
@@ -343,13 +377,13 @@ describe("The main thread", () => {
 });
 
 describe("A handler on a worker thread", () => {
-  it("stops the indexer when it throws, saying where", async () => {
+  it("stops the indexer on a rejection nothing handles", async () => {
     const { exitCode, output } = await runAndRead({
       ENVIO_DEV_HANDLER_THREADS: "2",
-      TEST_WORKER_FAILURE: "handler",
+      TEST_WORKER_FAILURE: "unhandled rejection",
     });
     assert.equal(exitCode, 1, output);
-    assert.match(output, /block 5 is bad/);
+    assert.match(output, /nobody awaits this/);
   });
 
   it.each([1, 3])("ends the process with the code %i it exits with, and says so", async (code) => {
@@ -535,7 +569,7 @@ describe("A block that has the process killed, of the only chain", () => {
 describe("Exit listeners of handler files", () => {
   it.each([
     ["finishes", {}, 0],
-    ["fails", { TEST_WORKER_FAILURE: "handler" }, 1],
+    ["fails", { TEST_WORKER_FAILURE: "unhandled rejection" }, 1],
     ["ends with a handler's process.exit", { TEST_WORKER_FAILURE: "one exits" }, 3],
   ])("run on every thread when the run %s", async (_, env, expected) => {
     const directory = mkdtempSync(path.join(tmpdir(), "envio-exit-"));
@@ -670,8 +704,88 @@ describe("Handlers of chains that have all caught up", () => {
   });
 });
 
+describe("A handler that throws", () => {
+  it("stops only its chain, right before the block, and says so everywhere", async () => {
+    const exitDirectory = mkdtempSync(path.join(tmpdir(), "envio-throws-"));
+    const { counts, output, metrics, meta, rows } = await runAndRead(
+      {
+        TEST_GREEDY_BLOCK: "137:15",
+        TEST_GREEDY_HOW: "throws",
+        TEST_EXIT_DIRECTORY: exitDirectory,
+        ENVIO_DEV_HANDLER_THREADS: "2",
+      },
+      ["--config", "config.busy.yaml"],
+      othersWait,
+    );
+    rmSync(exitDirectory, { recursive: true });
+    const whileOthersRan = output.slice(0, output.search(othersWait));
+    assert.deepEqual(
+      {
+        withError: chainsWithIndexingError(metrics),
+        meta,
+        counts,
+        rows: rows
+          .filter(({ chain }) => chain === "137")
+          .reduce((count, { blocks }) => count + Number(blocks), 0),
+        itsThreadEnded: whileOthersRan.includes("closed connection 1"),
+        outOfMemory: /ran out of memory/.test(output),
+        says: /block 15 is bad/.test(output) &&
+          /Indexing error at block 15: a handler threw the error above/.test(output),
+      },
+      {
+        withError: ["137"],
+        meta: [
+          { chain: "1", hasIndexingError: false, indexingErrorBlock: null },
+          { chain: "10", hasIndexingError: false, indexingErrorBlock: null },
+          { chain: "137", hasIndexingError: true, indexingErrorBlock: 15 },
+        ],
+        counts: [
+          { chain: "1", blocks: 20 },
+          { chain: "10", blocks: 5000 },
+          { chain: "137", blocks: 14 },
+        ],
+        rows: 14,
+        itsThreadEnded: true,
+        outOfMemory: false,
+        says: true,
+      },
+      output,
+    );
+  });
+});
+
+describe("A contractRegister that throws", () => {
+  it("stops only its chain, once the blocks before are indexed", async () => {
+    const { counts, output, metrics } = await runAndRead(
+      { TEST_FACTORY: "yes", ENVIO_DEV_HANDLER_THREADS: "2" },
+      ["--config", "config.factory.yaml"],
+      othersWait,
+    );
+    assert.deepEqual(
+      {
+        withError: chainsWithIndexingError(metrics),
+        counts,
+        says: /the token of block 15 is bad/.test(output) &&
+          /Indexing error at block 15: a handler threw the error above/.test(output),
+      },
+      {
+        withError: ["137"],
+        counts: [
+          { chain: "1", blocks: 20 },
+          { chain: "137", blocks: 14 },
+        ],
+        says: true,
+      },
+      output,
+    );
+  });
+});
+
 describe("A chain that stopped at a block once live", () => {
-  it("goes on within about a minute of when the block fits, beside the others", async () => {
+  it.each([
+    ["fits", { ENVIO_DEV_MEMORY_LIMIT_MB: "1024" }],
+    ["no longer throws", { TEST_GREEDY_HOW: "throws" }],
+  ])("goes on within about a minute of when the block %s, beside the others", async (_, how) => {
     const { server, url, setHead } = await startRpc();
     const port = await freePort();
     const pgSchema = TestPgSchema.make();
@@ -684,7 +798,7 @@ describe("A chain that stopped at a block once live", () => {
         ENVIO_PG_SCHEMA: pgSchema,
         ENVIO_TEST_RPC_URL: url,
         ENVIO_INDEXER_PORT: `${port}`,
-        ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
+        ...how,
         TEST_GREEDY_BLOCK: "137:10005",
         TEST_GREEDY_UNTIL_FILE: fits,
       },
@@ -705,8 +819,13 @@ describe("A chain that stopped at a block once live", () => {
         timeout,
         interval: 200,
       });
-    const withError = async () =>
-      chainsWithIndexingError(await (await fetch(`http://127.0.0.1:${port}/metrics`)).text());
+    // By the metric, and by GraphQL's `_meta`.
+    const withError = async () => ({
+      metric: chainsWithIndexingError(
+        await (await fetch(`http://127.0.0.1:${port}/metrics`)).text(),
+      ),
+      meta: (await readIndexingErrors(sql, pgSchema)).map((row) => row.indexingErrorBlock),
+    });
     try {
       await vi.waitFor(() => assert.equal(output.match(/Fully indexed for queries/g)?.length, 2), {
         timeout: 30_000,
@@ -716,20 +835,18 @@ describe("A chain that stopped at a block once live", () => {
       await vi.waitFor(() => assert.match(output, /Indexing error at block 10005/), {
         timeout: 30_000,
       });
-      const stopped = await withError();
+      const waitForError = (expected: Awaited<ReturnType<typeof withError>>) =>
+        vi.waitFor(async () => assert.deepEqual(await withError(), expected, output), {
+          timeout: 5_000,
+          interval: 200,
+        });
+      await waitForError({ metric: ["137"], meta: [null, 10_005] });
       writeFileSync(fits, "");
       setHead(10_020);
       await waitForLastBlocks(["1: 10020", "137: 10004"], 10_000);
       await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
-      assert.deepEqual(
-        {
-          stopped,
-          after: await withError(),
-          saysSo: /The chain is past block 10005/.test(output),
-        },
-        { stopped: ["137"], after: [], saysSo: true },
-        output,
-      );
+      await waitForError({ metric: [], meta: [null, null] });
+      assert.match(output, /The chain is past block 10005/);
     } finally {
       child.kill("SIGKILL");
       rmSync(directory, { recursive: true, force: true });

@@ -70,8 +70,8 @@ const countCall = createEffect(
 
 indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
   if (block.number === 5) {
-    if (failure === "handler") {
-      throw new Error("block 5 is bad");
+    if (failure === "unhandled rejection" && !context.isPreload) {
+      void Promise.reject(new Error("nobody awaits this"));
     }
     // What logs in a preload is silent, its exit listeners too.
     if (failure === "one exits" && isFirstWorker && !context.isPreload) {
@@ -83,6 +83,11 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
   }
   const fitsNow = existsSync(process.env.TEST_GREEDY_UNTIL_FILE ?? "");
   if (context.chain.id === greedyChain && block.number === greedyBlock && !fitsNow) {
+    if (process.env.TEST_GREEDY_HOW === "throws") {
+      // Not to be left behind by the failed run.
+      context.HandledBlock.set({ id: "half done", process: process.pid, thread: threadId });
+      throw new Error(`block ${block.number} is bad`);
+    }
     // Nobody catches it, as when a handler fails before it awaits every call.
     void (async () => {
       for (let step = 0; ; step++) {

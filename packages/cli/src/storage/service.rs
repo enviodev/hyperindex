@@ -186,7 +186,13 @@ impl Storage {
     /// didn't create, so a resume refused on what it finds leaves what every
     /// store holds as it was.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
-        self.postgres.resume(chain_ids).await
+        let resumed = self.postgres.resume(chain_ids).await?;
+        if resumed.has_added_what_older_versions_lack
+            && let Some(hasura) = &self.hasura
+        {
+            hasura.reload().await;
+        }
+        Ok(resumed)
     }
 
     pub(crate) async fn replace_running_batches(

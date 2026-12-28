@@ -68,6 +68,7 @@ pub(crate) struct ChainMeta {
     /// Unix milliseconds.
     pub ready_at: Option<f64>,
     pub is_hyper_sync: bool,
+    pub indexing_error_block: Option<i32>,
 }
 
 /// The highest block number storage keeps: its block columns are 32-bit.
