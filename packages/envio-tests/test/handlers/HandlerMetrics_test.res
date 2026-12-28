@@ -27,7 +27,9 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event }) => {
 `,
 )
 
-let setDelay: (int => promise<unit>) => unit = %raw(`(delay) => { globalThis.delayForMetrics = delay; }`)
+let setDelay: (
+  int => promise<unit>
+) => unit = %raw(`(delay) => { globalThis.delayForMetrics = delay; }`)
 
 describe("The metrics of handlers", () => {
   scenario->Scenario.it(
@@ -40,17 +42,16 @@ describe("The metrics of handlers", () => {
       await mock.expectItemsQueries([
         {
           reply: Respond({
-            items: [(5, 5), (6, 7), (7, 0)]->Array.map(((
-              blockNumber,
-              millis,
-            )): ScriptedSource.itemMock => {
-              event: "Token.Transfer",
-              blockNumber,
-              logIndex: 0,
-              params: Dict.fromArray([
-                ("millis", millis->BigInt.fromInt->(Utils.magic: bigint => unknown)),
-              ]),
-            }),
+            items: [(5, 5), (6, 7), (7, 0)]->Array.map(
+              ((blockNumber, millis)): ScriptedSource.itemMock => {
+                event: "Token.Transfer",
+                blockNumber,
+                logIndex: 0,
+                params: Dict.fromArray([
+                  ("millis", millis->BigInt.fromInt->(Utils.magic: bigint => unknown)),
+                ]),
+              },
+            ),
             latestFetchedBlockNumber: 100,
           }),
         },
@@ -62,17 +63,16 @@ describe("The metrics of handlers", () => {
         name,
         (await indexer.metric(`envio_${name}`))->Array.map(({value}) => value),
       )
-      let metrics =
-        await [
-          "processing_handler_total",
-          "processing_handler_seconds",
-          "preload_handler_total",
-          "preload_handler_seconds",
-          "preload_handler_seconds_total",
-          "preload_seconds",
-        ]
-        ->Array.map(valueOf)
-        ->Promise.all
+      let metrics = await [
+        "processing_handler_total",
+        "processing_handler_seconds",
+        "preload_handler_total",
+        "preload_handler_seconds",
+        "preload_handler_seconds_total",
+        "preload_seconds",
+      ]
+      ->Array.map(valueOf)
+      ->Promise.all
       t.expect(metrics->Dict.fromArray).toEqual(
         Dict.fromArray([
           ("processing_handler_total", ["3"]),
