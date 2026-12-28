@@ -5,7 +5,7 @@ let rollbackSubjects = (
   runtime: HandlerRuntime.t,
   {chains, changedEntityIds: allChangedEntityIds}: HostState.rollbackForHandlers,
 ) => {
-  let hostState = runtime.params.hostState
+  let hostState = runtime.hostState
   chains
   ->Dict.valuesToArray
   ->Array.flatMap(({chainId, progressBlockBefore, progressBlockAfter}) => {
@@ -14,7 +14,7 @@ let rollbackSubjects = (
       []
     } else {
       let changedEntityIds = Dict.make()
-      runtime.params.config.userEntities->Array.forEach(entityConfig =>
+      (runtime.hostState->HostState.config).userEntities->Array.forEach(entityConfig =>
         changedEntityIds->Dict.set(entityConfig.name, [])
       )
       allChangedEntityIds->Array.forEach(({entityName, entityId, scope}) =>
@@ -36,18 +36,30 @@ let rollbackSubjects = (
 
 // The events of a rollback to report, before those of the batch.
 let takeRollbackSubjects = (runtime: HandlerRuntime.t) =>
-  switch runtime.params.hostState->HostState.takeRollbackForHandlers {
+  switch runtime.hostState->HostState.takeRollbackForHandlers {
   | Some(rollback) => runtime->rollbackSubjects(rollback)
   | None => []
   }
 
-let runOnLoop = (loop: RunLoop.t, events) =>
-  loop->RunLoop.runBatch(
-    loop.runtime
-    ->takeRollbackSubjects
-    ->Array.map(subject => loop->RunLoop.makeEvent(subject))
-    ->Array.concat(events),
+// Stages what the batch's handlers left to write but for entity rows, which Rust has.
+let stageBatch = (state: HostState.t, ~batch: Batch.t): Runtime.staged => {
+  let config = state->HostState.config
+  // A log `event_id` can't hold is warned about when its batch is processed.
+  let rawEvents = if config.enableRawEvents {
+    batch.items
+    ->RawEvent.eventItemsOnePerLog(~keep=RawEvent.logIndexFitsEventId)
+    ->Array.map(item => config.ecosystem.toRawEvent(item->Internal.castUnsafeEventItem))
+  } else {
+    []
+  }
+  let staged = (state->HostState.stageBatch)(
+    ~rawEvents,
+    ~deliveries=state->HostState.stageDeliveries(~batch),
+    ~effectCaches=state->EffectCache.takeUnstagedEffects,
   )
+  state->HostState.onStaged->Option.forEach(onStaged => onStaged(batch))
+  staged
+}
 
 // `run` handles the events of the batch, and tells for how many seconds there was nothing to
 // do but wait.
@@ -62,10 +74,6 @@ let processEventBatch = async (~batch: Batch.t, ~hostState: HostState.t, ~run) =
   })
 
   try {
-    // Only between batches: a commit lands at any await of a handler, and
-    // freeing then would pull entries from under its loads.
-    hostState->InMemoryStore.freeCommittedEffects
-
     let clock = hostState->HostState.clock
     let timeRef = clock->Clock.readTimeRef
 
@@ -98,7 +106,7 @@ let processEventBatch = async (~batch: Batch.t, ~hostState: HostState.t, ~run) =
       ~loadDuration=secondsWaited,
       ~handlerDuration=elapsedTimeAfterProcessing -. secondsWaited,
     )
-    switch hostState->InMemoryStore.stageBatch(~batch) {
+    switch hostState->stageBatch(~batch) {
     | staged => Ok(staged)
     | exception (Persistence.StorageError(_) as exn) => throw(RunLog.RefusedRows(exn))
     }
@@ -107,7 +115,7 @@ let processEventBatch = async (~batch: Batch.t, ~hostState: HostState.t, ~run) =
     exn->ErrorHandling.make(~logger, ~msg="Failed writing batch to the database")->Error
   | Persistence.StorageError({message, reason}) =>
     reason->ErrorHandling.make(~msg=message, ~logger)->Error
-  | RunLoop.HandlerError({message, exn, logger}) =>
+  | EventsToRun.HandlerError({message, exn, logger}) =>
     exn->ErrorHandling.make(~msg=message, ~logger)->Error
   | exn => exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)->Error
   }

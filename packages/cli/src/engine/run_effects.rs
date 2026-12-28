@@ -1433,6 +1433,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_rollback_gives_no_new_calls_within_a_rate_limit() {
+        let mut effects = RunEffects::new(10, usize::MAX);
+        effects.add_effect(
+            EffectSettings {
+                rate_limit: Some(RateLimit {
+                    calls: 1,
+                    per_ms: 500,
+                }),
+                ..EffectSettings::default()
+            },
+            0,
+        );
+        effects.add_call(CallId(0), 0);
+        effects.wants(1, vec![CallId(0)], Vec::new(), true);
+        let (before, _) = effects.plan(0, Some(1));
+        effects.start_over(1, true);
+        effects.add_call(CallId(1), 0);
+        effects.wants(1, vec![CallId(1)], Vec::new(), true);
+        let (within, opens_at) = effects.plan(10, Some(1));
+        let (after, _) = effects.plan(500, Some(1));
+        assert_eq!(
+            (before.calls, within.calls, opens_at, after.calls),
+            (
+                vec![(CallId(0), 1)],
+                Vec::new(),
+                Some(500),
+                vec![(CallId(1), 1)]
+            )
+        );
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig { cases: 2_000, ..ProptestConfig::default() })]
 

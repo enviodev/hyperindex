@@ -42,18 +42,6 @@ external unsafeFromDict: dict<dict<unknown>> => t = "%identity"
 
 let entries = (filter: t) => (filter :> dict<dict<unknown>>)
 
-let valuesCount = (filter: t) => {
-  let count = ref(0)
-  filter
-  ->entries
-  ->Utils.Dict.forEachWithKey((operators, _) =>
-    operators->Utils.Dict.forEachWithKey((fieldValue, operator) =>
-      count := count.contents + (operator === "_in" ? fieldValue->asArray->Array.length : 1)
-    )
-  )
-  count.contents
-}
-
 let codegenHelpMessage = `Rerun 'pnpm dev' to update generated code after schema.graphql changes.`
 
 let getUndefinedOrNullName = (value: 'a) =>

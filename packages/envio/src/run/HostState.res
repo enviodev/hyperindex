@@ -33,15 +33,12 @@ type storageLoadStat = {
 }
 
 // What JavaScript keeps of a chain: what turns built items back into what a
-// handler receives, the chain's logger and its in-memory entity partition.
+// handler receives and the chain's logger.
 // Its fetching parts and where it got to live in the Rust indexer.
 type chain = {
   logger: Logger.t,
   // The chain's registrations, by the index built items carry.
   itemContext: StoredItems.context,
-  // In-memory tables for the entities whose rows belong to a single chain, as
-  // `t.entities` holds the cross-chain ones.
-  mutable entities: dict<InMemoryTable.Entity.t>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
 }
 
@@ -83,9 +80,11 @@ type effectCallRecorder = (
   effectCall,
 ) => unit
 
-type awaitedRows = {
-  resolve: ((array<StorageClient.queryResult>, array<Runtime.readTime>)) => unit,
-  reject: exn => unit,
+type storedRow = {
+  entityConfig: Internal.entityConfig,
+  scope: Internal.chainScope,
+  key: string,
+  change: Change.t<Internal.entity>,
 }
 
 type t = {
@@ -100,11 +99,6 @@ type t = {
   dispatch: ref<Runtime.request => unit>,
   // Builds every chain in Rust and starts its loops. None once started.
   mutable startRuntime: option<unit => unit>,
-  // --- In-memory store: entity and effect tables. ---
-  // Cross-chain entities only; each chain holds its own partition for the
-  // per-chain ones. Of the running batch, by entity name, each made when it is
-  // first reached.
-  mutable entities: dict<InMemoryTable.Entity.t>,
   // The chains whose rows keep history in the running batch.
   mutable historyChainIds: array<ChainId.t>,
   effectState: EffectState.t,
@@ -123,10 +117,6 @@ type t = {
   // Last block of each chain whose changes are in the db: what an in-memory
   // change is compared against to tell whether it is written.
   mutable writtenBlocks: WrittenBlocks.t,
-  // The effect calls in flight. Replaced by a rollback, so a call from before
-  // it is known by its manager: nothing after it joins the call, and its output
-  // is not kept.
-  mutable loadManager: LoadManager.t,
   // The single fatal-error handler.
   onError: ErrorHandling.t => unit,
   // Invoked once when the indexer has finished: everything processed and
@@ -156,21 +146,15 @@ type t = {
   deliveries: Delivery.t,
   // Staged with their batch, joining their lanes once its write commits.
   mutable stagedDeliveries: array<Persistence.delivery>,
-  // Only the test indexer passes one: told what each batch staged, and where
-  // each write leaves the committed frontier, it keeps the committed entities
-  // its getters read.
-  onStaged: option<(~batch: Batch.t, ~updatedEntities: array<Persistence.updatedEntity>) => unit>,
+  // Only the test indexer passes these: told what each event stored left of a row, when a
+  // batch is staged, and where each write leaves the committed frontier, it keeps the
+  // committed entities its getters read.
+  onRowStored: option<storedRow => unit>,
+  onStaged: option<Batch.t => unit>,
   onCommitted: option<Frontier.t => unit>,
   // A batch's handlers are running. They run on after a stop, until their
   // work settles.
   mutable isRunningHandlers: bool,
-  // The reads of rows a batch's handlers wait on, by number: settled by the
-  // `RowsAnswer` request that answers each, or by a stop.
-  awaitedRows: Map.t<int, awaitedRows>,
-  // The reads bringing rows early runs want, by number. Storage may refuse one, or the
-  // indexer stop.
-  awaitedBringing: Map.t<int, (~isRefused: bool) => unit>,
-  mutable nextRead: int,
   // --- Metric counters, rendered by Rust at scrape time. ---
   mutable preloadSeconds: float,
   mutable processingSeconds: float,
@@ -205,6 +189,7 @@ let make = (
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
   ~registeredEffects: array<(Internal.effect, int)>=[],
+  ~onRowStored=?,
   ~onStaged=?,
   ~onCommitted=?,
 ) => {
@@ -232,7 +217,6 @@ let make = (
     runtime: indexer,
     dispatch,
     startRuntime: Some(startRuntime),
-    entities: Dict.make(),
     historyChainIds: [],
     effectState: EffectState.make(~clock, ()),
     storedEffectCaches,
@@ -241,7 +225,6 @@ let make = (
     rollbackForHandlers: None,
     committedFrontier,
     writtenBlocks,
-    loadManager: LoadManager.make(),
     onError,
     onExit,
     onArrivedAtHead,
@@ -253,12 +236,10 @@ let make = (
     effectIds: Map.fromArray(registeredEffects),
     deliveries: Delivery.make(),
     stagedDeliveries: [],
+    onRowStored,
     onStaged,
     onCommitted,
     isRunningHandlers: false,
-    awaitedRows: Map.make(),
-    awaitedBringing: Map.make(),
-    nextRead: 0,
     preloadSeconds: 0.,
     processingSeconds: 0.,
     handlerStatBySeries: Dict.make(),
@@ -281,6 +262,7 @@ let makeFromDbState = (
   ~effectCallRecorder=?,
   ~runsDeliveries=?,
   ~registeredEffects=?,
+  ~onRowStored=?,
   ~onStaged=?,
   ~onCommitted=?,
   // The test indexer's `simulate` items as JSON, by chain id.
@@ -307,7 +289,6 @@ let makeFromDbState = (
         contracts: chainConfig.contracts,
         registrations,
       },
-      entities: Dict.make(),
       onRollbackHandlers: registrations.onRollbackHandlers,
     })
     ->ignore
@@ -336,6 +317,7 @@ let makeFromDbState = (
     ~effectCallRecorder?,
     ~runsDeliveries?,
     ~registeredEffects?,
+    ~onRowStored?,
     ~onStaged?,
     ~onCommitted?,
     ~committedFrontier=indexer->Indexer.committedFrontier,
@@ -376,34 +358,6 @@ let stoppedWhileReading = () =>
 let stop = (state: t) => {
   state.isStopped = true
   state.runtime->Runtime.stop
-  let awaited = state.awaitedRows->Map.values->Iterator.toArray
-  state.awaitedRows->Map.clear
-  awaited->Array.forEach(({reject}) => reject(stoppedWhileReading()))
-  let bringing = state.awaitedBringing->Map.values->Iterator.toArray
-  state.awaitedBringing->Map.clear
-  bringing->Array.forEach(onBrought => onBrought(~isRefused=true))
-}
-
-// The rows of `reads`, read while the handlers go on.
-let readRows = (state: t, reads) =>
-  Promise.make((resolve, reject) => {
-    if state.isStopped {
-      reject(stoppedWhileReading())
-    } else {
-      let read = state.nextRead
-      state.nextRead = read + 1
-      state.awaitedRows->Map.set(read, {resolve, reject})
-      state.runtime->Runtime.readRows(read, reads)
-    }
-  })
-
-// The number that names a read of rows into Rust's memory. `onBrought` hears when it is
-// over.
-let nextBringing = (state: t, onBrought) => {
-  let read = state.nextRead
-  state.nextRead = read + 1
-  state.awaitedBringing->Map.set(read, onBrought)
-  read
 }
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>
@@ -437,8 +391,6 @@ let loggerForScope = (state: t, scope: Internal.chainScope) =>
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger
 let clock = (state: t) => state.clock
-// Committed effect outputs are dropped once memory holds this many.
-let inMemoryObjectsTarget = (state: t) => state.config.inMemoryObjectsTarget->Int.toFloat
 let storage = (state: t) => state.storage
 let runtime = (state: t) => state.runtime
 let chains = (state: t) => state.chains
@@ -447,27 +399,6 @@ let chainIds = (state: t) =>
 
 let historyChainIds = (state: t) => state.historyChainIds
 
-// The running batch's tables of one scope, by entity name.
-let entityTables = (state: t, ~scope: Internal.chainScope) =>
-  switch scope {
-  | CrossChain => state.entities
-  | Chain(chainId) => (state->getChain(~chainId)).entities
-  }
-
-// Every table the running batch reached, in the order of the entities.
-let eachEntityTable = (state: t, fn: InMemoryTable.Entity.t => unit) =>
-  state.config.userEntities->Array.forEach(entityConfig => {
-    let visit = tables =>
-      switch tables->Utils.Dict.dangerouslyGetNonOption(entityConfig.name) {
-      | Some(table) => fn(table)
-      | None => ()
-      }
-    if entityConfig.crossChain {
-      visit(state.entities)
-    } else {
-      state.chains->Utils.Dict.forEach(chain => visit(chain.entities))
-    }
-  })
 let effectState = (state: t) => state.effectState
 let storedEffectCaches = (state: t) => state.storedEffectCaches
 let committedFrontier = (state: t) => state.committedFrontier
@@ -486,7 +417,6 @@ let startRuntime = (state: t) =>
   | None => ()
   }
 
-let loadManager = (state: t) => state.loadManager
 let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
@@ -508,6 +438,7 @@ let isRunningHandlers = (state: t) => state.isRunningHandlers
 let setRunningHandlers = (state: t, isRunningHandlers) =>
   state.isRunningHandlers = isRunningHandlers
 let stageBatch = (state: t) => state.stageBatch
+let onRowStored = (state: t) => state.onRowStored
 let onStaged = (state: t) => state.onStaged
 let onCommitted = (state: t) => state.onCommitted
 
@@ -719,17 +650,9 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
   state.writtenBlocks = WrittenBlocks.mergeMax(state.writtenBlocks, writtenBlocks)
 }
 
-// Drops every row the entity tables hold: they hold the rows of one batch,
-// and Rust keeps them past it.
-let resetEntityTables = (state: t) => {
-  state.entities = Dict.make()
-  state.chains->Utils.Dict.forEach(chain => chain.entities = Dict.make())
-}
-
 let startBatch = (state: t, ~historyChainIds) => state.historyChainIds = historyChainIds
 
-// Drops what JavaScript holds of the state a rollback took back: the entity
-// tables, effect outputs, and the blocks written past where the rollback left
+// Drops what JavaScript holds of the state a rollback took back: effect outputs, and the blocks written past where the rollback left
 // each chain it moved. Rust keeps the rows it restores, which the batch that
 // carries the rollback writes.
 let beginRollback = (
@@ -741,9 +664,7 @@ let beginRollback = (
     state.writtenBlocks->WrittenBlocks.rollBack(
       ~to=committedProgress->Array.filter(({chainId}) => bounds.chainIds->Array.includes(chainId)),
     )
-  state->resetEntityTables
   state.effectState->EffectState.resetForRollback
-  state.loadManager = LoadManager.make()
 
   // Called by handlers whose changes the rollback discards.
   state.deliveries.queued = []

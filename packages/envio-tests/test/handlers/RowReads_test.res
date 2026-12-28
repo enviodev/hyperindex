@@ -78,7 +78,7 @@ let followsPath = `
 
 describe("Handlers that ask for nothing but rows", () => {
   scenario(
-    ~name="planned-runs",
+    ~name="row-reads",
     ~handler=followsPath,
   )->Scenario.it(
     "leave the rows and lines of one run per event, in order, over a restart",
@@ -127,7 +127,7 @@ describe("Handlers that ask for nothing but rows", () => {
 
   let failure: ref<option<ErrorHandling.t>> = ref(None)
   scenario(
-    ~name="planned-runs-failure",
+    ~name="row-reads-failure",
     ~handler=followsPath ++ `
   if (block === 3) throw new Error("no way from " + last.path);`,
   )->Scenario.it(
@@ -153,7 +153,7 @@ describe("Handlers that ask for nothing but rows", () => {
   )
 
   scenario(
-    ~name="planned-runs-filter",
+    ~name="row-reads-filter",
     // Every event moves a seat between two rows, takes one away or puts it back.
     ~handler=`
   const seat = "seat" + (block % 5);
@@ -195,7 +195,7 @@ describe("Handlers that ask for nothing but rows", () => {
 
   let refusal = Scenario.captureRefusal()
   scenario(
-    ~name="planned-runs-refused",
+    ~name="row-reads-refused",
     ~handler=followsPath ++ `
   if (block === 3) context.Step.set({ id: "odd", path: Symbol("odd") as any });`,
   )->Scenario.it(
@@ -214,7 +214,7 @@ describe("Handlers that ask for nothing but rows", () => {
   )
 
   scenario(
-    ~name="planned-runs-stuck",
+    ~name="row-reads-stuck",
     ~handler=`
   console.log("before the wait");
   await shared.plannedRunsGate;

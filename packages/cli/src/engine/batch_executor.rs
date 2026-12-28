@@ -18,7 +18,7 @@ use super::run_planner::BatchBlocks;
 use super::state::StagedRows;
 use super::tasks::Outcome;
 use super::{Engine, TaskError, TaskResult};
-use crate::js_number::{chain_id_from_js, u64_to_js};
+use crate::js_number::u64_to_js;
 use crate::storage::stores::Stores;
 
 impl Engine {
@@ -132,7 +132,7 @@ impl Engine {
         // Handed over only once the request is made: a request a stopped host
         // never makes leaves the rows held, and dropping them frees them.
         let chains = &mut run.batch.chains;
-        let HostAnswer::BatchDone { staged, front } = self
+        let HostAnswer::BatchDone { staged } = self
             .host
             .ask(|request| HostRequest::RunBatch {
                 request,
@@ -162,7 +162,6 @@ impl Engine {
         let mut ran = run.ran(staged, staging_seconds, self.commit.history_policy);
         if let Commit::Batch(commit) = &mut ran.commit {
             let frontier = commit.frontier();
-            self.state().entities.front_reached(front.cast_unsigned());
             self.keep_batch(&mut commit.staged, frontier, &commit.diff_checkpoints)?;
         }
         Ok(ran)
@@ -192,20 +191,6 @@ impl Engine {
                 rows: take(handle)?,
             });
         }
-        for changes in staged.changes {
-            parts.push(StagedPart {
-                table: StagedTable::Changes {
-                    entity: changes.entity,
-                    chain_id: changes
-                        .chain_id
-                        .map(chain_id_from_js)
-                        .transpose()
-                        .map_err(|error| anyhow::anyhow!("{}", error.reason))?,
-                },
-                creates: false,
-                rows: take(changes.handle)?,
-            });
-        }
         for cache in staged.effect_caches {
             parts.push(StagedPart {
                 table: StagedTable::EffectCache { table: cache.table },
@@ -213,14 +198,8 @@ impl Engine {
                 rows: take(cache.handle)?,
             });
         }
-        let staging_seconds = [
-            ("postgres", staged.postgres_staging_seconds),
-            ("clickhouse", staged.clickhouse_staging_seconds),
-        ]
-        .into_iter()
-        .filter(|&(_, seconds)| seconds > 0.)
-        .collect();
-        Ok((parts, staging_seconds))
+        // ClickHouse keeps none of these.
+        Ok((parts, vec![("postgres", staged.staging_seconds)]))
     }
 }
 

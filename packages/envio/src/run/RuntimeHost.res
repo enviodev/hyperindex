@@ -3,31 +3,8 @@
 // they changed, send deliveries. Each request is answered, or reported to
 // errorExit, which stops the runtime.
 
-// Who runs the handlers.
-type runner = RunsLoop(RunLoop.t) | PlannedInRust(PlannedLoop.t)
-
 let readItems = (state: HostState.t, ~chainId, items) =>
   items->StoredItems.read(~context=(state->HostState.getChain(~chainId)).itemContext)
-
-// The items of a batch and its events.
-let takeItems = (state: HostState.t, ~loop, chains: array<Runtime.chainItems>) => {
-  let items = []
-  let events = []
-  chains->Array.forEach(ofChain =>
-    switch ofChain {
-    | InChunk({chainId, chunk}) =>
-      let chunk = loop->RunLoop.takeChunk(~chainId, ~number=chunk)
-      items->Array.pushMany(chunk.items)
-      events->Array.pushMany(chunk.events)
-    | Built({chainId, items: built}) =>
-      loop->RunLoop.dropChunksOf(~chainId)
-      let built = state->readItems(~chainId, built)
-      items->Array.pushMany(built)
-      events->Array.pushMany(loop->RunLoop.eventsOf(built))
-    }
-  )
-  (items, events)
-}
 
 // The batch as handlers run it and its changes are staged.
 let toBatch = (batch: Runtime.batch, ~items) => {
@@ -46,45 +23,27 @@ let toBatch = (batch: Runtime.batch, ~items) => {
   )
 }
 
-let runBatch = async (state: HostState.t, ~handlerRuntime, ~runner, ~batch: Runtime.batch) => {
+let runBatch = async (state: HostState.t, ~handlerRuntime, ~runs, ~batch: Runtime.batch) => {
   let hasRefreshed = handlerRuntime->HandlerRuntime.refreshChains(~isRealtime=batch.isRealtime)
   state->HostState.startBatch(~historyChainIds=batch.historyChainIds)
-  let (items, run) = switch runner {
-  | RunsLoop(loop) =>
-    if hasRefreshed {
-      loop->RunLoop.startAgainAll
-    }
-    let (items, events) = state->takeItems(~loop, batch.chains)
-    (items, () => loop->EventProcessing.runOnLoop(events))
-  | PlannedInRust(runs) =>
-    let rollbackEvents = handlerRuntime->EventProcessing.takeRollbackSubjects
-    let (items, end) =
-      runs->PlannedBatches.takeBatch(
-        ~chains=batch.chains,
-        ~startsOver=hasRefreshed,
-        ~rollbackEvents,
-        ~read=(~chainId, items) => state->readItems(~chainId, items),
-      )
-    (items, () => runs->PlannedBatches.whenStored(~end))
-  }
+  let (items, end) =
+    runs->EventsToRun.takeBatch(
+      ~chains=batch.chains,
+      ~startsOver=hasRefreshed,
+      ~rollbackEvents=handlerRuntime->EventProcessing.takeRollbackSubjects,
+      ~read=(~chainId, items) => state->readItems(~chainId, items),
+    )
   let batch = batch->toBatch(~items)
   state->HostState.setRunningHandlers(true)
-  let result = await EventProcessing.processEventBatch(~batch, ~hostState=state, ~run)
+  let result = await EventProcessing.processEventBatch(~batch, ~hostState=state, ~run=() =>
+    runs->EventsToRun.whenStored(~end)
+  )
   state->HostState.setRunningHandlers(false)
   switch result {
   | Error(errHandler) =>
     state->HostState.errorExit(errHandler)
     None
-  | Ok(staged) =>
-    Some(
-      Runtime.BatchDone({
-        staged,
-        front: switch runner {
-        | RunsLoop(loop) => loop.rows.lastStored
-        | PlannedInRust(runs) => runs.front -. 1.
-        },
-      }),
-    )
+  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
   }
 }
 
@@ -198,9 +157,8 @@ let start = (state: HostState.t) => {
   let runtime = state->HostState.runtime
   let isRealtime = runtime->Runtime.isRealtime
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
-  let runs = PlannedRuns.make(handlerRuntime)
-  runs.context = PlannedContext.make(runs)
-  let runner = PlannedInRust(runs)
+  let runs = RunLoop.make(handlerRuntime)
+  runs.context = HandlerContext.make(runs)
 
   let failUnexpectedly = exn =>
     state->HostState.errorExit(
@@ -208,16 +166,11 @@ let start = (state: HostState.t) => {
     )
 
   // Answers once the work is done. None when the work stopped the indexer.
-  let answerWith = (
-    request,
-    ~then: Runtime.answered => unit=_ => (),
-    work: unit => promise<option<Runtime.answer>>,
-  ) =>
+  let answerWith = (request, work: unit => promise<option<Runtime.answer>>) =>
     work()
     ->Promise.thenResolve(answer =>
       switch answer {
-      | Some(answer) if !(state->HostState.isStopped) =>
-        then(runtime->Runtime.answer(request, answer))
+      | Some(answer) if !(state->HostState.isStopped) => runtime->Runtime.answer(request, answer)
       | _ => ()
       }
     )
@@ -232,77 +185,15 @@ let start = (state: HostState.t) => {
   state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
     | RunBatch({request, batch}) =>
-      answerWith(
-        request,
-        ~then=({lastBatch, changedBytes}) =>
-          switch runner {
-          | RunsLoop(loop) => loop->RunLoop.afterBatch(~lastBatch, ~changedBytes)
-          | PlannedInRust(_) => ()
-          },
-        () => runBatch(state, ~handlerRuntime, ~runner, ~batch),
-      )
+      answerWith(request, () => state->runBatch(~handlerRuntime, ~runs, ~batch))
     | HandOverAhead({chunk, ?follows, chainId, items}) =>
       // Read whether or not they are still wanted, which frees them in Rust.
       let items = state->readItems(~chainId, items)
       if !(state->HostState.isStopped) {
-        switch runner {
-        | RunsLoop(loop) => loop->RunLoop.receiveChunk(~chainId, ~number=chunk, ~follows, items)
-        | PlannedInRust(runs) =>
-          runs->PlannedBatches.receiveChunk(~chainId, ~number=chunk, ~follows, items)
-        }
+        runs->EventsToRun.receiveChunk(~chainId, ~number=chunk, ~follows, items)
       }
-    | RowsAnswer({read, rows, times, ?refusal}) =>
-      switch state.awaitedRows->Map.get(read) {
-      | Some({resolve, reject}) =>
-        state.awaitedRows->Map.delete(read)->ignore
-        switch refusal {
-        | None => resolve((rows, times))
-        | Some({message, reason}) =>
-          reject(Persistence.StorageError({message, reason: Utils.Error.make(reason)}))
-        }
-      // The stop that dropped the read already settled it.
-      | None => ()
-      }
-    | RowsBrought({reads, entity, ?chainId, ids, queries, ?brought}) =>
-      switch brought {
-      | Some({count, time, ?newest}) if ids > 0 || newest !== None =>
-        let entityConfig =
-          (state->HostState.config).userEntities
-          ->Array.find(entityConfig => entityConfig.index === entity)
-          ->Option.getOrThrow
-        let scope = chainId->Internal.chainScopeOf
-        switch (newest, runner) {
-        | (Some(newest), RunsLoop({rows})) =>
-          rows->HandlerRows.receive(rows->HandlerRows.tableOf(~entityConfig, ~scope), newest)
-        | _ => ()
-        }
-        if ids > 0 {
-          state->HostState.recordStorageRead(
-            ~storage=(state->HostState.storage).entityStoreName(entityConfig),
-            ~operation=entityConfig->InMemoryStore.getByIdOperation(~scope),
-            ~time,
-            ~whereSize=ids,
-            ~size=count,
-            ~queries,
-          )
-        }
-      | Some(_) | None => ()
-      }
-      reads->Array.forEach(read =>
-        switch state.awaitedBringing->Map.get(read) {
-        | Some(onBrought) =>
-          state.awaitedBringing->Map.delete(read)->ignore
-          onBrought(~isRefused=brought === None)
-        // The stop that dropped the read already settled it.
-        | None => ()
-        }
-      )
-    | RunHandlers(_) as request =>
-      switch runner {
-      | PlannedInRust(runs) => runs->PlannedBatches.receive(request->Runtime.runHandlersOf)
-      | RunsLoop(_) => ()
-      }
-    | FiltersRead({entity, operation, time, queries, values, rows}) =>
+    | RunHandlers(_) as request => runs->EventsToRun.receive(request->Runtime.runHandlersOf)
+    | StorageRead({entity, operation, time, queries, values, rows}) =>
       let entityConfig =
         (state->HostState.config).userEntities
         ->Array.find(entityConfig => entityConfig.index === entity)
@@ -315,11 +206,6 @@ let start = (state: HostState.t) => {
         ~size=rows,
         ~queries,
       )
-    | LookAhead({events}) =>
-      switch runner {
-      | RunsLoop(loop) => loop->RunLoop.setEventsAhead(events)
-      | PlannedInRust(_) => ()
-      }
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
@@ -331,28 +217,17 @@ let start = (state: HostState.t) => {
         committedProgress,
         progressBeforeRollback,
       }) =>
-      switch runner {
-      | RunsLoop(loop) => loop->RunLoop.dropChunks
-      | PlannedInRust(runs) => runs->PlannedBatches.rollBack
-      }
-      answerWith(
-        request,
-        ~then=({lastBatch}) =>
-          switch runner {
-          | RunsLoop({rows}) => rows->HandlerRows.afterRollback(~lastBatch)
-          | PlannedInRust(_) => ()
-          },
-        async () => Some(
-          loadRollback(
-            state,
-            ~bounds,
-            ~changed,
-            ~progressedChains,
-            ~committedProgress,
-            ~progressBeforeRollback,
-          ),
+      runs->EventsToRun.rollBack
+      answerWith(request, async () => Some(
+        loadRollback(
+          state,
+          ~bounds,
+          ~changed,
+          ~progressedChains,
+          ~committedProgress,
+          ~progressBeforeRollback,
         ),
-      )
+      ))
     | Committed({frontier, writtenBlocks, ?rollbackBounds}) =>
       state->onCommitted(~frontier, ~writtenBlocks, ~rollbackBounds)
     | ReportMetrics({request, runtime}) =>

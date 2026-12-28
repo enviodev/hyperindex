@@ -122,49 +122,6 @@ type readTime = {startedMs: float, seconds: float}
 type refusal = {message: string, reason: string}
 type refusedLookup = {number: int, refusal: refusal}
 
-// What `RunLoop` calls the event at its turn is the front to Rust, and early runs are runs
-// ahead of it. JavaScript says where the front is by the position of the last event stored,
-// the one before it.
-//
-// Whether more events run ahead of the front, and why not.
-type runsAhead =
-  | GoOn
-  // There are none left.
-  | AreOver
-  // The next is too far ahead, and the front waits for rows or for its next batch.
-  | AreFarEnough
-  // The next is too far ahead, and the front waits for something else than rows, such as
-  // an effect.
-  | WaitWithTheFront
-
-// Rows of an entity within one chain scope, by id.
-type wantedRows = {
-  // What to tell once they are there.
-  read: int,
-  // Of the nearest event that wants one, and of the last.
-  position: float,
-  wantedUntil: float,
-  entity: int,
-  chainId?: ChainId.t,
-  // A read by id in this scope, naming none.
-  conditions: array<LoadCondition.t>,
-  // Between NULs, which no id storage takes has: one string crosses faster than many.
-  ids: string,
-}
-
-// Rows as they are after every batch up to `batch`: the last one, or they are not to
-// be used. `outdated` are the places of those some batch changed since storage was
-// asked, and `missing` the ids it has no row of.
-type newestRows = {
-  batch: float,
-  rows: StorageClient.queryResult,
-  bytes: float,
-  outdated: array<int>,
-  missing: array<string>,
-}
-
-type broughtRows = {count: int, time: readTime, newest?: newestRows}
-
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
 type batch = {
@@ -192,7 +149,7 @@ type frontier = StorageClient.frontier
 // with the chain column of a per-chain entity.
 type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
 
-// What `PlannedRuns` does next. Rows are named by numbers and events by their position.
+// What `RunLoop` does next. Rows are named by numbers and events by their position.
 // `Settled` in Rust.
 type settled = {position: float, wrongRows: Uint32Array.t}
 
@@ -285,30 +242,11 @@ type request =
   // ran, or next: a batch that runs them names them by `chunk`. What was handed
   // over after `follows` before is not to run. Not answered.
   | HandOverAhead({chunk: int, follows?: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
-  // The rows `readRows` asked for as `read`, one result per read, in its
-  // order with the time each took, or why storage refused one. Not answered.
-  | RowsAnswer({
-      read: int,
-      rows: array<StorageClient.queryResult>,
-      times: array<readTime>,
-      refusal?: refusal,
-    })
-  // `ids` rows `wantRows` asked for are in memory, by a query of their own or,
-  // with `queries` 0, one of another read. Every row of each of `reads` is there
-  // now. Storage refused them when `brought` is absent. Not answered.
-  | RowsBrought({
-      reads: array<int>,
-      entity: int,
-      chainId?: ChainId.t,
-      ids: int,
-      queries: int,
-      brought?: broughtRows,
-    })
   // Run the handlers of these events, in this order, each once its rows are at hand: see
   // `HostRequest`. Not answered, but handed over.
   | RunHandlers({})
-  // Storage was read by filters runs asked for, by so many values.
-  | FiltersRead({
+  // Storage was read for runs, by so many ids or values.
+  | StorageRead({
       entity: int,
       operation: string,
       time: readTime,
@@ -316,9 +254,6 @@ type request =
       values: int,
       rows: int,
     })
-  // How many events past the front to run ahead, when that changed: none while memory
-  // has no room for the rows of more. Not answered.
-  | LookAhead({events: float})
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
@@ -347,23 +282,16 @@ type request =
 
 // --- What ReScript answers. ---
 
-type stagedChanges = {entity: int, chainId?: ChainId.t, handle: int}
 type stagedEffectCache = {table: string, create: bool, handle: int}
 
 // What a batch's handlers left to write, staged for the runtime to commit.
 type staged = {
   rawEvents?: int,
   deliveries?: int,
-  changes: array<stagedChanges>,
   effectCaches: array<stagedEffectCache>,
-  // How long staging took for each store, charged to its write.
-  postgresStagingSeconds: float,
-  clickhouseStagingSeconds: float,
+  // Charged to the write.
+  stagingSeconds: float,
 }
-
-// Rows of an entity within one chain scope a batch's handlers read and the
-// batch doesn't hold.
-type rowsToRead = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
 
 // Of a `RunHandlers`: its fields beside its `kind`.
 external runHandlersOf: request => runHandlers = "%identity"
@@ -373,7 +301,7 @@ external runHandlersOf: request => runHandlers = "%identity"
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged, front: float})
+  | BatchDone({staged: staged})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -456,14 +384,7 @@ type handedOver = {
 }
 @send external handOver: (t, handedOver) => unit = "handOver"
 
-type answered = {
-  // The last batch or rollback that changed rows, with what the answer led to.
-  // `newestRows` name the one they are as of.
-  lastBatch: float,
-  // About how much memory the rows take that the last batch changed.
-  changedBytes: float,
-}
-@send external answer: (t, int, answer) => answered = "answer"
+@send external answer: (t, int, answer) => unit = "answer"
 // The values of the row memory has by id, in field order: undefined where only
 // storage can say, null where there is no row.
 @send
@@ -473,14 +394,6 @@ external findRow: (
   ~chainId: option<ChainId.t>,
   ~id: string,
 ) => Nullable.t<array<unknown>> = "findRow"
-// Reads the rows a batch's handlers missed: the `RowsAnswer` request
-// numbered `read` hands them back.
-@send external readRows: (t, int, array<rowsToRead>) => unit = "readRows"
-// Hands over what the runs ahead want in memory, where `findRow` finds it once a
-// `RowsBrought` request names its read.
-@send
-external lookAhead: (t, ~front: float, ~runsAhead: runsAhead, array<wantedRows>) => unit =
-  "lookAhead"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

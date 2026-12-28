@@ -514,9 +514,19 @@ impl<C: Changes> EntityRows<C> {
 
     /// Looks one row of `table` up by key.
     pub(crate) fn find_one(&mut self, table: Table, key: KeyRef<'_>) -> Result<Found<C>> {
-        let mut answer = Found::Unknown;
-        self.find(table, [key], |found| answer = found)?;
-        Ok(answer)
+        self.read_table(table)?;
+        let hash = self.hasher.hash_one(&key);
+        let rows = self.table(table);
+        Ok(
+            match rows.rows.find_mut(hash, |row| row.place.has_key(&key)) {
+                Some(row) => {
+                    row.is_asked = true;
+                    Found::Known(row.place.held())
+                }
+                None if rows.has_all => Found::Known(None),
+                None => Found::Unknown,
+            },
+        )
     }
 
     /// Some read asks for a row of it by key, so its rows are indexed from now on.
@@ -529,32 +539,6 @@ impl<C: Changes> EntityRows<C> {
                     Uncommitted::Restored(rows) => self.index_restored(table, batch, &rows),
                 }
             }
-        }
-        Ok(())
-    }
-
-    /// Looks rows of `table` up by key.
-    pub(crate) fn find<'k>(
-        &mut self,
-        table: Table,
-        keys: impl IntoIterator<Item = KeyRef<'k>>,
-        mut each: impl FnMut(Found<C>),
-    ) -> Result<()> {
-        self.read_table(table)?;
-        let hasher = self.hasher.clone();
-        let rows = self.table(table);
-        for key in keys {
-            let hash = hasher.hash_one(&key);
-            each(
-                match rows.rows.find_mut(hash, |row| row.place.has_key(&key)) {
-                    Some(row) => {
-                        row.is_asked = true;
-                        Found::Known(row.place.held())
-                    }
-                    None if rows.has_all => Found::Known(None),
-                    None => Found::Unknown,
-                },
-            );
         }
         Ok(())
     }
@@ -587,42 +571,34 @@ impl<C: Changes> EntityRows<C> {
     /// Keeps what storage answered for rows nothing has kept since: a batch's
     /// is newer. Keeps nothing when a change storage may not have had when the
     /// read started, with the batches up to `committed`, has come and gone. Each
-    /// comes with the last event it is wanted for. Whether each was kept, in order.
+    /// comes with the last event it is wanted for.
     pub(crate) fn remember(
         &mut self,
         table: Table,
         committed: u64,
         rows: impl IntoIterator<Item = (Key, Option<Row>, u64)>,
-    ) -> Vec<bool> {
+    ) {
         let TableRows {
             is_read,
             forgotten_batch,
             ..
         } = *self.table(table);
         if self.is_complete || !is_read || forgotten_batch.max(self.rolled_back_batch) > committed {
-            return rows.into_iter().map(|_| false).collect();
+            return;
         }
-        rows.into_iter()
-            .map(|(key, row, wanted_until)| {
-                let hash = self.hasher.hash_one(key.as_ref());
-                let known = &self.table(table).rows;
-                let is_new = known
-                    .find(hash, |row| row.place.has_key(&key.as_ref()))
-                    .is_none();
-                if is_new {
-                    self.put_read(table, 0, key.clone(), row);
-                    if wanted_until > self.front {
-                        self.want(table, &key.as_ref(), wanted_until);
-                    }
+        for (key, row, wanted_until) in rows {
+            let hash = self.hasher.hash_one(key.as_ref());
+            let known = &self.table(table).rows;
+            if known
+                .find(hash, |row| row.place.has_key(&key.as_ref()))
+                .is_none()
+            {
+                self.put_read(table, 0, key.clone(), row);
+                if wanted_until > self.front {
+                    self.want(table, &key.as_ref(), wanted_until);
                 }
-                is_new
-            })
-            .collect()
-    }
-
-    /// The last batch whose changes are here, or the last rollback.
-    pub(crate) fn last_batch(&self) -> u64 {
-        self.last_batch
+            }
+        }
     }
 
     /// Every row of `table` the filter matches, in the order of their keys:
@@ -978,12 +954,10 @@ mod tests {
         Frontier::from([(1, checkpoint_id)])
     }
 
-    /// What `find` says of each id: its value, `none` or `?`.
+    /// What `find_one` says of each id: its value, `none` or `?`.
     fn look_up(rows: &mut Rows, ids: &[&str]) -> Vec<String> {
-        let keys: Vec<Key> = ids.iter().map(|id| key(id)).collect();
-        let mut said = Vec::new();
-        rows.find(POOL, keys.iter().map(Key::as_ref), |found| {
-            said.push(match found {
+        ids.iter()
+            .map(|id| match rows.find_one(POOL, key(id).as_ref()).unwrap() {
                 Found::Unknown => "?".to_string(),
                 Found::Known(None) => "none".to_string(),
                 Found::Known(Some(held)) => {
@@ -996,10 +970,8 @@ mod tests {
                     };
                     value.to_string()
                 }
-            });
-        })
-        .unwrap();
-        said
+            })
+            .collect()
     }
 
     fn value_is(value: &str) -> Filter {

@@ -297,24 +297,6 @@ impl Filter {
         Ok(Filter { checks })
     }
 
-    /// The ids a filter names when it names rows by id and nothing else: what
-    /// a get by id reads.
-    pub(crate) fn ids(&self, shape: &Shape) -> Option<Vec<Key>> {
-        match self.checks.as_slice() {
-            [Check::In { field, values, .. }] if *field == shape.id => {
-                values.iter().map(Key::of).collect()
-            }
-            [
-                Check::Compare {
-                    field,
-                    operator: Operator::Eq,
-                    value,
-                },
-            ] if *field == shape.id => Some(vec![Key::of(value)?]),
-            _ => None,
-        }
-    }
-
     /// The field that has to be equal to one of these values, by [`FieldShape::equal_key`],
     /// where that is all it takes to match.
     pub(crate) fn equal_to(&self, shape: &Shape) -> Option<(usize, Vec<KeyRef<'static>>)> {
@@ -764,23 +746,6 @@ mod tests {
         assert_eq!(
             matching(&[condition("amount", Operator::In, &[])], &rows),
             ids(&[])
-        );
-    }
-
-    #[test]
-    fn a_filter_on_the_id_alone_names_its_ids() {
-        let shape = shape();
-        let ids =
-            |conditions: &[Condition]| Filter::compile(&shape, conditions).unwrap().ids(&shape);
-        assert_eq!(
-            (
-                ids(&[condition("id", Operator::In, &[&["a"], &["b"]])]),
-                ids(&[condition("amount", Operator::Eq, &[&["1"]])]),
-            ),
-            (
-                Some(vec![Key::Text("a".into()), Key::Text("b".into())]),
-                None
-            )
         );
     }
 }

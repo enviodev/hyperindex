@@ -566,7 +566,7 @@ let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 @module("viem") external toEventSelector: string => string = "toEventSelector"
 
 let heldLinesChain = ServedEvmChain.serveDuringSuite(
-  ~hyperSyncPort=18818,
+  ~hyperSyncPort=18823,
   ~rpcPort=18819,
   ~height=1,
   ~logs=[{blockNumber: 1, logIndex: 0, address, topics: [toEventSelector("event Transfer()")]}],

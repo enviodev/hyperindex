@@ -15,7 +15,7 @@ describe("EffectState rollback", () => {
     let table = self->EffectState.getTable(~effect, ~scope=CrossChain)
 
     // Survivors: monotonic metric counters and the consumed rate-limit budget.
-    table.stats->EffectState.queueEnqueued(~count=4)
+    table.stats->EffectState.queueChanged(~by=4)
     table.stats->EffectState.recordRetriedFailure->ignore
     table.stats->EffectState.recordTimeout
     table->EffectState.recordInvalidation
@@ -27,18 +27,6 @@ describe("EffectState rollback", () => {
       "a",
       {id: "a", output: "out"->(Utils.magic: string => Internal.effectOutput)},
     )
-    table.entries->Map.set(
-      "a",
-      {
-        output: "out"->(Utils.magic: string => Internal.effectOutput),
-        chainId: 1->ChainId.fromInt,
-        block: Block(0),
-        isReadFromDb: false,
-        isToBeStored: false,
-        usedOutputs: [],
-      },
-    )
-
     self->EffectState.resetForRollback
 
     let sameTable = self->EffectState.getTable(~effect, ~scope=CrossChain)
@@ -46,12 +34,10 @@ describe("EffectState rollback", () => {
       sameTable === table,
       sameTable.itemsToStore->Map.size,
       sameTable.invalidationsCount,
-      sameTable.entries->Map.size,
       (sameTable.rateLimitState->Option.getOrThrow).availableCalls,
       self->EffectState.toMetrics,
     )).toEqual((
       true,
-      0,
       0,
       0,
       2,

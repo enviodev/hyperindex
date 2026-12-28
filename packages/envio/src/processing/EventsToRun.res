@@ -1,9 +1,12 @@
 // The events the runs are for, in chunks and batches, and what Rust tells of them.
 
-open PlannedRun
-open PlannedLoop
+open HandlerRun
+open RunState
+open RowsAtHand
 open RunLog
-open PlannedRuns
+open RunAsks
+open RunResults
+open RunLoop
 
 // Returns what the last event stored so is of.
 let storeUpTo = (loop: t, front) => {
@@ -29,8 +32,10 @@ let storeUpTo = (loop: t, front) => {
   last
 }
 
+exception HandlerError({message: string, exn: exn, logger: Logger.t})
+
 let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
-  let {hostState} = loop.runtime.params
+  let {hostState} = loop.runtime
   let (handler, logger) = switch subject {
   | Item(item) => (
       switch item {
@@ -45,7 +50,7 @@ let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
       (hostState->HostState.getChain(~chainId)).logger,
     )
   }
-  RunLoop.HandlerError({
+  HandlerError({
     message: `Unexpected error in the ${handler}. Please handle the error to keep the indexer running smoothly.`,
     exn,
     logger,
@@ -91,11 +96,11 @@ let receive = (
     ?effects,
   } as message: Runtime.runHandlers,
 ) => {
-  if !(loop.runtime.params.hostState->HostState.isStopped) {
+  if !(loop.runtime.hostState->HostState.isStopped) {
     // Whatever it started over since, these events are stored.
     let lastStored = loop->storeUpTo(front)
     effects->Option.forEach(effects =>
-      loop->PlannedEffects.receive(effects, ~lastStored, ~isCurrent=epoch === loop.epoch)
+      loop->EffectsFromRust.receive(effects, ~lastStored, ~isCurrent=epoch === loop.epoch)
     )
     switch loop.batch {
     | Some({end, resolve}) if front >= end =>
@@ -104,7 +109,7 @@ let receive = (
     | _ => ()
     }
   }
-  if epoch === loop.epoch && !(loop.runtime.params.hostState->HostState.isStopped) {
+  if epoch === loop.epoch && !(loop.runtime.hostState->HostState.isStopped) {
     // The next run of an event starts once the one before heard that it was aborted.
     loop->abortNow
     // It ends what was waited for so far.
@@ -161,7 +166,7 @@ let handlerUseOf = (loop: t, subject: HandlerRun.subject) => {
   loop.handlers->Utils.Map.getOrAdd(key, () => {
     stat: switch subject {
     | Item(Event({eventConfig})) =>
-      Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
+      Some(loop.runtime.hostState->HostState.handlerStatFor(eventConfig))
     | Item(Block(_) | Transaction(_)) | Rollback(_) => None
     },
     eventsSinceMiss: 0,
@@ -260,7 +265,7 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
   let isAnyDropped = left->Array.length < loop.chunks->Array.length
   loop.chunks = left
   loop.chunks->Array.push({chunkNumber: number, chainId, items})->ignore
-  if loop.runtime.params.hostState->HostState.hasRollbackToReport {
+  if loop.runtime.hostState->HostState.hasRollbackToReport {
     // The onRollback handlers go first, once the next batch starts over with them.
     ()
   } else if isAnyDropped {
@@ -289,8 +294,7 @@ let takeBatch = (
 ) => {
   // What ran ahead may have left out what a block left.
   let isBlockLost =
-    !loop.keepsBlocks &&
-    loop.runtime.params.hostState->HostState.historyChainIds->Utils.Array.notEmpty
+    !loop.keepsBlocks && loop.runtime.hostState->HostState.historyChainIds->Utils.Array.notEmpty
   loop.keepsBlocks = loop.keepsBlocks || isBlockLost
   let startsOver =
     startsOver ||

@@ -888,8 +888,8 @@ indexer.onEvent({ contract: "Gravatar", event: "FactoryEvent" }, async ({ event,
       break;
     }
 
-    // getWhere on a nullable linkedEntity column registers an InMemoryTable
-    // index for that field. A subsequent set whose entity omits the FK key
+    // getWhere on a nullable linkedEntity column keeps which rows match it
+    // by that field. A subsequent set whose entity omits the FK key
     // (the common shape for nullable relations) used to crash inside
     // updateIndices with `UndefinedKey("gravatar_id")`.
     case "getWhereThenSetNullableFk": {

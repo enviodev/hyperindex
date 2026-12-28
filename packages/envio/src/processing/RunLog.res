@@ -1,8 +1,9 @@
 // What Rust hears of the runs: one log per turn of the event loop, and the rows they left. It
 // plays the log back.
 
-open PlannedRun
-open PlannedLoop
+open HandlerRun
+open RunState
+open RowsAtHand
 
 // In the order of `LogEntry` in Rust.
 type logEntry =
@@ -112,7 +113,7 @@ let stageWritten = (
   loop: t,
   {writtenEntity: entityConfig, writers, writtenCells, left}: writtenRows,
 ) => {
-  let client = loop.runtime.params.hostState->HostState.runtime
+  let client = loop.runtime.hostState->HostState.runtime
   let handle =
     client
     ->StorageClient.arena((~rows) =>
@@ -143,7 +144,7 @@ let clearLog = (loop: t) => {
 }
 
 let discard = (loop: t, staged: array<Runtime.writtenRows>) =>
-  loop.runtime.params.hostState
+  loop.runtime.hostState
   ->HostState.runtime
   ->StorageClient.discardStaged(staged->Array.map(({handle}) => handle))
 
@@ -303,7 +304,7 @@ let rec handOver = (
     startsOverAt !== None ||
     addedEvents->Utils.Array.notEmpty ||
     batchEnd !== None
-  if hasNews && !(loop.runtime.params.hostState->HostState.isStopped) {
+  if hasNews && !(loop.runtime.hostState->HostState.isStopped) {
     switch loop->stageAll {
     | exception RefusedRows(_) =>
       loop.checksRows = true
@@ -316,7 +317,7 @@ let rec handOver = (
     | written =>
       let {named, addedTables} = loop
       let (namedFilters, filterValues) = named.namedCells->filtersNamed
-      loop.runtime.params.hostState
+      loop.runtime.hostState
       ->HostState.runtime
       ->Runtime.handOver({
         epoch: loop.epoch,

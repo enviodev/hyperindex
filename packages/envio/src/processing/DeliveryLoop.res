@@ -239,11 +239,8 @@ let syncQueue = (state: HostState.t, lane: lane) => {
   let pending = lane.rows->Set.size - lane.removedAttempting + boundaries + lane.unread
   let count = pending - lane.attempting
   let change = count - lane.countedInQueue
-  let stats = (state->inMemTableOf(lane)).stats
-  if change > 0 {
-    stats->EffectState.queueEnqueued(~count=change)
-  } else if change < 0 {
-    stats->EffectState.queueDequeued(~count=-change)
+  if change !== 0 {
+    (state->inMemTableOf(lane)).stats->EffectState.queueChanged(~by=change)
   }
   lane.countedInQueue = count
 }
@@ -365,17 +362,13 @@ and startOrGiveUp = (state: HostState.t, row: row, ~inMemTable) => {
   }
 }
 
-and start = (state: HostState.t, row: row, ~inMemTable: EffectState.effectCacheInMemTable) => {
+and start = (state: HostState.t, row: row, ~inMemTable: EffectState.effectOutputs) => {
   row.state = Attempting({isBlockRemoved: false})
   row.lane.attempting = row.lane.attempting + 1
   state->inBackground(state->attempt(row, ~inMemTable), ~operation="send a delivery")
 }
 
-and attempt = async (
-  state: HostState.t,
-  row: row,
-  ~inMemTable: EffectState.effectCacheInMemTable,
-) => {
+and attempt = async (state: HostState.t, row: row, ~inMemTable: EffectState.effectOutputs) => {
   let {effect, chainId} = row.lane
   switch row.inputJson->S.parseJsonStringOrThrow(effect.input) {
   | exception S.Raised(error) =>
@@ -396,7 +389,7 @@ and attempt = async (
       row.firstAttemptedAt = Some(attemptedAt)
       attemptedAt
     }
-    let outcome = await LoadLayer.runWithTimeout(
+    let outcome = await EffectAttempt.runWithTimeout(
       ~effect,
       ~timeoutMs=Some(timeoutMs),
       ~stats=inMemTable.stats,
@@ -445,14 +438,14 @@ and attempt = async (
         | Some(giveUpAfterMs) => state->giveUp(failure, ~giveUpAfterMs)
         | None =>
           loop.outcomes.failed->Array.push(failure)->ignore
-          let waitMs = backoff->LoadLayer.backoffMs(~failures=row.attemptCount)
+          let waitMs = backoff->EffectAttempt.backoffMs(~failures=row.attemptCount)
           row.state = BackingOff
           switch inMemTable.stats->EffectState.recordRetriedFailure {
           | Some(failedAttemptsNotLogged) =>
             logger->Logger.warn(
               retryWarning(~effectName=effect.name, ~isRollbackBoundary=row.isRollbackBoundary),
               ~params={
-                "input": row.inputJson->LoadLayer.cutText(~limit=1000),
+                "input": row.inputJson->EffectAttempt.cutText(~limit=1000),
                 "err": exn,
                 "attempt": row.attemptCount,
                 "failingForSeconds": ((clock.wallTime() -. firstAttemptedAt) /. 1000.)->Math.floor,

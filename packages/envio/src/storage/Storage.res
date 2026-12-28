@@ -261,20 +261,15 @@ let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.S
 })
 
 type stager = (
-  ~batch: Batch.t,
   ~rawEvents: array<Internal.rawEvent>,
-  ~updatedEntities: array<Persistence.updatedEntity>,
   ~deliveries: array<Persistence.delivery>,
   ~effectCaches: array<Persistence.updatedEffectCache>,
 ) => Runtime.staged
 
-// What a batch's handlers left to write, staged into the arenas the runtime
-// commits from. The rows of each store are timed apart, so each store's
-// write is charged for staging what it keeps: an entity both keep is staged
-// once for the two.
+// What a batch's handlers left to write but for entity rows, staged into the arenas the
+// runtime commits from.
 let makeStager = (client: StorageClient.t): stager => {
   let layouts = client->StorageClient.layouts
-  let entityWriters = layouts.entities->Array.map(layout => layout.fields->StagedRows.writersOf)
   let rawEventWriters = layouts.rawEvents->StagedRows.writersOf
   let effectCacheWriters = layouts.effectCache->StagedRows.writersOf
   let deliveryWriters = layouts.deliveries->StagedRows.writersOf
@@ -285,9 +280,7 @@ let makeStager = (client: StorageClient.t): stager => {
     ->stageRowsOrThrow(~writers, items)
 
   (
-    ~batch: Batch.t,
     ~rawEvents: array<Internal.rawEvent>,
-    ~updatedEntities: array<Persistence.updatedEntity>,
     ~deliveries: array<Persistence.delivery>,
     ~effectCaches: array<Persistence.updatedEffectCache>,
   ): Runtime.staged => {
@@ -297,8 +290,6 @@ let makeStager = (client: StorageClient.t): stager => {
       handle
     }
     let stagingStarted = Performance.now()
-    let clickHouseStagingSeconds = ref(0.)
-    let clickHouseOnlyStagingSeconds = ref(0.)
     try {
       let rawEvents = switch rawEvents {
       | [] => None
@@ -349,45 +340,6 @@ let makeStager = (client: StorageClient.t): stager => {
           )
         }
       }
-      let changes = updatedEntities->Array.filterMap(({entityConfig, scope, changes}) =>
-        switch changes {
-        | [] => None
-        | changes =>
-          let started = Performance.now()
-          let handle = try client
-          ->StorageClient.arena((~rows) =>
-            client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
-          )
-          ->stageChangesOrThrow(
-            ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
-            ~changes,
-            ~checkpointIdOf=change =>
-              batch->Batch.checkpointIdOf(
-                ~chainId=change->Change.getChainId,
-                ~block=change->Change.getBlock,
-              ),
-          )
-          ->staged catch {
-          | exn => throw(changesErrorOf(entityConfig, exn))
-          }
-          let seconds = started->Performance.secondsSince
-          if entityConfig.storage.clickhouse {
-            clickHouseStagingSeconds := clickHouseStagingSeconds.contents +. seconds
-          }
-          if !entityConfig.storage.postgres {
-            clickHouseOnlyStagingSeconds := clickHouseOnlyStagingSeconds.contents +. seconds
-          }
-          Some(
-            (
-              {
-                entity: entityConfig.index,
-                chainId: ?(scope->Internal.chainScopeChainId),
-                handle,
-              }: Runtime.stagedChanges
-            ),
-          )
-        }
-      )
       // Never rolled back, so written outside the batch's commit.
       let effectCaches = effectCaches->Array.map(({
         table,
@@ -425,41 +377,14 @@ let makeStager = (client: StorageClient.t): stager => {
       {
         ?rawEvents,
         ?deliveries,
-        changes,
         effectCaches,
-        postgresStagingSeconds: stagingStarted->Performance.secondsSince -.
-          clickHouseOnlyStagingSeconds.contents,
-        clickhouseStagingSeconds: clickHouseStagingSeconds.contents,
+        stagingSeconds: stagingStarted->Performance.secondsSince,
       }
     } catch {
     | exn =>
       client->StorageClient.discardStaged(handles)
       throw(exn)
     }
-  }
-}
-
-// The rows Rust answered a handler's read with, as the entity schema parses
-// them.
-let readRowsOrThrow = (
-  client: StorageClient.t,
-  ~entityConfig: Internal.entityConfig,
-  ~conditions: array<LoadCondition.t>,
-  result: StorageClient.queryResult,
-): array<Internal.entity> => {
-  let table = entityConfig.table
-  try client
-  ->StorageClient.read(result)
-  ->(Utils.magic: array<dict<unknown>> => array<unknown>)
-  ->S.parseOrThrow(table->Table.pgEntityRowsSchema)
-  ->(Utils.magic: array<unknown> => array<Internal.entity>) catch {
-  | exn =>
-    throw(
-      Persistence.StorageError({
-        message: `Failed to parse "${table.tableName}" loaded from storage by ${conditions->LoadFilter.describe}.`,
-        reason: exn,
-      }),
-    )
   }
 }
 

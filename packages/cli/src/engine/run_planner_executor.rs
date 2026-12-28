@@ -108,7 +108,6 @@ impl Engine {
         let (mut handed, names) = self.runs_handed_over(handed)?;
         {
             let planning = &mut self.state().planning;
-            planning.is_used = true;
             let found = std::mem::take(&mut planning.rows_found);
             if !starts_over {
                 handed.found = found;
@@ -121,13 +120,11 @@ impl Engine {
         Ok(())
     }
 
-    /// Tells the planner of its reads among those that are over, and leaves none where it
-    /// does the reading.
-    pub(super) fn reads_landed(self: &Arc<Self>, reads: &mut Vec<u32>, refusal: Option<Refusal>) {
-        if reads.is_empty() || !self.state().planning.is_used {
+    /// Tells the planner of its reads that are over.
+    pub(super) fn reads_landed(self: &Arc<Self>, reads: Vec<u32>, refusal: Option<Refusal>) {
+        if reads.is_empty() {
             return;
         }
-        let reads = std::mem::take(reads);
         self.plan_on(
             match refusal {
                 None => PlannerInput::RowsLanded(reads),
@@ -317,7 +314,7 @@ impl Engine {
             let started_ms = engine.clock.now_ms();
             let input = match engine.read_where_any(table, &conditions).await {
                 Ok(rows) => {
-                    engine.host.tell(HostRequest::FiltersRead {
+                    engine.host.tell(HostRequest::StorageRead {
                         entity: table.entity,
                         operation,
                         time: engine.read_since(started_ms),

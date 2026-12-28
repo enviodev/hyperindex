@@ -603,7 +603,7 @@ test("the real clock in the source layer", () => {
     "on the clock the module was given: a virtual-time scenario only sees and moves time that goes through it.";
   const timeouts = `Use \`clock.setTimeout(~label, ...)\` and \`clock.clearTimeout\` ${onTheClock}`;
   const now = `Use \`clock.now()\` ${onTheClock}`;
-  const clocked = ["processing/LoadLayer.res", "processing/EffectState.res"].map(
+  const clocked = ["processing/EffectAttempt.res", "processing/EffectState.res"].map(
     (name) => `packages/envio/src/${name}`,
   );
   const bad = [
@@ -1092,7 +1092,7 @@ test("an em dash anywhere in the repo", () => {
 
 test("a path a rule lists that is no longer in the repo", () => {
   const renamed = [
-    "packages/envio/src/processing/LoadLayer.res",
+    "packages/envio/src/processing/EffectAttempt.res",
     "packages/envio/src/utils/Clock.res",
     "packages/envio-tests/test/fixtures/ConsoleOrder.res",
   ];
@@ -1107,7 +1107,7 @@ test("a path a rule lists that is no longer in the repo", () => {
       bad: [
         ...violationsIn("packages/envio-tests/scripts/rules/sourceClock.ts")([
           1,
-          "`packages/envio/src/processing/LoadLayer.res` is listed here and is not in the repo",
+          "`packages/envio/src/processing/EffectAttempt.res` is listed here and is not in the repo",
           fix,
         ]),
         ...violationsIn("packages/envio-tests/scripts/rules/performanceReads.ts")([

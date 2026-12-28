@@ -92,15 +92,6 @@ pub struct BatchToRun {
     pub is_realtime: bool,
 }
 
-/// One entity's changes within one chain scope, staged.
-#[napi(object, object_to_js = false)]
-pub struct StagedChanges {
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    pub handle: u32,
-}
-
 #[napi(object, object_to_js = false)]
 pub struct StagedEffectCache {
     pub table: String,
@@ -109,16 +100,14 @@ pub struct StagedEffectCache {
     pub handle: u32,
 }
 
-/// What a batch's handlers left to write, staged by JavaScript.
+/// What a batch's handlers left to write but for entity rows, staged by JavaScript.
 #[napi(object, object_to_js = false)]
 pub struct StagedBatch {
     pub raw_events: Option<u32>,
     pub deliveries: Option<u32>,
-    pub changes: Vec<StagedChanges>,
     pub effect_caches: Vec<StagedEffectCache>,
-    /// How long staging took for each store, charged to its write.
-    pub postgres_staging_seconds: f64,
-    pub clickhouse_staging_seconds: f64,
+    /// Charged to the write.
+    pub staging_seconds: f64,
 }
 
 #[napi(object)]
@@ -135,20 +124,9 @@ pub struct ReadTime {
     pub seconds: f64,
 }
 
-/// Where the rows are at once an answer did what it led to.
-#[napi(object, object_from_js = false)]
-pub struct Answered {
-    /// The last batch or rollback that changed rows. `NewestRows` name the one they are
-    /// as of.
-    pub last_batch: f64,
-    /// About how much memory the rows take that the last batch changed.
-    pub changed_bytes: f64,
-}
-
 /// Whether JavaScript runs more events ahead of the front, and why not.
-#[napi(string_enum)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RunsAhead {
+pub(crate) enum RunsAhead {
     /// It does.
     GoOn,
     /// There are none left.
@@ -158,46 +136,6 @@ pub enum RunsAhead {
     /// The next is too far ahead, and the front waits for something else than rows, such
     /// as an effect.
     WaitWithTheFront,
-}
-
-/// Rows of an entity within one chain scope, by id, that runs ahead of the front
-/// want.
-#[napi(object, object_to_js = false)]
-pub struct WantedRows {
-    /// What to tell once they are in memory.
-    pub read: u32,
-    /// The nearest event that wants one, and the last.
-    pub position: i64,
-    pub wanted_until: i64,
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    /// A read by id in this scope, naming none.
-    pub conditions: Vec<Condition>,
-    /// Between NULs, which no id storage takes has: one string crosses faster than
-    /// many.
-    pub ids: String,
-}
-
-/// The rows a read by id brought into memory.
-#[napi(object, object_from_js = false)]
-pub struct BroughtRows {
-    pub count: u32,
-    pub time: ReadTime,
-    pub newest: Option<NewestRows>,
-}
-
-/// Rows as they are after every batch up to `batch`: the last one, or they are not
-/// to be used.
-#[napi(object, object_from_js = false)]
-pub struct NewestRows {
-    pub batch: f64,
-    pub rows: QueryResult,
-    pub bytes: f64,
-    /// Those of `rows` some batch changed since storage was asked, by their place.
-    pub outdated: Vec<u32>,
-    /// The ids storage has no row of.
-    pub missing: Vec<String>,
 }
 
 /// The rows of an entity within one chain scope, as runs handed over name them from here on.
@@ -400,16 +338,6 @@ pub struct RolledBackRows {
     pub ids: QueryResult,
 }
 
-/// Rows a batch's handlers read that the batch doesn't hold: an entity's
-/// rows within one chain scope, by id or by a getWhere filter.
-#[napi(object, object_to_js = false)]
-pub struct RowsToRead {
-    pub entity: u32,
-    /// The scope's chain, for a per-chain entity.
-    pub chain_id: Option<i64>,
-    pub conditions: Vec<Condition>,
-}
-
 /// What processing asks of JavaScript. One with a `request` waits for
 /// `Runtime.answer` with it.
 #[napi(discriminant = "kind", object_from_js = false)]
@@ -429,27 +357,6 @@ pub enum HostRequest {
         follows: Option<u32>,
         chain_id: i64,
         items: BuiltItems,
-    },
-    /// The rows `readRows` asked for as `read`, one result per read, in its
-    /// order, with the time each took: what earlier batches wrote, committed
-    /// or not. Or `refusal`, why storage refused one of them. Not answered.
-    RowsAnswer {
-        read: u32,
-        rows: Vec<QueryResult>,
-        times: Vec<ReadTime>,
-        refusal: Option<Refusal>,
-    },
-    /// Rows `wantRows` asked for are in memory, `ids` of an entity, by a query of
-    /// their own or, with `queries` 0, one of another read. Every row of each of
-    /// `reads` is there now. Storage refused them when `brought` is absent. Not
-    /// answered.
-    RowsBrought {
-        reads: Vec<u32>,
-        entity: u32,
-        chain_id: Option<i64>,
-        ids: u32,
-        queries: u32,
-        brought: Option<BroughtRows>,
     },
     /// Run the handlers of these events again, in this order, each once JavaScript has its rows.
     /// Not answered, but handed over.
@@ -497,9 +404,8 @@ pub enum HostRequest {
         refusal: Option<Refusal>,
         refused_lookups: Vec<RefusedLookup>,
     },
-    /// Storage was read by filters runs asked for, `values` of them by `size` values. Not
-    /// answered.
-    FiltersRead {
+    /// Storage was read for runs, by so many ids or values of filters. Not answered.
+    StorageRead {
         entity: u32,
         operation: String,
         time: ReadTime,
@@ -507,9 +413,6 @@ pub enum HostRequest {
         values: u32,
         rows: u32,
     },
-    /// How many events past the front to run ahead, when that changed: none while memory
-    /// has no room for the rows of more. Not answered.
-    LookAhead { events: i64 },
     /// Run the contractRegister handlers of these items. Answered
     /// `Registrations`.
     RunContractRegister {
@@ -569,8 +472,6 @@ pub enum HostAnswer {
     Done,
     BatchDone {
         staged: StagedBatch,
-        /// Where the front is.
-        front: i64,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,

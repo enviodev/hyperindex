@@ -1,6 +1,6 @@
 // The filters of a table whose matches are at hand, kept as rows change.
 
-open PlannedRun
+open HandlerRun
 
 let valuesNamed = (filter: EntityFilter.t) =>
   switch filter->EntityFilter.asSingleOperator {

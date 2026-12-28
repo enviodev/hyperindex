@@ -5,8 +5,6 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use tokio::sync::oneshot;
-
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
@@ -322,13 +320,11 @@ impl ChainState {
     }
 }
 
-/// The runs of handlers that Rust plans, where it does.
+/// The runs of handlers, which JavaScript hands over.
 #[derive(Default)]
 pub(super) struct Planning {
     /// Lent to the one task that works through `inputs`.
     pub(super) planner: Option<Box<RunPlanner>>,
-    /// JavaScript hands its runs over.
-    pub(super) is_used: bool,
     pub(super) is_working: bool,
     /// The next time it goes on without any input.
     pub(super) wakes_at_ms: Option<u64>,
@@ -381,10 +377,8 @@ pub(crate) struct IndexerState {
     /// The entity rows handlers read, kept between batches.
     pub(crate) entities: EntityRows<StagedChanges>,
     /// The rows runs ahead of the front ask for.
-    pub(super) row_loader: RowLoader<oneshot::Sender<()>>,
-    /// About how much memory the rows take that the last batch changed.
-    pub(super) changed_bytes: usize,
-    /// What JavaScript was last told: how many events past the front to run ahead.
+    pub(super) row_loader: RowLoader,
+    /// How many events past the front run ahead.
     pub(super) events_ahead: u64,
     /// How a read by id of each table those are of is written.
     pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
@@ -428,7 +422,6 @@ impl IndexerState {
             chains,
             entities,
             row_loader: RowLoader::new(connections),
-            changed_bytes: 0,
             events_ahead: LEAST_EVENTS_AHEAD,
             row_templates: BTreeMap::new(),
             planning: Planning::default(),

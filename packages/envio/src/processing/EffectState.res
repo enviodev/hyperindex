@@ -1,9 +1,7 @@
-// Owns all per-(effect, scope) runtime state and its lifecycle. A single store
-// of tables holds the cache alongside the counters and rate-limit window that
-// must outlive a rollback; `resetForRollback` clears only the cache in place so
-// that survival is structural rather than remembered.
+// What JavaScript keeps of each effect within one chain scope: the outputs a batch is to store,
+// and the counters metrics tell.
 
-// Per-scope rate-limit window and queue. A chain-scoped effect gets one of
+// The rate limit of a delivery's effect: Rust keeps those of the ones handlers wait for. A chain-scoped effect gets one of
 // these per chain, so each chain's throughput is independent.
 type effectRateLimitState = {
   callsPerDuration: int,
@@ -16,8 +14,7 @@ type effectRateLimitState = {
 }
 
 // Per-(effect, scope) counters rendered into the envio_effect_* metrics. Live
-// on the cache table and survive a rollback because the table does, keeping the
-// prometheus counters monotonic across a reorg.
+// on past a rollback, keeping the prometheus counters monotonic.
 type effectStats = {
   effectName: string,
   scope: Internal.chainScope,
@@ -50,42 +47,16 @@ type effectStats = {
   mutable failedAttemptsNotLogged: int,
 }
 
-// A handler output, stamped with the block whose handler produced it. A
-// cross-chain effect's entries come from several chains, each written as far
-// as its own chain is.
-type rec cacheEntry = {
-  output: Internal.effectOutput,
-  chainId: ChainId.t,
-  block: ChangeBlock.t,
-  // Dropped after the outputs that have to be computed again.
-  isReadFromDb: bool,
-  // Its effect caches it, and no event that used it is stored yet.
-  mutable isToBeStored: bool,
-  // Those of the effects its effect called, to be stored along with it.
-  mutable usedOutputs: array<usedOutput>,
-}
-
-and usedOutput = {
-  outputs: effectCacheInMemTable,
-  cacheKey: string,
-  // An event that used it is stored, maybe before the output came.
-  mutable isStored: bool,
-}
-
-and effectCacheInMemTable = {
-  // Handler outputs the next write persists. Drained each write; what stays in
-  // `entries` is driven by the per-entry block instead.
-  mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
-  mutable invalidationsCount: int,
-  // Written entries are dropped once persisted or re-derivable, mirroring
-  // entity changes; a db read is stamped LoadedFromDb.
-  mutable entries: Map.t<string, cacheEntry>,
+// Of an effect within one chain scope.
+type effectOutputs = {
   effect: Internal.effect,
-  // The scope this cache is for and its resolved db table (the address). The
-  // in-mem table is keyed by `table.tableName`, so a cross-chain and a
-  // chain-scoped cache for the same effect stay isolated.
   scope: Internal.chainScope,
+  // Where storage keeps them.
   table: Table.table,
+  // Those the next batch stores.
+  mutable itemsToStore: Map.t<string, Internal.effectCacheItem>,
+  // Stored ones refused since the last batch, which the next replaces.
+  mutable invalidationsCount: int,
   rateLimitState: option<effectRateLimitState>,
   stats: effectStats,
 }
@@ -96,14 +67,9 @@ type effectRun = {
   // Of that run.
   makeLogger: unit => Logger.t,
   effectName: string,
-  // The handler run's call it is of makes one attempt, and so do the calls the
-  // effect makes.
-  isForgiven: bool,
   // An effect this one called aborted during its attempt, so the attempt's
   // output is discarded even if the function caught the abort and returned.
   mutable sawAbort: bool,
-  // Of the effects this one called.
-  usedOutputs: array<usedOutput>,
 }
 
 // Cache-row count loaded from the db on restart for an effect whose in-mem
@@ -117,9 +83,8 @@ type unregisteredCacheCount = {
 }
 
 type t = {
-  // The single per-(effect, scope) store. Cache-derived fields are cleared on
-  // rollback; stats and the rate-limit window survive because the table does.
-  tables: dict<effectCacheInMemTable>,
+  // By the table storage keeps them in.
+  tables: dict<effectOutputs>,
   unregisteredCacheCounts: dict<unregisteredCacheCount>,
   clock: Clock.t,
 }
@@ -189,9 +154,7 @@ let recordRetriedFailure = (stats: effectStats) => {
   }
 }
 
-let queueEnqueued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount + count
-
-let queueDequeued = (stats: effectStats, ~count) => stats.queueCount = stats.queueCount - count
+let queueChanged = (stats: effectStats, ~by) => stats.queueCount = stats.queueCount + by
 
 // Rust decides who waits for the rate limit of effects whose calls it plans.
 let setQueue = (stats: effectStats, ~count, ~waitSeconds) => {
@@ -201,12 +164,12 @@ let setQueue = (stats: effectStats, ~count, ~waitSeconds) => {
 
 // Bumps both the per-write invalidation count (consumed by the cache
 // persistence math) and the monotonic metric counter.
-let recordInvalidation = (inMemTable: effectCacheInMemTable) => {
+let recordInvalidation = (inMemTable: effectOutputs) => {
   inMemTable.invalidationsCount = inMemTable.invalidationsCount + 1
   inMemTable.stats.invalidationsCount = inMemTable.stats.invalidationsCount +. 1.
 }
 
-let commitCacheCount = (inMemTable: effectCacheInMemTable, ~count) => {
+let commitCacheCount = (inMemTable: effectOutputs, ~count) => {
   inMemTable.stats.cacheCount = count
   inMemTable.stats.hasCache = true
 }
@@ -255,11 +218,7 @@ let toMetrics = (self: t): array<HostCounters.effectMetrics> => {
   metrics
 }
 
-// Get, or lazily create, the in-mem table for an (effect, scope). On first
-// creation the rate-limit window is built from the effect config and any
-// matching unregistered cache count is consumed. A table recreated after a
-// rollback keeps its surviving stats and rate-limit window because the table
-// object itself survives: only its cache is cleared.
+// Made once first reached, with the count of what storage has that was told before.
 let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) => {
   let tableName = Internal.EffectCache.toTableName(~effectName=effect.name, ~scope)
   switch self.tables->Utils.Dict.dangerouslyGetNonOption(tableName) {
@@ -305,14 +264,13 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
         clock: self.clock,
       })
     }
-    let inMemTable: effectCacheInMemTable = {
+    let inMemTable: effectOutputs = {
       itemsToStore: Map.make(),
-      entries: Map.make(),
       invalidationsCount: 0,
+      rateLimitState,
       effect,
       scope,
       table: Internal.makeCacheTable(~effectName=effect.name, ~scope),
-      rateLimitState,
       stats,
     }
     self.tables->Dict.set(tableName, inMemTable)
@@ -323,7 +281,7 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
 // Takes up to `wanted` calls from the rate limit's current window, opening a
 // new window once the last one ended. Returns how many it took: all of them
 // without a rate limit.
-let takeRateLimitSlots = (inMemTable: effectCacheInMemTable, ~wanted) =>
+let takeRateLimitSlots = (inMemTable: effectOutputs, ~wanted) =>
   switch inMemTable.rateLimitState {
   | None => wanted
   | Some(state) =>
@@ -340,7 +298,7 @@ let takeRateLimitSlots = (inMemTable: effectCacheInMemTable, ~wanted) =>
 
 // Resolves when the rate limit's next window opens: one timer per window,
 // whoever waits on it. Its wait counts once toward the queue-wait metric.
-let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
+let nextRateLimitWindow = (inMemTable: effectOutputs) =>
   switch inMemTable.rateLimitState {
   | None => Promise.resolve()
   | Some(state) =>
@@ -366,12 +324,9 @@ let nextRateLimitWindow = (inMemTable: effectCacheInMemTable) =>
 
 let forEach = (self: t, fn) => self.tables->Utils.Dict.forEach(fn)
 
-// Clear the cache-derived fields on every table in place. The cache is
-// re-derivable from the db, but stats and the rate-limit window must survive a
-// reorg, so the table object (their owner) is kept and only its cache reset.
+// What effects returned may be of blocks taken back. The counters stay.
 let resetForRollback = (self: t) =>
   self.tables->Utils.Dict.forEach(t => {
-    t.entries = Map.make()
     t.itemsToStore = Map.make()
     t.invalidationsCount = 0
   })

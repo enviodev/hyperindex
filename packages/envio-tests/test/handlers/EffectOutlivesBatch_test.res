@@ -108,3 +108,75 @@ describe("An effect nobody awaits", () => {
     )
   })
 })
+
+let perChainScenario = Scenario.make(
+  ~configYaml=`
+name: effect-outputs-per-chain
+disable_default_cross_chain: true
+contracts:
+  - name: Token
+    events:
+      - event: Transfer()
+chains:
+  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+  - id: 1337
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Token
+        address: "0x0000000000000000000000000000000000000001"
+`,
+)
+
+describe("An output of a cross-chain effect that isn't cached", () => {
+  perChainScenario->Scenario.it(
+    "is let go of once the chain that used it wrote its batch, whatever the others wrote",
+    ~sources=[{chain: 1}, {chain: 1337}],
+    ~inMemoryObjectsTarget=0,
+    async (~t, ~indexer, ~source) => {
+      let calls = ref(0)
+      let echo = Envio.createEffect(
+        {name: "echo", input: S.string, output: S.string, rateLimit: Disable, crossChain: true},
+        async ({input}) => {
+          calls := calls.contents + 1
+          input ++ " output"
+        },
+      )
+      let callsAfterBatches = []
+      // Chain 1 never gets an answer to its query for items.
+      source(1).resolveGetHeightOrThrow(10_000)
+      let mock = source(1337)
+      mock.resolveGetHeightOrThrow(10_000)
+      for batch in 0 to 1 {
+        let item = (logIndex): ScriptedSource.itemMock => {
+          blockNumber: batch * 100 + 5,
+          logIndex,
+          handler: async args => {
+            let _ = await (args->contextOf).effect(echo, "a")
+          },
+        }
+        await mock.expectItemsQueries([
+          {
+            fromBlock: batch * 100 + 1,
+            reply: Respond({
+              items: [item(0), item(1)],
+              latestFetchedBlockNumber: batch * 100 + 100,
+            }),
+          },
+        ])
+        await indexer.getBatchWritePromise()
+        callsAfterBatches->Array.push(calls.contents)->ignore
+      }
+      t.expect(callsAfterBatches).toEqual([1, 2])
+    },
+  )
+})

@@ -1,286 +1,12 @@
-// The calls of effects of the runs Rust plans (`cli/src/engine/run_effects.rs`). Rust tells
-// which to make and when, and what becomes of their outputs. Here are the outputs, by input,
-// and the effects' functions that run.
+// The calls of effects Rust has made (`cli/src/engine/run_effects.rs`), and what became of them:
+// Rust tells which to make and when, who hears of a failure, and which outputs are stored.
 
-open PlannedRun
-open PlannedLoop
-open RunLog
-open PlannedRuns
-
-let callsOf = (loop: t, outputs: EffectState.effectCacheInMemTable) =>
-  loop.callsOf->Utils.Map.getOrAdd(outputs, () => {
-    let {effect, table} = outputs
-    let effectNumber = loop.effects->Array.length
-    loop.effects->Array.push(outputs)->ignore
-    let {hostState} = loop.runtime.params
-    let hasStoredOutputs = hostState->HostState.storedEffectCaches->Dict.has(table.tableName)
-    let rateLimit = effect.rateLimit->Option.map(({callsPerDuration, durationMs}) => {
-      Runtime.calls: callsPerDuration,
-      perMs: durationMs,
-    })
-    loop.addedEffects
-    ->Array.push(
-      switch effect.mode {
-      | ReadWithSpeculativeInput({timeoutMs, backoff}) => {
-          Runtime.timeoutMs,
-          backoff: ?(hostState->HostState.effectRetries ? Some(backoff) : None),
-          ?rateLimit,
-          hasStoredOutputs,
-        }
-      | DeprecatedReadWithSpeculativeInput | DurableDeliveryAfterCommit(_) => {
-          ?rateLimit,
-          hasStoredOutputs,
-        }
-      },
-    )
-    ->ignore
-    {effectNumber, byKey: Map.make()}
-  })
-
-let callOf = (loop: t, effect: Internal.effect, input, ~scope, ~calledFor) => {
-  let outputs = loop.runtime.params.hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
-  let {effectNumber, byKey} = loop->callsOf(outputs)
-  let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
-  byKey->Utils.Map.getOrAdd(cacheKey, () => {
-    let callNumber = loop.nextCall
-    loop.nextCall = callNumber + 1
-    loop.addedCalls->Array.push(effectNumber)->ignore
-    let call = {
-      callNumber,
-      outputs,
-      cacheKey,
-      input,
-      calledFor,
-      hasOutput: false,
-      output: %raw(`undefined`),
-      isStored: false,
-      usedAt: 0.,
-      storedAt: None,
-      attempt: Null.null,
-      error: None,
-      awaitedBy: [],
-      late: Null.null,
-    }
-    loop.callsByNumber->Map.set(callNumber, call)
-    call
-  })
-}
-
-// --- What handlers call. ---
-
-let outcomeFor = (call, {event: {failedCalls}, isPreload}: run) =>
-  if call.hasOutput {
-    Some(Ok(call.output))
-  } else if isPreload {
-    None
-  } else {
-    failedCalls
-    ->Null.toOption
-    ->Option.flatMap(failed => failed->Map.get(call))
-    ->Option.map(exn => Error(exn))
-  }
-
-let giveOutcome = (loop: t, run: run, call, outcome) => {
-  if call.hasOutput {
-    loop->readOutput(run, call)
-  }
-  toPromise(outcome)
-}
-
-// A preload run waits for no other attempt: that one may have the input of another run.
-let abortPreload = (loop: t, run) => {
-  loop->recordSeconds(run)
-  run->leaveBehind(Aborted)
-  loop->wake(~turn)
-}
-
-let hasFailedEarly = ({error, attempt}) =>
-  error !== None && attempt->Null.toOption->Option.mapOr(false, ({isOver}) => isOver)
-
-let whenLate = call =>
-  switch call.late->Null.toOption {
-  // Whoever awaits what comes of it does so in a microtask, and then it has to wait for the
-  // outputs called for before.
-  | _ if call.hasOutput =>
-    Promise.make((resolve, _) => RunWaits.onMicrotasksOver(() => resolve(call.output)))
-  | Some({awaitedLate}) => awaitedLate
-  | None =>
-    let {promise, resolve, reject} = Utils.Promise.withResolvers()
-    call.late = {awaitedLate: promise, giveLate: resolve, refuseLate: reject}->Null.make
-    promise
-  }
-
-// What to give for `then` with one callback, which doesn't tell yet that somebody waits: that
-// goes on once the output came. Where what comes of it is awaited before that, the run waits
-// with `awaited` like for any other output.
-let rec goOnLater = (output: promise<unknown>, ~awaited: unit => option<promise<unknown>>) =>
-  {
-    "then": onOutput => {
-      let isOver = ref(false)
-      let goOn = output =>
-        if isOver.contents {
-          Promise.make((_, _) => ())
-        } else {
-          isOver := true
-          Promise.resolve(onOutput(output))
-        }
-      let result = output->Promise.then(goOn)
-      let awaitResult = () =>
-        isOver.contents
-          ? None
-          : awaited()->Option.map(output => {
-              isOver := true
-              output->Promise.thenResolve(onOutput)
-            })
-      LazyPromise.make(~ask=(), ~answer=(_, takesError) =>
-        switch takesError ? awaitResult() : None {
-        | Some(result) => result
-        | None if takesError => result
-        | None =>
-          result->goOnLater(~awaited=awaitResult)->(Utils.magic: {"then": _} => promise<unknown>)
-        }
-      )
-    },
-  }
-
-let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectOutput> => {
-  call.usedAt = Math.max(call.usedAt, run.event.position)
-  switch call->outcomeFor(run) {
-  | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
-  | Some(outcome) if !run.lacksOutput && !(run->isHeldUp(~byOutputs=true)) =>
-    loop->giveOutcome(run, call, outcome)
-  | outcome =>
-    if outcome === None {
-      run.lacksOutput = true
-      run->noteWait
-      loop->tellWhoAsks(run)
-      loop->pushCall(Calls, call)
-    }
-    let ask = run->makeAsk
-    // A run may go on without: it waits only once it awaits the output. One that awaits what
-    // another was given asks for itself.
-    let awaited = ref(None)
-    let awaitOnce = () =>
-      switch awaited.contents {
-      | Some(promise) => promise
-      | None =>
-        let promise = loop->awaitOutput(run, call, ~ask)
-        awaited := Some(promise)
-        promise
-      }
-    LazyPromise.make(~ask=run, ~answer=(run, takesError) =>
-      switch RunScope.currentPlannedRun() {
-      | Some({status: Running} as asker) if asker !== run => askFor(asker)
-      | _ if takesError => awaitOnce()
-      | _ =>
-        call
-        ->whenLate
-        ->(Utils.magic: promise<Internal.effectOutput> => promise<unknown>)
-        ->goOnLater(~awaited=() =>
-          run.status === Running
-            ? Some(awaitOnce()->(Utils.magic: promise<Internal.effectOutput> => promise<unknown>))
-            : None
-        )
-        ->(Utils.magic: {"then": _} => promise<Internal.effectOutput>)
-      }
-    )
-  }
-}
-
-and awaitOutput = (loop: t, run: run, call, ~ask) =>
-  switch call->outcomeFor(run) {
-  | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
-  | None if run.isPreload && call->hasFailedEarly =>
-    loop->abortPreload(run)
-    loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
-  | Some(outcome) if !(run->isHeldUp(~byOutputs=true)) => loop->giveOutcome(run, call, outcome)
-  | outcome =>
-    if outcome === None {
-      loop->tellWhoAsks(run)
-      loop->pushCall(AsksForOutput, call)
-    }
-    if run.awaitsAnswers {
-      loop->wake(~turn)
-      Promise.make((resolve, reject) =>
-        loop->waitFor(
-          run,
-          OutputOf(call),
-          ~ask,
-          ~isOwnWrite=false,
-          ~answered=outcome->Option.map(outcome => Outcome(outcome)),
-          ~answer=found =>
-            switch found {
-            | Outcome(Ok(output)) => resolve(output)
-            | Outcome(Error(exn)) => reject(exn)
-            | Row(_) | Matching(_) => ()
-            },
-        )
-      )
-    } else {
-      loop->missed(run)
-      loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
-    }
-  }
-
-let setOutputOnceThere = (recorded, call) =>
-  if call.hasOutput {
-    recorded->HostState.setEffectCallOutput(call.output)
-  } else {
-    call
-    ->whenLate
-    ->RunWaits.settle(output => recorded->HostState.setEffectCallOutput(output), _ => ())
-  }
-
-// Notes the call, with its output once there is one, if the run counts.
-let record = (loop: t, run: run, effect: Internal.effect, input) =>
-  loop.runtime.params.hostState
-  ->HostState.effectCallRecorder
-  ->Option.map(record => {
-    let {subject} = run.event
-    let call: HostState.effectCall = {input: input}
-    switch subject {
-    | Item(item) =>
-      run->onStored(() =>
-        record(
-          ~effectName=effect.name,
-          ~chainId=item->Internal.getItemChainId,
-          ~blockNumber=item->Internal.getItemBlockNumber,
-          call,
-        )
-      )
-    | Rollback(_) => ()
-    }
-    call
-  })
-
-let rec call = (loop: t, run: run, effect: Internal.effect, input) => {
-  let {params} = loop.runtime
-  let {subject} = run.event
-  let chainId = subject->chainIdOf
-  let recorded = loop->record(run, effect, input)
-  switch effect.mode {
-  | DurableDeliveryAfterCommit(_) =>
-    params->UserContext.callDelivery(
-      ~chainId,
-      ~block=subject->blockOf,
-      ~isRollbackBoundary=switch subject {
-      | Rollback(_) => true
-      | Item(_) => false
-      },
-      ~onStored=queue => run->onStored(queue),
-      ~caller=None,
-      effect,
-      input,
-    )
-  | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
-    let scope = params->UserContext.scopeOf(effect, ~caller=None, ~chainId)
-    let called = loop->callOf(effect, input, ~scope, ~calledFor=subject)
-    recorded->Option.forEach(recorded => run->onStored(() => recorded->setOutputOnceThere(called)))
-    loop->askOutput(run, called, ~askFor=asker => loop->call(asker, effect, input))
-  }
-}
-
-// --- What Rust has called. ---
+open HandlerRun
+open RunState
+open RunResults
+open RunAsks
+open RunLoop
+open EffectCalls
 
 // The places of `ENDS_OF_CALLS` in Rust.
 type endOfCall =
@@ -359,15 +85,13 @@ let takeOutput = (loop: t, call, output) => {
 let rec makeAttempt = (loop: t, call, number) => {
   let {outputs: {effect, scope, stats}, input, calledFor} = call
   let effectRun: RunScope.effectRun = {
-    makeLogger: () => loop.runtime.params.hostState->loggerFor(calledFor),
+    makeLogger: () => loop.runtime.hostState->loggerFor(calledFor),
     effectName: effect.name,
-    isForgiven: false,
     sawAbort: false,
-    usedOutputs: [],
   }
   let attempt = {number, ofCall: call, effectRun, uses: [], isOver: false}
   call.attempt = attempt->Null.make
-  let context = UserContext.makeEffectContext(
+  let context = EffectContext.makeEffectContext(
     ~chainId=scope->Internal.chainScopeChainId,
     ~effectName=effect.name,
     ~defaultShouldCache=effect.defaultShouldCache,
@@ -399,7 +123,7 @@ let rec makeAttempt = (loop: t, call, number) => {
       loop->isOver(call, end, ~attempt=number, ~uses=attempt.uses)
     }
   }
-  running->RunWaits.settle(
+  running->Microtasks.settle(
     output => settle(Ok(output)),
     exn => settle(Error(exn->Utils.prettifyExn)),
   )
@@ -407,13 +131,13 @@ let rec makeAttempt = (loop: t, call, number) => {
 
 // Alone an effect that calls another really awaits it.
 and callFromEffect = (loop: t, {ofCall, uses} as attempt, effect: Internal.effect, input) => {
-  let {params} = loop.runtime
+  let {hostState} = loop.runtime
   let {calledFor} = ofCall
   let caller = Some(ofCall.outputs.effect)
   let chainId = calledFor->chainIdOf
   switch effect.mode {
   | DurableDeliveryAfterCommit(_) =>
-    params->UserContext.callDelivery(
+    hostState->EffectContext.callDelivery(
       ~chainId,
       ~block=calledFor->blockOf,
       ~isRollbackBoundary=false,
@@ -423,7 +147,7 @@ and callFromEffect = (loop: t, {ofCall, uses} as attempt, effect: Internal.effec
       input,
     )
   | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
-    let scope = params->UserContext.scopeOf(effect, ~caller, ~chainId)
+    let scope = hostState->EffectContext.scopeOf(effect, ~caller, ~chainId)
     let call = loop->callOf(effect, input, ~scope, ~calledFor)
     call.usedAt = Math.max(call.usedAt, ofCall.usedAt)
     uses->Array.push(call)->ignore
@@ -441,7 +165,7 @@ and callFromEffect = (loop: t, {ofCall, uses} as attempt, effect: Internal.effec
 
 let readStored = async (loop: t, outputs, calls: array<call>) => {
   let found = Map.make()
-  await loop.runtime.params.hostState->LoadLayer.readStored(
+  await loop.runtime.hostState->EffectCache.readStored(
     outputs,
     calls->Array.map(({cacheKey}) => cacheKey),
     ~onOutput=(cacheKey, output) => found->Map.set(cacheKey, output),
@@ -479,7 +203,7 @@ let timeOut = (loop: t, call: call, number) =>
     stats->EffectState.recordTimeout
     switch effect.mode {
     | ReadWithSpeculativeInput({timeoutMs}) =>
-      call.error = Some(LoadLayer.timeoutError(~effect, ~timeoutMs))
+      call.error = Some(EffectAttempt.timeoutError(~effect, ~timeoutMs))
       loop->abortPreloads(call)
     | DeprecatedReadWithSpeculativeInput | DurableDeliveryAfterCommit(_) => ()
     }
@@ -491,7 +215,7 @@ let warnOfRetry = (loop: t, {call: number, failures, failingForMs, waitMs}: Runt
   | Some({error: Some(exn), attempt, outputs: {effect, stats}, input, cacheKey}) =>
     switch (stats->EffectState.recordRetriedFailure, attempt->Null.toOption) {
     | (Some(failedAttemptsNotLogged), Some({effectRun})) =>
-      LoadLayer.warnFailure(
+      EffectAttempt.warnFailure(
         ~effect,
         ~input,
         ~cacheKey,
@@ -551,7 +275,7 @@ let store = (call, lastStored: option<HandlerRun.subject>) => {
 let letGoOf = (loop: t, call) => {
   let isWritten = switch call.storedAt {
   | Some((chainId, block)) =>
-    loop.runtime.params.hostState
+    loop.runtime.hostState
     ->HostState.writtenBlocks
     ->WrittenBlocks.includes(~chainId, ~block)
   | None => true

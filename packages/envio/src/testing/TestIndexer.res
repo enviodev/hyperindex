@@ -26,7 +26,7 @@ type testIndexerState = {
   // order, until the checkpoint is written.
   mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
   // What each batch staged, applied to `entities` once its write commits.
-  mutable stagedBatches: array<(Batch.t, array<Persistence.updatedEntity>)>,
+  mutable stagedBatches: array<(Batch.t, array<BatchChanges.changedRows>)>,
   // Addresses storage committed for a batch whose commit JavaScript hasn't
   // applied yet: a later write can land before the earlier one's
   // `Committed` is handled.
@@ -78,7 +78,7 @@ let readChainId = (entity: Internal.entity, ~field: Table.field): option<ChainId
 let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
-  ~updatedEntities: array<Persistence.updatedEntity>,
+  ~changedRows: array<BatchChanges.changedRows>,
   ~registeredRows as rows: array<AddressRows.row>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
@@ -104,7 +104,7 @@ let handleWriteBatch = (
     )
   })
 
-  updatedEntities->Array.forEach(({entityConfig, scope, changes}: Persistence.updatedEntity) => {
+  changedRows->Array.forEach(({entityConfig, scope, changes}: BatchChanges.changedRows) => {
     let entityName = entityConfig.name
     // The scope is what makes a per-chain row identifiable, so it's stamped
     // onto the stored entity the same way the Postgres write path does.
@@ -338,7 +338,7 @@ let applyCommitted = (state: testIndexerState, ~config, ~indexer: Indexer.t, ~fr
   state.unappliedAddresses = rows->Array.filter(row => !isApplied(row))
   state->handleWriteBatch(
     ~config,
-    ~updatedEntities=committed->Array.flatMap(((_, updated)) => updated),
+    ~changedRows=committed->Array.flatMap(((_, changedRows)) => changedRows),
     ~registeredRows=rows->Array.filter(isApplied),
     ~checkpointChainIds=committed->Array.flatMap(((batch, _)) => batch.checkpointChainIds),
     ~checkpointBlockNumbers=committed->Array.flatMap(((batch, _)) => batch.checkpointBlockNumbers),
@@ -468,7 +468,7 @@ let parseBlockRange = (
 // The store owns its entities. Copy on the boundary with user code, both when
 // handing one out (get/getAll/getOrThrow) and when taking one in (set), so a
 // user mutating a returned entity, or an object they passed to `set`, can't
-// corrupt the in-memory store. The copy is shallow (matching InMemoryTable):
+// corrupt the in-memory store. The copy is shallow (one level deep):
 // scalar fields (string/bigint/BigDecimal) are immutable, but array-valued
 // fields still share the backing array, so in-place mutation of those leaks.
 let copyEntity = (entity: Internal.entity): Internal.entity =>
@@ -906,13 +906,17 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~processChainConfig,
                 ~addresses=state.addresses->AddressRows.Table.rows,
               )
+              let batchChanges = BatchChanges.make()
               let hostState = HostState.makeFromDbState(
                 ~config,
                 ~logger,
                 ~storage,
                 ~indexer,
-                ~onStaged=(~batch, ~updatedEntities) =>
-                  state.stagedBatches->Array.push((batch, updatedEntities))->ignore,
+                ~onRowStored=stored => batchChanges->BatchChanges.record(stored),
+                ~onStaged=batch =>
+                  state.stagedBatches
+                  ->Array.push((batch, batchChanges->BatchChanges.take))
+                  ->ignore,
                 // A write that lands after this run stopped belongs to its
                 // indexer alone: the next run has reset what it would apply to.
                 ~onCommitted=frontier =>

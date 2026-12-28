@@ -523,35 +523,6 @@ fn chain_cell(chain_id: u64, mode: ChainIdMode) -> Cell<'static> {
     }
 }
 
-/// Rows found of the entity within one chain scope, laid out as storage would
-/// have returned them.
-pub(crate) fn held_result(
-    entity: &Entity,
-    chain_id: Option<u64>,
-    mode: ChainIdMode,
-    rows: &[Held<StagedChanges>],
-) -> Result<ResultSet> {
-    let columns = columns_of(entity, mode);
-    let mut cells = Vec::with_capacity(rows.len() * columns.len());
-    for row in rows {
-        match row {
-            Held::Staged { changes, index } => {
-                for cell in changes.cells(*index) {
-                    cells.push(cell?);
-                }
-            }
-            Held::Read(row) => cells.extend(row.iter().map(cell_of)),
-        }
-        if entity.chain_id.is_some() {
-            cells.push(chain_cell(
-                chain_id.context("A per-chain entity's rows were read without their chain")?,
-                mode,
-            ));
-        }
-    }
-    lay_out(&cells, columns)
-}
-
 /// The ids of rows, with the chain column of a per-chain entity: what a
 /// rollback changed, as `onRollback` reports it.
 pub(crate) fn ids_result(
@@ -838,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_set_reads_change_by_change_and_lays_out_as_storage_reads() {
+    fn a_change_set_reads_change_by_change() {
         let changes = change_set(
             pool(),
             None,
@@ -850,18 +821,7 @@ mod tests {
                 Change::Delete("b", 2),
             ],
         );
-        let staged =
-            Arc::new(StagedChanges::copy(&pool(), &changes.rows, ChainIdMode::Int32).unwrap());
-        let result = held_result(
-            &pool(),
-            None,
-            ChainIdMode::Int32,
-            &[Held::Staged {
-                changes: staged.clone(),
-                index: 2,
-            }],
-        )
-        .unwrap();
+        let staged = StagedChanges::copy(&pool(), &changes.rows, ChainIdMode::Int32).unwrap();
         let row = |id: &str, owner: &str, count: &str| {
             Row::from(vec![
                 Value::Text(id.into()),
@@ -870,26 +830,20 @@ mod tests {
             ])
         };
         assert_eq!(
-            (
-                (0..staged.len())
-                    .map(|index| {
-                        (
-                            staged.key(index).unwrap().into_owned(),
-                            staged.row(index).unwrap(),
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-                result_rows(&pool(), &result).unwrap(),
-            ),
-            (
-                vec![
-                    (Key::Text("a".into()), Some(row("a", "x", "1"))),
-                    (Key::Text("b".into()), Some(row("b", "y", "2"))),
-                    (Key::Text("a".into()), Some(row("a", "z", "3"))),
-                    (Key::Text("b".into()), None),
-                ],
-                vec![(Key::Text("a".into()), row("a", "z", "3"))]
-            )
+            (0..staged.len())
+                .map(|index| {
+                    (
+                        staged.key(index).unwrap().into_owned(),
+                        staged.row(index).unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            [
+                (Key::Text("a".into()), Some(row("a", "x", "1"))),
+                (Key::Text("b".into()), Some(row("b", "y", "2"))),
+                (Key::Text("a".into()), Some(row("a", "z", "3"))),
+                (Key::Text("b".into()), None),
+            ]
         );
     }
 }

@@ -21,7 +21,6 @@ type deliveryRun = {logger: Logger.t}
 
 type t =
   | Handler(HandlerRun.run)
-  | PlannedHandler(PlannedRun.run)
   | ContractRegister(contractRegisterRun)
   | Effect(effectRun)
   | Delivery(deliveryRun)
@@ -72,48 +71,21 @@ let currentHandlerRun = () =>
 // The handler run a `context.${prop}` call belongs to. Work a run started without
 // awaiting it is caught here once its handler has resolved.
 let currentHandlerRunOrThrow = (~prop) =>
-  switch currentHandlerRun() {
-  | Some({status: Stored} as run) =>
-    throwResolved(~prop, ~runName="handler", ~logger=run->HandlerRun.handlerLogger)
-  // Only the run that counts says so.
-  | Some({status: Done} as run) if !(run->HandlerRun.isNeverStored) =>
-    let error = resolvedError(~prop, ~runName="handler")
-    run->HandlerRun.onStored(() =>
-      error->ErrorHandling.make(~logger=run->HandlerRun.handlerLogger)->ErrorHandling.log
-    )
-    throw(error)
-  // Its event starts again. One that tries again until it works would never let the event
-  // loop turn: at some point it only waits.
-  | Some({status: Stopped(_) | Dropped} as run) if run.asksWithoutWait < HandlerRun.maxAborts =>
-    run.asksWithoutWait = run.asksWithoutWait + 1
-    throw(PreloadAbort.error)
-  | Some(run) => run
-  | None => throwOutside(~prop)
-  }
-
-let currentPlannedRun = () =>
   switch storage->getStore->Nullable.toOption {
-  | Some(PlannedHandler(run)) => Some(run)
-  | _ => None
-  }
-
-// The same for the runs Rust plans.
-let currentPlannedRunOrThrow = (~prop) =>
-  switch storage->getStore->Nullable.toOption {
-  | Some(PlannedHandler(run)) =>
+  | Some(Handler(run)) =>
     switch run.status {
     | Running => run
-    | Stored => throwResolved(~prop, ~runName="handler", ~logger=run->PlannedRun.logger)
+    | Stored => throwResolved(~prop, ~runName="handler", ~logger=run->HandlerRun.logger)
     // Only the run that counts says so.
     | Over =>
       let error = resolvedError(~prop, ~runName="handler")
-      run->PlannedRun.print(() =>
-        error->ErrorHandling.make(~logger=run->PlannedRun.logger)->ErrorHandling.log
+      run->HandlerRun.print(() =>
+        error->ErrorHandling.make(~logger=run->HandlerRun.logger)->ErrorHandling.log
       )
       throw(error)
     | Aborted | Failed(_) | Dropped =>
       run.refusals = run.refusals + 1
-      run.refusals > PlannedRun.maxRefusals ? run : throw(PreloadAbort.error)
+      run.refusals > HandlerRun.maxRefusals ? run : throw(PreloadAbort.error)
     }
   | _ => throwOutside(~prop)
   }
@@ -125,20 +97,14 @@ let currentContractRegisterRunOrThrow = (~prop) =>
       throwResolved(~prop, ~runName="contract register", ~logger=run->contractRegisterLogger)
     }
     run
-  | Some(Handler(_) | PlannedHandler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
+  | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
 
 // For a rejection nobody handled. Returns whether it is of a handler run that isn't
 // stored. Of one that is, it ends the indexer: what the handler printed may tell why.
 let absorbRejection = exn =>
   switch storage->getStore->Nullable.toOption {
-  | Some(PlannedHandler(run)) => run->PlannedRun.absorbRejection(exn)
-  | Some(Handler(run)) =>
-    let isAbsorbed = run->HandlerRun.absorbRejection
-    if !isAbsorbed {
-      run->HandlerRun.printHeldLines
-    }
-    isAbsorbed
+  | Some(Handler(run)) => run->HandlerRun.absorbRejection(exn)
   | _ => false
   }
 
@@ -147,9 +113,7 @@ let absorbRejection = exn =>
 let loggerFor = (root: Logger.t) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler({status: Dropped})) => root
-  | Some(Handler(run)) => run->HandlerRun.handlerLogger
-  | Some(PlannedHandler({status: Dropped})) => root
-  | Some(PlannedHandler(run)) => run->PlannedRun.logger
+  | Some(Handler(run)) => run->HandlerRun.logger
   | Some(ContractRegister(run)) => run->contractRegisterLogger
   | Some(Effect(run)) => run->effectLogger
   | Some(Delivery({logger})) => logger
@@ -162,7 +126,6 @@ let loggerFor = (root: Logger.t) =>
 let print = line =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler(run)) => run->HandlerRun.print(line)
-  | Some(PlannedHandler(run)) => run->PlannedRun.print(line)
   | _ => line()
   }
 

@@ -20,10 +20,7 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{
-    Answered, HandedOver, Host, HostAnswer, HostRequest, RowsToRead, RunsAhead, RuntimeActivity,
-    WantedRows,
-};
+use crate::engine::host::{HandedOver, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
@@ -367,32 +364,6 @@ impl Indexer {
             .map_err(to_napi)
     }
 
-    /// Reads the rows a batch's handlers missed, answered from the rows
-    /// earlier batches left and storage, and hands them back as the
-    /// `RowsAnswer` request numbered `read`. Several can be in flight at once. The read
-    /// starts on a turn of its own, not inside the handlers' step.
-    #[napi]
-    pub fn read_rows(&self, read: u32, reads: Vec<RowsToRead>) -> napi::Result<()> {
-        self.engine()?.start_read(read, reads);
-        Ok(())
-    }
-
-    /// Hands over what the runs ahead of the front want in memory, where `findRow`
-    /// finds it once a `RowsBrought` request names its read. The last event stored is
-    /// the one at `front`. `LookAhead` tells when to run ahead further, or less
-    /// far.
-    #[napi]
-    pub fn look_ahead(
-        &self,
-        front: i64,
-        runs_ahead: RunsAhead,
-        wanted: Vec<WantedRows>,
-    ) -> napi::Result<()> {
-        self.engine()?
-            .look_ahead(front.cast_unsigned(), runs_ahead, wanted);
-        Ok(())
-    }
-
     /// Hands over what runs of handlers did since the last time, for Rust to plan the next.
     /// They come as `RunHandlers`.
     #[napi]
@@ -403,11 +374,10 @@ impl Indexer {
     /// Answers the request `request` names. An error JavaScript ran into
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
-    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<Answered> {
+    pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
         let engine = self.engine()?;
         engine.host.answer(request, answer);
-        run_woken(env)?;
-        Ok(engine.answered())
+        run_woken(env)
     }
 
     /// Stops every loop for good, dropping what waits for an answer. Does

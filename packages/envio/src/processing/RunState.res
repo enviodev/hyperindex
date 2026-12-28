@@ -1,7 +1,7 @@
 // What the runs Rust plans go on with: the events, the rows and filters at hand, and what Rust
 // is yet to hear.
 
-open PlannedRun
+open HandlerRun
 
 // The rows of one entity that the runs since the last hand-over left, as they are staged.
 type writtenRows = {
@@ -47,7 +47,7 @@ type abort = {promise: promise<unknown>, reject: exn => unit}
 
 type t = {
   runtime: HandlerRuntime.t,
-  // Set by `PlannedContext`, which finds the rows of the loop.
+  // Set by `HandlerContext`, which finds the rows of the loop.
   mutable context: Internal.handlerContext,
   entityWriters: int => array<StagedRows.writer>,
   // Counts how often it started over: what Rust answered before is of no use after.
@@ -109,9 +109,9 @@ type t = {
   filterKinds: Map.t<string, int>,
   mutable addedKinds: array<Runtime.filterKind>,
   // --- Calls of effects. ---
-  callsOf: Map.t<EffectState.effectCacheInMemTable, effectCalls>,
+  callsOf: Map.t<EffectState.effectOutputs, effectCalls>,
   // As Rust numbers them.
-  effects: array<EffectState.effectCacheInMemTable>,
+  effects: array<EffectState.effectOutputs>,
   mutable callsByNumber: Map.t<int, call>,
   mutable nextCall: int,
   mutable addedEffects: array<Runtime.effectToCall>,
@@ -144,11 +144,11 @@ type t = {
 
 @set external setLength: (array<'a>, int) => unit = "length"
 
-let clock = (loop: t) => loop.runtime.params.hostState->HostState.clock
+let clock = (loop: t) => loop.runtime.hostState->HostState.clock
 
 // Of handlers that read `context.isPreload`, runs early are for what they find out alone. The
 // one that counts comes at the event's turn, one after another, and is never aborted.
-let readsIsPreload = (loop: t) => loop.runtime.params.readsIsPreload
+let readsIsPreload = (loop: t) => loop.runtime.readsIsPreload
 
 let eventAt = (loop: t, position) => loop.events->Array.get((position -. loop.front)->Float.toInt)
 
@@ -195,230 +195,3 @@ let waitsForRollback = (loop: t, position) =>
         }
       )
     }
-
-let cellOf = (table: table, id: EntityId.t) => {
-  let key = table.entityConfig.table.entityIdToKey(id)
-  switch table.cells->Map.get(key) {
-  | Some(cell) => cell
-  | None =>
-    let cell = {
-      table,
-      key,
-      id,
-      number: None,
-      namedIn: -1,
-      namedAt: 0,
-      isAtHand: false,
-      row: Null.null,
-      leftAt: 0.,
-      filter: Null.null,
-    }
-    table.cells->Map.set(key, cell)
-    cell
-  }
-}
-
-// The filter's cell. Throws where the filter can't be asked storage.
-let filterOf = (loop: t, table: table, parsed: EntityFilter.t) => {
-  let {entityConfig, scope} = table
-  // A value may have the NUL that stands between two ids where Rust is told of them.
-  let key =
-    parsed
-    ->EntityFilter.toString(~table=entityConfig.table)
-    ->String.replaceAll("\\", "\\\\")
-    ->String.replaceAll("\x00", "\\0")
-  switch table.filters->Map.get(key) {
-  | Some(cell) => cell
-  | None =>
-    loop.usesFilters = true
-    let conditions = LoadFilter.make(
-      ~filter=parsed->EntityFilter.scoped(~table=entityConfig.table, ~scope),
-      ~table=entityConfig.table,
-      ~column=field => field.pgDbFieldName,
-    )
-    let operation =
-      parsed->EntityFilter.toOperationKey(~entityName=entityConfig.name) ++
-        scope->InMemoryStore.scopeSuffix
-    let kind = switch loop.filterKinds->Map.get(operation) {
-    | Some(kind) => kind
-    | None =>
-      let kind = loop.filterKinds->Map.size
-      loop.filterKinds->Map.set(operation, kind)
-      loop.addedKinds
-      ->Array.push({
-        operation,
-        conditions: conditions->Array.map(condition => {...condition, values: []}),
-      })
-      ->ignore
-      kind
-    }
-    let cell = {
-      table,
-      key,
-      id: key->EntityId.unsafeOfString,
-      number: None,
-      namedIn: -1,
-      namedAt: 0,
-      isAtHand: false,
-      row: Null.null,
-      leftAt: 0.,
-      filter: {
-        parsed,
-        matches: parsed->EntityFilter.makeMatcher(~table=entityConfig.table),
-        conditions,
-        kind,
-        matching: Set.make(),
-        isKnown: false,
-        toldTo: 0.,
-      }->Null.make,
-    }
-    table.filters->Map.set(key, cell)
-    cell
-  }
-}
-
-// Puts the row at hand, and with it whether each known filter matches it.
-let putRow = (cell: cell, row, ~leftAt) => {
-  switch cell.table.knownFilters->Null.toOption {
-  | Some(known) =>
-    known->KnownFilters.update(cell, ~before=cell.isAtHand ? cell.row : Null.null, row)
-  | None => ()
-  }
-  cell.isAtHand = true
-  cell.row = row
-  cell.leftAt = leftAt
-}
-
-let forgetFilters = (table: table) =>
-  if table.knownFilters !== Null.null {
-    table.knownFilters = Null.null
-    table.filters->Map.forEach(({filter}) =>
-      filter
-      ->Null.toOption
-      ->Option.forEach(filter => {
-        filter.isKnown = false
-        filter.matching = Set.make()
-      })
-    )
-  }
-
-// Notes a row put at hand that a filter may match Rust tells of without knowing the row.
-let noteLeft = (loop: t, cell: cell) =>
-  if loop.usesFilters {
-    let left = switch loop.leftSince->Array.last {
-    | Some({leftIn} as left) if leftIn === loop.handOvers => left
-    | _ =>
-      let left: KnownFilters.left = {
-        leftIn: loop.handOvers,
-        cells: [],
-        indexes: [],
-        isAnyLost: false,
-      }
-      loop.leftSince->Array.push(left)->ignore
-      left
-    }
-    left.cells->Array.push(cell)->ignore
-  }
-
-let noteLost = (loop: t) => loop.leftSince->Array.forEach(left => left.isAnyLost = true)
-
-// Which filters match the right row nobody here can tell.
-let letGoOf = (loop: t, cell: cell) => {
-  cell.isAtHand = false
-  cell.table->forgetFilters
-  loop->noteLost
-}
-
-// Keeps which rows match from now on, told as of some event, where every row at hand that may
-// since is among `mayMatch`.
-let learnFilter = (cell: cell, {matches} as filter: filter, ~mayMatch: array<cell>) =>
-  if !filter.isKnown && mayMatch->Array.every(({isAtHand}) => isAtHand) {
-    filter.isKnown = true
-    filter.matching = Set.make()
-    mayMatch->Array.forEach(cell =>
-      switch cell.row->Null.toOption {
-      | Some(entity) if matches(entity) => filter.matching->Set.add(cell)
-      | _ => ()
-      }
-    )
-    let {table} = cell
-    let known = switch table.knownFilters->Null.toOption {
-    | Some(known) => known
-    | None =>
-      let known = {byField: [], others: []}
-      table.knownFilters = known->Null.make
-      known
-    }
-    known->KnownFilters.add(cell, filter)
-  }
-
-// Lets go of every row at hand and its number. Runs that go on by themselves still know those
-// they wrote, were told of or wait for.
-let forgetRows = (loop: t) => {
-  let release = (named: named) => named.keptFrom = named.namedCells->Array.length
-  loop.unnumbered->Array.forEach(release)
-  release(loop.named)
-  loop.cellsByNumber = Map.make()
-  loop.expectedRows->Map.clear
-  loop->noteLost
-  loop.tables->Array.forEach(table => {
-    table.cells = Map.make()
-    table->forgetFilters
-    table.filters = Map.make()
-  })
-  let keep = (cell: cell) => {
-    let {table} = cell
-    (cell.filter === Null.null ? table.cells : table.filters)->Map.set(cell.key, cell)
-    cell.number = None
-    cell.namedIn = -1
-    cell.isAtHand = false
-  }
-  loop.events->Array.forEach(({run}) =>
-    switch run->Null.toOption {
-    | Some({status: Running, writes, ownRows, asked}) =>
-      [writes, ownRows]->Array.forEach(rows =>
-        rows
-        ->Null.toOption
-        ->Option.forEach(rows => rows->Map.forEachWithKey((_, cell) => keep(cell)))
-      )
-      asked->Array.forEach(({askedFor}) =>
-        switch askedFor {
-        | Cell(cell) => keep(cell)
-        | OutputOf(_) => ()
-        }
-      )
-    | _ => ()
-    }
-  )
-}
-
-let tableFor = (loop: t, ~entityConfig: Internal.entityConfig, ~scope) =>
-  loop.tableOf
-  ->Utils.Map.getOrAdd(entityConfig, Map.make)
-  ->Utils.Map.getOrAdd(scope, () => {
-    let table = {
-      tableNumber: loop.tables->Array.length,
-      entityConfig,
-      scope,
-      toEntity: entityConfig.table->EntityBuilder.of_,
-      cells: Map.make(),
-      filters: Map.make(),
-      knownFilters: Null.null,
-      // Worth asking for until it shows otherwise.
-      foundShare: 0.5,
-      readsNotAtHand: 0,
-    }
-    loop.tables->Array.push(table)->ignore
-    loop.addedTables
-    ->Array.push({
-      Runtime.entity: entityConfig.index,
-      chainId: ?(scope->Internal.chainScopeChainId),
-      conditions: LoadFilter.make(
-        ~filter=EntityFilter.byIds([])->EntityFilter.scoped(~table=entityConfig.table, ~scope),
-        ~table=entityConfig.table,
-        ~column=field => field.pgDbFieldName,
-      ),
-    })
-    ->ignore
-    table
-  })

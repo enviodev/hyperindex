@@ -7,7 +7,7 @@ import { indexer, createEffect, S } from "envio";
 
 type Step = "throw" | "hang" | "return";
 type State = { steps: Step[]; calls: string[]; caught: string[]; hung: Array<(value: string) => void> };
-const state = () => (globalThis as unknown as { plannedEffects: State }).plannedEffects;
+const state = () => (globalThis as unknown as { effectCalls: State }).effectCalls;
 
 const answer = (name: string, input: string): Promise<string> => {
   state().calls.push(name + ":" + input);
@@ -88,7 +88,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 
 let scenario = Scenario.make(
   ~configYaml=`
-name: planned-effects
+name: effect-calls
 contracts:
   - name: Token
     events:
@@ -116,11 +116,11 @@ type result = {id: string, value: string}
 type state = {calls: array<string>, caught: array<string>}
 
 let setSteps: array<string> => unit = %raw(`(steps) => {
-  globalThis.plannedEffects = { steps, calls: [], caught: [], hung: [] };
+  globalThis.effectCalls = { steps, calls: [], caught: [], hung: [] };
 }`)
-let release: unit => unit = %raw(`() => globalThis.plannedEffects.hung.shift()("released")`)
+let release: unit => unit = %raw(`() => globalThis.effectCalls.hung.shift()("released")`)
 let state: unit => state = %raw(`() => {
-  const { calls, caught } = globalThis.plannedEffects;
+  const { calls, caught } = globalThis.effectCalls;
   return { calls: [...calls], caught: [...caught] };
 }`)
 
