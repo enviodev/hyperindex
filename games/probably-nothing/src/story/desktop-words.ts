@@ -70,6 +70,8 @@ export const SETTINGS = {
   yes: "Yes",
   no: "No",
   back: "Back",
+  /** To the three chapters at an address of their own. */
+  envelope: "The envelope",
   /** While the train stands. */
   pause: "Pause",
   goOn: "Go on",

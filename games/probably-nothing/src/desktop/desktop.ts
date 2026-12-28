@@ -1,5 +1,6 @@
 import "./desktop.css";
 import { smoothstep } from "../engine/math.ts";
+import { goToEnvelopePage } from "../envelope/address.ts";
 import { isStill, keepSettings, setStill, type Settings, settingsHere } from "../settings.ts";
 import { drawCasing, drawPowerMark, glassIn, glassOfSet, lampSpot, type Opening, powerSpot } from "./casing.ts";
 import { countOf, DESKTOP, SETTINGS, SLOW, type Step, STEP_WORDS, STEPS } from "../story/desktop-words.ts";
@@ -458,7 +459,7 @@ export class Desktop {
     };
     const page: Page =
       which === "settings"
-        ? settingsPage(size, this.chosen, (change) => this.choose(change), [{ text: SETTINGS.back, press: goBack }])
+        ? settingsPage(size, this.chosen, (change) => this.choose(change), [...(this.onShow.entrance ? [] : [{ text: SETTINGS.envelope, press: () => this.startEnvelope() }]), { text: SETTINGS.back, press: goBack }])
         : startAgainPage(size, () => {
             this.putAway();
             this.isFromTheStart = true;
@@ -471,6 +472,11 @@ export class Desktop {
     this.reachable();
     sheet.scrollTop = scrolled;
     (buttons[pressed] ?? buttons.at(-1)!).focus({ preventScroll: true });
+  }
+  private startEnvelope(): void {
+    goToEnvelopePage();
+    this.putAway();
+    this.press();
   }
   private putAway(): void {
     this.page?.sheet.remove();

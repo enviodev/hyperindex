@@ -72,3 +72,15 @@ for (const [name, { booths, takesOutAfter, ends, isIn }] of Object.entries(ROUTE
     expect({ place: after.place, isStillItsPage: await game.page.evaluate(() => location.search.includes("envelope")), completed: after.saved.completed }).toEqual({ place: name === "trusting" ? "room" : "ride", isStillItsPage: name !== "trusting", completed: [] });
   }, { address: "?envelope", drawOneOf: 60 });
 }
+
+check("the envelope is in the settings of the first screen, too", async (game) => {
+  const player = new Player(game);
+  await game.step(1);
+  await game.pressButton("Settings");
+  await game.step(0.5);
+  await game.picture("the settings");
+  await game.pressButton("The envelope");
+  const { ride } = await player.until("the first of its rides", ({ place }) => place === "ride", { seconds: 60 });
+  await player.until("Ines", ({ things }) => things.some(({ id }) => id === "ines-envelope"), { meanwhile: player.goOn });
+  expect(ride).toBe("kitties");
+}, { drawOneOf: 60 });

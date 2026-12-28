@@ -154,7 +154,7 @@ Every ride has one job, at a toy for a two-year-old. It is understood from its s
 
 ## The envelope
 
-`?envelope` opens three chapters of their own, beside the whole story, so that both can be played and compared. Ines hands over $100 for her mother, it rides on the wagon beside the duck, and what is left of it is what her mother opens.
+`?envelope`, or "The envelope" in the settings of the first screen, opens three chapters of their own, beside the whole story, so that both can be played and compared. Ines hands over $100 for her mother, it rides on the wagon beside the duck, and what is left of it is what her mother opens.
 
 - `src/envelope/journey.ts` holds every rule: what is offered at the four stops, what each choice costs, and what her mother can do with the rest. Nothing in it is drawn, and `test/envelope.test.ts` plays it through.
 - At a stop the envelope goes from the wagon into one of two or three booths. The notebook answers one question at each stop, and never says what is best. Nobody chooses for the player.
