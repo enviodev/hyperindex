@@ -4,7 +4,7 @@ type registrations = {
   handlerNames: array<string>,
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   readsIsPreload: bool,
-  usesOnlyRows: bool,
+  mayPlanRunsInRust: bool,
 }
 
 let startRegistration: (~config: Config.t, ~logger: Logger.t) => unit
@@ -21,7 +21,7 @@ let whileLoading: (unit => promise<unit>) => promise<unit>
 let finishRegistration: (
   ~config: Config.t,
   ~readsIsPreload: bool,
-  ~usesOnlyRows: bool=?,
+  ~mayPlanRunsInRust: bool=?,
 ) => registrations
 let callbackAt: (registrations, int) => 'callback
 let handlerNameAt: (registrations, int) => string

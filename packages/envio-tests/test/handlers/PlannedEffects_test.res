@@ -152,7 +152,9 @@ let metrics = (indexer: IndexerRunner.t, names) =>
 
 let warnings = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
-    line->Dict.get("retryInMillis")->Option.map(wait => (line->Dict.get("input"), line->Dict.get("attempt"), wait))
+    line
+    ->Dict.get("retryInMillis")
+    ->Option.map(wait => (line->Dict.get("input"), line->Dict.get("attempt"), wait))
   )
 
 describe("The effects of handlers that don't read isPreload", () => {
@@ -301,9 +303,9 @@ describe("The effects of handlers that don't read isPreload", () => {
       await source(1)->deliver(~blocks=[1, 2, 3], "read")
       await indexer.getBatchWritePromise()
       let sent = () =>
-        state().calls->Array.filter(call => call->String.startsWith("notify"))->Array.toSorted(
-          String.compare,
-        )
+        state().calls
+        ->Array.filter(call => call->String.startsWith("notify"))
+        ->Array.toSorted(String.compare)
       await Scenario.waitUntil(() => sent()->Array.length >= 3, ~message="the messages to be sent")
       t.expect(sent()).toEqual(["notify:1", "notify:2", "notify:3"])
     },

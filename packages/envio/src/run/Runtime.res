@@ -261,6 +261,8 @@ type runHandlers = {
   forgetsRows: bool,
   // Up to here, the events that never ran are run without a word, in order.
   mayStartUntil: float,
+  // One in so many of them, but for a stretch run in order.
+  eventsPerProbe: float,
   settled?: settled,
   // The position of the first event not stored.
   front: float,

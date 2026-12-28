@@ -959,9 +959,12 @@ mod tests {
         child: Option<usize>,
     }
 
+    /// The calls in so many milliseconds, the timeout, and whether failures are retried.
+    type Options = (Option<(u32, u64)>, Option<u64>, bool);
+
     #[derive(Clone, Debug)]
     struct Case {
-        effects: Vec<(Option<(u32, u64)>, Option<u64>, bool)>,
+        effects: Vec<Options>,
         inputs: Vec<Input>,
         /// The inputs each event calls for, all at once, and whether it goes on without.
         events: Vec<(Vec<usize>, bool)>,

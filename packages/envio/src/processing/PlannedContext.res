@@ -1,5 +1,5 @@
 // The handler context for the runs Rust plans: rows, effects and logs. An indexer whose
-// sources name anything else runs on `RunLoop` (see `HandlerLoader.usesOnlyRows`).
+// sources name anything else runs on `RunLoop` (see `HandlerLoader.mayPlanRunsInRust`).
 
 let throwUnplanned = (~prop) =>
   JsError.throwWithMessage(

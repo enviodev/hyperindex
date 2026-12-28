@@ -65,6 +65,8 @@ type t = {
   mutable nextFresh: float,
   // Unless in order.
   mutable mayStartUntil: float,
+  // One in so many of them.
+  mutable eventsPerProbe: float,
   mutable stretch: Null.t<stretch>,
   // What the run in order that goes on read, in case it won't count.
   reads: array<cell>,
@@ -105,6 +107,7 @@ type t = {
   // See `HandedOver` in Rust.
   mutable awaitedOutputs: array<int>,
   mutable callsOver: array<int>,
+  mutable isWakeAsked: bool,
   mutable outputsLetGoOf: array<int>,
   // What Rust is yet to number, by hand-over.
   mutable unnumbered: array<named>,

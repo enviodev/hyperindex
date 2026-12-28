@@ -475,6 +475,9 @@ pub enum HostRequest {
         forgets_rows: bool,
         /// JavaScript starts the events it never ran by itself, in order, up to this one.
         may_start_until: i64,
+        /// Of those one in so many. The others are told once it is worth it. In a stretch run in
+        /// order it starts them all.
+        events_per_probe: i64,
         settled: Option<Settled>,
         /// The position of the first event not stored.
         front: i64,

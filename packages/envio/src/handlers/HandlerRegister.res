@@ -16,8 +16,8 @@ type registrations = {
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
-  // It asks for nothing but rows.
-  usesOnlyRows: bool,
+  // It asks for nothing Rust can't plan runs with.
+  mayPlanRunsInRust: bool,
 }
 
 // The one registration, made once and reused. Handlers register into it at
@@ -682,7 +682,7 @@ let whileLoading = (load: unit => promise<unit>) =>
 let finishRegistration = (
   ~config: Config.t,
   ~readsIsPreload,
-  ~usesOnlyRows=false,
+  ~mayPlanRunsInRust=false,
 ): registrations => {
   switch getActiveRegistration() {
   | Some(r) =>
@@ -713,7 +713,7 @@ let finishRegistration = (
       handlerNames: r.handlerNames,
       onRollbackHandlers: r.onRollbackHandlers,
       readsIsPreload,
-      usesOnlyRows: usesOnlyRows && r.onRollbackHandlers->Utils.Array.isEmpty,
+      mayPlanRunsInRust: mayPlanRunsInRust && r.onRollbackHandlers->Utils.Array.isEmpty,
     }
   | None =>
     JsError.throwWithMessage(

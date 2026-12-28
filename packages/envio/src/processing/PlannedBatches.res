@@ -69,6 +69,7 @@ let receive = (
     numbers,
     handOvers,
     mayStartUntil,
+    eventsPerProbe,
     ?settled,
     front,
     hasFailed,
@@ -118,6 +119,7 @@ let receive = (
     }
     loop.told->Array.push({message, at: 0})->ignore
     loop.mayStartUntil = mayStartUntil
+    loop.eventsPerProbe = eventsPerProbe
     settled->Option.forEach(settled => loop->goOnInOrder(settled, ~handOvers))
     if loop.usesFilters {
       // What is told of runs may be from before Rust heard of the last ones.

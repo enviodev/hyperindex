@@ -60,7 +60,8 @@ pub(crate) struct RunSettings {
     /// the partition size.
     pub client_filter_address_threshold: u32,
     pub in_memory_objects_target: u32,
-    /// Whether Rust plans the runs of handlers that ask for nothing but rows.
+    /// Whether Rust plans the runs of handlers that need neither `context.isPreload`
+    /// nor `indexer.onRollback`.
     pub plans_runs_in_rust: bool,
     /// How close to the head, in blocks, a chain still counts as ready to
     /// enter the reorg threshold, absorbing head advances between catching up

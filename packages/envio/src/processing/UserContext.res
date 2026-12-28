@@ -54,7 +54,6 @@ external newEffectContext: (
 let makeEffectContext = (~chainId, ~effectName, ~defaultShouldCache, ~callEffect) =>
   newEffectContext(~chainId, ~effectName, ~defaultShouldCache, ~callEffect)
 
-
 // An effect that didn't state a scope follows the config: cross-chain by
 // default, per-chain under `disable_default_cross_chain`.
 let isCrossChain = (params: params, effect: Internal.effect) =>
@@ -157,8 +156,7 @@ and callRead = (params: params, ~run: HandlerRun.run, ~caller, ~onOutput, effect
   let {hostState, rows} = params
   let {event} = run
   let {chainId, block} = event
-  let scope =
-    params->scopeOf(effect, ~caller=caller->Option.map(((effect, _)) => effect), ~chainId)
+  let scope = params->scopeOf(effect, ~caller=caller->Option.map(((effect, _)) => effect), ~chainId)
 
   let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
   let outputs = hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)

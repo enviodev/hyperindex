@@ -38,8 +38,7 @@ let callsOf = (loop: t, outputs: EffectState.effectCacheInMemTable) =>
   })
 
 let callOf = (loop: t, effect: Internal.effect, input, ~scope, ~calledFor) => {
-  let outputs =
-    loop.runtime.params.hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
+  let outputs = loop.runtime.params.hostState->InMemoryStore.getEffectInMemTable(~effect, ~scope)
   let {effectNumber, byKey} = loop->callsOf(outputs)
   let cacheKey = input->S.reverseConvertOrThrow(effect.input)->Utils.Hash.makeOrThrow
   byKey->Utils.Map.getOrAdd(cacheKey, () => {
@@ -99,34 +98,35 @@ let whenLate = call =>
 // What to give for `then` with one callback, which doesn't tell yet that somebody waits: that
 // goes on once the output came. Where what comes of it is awaited before that, the run waits
 // with `awaited` like for any other output.
-let rec goOnLater = (output: promise<unknown>, ~awaited: unit => option<promise<unknown>>) => {
-  "then": onOutput => {
-    let isOver = ref(false)
-    let goOn = output =>
-      if isOver.contents {
-        Promise.make((_, _) => ())
-      } else {
-        isOver := true
-        Promise.resolve(onOutput(output))
-      }
-    let result = output->Promise.then(goOn)
-    let awaitResult = () =>
-      isOver.contents
-        ? None
-        : awaited()->Option.map(output => {
-            isOver := true
-            output->Promise.thenResolve(onOutput)
-          })
-    LazyPromise.make(~ask=(), ~answer=(_, takesError) =>
-      switch takesError ? awaitResult() : None {
-      | Some(result) => result
-      | None if takesError => result
-      | None =>
-        result->goOnLater(~awaited=awaitResult)->(Utils.magic: {"then": _} => promise<unknown>)
-      }
-    )
-  },
-}
+let rec goOnLater = (output: promise<unknown>, ~awaited: unit => option<promise<unknown>>) =>
+  {
+    "then": onOutput => {
+      let isOver = ref(false)
+      let goOn = output =>
+        if isOver.contents {
+          Promise.make((_, _) => ())
+        } else {
+          isOver := true
+          Promise.resolve(onOutput(output))
+        }
+      let result = output->Promise.then(goOn)
+      let awaitResult = () =>
+        isOver.contents
+          ? None
+          : awaited()->Option.map(output => {
+              isOver := true
+              output->Promise.thenResolve(onOutput)
+            })
+      LazyPromise.make(~ask=(), ~answer=(_, takesError) =>
+        switch takesError ? awaitResult() : None {
+        | Some(result) => result
+        | None if takesError => result
+        | None =>
+          result->goOnLater(~awaited=awaitResult)->(Utils.magic: {"then": _} => promise<unknown>)
+        }
+      )
+    },
+  }
 
 let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectOutput> => {
   call.usedAt = Math.max(call.usedAt, run.event.position)
@@ -240,10 +240,20 @@ type endOfCall =
   | @as(4) IsStored
   | @as(5) IsNotStored
 
+// Many calls end at once, and Rust is to hear of them in one go.
+let wakeOnceAllAreOver = (loop: t) =>
+  if loop.isIdle && !loop.isWakeAsked {
+    loop.isWakeAsked = true
+    NodeJs.setImmediate(() => {
+      loop.isWakeAsked = false
+      loop->wake(~turn)
+    })
+  }
+
 let isOver = (loop: t, {callNumber}, end: endOfCall, ~attempt=0, ~uses=[]) => {
   loop.callsOver->Array.pushMany([callNumber, attempt, (end :> int), uses->Array.length])
   loop.callsOver->Array.pushMany(uses->Array.map(({callNumber}) => callNumber))
-  loop->wake(~turn)
+  loop->wakeOnceAllAreOver
 }
 
 let answerAwaitingRun = (loop: t, call, outcome) =>
@@ -519,9 +529,7 @@ let receive = (
   loop->forEachCall(reads, call =>
     toRead->Utils.Map.getOrAdd(call.outputs, () => [])->Array.push(call)->ignore
   )
-  toRead->Map.forEachWithKey((calls, outputs) =>
-    loop->readStored(outputs, calls)->Promise.ignore
-  )
+  toRead->Map.forEachWithKey((calls, outputs) => loop->readStored(outputs, calls)->Promise.ignore)
   loop->forEachCallOf(calls, ~fields=2, (call, field) =>
     // It may have come of the attempt that timed out.
     if !call.hasOutput {

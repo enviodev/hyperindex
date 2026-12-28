@@ -338,7 +338,7 @@ let makeFromDbState = (
     ~readsIsPreload=registrations.readsIsPreload,
     // The test indexer keeps what it staged, and has no storage to plan reads of.
     ~plansRunsInRust=config.plansRunsInRust &&
-    registrations.usesOnlyRows &&
+    registrations.mayPlanRunsInRust &&
     onStaged->Option.isNone,
     ~effectRetries?,
     ~effectCallRecorder?,

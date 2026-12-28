@@ -4,7 +4,7 @@
 // Most events run in order, on rows Rust told are right. Of a stretch of those it hears from
 // which to which it goes, and once of each row what the last of them left.
 //
-// A run that asks for a row that isn't at hand is aborted, once it asked for all it can.
+// A run that asks for a row or an output that isn't at hand is aborted, once it asked for all it can.
 // Nothing of it is left but its log lines. So here are only the items, the rows at hand, and
 // of the events not stored what their handler printed or failed with.
 
@@ -212,6 +212,7 @@ let endBurst = (loop: t, run: run) => {
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch =>
     loop->goOnTellingOf(run)
+
     // Its event is likely to leave the same once it has all, so the ones after it go by that.
     if run.hasMissed {
       try loop->keepWritten(run) catch {
@@ -302,9 +303,20 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
 let invoke = ({runtime, context}: t, item) => runtime->HandlerRuntime.invokeHandler(~context, item)
 
 // Those run early may have to run again, so only so many do.
-let mayStartNext = (loop: t) =>
-  loop.nextFresh < loop.front +. loop.events->Array.length->Int.toFloat &&
-    (loop.stretch !== Null.null || loop.nextFresh <= loop.mayStartUntil)
+let nextToStart = (loop: t) => {
+  let {nextFresh, eventsPerProbe} = loop
+  let end = loop.front +. loop.events->Array.length->Int.toFloat
+  if nextFresh >= end {
+    None
+  } else if loop.stretch !== Null.null {
+    Some(nextFresh)
+  } else {
+    let probe = Math.ceil(nextFresh /. eventsPerProbe) *. eventsPerProbe
+    // The front waits for nobody.
+    let next = probe < end && nextFresh > loop.front ? probe : nextFresh
+    next <= loop.mayStartUntil ? Some(next) : None
+  }
+}
 
 let rec turn = (loop: t) => {
   loop.turnedAt = loop->clock->Clock.readTimeRef
@@ -323,18 +335,21 @@ and step = (loop: t) => {
     }
     NodeJs.setImmediate(() => loop->turn)
   } else {
-    switch loop.told->Array.get(0) {
-    | None if loop->mayStartNext =>
-      let position = loop.nextFresh
+    switch (loop.told->Array.get(0), loop->nextToStart) {
+    | (None, Some(position)) =>
+      if position > loop.nextFresh {
+        // Rust is to have those left out run first.
+        loop->isIrregular
+      }
       loop.nextFresh = position +. 1.
       loop->start(position, ~isFresh=true, ~startedAt=now)
-    | None =>
+    | (None, None) =>
       loop->tellOfStretch(~end=loop.nextFresh)
       loop->handOver
       loop.isIdle = true
       loop.idleSince = now
       loop->watchForStuck
-    | Some(told) => loop->goOnWith(told, ~now)
+    | (Some(told), _) => loop->goOnWith(told, ~now)
     }
   }
 }
@@ -350,7 +365,9 @@ and watchForStuck = (loop: t) =>
         () => {
           loop.stuckTimer = Null.null
           event.isStuck = true
-          event.run->Null.toOption->Option.forEach(run => {
+          event.run
+          ->Null.toOption
+          ->Option.forEach(run => {
             printHeldLines(run)
             run.asked->Array.forEach(asked => asked.isAlone = asked.askedFor->isForOutput)
             loop->answerNextRound(run)
@@ -949,6 +966,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     leftSince: [],
     nextFresh: 1.,
     mayStartUntil: 0.,
+    eventsPerProbe: 1.,
     stretch: Null.null,
     reads: [],
     outputsRead: [],
@@ -973,6 +991,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     addedCalls: [],
     awaitedOutputs: [],
     callsOver: [],
+    isWakeAsked: false,
     outputsLetGoOf: [],
     unnumbered: [],
     current: Null.null,

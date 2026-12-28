@@ -93,16 +93,16 @@ let findIsPreloadIn = async files =>
     ->Promise.all
   )->Array.findMap(file => file)
 
-let namesMoreThanRows = /isPreload|onRollback/i
+let namesUnplanned = /isPreload|onRollback/i
 
-// Whether the handlers ask for nothing but rows, as far as their source tells.
-// Rust plans their runs then, unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.
-let usesOnlyRows = async files =>
+// Whether the handlers ask for nothing Rust can't plan runs with yet, as far as their source
+// tells. It does unless `ENVIO_PLANS_RUNS_IN_RUST` says not to.
+let mayPlanRunsInRust = async files =>
   (
     await files
     ->Array.map(async file =>
       switch await file->readFile {
-      | source => !(namesMoreThanRows->RegExp.test(source))
+      | source => !(namesUnplanned->RegExp.test(source))
       // What is wrong with a handler file, importing it says.
       | exception _ => true
       }
@@ -161,6 +161,6 @@ let registerAllHandlers = async (
   HandlerRegister.finishRegistration(
     ~config,
     ~readsIsPreload=isPreloadFile->Option.isSome,
-    ~usesOnlyRows=await files->usesOnlyRows,
+    ~mayPlanRunsInRust=await files->mayPlanRunsInRust,
   )
 }
