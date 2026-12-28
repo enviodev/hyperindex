@@ -21,6 +21,8 @@ const LOOKS_AHEAD = 20;
 export const STANDS_AT = 1;
 /** Metres a second from which a key is pressed again and not just twice. */
 const UNDER_WAY = 0.8;
+/** Metres before a thing from which a hand gets to it. */
+const ARM = 2.5;
 /** Metres that the mouse wheel can turn ahead of the wagon. */
 const ROLLS_AHEAD = 3;
 
@@ -96,9 +98,11 @@ export class Driver {
     if (isGoingOn && !this.isFast) this.isFast = true;
     else this.goesTo = nextStop(stops, isGoingOn ? this.goesTo! : z) ?? end;
   }
-  /** Somebody takes hold of a thing that is too far away to lift: on to the next place, unless it is going somewhere already. */
-  reach({ z, stops, end }: Way): void {
-    this.goesTo ??= nextStop(stops, z) ?? end;
+  /** Somebody takes hold of a thing that is too far away to lift: up to it, and not past it. */
+  reachFor(thing: number, { z, stops, end }: Way): void {
+    const place = thing + ARM;
+    if (place < z) this.goTo(place, { z, speed: 0, stops, end });
+    else this.stop();
   }
   /** Up to a place that somebody looks at, on or back, but not past the next one to stand at: what is told there would never be heard. */
   goTo(place: number, { z, stops, end }: Way): void {

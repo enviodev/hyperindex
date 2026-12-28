@@ -140,11 +140,14 @@ test("BACK goes to the place before and no further than the start, STOP stands a
   }).toEqual({ back: -10, twice: -10, toTheStart: 3, isStoppedBetween: true, andOn: -10, rolled: 1.5, rolledALot: 0, rolledBack: -9 });
 });
 
-test("reaching for what is too far away brings the wagon to the next stop, and changes nothing once it is on its way", () => {
-  const reach = (driver: Driver, now: Driving) => driver.reach(way(now));
-  const once = drives({ 0: reach }, 60);
-  const again = drives({ 0: go, 1: reach, 2: reach }, 60);
-  expect({ once: once.z, again: again.z }).toEqual({ once: -10, again: -10 });
+test("reaching for what is too far away brings the wagon to where a hand gets to it, and not past it, also when it was on its way to somewhere else", () => {
+  const reach = (driver: Driver, now: Driving) => driver.reachFor(-8, way(now));
+  expect({
+    standing: drives({ 0: reach }, 60).z,
+    onItsWay: drives({ 0: go, 1: reach }, 60).z,
+    inAHurry: drives({ 0: go, 1: go, 1.5: reach }, 60).z,
+    alreadyThere: drives({ 0: (driver, now) => driver.goTo(-6.5, way(now)), 30: reach }, 60).z,
+  }).toEqual({ standing: -5.5, onItsWay: -5.5, inAHurry: -5.5, alreadyThere: -6.5 });
 });
 
 test("the wagon doesn't roll past something worth seeing to get to a thing that somebody looks at behind it", () => {

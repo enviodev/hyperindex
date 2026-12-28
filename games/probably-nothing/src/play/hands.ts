@@ -318,6 +318,10 @@ export class Hands {
 
   // ---- What others ask ----
 
+  /** Where that is, in line space. */
+  get claimedAt(): THREE.Vector3 | null {
+    return this.claimed && this.pointOf(this.claimed);
+  }
   /** The wagon goes at a walk: somebody is reaching for something, or was a second ago. */
   get reaching(): boolean {
     return this.slowFor > 0 || this.lean !== null;

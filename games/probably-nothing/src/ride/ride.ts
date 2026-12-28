@@ -921,7 +921,7 @@ export class Ride implements Place {
       if (speed > 0) this.stop();
       else this.goBack();
     }
-    if (hands.claimed && input.drives && !this.isStanding) driver.reach(this.way);
+    if (hands.claimedAt && input.drives && !this.isStanding) driver.reachFor(hands.claimedAt.z, this.wayAhead);
     if (input.wheel !== 0 && input.drives && !hands.held && (speed === 0 || driver.isRolled)) driver.roll(input.wheel * METRES_A_PIXEL, this.way);
   }
   /** Radians from the middle of the picture to its side, and to its top. */
