@@ -55,8 +55,18 @@ fn shared_entities(is_by_default: bool, restart: &str) -> String {
 }
 
 /// How many threads may run the handlers of `chain_count` chains: at most one
-/// per chain, and as many as the memory is for and the settings allow.
-fn most_threads(chain_count: usize, memory_bytes: f64, max_handler_threads: u32) -> usize {
+/// per chain, and as many as the memory is for and the settings allow. One for
+/// a run of `--chain`: whoever starts a process for each part of the chains
+/// already splits the machine.
+fn most_threads(
+    chain_count: usize,
+    memory_bytes: f64,
+    max_handler_threads: u32,
+    is_isolated: bool,
+) -> usize {
+    if is_isolated {
+        return 1;
+    }
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -203,12 +213,11 @@ impl Indexer {
         threads.most = match by_test {
             _ if !can_split => 1,
             Some(count) => count,
-            // Whoever starts a process per `--chain` already splits the machine.
-            None if config.startup.isolated => 1,
             None => most_threads(
                 chain_count,
                 memory_bytes,
                 config.settings.max_handler_threads,
+                config.startup.isolated,
             ),
         };
         threads.why_one_thread = if chain_count < 2 {
@@ -454,13 +463,14 @@ mod tests {
     fn takes_as_many_threads_as_the_chains_and_the_memory_allow() {
         assert_eq!(
             [
-                most_threads(1, 64. * GB, 4),
-                most_threads(8, 64. * GB, 4),
-                most_threads(8, 64. * GB, 6),
-                most_threads(8, 2.9 * GB, 4),
-                most_threads(8, 0.5 * GB, 4),
+                most_threads(1, 64. * GB, 4, false),
+                most_threads(8, 64. * GB, 4, false),
+                most_threads(8, 64. * GB, 6, false),
+                most_threads(8, 2.9 * GB, 4, false),
+                most_threads(8, 0.5 * GB, 4, false),
+                most_threads(8, 64. * GB, 4, true),
             ],
-            [1, 4, 6, 2, 1]
+            [1, 4, 6, 2, 1, 1]
         );
     }
 

@@ -1725,6 +1725,11 @@ impl Simulation {
         self.settle_but(|_| false);
     }
 
+    /// To the nearest 5, as the failure was some steps ago.
+    fn seconds_until(&self, due_ms: f64) -> f64 {
+        ((due_ms - self.now_ms) / 5_000.).round() * 5.
+    }
+
     /// The same, with the tasks held left unanswered.
     fn settle_but(&mut self, is_held: impl Fn(&Outstanding) -> bool) {
         for _ in 0..20_000 {
@@ -2105,6 +2110,28 @@ fn a_chain_fetches_what_arrived_while_it_waited_for_the_last_block_of_another() 
     assert_eq!((simulation.held(0).0, simulation.held(1).0), (35, 40));
 }
 
+// The other chain has blocks left to index, and its source doesn't answer.
+#[test]
+fn a_block_is_tried_less_often_beside_a_backfill() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![400, 40],
+        ..three_chains().setup
+    });
+    simulation.never_fits = Some((2, 10));
+    simulation.throws = true;
+    let is_slow = |task: &Outstanding| matches!(task, Outstanding::Query { chain_index: 0, .. });
+    simulation.settle_but(is_slow);
+    let mut pauses = Vec::new();
+    for _ in 0..8 {
+        let (due_ms, _) = simulation.state.next_deadline().unwrap();
+        pauses.push(simulation.seconds_until(due_ms));
+        simulation.now_ms = due_ms;
+        simulation.run(Event::Advance { ms: 0 });
+        simulation.settle_but(is_slow);
+    }
+    assert_eq!(pauses, [5., 15., 60., 300., 900., 3600., 3600., 3600.]);
+}
+
 // It lands while the block runs, so the chain seems to have more to do as the
 // block fails.
 #[test]
@@ -2117,10 +2144,10 @@ fn a_block_is_tried_every_minute_though_another_chain_gets_a_block_meanwhile() {
     simulation.never_fits = Some((2, 10));
     simulation.throws = true;
     simulation.settle();
-    let mut minutes = Vec::new();
+    let mut pauses = Vec::new();
     for height in 41..49 {
         let (due_ms, _) = simulation.state.next_deadline().unwrap();
-        minutes.push((due_ms - simulation.now_ms) / 60_000.);
+        pauses.push(simulation.seconds_until(due_ms));
         simulation.now_ms = due_ms;
         simulation.run(Event::Advance { ms: 0 });
         simulation.step_until("the block on its way again", |simulation| {
@@ -2133,7 +2160,7 @@ fn a_block_is_tried_every_minute_though_another_chain_gets_a_block_meanwhile() {
         simulation.settle_but(|task| runs_block(task, 2, 10));
         simulation.settle();
     }
-    assert!(minutes.iter().all(|&pause| pause <= 1.), "{minutes:?}");
+    assert_eq!(pauses, [5., 15., 60., 60., 60., 60., 60., 60.]);
 }
 
 #[test]
