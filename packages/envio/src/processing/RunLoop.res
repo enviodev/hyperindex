@@ -86,6 +86,10 @@ and step = (loop: t) => {
   } else if Clock.secondsBetween(~from=loop.turnedAt, ~to=now) >= maxSecondsWithoutTurn {
     // Rust can do nothing about part of a stretch, but calls wait for others.
     if loop.stretch === Null.null || loop.callsOver->Utils.Array.notEmpty || loop->readsIsPreload {
+      if loop->readsIsPreload {
+        // The last run of a batch waits until Rust stored all of it.
+        loop->tellOfStretch(~end=loop->ranUntil)
+      }
       loop->handOver
     }
     NodeJs.setImmediate(() => loop->turn)
