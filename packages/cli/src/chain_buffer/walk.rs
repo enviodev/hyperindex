@@ -445,7 +445,7 @@ impl Walker<'_> {
             self.snapshots
                 .blocks
                 .find(make_key(block_number, 0), 0)
-                .is_some()
+                .is_some_and(|row| !self.shared.ecosystem.is_skipped_slot(&row))
         };
         for handler in self.shared.schedule.handlers_on(block_number) {
             // A scripted source's block item stands in for the scheduled one,
