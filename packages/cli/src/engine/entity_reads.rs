@@ -24,7 +24,6 @@ use super::host::{
     RunsAhead, WantedRows,
 };
 use super::row_loader::{FrontRead, Landed, NamedRow, RowsQuery};
-use super::run_planner::version_of;
 use super::tasks::{Failure, Outcome};
 use super::write::{
     LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
@@ -203,8 +202,7 @@ impl Engine {
         if let Found::Known(row) = &found {
             let planning = &mut self.state().planning;
             if planning.is_used {
-                let version = version_of(row.as_ref(), &planning.hashers)?;
-                planning.rows_found.push_back(version);
+                planning.rows_found.push_back(row.clone());
             }
         }
         Ok(tape)

@@ -261,6 +261,19 @@ pub struct Refusal {
     pub reason: String,
 }
 
+/// Every run JavaScript handed over counts, and the rows it has are those they left but for
+/// `wrong_rows`. So the runs after them count as well, as long as each is of the next event
+/// and finds its rows.
+#[napi(object, object_from_js = false)]
+pub struct Settled {
+    /// How often it had handed over by then.
+    pub hand_overs: u32,
+    /// The first event those runs don't cover.
+    pub position: i64,
+    /// Those not written since are to be let go of, and only the runs after that count.
+    pub wrong_rows: Uint32Array,
+}
+
 /// The rows of an entity within one chain scope a rollback changed.
 #[napi(object, object_from_js = false)]
 pub struct RolledBackRows {
@@ -318,7 +331,7 @@ pub enum HostRequest {
         queries: u32,
         brought: Option<BroughtRows>,
     },
-    /// Run the handlers of these events, in this order, each once JavaScript has its rows.
+    /// Run the handlers of these events again, in this order, each once JavaScript has its rows.
     /// Not answered, but handed over.
     RunHandlers {
         epoch: u32,
@@ -344,6 +357,9 @@ pub enum HostRequest {
         awaits_answers: bool,
         /// Once these ran: JavaScript lets go of every row and number.
         forgets_rows: bool,
+        /// JavaScript starts the events it never ran by itself, in order, up to this one.
+        may_start_until: i64,
+        settled: Option<Settled>,
         /// The position of the first event not stored.
         front: i64,
         /// The handler of the event at the front fails, for good.

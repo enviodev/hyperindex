@@ -40,12 +40,17 @@ and cell = {
   mutable namedAt: int,
   mutable isAtHand: bool,
   mutable row: row,
+  // The position of the event that left it. 0 where it came from Rust.
+  mutable leftAt: float,
 }
 
 type rec run = {
   event: event,
   hostState: HostState.t,
   mutable status: status,
+  // The next of a stretch in order: it counts if it ends by itself and finds every row, so
+  // Rust hears of no more than that.
+  mutable isInOrder: bool,
   // It asked for a row that isn't at hand.
   mutable hasMissed: bool,
   mutable hasReadTooMuch: bool,
@@ -54,7 +59,7 @@ type rec run = {
   ownRows: Null.t<Map.t<cell, row>>,
   // It gets an answer to all else it asks for.
   awaitsAnswers: bool,
-  // What it waits for, in order.
+  // What it waits for, in order. Never changed in place.
   mutable asked: array<asked>,
   // Of what it asks for now, and whether more of that round may come.
   mutable round: int,
@@ -88,6 +93,8 @@ and event = {
   stat: option<HostState.handlerStat>,
   // Its place among all the events of this start of the indexer.
   position: float,
+  // The last of the items handed over at once, which are stored together.
+  isLastOfChunk: bool,
   // The latest.
   mutable run: Null.t<run>,
   // It has waited at the front for long: its lines print as they come.

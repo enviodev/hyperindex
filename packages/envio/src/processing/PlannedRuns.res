@@ -2,6 +2,9 @@
 // hands over what they did: what each read, wrote and asked for, as one log per turn of the
 // event loop. Rust plays it back, tells which runs count, and names the next.
 //
+// Most events run in order, on rows Rust told are right. Of a stretch of those it hears from
+// which to which it goes, and once of each row what the last of them left.
+//
 // A run that asks for a row that isn't at hand is aborted, once it asked for all it can.
 // Nothing of it is left but its log lines. So here are only the items, the rows at hand, and
 // of the events not stored what their handler printed or failed with.
@@ -11,18 +14,23 @@ open PlannedRun
 // In the order of `LogEntry` in Rust.
 type logEntry =
   | @as(0) Starts
-  | @as(1) GoesOnWith
-  | @as(2) Reads
-  | @as(3) AsksFor
-  | @as(4) Finds
-  | @as(5) Writes
-  | @as(6) Spoils
-  | @as(7) IsOver
-  | @as(8) IsAborted
-  | @as(9) Fails
-  | @as(10) ReadsTooMuch
-  | @as(11) GoesOnByItself
-  | @as(12) ForgetsRows
+  | @as(1) StartsInItsTurn
+  | @as(2) GoesOnWith
+  | @as(3) Reads
+  | @as(4) AsksFor
+  | @as(5) Finds
+  | @as(6) Writes
+  | @as(7) Spoils
+  | @as(8) IsOver
+  | @as(9) IsAborted
+  | @as(10) Fails
+  | @as(11) ReadsTooMuch
+  | @as(12) GoesOnByItself
+  | @as(13) ForgetsRows
+  | @as(14) LetsGoOf
+  | @as(15) RanInOrderFrom
+  | @as(16) LeftBy
+  | @as(17) RanInOrderUntil
 
 // Numbers of rows from here on are places among those the hand-over names.
 let firstNamed = 2147483648.
@@ -33,8 +41,8 @@ type rec writtenRows = {
   writers: array<StagedRows.writer>,
   mutable cells: array<cell>,
   mutable rows: array<row>,
-  // Which run left each.
-  mutable by: array<runLogged>,
+  // Which run left each, where it isn't of a stretch.
+  mutable by: array<Null.t<runLogged>>,
 }
 
 // Where the log tells what a run wrote, and how it ended.
@@ -61,6 +69,10 @@ type told = {message: Runtime.runHandlers, mutable at: int}
 // let go of since.
 type named = {cells: array<cell>, mutable keptFrom: int}
 
+// Events run in order that Rust hasn't heard of, from the one at `from` on, and the rows they
+// left.
+type stretch = {mutable from: float, mutable changed: array<cell>}
+
 type abort = {promise: promise<unknown>, reject: exn => unit}
 
 type t = {
@@ -79,6 +91,19 @@ type t = {
   tableOf: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
   mutable cellsByNumber: Map.t<int, cell>,
   mutable told: array<told>,
+  // The first event that never ran, and up to where those may run.
+  mutable nextFresh: float,
+  // Unless in order.
+  mutable mayStartUntil: float,
+  mutable stretch: Null.t<stretch>,
+  // What the run in order that goes on read, in case it won't count.
+  reads: array<cell>,
+  // The last hand-over that tells of anything but events run to their end one after another.
+  mutable irregularIn: int,
+  // Some store keeps what every block left.
+  mutable keepsBlocks: bool,
+  // Not once a stretch left a row no store takes: only the run that did is to fail.
+  mutable runsInOrder: bool,
   // --- To hand over. ---
   mutable log: Uint32Array.t,
   mutable logLength: int,
@@ -115,6 +140,9 @@ let maxSecondsWithoutTurn = 0.005
 let maxReads = 10_000
 // The event at the front is stuck: what its handler printed is shown.
 let millisUntilStuck = 5_000
+
+// Most runs await nothing.
+let noneAsked = []
 
 let clock = (loop: t) => loop.runtime.params.hostState->HostState.clock
 
@@ -160,6 +188,7 @@ let cellOf = (table: table, id: EntityId.t) => {
       namedAt: 0,
       isAtHand: false,
       row: Null.null,
+      leftAt: 0.,
     }
     table.cells->Map.set(key, cell)
     cell
@@ -253,7 +282,7 @@ let writtenOf = (loop: t, entityConfig: Internal.entityConfig) =>
 
 // No store takes a value the handlers set.
 exception RefusedRows(exn)
-exception RefusedRow({by: runLogged, error: exn})
+exception RefusedRow({by: Null.t<runLogged>, error: exn})
 
 let stageWritten = (loop: t, {entityConfig, writers, cells, rows, by}: writtenRows) => {
   let client = loop.runtime.params.hostState->HostState.runtime
@@ -302,13 +331,15 @@ let refuse = (loop: t, {writer, firstWrite, endsAt} as by: runLogged, error) => 
   }
   loop.log->setAt(endsAt, (Fails :> int)->Int.toFloat)
   loop.written->Map.forEach(written => {
-    let isKept = written.by->Array.map(other => other !== by)
+    let isKept = written.by->Array.map(other => other->Null.toOption !== Some(by))
     let keep = array => array->Array.filterWithIndex((_, at) => isKept->Array.getUnsafe(at))
     written.cells = keep(written.cells)
     written.rows = keep(written.rows)
     written.by = keep(written.by)
   })
 }
+
+exception RefusedStretch
 
 let rec stageAll = (loop: t) => {
   let staged = []
@@ -322,12 +353,82 @@ let rec stageAll = (loop: t) => {
     loop.runtime.params.hostState
     ->HostState.runtime
     ->StorageClient.discardStaged(staged->Array.map(({handle}) => handle))
-    loop->refuse(by, error)
-    loop->stageAll
+    switch by->Null.toOption {
+    | Some(by) =>
+      loop->refuse(by, error)
+      loop->stageAll
+    | None => throw(RefusedStretch)
+    }
   }
 }
 
-let handOver = (
+let isIrregular = (loop: t) => loop.irregularIn = loop.handOvers
+
+// Tells of the events of the stretch before the one at `end`, and has it go on from there.
+let tellOfStretch = (loop: t, ~end) =>
+  switch loop.stretch->Null.toOption {
+  | Some({from, changed} as stretch) if end > from =>
+    loop->push(RanInOrderFrom, from -. loop.logFrom)
+    let leftBy = ref(from)
+    changed->Array.forEach(cell => {
+      if cell.leftAt !== leftBy.contents {
+        leftBy := cell.leftAt
+        loop->push(LeftBy, cell.leftAt -. loop.logFrom)
+      }
+      loop->pushCell(Writes, cell)
+      let {cells, rows, by} = loop->writtenOf(cell.table.entityConfig)
+      cells->Array.push(cell)->ignore
+      rows->Array.push(cell.row)->ignore
+      by->Array.push(Null.null)->ignore
+    })
+    loop->push(RanInOrderUntil, end -. 1. -. loop.logFrom)
+    loop.logOf = -1.
+    stretch.from = end
+    stretch.changed = []
+  | _ => ()
+  }
+
+let endStretch = (loop: t, ~end) => {
+  loop->tellOfStretch(~end)
+  loop.stretch = Null.null
+  loop->isIrregular
+}
+
+// The run doesn't count, or not for sure.
+let leaveOrder = (loop: t, run: run) =>
+  if run.isInOrder {
+    run.isInOrder = false
+    let {position} = run.event
+    loop->endStretch(~end=position)
+    loop->tellOf(StartsInItsTurn, position)
+    loop.reads->Array.forEach(cell => loop->pushCell(Reads, cell))
+  }
+
+// Lets go of every run and row. All events run anew.
+let forgetRuns = (loop: t) => {
+  loop.events->Array.forEach(({run}) =>
+    switch run->Null.toOption {
+    // It may count: Rust tells later than it stores.
+    | Some({status: Over}) | None => ()
+    | Some(run) => run->drop
+    }
+  )
+  loop.epoch = loop.epoch + 1
+  loop.told = []
+  loop->clearLog
+  loop.named = {cells: [], keptFrom: 0}
+  loop.unnumbered = []
+  loop.awaiting = Null.null
+  loop.written->Map.clear
+  loop.current = Null.null
+  loop.stretch = Null.null
+  loop->isIrregular
+  loop.nextFresh = loop.front
+  loop.mayStartUntil = loop.front -. 1.
+  loop->forgetRows
+}
+
+let rec handOver = (
   loop: t,
   ~startsOverAt=?,
   ~isRolledBack=false,
@@ -340,35 +441,45 @@ let handOver = (
     addedEvents->Utils.Array.notEmpty ||
     batchEnd !== None
   if hasNews && !(loop.runtime.params.hostState->HostState.isStopped) {
-    let written = loop->stageAll
-    let {named, addedTables} = loop
-    loop.runtime.params.hostState
-    ->HostState.runtime
-    ->Runtime.handOver({
-      epoch: loop.epoch,
-      ?startsOverAt,
-      isRolledBack,
-      addedEvents,
-      ?batchEnd,
-      addedTables,
-      namedTables: Uint32Array.fromArray(
-        named.cells->Array.map(({table: {tableNumber}}) => tableNumber),
-      ),
-      namedIds: named.cells->Array.map(idText)->Array.join("\x00"),
-      firstPosition: loop.logFrom,
-      log: loop.log->TypedArray.subarray(~start=0, ~end=loop.logLength),
-      written,
-    })
-    loop.unnumbered->Array.push(named)->ignore
-    loop.handOvers = loop.handOvers + 1
-    loop.named = {cells: [], keptFrom: 0}
-    loop.addedTables = []
-    loop->clearLog
-    loop.written->Map.forEach(written => {
-      written.cells = []
-      written.rows = []
-      written.by = []
-    })
+    switch loop->stageAll {
+    | exception RefusedStretch =>
+      loop.runsInOrder = false
+      let added =
+        addedEvents->Array.reduce(0, (sum, {blockNumbers}) => sum + blockNumbers->TypedArray.length)
+      let known = loop.events->Array.length - added
+      let startsOverAt = startsOverAt->Option.getOr(loop.front +. known->Int.toFloat)
+      loop->forgetRuns
+      loop->handOver(~startsOverAt, ~isRolledBack, ~addedEvents, ~batchEnd?)
+    | written =>
+      let {named, addedTables} = loop
+      loop.runtime.params.hostState
+      ->HostState.runtime
+      ->Runtime.handOver({
+        epoch: loop.epoch,
+        ?startsOverAt,
+        isRolledBack,
+        addedEvents,
+        ?batchEnd,
+        addedTables,
+        namedTables: Uint32Array.fromArray(
+          named.cells->Array.map(({table: {tableNumber}}) => tableNumber),
+        ),
+        namedIds: named.cells->Array.map(idText)->Array.join("\x00"),
+        firstPosition: loop.logFrom,
+        log: loop.log->TypedArray.subarray(~start=0, ~end=loop.logLength),
+        written,
+      })
+      loop.unnumbered->Array.push(named)->ignore
+      loop.handOvers = loop.handOvers + 1
+      loop.named = {cells: [], keptFrom: 0}
+      loop.addedTables = []
+      loop->clearLog
+      loop.written->Map.forEach(written => {
+        written.cells = []
+        written.rows = []
+        written.by = []
+      })
+    }
   }
 }
 
@@ -406,8 +517,12 @@ let write = (run: run, cell, row) =>
 
 let read = (loop: t, run: run, cell) => {
   run.readsCount = run.readsCount + 1
-  loop->goOnTellingOf(run)
-  loop->pushCell(Reads, cell)
+  if run.isInOrder {
+    loop.reads->Array.push(cell)->ignore
+  } else {
+    loop->goOnTellingOf(run)
+    loop->pushCell(Reads, cell)
+  }
 }
 
 // Answers what the run asked for first, once all it waits for is there. What its branches ask
@@ -453,9 +568,9 @@ let waitFor = (loop: t, run: run, cell, ~isOwnWrite, ~answered, ~answer) => {
   }
   let {round: inRound} = run
   let asked = {askedFor: cell, inRound, isOwnWrite, answered, answer}
-  switch run.asked->Array.findIndex(other => other.inRound > inRound) {
-  | -1 => run.asked->Array.push(asked)->ignore
-  | later => run.asked->Array.splice(~start=later, ~remove=0, ~insert=[asked])
+  run.asked = switch run.asked->Array.findIndex(other => other.inRound > inRound) {
+  | -1 => run.asked->Array.concat([asked])
+  | later => run.asked->Array.toSpliced(~start=later, ~remove=0, ~insert=[asked])
   }
   loop->answerNextRound(run)
 }
@@ -473,6 +588,7 @@ let endBurst = (loop: t, run: run) => {
   | Running if run.hasMissed || run.hasReadTooMuch =>
     loop->goOnTellingOf(run)
     loop->push(run.hasMissed ? IsAborted : ReadsTooMuch, 0.)
+    loop->isIrregular
     run.status = Aborted
     run.lines = Null.null
     run.writes = Null.null
@@ -481,7 +597,9 @@ let endBurst = (loop: t, run: run) => {
     )
   | Running if !run.goesOnByItself =>
     run.goesOnByItself = true
+    loop->leaveOrder(run)
     loop->goOnTellingOf(run)
+    loop->isIrregular
     loop->push(GoesOnByItself, 0.)
   | _ => ()
   }
@@ -537,22 +655,59 @@ let watchForStuck = (loop: t) =>
   | _ => ()
   }
 
+let isLastOfBlock = (loop: t, {item, position}: event) =>
+  switch loop.events->Array.get((position -. loop.front)->Float.toInt + 1) {
+  | Some({item: next}) =>
+    next->Internal.getItemBlockNumber !== item->Internal.getItemBlockNumber ||
+      next->Internal.getItemChainId !== item->Internal.getItemChainId
+  | None => true
+  }
+
+let checkIds = writes =>
+  writes->Map.forEachWithKey((_, cell: cell) =>
+    if cell.number === None {
+      cell->idText->ignore
+    }
+  )
+
+// Of a run in order.
+let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
+  let {position} = event
+  switch writes->Null.toOption {
+  | None => ()
+  | Some(writes) =>
+    checkIds(writes)
+    run.writes = Null.null
+    writes->Map.forEachWithKey((row, cell) => {
+      if cell.leftAt < stretch.from {
+        stretch.changed->Array.push(cell)->ignore
+      }
+      cell.isAtHand = true
+      cell.row = row
+      cell.leftAt = position
+    })
+  }
+  if event.isLastOfChunk {
+    loop->tellOfStretch(~end=position +. 1.)
+    loop->handOver
+  } else if loop.keepsBlocks && loop->isLastOfBlock(event) {
+    loop->tellOfStretch(~end=position +. 1.)
+  }
+}
+
 let keepWritten = (loop: t, run: run) =>
   switch run.writes->Null.toOption {
   | None => loop->push(IsOver, 0.)
   | Some(writes) =>
     run.writes = Null.null
     let firstWrite = loop.logLength
-    let logged = {writer: run, firstWrite, endsAt: firstWrite + 2 * writes->Map.size}
-    writes->Map.forEachWithKey((_, cell) =>
-      if cell.number === None {
-        cell->idText->ignore
-      }
-    )
+    let logged = {writer: run, firstWrite, endsAt: firstWrite + 2 * writes->Map.size}->Null.make
+    checkIds(writes)
     writes->Map.forEachWithKey((row, cell) => {
       loop->pushCell(Writes, cell)
       cell.isAtHand = true
       cell.row = row
+      cell.leftAt = run.event.position
       let {cells, rows, by} = loop->writtenOf(cell.table.entityConfig)
       cells->Array.push(cell)->ignore
       rows->Array.push(row)->ignore
@@ -562,6 +717,11 @@ let keepWritten = (loop: t, run: run) =>
   }
 
 let invoke = ({runtime, context}: t, item) => runtime->HandlerRuntime.invokeHandler(~context, item)
+
+// Those run early may have to run again, so only so many do.
+let mayStartNext = (loop: t) =>
+  loop.nextFresh < loop.front +. loop.events->Array.length->Int.toFloat &&
+    (loop.stretch !== Null.null || loop.nextFresh <= loop.mayStartUntil)
 
 let rec turn = (loop: t) => {
   loop.turnedAt = loop->clock->Clock.readTimeRef
@@ -574,11 +734,19 @@ and step = (loop: t) => {
   if loop.runtime.params.hostState->HostState.isStopped {
     loop->failBatch(HostState.stoppedWhileReading())
   } else if Clock.secondsBetween(~from=loop.turnedAt, ~to=now) >= maxSecondsWithoutTurn {
-    loop->handOver
+    // Rust can do nothing about part of a stretch.
+    if loop.stretch === Null.null {
+      loop->handOver
+    }
     NodeJs.setImmediate(() => loop->turn)
   } else {
     switch loop.told->Array.get(0) {
+    | None if loop->mayStartNext =>
+      let position = loop.nextFresh
+      loop.nextFresh = position +. 1.
+      loop->start(position, ~isFresh=true, ~startedAt=now)
     | None =>
+      loop->tellOfStretch(~end=loop.nextFresh)
       loop->handOver
       loop.isIdle = true
       loop.idleSince = now
@@ -589,16 +757,27 @@ and step = (loop: t) => {
 }
 
 and goOnWith = (loop: t, {message, at} as told, ~now) => {
+  let {positions, firstPosition, ?onOwnRows, awaitsAnswers} = message
   if at === 0 {
     loop->introduceCells(message)
     loop->takeAnswers(message)
   }
-  if at < message.positions->TypedArray.length {
+  if at < positions->TypedArray.length {
     told.at = at + 1
-    loop->start(message, at, ~startedAt=now)
+    let position = firstPosition +. positions->TypedArray.get(at)->Option.getUnsafe->Int.toFloat
+    let hasOwnRows = onOwnRows === Some(position)
+    loop->start(
+      position,
+      ~isFresh=false,
+      ~hasOwnRows,
+      ~awaitsAnswers=hasOwnRows && awaitsAnswers,
+      ~withRows=(message, at),
+      ~startedAt=now,
+    )
   } else {
     loop.told->Array.shift->ignore
     if message.forgetsRows {
+      loop->endStretch(~end=loop.nextFresh)
       loop->push(ForgetsRows, 0.)
       loop->forgetRows
     }
@@ -655,11 +834,13 @@ and takeAnswers = (loop: t, {positions, rowEnds, rowNumbers} as message: Runtime
 
 and start = (
   loop: t,
-  {positions, rowEnds, firstPosition, ?onOwnRows, awaitsAnswers} as message: Runtime.runHandlers,
-  at,
+  position,
+  ~isFresh,
+  ~hasOwnRows=false,
+  ~awaitsAnswers=false,
+  ~withRows: option<(Runtime.runHandlers, int)>=?,
   ~startedAt,
 ) => {
-  let position = firstPosition +. positions->TypedArray.get(at)->Option.getUnsafe->Int.toFloat
   let event =
     loop.events
     ->Array.get((position -. loop.front)->Float.toInt)
@@ -668,17 +849,21 @@ and start = (
   | Some(before) => before->drop
   | None => ()
   }
-  let hasOwnRows = onOwnRows === Some(position)
+  if !isFresh {
+    loop->endStretch(~end=loop.nextFresh)
+  }
+  let isInOrder = loop.stretch !== Null.null
   let run = {
     event,
     hostState: loop.runtime.params.hostState,
     status: Running,
+    isInOrder,
     hasMissed: false,
     hasReadTooMuch: false,
     readsCount: 0,
     ownRows: hasOwnRows ? Map.make()->Null.make : Null.null,
-    awaitsAnswers: hasOwnRows && awaitsAnswers,
-    asked: [],
+    awaitsAnswers,
+    asked: noneAsked,
     round: 0,
     isRoundOpen: false,
     goesOnByItself: false,
@@ -690,14 +875,23 @@ and start = (
     startedAt,
   }
   event.run = run->Null.make
-  loop->tellOf(Starts, position)
-  let from = at === 0 ? 0 : rowEnds->TypedArray.get(at - 1)->Option.getUnsafe
-  for at in from to rowEnds->TypedArray.get(at)->Option.getUnsafe - 1 {
-    loop->takeRow(message, at, (cell, row) => {
-      cell.isAtHand = true
-      cell.row = row
-      run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
-    })
+  if isInOrder {
+    loop.reads->setLength(0)
+  } else {
+    loop->tellOf(Starts, position)
+  }
+  switch withRows {
+  | Some(({rowEnds} as message, at)) =>
+    let from = at === 0 ? 0 : rowEnds->TypedArray.get(at - 1)->Option.getUnsafe
+    for at in from to rowEnds->TypedArray.get(at)->Option.getUnsafe - 1 {
+      loop->takeRow(message, at, (cell, row) => {
+        cell.isAtHand = true
+        cell.row = row
+        cell.leftAt = 0.
+        run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
+      })
+    }
+  | None => ()
   }
   if run.awaitsAnswers {
     loop.awaiting = run->Null.make
@@ -738,10 +932,15 @@ and end = (loop: t, run: run, status) => {
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch => loop->endBurst(run)
   | Running =>
-    loop->goOnTellingOf(run)
+    if !run.isInOrder {
+      loop->goOnTellingOf(run)
+    }
     run.status = switch status {
     | Over =>
-      switch loop->keepWritten(run) {
+      switch switch loop.stretch->Null.toOption {
+      | Some(stretch) if run.isInOrder => loop->addToStretch(run, stretch)
+      | _ => loop->keepWritten(run)
+      } {
       | () => Over
       | exception exn => Failed(exn)
       }
@@ -749,6 +948,8 @@ and end = (loop: t, run: run, status) => {
     | status => status
     }
     if run.status !== Over {
+      loop->leaveOrder(run)
+      loop->isIrregular
       loop->push(Fails, 0.)
     }
     run.event.stat->Option.forEach(stat =>
@@ -793,10 +994,13 @@ let findInRust = (loop: t, run: run, cell: cell) => {
     table.foundShare +. ((row === None ? 0. : 1.) -. table.foundShare) *. foundShareWeight
   switch row {
   | Some(row) =>
-    loop->goOnTellingOf(run)
+    if !run.isInOrder {
+      loop->goOnTellingOf(run)
+    }
     loop->pushCell(Finds, cell)
     cell.isAtHand = true
     cell.row = row
+    cell.leftAt = 0.
   | None => ()
   }
   row
@@ -815,6 +1019,8 @@ let find = (loop: t, run: run, cell: cell) =>
     | found => found
     }
   | None if cell.isAtHand => Some(cell.row)
+  // Without the row its stretch is over.
+  | None if run.isInOrder => loop->findInRust(run, cell)
   | None =>
     let {table} = cell
     table.readsNotAtHand = table.readsNotAtHand + 1
@@ -827,6 +1033,7 @@ let find = (loop: t, run: run, cell: cell) =>
 
 // Has the run ask for the row, whose event is run again once it is there.
 let miss = (loop: t, run: run, cell) => {
+  loop->leaveOrder(run)
   loop->goOnTellingOf(run)
   loop->pushCell(AsksFor, cell)
   run.hasMissed = true
@@ -854,7 +1061,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
     if written === None {
       loop->read(run, cell)
     }
-    if run.readsCount > maxReads && run.ownRows === Null.null {
+    if run.readsCount > maxReads && run.ownRows === Null.null && !run.isInOrder {
       run.hasReadTooMuch = true
       loop->makeAbort
     } else {
@@ -909,6 +1116,13 @@ let make = (runtime: HandlerRuntime.t): t => {
     tableOf: Map.make(),
     cellsByNumber: Map.make(),
     told: [],
+    nextFresh: 1.,
+    mayStartUntil: 0.,
+    stretch: Null.null,
+    reads: [],
+    irregularIn: -1,
+    keepsBlocks: runtime.params.config.userEntities->Array.some(({storage}) => storage.clickhouse),
+    runsInOrder: true,
     log: Uint32Array.fromLength(4_096),
     logLength: 0,
     logFrom: 1.,
@@ -948,6 +1162,7 @@ let storeUpTo = (loop: t, front) => {
     }
     loop.events->Array.splice(~start=0, ~remove=count, ~insert=[])
     loop.front = front
+    loop.nextFresh = Math.max(loop.nextFresh, front)
   }
 }
 
@@ -964,9 +1179,37 @@ let handlerError = (loop: t, item: Internal.item, exn) => {
   })
 }
 
+// Every run up to a hand-over counts. So do those since, if each was the next event's and
+// found its rows, and those to come.
+let goOnInOrder = (loop: t, {handOvers, position, wrongRows}: Runtime.settled) =>
+  if wrongRows->TypedArray.length === 0 {
+    if loop.runsInOrder && loop.irregularIn < handOvers && loop.stretch === Null.null {
+      loop.stretch = {from: loop.nextFresh, changed: []}->Null.make
+    }
+  } else {
+    wrongRows->TypedArray.forEach(number =>
+      switch loop.cellsByNumber->Map.get(number) {
+      | Some({isAtHand: true, leftAt} as cell) if leftAt < position =>
+        cell.isAtHand = false
+        loop->pushCell(LetsGoOf, cell)
+        loop->isIrregular
+      | _ => ()
+      }
+    )
+  }
+
 let receive = (
   loop: t,
-  {epoch, answers, numbers, front, hasFailed, ?refusal} as message: Runtime.runHandlers,
+  {
+    epoch,
+    answers,
+    numbers,
+    mayStartUntil,
+    ?settled,
+    front,
+    hasFailed,
+    ?refusal,
+  } as message: Runtime.runHandlers,
 ) => {
   if !(loop.runtime.params.hostState->HostState.isStopped) {
     // Whatever it started over since, these events are stored.
@@ -1006,6 +1249,8 @@ let receive = (
     | _ => ()
     }
     loop.told->Array.push({message, at: 0})->ignore
+    loop.mayStartUntil = mayStartUntil
+    settled->Option.forEach(settled => loop->goOnInOrder(settled))
     loop->wake(~turn)
   }
 }
@@ -1015,23 +1260,23 @@ let receive = (
 let eventsOf = (loop: t, items) => {
   let first = loop.front +. loop.events->Array.length->Int.toFloat
   let events = []
-  items->Array.forEach(item =>
-    if item->HandlerRuntime.hasHandler {
-      events
-      ->Array.push({
-        item,
-        stat: switch item {
-        | Internal.Event({eventConfig}) =>
-          Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
-        | Block(_) | Transaction(_) => None
-        },
-        position: first +. events->Array.length->Int.toFloat,
-        run: Null.null,
-        isStuck: false,
-        linesPrinted: 0,
-      })
-      ->ignore
-    }
+  let items = items->Array.filter(HandlerRuntime.hasHandler)
+  items->Array.forEachWithIndex((item, at) =>
+    events
+    ->Array.push({
+      item,
+      stat: switch item {
+      | Internal.Event({eventConfig}) =>
+        Some(loop.runtime.params.hostState->HostState.handlerStatFor(eventConfig))
+      | Block(_) | Transaction(_) => None
+      },
+      position: first +. at->Int.toFloat,
+      isLastOfChunk: at === items->Array.length - 1,
+      run: Null.null,
+      isStuck: false,
+      linesPrinted: 0,
+    })
+    ->ignore
   )
   events
 }
@@ -1040,6 +1285,8 @@ let eventsOf = (loop: t, items) => {
 let addItems = (loop: t, items: array<Internal.item>): array<Runtime.addedEvents> => {
   let events = loop->eventsOf(items)
   loop.events->Array.pushMany(events)
+  // It may start them already.
+  loop->wake(~turn)
   let added = []
   let from = ref(0)
   events->Array.forEachWithIndex(({item}, at) => {
@@ -1067,23 +1314,8 @@ let addItems = (loop: t, items: array<Internal.item>): array<Runtime.addedEvents
 // Forgets every run and row, and the events from `end` on. Those of the chunks left follow
 // again.
 let startOver = (loop: t, ~end) => {
-  loop.events->Array.forEach(({run}) =>
-    switch run->Null.toOption {
-    // It may count: Rust tells later than it stores.
-    | Some({status: Over}) | None => ()
-    | Some(run) => run->drop
-    }
-  )
+  loop->forgetRuns
   loop.events->setLength((end -. loop.front)->Float.toInt)
-  loop.epoch = loop.epoch + 1
-  loop.told = []
-  loop->clearLog
-  loop.named = {cells: [], keptFrom: 0}
-  loop.unnumbered = []
-  loop.awaiting = Null.null
-  loop.written->Map.clear
-  loop.current = Null.null
-  loop->forgetRows
 }
 
 let batchEnd = (loop: t) =>
@@ -1134,6 +1366,12 @@ let takeBatch = (
   ~startsOver,
   ~read: (~chainId: ChainId.t, ChainBuffer.builtItems) => array<Internal.item>,
 ) => {
+  // What ran ahead may have left out what a block left.
+  let isBlockLost =
+    !loop.keepsBlocks &&
+    loop.runtime.params.hostState->HostState.historyChainIds->Utils.Array.notEmpty
+  loop.keepsBlocks = loop.keepsBlocks || isBlockLost
+  let startsOver = startsOver || (isBlockLost && loop.nextFresh > loop.front)
   let before = loop.chunks
   let taken = chains->Array.map(ofChain =>
     switch ofChain {
@@ -1154,16 +1392,17 @@ let takeBatch = (
       {number: -1, chainId, items: read(~chainId, items)}
     }
   )
+  // The chunks it was handed, then items it wasn't.
   let areNext =
-    taken->Array.everyWithIndex((chunk, at) => before->Array.get(at) === Some(chunk)) &&
-      loop.chunks->Array.length + taken->Array.length === before->Array.length
+    taken->Array.everyWithIndex((chunk, at) =>
+      before->Array.get(at)->Option.getOr(chunk) === chunk
+    ) && loop.chunks->Array.length === Math.Int.max(0, before->Array.length - taken->Array.length)
   let items = taken->Array.flatMap(({items}) => items)
   let count = items->Array.filter(HandlerRuntime.hasHandler)->Array.length->Int.toFloat
   let batchEnd = loop.front +. count
   if areNext && !startsOver {
-    loop->handOver(~batchEnd)
-  } else if before->Utils.Array.isEmpty && !startsOver {
-    let addedEvents = loop->addItems(items)
+    let unknown = taken->Array.slice(~start=before->Array.length)->Array.flatMap(({items}) => items)
+    let addedEvents = loop->addItems(unknown)
     loop->handOver(~addedEvents, ~batchEnd)
   } else {
     let {front} = loop

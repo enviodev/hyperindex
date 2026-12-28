@@ -12,13 +12,12 @@ use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
 use super::entities::{EntityRows, Table};
 use super::entity_rows::StagedChanges;
-use super::event_runs::Version;
 use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
-use super::run_planner::{BatchBlocks, PlannerInput, RowHashers, RowsStored, RunPlanner};
+use super::run_planner::{BatchBlocks, FoundRow, PlannerInput, RowHashers, RowsStored, RunPlanner};
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::entity_filter::Condition;
@@ -336,8 +335,8 @@ pub(super) struct Planning {
     /// What the events of the running batch left, or of the last one: memory has it once
     /// the next batch starts.
     pub(super) rows_stored: RowsStored,
-    /// The versions of those JavaScript found by itself since it last handed over.
-    pub(super) rows_found: VecDeque<Version>,
+    /// Those JavaScript found by itself since it last handed over.
+    pub(super) rows_found: VecDeque<FoundRow>,
     pub(super) hashers: RowHashers,
     /// Of the batch that runs.
     pub(super) blocks: BatchBlocks,

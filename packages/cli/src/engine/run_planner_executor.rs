@@ -31,10 +31,12 @@ impl StoredRows for RowsOfEngine<'_> {
         }
     }
 
-    fn store(&mut self, table: Table, key: &Key, row: &WrittenRow) {
+    fn store(&mut self, rows: &mut dyn Iterator<Item = (Table, &Key, &WrittenRow)>) {
         let mut state = self.0.state();
-        let rows = &mut state.planning.rows_stored;
-        rows.insert(table, &key.as_ref(), row.clone());
+        for (table, key, row) in rows {
+            let stored = &mut state.planning.rows_stored;
+            stored.insert(table, &key.as_ref(), row.clone());
+        }
     }
 }
 

@@ -192,6 +192,9 @@ type frontier = StorageClient.frontier
 type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
 
 // What `PlannedRuns` does next. Rows are named by numbers and events by their position.
+// `Settled` in Rust.
+type settled = {handOvers: int, position: float, wrongRows: Uint32Array.t}
+
 type runHandlers = {
   epoch: int,
   // Answers so many hand-overs, oldest first, with the numbers of the rows they named.
@@ -215,6 +218,9 @@ type runHandlers = {
   awaitsAnswers: bool,
   // Once these ran: every row and number is let go of.
   forgetsRows: bool,
+  // Up to here, the events that never ran are run without a word, in order.
+  mayStartUntil: float,
+  settled?: settled,
   // The position of the first event not stored.
   front: float,
   // The handler of the event at the front fails, for good.

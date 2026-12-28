@@ -2,7 +2,8 @@
 //! as JavaScript is told: rows by their number, and where each is found.
 //!
 //! JavaScript has one version of each row at hand, and runs one handler at a time on them.
-//! So what it hands over is a log: played back, it tells which version every read saw.
+//! So what it hands over is a log: played back, it tells which version every read saw. Of
+//! events it ran in order, on rows it was told are right, the log has only what they left.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
@@ -20,7 +21,7 @@ use super::entity_rows::{hash_row, write_key, write_row};
 use super::event_runs::{
     CellId, EventRuns, Front, RowsSeen, RunEnd, RunRecord, RunToStart, StartedRuns, Version,
 };
-use super::host::{HostRequest, Refusal, RunsAhead};
+use super::host::{HostRequest, Refusal, RunsAhead, Settled};
 use super::state::StagedRows;
 use crate::entity_filter::Condition;
 use crate::js_number::u64_to_js;
@@ -33,17 +34,13 @@ pub(crate) type FoundRow = Option<Held<StagedChanges>>;
 /// Numbers of rows from here on are places among those the hand-over names.
 const FIRST_NAMED: u32 = 1 << 31;
 
-/// Runs JavaScript is told of and hasn't done yet: so many times what it does between two
-/// hand-overs, for it to find some while the next ones are planned.
-const TURNS_TOLD: usize = 3;
-const LEAST_RUNS_A_TURN: usize = 8;
-const MOST_RUNS_A_TURN: usize = 1_500;
-
 /// An entry of the log. Its place here is its number there.
 #[derive(Clone, Copy, Debug)]
 enum LogEntry {
     /// The run of the event at the position starts. What follows is of it.
     Starts,
+    /// The same, for the event that ends a stretch run in order.
+    StartsInItsTurn,
     /// What follows is of the run of that event, which went on by itself.
     GoesOnWith,
     Reads,
@@ -62,10 +59,19 @@ enum LogEntry {
     /// It waits for something of its own.
     GoesOnByItself,
     ForgetsRows,
+    /// It was told that it has the wrong row.
+    LetsGoOf,
+    /// Every event from the position on ran to its end in order, on right rows. What follows
+    /// is what the last of them left.
+    RanInOrderFrom,
+    /// The rows that follow are of the event at the position.
+    LeftBy,
+    RanInOrderUntil,
 }
 
-const LOG_ENTRIES: [LogEntry; 13] = [
+const LOG_ENTRIES: [LogEntry; 18] = [
     LogEntry::Starts,
+    LogEntry::StartsInItsTurn,
     LogEntry::GoesOnWith,
     LogEntry::Reads,
     LogEntry::AsksFor,
@@ -78,6 +84,10 @@ const LOG_ENTRIES: [LogEntry; 13] = [
     LogEntry::ReadsTooMuch,
     LogEntry::GoesOnByItself,
     LogEntry::ForgetsRows,
+    LogEntry::LetsGoOf,
+    LogEntry::RanInOrderFrom,
+    LogEntry::LeftBy,
+    LogEntry::RanInOrderUntil,
 ];
 
 /// What a run read that no event leaves.
@@ -94,7 +104,7 @@ pub(crate) struct RunsHandedOver {
     pub(crate) first_position: u64,
     pub(crate) log: Vec<u32>,
     /// Of the rows JavaScript found, in order.
-    pub(crate) found: VecDeque<Version>,
+    pub(crate) found: VecDeque<FoundRow>,
     /// By entity.
     pub(crate) written: BTreeMap<u32, Arc<StagedChanges>>,
 }
@@ -217,6 +227,13 @@ struct RunUnderWay {
     goes_on_by_itself: bool,
 }
 
+/// Events that ran in order, and the rows they left, each with the event that did last.
+struct Stretch {
+    from: u64,
+    left_by: u64,
+    rows: Vec<(u64, CellId, WrittenRow)>,
+}
+
 /// The run at the front that sees no rows but its own.
 struct RunOnOwnRows {
     position: u64,
@@ -262,10 +279,12 @@ pub(crate) struct RunPlanner {
     reads: BTreeMap<u32, Vec<(CellId, u64)>>,
     next_read: u32,
     refused: BTreeMap<CellId, Refusal>,
-    /// Told of, and neither over nor waiting for something of their own.
-    runs_told: usize,
-    /// The most it lately did between two hand-overs.
-    runs_a_turn: usize,
+    /// JavaScript starts the events that never ran by itself, up to this one.
+    may_start_until: u64,
+    /// Counts what JavaScript handed over.
+    hand_overs: u32,
+    /// JavaScript was told since it last did anything else that it may go on in order.
+    is_settled_told: bool,
     answers: u32,
     numbers: Vec<u32>,
     told_front: u64,
@@ -295,8 +314,8 @@ pub(crate) fn version_of(
 pub(crate) trait StoredRows {
     /// `until` is the last event the row is wanted for.
     fn find(&mut self, table: Table, key: &Key, until: u64) -> Found<StagedChanges>;
-    /// An event of the running batch left this one.
-    fn store(&mut self, table: Table, key: &Key, row: &WrittenRow);
+    /// Events of the running batch left these, in order.
+    fn store(&mut self, rows: &mut dyn Iterator<Item = (Table, &Key, &WrittenRow)>);
 }
 
 impl RunPlanner {
@@ -324,8 +343,9 @@ impl RunPlanner {
             reads: BTreeMap::new(),
             next_read: 0,
             refused: BTreeMap::new(),
-            runs_told: 0,
-            runs_a_turn: LEAST_RUNS_A_TURN,
+            may_start_until: front.saturating_sub(1),
+            hand_overs: 0,
+            is_settled_told: false,
             answers: 0,
             numbers: Vec::new(),
             told_front: front,
@@ -377,6 +397,10 @@ impl RunPlanner {
             }
             self.bring(wanted, &mut missing, stored)?;
         };
+        let may_start_until = self.runs_until(events_ahead).max(self.may_start_until);
+        let reaches_further = may_start_until > self.may_start_until;
+        self.may_start_until = may_start_until;
+        let settled = self.settled();
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;
             Some(self.finish_batch(schema, blocks)?)
@@ -404,7 +428,14 @@ impl RunPlanner {
         let is_front_late = is_batch_waiting && self.runs.is_waiting_for_rows(front);
         let refusal = is_batch_waiting.then(|| self.refusal_at_front()).flatten();
         Ok(Plan {
-            request: self.tell(started, answers, has_failed, refusal)?,
+            request: self.tell(
+                started,
+                answers,
+                settled,
+                reaches_further,
+                has_failed,
+                refusal,
+            )?,
             wanted: self.want(missing),
             runs_ahead,
             last_stored: front.saturating_sub(1),
@@ -439,6 +470,7 @@ impl RunPlanner {
     // --- What JavaScript handed over. ---
 
     fn take(&mut self, handed: RunsHandedOver, wanted: &mut Vec<(CellId, u64)>) -> Result<()> {
+        self.hand_overs = self.hand_overs.wrapping_add(1);
         if let Some(end) = handed.starts_over_at {
             self.start_over(end);
             self.epoch = handed.epoch;
@@ -497,7 +529,8 @@ impl RunPlanner {
         self.rows_found.clear();
         self.reads.clear();
         self.refused.clear();
-        self.runs_told = 0;
+        self.may_start_until = self.runs.front().saturating_sub(1);
+        self.is_settled_told = false;
         // JavaScript waits for no answer from before.
         self.answers = 0;
         self.numbers.clear();
@@ -544,14 +577,14 @@ impl RunPlanner {
         first_position: u64,
         named: &[CellId],
         written: &BTreeMap<u32, Arc<StagedChanges>>,
-        mut found: VecDeque<Version>,
+        mut found: VecDeque<FoundRow>,
         wanted: &mut Vec<(CellId, u64)>,
     ) -> Result<()> {
         let mut rows_written: BTreeMap<u32, usize> = BTreeMap::new();
         let mut position = 0;
         // None once it is over, or goes on by itself.
         let mut current: Option<RunUnderWay> = None;
-        let mut runs_done = 0;
+        let mut stretch: Option<Stretch> = None;
         for &[kind, of] in log.as_chunks::<2>().0 {
             let kind = LOG_ENTRIES
                 .get(kind as usize)
@@ -561,11 +594,15 @@ impl RunPlanner {
                 None => CellId(of),
             };
             let end = match kind {
-                LogEntry::Starts | LogEntry::GoesOnWith => {
+                LogEntry::Starts | LogEntry::StartsInItsTurn | LogEntry::GoesOnWith => {
                     if let Some(run) = current.take() {
                         self.under_way.insert(position, run);
                     }
                     position = first_position + u64::from(of);
+                    self.runs.started(position);
+                    if matches!(kind, LogEntry::StartsInItsTurn) {
+                        self.runs.runs_in_its_turn(position);
+                    }
                     current = Some(self.under_way.remove(&position).unwrap_or_default());
                     for (cell, version) in self.rows_told.remove(&position).unwrap_or_default() {
                         self.is_at_hand(cell, version);
@@ -605,9 +642,10 @@ impl RunPlanner {
                 }
                 LogEntry::Finds => {
                     let cell = cell();
-                    let version = found
+                    let row = found
                         .pop_front()
                         .context("JavaScript found a row nobody looked up")?;
+                    let version = version_of(row.as_ref(), &self.hashers)?;
                     // Unless an event stored since left another.
                     self.runs.row_arrived(cell, version);
                     self.is_at_hand(cell, version);
@@ -633,6 +671,10 @@ impl RunPlanner {
                         index: *index,
                     };
                     *index += 1;
+                    if let Some(stretch) = &mut stretch {
+                        stretch.rows.push((stretch.left_by, cell, row));
+                        continue;
+                    }
                     let version = version_of(row.row().as_ref(), &self.hashers)?;
                     let run = current.get_or_insert_default();
                     run.record.writes.push((cell, version));
@@ -646,10 +688,37 @@ impl RunPlanner {
                 LogEntry::GoesOnByItself => {
                     let run = current.get_or_insert_default();
                     run.goes_on_by_itself = true;
-                    self.runs_told -= 1;
+                    self.is_settled_told = false;
+                    continue;
+                }
+                LogEntry::LetsGoOf => {
+                    let CellId(number) = cell();
+                    self.at_hand[number as usize] = None;
+                    self.is_settled_told = false;
+                    continue;
+                }
+                LogEntry::RanInOrderFrom => {
+                    let from = first_position + u64::from(of);
+                    stretch = Some(Stretch {
+                        from,
+                        left_by: from,
+                        rows: Vec::new(),
+                    });
+                    continue;
+                }
+                LogEntry::LeftBy => {
+                    if let Some(stretch) = &mut stretch {
+                        stretch.left_by = first_position + u64::from(of);
+                    }
+                    continue;
+                }
+                LogEntry::RanInOrderUntil => {
+                    let stretch = stretch.take().context("A stretch ends that never began")?;
+                    self.finish_stretch(stretch, first_position + u64::from(of))?;
                     continue;
                 }
                 LogEntry::ForgetsRows => {
+                    self.is_settled_told = false;
                     self.at_hand.fill(None);
                     self.forgets_done += 1;
                     self.free_unused_cells(named, current.as_ref());
@@ -663,18 +732,16 @@ impl RunPlanner {
             let RunUnderWay {
                 mut record,
                 written,
-                goes_on_by_itself,
+                ..
             } = current.take().unwrap_or_default();
-            if !goes_on_by_itself {
-                self.runs_told -= 1;
-            }
-            runs_done += 1;
             record.end = end;
             if end == RunEnd::Over {
                 for &(cell, version) in &record.writes {
                     self.is_at_hand(cell, version);
                 }
                 self.event(position)?.written = written;
+            } else {
+                self.is_settled_told = false;
             }
             if self
                 .on_own_rows
@@ -689,16 +756,22 @@ impl RunPlanner {
         if let Some(run) = current {
             self.under_way.insert(position, run);
         }
-        if runs_done > 0 {
-            // It did all it was told of before it had to hand over.
-            let has_run_out = self.runs_told == 0;
-            self.runs_a_turn = if has_run_out {
-                self.runs_a_turn * 2
-            } else {
-                runs_done.max(self.runs_a_turn - self.runs_a_turn / 8)
-            }
-            .clamp(LEAST_RUNS_A_TURN, MOST_RUNS_A_TURN);
+        Ok(())
+    }
+
+    /// Every event of it counts as it is.
+    fn finish_stretch(&mut self, Stretch { from, rows, .. }: Stretch, until: u64) -> Result<()> {
+        for position in from..=until {
+            self.event(position)?.written.clear();
         }
+        let mut writes = Vec::with_capacity(rows.len());
+        for (position, cell, row) in rows {
+            let version = version_of(row.row().as_ref(), &self.hashers)?;
+            self.is_at_hand(cell, version);
+            writes.push((position, cell, version));
+            self.event(position)?.written.push((cell, row));
+        }
+        self.runs.finish_in_order(from, until, &writes);
         Ok(())
     }
 
@@ -751,11 +824,16 @@ impl RunPlanner {
 
     /// Stores the events of the batch whose runs count. Returns whether the next fails for good.
     fn store_finished(&mut self, stored: &mut dyn StoredRows) -> bool {
+        let stored_before = self.batch.len();
+        let mut has_failed = false;
         while self.runs.front() < self.batch_end {
             match self.runs.store_front() {
                 Front::Stored(_) => {}
-                Front::Failed => return true,
-                Front::NotYet => return false,
+                Front::Failed => {
+                    has_failed = true;
+                    break;
+                }
+                Front::NotYet => break,
             }
             let PlannedEvent {
                 chain_id,
@@ -767,9 +845,6 @@ impl RunPlanner {
                 .expect("an event for each that is planned");
             for (cell, row) in written {
                 self.rows_found.remove(&cell);
-                let CellId(number) = cell;
-                let NamedCell { table, key, .. } = &self.cells[number as usize];
-                stored.store(self.tables[*table as usize].0, key, &row);
                 self.batch.push(StoredChange {
                     cell,
                     chain_id,
@@ -778,7 +853,14 @@ impl RunPlanner {
                 });
             }
         }
-        false
+        if self.batch.len() > stored_before {
+            stored.store(&mut self.batch[stored_before..].iter().map(|change| {
+                let CellId(number) = change.cell;
+                let NamedCell { table, key, .. } = &self.cells[number as usize];
+                (self.tables[*table as usize].0, key, &change.row)
+            }));
+        }
+        has_failed
     }
 
     /// What the batch's write takes: of a row that keeps history or that some store keeps
@@ -897,8 +979,7 @@ impl RunPlanner {
         let until = self.runs_until(events_ahead);
         let mut runs = std::mem::take(&mut self.runs);
         let front = runs.front();
-        let most = (self.runs_a_turn * TURNS_TOLD).saturating_sub(self.runs_told);
-        let started = runs.start_runs(most, until, |cell, writer, position| match writer {
+        let started = runs.start_runs(usize::MAX, until, |cell, writer, position| match writer {
             Some(writer) => {
                 let place = usize::try_from(writer - front).ok()?;
                 let mut written = self.events[place].written.iter();
@@ -908,7 +989,6 @@ impl RunPlanner {
             None => self.find_stored(cell, position, stored),
         });
         self.runs = runs;
-        self.runs_told += started.runs.len();
         for run in &started.runs {
             for (cell, ..) in &run.rows {
                 // Memory has it, or another run's writes will be it.
@@ -928,6 +1008,23 @@ impl RunPlanner {
             }
         }
         started
+    }
+
+    /// Whether every run JavaScript handed over counts, told once until it does anything but
+    /// go on in order: with the rows it has to let go of first.
+    fn settled(&mut self) -> Option<Settled> {
+        if self.is_settled_told || self.runs.fresh_from() == self.runs.end() {
+            return None;
+        }
+        let at_hand = |CellId(number): CellId| self.at_hand[number as usize];
+        let wrong = self.runs.wrong_rows_at_hand(at_hand)?;
+        self.is_settled_told = wrong.is_empty();
+        let wrong: Vec<u32> = wrong.iter().map(|&CellId(number)| number).collect();
+        Some(Settled {
+            hand_overs: self.hand_overs,
+            position: u64_to_js(self.runs.fresh_from()),
+            wrong_rows: wrong.into(),
+        })
     }
 
     /// What the run at the front asked for and is there.
@@ -1001,6 +1098,8 @@ impl RunPlanner {
         &mut self,
         started: Vec<RunToStart<FoundRow>>,
         answers: Vec<(CellId, FoundRow)>,
+        settled: Option<Settled>,
+        reaches_further: bool,
         has_failed: bool,
         refusal: Option<Refusal>,
     ) -> Result<Option<HostRequest>> {
@@ -1011,6 +1110,8 @@ impl RunPlanner {
             || !self.numbers.is_empty()
             || front != self.told_front
             || forgets_rows
+            || settled.is_some()
+            || reaches_further
             || has_failed
             || refusal.is_some();
         if !is_news {
@@ -1079,6 +1180,8 @@ impl RunPlanner {
             on_own_rows,
             awaits_answers,
             forgets_rows,
+            may_start_until: u64_to_js(self.may_start_until),
+            settled,
             front: u64_to_js(front),
             has_failed,
             refusal,
