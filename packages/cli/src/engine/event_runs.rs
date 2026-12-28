@@ -175,6 +175,9 @@ struct Reruns {
 
 const FEWEST_RERUNS: u64 = 16;
 
+/// How many events that read a row are looked through for the last that isn't done.
+const MOST_READERS_BEFORE: usize = 32;
+
 impl Default for Reruns {
     fn default() -> Reruns {
         Reruns {
@@ -307,6 +310,12 @@ impl<T: Copy + PartialEq> ByEvent<T> {
     fn before(&self, position: u64) -> Option<(u64, T)> {
         let (Ok(place) | Err(place)) = self.place_of(position);
         self.0.get(place.checked_sub(1)?).copied()
+    }
+
+    /// Those before `position`, the last first.
+    fn last_before(&self, position: u64) -> impl Iterator<Item = u64> {
+        let (Ok(place) | Err(place)) = self.place_of(position);
+        self.0.range(..place).rev().map(|&(event, _)| event)
     }
 
     /// Those after `position`.
@@ -1488,12 +1497,16 @@ impl EventRuns {
             .filter_map(|&(id, _)| {
                 let CellId(number) = id;
                 let cell = &self.cells[number as usize];
-                let (true, Some((reader, ()))) = (cell.is_rewritten, cell.read_by.before(position))
-                else {
+                if !cell.is_rewritten {
                     return None;
+                }
+                // Those done that ran on what one before them left run again with it.
+                let mut readers = cell.read_by.last_before(position).take(MOST_READERS_BEFORE);
+                let is_done = |&reader: &u64| {
+                    self.events[self.index_of(reader)].state == EventState::Finished
                 };
-                let is_done = self.events[self.index_of(reader)].state == EventState::Finished;
-                (!is_done).then_some((reader, id))
+                let reader = readers.find(|reader| !is_done(reader))?;
+                Some((reader, id))
             })
             .max()
     }
