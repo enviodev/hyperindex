@@ -5,13 +5,13 @@
 //! So what it hands over is a log: played back, it tells which version every read saw. Of
 //! events it ran in order, on rows it was told are right, the log has only what they left.
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::hash::{BuildHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
-use hashbrown::HashTable;
 use hashbrown::hash_table::Entry;
+use hashbrown::{DefaultHashBuilder, HashMap, HashTable};
 
 use super::commits::{StagedPart, StagedTable};
 use super::entities::value::{Key, KeyRef};
@@ -49,8 +49,6 @@ enum LogEntry {
     Finds,
     /// The next row of its table among those handed over is what the run leaves in this one.
     Writes,
-    /// The run failed on what it wrote there, which others may have read.
-    Spoils,
     IsOver,
     /// It asked for rows that aren't at hand.
     IsAborted,
@@ -69,7 +67,7 @@ enum LogEntry {
     RanInOrderUntil,
 }
 
-const LOG_ENTRIES: [LogEntry; 18] = [
+const LOG_ENTRIES: [LogEntry; 17] = [
     LogEntry::Starts,
     LogEntry::StartsInItsTurn,
     LogEntry::GoesOnWith,
@@ -77,7 +75,6 @@ const LOG_ENTRIES: [LogEntry; 18] = [
     LogEntry::AsksFor,
     LogEntry::Finds,
     LogEntry::Writes,
-    LogEntry::Spoils,
     LogEntry::IsOver,
     LogEntry::IsAborted,
     LogEntry::Fails,
@@ -90,8 +87,8 @@ const LOG_ENTRIES: [LogEntry; 18] = [
     LogEntry::RanInOrderUntil,
 ];
 
-/// What a run read that no event leaves.
-const SPOILED: Version = Version(u128::MAX);
+/// What a run read that JavaScript wasn't known to have: right for none.
+const UNKNOWN: Version = Version([u64::MAX; 2]);
 
 /// `host::HandedOver`, out of JavaScript's hands.
 pub(crate) struct RunsHandedOver {
@@ -178,7 +175,7 @@ impl WrittenRow {
 pub(crate) struct RowsStored {
     /// With the hash of each.
     rows: HashTable<(u64, Table, WrittenRow)>,
-    hasher: RandomState,
+    hasher: DefaultHashBuilder,
 }
 
 impl RowsStored {
@@ -257,7 +254,8 @@ pub(crate) struct RunPlanner {
     events: VecDeque<PlannedEvent>,
     tables: Vec<(Table, Vec<Condition>)>,
     cells: Vec<NamedCell>,
-    cells_by_key: Vec<HashMap<Key, CellId>>,
+    cells_by_key: HashTable<CellId>,
+    key_hasher: DefaultHashBuilder,
     free_cells: Vec<CellId>,
     /// The version of each cell JavaScript has, as far as its log is played back.
     at_hand: Vec<Option<Version>>,
@@ -307,7 +305,7 @@ pub(crate) fn version_of(
         }
         *part = hasher.finish();
     }
-    Ok(Version(u128::from(parts[0]) << 64 | u128::from(parts[1])))
+    Ok(Version(parts))
 }
 
 /// The rows as the last event stored left them.
@@ -326,7 +324,8 @@ impl RunPlanner {
             events: VecDeque::new(),
             tables: Vec::new(),
             cells: Vec::new(),
-            cells_by_key: Vec::new(),
+            cells_by_key: HashTable::new(),
+            key_hasher: DefaultHashBuilder::default(),
             free_cells: Vec::new(),
             at_hand: Vec::new(),
             rows_told: HashMap::new(),
@@ -409,7 +408,7 @@ impl RunPlanner {
         };
         let answers = self.answer(&mut missing, stored)?;
         let front = self.runs.front();
-        let runs_ahead = match self.runs.next_ready() {
+        let runs_ahead = match self.runs.next_ready(self.may_start_until) {
             Some(next) if next > self.runs_until(events_ahead) => {
                 if self
                     .under_way
@@ -490,8 +489,6 @@ impl RunPlanner {
             self.batch_end = end;
             self.is_batch_over = false;
         }
-        self.cells_by_key
-            .extend(handed.added_tables.iter().map(|_| HashMap::new()));
         self.tables.extend(handed.added_tables);
         let named: Vec<CellId> = handed
             .named
@@ -537,11 +534,15 @@ impl RunPlanner {
     }
 
     fn cell_named(&mut self, table: u32, key: Key, id: String) -> Result<CellId> {
-        let cells = self
-            .cells_by_key
-            .get_mut(table as usize)
-            .context("JavaScript named a row of a table it never told of")?;
-        if let Some(&cell) = cells.get(&key) {
+        if table as usize >= self.tables.len() {
+            bail!("JavaScript named a row of a table it never told of");
+        }
+        let hash = self.key_hasher.hash_one((table, &key));
+        let known = self.cells_by_key.find(hash, |&CellId(number)| {
+            let cell = &self.cells[number as usize];
+            cell.table == table && cell.key == key
+        });
+        if let Some(&cell) = known {
             let CellId(number) = cell;
             let known_since = &mut self.cells[number as usize].known_since;
             *known_since = self.forgets_done.max(*known_since);
@@ -549,7 +550,7 @@ impl RunPlanner {
         }
         let named = NamedCell {
             table,
-            key: key.clone(),
+            key,
             id,
             known_since: self.forgets_done,
         };
@@ -566,7 +567,16 @@ impl RunPlanner {
                 self.runs.add_cell()
             }
         };
-        cells.insert(key, cell);
+        let RunPlanner {
+            cells_by_key,
+            key_hasher,
+            cells,
+            ..
+        } = self;
+        cells_by_key.insert_unique(hash, cell, |&CellId(number)| {
+            let NamedCell { table, key, .. } = &cells[number as usize];
+            key_hasher.hash_one((*table, key))
+        });
         self.cells_since_forgotten += 1;
         Ok(cell)
     }
@@ -621,7 +631,7 @@ impl RunPlanner {
                         Some(run) if run.position == position => run.rows.get(&cell).copied(),
                         _ => self.at_hand[number as usize],
                     }
-                    .unwrap_or(SPOILED);
+                    .unwrap_or(UNKNOWN);
                     let run = current.get_or_insert_default();
                     if !is_awaiting {
                         run.record.reads.push((CellId(number), version));
@@ -679,10 +689,6 @@ impl RunPlanner {
                     let run = current.get_or_insert_default();
                     run.record.writes.push((cell, version));
                     run.written.push((cell, row));
-                    continue;
-                }
-                LogEntry::Spoils => {
-                    self.is_at_hand(cell(), SPOILED);
                     continue;
                 }
                 LogEntry::GoesOnByItself => {
@@ -812,7 +818,10 @@ impl RunPlanner {
                 ..
             } = &self.cells[number as usize];
             if !is_used && *known_since < self.forgets_done {
-                self.cells_by_key[*table as usize].remove(key);
+                let hash = self.key_hasher.hash_one((*table, key));
+                if let Ok(known) = self.cells_by_key.find_entry(hash, |&other| other == cell) {
+                    known.remove();
+                }
                 self.rows_found.remove(&cell);
                 self.refused.remove(&cell);
                 self.free_cells.push(cell);
