@@ -29,7 +29,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 const EVERY_WORD = [...TOYS, ...MASKS];
 const IDS = [...new Set(EVERY_WORD.map(({ id }) => id))];
-const onTheLine = TOYS.flatMap(({ id, at }) => ("ride" in at ? [{ id, ...at }] : []));
+const onTheLine = TOYS.map(({ id, at }) => ({ id, ...at }));
 /** The clock that looks like the one in locks, on the way to the big switch: BIG_SWITCH in src/play/temptations/soon.ts. */
 const BIG_SWITCH = { ride: "merge", hall: 0 };
 
@@ -42,12 +42,11 @@ test("there are thirteen toys and eight hooks, bare face first, and none has the
   });
 });
 
-test("a ride has at most two toys, far apart, and the hard days have none", () => {
-  expect(onTheLine.map(({ ride, hall }) => [ride, hall])).toEqual([["locks", 3], ["dao", 0], ["kitties", 6], ["genesis", 7], ["defi", 1], ["jpegs", 0], ["locks", 7], ["morning", 8]]);
-});
-
-test("after a ride at most one toy turns up in the room, never after a hard day or in the dark room that follows the head, and never where another one is", () => {
-  expect(TOYS.flatMap(({ id, at }) => ("room" in at ? [[at.after, at.room, id]] : []))).toEqual([["dao", "door", "nobody"], ["genesis", "cushion", "drive"], ["kitties", "chest", "keeper"], ["merge", "rug", "cube"], ["jpegs", "television", "cap"]]);
+test("every toy lies beside the line, far from the next one, and on a hard day before anything has happened", () => {
+  expect(TOYS.map(({ id, at: { ride, hall } }) => [id, ride, hall])).toEqual([
+    ["sock", "locks", 3], ["fox", "dao", 0], ["kitten", "kitties", 6], ["pizza", "genesis", 7], ["horse", "defi", 1], ["shoes", "jpegs", 0], ["safe", "locks", 7], ["mug", "morning", 8],
+    ["nobody", "letters", 0], ["drive", "locks", 0], ["keeper", "halt", 0], ["cube", "peg", 0], ["cap", "weekend", 0],
+  ]);
 });
 
 test("a story has at most 35 words, what is typed fits in three lines, and each sentence to share is short, its own, and without a word that gets a new account locked", () => {

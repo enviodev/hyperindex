@@ -15,7 +15,6 @@ export interface Toy extends Plaything<ToyId> {
 
 const CHECKED = "2026-12-25";
 
-/** In the order of the line, and then those in the room. */
 export const TOYS: readonly Toy[] = [
   {
     id: "sock",

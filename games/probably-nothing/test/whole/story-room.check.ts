@@ -9,20 +9,17 @@ const inRoom = async (player: Player) => {
   await player.look(3);
 };
 
-check("the toys in the room: one that lies about, the chest and the small mirror", async (game) => {
+check("the toys in the room: the chest with those that were found, and the small mirror", async (game) => {
   const player = new Player(game);
   await inRoom(player);
-  await game.press("toy-drive");
-  await player.pressDrawn("Its card");
-  const card = await player.cardInFront();
-  await game.pressButton("Close the card");
-  await player.pressDrawn("Done");
   const isPutDown = ({ buttons }: { buttons: object[] }) => buttons.length === 0;
-  await player.until("the toy where it was", isPutDown);
   await game.press("toy-chest");
   await player.until("the tray out of the chest", ({ buttons }) => buttons.some(({ text }) => text === "Shut the chest"));
   const tray = await player.look(1);
   await player.pressDrawn(tray.buttons.find(({ text }) => text !== "Shut the chest")!.text);
+  await player.pressDrawn("Its card");
+  const card = await player.cardInFront();
+  await game.pressButton("Close the card");
   await player.pressDrawn("Done");
   await player.pressDrawn("Shut the chest");
   await player.until("the chest shut", isPutDown);
@@ -33,7 +30,7 @@ check("the toys in the room: one that lies about, the chest and the small mirror
   await player.look(1);
   await player.pressDrawn("That's me");
   const end = await player.until("the mirror on its nail", isPutDown);
-  expect({ card, inChest: tray.buttons.length - 1, toys: end.saved.toys, worn: end.saved.worn }).toEqual({ card: "drive", inChest: 2, toys: ["sock", "fox", "drive"], worn: "cow" });
+  expect({ card, inChest: tray.buttons.length - 1, toys: end.saved.toys, worn: end.saved.worn }).toEqual({ card: "sock", inChest: 2, toys: ["sock", "fox"], worn: "cow" });
 }, { save: savedBefore("dao", { toys: ["sock", "fox"], worn: "ghost" }), drawOneOf: 60 });
 
 check("the telephone book, from its nail to the ride over what was asked", async (game) => {

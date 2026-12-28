@@ -10,23 +10,13 @@ import { PlayWith } from "../toys/play-with.ts";
 import { loadToy, type ToyModel } from "../toys/toy-model.ts";
 import { type Toy, type ToyId, TOYS } from "../toys/toys.ts";
 import { ToyTray } from "../toys/tray.ts";
-import type { Lies } from "../toys/where.ts";
 import { PAINT, put, turned, Workbench } from "../world/workshop.ts";
 
-type InTheRoom = Extract<Lies, { room: unknown }>["room"];
 interface Stand {
   at: readonly [x: number, y: number, z: number];
   turn: number;
   size: number;
 }
-/** Where each of them lies about. All of these can be seen from where the player sits. */
-const STANDS: Record<InTheRoom, Stand> = {
-  door: { at: [2.0, 0, -0.62], turn: -0.9, size: 2 },
-  cushion: { at: [-1.25, 0, -0.5], turn: 0.6, size: 1.9 },
-  chest: { at: [-1.75, 0, 0.12], turn: 0.9, size: 1.9 },
-  rug: { at: [1.35, 0, -0.45], turn: -0.6, size: 2 },
-  television: { at: [0.03, 1.44, -1.02], turn: 0.1, size: 1.2 },
-};
 /** Those from the rides look out of the chest, the newest first. In its own space. */
 const IN_THE_CHEST: readonly Stand[] = [{ at: [0.12, 0.42, 0.02], turn: 0.2, size: 1.2 }, { at: [-0.26, 0.4, 0.04], turn: -0.3, size: 1.1 }, { at: [0.38, 0.38, 0], turn: 0.5, size: 1 }];
 const MIRROR: Stand = { at: [2.66, 1.42, -0.56], turn: -Math.PI / 2, size: 1 };
@@ -51,12 +41,11 @@ export interface ForgottenToysParts {
   hands: Hands;
   /** What was found on rides looks out of it, and can be taken out of it. */
   chest: THREE.Object3D;
-  completed: readonly string[];
   /** Nothing else is going on, so that they may be touched. */
   isFree(): boolean;
 }
 
-/** The toys that lie about in the room, the chest with those from the rides, and the mirror. Nobody speaks about them, and nobody is told how many there are. */
+/** The chest with the toys that were found on rides, and the mirror. Nobody speaks about them, and nobody is told how many there are. */
 export class ForgottenToys {
   private readonly parts: ForgottenToysParts;
   private readonly holding: Holding;
@@ -70,26 +59,18 @@ export class ForgottenToys {
   private isDisposed = false;
 
   static async load(parts: ForgottenToysParts): Promise<ForgottenToys> {
-    const { services: { save, gfx }, completed } = parts;
-    const lying = TOYS.flatMap((toy) => (toy.isOn && "room" in toy.at && completed.includes(toy.at.after) ? [{ toy, stand: STANDS[toy.at.room] }] : []));
-    const looksOut = fromRides(save.data.toys).reverse().slice(0, IN_THE_CHEST.length);
-    const [there, inChest, mirror] = await Promise.all([
-      Promise.all(lying.map(async ({ toy, stand }) => ({ toy, stand, model: await loadToy(toy.id, gfx.reducedMotion) }))),
+    const { services: { save, gfx } } = parts;
+    const looksOut = found(save.data.toys).reverse().slice(0, IN_THE_CHEST.length);
+    const [inChest, mirror] = await Promise.all([
       Promise.all(looksOut.map(({ id }) => loadToy(id, gfx.reducedMotion))),
       save.data.worn ? smallMirror() : null,
     ]);
-    return new ForgottenToys(parts, there, inChest, mirror);
+    return new ForgottenToys(parts, inChest, mirror);
   }
-  private constructor(parts: ForgottenToysParts, there: readonly { toy: Toy; stand: Stand; model: ToyModel }[], inChest: readonly ToyModel[], mirror: THREE.Group | null) {
+  private constructor(parts: ForgottenToysParts, inChest: readonly ToyModel[], mirror: THREE.Group | null) {
     this.parts = parts;
     const { scene, chest, services } = parts;
     this.holding = holdingIn(services, { scene, eyes: services.gfx.camera, wordsFrom: "below" });
-    for (const { toy, stand, model } of there) {
-      const spot = spotFor(stand);
-      layDown(model.group, spot);
-      scene.add(spot);
-      this.press(`toy-${toy.id}`, spot, 0.16, () => this.take(toy, model, spot));
-    }
     for (const [i, { group }] of inChest.entries()) {
       const spot = spotFor(IN_THE_CHEST[i]!);
       layDown(group, spot);
@@ -118,26 +99,11 @@ export class ForgottenToys {
     return this.set !== null;
   }
 
-  // ---- What can be taken ----
-
-  private take(toy: Toy, model: ToyModel, spot: THREE.Object3D): void {
-    this.parts.hands.lookAway();
-    this.remember(toy.id);
-    spot.updateWorldMatrix(true, false);
-    this.play = new PlayWith({ holding: this.holding, toy, model, home: () => spot.matrixWorld });
-    this.onPutBack = () => layDown(model.group, spot);
-  }
   private onPutBack: (() => void) | null = null;
-  private remember(id: ToyId): void {
-    const { save } = this.parts.services;
-    if (save.data.toys.includes(id)) return;
-    save.data.toys.push(id);
-    save.write();
-  }
   private openChest(): void {
     const { holding } = this;
     this.parts.hands.lookAway();
-    const tray = new ToyTray({ holding, found: new Set(fromRides(this.parts.services.save.data.toys).map(({ id }) => id)) });
+    const tray = new ToyTray({ holding, found: new Set(found(this.parts.services.save.data.toys).map(({ id }) => id)) });
     this.tray = tray;
     tray.onTake = (toy, model, home) => {
       this.play = new PlayWith({ holding, toy, model, home });
@@ -215,4 +181,4 @@ export class ForgottenToys {
   }
 }
 /** In the order they were found. */
-const fromRides = (found: readonly string[]): Toy[] => found.flatMap((id) => TOYS.filter((toy) => toy.id === id && toy.isOn && "ride" in toy.at));
+const found = (ids: readonly string[]): Toy[] => ids.flatMap((id) => TOYS.filter((toy) => toy.id === id && toy.isOn));

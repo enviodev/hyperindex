@@ -1,3 +1,4 @@
+import { SAID, SIGNS } from "../envelope/words.ts";
 import { BLANKET } from "./blanket-lines.ts";
 import { BACK_UP, FELL, ON_THE_STRING, TEMPTED } from "./collapse-lines.ts";
 import { DAY_LINES } from "../together/any-day-lines.ts";
@@ -76,6 +77,8 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const line of linesIn(Object.values(DAY_LINES))) add("day", line);
   add("locks", YOU_HAVE_MET);
   add("locks", BUN_IS_BACK);
+  for (const line of linesIn([SIGNS, SAID])) add("envelope", line);
+  for (const { why, slip } of [SAID.ines, SAID.cats, SAID.machines, SAID.shop, SAID.shopHasIt, SAID.loan, SAID.gift]) for (const text of [why, slip]) add("envelope", ["gm9", text]);
   // These can come up in any ride.
   for (const line of Object.values(FIRST_TIMES)) add("cabin", line);
   for (const line of Object.values(DUCK_WORDS)) add("cabin", line);

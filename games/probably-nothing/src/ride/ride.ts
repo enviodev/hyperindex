@@ -53,7 +53,7 @@ import { loadEnding } from "./endings.ts";
 import type { SetPiece } from "./set-piece.ts";
 import { loadSetPiece } from "./set-pieces.ts";
 import { DressingUp, mirrorHall } from "./dressing-up.ts";
-import { LyingToy, lyingHall } from "./lying-toys.ts";
+import { LyingToy, lyingHalls } from "./lying-toys.ts";
 import { hideGems } from "./gems.ts";
 import { OddOne } from "./odd-one.ts";
 import { loadRooms, roomHalls } from "./rooms/index.ts";
@@ -70,6 +70,7 @@ import { looksStraightAt, USUAL_RADIUS } from "./looked-at.ts";
 import { PlainSight } from "./plain-sight.ts";
 import { Storyteller } from "./storyteller.ts";
 import { type Stop, stopFor, stopsOf, stopsOnTrip } from "./stops.ts";
+import type { Tale } from "./tale.ts";
 import { entriesOf, type Entry, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
 import { drawOtherDays } from "./when.ts";
 import { YearCounter } from "./year-counter.ts";
@@ -190,7 +191,7 @@ export interface Trip {
 /** The hall in which this can be brought down, if there is one. */
 const temptedIn = (look: string): number | undefined => Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look ? [fork.hall] : []))[0];
 /** Halls with a toy that somebody forgot, or with the mirror. */
-const toyHalls = (look: string): number[] => [lyingHall(look), mirrorHall(look)].filter((hall) => hall !== null);
+const toyHalls = (look: string): number[] => [...lyingHalls(look), mirrorHall(look)].filter((hall) => hall !== null);
 const claimedBy = (jobs: Job[], hall: number) => jobs.some(({ claims: [from, to] }) => hall >= from && hall <= to);
 
 /** Down the mine and as far as the chapter goes. */
@@ -315,6 +316,9 @@ export class Ride implements Place {
   /** The scenes of the story. */
   private sights: readonly Sight[] = [];
   private readonly sightHalls: readonly number[];
+  private readonly sightSides: ReturnType<typeof sightSides>;
+  /** What another story has aboard. */
+  private goesAlong: Awaited<ReturnType<Tale["goesAlong"]>> | null = null;
   /** Everybody in those scenes. Each scene draws its own, whenever it is posed. */
   people!: People;
   private ducks!: TouchedDucks;
@@ -324,30 +328,30 @@ export class Ride implements Place {
   /** Something to touch, for a laugh. */
   private littleThing: LittleThing | null = null;
   private readonly littleHall: number | null;
-  private lyingToy: LyingToy | null = null;
+  private lyingToys: readonly LyingToy[] = [];
   private dressingUp: DressingUp | null = null;
   private readonly toyHalls: readonly number[];
   /** What the driver has on, and the duck with them. */
   private readonly maskOn: MaskOn;
 
-  static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id, trip?: Trip): Promise<Ride> {
+  static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id, { trip, tale }: { trip?: Trip | undefined; tale?: Tale | undefined } = {}): Promise<Ride> {
     const sun = (trip?.sun ?? look) as DaylightChapter;
     const { style } = LOOKS[(trip?.look ?? look) as DaylightChapter];
     const level = structuredClone(source);
     const odd = trip ? undefined : RIDES.find((ride) => ride === look);
     if (!trip) drawOtherDays(level, look);
     const oddTag = odd && hideGems(level, odd);
-    const jobs = jobsFor(look).map((make) => make());
-    const envelope = look === chapter.id ? ENVELOPES[chapter.id] : undefined;
+    const jobs = tale?.jobs ?? jobsFor(look).map((make) => make());
+    const envelope = look === chapter.id && !tale ? ENVELOPES[chapter.id] : undefined;
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
     if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look)),
+      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale)),
       Cart.load(services.gfx.shadowSize),
       loadSetPiece(look),
-      trip?.ending ?? loadEnding(look, { found: services.save.data.cards }),
+      trip?.ending ?? tale?.end?.ending ?? loadEnding(look, { found: services.save.data.cards }),
       Daylight.load(services.gfx, sun),
-      services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : [])),
+      services.voices.prepare("cabin", "collapse", look, ...(trip?.teaches ? ["genesis"] : []), ...(tale ? [tale.reel] : [])),
     ]);
     const scene = new THREE.Scene();
     const { gfx, input, audio } = services;
@@ -355,7 +359,7 @@ export class Ride implements Place {
     const damage = await Damage.load({ cart, scene, sounds: audio });
     damage.set(wheelFor(chapter.id));
     const { wagon } = cart;
-    const [duck, slip, souvenir] = await Promise.all([Duck.load(wagon), Slip.load(wagon, audio), jobs.length ? Souvenir.load(chapter.id, wagon, audio) : null]);
+    const [duck, slip, souvenir] = await Promise.all([Duck.load(wagon), Slip.load(wagon, audio), jobs.length && !tale ? Souvenir.load(chapter.id, wagon, audio) : null]);
     const { save, talk } = services;
     const oddOne = odd && oddTag ? OddOne.make({ ride: odd, oddTag, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
       save.data.oddOnes.push(odd);
@@ -364,14 +368,14 @@ export class Ride implements Place {
     } }) : null;
     for (const { hall, note } of trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : [])) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
-    const tempted = trip ? undefined : temptedIn(look);
+    const tempted = trip || tale ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
-    if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look)]) tunnel.claim(hall);
-    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look)]);
-    const little = trip ? null : littleHall(look);
+    if (!trip) for (const hall of [...roomHalls(look), ...sightHalls(look, tale)]) tunnel.claim(hall);
+    if (!trip) tunnel.walk([...roomHalls(look), ...sightHalls(look, tale)]);
+    const little = trip || tale ? null : littleHall(look);
     if (little !== null) tunnel.claim(little);
     if (!trip) for (const hall of toyHalls(look)) tunnel.claim(hall);
-    const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir, oddOne }, trip });
+    const ride = new Ride({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard: { duck, slip, souvenir, oddOne }, trip, tale });
     const cutBefore = tunnel.openings;
     [ride.life, ride.people] = await Promise.all([Life.load(ride, style), loadPeople(look, services.gfx.quality)]);
     // Where somebody lives the floor has to be clear, so those halls have been built again.
@@ -379,7 +383,8 @@ export class Ride implements Place {
     scene.add(ride.people.group);
     const [looseToys] = await Promise.all([LooseToys.load({ scene, hands, physics: ride.physics, hashes: level.blocks.map(({ hash }) => hash), isClear: (hall) => !ride.isClaimed(hall) }), ...jobs.map((job) => job.load(ride))]);
     ride.looseToys = looseToys;
-    if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToy, ride.dressingUp, ride.sights] = await Promise.all([loadTemptations(look, ride), loadRooms(look, ride), loadLittleThing(look, ride), LyingToy.load(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride)]);
+    if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToys, ride.dressingUp, ride.sights] = await Promise.all([tale ? [] : loadTemptations(look, ride), loadRooms(look, ride), tale ? null : loadLittleThing(look, ride), LyingToy.loadAll(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride, tale)]);
+    if (tale) ride.goesAlong = await tale.goesAlong(ride);
     ride.ducks = new TouchedDucks({
       scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
       get z() { return ride.z; },
@@ -393,7 +398,7 @@ export class Ride implements Place {
     return ride;
   }
 
-  private constructor({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard, trip }: { services: Services; chapter: Chapter; level: LevelData; look: string; tunnel: Tunnel; cart: Cart; setPiece: SetPiece; ending: Ending; jobs: Job[]; scene: THREE.Scene; hands: Hands; damage: Damage; daylight: Daylight; aboard: Aboard; trip: Trip | undefined }) {
+  private constructor({ services, chapter, level, look, tunnel, cart, setPiece, ending, jobs, scene, hands, damage, daylight, aboard, trip, tale }: { services: Services; chapter: Chapter; level: LevelData; look: string; tunnel: Tunnel; cart: Cart; setPiece: SetPiece; ending: Ending; jobs: Job[]; scene: THREE.Scene; hands: Hands; damage: Damage; daylight: Daylight; aboard: Aboard; trip: Trip | undefined; tale: Tale | undefined }) {
     this.services = services;
     this.chapter = chapter;
     this.level = level;
@@ -404,10 +409,11 @@ export class Ride implements Place {
     this.ending = ending;
     this.jobs = jobs;
     this.chapterLook = look;
-    this.tempted = trip ? undefined : temptedIn(look);
+    this.tempted = trip || tale ? undefined : temptedIn(look);
     this.roomHalls = trip ? [] : roomHalls(look);
-    this.sightHalls = trip ? [] : sightHalls(look);
-    this.littleHall = trip ? null : littleHall(look);
+    this.sightHalls = trip ? [] : sightHalls(look, tale);
+    this.sightSides = sightSides(look, tale);
+    this.littleHall = trip || tale ? null : littleHall(look);
     this.toyHalls = trip ? [] : toyHalls(look);
     this.scene = scene;
     this.hands = hands;
@@ -416,12 +422,12 @@ export class Ride implements Place {
     this.aboard = aboard;
     this.spots.push(...(aboard.oddOne?.spots ?? []));
     this.teaches = trip?.teaches ?? false;
-    const lines: RideLines[] = look === "morning" ? MORNING.ride : look === chapter.id ? STORY[chapter.id].ride : [];
+    const lines: RideLines[] = tale ? tale.lines : look === "morning" ? MORNING.ride : look === chapter.id ? STORY[chapter.id].ride : [];
     const anywhere = trip ? [] : ANYWHERE.map((entry) => ({ ...entry, kind: "remark" as const }));
     // On a trip everything is about the day that one is in.
     const entries: Entry[] = trip ? trip.lines.map((entry) => ({ ...entry, kind: "where" })) : entriesOf(lines);
     this.told = new ToldWhenSeen([...entries, ...anywhere], { told: services.save, say: (said, isAboutThing) => (isAboutThing ? talk.sayOfThing(said) : void talk.say(said)) });
-    this.stops = trip ? stopsOnTrip(trip.lines) : stopsOf(look);
+    this.stops = trip ? stopsOnTrip(trip.lines) : stopsOf(look, tale);
     this.plainSight = new PlainSight(scene, [cart.group]);
     this.years = new YearCounter(this.home, services.gfx.reducedMotion);
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
@@ -494,11 +500,11 @@ export class Ride implements Place {
   /** Whether a job, a scene, or something that is better left alone needs this hall, or this side of it, for itself. Everybody else keeps out of it. `0` is the line in the middle, where no scene is. */
   isClaimed(hall: number, side?: -1 | 0 | 1): boolean {
     const { claims } = this.setPiece;
-    return hall === this.tempted || hall === this.littleHall || this.toyHalls.includes(hall) || this.roomHalls.includes(hall) || (this.sightHalls.includes(hall) && (side === undefined || sightSides(this.chapterLook).get(hall)!.some((taken) => taken === side))) || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
+    return hall === this.tempted || hall === this.littleHall || this.toyHalls.includes(hall) || this.roomHalls.includes(hall) || (this.sightHalls.includes(hall) && (side === undefined || this.sightSides.get(hall)!.some((taken) => taken === side))) || claimedBy(this.jobs, hall) || (claims != null && hall >= claims[0] && hall <= claims[1]);
   }
   /** Something is in the hand, or the wagon stands before the mirror: the hands belong to that. */
   private get isHolding(): boolean {
-    return this.lyingToy?.isHeld === true || this.dressingUp?.isBefore === true || this.setPiece.isHolding === true;
+    return this.lyingToys.some(({ isHeld }) => isHeld) || this.dressingUp?.isBefore === true || this.setPiece.isHolding === true;
   }
   wear(id: MaskId): void {
     this.maskOn.wear(id);
@@ -531,7 +537,7 @@ export class Ride implements Place {
     this.hands.letGo();
     this.driver.stop();
     this.speed = 0;
-    this.lyingToy?.drop();
+    for (const toy of this.lyingToys) toy.drop();
     this.z = -clamp(hall, 0, this.tunnel.halls.length - 1) * HALL_LENGTH - 0.01;
     this.told.skipTo(hall);
     this.lastHall = -1;
@@ -550,7 +556,7 @@ export class Ride implements Place {
   }
 
   pause(): void {
-    if (this.isPaused || this.left || this.lyingToy?.isHeld || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
+    if (this.isPaused || this.left || this.lyingToys.some(({ isHeld }) => isHeld) || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
     this.dressingUp?.hide(true);
     this.hands.letGo();
     this.services.input.releaseAll();
@@ -1117,7 +1123,7 @@ export class Ride implements Place {
     this.people.end();
     this.ducks.update(dt);
     this.littleThing?.update(dt);
-    this.lyingToy?.update(dt);
+    for (const toy of this.lyingToys) toy.update(dt);
     this.dressingUp?.update(dt);
     this.maskOn.isAtMirror = this.dressingUp?.isBefore === true;
     this.maskOn.update(dt);
@@ -1145,6 +1151,7 @@ export class Ride implements Place {
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);
     this.answers.update(dt, { isBusy: talk.busy || this.quests.current !== null || this.arrived, isAboutToPull: this.hands.hovered?.id === "whistle" });
+    this.goesAlong?.update(dt);
     this.ending.update(this, dt);
     this.dust.update(dt, this.camera.position, this.cart, this.services.gfx.drawnHeight);
     this.screenIn -= dt;
@@ -1211,7 +1218,7 @@ export class Ride implements Place {
     this.ducks.dispose();
     this.people.dispose();
     this.littleThing?.dispose();
-    this.lyingToy?.dispose();
+    for (const toy of this.lyingToys) toy.dispose();
     this.dressingUp?.dispose();
     this.maskOn.dispose();
     this.daylight.dispose();
@@ -1223,6 +1230,7 @@ export class Ride implements Place {
     this.damage.dispose();
     this.hands.dispose();
     this.setPiece.dispose?.();
+    this.goesAlong?.dispose();
     this.ending.dispose?.();
     for (const prop of this.props) scrapWithMaterials(prop);
     this.tunnel.dispose();

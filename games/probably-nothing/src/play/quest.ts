@@ -5,13 +5,15 @@ import { FIRST_TIMES } from "../story/job-lines.ts";
 import type { Line } from "../story/script.ts";
 import type { Talk } from "../story/talk.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
-import type { Hands, Task } from "./hands.ts";
+import type { Grip, Hands, Task } from "./hands.ts";
 import type { EvidenceWords, Slip, SlipWords } from "./slip.ts";
 
 /** What there is to do next, for the duck and for a game that plays itself. Points are in line space. */
 export type Act =
   | { do: "shine"; at: THREE.Vector3 }
   | Task
+  /** Any of these, and which is nobody else's to say: they are lit, and no help comes. */
+  | { do: "choose"; among: readonly Grip[] }
   /** Nothing, and no help comes. */
   | { do: "wait" };
 export interface Step {
@@ -81,7 +83,8 @@ export const PRAISE = { id: "praise", seconds: 2.7 } as const;
 
 /** What to do for somebody who has touched nothing for this long. */
 export const helpFor = (idle: number, act: Act["do"]): "nothing" | "wiggle" | "hint" | "help" =>
-  idle < WIGGLE_AT ? "nothing" : idle < HINT_AT ? (act === "wait" ? "nothing" : "wiggle") : idle < HELP_AT || act === "wait" ? "hint" : "help";
+  idle < WIGGLE_AT ? "nothing" : idle < HINT_AT ? (isLeftAlone(act) ? "nothing" : "wiggle") : idle < HELP_AT || isLeftAlone(act) ? "hint" : "help";
+const isLeftAlone = (act: Act["do"]): boolean => act === "wait" || act === "choose";
 
 /** The jobs of a ride, one after the other: where to stop, what comes next, and help for whoever is stuck. */
 export class Quests {
@@ -138,7 +141,7 @@ export class Quests {
     const { hands } = this.stage;
     if (hands.held) return hands.pointOf(hands.held);
     const act = this.current?.step.act();
-    if (!act || act.do === "wait") return null;
+    if (!act || act.do === "wait" || act.do === "choose") return null;
     return act.do === "shine" ? act.at : hands.pointOf(act.grip);
   }
   /** Whether there is still a job at this stop. */
@@ -273,7 +276,7 @@ export class Quests {
     if (act.do === "pull" && !hands.held && !this.byHand.has(job.id)) this.sayOnce("pull");
     if (hands.held?.verb === "carry") this.sayOnce("carry");
     this.idle = hands.untouchedFor === 0 || hands.held ? 0 : this.idle + dt;
-    hands.breathing = "grip" in act ? [act.grip] : [];
+    hands.breathing = act.do === "choose" ? act.among : "grip" in act ? [act.grip] : [];
     if (act.do === "carry" && !this.hasShownPlace) {
       this.hasShownPlace = true;
       hands.showPlace(act, SHOWS_PLACE);
@@ -291,7 +294,7 @@ export class Quests {
       const hint = step.hint === undefined && act.do !== "wait" ? instruction(job) : step.hint;
       if (hint) void talk.say([hint], { givesWay: true });
     }
-    if (help !== "help" || act.do === "wait") return;
+    if (help !== "help" || act.do === "wait" || act.do === "choose") return;
     if (act.do === "shine") return hands.shineAt(act.at, dt);
     this.helpIn -= dt;
     if (this.helpIn > 0 || hands.isHelping || !this.duck.goTo(act)) return;

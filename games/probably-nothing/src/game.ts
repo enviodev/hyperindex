@@ -47,11 +47,13 @@ import { bestFactOf } from "./together/day-fact.ts";
 import { DAY_LINES, DAY_WAY, farewellFor, linesFor, notesFor } from "./together/any-day-lines.ts";
 import type { Ridden } from "./together/postcard-shelf.ts";
 import { Together } from "./together/together.ts";
+import { isForEnvelope, leaveEnvelopePage } from "./envelope/address.ts";
+import { ENVELOPE_RIDES, type EnvelopeRide, EnvelopeStory } from "./envelope/chapters.ts";
 import { isForToday, leaveTodaysPage } from "./together/todays-link.ts";
 
 /** Where the player goes from the cabin. */
 type Act = (id: ThingId, words: Nudges, breathing?: ThingId | "wire-plug") => Promise<void>;
-type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean; /** A short line of its own: one day. */ trip?: Trip & { ending: DayEnding; after: RideId | null } };
+type Destination = { chapter: Chapter; level: Promise<LevelData>; look: string; fromHall?: number; /** Only passing through, from somebody's link: it doesn't count as ridden. */ isVisit?: boolean; /** A short line of its own: one day. */ trip?: Trip & { ending: DayEnding; after: RideId | null }; /** One of the three chapters about the envelope. */ envelope?: { story: EnvelopeStory; ride: EnvelopeRide } };
 /** Seconds between two goes at a place that couldn't be fetched. */
 const TRY_AGAIN_IN = 4;
 /** Seconds that the view takes to go back out of the first screen, for somebody who sees it for the first time, and for anybody else. */
@@ -340,6 +342,7 @@ export class Game {
   /** Where somebody comes in: to the card they were looking at, to where a link leads, or by the ordinary way. */
   private async beginning(): Promise<Next> {
     const { together, save } = this.services;
+    if (isForEnvelope(location.search)) return this.envelopeRide(new EnvelopeStory());
     const { showing } = save.data;
     if (showing) return { go: "down", ...showing };
     if (isForToday(location.search, location.pathname)) return { go: "today" };
@@ -357,6 +360,18 @@ export class Game {
     if (onTheWay) return { go: "back", way: { ...onTheWay, hall: beforeHall(onTheWay.hall) } };
     // The page was closed between the last station and the last card.
     if (save.data.finished && !save.data.cards.includes("stayed-up")) return { go: "down", card: "stayed-up", back: { to: "room", beside: null } };
+    return HOME;
+  }
+  private envelopeRide(story: EnvelopeStory, ride: EnvelopeRide = ENVELOPE_RIDES[0]): Next {
+    const { chapter, level, look } = this.visitTo({ ride, hall: 0 });
+    return { go: "ride", destination: { chapter, level, look, isVisit: true, envelope: { story, ride } } };
+  }
+  /** On to the next year, and at the end back to the first one or out into the whole story. */
+  private afterEnvelope({ story, ride }: NonNullable<Destination["envelope"]>): Next {
+    const next = ENVELOPE_RIDES[ENVELOPE_RIDES.indexOf(ride) + 1];
+    if (next) return this.envelopeRide(story, next);
+    if (story.wants === "again") return this.envelopeRide(new EnvelopeStory());
+    leaveEnvelopePage();
     return HOME;
   }
   private async follow(next: Next): Promise<Next> {
@@ -825,7 +840,7 @@ export class Game {
     return { chapter, level: Promise.resolve(found.level), look: "dyor" };
   }
 
-  private async ride({ chapter, level, look, fromHall, isVisit = false, trip }: Destination): Promise<Next> {
+  private async ride({ chapter, level, look, fromHall, isVisit = false, trip, envelope }: Destination): Promise<Next> {
     const { save, talk, together, backend } = this.services;
     let source: LevelData;
     try {
@@ -835,7 +850,7 @@ export class Game {
       source = await this.whileLoading(download(`./data/level-${chapter.id}.json`).then((response) => response.json()));
     }
     if (look === "morning") source = { ...source, blocks: source.blocks.slice(-MORNING_HALLS) };
-    const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, trip));
+    const ride = await this.goTo(() => Ride.load(this.services, chapter, source, look, { trip, tale: envelope?.story.chapter(envelope.ride) }));
     if (fromHall) ride.skipTo(fromHall);
     ride.hasBeenOutside = isVisit && save.data.cards.includes("stayed-up");
     const waiting = [...this.takeWelcome(), ...this.lateAnswer.splice(0)];
@@ -853,7 +868,9 @@ export class Game {
     this.endWay();
     if (typeof result === "string") return { go: "down", card: result, back: backHere() };
     await this.curtain.close(1.1);
+    if (envelope && !result) leaveEnvelopePage();
     if (!result) return HOME;
+    if (envelope) return this.afterEnvelope(envelope);
     const { data } = save;
     data.read += result.read;
     data.halls += result.halls;

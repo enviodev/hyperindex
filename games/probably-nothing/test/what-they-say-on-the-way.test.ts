@@ -10,7 +10,7 @@ import { crew } from "../src/life/postings.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
-import { lyingHall } from "../src/ride/lying-toys.ts";
+import { lyingHalls } from "../src/ride/lying-toys.ts";
 import { LOOKS, type Ride } from "../src/ride/ride.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { PEOPLE_AT, TOY_X } from "../src/ride/rooms/market.ts";
@@ -45,7 +45,7 @@ async function thingsIn(ride: RideId, blocks: readonly LevelBlock[], hall: numbe
   const things: { x: number; into: number }[] = [];
   const { style } = LOOKS[ride];
   const jobs = jobsFor(ride).map((make) => make().claims);
-  const claimed = [...sightHalls(ride), ...roomHalls(ride), littleHall(ride), mirrorHall(ride), lyingHall(ride), ...Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === ride ? [fork.hall] : []))];
+  const claimed = [...sightHalls(ride), ...roomHalls(ride), littleHall(ride), mirrorHall(ride), ...lyingHalls(ride), ...Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === ride ? [fork.hall] : []))];
   const isClaimed = (other: number) => claimed.includes(other) || jobs.some(([from, to]) => other >= from && other <= to);
   const data = blocks[hall]!;
   const plan = new HallPlan({ data, index: hall, along: hall / blocks.length, open: false, quiet: false, claimed: isClaimed(hall), walked: false, sunny: 1, shelved: [], kept: STYLES[style].keptBays(hall), taken: [] }, STYLES[style]);

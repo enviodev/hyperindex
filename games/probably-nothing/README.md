@@ -152,6 +152,16 @@ Every ride has one job, at a toy for a two-year-old. It is understood from its s
 - Every word is in `src/story/job-lines.ts`. `why` is said first: who wants what, and why, in at most 18 words. Then `what` is on the slip, in at most 12. What it meant about the real event is `so` in `src/story/pages.ts`, and `found` is the same in six words: it is held up with applause and stands on the shelf in the room, under WAS IT NOTHING? peg, halt and weekend have no `evidence` number and `isQuiet`, so nobody claps: people lost money there.
 - `src/play/hands.ts` is the hand. One tap does what a handle is for, and a drag does it too. A piece is dragged, or tapped, and then goes to its first socket by itself. `snapsWithin` pulls in what is held close enough.
 
+## The envelope
+
+`?envelope` opens three chapters of their own, beside the whole story, so that both can be played and compared. Ines hands over $100 for her mother, it rides on the wagon beside the duck, and what is left of it is what her mother opens.
+
+- `src/envelope/journey.ts` holds every rule: what is offered at the four stops, what each choice costs, and what her mother can do with the rest. Nothing in it is drawn, and `test/envelope.test.ts` plays it through.
+- At a stop the envelope goes from the wagon into one of two or three booths. The notebook answers one question at each stop, and never says what is best. Nobody chooses for the player.
+- `src/envelope/chapters.ts` puts it on the rides of 2017, 2020 and 2022 as a `Tale` (`src/ride/tale.ts`): other lines, jobs and an ending among the same scenes, without temptations and little things.
+- It is kept in memory only. The rides don't count as ridden, and opening the page again starts over.
+- `pnpm test:whole story-envelope` takes it to her mother in three ways, by mouse and by touch.
+
 ## The storyteller
 
 GM-9 stands to the right of the television and says what there is to say. `src/world/gm9.ts` is his body: the block that he speaks out of never turns, and the one with his eyes only glances. `src/ride/storyteller.ts` says what he does when.
@@ -203,10 +213,10 @@ That somebody is the giant in `src/collapse/smash/the-giant.ts`: one body of 45 
 
 ## Forgotten toys and masks
 
-Toys lie about, one a ride at most and a few in the room. Each is a nod to something real. Nobody speaks about them, nothing counts them, and the game is whole without them. One press takes one: the wagon stops, it can be turned round, has something on its other side and a card, and is kept. They look out of the toy chest in the room.
+Toys lie beside the line, on nearly every ride, and never in a hall where a hard day is shown. Each is a nod to something real. Nobody speaks about them, nothing counts them, and the game is whole without them. One press takes one: the wagon stops, it can be turned round, has something on its other side and a card, and is kept. They look out of the toy chest in the room.
 
 - `src/toys/toys.ts` and `masks.ts` have every word, and `isOn: false` takes one out of everything. `where.ts` says where each is. The first screen reads that file to know where a link leads, so no words go into it.
-- `src/ride/lying-toys.ts` puts the toy into its hall, `src/cabin/forgotten-toys.ts` those of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
+- `src/ride/lying-toys.ts` puts the toys into their halls, and `src/cabin/forgotten-toys.ts` shows those that were found in the toy chest of the room. The hall is claimed: `test/toys.test.ts` says when something else happens there.
 - In the jpegs ride the wagon stops before a mirror with masks on hooks (`src/ride/dressing-up.ts`). One press puts one on, "just me" is the first. The board swings away by a press or after a few seconds, and the wagon goes on. It is worn on every ride from then on, by the duck too, and changed at the small mirror in the room.
 - `src/toys/play-with.ts` is a toy in the hand, from being taken until it is gone. While `isBusy` or `isHeld` is true, the place leaves its own hands alone.
 - `http://localhost:5199/src/toys/toys.html` shows any of them by itself, and the comment in it says how. `src/collapse/gallery.html?card=sock` shows its card.

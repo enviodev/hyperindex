@@ -1,6 +1,7 @@
 import "@fontsource/patrick-hand/400.css";
 import { BLOCKS_LAND, Desktop, IS_ON_AFTER } from "../desktop/desktop.ts";
 import { chime, knock } from "../desktop/sounds.ts";
+import { isForEnvelope } from "../envelope/address.ts";
 import { isPageReachable } from "../engine/download.ts";
 import { openSound } from "../engine/open-sound.ts";
 import { musicLevel, Theme } from "../engine/theme.ts";
@@ -36,11 +37,12 @@ interface GameModule {
 export function entranceFrom({ search, hash, pathname }: Pick<Location, "search" | "hash" | "pathname">, completed: readonly string[]): Entrance | null {
   if (isForToday(search, pathname)) return "today";
   if (dayFrom(search)) return "day";
+  if (isForEnvelope(search)) return "envelope";
   const page = cardFrom(pathname, hash);
   if (page && isCard(page)) return "card";
   return visitFrom(search, completed, page) ? "ride" : null;
 }
-const COMES_THROUGH = { today: "today", day: "one-ride", card: "one-ride", ride: "one-ride" } as const;
+const COMES_THROUGH = { today: "today", day: "one-ride", card: "one-ride", ride: "one-ride", envelope: "one-ride" } as const;
 
 /** What is heard on the first screen, as loud as has been chosen. */
 class FirstSounds {

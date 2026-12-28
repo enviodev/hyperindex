@@ -5,7 +5,7 @@ import { FORKS } from "../src/collapse/forks.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
-import { lyingHall } from "../src/ride/lying-toys.ts";
+import { lyingHalls } from "../src/ride/lying-toys.ts";
 import { loadRooms, ROOMS, roomHalls } from "../src/ride/rooms/index.ts";
 import { People } from "../src/ride/rooms/people.ts";
 import type { RoomHost } from "../src/ride/rooms/room.ts";
@@ -105,7 +105,7 @@ test("there are two rooms, each in a hall that nobody else has", () => {
   const wanted = (look: string, hall: number) => [
     ...jobsFor(look).flatMap((make) => (hall >= make().claims[0] && hall <= make().claims[1] ? ["job"] : [])),
     ...Object.values(FORKS).flatMap((fork) => (fork && "ride" in fork && fork.ride === look && fork.hall === hall ? ["fork"] : [])),
-    ...[...sightHalls(look), littleHall(look), lyingHall(look), mirrorHall(look)].flatMap((other) => (other === hall ? ["sight or toy"] : [])),
+    ...[...sightHalls(look), littleHall(look), ...lyingHalls(look), mirrorHall(look)].flatMap((other) => (other === hall ? ["sight or toy"] : [])),
     ...STYLES.market.keptBays(hall).map(() => "sign"),
   ];
   expect(Object.keys(ROOMS).flatMap((look) => roomHalls(look).map((hall) => ({ look, hall, wanted: wanted(look, hall) })))).toEqual([

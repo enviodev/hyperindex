@@ -18,14 +18,13 @@ const LAMP = { working: 1.6, done: 3, over: new THREE.Vector3(0, 1.1, 0.75) };
 type Finishes = Machine & { finish(): void; applaud?(): void };
 
 /** A job that is one machine on the tray: it comes down as the wagon stops, and goes up when the job is over. */
-export abstract class TrayJob<M extends Finishes> implements Job {
-  readonly id: keyof typeof JOB_LINES;
+export abstract class OnTray<M extends Finishes> implements Job {
+  readonly id: string;
   readonly claims: [number, number];
   readonly stopAt: number;
-  readonly why: string;
-  readonly slip: Job["slip"];
-  readonly evidence?: Job["evidence"];
-  readonly ending: Line;
+  abstract readonly why: string;
+  abstract readonly slip: Job["slip"];
+  abstract readonly ending: Line | null;
   abstract readonly steps: Step[];
   protected readonly hall: number;
   protected ride!: Ride;
@@ -36,17 +35,12 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   private isLeaving = false;
 
   /** `intoHall` is for a note that has found its place further in. */
-  constructor({ id, page, hall, trayWords, intoHall = INTO_HALL }: { id: keyof typeof JOB_LINES; page: PageId; hall: number; trayWords: string; intoHall?: number }) {
+  constructor({ id, hall, trayWords, intoHall = INTO_HALL }: { id: string; hall: number; trayWords: string; intoHall?: number }) {
     this.id = id;
     this.hall = hall;
     this.trayWords = trayWords;
-    this.claims = [hall - 1, hall];
+    this.claims = [Math.max(0, hall - 1), hall];
     this.stopAt = -(hall * HALL_LENGTH + intoHall);
-    const words: JobWords = JOB_LINES[id];
-    this.why = words.why;
-    this.slip = words.slip;
-    if (words.evidence) this.evidence = { number: words.evidence, found: PAGES[page]!.found! };
-    this.ending = ["gm9", PAGES[page]!.so];
   }
   protected abstract build(ride: Ride): Promise<M>;
   /** The tray begins to come down. */
@@ -103,5 +97,21 @@ export abstract class TrayJob<M extends Finishes> implements Job {
   dispose(): void {
     this.tray.dispose();
     this.machine.dispose();
+  }
+}
+
+/** One of the rides of the whole story, with its words from there. */
+export abstract class TrayJob<M extends Finishes> extends OnTray<M> {
+  readonly why: string;
+  readonly slip: Job["slip"];
+  readonly evidence?: Job["evidence"];
+  readonly ending: Line;
+  constructor({ page, ...where }: { id: keyof typeof JOB_LINES; page: PageId; hall: number; trayWords: string; intoHall?: number }) {
+    super(where);
+    const words: JobWords = JOB_LINES[where.id];
+    this.why = words.why;
+    this.slip = words.slip;
+    if (words.evidence) this.evidence = { number: words.evidence, found: PAGES[page]!.found! };
+    this.ending = ["gm9", PAGES[page]!.so];
   }
 }

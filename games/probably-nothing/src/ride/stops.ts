@@ -10,6 +10,7 @@ import { roomHalls } from "./rooms/index.ts";
 import { PEOPLE_AT } from "./rooms/market.ts";
 import { sightSpots } from "./sights/index.ts";
 import { shopsAt, STREET } from "./street.ts";
+import type { Tale } from "./tale.ts";
 
 /**
  * `scene` is one of src/ride/sights, `job` what there is to do, `tempting` what is better left alone, `street` a pair
@@ -42,18 +43,19 @@ function linesOn(look: string): readonly RideLines[] {
  * Where the wagon stands on a ride, from its start to its end. It is worked out from what there is beside the line and
  * from the lines of the story: a line about a place in a hall makes a stop there. `look` is a chapter's, or "morning".
  * The end of the line is one more, and each ending says where that is.
+ * A tale has its own lines and jobs, and nothing that tempts anybody.
  */
-export function stopsOf(look: string): Stop[] {
-  const stops: Stop[] = sightSpots(look).map(({ hall, halls = 1, into = 6.4, seenFrom }) => before("scene", hall + Math.floor(halls / 2), into, seenFrom));
+export function stopsOf(look: string, tale?: Tale): Stop[] {
+  const stops: Stop[] = sightSpots(look, tale).map(({ hall, halls = 1, into = 6.4, seenFrom }) => before("scene", hall + Math.floor(halls / 2), into, seenFrom));
   for (const hall of roomHalls(look)) stops.push(before("place", hall, PEOPLE_AT));
-  for (const { stopAt, claims } of jobsFor(look).map((make) => make())) if (stopAt !== null) stops.push(at("job", claims[1], stopAt));
-  for (const [card, into] of Object.entries(TEMPTING_INTO)) {
+  for (const { stopAt, claims } of tale?.jobs ?? jobsFor(look).map((make) => make())) if (stopAt !== null) stops.push(at("job", claims[1], stopAt));
+  if (!tale) for (const [card, into] of Object.entries(TEMPTING_INTO)) {
     const fork: Fork | null = FORKS[card as keyof typeof TEMPTING_INTO];
     if (fork && "ride" in fork && fork.ride === look) stops.push(before("tempting", fork.hall, into));
   }
   if (look === MASK_STOP.ride) stops.push(at("mirror", MASK_STOP.hall, -(MASK_STOP.hall + MIRROR_INTO) * HALL_LENGTH + BEFORE_MIRROR));
   if (look === "head") for (const [i, z] of shopsAt().entries()) if (i % 2 === 0) stops.push({ id: `street ${STREET[0] + i / 2}`, kind: "street", hall: Math.floor(-z / HALL_LENGTH), z: z + BEFORE.street });
-  for (const { hall, about } of linesOn(look)) {
+  for (const { hall, about } of tale?.lines ?? linesOn(look)) {
     if (!Array.isArray(about)) continue;
     const place = before("place", hall, about[2]);
     if (stops.every(({ z }) => Math.abs(z - place.z) >= SEEN_FROM_NEXT)) stops.push(place);

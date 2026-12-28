@@ -161,7 +161,7 @@ export class Input {
 
   /** Does what a player would to get this done, a little each time. Call it before the place is updated. */
   perform(act: Act, dt: number, hands: Hands): void {
-    if (act.do === "wait" || act.do === "shine") {
+    if (act.do === "wait" || act.do === "choose" || act.do === "shine") {
       this.release("press");
       this.performance = null;
       if (act.do === "shine") this.moveTowards(act.at, dt, hands.camera);

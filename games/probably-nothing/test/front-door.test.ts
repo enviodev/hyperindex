@@ -69,8 +69,8 @@ describe("the desktop", () => {
     };
     expect({
       front: at(""), today: at("?today"), todaysPage: at(linkToToday("https://envio.dev/probably-nothing", true)), day: at("?day=2021-05-12"), noSuchDay: at("?day=2021-02-31"),
-      card: at("tin"), toy: at("horse"), toyInTheRoom: at("cube"), ride: at("?ride=kitties"), spoils: at("?ride=locks"), beenThere: at("?ride=locks", ["locks"]), nonsense: at("#lamp=!"),
-    }).toEqual({ front: null, today: "today", todaysPage: "today", day: "day", noSuchDay: null, card: "card", toy: "ride", toyInTheRoom: null, ride: "ride", spoils: null, beenThere: "ride", nonsense: null });
+      card: at("tin"), toy: at("horse"), otherToy: at("cube"), ride: at("?ride=kitties"), spoils: at("?ride=locks"), beenThere: at("?ride=locks", ["locks"]), nonsense: at("#lamp=!"),
+    }).toEqual({ front: null, today: "today", todaysPage: "today", day: "day", noSuchDay: null, card: "card", toy: "ride", otherToy: "ride", ride: "ride", spoils: null, beenThere: "ride", nonsense: null });
   });
 
   it("says how far somebody got, and never how many days in a row", () => {

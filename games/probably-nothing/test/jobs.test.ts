@@ -114,7 +114,7 @@ test("a thing let go near a socket, or thrown through it, is caught, and any oth
 
 test("help comes in steps, and never where none is wanted", () => {
   const steps = (act: Act["do"]) => [11, 13, 23, 31].map((idle) => helpFor(idle, act));
-  expect({ carry: steps("carry"), wait: steps("wait") }).toEqual({ carry: ["nothing", "wiggle", "hint", "help"], wait: ["nothing", "nothing", "hint", "hint"] });
+  expect({ carry: steps("carry"), wait: steps("wait"), choose: steps("choose") }).toEqual({ carry: ["nothing", "wiggle", "hint", "help"], wait: ["nothing", "nothing", "hint", "hint"], choose: ["nothing", "nothing", "hint", "hint"] });
 });
 
 test("on a wagon that rolls through a bend, what is held stays under the pointer and within reach", () => {

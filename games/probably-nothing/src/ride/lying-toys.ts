@@ -22,9 +22,8 @@ const X = -1.7;
 /** A toy of twenty centimetres is only a dot from the wagon, and what stands on the desk hides whatever is low. */
 const LARGER = 3.4;
 
-type OnTheLine = Extract<Toy["at"], { ride: unknown }>;
 /** How high above the floor it is, and what it stands or hangs on there. */
-const STANDS: Record<OnTheLine["on"], { y: number; makes(bench: Workbench): Workbench }> = {
+const STANDS: Record<Toy["at"]["on"], { y: number; makes(bench: Workbench): Workbench }> = {
   floor: { y: 0.3, makes: (bench) => bench.add("card", put(board(0.8, 0.3, 0.62, 0.02), 0, 0.15, 0)).add("paint", put(board(0.1, 0.305, 0.626, 0.02), 0, 0.15, 0), PAINT.cream, 0.2) },
   crate: {
     y: 0.5,
@@ -49,12 +48,9 @@ const STANDS: Record<OnTheLine["on"], { y: number; makes(bench: Workbench): Work
   },
 };
 
-const toyOn = (look: string): Toy | undefined => TOYS.find(({ isOn, at }) => isOn && "ride" in at && at.ride === look);
-/** Where the forgotten toy of a chapter lies. Nothing else happens there. */
-export function lyingHall(look: string): number | null {
-  const at = toyOn(look)?.at;
-  return at && "hall" in at ? at.hall : null;
-}
+const toysOn = (look: string): Toy[] => TOYS.filter(({ isOn, at }) => isOn && at.ride === look);
+/** Where the forgotten toys of a chapter lie. Nothing else happens there. */
+export const lyingHalls = (look: string): number[] => toysOn(look).map(({ at }) => at.hall);
 
 /** The toy that somebody forgot beside the line. Nobody speaks about it. One press takes it, and the wagon stops. */
 export class LyingToy {
@@ -65,13 +61,16 @@ export class LyingToy {
   /** Where it lies. The hands may push this about, and the toy is out of it while it is held. */
   private readonly spot = new THREE.Group();
   private readonly grip: Grip;
+  private readonly brake: string;
   private play: PlayWith | null = null;
   private isTaken = false;
 
-  /** Null where there is none, or for whoever has it already. */
-  static async load(look: string, ride: Ride): Promise<LyingToy | null> {
-    const toy = toyOn(look);
-    if (!toy || !("ride" in toy.at) || ride.services.save.data.toys.includes(toy.id)) return null;
+  /** Without those that somebody has already. */
+  static async loadAll(look: string, ride: Ride): Promise<LyingToy[]> {
+    const left = toysOn(look).filter(({ id }) => !ride.services.save.data.toys.includes(id));
+    return (await Promise.all(left.map((toy) => LyingToy.load(toy, ride)))).filter((toy) => toy !== null);
+  }
+  private static async load(toy: Toy, ride: Ride): Promise<LyingToy | null> {
     try {
       const [model, stand] = await Promise.all([loadToy(toy.id, ride.services.gfx.reducedMotion), STANDS[toy.at.on].makes(new Workbench(`under the ${toy.id}`)).glue()]);
       return new LyingToy(ride, toy, toy.at, model, stand);
@@ -80,8 +79,8 @@ export class LyingToy {
       return null;
     }
   }
-  private constructor(ride: Ride, toy: Toy, { hall, on }: OnTheLine, model: ToyModel, stand: THREE.Group) {
-    [this.ride, this.toy, this.model, this.stand] = [ride, toy, model, stand];
+  private constructor(ride: Ride, toy: Toy, { hall, on }: Toy["at"], model: ToyModel, stand: THREE.Group) {
+    [this.ride, this.toy, this.model, this.stand, this.brake] = [ride, toy, model, stand, `near the ${toy.id}`];
     const at = new THREE.Vector3(X, 0, -(hall + 0.5) * HALL_LENGTH);
     // To whoever comes.
     const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.35, 0));
@@ -134,8 +133,8 @@ export class LyingToy {
     }
     spot.visible = isInSight && !this.isTaken;
     grip.enabled = spot.visible && ahead < REACH.most && ahead > REACH.least;
-    if (spot.visible && !ride.fast && ahead > SLOWS.to && ahead < SLOWS.from) ride.brakes.set("near a toy", PACE);
-    else ride.brakes.delete("near a toy");
+    if (spot.visible && !ride.fast && ahead > SLOWS.to && ahead < SLOWS.from) ride.brakes.set(this.brake, PACE);
+    else ride.brakes.delete(this.brake);
   }
   /** For whoever goes somewhere else with it in the hand: it is back where it lay. */
   drop(): void {

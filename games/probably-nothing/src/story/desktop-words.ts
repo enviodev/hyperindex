@@ -47,13 +47,14 @@ export const SLOW: readonly (readonly [seconds: number, words: string])[] = [
 ];
 
 /** Who has been sent here by a link. Each has a thing of its own beside the button. */
-export type Entrance = "card" | "day" | "today" | "ride";
+export type Entrance = "card" | "day" | "today" | "ride" | "envelope";
 export const ENTRANCES: Record<Entrance, { about: string; start?: string; promise?: string }> = {
   card: { about: "Come in. Your friend's blanket fort fell down." },
   /** The day goes after it. */
   day: { about: "A real day:" },
   today: { about: "Today's box.", start: "OPEN!", promise: "One question. Three goes." },
   ride: { about: "One short ride." },
+  envelope: { about: "An envelope for Lucía.", promise: "Three short rides. You choose." },
 };
 
 export const SETTINGS = {

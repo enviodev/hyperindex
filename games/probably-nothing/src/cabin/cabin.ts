@@ -1111,8 +1111,8 @@ export class Cabin implements Place {
     return new Promise((done) => setTimeout(done, 900));
   }
   private async layToysAbout(): Promise<void> {
-    const { services, scene, hands, furniture, state } = this;
-    this.forgottenToys = await ForgottenToys.load({ services, scene, hands, chest: furniture.chest, completed: state.completed, isFree: () => !this.ringing && this.dark?.isReading !== true && !this.fallen });
+    const { services, scene, hands, furniture } = this;
+    this.forgottenToys = await ForgottenToys.load({ services, scene, hands, chest: furniture.chest, isFree: () => !this.ringing && this.dark?.isReading !== true && !this.fallen });
   }
   private async goDark(): Promise<void> {
     const { scene, services, hands, daylight, furniture } = this;
