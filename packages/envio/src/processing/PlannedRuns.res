@@ -32,6 +32,14 @@ let earlyRefusalMessage = "Storage couldn't read what the handler asked for."
 // Most runs await nothing.
 let noneAsked = []
 
+let abortNow = (loop: t) =>
+  switch loop.abort->Null.toOption {
+  | Some({reject}) =>
+    loop.abort = Null.null
+    reject(PreloadAbort.error)
+  | None => ()
+  }
+
 let makeAbort = (loop: t, run: run) =>
   switch loop.abort->Null.toOption {
   // One that tries until it works would never end.
@@ -40,12 +48,14 @@ let makeAbort = (loop: t, run: run) =>
   | None =>
     let {promise, reject} = Utils.Promise.withResolvers()
     promise->RunWaits.ignoreRejection
-    loop.abort = {promise, reject}->Null.make
+    let abort = {promise, reject}->Null.make
+    loop.abort = abort
     // All its branches asked for what they need before the event loop turns.
-    NodeJs.setImmediate(() => {
-      loop.abort = Null.null
-      reject(PreloadAbort.error)
-    })
+    NodeJs.setImmediate(() =>
+      if loop.abort === abort {
+        loop->abortNow
+      }
+    )
     promise
   }
 

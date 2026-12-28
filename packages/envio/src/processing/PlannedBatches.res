@@ -105,6 +105,8 @@ let receive = (
     }
   }
   if epoch === loop.epoch && !(loop.runtime.params.hostState->HostState.isStopped) {
+    // The next run of an event starts once the one before heard that it was aborted.
+    loop->abortNow
     // It ends what was waited for so far.
     loop->wake(~turn)
     loop.isFrontWaiting = isFrontWaiting
