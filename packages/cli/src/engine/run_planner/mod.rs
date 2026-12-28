@@ -6,7 +6,7 @@
 //! events it ran in order, on rows it was told are right, the log has only what they left.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::hash::{BuildHasher, DefaultHasher, Hash, Hasher, RandomState};
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -241,16 +241,30 @@ pub(crate) fn version_of(
     row: Option<&Held<StagedChanges>>,
     hashers: &RowHashers,
 ) -> Result<Version> {
-    let mut parts = [0; 2];
-    for (part, hasher) in parts.iter_mut().zip(hashers) {
-        let mut hasher = hasher.build_hasher();
-        row.is_some().hash(&mut hasher);
-        if let Some(row) = row {
-            hash_row(row, &mut hasher)?;
-        }
-        *part = hasher.finish();
+    let mut both = BothHashers(hashers.each_ref().map(BuildHasher::build_hasher));
+    row.is_some().hash(&mut both);
+    if let Some(row) = row {
+        hash_row(row, &mut both)?;
     }
-    Ok(Version(parts))
+    let BothHashers(hashers) = both;
+    Ok(Version(hashers.map(|hasher| hasher.finish())))
+}
+
+/// Hears a row once: reading its fields takes longer than hashing them.
+struct BothHashers([DefaultHasher; 2]);
+
+impl Hasher for BothHashers {
+    fn write(&mut self, bytes: &[u8]) {
+        let BothHashers(hashers) = self;
+        for hasher in hashers {
+            hasher.write(bytes);
+        }
+    }
+
+    fn finish(&self) -> u64 {
+        let BothHashers([first, _]) = self;
+        first.finish()
+    }
 }
 
 /// The rows as the last event stored left them.
