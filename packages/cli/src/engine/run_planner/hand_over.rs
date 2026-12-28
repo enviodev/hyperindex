@@ -628,6 +628,12 @@ impl RunPlanner {
             for &(cell, version) in &record.writes {
                 self.is_at_hand(cell, version);
             }
+            // Before the event leaves its rows: a filter that wakes is compared with those of the
+            // run before it, whose record is still there.
+            if !self.filters.is_empty() {
+                let reads = record.reads.iter().map(|&(cell, _)| cell);
+                self.asked_for(position, reads.chain(record.misses.iter().copied()))?;
+            }
             if end == RunEnd::Over {
                 record.matched = self.matches_of(&written)?;
                 let event = self.event(position)?;
@@ -643,10 +649,6 @@ impl RunPlanner {
                 .is_some_and(|run| run.position == position)
             {
                 self.on_own_rows = None;
-            }
-            if !self.filters.is_empty() {
-                let reads = record.reads.iter().map(|&(cell, _)| cell);
-                self.asked_for(position, reads.chain(record.misses.iter().copied()))?;
             }
             let missed = if self.effects.is_empty() {
                 Vec::new()

@@ -194,6 +194,36 @@ describe("Handlers that ask for nothing but rows", () => {
   )
 
   let refusal = Scenario.captureRefusal()
+  // The first event is at the front until the others ran. The second leaves a row that matches
+  // what it filters by itself, and the third filters by the same once the second is over.
+  scenario(
+    ~name="row-reads-of-own-match",
+    ~handler=`
+  const readOneAfterAnother = async (count: number) => {
+    for (let at = 0; at < count; at++) await context.Seat.getWhere({ row: { _eq: 100 * block + at } });
+  };
+  if (block === 2) await readOneAfterAnother(12);
+  if (block === 3) {
+    await context.Seat.getWhere({ row: { _gte: 0 } });
+    context.Seat.set({ id: "a", row: 1 });
+  }
+  if (block === 4) {
+    await readOneAfterAnother(5);
+    const seats = await context.Seat.getWhere({ row: { _gte: 0 } });
+    context.Step.set({ id: "found", path: seats.map(({ id }) => id).join() });
+  }`,
+  )->Scenario.it(
+    "find a row that an event before left and filtered by the same way",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
+      await indexer.getBatchWritePromise()
+      let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
+      t.expect(steps).toEqual([{"id": "found", "path": "a"}])
+    },
+  )
+
   scenario(
     ~name="row-reads-refused",
     ~handler=followsPath ++ `
