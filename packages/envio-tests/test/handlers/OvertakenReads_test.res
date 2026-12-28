@@ -30,6 +30,7 @@ contracts:
       - event: Hold(bool moves)
       - event: Noise(uint256 id)
       - event: Read(uint256 id)
+      - event: ReadById(uint256 id)
 chains:
   - id: 1
     rpc:
@@ -63,7 +64,9 @@ import { indexer } from "envio";
 const shared = globalThis as any;
 
 indexer.onEvent({ contract: "Pool", event: "Price" }, async ({ event, context }) => {
-  context.Token.set({ id: "token", pool: "hot", price: Number(event.params.price) });
+  const price = Number(event.params.price);
+  context.Token.set({ id: "token", pool: "hot", price });
+  context.Token.set({ id: "never moved", pool: "own", price });
 });
 
 // Goes on once the test says so, and may move the token to another pool.
@@ -74,11 +77,17 @@ indexer.onEvent({ contract: "Pool", event: "Hold" }, async ({ event, context }) 
 
 indexer.onEvent({ contract: "Pool", event: "Noise" }, async ({ event, context }) => {
   context.Other.set({ id: event.params.id.toString() });
+  context.Token.set({ id: "noise " + event.params.id, pool: "own", price: 0 });
 });
 
 indexer.onEvent({ contract: "Pool", event: "Read" }, async ({ event, context }) => {
   const tokens = await context.Token.getWhere({ pool: { _eq: "hot" } });
   context.Seen.set({ id: event.params.id.toString(), prices: tokens.map(({ price }) => price) });
+});
+
+indexer.onEvent({ contract: "Pool", event: "ReadById" }, async ({ event, context }) => {
+  const token = await context.Token.get("never moved");
+  context.Seen.set({ id: event.params.id.toString(), prices: token ? [token.price] : [] });
 });
 `,
 )
@@ -151,6 +160,46 @@ describe("The answer to a read that others overtook", () => {
       await indexer->waitForProgress(~block=4)
 
       t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "4", prices: []}])
+    },
+  )
+
+  // Memory keeps nothing of an answer that may be older than a row it let go of.
+  scenario->Scenario.it(
+    "of a row by its id is asked for again, once memory let go of others that changed",
+    ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
+    // Real time: the read is under way while other events are handled.
+    ~virtualTime=false,
+    ~postgresPort=proxyPort,
+    ~inMemoryObjectsTarget=1,
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      let proxy = proxy.contents->Option.getOrThrow
+      await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
+      await indexer.getBatchWritePromise()
+      // For storage alone to have the rows.
+      let indexer = await indexer.restart()
+
+      let goOn = holdEvents()
+      proxy.holdReadsById(~table="Token")
+      await source->respond(
+        ~from=2,
+        ~block=60,
+        [item(~event="Hold", ~block=2, moves(true))]
+        ->Array.concat(
+          Array.fromInitializer(~length=57, at => item(~event="Noise", ~block=at + 3, id(at + 3))),
+        )
+        ->Array.concat([item(~event="ReadById", ~block=60, id(60))]),
+      )
+      await Scenario.waitUntil(() => proxy.readsHeld() > 0, ~message="block 60 to ask early")
+      goOn()
+      await Scenario.waitUntilAsync(
+        async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock >= 40),
+        ~message="most events before it to be stored",
+      )
+      proxy.letReadsGo()
+      await indexer->waitForProgress(~block=60)
+
+      t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "60", prices: [1]}])
     },
   )
 

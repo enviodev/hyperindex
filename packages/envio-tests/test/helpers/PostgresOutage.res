@@ -27,6 +27,8 @@ type t = {
   // From now on what reads `table` by another field than its id is answered only once let
   // go, whatever else is answered before. They are after `millis` at the latest.
   holdFilterReads: (~table: string, ~millis: int=?) => unit,
+  // The same for what reads it by its id.
+  holdReadsById: (~table: string) => unit,
   // How many of them wait.
   readsHeld: unit => int,
   letReadsGo: unit => unit,
@@ -45,6 +47,7 @@ let start: (
   let readTable = null;
   let rounds = 0;
   let isHoldingReads = false;
+  let holdsThoseById = false;
   // Reads sent and not answered yet, by connection: what the server replied so far.
   const heldReads = new Map();
   let lastReadAt = 0;
@@ -152,7 +155,7 @@ let start: (
           (name) => {
             const text = statements.get(name);
             if (readTable === null || !text?.startsWith("SELECT") || !text.includes('"' + readTable + '"')) return;
-            if (isHoldingReads && text.slice(text.indexOf("WHERE")).includes('"id"')) return;
+            if (isHoldingReads && text.slice(text.indexOf("WHERE")).includes('"id"') !== holdsThoseById) return;
             lastReadAt = Date.now();
             if (!heldReads.has(client)) heldReads.set(client, []);
           },
@@ -192,6 +195,12 @@ let start: (
       if (millis !== undefined) letGoTimer = setTimeout(letReadsGo, millis);
       readTable = table;
       isHoldingReads = true;
+      holdsThoseById = false;
+    },
+    holdReadsById: (table) => {
+      readTable = table;
+      isHoldingReads = true;
+      holdsThoseById = true;
     },
     readsHeld: () => heldReads.size,
     letReadsGo,
