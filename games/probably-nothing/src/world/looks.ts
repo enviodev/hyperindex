@@ -265,7 +265,7 @@ interface Shelving {
   prices: readonly Decal[];
 }
 /** Metres that a price on the edge of a shelf is high, so that it can be read from the line. */
-const PRICE_TAG = 0.28;
+const PRICE_TAG = 0.5;
 
 const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall) => {
   const { random, site, damage } = hall;
@@ -577,7 +577,7 @@ const printing = (words: readonly Decal[]): Build => (hall) => {
     for (let i = 0; i < 3; i++) {
       const [y, into] = [random.range(2.3, 3.1), (i + 0.5) * PANEL_LENGTH + random.range(-1, 1)];
       if (word && !hall.site.quiet && !hall.isHole(side, into, y, 0.7)) {
-        hall.stickOnWall(word, side, y, into, random.range(0.55, 0.8), { lean: random.range(-0.12, 0.12), layer: 4 });
+        hall.stickOnWall(word, side, y, into, random.range(0.95, 1.05), { lean: random.range(-0.12, 0.12), layer: 4 });
         word = undefined;
       }
       if (random.chance(0.75)) hall.stickOnWall("tape", side, random.range(1.4, 3.4), i * PANEL_LENGTH, 0.32, { lean: random.range(-0.3, 0.3), layer: 4 });
@@ -813,7 +813,7 @@ export const STYLES: Record<StyleId, Style> = {
     walls: blockWalls({ color: anyOf([WOOD, WOOD, WOOD, WOOD, "#d9b283", CREAM, YELLOW, TEAL, RED]), letters: 0.4, cornice: WOOD }),
     roof: blanket(["quilt", "quilt", "mintBlanket"], PENCILS),
     entrance: woodenArch([TEAL, YELLOW, RED, BLUE]),
-    dressing: [pictures(["moon", "guess", "piggy", "eth"]), mending, litter(9)],
+    dressing: [pictures(["moon", "piggy", "guess", "eth"], { height: 1.2 }), mending, litter(9)],
     lampshade: RED,
   }),
   /** Where grown-ups go to disagree. It has columns, because it is serious. */
@@ -881,7 +881,7 @@ export const STYLES: Record<StyleId, Style> = {
     roof: blanket(["awning"], [RED, WOOD]),
     entranceDepth: 0.6,
     entrance: bookPortal([RED, TEAL, NAVY, GREEN, "#d98f4a", "#b86a94"], 0),
-    dressing: [pictures(["chart", "manager"], { height: 0.8 }), mending, litter(12, ["crumb", "crumb", "crumb", "coin", "coin", "paperBall", "button", "marble"])],
+    dressing: [pictures(["chart", "manager"], { height: 0.7 }), mending, litter(12, ["crumb", "crumb", "crumb", "coin", "coin", "paperBall", "button", "marble"])],
     lampshade: GREEN,
   }),
   /** Velvet, gold frames, and pictures you could also just look at. */
@@ -1034,7 +1034,7 @@ export const STYLES: Record<StyleId, Style> = {
     walls: blockWalls({ color: anyOf([RED, ORANGE, YELLOW, "#86c492", "#74c0ba", "#86b6e4", PERIWINKLE, PINK, CREAM, CREAM, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
     roof: blanket(["mintBlanket", "denimSheet", "quilt"], PENCILS),
     entrance: woodenArch([ORANGE, GREEN, WOOD]),
-    dressing: [pictures(["wetPaint", "itsDead", "arrow"], { height: 0.85 }), litter(18, ["looseCube", "looseCube", "looseCube", "crayon", "crayon", "shortPencil", "crumb", "button"])],
+    dressing: [pictures(["wetPaint", "arrow", "itsDead"], { height: 0.95 }), litter(18, ["looseCube", "looseCube", "looseCube", "crayon", "crayon", "shortPencil", "crumb", "button"])],
     lampshade: YELLOW,
   }),
   /** Every light in the house is on, because of the noise. */

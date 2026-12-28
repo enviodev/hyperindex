@@ -6,7 +6,7 @@ import { Player, RIDES, savedBefore } from "./story.ts";
 /** Where somebody comes to after a ride: into the room only where something is told there, and otherwise straight into the next ride. */
 const afterRide = (ride: (typeof RIDES)[number]): string => {
   const next = RIDES[RIDES.indexOf(ride) + 1];
-  return next === undefined || next === "locks" || isAsked(next) ? "room" : next;
+  return next === undefined || next === "letters" || next === "locks" || isAsked(next) ? "room" : next;
 };
 /** To the end of the line and on, by what is lit and with the lamp. */
 for (const ride of RIDES) {

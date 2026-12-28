@@ -233,6 +233,8 @@ export class Tunnel {
     const cleared = this.clearedIn(index);
     const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 || this.scenes.has(index) ? 1 : SPARE_BAYS)));
+    // The arch is in front of the first bay, so nothing that is written goes there as long as there is another one.
+    bays.sort((one, other) => Number(one.bay === 0) - Number(other.bay === 0));
     for (const [i, target] of targets.entries()) hall.records.push(this.record(target, hall, bays[i]!, random));
     this.halls[index] = hall;
     this.changed = true;
@@ -256,7 +258,9 @@ export class Tunnel {
       return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(this.style.wall - 0.06, y - below) };
     }
     const thing = random.pick(this.style.things[data.kind] ?? THINGS[data.kind]);
-    const top = random.chance(0.6) ? SHELF_TOPS[1] : SHELF_TOPS[2];
+    const isLow = random.chance(0.6);
+    // On the lower one the wagon and whatever stands on the floor hide what is written.
+    const top = isLow && !tagOf(data) ? SHELF_TOPS[1] : SHELF_TOPS[2];
     const x = side * (SHELF_X - 0.06);
     return {
       ...common,

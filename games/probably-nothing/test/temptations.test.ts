@@ -42,7 +42,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   const light = () => new THREE.PointLight();
   const lamp = new THREE.Group().add(light());
   const ride = {
-    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, isRolling: true, stop: () => void (ride.isRolling = false), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
+    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, isRolling: true, fast: false, brakes: new Map<string, number>(), stop: () => void (ride.isRolling = false), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
     daylight: { setOpenings() {}, shade: 0, sunSide: null, forestAllRound: () => new ForestAllRound({ ...daylightUniforms }, false) }, told: { add: (offer: RideLines) => offers.push(offer) },
@@ -137,6 +137,18 @@ test.each([["merge", FORKS.twins.hall], ["letters", FORKS.doorman.hall], ["kitti
   const { seen, toIt, rollUntil, go } = await rideOf(look, hall);
   await rollUntil(() => toIt() <= 1.4);
   expect([await go(), seen]).toEqual([false, { falling: [], down: [] }]);
+});
+
+test("the wagon goes slower while somebody could take hold of it, and not once it has been done", async () => {
+  const { ride, rollUntil, toIt, go, roll } = await rideOf("merge", FORKS.twins.hall);
+  const braked = () => [...ride.brakes.values()];
+  await rollUntil(() => toIt() < 10);
+  const farAway = braked();
+  await rollUntil(() => toIt() < 8);
+  const near = braked();
+  await go();
+  await roll(DT);
+  expect({ farAway, near, afterwards: braked() }).toEqual({ farAway: [], near: [0.5], afterwards: [] });
 });
 
 test("whoever takes hold of it from too far away is still driven up to it, and the wagon stands once it is in the hand", async () => {

@@ -14,6 +14,8 @@ const { words } = LOOK_LIMITS;
 const LOOKS = [0.5, 0.03, 0.97];
 /** Halls before a sign from which it gets another look, and the seconds of it: a scene begins when somebody comes, and a tray takes a while to come down. */
 const SECOND_LOOK = { from: [1, 0.7, 0.4], seconds: 7 };
+/** Widths of the picture that a finger drags to turn to one side, where an upright picture shows only the way ahead. */
+const TURNS_TO_IT = [0.2, 0.45];
 /** Seconds that the view takes to come closer to what somebody points at. */
 const COMES_CLOSER = 3;
 /** Seconds that a quest may take, that the view takes after it to follow the pointer as far as before, and that somebody has at the end of the line. */
@@ -107,7 +109,7 @@ for (const ride of LOOKED_AT) {
       await game.step(1);
       return isRead;
     };
-    const isReadLater = async (text: string, hall: number): Promise<boolean> => {
+    const isReadLater = async (text: string, hall: number, side: number): Promise<boolean> => {
       if (game.hand === "mouse") await game.move({ x: width / 2, y: height * 0.45 });
       for (const before of SECOND_LOOK.from) {
         await goToHall(game, Math.max(0, hall - before));
@@ -118,6 +120,10 @@ for (const ride of LOOKED_AT) {
           isRead = (await signsNow()).some((sign) => sign.text === text && !isUnread(sign));
         }
         isRead ||= await isReadCloser(text);
+        for (const widths of game.hand === "touch" && !isRead ? TURNS_TO_IT : []) {
+          await game.swipe(-side * widths);
+          isRead ||= (await signsNow()).some((sign) => sign.text === text && !isUnread(sign)) || (await isReadCloser(text));
+        }
         await game.page.evaluate(() => window.wholeLooks!.hold(false));
         if (isRead) return true;
       }
@@ -128,7 +134,7 @@ for (const ride of LOOKED_AT) {
     const hallOf = ({ at }: Sign) => -at[2] / HALL_LENGTH;
     const unread = [...best.values()].filter(({ sign }) => isUnread(sign) && hallOf(sign) > BESIDE_THE_START);
     for (const { sign, from, look } of unread.filter(({ sign }) => hallOf(sign) < halls - 1)) {
-      if (await isReadLater(sign.text, hallOf(sign))) continue;
+      if (await isReadLater(sign.text, hallOf(sign), Math.sign(sign.at[0]))) continue;
       game.log(`unread: ${JSON.stringify({ ...sign, from, look })}`);
       if (game.hand === "mouse") await game.move({ x: width * look, y: height * 0.45 });
       await goToHall(game, from);

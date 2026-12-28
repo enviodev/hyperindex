@@ -284,7 +284,7 @@ export class Player {
   /** To the end of the line, whatever it takes. */
   async rideToTheEnd(): Promise<Seen> {
     const { ride } = await this.game.state();
-    const end = await this.until(`the end of the ride ${ride}`, ({ place }) => place !== "ride", { seconds: LIMITS.ride, meanwhile: this.goAlong });
+    const end = await this.until(`the end of the ride ${ride}`, ({ place, ride: now }) => place !== "ride" || now !== ride, { seconds: LIMITS.ride, meanwhile: this.goAlong });
     await this.stopShining();
     this.game.log(`The longest that nothing was lit and nobody spoke while the wagon rolled: ${roundTo(this.longestRollInSilence)} s`);
     return end;

@@ -37,6 +37,9 @@ const STIRS_AT = 9;
 const GLANCES_WITHIN = 6.5;
 const NEAR = 11;
 const BEHIND = 2;
+/** Metres ahead between which the wagon goes slower, and the share of its speed that it keeps, or nobody could take hold of it in time. */
+const SLOWS = { from: 9, to: 3.5 };
+const PACE = 0.5;
 /** Metres ahead at which it is too late to take hold of it: what falls would come down behind whoever is driving. */
 const TOO_CLOSE = 1.6;
 const TRAY_TAKES_OVER = 14;
@@ -99,6 +102,8 @@ export abstract class Temptation {
     machine.isOpen = ahead > TOO_CLOSE && (machine.goes === 0 || this.isWarned);
     if (machine.group.visible) machine.update(dt * (this.broughtDown?.paceAt(machine.since ?? 0) ?? 1));
     this.warn();
+    if (!this.hasWarned && !ride.fast && ahead > SLOWS.to && ahead < SLOWS.from) ride.brakes.set("near a temptation", PACE);
+    else ride.brakes.delete("near a temptation");
     this.hold(ahead, dt);
     if (machine.since === null) return;
     if (!this.hasFallen) {

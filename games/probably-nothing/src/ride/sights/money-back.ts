@@ -19,7 +19,7 @@ export const moneyBack = scene({
     for (const x of [-0.72, 0.88]) desk.add("wood", put(turned(0.03, 0.03, 2, 12, 0.008), x, 1, -0.2));
     desk.add("wood", put(board(0.4, 0.2, 0.04, 0.01), SLOPE.x, DESK + 0.1, SLOPE.z - 0.18));
     const paper = await new Workbench("paper to sign").add("paper", put(board(0.46, 0.02, 0.4, 0.006), 0, 0, 0), "#fffdf4").add("wood", put(board(0.5, 0.024, SLOPE.deep, 0.01), 0, -0.015, 0)).glue();
-    const line = new Label([{ text: "SIGN HERE", size: 104 }, { text: "x ________", size: 104 }], 0.44, 0.34, { background: "#fffdf4", ink: "#c8402f" }, 0.1).mesh;
+    const line = new Label([{ text: "SIGN HERE", size: 112 }, { text: "x ________", size: 104 }], 0.45, 0.38, { background: "#fffdf4", ink: "#c8402f" }, 0.1).mesh;
     line.rotation.x = -Math.PI / 2;
     line.position.y = 0.012;
     paper.add(line);
