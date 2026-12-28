@@ -258,12 +258,12 @@ const PRICES = {
   everybodys: ["EVERYBODY'S", "please dust it", "#8fd6b0"],
   tieBreak: ["VOTE HERE", "(it's over)", "#f2d23c"],
   splitInTwo: ["SPLITS IN 2", "both are the real one", "#f5a878"],
-  lastOne: ["LAST ONE", "of fifty thousand", "#f2d23c"],
+  lastOne: ["LAST BALL", "ask the cat for the rest", "#f2d23c"],
   purrs: ["CAN PURR", "sound sold apart", "#f5a878"],
   cute: ["TOO CUTE", "to do the sums", "#8fd6b0"],
-  freshToday: ["FRESH TODAY", "(today only)", "#f2d23c"],
+  freshToday: ["FRESH JAM", "(today only)", "#f2d23c"],
   madeByAMachine: ["MADE BY A MACHINE", "(it's sweet)", "#f5a878"],
-  sale: ["2 FOR 1", "(it is 1)", "#8fd6b0"],
+  sale: ["2 FOR 1", "(they are 1)", "#8fd6b0"],
   wasOne: ["WAS $1, NOW $3", "because it's Tuesday", "#a9cbee"],
   sold: ["SOLD", "(to himself)", "#f2d23c"],
   justCopyIt: ["DON'T TOUCH", "just copy it", "#8fd6b0"],
@@ -276,7 +276,7 @@ const PRICES = {
   payWithYou: ["FREE!", "you pay with you", "#f2d23c"],
   passItOn: ["SECRET", "(pass it on)", "#f5a878"],
   onTime: ["ON TIME", "nobody noticed", "#8fd6b0"],
-  banana: ["PAY BY PHONE", "(it's a banana)", "#f2d23c"],
+  toyPhone: ["PAY BY PHONE", "(it's a toy one)", "#f2d23c"],
   penny: ["HALF A CENT", "robots pay by the crumb", "#a9cbee"],
   hurry: ["HURRY! HURRY!", "so it's a trick", "#f5a878"],
   sendOne: ["SEND 1, GET 2", "you get 0", "#f2d23c"],
@@ -369,6 +369,7 @@ const STICKERS = {
   arrow: { size: [3, 1], draw: (g) => new Crayon(g, "arrow").line(RED, [[30, 66], [330, 62], [270, 24], [335, 62], [280, 106]], 15) },
   tally: { size: [3, 1], draw: tally },
 } satisfies Record<string, { size: readonly [number, number]; draw: (g: CanvasRenderingContext2D) => void }>;
+export type PriceSign = keyof typeof PRICES;
 export type Decal = Drawing | keyof typeof PRINTS | keyof typeof CARDS | keyof typeof STICKERS | keyof typeof PRICES | keyof typeof NOTICES | `title${number}`;
 
 /** Where in the picture something is: left, bottom, width, height, from 0 to 1. */

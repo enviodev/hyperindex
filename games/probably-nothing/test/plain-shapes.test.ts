@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { expect, test } from "vitest";
-import { block, metreUv, roundedBox } from "../src/world/toys.ts";
+import { block, metreUv, roundedBox } from "../src/world/toy-shapes.ts";
 import { board, put } from "../src/world/workshop.ts";
 
 function slowMetreUv(geometry: THREE.BufferGeometry, metres: number, along: boolean): THREE.BufferGeometry {

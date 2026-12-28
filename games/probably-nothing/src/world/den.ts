@@ -3,7 +3,8 @@ import { Random } from "../engine/math.ts";
 import { roofWool } from "./blanket-cloth.ts";
 import type { Gap } from "./daylight.ts";
 import { glyphIndex } from "./prints.ts";
-import { loadPart, metreUv, roundedBox, toyMaterial } from "./toys.ts";
+import { loadPart, toyMaterial } from "./toys.ts";
+import { metreUv, roundedBox } from "./toy-shapes.ts";
 import { board, cord, PAINT, plain, put, turned, Workbench } from "./workshop.ts";
 
 /** Half the width of the den between its walls, and how far back it goes. The line comes in at the origin and runs along -z. */

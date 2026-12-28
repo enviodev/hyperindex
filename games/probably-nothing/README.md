@@ -23,7 +23,7 @@ Then open http://localhost:2140 with sound on. It needs Node 22.18 or later and 
 | Click or tap it | It stays close until the next click |
 | Look ahead | The wagon rolls on, softly at first. It stops by itself for a job, for the mirror and at the end of the line |
 | Look at a thing | It rolls up to that and stands, for as long as you look. It also stands while the mouse is on the wagon |
-| Hold a finger on something | The torch goes there, the view comes closer, and the wagon stands. Both go along with the finger. Let go, and all of it goes back |
+| Hold a finger on something | The torch goes there, the view comes closer, and the wagon stands. Both go along with the finger. Let go, and all of it goes back. A tag comes close enough to read its small print |
 | Look round | All the way, with the mouse at the edge of the picture, or a finger that slides. The torch comes after, a little late. The wagon rolls back while you look back |
 | W, Up or Space, and S or Down | On to the next thing, again for faster, and stand still or go back. Moving the mouse gives the wagon back to your eyes |
 | Mouse wheel | Rolls the wagon a little on or back |
@@ -176,8 +176,10 @@ GM-9 stands to the right of the television and says what there is to say. `src/w
 
 ## Jokes and notes
 
-- `HIDDEN_GEMS` in `src/story/hidden-gems.ts` are the tags on the shelves, about two in a hall. `src/ride/gems.ts` hangs them up.
-- What is written on walls, shelves, boxes and arches is in `src/world/prints.ts`. `only` in `src/world/hall-plan.ts` gives each hall its own.
+- `HIDDEN_GEMS` in `src/story/hidden-gems.ts` are the tags on the shelves, about two in a hall. Each hangs on the very thing it talks about: `src/world/joke-toys.ts` has the shapes and `src/world/joke-things.ts` says how large they are. `src/ride/gems.ts` puts them up.
+- What stands between them without a tag is `SHELF_STOCK` in `src/story/shelf-stock.ts`: each ride has its own, and none of it has a joke on the same ride.
+- What is written on walls, shelves, boxes and arches is in `src/world/prints.ts`. `only` in `src/world/hall-plan.ts` gives each hall its own. A sign on a shelf stands before the thing it is about: `SOLD` in `src/world/looks.ts`.
+- A thing hops when it has been read. A thrown toy bounces off shelves, arches, scenes and ducks, and makes a thing hop or a duck squeak: `Surroundings` in `src/play/physics.ts`.
 - Nothing is there twice in the whole game: `test/odd-one.test.ts` and `test/halls.test.ts` look.
 
 ## The odd one out

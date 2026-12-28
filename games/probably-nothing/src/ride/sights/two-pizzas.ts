@@ -17,7 +17,7 @@ const TOP = 0.56;
 const SHELF = HATCH.hole.bottom + 0.01;
 
 /** How much larger than usual the boxes are: on a phone the word on them is read from the hall before. */
-const BOXES = 1.3;
+const BOXES = 1.12;
 const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 /** A shop that bakes, and a table before it. The cook pushes two pizzas over, and gets ten thousand coins for them. */
 export const twoPizzas = scene({
@@ -38,7 +38,7 @@ export const twoPizzas = scene({
     lay(shop, [0.1, 0, -0.95]);
     lay(table, [0.36, 0, 0.32], {}, 0.86);
     const onTable = TOP * 0.86;
-    lay(pizzas, between([0.12, SHELF, -0.72], [0.58, onTable, 0.24], comes, 0.12), { turn: -0.12 }, (0.62 + comes * 0.38) * BOXES * (1 - again) * smoothstep(0, 0.35, part));
+    lay(pizzas, between([0.12, SHELF, -0.72], [0.47, onTable, 0.24], comes, 0.12), { turn: -0.12 }, (0.62 + comes * 0.38) * BOXES * (1 - again) * smoothstep(0, 0.35, part));
     lay(coins, between([0.06, onTable, 0.44], [0.1, SHELF, -0.66], pays, 0.35), { turn: pays * 0.4 }, (1 - again) * springs(clamp((part + 0.25) / 0.5, 0, 1)) * (1 - pays * 0.3));
     const pushes = Math.sin(clamp((part - 0.1) / (COMES.to - 0.3), 0, 1) * Math.PI);
     stage.person({ x: 0.1, y: 0.66, z: -0.86, size: 1, tilt: pushes * 0.14, nods: 0.1 + pays * 0.2 * (1 - again), arms: [{ fore: 0.7 + pushes * 0.7, out: 0.1 }, { fore: 0.7 + pushes * 0.7, out: 0.1 }], color: DUCKS.crab });

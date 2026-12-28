@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { bayZ, HallPlan, type HallSite, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
-import { STYLES, type StyleId } from "../src/world/looks.ts";
+import { SOLD, STYLES, type StyleId } from "../src/world/looks.ts";
 import { decalCell } from "../src/world/prints.ts";
 import { RULER_THICK, SHELF_DEEP, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
 
@@ -15,6 +15,35 @@ function build(styleId: StyleId, index: number, more: Partial<HallSite> = {}): H
   return plan;
 }
 const styles = Object.keys(STYLES) as StyleId[];
+
+test("a sign on a shelf stands before the very thing that it is about, and nothing else is next to that", () => {
+  const signs = Object.entries(SOLD) as [keyof typeof SOLD, (typeof SOLD)[keyof typeof SOLD]][];
+  const cells = new Map(signs.map(([sign]) => [String(decalCell(sign)), sign]));
+  const seen = new Set<string>();
+  const wrong = styles.flatMap((style) => Array.from({ length: 40 }, (_, index) => build(style, index)).flatMap(({ placed, start }) => placed.flatMap(({ extra, matrix }) => {
+    const sign = cells.get(String(extra));
+    if (!sign) return [];
+    seen.add(sign);
+    const at = new Vector3().setFromMatrixPosition(matrix);
+    const behind = placed.filter(({ part, matrix: other }) => {
+      const it = new Vector3().setFromMatrixPosition(other);
+      return !/shelf|Shelf|dowel|sticker|Sticker/.test(part) && Math.abs(it.x - at.x) < SHELF_DEEP && Math.abs(it.z - at.z) < 0.25 && it.y > at.y && it.y < at.y + 0.6;
+    }).map(({ part }) => part);
+    return String(behind) === SOLD[sign] ? [] : [`${style} ${Math.round(-start / HALL_LENGTH)}: ${sign} is before ${behind.join(", ") || "nothing"}`];
+  })));
+  expect({ wrong, neverShown: signs.map(([sign]) => sign).filter((sign) => !seen.has(sign)) }).toEqual({ wrong: [], neverShown: [] });
+});
+
+test("a sign on a shelf never hangs before the thing that the joke of the hall is about, which has the first place, nor behind the arch", () => {
+  const cells = new Set(Object.keys(SOLD).map((sign) => String(decalCell(sign as keyof typeof SOLD))));
+  const shelved = [{ side: 1, bay: 2 }, { side: -1, bay: 1 }, { side: 1, bay: 3 }, { side: -1, bay: 0 }] as const;
+  const wrong = styles.flatMap((style) => Array.from({ length: 40 }, (_, index) => build(style, index, { shelved })).flatMap(({ placed, start }, index) => placed.filter(({ extra }) => cells.has(String(extra))).flatMap(({ matrix }) => {
+    const { x, z } = new Vector3().setFromMatrixPosition(matrix);
+    const isAt = (bay: number, side: number) => Math.sign(x) === side && Math.abs(start - z - bayZ(bay)) < 0.8;
+    return isAt(2, 1) || isAt(0, 1) || isAt(0, -1) ? [`${style} ${index}`] : [];
+  })));
+  expect(wrong).toEqual([]);
+});
 
 describe.each(styles)("%s", (style) => {
   test("builds a block the same way every time", () => {

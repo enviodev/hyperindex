@@ -66,3 +66,36 @@ test("with less motion nothing moves by itself, and a press cuts to it", () => {
   room.closer.pinTo("paper");
   expect({ resting, isClose: room.live(0.1, { isCut: true }) > 0.25 }).toEqual({ resting: 0.06, isClose: true });
 });
+
+test("a finger that stays on something with words brings all of the words as close as they fit, and on anything else everything a little", () => {
+  const widthOf = (on: "words" | "nothing") => {
+    const room = new Room();
+    for (let i = 0; i < 300; i++) {
+      room.closer.update(1 / 60, { pointer: room.pointer, aspect: 16 / 9, under: null, find: () => null, isFree: false, isHeld: true, words: on === "words" ? room.frame : null, isCut: false });
+      room.camera.quaternion.identity();
+      room.camera.fov = 62;
+      room.camera.updateProjectionMatrix();
+      room.closer.apply(room.camera);
+    }
+    const { left, right } = room.frame;
+    return Math.round((right - left) * 100) / 100;
+  };
+  expect({ words: widthOf("words"), nothing: widthOf("nothing") }).toEqual({ words: 0.62, nothing: 0.14 });
+});
+
+test("words at the edge of the picture come into it whole, although the finger stays at the edge", () => {
+  const room = new Room();
+  room.pointer = { x: 0.86, y: 0 };
+  const paper = new THREE.Box3(new THREE.Vector3(2.4, 1.4, -2), new THREE.Vector3(3.1, 1.62, -1.99));
+  for (let i = 0; i < 300; i++) {
+    room.camera.updateMatrixWorld();
+    room.closer.update(1 / 60, { pointer: room.pointer, aspect: 16 / 9, under: null, find: () => null, isFree: false, isHeld: true, words: frameOf("words", paper, room.camera), isCut: false });
+    room.camera.quaternion.identity();
+    room.camera.fov = 62;
+    room.camera.updateProjectionMatrix();
+    room.closer.apply(room.camera);
+  }
+  room.camera.updateMatrixWorld();
+  const { left, right } = frameOf("words", paper, room.camera)!;
+  expect({ isWhole: left > -1 && right < 1, isLarge: right - left > 0.3 }).toEqual({ isWhole: true, isLarge: true });
+});

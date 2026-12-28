@@ -3,9 +3,10 @@ import { Random } from "../engine/math.ts";
 import type { TargetKind } from "../../shared/types.ts";
 import type { ModelId } from "./assets.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
+import type { JokeToy } from "./joke-toys.ts";
 import { type Bay, bayZ, floorFrom, type HallPlan, SHELF_TOPS, SHELF_X } from "./hall-plan.ts";
 import type { Sunbeams } from "./sunbeams.ts";
-import { BOOK_TITLES, type Decal, decalShape } from "./prints.ts";
+import { BOOK_TITLES, type Decal, type PriceSign, decalShape } from "./prints.ts";
 import { ARCH, KNIT, KNIT_HOLES, type MaterialId, type PartId, ROOF_HOLE, RULER_THICK, SHELF_DEEP, SHELF_THICK, shelfSag, STRING, TRACK } from "./toys.ts";
 import { yearOf } from "./year.ts";
 
@@ -34,7 +35,7 @@ const LETTERS = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"] as const;
 
 /** What stands for a kind of record. */
 export interface Thing {
-  shape: { part: PartId } | { model: ModelId; only?: (material: string) => boolean; madeOf?: MaterialId } | { paper: "letter" | "envelope" };
+  shape: { part: PartId } | { joke: JokeToy } | { model: ModelId; only?: (material: string) => boolean; madeOf?: MaterialId } | { paper: "letter" | "envelope" };
   scale: number;
   /** One of them each, for what comes in more than one. */
   colors?: readonly string[];
@@ -262,8 +263,28 @@ interface Shelving {
   full: number;
   /** What there is on them. No two rides have the same toys. */
   junk: readonly PartId[];
-  prices: readonly Decal[];
+  prices: readonly PriceSign[];
 }
+/** What each sign on a shelf is about. It stands right behind it. */
+export const SOLD: Record<PriceSign, PartId> = {
+  freeForNow: "coin", newMoney: "coins", notPrinted: "laptop",
+  everybodys: "fan", tieBreak: "gavel", splitInTwo: "smallBook",
+  lastOne: "woolBall", purrs: "fan", cute: "abacus",
+  freshToday: "jamJar", madeByAMachine: "chocolateCoin", sale: "coins", wasOne: "teapot",
+  sold: "pictureFrame", justCopyIt: "stamp",
+  soon: "alarmClock", nightWork: "laptop",
+  soldOut: "box", trustUs: "padlock",
+  ninetyCents: "coin", monToFri: "till",
+  payWithYou: "toyTelephone", passItOn: "smallBook",
+  onTime: "alarmClock", toyPhone: "toyTelephone", penny: "coin",
+  hurry: "alarmClock", sendOne: "coins",
+  paid: "mug", yours: "snowGlobe",
+  practice: "padlock",
+};
+/** The highest board: signs hang on that. */
+const TOP = 3;
+/** Metres to each side of what a sign is about where nothing else stands. */
+const ALONE = 0.3;
 /** Metres that a price on the edge of a shelf is high, so that it can be read from the line. */
 const PRICE_TAG = 0.5;
 
@@ -276,22 +297,32 @@ const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall
     if (bay) extra.push(bay);
   }
   hall.flat.push(...extra);
-  let price = hall.only(prices);
+  const shelves = [...site.shelved, ...extra];
+  const price = site.quiet ? undefined : hall.only(prices);
+  // The joke of the hall is on the first of them, and the arch is before the first bay.
+  const signed = shelves.findLast(({ bay }, i) => bay !== 0 && i > 0) ?? shelves.at(-1);
   // Of their own, so that more or fewer toys move no hole and no tree.
   const toys = new Random(`${site.data.hash}shelves`);
-  for (const bay of [...site.shelved, ...extra]) {
+  /** Drawn with the first shelf, for whatever is drawn after it depends on that. */
+  let sign: { at: number; lean: number } | null = null;
+  for (const [i, bay] of shelves.entries()) {
     const { side } = bay;
     const into = bayZ(bay.bay);
     const needed = site.shelved.includes(bay);
     const slipped = !needed && random.chance(damage * 0.5) ? 2 : -1;
     const turn = (side * Math.PI) / 2;
     const color = random.pick(colors);
+    /** What is on the highest board, which waits until the sign has its place. */
+    const onTop: { beside: number; put: () => void }[] = [];
+    const lies = new Map<number, { sags: boolean; lean: number }>();
+    const standing = (level: number, top: number, beside: number) => top - (lies.get(level)?.sags ? shelfSag(beside) : 0) + side * beside * (lies.get(level)?.lean ?? 0);
     for (const end of [-1, 1]) hall.put("dowel", side * SHELF_X, 0, into + end * 0.72, { size: [1, 1.95, 1], color, lean: random.range(-0.012, 0.012) });
     for (const [level, top] of SHELF_TOPS.entries()) {
       const isSlipped = level === slipped;
       const sags = !needed && random.chance(0.15 + damage * 0.4);
       const lean = isSlipped ? 0.3 : random.range(-0.012, 0.012);
       hall.put(sags ? "saggingShelf" : "shelf", side * SHELF_X, top - (isSlipped ? 0.2 : SHELF_THICK / 2), into, { turn, lean, color: hall.shade(WOOD, 0.08) });
+      lies.set(level, { sags, lean });
       if (isSlipped || (needed && (level === 1 || level === 2))) continue;
       for (const along of [-0.42, -0.14, 0.14, 0.42]) {
         if (!toys.chance(full * (0.35 + site.data.fullness * 0.65))) continue;
@@ -299,17 +330,24 @@ const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall
         const isRound = part === "marble" || part === "woolBall";
         const x = side * (SHELF_X + toys.range(-0.08, 0.06));
         const beside = along + toys.range(-0.05, 0.05);
-        hall.put(part, x, top - (sags ? shelfSag(beside) : 0) + side * beside * lean, into + beside, {
+        const place = standing(level, top, beside);
+        const pose = {
           turn: -turn + toys.range(-0.5, 0.5),
           size: isRound ? toys.range(0.75, 0.95) : toys.range(0.8, 1),
           color: hall.shade(part === "parcel" ? "#fff" : toys.pick(PAINTBOX), 0.1),
           ...(part === "box" && toys.chance(0.5) && { glyph: toys.pick(LETTERS) }),
-        });
+        };
+        if (level === TOP) onTop.push({ beside, put: () => hall.put(part, x, place, into + beside, pose) });
+        else hall.put(part, x, place, into + beside, pose);
       }
     }
-    if (site.quiet || !price) continue;
-    hall.stick(price, side * (SHELF_X - SHELF_DEEP / 2 - 0.012), SHELF_TOPS[3] - PRICE_TAG / 2, into + random.range(-0.4, 0.4), PRICE_TAG, { turn: -turn, lean: random.range(-0.2, 0.2) });
-    price = undefined;
+    if (price && i === 0) sign = { at: random.range(-0.4, 0.4), lean: random.range(-0.2, 0.2) };
+    const signAt = sign && bay === signed ? sign.at : null;
+    for (const { beside, put } of onTop) if (signAt === null || Math.abs(beside - signAt) > ALONE) put();
+    if (signAt === null || !price || !sign) continue;
+    const sold = SOLD[price];
+    hall.put(sold, side * (SHELF_X - 0.04), standing(TOP, SHELF_TOPS[TOP], signAt), into + signAt, { turn: -turn, color: OWN_COLORS[sold] ?? PAINTBOX[price.length % PAINTBOX.length]! });
+    hall.stick(price, side * (SHELF_X - SHELF_DEEP / 2 - 0.012), SHELF_TOPS[TOP] - PRICE_TAG / 2, into + signAt, PRICE_TAG, { turn: -turn, lean: sign.lean });
   }
 };
 
@@ -1029,7 +1067,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor")],
     track: woodenTrack(WOOD),
     events: happens(rulerBridge, bookRamp, spill, doorsAcross, flags, doorway),
-    shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.85, junk: ["parcel", "toyCar", "rocket", "toyTelephone", "crayon", "box", "teapot"], prices: ["onTime", "banana", "penny"] },
+    shelves: { colors: [WOOD, ORANGE], spare: 0.15, full: 0.85, junk: ["parcel", "toyCar", "rocket", "toyTelephone", "crayon", "box", "teapot"], prices: ["onTime", "toyPhone", "penny"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf([RED, ORANGE, YELLOW, "#86c492", "#74c0ba", "#86b6e4", PERIWINKLE, PINK, CREAM, CREAM, WOOD, WOOD]), letters: 0.4, cornice: ORANGE }),
     roof: blanket(["mintBlanket", "denimSheet", "quilt"], PENCILS),

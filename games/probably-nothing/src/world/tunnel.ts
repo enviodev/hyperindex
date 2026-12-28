@@ -4,6 +4,7 @@ import type { LevelBlock, Target } from "../../shared/types.ts";
 import { ATLAS_SIDE, portraitAtlas } from "../engine/jpeg.ts";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
+import type { Solid } from "../play/physics.ts";
 import { Crowd, type Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
@@ -11,9 +12,12 @@ import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts
 import { HallPaint } from "./hall-paint.ts";
 import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
 import { scrapWithPictures } from "./workshop.ts";
+import { isJokeThing, JOKE_THINGS } from "./joke-things.ts";
+import { JOKE_TOYS, type JokeToy } from "./joke-toys.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
 import { tagOf } from "./tag-label.ts";
-import { fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, plainBlock, SHELF_DEEP, type StickyNote, stickyNote } from "./toys.ts";
+import { ARCH, type ArchSize, fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, SHELF_DEEP, type StickyNote, stickyNote, toyMaterial } from "./toys.ts";
+import { plainBlock } from "./toy-shapes.ts";
 import { isStill } from "../settings.ts";
 import { wayIn } from "./way-in.ts";
 import { startsAnotherYear } from "./year.ts";
@@ -257,7 +261,7 @@ export class Tunnel {
       const below = bay.bay % 2 ? 0.6 + TAG.height : 0.6;
       return { ...common, thing: null, color: new THREE.Color("#fff"), position: new THREE.Vector3(x, y, z), matrix: poseMatrix(x, y - 0.44, z, { turn: facing, size: 1.15, lean: random.range(-0.05, 0.05) }), ...tagAt(this.style.wall - 0.06, y - below) };
     }
-    const thing = random.pick(this.style.things[data.kind] ?? THINGS[data.kind]);
+    const thing: Thing = data.thing && isJokeThing(data.thing) ? JOKE_THINGS[data.thing] : random.pick(this.style.things[data.kind] ?? THINGS[data.kind]);
     const isLow = random.chance(0.6);
     // On the lower one the wagon and whatever stands on the floor hide what is written.
     const top = isLow && !tagOf(data) ? SHELF_TOPS[1] : SHELF_TOPS[2];
@@ -344,6 +348,26 @@ export class Tunnel {
   }
   hallAt(z: number): Hall | undefined {
     return this.halls[clamp(Math.floor(-z / HALL_LENGTH), 0, this.halls.length - 1)];
+  }
+  /** The shelves of a hall and what is on them, its arch, and whatever large stands about in it. */
+  solidsIn(hall: Hall, onKnock: (record: ThingRecord) => void): Solid[] {
+    const box = (kind: PartId | Thing, matrix: THREE.Matrix4): Solid[] => {
+      const geometry = this.crowds.get(kind)?.meshes[0]?.geometry;
+      if (!geometry) return [];
+      geometry.boundingBox ?? geometry.computeBoundingBox();
+      const [at, turn, size] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
+      matrix.decompose(at, turn, size);
+      const { boundingBox } = geometry;
+      const half = boundingBox!.getSize(new THREE.Vector3()).multiply(size).multiplyScalar(0.5);
+      return [{ half, at: boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(matrix), turn }];
+    };
+    const { placed } = this.build(hall);
+    const isRound = placed.some(({ part }) => part === "plushArch");
+    return [
+      ...placed.filter(({ part }) => SOLID.has(part)).flatMap(({ part, matrix }) => box(part, matrix)),
+      ...(isRound || placed.some(({ part }) => part === "arch") ? archSolids(isRound ? PLUSH_ARCH : ARCH, -hall.index * HALL_LENGTH) : []),
+      ...hall.records.flatMap((record) => (record.thing ? box(record.thing, record.matrix).map((solid) => ({ ...solid, onKnock: () => onKnock(record) })) : [])),
+    ];
   }
   get endZ(): number {
     return -this.halls.length * HALL_LENGTH;
@@ -504,6 +528,21 @@ export class Tunnel {
     hallLamps.clear();
   }
 }
+/** What a toy bounces off, of all that a hall is built of. */
+const SOLID: ReadonlySet<PartId> = new Set(["shelf", "saggingShelf", "dowel", "looseCube", "slab", "book", "bigParcel", "column", "lintel"]);
+const PLUSH_ARCH = { half: 3.25, radius: 2.65, spring: 0.75, depth: 0.6 };
+const ARCH_STONES = 9;
+/** A box has no hole to ride through, so an arch is a ring of them. */
+export function archSolids({ half, radius, spring, depth }: Pick<ArchSize, "half" | "radius" | "spring" | "depth">, z: number): Solid[] {
+  const thick = (half - radius) / 2;
+  const legs = [-1, 1].map((side) => ({ half: new THREE.Vector3(thick, spring / 2, depth / 2), at: new THREE.Vector3(side * (radius + thick), spring / 2, z), turn: new THREE.Quaternion() }));
+  const stones = Array.from({ length: ARCH_STONES }, (_, i) => {
+    const angle = ((i + 0.5) / ARCH_STONES) * Math.PI;
+    const out = radius + thick;
+    return { half: new THREE.Vector3(thick, (out * Math.PI) / ARCH_STONES / 2, depth / 2), at: new THREE.Vector3(Math.cos(angle) * out, spring + Math.sin(angle) * out, z), turn: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, angle)) };
+  });
+  return [...legs, ...stones];
+}
 const NOTE = { x: 2.12, top: 2.4, turn: 0.42 };
 const NO_PRINT = [-1, 0.2] as const;
 const glow = new THREE.Color();
@@ -511,8 +550,14 @@ const bulbAt = new THREE.Vector3();
 const noteMatrix = new THREE.Matrix4();
 const lampMatrix = new THREE.Matrix4();
 
+const jokes = new Map<JokeToy, THREE.BufferGeometry>();
 function loadThing({ shape }: Thing): Promise<LoadedPart> {
   if ("part" in shape) return loadPart(shape.part);
+  if ("joke" in shape) {
+    const geometry = jokes.get(shape.joke) ?? JOKE_TOYS[shape.joke]();
+    jokes.set(shape.joke, geometry);
+    return toyMaterial("gloss").then((material) => ({ parts: [{ geometry, material: material as THREE.MeshStandardMaterial }], shadow: true, extra: 0 }));
+  }
   if ("model" in shape) return loadToyModel(shape.model, shape.madeOf, shape.only);
   const paper = papers.get(shape.paper) ?? paperModel(shape.paper);
   papers.set(shape.paper, paper);

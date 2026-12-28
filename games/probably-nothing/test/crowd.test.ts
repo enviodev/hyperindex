@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
 import { Crowd } from "../src/world/assets.ts";
-import { block, loadPart, plainBlock } from "../src/world/toys.ts";
+import { loadPart } from "../src/world/toys.ts";
+import { block, plainBlock } from "../src/world/toy-shapes.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const trianglesOf = (geometry: THREE.BufferGeometry) => (geometry.index ?? geometry.getAttribute("position")).count / 3;

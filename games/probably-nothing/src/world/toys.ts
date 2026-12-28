@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { TessellateModifier } from "three/addons/modifiers/TessellateModifier.js";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { Random } from "../engine/math.ts";
 import { stuckOnSmoothly } from "../engine/raytrace-surface.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
@@ -10,6 +9,8 @@ import { drawnSurface, type SurfaceId } from "./drawn-surfaces.ts";
 import { HALL_LENGTH, litByHalls } from "./hall-light.ts";
 import { decalAtlas, GLYPH_SIDE, glyphAtlas } from "./prints.ts";
 import { fittedLines } from "../engine/line-breaks.ts";
+import { alarmClock, abacus, bowlOfMilk, chocolateCoin, dice, fan, gavel, jamJar, laptop, padlock, paintPot, pictureFrame, pocketWatch, rocket, scales, snowGlobe, spinningTop, stackingRings, stamp, teapot, till, torch, toyBoat, toyCar, toyTelephone, trumpet, trunk, umbrellaStand, wetFloorSign, whisk, xylophone, yoyo } from "./shelf-toys.ts";
+import { block, merged, metreUv, painted, roundedBox, withConstant } from "./toy-shapes.ts";
 
 // What the railway is built from. A metre of the game is about four centimetres of toy: a building
 // block is 0.65 m, a book as tall as a door. Everything longer than a metre along the line has
@@ -75,32 +76,6 @@ function keepOwnColor(material: THREE.MeshStandardMaterial): THREE.MeshStandardM
         diffuseColor.rgb = mix(vOwn.rgb * diffuseColor.rgb / max(ownTint, vec3(0.001)), diffuseColor.rgb, vOwn.a);`);
   });
 }
-/** Gives a whole part a colour that the instance's doesn't change. */
-function painted(geometry: THREE.BufferGeometry, color: THREE.ColorRepresentation): THREE.BufferGeometry {
-  const { r, g, b } = new THREE.Color(color);
-  return withConstant(geometry, "aOwn", [r, g, b, 0]);
-}
-const tinted = (geometry: THREE.BufferGeometry) => withConstant(geometry, "aOwn", [0, 0, 0, 1]);
-/** The same numbers for every point. */
-export function withConstant(geometry: THREE.BufferGeometry, name: string, value: readonly number[]): THREE.BufferGeometry {
-  const array = new Float32Array(geometry.getAttribute("position").count * value.length);
-  if (array.length > 0) array.set(value);
-  for (let filled = value.length; filled < array.length; filled *= 2) array.copyWithin(filled, 0, filled);
-  return geometry.setAttribute(name, new THREE.BufferAttribute(array, value.length));
-}
-/** Puts parts together that were made in different ways. */
-function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
-  return mergeGeometries(
-    parts.map((part) => {
-      const geometry = part.index ? part.toNonIndexed() : part;
-      if (!geometry.getAttribute("aOwn")) tinted(geometry);
-      for (const name of Object.keys(geometry.attributes)) if (!["position", "normal", "uv", "aOwn"].includes(name)) geometry.deleteAttribute(name);
-      geometry.clearGroups();
-      return geometry;
-    }),
-  );
-}
-
 /** Where the edges of a block catch the light, its paint is paler. It is done with the good brush. */
 export const PALE_EDGES = /* glsl */ `
 vec3 paleEdge(vec3 color, vec3 box, vec3 halfSize, float width) {
@@ -227,68 +202,10 @@ function doubleSided(material: THREE.MeshStandardMaterial): THREE.MeshStandardMa
 }
 
 // ---- Shapes ----
-// A ride makes hundreds of shapes while somebody waits for it, so what is done to every point is done on plain numbers.
-// Three's way has a method and a vector for each of them, and takes several times as long.
 
-/** UVs in metres, from whichever side each face is on. `along` turns the grain to run up instead. */
-export function metreUv(source: THREE.BufferGeometry, metres: number, along = false): THREE.BufferGeometry {
-  const geometry = source.index ? source.toNonIndexed() : source;
-  const { array } = geometry.getAttribute("position");
-  const uv = new Float32Array((array.length / 3) * 2);
-  for (let i = 0, to = 0; i < array.length; i += 9) {
-    const x = array[i]!, y = array[i + 1]!, z = array[i + 2]!;
-    const ax = array[i + 3]! - x, ay = array[i + 4]! - y, az = array[i + 5]! - z;
-    const bx = array[i + 6]! - x, by = array[i + 7]! - y, bz = array[i + 8]! - z;
-    const facesX = Math.abs(ay * bz - az * by), facesY = Math.abs(az * bx - ax * bz), facesZ = Math.abs(ax * by - ay * bx);
-    const [across, up] = facesX > facesY && facesX > facesZ ? [2, 1] : facesY > facesZ ? [2, 0] : [0, 1];
-    const [u, v] = along ? [up, across] : [across, up];
-    for (let point = i; point < i + 9; point += 3) {
-      uv[to++] = array[point + u]! / metres;
-      uv[to++] = array[point + v]! / metres;
-    }
-  }
-  return geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
-}
-/** The triangles of a box of one metre that is cut into so many squares each way. */
-const squaredBoxes = new Map<number, Float32Array>();
-/** Three's RoundedBoxGeometry to the last bit, without the UVs, which `metreUv` replaces. */
-export function roundedCorners(width: number, height: number, depth: number, smooth: number, radius: number): THREE.BufferGeometry {
-  const squares = smooth * 2 + 1;
-  let from = squaredBoxes.get(squares);
-  if (!from) squaredBoxes.set(squares, (from = new THREE.BoxGeometry(1, 1, 1, squares, squares, squares).toNonIndexed().getAttribute("position").array as Float32Array));
-  const round = Math.min(width / 2, height / 2, depth / 2, radius);
-  const [flatX, flatY, flatZ, halfSquare] = [width * 0.5 - round, height * 0.5 - round, depth * 0.5 - round, 0.5 / squares];
-  const [position, normal] = [new Float32Array(from.length), new Float32Array(from.length)];
-  for (let i = 0; i < from.length; i += 3) {
-    const x = from[i]!, y = from[i + 1]!, z = from[i + 2]!;
-    const sideX = Math.sign(x), sideY = Math.sign(y), sideZ = Math.sign(z);
-    const outX = x - sideX * halfSquare, outY = y - sideY * halfSquare, outZ = z - sideZ * halfSquare;
-    const shorter = 1 / (Math.sqrt(outX * outX + outY * outY + outZ * outZ) || 1);
-    position[i] = flatX * sideX + outX * shorter * round;
-    position[i + 1] = flatY * sideY + outY * shorter * round;
-    position[i + 2] = flatZ * sideZ + outZ * shorter * round;
-    normal[i] = outX * shorter;
-    normal[i + 1] = outY * shorter;
-    normal[i + 2] = outZ * shorter;
-  }
-  return new THREE.BufferGeometry().setAttribute("position", new THREE.BufferAttribute(position, 3)).setAttribute("normal", new THREE.BufferAttribute(normal, 3));
-}
 /** Cuts long triangles up, so that they can bend. */
 const bendable = (geometry: THREE.BufferGeometry, longest = 0.95) => new TessellateModifier(longest, 6).modify(geometry.index ? geometry.toNonIndexed() : geometry);
 
-export function roundedBox(width: number, height: number, depth: number, bevel = 0.04, metres = 1.7, smooth = 1): THREE.BufferGeometry {
-  return metreUv(roundedCorners(width, height, depth, smooth, Math.min(bevel, width / 2.01, height / 2.01, depth / 2.01)), metres);
-}
-/** A box for the paint to wear off. */
-export const block = (width: number, height: number, depth: number, bevel = 0.04, smooth = 1) => withConstant(roundedBox(width, height, depth, bevel, 1.7, smooth), "aHalf", [width / 2, height / 2, depth / 2]);
-/** The same box with sharp corners, for where a round one is no more than a pixel. A ninth of the triangles. Null for whatever isn't a box. */
-export function plainBlock(rounded: THREE.BufferGeometry): THREE.BufferGeometry | null {
-  const half = rounded.getAttribute("aHalf");
-  rounded.computeBoundingBox();
-  const [size, middle] = [rounded.boundingBox!.getSize(new THREE.Vector3()), rounded.boundingBox!.getCenter(new THREE.Vector3())];
-  if (!half || Math.max(Math.abs(size.x - half.getX(0) * 2), Math.abs(size.y - half.getY(0) * 2), Math.abs(size.z - half.getZ(0) * 2)) > 1e-3) return null;
-  return withConstant(metreUv(new THREE.BoxGeometry(size.x, size.y, size.z).translate(middle.x, middle.y, middle.z), 1.7), "aHalf", [half.getX(0), half.getY(0), half.getZ(0)]);
-}
 /** Painted, but not a box: it only wears in patches. */
 const lacquered = (geometry: THREE.BufferGeometry, metres = 1.7) => withConstant(metreUv(geometry, metres), "aHalf", [99, 99, 99]);
 
@@ -699,127 +616,6 @@ function mug(): THREE.BufferGeometry {
 function tinKey(): THREE.BufferGeometry {
   return merged([cylinder(0.05, 0.05, 0.6, 12, 0, 0.3), ...[-1, 1].map((side) => new THREE.TorusGeometry(0.2, 0.05, 8, 24).translate(side * 0.22, 0.72, 0))]);
 }
-
-// ---- Toys that stand for a record ----
-// About 0.4 m tall, with whatever they look at along +z.
-
-/** Metres. Nobody sees the corners of a part that is smaller, and a coin with twenty round crumbs had eight thousand triangles. */
-const CRUMB = 0.06;
-const ball = (radius: number, x: number, y: number, z: number, [wide, tall, deep]: readonly [number, number, number] = [1, 1, 1]) => new THREE.SphereGeometry(radius, ...(radius < CRUMB ? [9, 6] : [16, 11])).scale(wide, tall, deep).translate(x, y, z);
-const HAND_INK = "#2a1a1c";
-const stitched = (parts: THREE.BufferGeometry[]) => metreUv(merged(parts), 0.8);
-const softBox = (width: number, height: number, depth: number, x: number, y: number, z: number, bevel = Math.min(width, height, depth) * 0.3) => roundedBox(width, height, depth, bevel, 1, Math.min(width, height, depth) < CRUMB ? 1 : 2).translate(x, y, z);
-const disc = (radius: number, thick: number, x: number, y: number, z: number) => new THREE.CylinderGeometry(radius, radius * 1.06, thick, 22).rotateX(Math.PI / 2).translate(x, y, z);
-
-const till = () => stitched([
-  painted(softBox(0.46, 0.24, 0.36, 0, 0.13, 0, 0.07), "#f7cf5a"), painted(softBox(0.38, 0.05, 0.03, 0, 0.07, 0.175), "#f3e3c3"), painted(ball(0.022, 0, 0.07, 0.2), "#ee7f6d"),
-  painted(softBox(0.34, 0.2, 0.15, 0, 0.32, -0.07, 0.06), "#f3e3c3"), painted(softBox(0.27, 0.12, 0.02, 0, 0.33, 0.008), "#3f6f62"), ...[-0.075, 0, 0.075].map((x) => painted(softBox(0.04, 0.065, 0.012, x, 0.33, 0.02), "#fff6e4")), painted(disc(0.055, 0.05, 0, 0.17, 0.185), "#ee7f6d"), painted(ball(0.05, 0.27, 0.25, -0.02), "#7fc4ae"),
-]);
-const laptop = () => stitched([
-  painted(softBox(0.46, 0.08, 0.32, 0, 0.04, 0.03, 0.036), "#8fd0bd"), painted(softBox(0.36, 0.03, 0.2, 0, 0.078, 0.05), "#f3e3c3"),
-  ...[painted(softBox(0.46, 0.34, 0.08, 0, 0.17, 0, 0.036), "#a9dccb"), painted(softBox(0.38, 0.25, 0.03, 0, 0.175, 0.034), "#fff3da"), ...[0.235, 0.185, 0.135].map((y, i) => painted(softBox(0.26 - i * 0.07, 0.022, 0.012, i * -0.035, y, 0.052), "#7fa99c"))].map((part) => part.rotateX(-0.28).translate(0, 0.06, -0.12)),
-]);
-/** The yellow sign for a floor that is wet. */
-const wetFloorSign = () => stitched([
-  ...[painted(softBox(0.36, 0.5, 0.06, 0, 0.26, 0, 0.028), "#f7cf4a"), painted(softBox(0.055, 0.2, 0.02, 0, 0.32, 0.032), "#dd5f4c"), painted(ball(0.034, 0, 0.16, 0.034, [1, 1, 0.5]), "#dd5f4c")].map((part) => part.rotateX(-0.2).translate(0, 0, 0.09)),
-  painted(softBox(0.36, 0.5, 0.06, 0, 0.26, 0, 0.028).rotateX(0.2).translate(0, 0, -0.09), "#efb93c"),
-]);
-/** Its cloth is the colour of the instance. */
-const trunk = () => stitched([
-  softBox(0.5, 0.34, 0.24, 0, 0.2, 0, 0.085), painted(softBox(0.52, 0.045, 0.255, 0, 0.23, 0, 0.02), "#f3e3c3"),
-  ...[-1, 1].flatMap((side) => [painted(softBox(0.06, 0.355, 0.26, side * 0.15, 0.2, 0, 0.025), "#c98d5c"), painted(ball(0.045, side * 0.17, 0.03, 0), "#c98d5c")]),
-  painted(disc(0.055, 0.04, 0, 0.23, 0.135), "#f7cf5a"), painted(new THREE.TorusGeometry(0.07, 0.022, 7, 16, Math.PI).translate(0, 0.365, 0), "#c98d5c"),
-]);
-/** Its foil is the colour of the instance. Somebody couldn't wait. */
-const chocolateCoin = () => stitched([
-  disc(0.21, 0.075, 0, 0.27, 0), ...Array.from({ length: 20 }, (_, i) => i / 20 * Math.PI * 2).filter((turn) => turn < 0.45 || turn > 1.35).map((turn) => ball(0.026, Math.cos(turn) * 0.207, 0.27 + Math.sin(turn) * 0.207, 0, [1, 1, 1.5])),
-  painted(disc(0.17, 0.092, 0, 0.27, 0), "#f7cf5a"), painted(ball(0.088, 0.13, 0.445, 0, [1, 0.9, 0.62]), "#6b3d28"), painted(ball(0.05, 0.055, 0.45, 0, [1, 0.8, 1.05]), "#7d4a32"),
-  ...Array.from({ length: 5 }, (_, i) => painted(softBox(0.034, 0.1, 0.02, 0, 0.045, 0.05).rotateZ((i / 5) * Math.PI * 2).translate(-0.01, 0.255, 0), "#fff3da")),
-  painted(softBox(0.3, 0.075, 0.17, 0, 0.035, 0, 0.025), "#c98d5c"),
-]);
-const alarmClock = () => stitched([
-  painted(disc(0.19, 0.15, 0, 0.22, 0), "#7fb8dc"), painted(new THREE.TorusGeometry(0.18, 0.035, 8, 26).translate(0, 0.22, 0.06), "#7fb8dc"), painted(disc(0.16, 0.02, 0, 0.22, 0.078), "#fff3da"),
-  painted(softBox(0.022, 0.1, 0.015, 0, 0.262, 0.09), "#dd5f4c"), painted(softBox(0.075, 0.022, 0.015, 0.03, 0.22, 0.09), "#dd5f4c"), painted(ball(0.018, 0, 0.22, 0.095), HAND_INK),
-  ...[[0, 0.125], [0, -0.125], [0.125, 0], [-0.125, 0]].map(([x, y]) => painted(ball(0.012, x!, 0.22 + y!, 0.088), HAND_INK)),
-  ...[-1, 1].flatMap((side) => [painted(ball(0.075, side * 0.12, 0.415, 0, [1, 0.75, 1]).rotateZ(side * -0.12), "#f7cf5a"), painted(ball(0.045, side * 0.11, 0.03, 0.02), "#c98d5c")]),
-]);
-/** Four fat rolls round a picture, 0.42 m by 0.52 with its middle 0.38 m up. */
-const pictureFrame = () => stitched([
-  ...[-1, 1].flatMap((side) => [new THREE.CapsuleGeometry(0.055, 0.52, 4, 10).translate(side * 0.235, 0.383, 0), new THREE.CapsuleGeometry(0.055, 0.42, 4, 10).rotateZ(Math.PI / 2).translate(0, 0.383 + side * 0.285, 0)]).map((roll) => painted(roll, "#f7cf5a")),
-  ...[-1, 1].flatMap((x) => [-1, 1].map((y) => painted(ball(0.075, x * 0.235, 0.383 + y * 0.285, 0), "#f0b84a"))),
-]);
-
-// ---- Toys that only stand about on a shelf ----
-// About 0.3 m tall. What isn't painted has the colour of the one that stands there.
-
-const upright = (radius: number, height: number, x: number, y: number, z: number, top = radius) => new THREE.CylinderGeometry(top, radius, height, 18).translate(x, y, z);
-const hoop = (radius: number, thick: number, x: number, y: number, z: number) => new THREE.TorusGeometry(radius, thick, 8, 22).translate(x, y, z);
-const lying = (radius: number, thick: number, y: number) => new THREE.TorusGeometry(radius, thick, 9, 22).rotateX(Math.PI / 2).translate(0, y, 0);
-const evenly = (count: number, make: (turn: number, i: number) => THREE.BufferGeometry) => Array.from({ length: count }, (_, i) => make((i / count) * Math.PI * 2, i));
-
-const spinningTop = () => stitched([
-  upright(0.15, 0.09, 0, 0.17, 0, 0.17), painted(upright(0.02, 0.13, 0, 0.065, 0, 0.15), "#f7cf5a"), painted(upright(0.17, 0.05, 0, 0.235, 0, 0.05), "#fff3da"), painted(upright(0.02, 0.1, 0, 0.3, 0), "#c98d5c"), painted(ball(0.035, 0, 0.36, 0), "#dd5f4c"),
-]);
-const stackingRings = () => stitched([
-  painted(upright(0.17, 0.04, 0, 0.02, 0), "#c98d5c"), painted(upright(0.03, 0.34, 0, 0.19, 0), "#f3e3c3"), lying(0.11, 0.045, 0.085), painted(lying(0.09, 0.042, 0.165), "#f7cf5a"), painted(lying(0.07, 0.038, 0.24), "#7fb8dc"), painted(ball(0.055, 0, 0.33, 0), "#dd5f4c"),
-]);
-const toyCar = () => stitched([
-  softBox(0.4, 0.11, 0.2, 0, 0.12, 0, 0.04), painted(softBox(0.2, 0.11, 0.17, -0.02, 0.215, 0, 0.04), "#cfe6f2"), painted(softBox(0.21, 0.025, 0.18, -0.02, 0.275, 0), "#fff3da"),
-  ...[-0.12, 0.12].flatMap((x) => [-0.1, 0.1].flatMap((z) => [painted(disc(0.055, 0.04, x, 0.055, z), HAND_INK), painted(disc(0.025, 0.05, x, 0.055, z), "#f7cf5a")])), painted(ball(0.022, 0.2, 0.13, 0.06), "#fff6c8"), painted(ball(0.022, 0.2, 0.13, -0.06), "#fff6c8"),
-]);
-const abacus = () => stitched([
-  ...[-1, 1].map((side) => painted(softBox(0.03, 0.36, 0.05, side * 0.19, 0.18, 0), "#c98d5c")), ...[0.02, 0.35].map((y) => painted(softBox(0.41, 0.03, 0.05, 0, y, 0), "#c98d5c")),
-  ...[0.1, 0.18, 0.26].flatMap((y, row) => [painted(new THREE.CylinderGeometry(0.006, 0.006, 0.38, 6).rotateZ(Math.PI / 2).translate(0, y, 0), HAND_INK), ...[-0.14, -0.08, 0.02 + row * 0.03, 0.14].map((x) => painted(ball(0.029, x, y, 0, [0.8, 1.2, 1.2]), ["#dd5f4c", "#f7cf5a", "#7fb8dc"][row]!))]),
-]);
-/** A die of the kind that decides things. */
-const dice = () => stitched([
-  roundedBox(0.2, 0.2, 0.2, 0.035, 1, 3).translate(0, 0.1, 0),
-  ...[[-0.05, 0.05], [0.05, 0.15], [0, 0.1]].map(([x, y]) => painted(disc(0.018, 0.008, x!, y!, 0.1), "#fff6e4")), ...[[-0.05, -0.05], [0.05, 0.05], [-0.05, 0.05], [0.05, -0.05]].map(([x, z]) => painted(upright(0.018, 0.008, x!, 0.2, z!), "#fff6e4")), ...[[0.05, -0.05], [0.15, 0.05]].map(([y, z]) => painted(new THREE.CylinderGeometry(0.018, 0.018, 0.008, 12).rotateZ(Math.PI / 2).translate(0.1, y!, z!), "#fff6e4")),
-]);
-const gavel = () => stitched([
-  painted(upright(0.14, 0.045, 0, 0.022, 0), "#8a5a3a"), painted(new THREE.CylinderGeometry(0.018, 0.024, 0.36, 10).rotateZ(Math.PI / 2 - 0.35).translate(0.12, 0.17, 0), "#c98d5c"), disc(0.07, 0.2, -0.04, 0.12, 0), ...[-0.07, 0.07].map((z) => painted(disc(0.077, 0.03, -0.04, 0.12, z), "#f7cf5a")),
-]);
-const pocketWatch = () => stitched([
-  disc(0.14, 0.05, 0, 0.16, 0), painted(disc(0.115, 0.055, 0, 0.16, 0.003), "#fff6e4"), painted(softBox(0.014, 0.08, 0.01, 0, 0.19, 0.034), HAND_INK), painted(softBox(0.06, 0.014, 0.01, 0.025, 0.16, 0.034), HAND_INK), painted(hoop(0.04, 0.012, 0, 0.345, 0), "#f0b84a"), painted(upright(0.022, 0.04, 0, 0.31, 0), "#f0b84a"), painted(softBox(0.16, 0.03, 0.12, 0, 0.015, 0), "#8a5a3a"),
-]);
-const yoyo = () => stitched([disc(0.12, 0.05, 0, 0.125, 0.04), disc(0.12, 0.05, 0, 0.125, -0.04), painted(disc(0.03, 0.14, 0, 0.125, 0), "#f7cf5a"), painted(new THREE.TorusGeometry(0.09, 0.008, 5, 26).rotateX(Math.PI / 2).translate(0.13, 0.012, 0.09), "#fff6e4")]);
-const xylophone = () => stitched([
-  ...[-1, 1].map((side) => painted(softBox(0.42, 0.04, 0.03, 0, 0.03, side * 0.07).rotateY(side * 0.09), "#c98d5c")), ...["#dd5f4c", "#f0a04b", "#f7cf5a", "#7fc4ae", "#7fb8dc", "#a68be0"].map((color, i) => painted(softBox(0.052, 0.022, 0.3 - i * 0.026, -0.165 + i * 0.066, 0.062, 0), color)), new THREE.CylinderGeometry(0.01, 0.01, 0.3, 8).rotateZ(1.3).translate(0, 0.1, 0.06), ball(0.032, 0.14, 0.14, 0.06),
-]);
-const bowlOfMilk = () => stitched([upright(0.09, 0.1, 0, 0.05, 0, 0.16), painted(upright(0.14, 0.012, 0, 0.097, 0), "#fffdf6"), painted(softBox(0.13, 0.05, 0.01, 0, 0.05, 0.128), "#fff3da")]);
-const jamJar = () => stitched([upright(0.1, 0.19, 0, 0.1, 0), painted(upright(0.108, 0.045, 0, 0.215, 0), "#fff3da"), painted(upright(0.112, 0.02, 0, 0.2, 0), "#dd5f4c"), painted(softBox(0.12, 0.08, 0.012, 0, 0.1, 0.1), "#fff6e4"), painted(softBox(0.08, 0.012, 0.014, 0, 0.115, 0.104), HAND_INK), painted(softBox(0.05, 0.012, 0.014, 0, 0.088, 0.104), HAND_INK)]);
-const whisk = () => stitched([painted(upright(0.09, 0.03, 0, 0.015, 0), "#c98d5c"), upright(0.022, 0.16, 0, 0.1, 0), ...evenly(4, (turn) => painted(new THREE.TorusGeometry(0.065, 0.007, 5, 20).scale(1, 1.5, 1).rotateY(turn / 2).translate(0, 0.27, 0), "#d8dfe8"))]);
-const scales = () => stitched([
-  painted(upright(0.1, 0.035, 0, 0.018, 0), "#8a5a3a"), painted(upright(0.016, 0.32, 0, 0.18, 0), "#f0b84a"), painted(new THREE.CylinderGeometry(0.012, 0.012, 0.36, 8).rotateZ(0.2 - Math.PI / 2).translate(0, 0.33, 0), "#f0b84a"), painted(ball(0.028, 0, 0.35, 0), "#f0b84a"),
-  ...[-1, 1].flatMap((side) => [upright(0.045, 0.03, side * 0.175, 0.15 + side * 0.035, 0, 0.085), ...[-0.06, 0.06].map((x) => painted(new THREE.CylinderGeometry(0.004, 0.004, 0.18, 4).rotateZ(x * 5).translate(side * 0.175 + x / 2, 0.24 + side * 0.035, 0), HAND_INK))]),
-]);
-const paintPot = () => stitched([painted(upright(0.1, 0.17, 0, 0.085, 0), "#e8e2d4"), upright(0.092, 0.02, 0, 0.172, 0), softBox(0.05, 0.09, 0.012, 0.03, 0.12, 0.1), painted(new THREE.CylinderGeometry(0.014, 0.012, 0.26, 8).rotateZ(-0.35).translate(0.03, 0.27, 0), "#c98d5c"), painted(new THREE.CylinderGeometry(0.024, 0.02, 0.05, 8).rotateZ(-0.35).translate(-0.02, 0.18, 0), "#d8dfe8")]);
-const trumpet = () => stitched([
-  new THREE.CylinderGeometry(0.018, 0.018, 0.34, 10).rotateZ(Math.PI / 2).translate(-0.05, 0.2, 0), new THREE.CylinderGeometry(0.1, 0.02, 0.14, 18).rotateZ(-Math.PI / 2).translate(0.17, 0.2, 0), painted(ball(0.03, -0.23, 0.2, 0), "#fff3da"), hoop(0.05, 0.014, -0.02, 0.14, 0), ...[-0.06, 0, 0.06].map((x) => painted(upright(0.013, 0.08, x - 0.03, 0.25, 0), "#fff3da")), painted(softBox(0.2, 0.09, 0.1, 0, 0.045, 0), "#8a5a3a"),
-]);
-const toyBoat = () => stitched([
-  softBox(0.38, 0.1, 0.16, 0, 0.07, 0, 0.045), painted(softBox(0.34, 0.02, 0.13, 0, 0.125, 0), "#e9c48e"), painted(upright(0.01, 0.34, 0.02, 0.3, 0), "#8a5a3a"),
-  painted(new THREE.ExtrudeGeometry(new THREE.Shape().moveTo(0, 0).lineTo(0.15, 0.01).quadraticCurveTo(0.09, 0.14, 0, 0.27).closePath(), { depth: 0.012, bevelEnabled: false }).translate(0.035, 0.17, 0), "#fff6e4"), painted(new THREE.ExtrudeGeometry(new THREE.Shape().moveTo(0, 0).lineTo(-0.11, 0.01).quadraticCurveTo(-0.07, 0.1, 0, 0.2).closePath(), { depth: 0.012, bevelEnabled: false }).translate(0.005, 0.17, 0), "#f5b0b8"),
-]);
-const fan = () => stitched([
-  painted(upright(0.1, 0.035, 0, 0.018, 0), "#5a6484"), painted(upright(0.02, 0.1, 0, 0.08, 0), "#5a6484"), hoop(0.14, 0.014, 0, 0.27, 0.02), hoop(0.14, 0.014, 0, 0.27, -0.02), painted(ball(0.035, 0, 0.27, 0), "#f7cf5a"),
-  ...evenly(4, (turn) => painted(softBox(0.055, 0.1, 0.012, 0, 0.07, 0).rotateZ(turn + 0.3).translate(0, 0.27, 0), "#fff6e4")),
-]);
-const snowGlobe = () => stitched([
-  upright(0.13, 0.06, 0, 0.03, 0, 0.11), painted(ball(0.13, 0, 0.16, 0), "#dbeaf8"), painted(new THREE.ConeGeometry(0.05, 0.11, 12).translate(0, 0.16, 0.105), "#4f9a72"), painted(softBox(0.14, 0.03, 0.02, 0, 0.095, 0.11), "#ffffff"), ...evenly(6, (turn, i) => painted(ball(0.01, Math.cos(turn) * 0.09, 0.2 + (i % 3) * 0.03, 0.09 - Math.abs(Math.sin(turn)) * 0.02), "#ffffff")),
-]);
-const umbrellaStand = () => stitched([upright(0.08, 0.2, 0, 0.1, 0, 0.1), painted(upright(0.09, 0.012, 0, 0.2, 0), HAND_INK), painted(new THREE.ConeGeometry(0.05, 0.24, 9).rotateX(Math.PI).rotateZ(0.2).translate(0.02, 0.26, 0), "#7fb8dc"), painted(new THREE.CylinderGeometry(0.01, 0.01, 0.12, 6).rotateZ(0.2).translate(-0.02, 0.42, 0), "#8a5a3a")]);
-const stamp = () => stitched([softBox(0.2, 0.05, 0.12, 0, 0.045, 0), painted(softBox(0.19, 0.02, 0.11, 0, 0.01, 0), HAND_INK), painted(upright(0.025, 0.13, 0, 0.13, 0, 0.018), "#c98d5c"), painted(ball(0.045, 0, 0.21, 0), "#c98d5c")]);
-const toyTelephone = () => stitched([
-  softBox(0.26, 0.13, 0.2, 0, 0.065, 0, 0.05), painted(new THREE.CylinderGeometry(0.075, 0.075, 0.02, 18).rotateX(Math.PI / 2 - 0.5).translate(0, 0.1, 0.09), "#fff6e4"), ...evenly(8, (turn) => painted(ball(0.012, Math.cos(turn) * 0.052, 0.107 + Math.sin(turn) * 0.045, 0.1 - Math.sin(turn) * 0.024), HAND_INK)),
-  painted(new THREE.CylinderGeometry(0.022, 0.022, 0.24, 10).rotateZ(Math.PI / 2).translate(0, 0.19, -0.02), "#dd5f4c"), ...[-1, 1].map((side) => painted(ball(0.045, side * 0.13, 0.17, -0.02, [1, 0.9, 1]), "#dd5f4c")),
-]);
-const rocket = () => stitched([
-  upright(0.075, 0.2, 0, 0.17, 0), painted(new THREE.ConeGeometry(0.075, 0.13, 18).translate(0, 0.335, 0), "#dd5f4c"), painted(disc(0.035, 0.02, 0, 0.2, 0.07), "#cfe6f2"), painted(hoop(0.036, 0.009, 0, 0.2, 0.08), "#f7cf5a"), painted(upright(0.05, 0.05, 0, 0.05, 0, 0.065), "#5a6484"), ...evenly(3, (turn) => painted(softBox(0.07, 0.12, 0.02, 0.095, 0.07, 0).rotateY(turn + 0.5), "#dd5f4c")),
-]);
-const teapot = () => stitched([ball(0.13, 0, 0.13, 0, [1.05, 0.9, 1.05]), painted(upright(0.075, 0.02, 0, 0.245, 0), "#fff3da"), painted(ball(0.025, 0, 0.275, 0), "#dd5f4c"), new THREE.CylinderGeometry(0.018, 0.035, 0.15, 10).rotateZ(-0.8).translate(0.17, 0.17, 0), hoop(0.06, 0.016, -0.155, 0.14, 0), painted(lying(0.135, 0.01, 0.13), "#fff3da")]);
-const padlock = () => stitched([softBox(0.22, 0.18, 0.09, 0, 0.09, 0, 0.035), painted(new THREE.TorusGeometry(0.07, 0.02, 8, 18, Math.PI).translate(0, 0.21, 0), "#c4ccd8"), ...[-0.07, 0.07].map((x) => painted(upright(0.02, 0.05, x, 0.19, 0), "#c4ccd8")), painted(disc(0.024, 0.01, 0, 0.105, 0.046), HAND_INK), painted(softBox(0.016, 0.05, 0.01, 0, 0.075, 0.046), HAND_INK)]);
-const torch = () => stitched([disc(0.045, 0.24, 0, 0.09, -0.04), new THREE.CylinderGeometry(0.09, 0.05, 0.09, 18).rotateX(Math.PI / 2).translate(0, 0.09, 0.12), painted(disc(0.08, 0.012, 0, 0.09, 0.166), "#fff6c8"), painted(softBox(0.03, 0.02, 0.06, 0, 0.142, -0.02), "#dd5f4c")]);
 
 // ---- What there is ----
 

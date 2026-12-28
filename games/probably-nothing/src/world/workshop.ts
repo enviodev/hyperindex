@@ -4,7 +4,8 @@ import { Random } from "../engine/math.ts";
 import { plateTexture, type PlateLook, type TextLine } from "../engine/text.ts";
 import { drawnSurface } from "./drawn-surfaces.ts";
 import { litByHalls } from "./hall-light.ts";
-import { metreUv, PALE_EDGES, patch, readable, roundedCorners, softened, toyMaterial, withConstant, type MaterialId } from "./toys.ts";
+import { PALE_EDGES, patch, readable, softened, toyMaterial, type MaterialId } from "./toys.ts";
+import { metreUv, roundedCorners, withConstant } from "./toy-shapes.ts";
 
 // Where the wagon and the machines are made. Whatever moves as one is glued into one mesh for each
 // material it has, so a machine of eighty pieces is drawn in a few calls.

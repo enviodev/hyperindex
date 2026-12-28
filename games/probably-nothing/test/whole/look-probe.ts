@@ -53,6 +53,10 @@ export interface LookProbe {
   misplacedIn(hall: number): Misplaced[];
   /** Whether a scene is played in a hall. */
   hasScene(hall: number): boolean;
+  /** Throws a ball from the wagon at the nearest thing on a shelf, or at the duck nearest to the line. Call `landed` once it has flown. */
+  throwAt(what: "shelf" | "duck"): void;
+  /** Metres past the middle of what it was thrown at that the ball first hit something. Null: it hit nothing. */
+  landed(): number | null;
   /** What is in front of a sign is only looked for if its largest letters are at least so many pixels high, for that takes a while. */
   signs(least: number): Sign[];
   /** What is written on the card that speech comes up on. What lies over it may be of the page, too. */
@@ -98,6 +102,8 @@ const GAP = { across: 0.3, from: 0.3, to: 3.2 };
 const SINKS_IN = { wall: 0.14, floor: 0.08 };
 /** The share of a thing behind a wall from which on it is cut in two, and up to which only a corner of it leans in there. */
 const IN_THE_WALL = 0.3;
+/** The same for something with words on it: a word without its last letter is another word. */
+const WORDS_IN_THE_WALL = 0.02;
 /** And under the floor, where a heap of snow has a fifth of itself. */
 const IN_THE_FLOOR = 0.25;
 /** The share of a thing in another above which it isn't only leaning on it. */
@@ -186,6 +192,8 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     mesh.getMatrixAt(i, matrix);
     return matrix;
   };
+  /** A flat sheet that somebody drew words or a picture on. */
+  const isWritten = ({ geometry, material }: Drawn): boolean => geometry.type === "PlaneGeometry" && [material].flat().some((one) => (one as THREE.MeshStandardMaterial).map instanceof THREE.CanvasTexture);
   /** Points all over a thing, no further apart than a cube is wide. */
   function forEachPoint({ mesh, matrix }: Piece, visit: (x: number, y: number, z: number) => void): void {
     const position = mesh.geometry.getAttribute("position");
@@ -202,6 +210,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     }
   }
 
+  let thrown: { object: THREE.Mesh; goal: THREE.Vector3; way: THREE.Vector3; past: number | null } | null = null;
   /** 0 is empty. Else one more than the piece that is there. */
   let cubes: Uint16Array | null = null;
   function misplacedIn(hall: number): Misplaced[] {
@@ -256,7 +265,8 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const middle = box.getCenter(new THREE.Vector3());
       if (isOfHall || middle.z > start || middle.z < start - HALL_LENGTH || ride.tunnel.halls[hall]!.open) continue;
       const about = { thing: nameOf(piece.mesh, piece.instance), at: [middle.x, middle.y, start - middle.z] as Misplaced["at"], size: box.getSize(new THREE.Vector3()).toArray() as Misplaced["size"] };
-      if (share(counts.behindWall) > IN_THE_WALL && share(counts.behindWall) < 0.97) wrong.push({ what: "is through the wall", ...about, how: `${Math.round(share(counts.behindWall) * 100)}% of it is up to ${reach.out.toFixed(2)} m behind it` });
+      const mayLeanIn = isWritten(piece.mesh) ? WORDS_IN_THE_WALL : IN_THE_WALL;
+      if (share(counts.behindWall) > mayLeanIn && share(counts.behindWall) < 0.97) wrong.push({ what: "is through the wall", ...about, how: `${Math.round(share(counts.behindWall) * 100)}% of it is up to ${reach.out.toFixed(2)} m behind it` });
       if (share(counts.underFloor) > IN_THE_FLOOR) wrong.push({ what: "is through the floor", ...about, how: `${Math.round(share(counts.underFloor) * 100)}% of it is up to ${reach.down.toFixed(2)} m under it` });
     }
 
@@ -564,6 +574,27 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     goTo: (halls) => rideNow().skipTo(halls),
     misplacedIn,
     hasScene: (hall) => (rideNow() as unknown as { sights: { pointIn(hall: number): THREE.Vector3 | null }[] }).sights.some((sight) => sight.pointIn(hall)),
+    throwAt: (what) => {
+      const ride = rideNow();
+      const goal = new THREE.Vector3();
+      if (what === "duck") goal.copy(ride.people.drawn.map(({ root }) => new THREE.Vector3().setFromMatrixPosition(root)).sort((one, other) => Math.abs(one.x) - Math.abs(other.x))[0]!).setY(0.6);
+      else goal.copy(ride.tunnel.halls.flatMap(({ records }) => records).filter(({ thing, position }) => thing && ride.z - position.z > 2).sort((one, other) => other.position.z - one.position.z)[0]!.position);
+      const object = new THREE.Mesh(new THREE.SphereGeometry(0.1));
+      object.position.set(Math.sign(goal.x) * 0.8, 1.2, goal.z + 0.9);
+      const way = goal.clone().sub(object.position);
+      thrown = { object, goal, way: way.clone().normalize(), past: null };
+      ride.physics.add(object, "ball", 0.25, way.multiplyScalar(4).add(new THREE.Vector3(0, 1.2, 0)));
+      const { onImpact } = ride.physics;
+      // Where it first hits something. After that it rolls about.
+      ride.physics.onImpact = (loose, speed) => {
+        if (thrown?.object === loose.object) {
+          thrown.past = object.position.clone().sub(goal).dot(thrown.way);
+          ride.physics.onImpact = onImpact;
+        }
+        onImpact?.(loose, speed);
+      };
+    },
+    landed: () => thrown!.past,
     signs,
     spokenCard: () => signs(0, services.cueCard.group).map((card) => {
       const above = [-0.2, 0, 0.2].flatMap((share) => [-0.8, 0, 0.8].map((lines) => document.elementFromPoint(card.spot.x + share * innerWidth, card.spot.y + lines * card.smallest))).find((element) => element && element !== gfx.renderer.domElement);

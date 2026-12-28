@@ -20,7 +20,7 @@ interface DuckHost {
 const WITHIN = 9;
 const SECONDS = 0.55;
 
-/** Whoever touches a duck in a scene hears it squeak, and who it is. */
+/** Whoever touches a duck in a scene, or hits it with a toy, hears it squeak, and who it is. */
 export class TouchedDucks {
   private readonly host: DuckHost;
   private readonly ducks: { grip: PressGrip; since: number }[] = [];
@@ -38,21 +38,24 @@ export class TouchedDucks {
     const { host, ducks } = this;
     const i = ducks.length;
     const object = new THREE.Group().add(...this.shape.map((shape) => new THREE.Mesh(shape, this.unseen)));
-    const grip: PressGrip = { id: `duck-${i}`, verb: "press", owner: "nobody", isLookedAt: true, within: WITHIN, on: object, object, radius: 0.5, enabled: false, onPress: () => {
-      const duck = host.people.drawn[i];
-      if (!duck) return;
-      ducks[i]!.since = 0;
-      // The larger, the lower.
-      host.audio.squeak(1.5 / Math.max(0.8, duck.size));
-      const word = DUCK_WORDS[duck.duck];
-      if (this.told.has(word)) return;
-      this.told.add(word);
-      host.answer(word);
-    } };
+    const grip: PressGrip = { id: `duck-${i}`, verb: "press", owner: "nobody", isLookedAt: true, within: WITHIN, on: object, object, radius: 0.5, enabled: false, onPress: () => this.touch(i) };
     host.scene.add(object);
     host.hands.add(grip);
     ducks.push({ grip, since: SECONDS });
     return ducks[i]!;
+  }
+  /** By a finger, or by a toy that somebody has thrown. `i` counts those in the picture. */
+  touch(i: number): void {
+    const { host, ducks } = this;
+    const [duck, touched] = [host.people.drawn[i], ducks[i]];
+    if (!duck || !touched) return;
+    touched.since = 0;
+    // The larger, the lower.
+    host.audio.squeak(1.5 / Math.max(0.8, duck.size));
+    const word = DUCK_WORDS[duck.duck];
+    if (this.told.has(word)) return;
+    this.told.add(word);
+    host.answer(word);
   }
   /** Call it once everybody has been drawn. */
   update(dt: number): void {

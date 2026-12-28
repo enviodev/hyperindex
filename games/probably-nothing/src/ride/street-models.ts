@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
-import { roundedBox } from "../world/toys.ts";
+import { roundedBox } from "../world/toy-shapes.ts";
 import { cord, PAINT, plain, put, turned, Workbench } from "../world/workshop.ts";
 import type { WareId } from "./street-shops.ts";
 

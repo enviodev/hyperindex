@@ -4,7 +4,8 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { stuckOnSmoothly } from "../engine/raytrace-surface.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
-import { metreUv, readable, toyMaterial } from "../world/toys.ts";
+import { readable, toyMaterial } from "../world/toys.ts";
+import { metreUv } from "../world/toy-shapes.ts";
 import type { SoftBody, Spot, Where } from "./soft-body.ts";
 import { TOY_BUDGET, TOY_SIZE, type ToyModel } from "./toy-model.ts";
 

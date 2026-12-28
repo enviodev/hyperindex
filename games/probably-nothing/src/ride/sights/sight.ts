@@ -32,6 +32,8 @@ const LOOKED_AT = 1.2;
 const IN_SIGHT = 40;
 const BEHIND = 26;
 const HEARD_WITHIN = 11;
+/** Metres from the middle of a scene to where nothing of it is any more. */
+const FROM_ITS_EDGE = 4;
 /** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless the player aims. From so many metres before it to so many, and this share of the way to its middle. */
 const GLANCES = { from: 11, to: 3, share: 0.75 };
 
@@ -63,6 +65,12 @@ export abstract class Sight {
   /** What there is to look at, if this is its hall. Whoever has the lamp near it hears what is said about it. */
   pointIn(hall: number): THREE.Vector3 | null {
     return hall === this.hall ? this.point.clone() : null;
+  }
+  /** The first thing in it that a ray meets. */
+  hitBy(ray: THREE.Raycaster): THREE.Intersection | null {
+    const { group } = this;
+    if (!group.visible || Math.abs(ray.ray.origin.z - group.position.z) > FROM_ITS_EDGE + this.length) return null;
+    return ray.intersectObject(group).find(({ object, face }) => face && object instanceof THREE.Mesh && object.visible) ?? null;
   }
   /** The second at which it is shown to whoever wants no motion: the joke, just after it has been made. */
   protected abstract readonly still: number;

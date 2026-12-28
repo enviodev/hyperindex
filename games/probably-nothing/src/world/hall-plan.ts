@@ -168,7 +168,7 @@ export class HallPlan {
   readonly sunshine: "blazing" | "ordinary" | "calm";
   /** How wide the beam is that it has to have, across the line. */
   readonly beam: Sunbeams;
-  private readonly start: number;
+  readonly start: number;
   private readonly free: Bay[] = [];
   private readonly doorAt: (bay: number) => number | null;
   /** Its walls are cloth, and there is no room behind them. */

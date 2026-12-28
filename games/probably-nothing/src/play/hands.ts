@@ -494,7 +494,7 @@ export class Hands {
   isOnItsWay(grip: Grip): boolean {
     return this.motions.some((motion) => motion.grip === grip && (motion.kind === "socket" || (motion.kind === "pull" && motion.acts === true)));
   }
-  private isMoving(grip: Grip): boolean {
+  isMoving(grip: Grip): boolean {
     return this.motions.some((motion) => motion.grip === grip);
   }
   /** Pixels from the pointer to a point of line space, and how many a metre is there. Null: out of sight. */

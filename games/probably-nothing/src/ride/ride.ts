@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { CardId } from "../collapse/cards.ts";
-import { Closer } from "../engine/closer.ts";
+import { Closer, type Frame, frameAround, smallestAt } from "../engine/closer.ts";
 import { FORKS } from "../collapse/forks.ts";
 import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
@@ -14,7 +14,7 @@ import { jobsFor } from "../play/jobs/index.ts";
 import { Souvenir } from "../play/keepsake.ts";
 import { Life } from "../life/life.ts";
 import { LooseToys } from "../play/loose.ts";
-import { Physics } from "../play/physics.ts";
+import { Physics, type Surroundings } from "../play/physics.ts";
 import type { Kept } from "../engine/raytrace-focus.ts";
 import { turnsFor } from "../engine/turns-for.ts";
 import { type Job, PRAISE, Quests } from "../play/quest.ts";
@@ -45,7 +45,8 @@ import { answerOf, Answers } from "./answers.ts";
 import { clearScreen, PHOSPHOR_DIM, wrap, write } from "../world/screen.ts";
 import { FONTS } from "../engine/text.ts";
 import { yearOf } from "../world/year.ts";
-import { mayTakeAll } from "../world/tag-label.ts";
+import { TAG } from "../world/hall-plan.ts";
+import { mayTakeAll, tagOf } from "../world/tag-label.ts";
 import { bayZ, COLD, Tunnel, type Hall, type StyleId, type ThingRecord } from "../world/tunnel.ts";
 import { scrapWithPictures } from "../world/workshop.ts";
 import type { Ending } from "./endings.ts";
@@ -145,6 +146,12 @@ const ANYWHERE: readonly RideLines[] = [
   { hall: 0, about: "approval", lines: BARKS["approval"]! },
   { hall: 0, about: "approval", lines: BARKS["approvalAgain"]! },
 ];
+/** Halves of the picture that a finger goes before it is on something else. */
+const SLIDES_OFF = 0.14;
+/** Metres that anybody can throw something. */
+const THROWN_AT_MOST = 12;
+/** The part of a duck a metre tall that a toy bounces off. */
+const DUCK_BODY = { up: 0.42, radius: 0.36 };
 /** Rides on which people lost what they had, and the hall from which it gets frightening. */
 const QUIET_RIDES: readonly string[] = ["peg", "halt", "weekend"];
 const FRIGHTENING_FROM: Partial<Record<string, number>> = { letters: 4, head: 20 };
@@ -213,6 +220,7 @@ export class Ride implements Place {
   /** Metres from the eyes to there. */
   private lampReaches = 12;
   /** The thing that the lamp points at, and else the hole that it points out of. */
+  private heldOn: { record: ThingRecord; finger: { x: number; y: number } } | null = null;
   private aimedAt: { thing: THREE.Vector3 | null; gap: Gap | null } = { thing: null, gap: null };
   private readonly ray = new THREE.Raycaster();
   private readonly look = { yaw: 0, pitch: 0 };
@@ -457,7 +465,7 @@ export class Ride implements Place {
     daylight.addTo(scene);
     this.splashes = new SplashLights(tunnel.style.bounce.floor, tunnel.style.bounce.walls);
     scene.add(this.splashes.group);
-    this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 });
+    this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 }, this.surroundings);
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);
     this.shelves = new Shelves({ scene, tunnel, hands });
     this.shelves.onTug = () => this.answer(BARKS["tug"]!);
@@ -628,6 +636,7 @@ export class Ride implements Place {
       this.result.halls++;
       this.charge = Math.min(1, this.charge + (this.fast ? 0.01 : 0.09));
     }
+    if (!this.services.gfx.reducedMotion) this.shelves.hop(record);
     this.setPiece.onRead?.(this, record);
     if (record.data.kind === "envelope") {
       const { line } = ENVELOPES[this.chapter.id]!;
@@ -644,7 +653,7 @@ export class Ride implements Place {
     const { input, gfx } = this.services;
     line.seeThrough(this.camera, gfx.camera);
     const eye = scratchEuler.setFromQuaternion(this.camera.quaternion, "YXZ");
-    this.light.update(dt, { eye: { yaw: eye.y, pitch: eye.x }, half: this.halfView, goal: this.isFingerMeant ? input.finger : MIDDLE, isBusy: !input.byTouch || this.isFingerBusy, isHeld: this.touch.does === "stays", isStill: gfx.reducedMotion });
+    this.light.update(dt, { eye: { yaw: eye.y, pitch: eye.x }, half: this.halfView, goal: !this.isFingerMeant ? MIDDLE : this.heldOn ? this.inPicture(this.heldOn.record.position) : input.finger, isBusy: !input.byTouch || this.isFingerBusy, isHeld: this.touch.does === "stays", isStill: gfx.reducedMotion });
     this.ray.setFromCamera(new THREE.Vector2(this.light.at.x, this.light.at.y), gfx.camera);
     const { origin, direction } = this.ray.ray;
     this.cart.pointing.copy(this.ray.ray);
@@ -696,6 +705,34 @@ export class Ride implements Place {
     const lamp = this.isFingerMeant ? direction : middle;
     return looksStraightAt({ eye: origin, lamp, middle, isNarrow: this.isNarrow }, line.toWorld(at), radius) && this.plainSight.sees(this.camera.position, at, radius);
   }
+  private inPicture(at: THREE.Vector3): { x: number; y: number } {
+    const { x, y } = line.toWorld(at, new THREE.Vector3()).project(this.services.gfx.camera);
+    return { x: clamp(x, -1, 1), y: clamp(y, -1, 1) };
+  }
+  /** The tag that a finger stays on, in the last picture. The view may bring it in from the edge, away from under the finger, and it is still the one that is meant. */
+  private wordsHeldOn(): Frame | null {
+    const { finger } = this.services.input;
+    if (this.touch.does !== "stays") this.heldOn = null;
+    else if (!this.heldOn || Math.hypot(finger.x - this.heldOn.finger.x, finger.y - this.heldOn.finger.y) > SLIDES_OFF) {
+      const tagged = this.tunnel.halls.flatMap(({ records }) => records).filter(({ data }) => tagOf(data));
+      const away = ({ position }: ThingRecord) => position.distanceTo(this.camera.position);
+      const isUnderFinger = (record: ThingRecord) => {
+        const frame = this.frameOfTag(record);
+        return frame !== null && smallestAt([frame], finger) !== null;
+      };
+      const isSeen = ({ position }: ThingRecord) => this.plainSight.sees(this.camera.position, position, TAG.width / 2);
+      // The lamp may still be on the thing beside it.
+      const meant = [...tagged.filter(isUnderFinger).sort((one, other) => away(one) - away(other)), ...tagged.filter(({ position }) => position === this.aimedAt.thing)];
+      const record = meant.find(isSeen);
+      this.heldOn = record ? { record, finger: { x: finger.x, y: finger.y } } : null;
+    }
+    return this.heldOn && this.frameOfTag(this.heldOn.record);
+  }
+  private frameOfTag(record: ThingRecord): Frame | null {
+    if (record.position.distanceTo(this.camera.position) > REACH) return null;
+    const corners = [-1, 1].flatMap((right) => [-1, 1].map((up) => line.toWorld(new THREE.Vector3((right * TAG.width) / 2, (up * TAG.height) / 2, 0).applyMatrix4(record.tag))));
+    return frameAround(record, corners, this.services.gfx.camera);
+  }
   /** Where what a line is about is, from here. */
   private find(about: RideLines["about"], hall: number, isAsked: boolean): Sighting {
     if (about === undefined || about === "lamp") {
@@ -704,7 +741,7 @@ export class Ride implements Place {
     }
     if (typeof about === "string" && about !== "scene") {
       if (!isAsked || this.hallIndex < hall) return { is: "ahead" };
-      const lit = [...this.targets()].find(({ position, data }) => data.kind === about && position === this.aimedAt.thing && (about !== "approval" || mayTakeAll(data)));
+      const lit = [...this.targets()].find(({ position, data }) => data.kind === about && !data.thing && position === this.aimedAt.thing && (about !== "approval" || mayTakeAll(data)));
       return lit && this.looksAt(lit.position, RECORD_RADIUS) ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
     }
     // It stays where it is, so whoever comes back to its stop finds it again.
@@ -713,6 +750,26 @@ export class Ride implements Place {
     const stop = about === "scene" ? this.stops.find(({ id }) => id === `scene ${hall}`) : stopFor(this.stops, at!.z);
     return at && stop && !this.fast && stop.z - this.z > -TOLD_FROM && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
   }
+  /** What a thrown toy can hit. */
+  private readonly surroundings: Surroundings = {
+    solidsNear: (z) => {
+      const { tunnel } = this;
+      const hall = tunnel.hallAt(z)!.index;
+      const onKnock = (record: ThingRecord) => this.services.gfx.reducedMotion || this.shelves.hop(record);
+      return tunnel.halls.slice(Math.max(0, hall - 1), hall + 2).flatMap((one) => tunnel.solidsIn(one, onKnock));
+    },
+    ducks: () => this.people.drawn.flatMap(({ root, size }, id) => {
+      const at = new THREE.Vector3().setFromMatrixPosition(root);
+      return Math.abs(at.z - this.z) < THROWN_AT_MOST ? [{ id, at: at.setY(at.y + DUCK_BODY.up * size), radius: DUCK_BODY.radius * size }] : [];
+    }),
+    onDuck: (id) => this.ducks.touch(id),
+    sceneBetween: (from, to) => {
+      const way = to.clone().sub(from);
+      const ray = new THREE.Raycaster(from, way.clone().normalize(), 0, way.length());
+      const [hit] = this.sights.flatMap((sight) => sight.hitBy(ray) ?? []).sort((one, other) => one.distance - other.distance);
+      return hit ? { at: hit.point, normal: hit.face!.normal.clone().transformDirection(hit.object.matrixWorld) } : null;
+    },
+  };
   /** What the eye is on instead of what the pointer is on. */
   private get seen(): Look | null {
     // An ending turns the head by itself, and whatever the pointer comes past then isn't looked at.
@@ -1037,7 +1094,7 @@ export class Ride implements Place {
     this.closer.update(dt, {
       pointer: input.finger, aspect: camera.aspect, under: this.hands.frameUnderPointer, find: () => null, isCut: gfx.reducedMotion,
       isFree: this.isStanding && !leaningTo && !this.hands.held && !this.isPaused && !input.byTouch && !input.held.has("press"),
-      isHeld: this.touch.does === "stays" && !leaningTo,
+      isHeld: this.touch.does === "stays" && !leaningTo, words: this.wordsHeldOn(),
     });
     this.closer.apply(camera);
     camera.updateProjectionMatrix();
@@ -1109,7 +1166,7 @@ export class Ride implements Place {
     else if (Math.abs(this.z - this.saidAt) > LEFT_UP_FOR) talk.goOn();
     this.aim(dt);
     this.cart.update(dt, this.z, this.speed, this.aimPoint);
-    this.shelves.update(this.hallIndex);
+    this.shelves.update(this.hallIndex, dt);
     this.teachTheLamp();
     this.aboard.duck.update();
     // At a job he stands right behind what there is to do.

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { afterEach, expect, test } from "vitest";
 import { tipping, wheelFor } from "../src/play/damage.ts";
 import { spotsFor } from "../src/play/loose.ts";
-import { gravityAt, Physics } from "../src/play/physics.ts";
+import { gravityAt, Physics, type Surroundings } from "../src/play/physics.ts";
 import { line } from "../src/world/line.ts";
 import { handlesAt } from "../src/world/wagon.ts";
 
@@ -85,4 +85,25 @@ test("on an upright phone the whistle is in the picture at a stop, wherever the 
     return Math.abs(new THREE.Vector3(...handlesAt(true).whistle).project(eye).x);
   });
   expect(furthest.filter((x) => x > 0.95)).toEqual([]);
+});
+
+const throwAt = (surroundings: Partial<Surroundings>) => {
+  const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => [], ducks: () => [], onDuck: () => {}, sceneBetween: () => null, ...surroundings });
+  const object = toy(1, 1, -6);
+  object.userData["box"] = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(0.2, 0.2, 0.2));
+  physics.add(object, "ball", 0.2, new THREE.Vector3(6, 2, 0));
+  let furthest = 0;
+  for (let i = 0; i < 90; i++) {
+    physics.update(1 / 60, 0);
+    furthest = Math.max(furthest, object.position.x);
+  }
+  return Math.round(furthest * 10) / 10;
+};
+test("a thrown toy bounces off a shelf, off a duck, which hears of it once, and off whatever else a scene is made of", () => {
+  let [knocks, squeaks] = [0, 0];
+  const at = new THREE.Vector3(2, 1.2, -6);
+  const shelf = throwAt({ solidsNear: () => [{ half: new THREE.Vector3(0.1, 1, 1), at, turn: new THREE.Quaternion(), onKnock: () => void knocks++ }] });
+  const duck = throwAt({ ducks: () => [{ id: 7, at, radius: 0.5 }], onDuck: (id) => void (squeaks += Number(id === 7)) });
+  const scene = throwAt({ sceneBetween: (from, to) => (from.x < 2 && to.x >= 2 ? { at: to.clone().setX(2), normal: new THREE.Vector3(-1, 0, 0) } : null) });
+  expect({ nothing: throwAt({}), shelf, duck, scene, knocks, squeaks }).toEqual({ nothing: 3, shelf: 1.9, duck: 1.5, scene: 1.9, knocks: 1, squeaks: 1 });
 });

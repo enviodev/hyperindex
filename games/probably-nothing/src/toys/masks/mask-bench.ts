@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
-import { roundedBox } from "../../world/toys.ts";
+import { roundedBox } from "../../world/toy-shapes.ts";
 import { cord, plain, put, Workbench } from "../../world/workshop.ts";
 import type { ToyModel } from "../toy-model.ts";
 

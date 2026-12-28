@@ -6,11 +6,14 @@ import type { LevelData } from "../shared/types.ts";
 import { hideGems } from "../src/ride/gems.ts";
 import { OddOne } from "../src/ride/odd-one.ts";
 import { HIDDEN_GEMS, ODD_TAGS } from "../src/story/hidden-gems.ts";
+import { OWN_KIND, SHELF_STOCK } from "../src/story/shelf-stock.ts";
 import { ODD_LINES } from "../src/story/odd-lines.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import type { Tunnel } from "../src/world/tunnel.ts";
 import type { Wagon } from "../src/world/wagon.ts";
 
+/** Pictures hang on the wall. */
+const isPicture = (kind: string) => kind === "nft" || kind === "mint";
 /** As many of a hall's things as stand on its shelves wherever there is the least room for them. */
 const ALWAYS_SHOWN = 3;
 function levelOf(ride: RideId): LevelData {
@@ -27,6 +30,20 @@ test("every written tag of a ride is on show, the riddle's is past the first two
     const tagged = level.blocks.flatMap(({ targets }) => targets.filter(({ tag }) => tag !== null)).length;
     const written = [...HIDDEN_GEMS[ride], ODD_TAGS[ride]].map(({ title }) => title);
     return shown.toSorted().join() !== written.toSorted().join() || tagged !== written.length || !level.blocks[ODD_TAGS[ride].hall]!.targets.includes(odd) || ODD_TAGS[ride].hall < 2;
+  });
+  expect(wrong).toEqual([]);
+});
+
+test("what has no tag belongs to the ride: hardly any two rides share a shelf, nothing stands in a hall twice, and nobody mistakes it for a thing with a joke on it", () => {
+  const wrong = RIDES.flatMap((ride) => {
+    const level = levelOf(ride);
+    const gems = new Set<string>([...HIDDEN_GEMS[ride], ODD_TAGS[ride]].map(({ on }) => on));
+    hideGems(level, ride);
+    const plain = level.blocks.map(({ targets }) => targets.filter(({ tag, kind }) => tag === null && !isPicture(kind) && kind !== OWN_KIND[ride]).map(({ thing }) => thing ?? "nothing of this ride"));
+    const twice = plain.flatMap((things) => things.filter((thing, i) => things.indexOf(thing) !== i));
+    const sharedWith = RIDES.filter((other) => other !== ride && SHELF_STOCK[other].filter((thing) => SHELF_STOCK[ride].includes(thing)).length > 3);
+    const faults = { twice: [...new Set(twice)], alsoJokes: SHELF_STOCK[ride].filter((thing) => gems.has(thing)), sharedWith };
+    return Object.values(faults).some((fault) => fault.length > 0) ? [{ ride, ...faults }] : [];
   });
   expect(wrong).toEqual([]);
 });

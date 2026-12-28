@@ -22,6 +22,33 @@ interface Known extends Loose {
   offset: THREE.Vector3;
 }
 
+/** Something that stands where it is, and that toys bounce off. */
+export interface Solid {
+  half: THREE.Vector3;
+  at: THREE.Vector3;
+  turn: THREE.Quaternion;
+  /** A toy has flown against it. */
+  onKnock?: () => void;
+}
+/** What there is besides the floor, the walls and the wagon. */
+export interface Surroundings {
+  solidsNear(z: number): readonly Solid[];
+  /** Those who are near enough to be hit. */
+  ducks(): readonly { id: number; at: THREE.Vector3; radius: number }[];
+  onDuck(id: number): void;
+  /** The first thing of a scene on the way from one place to another. */
+  sceneBetween(from: THREE.Vector3, to: THREE.Vector3): { at: THREE.Vector3; normal: THREE.Vector3 } | null;
+}
+/** Metres that the wagon goes before it looks round again for what stands about. */
+const SOLIDS_FOR = 6;
+const NOTHING_AROUND: Surroundings = { solidsNear: () => [], ducks: () => [], onDuck: () => {}, sceneBetween: () => null };
+/** Metres a second from which on it is a knock, and no longer only leaning on something. */
+const KNOCKS_FROM = 0.8;
+/** Metres a second from which on a toy could get through the side of a thing between two steps. */
+const FLIES_FROM = 0.6;
+/** The share of its speed that a toy keeps when it comes off something in a scene: away from it, and along it. */
+const BOUNCE = { away: 0.35, along: 0.8 };
+
 /** Which way is down at a place on the line. */
 export function gravityAt(z: number, into = new THREE.Vector3()): THREE.Vector3 {
   return into.set(0, -GRAVITY, 0).applyQuaternion(line.at(z).turn.invert());
@@ -34,14 +61,19 @@ export class Physics {
   private readonly walls: CANNON.Body[];
   private readonly loose: Known[] = [];
   private readonly room: { floorY: number; halfWidth: number; limit: 24 | 12 };
+  private readonly around: Surroundings;
+  private solids: CANNON.Body[] = [];
+  private readonly ducks: { body: CANNON.Body; id: number }[] = [];
+  private readonly knocked = new Map<CANNON.Body, () => void>();
+  private solidsFrom: number | null = null;
   /** Seconds that the bodies still have to live. Below zero they are ahead of the picture, by less than a step. */
   private owed = 0;
   private wagonZ: number | null = null;
   /** Told when something lands, with how hard, for the sound of it. */
   onImpact: ((loose: Loose, speed: number) => void) | null = null;
 
-  constructor(room: { floorY: number; halfWidth: number; limit: 24 | 12 }) {
-    this.room = room;
+  constructor(room: { floorY: number; halfWidth: number; limit: 24 | 12 }, around: Surroundings = NOTHING_AROUND) {
+    [this.room, this.around] = [room, around];
     this.world.defaultContactMaterial.friction = 0.45;
     this.world.defaultContactMaterial.restitution = 0.32;
     const floor = new CANNON.Body({ mass: 0, shape: new CANNON.Plane() });
@@ -64,15 +96,77 @@ export class Physics {
     body.previousPosition.copy(body.position);
     body.previousQuaternion.copy(body.quaternion);
     if (kick) {
+      this.standAround(at.z);
       body.velocity.set(kick.x, kick.y, kick.z);
       // Whatever is thrown tumbles the way it goes.
       const spin = 0.6 / Math.max(half.y, 0.08);
       body.angularVelocity.set(kick.z * spin, 0, -kick.x * spin);
     }
-    body.addEventListener("collide", ({ contact }: { contact: CANNON.ContactEquation }) => this.onImpact?.(loose, Math.abs(contact.getImpactVelocityAlongNormal())));
+    body.addEventListener("collide", ({ contact, body: other }: { contact: CANNON.ContactEquation; body: CANNON.Body }) => {
+      const speed = Math.abs(contact.getImpactVelocityAlongNormal());
+      this.onImpact?.(loose, speed);
+      if (speed > KNOCKS_FROM) this.knocked.get(other)?.();
+    });
     this.world.addBody(body);
     this.loose.push(loose);
     return loose;
+  }
+
+  private standAround(z: number): void {
+    for (const body of this.solids) {
+      this.world.removeBody(body);
+      this.knocked.delete(body);
+    }
+    this.solidsFrom = z;
+    this.solids = this.around.solidsNear(z).map(({ half, at, turn, onKnock }) => {
+      const body = new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(...half.toArray())), position: new CANNON.Vec3(...at.toArray()), quaternion: new CANNON.Quaternion(...turn.toArray()) });
+      if (onKnock) this.knocked.set(body, onKnock);
+      this.world.addBody(body);
+      return body;
+    });
+  }
+  /** They walk and jump, so each has to be where it is drawn. */
+  private placeDucks(): void {
+    const near = this.loose.some(({ body }) => body.sleepState !== CANNON.Body.SLEEPING) ? this.around.ducks() : [];
+    for (const { body } of this.ducks.splice(near.length)) {
+      this.world.removeBody(body);
+      this.knocked.delete(body);
+    }
+    for (const [index, { id, at, radius }] of near.entries()) {
+      let duck = this.ducks[index];
+      if (!duck) {
+        const made = { body: new CANNON.Body({ type: CANNON.Body.KINEMATIC, shape: new CANNON.Sphere(radius) }), id };
+        duck = made;
+        this.ducks.push(made);
+        this.knocked.set(made.body, () => this.around.onDuck(made.id));
+        this.world.addBody(made.body);
+      }
+      duck.id = id;
+      const [shape] = duck.body.shapes as [CANNON.Sphere];
+      if (shape.radius !== radius) {
+        shape.radius = radius;
+        shape.updateBoundingSphereRadius();
+        duck.body.updateBoundingRadius();
+      }
+      duck.body.position.set(at.x, at.y, at.z);
+      duck.body.aabbNeedsUpdate = true;
+    }
+  }
+  /** What a scene is made of has no body, for it can be anything: so a toy that flies feels ahead for it. */
+  private bounceOffScene(body: CANNON.Body): void {
+    if (body.velocity.length() < FLIES_FROM) return;
+    const from = new THREE.Vector3(...body.previousPosition.toArray());
+    const to = new THREE.Vector3(...body.position.toArray());
+    const way = to.clone().sub(from);
+    const hit = this.around.sceneBetween(from, to.clone().add(way.clone().setLength(Math.min(body.boundingRadius, 0.12))));
+    if (!hit || way.dot(hit.normal) >= 0) return;
+    const velocity = new THREE.Vector3(...body.velocity.toArray());
+    const into = velocity.dot(hit.normal);
+    velocity.addScaledVector(hit.normal, -into).multiplyScalar(BOUNCE.along).addScaledVector(hit.normal, -into * BOUNCE.away);
+    body.velocity.set(...velocity.toArray());
+    body.position.copy(body.previousPosition);
+    const known = this.loose.find((loose) => loose.body === body);
+    if (known) this.onImpact?.(known, -into);
   }
 
   /** How big an object is, and where its middle is, before it is turned. Things without a shape of their own say so in `userData.box`. */
@@ -110,6 +204,8 @@ export class Physics {
     // It pushes with the speed it has, unless it has just been put somewhere else.
     const speed = dt > 0 && Math.abs(middle - before) < 1 ? (middle - before) / dt : 0;
     this.wagon.velocity.set(0, 0, speed);
+    if (this.solidsFrom === null || Math.abs(middle - this.solidsFrom) > SOLIDS_FOR) this.standAround(middle);
+    this.placeDucks();
     this.owed = Math.min(this.owed + dt, STEP * MOST_STEPS);
     const force = new THREE.Vector3();
     while (this.owed > 0) {
@@ -124,6 +220,7 @@ export class Physics {
         body.force.set(body.force.x + force.x, body.force.y + force.y, body.force.z + force.z);
       }
       this.world.step(STEP);
+      for (const { body } of this.loose) this.bounceOffScene(body);
     }
     // Now is somewhere between the last two steps. Drawn where the last one ended, toys stand still on some frames of a quick screen.
     const part = 1 + this.owed / STEP;

@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { wrap } from "./screen.ts";
 import { litByHalls } from "./hall-light.ts";
-import { roundedBox } from "./toys.ts";
+import { roundedBox } from "./toy-shapes.ts";
 
 const WIDTH = 640;
 const HEIGHT = 460;

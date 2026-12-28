@@ -29,6 +29,8 @@ export interface Target {
   tokenId?: string;
   /** Written by hand for the ride: what its tag says, or null for no tag. Whatever has neither shows its label in plain words. */
   tag?: { title: string; under: string } | null;
+  /** The very thing that the tag is about, in place of what stands for the kind. Its names are in src/world/joke-things.ts. */
+  thing?: string;
 }
 
 export interface LevelBlock {
