@@ -34,6 +34,7 @@ use crate::chain_buffer::schedule::BlockHandlerInput;
 use crate::chain_buffer::tables::svm::SvmBlockField;
 use crate::chain_buffer::{ChainBuffer, ChainBufferConfig, Ecosystem, RegistrationsInput};
 use crate::clock::{Clock, SystemClock};
+use crate::ecosystems::svm::base58;
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::fetching::chain::Chain;
 use crate::fetching::chain_parts::{ChainFetchParams, make_chain_parts};
@@ -158,7 +159,10 @@ impl Blockchain {
     fn grow_to(&mut self, height: i64) {
         while self.height() < height {
             let block = self.hashes.len();
-            self.hashes.push(format!("{block}f{}", self.forks));
+            let mut hash = [0; 32];
+            hash[..8].copy_from_slice(&(block as u64).to_le_bytes());
+            hash[8..16].copy_from_slice(&u64::from(self.forks).to_le_bytes());
+            self.hashes.push(base58::encode_32(&hash));
         }
     }
 

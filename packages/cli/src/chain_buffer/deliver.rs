@@ -18,6 +18,7 @@ use crate::ecosystems::evm::format::{
     AccessList as AccessListItem, Authorization as AuthorizationItem,
 };
 use crate::ecosystems::evm::registration::{ParamCell, ParamSchema};
+use crate::ecosystems::svm::base58::{self, Pubkey};
 use crate::js_number::{count_to_js, u64_to_js};
 use crate::js_value::JsTape;
 use crate::storage::columnar::{Arena, ColumnSpec, js as columnar_js};
@@ -304,10 +305,17 @@ impl ArenaWriter {
             .end_list_row(column, self.row, self.elements[column]);
     }
 
-    fn text_list(&mut self, column: usize, values: &[String]) {
-        for value in values {
+    fn pubkey(&mut self, column: usize, pubkey: &Pubkey) {
+        let mut buffer = [0; base58::MAX_TEXT_LEN_32];
+        self.bytes(column, base58::write_32(pubkey, &mut buffer).as_bytes());
+    }
+
+    fn pubkey_list(&mut self, column: usize, pubkeys: &[Pubkey]) {
+        let mut buffer = [0; base58::MAX_TEXT_LEN_32];
+        for pubkey in pubkeys {
+            let text = base58::write_32(pubkey, &mut buffer);
             self.arena
-                .set_element_bytes(column, self.elements[column], value.as_bytes());
+                .set_element_bytes(column, self.elements[column], text.as_bytes());
             self.elements[column] += 1;
         }
         self.arena
@@ -464,8 +472,8 @@ pub(crate) fn lay_out(built: Built, dispatch: &Dispatch) -> Result<BuiltItems> {
                 svm.num(0, *slot as f64);
                 svm.num(1, *transaction_index as f64);
                 svm.num_list(2, path);
-                svm.bytes(3, program_id.as_bytes());
-                svm.text_list(4, accounts);
+                svm.pubkey(3, program_id);
+                svm.pubkey_list(4, accounts);
                 svm.bytes(5, data);
                 svm.bool(6, *is_inner);
                 svm.optional_tape(7, &mut tapes, args.as_ref());

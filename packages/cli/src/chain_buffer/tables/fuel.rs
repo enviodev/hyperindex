@@ -43,6 +43,7 @@ pub(crate) fn receipts_schema() -> Schema {
         ],
         has_tiebreak: false,
         has_fetched: false,
+        rows_are_whole: false,
     }
 }
 
@@ -156,6 +157,7 @@ pub(crate) fn blocks_schema() -> Schema {
         columns: vec![ColumnKind::U64, ColumnKind::Var, ColumnKind::U64],
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 

@@ -31,7 +31,7 @@ use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
 use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
-use merge::HashMismatch;
+use merge::{HashMismatch, LostLog};
 use page::{ObservedBlock, Page, PageData};
 use schedule::{BlockHandlerInput, Schedule};
 use selection::evm as evm_selection;
@@ -119,7 +119,7 @@ impl Ecosystem {
 
     pub(crate) fn parse_hash(self, text: &str) -> Result<Vec<u8>> {
         match self {
-            Ecosystem::Svm => Ok(svm::hash_bytes(text)),
+            Ecosystem::Svm => svm::hash_bytes(text),
             Ecosystem::Fuel => fuel::hash_bytes(text),
             Ecosystem::Evm => evm::hash_bytes(text),
         }
@@ -344,6 +344,8 @@ pub(crate) struct Tables {
     pub(crate) transactions: Table,
     pub(crate) blocks: Table,
     pub(crate) decoded: DecodedEvents,
+    /// Whether a page has reported a lost log, which the chain does once.
+    pub(crate) has_lost_log: bool,
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
@@ -469,6 +471,7 @@ pub(crate) struct MergedPage {
     /// merge only reports, nothing was merged.
     pub mismatch: Option<HashMismatch>,
     pub rows_kept: u32,
+    pub first_lost_log: Option<LostLog>,
     /// Blocks holding an event a `contractRegister` runs on, ascending.
     pub registering_block_numbers: Vec<i64>,
 }
@@ -751,6 +754,7 @@ impl ChainBuffer {
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
+                has_lost_log: false,
             })),
         })
     }
@@ -775,6 +779,7 @@ impl ChainBuffer {
         MergedPage {
             mismatch: merged.mismatch,
             rows_kept: count_to_js(merged.rows_kept),
+            first_lost_log: merged.first_lost_log,
             registering_block_numbers: merged
                 .registering_blocks
                 .into_iter()
@@ -992,13 +997,19 @@ mod tests {
     const SCANNED: [(i64, &str); 4] =
         [(1, "0x123"), (50, "0x456"), (300, "0x789"), (500, "0x5432")];
 
-    // SVM keeps a hash as its text, so a short mock hash reads back as written.
+    /// The base58 hash a short mock one stands for.
+    fn hash(mock: &str) -> String {
+        let mut bytes = [0; 32];
+        bytes[..mock.len()].copy_from_slice(mock.as_bytes());
+        svm::hash_text(&bytes)
+    }
+
     fn page_of(blocks: &[(i64, &str)]) -> Page {
         let blocks: Vec<ObservedBlock> = blocks
             .iter()
-            .map(|(block_number, hash)| ObservedBlock {
+            .map(|(block_number, mock)| ObservedBlock {
                 block_number: *block_number,
-                block_hash: Some(hash.to_string()),
+                block_hash: Some(hash(mock)),
                 block_timestamp: None,
             })
             .collect();
@@ -1056,8 +1067,8 @@ mod tests {
     fn mismatch(block_number: i64, stored_hash: &str, received_hash: &str) -> HashMismatch {
         HashMismatch {
             block_number,
-            stored_hash: Some(stored_hash.to_string()),
-            received_hash: Some(received_hash.to_string()),
+            stored_hash: Some(hash(stored_hash)),
+            received_hash: Some(hash(received_hash)),
         }
     }
 
@@ -1097,11 +1108,7 @@ mod tests {
         .collect();
         assert_eq!(
             (merged, hashed(&buffer, 0, 501), hash_at(&buffer, 300)),
-            (
-                vec![None; 4],
-                vec![1, 50, 300, 500],
-                Some("0x789".to_string())
-            )
+            (vec![None; 4], vec![1, 50, 300, 500], Some(hash("0x789")))
         );
     }
 
@@ -1116,11 +1123,7 @@ mod tests {
         );
         assert_eq!(
             (reported, hash_at(&buffer, 50), hash_at(&buffer, 400)),
-            (
-                None,
-                Some("0x50-different".to_string()),
-                Some("0x400".to_string())
-            )
+            (None, Some(hash("0x50-different")), Some(hash("0x400")))
         );
     }
 
@@ -1138,9 +1141,9 @@ mod tests {
             ),
             (
                 Some(mismatch(10, "0x10-invalid", "0x10")),
-                Some("0x10-invalid".to_string()),
+                Some(hash("0x10-invalid")),
                 Some(mismatch(10, "0x10-invalid", "0x10")),
-                Some("0x10".to_string()),
+                Some(hash("0x10")),
                 None,
             )
         );
@@ -1208,7 +1211,7 @@ mod tests {
             Ecosystem::Svm,
             &[ObservedBlock {
                 block_number: 11,
-                block_hash: Some("0x11".to_string()),
+                block_hash: Some(hash("0x11")),
                 block_timestamp: Some(1_700_000_011),
             }],
         )
@@ -1270,7 +1273,7 @@ mod tests {
                 hash_at(&buffer, 50),
                 hash_at(&buffer, 300)
             ),
-            (vec![300, 500], None, Some("0x789".to_string()))
+            (vec![300, 500], None, Some(hash("0x789")))
         );
     }
 
@@ -1357,6 +1360,69 @@ mod tests {
         )
     }
 
+    /// A page holding one block, and one log in it.
+    fn page_of_log(block_number: u64, hash: u8, data: u8) -> Page {
+        let block = ObservedBlock {
+            block_number: u64_to_js(block_number),
+            block_hash: Some(format!("0x{}", format!("{hash:02x}").repeat(32))),
+            block_timestamp: None,
+        };
+        let mut page = PageData::of_observed_blocks(Ecosystem::Evm, &[block]).unwrap();
+        let mut rows = page.events.builder();
+        evm::push_log_row(
+            &mut rows,
+            &evm::LogRow {
+                block_number,
+                log_index: 0,
+                transaction_index: 0,
+                address: &[1; 20],
+                topics: [None; 4],
+                data: &[data],
+            },
+        );
+        page.add_events(rows.finish());
+        Page::from_data(page)
+    }
+
+    #[test]
+    fn a_reorg_that_is_only_reported_does_not_hide_a_later_lost_log() {
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+                dispatch: Default::default(),
+            },
+            &evm_store(&[]),
+        )
+        .unwrap();
+        let lost: Vec<Option<u64>> = [
+            (5, 0xaa, 1),
+            // Block 5 on another fork.
+            (5, 0xbb, 2),
+            (6, 0xcc, 1),
+            // The same block with another log at the same place, twice.
+            (6, 0xcc, 2),
+            (6, 0xcc, 3),
+        ]
+        .into_iter()
+        .map(|(block_number, hash, data)| {
+            buffer
+                .merge_page(&page_of_log(block_number, hash, data), 0, true)
+                .first_lost_log
+                .map(|lost| lost.block_number)
+        })
+        .collect();
+        assert_eq!(lost, [None, None, None, Some(6), None]);
+    }
+
     /// Events decoded in JS at `blocks`, none carrying its block, for one
     /// registration selecting `block_mask`: each event's block row and those
     /// rows' fields.
@@ -1408,7 +1474,6 @@ mod tests {
                 block_number: u64::try_from(*block_number).unwrap(),
                 is_block: false,
                 log_index,
-                order_path: Vec::new(),
                 registration: 0,
                 tape,
                 transaction_index: None,
