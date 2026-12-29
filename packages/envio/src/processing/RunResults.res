@@ -61,10 +61,10 @@ let keepWritten = (loop: t, run: run) =>
   }
 
 // Notes the time the run took until it was over or left behind.
-let recordSeconds = (loop: t, {event: {stat}, isAtTurn, isPreload, startedAt}: run) =>
+let recordSeconds = (loop: t, {event: {stat}, isAtTurn, kind, startedAt}: run) =>
   stat->Option.forEach(stat => {
     let to = loop->clock->Clock.readTimeRef
-    isAtTurn && !isPreload
+    isAtTurn && kind !== Preload
       ? stat->HostState.recordHandlerDuration(~duration=Clock.secondsBetween(~from=startedAt, ~to))
       : stat->HostState.recordPreload(~from=startedAt, ~to)
   })
@@ -78,7 +78,7 @@ let awaitingRuns = (loop: t) => {
 let endBurst = (loop: t, run: run) => {
   run.isBurstWatched = false
   switch run.status {
-  | Running if run.isPreload || (run.isInOrder && run.awaitsAnswers) =>
+  | Running if run.kind === Preload || run.kind === OnceInOrder =>
     if run.hasReadTooMuch {
       run.status = Aborted
       loop->recordSeconds(run)

@@ -203,14 +203,14 @@ let endStretch = (loop: t, ~end) => {
 
 // The run doesn't count, or not for sure.
 let leaveOrder = (loop: t, run: run) =>
-  if run.isInOrder {
-    run.isInOrder = false
+  if run->isInOrder {
+    // One that awaited what it asked for found it as the events before left it.
+    let isRight = run.kind === OnceInOrder
+    run.kind = Early
     let {position} = run.event
     loop->endStretch(~end=position)
     loop->tellOf(StartsInItsTurn, position)
-
-    // One that awaited what it asked for found it as the events before left it.
-    if !run.awaitsAnswers {
+    if !isRight {
       loop.reads->Array.forEach(cell => loop->pushRead(cell))
       run.outputsUsed
       ->Null.toOption
@@ -218,15 +218,25 @@ let leaveOrder = (loop: t, run: run) =>
     }
   }
 
+// Of a run nothing aborts, once every event before its own is over.
+let tellOfFailure = (loop: t) =>
+  switch loop->eventAt(loop->ranUntil)->Option.flatMap(({run}) => run->Null.toOption) {
+  | Some({status: Failed(_), kind: OnceInOrder} as run) =>
+    loop->leaveOrder(run)
+    loop->push(Fails, 0.)
+    loop.logOf = -1.
+  | _ => ()
+  }
+
 // Before an entry that tells what the run asks for.
 let tellWhoAsks = (loop: t, {event: {position}} as run: run) =>
-  if run.isPreload || (run.isInOrder && run.awaitsAnswers) {
-    if !run.isPreload {
+  if run.kind === Preload || run.kind === OnceInOrder {
+    if run.kind === OnceInOrder {
       // The answer is to be as those before left it.
       loop->tellOfStretch(~end=loop->ranUntil)
     }
     run.lookedUpIn = loop.handOvers
-    loop->tellOf(run.isPreload ? LooksUpFor : LooksUpAtItsTurn, position)
+    loop->tellOf(run.kind === Preload ? LooksUpFor : LooksUpAtItsTurn, position)
     loop.logOf = -1.
   } else {
     loop->leaveOrder(run)

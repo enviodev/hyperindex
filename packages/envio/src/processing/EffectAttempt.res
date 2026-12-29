@@ -1,4 +1,4 @@
-// One attempt at a call of an effect, and what is told of one that failed.
+// What is told of an attempt at a call of an effect that failed.
 
 let makeTimeoutError: string => exn = %raw(`(message) => {
   const error = new Error(message);
@@ -13,57 +13,6 @@ let timeoutError = (~effect: Internal.effect, ~timeoutMs) =>
         timeoutMs,
       )}.`,
   )
-
-// One run of an effect's function, ended by its timeout when it has one.
-// JavaScript can't stop a timed-out run, so its later outcome is ignored.
-let runWithTimeout = (
-  ~effect: Internal.effect,
-  ~timeoutMs: option<int>,
-  ~stats: EffectState.effectStats,
-  ~clock: Clock.t,
-  run: unit => promise<'output>,
-): promise<result<'output, exn>> =>
-  Promise.make((resolve, _) => {
-    let timerRef = stats->EffectState.startCall
-    let timer = ref(None)
-    let isSettled = ref(false)
-    let settle = outcome =>
-      if !isSettled.contents {
-        isSettled := true
-        timer.contents->Option.forEach(clock.clearTimeout)
-        resolve(outcome)
-      }
-    timeoutMs->Option.forEach(timeoutMs =>
-      timer :=
-        Some(
-          clock.setTimeout(
-            ~label="effect timeout",
-            () =>
-              if !isSettled.contents {
-                stats->EffectState.recordTimeout
-                settle(Error(timeoutError(~effect, ~timeoutMs)))
-              },
-            timeoutMs,
-          ),
-        )
-    )
-    let running = try run() catch {
-    | exn => Promise.reject(exn)
-    }
-    running
-    // A timed-out attempt is still running, so it stays active until it settles.
-    ->Promise.finally(() => stats->EffectState.endCall(~startTimerRef=timerRef))
-    ->Promise.thenResolve(output => settle(Ok(output)))
-    ->Utils.Promise.catchResolve(exn => settle(Error(exn->Utils.prettifyExn)))
-    ->ignore
-  })
-
-// The wait after the n-th failed attempt: min(initial * factor^(n-1), max).
-let backoffMs = (backoff: Internal.effectBackoff, ~failures) =>
-  Math.min(
-    backoff.initialMs->Int.toFloat *. Math.pow(backoff.factor, ~exp=(failures - 1)->Int.toFloat),
-    backoff.maxMs->Int.toFloat,
-  )->Float.toInt
 
 let cutText = (text, ~limit) =>
   if text->String.length > limit {

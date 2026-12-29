@@ -7,16 +7,6 @@ open RunState
 open RunLog
 open RunAsks
 
-// Of a run nothing aborts, once every event before its own is over.
-let tellOfFailure = (loop: t) =>
-  switch loop->eventAt(loop->ranUntil)->Option.flatMap(({run}) => run->Null.toOption) {
-  | Some({status: Failed(_), isInOrder: true, awaitsAnswers: true} as run) =>
-    loop->leaveOrder(run)
-    loop->push(Fails, 0.)
-    loop.logOf = -1.
-  | _ => ()
-  }
-
 let waitsForRowsAlone = (asked: array<asked>) => {
   let waiting = asked->Array.filter(({answered}) => answered === None)
   waiting->Utils.Array.notEmpty && waiting->Array.every(({askedFor}) => !(askedFor->isForOutput))
@@ -48,7 +38,7 @@ let nextAfterPreloads = (loop: t) => {
     // A handler that tells preload runs apart may count on one being over.
     | Some({status: Running, toldIsPreload: true}) => None
     // It would be dropped as another takes its place.
-    | Some({status: Running, isPreload: true}) if !(hostState->HostState.abortsRuns) => None
+    | Some({status: Running, kind: Preload}) if !(hostState->HostState.abortsRuns) => None
     // The one that counts would wait for the same rows, though maybe not for the same effects.
     | Some({status: Running, asked, event: {isStuck: false}}) if asked->waitsForRowsAlone => None
     // Nor before the effects it called are.

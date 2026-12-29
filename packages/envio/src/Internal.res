@@ -660,7 +660,7 @@ let chainScopeOf = chainId =>
   }
 
 // A copy of the entity carrying the chain-id column a per-chain entity's row
-// needs. Never mutates the handler's object, which stays in the in-memory table.
+// needs. Never mutates the handler's object, which other runs may read.
 let stampChainId = (entity: entity, ~fieldName, ~chainId: ChainId.t): entity =>
   Utils.Dict.merge(
     entity->(Utils.magic: entity => dict<unknown>),

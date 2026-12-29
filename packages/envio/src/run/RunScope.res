@@ -13,7 +13,7 @@ type contractRegisterRun = {
   registrations: array<AddressStore.registration>,
 }
 
-type effectRun = EffectState.effectRun
+type effectRun = HandlerRun.effectRun
 
 // A saved delivery's function, run by the delivery loop after its block
 // committed. No handler is waiting on it.

@@ -56,15 +56,15 @@ let answerAwaitingRuns = (loop: t, call, ~isTold=_ => true, found) =>
 let abortPreloads = (loop: t, call) =>
   loop
   ->awaitingRuns
-  ->Array.forEach(({isPreload, asked} as run) =>
+  ->Array.forEach(({kind, asked} as run) =>
     if (
-      isPreload &&
-      asked->Array.some(({askedFor}) =>
-        switch askedFor {
-        | OutputOf(other) => other === call
-        | Cell(_) => false
-        }
-      )
+      kind === Preload &&
+        asked->Array.some(({askedFor}) =>
+          switch askedFor {
+          | OutputOf(other) => other === call
+          | Cell(_) => false
+          }
+        )
     ) {
       loop->abortPreload(run)
     }
@@ -258,7 +258,7 @@ let failForFront = (loop: t, call) =>
     failedCalls->Map.set(call, exn)
     loop->answerAwaitingRuns(
       call,
-      ~isTold=run => !run.isPreload && run.event === event,
+      ~isTold=run => run.kind !== Preload && run.event === event,
       Outcome(Error(exn)),
     )
   | _ => ()

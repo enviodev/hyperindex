@@ -27,17 +27,6 @@ type effectOutputs = {
   stats: effectStats,
 }
 
-// An effect call is shared by the runs that asked for it, so it is told by the
-// run that triggered it.
-type effectRun = {
-  // Of that run.
-  makeLogger: unit => Logger.t,
-  effectName: string,
-  // An effect this one called aborted during its attempt, so the attempt's
-  // output is discarded even if the function caught the abort and returned.
-  mutable sawAbort: bool,
-}
-
 // Opaque store of all per-(effect, scope) runtime state.
 type t
 

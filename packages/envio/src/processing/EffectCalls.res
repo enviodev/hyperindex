@@ -68,10 +68,10 @@ let callOf = (loop: t, effect: Internal.effect, input, ~scope, ~calledFor) => {
   })
 }
 
-let outcomeFor = (call, {event: {failedCalls}, isPreload}: run) =>
+let outcomeFor = (call, {event: {failedCalls}, kind}: run) =>
   if call.hasOutput {
     Some(Ok(call.output))
-  } else if isPreload {
+  } else if kind === Preload {
     None
   } else {
     failedCalls
@@ -191,7 +191,7 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
 and awaitOutput = (loop: t, run: run, call, ~ask) =>
   switch call->outcomeFor(run) {
   | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
-  | None if run.isPreload && call->hasFailedEarly =>
+  | None if run.kind === Preload && call->hasFailedEarly =>
     loop->abortPreload(run)
     loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
   | Some(outcome) if !(run->isHeldUp(~byOutputs=true)) => loop->giveOutcome(run, call, outcome)
@@ -200,7 +200,7 @@ and awaitOutput = (loop: t, run: run, call, ~ask) =>
       loop->tellWhoAsks(run)
       loop->pushCall(AsksForOutput, call)
     }
-    if run.awaitsAnswers {
+    if run->awaitsAnswers {
       loop->wake(~turn)
       Promise.make((resolve, reject) =>
         loop->waitFor(

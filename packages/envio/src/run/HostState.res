@@ -396,9 +396,7 @@ let loggerForScope = (state: t, scope: Internal.chainScope) =>
   }
 
 // --- Read accessors. Modules read state through these and change it only
-// through the operations below. Accessors
-// returning a mutable dict/array let callers mutate the container in place (eg
-// insert an entity table). ---
+// through the operations below. ---
 
 let config = (state: t) => state.config
 let logger = (state: t) => state.logger

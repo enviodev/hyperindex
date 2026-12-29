@@ -194,7 +194,7 @@ let waitsForRollback = (loop: t, position) =>
           event.position < position &&
           (chainId === None || chainId === Some(of_)) &&
           switch run->Null.toOption {
-          | Some({status: Over | Stored, isPreload: false}) => false
+          | Some({status: Over | Stored, kind}) if kind !== Preload => false
           | _ => true
           }
         | {subject: Item(_)} => false

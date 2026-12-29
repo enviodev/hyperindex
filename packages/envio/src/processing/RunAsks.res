@@ -51,9 +51,9 @@ let write = (run: run, cell, row) =>
 
 let read = (loop: t, run: run, cell, ~matching: option<array<cell>>=?) => {
   run.readsCount = run.readsCount + 1 + matching->Option.mapOr(0, Array.length)
-  if run.isInOrder {
+  if run->isInOrder {
     loop.reads->Array.push(cell)->ignore
-  } else if !run.isPreload {
+  } else if run.kind !== Preload {
     loop->goOnTellingOf(run)
     loop->pushRead(cell, ~matching?)
   }
@@ -71,12 +71,12 @@ let rec noteUse = (call: call, position) =>
 
 let readOutput = (loop: t, run: run, call) => {
   call->noteUse(run.event.position)
-  if run.isInOrder {
+  if run->isInOrder {
     switch run.outputsUsed->Null.toOption {
     | Some(calls) => calls->Array.push(call)->ignore
     | None => run.outputsUsed = [call]->Null.make
     }
-  } else if !run.isPreload {
+  } else if run.kind !== Preload {
     loop->goOnTellingOf(run)
     loop->pushCall(ReadsOutput, call)
   }

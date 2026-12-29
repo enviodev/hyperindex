@@ -78,6 +78,17 @@ and filteredField = {
   byValue: Map.t<unknown, array<cell>>,
 }
 
+// An effect call is shared by the runs that asked for it, so it is told by the
+// run that triggered it.
+type effectRun = {
+  // Of that run.
+  makeLogger: unit => Logger.t,
+  effectName: string,
+  // An effect this one called aborted during its attempt, so the attempt's
+  // output is discarded even if the function caught the abort and returned.
+  mutable sawAbort: bool,
+}
+
 // A call of an effect, of all calls with that input. An output never changes once it is there.
 type rec call = {
   // As Rust names it.
@@ -110,7 +121,7 @@ type rec call = {
 and attempt = {
   number: int,
   ofCall: call,
-  effectRun: EffectState.effectRun,
+  effectRun: effectRun,
   // What it called.
   uses: array<call>,
   // Nobody waits for it any more.
@@ -134,18 +145,30 @@ type askedFor = Cell(cell) | OutputOf(call)
 
 type found = Row(row) | Matching(array<cell>) | Outcome(result<Internal.effectOutput, exn>)
 
-type rec run = {
+// What a run is for, and which rows it sees.
+type rec runKind =
+  // It runs on the rows at hand, which events after its own may have left. Rust hears of all it
+  // reads, and tells whether it counts.
+  | Early
+  // The next of a stretch in order: it counts if it ends by itself and finds every row, so
+  // Rust hears of no more than that.
+  | InOrder
+  // It sees these rows alone, as every event before its own left them, and is aborted at any
+  // other. Or it gets an answer to whatever else it asks for.
+  | OnOwnRows({rows: Map.t<cell, row>, awaitsAnswers: bool})
+  // For a handler that reads `context.isPreload`: it only finds out what the event needs, and
+  // awaits it. Rust hears of what it looks up.
+  | Preload
+  // The run after that, which counts and is never aborted. It awaits what isn't at hand.
+  | OnceInOrder
+
+and run = {
   event: event,
   hostState: HostState.t,
   mutable status: status,
-  // The next of a stretch in order: it counts if it ends by itself and finds every row, so
-  // Rust hears of no more than that.
-  mutable isInOrder: bool,
+  mutable kind: runKind,
   // Every event before its own was handled as it started.
   isAtTurn: bool,
-  // It only finds out what the event needs, for a handler that reads `context.isPreload`:
-  // another run follows. Rust hears of what it looks up.
-  mutable isPreload: bool,
   // The handler read `context.isPreload`, and what it was.
   mutable toldIsPreload: bool,
   mutable toldItCounts: bool,
@@ -153,12 +176,8 @@ type rec run = {
   mutable hasMissed: bool,
   mutable hasReadTooMuch: bool,
   mutable readsCount: int,
-  // All it sees, where that isn't whatever is at hand: each row as every event before left it.
-  ownRows: Null.t<Map.t<cell, row>>,
   // The rows that match what its event filtered by before, as every event before left them.
   mutable ownFilters: Null.t<Map.t<cell, array<cell>>>,
-  // It gets an answer to all else it asks for.
-  mutable awaitsAnswers: bool,
   // It called for an output that wasn't there. In one that awaits answers, those there come no
   // sooner than that.
   mutable lacksOutput: bool,
@@ -234,6 +253,24 @@ and event = {
   // What calls of effects failed with at its turn. A run of it gets that in place of an output.
   mutable failedCalls: Null.t<Map.t<call, exn>>,
 }
+
+let isInOrder = ({kind}: run) =>
+  switch kind {
+  | InOrder | OnceInOrder => true
+  | Early | OnOwnRows(_) | Preload => false
+  }
+
+let awaitsAnswers = ({kind}: run) =>
+  switch kind {
+  | Preload | OnceInOrder | OnOwnRows({awaitsAnswers: true}) => true
+  | Early | InOrder | OnOwnRows(_) => false
+  }
+
+let ownRows = ({kind}: run) =>
+  switch kind {
+  | OnOwnRows({rows}) => Some(rows)
+  | Early | InOrder | Preload | OnceInOrder => None
+  }
 
 let chainIdOf = (subject: subject) =>
   switch subject {

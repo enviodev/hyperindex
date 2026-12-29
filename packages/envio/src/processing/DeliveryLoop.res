@@ -275,6 +275,57 @@ let giveUp = (state: HostState.t, outcome: Delivery.outcome, ~giveUpAfterMs) => 
   )
 }
 
+// One run of an effect's function, ended by its timeout when it has one.
+// JavaScript can't stop a timed-out run, so its later outcome is ignored.
+let runWithTimeout = (
+  ~effect: Internal.effect,
+  ~timeoutMs: option<int>,
+  ~stats: EffectState.effectStats,
+  ~clock: Clock.t,
+  run: unit => promise<'output>,
+): promise<result<'output, exn>> =>
+  Promise.make((resolve, _) => {
+    let timerRef = stats->EffectState.startCall
+    let timer = ref(None)
+    let isSettled = ref(false)
+    let settle = outcome =>
+      if !isSettled.contents {
+        isSettled := true
+        timer.contents->Option.forEach(clock.clearTimeout)
+        resolve(outcome)
+      }
+    timeoutMs->Option.forEach(timeoutMs =>
+      timer :=
+        Some(
+          clock.setTimeout(
+            ~label="effect timeout",
+            () =>
+              if !isSettled.contents {
+                stats->EffectState.recordTimeout
+                settle(Error(EffectAttempt.timeoutError(~effect, ~timeoutMs)))
+              },
+            timeoutMs,
+          ),
+        )
+    )
+    let running = try run() catch {
+    | exn => Promise.reject(exn)
+    }
+    running
+    // A timed-out attempt is still running, so it stays active until it settles.
+    ->Promise.finally(() => stats->EffectState.endCall(~startTimerRef=timerRef))
+    ->Promise.thenResolve(output => settle(Ok(output)))
+    ->Utils.Promise.catchResolve(exn => settle(Error(exn->Utils.prettifyExn)))
+    ->ignore
+  })
+
+// The wait after the n-th failed attempt: min(initial * factor^(n-1), max).
+let backoffMs = (backoff: Internal.effectBackoff, ~failures) =>
+  Math.min(
+    backoff.initialMs->Int.toFloat *. Math.pow(backoff.factor, ~exp=(failures - 1)->Int.toFloat),
+    backoff.maxMs->Int.toFloat,
+  )->Float.toInt
+
 let rec readIfLow = (state: HostState.t, lane: lane) =>
   if lane.hasMore && !lane.isReading && lane.rows->Set.size < windowSize / 2 {
     state->inBackground(state->read(lane), ~operation="read pending deliveries")
@@ -389,7 +440,7 @@ and attempt = async (state: HostState.t, row: row, ~inMemTable: EffectState.effe
       row.firstAttemptedAt = Some(attemptedAt)
       attemptedAt
     }
-    let outcome = await EffectAttempt.runWithTimeout(
+    let outcome = await runWithTimeout(
       ~effect,
       ~timeoutMs=Some(timeoutMs),
       ~stats=inMemTable.stats,
@@ -438,7 +489,7 @@ and attempt = async (state: HostState.t, row: row, ~inMemTable: EffectState.effe
         | Some(giveUpAfterMs) => state->giveUp(failure, ~giveUpAfterMs)
         | None =>
           loop.outcomes.failed->Array.push(failure)->ignore
-          let waitMs = backoff->EffectAttempt.backoffMs(~failures=row.attemptCount)
+          let waitMs = backoff->backoffMs(~failures=row.attemptCount)
           row.state = BackingOff
           switch inMemTable.stats->EffectState.recordRetriedFailure {
           | Some(failedAttemptsNotLogged) =>

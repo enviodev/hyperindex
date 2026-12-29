@@ -188,11 +188,9 @@ let forgetRows = (loop: t) => {
   }
   loop.events->Array.forEach(({run}) =>
     switch run->Null.toOption {
-    | Some({status: Running, writes, ownRows, asked}) =>
-      [writes, ownRows]->Array.forEach(rows =>
-        rows
-        ->Null.toOption
-        ->Option.forEach(rows => rows->Map.forEachWithKey((_, cell) => keep(cell)))
+    | Some({status: Running, writes, asked} as run) =>
+      [writes->Null.toOption, run->ownRows]->Array.forEach(rows =>
+        rows->Option.forEach(rows => rows->Map.forEachWithKey((_, cell) => keep(cell)))
       )
       asked->Array.forEach(({askedFor}) =>
         switch askedFor {

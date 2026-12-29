@@ -40,7 +40,7 @@ let findInRust = (loop: t, run: run, cell: cell) => {
     None
   } else {
     // Whatever comes of the row here: Rust keeps those it answered for as many entries.
-    if !run.isInOrder && !run.isPreload {
+    if !(run->isInOrder) && run.kind !== Preload {
       loop->goOnTellingOf(run)
     }
     loop->pushCell(Finds, cell)
@@ -55,22 +55,21 @@ let findInRust = (loop: t, run: run, cell: cell) => {
 
 // The row the run has without a wait.
 let find = (loop: t, run: run, cell: cell) =>
-  switch run.ownRows->Null.toOption {
-  | Some(ownRows) =>
-    switch ownRows->Map.get(cell) {
+  switch run.kind {
+  | OnOwnRows({rows}) =>
+    switch rows->Map.get(cell) {
     // Every event before it is stored, and none after it.
     | None =>
       let row = loop->findInRust(run, cell)
-      row->Option.forEach(row => ownRows->Map.set(cell, row))
+      row->Option.forEach(row => rows->Map.set(cell, row))
       row
     | found => found
     }
-  | None if cell.isAtHand => Some(cell.row)
-  | None if run.isPreload || run.awaitsAnswers =>
-    loop.front >= loop.forgottenUntil ? loop->findInRust(run, cell) : None
+  | _ if cell.isAtHand => Some(cell.row)
+  | Preload | OnceInOrder => loop.front >= loop.forgottenUntil ? loop->findInRust(run, cell) : None
   // Without the row its stretch is over.
-  | None if run.isInOrder => loop->findInRust(run, cell)
-  | None =>
+  | InOrder => loop->findInRust(run, cell)
+  | Early =>
     let {table} = cell
     table.readsNotAtHand = table.readsNotAtHand + 1
     if table.foundShare >= foundShareWorthAsking || mod(table.readsNotAtHand, readsPerTrial) === 0 {
@@ -89,7 +88,7 @@ let miss = (loop: t, run: run, cell) => {
 
 // A run in order sees rows that were together.
 let hasReadTooMuch = (run: run) =>
-  run.readsCount > maxReads && run.ownRows === Null.null && !run.isInOrder
+  run.readsCount > maxReads && run->ownRows === None && !(run->isInOrder)
 
 // Handlers may keep a promise outside: a run that awaits what another was given asks for itself.
 let askedAgainByOthers = (run: run, ~askFor: run => promise<'a>, ~own: unit => promise<'a>) =>
@@ -124,7 +123,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
   | found =>
     switch cell.number === None ? cell->idText : "" {
     | exception exn => toPromise(Error(exn))
-    | _ if run.awaitsAnswers =>
+    | _ if run->awaitsAnswers =>
       if found === None {
         loop->noteWait(run)
         run.hasWaitedForRows = true
@@ -165,7 +164,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
 let findWhere = (loop: t, run: run, cell: cell, {isKnown, matching}: filter) =>
   switch run.ownFilters->Null.toOption->Option.flatMap(own => own->Map.get(cell)) {
   | Some(cells) => Some((cells, cells->Array.filter(cell => loop->find(run, cell) === None)))
-  | None if isKnown && run.ownRows === Null.null => Some((matching->Set.toArray, []))
+  | None if isKnown && run->ownRows === None => Some((matching->Set.toArray, []))
   | None => None
   }
 
@@ -183,7 +182,7 @@ let rowsWhere = (run: run, {matches}: filter, cells: array<cell>, ~table, ~writt
   cells->Array.forEach(cell =>
     if !(written->Option.mapOr(false, written => written->Map.has(cell))) {
       take(
-        switch run.ownRows->Null.toOption->Option.flatMap(rows => rows->Map.get(cell)) {
+        switch run->ownRows->Option.flatMap(rows => rows->Map.get(cell)) {
         | Some(row) => row
         | None => cell.row
         },
@@ -219,7 +218,7 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
     } else {
       Promise.resolve(run->rowsWhere(filter, matching, ~table, ~written=run.writes))
     }
-  | found if run.awaitsAnswers =>
+  | found if run->awaitsAnswers =>
     if found === None {
       loop->noteWait(run)
       run.hasWaitedForRows = true

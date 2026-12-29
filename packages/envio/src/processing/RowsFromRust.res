@@ -145,7 +145,7 @@ let earlyRefusalMessage = "Storage couldn't read what the handler asked for."
 let refuse = (loop: t, run, cell, {message, reason}: Runtime.refusal) => {
   let {position} = run.event
   let isForGood = switch loop.batch {
-  | _ if !run.isPreload => true
+  | _ if run.kind !== Preload => true
   | Some({end}) => position < end && position === loop.nextFresh && loop->ranUntil === position
   | None => false
   }
@@ -246,7 +246,7 @@ let takeAnswers = (
   | Some(run) if from < rowNumbers->TypedArray.length || filtersFrom < numbers->TypedArray.length =>
     for at in from to rowNumbers->TypedArray.length - 1 {
       loop->takeRow(message, at, (cell, row) => {
-        run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
+        run->ownRows->Option.forEach(ownRows => ownRows->Map.set(cell, row))
         run.asked
         ->Array.find(({askedFor, answered}) =>
           answered === None &&

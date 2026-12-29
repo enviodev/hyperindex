@@ -62,7 +62,7 @@ and step = (loop: t) => {
   if loop.foundIsPreload {
     loop.foundIsPreload = false
     let isPreload = ({run}: event) =>
-      run->Null.toOption->Option.mapOr(false, ({isPreload}) => isPreload)
+      run->Null.toOption->Option.mapOr(false, ({kind}) => kind === Preload)
     let kept =
       loop.events
       ->Array.filter(isPreload)
@@ -100,20 +100,20 @@ and step = (loop: t) => {
       switch loop->RunOrder.nextAfterPreloads {
       | Some({position, isPreload: true}) =>
         loop.nextPreload = Math.max(loop.nextPreload, position +. 1.)
-        loop->start(position, ~isFresh=true, ~isPreload=true, ~awaitsAnswers=true, ~startedAt=now)
+        loop->start(position, ~kind=Preload, ~startedAt=now)
       | Some({position}) =>
         loop.nextFresh = position +. 1.
         if loop.stretch === Null.null {
           loop->startStretch(~from=position)
         }
-        loop->start(position, ~isFresh=true, ~awaitsAnswers=true, ~startedAt=now)
+        loop->start(position, ~kind=OnceInOrder, ~startedAt=now)
       | None => loop->rest(~now)
       }
     | None =>
       switch loop->RunOrder.nextInOrder {
       | Some(position) =>
         loop.nextFresh = position +. 1.
-        loop->start(position, ~isFresh=true, ~startedAt=now)
+        loop->start(position, ~kind=loop.stretch === Null.null ? Early : InOrder, ~startedAt=now)
       | None => loop->rest(~now)
       }
     }
@@ -122,7 +122,7 @@ and step = (loop: t) => {
 
 and rest = (loop: t, ~now) => {
   loop->tellOfStretch(~end=loop->ranUntil)
-  loop->RunOrder.tellOfFailure
+  loop->tellOfFailure
   loop->handOver
   loop.isIdle = true
   loop.idleSince = now
@@ -162,12 +162,9 @@ and goOnWith = (loop: t, {message, at} as told, ~now) => {
   if at < positions->TypedArray.length {
     told.at = at + 1
     let position = firstPosition +. positions->TypedArray.get(at)->Option.getUnsafe->Int.toFloat
-    let hasOwnRows = onOwnRows === Some(position)
     loop->start(
       position,
-      ~isFresh=false,
-      ~hasOwnRows,
-      ~awaitsAnswers=hasOwnRows && awaitsAnswers,
+      ~kind=onOwnRows === Some(position) ? OnOwnRows({rows: Map.make(), awaitsAnswers}) : Early,
       ~withRows=(message, at),
       ~startedAt=now,
     )
@@ -195,10 +192,8 @@ and goOnWith = (loop: t, {message, at} as told, ~now) => {
 and start = (
   loop: t,
   position,
-  ~isFresh,
-  ~hasOwnRows=false,
-  ~awaitsAnswers=false,
-  ~isPreload=false,
+  ~kind,
+  // Rust named the event, and tells of these.
   ~withRows: option<(Runtime.runHandlers, int)>=?,
   ~startedAt,
 ) => {
@@ -214,18 +209,16 @@ and start = (
     before->drop
   | None => loop.eventsSinceMiss = loop.eventsSinceMiss + 1
   }
-  event.hadPreload = event.hadPreload || isPreload
-  if !isFresh {
+  event.hadPreload = event.hadPreload || kind === Preload
+  if withRows !== None {
     loop->endStretch(~end=loop.nextFresh)
   }
-  let isInOrder = loop.stretch !== Null.null && !isPreload
   let run = {
     event,
     hostState: loop.runtime.hostState,
     status: Running,
-    isInOrder,
-    isAtTurn: isInOrder || position === loop.front,
-    isPreload,
+    kind,
+    isAtTurn: kind === InOrder || kind === OnceInOrder || position === loop.front,
     toldIsPreload: false,
     toldItCounts: false,
     hasWaited: false,
@@ -236,9 +229,7 @@ and start = (
     hasMissed: false,
     hasReadTooMuch: false,
     readsCount: 0,
-    ownRows: hasOwnRows ? Map.make()->Null.make : Null.null,
     ownFilters: Null.null,
-    awaitsAnswers,
     lacksOutput: false,
     asked: noneAsked,
     round: 0,
@@ -255,9 +246,9 @@ and start = (
     startedAt,
   }
   event.run = run->Null.make
-  if isInOrder {
+  if run->isInOrder {
     loop.reads->setLength(0)
-  } else if !isPreload {
+  } else if kind !== Preload {
     loop->tellOf(Starts, position)
   }
   switch withRows {
@@ -267,7 +258,7 @@ and start = (
       loop->takeRow(message, at, (cell, row) => {
         loop->putRowOf(cell, row, ~position, ~leftAt=0.)
         loop->noteLeft(cell)
-        run.ownRows->Null.toOption->Option.forEach(ownRows => ownRows->Map.set(cell, row))
+        run->ownRows->Option.forEach(ownRows => ownRows->Map.set(cell, row))
       })
     }
     loop->takeFilters(
@@ -278,7 +269,7 @@ and start = (
     )
   | None => ()
   }
-  if run.awaitsAnswers {
+  if run->awaitsAnswers {
     loop.awaiting->Array.push(run)->ignore
   }
   loop.current = run->Null.make
@@ -317,13 +308,12 @@ and end = (loop: t, run: run, status) => {
   let status = run.refusedRead->Option.mapOr(status, exn => Failed(exn))
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch => loop->endBurst(run)
-  | Running if run.isPreload =>
+  | Running if run.kind === Preload =>
     run.status = status
     loop->recordSeconds(run)
     run.refusedRead->Option.forEach(exn => loop->failBatch(exn))
   | Running
-    if run.isInOrder &&
-    run.awaitsAnswers &&
+    if run.kind === OnceInOrder &&
     !run.toldItCounts &&
     run.event.repeatedRuns < maxRepeatedRuns &&
     run.event.position === loop.nextFresh -. 1. &&
@@ -338,13 +328,13 @@ and end = (loop: t, run: run, status) => {
     run.event.repeatedRuns = run.event.repeatedRuns + 1
     loop.nextFresh = run.event.position
   | Running =>
-    if !run.isInOrder {
+    if !(run->isInOrder) {
       loop->goOnTellingOf(run)
     }
     run.status = switch status {
     | Over =>
       switch switch loop.stretch->Null.toOption {
-      | Some(stretch) if run.isInOrder => loop->addToStretch(run, stretch)
+      | Some(stretch) if run->isInOrder => loop->addToStretch(run, stretch)
       | _ =>
         loop->keepWritten(run)
         loop->push(IsOver, 0.)
@@ -355,7 +345,7 @@ and end = (loop: t, run: run, status) => {
     | Failed(exn) if exn->PreloadAbort.is => Failed(Utils.Error.make(keptPromiseMessage))
     | status => status
     }
-    if run.status !== Over && !(run.isInOrder && run.awaitsAnswers) {
+    if run.status !== Over && run.kind !== OnceInOrder {
       loop->leaveOrder(run)
       loop->isIrregular
       loop->push(Fails, 0.)
@@ -367,7 +357,7 @@ and end = (loop: t, run: run, status) => {
     loop.current = Null.null
 
     // What the batch waits for.
-    if run.isInOrder && run.event.isLastOfChunk {
+    if run->isInOrder && run.event.isLastOfChunk {
       loop->handOver
     }
     loop->step
@@ -382,19 +372,18 @@ let readIsPreload = (loop: t, run: run) => {
     // No source told. This one goes on as a preload run, and all else runs again.
     loop.runtime.readsIsPreload = true
     loop.foundIsPreload = true
-    run.isPreload = true
-    run.isInOrder = false
-    run.awaitsAnswers = true
+    run.kind = Preload
     run.hasWaited = run.hasMissed
     run.hasMissed = false
     loop->wake(~turn)
   }
-  if run.isPreload {
+  let isPreload = run.kind === Preload
+  if isPreload {
     run.toldIsPreload = true
   } else {
     run.toldItCounts = true
   }
-  run.isPreload
+  isPreload
 }
 
 // The event runs again once what the run asked for is there.

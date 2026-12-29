@@ -16,8 +16,5 @@ class EnvioPreloadAbort extends Error {
 
 let error: exn = %raw(`new EnvioPreloadAbort()`)
 
-let rejected: promise<'a> = Promise.reject(error)
-rejected->Promise.catch(_ => Promise.resolve())->ignore
-
 let is = (exn: exn) =>
   exn->Utils.prettifyExn->(Utils.magic: exn => unknown) === error->(Utils.magic: exn => unknown)

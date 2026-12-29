@@ -16,7 +16,6 @@ type registrations = {
   onRollbackHandlers: array<Internal.onRollbackHandler>,
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
-  // It asks for nothing Rust can't plan runs with.
 }
 
 // The one registration, made once and reused. Handlers register into it at

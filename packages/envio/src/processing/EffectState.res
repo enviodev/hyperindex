@@ -1,8 +1,8 @@
 // What JavaScript keeps of each effect within one chain scope: the outputs a batch is to store,
 // and the counters metrics tell.
 
-// The rate limit of a delivery's effect: Rust keeps those of the ones handlers wait for. A chain-scoped effect gets one of
-// these per chain, so each chain's throughput is independent.
+// The rate limit of an effect that delivers: Rust keeps those of the effects handlers wait for.
+// Each chain has its own, so its throughput is independent of the others'.
 type effectRateLimitState = {
   callsPerDuration: int,
   durationMs: int,
@@ -59,17 +59,6 @@ type effectOutputs = {
   mutable invalidationsCount: int,
   rateLimitState: option<effectRateLimitState>,
   stats: effectStats,
-}
-
-// An effect call is shared by the runs that asked for it, so it is told by the
-// run that triggered it.
-type effectRun = {
-  // Of that run.
-  makeLogger: unit => Logger.t,
-  effectName: string,
-  // An effect this one called aborted during its attempt, so the attempt's
-  // output is discarded even if the function caught the abort and returned.
-  mutable sawAbort: bool,
 }
 
 // Cache-row count loaded from the db on restart for an effect whose in-mem
@@ -252,18 +241,14 @@ let getTable = (self: t, ~effect: Internal.effect, ~scope: Internal.chainScope) 
       self.unregisteredCacheCounts->Utils.Dict.deleteInPlace(tableName)
     | None => ()
     }
-    let rateLimitState = switch effect.rateLimit {
-    | None => None
-    | Some({callsPerDuration, durationMs}) =>
-      Some({
-        callsPerDuration,
-        durationMs,
-        availableCalls: callsPerDuration,
-        windowStartTime: self.clock.now(),
-        nextWindowPromise: None,
-        clock: self.clock,
-      })
-    }
+    let rateLimitState = effect.rateLimit->Option.map(({callsPerDuration, durationMs}) => {
+      callsPerDuration,
+      durationMs,
+      availableCalls: callsPerDuration,
+      windowStartTime: self.clock.now(),
+      nextWindowPromise: None,
+      clock: self.clock,
+    })
     let inMemTable: effectOutputs = {
       itemsToStore: Map.make(),
       invalidationsCount: 0,
