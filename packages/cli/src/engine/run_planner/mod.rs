@@ -92,12 +92,13 @@ pub(crate) enum PlannerInput {
     HandedOver(Box<RunsHandedOver>),
     /// These rows storage was asked for are in memory.
     RowsLanded(Vec<CellId>),
-    RowRefused(CellId, Refusal),
+    /// The row of the cell and key. Since it was asked for the cell may be another one's.
+    RowRefused(CellId, Key, Refusal),
     /// What storage has for a read of `Plan::filters_wanted`.
     FiltersLanded(u32, Vec<(Key, Row)>),
     FiltersRefused(u32, Refusal),
-    /// It is as late as `Plan::wake_at_ms` said.
-    TimeCame,
+    /// It is as late as `Plan::wake_at_ms` said, or runs may go further ahead.
+    PlanOn,
 }
 
 /// Rows of one table to bring from storage.
@@ -114,6 +115,8 @@ pub(crate) struct Plan {
     pub(crate) wanted: Vec<RowsWanted>,
     pub(crate) filters_wanted: Vec<FiltersWanted>,
     pub(crate) runs_ahead: RunsAhead,
+    /// How often JavaScript told what runs did.
+    pub(crate) hand_overs: u32,
     pub(crate) last_stored: u64,
     /// The event at the front waits for rows.
     pub(crate) is_front_late: bool,
@@ -343,7 +346,7 @@ impl RunPlanner {
         for input in inputs {
             match input {
                 PlannerInput::HandedOver(handed) => self.take(*handed, &mut wanted, now_ms)?,
-                PlannerInput::TimeCame => {}
+                PlannerInput::PlanOn => {}
                 PlannerInput::RowsLanded(cells) => {
                     let on_their_way = &mut self.on_their_way;
                     let rows = cells.into_iter().filter_map(|cell| {
@@ -352,8 +355,11 @@ impl RunPlanner {
                     });
                     wanted.extend(rows);
                 }
-                PlannerInput::RowRefused(cell, refusal) => {
-                    if self.on_their_way.remove(&cell).is_some() {
+                PlannerInput::RowRefused(cell, key, refusal) => {
+                    let CellId(number) = cell;
+                    if self.cells[number as usize].key == key
+                        && self.on_their_way.remove(&cell).is_some()
+                    {
                         self.refused.insert(cell, refusal);
                     }
                 }
@@ -451,6 +457,7 @@ impl RunPlanner {
             wanted: self.want(missing),
             filters_wanted: self.start_filter_reads(),
             runs_ahead,
+            hand_overs: self.hand_overs,
             last_stored: front.saturating_sub(1),
             is_front_late,
             batch,

@@ -43,7 +43,7 @@ type Tally {
   ~handlers=`
 import { indexer, createEffect, S } from "envio";
 
-const seen = { furthestAhead: 0, mostCallsOpen: 0, runs: 0, order: [] as string[], release: () => {} };
+const seen = { furthestAhead: 0, mostCallsOpen: 0, runs: 0, arrivals: 0, order: [] as string[], release: () => {} };
 (globalThis as unknown as { howFarAhead: typeof seen }).howFarAhead = seen;
 
 indexer.onEvent({ contract: "Token", event: "Seed" }, async ({ event, context }) => {
@@ -132,6 +132,7 @@ indexer.onEvent({ contract: "Token", event: "Hold" }, async ({ event, context })
   context.Tally.set({ id: String(row), count: 1 + (await context.effect(held, row)) - row });
 });
 indexer.onEvent({ contract: "Token", event: "Arrive" }, async ({ event, context }) => {
+  seen.arrivals++;
   if (!seen.order.includes("arrived")) seen.order.push("arrived");
   context.Tally.set({ id: String(event.params.row), count: 1 });
 });
@@ -142,6 +143,7 @@ type seen = {
   furthestAhead: int,
   mostCallsOpen: int,
   runs: int,
+  arrivals: int,
   order: array<string>,
   release: unit => unit,
 }
@@ -275,5 +277,51 @@ describe("Events run ahead of the one being handled", () => {
         t.expect(seen().order).toEqual(["held", "arrived", "released"])
       },
     )
+  )
+
+  // Nothing else happens meanwhile that would have Rust plan on.
+  Async.it(
+    "further at once where the front waits and none lacks anything",
+    ~timeout=60_000,
+    async t =>
+      await scenario->Scenario.run(
+        ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
+        async (~indexer, ~source) => {
+          let source = source(1)
+          let count = 14_000
+          source.resolveGetHeightOrThrow(2)
+          await source.expectItemsQueries([
+            {
+              fromBlock: 1,
+              reply: Respond({
+                items: [item(~event="Hold", ~block=1, ~param="row", ~value=0)]->Array.concat(
+                  Array.fromInitializer(
+                    ~length=count,
+                    index =>
+                      item(
+                        ~event="Arrive",
+                        ~block=2,
+                        ~logIndex=index,
+                        ~param="row",
+                        ~value=index + 1,
+                      ),
+                  ),
+                ),
+                latestFetchedBlockNumber: 2,
+              }),
+            },
+          ])
+          let before = seen().arrivals
+          await indexer.advanceTime(0)
+          let whileHeld = seen().arrivals - before
+          seen().release()
+          await Scenario.waitUntilAsync(
+            async () =>
+              (await indexer.queryChains())->Array.every(chain => chain.progressBlock === 2),
+            ~message="the events to be stored",
+          )
+          t.expect(whileHeld).toEqual(count)
+        },
+      ),
   )
 })

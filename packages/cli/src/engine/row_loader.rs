@@ -33,6 +33,9 @@ struct Reach {
     changed_at: u64,
     /// The front asked for a row that was wanted and not there yet.
     was_late: bool,
+    /// The hand-over that told last what runs did as it grew. Runs are yet to go as far as they may
+    /// since, so what the front waits for says nothing new until there is another.
+    grown_after: Option<u32>,
 }
 
 impl Default for Reach {
@@ -41,12 +44,17 @@ impl Default for Reach {
             events: LEAST_EVENTS_AHEAD,
             changed_at: 0,
             was_late: false,
+            grown_after: None,
         }
     }
 }
 
 impl Reach {
-    fn grow(&mut self, front: u64, most: u64) {
+    fn grow(&mut self, front: u64, most: u64, hand_over: u32) {
+        if self.grown_after == Some(hand_over) {
+            return;
+        }
+        self.grown_after = Some(hand_over);
         self.events = (self.events + self.events / 2).min(most).max(self.events);
         self.changed_at = front;
         self.was_late = false;
@@ -149,8 +157,8 @@ impl RowLoader {
         self.reach.events
     }
 
-    /// The front is at the event at `position`.
-    pub(crate) fn front_reached(&mut self, position: u64, runs_ahead: RunsAhead) {
+    /// The front is at the event at `position`, as far as `hand_over` and those before it told.
+    pub(crate) fn front_reached(&mut self, position: u64, runs_ahead: RunsAhead, hand_over: u32) {
         self.reach.front_reached(position);
         let most = match runs_ahead {
             RunsAhead::GoOn | RunsAhead::AreOver => None,
@@ -162,7 +170,7 @@ impl RowLoader {
             RunsAhead::WaitWithTheFront => (self.rows_owed() == 0).then_some(MOST_EVENTS_AHEAD),
         };
         if let Some(most) = most {
-            self.reach.grow(position, most);
+            self.reach.grow(position, most, hand_over);
         }
         self.front = self.front.max(position);
     }
@@ -255,11 +263,10 @@ impl RowLoader {
 
     /// Storage refused the query, maybe for one row of many: each half is asked for again. Returns
     /// the row where it is one alone.
-    pub(crate) fn refused(&mut self, number: u64) -> Option<CellId> {
+    pub(crate) fn refused(&mut self, number: u64) -> Option<Landed> {
         let mut query = self.is_over(number)?;
         if query.rows.len() < 2 {
-            let row = self.no_longer_wanted(query).pop()?;
-            return Some(row.cell);
+            return self.no_longer_wanted(query).pop();
         }
         let further = query.rows.split_off(query.rows.len() / 2);
         self.halves.push((query.table, further));
@@ -403,7 +410,7 @@ mod tests {
         let mut refused = Vec::new();
         while let Some(query) = loader.next() {
             if numbers(&query).contains(&5) {
-                refused.extend(loader.refused(query.number));
+                refused.extend(loader.refused(query.number).map(|row| row.cell));
             } else {
                 loader.landed(query.number);
             }
@@ -435,7 +442,7 @@ mod tests {
             if is_late {
                 loader.front_waits();
             }
-            loader.front_reached(1, runs_ahead);
+            loader.front_reached(1, runs_ahead, 0);
             loader.events_ahead()
         };
         assert_eq!(
@@ -461,7 +468,7 @@ mod tests {
                 if waits_for_storage {
                     loader.front_waits();
                 }
-                loader.front_reached(front, runs_ahead);
+                loader.front_reached(front, runs_ahead, u32::try_from(front).unwrap());
             }
             loader.events_ahead()
         };
@@ -475,10 +482,20 @@ mod tests {
     }
 
     #[test]
+    fn runs_go_further_ahead_once_for_what_a_hand_over_told() {
+        let mut loader = RowLoader::new(2);
+        let events_ahead = [0, 0, 1].map(|hand_over| {
+            loader.front_reached(1, RunsAhead::WaitWithTheFront, hand_over);
+            loader.events_ahead()
+        });
+        assert_eq!(events_ahead, [7_500, 7_500, 11_250]);
+    }
+
+    #[test]
     fn runs_go_less_far_ahead_again_once_the_front_stopped_waiting() {
         let mut loader = RowLoader::new(2);
         let mut reached = |position, runs_ahead| {
-            loader.front_reached(position, runs_ahead);
+            loader.front_reached(position, runs_ahead, 0);
             loader.events_ahead()
         };
         assert_eq!(

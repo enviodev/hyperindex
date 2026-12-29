@@ -249,9 +249,9 @@ impl Engine {
             Err(TaskError::Stopped) => return,
             Err(TaskError::Failed(error)) => {
                 let refused = self.state().row_loader.refused(number);
-                if let Some(cell) = refused {
+                if let Some(Landed { cell, key, .. }) = refused {
                     let refusal = self.refusal(table, &conditions, &error);
-                    self.plan_on(PlannerInput::RowRefused(cell, refusal), None);
+                    self.plan_on(PlannerInput::RowRefused(cell, key, refusal), None);
                 }
             }
             Ok(stored) => {

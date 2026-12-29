@@ -241,7 +241,7 @@ impl Engine {
                     .is_some()
             };
             if is_next {
-                engine.plan_on(PlannerInput::TimeCame, None);
+                engine.plan_on(PlannerInput::PlanOn, None);
             }
         });
     }
@@ -252,6 +252,7 @@ impl Engine {
             wanted,
             filters_wanted,
             runs_ahead,
+            hand_overs,
             last_stored,
             is_front_late,
             batch,
@@ -270,7 +271,9 @@ impl Engine {
                 state.row_loader.front_waits();
             }
             state.entities.front_reached(last_stored);
-            state.row_loader.front_reached(last_stored, runs_ahead);
+            state
+                .row_loader
+                .front_reached(last_stored, runs_ahead, hand_overs);
             for wanted in wanted {
                 let RowsWanted {
                     table,
@@ -295,6 +298,7 @@ impl Engine {
         }
         if reaches_further {
             self.drive(Outcome::ReachedFurther);
+            self.plan_on(PlannerInput::PlanOn, None);
         }
     }
 
