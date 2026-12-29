@@ -10,8 +10,13 @@
 //! `guard_len` is 0 when the server has no in-memory window to report. Each
 //! table's IPC file is read in place in the body. A query also offers to take
 //! the compact `layout2`; the response's own header says which one it is in.
+//!
+//! A layout 2 body, once unzipped, is one or more such bundles back to back
+//! until the end of the data. Each covers the complete slots from the previous
+//! one's `next_slot` (the query's `from_slot` for the first) up to its own, and
+//! a table missing from one has no rows there. They are read as one response.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use arrow::array::RecordBatch;
 use arrow::buffer::Buffer;
 use hypersync_client::RateLimitInfo;
@@ -146,40 +151,55 @@ fn decode_body(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
 
 fn decode_frame(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
     let mut frame = Frame { body, position: 0 };
-    let next_slot = frame.u64("next slot")?;
-    let guard_length = frame.u32("rollback guard length")?;
-    let rollback_guard = match guard_length {
-        0 => None,
-        length => {
-            let range = frame.take(length, "rollback guard")?;
-            Some(serde_json::from_slice(&body[range]).context("parse rollback guard")?)
-        }
+    let mut response = SvmResponse {
+        layout,
+        next_slot: 0,
+        rollback_guard: None,
+        response_bytes: body.len(),
+        tables: Vec::new(),
     };
-    let table_count = frame.u32("table count")?;
-    let mut tables = Vec::with_capacity(table_count.min(16));
-    for _ in 0..table_count {
+    loop {
+        read_bundle(&mut frame, &mut response)?;
+        if layout == Layout::One || frame.position == body.len() {
+            return Ok(response);
+        }
+    }
+}
+
+/// Adds the next bundle to what the ones before it hold.
+fn read_bundle(frame: &mut Frame, response: &mut SvmResponse) -> Result<()> {
+    let body = frame.body;
+    let next_slot = frame.u64("next slot")?;
+    ensure!(
+        next_slot >= response.next_slot,
+        "next slot goes back from {} to {next_slot}",
+        response.next_slot
+    );
+    response.next_slot = next_slot;
+    let guard_length = frame.u32("rollback guard length")?;
+    let guard_range = frame.take(guard_length, "rollback guard")?;
+    if !guard_range.is_empty() {
+        let guard = serde_json::from_slice(&body[guard_range]).context("parse rollback guard")?;
+        response.rollback_guard = Some(guard);
+    }
+    for _ in 0..frame.u32("table count")? {
         let name_length = frame.u32("table name length")?;
         let name_range = frame.take(name_length, "table name")?;
-        let name = std::str::from_utf8(&body[name_range])
-            .context("invalid table name")?
-            .to_string();
+        let name = std::str::from_utf8(&body[name_range]).context("invalid table name")?;
         let file_length = usize::try_from(frame.u64("IPC length")?).context("IPC length")?;
         let file_range = frame.take(file_length, "IPC data")?;
         let file = body.slice_with_length(file_range.start, file_range.len());
-        let batches = match layout {
+        let batches = match response.layout {
             Layout::One => read_ipc_file(&file),
             Layout::Two => layout2::read_ipc_stream(&file),
         }
         .with_context(|| format!("read {name} table"))?;
-        tables.push((name, batches));
+        match response.tables.iter_mut().find(|(table, _)| table == name) {
+            Some((_, earlier)) => earlier.extend(batches),
+            None => response.tables.push((name.to_string(), batches)),
+        }
     }
-    Ok(SvmResponse {
-        layout,
-        next_slot,
-        rollback_guard,
-        response_bytes: body.len(),
-        tables,
-    })
+    Ok(())
 }
 
 #[cfg(test)]
@@ -347,5 +367,146 @@ mod tests {
                 "truncated IPC data".to_string(),
             ]
         );
+    }
+
+    /// Layout 2 data before its zstd frame: one bundle holding the fixture's
+    /// tables that `keep` names.
+    fn bundle(next_slot: u64, guard: Option<u64>, keep: impl Fn(&str) -> bool) -> Vec<u8> {
+        let fixture = Buffer::from_vec(zstd::decode_all(LAYOUT_2).unwrap());
+        let mut frame = Frame {
+            body: &fixture,
+            position: 12, // after next_slot and a guard length of 0
+        };
+        let mut tables = Vec::new();
+        for _ in 0..frame.u32("table count").unwrap() {
+            let name_length = frame.u32("name length").unwrap();
+            let name = fixture[frame.take(name_length, "name").unwrap()].to_vec();
+            let name = String::from_utf8(name).unwrap();
+            let length = usize::try_from(frame.u64("IPC length").unwrap()).unwrap();
+            let stream = fixture[frame.take(length, "IPC data").unwrap()].to_vec();
+            if keep(&name) {
+                tables.push((name, stream));
+            }
+        }
+        let tables: Vec<_> = tables
+            .iter()
+            .map(|(name, stream)| (name.as_str(), stream.clone()))
+            .collect();
+        let mut out = crate::sources::testing::mock_hypersync_server::svm_frame(next_slot, &tables);
+        if let Some(slot) = guard {
+            let hash = "11111111111111111111111111111111";
+            let guard = serde_json::to_vec(&serde_json::json!({
+                "slot_number": slot,
+                "timestamp": 0,
+                "blockhash": hash,
+                "first_slot_number": 0,
+                "first_previous_blockhash": hash,
+            }))
+            .unwrap();
+            out[8..12].copy_from_slice(&u32::try_from(guard.len()).unwrap().to_le_bytes());
+            out.splice(12..12, guard);
+        }
+        out
+    }
+
+    /// One zstd frame as a streaming server writes it: no size announced, and
+    /// flushed after each part. Also returns the length at each flush.
+    fn streamed(parts: &[Vec<u8>]) -> (Vec<u8>, Vec<usize>) {
+        use std::io::Write;
+        let mut encoder = zstd::stream::Encoder::new(Vec::new(), 1).unwrap();
+        let mut flushed = Vec::new();
+        for part in parts {
+            encoder.write_all(part).unwrap();
+            encoder.flush().unwrap();
+            flushed.push(encoder.get_ref().len());
+        }
+        let body = encoder.finish().unwrap();
+        assert!(matches!(
+            zstd::zstd_safe::get_frame_content_size(&body),
+            Ok(None)
+        ));
+        (body, flushed)
+    }
+
+    #[test]
+    fn bundles_in_one_layout_2_response_are_read_as_one() {
+        let parts = [
+            bundle(10, Some(1), |_| true),
+            bundle(20, Some(2), |name| name != "logs"),
+            // Slots without rows, and no guard: the earlier one still holds.
+            bundle(30, None, |_| false),
+            bundle(30, None, |_| true),
+        ];
+        let once = super::super::decode_rows(
+            &decode_body(&Buffer::from_slice_ref(LAYOUT_2), Layout::Two).unwrap(),
+        )
+        .unwrap();
+        for body in [
+            zstd::bulk::compress(&parts.concat(), 1).unwrap(),
+            streamed(&parts).0,
+        ] {
+            let response = decode_body(&Buffer::from_slice_ref(&body), Layout::Two).unwrap();
+            let rows = super::super::decode_rows(&response).unwrap();
+            assert_eq!(
+                (
+                    (response.next_slot, response.response_bytes),
+                    response.rollback_guard.map(|guard| guard.slot_number),
+                    (rows.blocks, rows.transactions, rows.instruction_calls),
+                    (rows.logs, rows.account_activity, rows.rewards),
+                ),
+                (
+                    (30, body.len()),
+                    Some(2),
+                    (
+                        vec![once.blocks.clone(); 3].concat(),
+                        vec![once.transactions.clone(); 3].concat(),
+                        vec![once.instruction_calls.clone(); 3].concat(),
+                    ),
+                    (
+                        vec![once.logs.clone(); 2].concat(),
+                        vec![once.account_activity.clone(); 3].concat(),
+                        vec![once.rewards.clone(); 3].concat(),
+                    ),
+                )
+            );
+            // Counting reads a table by name, which must find every bundle's rows.
+            let mut names: Vec<_> = response.tables.iter().map(|(name, _)| name).collect();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), response.tables.len());
+        }
+    }
+
+    /// Every way to end early or go wrong is an error, never a partial response.
+    #[test]
+    fn incomplete_or_inconsistent_bundles_are_errors() {
+        let error = |body: &[u8]| {
+            let result = decode_body(&Buffer::from_slice_ref(body), Layout::Two);
+            format!("{:#}", result.err().expect("read as whole"))
+        };
+        let zip = |data: &[u8]| zstd::encode_all(data, 1).unwrap();
+        let first = bundle(10, Some(1), |name| name == "blocks");
+        let second = bundle(20, Some(2), |name| name == "blocks");
+        let both = [&first[..], &second].concat();
+
+        assert_eq!(error(&zip(&[])), "truncated next slot");
+        for cut in first.len() + 1..both.len() {
+            let error = error(&zip(&both[..cut]));
+            assert!(error.contains("truncated"), "cut at {cut}: {error}");
+        }
+        assert_eq!(
+            error(&zip(&[&both[..], b"xyz"].concat())),
+            "truncated next slot"
+        );
+        assert_eq!(
+            error(&zip(&[&second[..], &first].concat())),
+            "next slot goes back from 20 to 10"
+        );
+
+        // Whole bundles, but the zstd frame has not ended.
+        let (body, flushed) = streamed(&[first, second]);
+        for cut in flushed {
+            assert!(error(&body[..cut]).contains("decompress"), "cut at {cut}");
+        }
     }
 }
