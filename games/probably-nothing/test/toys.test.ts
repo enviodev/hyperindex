@@ -44,7 +44,7 @@ test("there are thirteen toys and eight hooks, bare face first, and none has the
 
 test("every toy lies beside the line, far from the next one, and on a hard day before anything has happened", () => {
   expect(TOYS.map(({ id, at: { ride, hall } }) => [id, ride, hall])).toEqual([
-    ["sock", "locks", 3], ["fox", "dao", 0], ["kitten", "kitties", 6], ["pizza", "genesis", 7], ["horse", "defi", 1], ["shoes", "jpegs", 0], ["safe", "locks", 7], ["mug", "morning", 8],
+    ["sock", "locks", 3], ["fox", "dao", 0], ["kitten", "kitties", 6], ["pizza", "genesis", 7], ["horse", "defi", 1], ["shoes", "jpegs", 0], ["safe", "locks", 7], ["mug", "morning", 0],
     ["nobody", "letters", 0], ["drive", "locks", 0], ["keeper", "halt", 0], ["cube", "peg", 0], ["cap", "weekend", 0],
   ]);
 });

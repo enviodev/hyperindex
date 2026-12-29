@@ -98,10 +98,11 @@ class BufferStop implements Ending {
     this.machine.update(dt);
   }
   async arrive({ services: { talk } }: Ride): Promise<void> {
-    await wait(2);
+    // Long enough to see the drawing, or the dark.
+    await wait(this.machine ? 2 : 0.8);
     while (talk.busy) await wait(0.2);
     if (this.machine) await talk.say(BIG_COMPUTER);
-    await wait(1);
+    await wait(this.machine ? 1 : 0.4);
   }
 }
 /** At the end of the line, and what was behind it. */

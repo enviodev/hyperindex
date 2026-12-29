@@ -225,7 +225,6 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem("eth", "Sent home", "It arrived before the thank-you."),
     gem("ballotBox", "Everybody voted", "Even the one who's always asleep"),
     gem("nft", "It's still a picture", "And I still like it."),
-    gem("reward", "Chocolate", "It was chocolate all along."),
     gem("piggyBank", "Pocket money", "From the other side of the world"),
     gem("deploy", "The house rules", "Short ones. I read them. Twice."),
     gem("token", "One dollar", "It's a dollar. Nobody talks about it."),

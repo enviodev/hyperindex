@@ -46,7 +46,7 @@ test("a link to a ride goes straight there, unless that would give the story awa
   expect([visits.map((search) => visitFrom(search, [])), visitFrom("?ride=locks", ["locks"]), visitFrom("?ride=morning&hall=99", [...RIDES])]).toEqual([
     [{ ride: "kitties", hall: 0 }, { ride: "kitties", hall: 0 }, { ride: "genesis", hall: 3 }, null, null, null, null, null],
     { ride: "locks", hall: 0 },
-    { ride: "morning", hall: 5 },
+    { ride: "morning", hall: 4 },
   ]);
 });
 

@@ -104,7 +104,7 @@ test("it pushes the row, which stays up, and adds a box: with a lamp on the row,
   const [shone, waited, once, twice, still] = [await played({ shinesAfter: 1 }), await played({}), await played({ shinesAfter: 1, levers: [3] }), await played({ levers: [3, 6] }), await played({ shinesAfter: 1, reducedMotion: true })];
   expect({ shone, waited, once, twice, still }).toEqual({
     shone: { said: [nothing], steps: 7, seconds: 57, ...ends },
-    waited: { said: [nothing, lamp], steps: 7, seconds: 65, ...ends },
+    waited: { said: [nothing, lamp], steps: 7, seconds: 62, ...ends },
     once: { said: [], steps: 4, seconds: 32, ...ends, duckBobs: 8 },
     twice: { said: [], steps: 1, seconds: 6, ...ends, leant: 0, duckBobs: 8 },
     still: { said: [nothing], steps: 3, seconds: 20, ...ends, duckBobs: 0 },
