@@ -28,8 +28,9 @@ check("in the first ride it is quiet after each piece of the story, and touching
   const pieceOf = (text: string) => PIECES.findIndex((piece) => piece.includes(text));
   const tooSoon: string[] = [];
   let [last, before] = [-1, 0];
-  for (const { second, text } of looks) {
-    if (text === null) continue;
+  for (const [i, { second, text }] of looks.entries()) {
+    // While the next line is being fetched, the last one is up for a moment more.
+    if (text === null || (looks[i - 1]?.text === null && looks[i + 1]?.text !== text)) continue;
     const piece = pieceOf(text);
     if (piece > last) {
       if (last >= 0 && second - before < LEAST_QUIET) tooSoon.push(`${text} after ${(second - before).toFixed(1)} s`);
