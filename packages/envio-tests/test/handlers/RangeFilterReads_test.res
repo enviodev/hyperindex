@@ -116,8 +116,11 @@ describe("The rows a range matches", () => {
       await indexer.getBatchWritePromise()
       let marks: array<mark> = await indexer.query("Mark")
       let reads =
-        (await indexer.metric("envio_storage_load_total"))->Array.filterMap(({labels, value}) =>
-          labels->Dict.get("operation")->Option.getOr("")->String.startsWith("Seat.getWhere") ? Some(value) : None
+        (await indexer.metric("envio_storage_load_total"))->Array.filterMap(
+          ({labels, value}) =>
+            labels->Dict.get("operation")->Option.getOr("")->String.startsWith("Seat.getWhere")
+              ? Some(value)
+              : None,
         )
       t.expect((marks->Array.find(({id}) => id === "found"), reads)).toEqual((
         Some({id: "found", value: 11}),
