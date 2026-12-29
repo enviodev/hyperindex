@@ -187,6 +187,42 @@ describe("The answer to a read that others overtook", () => {
     },
   )
 
+  scenario->Scenario.it(
+    "from before two reorgs is not what an event finds of a row written between them",
+    ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
+    // Real time: the read is under way while the reorgs are handled.
+    ~virtualTime=false,
+    ~postgresPort=proxyPort,
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      let proxy = proxy()
+      await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
+      await indexer.getBatchWritePromise()
+      // For storage alone to have the row.
+      let indexer = await indexer.restart()
+
+      let goOn = holdEvents()
+      proxy.holdReadsById(~table="Token")
+      await source->respond(
+        ~from=2,
+        ~block=3,
+        [item(~event="Hold", ~block=2, moves(false)), item(~event="ReadById", ~block=3, id(3))],
+      )
+      await Scenario.waitUntil(() => proxy.readsHeld() > 0, ~message="block 3 to ask early")
+      goOn()
+      await Scenario.reorgAbove(~indexer, ~source, ~head=3, ~validUpTo=1)
+      await source->respond(~from=5, ~block=6, [item(~event="Price", ~block=5, price(2))])
+      await indexer->Scenario.waitForProgress(~block=6)
+      // Memory lets go of the row, and storage alone has it.
+      await Scenario.reorgAbove(~indexer, ~source, ~head=6, ~validUpTo=5)
+      proxy.letReadsGo()
+      await source->respond(~from=8, ~block=8, [item(~event="ReadById", ~block=8, id(8))])
+      await indexer->Scenario.waitForProgress(~block=8)
+
+      t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "8", prices: [2]}])
+    },
+  )
+
   [
     (
       "by a filter",
