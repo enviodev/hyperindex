@@ -50,7 +50,7 @@ let start: (
   let holdsThoseById = false;
   // Reads sent and not answered yet, by connection: what the server replied so far.
   const heldReads = new Map();
-  let lastReadAt = 0;
+  let quietChecks = 0;
   const answerHeldReads = () => {
     const released = [...heldReads.values()];
     heldReads.clear();
@@ -63,12 +63,14 @@ let start: (
     isHoldingReads = false;
     answerHeldReads();
   };
-  // Long enough for whatever the indexer still does without an answer.
-  const quietMillis = 50;
+  // Long enough for whatever the indexer still does without an answer. Checks are counted, not
+  // time: a process that was paused still gets to ask between them.
+  const checksOfQuiet = 10;
   const roundTimer = setInterval(() => {
     if (isHoldingReads) return;
     const isAnswered = [...heldReads.values()].every((replies) => replies.length > 0);
-    if (heldReads.size === 0 || !isAnswered || Date.now() - lastReadAt < quietMillis) return;
+    if (heldReads.size === 0 || !isAnswered || ++quietChecks < checksOfQuiet) return;
+    quietChecks = 0;
     rounds++;
     answerHeldReads();
   }, 5);
@@ -156,7 +158,7 @@ let start: (
             const text = statements.get(name);
             if (readTable === null || !text?.startsWith("SELECT") || !text.includes('"' + readTable + '"')) return;
             if (isHoldingReads && text.slice(text.indexOf("WHERE")).includes('"id"') !== holdsThoseById) return;
-            lastReadAt = Date.now();
+            quietChecks = 0;
             if (!heldReads.has(client)) heldReads.set(client, []);
           },
         );

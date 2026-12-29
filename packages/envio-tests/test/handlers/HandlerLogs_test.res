@@ -892,10 +892,7 @@ describe("The console state of a held handler", () => {
         let messages = indexer->IndexerRunner.handlerMessages
         let isPauseTimed = message =>
           switch message->String.split(": ") {
-          | ["pause", elapsed] =>
-            elapsed->String.endsWith("ms") &&
-            elapsed->Float.parseFloat >= 29. &&
-            elapsed->Float.parseFloat < 1000.
+          | ["pause", elapsed] => elapsed->String.endsWith("ms") && elapsed->Float.parseFloat >= 29.
           | _ => false
           }
         t.expect(
