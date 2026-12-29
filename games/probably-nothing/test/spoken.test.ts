@@ -108,18 +108,18 @@ test("what is said gets a little smaller rather than being broken in the middle 
   ]);
 });
 
-test("somebody who doesn't find a thing is told twice, in other words, and then it moves for as long as they take", async () => {
+test("somebody who doesn't find a thing is told twice, in other words, on which side of them it is by then, and then it moves for as long as they take", async () => {
   vi.useFakeTimers();
   const happened: string[] = [];
   let isOver = false;
   const told = nudge({
-    words: [["gm9", "Pull it."], ["gm9", "The red one."]], talk: { busy: false, say: async (lines) => void happened.push(...lines.map(([, text]) => text)) },
-    stir: () => void happened.push("moves"), isOver: () => isOver, wait: (seconds) => new Promise((done) => setTimeout(done, seconds * 1000)),
+    words: [{ left: ["gm9", "On the left."], right: ["gm9", "On the right."] }, ["gm9", "The red one."]], talk: { busy: false, say: async (lines) => void happened.push(...lines.map(([, text]) => text)) },
+    side: () => "left", stir: () => void happened.push("moves"), isOver: () => isOver, wait: (seconds) => new Promise((done) => setTimeout(done, seconds * 1000)),
   });
   await vi.advanceTimersByTimeAsync(60_000);
   isOver = true;
   await vi.runAllTimersAsync();
   await told;
   vi.useRealTimers();
-  expect(happened).toEqual(["Pull it.", "The red one.", "moves", "moves", "moves"]);
+  expect(happened).toEqual(["On the left.", "The red one.", "moves", "moves", "moves"]);
 });

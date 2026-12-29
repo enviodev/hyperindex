@@ -14,7 +14,9 @@ import type { Speaker } from "./cast.ts";
 export type Line = readonly [who: Speaker, text: string];
 
 /** One thing to do, said twice, for somebody who doesn't find it. */
-export type Nudges = readonly [Line, Line];
+export type Side = "left" | "right";
+/** Where a thing is depends on where somebody looks by then. */
+export type Nudges = readonly [Line | Record<Side, Line>, Line];
 
 export interface ChapterStory {
   /** On the way back in: what leads from the last ride to the next. Empty where nothing happens in the room: then the train goes straight on. */
@@ -255,7 +257,7 @@ export const NO_OLD_LOCKS: Line[] = [
 ];
 
 /** While the telephone rings and nobody goes. */
-export const UNANSWERED: Nudges = [["gm9", "That's the telephone. It's over the fridge, on the right."], ["gm9", "Press the telephone. My arms are too short."]];
+export const UNANSWERED: Nudges = [{ right: ["gm9", "That's the telephone. It's over the fridge, on the right."], left: ["gm9", "That's the telephone. It's over the fridge, on the left."] }, ["gm9", "Press the telephone. My arms are too short."]];
 /** Said when the door is tried before it has its answer: once the machine can be asked, and while the telephone still rings. */
 export const LOCKED = {
   asked: ["gm9", "It wants a number. Ask the wooden machine."],
@@ -295,7 +297,7 @@ export const DARK_ROOM = {
     paper: [["gm9", "Point the lamp at the paper."], ["gm9", "Put the light in the middle of it, and keep it there."]],
     next: [["gm9", "There's more of it. Pull the paper up."], ["gm9", "Take hold of the end, and pull it up."]],
     tear: [["gm9", "Pull the red ball. It all comes down."], ["gm9", "The red ball is left of the paper. Pull it down."]],
-    stove: [["gm9", "The stove's on your left. Press on it."], ["gm9", "Press the stove. The paper goes in."]],
+    stove: [{ left: ["gm9", "The stove's on your left. Press on it."], right: ["gm9", "The stove's on your right. Press on it."] }, ["gm9", "Press the stove. The paper goes in."]],
     blanket: [["gm9", "The blanket. Pull it down."], ["gm9", "There's a red ball on the corner of it. Pull that."]],
   },
 } satisfies Record<string, Line[] | Record<string, Nudges>>;
@@ -367,7 +369,7 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
   clock: [{ from: 0, line: ["gm9", "That clock always says ten past ten. It's right twice a day."] }],
   shelf: [{ from: 0, line: ["gm9", "Was it nothing? Do a job on a ride, and a piece of it goes here, as evidence."] }],
   plug: [{ from: 0, line: ["gm9", "TAPE plays a recording. TODAY is live. They're both true."] }],
-  poster: [{ from: 0, line: ["gm9", "That poster says: turn it off and on again. I don't like that poster."] }],
+  poster: [{ from: 0, line: ["gm9", "That poster says: turn it off. I don't like that poster."] }],
 };
 
 export const BARKS: Record<string, Line[]> = {

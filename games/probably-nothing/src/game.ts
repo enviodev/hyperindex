@@ -612,7 +612,7 @@ export class Game {
     const act: Act = (id, words, breathing = id) => {
       let isDone = false;
       const done = touched(id, breathing).then(() => void (isDone = true));
-      void nudge({ words, talk, stir: () => cabin.stir(breathing), isOver: () => isDone || cabin.isPackedAway || this.place !== cabin, wait });
+      void nudge({ words, talk, side: () => cabin.sideOf(breathing), stir: () => cabin.stir(breathing), isOver: () => isDone || cabin.isPackedAway || this.place !== cabin, wait });
       return here(done);
     };
     cabin.onTouch = (id) => {

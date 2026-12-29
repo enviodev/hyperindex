@@ -53,7 +53,7 @@ interface Player {
   reducedMotion?: boolean;
   isUpright?: boolean;
   /** After every frame. */
-  frame?(now: number, scene: THREE.Scene): void;
+  frame?(now: number, scene: THREE.Scene, visit: GiantVisit, ride: Ride): void;
 }
 /** What somebody hears and does, until it has gone. */
 async function played({ shinesAfter = Infinity, levers = [], reducedMotion = false, isUpright = false, frame }: Player) {
@@ -61,6 +61,8 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
   row.group.position.set(1.9, 0, -20);
   const visit = await GiantVisit.load();
   const said: string[] = [];
+  /** The last that was said stays up until somebody goes on. */
+  let isCardUp = false;
   const steps: number[] = [];
   const audio = new Proxy({}, { get: (_, sound) => (sound === "giantStep" ? (near: number) => steps.push(near) : () => {}) });
   const aim = { x: 0, y: 0 };
@@ -69,7 +71,7 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
   const ride = {
     scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(62, isUpright ? 9 / 19 : 16 / 9), duck: { object: duck },
     cart: { lights: () => (aim.x ? 1 : 0), wagon: { body, anchors: { perch }, gm9: { group: new THREE.Group() } } },
-    services: { audio, talk: { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void said.push(...lines.map(([, text]) => text)) }, input: { finger: aim }, gfx: { reducedMotion, fadeTo: async () => {} } },
+    services: { audio, talk: { busy: false, say: async (lines: readonly (readonly [string, string])[]) => void ((isCardUp = true), said.push(...lines.map(([, text]) => text))), goOn: () => void (isCardUp = false) }, input: { finger: aim }, gfx: { reducedMotion, fadeTo: async () => {} } },
   } as unknown as Ride;
   visit.addTo(ride, 0, row);
   let [stoodAt, waited, mostLean, isOver, seconds] = [-1, 0, 0, false, 0];
@@ -85,7 +87,7 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
     if (waited >= shinesAfter) aim.x = 0.5;
     visit.update(ride, DT);
     row.update(DT);
-    frame?.(visit.now, ride.scene);
+    frame?.(visit.now, ride.scene, visit, ride);
     [duckLow, duckHigh] = [Math.min(duckLow, duck.position.y), Math.max(duckHigh, duck.position.y)];
     mostLean = Math.max(mostLean, ...boxes());
   }
@@ -95,10 +97,10 @@ async function played({ shinesAfter = Infinity, levers = [], reducedMotion = fal
   const { visible, position } = row.tenth;
   visit.dispose();
   row.dispose();
-  return { said, steps: steps.length, seconds: Math.round(seconds), leant: Math.round(THREE.MathUtils.radToDeg(mostLean)), stands: boxes().length === 0, tenth: visible && Math.abs(position.x - boxAt(BOXES).x) < 0.001, hasBeenSaved: stoodAt >= STANDS_AT, sizes: [...sizes], duckBobs: Number.isNaN(duckLow) ? NaN : Math.round((duckHigh - duckLow) * 1000) };
+  return { said, isCardUp, steps: steps.length, seconds: Math.round(seconds), leant: Math.round(THREE.MathUtils.radToDeg(mostLean)), stands: boxes().length === 0, tenth: visible && Math.abs(position.x - boxAt(BOXES).x) < 0.001, hasBeenSaved: stoodAt >= STANDS_AT, sizes: [...sizes], duckBobs: Number.isNaN(duckLow) ? NaN : Math.round((duckHigh - duckLow) * 1000) };
 }
 const [nothing, lamp] = [MORNING.itsNothing[0]![1], MORNING.lampOnBoxes[0]![1]];
-const ends = { leant: 26, stands: true, tenth: true, hasBeenSaved: true, sizes: [1], duckBobs: 14 };
+const ends = { isCardUp: false, leant: 26, stands: true, tenth: true, hasBeenSaved: true, sizes: [1], duckBobs: 14 };
 
 test("it pushes the row, which stays up, and adds a box: with a lamp on the row, without one, by the lever, and in still pictures", async () => {
   const [shone, waited, once, twice, still] = [await played({ shinesAfter: 1 }), await played({}), await played({ shinesAfter: 1, levers: [3] }), await played({ levers: [3, 6] }), await played({ shinesAfter: 1, reducedMotion: true })];
@@ -129,4 +131,30 @@ test.each([["wide", false], ["upright", true]] as const)("its head comes and goe
     },
   });
   expect([...through]).toEqual([]);
+}, 120_000);
+
+/** Metres of the den: the eyes of whoever drives, while the wagon stands there. */
+const EYES = new THREE.Vector3(0, 1.72, -13.45);
+/** In the joint of its neck, and the middle of a box over the den. */
+const [UNDER_BROW, ROW_AT] = [new THREE.Vector3(0, 2.12, 3.4), new THREE.Vector3(1.9, 1.25, -20)];
+/** Shares of half the picture's height: under the card with what is said, over what stands on the wagon. */
+const CLEAR = { top: 0.43, bottom: -0.35 };
+test.each([["wide", false], ["upright", true]] as const)("while it waits for the lamp, the shade under its brow and the row of boxes are both in a picture that is %s", async (_, isUpright) => {
+  const camera = new THREE.PerspectiveCamera(isUpright ? 78 : 62, isUpright ? 9 / 19 : 16 / 9);
+  const brow = new THREE.Vector3();
+  const looksAt = new THREE.Vector3();
+  const seen = { brow: 9, row: 9 };
+  await played({
+    shinesAfter: 0.5, isUpright,
+    frame(now, scene, visit, ride) {
+      if (now !== ASKS_AT) return;
+      scene.updateMatrixWorld();
+      const neck = scene.getObjectByProperty("name", "neck")!;
+      camera.position.copy(EYES);
+      camera.lookAt(visit.lookAt(ride, looksAt));
+      camera.updateMatrixWorld();
+      [seen.brow, seen.row] = [neck.localToWorld(brow.copy(UNDER_BROW)).project(camera).y, boxAt(4).add(ROW_AT).project(camera).y];
+    },
+  });
+  expect({ brow: seen.brow < CLEAR.top || seen.brow, row: seen.row > CLEAR.bottom || seen.row }).toEqual({ brow: true, row: true });
 }, 120_000);

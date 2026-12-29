@@ -16,6 +16,7 @@ import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { Hands, type Grip, type Socket, type Task } from "../play/hands.ts";
 import type { Place, Services } from "../services.ts";
 import type { PostcardShelf } from "../together/postcard-shelf.ts";
+import type { Side } from "../story/script.ts";
 import { WAYS_BACK } from "../story/collapse-lines.ts";
 import { wrongLine } from "../story/lines.ts";
 import { ROOM_NOTES } from "../story/notes.ts";
@@ -676,8 +677,8 @@ export class Cabin implements Place {
     touch("stove", furniture.rig.group, 0.42);
     set(furniture.chest, -2.3, 0, 0.55, 1.5);
     const poster = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.46), litMaterial("#fff"));
-    poster.material.map = plateTexture([{ text: "HAVE YOU TRIED", size: 96, font: FONTS.hand, weight: 400 }, { text: "TURNING IT OFF?", size: 122, font: FONTS.hand, weight: 400 }, { text: "and on again", size: 76, font: FONTS.hand, weight: 400 }], 930, 690, { background: "#ffe27a", ink: "#b8331f", border: "#b8331f", wear: 0.2 }, 5);
-    poster.position.set(-HALF + 0.012, 1.36, 0.55);
+    poster.material.map = plateTexture([{ text: "HAVE YOU TRIED", size: 96, font: FONTS.hand, weight: 400 }, { text: "TURNING IT OFF?", size: 122, font: FONTS.hand, weight: 400 }, { text: "The stove, yes. A blockchain, no.", size: 58, font: FONTS.hand, weight: 400 }], 930, 690, { background: "#ffe27a", ink: "#b8331f", border: "#b8331f" });
+    poster.position.set(-HALF + 0.012, 1.36, 0.36);
     poster.rotation.set(0, Math.PI / 2, 0.03, "YXZ");
     scene.add(poster);
     touch("poster", poster, 0.3);
@@ -925,6 +926,12 @@ export class Cabin implements Place {
     this.nod = 0;
     this.turn = clamp(Math.atan2(-(at.x - EYE.x), -(at.z - EYE.z)), this.turnsRight, TURNS.left);
     Object.assign(this.pointedWas, this.services.input.finger);
+  }
+  /** On which side it is of the middle of the picture. */
+  sideOf(id: ThingId | "biscuits" | "rubber" | "book" | "wire-plug"): Side {
+    const grip = this.hands.find(id);
+    if (!grip) return "right";
+    return this.services.gfx.camera.worldToLocal(this.hands.pointOf(grip)).x < 0 ? "left" : "right";
   }
   /** Makes a thing move by itself, for somebody who has been told twice. With less motion there is only the sound of it. */
   stir(id: ThingId | "wire-plug"): void {

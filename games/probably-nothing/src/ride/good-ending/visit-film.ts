@@ -17,6 +17,8 @@ export const BEFORE = -1.5;
 /** The steps can't be heard any more. */
 export const GONE_AT = 53.2;
 const FINGERS_FROM = 11;
+/** Its head comes up behind the wall. */
+export const HEAD_FROM = 17.6;
 /** The first finger is down on the wall, and dust comes off it. */
 export const CLOSES_AT = FINGERS_FROM + 1.9;
 /** Degrees that the row leans over: as far as each box can, until it lies against the next. */
@@ -91,7 +93,7 @@ export function momentAt(now: number): Moment {
     lid: 0.1 * heavy(9.8, 11.6, now) + 0.9 * heavy(14.2, 18, now),
     holds: heavy(FINGERS_FROM - 0.4, FINGERS_FROM + 1.6, now) * (1 - heavy(43.8, 46, now)),
     fingers: [0, 1, 2, 3].map((i) => heavy(FINGERS_FROM + 1.1 + i * 0.25, FINGERS_FROM + 2 + i * 0.25, now) * (1 - heavy(42.9 + i * 0.25, 43.7 + i * 0.25, now))) as unknown as Moment["fingers"],
-    head: heavy(17.6, 21.4, now),
+    head: heavy(HEAD_FROM, 21.4, now),
     aside: heavy(44, 48, now),
     leansIn: heavy(18.8, 21.8, now) * (1 - heavy(43, 45.8, now)),
     stoops: heavy(22.6, 25.8, now),

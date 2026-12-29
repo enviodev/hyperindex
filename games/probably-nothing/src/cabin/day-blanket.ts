@@ -580,7 +580,7 @@ async function props(blanket: Blanket): Promise<THREE.Group> {
   const things = await bench.glue();
   const hand = (text: string, size: number) => ({ text, size, font: FONTS.hand, weight: 400 });
   const sign = new Label([hand(BLANKET.sign.title, 84), hand(BLANKET.sign.text, 50)], 0.98, 0.2, { background: "#f6ecd2", ink: INK });
-  sign.mesh.position.set(0, top + 0.17, 0.012 - OFF_THE_WALL);
+  sign.mesh.position.set(0.1, -top - 0.19, 0.012 - OFF_THE_WALL);
   sign.mesh.rotation.z = -0.012;
   things.add(sign.mesh);
   return things;

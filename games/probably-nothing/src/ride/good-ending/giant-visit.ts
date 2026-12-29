@@ -8,7 +8,7 @@ import { MORNING } from "../../story/script.ts";
 import type { Ride } from "../ride.ts";
 import { FallingLeaves } from "./falling-leaves.ts";
 import { TremblingCup } from "./trembling-cup.ts";
-import { ASKS_AT, BEFORE, CLOSES_AT, GONE_AT, type HandAt, lastStep, type Look, type Moment, momentAt, PICTURE_SECONDS, PICTURES, SAYS_AT, type Sound, SOUNDS, STANDS_AT, WAITING_PICTURE } from "./visit-film.ts";
+import { ASKS_AT, BEFORE, CLOSES_AT, GONE_AT, type HandAt, HEAD_FROM, lastStep, type Look, type Moment, momentAt, PICTURE_SECONDS, PICTURES, SAYS_AT, type Sound, SOUNDS, STANDS_AT, WAITING_PICTURE } from "./visit-film.ts";
 
 /** Metres of the den. The end wall is this high, and that far in. */
 const WALL = { high: 4.55, z: -25 } as const;
@@ -17,12 +17,12 @@ interface Layout {
   /** The wrist of the hand on the wall, and what is under the chin once the head is up. */
   hand: number;
   head: readonly [x: number, y: number, z: number];
-  /** What the driver looks at. */
+  /** What the driver looks at: with the row there is the shade under its brow, clear of the card that says what to do. */
   looks: Record<Exclude<Look, "cup" | "gm9">, readonly [x: number, y: number, z: number]>;
 }
 const LAYOUTS = {
-  wide: { hand: -3.5, head: [0.7, 9, -27.8], looks: { wall: [0, 2.6, -25], over: [0.7, 7.3, -25], row: [0.5, 2.3, -20], tenth: [1.1, 2.3, -20], sky: [0.2, 2.7, -25] } },
-  upright: { hand: -2.3, head: [0.9, 9, -28.6], looks: { wall: [-1, 2.6, -25], over: [0.4, 6.5, -25], row: [1.2, 1.9, -20], tenth: [1.9, 1.9, -20], sky: [0.4, 2.6, -25] } },
+  wide: { hand: -3.5, head: [0.7, 9, -27.8], looks: { wall: [0, 2.6, -25], over: [0.7, 7.3, -25], row: [0.5, 3.25, -20], tenth: [1.1, 3.25, -20], sky: [0.2, 2.7, -25] } },
+  upright: { hand: -2.3, head: [0.9, 9, -28.6], looks: { wall: [-1, 2.6, -25], over: [0.4, 6.5, -25], row: [1.2, 2.5, -20], tenth: [1.9, 2.5, -20], sky: [0.4, 2.6, -25] } },
 } as const satisfies Record<string, Layout>;
 /** How far behind the wall the wrist is, how far above it, and how far below its top it waits, with the fingers up. */
 const ON_WALL = { behind: 2.6, above: 0.42, waits: 5.6, fingersUp: -1.25 } as const;
@@ -147,6 +147,8 @@ export class GiantVisit {
       for (const { plays, volume = 1 } of heard.values()) PLAYS[plays](ride.services.audio, volume);
     }
     if (from < SAYS_AT && to >= SAYS_AT && to < ASKS_AT) void ride.services.talk.say(MORNING.itsNothing);
+    // What was said is about what came before, and would lie over the head as that comes up.
+    if (this.now > HEAD_FROM && this.now !== ASKS_AT) ride.services.talk.goOn();
     if (from < STANDS_AT && to >= STANDS_AT) this.onStands?.();
   }
   private turnPictures(ride: Ride, dt: number): void {

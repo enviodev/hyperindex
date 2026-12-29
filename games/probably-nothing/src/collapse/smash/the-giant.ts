@@ -375,6 +375,7 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
   const joints = ["body", "head"] as const;
   const hangsFrom = { body: null, head: "body" } as const;
   const [object, neck] = [new THREE.Group(), new THREE.Group()];
+  neck.name = "neck";
   neck.position.set(0, 0.6, -1);
   const shapes = [
     joined([
