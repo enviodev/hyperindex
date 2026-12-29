@@ -380,8 +380,15 @@ mod tests {
 
     /// An IPC file as HyperSync writes one: every buffer ZSTD compressed.
     fn ipc_file(batch: &RecordBatch) -> Vec<u8> {
+        ipc_file_compressed_with(batch, Some(arrow::ipc::CompressionType::ZSTD))
+    }
+
+    fn ipc_file_compressed_with(
+        batch: &RecordBatch,
+        compression: Option<arrow::ipc::CompressionType>,
+    ) -> Vec<u8> {
         let options = arrow::ipc::writer::IpcWriteOptions::default()
-            .try_with_compression(Some(arrow::ipc::CompressionType::ZSTD))
+            .try_with_compression(compression)
             .unwrap();
         let mut out = Vec::new();
         let mut writer = arrow::ipc::writer::FileWriter::try_new_with_options(
@@ -524,12 +531,13 @@ mod tests {
     }
 
     #[test]
-    fn a_compressed_ipc_file_reads_back() {
+    fn compressed_and_uncompressed_ipc_files_read_back() {
         let batch = log_batch(100);
-        assert_eq!(
-            read_ipc_file(&Buffer::from_vec(ipc_file(&batch))).unwrap(),
-            vec![batch]
-        );
+        let read_back = [Some(arrow::ipc::CompressionType::ZSTD), None].map(|compression| {
+            let file = ipc_file_compressed_with(&batch, compression);
+            read_ipc_file(&Buffer::from_vec(file)).unwrap()
+        });
+        assert_eq!(read_back, [vec![batch.clone()], vec![batch]]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
