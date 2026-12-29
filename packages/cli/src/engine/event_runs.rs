@@ -255,6 +255,8 @@ struct Event {
     asks_at_random: bool,
     /// Its runs go on at outputs that aren't there, as far as they can without.
     awaits_outputs: bool,
+    /// Its handler waits for something of its own, while later events change the rows at hand.
+    waits_by_itself: bool,
     /// The rows its runs that called effects saw.
     called_on: Option<Vec<(CellId, Version)>>,
     /// One of them saw others than those before.
@@ -275,6 +277,7 @@ impl Event {
             asked_ahead: false,
             asks_at_random: false,
             awaits_outputs: false,
+            waits_by_itself: false,
             called_on: None,
             called_on_others: false,
         }
@@ -608,6 +611,12 @@ impl EventRuns {
         self.probing.events_per_probe
     }
 
+    pub(crate) fn waits_by_itself(&mut self, position: u64) {
+        if position >= self.front {
+            self.event(position).waits_by_itself = true;
+        }
+    }
+
     /// The event ran as the next of a stretch in order, with every event before it done.
     pub(crate) fn runs_in_its_turn(&mut self, position: u64) {
         self.event(position).runs_at_front += 1;
@@ -824,7 +833,9 @@ impl EventRuns {
             let sees = if is_at_front && event.awaits_outputs {
                 RowsSeen::ItsOwnAndAnswers
             } else if !is_at_front
-                || event.runs_at_front == 0 && event.last_run.end != RunEnd::ReadTooMuch
+                || event.runs_at_front == 0
+                    && event.last_run.end != RunEnd::ReadTooMuch
+                    && !event.waits_by_itself
             {
                 RowsSeen::AtHand
             } else if event.asks_at_random || event.runs_at_front >= MOST_RUNS_AT_FRONT {
@@ -908,6 +919,10 @@ impl EventRuns {
     /// Whether the event, which read a row that changed since, is to run again now. Every one
     /// before it did, as far as they have to.
     fn may_rerun(&mut self, position: u64) -> bool {
+        // The rows at hand are others' by the time it goes on, and its turn waits for it.
+        if position != self.front && self.event(position).waits_by_itself {
+            return false;
+        }
         let Reruns { from, reach, last } = self.reruns;
         if position <= last {
             // So many turned out right.

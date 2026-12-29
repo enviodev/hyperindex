@@ -527,6 +527,7 @@ impl RunPlanner {
                 LogEntry::GoesOnByItself => {
                     let run = current.get_or_insert_default();
                     run.goes_on_by_itself = true;
+                    self.runs.waits_by_itself(position);
                     self.is_settled_told = false;
                     continue;
                 }

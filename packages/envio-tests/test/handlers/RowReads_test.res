@@ -83,6 +83,7 @@ let answerThousands = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.
 
 @val external startedOnOlderRow: array<int> = "globalThis.startedOnOlderRow"
 @val external startedAsItWrote: int = "globalThis.startedAsItWrote"
+@val external mostRunsOfAnEventThatWaits: int = "globalThis.mostRunsOfAnEventThatWaits"
 
 let handlerMessages = (indexer: IndexerRunner.t) =>
   indexer.allLogsAsJson()->Array.filterMap(line =>
@@ -253,6 +254,34 @@ shared.startedOnOlderRow = [];`,
       await answerThousands(~indexer, ~source=source(1))
       let seats: array<{"id": string, "row": int}> = await indexer.query("Seat")
       t.expect((startedOnOlderRow, seats)).toEqual(([], [{"id": "seat", "row": 3_999}]))
+    },
+  )
+
+  // While one event in ten waits for something of its own, later ones change the row it reads then.
+  scenario(
+    ~name="row-reads-after-a-wait-of-its-own",
+    ~effects=`
+const runsOf = new Map<number, number>();
+shared.mostRunsOfAnEventThatWaits = 0;`,
+    ~handler=`
+  const number = (block - 1) * 100 + event.logIndex;
+  if (number % 10 === 0) {
+    const runs = (runsOf.get(number) ?? 0) + 1;
+    runsOf.set(number, runs);
+    shared.mostRunsOfAnEventThatWaits = Math.max(shared.mostRunsOfAnEventThatWaits, runs);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const seat = await context.Seat.getOrCreate({ id: "seat", row: 0 });
+  context.Seat.set({ ...seat, row: seat.row + 1 });`,
+  )->Scenario.it(
+    "happen twice for an event that waits for something of its own before it reads",
+    ~sources=[{chain: 1}],
+    // Real time: handlers go on in between others.
+    ~virtualTime=false,
+    async (~t, ~indexer, ~source) => {
+      await answerThousands(~indexer, ~source=source(1))
+      let seats: array<{"id": string, "row": int}> = await indexer.query("Seat")
+      t.expect((mostRunsOfAnEventThatWaits, seats)).toEqual((2, [{"id": "seat", "row": 4_000}]))
     },
   )
 
