@@ -177,6 +177,7 @@ let forgetRows = (loop: t) => {
   loop.unnumbered->Array.forEach(release)
   release(loop.named)
   loop.cellsByNumber = Map.make()
+  loop.rowsPreloadsLeft->Map.clear
   loop->noteRowLetGoOf
   loop.tables->Array.forEach(table => {
     table.cells = Map.make()

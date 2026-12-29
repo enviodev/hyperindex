@@ -317,6 +317,7 @@ and end = (loop: t, run: run, status) => {
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch => loop->endBurst(run)
   | Running if run.kind === Preload =>
+    loop->noteRowsPreloadLeaves(run)
     run.status = status
     loop->recordSeconds(run)
     run.refusedRead->Option.forEach(exn => loop->failBatch(exn))
@@ -435,6 +436,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     lastHandOverThatPutRowsBack: -1,
     handOversRustHadTaken: 0,
     frontFromWhichMemoryIsRight: 0.,
+    rowsPreloadsLeft: Map.make(),
     eventsSinceMiss: 0,
     foundIsPreload: false,
     eventsPerProbe: 1.,

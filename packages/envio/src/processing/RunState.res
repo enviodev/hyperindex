@@ -77,6 +77,9 @@ type t = {
   // Since all rows were let go of, rows may be missing that events left and that aren't stored.
   // Memory may have older versions of them until the front is here.
   mutable frontFromWhichMemoryIsRight: float,
+  // For preload runs: what the ones before them wrote, as each row was left last, with the position
+  // of the event that did.
+  rowsPreloadsLeft: Map.t<cell, (row, float)>,
   // How many events in a row, by now, found all that their first run asked for at hand.
   mutable eventsSinceMiss: int,
   // Some run read `context.isPreload`, though no handler source names it. Every event starts over.

@@ -109,7 +109,10 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
   // The cell is looked up by the id, because the number of this one may stand for another row by
   // then.
   let askFor = asker => loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
-  let written = run->writtenIn(cell)
+  let written = switch run->writtenIn(cell) {
+  | None => loop->rowPreloadLeft(run, cell)
+  | written => written
+  }
   switch written === None ? loop->find(run, cell) : written {
   | exception exn => toPromise(Error(exn))
   | _ if run.status !== Running => loop->makeAbort(run)
