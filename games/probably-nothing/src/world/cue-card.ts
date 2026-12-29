@@ -127,8 +127,8 @@ export class CueCard {
     return this.up > 0.5 && x > left && x < right && y > bottom && y < top;
   }
 
-  /** `focus` is how far away whatever the player looks at is. It is put away while the game is `isPaused`, and comes back after. */
-  update(dt: number, camera: THREE.PerspectiveCamera, size: { width: number; height: number }, { focus, from, isPaused }: { focus: number; from: CueCardFrom; isPaused: boolean }): void {
+  /** `focus` is how far away whatever the player looks at is, and `covered` how many pixels something hides at the edge that it comes in at. It is put away while the game is `isPaused`, and comes back after. */
+  update(dt: number, camera: THREE.PerspectiveCamera, size: { width: number; height: number }, { focus, from, covered, isPaused }: { focus: number; from: CueCardFrom; covered: number; isPaused: boolean }): void {
     this.quietFor = this.saying ? 0 : this.quietFor + dt;
     if (this.up === 0) this.from = from;
     const isWanted = this.quietFor < WAITS && this.shown !== null && !isPaused && from === this.from;
@@ -149,7 +149,8 @@ export class CueCard {
     const half = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * depth;
     const unit = (letter / size.height) * half * 2;
     const risen = 1 - (1 - this.up) ** 3;
-    const height = FOOT + CARD.height / 2 - (1 - risen) * (CARD.height + PLATE * 2 + 1) - this.nod * 0.12;
+    const foot = FOOT + covered / letter;
+    const height = foot + CARD.height / 2 - (1 - risen) * (CARD.height + PLATE * 2 + 1) - this.nod * 0.12;
     this.group.scale.setScalar(unit);
     this.group.quaternion.copy(camera.quaternion);
     // Everything is worked out from the edge that it comes in at.
@@ -163,7 +164,7 @@ export class CueCard {
     this.plate.scale.setScalar(plate.scale);
     this.plate.rotation.set(0, this.turning * Math.PI, 0.05 - this.lag * 0.05);
     const across = (units: number) => (units * letter * 2) / size.width;
-    const reach = 1 - ((FOOT + CARD.height) * letter * 2) / size.height;
+    const reach = 1 - ((foot + CARD.height) * letter * 2) / size.height;
     Object.assign(this.covers, { left: across(cardAt + plate.x - (isTall ? 0 : PLATE)), right: across(cardAt + CARD.width / 2), ...(inwards > 0 ? { bottom: -1, top: -reach } : { bottom: reach, top: 1 }) });
   }
 

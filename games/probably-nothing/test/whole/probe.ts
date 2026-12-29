@@ -62,7 +62,7 @@ export interface WagonState {
   isPaused: boolean;
   /** The job that it is at, and which step of it. */
   quest: string | null;
-  /** The hall in which it stops for the next one that is still to be done. */
+  /** The hall in which it stops for the next one that is still to be done, or for the mirror. */
   waitsInHall: number | null;
   step: string | null;
   /** What the lamp has to be held on and hasn't been, ahead of the wagon. The odd one out is nobody's duty, so it isn't here. */
@@ -345,6 +345,12 @@ export function openProbe(game: unknown, services: Services): void {
     const { years, hall } = ride as unknown as { years: YearCounter; hall: { data: LevelBlock } };
     return { onScreen: years.year, isRunning: years.isRunning, ofHall: yearOf(hall.data) };
   };
+  /** Where a job or the mirror is in the way. */
+  const barrierOf = (ride: Ride): number => {
+    const { dressingUp } = ride as unknown as { dressingUp: { stopAt: number | null } | null };
+    return Math.max(ride.quests.stopAt ?? -Infinity, dressingUp?.stopAt ?? -Infinity);
+  };
+  const hallAt = (z: number): number | null => (z === -Infinity ? null : Math.floor(-z / HALL_LENGTH));
   const wagonOf = (ride: Ride): WagonState => ({
     speed: Math.round(ride.speed * 100) / 100,
     toGo: Math.round(ride.remaining * 10) / 10,
@@ -353,7 +359,7 @@ export function openProbe(game: unknown, services: Services): void {
     standsAt: ride.speed === 0 ? (ride.stops.find(({ z }) => Math.abs(z - ride.z) < STANDS_AT)?.id ?? null) : null,
     isPaused: ride.isPaused,
     quest: ride.quests.current?.job.id ?? null,
-    waitsInHall: ride.quests.stopAt === null ? null : Math.floor(-ride.quests.stopAt / HALL_LENGTH),
+    waitsInHall: hallAt(barrierOf(ride)),
     step: ride.quests.current?.step.id ?? null,
     toLight: ride.spots.filter((spot) => !spot.read && spot.position.z < ride.z && !(ride as unknown as { aboard: { oddOne: { spots: readonly unknown[] } | null } }).aboard.oddOne?.spots.includes(spot)).map(({ position }) => justSpot(spotOf(position))),
     year: yearsOf(ride),

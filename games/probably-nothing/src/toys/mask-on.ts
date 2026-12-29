@@ -30,6 +30,9 @@ interface Parts {
   duck: THREE.Object3D | null;
 }
 
+/** The share of its edge that is there at the top, all but the thinnest. */
+const HIDES = 0.7;
+
 /** The mask that somebody has on during the ride: its edge round the picture, its trick, and the same one on the duck. It is changed at the mirror, in the hall or in the room. */
 export class MaskOn {
   private readonly parts: Parts;
@@ -58,6 +61,11 @@ export class MaskOn {
   }
   get worn(): MaskId | null {
     return this.id;
+  }
+  /** Pixels at the top of the picture that it hides. */
+  get covers(): number {
+    const { width, height } = this.parts.holding.input.size;
+    return this.seen === "me" ? 0 : smoothstep(0, 1, this.down) * edgeFor(width, height) * HIDES;
   }
   /** From the corner with the mirror, where it was put on already. */
   wear(id: MaskId): void {

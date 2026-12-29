@@ -518,6 +518,10 @@ export class Ride implements Place {
   wear(id: MaskId): void {
     this.maskOn.wear(id);
   }
+  /** Pixels at the top of the picture. */
+  get coveredByMask(): number {
+    return this.maskOn.covers;
+  }
   /** Where the job in hand wants the cart to stand, if it does. */
   private get stopAt(): number | null {
     const { stopAt } = this.quests;
@@ -754,9 +758,9 @@ export class Ride implements Place {
     const at = about === "scene" ? this.sights.map((one) => one.pointIn(hall)).find((point) => point) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
     // Some scenes go along with the wagon, so where one is now doesn't say which stop is its own.
     const stop = about === "scene" ? this.stops.find(({ id }) => id === `scene ${hall}`) : stopFor(this.stops, at!.z);
-    // What comes after a job tells how it ends.
-    const { stopAt } = this;
-    if (stop && stopAt !== null && stop.z < stopAt) return { is: "ahead" };
+    // What comes after a job tells how it ends, and nobody sees past the mirror.
+    const waitsAt = Math.max(this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
+    if (stop && stop.z < waitsAt) return { is: "ahead" };
     return at && stop && !this.fast && stop.z - this.z > -TOLD_FROM && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
   }
   /** What a thrown toy can hit. */

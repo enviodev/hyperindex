@@ -60,7 +60,8 @@ async function hold(game: WholeGame): Promise<{ comesNearer: boolean; goesAlong:
   await game.step(2);
   game.log(`goes along: ${(left - along.left).toFixed(1)} degrees to the right, and is ${along.high.toFixed(1)} high`);
   game.log(`held: ${[before, held, (await game.state()).view.high].map((high) => high.toFixed(1)).join(", ")} degrees high, can be selected: ${selectable.join(", ")}`);
-  return { comesNearer: held < before * 0.7, goesAlong: left - along.left > 3 && Math.abs(along.high - held) < 2, goesBack: Math.abs((await game.state()).view.high - before) < 2, selected, selectable };
+  // On something written it may come nearer still.
+  return { comesNearer: held < before * 0.7, goesAlong: left - along.left > 3 && along.high - held < 2, goesBack: Math.abs((await game.state()).view.high - before) < 2, selected, selectable };
 }
 const HELD = { comesNearer: true, goesAlong: true, goesBack: true, selected: "", selectable: [] };
 

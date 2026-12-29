@@ -193,7 +193,8 @@ export class Game {
       this.place?.update(slice);
       this.noticing?.update(slice);
       // On a line there is always something in the lap of whoever rides, and only a roof overhead.
-      cueCard.update(slice, gfx.camera, input.size, { focus: gfx.focus, from: this.place instanceof Ride ? "above" : "below", isPaused: this.place instanceof Ride && this.place.isPaused });
+      const ride = this.place instanceof Ride ? this.place : null;
+      cueCard.update(slice, gfx.camera, input.size, { focus: gfx.focus, from: ride ? "above" : "below", covered: ride?.coveredByMask ?? 0, isPaused: ride?.isPaused ?? false });
       input.endFrame();
     }
     this.keepWay();

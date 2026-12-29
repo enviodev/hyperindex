@@ -131,6 +131,8 @@ export class Tunnel {
   private readonly entrance: Hall;
   private door: THREE.Group | null = null;
   private readonly built = new Map<Hall, Built>();
+  /** What it was built for when it was last drawn. Somebody may have asked for its holes since, and had it built again. */
+  private readonly drawnFor = new Map<Hall, string>();
   private readonly pins = new Map<Hall, Pinned[]>();
   private readonly crowds = new Map<PartId | Thing, Crowd>();
   /** What is drawn of a part from where nobody can tell the difference. */
@@ -432,7 +434,7 @@ export class Tunnel {
       hall.paint.update(dt);
       hall.level = approach(hall.level, hall.goal * (hall.lit ? warmUp(hall.since) : 1), hall.lit ? 22 : 5, dt);
     }
-    if (first !== this.first || this.changed || this.falls || this.visible.some((hall) => this.built.get(hall)?.key !== this.keyOf(hall))) {
+    if (first !== this.first || this.changed || this.falls || this.visible.some((hall) => this.drawnFor.get(hall) !== this.keyOf(hall))) {
       this.first = first;
       this.changed = false;
       this.arrange();
@@ -468,6 +470,7 @@ export class Tunnel {
     for (const hall of [...halls.filter(isInLamplight), ...far]) {
       if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
       if (hall === firstInShade) for (const crowd of crowds) crowd.endOfSunlight();
+      this.drawnFor.set(hall, this.keyOf(hall));
       for (const [i, { part, matrix, color, extra, isOnlyInk }] of this.build(hall).placed.entries()) {
         const crowd = (far.includes(hall) && this.farCrowds.get(part)) || this.crowds.get(part);
         if (crowd) crowd.add(at(matrix, isOnlyInk ? "ink" : part, hall, PLACES.built + i), color, extra);
