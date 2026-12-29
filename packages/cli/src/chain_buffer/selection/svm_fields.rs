@@ -218,12 +218,15 @@ pub(crate) fn push_unique(columns: &mut Vec<&'static str>, column: &'static str)
     }
 }
 
-fn extra_columns(table: &[HandlerField], selected: &[String]) -> Result<Vec<&'static str>> {
+fn extra_columns<'a>(
+    table: &[HandlerField],
+    selected: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<&'static str>> {
     let mut columns = Vec::new();
     for name in selected {
         let field = table
             .iter()
-            .find(|field| field.js_name == name.as_str())
+            .find(|field| field.js_name == name)
             .with_context(|| format!("unknown field {name:?}"))?;
         for &column in field.columns {
             push_unique(&mut columns, column);
@@ -241,7 +244,9 @@ fn with_keys(keys: &[&'static str], extras: &[&'static str]) -> Vec<&'static str
 }
 
 /// Transaction table columns, or empty when nothing on the stored row is read.
-pub(crate) fn transaction_query_columns(selected: &[String]) -> Result<Vec<&'static str>> {
+pub(crate) fn transaction_query_columns<'a>(
+    selected: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<&'static str>> {
     let extras = extra_columns(TRANSACTION, selected)?;
     if extras.is_empty() {
         Ok(Vec::new())
@@ -258,7 +263,7 @@ pub(crate) fn account_activity_query_columns(selected: &[String]) -> Result<Vec<
     } else {
         Ok(with_keys(
             ACTIVITY_KEYS,
-            &extra_columns(ACCOUNT_ACTIVITY, selected)?,
+            &extra_columns(ACCOUNT_ACTIVITY, selected.iter().map(String::as_str))?,
         ))
     }
 }
@@ -267,12 +272,17 @@ pub(crate) fn log_query_columns(selected: &[String]) -> Result<Vec<&'static str>
     if selected.is_empty() {
         Ok(Vec::new())
     } else {
-        Ok(with_keys(LOG_KEYS, &extra_columns(LOG, selected)?))
+        Ok(with_keys(
+            LOG_KEYS,
+            &extra_columns(LOG, selected.iter().map(String::as_str))?,
+        ))
     }
 }
 
 /// Extra block columns on top of the always-fetched slot/hash/time trio.
-pub(crate) fn block_extra_columns(selected: &[String]) -> Result<Vec<&'static str>> {
+pub(crate) fn block_extra_columns<'a>(
+    selected: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<&'static str>> {
     extra_columns(BLOCK, selected)
 }
 
@@ -283,19 +293,19 @@ pub(crate) fn block_mask_columns(mask: u64) -> Result<Vec<&'static str>> {
     use crate::chain_buffer::tables::svm::SvmBlockField;
     use strum::VariantArray;
     let mask = mask & !SvmBlockField::TRANSACTION_COUNTS_MASK;
-    let selected: Vec<String> = SvmBlockField::VARIANTS
-        .iter()
-        .filter(|field| mask & (1u64 << (**field as u32)) != 0)
-        .map(|field| field.name().to_string())
-        .collect();
-    block_extra_columns(&selected)
+    block_extra_columns(
+        SvmBlockField::VARIANTS
+            .iter()
+            .filter(|field| mask & (1u64 << (**field as u32)) != 0)
+            .map(|field| field.name()),
+    )
 }
 
 pub(crate) fn instruction_query_columns(
     selected: &[String],
     has_account_filters: bool,
 ) -> Result<Vec<&'static str>> {
-    let _ = extra_columns(INSTRUCTION, selected)?;
+    let _ = extra_columns(INSTRUCTION, selected.iter().map(String::as_str))?;
     let mut columns = INSTRUCTION_REQUIRED.to_vec();
     if has_account_filters
         || selected
@@ -322,7 +332,7 @@ mod tests {
 
     use super::*;
     use crate::chain_buffer::tables::svm::SvmBlockField;
-    use crate::chain_buffer::tables::svm::SvmTxField;
+    use crate::chain_buffer::tables::svm::SvmTransactionField;
 
     fn names(table: &[HandlerField]) -> Vec<&'static str> {
         table.iter().map(|field| field.js_name).collect()
@@ -368,7 +378,7 @@ mod tests {
     fn transaction_names_match_store_ordinals() {
         assert_eq!(
             names(TRANSACTION),
-            SvmTxField::VARIANTS
+            SvmTransactionField::VARIANTS
                 .iter()
                 .map(|field| field.name())
                 .collect::<Vec<_>>()
@@ -475,7 +485,7 @@ mod tests {
     #[test]
     fn transaction_index_alone_fetches_no_transaction_table() {
         assert!(
-            transaction_query_columns(&["transactionIndex".to_string()])
+            transaction_query_columns(["transactionIndex"])
                 .unwrap()
                 .is_empty()
         );

@@ -17,7 +17,7 @@ use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::{Block, Transaction};
 use serde_json::Value as Json;
 
-use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField, TransactionField};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 
 /// Which JSON-RPC response carries a transaction field.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, strum::VariantArray)]
@@ -35,8 +35,8 @@ pub(crate) enum Carrier {
     Either,
 }
 
-pub(crate) fn tx_carrier(field: EvmTxField) -> Carrier {
-    use EvmTxField::*;
+pub(crate) fn tx_carrier(field: EvmTransactionField) -> Carrier {
+    use EvmTransactionField::*;
     match field {
         TransactionIndex | Hash => Carrier::Log,
         Gas | GasPrice | Input | Nonce | Value | V | R | S | YParity | MaxPriorityFeePerGas
@@ -46,68 +46,6 @@ pub(crate) fn tx_carrier(field: EvmTxField) -> Carrier {
         | Status | L1Fee | L1GasPrice | L1GasUsed | L1FeeScalar | GasUsedForL1 => Carrier::Receipt,
         From | To | Type => Carrier::Either,
     }
-}
-
-/// The store column a requested transaction field lands in; see
-/// `BlockField::store_column` for what `None` means.
-pub(crate) fn tx_field_column(field: TransactionField) -> Option<EvmTxField> {
-    use TransactionField as Q;
-    Some(match field {
-        Q::TransactionIndex => EvmTxField::TransactionIndex,
-        Q::Hash => EvmTxField::Hash,
-        Q::From => EvmTxField::From,
-        Q::To => EvmTxField::To,
-        Q::Gas => EvmTxField::Gas,
-        Q::GasPrice => EvmTxField::GasPrice,
-        Q::MaxPriorityFeePerGas => EvmTxField::MaxPriorityFeePerGas,
-        Q::MaxFeePerGas => EvmTxField::MaxFeePerGas,
-        Q::CumulativeGasUsed => EvmTxField::CumulativeGasUsed,
-        Q::EffectiveGasPrice => EvmTxField::EffectiveGasPrice,
-        Q::GasUsed => EvmTxField::GasUsed,
-        Q::Input => EvmTxField::Input,
-        Q::Nonce => EvmTxField::Nonce,
-        Q::Value => EvmTxField::Value,
-        Q::V => EvmTxField::V,
-        Q::R => EvmTxField::R,
-        Q::S => EvmTxField::S,
-        Q::ContractAddress => EvmTxField::ContractAddress,
-        Q::LogsBloom => EvmTxField::LogsBloom,
-        Q::Root => EvmTxField::Root,
-        Q::Status => EvmTxField::Status,
-        Q::YParity => EvmTxField::YParity,
-        Q::MaxFeePerBlobGas => EvmTxField::MaxFeePerBlobGas,
-        Q::BlobVersionedHashes => EvmTxField::BlobVersionedHashes,
-        Q::Type => EvmTxField::Type,
-        Q::L1Fee => EvmTxField::L1Fee,
-        Q::L1GasPrice => EvmTxField::L1GasPrice,
-        Q::L1GasUsed => EvmTxField::L1GasUsed,
-        Q::L1FeeScalar => EvmTxField::L1FeeScalar,
-        Q::GasUsedForL1 => EvmTxField::GasUsedForL1,
-        Q::AccessList => EvmTxField::AccessList,
-        Q::AuthorizationList => EvmTxField::AuthorizationList,
-        Q::BlockHash
-        | Q::BlockNumber
-        | Q::ChainId
-        | Q::L1BlockNumber
-        | Q::L1BaseFeeScalar
-        | Q::L1BlobBaseFee
-        | Q::L1BlobBaseFeeScalar
-        | Q::Sighash
-        | Q::BlobGasPrice
-        | Q::BlobGasUsed
-        | Q::DepositNonce
-        | Q::DepositReceiptVersion
-        | Q::Mint
-        | Q::SourceHash => return None,
-    })
-}
-
-/// Selection mask over store field ordinals.
-pub(crate) fn tx_mask(fields: &[TransactionField]) -> u64 {
-    fields
-        .iter()
-        .filter_map(|&f| tx_field_column(f))
-        .fold(0, |acc, f| acc | 1u64 << (f as u32))
 }
 
 /// The block field the store derives from its key, so a row always has it.
@@ -133,9 +71,10 @@ pub(crate) const BLOCK_OBSERVATION_MASK: u64 = BLOCK_KEY_MASK
 /// widening never costs a request; the other two are nested structures rather
 /// than a single value, and cost enough to decode to be worth the refetch on
 /// the rare page that wants them.
-pub(crate) const TX_EAGER_EXCLUDED_MASK: u64 = (1u64 << (EvmTxField::EffectiveGasPrice as u32))
-    | (1u64 << (EvmTxField::AccessList as u32))
-    | (1u64 << (EvmTxField::AuthorizationList as u32));
+pub(crate) const TX_EAGER_EXCLUDED_MASK: u64 = (1u64
+    << (EvmTransactionField::EffectiveGasPrice as u32))
+    | (1u64 << (EvmTransactionField::AccessList as u32))
+    | (1u64 << (EvmTransactionField::AuthorizationList as u32));
 
 /// Every transaction field one response carries. Read once per referenced
 /// transaction, so the fold over `tx_carrier` happens once for the process.
@@ -145,23 +84,12 @@ pub(crate) fn tx_mask_of(carrier: Carrier) -> u64 {
     use strum::VariantArray;
     static MASKS: LazyLock<[u64; Carrier::VARIANTS.len()]> = LazyLock::new(|| {
         let mut masks = [0u64; Carrier::VARIANTS.len()];
-        for &field in EvmTxField::VARIANTS {
+        for &field in EvmTransactionField::VARIANTS {
             masks[tx_carrier(field) as usize] |= 1u64 << (field as u32);
         }
         masks
     });
     MASKS[carrier as usize]
-}
-
-/// The requested fields a selection mask stands for: the inverse of
-/// `tx_mask`, for turning an accumulated need back into a fetch.
-pub(crate) fn tx_fields_in(mask: u64) -> Vec<TransactionField> {
-    use strum::VariantArray;
-    TransactionField::VARIANTS
-        .iter()
-        .copied()
-        .filter(|&f| tx_field_column(f).is_some_and(|c| mask & (1u64 << (c as u32)) != 0))
-        .collect()
 }
 
 pub(crate) fn parse_hex_u64(s: &str) -> Result<u64> {
@@ -253,8 +181,12 @@ pub(crate) fn set_block_field(block: &mut Block, field: EvmBlockField, raw: &Jso
 
 /// Assign one decoded transaction field. The two `Carrier::Log` fields are set
 /// from the log by the caller and never reach here.
-pub(crate) fn set_tx_field(tx: &mut Transaction, field: EvmTxField, raw: &Json) -> Result<()> {
-    use EvmTxField::*;
+pub(crate) fn set_tx_field(
+    tx: &mut Transaction,
+    field: EvmTransactionField,
+    raw: &Json,
+) -> Result<()> {
+    use EvmTransactionField::*;
     let name = field.name();
     match field {
         TransactionIndex => {
@@ -298,9 +230,8 @@ pub(crate) fn set_tx_field(tx: &mut Transaction, field: EvmTxField, raw: &Json) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecosystems::evm::fields::BlockField;
+    use crate::ecosystems::evm::fields::EvmBlockField;
     use serde_json::json;
-    use strum::VariantArray;
 
     #[test]
     fn parse_hex_u64_cases() {
@@ -322,7 +253,7 @@ mod tests {
         let mut tx = Transaction::default();
         set_tx_field(
             &mut tx,
-            EvmTxField::AccessList,
+            EvmTransactionField::AccessList,
             &json!([{
                 "address": "0x".to_string() + &"22".repeat(20),
                 "storageKeys": ["0x".to_string() + &"11".repeat(32)],
@@ -331,7 +262,7 @@ mod tests {
         .unwrap();
         set_tx_field(
             &mut tx,
-            EvmTxField::AuthorizationList,
+            EvmTransactionField::AuthorizationList,
             &json!([{
                 "chainId": "0x1",
                 "address": "0x".to_string() + &"22".repeat(20),
@@ -362,9 +293,19 @@ mod tests {
     fn a_decimal_field_reads_from_a_string_or_a_bare_number() {
         // Providers differ on whether `l1FeeScalar` is quoted.
         let mut from_string = Transaction::default();
-        set_tx_field(&mut from_string, EvmTxField::L1FeeScalar, &json!("1.5")).unwrap();
+        set_tx_field(
+            &mut from_string,
+            EvmTransactionField::L1FeeScalar,
+            &json!("1.5"),
+        )
+        .unwrap();
         let mut from_number = Transaction::default();
-        set_tx_field(&mut from_number, EvmTxField::L1FeeScalar, &json!(1.5)).unwrap();
+        set_tx_field(
+            &mut from_number,
+            EvmTransactionField::L1FeeScalar,
+            &json!(1.5),
+        )
+        .unwrap();
         assert_eq!(
             (from_string.l1_fee_scalar, from_number.l1_fee_scalar),
             (Some(1.5), Some(1.5))
@@ -378,26 +319,5 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("timestamp"), "{err}");
-    }
-
-    #[test]
-    fn every_store_field_is_reachable_from_a_requested_field() {
-        // The two conversions are the only way a selection reaches a column, so
-        // a store field no requested field maps onto would be unselectable.
-        let blocks: Vec<EvmBlockField> = BlockField::VARIANTS
-            .iter()
-            .filter_map(|f| f.store_column())
-            .collect();
-        let txs: Vec<EvmTxField> = TransactionField::VARIANTS
-            .iter()
-            .filter_map(|&f| tx_field_column(f))
-            .collect();
-        assert_eq!(
-            (
-                EvmBlockField::VARIANTS.iter().all(|f| blocks.contains(f)),
-                EvmTxField::VARIANTS.iter().all(|f| txs.contains(f)),
-            ),
-            (true, true)
-        );
     }
 }

@@ -29,10 +29,10 @@ use serde_json::{Value as Json, json};
 use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::page::PageData;
 use crate::chain_buffer::tables::evm::{push_block, push_transaction};
-use crate::ecosystems::evm::fields::{BlockField, TransactionField};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField, fields_in_mask};
 use crate::ecosystems::evm::rpc_fields::{
     BLOCK_HASH_MASK, BLOCK_KEY_MASK, BLOCK_OBSERVATION_MASK, BLOCK_TIMESTAMP_MASK, Carrier,
-    TX_EAGER_EXCLUDED_MASK, tx_fields_in, tx_mask_of,
+    TX_EAGER_EXCLUDED_MASK, tx_mask_of,
 };
 use crate::ecosystems::evm::rpc_responses::{self as responses, ResponseError};
 use crate::sources::inflight::Inflight;
@@ -639,8 +639,8 @@ fn check_trusted_log_timestamps(
 
 /// What a transaction row built from its log holds: its key and hash.
 const LOG_TRANSACTION_FIELDS: u64 = (1
-    << crate::ecosystems::evm::fields::EvmTxField::TransactionIndex as u32)
-    | (1 << crate::ecosystems::evm::fields::EvmTxField::Hash as u32);
+    << crate::ecosystems::evm::fields::EvmTransactionField::TransactionIndex as u32)
+    | (1 << crate::ecosystems::evm::fields::EvmTransactionField::Hash as u32);
 
 fn add_transactions(
     page: &mut PageData,
@@ -701,11 +701,11 @@ fn fill_block_page(
 /// single batch.
 pub(crate) struct BlockRead {
     pub covering: u64,
-    fields: Vec<BlockField>,
+    fields: Vec<EvmBlockField>,
     /// The subset of `fields` some registration on this chain selected. The
     /// rest are read for the reorg check alone, and a response missing one of
     /// those is a bad answer rather than a selection the chain cannot serve.
-    selected: Vec<BlockField>,
+    selected: Vec<EvmBlockField>,
 }
 
 impl BlockRead {
@@ -713,8 +713,8 @@ impl BlockRead {
         let covering = chain_mask | BLOCK_OBSERVATION_MASK;
         BlockRead {
             covering,
-            fields: BlockField::in_store_mask(covering),
-            selected: BlockField::in_store_mask(chain_mask & !BLOCK_OBSERVATION_MASK),
+            fields: fields_in_mask::<EvmBlockField>(covering),
+            selected: fields_in_mask::<EvmBlockField>(chain_mask & !BLOCK_OBSERVATION_MASK),
         }
     }
 
@@ -722,7 +722,7 @@ impl BlockRead {
     fn observations_only() -> Self {
         BlockRead {
             covering: BLOCK_OBSERVATION_MASK,
-            fields: BlockField::in_store_mask(BLOCK_OBSERVATION_MASK),
+            fields: fields_in_mask::<EvmBlockField>(BLOCK_OBSERVATION_MASK),
             selected: Vec::new(),
         }
     }
@@ -734,7 +734,7 @@ impl BlockRead {
 /// much as its own responses happen to carry.
 struct TxReadPlan {
     covering: u64,
-    fields: Vec<TransactionField>,
+    fields: Vec<EvmTransactionField>,
     reads: ResponsesToRead,
     entries: Vec<(TxKey, format::Hash)>,
 }
@@ -808,7 +808,7 @@ fn plan_transactions(refs: &PageRefs, known: &dyn Known, chain_mask: u64) -> Vec
             let covering = group.wanted | (chain_mask & !TX_EAGER_EXCLUDED_MASK & reads.carries());
             TxReadPlan {
                 covering,
-                fields: tx_fields_in(covering),
+                fields: fields_in_mask::<EvmTransactionField>(covering),
                 reads,
                 entries: group.entries,
             }
@@ -962,7 +962,7 @@ async fn read_opt(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
+    use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
     use parking_lot::Mutex;
 
     /// What an earlier page left the chain holding, by the fields each row
@@ -1019,7 +1019,7 @@ mod tests {
         1u64 << (field as u32)
     }
 
-    fn tx_bit(field: EvmTxField) -> u64 {
+    fn tx_bit(field: EvmTransactionField) -> u64 {
         1u64 << (field as u32)
     }
 
@@ -1164,7 +1164,7 @@ mod tests {
         let refs = refs_for(
             50,
             0,
-            tx_bit(EvmTxField::Hash) | tx_bit(EvmTxField::TransactionIndex),
+            tx_bit(EvmTransactionField::Hash) | tx_bit(EvmTransactionField::TransactionIndex),
         );
         let plan = plan_transactions(&refs, &TestKnown::default(), 0);
         assert_eq!(planned_keys(&plan), Vec::<TxKey>::new());
@@ -1172,7 +1172,7 @@ mod tests {
 
     #[test]
     fn a_transaction_the_store_already_covers_is_not_read_again() {
-        let wanted = tx_bit(EvmTxField::Gas);
+        let wanted = tx_bit(EvmTransactionField::Gas);
         let known = TestKnown::default();
         known.insert_evm_txs_covering(
             vec![Transaction {
@@ -1190,7 +1190,7 @@ mod tests {
     fn a_field_that_came_back_null_still_counts_as_covered() {
         // `to` is null on a contract creation. Judged by stored values alone
         // the row would look unfetched and be requested on every later page.
-        let wanted = tx_bit(EvmTxField::To);
+        let wanted = tx_bit(EvmTransactionField::To);
         let known = TestKnown::default();
         known.insert_evm_txs_covering(
             vec![Transaction {
@@ -1229,10 +1229,14 @@ mod tests {
             &hash(0xdd),
             SelectedFields {
                 block_mask: 0,
-                tx_mask: tx_bit(EvmTxField::Gas),
+                tx_mask: tx_bit(EvmTransactionField::Gas),
             },
         );
-        let plan = plan_transactions(&refs, &TestKnown::default(), tx_bit(EvmTxField::Gas));
+        let plan = plan_transactions(
+            &refs,
+            &TestKnown::default(),
+            tx_bit(EvmTransactionField::Gas),
+        );
         assert_eq!(planned_keys(&plan), vec![(50, 1)]);
     }
 
@@ -1293,9 +1297,9 @@ mod tests {
         // selections that differ but are answered by the same request share a
         // group, since what they are decoded for no longer depends on the row.
         let mut refs = PageRefs::default();
-        let gas = tx_bit(EvmTxField::Gas);
-        let input = tx_bit(EvmTxField::Input);
-        let gas_used = tx_bit(EvmTxField::GasUsed);
+        let gas = tx_bit(EvmTransactionField::Gas);
+        let input = tx_bit(EvmTransactionField::Input);
+        let gas_used = tx_bit(EvmTransactionField::GasUsed);
         for (index, mask) in [(0u32, gas), (1, input), (2, gas_used)] {
             refs.add(
                 50,
@@ -1328,8 +1332,8 @@ mod tests {
             (read.covering, read.fields, read.selected),
             (
                 miner | gas_used | BLOCK_OBSERVATION_MASK,
-                BlockField::in_store_mask(miner | gas_used | BLOCK_OBSERVATION_MASK),
-                BlockField::in_store_mask(miner | gas_used),
+                fields_in_mask::<EvmBlockField>(miner | gas_used | BLOCK_OBSERVATION_MASK),
+                fields_in_mask::<EvmBlockField>(miner | gas_used),
             )
         );
     }
@@ -1373,9 +1377,9 @@ mod tests {
         // `input` rides the same `eth_getTransactionByHash` the page already
         // pays for, so it is decoded too, but `gasUsed` is on the receipt, and
         // widening to it would cost a request this page never needed.
-        let gas = tx_bit(EvmTxField::Gas);
-        let input = tx_bit(EvmTxField::Input);
-        let gas_used = tx_bit(EvmTxField::GasUsed);
+        let gas = tx_bit(EvmTransactionField::Gas);
+        let input = tx_bit(EvmTransactionField::Input);
+        let gas_used = tx_bit(EvmTransactionField::GasUsed);
         let plan = plan_transactions(
             &refs_for(50, 0, gas),
             &TestKnown::default(),
@@ -1401,9 +1405,9 @@ mod tests {
         // much of a response is read, never whether one is read. A page whose
         // every field comes off the log still costs nothing.
         let plan = plan_transactions(
-            &refs_for(50, 0, tx_bit(EvmTxField::Hash)),
+            &refs_for(50, 0, tx_bit(EvmTransactionField::Hash)),
             &TestKnown::default(),
-            tx_bit(EvmTxField::Gas) | tx_bit(EvmTxField::GasUsed),
+            tx_bit(EvmTransactionField::Gas) | tx_bit(EvmTransactionField::GasUsed),
         );
         assert_eq!(planned_keys(&plan), Vec::<TxKey>::new());
     }
@@ -1413,7 +1417,7 @@ mod tests {
         // `effectiveGasPrice` falls back to a second request on chains predating
         // EIP-1559, and the list-shaped fields are the only ones whose decoding
         // is more than a word. None is worth reading for a page that did not ask.
-        let gas = tx_bit(EvmTxField::Gas);
+        let gas = tx_bit(EvmTransactionField::Gas);
         let plan = plan_transactions(
             &refs_for(50, 0, gas),
             &TestKnown::default(),
@@ -1428,7 +1432,7 @@ mod tests {
     #[test]
     fn a_page_that_wants_an_excluded_field_is_still_read_for_it() {
         // Excluded from the widening, not from the selection.
-        let access_list = tx_bit(EvmTxField::AccessList);
+        let access_list = tx_bit(EvmTransactionField::AccessList);
         let plan = plan_transactions(
             &refs_for(50, 0, access_list),
             &TestKnown::default(),
@@ -1444,15 +1448,19 @@ mod tests {
     fn the_carrier_of_the_selected_fields_decides_which_responses_are_read() {
         let plans = (
             // Transaction-only.
-            ResponsesToRead::for_mask(tx_bit(EvmTxField::Input)),
+            ResponsesToRead::for_mask(tx_bit(EvmTransactionField::Input)),
             // Receipt-only.
-            ResponsesToRead::for_mask(tx_bit(EvmTxField::GasUsed)),
+            ResponsesToRead::for_mask(tx_bit(EvmTransactionField::GasUsed)),
             // One of each.
-            ResponsesToRead::for_mask(tx_bit(EvmTxField::Input) | tx_bit(EvmTxField::GasUsed)),
+            ResponsesToRead::for_mask(
+                tx_bit(EvmTransactionField::Input) | tx_bit(EvmTransactionField::GasUsed),
+            ),
             // Carried by both, so the transaction alone answers it.
-            ResponsesToRead::for_mask(tx_bit(EvmTxField::From)),
+            ResponsesToRead::for_mask(tx_bit(EvmTransactionField::From)),
             // Carried by both, alongside a receipt-only field: no second request.
-            ResponsesToRead::for_mask(tx_bit(EvmTxField::From) | tx_bit(EvmTxField::GasUsed)),
+            ResponsesToRead::for_mask(
+                tx_bit(EvmTransactionField::From) | tx_bit(EvmTransactionField::GasUsed),
+            ),
         );
         assert_eq!(
             plans,

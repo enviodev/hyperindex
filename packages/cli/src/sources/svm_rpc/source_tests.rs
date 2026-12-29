@@ -10,7 +10,7 @@ use crate::address_store::test_support::svm_store;
 use crate::chain_buffer::selection::svm::{
     SvmInstructionInput, SvmOnEventRegistrationInput, SvmProgramInput,
 };
-use crate::chain_buffer::tables::svm::SvmTransactionCounts;
+use crate::chain_buffer::tables::svm::{SvmTransactionCounts, encode_strings};
 use crate::chain_buffer::{ChainBufferConfig, RegistrationsInput};
 use crate::sources::svm_hypersync::{SvmClientConfig, SvmHyperSyncClient};
 use crate::sources::testing::mock_rpc_server::{MockRpcServer, Reply, expect};
@@ -40,8 +40,8 @@ fn buffer() -> ChainBuffer {
                             index: 0,
                             is_wildcard: true,
                             start_block: None,
-                            is_inner: None,
-                            account_filters: vec![],
+                            conditions: Default::default(),
+                            joined_row_conditions: Default::default(),
                             transaction_fields: names(&[
                                 "signature",
                                 "feePayer",
@@ -610,17 +610,11 @@ fn a_block_becomes_the_rows_hypersync_answers_with() {
 
     let token_program: Address = TOKEN_PROGRAM.parse().unwrap();
     let transfer = |path: &[u32], data: &[u8]| block::SelectedCall {
-        call: simple::InstructionCall {
-            slot: Some(10),
-            transaction_index: Some(1),
-            instruction_address: Some(path.to_vec()),
-            executing_account: Some(token_program),
-            account_arguments: Some(vec![address(1), address(2)]),
-            data: Some(data.to_vec()),
-            is_inner: Some(path.len() > 1),
-            tx_success: Some(true),
-            ..Default::default()
-        },
+        transaction_index: 1,
+        path: path.to_vec(),
+        program_id: TOKEN_PROGRAM.to_string(),
+        accounts: encode_strings(&[address(1).to_string(), address(2).to_string()]).unwrap(),
+        data: data.to_vec(),
         registrations: vec![0],
     };
     let log = |path: &[u32], kind: LogKind, message: String| simple::Log {
@@ -797,8 +791,6 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
     }
     let ordered = |rows: &mut simple::SolanaResponse| {
         rows.transactions.sort_by_key(|row| row.transaction_index);
-        rows.instruction_calls
-            .sort_by_key(|row| (row.transaction_index, row.instruction_address.clone()));
         rows.account_activity
             .sort_by_key(|row| (row.transaction_index, row.account_index));
         rows.logs
@@ -806,26 +798,41 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
         (
             rows.blocks.clone(),
             rows.transactions.clone(),
-            rows.instruction_calls.clone(),
             rows.logs.clone(),
             rows.account_activity.clone(),
         )
     };
+    let mut calls = rows.instruction_calls;
+    calls.sort_by_key(|call| (call.transaction_index, call.path.clone()));
+    let mut expected_calls: Vec<_> = expected
+        .instruction_calls
+        .iter()
+        .map(|call| block::SelectedCall {
+            transaction_index: call.transaction_index.unwrap(),
+            path: call.instruction_address.clone().unwrap(),
+            program_id: call.executing_account.unwrap().to_string(),
+            accounts: encode_strings(
+                &call
+                    .account_arguments
+                    .iter()
+                    .flatten()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap(),
+            data: call.data.clone().unwrap(),
+            registrations: vec![0],
+        })
+        .collect();
+    expected_calls.sort_by_key(|call| (call.transaction_index, call.path.clone()));
     let mut read = simple::SolanaResponse {
         blocks: vec![rows.block],
         transactions: rows.transactions,
-        instruction_calls: rows
-            .instruction_calls
-            .into_iter()
-            .map(|selected| selected.call)
-            .collect(),
         logs: rows.logs,
         account_activity: rows.account_activity,
         ..Default::default()
     };
-    assert!(
-        !read.instruction_calls.is_empty(),
-        "slot {slot} has no transfer"
-    );
+    assert!(!calls.is_empty(), "slot {slot} has no transfer");
+    assert_eq!(calls, expected_calls);
     assert_eq!(ordered(&mut read), ordered(&mut expected));
 }

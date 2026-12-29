@@ -14,13 +14,6 @@ pub(crate) fn exact_integer(number: f64) -> Option<i64> {
     (number.fract() == 0.0 && number.abs() < SAFE_INTEGER_BOUND).then_some(integer)
 }
 
-/// A field mask JavaScript passes as a number of bit flags.
-pub(crate) fn field_mask_from_js(mask: f64) -> anyhow::Result<u64> {
-    exact_integer(mask)
-        .and_then(|mask| u64::try_from(mask).ok())
-        .ok_or_else(|| anyhow::anyhow!("field mask {mask} is not an integer from 0 to 2^53"))
-}
-
 /// A block number, slot, timestamp or count, as the i64 a napi call returns,
 /// saturating at `i64::MAX`.
 pub(crate) fn u64_to_js(value: u64) -> i64 {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use alloy_primitives::hex;
 
-use crate::ecosystems::word_filter::{ValueFilter, Word, WordFilter};
+use crate::ecosystems::value_filter::{ValueFilter, Word, WordFilter};
 
 /// A log's topics by position and its data.
 #[derive(Clone, Copy)]
@@ -119,11 +119,36 @@ fn bytes_at<'a>(data: &'a [u8], offset: &Word) -> Option<&'a [u8]> {
     data.get(start..start.checked_add(length)?)
 }
 
+/// An address param's place in a log.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AddressParam {
+    Topic(usize),
+    DataWord(usize),
+}
+
+impl AddressParam {
+    /// `None` when the log doesn't hold an address there.
+    fn read<'a>(self, log: &LogContent<'a>) -> Option<&'a [u8]> {
+        let word = match self {
+            AddressParam::Topic(position) => <&Word>::try_from(log.topics[position]?).ok()?,
+            AddressParam::DataWord(word_index) => word_at(log.data, word_index * 32)?,
+        };
+        let (padding, address) = word.split_at(12);
+        padding.iter().all(|byte| *byte == 0).then_some(address)
+    }
+}
+
 /// One alternative of a `where`: all of it must hold.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LogFilter {
     pub(crate) topics: [TopicFilter; 4],
     pub(crate) data: Vec<DataFilter>,
+    /// Params that must be an address of the contract at a position of the
+    /// `where`'s `ReferencedContracts`. No query depends on them, unlike
+    /// `TopicFilter::ContractAddresses`, so nothing refetches a log dropped
+    /// before the address it names was registered: they are left out of
+    /// `may_match`.
+    pub(crate) address_params: Vec<(AddressParam, usize)>,
 }
 
 /// The alternatives of a `where`, any of which may hold. Empty when it is
@@ -131,7 +156,8 @@ pub(crate) struct LogFilter {
 pub(crate) type LogFilters = Arc<[LogFilter]>;
 
 impl LogFilter {
-    pub(crate) fn matches(
+    /// Whether the log matches, or will once more addresses are registered.
+    pub(crate) fn may_match(
         &self,
         log: &LogContent,
         is_contract_address: impl Fn(&[u8]) -> bool,
@@ -141,6 +167,20 @@ impl LogFilter {
             .zip(log.topics)
             .all(|(filter, topic)| filter.matches(topic, &is_contract_address))
             && self.data.iter().all(|filter| filter.matches(log.data))
+    }
+
+    /// The rest of the filter, decided once every earlier block's
+    /// contractRegister has run. `is_address_of` takes a contract's position.
+    pub(crate) fn address_params_match(
+        &self,
+        log: &LogContent,
+        is_address_of: impl Fn(usize, &[u8]) -> bool,
+    ) -> bool {
+        self.address_params.iter().all(|(param, contract)| {
+            param
+                .read(log)
+                .is_some_and(|address| is_address_of(*contract, address))
+        })
     }
 
     /// The query's topics with every `ContractAddresses` position as
@@ -217,6 +257,7 @@ pub(crate) mod test_support {
                 ),
             }),
             data: vec![],
+            address_params: vec![],
         }
     }
 

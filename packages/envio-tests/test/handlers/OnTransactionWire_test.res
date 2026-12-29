@@ -5,7 +5,7 @@ open Vitest
 // only the fields the handlers read and the filters compare. RPC has no
 // transaction filter: it reads every block of a page in full, at most 100 of
 // them, and a receipt only for a transaction whose call already matched a
-// filter that needs one. Chain 1 fetches over HyperSync and chain 2 over RPC.
+// filter that needs one, in a block it runs on. Chain 1 fetches over HyperSync and chain 2 over RPC.
 
 let alice = "0x1111111111111111111111111111111111111111"
 let bob = "0x2222222222222222222222222222222222222222"
@@ -83,6 +83,11 @@ indexer.onTransaction(
   },
   async ({ transaction, context }) =>
     context.Run.set({ id: id(context, "reverted-to-alice", transaction.block), value: undefined, gasUsed: transaction.gasUsed.toString() }),
+);
+indexer.onTransaction(
+  { name: "early", where: () => ({ block: { timestamp: { _lt: 100 } } }) },
+  async ({ transaction, context }) =>
+    context.Run.set({ id: id(context, "early", transaction.block), value: undefined, gasUsed: undefined }),
 );
 `,
 )
@@ -210,6 +215,8 @@ describe("onTransaction wire", () => {
                 value: None,
                 gasUsed: None,
               },
+              {id: `${chainId->Int.toString}-1-early`, value: None, gasUsed: None},
+              {id: `${chainId->Int.toString}-3-early`, value: None, gasUsed: None},
               {
                 id: `${chainId->Int.toString}-2-reverted-to-alice`,
                 value: None,
@@ -221,7 +228,7 @@ describe("onTransaction wire", () => {
           [
             {
               transactions: JSON.parseOrThrow(
-                `[{"from":["${alice}"],"to":["${bob}"],"status":1},{"to":["${alice}"],"status":0}]`,
+                `[{"from":["${alice}"],"to":["${bob}"],"status":1},{"to":["${alice}"],"status":0},{"status":1}]`,
               ),
               transactionFields: [
                 "block_number",

@@ -45,26 +45,24 @@ indexer.onTransaction(
 filter:
 
 ```ts
-{
-  transaction: {
-    from?: string[];     // senders
-    to?: string[];       // recipients; a contract creation has none and never matches
-    status?: (0 | 1)[];  // outcomes to run on: 1 succeeded, 0 reverted; absent is [1]
-  }
-}
+where: () => ({
+  transaction: { to: [USDC, USDT], value: { _gt: 0n }, gasPrice: { _lt: 50_000_000_000n } },
+  block: { timestamp: { _gte: 1_735_689_600 } },
+})
 ```
 
-- Fields are ANDed, values within a field are ORed: `{ from: [S], to: [A, B] }`
-  matches a transaction `S` sends to `A` or `B`.
+- The operators and the filterable fields are those of an event's `transaction`
+  and `block` filters: see the `indexer-filters` skill. Here `where` is always a
+  callback.
+- Listed values of `from`, `to`, `contractAddress`, `hash`, `type` and `status`
+  narrow what HyperSync sends, so name one of the first five when you can.
 - To run on calls of one function, filter on `to` and check the calldata's
   selector in the handler (`transaction.input.startsWith("0xa9059cbb")`, with
   `input` in `fields`). A call made inside another contract's call is not a
   transaction: use the event it emits instead.
-- A handler runs on succeeded transactions unless `status` lists `0`: a
-  reverted transaction emits no events, so it is opt-in. `[0, 1]` runs on
-  every mined transaction, `[0]` on reverted ones only.
-- A filter naming no `from` or `to` runs on every transaction of the
-  chain. Over RPC that reads every block in full.
+- Without a `status`, a handler runs on succeeded transactions only: a reverted
+  one emits no events, so it is opt-in. `status: [0, 1]` runs on every mined
+  transaction, `status: 0` on reverted ones only.
 - Several handlers may match one transaction: each runs, in registration order.
 
 What the handler gets:
@@ -80,16 +78,15 @@ What the handler gets:
 - A transaction's handlers run before the event handlers of that transaction
   and after the events of earlier ones. Block handlers run last in the block.
 
-Fetching: HyperSync filters on the server. RPC has no transaction filter, so it
-reads every block in full (100 blocks per request page) and filters locally,
-reading a receipt for each transaction the call matched to check its status,
-unless the filter lists `status: [0, 1]` and no receipt field (`status`,
-`gasUsed`, `effectiveGasPrice`, ...) is read. Over RPC, a filter naming no
-`from` or `to` costs every block in full.
+Over RPC, whatever the filter, every block is read in full (100 blocks per
+request page), and then a receipt for each transaction the rest of the filter
+matched, to check its status. `status: [0, 1]` saves the receipts when no
+receipt field (`status`, `gasUsed`, `effectiveGasPrice`, ...) is filtered by or
+read.
 
-Limits: EVM only. Filter values are static: `chain.<Contract>.addresses` can't
-be used, list the addresses. No block range: a handler runs from the chain's
-`start_block`. A transaction handler can't register contracts. `raw_events`
+Limits: EVM only. `chain.<Contract>.addresses` can't be used, list the
+addresses. No block range: a handler runs from the chain's `start_block`, and
+`block.number` can't be filtered by. A transaction handler can't register contracts. `raw_events`
 rows are written for events only.
 
 Testing: simulate a transaction as `{ transaction: {...}, block: {...} }`. Only

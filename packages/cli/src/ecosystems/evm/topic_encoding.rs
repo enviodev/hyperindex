@@ -3,7 +3,7 @@ use alloy_primitives::keccak256;
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 
-use crate::ecosystems::word_filter::Word;
+use crate::ecosystems::value_filter::Word;
 
 /// Whether an indexed param of `ty` is logged, and reaches handlers, as the
 /// keccak256 hash of its value rather than the value itself.

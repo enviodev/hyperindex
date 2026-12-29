@@ -1,10 +1,10 @@
 use hypersync_client::net_types;
 
-use crate::ecosystems::evm::fields::{BlockField, TransactionField};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField};
 
 pub(super) fn field_selection(
-    block: &[BlockField],
-    transaction: &[TransactionField],
+    block: &[EvmBlockField],
+    transaction: &[EvmTransactionField],
     log: &[net_types::LogField],
 ) -> net_types::FieldSelection {
     net_types::FieldSelection {
@@ -26,7 +26,7 @@ macro_rules! field_enum_convert {
 }
 
 field_enum_convert!(
-    BlockField,
+    EvmBlockField,
     net_types::BlockField,
     [
         Number,
@@ -52,7 +52,6 @@ field_enum_convert!(
         ExcessBlobGas,
         ParentBeaconBlockRoot,
         WithdrawalsRoot,
-        Withdrawals,
         L1BlockNumber,
         SendCount,
         SendRoot,
@@ -61,11 +60,9 @@ field_enum_convert!(
 );
 
 field_enum_convert!(
-    TransactionField,
+    EvmTransactionField,
     net_types::TransactionField,
     [
-        BlockHash,
-        BlockNumber,
         From,
         Gas,
         GasPrice,
@@ -81,7 +78,6 @@ field_enum_convert!(
         YParity,
         MaxPriorityFeePerGas,
         MaxFeePerGas,
-        ChainId,
         AccessList,
         AuthorizationList,
         MaxFeePerBlobGas,
@@ -95,20 +91,9 @@ field_enum_convert!(
         Root,
         Status,
         L1Fee,
-        L1BlockNumber,
         L1GasPrice,
         L1GasUsed,
         L1FeeScalar,
-        L1BaseFeeScalar,
-        L1BlobBaseFee,
-        L1BlobBaseFeeScalar,
         GasUsedForL1,
-        Sighash,
-        BlobGasPrice,
-        BlobGasUsed,
-        DepositNonce,
-        DepositReceiptVersion,
-        Mint,
-        SourceHash,
     ]
 );

@@ -4,7 +4,7 @@
 use crate::address_store::AddressStore;
 use crate::address_store::test_support::{evm_store, set_of};
 use crate::chain_buffer::page::Page;
-use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::fields::EvmBlockField;
 use crate::ecosystems::evm::log_filter::test_support::topic0;
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::sources::source::Source;
@@ -42,9 +42,10 @@ fn pair_created() -> OnEventRegistrationInput {
             param("pair", "address", false),
             param("allPairs", "uint256", false),
         ],
-        joined_filter: Default::default(),
+        joined_row_conditions: Default::default(),
+        referenced_contracts: Default::default(),
         log_filters: [topic0(PAIR_CREATED)].into(),
-        block_fields: vec![BlockField::Number, BlockField::Hash],
+        block_fields: vec![EvmBlockField::Number, EvmBlockField::Hash],
         transaction_fields: vec![],
     }
 }

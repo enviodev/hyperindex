@@ -13,30 +13,25 @@ use serde_json::Value as Json;
 
 use super::enrich::{EnrichError, FetchKey, Fetches, collect_worst, require};
 use crate::chain_buffer::matching::transactions::{
-    OnTransactionRegistration, TransactionView, bit,
+    TransactionHandlerRegistration, transaction_field_matches,
 };
 use crate::chain_buffer::page::PageData;
-use crate::chain_buffer::tables::evm::push_transaction;
-use crate::ecosystems::evm::fields::EvmTxField;
-use crate::ecosystems::evm::rpc_fields::{Carrier, parse_hex_u64, tx_fields_in, tx_mask_of};
+use crate::chain_buffer::tables::evm::{blocks_schema, push_block, push_transaction};
+use crate::chain_buffer::tables::table::{Chunk, ChunkBuilder, RowRef, Schema};
+use crate::ecosystems::evm::fields::{EvmBlockField, EvmTransactionField, fields_in_mask};
+use crate::ecosystems::evm::rpc_fields::{Carrier, parse_hex_u64, tx_carrier, tx_mask_of};
 use crate::ecosystems::evm::rpc_responses as responses;
 use crate::sources::json_rpc::JsonRpcClient;
 
-/// The transaction fields a registration needs a row to hold: what its
-/// handler reads and what its filter compares.
-fn fields_needed(registration: &OnTransactionRegistration) -> u64 {
-    registration.transaction_mask | registration.filter.fields_read()
-}
-
 /// The transaction registrations a page reads for.
 pub(crate) struct TransactionRead<'a> {
-    registrations: Vec<&'a OnTransactionRegistration>,
+    registrations: &'a [TransactionHandlerRegistration],
     transaction_mask: u64,
     pub(crate) block_mask: u64,
 }
 
 impl<'a> TransactionRead<'a> {
-    pub(crate) fn new(registrations: Vec<&'a OnTransactionRegistration>) -> Option<Self> {
+    pub(crate) fn new(registrations: &'a [TransactionHandlerRegistration]) -> Option<Self> {
         if registrations.is_empty() {
             return None;
         }
@@ -45,8 +40,8 @@ impl<'a> TransactionRead<'a> {
                 .iter()
                 .fold((0, 0), |(transactions, blocks), registration| {
                     (
-                        transactions | fields_needed(registration),
-                        blocks | registration.block_mask,
+                        transactions | registration.transaction_fields_to_fetch(),
+                        blocks | registration.block_fields_to_fetch(),
                     )
                 });
         Some(TransactionRead {
@@ -61,13 +56,68 @@ impl<'a> TransactionRead<'a> {
         self.transaction_mask & !tx_mask_of(Carrier::Receipt)
     }
 
+    /// The registrations that run on the block.
+    fn registrations_on(
+        &self,
+        block_number: u64,
+        response: &Json,
+    ) -> Result<Vec<&'a TransactionHandlerRegistration>, EnrichError> {
+        let compared = EvmBlockField::mask_of(
+            self.registrations
+                .iter()
+                .flat_map(|registration| registration.conditions.block.fields()),
+        );
+        if compared == 0 {
+            return Ok(self.registrations.iter().collect());
+        }
+        let fields = fields_in_mask::<EvmBlockField>(compared);
+        let block = responses::build_block(response, block_number, &fields, &fields)
+            .map_err(|error| EnrichError::from_response(block_number, error))?;
+        let mut row = ChunkBuilder::new(Arc::new(blocks_schema()));
+        push_block(&mut row, &block, compared);
+        let chunk = row.finish();
+        Ok(self
+            .registrations
+            .iter()
+            .filter(|registration| {
+                registration.matches_block(|| {
+                    Some(RowRef {
+                        chunk: &chunk,
+                        row: 0,
+                    })
+                })
+            })
+            .collect())
+    }
+
+    /// The `registrations` whose conditions the transaction's own response
+    /// meets, before its receipt is read.
+    fn matched_before_receipt(
+        registrations: &[&'a TransactionHandlerRegistration],
+        row: &RowRef,
+    ) -> Vec<&'a TransactionHandlerRegistration> {
+        registrations
+            .iter()
+            .copied()
+            .filter(|registration| {
+                registration
+                    .conditions
+                    .transaction
+                    .all_hold(|field, allowed| {
+                        tx_carrier(field) == Carrier::Receipt
+                            || transaction_field_matches(row, field, allowed)
+                    })
+            })
+            .collect()
+    }
+
     /// The needed fields a receipt fills, when one of `matched` needs any:
     /// `status` to filter on, or a field only the receipt carries.
-    fn receipt_fields(&self, matched: &[&OnTransactionRegistration]) -> Option<u64> {
+    fn receipt_fields(&self, matched: &[&TransactionHandlerRegistration]) -> Option<u64> {
         let receipt = tx_mask_of(Carrier::Receipt);
         matched
             .iter()
-            .any(|registration| fields_needed(registration) & receipt != 0)
+            .any(|registration| registration.transaction_fields_to_fetch() & receipt != 0)
             .then_some(self.transaction_mask & receipt)
     }
 }
@@ -77,8 +127,6 @@ struct Call<'r> {
     response: &'r Json,
     index: u32,
     hash: format::Hash,
-    from: Vec<u8>,
-    to: Option<Vec<u8>>,
 }
 
 fn malformed(block_number: u64, message: impl std::fmt::Display) -> EnrichError {
@@ -86,31 +134,6 @@ fn malformed(block_number: u64, message: impl std::fmt::Display) -> EnrichError 
         "The RPC gave an unusable answer while reading the transactions of block \
          {block_number}: {message}. Indexing continues once the query is retried."
     ))
-}
-
-/// An address field: `None` when the transaction has none (null or absent),
-/// an error when it has one that isn't 20 bytes, which would otherwise match
-/// no filter and silently drop the transaction.
-fn address_field(
-    block_number: u64,
-    response: &Json,
-    name: &str,
-) -> Result<Option<Vec<u8>>, EnrichError> {
-    match response.get(name) {
-        None | Some(Json::Null) => Ok(None),
-        Some(Json::String(text)) => match crate::hex::decode_prefixed(text, name) {
-            Ok(bytes) if bytes.len() == 20 => Ok(Some(bytes)),
-            Ok(bytes) => Err(malformed(
-                block_number,
-                format!("a transaction's \"{name}\" is {} bytes", bytes.len()),
-            )),
-            Err(error) => Err(malformed(block_number, format!("{error:#}"))),
-        },
-        Some(other) => Err(malformed(
-            block_number,
-            format!("a transaction's \"{name}\" is {other}"),
-        )),
-    }
 }
 
 fn calls_of(block_number: u64, block: &Json) -> Result<Vec<Call<'_>>, EnrichError> {
@@ -138,17 +161,30 @@ fn calls_of(block_number: u64, block: &Json) -> Result<Vec<Call<'_>>, EnrichErro
                 .and_then(Json::as_str)
                 .and_then(|hash| format::Hash::decode_hex(hash).ok())
                 .ok_or_else(|| malformed(block_number, "a transaction has no hash"))?;
-            let from = address_field(block_number, response, "from")?
-                .ok_or_else(|| malformed(block_number, "a transaction has no sender"))?;
+            // Without one no filter on it matches, which would silently drop the
+            // transaction.
+            if response.get("from").is_none_or(Json::is_null) {
+                return Err(malformed(block_number, "a transaction has no sender"));
+            }
             Ok(Call {
                 response,
                 index,
                 hash,
-                from,
-                to: address_field(block_number, response, "to")?,
             })
         })
         .collect()
+}
+
+/// The transaction as the only row of a chunk, where matching reads it.
+fn one_row_chunk(
+    schema: &Arc<Schema>,
+    transaction: &Transaction,
+    fetched: u64,
+) -> Result<Chunk, EnrichError> {
+    let mut row = ChunkBuilder::new(schema.clone());
+    push_transaction(&mut row, transaction, fetched)
+        .map_err(|error| EnrichError::Transient(format!("{error:#}")))?;
+    Ok(row.finish())
 }
 
 /// Reads the transactions of `blocks` the registrations run on into `page`,
@@ -160,23 +196,42 @@ pub(crate) async fn read(
     blocks: &HashMap<u64, Arc<Json>>,
     page: &mut PageData,
 ) -> Result<Vec<u64>, EnrichError> {
+    let schema = &page.transactions.schema().clone();
     let mut candidates = Vec::new();
+    let conditions_mask = EvmTransactionField::mask_of(
+        read.registrations
+            .iter()
+            .flat_map(|registration| registration.conditions.transaction.fields()),
+    );
+    let call_mask = conditions_mask & !tx_mask_of(Carrier::Receipt);
+    let call_fields = fields_in_mask::<EvmTransactionField>(call_mask);
     #[expect(clippy::disallowed_methods, reason = "sorted on the next line")]
     let mut block_numbers: Vec<&u64> = blocks.keys().collect();
     block_numbers.sort_unstable();
     for &block_number in block_numbers {
+        let registrations = read.registrations_on(block_number, &blocks[&block_number])?;
         for call in calls_of(block_number, &blocks[&block_number])? {
-            let view = TransactionView {
-                from: Some(&call.from),
-                to: call.to.as_deref(),
-                status: None,
-            };
-            let matched: Vec<&OnTransactionRegistration> = read
-                .registrations
-                .iter()
-                .copied()
-                .filter(|registration| registration.filter.matches_call(&view))
-                .collect();
+            let transaction = responses::build_transaction(
+                block_number,
+                call.index,
+                &call.hash,
+                Some(call.response),
+                None,
+                &call_fields,
+            )
+            .map_err(|error| EnrichError::from_response(block_number, error))?;
+            // A field left out would match no filter on it, which would silently
+            // drop the transaction.
+            responses::check_transaction(&transaction, &call_fields)
+                .map_err(|error| EnrichError::from_response(block_number, error))?;
+            let chunk = one_row_chunk(schema, &transaction, call_mask)?;
+            let matched = TransactionRead::matched_before_receipt(
+                &registrations,
+                &RowRef {
+                    chunk: &chunk,
+                    row: 0,
+                },
+            );
             if !matched.is_empty() {
                 let receipt_fields = read.receipt_fields(&matched);
                 candidates.push((block_number, call, matched, receipt_fields));
@@ -218,7 +273,7 @@ pub(crate) async fn read(
                 None => None,
             };
             let fetched = read.transaction_fields() | receipt_fields.unwrap_or(0);
-            let fields = tx_fields_in(fetched);
+            let fields = fields_in_mask::<EvmTransactionField>(fetched);
             let mut transaction = responses::build_transaction(
                 block_number,
                 call.index,
@@ -234,14 +289,17 @@ pub(crate) async fn read(
             }
             responses::check_transaction(&transaction, &fields)
                 .map_err(|error| EnrichError::from_response(block_number, error))?;
-            let status_read = receipt_fields.is_some_and(|fields| fields & bit(EvmTxField::Status) != 0);
             // A node serves pre-Byzantium receipts with `root` and no `status`.
             // Matching none would silently skip every transaction of those
             // blocks, and asking again gets the same receipt.
-            if status_read
-                && transaction.status.is_none()
-                && matched.iter().any(|registration| registration.filter.status.is_some())
-            {
+            let filters_by_status = |registration: &&TransactionHandlerRegistration| {
+                registration
+                    .conditions
+                    .transaction
+                    .fields()
+                    .any(|field| field == EvmTransactionField::Status)
+            };
+            if transaction.status.is_none() && matched.iter().any(filters_by_status) {
                 return Err(EnrichError::FieldSelection {
                     block_number,
                     error: anyhow::anyhow!(
@@ -253,13 +311,14 @@ pub(crate) async fn read(
                     ),
                 });
             }
-            let status = transaction
-                .status
-                .filter(|_| status_read)
-                .map(|status| status.to_u8() as u64);
+            let chunk = one_row_chunk(schema, &transaction, fetched)?;
+            let row = RowRef {
+                chunk: &chunk,
+                row: 0,
+            };
             let runs = matched
                 .iter()
-                .any(|registration| registration.filter.matches_status(status));
+                .any(|registration| registration.matches_transaction(&row));
             Ok(runs.then_some((block_number, transaction, fetched)))
         },
     ))

@@ -3543,9 +3543,8 @@ chains:
         // rules out.
         use super::{FieldSelection, SelectedField};
         use crate::ecosystems::evm::fields::{
-            BlockField, TransactionField, block_field_missing, transaction_field_missing,
+            EvmBlockField, EvmTransactionField, block_field_missing, transaction_field_missing,
         };
-        use crate::ecosystems::evm::rpc_fields::tx_field_column;
         use crate::type_schema::TypeIdent;
         use hypersync_client::simple_types::{Block, Transaction};
         use itertools::Itertools;
@@ -3564,21 +3563,19 @@ chains:
             fields.iter().any(|selected| selected.name == name)
         };
         let accepted_missing: (Vec<String>, Vec<String>) = (
-            BlockField::VARIANTS
+            EvmBlockField::VARIANTS
                 .iter()
                 .filter(|field| block_field_missing(&Block::default(), **field).is_none())
-                .filter_map(|field| field.store_column())
-                .map(|column| column.name().to_string())
+                .map(|field| field.name().to_string())
                 .filter(|name| selectable(&all.block_fields, name))
                 .sorted()
                 .collect(),
-            TransactionField::VARIANTS
+            EvmTransactionField::VARIANTS
                 .iter()
                 .filter(|field| {
                     transaction_field_missing(&Transaction::default(), **field).is_none()
                 })
-                .filter_map(|field| tx_field_column(*field))
-                .map(|column| column.name().to_string())
+                .map(|field| field.name().to_string())
                 .filter(|name| selectable(&all.transaction_fields, name))
                 .sorted()
                 .collect(),

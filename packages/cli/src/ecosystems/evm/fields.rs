@@ -1,5 +1,14 @@
-use napi_derive::napi;
 use strum::VariantArray;
+
+/// The fields a selection mask holds: bit N stands for the Nth variant.
+pub(crate) fn fields_in_mask<Field: VariantArray + Copy>(mask: u64) -> Vec<Field> {
+    Field::VARIANTS
+        .iter()
+        .enumerate()
+        .filter(|(ordinal, _)| mask & (1 << ordinal) != 0)
+        .map(|(_, field)| *field)
+        .collect()
+}
 
 /// Block field codes: the ordinal is the field's bit in a selection mask and its column in the blocks table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
@@ -35,6 +44,15 @@ pub(crate) enum EvmBlockField {
 }
 
 impl EvmBlockField {
+    /// The field's bit in a selection mask.
+    pub(crate) const fn bit(self) -> u64 {
+        1 << self as u32
+    }
+
+    pub(crate) fn mask_of(fields: impl IntoIterator<Item = Self>) -> u64 {
+        fields.into_iter().fold(0, |mask, field| mask | field.bit())
+    }
+
     pub(crate) fn name(self) -> &'static str {
         use EvmBlockField::*;
         match self {
@@ -72,7 +90,7 @@ impl EvmBlockField {
 /// Transaction field codes: the ordinal is the field's bit in a selection mask and its column in the transactions table.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, VariantArray)]
 #[repr(i32)]
-pub(crate) enum EvmTxField {
+pub(crate) enum EvmTransactionField {
     TransactionIndex = 0,
     Hash = 1,
     From = 2,
@@ -107,9 +125,18 @@ pub(crate) enum EvmTxField {
     AuthorizationList = 31,
 }
 
-impl EvmTxField {
+impl EvmTransactionField {
+    /// The field's bit in a selection mask.
+    pub(crate) const fn bit(self) -> u64 {
+        1 << self as u32
+    }
+
+    pub(crate) fn mask_of(fields: impl IntoIterator<Item = Self>) -> u64 {
+        fields.into_iter().fold(0, |mask, field| mask | field.bit())
+    }
+
     pub(crate) fn name(self) -> &'static str {
-        use EvmTxField::*;
+        use EvmTransactionField::*;
         match self {
             TransactionIndex => "transactionIndex",
             Hash => "hash",
@@ -147,166 +174,18 @@ impl EvmTxField {
     }
 }
 
-/// Available fields for block data
-#[napi(string_enum)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, strum::VariantArray)]
-pub enum BlockField {
-    Number,
-    Hash,
-    ParentHash,
-    Nonce,
-    Sha3Uncles,
-    LogsBloom,
-    TransactionsRoot,
-    StateRoot,
-    ReceiptsRoot,
-    Miner,
-    Difficulty,
-    TotalDifficulty,
-    ExtraData,
-    Size,
-    GasLimit,
-    GasUsed,
-    Timestamp,
-    Uncles,
-    BaseFeePerGas,
-    BlobGasUsed,
-    ExcessBlobGas,
-    ParentBeaconBlockRoot,
-    WithdrawalsRoot,
-    Withdrawals,
-    L1BlockNumber,
-    SendCount,
-    SendRoot,
-    MixHash,
-}
-
-impl BlockField {
-    /// The store column this field lands in. `None` for a field the store holds
-    /// no column for, which no user selection can reach (`Evm.res` offers
-    /// exactly the store's fields), so it can only mean a query built with a
-    /// field the store cannot serve.
-    pub(crate) fn store_column(self) -> Option<EvmBlockField> {
-        use BlockField as Q;
-        Some(match self {
-            Q::Number => EvmBlockField::Number,
-            Q::Hash => EvmBlockField::Hash,
-            Q::ParentHash => EvmBlockField::ParentHash,
-            Q::Nonce => EvmBlockField::Nonce,
-            Q::Sha3Uncles => EvmBlockField::Sha3Uncles,
-            Q::LogsBloom => EvmBlockField::LogsBloom,
-            Q::TransactionsRoot => EvmBlockField::TransactionsRoot,
-            Q::StateRoot => EvmBlockField::StateRoot,
-            Q::ReceiptsRoot => EvmBlockField::ReceiptsRoot,
-            Q::Miner => EvmBlockField::Miner,
-            Q::Difficulty => EvmBlockField::Difficulty,
-            Q::TotalDifficulty => EvmBlockField::TotalDifficulty,
-            Q::ExtraData => EvmBlockField::ExtraData,
-            Q::Size => EvmBlockField::Size,
-            Q::GasLimit => EvmBlockField::GasLimit,
-            Q::GasUsed => EvmBlockField::GasUsed,
-            Q::Timestamp => EvmBlockField::Timestamp,
-            Q::Uncles => EvmBlockField::Uncles,
-            Q::BaseFeePerGas => EvmBlockField::BaseFeePerGas,
-            Q::BlobGasUsed => EvmBlockField::BlobGasUsed,
-            Q::ExcessBlobGas => EvmBlockField::ExcessBlobGas,
-            Q::ParentBeaconBlockRoot => EvmBlockField::ParentBeaconBlockRoot,
-            Q::WithdrawalsRoot => EvmBlockField::WithdrawalsRoot,
-            Q::L1BlockNumber => EvmBlockField::L1BlockNumber,
-            Q::SendCount => EvmBlockField::SendCount,
-            Q::SendRoot => EvmBlockField::SendRoot,
-            Q::MixHash => EvmBlockField::MixHash,
-            Q::Withdrawals => return None,
-        })
-    }
-
-    /// Selection mask over store field ordinals.
-    pub(crate) fn store_mask(fields: &[BlockField]) -> u64 {
-        fields
-            .iter()
-            .filter_map(|f| f.store_column())
-            .fold(0, |acc, f| acc | 1u64 << (f as u32))
-    }
-
-    /// The fields a store selection mask stands for: the inverse of
-    /// `store_mask`, for turning an accumulated need back into a fetch.
-    pub(crate) fn in_store_mask(mask: u64) -> Vec<BlockField> {
-        BlockField::VARIANTS
-            .iter()
-            .copied()
-            .filter(|f| {
-                f.store_column()
-                    .is_some_and(|c| mask & (1u64 << (c as u32)) != 0)
-            })
-            .collect()
-    }
-}
-
-/// Available fields for transaction data
-#[napi(string_enum)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, strum::VariantArray)]
-pub enum TransactionField {
-    BlockHash,
-    BlockNumber,
-    From,
-    Gas,
-    GasPrice,
-    Hash,
-    Input,
-    Nonce,
-    To,
-    TransactionIndex,
-    Value,
-    V,
-    R,
-    S,
-    YParity,
-    MaxPriorityFeePerGas,
-    MaxFeePerGas,
-    ChainId,
-    AccessList,
-    AuthorizationList,
-    MaxFeePerBlobGas,
-    BlobVersionedHashes,
-    CumulativeGasUsed,
-    EffectiveGasPrice,
-    GasUsed,
-    ContractAddress,
-    LogsBloom,
-    Type,
-    Root,
-    Status,
-    L1Fee,
-    L1BlockNumber,
-    L1GasPrice,
-    L1GasUsed,
-    L1FeeScalar,
-    L1BaseFeeScalar,
-    L1BlobBaseFee,
-    L1BlobBaseFeeScalar,
-    GasUsedForL1,
-    Sighash,
-    BlobGasPrice,
-    BlobGasUsed,
-    DepositNonce,
-    DepositReceiptVersion,
-    Mint,
-    SourceHash,
-}
-
 /// Returns `Some(camelCaseFieldName)` if the user requested this field but the
 /// server's response omits it AND the field isn't inherently nullable per-row.
 /// A field is nullable exactly when its generated type is optional, which a
 /// test in `config_parsing::indexer_config` checks.
 pub(crate) fn block_field_missing(
     block: &hypersync_client::simple_types::Block,
-    field: BlockField,
+    field: EvmBlockField,
 ) -> Option<&'static str> {
-    use BlockField::*;
+    use EvmBlockField::*;
     match field {
-        // `Withdrawals` and `WithdrawalsRoot` are Shanghai-only and legitimately
-        // absent on pre-Shanghai blocks; the original `evmNullableBlockFields`
-        // missed `Withdrawals`, fixed here.
+        // `WithdrawalsRoot` is Shanghai-only and legitimately absent on
+        // pre-Shanghai blocks.
         Nonce
         | Difficulty
         | TotalDifficulty
@@ -316,7 +195,6 @@ pub(crate) fn block_field_missing(
         | ExcessBlobGas
         | ParentBeaconBlockRoot
         | WithdrawalsRoot
-        | Withdrawals
         | L1BlockNumber
         | SendCount
         | SendRoot
@@ -343,9 +221,9 @@ pub(crate) fn block_field_missing(
 
 pub(crate) fn transaction_field_missing(
     tx: &hypersync_client::simple_types::Transaction,
-    field: TransactionField,
+    field: EvmTransactionField,
 ) -> Option<&'static str> {
-    use TransactionField::*;
+    use EvmTransactionField::*;
     match field {
         // A list is null on a transaction whose type has none: `accessList` on a
         // legacy one, `authorizationList` on any but EIP-7702.
@@ -353,15 +231,12 @@ pub(crate) fn transaction_field_missing(
         | BlobVersionedHashes | ContractAddress | Root | Status | L1Fee | L1GasPrice
         | L1GasUsed | L1FeeScalar | GasUsedForL1 | From | To | Type | AccessList
         | AuthorizationList => None,
-        BlockHash => tx.block_hash.is_none().then_some("blockHash"),
-        BlockNumber => tx.block_number.is_none().then_some("blockNumber"),
         Gas => tx.gas.is_none().then_some("gas"),
         Hash => tx.hash.is_none().then_some("hash"),
         Input => tx.input.is_none().then_some("input"),
         Nonce => tx.nonce.is_none().then_some("nonce"),
         TransactionIndex => tx.transaction_index.is_none().then_some("transactionIndex"),
         Value => tx.value.is_none().then_some("value"),
-        ChainId => tx.chain_id.is_none().then_some("chainId"),
         CumulativeGasUsed => tx
             .cumulative_gas_used
             .is_none()
@@ -372,18 +247,5 @@ pub(crate) fn transaction_field_missing(
             .then_some("effectiveGasPrice"),
         GasUsed => tx.gas_used.is_none().then_some("gasUsed"),
         LogsBloom => tx.logs_bloom.is_none().then_some("logsBloom"),
-        // Enum variants not represented on simple_types::Transaction in this
-        // crate version: treat as never-missing.
-        L1BlockNumber
-        | L1BaseFeeScalar
-        | L1BlobBaseFee
-        | L1BlobBaseFeeScalar
-        | Sighash
-        | BlobGasPrice
-        | BlobGasUsed
-        | DepositNonce
-        | DepositReceiptVersion
-        | Mint
-        | SourceHash => None,
     }
 }

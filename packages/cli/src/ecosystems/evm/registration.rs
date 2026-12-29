@@ -2,8 +2,9 @@ use alloy_dyn_abi::{DecodedEvent, DynSolValue};
 
 use std::sync::Arc;
 
-use crate::ecosystems::evm::joined_filter::JoinedFilter;
+use crate::ecosystems::evm::filterable_fields::EvmJoinedRowConditions;
 use crate::ecosystems::evm::log_filter::LogFilters;
+use crate::ecosystems::field_conditions::ReferencedContracts;
 use crate::hex::to_hex;
 use crate::js_value::JsTape;
 use crate::storage::rows::ReadKind;
@@ -42,13 +43,15 @@ pub struct OnEventRegistrationInput {
     /// array is OR), topic0 included. Empty means the event is never fetched.
     pub(crate) log_filters: LogFilters,
     /// What its `where` asks of the log's transaction and block.
-    pub(crate) joined_filter: JoinedFilter,
+    pub(crate) joined_row_conditions: EvmJoinedRowConditions,
+    /// The contracts whose addresses its `where` compares with.
+    pub(crate) referenced_contracts: ReferencedContracts,
     /// Block fields fetched for this event: those its handler or its
-    /// `joined_filter` reads.
-    pub block_fields: Vec<crate::ecosystems::evm::fields::BlockField>,
+    /// `joined_row_conditions` reads.
+    pub(crate) block_fields: Vec<crate::ecosystems::evm::fields::EvmBlockField>,
     /// Transaction fields fetched for this event: those its handler or its
-    /// `joined_filter` reads.
-    pub transaction_fields: Vec<crate::ecosystems::evm::fields::TransactionField>,
+    /// `joined_row_conditions` reads.
+    pub(crate) transaction_fields: Vec<crate::ecosystems::evm::fields::EvmTransactionField>,
 }
 
 /// How one registration's params reach JS: their names and ABI shapes, and

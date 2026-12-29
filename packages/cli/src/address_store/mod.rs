@@ -270,6 +270,19 @@ impl StoreInner {
             .is_some_and(|id| self.entry(id).effective_start_block <= block_number)
     }
 
+    /// Whether the address was the contract's by the block, wherever the
+    /// contract's own events start: what a `where` of another contract's event
+    /// compares with.
+    pub(crate) fn is_registered_at(
+        &self,
+        key: &[u8],
+        contract_idx: u32,
+        block_number: i64,
+    ) -> bool {
+        self.live_id_for(key, contract_idx)
+            .is_some_and(|id| self.entry(id).registration_block <= block_number)
+    }
+
     pub fn contract_idx(&self, name: &str) -> Option<u32> {
         self.contract_idx_by_name.get(name).copied()
     }

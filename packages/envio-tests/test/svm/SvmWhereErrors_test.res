@@ -107,7 +107,7 @@ describe("SVM onInstruction where", () => {
         async () => {},
       ),
     ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". Unknown field "params". Valid fields: "accounts", "isInner", "block".\`,
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". Unknown field "params". Valid fields: "accounts", "args", "isInner", "transaction", "block".\`,
     );
   });
 
@@ -118,7 +118,7 @@ describe("SVM onInstruction where", () => {
         async () => {},
       ),
     ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". The "isInner" filter must be a boolean.\`,
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". \\\`isInner\\\` must be a boolean.\`,
     );
   });
 
@@ -145,7 +145,50 @@ describe("SVM onInstruction where", () => {
       undefinedIsInner:
         invalid + "\`isInner\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.",
       noAlternatives:
-        invalid + 'The "accounts" filter lists nothing, so no instruction could match it. Leave it out to match any.',
+        invalid + '\\\`accounts\\\` lists nothing, so no instruction could match it. Leave it out to match any.',
+    });
+  });
+
+  it("names an arg, transaction field or block field no filter can test, or that a filter misuses", (t) => {
+    const errorOf = (instruction: string, where: unknown) => {
+      try {
+        indexer.onInstruction(
+          { program: "Swapper", instruction: instruction as never, where: where as never },
+          async () => {},
+        );
+        return "no error";
+      } catch (error) {
+        return (error as Error).message.replace(/^.*?program "Swapper"\\. /, "");
+      }
+    };
+    t.expect({
+      unknownArg: errorOf("swap", { args: { amount: 1n } }),
+      noLayout: errorOf("bare", { args: { amount: 1n } }),
+      wrongType: errorOf("swap", { args: { amountIn: "abc" } }),
+      neverMatches: errorOf("swap", { args: { amountIn: { _lt: 0n } } }),
+      undefinedArg: errorOf("swap", { args: { amountIn: { _gte: undefined } } }),
+      failedTransactions: errorOf("swap", { transaction: { success: false } }),
+      unknownTransactionField: errorOf("swap", { transaction: { payer: "x" } }),
+      slotOnlyField: errorOf("swap", { block: { transactionCount: 1 } }),
+      shortHash: errorOf("swap", { block: { hash: "So1111" } }),
+    }).toEqual({
+      unknownArg: '\\\`args\\\` has no "amount" to filter by. It has: amountIn.',
+      noLayout:
+        "The instruction attaches no args layout in config.yaml, so there is nothing to filter by. Give it an \\\`args\\\` layout, or attach an IDL.",
+      wrongType:
+        "The filter of \\\`args.amountIn\\\` can't be used: invalid value for the type u64: Expected a whole number from 0, received \\\`\\"abc\\"\\\`.",
+      neverMatches:
+        "The filter of \\\`args.amountIn\\\` can't be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.",
+      undefinedArg:
+        "\\\`args.amountIn._gte\\\` is undefined, which would filter nothing. Give it a value, or leave it out to match any.",
+      failedTransactions:
+        'The transaction field "success" can\\'t be filtered by. Check it in the handler instead.',
+      unknownTransactionField:
+        'A transaction has no field "payer". The fields it can be filtered by: transactionIndex, signature, feePayer, fee, computeUnitsConsumed, recentBlockhash, version.',
+      slotOnlyField:
+        'The block field "transactionCount" can\\'t be filtered by. Check it in the handler instead.',
+      shortHash:
+        "The filter of the block field \\"hash\\" can't be used: invalid value for the type base58 hash: Expected base58 text of 32 bytes, received \\\`\\"So1111\\"\\\`.",
     });
   });
 
@@ -156,7 +199,7 @@ describe("SVM onInstruction where", () => {
         async () => {},
       ),
     ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". Expected "accounts" to be an object or an array of objects.\`,
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". Expected \\\`accounts\\\` to be an object or an array of objects.\`,
     );
   });
 
@@ -167,7 +210,7 @@ describe("SVM onInstruction where", () => {
         async () => {},
       ),
     ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". Each entry in "accounts" must be an object.\`,
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". Each entry in \\\`accounts\\\` must be an object.\`,
     );
   });
 
@@ -223,7 +266,7 @@ describe("SVM onInstruction where", () => {
         async () => {},
       ),
     ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". The "source" filter value "not a pubkey" is not a base58 SVM pubkey.\`,
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". The filter of the account "source" can't be used: invalid value for the type pubkey: Expected a base58 pubkey, received \\\`"not a pubkey"\\\`.\`,
     );
   });
 
@@ -234,7 +277,7 @@ describe("SVM onInstruction where", () => {
         async () => {},
       ),
     ).toThrowError(
-      \`Invalid where configuration for the "swap" instruction on program "Swapper". The "source" filter must list at least one pubkey.\`,
+      \`Invalid where configuration for the "swap" instruction on program "Swapper". The filter of the account "source" can't be used: no value can match it, so the handler would never run. Leave it out to match any value, or return \\\`false\\\` from the \\\`where\\\` callback to skip a chain.\`,
     );
   });
 

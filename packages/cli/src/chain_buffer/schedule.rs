@@ -5,8 +5,6 @@ use std::ops::Range;
 
 use anyhow::{Context, Result, bail};
 
-use crate::js_number::field_mask_from_js;
-
 #[derive(Clone, Debug)]
 pub struct BlockHandlerInput {
     pub index: i64,
@@ -16,7 +14,7 @@ pub struct BlockHandlerInput {
     pub interval: i64,
     /// The block fields the handler selects, as the blocks table's bitmask;
     /// absent when it reads none beyond the number.
-    pub block_field_mask: Option<f64>,
+    pub block_field_mask: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -55,7 +53,7 @@ impl BlockHandler {
             start_block,
             end_block: input.end_block,
             interval,
-            block_field_mask: input.block_field_mask.map(field_mask_from_js).transpose()?,
+            block_field_mask: input.block_field_mask,
         })
     }
 
@@ -464,7 +462,7 @@ mod tests {
             start_block: Some(start_block),
             end_block,
             interval,
-            block_field_mask: Some(0b11 as f64),
+            block_field_mask: Some(0b11),
         }
     }
 
