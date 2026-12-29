@@ -5,12 +5,12 @@ open RunState
 open RowsAtHand
 open RunLog
 
-let check = (loop: t, writes) =>
+let check = (loop: t, {event: {position}}: run, writes) =>
   writes->Map.forEachWithKey((row, cell: cell) => {
     if cell.number === None {
       cell->idText->ignore
     }
-    if loop.checksRows {
+    if position < loop.checksRowsBefore {
       let {table: {entityConfig}} = cell
       let writers = loop.entityWriters(entityConfig.index)
       loop->discard([
@@ -51,7 +51,7 @@ let keepWritten = (loop: t, run: run) =>
   | None => ()
   | Some(writes) =>
     run.writes = Null.null
-    loop->check(writes)
+    loop->check(run, writes)
     loop->recordWrites(run, writes)
     writes->Map.forEachWithKey((row, cell) => {
       let {position} = run.event
@@ -195,7 +195,7 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
   switch writes->Null.toOption {
   | None => ()
   | Some(writes) =>
-    loop->check(writes)
+    loop->check(run, writes)
     loop->recordWrites(run, writes)
     run.writes = Null.null
     writes->Map.forEachWithKey((row, cell) => {

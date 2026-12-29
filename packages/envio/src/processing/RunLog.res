@@ -320,7 +320,7 @@ let rec handOver = (
   if hasNews && !(loop.runtime.hostState->HostState.isStopped) {
     switch loop->stageAll {
     | exception RefusedRows(_) =>
-      loop.checksRows = true
+      loop.checksRowsBefore = loop.nextFresh
       let added =
         addedEvents->Array.reduce(0, (sum, {blockNumbers}) => sum + blockNumbers->TypedArray.length)
       let known = loop.events->Array.length - added

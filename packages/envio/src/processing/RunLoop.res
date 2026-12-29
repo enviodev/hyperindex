@@ -452,7 +452,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     keepsBlocks: (runtime.hostState->HostState.config).userEntities->Array.some(({storage}) =>
       storage.clickhouse
     ),
-    checksRows: false,
+    checksRowsBefore: 0.,
     log: Uint32Array.fromLength(4_096),
     logLength: 0,
     logFrom: 1.,

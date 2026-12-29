@@ -90,9 +90,10 @@ type t = {
   mutable irregularIn: int,
   // Some store keeps what every block left.
   mutable keepsBlocks: bool,
-  // Once a run left a row no store takes, each tells of what it wrote whether they do: the one
-  // that did is to fail.
-  mutable checksRows: bool,
+  // Once a run left a row no store takes, those of all events that had run start again, and each
+  // tells of what it wrote whether they do: the one that did is to fail. That takes several times
+  // as long, so the events after them don't.
+  mutable checksRowsBefore: float,
   // Runs read by filters, so what they leave is noted until Rust knows: with the hand-over that
   // tells of it.
   mutable usesFilters: bool,
