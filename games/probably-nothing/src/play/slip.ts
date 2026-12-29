@@ -176,7 +176,7 @@ export class Slip {
     // Where the last line may stand: a tick begins a little above its box.
     const lowest = height - (hasTicks ? 184 : 40);
     const top = 74;
-    const { lines, size } = fittedLines(this.words.what, widthIn(context), { largest: 176, least: 60, most: width - margin * 2, linesAt: (letters) => Math.floor(((lowest - top) / letters - 0.1) / 0.98) });
+    const { lines, size } = fittedLines(this.words.what, widthIn(context), { largest: 132, least: 60, most: width - margin * 2, linesAt: (letters) => Math.floor(((lowest - top) / letters - 0.1) / 0.98) });
     context.fillStyle = "#2a1d14";
     context.font = `400 ${size}px ${FONTS.hand}`;
     for (const [i, line] of lines.entries()) context.fillText(line, margin, top + size * (0.72 + i * 0.98));

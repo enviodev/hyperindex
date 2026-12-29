@@ -57,6 +57,13 @@ export function endWall(material: THREE.Material, z: number, hole?: THREE.Path):
   return wall;
 }
 
+/** The floor, the walls and the ceiling behind the end of the line, seen from inside only. */
+function darkRoom(z: number, deep: number): THREE.Mesh {
+  const dark = Object.assign(toySurface("felt", { color: "#46304f" }), { side: THREE.BackSide });
+  // No shadows: seen from inside, it would lie in stripes of its own.
+  return new THREE.Mesh(new THREE.BoxGeometry(HALF_WIDTH * 2 + 1.8, 6.2, deep).translate(0, 3.09, z - deep / 2), dark);
+}
+
 /** A wooden stop before a cardboard wall with a drawing on it, or, once, before a large computer in the dark. */
 class BufferStop implements Ending {
   readonly stopShort = 5.2;
@@ -79,9 +86,7 @@ class BufferStop implements Ending {
       const bars: THREE.BufferGeometry[] = [];
       for (let x = -HALF_WIDTH; x <= HALF_WIDTH; x += 0.42) bars.push(new THREE.CylinderGeometry(0.045, 0.045, 4.6, 10).translate(x, 2.3, z).toNonIndexed());
       for (const y of [0.4, 1.9, 3.4]) bars.push(beam(HALF_WIDTH * 2, 0.12, 0.08, 0, y, z));
-      scene.add(solid(mergeGeometries(bars), metal), endWall(rock, z - 13));
-      const dark = toySurface("felt", { color: "#46304f" });
-      scene.add(solid(new THREE.BoxGeometry(HALF_WIDTH * 2 + 1.8, 6.2, 13).translate(0, 3.09, z - 6.5), Object.assign(dark, { side: THREE.BackSide })));
+      scene.add(solid(mergeGeometries(bars), metal), endWall(rock, z - 13), darkRoom(z, 13));
       this.machine.group.position.set(0.5, 3.75, z - 7.5);
       this.machine.group.scale.setScalar(1.15);
       scene.add(this.machine.group);
@@ -113,6 +118,8 @@ class SteelDoor implements Ending {
   private readonly bulb = new THREE.MeshBasicMaterial();
   private readonly lamp = new THREE.PointLight("#ff2a18", 5, 12, 2);
   private readonly machine = new Machine();
+  /** What the machine is seen by, once the door is open. */
+  private readonly glow = new THREE.PointLight("#8fd8ff", 0, 9, 1.6);
   private readonly shown = new THREE.Color(4, 0.25, 0.15);
   private readonly goal = new THREE.Color(4, 0.25, 0.15);
   private readonly sign = new Spot(new THREE.Vector3(), 3.2);
@@ -128,7 +135,7 @@ class SteelDoor implements Ending {
     const { rock, green, metal } = this.materials;
     const { scene } = ride;
     const doorway = new THREE.Path([[-1.45, 0], [-1.45, 3], [1.45, 3], [1.45, 0]].map(([x, y]) => new THREE.Vector2(x, y)));
-    scene.add(endWall(rock, z, doorway), endWall(rock, z - 12));
+    scene.add(endWall(rock, z, doorway), endWall(rock, z - 12), darkRoom(z, 12));
     scene.add(solid(mergeGeometries([beam(0.3, 3.3, 0.4, -1.55, 1.65, z), beam(0.3, 3.3, 0.4, 1.55, 1.65, z), beam(3.6, 0.32, 0.44, 0, 3.12, z)]), metal));
     const slabs = [beam(3, 3, 0.16, 0, 1.5, 0)];
     for (const x of [-1.2, -0.4, 0.4, 1.2]) slabs.push(beam(0.12, 2.9, 0.12, x, 1.5, 0.12));
@@ -136,7 +143,8 @@ class SteelDoor implements Ending {
     const label = new Label([{ text: "THE HELPLINE", size: 250, font: FONTS.sign, weight: 700 }, { text: "please don't knock", size: 136, font: FONTS.hand, weight: 400 }], 2.5, 0.92, { background: "#f3e7c9", ink: "#8f2a20", border: "#8f2a20" }, 0.1);
     label.mesh.position.set(0, 1.78, 0.21);
     this.door.add(solid(mergeGeometries(slabs), green), label.mesh);
-    this.door.position.z = z - 0.2;
+    // It slides away behind the wall, with everything that is on it.
+    this.door.position.z = z - 0.28;
     scene.add(this.door);
 
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.085, 20, 14), this.bulb);
@@ -145,8 +153,9 @@ class SteelDoor implements Ending {
     cage.position.copy(bulb.position);
     this.lamp.position.set(0, 3.35, z + 0.7);
     scene.add(bulb, cage, this.lamp);
-    this.machine.group.position.set(0, 3.3, z - 6);
-    scene.add(this.machine.group);
+    this.machine.group.position.set(0.25, 3.1, z - 3.6);
+    this.glow.position.set(0.9, 1.7, z - 1.2);
+    scene.add(this.machine.group, this.glow);
     this.sign.position.set(0, 1.78, z);
   }
   update(ride: Ride, dt: number): void {
@@ -154,9 +163,10 @@ class SteelDoor implements Ending {
     this.shown.lerp(this.goal, 1 - Math.exp(-2.5 * dt));
     this.bulb.color.copy(this.shown);
     this.lamp.color.copy(this.shown).multiplyScalar(0.25);
-    if (this.opening) this.slide = Math.min(1.25, this.slide + dt * 0.24);
+    if (this.opening) this.slide = Math.min(1.9, this.slide + dt * 0.36);
     this.door.position.x = -this.slide;
     this.machine.awake = clamp(this.slide, 0, 1);
+    this.glow.intensity = 14 * this.machine.awake;
     this.machine.update(dt);
     if (ride.hallIndex > 24) ride.services.audio.setRigs(0.04);
   }
