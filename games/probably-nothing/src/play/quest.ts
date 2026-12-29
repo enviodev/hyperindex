@@ -220,6 +220,8 @@ export class Quests {
       const { steps } = active;
       if (this.slipAge !== null && steps[active.index]!.tick !== undefined) this.stage.slip?.tick(ticksIn(steps.slice(0, active.index)).length);
       if (++active.index >= steps.length) return this.finish(true);
+      // Nobody has to be told how any more.
+      if (steps[active.index - 1]!.tick !== undefined && ticksIn(steps.slice(active.index)).length === 0) this.stage.talk.forgetWhatGivesWay();
       this.beginStep();
     }
   }

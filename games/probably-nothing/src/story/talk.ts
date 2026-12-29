@@ -73,13 +73,17 @@ export class Talk {
   /** Resolves when the last of them has been said, or skipped. What `givesWay` stops after the line it is at, for whatever else there is to say. */
   say(lines: Line[], { givesWay = false, isAboutThing = false } = {}): Promise<void> {
     if (lines.length === 0) return Promise.resolve();
+    this.forgetWhatGivesWay();
+    return new Promise((done) => {
+      for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay, isAboutThing });
+    });
+  }
+  /** What still waits, and has come too late to be any use. The sentence that is being said is finished. */
+  forgetWhatGivesWay(): void {
     for (const turn of this.queue.filter((turn) => turn.givesWay)) {
       this.queue.splice(this.queue.indexOf(turn), 1);
       turn.done?.();
     }
-    return new Promise((done) => {
-      for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay, isAboutThing });
-    });
   }
   /** About what somebody has just turned to: at once, and in place of what was said about the last thing. Not into anything else. */
   sayOfThing(lines: Line[]): void {

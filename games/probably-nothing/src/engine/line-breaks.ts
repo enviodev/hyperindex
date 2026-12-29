@@ -12,8 +12,8 @@ function costOfBreakBefore(words: readonly string[], at: number): number {
   const last = words[at - 1]!;
   if (endsSentence(last)) return BREAKS.sentence;
   if (endsPart(last)) return BREAKS.part;
-  const isFirstOfItsOwn = at > 1 && endsSentence(words[at - 2]!);
-  return (LITTLE.test(last) ? BREAKS.little : LITTLE.test(words[at]!) ? BREAKS.beforeLittle : BREAKS.anywhere) + (isFirstOfItsOwn || endsSentence(words[at]!) ? BREAKS.alone : 0);
+  const isFirstOfItsOwn = at === 1 || endsSentence(words[at - 2]!);
+  return (LITTLE.test(last) ? BREAKS.little : LITTLE.test(words[at]!) ? BREAKS.beforeLittle : BREAKS.anywhere) + (isFirstOfItsOwn || at === words.length - 1 || endsSentence(words[at]!) ? BREAKS.alone : 0);
 }
 
 /** Everything written in this many lines, if there are that many words: about as long as each other, and broken where somebody who reads it aloud would breathe. */

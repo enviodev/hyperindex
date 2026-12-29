@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
 import { clamp, smoothstep } from "../engine/math.ts";
+import { fittedLines } from "../engine/line-breaks.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
-import { wrap } from "../world/screen.ts";
 import type { Wagon } from "../world/wagon.ts";
 import { readable } from "../world/toys.ts";
 import { board, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
@@ -31,8 +31,8 @@ const PEGGED = {
   tilt: -0.24,
   lean: 0.035,
 };
-/** The stick, from the shelf up to just over the peg, behind the paper. */
-const STICK = { from: 0.82, high: 0.62, behind: 0.02 };
+/** The stick, from the shelf up to just over the peg, and as far behind the middle of the paper as that leans back at its top. */
+const STICK = { from: 0.82, high: 0.62, behind: 0.05 };
 const FLIGHT_SECONDS = 0.55;
 const TICK_SECONDS = 0.35;
 
@@ -45,6 +45,12 @@ export function standsBetween(count: number, { from, to, most }: { from: number;
   const first = (from + to - size * high) / 2 + size * LETTERS.over;
   return { size, lines: Array.from({ length: count }, (_, i) => first + i * size * LETTERS.apart) };
 }
+
+/** How wide something is in handwriting of a size. */
+const widthIn = (context: CanvasRenderingContext2D) => (text: string, size: number): number => {
+  context.font = `400 ${size}px ${FONTS.hand}`;
+  return context.measureText(text).width;
+};
 
 /** What to do, on a piece of paper that is torn off the till roll and pegged where the driver can read it. */
 export class Slip {
@@ -166,20 +172,14 @@ export class Slip {
     if (this.evidence) return this.drawEvidence(context, this.evidence);
     context.textAlign = "left";
     const margin = 46;
-    const fits = (text: string, size: number) => {
-      context.font = `400 ${size}px ${FONTS.hand}`;
-      return wrap(context, text, width - margin * 2);
-    };
     const hasTicks = this.ticks.length > 0;
     // Where the last line may stand: a tick begins a little above its box.
     const lowest = height - (hasTicks ? 184 : 40);
     const top = 74;
-    let size = 176;
-    let what = fits(this.words.what, size);
-    while (top + size * (0.1 + what.length * 0.98) > lowest && size > 60) what = fits(this.words.what, (size -= 6));
+    const { lines, size } = fittedLines(this.words.what, widthIn(context), { largest: 176, least: 60, most: width - margin * 2, linesAt: (letters) => Math.floor(((lowest - top) / letters - 0.1) / 0.98) });
     context.fillStyle = "#2a1d14";
     context.font = `400 ${size}px ${FONTS.hand}`;
-    for (const [i, line] of what.entries()) context.fillText(line, margin, top + size * (0.72 + i * 0.98));
+    for (const [i, line] of lines.entries()) context.fillText(line, margin, top + size * (0.72 + i * 0.98));
     for (const [i, { text, age }] of this.ticks.entries()) this.box(context, margin + 8 + i * 176, height - 146, text, age);
     this.texture.needsUpdate = true;
   }
@@ -200,10 +200,10 @@ export class Slip {
       context.fillText(text, width / 2, y);
     };
     line("WAS IT NOTHING?", 140, 76, "#8b4a2c");
-    context.font = `400 112px ${FONTS.hand}`;
-    const said = wrap(context, found, width - 170);
-    const { size, lines } = standsBetween(said.length, { from: 166, to: height - 124, most: 112 });
-    for (const [i, text] of said.entries()) line(text, lines[i]!, size, "#2a1d14");
+    const room = { from: 166, to: height - 124 };
+    const said = fittedLines(found, widthIn(context), { largest: 112, least: 60, most: width - 170, linesAt: (letters) => Math.floor((room.to - room.from) / letters - LETTERS.over - LETTERS.under + LETTERS.apart) });
+    const { size, lines } = standsBetween(said.lines.length, { ...room, most: said.size });
+    for (const [i, text] of said.lines.entries()) line(text, lines[i]!, size, "#2a1d14");
     line(`Evidence number ${number}, found by ${by}`, height - 76, 46, "#8b4a2c");
     // A gold star, stuck on by somebody in a hurry.
     context.fillStyle = "#efb52f";

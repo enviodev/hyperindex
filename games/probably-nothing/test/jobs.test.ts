@@ -61,7 +61,7 @@ class Bench {
     this.scene.add(this.cart);
     const silent = new Proxy({}, { get: () => () => {} }) as GameAudio;
     this.hands = new Hands({ scene: this.scene, camera: this.camera, input: this.input, audio: silent });
-    const talk = { busy: false, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()) };
+    const talk = { busy: false, forgetWhatGivesWay: () => {}, say: (lines: Line[]) => (this.said.push(...lines), Promise.resolve()) };
     this.stage = { hands: this.hands, talk: talk as unknown as Talk, brakes: new Map(), slip: { print: ({ what }, ticks) => this.printed.push(`${what} ${ticks.join(" ")}`), award: ({ found }, isHerOwn) => this.printed.push(`${isHerOwn ? "player" : "duck"} found: ${found}`), tick: (index) => this.printed.push(`ticked ${index + 1}`), takeOff: (isProud) => this.printed.push(isProud ? "proud" : "gone") } };
     this.look();
   }
@@ -466,7 +466,11 @@ test("whoever is done before they were told how hears what it was for, and no mo
   const talk = new Talk({ say: async () => ({ seconds: 3, stop: () => {} }) } as unknown as Voices);
   const bench = new Bench();
   bench.z = -13;
-  const quests = new Quests({ stage: { ...bench.stage, talk }, wagon: bench, jobs: [threeThings(bench)] });
+  const job = threeThings(bench);
+  // What came of it is there to be seen for a while.
+  let seenUntil = Infinity;
+  job.steps.push({ id: "seen", begin: () => (seenUntil = bench.time + 5), isDone: () => bench.time > seenUntil, act: () => ({ do: "wait" }) });
+  const quests = new Quests({ stage: { ...bench.stage, talk }, wagon: bench, jobs: [job] });
   const heard: string[] = [];
   for (let i = 0; i < 20 / DT; i++) {
     bench.step(quests.current?.step.act() ?? { do: "wait" });
@@ -651,7 +655,7 @@ test("each toy comes to its end, whether it is played well, not at all, like a b
   const ends = (found: string) => ({ well: { evidence: [`player found: ${found}`], isSoon: true }, not: { evidence: [`duck found: ${found}`], isSoon: true }, baby: true, left: { evidence: [], isSoon: true } });
   const quiet = { well: { evidence: [], isSoon: true }, not: { evidence: [], isSoon: true }, baby: true, left: { evidence: [], isSoon: true } };
   expect(seen).toEqual({
-    genesis: ends("What's in the box stays."), dao: ends("It paid three times for one."), kitties: ends("Whoever pays most goes first."),
+    genesis: ends("What goes in, stays in."), dao: ends("It paid three times for one."), kitties: ends("Whoever pays most goes first."),
     defi: ends("A shop with nobody in it."), jpegs: ends("Many copies, one label."), peg: quiet, merge: ends("They changed it. It never stopped."),
     halt: quiet, weekend: quiet, letters: ends("Seen by all, opened by one."), head: ends("It knows the whole notebook."),
   });

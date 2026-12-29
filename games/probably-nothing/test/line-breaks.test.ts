@@ -25,3 +25,9 @@ test("lines are about as long as each other, and end where somebody would breath
 test("a break in the text stays, a word that is longer than a line is on its own, and two words are two lines", () => {
   expect([broken("One.\nTwo and three", 9), broken("a Donaudampfschifffahrt b", 10), halved("HODL TOGETHER"), halved("GM")]).toEqual([["One.", "Two", "and three"], ["a", "Donaudampfschifffahrt", "b"], ["HODL", "TOGETHER"], ["GM"]]);
 });
+
+test("the first word of a sentence isn't left behind on its own", () => {
+  expect([broken("Try the same trick. Drop the ball in.", 18)]).toEqual([
+    ["Try the", "same trick.", "Drop the ball in."],
+  ]);
+});

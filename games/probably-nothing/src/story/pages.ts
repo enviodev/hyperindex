@@ -25,7 +25,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   genesis: {
     title: "The boxes that remember",
     so: "Now it stays in there. The first payment, from 2015, is still in its box, too.",
-    found: "What's in the box stays.",
+    found: "What goes in, stays in.",
     word: "blockchain",
     wordMeans: "A long row of boxes. Each one is tied to the one before.",
     fact: "The first payment anybody made here was on 7 August 2015. It's still there.",
