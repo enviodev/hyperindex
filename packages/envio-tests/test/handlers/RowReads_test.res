@@ -626,4 +626,35 @@ const failAtFirst = (block: number) => {
       ))
     },
   )
+
+  // The second starts on the row as it was before the first.
+  stuck->Scenario.it(
+    "print where they are stuck with the rows of their turn",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let (indexer, letGoOf) = await startStuckHandlers(
+        ~indexer,
+        ~source=chain => source(chain),
+        ~blocks=[102, 103],
+      )
+      await indexer.advanceTime(0)
+      letGoOf(102)
+      await indexer.advanceTime(5_000)
+      let stuck = indexer->handlerMessages
+      letGoOf(103)
+      await indexer.getBatchWritePromise()
+      let expected = [
+        "102 before the wait, after seed",
+        "102 after the wait",
+        "102 found undefined",
+        "103 before the wait, after seed/102",
+        "103 after the wait",
+        "103 found undefined",
+      ]
+      t.expect((stuck, indexer->handlerMessages)).toEqual((
+        expected->Array.slice(~start=0, ~end=4),
+        expected,
+      ))
+    },
+  )
 })
