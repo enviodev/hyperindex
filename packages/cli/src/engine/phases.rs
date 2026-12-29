@@ -44,7 +44,7 @@ impl IndexerState {
     /// Nothing is left to fetch or to process: a batch still in JavaScript
     /// ends before the run finalizes.
     pub(super) fn mark_caught_up_if_settled(&mut self, chains: &[Chain]) {
-        if self.is_settled_at_head(chains) && !self.is_resolving_reorg() {
+        if self.is_settled_at_head(chains) {
             self.catch_up();
         }
     }

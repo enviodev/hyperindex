@@ -63,6 +63,8 @@ type t = {
   mutable isRunOver: bool,
 }
 
+let outOfMemoryMsg = "A thread running handlers ran out of memory. Give the indexer more memory, or keep less in entities, effect results and variables of the handler files, and start it again."
+
 // Settles once the thread is ready, with how long it took to load the handlers,
 // or with why it can't be.
 let startWorker = (self: t, ~threadIndex, ~isFirst, ~loadTimeoutMs=?): promise<
@@ -127,7 +129,7 @@ let startWorker = (self: t, ~threadIndex, ~isFirst, ~loadTimeoutMs=?): promise<
         self.logger->Logger.errorWithExn(
           (exn->(Utils.magic: exn => {"code": option<string>}))["code"] ===
             Some("ERR_WORKER_OUT_OF_MEMORY")
-            ? "A thread running handlers ran out of memory. Give the indexer more memory, or keep less in entities, effect results and variables of the handler files, and start it again."
+            ? outOfMemoryMsg
             : "A thread running handlers crashed on an error that no handler caught. Fix the error below and start the indexer again.",
           exn,
         )
@@ -137,19 +139,25 @@ let startWorker = (self: t, ~threadIndex, ~isFirst, ~loadTimeoutMs=?): promise<
     })
     worker->onExit(code => {
       let isRunning = self.running->Utils.Set.delete(worker)
-      let isGivenUp =
-        hasRunHandlers.contents && self.indexer->Indexer.handlerThreadExited(~threadIndex)
-      if isRunning && !self.isRunOver && !isGivenUp {
+      let end =
+        self.indexer->Indexer.handlerThreadExited(~threadIndex, ~wasReady=hasRunHandlers.contents)
+      if isRunning && !self.isRunOver && end !== GivenUp {
         if !hasLoggedWhy.contents {
-          self.logger->Logger.warn(
-            `Stopping the indexer: a handler called process.exit(${code->Int.toString}).`,
-          )
+          switch end {
+          | OutOfMemory => self.logger->Logger.error(outOfMemoryMsg)
+          | GivenUp | Exited =>
+            self.logger->Logger.warn(
+              `Stopping the indexer: a handler called process.exit(${code->Int.toString}).`,
+            )
+          }
         }
         self.onThreadEnd(code)
       }
       resolve(
         Error(
-          code === 0
+          end === OutOfMemory
+            ? "The handler files need more memory than there is while they load. Keep less in their variables, or give the indexer more memory."
+            : code === 0
             ? "The handler files wait for something that never comes, or called process.exit(0), while they loaded. Look for an `await` outside of the handlers."
             : `The handler files called process.exit(${code->Int.toString}) while they loaded.`,
         ),

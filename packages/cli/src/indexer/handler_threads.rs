@@ -9,6 +9,7 @@
 //! can then read what another chain's handler wrote, so no order between
 //! chains is there to keep.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -101,6 +102,21 @@ fn max_heap_bytes(flags: &[String]) -> Option<f64> {
         .map(|megabytes| megabytes * 1024. * 1024.)
 }
 
+/// Why a thread is gone.
+#[napi(string_enum)]
+pub enum ThreadEnd {
+    /// The run goes on without it.
+    GivenUp,
+    OutOfMemory,
+    /// Its own code ended it.
+    Exited,
+}
+
+thread_local! {
+    /// Whether the run has this thread run handlers.
+    static IS_READY: Cell<bool> = const { Cell::new(false) };
+}
+
 /// The threads of one indexer.
 pub(super) struct HandlerThreads {
     /// Those ready before the run starts, which take them.
@@ -111,6 +127,10 @@ pub(super) struct HandlerThreads {
     pub memory_limit_bytes: f64,
     /// What no thread's heap grows past, as the user asks.
     max_heap_bytes: Option<f64>,
+    /// That limit as a number of times what a heap starts with.
+    max_heap_growth: f64,
+    /// Those that took all memory before they were ready to run handlers.
+    out_of_memory_as_they_load: Vec<usize>,
     /// Why all chains share a thread that could each have their own.
     why_one_thread: Option<String>,
     /// An effect saves deliveries, which the thread that ran the handler keeps
@@ -131,8 +151,8 @@ pub(super) struct StartingThreads {
     /// Whether chains can go on on another thread than the one they are on.
     pub can_move_chains: bool,
     pub memory_limit_bytes: f64,
-    /// Whether a full heap may get a higher limit.
-    pub can_heaps_grow: bool,
+    /// How many times what it starts with a heap may take, by the user's limit.
+    pub max_heap_growth: f64,
     pub why_one_thread: Option<String>,
 }
 
@@ -143,6 +163,8 @@ impl HandlerThreads {
             most: 1,
             memory_limit_bytes: 0.,
             max_heap_bytes: None,
+            max_heap_growth: f64::INFINITY,
+            out_of_memory_as_they_load: Vec::new(),
             why_one_thread: None,
             sends_deliveries: false,
             can_start: false,
@@ -169,7 +191,7 @@ impl HandlerThreads {
             max_handler_threads: self.max_threads(),
             can_move_chains: self.can_replace(),
             memory_limit_bytes: self.memory_limit_bytes,
-            can_heaps_grow: self.max_heap_bytes.is_none(),
+            max_heap_growth: self.max_heap_growth,
             why_one_thread: if self.sends_deliveries && self.most > 1 {
                 Some(SENDS_DELIVERIES.to_string())
             } else {
@@ -240,9 +262,10 @@ impl Indexer {
             Some(_) => heap_bytes.max(HEAPS_PART * MEMORY_PER_THREAD_BYTES),
             None => heap_bytes,
         };
-        Ok(threads
-            .max_heap_bytes
-            .map_or(heap_bytes, |max| heap_bytes.min(max)))
+        let max_bytes = threads.max_heap_bytes.unwrap_or(f64::INFINITY);
+        let heap_bytes = heap_bytes.min(max_bytes);
+        threads.max_heap_growth = max_bytes / heap_bytes;
+        Ok(heap_bytes)
     }
 
     /// How many threads to have before the run starts, which asks for more
@@ -292,7 +315,7 @@ impl Indexer {
                 ));
             }
         }
-        self.guard_worker_heap(env)?;
+        IS_READY.set(true);
         match self.engine_if_started() {
             Some(engine) => engine.add_handler_thread(self.thread_index, host),
             None => {
@@ -303,12 +326,27 @@ impl Indexer {
         Ok(())
     }
 
-    /// Says that a thread that ran handlers is gone, and returns whether the run
-    /// had given it up, and goes on without it.
+    /// Says that a thread is gone, and returns why.
     #[napi]
-    pub fn handler_thread_exited(&self, thread_index: u32) -> bool {
-        self.engine_if_started()
-            .is_some_and(|engine| engine.handler_thread_exited(thread_index as usize))
+    pub fn handler_thread_exited(&self, thread_index: u32, was_ready: bool) -> ThreadEnd {
+        let thread_index = thread_index as usize;
+        if let Ok(storage) = self.storage() {
+            storage.release_held_by(thread_index);
+        }
+        let is_out_of_memory = {
+            let loading = &mut self.handler_threads.lock().out_of_memory_as_they_load;
+            let place = loading.iter().position(|&index| index == thread_index);
+            place.map(|place| loading.swap_remove(place)).is_some()
+        };
+        let is_given_up = was_ready
+            && self
+                .engine_if_started()
+                .is_some_and(|engine| engine.handler_thread_exited(thread_index));
+        match (is_given_up, is_out_of_memory) {
+            (true, _) => ThreadEnd::GivenUp,
+            (false, true) => ThreadEnd::OutOfMemory,
+            (false, false) => ThreadEnd::Exited,
+        }
     }
 
     /// Whether the run goes on on another thread when a handler throws on this
@@ -376,8 +414,13 @@ impl Indexer {
                 shared,
                 thread_index,
             };
-            if let Some(engine) = indexer.engine_if_started() {
-                engine.run_out_of_memory(thread_index);
+            match indexer.engine_if_started() {
+                Some(engine) if IS_READY.get() => engine.run_out_of_memory(thread_index),
+                _ => indexer
+                    .handler_threads
+                    .lock()
+                    .out_of_memory_as_they_load
+                    .push(thread_index),
             }
         });
         guard_worker(env, memory_bytes, max_heap_bytes, before_end)
@@ -413,13 +456,16 @@ static SHARED_RUNS: Mutex<BTreeMap<u32, SharedRun>> = Mutex::new(BTreeMap::new()
 #[napi(js_name = "SharedRun")]
 pub struct SharedRunHandle(SharedRun);
 
-/// The run shared as `id`.
+/// The run shared as `id`. Guards this thread's heap from here on: handler files
+/// can take all memory as they load.
 #[napi]
-pub(crate) fn open_shared_run(id: u32) -> napi::Result<SharedRunHandle> {
+pub(crate) fn open_shared_run(env: Env, id: u32) -> napi::Result<SharedRunHandle> {
     let run = SHARED_RUNS.lock().remove(&id).ok_or_else(|| {
         napi::Error::from_reason("Internal error: the indexer is no longer shared.")
     })?;
-    Ok(SharedRunHandle(run))
+    let handle = SharedRunHandle(run);
+    handle.indexer().guard_worker_heap(env)?;
+    Ok(handle)
 }
 
 #[napi]

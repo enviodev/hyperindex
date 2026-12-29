@@ -17,8 +17,7 @@ use super::batch::{Batch, ChainBeforeBatch};
 use super::commits::Commit;
 use super::contract_register::ContractRegisterRun;
 use super::history::HistoryPolicy;
-use super::process::CutOffBy;
-use super::process::{BatchRun, RanBatch};
+use super::process::{BatchRun, CutOffBy, RanBatch};
 use super::prune::PrunableEntity;
 use super::rollback::{LoadRollback, RollbackRead};
 use super::state::IndexerState;
@@ -108,8 +107,7 @@ pub(crate) enum Task {
         chain_id: u64,
     },
     /// Load the handlers on another thread, in place of one that ended if there
-    /// is any. Answered with
-    /// `HandlerThreadStarted` or `HandlerThreadRefused`.
+    /// is any. Answered with `HandlerThreadStarted` or `HandlerThreadRefused`.
     StartHandlerThread { thread_index: usize },
     /// End a handler thread that has no chain left.
     EndHandlerThread { thread_index: usize },
@@ -382,7 +380,7 @@ pub(super) mod tests {
         ProcessingSettings {
             max_handler_threads: 1,
             can_move_chains: false,
-            can_heaps_grow: true,
+            max_heap_growth: f64::INFINITY,
             saves_running_batches: false,
             batch_size: 5_000,
             should_rollback_on_reorg: true,

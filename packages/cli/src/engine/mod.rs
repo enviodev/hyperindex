@@ -117,7 +117,7 @@ pub(crate) struct ProcessingSettings {
     /// Whether chains can go on on another thread than the one they are on.
     pub(crate) can_move_chains: bool,
     /// Whether a handler thread's full heap may get a higher limit.
-    pub(crate) can_heaps_grow: bool,
+    pub(crate) max_heap_growth: f64,
     /// Whether what runs is saved, for a start after the process was killed.
     pub(crate) saves_running_batches: bool,
 }
@@ -312,6 +312,13 @@ impl Engine {
     /// Its JavaScript is gone, and whether the run knew that it would be.
     pub(crate) fn handler_thread_exited(self: &Arc<Self>, thread_index: usize) -> bool {
         let is_expected = self.host(thread_index).has_been_cut_off();
+        // After the engine took what the thread did hand over. Its place is
+        // taken only later.
+        let staging = self.commit.staging.clone();
+        self.task_thread.spawn(
+            self.clock.clone(),
+            Box::pin(async move { staging.release_staged_by(thread_index) }),
+        );
         self.drive(Outcome::HandlerThreadExited { thread_index });
         is_expected
     }

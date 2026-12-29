@@ -99,6 +99,9 @@ type storage = {
 
 exception StorageError({message: string, reason: exn})
 
+// A handler of this block saved an entity with a value its field can't take.
+exception EntityRefused({error: exn, chainId: ChainId.t, blockNumber: int})
+
 // The database connection went before the operation got through. Raised only
 // where sending the operation again as it was is safe: a read or an upsert.
 exception ConnectionLost(string)

@@ -35,8 +35,6 @@ chains:${chainYaml(1, "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3")}${chainYaml(
       "0x3B2f78c5BF6D9C12Ee1225D5F374aa91204580c3",
     )}`
 
-// Rollback on, which is what gives a chain a reorg depth: held, it can only
-// fetch as far as the safe block, and the release is what opens the rest up.
 let headScenario = Scenario.make(
   ~configYaml=multichainYaml("finalize-backfill-logging") ++ "\nrollback_on_reorg: false",
   ~schema,

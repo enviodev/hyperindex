@@ -93,7 +93,7 @@ context.effect(fn, input)  // external call via Effect API (see indexer-external
 
 Every handler runs twice: a preload pass that batches its reads, then the real pass. Read external data with a read effect (`indexer-external-reads`) and send webhooks or messages with a delivery effect (`indexer-durable-delivery`), and the double run needs no code. Keep counters and running values in an entity, not a module variable: both passes update a variable, and a restart loses it.
 
-A handler that throws stops its chain right before that block: nothing of the block is saved, the other chains go on (unless they share entities), and the block is tried again on its own, at least once an hour. The process stays up and says so in its logs, in the `envio_indexing_error` metric and in GraphQL's `_meta { chainId hasIndexingError indexingErrorBlock }`. After fixing the handler, start the indexer again: it goes on from that block.
+A handler that throws, or saves a value its field can't take, stops its chain right before that block: nothing of the block is saved, the other chains go on (unless they share entities), and the block is tried again on its own, at least once an hour. The process stays up, unless an effect has `mode: "durableDeliveryAfterCommit"`, and says so in its logs, in the `envio_indexing_error` metric and in GraphQL's `_meta { chainId hasIndexingError indexingErrorBlock }`. After fixing the handler, start the indexer again: it goes on from that block. Await every promise: one that rejects with nothing awaiting it stops the whole indexer.
 
 ## Spread Operator for Updates
 

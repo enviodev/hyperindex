@@ -140,6 +140,8 @@ pub(crate) enum StagedLayout {
 /// A batch lent to JavaScript to fill, and the names its columns are sealed
 /// under.
 pub(crate) struct Staged {
+    /// The handler thread that fills it.
+    pub thread_index: usize,
     pub names: Vec<String>,
     pub arena: Arena,
     pub layout: StagedLayout,
@@ -161,6 +163,7 @@ impl Stages {
         &self,
         env: &'env Env,
         handle: u32,
+        thread_index: usize,
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
@@ -174,6 +177,7 @@ impl Stages {
         self.batches.lock().insert(
             handle,
             Staged {
+                thread_index,
                 names,
                 arena,
                 layout,
@@ -247,6 +251,13 @@ impl Stages {
         Ok(batches.remove(&handle).expect("checked above"))
     }
 
+    /// Frees the batches of a thread that has ended, whose buffers went with it.
+    pub(crate) fn release_staged_by(&self, thread_index: usize) {
+        self.batches
+            .lock()
+            .retain(|_, staged| staged.thread_index != thread_index);
+    }
+
     /// How many batches are lent out or waiting to be written.
     #[cfg(test)]
     pub(crate) fn count(&self) -> usize {
@@ -280,6 +291,27 @@ fn detach_or_abandon(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_thread_that_ended_leaves_no_batches() {
+        let stages = Stages::default();
+        for thread_index in [0, 1] {
+            stages.insert(
+                u32::try_from(thread_index).unwrap(),
+                Staged {
+                    thread_index,
+                    names: vec![],
+                    arena: Arena::new(1, &[ColumnKind::F64]).unwrap(),
+                    layout: StagedLayout::RawEvents,
+                },
+            );
+        }
+        stages.release_staged_by(1);
+        assert_eq!(
+            stages.batches.lock().keys().copied().collect::<Vec<_>>(),
+            [0]
+        );
+    }
+
     /// A write that names a batch JavaScript never finished filling is refused,
     /// and the batch stays registered: its buffers are still lent out, and only
     /// `abort` may take them back. With no buffers to detach here, the abort
@@ -291,6 +323,7 @@ mod tests {
         stages.insert(
             1,
             Staged {
+                thread_index: 0,
                 names: vec![],
                 arena,
                 layout: StagedLayout::RawEvents,

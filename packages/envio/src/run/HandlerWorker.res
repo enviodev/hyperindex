@@ -39,11 +39,14 @@ let failsSoonAfterLoadingMs = 500
 
 // A worker's `process` takes listeners for a signal and never calls them. What a
 // package sets up is not the user's to change, so only their own code hears.
+// `once` calls `on`: who listens is who called the first of them.
 let refuseSignalListeners: unit => unit = %raw(`() => {
+  let isWithinCall = false;
   for (const method of ["on", "once", "addListener", "prependListener", "prependOnceListener"]) {
     const listen = process[method];
     process[method] = function (event, listener) {
-      if (/^SIG[A-Z]/.test(event)) {
+      if (isWithinCall) return listen.call(this, event, listener);
+      if (typeof event === "string" && /^SIG[A-Z]/.test(event)) {
         const caller = new Error().stack.split("\n")[2] ?? "";
         if (!/[\\/]node_modules[\\/]/.test(caller)) {
           throw new Error(
@@ -51,7 +54,12 @@ let refuseSignalListeners: unit => unit = %raw(`() => {
           );
         }
       }
-      return listen.call(this, event, listener);
+      isWithinCall = true;
+      try {
+        return listen.call(this, event, listener);
+      } finally {
+        isWithinCall = false;
+      }
     };
   }
 }`)

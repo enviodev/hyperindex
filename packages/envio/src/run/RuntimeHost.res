@@ -33,8 +33,8 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
   state->HostState.setRunningHandlers(false)
   switch result {
-  | Error(HandlerThrew({error, item})) =>
-    state->HostState.handlerThrew(error, ~answer=HostState.handlerThrewOn(item))
+  | Error(HandlerThrew({error, chainId, blockNumber})) =>
+    state->HostState.handlerThrew(error, ~answer=HandlerThrew({chainId, blockNumber}))
   | Error(RollbackHandlerThrew({error, chainId})) =>
     state->HostState.handlerThrew(error, ~answer=RollbackHandlerThrew({chainId: chainId}))
   | Error(Unrecoverable(error)) =>

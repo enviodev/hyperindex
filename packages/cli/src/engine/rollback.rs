@@ -405,9 +405,7 @@ impl IndexerState {
             self.start_contract_register(chain_index);
         }
     }
-}
 
-impl IndexerState {
     /// Whether a rollback can be loaded on the thread again: nothing it runs
     /// stages the rows it restores, or deletes the history it reads.
     pub(super) fn can_repeat_rollback_on(&self, thread_index: usize) -> bool {

@@ -15,7 +15,7 @@ use super::indexing_error::Cause;
 use super::process::{BatchRun, CutOffBy, Lifetime};
 use super::state::{IndexerState, Phase, Reorg};
 use super::tasks::{Failure, Lent, Task};
-use crate::js_number::{chain_id_from_js, u64_to_js};
+use crate::js_number::u64_to_js;
 use crate::logger::Level;
 
 /// A batch that didn't fit is cut to one of this many parts: each try costs as
@@ -55,7 +55,8 @@ impl IndexerState {
                 return;
             }
             let thread = &mut self.handler_threads[thread_index];
-            if thread.is_repeating_rollback
+            if by == CutOffBy::OutOfMemory
+                && thread.is_repeating_rollback
                 && let Some(rollback) = &mut thread.pending_rollback
             {
                 rollback.repeats_out_of_memory += 1;
@@ -164,20 +165,14 @@ impl IndexerState {
         match by {
             CutOffBy::HandlerThatThrew(thrown_at) => {
                 self.tasks.push(Task::EndHandlerThread { thread_index });
-                let chain_index = chain_id_from_js(thrown_at.chain_id)
-                    .ok()
-                    .and_then(|chain_id| lent.chain_index(chain_id));
-                if let Some(chain_index) = chain_index {
+                if let Some(chain_index) = lent.chain_index(thrown_at.chain_id) {
                     let block_number = thrown_at.block_number;
                     self.stop_at_block(lent, chain_index, block_number, Cause::HandlerThrew);
                 }
             }
             CutOffBy::RollbackHandlerThatThrew { chain_id } => {
                 self.tasks.push(Task::EndHandlerThread { thread_index });
-                let chain_index = chain_id_from_js(chain_id)
-                    .ok()
-                    .and_then(|chain_id| lent.chain_index(chain_id));
-                if let Some(chain_index) = chain_index {
+                if let Some(chain_index) = lent.chain_index(chain_id) {
                     self.stop_with_its_rollback(lent, thread_index, chain_index);
                 }
             }

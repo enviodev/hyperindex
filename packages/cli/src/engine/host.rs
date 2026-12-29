@@ -20,6 +20,7 @@ use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
 use crate::indexer::storage::FrontierInput;
+use crate::js_number::chain_id_from_js;
 use crate::js_thread::{JsCallback, JsThread};
 
 /// What the loops are doing now, for a caller waiting on them to settle.
@@ -329,7 +330,7 @@ impl Host {
     }
 
     /// An answer to a request nothing waits for any more is dropped.
-    pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
+    pub(crate) fn answer(&self, request: u32, answer: HostAnswer) -> napi::Result<()> {
         // Before the answer, so whatever waits for the handlers ends for the one
         // reason.
         let thrown = match answer {
@@ -337,11 +338,13 @@ impl Host {
                 chain_id,
                 block_number,
             } => Some(CutOffBy::HandlerThatThrew(ThrownAt {
-                chain_id,
+                chain_id: chain_id_from_js(chain_id)?,
                 block_number,
             })),
             HostAnswer::RollbackHandlerThrew { chain_id } => {
-                Some(CutOffBy::RollbackHandlerThatThrew { chain_id })
+                Some(CutOffBy::RollbackHandlerThatThrew {
+                    chain_id: chain_id_from_js(chain_id)?,
+                })
             }
             HostAnswer::Done
             | HostAnswer::BatchDone { .. }
@@ -354,6 +357,7 @@ impl Host {
         if let Some(sender) = self.take_waiting(request) {
             let _ = sender.send(answer);
         }
+        Ok(())
     }
 
     fn take_waiting(&self, request: u32) -> Option<oneshot::Sender<HostAnswer>> {
@@ -390,9 +394,14 @@ impl Host {
         self.pending.lock().last_counters.clone_from(counters);
     }
 
-    /// What a thread that ended counted.
+    /// What a thread that ended counted. Nothing it was doing goes on.
     pub(crate) fn last_counters(&self) -> HostCounters {
-        self.pending.lock().last_counters.clone()
+        let mut counters = self.pending.lock().last_counters.clone();
+        for effect in &mut counters.effects {
+            effect.active_calls_count = 0.;
+            effect.queue_count = 0.;
+        }
+        counters
     }
 
     /// Its handlers answer nothing from here on.

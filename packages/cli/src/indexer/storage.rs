@@ -4,13 +4,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use napi::Env;
-use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object, PromiseRaw};
+use napi::bindgen_prelude::{ArrayBuffer, BigInt, Buffer, Object, PromiseRaw, ToNapiValue};
+use napi::{Env, sys};
 use napi_derive::napi;
 use serde_json::json;
 
-use super::Indexer;
 use super::config::StartupConfig;
+use super::{Indexer, SharedIndexer};
 use crate::config_parsing::indexer_config::VERSION;
 use crate::config_parsing::run_settings::{ClickHouseSettings, HasuraSettings, RunSettings};
 use crate::entity_filter::Condition;
@@ -346,7 +346,7 @@ fn delivery_outcomes(outcomes: Vec<DeliveryOutcomeInput>) -> napi::Result<Vec<De
 /// `lendResult` hands JavaScript the buffers to read them from. Only the shape
 /// crosses here.
 #[napi(object)]
-pub struct QueryResult {
+pub(crate) struct QueryResult {
     pub handle: u32,
     pub names: Vec<String>,
     /// One per column, as `rows::ReadKind` ordinals. JavaScript picks the view
@@ -357,6 +357,35 @@ pub struct QueryResult {
     /// element column is read exactly as a top-level one of that kind.
     pub element_kinds: Vec<Option<u8>>,
     pub rows: u32,
+}
+
+/// Rows on their way to the thread that asked for them. They are held for it
+/// once it gets them (`QueryResult`), so one that ended meanwhile leaves none.
+pub struct LoadedRows {
+    indexer: Arc<SharedIndexer>,
+    thread_index: usize,
+    rows: ResultSet,
+}
+
+impl LoadedRows {
+    fn new(indexer: &Arc<SharedIndexer>, thread_index: usize, rows: ResultSet) -> LoadedRows {
+        LoadedRows {
+            indexer: indexer.clone(),
+            thread_index,
+            rows,
+        }
+    }
+}
+
+impl ToNapiValue for LoadedRows {
+    unsafe fn to_napi_value(env: sys::napi_env, loaded: Self) -> napi::Result<sys::napi_value> {
+        let held = loaded
+            .indexer
+            .storage()?
+            .hold(loaded.thread_index, loaded.rows);
+        // SAFETY: called with the environment this was.
+        unsafe { QueryResult::to_napi_value(env, held) }
+    }
 }
 
 /// A checkpoint id per chain, as two arrays read side by side.
@@ -385,10 +414,10 @@ pub(crate) fn stored_effect_cache(stored: StoredCache) -> StoredEffectCache {
     }
 }
 
-#[napi(object)]
+#[napi(object, object_from_js = false)]
 pub struct RollbackDataOutput {
-    pub removed: QueryResult,
-    pub restored: QueryResult,
+    pub removed: LoadedRows,
+    pub restored: LoadedRows,
 }
 
 #[napi(object, object_from_js = false)]
@@ -400,6 +429,11 @@ pub struct StoredEffectCache {
     pub rows: i32,
 }
 
+struct HeldRows {
+    thread_index: usize,
+    arena: Arena,
+}
+
 /// The stores an indexer writes to, and what JavaScript holds of them between
 /// calls.
 pub(crate) struct StorageHandle {
@@ -407,7 +441,7 @@ pub(crate) struct StorageHandle {
     pub(crate) logger: BoundLogger,
     /// Result sets handed out but not yet read and released. An entry lives
     /// only between the call that returned it and `releaseResult`.
-    results: Mutex<HashMap<u32, Arena>>,
+    results: Mutex<HashMap<u32, HeldRows>>,
     next_handle: AtomicU32,
 }
 
@@ -432,13 +466,20 @@ impl Staging {
     fn begin<'env>(
         &self,
         env: &'env Env,
+        thread_index: usize,
         rows: u32,
         kinds: &[ColumnKind],
         names: Vec<String>,
         layout: StagedLayout,
     ) -> napi::Result<Object<'env>> {
         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
-        self.stages.begin(env, handle, rows, kinds, names, layout)
+        self.stages
+            .begin(env, handle, thread_index, rows, kinds, names, layout)
+    }
+
+    /// Frees what a handler thread that has ended never handed over.
+    pub(crate) fn release_staged_by(&self, thread_index: usize) {
+        self.stages.release_staged_by(thread_index);
     }
 
     /// Hands a staged batch over to be written.
@@ -580,8 +621,14 @@ impl Indexer {
         rows: u32,
     ) -> napi::Result<Object<'env>> {
         let (names, kinds) = changes::layout(self.staging.schema.entity(entity).map_err(to_napi)?);
-        self.staging
-            .begin(env, rows, &kinds, names, StagedLayout::Changes(entity))
+        self.staging.begin(
+            env,
+            self.thread_index,
+            rows,
+            &kinds,
+            names,
+            StagedLayout::Changes(entity),
+        )
     }
 
     #[napi]
@@ -600,7 +647,8 @@ impl Indexer {
             .iter()
             .map(|field| (field.name.clone(), field.encoding().kind()))
             .unzip();
-        self.staging.begin(env, rows, &kinds, names, layout)
+        self.staging
+            .begin(env, self.thread_index, rows, &kinds, names, layout)
     }
 
     #[napi]
@@ -646,8 +694,9 @@ impl Indexer {
         env: &'env Env,
         sql: String,
         params: Vec<Option<String>>,
-    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+    ) -> napi::Result<PromiseRaw<'env, LoadedRows>> {
         let indexer = self.shared.clone();
+        let thread_index = self.thread_index;
         spawn_future(env, async move {
             let storage = indexer.storage()?;
             let params = params
@@ -661,7 +710,11 @@ impl Indexer {
                 .query(&sql, &params)
                 .await
                 .map_err(to_napi)?;
-            Ok(storage.hold(postgres::rows::into_result(&rows, &columns).map_err(to_napi)?))
+            Ok(LoadedRows::new(
+                &indexer,
+                thread_index,
+                postgres::rows::into_result(&rows, &columns).map_err(to_napi)?,
+            ))
         })
     }
 
@@ -672,8 +725,9 @@ impl Indexer {
         &self,
         env: &'env Env,
         entity: u32,
-    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+    ) -> napi::Result<PromiseRaw<'env, LoadedRows>> {
         let indexer = self.shared.clone();
+        let thread_index = self.thread_index;
         spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
@@ -682,7 +736,7 @@ impl Indexer {
                 .clickhouse_history(&entity)
                 .await
                 .map_err(to_napi)?;
-            Ok(storage.hold(result))
+            Ok(LoadedRows::new(&indexer, thread_index, result))
         })
     }
 
@@ -693,8 +747,9 @@ impl Indexer {
         &self,
         env: &'env Env,
         entity: u32,
-    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+    ) -> napi::Result<PromiseRaw<'env, LoadedRows>> {
         let indexer = self.shared.clone();
+        let thread_index = self.thread_index;
         spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
@@ -703,7 +758,7 @@ impl Indexer {
                 .clickhouse_rows(&entity)
                 .await
                 .map_err(to_napi)?;
-            Ok(storage.hold(result))
+            Ok(LoadedRows::new(&indexer, thread_index, result))
         })
     }
 
@@ -713,8 +768,9 @@ impl Indexer {
         env: &'env Env,
         entity: u32,
         conditions: Vec<Condition>,
-    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+    ) -> napi::Result<PromiseRaw<'env, LoadedRows>> {
         let indexer = self.shared.clone();
+        let thread_index = self.thread_index;
         spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
@@ -723,7 +779,7 @@ impl Indexer {
                 .load_where(&entity, conditions)
                 .await
                 .map_err(to_napi)?;
-            Ok(storage.hold(result))
+            Ok(LoadedRows::new(&indexer, thread_index, result))
         })
     }
 
@@ -733,8 +789,9 @@ impl Indexer {
         env: &'env Env,
         table: String,
         conditions: Vec<Condition>,
-    ) -> napi::Result<PromiseRaw<'env, QueryResult>> {
+    ) -> napi::Result<PromiseRaw<'env, LoadedRows>> {
         let indexer = self.shared.clone();
+        let thread_index = self.thread_index;
         spawn_future(env, async move {
             let storage = indexer.storage()?;
             let result = storage
@@ -742,7 +799,7 @@ impl Indexer {
                 .load_effect_cache(&table, conditions)
                 .await
                 .map_err(to_napi)?;
-            Ok(storage.hold(result))
+            Ok(LoadedRows::new(&indexer, thread_index, result))
         })
     }
 
@@ -756,10 +813,10 @@ impl Indexer {
         handle: u32,
     ) -> napi::Result<Vec<ArrayBuffer<'env>>> {
         let mut results = self.storage()?.results.lock();
-        let arena = results
+        let held = results
             .get_mut(&handle)
             .ok_or_else(|| napi::Error::from_reason(format!("Unknown result {handle}")))?;
-        let lent = columnar::js::lend_for_reading(env, arena);
+        let lent = columnar::js::lend_for_reading(env, &mut held.arena);
         if lent.is_err() {
             drop_unless_lent(&mut results, handle);
         }
@@ -772,10 +829,10 @@ impl Indexer {
     #[napi]
     pub fn release_result(&self, handle: u32, buffers: Vec<ArrayBuffer>) -> napi::Result<()> {
         let mut results = self.storage()?.results.lock();
-        let Some(arena) = results.get_mut(&handle) else {
+        let Some(held) = results.get_mut(&handle) else {
             return Ok(());
         };
-        match columnar::js::detach_all(arena, buffers) {
+        match columnar::js::detach_all(&mut held.arena, buffers) {
             Ok(()) => {
                 results.remove(&handle);
                 Ok(())
@@ -823,6 +880,7 @@ impl Indexer {
         bounds: FrontierInput,
     ) -> napi::Result<PromiseRaw<'env, RollbackDataOutput>> {
         let indexer = self.shared.clone();
+        let thread_index = self.thread_index;
         spawn_future(env, async move {
             let storage = indexer.storage()?;
             let entity = storage.entity(entity)?;
@@ -833,8 +891,8 @@ impl Indexer {
                 .await
                 .map_err(to_napi)?;
             Ok(RollbackDataOutput {
-                removed: storage.hold(removed),
-                restored: storage.hold(restored),
+                removed: LoadedRows::new(&indexer, thread_index, removed),
+                restored: LoadedRows::new(&indexer, thread_index, restored),
             })
         })
     }
@@ -1023,7 +1081,15 @@ impl StorageHandle {
         self.inner.schema.entity(index).cloned().map_err(to_napi)
     }
 
-    fn hold(&self, result: ResultSet) -> QueryResult {
+    /// Frees what a handler thread that has ended still held. Its buffers went
+    /// with it.
+    pub(super) fn release_held_by(&self, thread_index: usize) {
+        self.results
+            .lock()
+            .retain(|_, held| held.thread_index != thread_index);
+    }
+
+    fn hold(&self, thread_index: usize, result: ResultSet) -> QueryResult {
         let ResultSet { columns, arena } = result;
         let result = QueryResult {
             handle: self.next_handle.fetch_add(1, Ordering::Relaxed),
@@ -1035,7 +1101,13 @@ impl StorageHandle {
                 .collect(),
             rows: count_to_js(arena.rows()),
         };
-        self.results.lock().insert(result.handle, arena);
+        self.results.lock().insert(
+            result.handle,
+            HeldRows {
+                thread_index,
+                arena,
+            },
+        );
         result
     }
 
@@ -1102,8 +1174,11 @@ pub(crate) fn addresses(addresses: AddressesInput) -> napi::Result<Addresses> {
 /// After a failed lend. A result already lent out still has JavaScript views
 /// into it, and only `releaseResult` may free it, having detached them; one
 /// that never reached JavaScript has nothing pointing into it and goes now.
-fn drop_unless_lent(results: &mut HashMap<u32, Arena>, handle: u32) {
-    if results.get(&handle).is_some_and(|arena| !arena.is_lent()) {
+fn drop_unless_lent(results: &mut HashMap<u32, HeldRows>, handle: u32) {
+    if results
+        .get(&handle)
+        .is_some_and(|held| !held.arena.is_lent())
+    {
         results.remove(&handle);
     }
 }
@@ -1117,7 +1192,15 @@ mod tests {
         let lent = Arena::new(1, &[ColumnKind::F64]).unwrap();
         let mut sealed = Arena::new(1, &[ColumnKind::F64]).unwrap();
         sealed.seal_for_test().unwrap();
-        let mut results = HashMap::from([(1, lent), (2, sealed)]);
+        let mut results = HashMap::from([(1, lent), (2, sealed)].map(|(handle, arena)| {
+            (
+                handle,
+                HeldRows {
+                    thread_index: 0,
+                    arena,
+                },
+            )
+        }));
         drop_unless_lent(&mut results, 1);
         drop_unless_lent(&mut results, 2);
         assert_eq!(results.keys().copied().collect::<Vec<_>>(), vec![1]);

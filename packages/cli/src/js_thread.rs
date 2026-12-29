@@ -75,11 +75,14 @@ pub(crate) fn spawn_future<'env, T: ToNapiValue + Send + 'static>(
             .catch_unwind()
             .await
             .unwrap_or_else(|panic| Err(napi::Error::from_reason(panic_message(&*panic))));
-        let settling_thread = js_thread.clone();
+        // Queued on the thread itself, which it would keep if that has ended.
+        let settling_thread = Arc::downgrade(&js_thread);
         js_thread.deliver(
             Busy::untracked(),
             Box::new(move |env| {
-                settling_thread.promise_settled(env);
+                if let Some(settling_thread) = settling_thread.upgrade() {
+                    settling_thread.promise_settled(env);
+                }
                 deferred.settle(env, settled);
                 Ok(())
             }),

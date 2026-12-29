@@ -195,7 +195,7 @@ impl Indexer {
             max_handler_threads,
             can_move_chains,
             memory_limit_bytes,
-            can_heaps_grow,
+            max_heap_growth,
             why_one_thread,
         } = self.handler_threads.lock().take_starting(registrations)?;
         let hosts: Vec<Arc<Host>> = runs_handlers
@@ -296,7 +296,7 @@ impl Indexer {
                 target_buffer_size: config.target_buffer_size,
                 max_handler_threads: max_handler_threads.max(hosts.len()),
                 can_move_chains,
-                can_heaps_grow,
+                max_heap_growth,
                 saves_running_batches: memory_limit_bytes > 0.,
             },
             logger: logger.bind(Vec::new()),
@@ -392,7 +392,7 @@ impl Indexer {
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
         self.engine()?
             .host(self.thread_index)
-            .answer(request, answer);
+            .answer(request, answer)?;
         run_woken(env)
     }
 

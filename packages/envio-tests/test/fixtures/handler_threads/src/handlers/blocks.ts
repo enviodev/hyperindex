@@ -13,8 +13,19 @@ if (failure === "loading on a worker") {
 if (failure === "listening for a signal") {
   process.on("SIGTERM", () => {});
 }
+if (failure === "listening once for a signal") {
+  process.once("SIGTERM", () => {});
+}
+if (process.env.TEST_LOADS_PACKAGE_WITH_SIGNALS && !isMainThread) {
+  // @ts-expect-error It has no types.
+  await import("closes-on-signal");
+}
 if (failure === "exiting as it loads") {
   process.exit(3);
+}
+if (failure === "taking all memory as it loads") {
+  const taken: number[][] = [];
+  for (;;) taken.push(new Array(500_000).fill(Math.random()));
 }
 if (failure === "loading twice" && !isFirstWorker) {
   // Holds the thread open.
@@ -107,6 +118,14 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
       // Not to be left behind by the failed run.
       context.HandledBlock.set({ id: "half done", process: process.pid, thread: threadId });
       throw new Error(`block ${block.number} is bad`);
+    }
+    if (process.env.TEST_GREEDY_HOW === "saves a value of the wrong type") {
+      context.HandledBlock.set({
+        id: `${block.number}`,
+        process: "none" as unknown as number,
+        thread: threadId,
+      });
+      return;
     }
     // Nobody catches it, as when a handler fails before it awaits every call.
     void (async () => {

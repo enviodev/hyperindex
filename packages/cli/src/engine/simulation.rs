@@ -814,7 +814,7 @@ impl Simulation {
                 target_buffer_size: 100.,
                 max_handler_threads,
                 can_move_chains: true,
-                can_heaps_grow: true,
+                max_heap_growth: f64::INFINITY,
                 saves_running_batches: setup.saves_running_batches,
             },
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
@@ -1472,9 +1472,7 @@ impl Simulation {
                 .as_ref()
                 .is_some_and(|rollback| rollback.progress_of(chain_id).is_some())
         {
-            let thrown = CutOffBy::RollbackHandlerThatThrew {
-                chain_id: chain_id.cast_signed(),
-            };
+            let thrown = CutOffBy::RollbackHandlerThatThrew { chain_id };
             self.cut_off.insert(run.thread_index, thrown);
         }
         if let Some((chain_id, block)) = self.never_fits
@@ -1485,7 +1483,7 @@ impl Simulation {
             if self.throws {
                 // What else the thread was asked ends with it.
                 let thrown_at = ThrownAt {
-                    chain_id: chain_id.cast_signed(),
+                    chain_id,
                     block_number: block,
                 };
                 self.cut_off
@@ -2056,6 +2054,31 @@ fn a_thread_that_filled_its_heap_makes_room_for_a_new_one() {
     );
 }
 
+#[test]
+fn a_heap_fills_up_by_what_the_user_lets_it_grow_to_while_there_is_memory() {
+    let gives_up = |max_heap_growth: f64, memory: f64| {
+        let mut simulation = three_chains();
+        simulation.settings.max_heap_growth = max_heap_growth;
+        simulation.step_until("two threads", |simulation| {
+            simulation.state.handler_threads.len() == 2
+        });
+        simulation.state.handler_threads[1].started_ms = -60_000.;
+        simulation.state.handler_threads[1].heap_use = 0.8;
+        simulation.resources.memory = memory;
+        simulation.decide(IndexerState::review_handler_threads);
+        simulation.lifetimes()[1] != Lifetime::Running
+    };
+    assert_eq!(
+        [
+            gives_up(1., 0.4),
+            gives_up(4., 0.4),
+            gives_up(4., 0.75),
+            gives_up(f64::INFINITY, 0.4),
+        ],
+        [true, false, true, false]
+    );
+}
+
 // Its handler files alone fill it, and those of the next one would too.
 #[test]
 fn a_thread_full_right_after_its_start_is_not_replaced() {
@@ -2486,6 +2509,56 @@ fn a_rollback_handler_runs_again_beside_a_chain_that_never_stops() {
             simulation.failures
         ),
         (true, true, 240, 42, 0)
+    );
+}
+
+/// Whether the run was live once everything else was done, and after the chain
+/// went on.
+fn is_live_beside_an_error(max_reorg_depth: u8, fail: impl Fn(&mut Simulation)) -> [bool; 2] {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![250, 5],
+        max_reorg_depth,
+        registers_contracts: true,
+        ..three_chains().setup
+    });
+    simulation.step_until("the short chain at its head", |simulation| {
+        simulation.state.chains[1].is_progress_at_head
+    });
+    fail(&mut simulation);
+    simulation.settle();
+    assert!(simulation.state.chains[1].indexing_error.is_some());
+    let is_live_with_error = simulation.state.is_realtime();
+    simulation.never_fits = None;
+    simulation.rollback_throws_for = None;
+    simulation.now_ms = simulation.state.next_deadline().unwrap().0;
+    simulation.run(Event::Advance { ms: 0 });
+    simulation.settle();
+    [is_live_with_error, simulation.state.is_realtime()]
+}
+
+#[test]
+fn a_backfill_waits_at_the_head_for_a_chain_whatever_of_it_threw() {
+    // Every third block registers contracts, the others only run handlers.
+    let throws_at = |block: i64| {
+        move |simulation: &mut Simulation| {
+            simulation.throws = true;
+            simulation.never_fits = Some((2, block));
+            simulation.grow(1, block);
+        }
+    };
+    let on_rollback_throws = |simulation: &mut Simulation| {
+        simulation.rollback_throws_for = Some(2);
+        simulation.run(Event::Fork { chain: 1, depth: 1 });
+        simulation.grow(1, 6);
+    };
+    assert_eq!(
+        [
+            is_live_beside_an_error(0, throws_at(6)),
+            is_live_beside_an_error(0, throws_at(7)),
+            is_live_beside_an_error(5, throws_at(6)),
+            is_live_beside_an_error(5, on_rollback_throws),
+        ],
+        [[false, true]; 4]
     );
 }
 

@@ -135,7 +135,7 @@ struct HeapGuard {
     /// What the process may use.
     memory_bytes: f64,
     /// What the heap doesn't grow past, as the user asks.
-    max_heap_bytes: Option<f64>,
+    max_heap_bytes: usize,
     /// Called on the thread before it ends, where its JavaScript is: it may not
     /// call into JavaScript or take a lock held while JavaScript runs.
     before_end: Box<dyn Fn()>,
@@ -146,6 +146,8 @@ struct HeapGuard {
     /// Asked for `used_bytes`, and not there yet: a thread that runs no
     /// JavaScript doesn't answer.
     is_asked: AtomicBool,
+    /// Has `end_if_still_full` ahead of it.
+    is_told_to_end: AtomicBool,
 }
 
 // SAFETY: the thread that watches reads what never changes and the atomics, and
@@ -180,11 +182,17 @@ fn guard_heap(
         isolate,
         environment,
         memory_bytes,
-        max_heap_bytes,
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a positive number of bytes"
+        )]
+        max_heap_bytes: max_heap_bytes.map_or(usize::MAX, |bytes| bytes as usize),
         before_end,
         is_ending: AtomicBool::new(false),
         used_bytes: AtomicUsize::new(0),
         is_asked: AtomicBool::new(false),
+        is_told_to_end: AtomicBool::new(false),
     }));
     // SAFETY: the callback reads the guard, which is never freed, and V8 calls
     // it on this thread alone.
@@ -206,12 +214,8 @@ unsafe extern "C" fn near_heap_limit(
     // SAFETY: what `guard_heap` passed, read on the thread it was made on.
     let guard = unsafe { &*guard.cast::<HeapGuard>() };
     let is_ending = guard.is_ending.load(Ordering::Relaxed);
-    let grown_bytes = limit_bytes + HEAP_GROWTH_BYTES;
-    #[expect(clippy::cast_precision_loss, reason = "a number of megabytes")]
-    let may_grow = guard
-        .max_heap_bytes
-        .is_none_or(|max_bytes| grown_bytes as f64 <= max_bytes);
-    if !is_ending && may_grow && has_memory_for_heap_growth(guard.memory_bytes) {
+    let grown_bytes = (limit_bytes + HEAP_GROWTH_BYTES).min(guard.max_heap_bytes);
+    if !is_ending && grown_bytes > limit_bytes && has_memory_for_heap_growth(guard.memory_bytes) {
         return grown_bytes;
     }
     guard.end();
@@ -262,6 +266,7 @@ unsafe extern "C" fn read_used_bytes(isolate: Isolate, guard: *mut c_void) {
 unsafe extern "C" fn end_if_still_full(_isolate: Isolate, guard: *mut c_void) {
     // SAFETY: what `interrupt` passed.
     let guard = unsafe { &*guard.cast::<HeapGuard>() };
+    guard.is_told_to_end.store(false, Ordering::Relaxed);
     // It may have run no JavaScript for a while.
     if used_memory_part(guard.memory_bytes).is_some_and(|used| used >= END_FROM_MEMORY) {
         guard.end();
@@ -375,13 +380,24 @@ fn watch() {
 }
 
 fn end_fullest(workers: &[&'static HeapGuard], memory_bytes: f64) {
+    #[expect(clippy::cast_precision_loss, reason = "a share of the memory")]
+    let is_worth_ending = |worker: &&&'static HeapGuard| {
+        worker.used_bytes.load(Ordering::Relaxed) as f64
+            >= memory_bytes * WORTH_ENDING_PART / workers.len() as f64
+    };
     let fullest = workers
         .iter()
-        .max_by_key(|worker| worker.used_bytes.load(Ordering::Relaxed));
-    #[expect(clippy::cast_precision_loss, reason = "a share of the memory")]
+        .filter(is_worth_ending)
+        // One that didn't answer runs no JavaScript, so it isn't what fills the
+        // memory now, and wouldn't end now either.
+        .max_by_key(|worker| {
+            (
+                !worker.is_asked.load(Ordering::Relaxed),
+                worker.used_bytes.load(Ordering::Relaxed),
+            )
+        });
     if let Some(fullest) = fullest
-        && fullest.used_bytes.load(Ordering::Relaxed) as f64
-            >= memory_bytes * WORTH_ENDING_PART / workers.len() as f64
+        && !fullest.is_told_to_end.swap(true, Ordering::Relaxed)
     {
         fullest.interrupt(end_if_still_full);
     }

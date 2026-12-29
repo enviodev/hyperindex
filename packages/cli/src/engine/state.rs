@@ -530,19 +530,29 @@ impl IndexerState {
                 every_chain_caught_up = false;
             }
         }
-        // A batch applied while a reorg resolves catches nothing up: the
-        // rollback rewinds it, and finalizing then would enter realtime
-        // before the rolled back blocks are indexed again.
-        if every_chain_caught_up && self.next_item_is_none(chains) && !self.is_resolving_reorg() {
+        if every_chain_caught_up && self.next_item_is_none(chains) {
             self.catch_up();
         }
     }
 
     // --- Transitions. ---
 
-    /// Every chain caught up: the deferred indexes are owed.
+    /// Every chain caught up: the deferred indexes are owed. Not while blocks
+    /// are to be indexed again, after a reorg or an error: finalizing then would
+    /// enter realtime before them. The batch that indexes them asks again.
     pub(crate) fn catch_up(&mut self) {
-        self.phase = self.phase.max(Phase::CaughtUp);
+        let has_blocks_to_index_again = self.is_resolving_reorg()
+            || self
+                .handler_threads
+                .iter()
+                .any(|thread| thread.pending_rollback.is_some())
+            || self
+                .chains
+                .iter()
+                .any(|chain| chain.indexing_error.is_some());
+        if !has_blocks_to_index_again {
+            self.phase = self.phase.max(Phase::CaughtUp);
+        }
     }
 
     /// The deferred indexes and `ready_at` are committed.

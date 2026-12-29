@@ -103,15 +103,23 @@ fn percent(part: f64) -> i64 {
     percent
 }
 
-fn can_heaps_grow(lent: &Lent) -> bool {
+/// How full a heap is that uses this part of what it started with. While there
+/// is memory it may take more, up to what the user allows.
+fn heap_fullness(lent: &Lent, heap_use: f64) -> f64 {
+    if has_memory_for_larger_heaps(lent) {
+        heap_use / lent.settings.max_heap_growth
+    } else {
+        heap_use
+    }
+}
+
+fn has_memory_for_larger_heaps(lent: &Lent) -> bool {
     let ResourceUse {
         memory,
         heap_growth,
         ..
     } = lent.resources;
-    lent.settings.can_heaps_grow
-        && memory < FULL_HEAPS_GROW_BELOW_MEMORY
-        && memory + heap_growth < FULL_MEMORY
+    memory < FULL_HEAPS_GROW_BELOW_MEMORY && memory + heap_growth < FULL_MEMORY
 }
 
 impl HandlerThread {
@@ -130,15 +138,12 @@ impl HandlerThread {
 impl IndexerState {
     /// Asked after every outcome, as each may free what a thread waits for.
     pub(super) fn review_handler_threads(&mut self, lent: &Lent) {
-        let fullest_heap = if can_heaps_grow(lent) {
-            0.
-        } else {
-            self.handler_threads
-                .iter()
-                .filter(|thread| thread.lifetime != Lifetime::Ended)
-                .map(|thread| thread.heap_use)
-                .fold(0., f64::max)
-        };
+        let fullest_heap = self
+            .handler_threads
+            .iter()
+            .filter(|thread| thread.lifetime != Lifetime::Ended)
+            .map(|thread| heap_fullness(lent, thread.heap_use))
+            .fold(0., f64::max);
         self.thread_plan.memory_use = lent.resources.memory.max(fullest_heap);
         self.end_pauses_before_retries(lent.now_ms);
         self.thread_plan
@@ -399,8 +404,7 @@ impl IndexerState {
                     let is_replacement_as_full = !has_other
                         && thread.started_during_the_run
                         && lent.now_ms < thread.started_ms + FILLED_UP_SOON_MS;
-                    thread.heap_use >= GIVE_UP_FROM_HEAP
-                        && !can_heaps_grow(lent)
+                    heap_fullness(lent, thread.heap_use) >= GIVE_UP_FROM_HEAP
                         && !is_replacement_as_full
                 })
         {
@@ -408,7 +412,7 @@ impl IndexerState {
             lent.logger.log(
                 Level::WARN,
                 "A thread running handlers has filled its memory, so its chains continue on another one. If this repeats, keep less in variables of the handler files, or give the indexer more memory.",
-                &json!({ "threadMemoryUsedPercent": percent(full.heap_use) }),
+                &json!({ "threadMemoryUsedPercent": percent(heap_fullness(lent, full.heap_use)) }),
             );
             // The next one would fill up as fast.
             if has_other && lent.now_ms < full.started_ms + FILLED_UP_SOON_MS {

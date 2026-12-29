@@ -72,7 +72,7 @@ pub(crate) struct HandlerThread {
 /// What a handler that threw ran on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ThrownAt {
-    pub(crate) chain_id: i64,
+    pub(crate) chain_id: u64,
     pub(crate) block_number: i64,
 }
 
@@ -83,7 +83,7 @@ pub(crate) enum CutOffBy {
     HandlerThatThrew(ThrownAt),
     /// `onRollback`, for this chain.
     RollbackHandlerThatThrew {
-        chain_id: i64,
+        chain_id: u64,
     },
 }
 

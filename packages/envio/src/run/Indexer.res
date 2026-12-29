@@ -32,10 +32,14 @@ external refuseHandlerThread: (t, ~reason: string, ~logger: Logger.native) => un
 // Whether the run goes on on another thread when a handler throws on this one.
 // Otherwise it stops.
 @send external canReplaceHandlerThread: t => bool = "canReplaceHandlerThread"
-// Says that a thread that ran handlers is gone, and returns whether the run had
-// given it up, and goes on without it.
+// Why a thread is gone: the run goes on without it, it took all memory, or its
+// own code ended it.
+type threadEnd = GivenUp | OutOfMemory | Exited
+
+// Says that a thread is gone, and returns why.
 @send
-external handlerThreadExited: (t, ~threadIndex: int) => bool = "handlerThreadExited"
+external handlerThreadExited: (t, ~threadIndex: int, ~wasReady: bool) => threadEnd =
+  "handlerThreadExited"
 // How many changes this thread may keep in memory before it drops those
 // written.
 @send external inMemoryObjectsTarget: t => float = "inMemoryObjectsTarget"

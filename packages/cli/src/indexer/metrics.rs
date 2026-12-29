@@ -1313,8 +1313,9 @@ pub(crate) fn render_runtime(
         "envio_memory_limit_bytes",
         "The memory the indexer may use: the container's limit, or all the machine has. The indexer uses fewer threads and keeps less in memory as process_resident_memory_bytes gets near it.",
         "gauge",
-        &process,
-        |_| memory_limit_bytes,
+        // Also while no thread runs, and there is no sample.
+        &[(String::new(), memory_limit_bytes)],
+        |limit| *limit,
     );
     let gauges: [Reading<RuntimeSample>; 11] = [
         (

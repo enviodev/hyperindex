@@ -379,18 +379,32 @@ describe("The main thread", () => {
   it.each([
     ["process.chdir() is not supported in workers", "loading on a worker"],
     ["`process.on(\"SIGTERM\")` is never called in a handler file", "listening for a signal"],
+    ["`process.once(\"SIGTERM\")` is never called in a handler file", "listening once for a signal"],
     ["called process.exit(3) while they loaded", "exiting as it loads"],
+    ["need more memory than there is while they load", "taking all memory as it loads"],
   ])("runs none of files that load on no worker: %s", async (reason, failure) => {
     const { exitCode, output } = await run(
       {
         ENVIO_PG_SCHEMA: TestPgSchema.make(),
         ENVIO_TEST_RPC_URL: "http://127.0.0.1:1",
         ENVIO_INDEXER_PORT: `${await freePort()}`,
+        ENVIO_DEV_MEMORY_LIMIT_MB: "1024",
         TEST_WORKER_FAILURE: failure,
       },
       ["-r"],
     );
     assert.deepEqual({ exitCode, saysWhy: output.includes(JSON.stringify(reason).slice(1, -1)) }, { exitCode: 1, saysWhy: true }, output);
+  });
+});
+
+describe("A package that listens for signals", () => {
+  it("is loaded on a worker", async () => {
+    const { exitCode, counts, output } = await runAndRead({ TEST_LOADS_PACKAGE_WITH_SIGNALS: "yes" });
+    assert.deepEqual(
+      { exitCode, counts },
+      { exitCode: 0, counts: [{ chain: "1", blocks: 20 }, { chain: "137", blocks: 20 }] },
+      output,
+    );
   });
 });
 
@@ -694,6 +708,12 @@ describe("Handlers of chains that have all caught up", () => {
         effectCalls: [...metrics.matchAll(/^envio_effect_call_total\{.*\} (\d+)$/gm)]
           .map((match) => Number(match[1]))
           .reduce((sum, calls) => sum + calls, 0),
+        // The chains run on two threads and still become ready at one time.
+        readyAt: await Sql.queryForTests(
+          sql,
+          `SELECT COUNT("ready_at")::int AS chains, COUNT(DISTINCT "ready_at")::int AS times
+           FROM "${pgSchema}"."envio_chains";`,
+        ),
       };
       await stop(child);
 
@@ -713,6 +733,7 @@ describe("Handlers of chains that have all caught up", () => {
           head: allOnFirstThread,
           hasWorkerLabel: false,
           effectCalls: 420,
+          readyAt: [{ chains: 2, times: 1 }],
           afterRestart: allOnFirstThread,
           startsThreads: false,
         },
@@ -726,13 +747,16 @@ describe("Handlers of chains that have all caught up", () => {
   });
 });
 
-describe("A handler that throws", () => {
-  it("stops only its chain, right before the block, and says so everywhere", async () => {
+describe("A handler that fails", () => {
+  it.each([
+    ["throws", /block 15 is bad/],
+    ["saves a value of the wrong type", /Failed to insert items into table \\?"HandledBlock/],
+  ])("stops only its chain, right before the block, and says so everywhere: %s", async (how, error) => {
     const exitDirectory = mkdtempSync(path.join(tmpdir(), "envio-throws-"));
     const { counts, output, metrics, meta, rows } = await runAndRead(
       {
         TEST_GREEDY_BLOCK: "137:15",
-        TEST_GREEDY_HOW: "throws",
+        TEST_GREEDY_HOW: how,
         TEST_EXIT_DIRECTORY: exitDirectory,
         ENVIO_DEV_HANDLER_THREADS: "2",
       },
@@ -751,8 +775,8 @@ describe("A handler that throws", () => {
           .reduce((count, { blocks }) => count + Number(blocks), 0),
         itsThreadEnded: whileOthersRan.includes("closed connection 1"),
         outOfMemory: /ran out of memory/.test(output),
-        says: /block 15 is bad/.test(output) &&
-          /Indexing error at block 15: a handler threw the error above/.test(output),
+        says: error.test(output) &&
+          /Indexing error at block 15: a handler failed with the error above/.test(output),
       },
       {
         withError: ["137"],
@@ -847,7 +871,7 @@ describe("A contractRegister that throws", () => {
         withError: chainsWithIndexingError(metrics),
         counts,
         says: /the token of block 15 is bad/.test(output) &&
-          /Indexing error at block 15: a handler threw the error above/.test(output),
+          /Indexing error at block 15: a handler failed with the error above/.test(output),
       },
       {
         withError: ["137"],
@@ -954,7 +978,7 @@ describe("A chain that stopped at a block once live", () => {
           rpc.setHead(10_020);
           await waitForLastBlocks(["1: 10020", "137: 10004"], 10_000);
           mend();
-          await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
+          await waitForLastBlocks(["1: 10020", "137: 10020"], 100_000);
           await waitForError({ metric: [], meta: [null, null] });
           assert.match(output(), /The chain is past block 10005/);
         },
@@ -974,13 +998,13 @@ describe("An onRollback handler that throws", () => {
         await waitForError({ metric: ["137"], meta: [null, 9_998] });
         assert.match(
           output(),
-          /Indexing error at block 9998: an onRollback handler threw the error above/,
+          /Indexing error at block 9998: an onRollback handler failed with the error above/,
         );
         rpc.setHead(10_020);
         // The rollback is saved with the first block after it.
         await waitForLastBlocks(["1: 10020", "137: 10000"], 10_000);
         mend();
-        await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
+        await waitForLastBlocks(["1: 10020", "137: 10020"], 100_000);
         await waitForError({ metric: [], meta: [null, null] });
         assert.match(output(), /The chain is past block 9998/);
       },

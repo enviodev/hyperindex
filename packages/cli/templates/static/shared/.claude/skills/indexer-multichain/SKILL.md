@@ -48,22 +48,22 @@ type GlobalCounter @crossChain {   # one row shared by every chain
 `@crossChain` is only valid when `disable_default_cross_chain: true`. Without
 the flag entities are already cross-chain.
 
-With no `@crossChain` entity left, and no `durableDeliveryAfterCommit` effect, `envio start` and `envio dev` also backfill
-different chains on up to 4 threads, as many as the chains keep busy and the
-memory allows, and go on with one once every chain has caught up. Handler files
-load again on each thread that starts, and chains move between them. In any
-indexer, handlers go on on a new thread after one throws or runs out of memory. So never count on
-a module-level variable to hold what an earlier handler left in it: keep state in
-entities.
-
-Run one indexer process per container: each process takes the container's whole
-memory limit as its own, so several in one can get the container killed.
-
 Outside a handler there is no chain in context, so the test indexer's
 chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`.
 
 To re-index one chain and keep the others' data, stop the process indexing it and
 run `envio start --chain 137 --restart` once. It needs every entity per-chain.
+
+## Handler Threads
+
+With no `@crossChain` entity, and no `durableDeliveryAfterCommit` effect, a
+backfill runs different chains on several threads. Each loads the handler files
+again, chains move between them, and a thread is replaced after a handler fails.
+So never count on a module-level variable to hold what an earlier handler left
+in it: keep state in entities.
+
+Run one indexer process per container: each takes the container's whole memory
+limit as its own, so several in one can get the container killed.
 
 ## Entity ID Namespacing
 

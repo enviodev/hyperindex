@@ -8,10 +8,9 @@
 //! so the block is tried again after a pause: a short one when nothing else is
 //! left to do or the run is live, when every minute counts, and longer ones while
 //! a backfill has other chains to index, whose memory frees up once they are
-//! done. A try that fails takes its
-//! thread along, so it has one to itself, where nothing else is lost. A block that
-//! got the process killed waits for the next start instead, as another try could
-//! end the others.
+//! done. A try that fails takes its thread along, so it has one to itself, where
+//! nothing else is lost. A block that got the process killed waits for the next
+//! start instead, as another try could end the others.
 
 use serde_json::json;
 
@@ -186,11 +185,13 @@ impl IndexerState {
                 "its handlers need more memory than there is, even with no other block beside it."
             }
             (Cause::OutOfMemory, _) => "its handlers still need more memory than there is.",
-            (Cause::HandlerThrew, 0) => "a handler threw the error above.",
-            (Cause::HandlerThrew, _) => "a handler threw the error above, again.",
-            (Cause::RollbackHandlerThrew, 0) => "an onRollback handler threw the error above.",
+            (Cause::HandlerThrew, 0) => "a handler failed with the error above.",
+            (Cause::HandlerThrew, _) => "a handler failed with the error above, again.",
+            (Cause::RollbackHandlerThrew, 0) => {
+                "an onRollback handler failed with the error above."
+            }
             (Cause::RollbackHandlerThrew, _) => {
-                "an onRollback handler threw the error above, again."
+                "an onRollback handler failed with the error above, again."
             }
         };
         let others = match (failed_retries, self.can_others_go_on()) {
