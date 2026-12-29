@@ -670,11 +670,6 @@ impl EventRuns {
         while self.fresh_from < position {
             let left_out = self.fresh_from;
             self.leaves_fresh();
-            if self.probing.events_per_probe == 1 {
-                self.set_state(left_out, EventState::LeftForItsTurn);
-                self.left_for_their_turn += 1;
-                continue;
-            }
             let probe = self.last_probe;
             if probe < self.front || self.event(probe).state == EventState::Finished {
                 self.set_state(left_out, EventState::ReadyToRun);
@@ -686,6 +681,17 @@ impl EventRuns {
         }
         self.starts_fresh();
         self.last_probe = position;
+    }
+
+    /// JavaScript passed over the fresh events before this one, because early runs of their handlers
+    /// are of no use.
+    pub(crate) fn leave_for_their_turn(&mut self, until: u64) {
+        while self.fresh_from < until {
+            let position = self.fresh_from;
+            self.leaves_fresh();
+            self.set_state(position, EventState::LeftForItsTurn);
+            self.left_for_their_turn += 1;
+        }
     }
 
     fn leaves_fresh(&mut self) {
@@ -1943,7 +1949,12 @@ mod tests {
 
     /// What JavaScript hands over of what it did, in order.
     enum Did {
-        Start { position: u64, in_its_turn: bool },
+        Start {
+            position: u64,
+            in_its_turn: bool,
+        },
+        /// It passed over those before the event, because they are of no use early.
+        LeaveUntil(u64),
         Finish(u64, RunRecord),
         RunInOrder(u64, u64, Vec<(u64, usize, u64)>),
         Find(CellId, Version),
@@ -2067,6 +2078,7 @@ mod tests {
                 }
             };
             self.turn = turn;
+            let is_told = told.is_some();
             let (start, known_until) = match told {
                 Some(told) => {
                     self.end_stretch(self.next_fresh);
@@ -2184,6 +2196,9 @@ mod tests {
                 self.irregular_in = turn;
             }
             self.started_in = turn;
+            if pace.events_per_trial > 1 && !is_told {
+                self.did.push(Did::LeaveUntil(start.position));
+            }
             self.did.push(Did::Start {
                 position: start.position,
                 in_its_turn: is_in_order,
@@ -2337,6 +2352,7 @@ mod tests {
                                 runs.ran_at_its_turn(position);
                             }
                         }
+                        Did::LeaveUntil(position) => runs.leave_for_their_turn(position),
                         Did::Finish(position, record) => {
                             held_back.retain(|&(event, _)| event != position);
                             let missed = record.misses.iter().filter(|&&cell| runs.is_output(cell));

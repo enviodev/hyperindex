@@ -55,6 +55,9 @@ enum LogEntry {
     LooksUpFor,
     /// The same for the run that counts, once all runs before it are told.
     LooksUpAtItsTurn,
+    /// JavaScript passed over the events before this one that never ran, because early runs of their
+    /// handlers are of no use lately.
+    LeavesThoseBefore,
 }
 
 /// What became of a call. Its place here is its number in `calls_over`, as `EffectsFromRust.res`
@@ -395,6 +398,11 @@ impl RunPlanner {
                     for (cell, version) in self.rows_told.remove(&position).unwrap_or_default() {
                         self.is_at_hand(cell, version);
                     }
+                    continue;
+                }
+                LogEntry::LeavesThoseBefore => {
+                    let until = first_position + u64::from(of);
+                    self.runs.leave_for_their_turn(until);
                     continue;
                 }
                 LogEntry::Filters => {

@@ -31,6 +31,7 @@ type logEntry =
   | @as(21) Calls
   | @as(22) LooksUpFor
   | @as(23) LooksUpAtItsTurn
+  | @as(24) LeavesThoseBefore
 
 // From here on a number in the log is a place in the list of names the hand-over brings.
 let firstNamed = 2147483648.

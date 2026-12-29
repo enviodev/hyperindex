@@ -61,6 +61,12 @@ let nextAfterPreloads = (loop: t) => {
   }
 }
 
+type nextWithoutPreload = {
+  position: float,
+  // Those passed over are left for their turn, and not only for a probe.
+  leavesOthers: bool,
+}
+
 // The next event, if JavaScript may start it without being told. Out of a stretch that is one that
 // never ran and wasn't passed over, because Rust names all others. Only a limited number of them run
 // early, since each may have to run again. None does after a run has replaced a row by an older
@@ -69,14 +75,15 @@ let nextInOrder = (loop: t) => {
   let {nextFresh, untouchedFrom, eventsPerProbe} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
   if loop.stretch !== Null.null {
-    nextFresh < end ? Some(nextFresh) : None
+    nextFresh < end ? Some({position: nextFresh, leavesOthers: false}) : None
   } else if untouchedFrom >= end || loop.handOversRustHadTaken <= loop.lastHandOverThatHoldsFresh {
     None
   } else {
     let probe = Math.ceil(untouchedFrom /. eventsPerProbe) *. eventsPerProbe
     // The event at the front never waits for another, nor is it left for its turn, which came.
-    let next = ref(probe < end && untouchedFrom > loop.front ? probe : untouchedFrom)
-    if next.contents > loop.front {
+    let first = probe < end && untouchedFrom > loop.front ? probe : untouchedFrom
+    let next = ref(first)
+    if first > loop.front {
       while (
         next.contents <= loop.mayStartUntil &&
           loop->eventAt(next.contents)->Option.mapOr(false, isLeftForItsTurn)
@@ -85,6 +92,8 @@ let nextInOrder = (loop: t) => {
       }
     }
     let next = next.contents
-    next < end && next <= loop.mayStartUntil && !(loop->waitsForRollback(next)) ? Some(next) : None
+    next < end && next <= loop.mayStartUntil && !(loop->waitsForRollback(next))
+      ? Some({position: next, leavesOthers: next > first})
+      : None
   }
 }

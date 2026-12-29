@@ -112,10 +112,13 @@ and step = (loop: t) => {
       }
     | None =>
       switch loop->RunOrder.nextInOrder {
-      | Some(position) =>
+      | Some({position, leavesOthers}) =>
         if loop.stretch === Null.null && position > loop.untouchedFrom {
           // Rust names the events passed over.
           loop->noteNotInOrder
+          if leavesOthers {
+            loop->push(LeavesThoseBefore, position -. loop.logFrom)
+          }
         }
         loop.nextFresh = position +. 1.
         loop->start(position, ~kind=loop.stretch === Null.null ? Early : InOrder, ~startedAt=now)
