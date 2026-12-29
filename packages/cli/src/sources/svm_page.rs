@@ -99,7 +99,7 @@ pub(crate) fn build_page(
                 transaction_index: call.transaction_index,
                 path: 0,
                 program_id: &call.executing_account,
-                accounts: call.account_arguments.clone(),
+                accounts: call.account_arguments,
                 data: &call.data,
                 is_inner: call.is_inner,
                 logs: None,
@@ -132,7 +132,7 @@ pub(crate) fn build_page(
                     accounts: raw
                         .account_arguments
                         .is_some()
-                        .then_some(call.account_arguments.as_slice()),
+                        .then_some(view.accounts.as_slice()),
                     data: &call.data,
                     is_inner: call.is_inner,
                     logs: logs.as_deref(),

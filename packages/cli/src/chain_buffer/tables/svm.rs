@@ -14,6 +14,7 @@ use crate::chain_buffer::deliver::{
     Column, Columns, SvmAccountActivityOut, SvmAccountTokenOut, SvmLamportsOut, build_columns,
     cells, utf8,
 };
+use crate::ecosystems::svm::base58;
 use crate::ecosystems::svm::types::bigint_u64;
 use crate::js_number::u64_to_js;
 
@@ -271,8 +272,10 @@ pub(crate) fn push_block(
         .block_time
         .map(|time| u64::try_from(time).with_context(|| format!("block_time {time} is negative")))
         .transpose()?;
-    let hash = block.blockhash.map(|hash| hash.to_string());
-    let parent_hash = block.parent_blockhash.map(|hash| hash.to_string());
+    let hash = block.blockhash.map(|hash| base58::encode_32(&hash.0));
+    let parent_hash = block
+        .parent_blockhash
+        .map(|hash| base58::encode_32(&hash.0));
     let fetched = SLOT_BIT
         | present_bit(Time, time.is_some())
         | present_bit(Hash, hash.is_some())
@@ -473,13 +476,13 @@ struct StoredActivity {
 impl StoredActivity {
     fn of(row: &simple::AccountActivity) -> Option<Self> {
         Some(StoredActivity {
-            address: row.account?.to_string(),
+            address: base58::encode_32(&row.account?.0),
             account_index: row.account_index,
             is_signer: row.is_signer,
             is_writable: row.is_writable,
             pre_lamports: row.pre_balance,
             post_lamports: row.post_balance,
-            mint: row.mint.map(|mint| mint.to_string()),
+            mint: row.mint.map(|mint| base58::encode_32(&mint.0)),
             // The wire splits the owner so an in-transaction `SetAuthority`
             // stays visible; the payload carries the owner the account ended
             // with, falling back to the one it entered with when the account
@@ -487,7 +490,7 @@ impl StoredActivity {
             owner: row
                 .post_owner
                 .or(row.pre_owner)
-                .map(|owner| owner.to_string()),
+                .map(|owner| base58::encode_32(&owner.0)),
             decimals: row.token_decimals,
             pre_amount: row.pre_token_balance,
             post_amount: row.post_token_balance,
@@ -547,16 +550,18 @@ pub(crate) fn push_transaction(
             .into_iter()
             .flatten()
             .flatten()
-            .map(|key| key.to_string())
+            .map(|key| base58::encode_32(&key.0))
             .collect()
     });
-    let signature = t.transaction_id.map(|value| value.to_string());
-    let all_signatures: Option<Vec<String>> = t
-        .signatures
-        .as_ref()
-        .map(|values| values.iter().map(|value| value.to_string()).collect());
-    let fee_payer = t.fee_payer.map(|value| value.to_string());
-    let recent_blockhash = t.recent_blockhash.map(|value| value.to_string());
+    let signature = t.transaction_id.map(|value| base58::encode_64(&value.0));
+    let all_signatures: Option<Vec<String>> = t.signatures.as_ref().map(|values| {
+        values
+            .iter()
+            .map(|value| base58::encode_64(&value.0))
+            .collect()
+    });
+    let fee_payer = t.fee_payer.map(|value| base58::encode_32(&value.0));
+    let recent_blockhash = t.recent_blockhash.map(|value| base58::encode_32(&value.0));
     let activities = activities
         .map(|rows| {
             let mut stored: Vec<StoredActivity> = rows

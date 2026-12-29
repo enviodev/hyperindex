@@ -10,6 +10,7 @@ use super::svm_fields as fields;
 use crate::address_store::StoreInner;
 use crate::chain_buffer::tables::svm::InstructionView;
 use crate::config_parsing::human_config::svm::ArgDef;
+use crate::ecosystems::svm::base58;
 use crate::ecosystems::svm::borsh_decoder::{ArgsSchema, parse_defined_types};
 use crate::ecosystems::svm::types::{hex_to_bytes, parse_values, required};
 use crate::hex::to_hex;
@@ -46,12 +47,18 @@ impl TryFrom<&simple::InstructionCall> for InstructionCall {
                 i.instruction_address.clone(),
                 "instruction.instruction_address",
             )?,
-            executing_account: required(i.executing_account, "instruction.executing_account")?
-                .to_string(),
+            executing_account: base58::encode_32(
+                &required(i.executing_account, "instruction.executing_account")?.0,
+            ),
             account_arguments: i
                 .account_arguments
                 .as_ref()
-                .map(|accounts| accounts.iter().map(|account| account.to_string()).collect())
+                .map(|accounts| {
+                    accounts
+                        .iter()
+                        .map(|account| base58::encode_32(&account.0))
+                        .collect()
+                })
                 .unwrap_or_default(),
             data: required(i.data.clone(), "instruction.data")?,
             is_inner: required(i.is_inner, "instruction.is_inner")?,

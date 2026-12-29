@@ -75,6 +75,9 @@ hypersync-client-solana = "0.2.0"
 hypersync-solana-net-types = "0.2.0"
 # Validate user-supplied SVM program and account IDs decode to exactly 32 bytes.
 bs58 = "0.5.1"
+# Base58 of 32 and 64 byte values only, for the addresses, hashes and signatures
+# of fetched rows.
+five8 = "0.2.1"
 faster-hex = "0.9"
 ruint = "1"
 env_logger = "0.11"
