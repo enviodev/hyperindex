@@ -184,8 +184,10 @@ Scripted source for chain 1 at the failure:
     let rejection = await rejectionOf(
       scenario->Scenario.run(
         ~sources=[{chain: 1}],
-        async (~indexer as _, ~source) => {
+        async (~indexer, ~source) => {
           let mock = source(1)
+          // Answered sooner, the engine arms no stall check for the first height.
+          await indexer.waitUntilIdle()
           mock.resolveGetHeightOrThrow(300)
           await mock.expectNewHeightCalls(1)
           await mock.respondUpTo(300)
@@ -215,8 +217,8 @@ Virtual time at the failure: t=0ms, seed 1 (ENVIO_TEST_SEED=1 replays it)
     t=0ms armed height poll timeout for t=60000ms
     t=0ms armed stall check for t=60000ms
     t=0ms armed no fallback warning for t=60000ms
+    t=0ms source(1): height call 1 (pending)
     t=0ms source(1): test answered heights with 300
-    t=0ms source(1): height call 1 (answered 300)
     t=0ms armed height poll cadence for t=1000ms
     t=0ms cleared height poll timeout
     t=0ms cleared height poll cadence
