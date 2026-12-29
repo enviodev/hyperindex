@@ -87,6 +87,7 @@ let receive = (
     numbers,
     handOvers,
     mayStartUntil,
+    eventsPerProbe,
     ?everyRunCounts,
     front,
     isFrontWaiting,
@@ -144,6 +145,7 @@ let receive = (
     }
     loop.told->Array.push({message, at: 0})->ignore
     loop.mayStartUntil = mayStartUntil
+    loop.eventsPerProbe = eventsPerProbe
     everyRunCounts->Option.forEach(told => loop->goOnInOrder(told, ~handOvers))
     if loop.usesFilters {
       // Runs that aren't started yet were planned before Rust heard of the latest rows, so those

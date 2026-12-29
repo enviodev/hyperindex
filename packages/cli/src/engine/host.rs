@@ -403,6 +403,9 @@ pub enum HostRequest {
         /// JavaScript runs the events up to this one that it never ran, in order and without being
         /// told.
         may_start_until: i64,
+        /// Of those events only one in so many is run early. JavaScript is told of the others later. In
+        /// order it runs them all.
+        events_per_probe: i64,
         every_run_counts: Option<EveryRunCounts>,
         /// The position of the first event not stored.
         front: i64,

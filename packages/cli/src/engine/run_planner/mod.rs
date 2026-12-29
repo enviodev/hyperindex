@@ -542,6 +542,8 @@ impl RunPlanner {
         stored: &mut dyn StoredRows,
     ) -> StartedRuns<FoundRow> {
         let until = self.runs_until(events_ahead);
+        let near = self.runs_until(events_ahead / 2);
+        self.runs.start_all_until(near);
         let mut runs = std::mem::take(&mut self.runs);
         let front = runs.front();
         let started = runs.start_runs(until, |cell, writer, position| match writer {

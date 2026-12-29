@@ -113,6 +113,10 @@ and step = (loop: t) => {
     | None =>
       switch loop->RunOrder.nextInOrder {
       | Some(position) =>
+        if position > loop.nextFresh {
+          // Rust names the events left out.
+          loop->noteNotInOrder
+        }
         loop.nextFresh = position +. 1.
         loop->start(position, ~kind=loop.stretch === Null.null ? Early : InOrder, ~startedAt=now)
       | None => loop->rest(~now)
@@ -433,6 +437,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     frontFromWhichMemoryIsRight: 0.,
     eventsSinceMiss: 0,
     foundIsPreload: false,
+    eventsPerProbe: 1.,
     stretch: Null.null,
     reads: [],
     lastHandOverNotInOrder: -1,

@@ -200,6 +200,7 @@ type runHandlers = {
   awaitsAnswers: bool,
   forgetsRows: bool,
   mayStartUntil: float,
+  eventsPerProbe: float,
   everyRunCounts?: everyRunCounts,
   front: float,
   isFrontWaiting: bool,

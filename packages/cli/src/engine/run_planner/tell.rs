@@ -245,6 +245,7 @@ impl RunPlanner {
             awaits_answers,
             forgets_rows,
             may_start_until: u64_to_js(self.may_start_until),
+            events_per_probe: u64_to_js(self.runs.events_per_probe()),
             every_run_counts,
             front: u64_to_js(front),
             is_front_waiting,

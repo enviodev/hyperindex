@@ -81,6 +81,8 @@ type t = {
   mutable eventsSinceMiss: int,
   // Some run read `context.isPreload`, though no handler source names it. Every event starts over.
   mutable foundIsPreload: bool,
+  // One in so many fresh events starts early. Rust names the others later.
+  mutable eventsPerProbe: float,
   mutable stretch: Null.t<stretch>,
   // What the run in order that is under way read. Rust only hears of it if the run may not count.
   reads: array<cell>,

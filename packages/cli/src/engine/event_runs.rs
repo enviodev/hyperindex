@@ -137,6 +137,46 @@ pub(crate) enum Front {
 /// long chain of those would take too many runs.
 const MOST_RUNS_AT_FRONT: u32 = 20;
 
+/// Saves runs where many events need the same outputs of effects, such as a price per block. Then
+/// only one fresh event in so many starts early, as a probe. The ones it leaves out start once the
+/// probe is done, when what they need is likely to be there.
+#[derive(Debug)]
+struct Probing {
+    events_per_probe: u64,
+    /// The share of first runs lately that were worth starting early: they asked for an output that
+    /// nobody had asked for, or needed nothing. A run that only asked for rows doesn't count, since
+    /// rows come soon and may name others.
+    share_to_start: f64,
+}
+
+const MOST_EVENTS_PER_PROBE: u64 = 16;
+/// How much one run counts in that share, and how much one does that needed nothing.
+const PROBE_WEIGHT: f64 = 0.05;
+const COMPLETE_PROBE_WEIGHT: f64 = 0.2;
+
+impl Default for Probing {
+    fn default() -> Probing {
+        Probing {
+            events_per_probe: 1,
+            share_to_start: 0.5,
+        }
+    }
+}
+
+impl Probing {
+    fn learn(&mut self, is_worth_it: bool, weight: f64) {
+        self.share_to_start += (f64::from(u8::from(is_worth_it)) - self.share_to_start) * weight;
+        if self.share_to_start < 0.25 && self.events_per_probe < MOST_EVENTS_PER_PROBE {
+            self.events_per_probe *= 2;
+        } else if self.share_to_start > 0.75 && self.events_per_probe > 1 {
+            self.events_per_probe /= 2;
+        } else {
+            return;
+        }
+        self.share_to_start = 0.5;
+    }
+}
+
 /// Limits how many events run again at once because rows they read changed. Each runs on what the
 /// one before it left. If one of them reads other rows this time, all after it have to run once
 /// more. So few start where that happens, and more where it doesn't.
@@ -233,6 +273,8 @@ struct Event {
     /// The row that the event before is likely to leave otherwise than before, if its latest run
     /// started right after that one.
     rewritten_before_it: Option<CellId>,
+    /// Its first run is under way.
+    is_first_run: bool,
     /// Some run before its turn asked for rows that weren't there.
     asked_ahead: bool,
     /// At its turn it waited for outputs. So the next run goes on without them as far as it can.
@@ -249,6 +291,7 @@ impl Event {
             has_own_rows: false,
             may_run: MayRun::BeforeItsTurn,
             rewritten_before_it: None,
+            is_first_run: false,
             asked_ahead: false,
             awaits_outputs: false,
         }
@@ -372,6 +415,11 @@ pub(crate) struct EventRuns {
     rows_lost_before: u64,
     /// How many events ran and aren't `Finished`.
     unfinished: usize,
+    probing: Probing,
+    /// The last fresh event that JavaScript started.
+    last_probe: u64,
+    /// The events that probes left out, some of which may have run since.
+    left_out: BTreeSet<u64>,
     reruns: Reruns,
 }
 
@@ -536,19 +584,43 @@ impl EventRuns {
         self.rows_lost_before = self.fresh_from;
     }
 
-    /// A run of the event started, maybe without being told to.
+    /// A run of the event started, maybe without being told to. The fresh events before it were left
+    /// out: see `Probing`.
     pub(crate) fn started(&mut self, position: u64) {
-        if position >= self.fresh_from {
-            self.starts_fresh();
+        if position < self.fresh_from {
+            return;
         }
+        while self.fresh_from < position {
+            let left_out = self.fresh_from;
+            self.leaves_fresh();
+            let probe = self.last_probe;
+            if probe < self.front || self.event(probe).state == EventState::Finished {
+                self.set_state(left_out, EventState::ReadyToRun);
+            } else {
+                self.set_state(left_out, EventState::WaitingForEvent);
+                self.event(probe).waited_for_by.push(left_out);
+                self.left_out.insert(left_out);
+            }
+        }
+        self.starts_fresh();
+        self.last_probe = position;
+    }
+
+    fn leaves_fresh(&mut self) {
+        self.fresh_from += 1;
+        self.unfinished += 1;
     }
 
     fn starts_fresh(&mut self) {
         let position = self.fresh_from;
-        self.fresh_from += 1;
-        self.unfinished += 1;
+        self.leaves_fresh();
         let on_settled_rows = self.is_settled_before(position);
         self.set_state(position, EventState::Running { on_settled_rows });
+        self.event(position).is_first_run = true;
+    }
+
+    pub(crate) fn events_per_probe(&self) -> u64 {
+        self.probing.events_per_probe
     }
 
     fn restrict(&mut self, position: u64, may_run: MayRun) {
@@ -686,6 +758,19 @@ impl EventRuns {
 
     pub(crate) fn stored_version(&self, CellId(id): CellId) -> Option<Version> {
         self.cells[id as usize].stored
+    }
+
+    /// Has the events up to this one start that a probe left out. If they need something that no other
+    /// event asked for, it would come too late otherwise.
+    pub(crate) fn start_all_until(&mut self, near: u64) {
+        while let Some(&position) = self.left_out.first()
+            && position <= near
+        {
+            self.left_out.pop_first();
+            if position >= self.front && self.event(position).state == EventState::WaitingForEvent {
+                self.make_ready(position);
+            }
+        }
     }
 
     /// Starts the nearest events that are to run again, none past `until`. `row_of` finds the row
@@ -938,6 +1023,9 @@ impl EventRuns {
         }
         let mut now = record;
         self.note_changing_misses(position, &before, &now);
+        if std::mem::take(&mut self.event(position).is_first_run) {
+            self.learn_from_first_run(&now);
+        }
         for &(id, _) in &now.reads {
             let is_rewritten = is_over && now.writes.iter().any(|&(cell, _)| cell == id);
             let cell = self.cell(id);
@@ -1007,6 +1095,21 @@ impl EventRuns {
             self.wake_waiting(position);
         }
         wanted
+    }
+
+    fn learn_from_first_run(&mut self, now: &RunRecord) {
+        let asked = now
+            .misses
+            .iter()
+            .map(|&CellId(id)| &self.cells[id as usize]);
+        let mut outputs = asked.filter(|cell| cell.is_output).peekable();
+        if now.misses.is_empty() {
+            self.probing.learn(true, COMPLETE_PROBE_WEIGHT);
+        } else if outputs.peek().is_some() {
+            let asks_for_news =
+                outputs.any(|cell| cell.stored.is_none() && cell.wanted_by.is_empty());
+            self.probing.learn(asks_for_news, PROBE_WEIGHT);
+        }
     }
 
     /// Has the event wait for the cell. None if it does already, since a run may ask for the same
@@ -1728,6 +1831,8 @@ mod tests {
         behind: usize,
         /// Of so many runs out of order, one looks in memory for rows not at hand.
         finds: usize,
+        /// As if learned before.
+        events_per_probe: u64,
     }
 
     /// What JavaScript hands over of what it did, in order.
@@ -1764,6 +1869,7 @@ mod tests {
         front: u64,
         next_fresh: u64,
         may_start_before: u64,
+        events_per_probe: u64,
         /// The first event of the stretch it runs in order, and what that left so far.
         in_order_from: Option<u64>,
         changed: BTreeMap<usize, (u64, u64)>,
@@ -1861,8 +1967,16 @@ mod tests {
                     self.irregular_in = turn;
                     told
                 }
-                None if self.next_fresh < self.may_start_before.min(handlers.len() as u64) => {
-                    self.next_fresh += 1;
+                None if self
+                    .next_to_start(handlers.len() as u64)
+                    .is_some_and(|next| next < self.may_start_before) =>
+                {
+                    let next = self.next_to_start(handlers.len() as u64);
+                    let next = next.expect("just looked at");
+                    if next > self.next_fresh {
+                        self.irregular_in = turn;
+                    }
+                    self.next_fresh = next + 1;
                     let start = RunToStart {
                         position: self.next_fresh - 1,
                         rows: Vec::new(),
@@ -1972,6 +2086,20 @@ mod tests {
             true
         }
 
+        /// One in so many, unless in order.
+        fn next_to_start(&self, end: u64) -> Option<u64> {
+            let fresh = Some(self.next_fresh).filter(|&next| next < end);
+            if self.in_order_from.is_some() {
+                return fresh;
+            }
+            let probe = self
+                .next_fresh
+                .next_multiple_of(self.events_per_probe.max(1));
+            Some(probe)
+                .filter(|&probe| probe < end && self.next_fresh > self.front)
+                .or(fresh)
+        }
+
         fn hand_over(&mut self, turn: usize) -> HandedOver {
             let is_in_order = self.in_order_from.is_some();
             self.end_stretch(self.next_fresh);
@@ -2039,6 +2167,7 @@ mod tests {
     /// Handles the events at that pace.
     fn handle(handlers: &[Vec<Step>], pace: &Pace) -> Handled {
         let mut runs = EventRuns::default();
+        runs.probing.events_per_probe = pace.events_per_probe;
         for _ in 0..CELLS {
             runs.add_cell();
         }
@@ -2155,6 +2284,7 @@ mod tests {
             if runs.front() == count {
                 break;
             }
+            runs.start_all_until(runs.settled_until() + pace.ahead as u64 / 2);
             let started = runs.start_runs(u64::MAX, |_, writer, _| {
                 looked_up = (looked_up * 25_173 + 13_849) % 65_536;
                 (writer.is_some() || looked_up / 64 % (pace.forgets * 8) != 0).then_some(())
@@ -2181,6 +2311,7 @@ mod tests {
                 javascript.told.push_back(Told::ForgetRows);
             }
             javascript.front = runs.front();
+            javascript.events_per_probe = runs.events_per_probe();
             javascript.may_start_before = (runs.fresh_from() + pace.ahead as u64)
                 .max(javascript.may_start_before)
                 .min(count);
@@ -2234,8 +2365,9 @@ mod tests {
             a_batch in 1..20_usize,
             behind in 0..4_usize,
             finds in 1..4_usize,
+            events_per_probe in 1..5_u64,
         ) {
-            let pace = Pace { ahead, a_turn, late, forgets, a_batch, behind, finds };
+            let pace = Pace { ahead, a_turn, late, forgets, a_batch, behind, finds, events_per_probe };
             prop_assert_eq!(handle(&handlers, &pace).rows, handle_in_order(&handlers));
         }
     }
@@ -2277,6 +2409,7 @@ mod tests {
             a_batch: 100,
             behind: 0,
             finds: 3,
+            events_per_probe: 1,
         };
         let count = |steps: Vec<Step>| {
             let Handled {
@@ -2322,6 +2455,7 @@ mod tests {
             a_batch: 100,
             behind: 1,
             finds: 1,
+            events_per_probe: 1,
         };
         let Handled { rows, runs, .. } = handle(&handlers, &pace);
         assert_eq!(

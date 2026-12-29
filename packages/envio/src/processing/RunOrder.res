@@ -67,17 +67,18 @@ let nextAfterPreloads = (loop: t) => {
 // to run again. None does after a run has replaced a row by an older version, until Rust named the
 // events that have to run on the new ones first.
 let nextInOrder = (loop: t) => {
-  let {nextFresh} = loop
+  let {nextFresh, eventsPerProbe} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
-  if (
-    nextFresh < end &&
-      (loop.stretch !== Null.null ||
-        (loop.handOversRustHadTaken > loop.lastHandOverThatPutRowsBack &&
-        nextFresh <= loop.mayStartUntil &&
-        !(loop->waitsForRollback(nextFresh))))
-  ) {
-    Some(nextFresh)
-  } else {
+  if nextFresh >= end {
     None
+  } else if loop.stretch !== Null.null {
+    Some(nextFresh)
+  } else if loop.handOversRustHadTaken <= loop.lastHandOverThatPutRowsBack {
+    None
+  } else {
+    let probe = Math.ceil(nextFresh /. eventsPerProbe) *. eventsPerProbe
+    // The event at the front never waits for a probe.
+    let next = probe < end && nextFresh > loop.front ? probe : nextFresh
+    next <= loop.mayStartUntil && !(loop->waitsForRollback(next)) ? Some(next) : None
   }
 }
