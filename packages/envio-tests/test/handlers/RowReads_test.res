@@ -416,6 +416,62 @@ const ofLast = createEffect(
     },
   )
 
+  // The first event creates the row the second reads once that ran, and left a row no store takes.
+  // Of the events that come later, 5,000 may start before Rust hears of any.
+  scenario(
+    ~name="row-reads-refused-early",
+    ~effects=`
+shared.createsRow = (Promise as any).withResolvers();
+shared.runsCount = 0;`,
+    ~handler=`
+  if (block === 2) {
+    await shared.createsRow.promise;
+    context.Seat.set({ id: "first", row: 1 });
+  } else if (block === 3) {
+    const first = await context.Seat.get("first");
+    context.Seat.set({ id: "second", row: first?.row as number });
+  } else {
+    shared.runsCount++;
+    context.Seat.set({ id: "seat" + block + "-" + event.logIndex, row: 1 });
+  }`,
+  )->Scenario.it(
+    "go on in order after one left a row no store takes",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let earlyRuns = async () =>
+        switch await indexer.metric("envio_preload_handler_total") {
+        | [{value}] => value->Int.fromString->Option.getOrThrow
+        | _ => 0
+        }
+      source(1).resolveGetHeightOrThrow(1_000)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3])
+      await indexer.advanceTime(0)
+      createRow()
+      await indexer.getBatchWritePromise()
+      let before = await earlyRuns()
+      await source(1).expectItemsQueries([
+        {
+          fromBlock: 101,
+          reply: Respond({
+            items: Array.fromInitializer(
+              ~length=7_000,
+              (at): ScriptedSource.itemMock => {
+                event: "Token.Transfer",
+                blockNumber: 101 + at / 100,
+                logIndex: mod(at, 100),
+              },
+            ),
+            latestFetchedBlockNumber: 200,
+          }),
+        },
+      ])
+      await indexer->waitForBlock(200)
+      let isMostEarly = (await earlyRuns()) - before > 5_100
+      let seats: array<{"id": string}> = await indexer.query("Seat")
+      t.expect((seats->Array.length, runsCount, isMostEarly)).toEqual((7_002, 7_000, false))
+    },
+  )
+
   scenario(
     ~name="row-reads-refused",
     ~handler=followsPath ++ `

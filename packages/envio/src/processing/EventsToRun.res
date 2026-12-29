@@ -64,7 +64,7 @@ let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.settled, ~handOvers) 
     // They run in order anyway.
     ()
   } else if wrongRows->TypedArray.length === 0 {
-    if !loop.checksRows && loop.irregularIn < handOvers && loop.stretch === Null.null {
+    if loop.irregularIn < handOvers && loop.stretch === Null.null {
       loop->startStretch(~from=loop.nextFresh)
     }
   } else {
