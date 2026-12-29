@@ -8,7 +8,8 @@
 //! ```
 //!
 //! `guard_len` is 0 when the server has no in-memory window to report. Each
-//! table's IPC file is read in place in the body.
+//! table's IPC file is read in place in the body, and says itself whether its
+//! buffers are compressed.
 
 use anyhow::{Context, Result, bail};
 use arrow::array::RecordBatch;
@@ -57,6 +58,9 @@ pub(super) async fn height(http: &HttpClient) -> Result<u64> {
 pub(super) async fn query(http: &HttpClient, query: &SolanaQuery) -> Result<QueryOutcome> {
     let response = http
         .request(Method::POST, &["query", "arrow"])?
+        // Without it the server never compresses; one that doesn't know it
+        // ignores it.
+        .header("x-hypersync-arrow-compression", "zstd")
         .json(query)
         .send()
         .await
@@ -172,6 +176,53 @@ mod tests {
     use arrow::array::UInt64Array;
 
     use super::*;
+    use crate::hypersync_http::HttpVersion;
+    use crate::sources::testing::mock_http;
+
+    /// Asks a server that holds one page for it. The header is what makes the
+    /// server compress the page.
+    #[tokio::test]
+    async fn a_query_asks_for_zstd_and_reads_the_compressed_page() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = mock_http::read_request(&mut stream, &mut Vec::new())
+                .await
+                .unwrap()
+                .unwrap();
+            let page = test_support::frame(11, &[("blocks", &blocks(0..3))]);
+            mock_http::write_response(&mut stream, 200, &[], &page)
+                .await
+                .unwrap();
+            let compression = request
+                .head
+                .lines()
+                .filter_map(|line| line.split_once(": "))
+                .find(|(name, _)| name.eq_ignore_ascii_case("x-hypersync-arrow-compression"))
+                .map(|(_, value)| value.to_string());
+            (request.path, compression)
+        });
+        let http = HttpClient::new(
+            &url,
+            None,
+            "test".into(),
+            HttpVersion::Http1,
+            std::time::Duration::from_secs(10),
+        )
+        .unwrap();
+        let QueryOutcome::Response(response) = query(&http, &SolanaQuery::default()).await.unwrap()
+        else {
+            panic!("the server answered with a page");
+        };
+        assert_eq!(
+            (server.await.unwrap(), response.table("blocks").to_vec()),
+            (
+                ("/query/arrow".to_string(), Some("zstd".to_string())),
+                vec![blocks(0..3)]
+            )
+        );
+    }
 
     fn blocks(slots: std::ops::Range<u64>) -> RecordBatch {
         RecordBatch::try_from_iter([(
