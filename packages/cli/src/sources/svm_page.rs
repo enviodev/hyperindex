@@ -16,6 +16,7 @@ use crate::chain_buffer::tables::svm::{
     InstructionRow, InstructionView, SvmTransactionCounts, push_block, push_instruction,
     push_transaction,
 };
+use crate::ecosystems::svm::base58::Pubkey;
 use crate::ecosystems::svm::types;
 
 /// The whole per-query input for `get_items`: the slot range and what it
@@ -86,22 +87,41 @@ pub(crate) fn build_page(
     let mut rows = page.events.builder();
     {
         let store = matcher.read_store();
-        for raw in &resp.instruction_calls {
-            let call = selection::InstructionCall::try_from(raw)?;
+        // One allocation for every call.
+        let mut accounts: Vec<Pubkey> = Vec::new();
+        for call in &resp.instruction_calls {
             // A source leaves out a failed transaction's instructions; the
             // guard keeps a store that ignores the query's `tx_success` from
             // leaking rolled-back state changes into a handler.
-            if !call.tx_success {
+            if !types::required(call.tx_success, "instruction.tx_success")? {
                 continue;
             }
+            let slot = types::required(call.slot, "instruction.slot")?;
+            let transaction_index =
+                types::required(call.transaction_index, "instruction.transaction_index")?;
+            let path = types::required(
+                call.instruction_address.as_ref(),
+                "instruction.instruction_address",
+            )?;
+            let program_id =
+                &types::required(call.executing_account, "instruction.executing_account")?.0;
+            let data = types::required(call.data.as_deref(), "instruction.data")?;
+            let is_inner = types::required(call.is_inner, "instruction.is_inner")?;
+            accounts.clear();
+            accounts.extend(
+                call.account_arguments
+                    .iter()
+                    .flatten()
+                    .map(|account| account.0),
+            );
             let view = InstructionView {
-                slot: call.slot,
-                transaction_index: call.transaction_index,
+                slot,
+                transaction_index,
                 path: 0,
-                program_id: &call.executing_account,
-                accounts: call.account_arguments.clone(),
-                data: &call.data,
-                is_inner: call.is_inner,
+                program_id,
+                accounts: &accounts,
+                data,
+                is_inner,
                 logs: None,
             };
             let found = matcher.classify(&view, &store);
@@ -109,32 +129,25 @@ pub(crate) fn build_page(
                 continue;
             }
             if found.registers {
-                registering_slots.push(call.slot);
+                registering_slots.push(slot);
             }
-            referenced_transactions.insert((call.slot, call.transaction_index));
+            referenced_transactions.insert((slot, transaction_index));
             let logs = reads_logs.then(|| {
                 logs_by_call
-                    .get(&(
-                        call.slot,
-                        call.transaction_index,
-                        call.instruction_address.clone(),
-                    ))
+                    .get(&(slot, transaction_index, path.clone()))
                     .cloned()
                     .unwrap_or_default()
             });
             push_instruction(
                 &mut rows,
                 &InstructionRow {
-                    slot: call.slot,
-                    transaction_index: call.transaction_index,
-                    path: &call.instruction_address,
-                    program_id: &call.executing_account,
-                    accounts: raw
-                        .account_arguments
-                        .is_some()
-                        .then_some(call.account_arguments.as_slice()),
-                    data: &call.data,
-                    is_inner: call.is_inner,
+                    slot,
+                    transaction_index,
+                    path,
+                    program_id,
+                    accounts: call.account_arguments.is_some().then_some(&accounts),
+                    data,
+                    is_inner,
                     logs: logs.as_deref(),
                 },
             )?;
@@ -162,7 +175,7 @@ pub(crate) fn build_page(
             continue;
         }
         let touched = reads_activity.then(|| activities.remove(&(slot, index)).unwrap_or_default());
-        push_transaction(&mut rows, transaction, touched.as_deref())?;
+        push_transaction(&mut rows, transaction, touched.as_deref());
     }
     // Account activity of a transaction the query read no other field of
     // still needs a row to ride on.
@@ -179,7 +192,7 @@ pub(crate) fn build_page(
             transaction_index: Some(index),
             ..Default::default()
         };
-        push_transaction(&mut rows, &bare, Some(&touched))?;
+        push_transaction(&mut rows, &bare, Some(&touched));
     }
     page.add_transactions(rows.finish());
 
