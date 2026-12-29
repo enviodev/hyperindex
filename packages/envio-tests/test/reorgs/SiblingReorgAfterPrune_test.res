@@ -94,7 +94,13 @@ describe("A reorg on a chain its sibling's reorg already took back", () => {
         ~latest,
         ~head,
       ) => {
-        await indexer.advanceTime(0)
+        await Scenario.waitUntilAsync(
+          async () => {
+            await indexer.advanceTime(0)
+            source.pendingItemsQueries->Utils.Array.notEmpty
+          },
+          ~message="the chain to ask for events",
+        )
         let queries = source.pendingItemsQueries->Array.copy
         let {fromBlock, toBlock} = queries->Array.getUnsafe(0)
         let latest = switch toBlock {
