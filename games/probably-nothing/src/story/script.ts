@@ -102,8 +102,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 1, about: "scene", lines: [["gm9", "2016. The club puts its money in one jar. Everybody thinks somebody else is watching it."]] },
       { hall: 2, about: "scene", lines: [["gm9", "One of the rules had a hole in it. Somebody is taking the money out through it."]] },
       { hall: 5, about: "scene", lines: [["gm9", "The robbery is in the notebook. Should they rub it out, just this once?"]] },
-      { hall: 6, about: "scene", lines: [["gm9", "They couldn't agree, so now there are two notebooks. Both are still here."]] },
-      { hall: 7, about: "scene", lines: [["gm9", "In this one the robbery is rubbed out. Everybody gets their money back."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "So now there are two notebooks. In one, everybody gets their money back."]] },
     ],
   },
 
@@ -112,7 +111,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 1, about: "scene", lines: [["gm9", "December 2017. The whole world buys and sells cartoon cats. Nobody has told the cats."]] },
       { hall: 2, about: "scene", lines: [["gm9", "He only wants to send some money. But the box is full of cats, so he has to wait."]] },
-      { hall: 7, about: "scene", lines: [["gm9", "The queue has gone. Now they plan a second window, for next time."]] },
+      { hall: 7, about: "scene", lines: [["gm9", "Next time there'll be a second window."]] },
     ],
   },
 
@@ -196,7 +195,6 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     debrief: [["gm9", "Only one stop left: today. Then we've seen it all."]],
     call: [
       ["helpline", "You needn't tell us your words. We'll find them out by ourselves."],
-      ["gm9", "I don't like that Helpline."],
     ],
     briefing: [
       ["gm9", "Is any of it still used today? This time the machine reads right up to now."],
@@ -220,7 +218,6 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 0, lines: [["gm9", "Tonight we warn everybody. Light a door, and whoever lives there changes the lock."]] },
       { hall: 2, about: "scene", lines: [["gm9", "Nobody who helps you needs your twelve words. Not even a nice pigeon."]] },
-      { hall: 8, about: [1.92, 0.9, 3.1], lines: [["gm9", "They all came, and nobody is in charge. Usually that's a complaint."]] },
     ],
   },
 };
