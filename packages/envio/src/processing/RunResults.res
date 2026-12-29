@@ -216,11 +216,12 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
       }
     )
   )
-  if (
-    // Runs of `onRollback` for other chains may still go on.
-    !(loop->isAfterRollback) &&
-    (event.isLastOfChunk || (loop.keepsBlocks && loop->isLastOfBlock(event)))
-  ) {
-    loop->tellOfStretch(~end=position +. 1.)
+  switch event.subject {
+  // Those for other chains may still go on.
+  | Rollback(_) => ()
+  | Item(_) =>
+    if event.isLastOfChunk || (loop.keepsBlocks && loop->isLastOfBlock(event)) {
+      loop->tellOfStretch(~end=position +. 1.)
+    }
   }
 }

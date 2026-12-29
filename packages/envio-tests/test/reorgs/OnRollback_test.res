@@ -350,6 +350,50 @@ describe("indexer.onRollback", () => {
   )
 
   singleChainScenario->Scenario.it(
+    "leaves the history of each block of the batch it runs in",
+    ~sources=[{chain: 1, methods}],
+    async (~t, ~indexer, ~source) => {
+      let source = source(1)
+      await indexToHead(~indexer, ~source)
+
+      await Scenario.reorgAbove(
+        ~indexer,
+        ~source,
+        ~head=300,
+        ~validUpTo=101,
+        ~refetched=[
+          set(~block=150, ~id="a", ~value=3n),
+          set(~block=160, ~id="a", ~value=4n),
+          set(~block=170, ~id="a", ~value=5n),
+        ],
+      )
+      await indexer.getBatchWritePromise()
+
+      let history: array<
+        HistoryRow.t<{
+          "id": string,
+          "value": bigint,
+        }>,
+      > = await indexer.queryHistory("Pool")
+      t.expect(
+        history->Array.map(
+          row =>
+            switch row {
+            | Set({entity}) => (entity["id"], Some(entity["value"]))
+            | Delete({entityId}) => (entityId->EntityId.unsafeToAny, None)
+            },
+        ),
+      ).toEqual([
+        ("a", Some(1n)),
+        ("a", Some(3n)),
+        ("a", Some(4n)),
+        ("a", Some(5n)),
+        ("d", Some(1n)),
+      ])
+    },
+  )
+
+  singleChainScenario->Scenario.it(
     "reports two rollbacks before a batch as one, from where the first found the chain",
     ~sources=[{chain: 1, methods}],
     async (~t, ~indexer, ~source) => {
