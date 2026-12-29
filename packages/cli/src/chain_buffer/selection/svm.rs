@@ -208,8 +208,7 @@ impl Registration {
     /// Whether an instruction of `instruction` belongs to this registration,
     /// discriminator aside: at or after the registration's own start block,
     /// an emitting program the store holds for the contract at that slot
-    /// (any program for a wildcard), the `isInner` constraint, and the
-    /// registration's account filters.
+    /// (any program for a wildcard), and what `matches_filters` checks.
     pub(crate) fn matches_scope(
         &self,
         instruction: &Instruction,
@@ -220,9 +219,13 @@ impl Registration {
         has_started(self.start_block, slot)
             && (self.is_wildcard
                 || store.is_indexed_at(call.program_id.as_bytes(), instruction.contract_idx, slot))
-            && self
-                .is_inner
-                .is_none_or(|is_inner| is_inner == call.is_inner)
+            && self.matches_filters(call)
+    }
+
+    /// The `isInner` constraint and the account filters.
+    fn matches_filters(&self, call: &InstructionView) -> bool {
+        self.is_inner
+            .is_none_or(|is_inner| is_inner == call.is_inner)
             && (self.account_filters.is_empty()
                 || self.account_filters.iter().any(|group| {
                     group.iter().all(|(position, values)| {
@@ -347,6 +350,20 @@ pub(crate) struct BuiltSelection {
     /// The instructions the selection's registrations belong to, each with
     /// those registrations, for matching.
     pub instructions: Vec<SelectedInstruction>,
+}
+
+impl BuiltSelection {
+    /// The selected registrations whose filters let `call` through, as a source
+    /// filtering on its own side would. The address store has the last word.
+    pub(crate) fn registrations_selecting(&self, call: &InstructionView) -> Vec<i64> {
+        self.instructions
+            .iter()
+            .filter(|selected| selected.instruction.matches(call))
+            .flat_map(|selected| &selected.registrations)
+            .filter(|registration| registration.matches_filters(call))
+            .map(|registration| i64::from(registration.index))
+            .collect()
+    }
 }
 
 /// Builds per-query instruction selections and field unions from the programs

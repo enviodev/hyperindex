@@ -11,7 +11,6 @@ use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::Transaction;
 use serde_json::Value as Json;
 
-use super::client::JsonRpcClient;
 use super::enrich::{EnrichError, FetchKey, Fetches, collect_worst, require};
 use crate::chain_buffer::matching::transactions::{
     OnTransactionRegistration, TransactionView, bit,
@@ -21,6 +20,7 @@ use crate::chain_buffer::tables::evm::push_transaction;
 use crate::ecosystems::evm::fields::EvmTxField;
 use crate::ecosystems::evm::rpc_fields::{Carrier, parse_hex_u64, tx_fields_in, tx_mask_of};
 use crate::ecosystems::evm::rpc_responses as responses;
+use crate::sources::json_rpc::JsonRpcClient;
 
 /// The transaction fields a registration needs a row to hold: what its
 /// handler reads and what its filter compares.

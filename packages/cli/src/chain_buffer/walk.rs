@@ -4,6 +4,7 @@
 //! Rows are matched and decoded here, on a worker thread; nothing about a
 //! match is stored.
 
+use std::cell::OnceCell;
 use std::iter::Peekable;
 
 use anyhow::Result;
@@ -11,7 +12,7 @@ use anyhow::Result;
 use super::decoded::DecodedEvent;
 use super::deliver::{Columns, EMPTY_LINK};
 use super::matching::transactions::TransactionView;
-use super::tables::evm::{self, LogView, log_column};
+use super::tables::evm::{self, LogView};
 use super::tables::fuel::ReceiptView;
 use super::tables::svm::InstructionView;
 use super::tables::table::{RowRef, Snapshot, make_key};
@@ -69,8 +70,6 @@ pub(crate) enum Item {
         transaction_index: Option<u32>,
         block_from_store: bool,
         is_block: bool,
-        /// Empty when the event carries none.
-        order_path: Vec<i64>,
     },
 }
 
@@ -80,7 +79,7 @@ pub(crate) enum Item {
 pub(crate) struct ItemMeta {
     pub(crate) block_number: u64,
     /// `None` for a block or a transaction item, which come from no log.
-    pub(crate) log: Option<LogKey>,
+    pub(crate) event: Option<EventPosition>,
     /// A transaction item's block counts as the block of the latest item a
     /// handler ran on; a block item's doesn't.
     pub(crate) is_block: bool,
@@ -88,40 +87,37 @@ pub(crate) struct ItemMeta {
     pub(crate) transaction_index: Option<u32>,
 }
 
-/// Everything an item is ordered by but its registration: two neighbouring
-/// items with equal keys came from one log matching two registrations.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct LogKey {
-    pub(crate) log_index: u64,
-    /// Empty when the item carries none, which matches any.
-    pub(crate) order_path: Vec<i64>,
-}
-
-impl LogKey {
-    pub(crate) fn is_same_log(&self, other: &LogKey) -> bool {
-        self.log_index == other.log_index
-            && (self.order_path.is_empty()
-                || other.order_path.is_empty()
-                || self.order_path == other.order_path)
-    }
+/// What tells an event from the others of its block: items at one position came
+/// from one log matching several registrations.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum EventPosition {
+    Log {
+        transaction_index: u32,
+        log_index: u64,
+    },
+    Receipt {
+        receipt_index: u64,
+    },
+    Instruction {
+        transaction_index: u32,
+        path: Vec<i64>,
+    },
 }
 
 impl Item {
     pub(crate) fn meta(&self) -> ItemMeta {
-        let log = |log_index: u64, order_path: Vec<i64>| {
-            Some(LogKey {
-                log_index,
-                order_path,
-            })
-        };
         match self {
             Item::EvmLog {
                 block_number,
                 log_index,
+                transaction_index,
                 ..
             } => ItemMeta {
                 block_number: *block_number,
-                log: log(*log_index, Vec::new()),
+                event: Some(EventPosition::Log {
+                    transaction_index: *transaction_index,
+                    log_index: *log_index,
+                }),
                 is_block: false,
                 transaction_index: None,
             },
@@ -131,7 +127,9 @@ impl Item {
                 ..
             } => ItemMeta {
                 block_number: *block_number,
-                log: log(*receipt_index, Vec::new()),
+                event: Some(EventPosition::Receipt {
+                    receipt_index: *receipt_index,
+                }),
                 is_block: false,
                 transaction_index: None,
             },
@@ -142,13 +140,16 @@ impl Item {
                 ..
             } => ItemMeta {
                 block_number: *slot,
-                log: log(u64::from(*transaction_index), path.clone()),
+                event: Some(EventPosition::Instruction {
+                    transaction_index: *transaction_index,
+                    path: path.clone(),
+                }),
                 is_block: false,
                 transaction_index: None,
             },
             Item::Block { block_number, .. } => ItemMeta {
                 block_number: *block_number,
-                log: None,
+                event: None,
                 is_block: true,
                 transaction_index: None,
             },
@@ -158,7 +159,7 @@ impl Item {
                 ..
             } => ItemMeta {
                 block_number: *block_number,
-                log: None,
+                event: None,
                 is_block: false,
                 transaction_index: Some(*transaction_index),
             },
@@ -166,13 +167,13 @@ impl Item {
                 block_number,
                 log_index,
                 is_block,
-                order_path,
+                transaction_index,
                 ..
             } => ItemMeta {
                 block_number: *block_number,
-                log: (!is_block).then(|| LogKey {
+                event: (!is_block).then(|| EventPosition::Log {
+                    transaction_index: transaction_index.unwrap_or(0),
                     log_index: *log_index,
-                    order_path: order_path.clone(),
                 }),
                 is_block: *is_block,
                 transaction_index: None,
@@ -328,6 +329,7 @@ impl Walker<'_> {
                 .peekable()
         });
         let mut block = from_block;
+        let (mut block_rows, mut block_transactions) = (Vec::new(), Vec::new());
         loop {
             let next = first_block_to_walk(
                 &mut rows,
@@ -339,11 +341,11 @@ impl Walker<'_> {
             let Some(next) = next else {
                 return Some(max_block);
             };
-            let mut block_rows = Vec::new();
+            block_rows.clear();
             while let Some(row) = rows.next_if(|row| row.block_number() == next) {
                 block_rows.push(row);
             }
-            let mut block_transactions = Vec::new();
+            block_transactions.clear();
             if let Some(transactions) = transactions.as_mut() {
                 while let Some(row) = transactions.next_if(|row| row.block_number() == next) {
                     block_transactions.push(row);
@@ -415,16 +417,16 @@ impl Walker<'_> {
             .filter(|event| !event.is_block)
             .peekable();
         for row in rows {
-            while let Some(event) =
-                decoded_events.next_if(|event| event.log_index < u64::from(row.position()))
-            {
+            while let Some(event) = decoded_events.next_if(|event| {
+                (event.transaction_index.unwrap_or(0), event.log_index)
+                    < (row.position(), row.tiebreak())
+            }) {
                 self.push_transactions_through(&mut transactions, event.transaction_index);
                 self.push_decoded(event, contract_register_only);
             }
-            if transactions.peek().is_some() {
-                let index = row.u32_at(log_column::TRANSACTION_INDEX);
-                self.push_transactions_through(&mut transactions, index);
-            }
+            // Only EVM and SVM have transaction handlers, and both key an event
+            // by its transaction's index.
+            self.push_transactions_through(&mut transactions, Some(row.position()));
             self.push_row(row, contract_register_only);
         }
         for event in decoded_events {
@@ -444,7 +446,7 @@ impl Walker<'_> {
             self.snapshots
                 .blocks
                 .find(make_key(block_number, 0), 0)
-                .is_some()
+                .is_some_and(|row| !self.shared.ecosystem.is_skipped_slot(&row))
         };
         for handler in self.shared.schedule.handlers_on(block_number) {
             // A scripted source's block item stands in for the scheduled one,
@@ -502,7 +504,6 @@ impl Walker<'_> {
             transaction_index: event.transaction_index,
             block_from_store: event.block_from_store,
             is_block: event.is_block,
-            order_path: event.order_path.clone(),
         });
     }
 
@@ -575,15 +576,33 @@ impl Walker<'_> {
         let Some(log) = LogView::of_row(row) else {
             return;
         };
-        let data = row.bytes_at(log_column::DATA).unwrap_or(&[]);
-        let transaction_index = row.u32_at(log_column::TRANSACTION_INDEX).unwrap_or(0);
+        let transaction_index = row.position();
         let store = evm.matcher.read_store();
         let mut src_address = None;
+        // Shared by every registration of the log.
+        let (transaction, block) = (OnceCell::new(), OnceCell::new());
         evm.matcher.for_each_match(&log, &store, |registration| {
             if contract_register_only && !self.shared.has_contract_register(registration.index) {
                 return;
             }
-            let Some(params) = evm.decoder.decode(registration.index, &log.topics, data) else {
+            let is_kept = registration.matches_joined(
+                transaction_index,
+                || {
+                    *transaction.get_or_init(|| {
+                        let key = make_key(log.block_number, u64::from(transaction_index));
+                        self.snapshots.transactions.find(key, 0)
+                    })
+                },
+                || {
+                    *block.get_or_init(|| {
+                        self.snapshots.blocks.find(make_key(log.block_number, 0), 0)
+                    })
+                },
+            );
+            if !is_kept {
+                return;
+            }
+            let Some(params) = evm.decoder.decode(registration.index, &log.content) else {
                 return;
             };
             let src_address = src_address
@@ -591,7 +610,7 @@ impl Walker<'_> {
                 .clone();
             self.items.push(Item::EvmLog {
                 block_number: log.block_number,
-                log_index: u64::from(row.position()),
+                log_index: row.tiebreak(),
                 transaction_index,
                 registration: registration.index,
                 src_address,

@@ -14,6 +14,7 @@
 //! candidates `entry_candidates` names and passes back as the ids they
 //! accepted; and the failures a test rejects with.
 
+use crate::sources::testing::scripted_source::block_hash_after_reorgs;
 use std::collections::{HashSet, VecDeque};
 
 use napi_derive::napi;
@@ -146,7 +147,10 @@ struct Ledger {
     /// name them again to account for them.
     kept_queries: HashSet<u32>,
     pending_lookups: Vec<Lookup>,
+    /// How many times the indexer told the source it found a reorg.
     reorg_calls: u32,
+    /// The first block each reorg of the source's chain replaced, oldest first.
+    reorged_from: Vec<u32>,
 }
 
 fn describe_to_block(to_block: Option<i64>) -> String {
@@ -190,8 +194,15 @@ fn describe_queries<'a>(queries: impl IntoIterator<Item = &'a ScriptedItemsQuery
 }
 
 fn describe_block_numbers(block_numbers: &[i64]) -> String {
-    let numbers: Vec<String> = block_numbers.iter().map(i64::to_string).collect();
-    format!("[{}]", numbers.join(", "))
+    let runs: Vec<String> = block_numbers
+        .chunk_by(|block, next| *next == block + 1)
+        .map(|run| match run {
+            [only] => only.to_string(),
+            [first, .., last] => format!("{first}..{last}"),
+            [] => String::new(),
+        })
+        .collect();
+    format!("[{}]", runs.join(", "))
 }
 
 fn is_replying(entry: &ScriptedExpectedQuery) -> bool {
@@ -1068,6 +1079,23 @@ impl ScriptedSourceLedger {
     #[napi]
     pub fn reorg_call_count(&self) -> u32 {
         self.ledger.reorg_calls
+    }
+
+    /// Replaces the source's chain from `from_block` up.
+    #[napi]
+    pub fn reorg(&mut self, from_block: u32) {
+        self.ledger.reorged_from.push(from_block);
+    }
+
+    #[napi]
+    pub fn reorged_from(&self) -> Vec<u32> {
+        self.ledger.reorged_from.clone()
+    }
+
+    /// The hash the source's chain has at the block now.
+    #[napi]
+    pub fn block_hash(&self, block_number: u32) -> String {
+        block_hash_after_reorgs(block_number, &self.ledger.reorged_from)
     }
 
     #[napi]

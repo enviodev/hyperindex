@@ -177,9 +177,9 @@ let driveBothChainsToBlock102 = async (
   ~indexer: IndexerRunner.t,
   ~source100: ScriptedSource.t,
   ~source1337: ScriptedSource.t,
-  // Otherwise both chains report the same hash for every block number.
-  ~chain1337Block102Hash=?,
 ) => {
+  // Otherwise both chains report the same hash for every block number.
+
   let _ = await Promise.all2((
     Scenario.enterReorgThreshold(~indexer, ~source=source100),
     Scenario.enterReorgThreshold(~indexer, ~source=source1337),
@@ -207,7 +207,6 @@ let driveBothChainsToBlock102 = async (
       reply: Respond({
         items: [transfer(~block=102, ~count=13372n)],
         latestFetchedBlockNumber: 102,
-        latestFetchedBlockHash: ?chain1337Block102Hash,
       }),
     },
   ])
@@ -221,11 +220,8 @@ let driveBothChainsToBlock102 = async (
   await indexer.getBatchWritePromise()
 }
 
-// Reorgs `source` at `atBlock`: the range above it comes back reporting a
-// different hash, and the depth search re-fetches `scanned`: the blocks the
-// chain still has hashes for. A block listed as `#valid` answers with the hash
-// already stored and `#orphaned` with a different one, so the rollback targets
-// the highest valid block among them.
+// Reorgs `source` from `forkedFrom` up, which the query after `atBlock` finds:
+// the rollback lands on the last block before the fork.
 //
 // A rollback that reaches `sibling` resets its in-flight queries, so those are
 // voided in the mock first. Otherwise its pre-rollback queries stay pending
@@ -236,7 +232,7 @@ let reorgAt = async (
   ~source: ScriptedSource.t,
   ~sibling: option<ScriptedSource.t>=?,
   ~atBlock,
-  ~scanned: array<(int, [#valid | #orphaned])>=[],
+  ~forkedFrom=atBlock,
   // The chunks above the reorged one, still in flight when the rollback voids them.
   ~chunksAbove=true,
 ) => {
@@ -246,9 +242,9 @@ let reorgAt = async (
     coversBlock: atBlock + 1,
     reply: Respond({
       items: [],
-      prevRangeLastBlock: {blockNumber: atBlock, blockHash: `0x${atBlock->Int.toString}a`},
     }),
   }
+  source.reorg(~fromBlock=forkedFrom)
   await source.expectItemsQueries(
     chunksAbove ? [reorg, {partitionId: "0", reply: LeavePending}] : [reorg],
   )
@@ -261,28 +257,16 @@ let reorgAt = async (
     ~message="the reorg to be detected and the rollback's depth search to start",
   )
 
-  // With nothing left hashed inside the threshold the search skips the lookup
-  // and falls straight back to the threshold's lower edge, so an empty
-  // `scanned` waits for no call.
-  if scanned->Array.length > 0 {
-    // The rollback's depth search re-fetches the scanned block hashes.
-    await source.expectBlockHashLookup({
-      blockNumbers: scanned->Array.map(((blockNumber, _)) => blockNumber),
-      reply: scanned->Array.map(((blockNumber, fate)): ScriptedSource.blockData => {
-        blockNumber,
-        blockHash: switch fate {
-        | #valid => `0x${blockNumber->Int.toString}`
-        | #orphaned => `0x${blockNumber->Int.toString}a`
-        },
-        blockTimestamp: blockNumber,
-      }),
-    })
+  // Block 101 is the first of the threshold: a reorg found there leaves no
+  // block to look up.
+  if atBlock > 101 {
+    await source.expectBlockHashLookup({fromBlock: 101, toBlock: atBlock - 1})
   }
   await indexer.getRollbackReadyPromise()
 }
 
 let reorgAtBlock102 = (~indexer, ~source, ~sibling) =>
-  reorgAt(~indexer, ~source, ~sibling, ~atBlock=102, ~scanned=[(101, #valid)])
+  reorgAt(~indexer, ~source, ~sibling, ~atBlock=102)
 
 // The rollback diff only reaches the database with the next batch, so the reorg
 // chain re-delivers block 102 to flush it.
@@ -395,11 +379,13 @@ let driveToDistantChain1337HashingBlock101 = async (
   await indexer.getBatchWritePromise()
 }
 
-let checkpoint = (~id, ~chain, ~block, ~events): InternalTable.Checkpoints.t => {
+let checkpoint = (~id, ~chain, ~block, ~events, ~isReorged=false): InternalTable.Checkpoints.t => {
   id,
   chainId: chain->ChainId.fromInt,
   blockNumber: block,
-  blockHash: Js.Null.Value(ScriptedSource.evmBlockHash(`0x0${block->Int.toString}`)),
+  blockHash: Js.Null.Value(
+    ScriptedSource.evmBlockHash(`0x${block->Int.toString}${isReorged ? "a" : ""}`),
+  ),
   eventsProcessed: events,
 }
 
@@ -476,12 +462,8 @@ describe("Isolated multichain rollback", () => {
       let source100 = source(100)
       let source1337 = source(1337)
 
-      await driveBothChainsToBlock102(
-        ~indexer,
-        ~source100,
-        ~source1337,
-        ~chain1337Block102Hash="0x102b",
-      )
+      source1337.reorg(~fromBlock=102)
+      await driveBothChainsToBlock102(~indexer, ~source100, ~source1337)
 
       source100.setAutoHeight(300)
       source1337.setAutoHeight(300)
@@ -493,7 +475,6 @@ describe("Isolated multichain rollback", () => {
           reply: Respond({
             items: [transfer(~block=103, ~count=13373n)],
             latestFetchedBlockNumber: 103,
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102b"},
           }),
         },
       ])
@@ -546,7 +527,6 @@ describe("Isolated multichain rollback", () => {
         ~source=source1337,
         ~sibling=source100,
         ~atBlock=102,
-        ~scanned=[(101, #valid)],
         ~chunksAbove=false,
       )
       await reindexBlock102(~indexer=restarted, ~source=source1337, ~count=999n)
@@ -677,7 +657,7 @@ describe("Isolated multichain rollback", () => {
           checkpoint(~id=1n, ~chain=100, ~block=101, ~events=1),
           checkpoint(~id=1n, ~chain=1337, ~block=101, ~events=1),
           checkpoint(~id=2n, ~chain=100, ~block=102, ~events=1),
-          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1),
+          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1, ~isReorged=true),
         ],
         [{id: "total", count: 1002n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
         progress(~chain100="102", ~chain1337="102"),
@@ -750,7 +730,7 @@ describe("Isolated multichain rollback", () => {
           checkpoint(~id=1n, ~chain=100, ~block=101, ~events=1),
           checkpoint(~id=2n, ~chain=1337, ~block=101, ~events=1),
           checkpoint(~id=7n, ~chain=100, ~block=102, ~events=1),
-          checkpoint(~id=8n, ~chain=1337, ~block=102, ~events=1),
+          checkpoint(~id=8n, ~chain=1337, ~block=102, ~events=1, ~isReorged=true),
         ],
         [{id: "total", count: 1002n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
         [{id: "total", count: 999n}],
@@ -786,8 +766,8 @@ describe("Isolated multichain rollback", () => {
         [
           checkpoint(~id=1n, ~chain=100, ~block=101, ~events=1),
           checkpoint(~id=1n, ~chain=1337, ~block=101, ~events=1),
-          checkpoint(~id=4n, ~chain=100, ~block=102, ~events=1),
-          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1),
+          checkpoint(~id=4n, ~chain=100, ~block=102, ~events=1, ~isReorged=true),
+          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1, ~isReorged=true),
         ],
         [{id: "total", count: 1003n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
         progress(~chain100="102", ~chain1337="102"),
@@ -842,8 +822,8 @@ describe("Isolated multichain rollback", () => {
         [
           checkpoint(~id=1n, ~chain=100, ~block=101, ~events=1),
           checkpoint(~id=1n, ~chain=1337, ~block=101, ~events=1),
-          checkpoint(~id=4n, ~chain=100, ~block=102, ~events=1),
-          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1),
+          checkpoint(~id=4n, ~chain=100, ~block=102, ~events=1, ~isReorged=true),
+          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1, ~isReorged=true),
         ],
         [{id: "total", count: 1003n, chainId: 100}, {id: "total", count: 999n, chainId: 1337}],
       ))
@@ -1002,13 +982,7 @@ describe("Isolated multichain rollback", () => {
       // Chain 1337 forks below block 150, its only checkpoint, at a block it
       // has hashed but holds no checkpoint at, so the rollback targets block
       // 101, clamping the block-150 checkpoint's recomputed 149 down to it.
-      await reorgAt(
-        ~indexer,
-        ~source=source1337,
-        ~sibling=source100,
-        ~atBlock=150,
-        ~scanned=[(101, #valid)],
-      )
+      await reorgAt(~indexer, ~source=source1337, ~sibling=source100, ~atBlock=150, ~forkedFrom=102)
 
       t.expect(
         await progressByChain(indexer),
@@ -1066,6 +1040,7 @@ describe("Isolated multichain rollback", () => {
         ~source=source1337,
         ~sibling=source100,
         ~atBlock=150,
+        ~forkedFrom=101,
         ~chunksAbove=false,
       )
 
@@ -1142,7 +1117,7 @@ describe("Isolated multichain rollback", () => {
           checkpoint(~id=1n, ~chain=100, ~block=101, ~events=1),
           checkpoint(~id=1n, ~chain=1337, ~block=101, ~events=1),
           checkpoint(~id=2n, ~chain=100, ~block=102, ~events=1),
-          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1),
+          checkpoint(~id=4n, ~chain=1337, ~block=102, ~events=1, ~isReorged=true),
         ],
       ))
     },
@@ -1258,13 +1233,7 @@ describe("Isolated multichain rollback", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      await reorgAt(
-        ~indexer,
-        ~source=source1337,
-        ~sibling=source100,
-        ~atBlock=103,
-        ~scanned=[(101, #valid), (102, #valid)],
-      )
+      await reorgAt(~indexer, ~source=source1337, ~sibling=source100, ~atBlock=103)
 
       // Only chain 100 progresses, so its batch is what commits the diff, and
       // its own ids never reach the one the diff carries.
@@ -1357,7 +1326,7 @@ describe("Isolated multichain rollback", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      await reorgAt(~indexer, ~source=source100, ~atBlock=102, ~scanned=[(101, #valid)])
+      await reorgAt(~indexer, ~source=source100, ~atBlock=102)
       await reindexBlock102(~indexer, ~source=source100, ~count=999n)
 
       t.expect(
@@ -1366,7 +1335,7 @@ describe("Isolated multichain rollback", () => {
       ).toEqual((
         [
           checkpoint(~id=1n, ~chain=100, ~block=101, ~events=1),
-          checkpoint(~id=4n, ~chain=100, ~block=102, ~events=1),
+          checkpoint(~id=4n, ~chain=100, ~block=102, ~events=1, ~isReorged=true),
         ],
         [{id: "total", count: 999n, chainId: 100}],
       ))

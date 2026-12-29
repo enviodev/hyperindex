@@ -1,6 +1,6 @@
 open Vitest
 
-// `envio dev -r` wipes the schema but keeps the effect cache: it is dumped to
+// `envio dev --restart` wipes the schema but keeps the effect cache: it is dumped to
 // files first and uploaded into the fresh schema, so a handler re-run after the
 // reset finds every output it computed before and calls no effect again.
 

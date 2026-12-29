@@ -178,7 +178,7 @@ impl Schedule {
         Ok(BlockSelection { registrations })
     }
 
-    /// How a HyperSync query over `[from_block, to_block]` reads the block
+    /// How a query over `[from_block, to_block]` reads the block
     /// table. A query selecting no other table starts at the first block a
     /// handler runs on that `holds` says the buffer lacks the selected fields
     /// of, and reads that block by itself when the next such block is over
@@ -194,8 +194,7 @@ impl Schedule {
         reorgable_from: Option<i64>,
         holds: impl Fn(u64, u64) -> bool,
     ) -> Result<BlockQuery> {
-        let read_every_block =
-            reorgable_from.is_some_and(|from| to_block.is_none_or(|to| to >= from));
+        let read_every_block = reaches_reorgable_blocks(to_block, reorgable_from);
         let from_block = u64::try_from(from_block).context("from_block must be >= 0")?;
         let to_block = to_block
             .map(|to| u64::try_from(to).context("to_block must be >= 0"))
@@ -239,6 +238,12 @@ impl Schedule {
     }
 }
 
+/// Whether a range ending at `to_block`, inclusive, holds a block that can still
+/// be reorged. A source reports the hash of every block of such a range.
+pub(crate) fn reaches_reorgable_blocks(to_block: Option<i64>, reorgable_from: Option<i64>) -> bool {
+    reorgable_from.is_some_and(|from| to_block.is_none_or(|to| to >= from))
+}
+
 /// Past this many blocks to the next one a handler runs on, a request for the
 /// one block costs less than reading every block up to it.
 const SPARSE_GAP: u64 = 1000;
@@ -252,7 +257,8 @@ pub(crate) struct BlockQuery {
     pub(crate) selection: BlockSelection,
     /// A query for blocks alone whose range holds no block it needs to read.
     reads_nothing: bool,
-    read_every_block: bool,
+    /// The range reaches blocks that can still be reorged.
+    pub(crate) read_every_block: bool,
     pub(crate) from_block: u64,
     /// Inclusive.
     pub(crate) to_block: Option<u64>,
