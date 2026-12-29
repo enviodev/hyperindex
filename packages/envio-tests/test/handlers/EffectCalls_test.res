@@ -1,7 +1,7 @@
 open Vitest
 
-// Handlers that call effects without reading isPreload: a run that calls one whose output isn't
-// there is over, and Rust decides when the effect is called, and how often.
+// A run that calls an effect whose output isn't there is over, and Rust decides when the effect
+// is called, and how often. Handlers that read isPreload are in EffectRetry.
 let handlers = `
 import { indexer, createEffect, S } from "envio";
 
@@ -33,11 +33,21 @@ const options = {
   },
 } as const;
 const read = createEffect({ ...options, name: "read", cache: true }, ({ input }) => answer("read", input));
+// Stored as null, and undefined to the handler.
+const noText = S.transform<string | null, string | null, string | undefined>(S.nullable(S.string), (text) => text ?? undefined, (text) => text ?? null);
 const effects = {
   read,
   legacy: createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, ({ input }) =>
     answer("legacy", input)
   ),
+  // Of the same input for every event.
+  legacyOfAll: createEffect({ name: "legacyOfAll", input: S.string, output: S.string, rateLimit: false }, () =>
+    answer("legacyOfAll", "all")
+  ),
+  nothingOfAll: createEffect({ ...options, name: "nothingOfAll", output: noText, cache: true }, async () => {
+    await answer("nothingOfAll", "all");
+    return undefined;
+  }),
   limited: createEffect({ ...options, name: "limited", rateLimit: { calls: 2, per: "minute" } }, ({ input }) =>
     answer("limited", input)
   ),
@@ -69,9 +79,19 @@ const notify = createEffect(
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const id = String(event.block.number);
   const { effect } = event.params as unknown as {
-    effect: keyof typeof effects | "two" | "left legacy" | "left read";
+    effect: keyof typeof effects | "two" | "writes" | "readsWritten" | "left legacy" | "left read";
   };
   context.effect(notify, id);
+  if (effect === "writes") {
+    await new Promise<string>((resolve) => state().hung.push(resolve));
+    context.Result.set({ id: "written", value: "right" });
+    return;
+  }
+  if (effect === "readsWritten") {
+    const input = (await context.Result.get("written"))?.value ?? "wrong";
+    context.Result.set({ id, value: await context.effect(read, input) });
+    return;
+  }
   if (effect === "two") {
     const order: string[] = [];
     await Promise.all(["held", "in-5"].map((input) => context.effect(read, input).then(() => order.push(input))));
@@ -84,9 +104,10 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
     return;
   }
   try {
-    context.Result.set({ id, value: await context.effect(effects[effect], "in-" + id) });
+    const output = await context.effect(effects[effect], effect.endsWith("OfAll") ? "all" : "in-" + id);
+    context.Result.set({ id, value: String(output) });
   } catch (error) {
-    if (effect !== "legacy" || (error as Error).name === "EnvioPreloadAbort") throw error;
+    if (!effect.startsWith("legacy") || (error as Error).name === "EnvioPreloadAbort") throw error;
     state().caught.push((error as Error).message);
     context.Result.set({ id, value: "failed" });
   }
@@ -158,6 +179,16 @@ let results = async (indexer: IndexerRunner.t) =>
   ->Array.toSorted((a, b) => String.compare(a.id, b.id))
   ->Array.map(({id, value}) => `${id}: ${value}`)
 
+let cached = async (indexer: IndexerRunner.t, name) =>
+  (
+    await indexer.queryEffectCache(
+      {"name": name}->(Utils.magic: {"name": string} => Envio.effect<string, string>),
+      ~scope=Chain(1->ChainId.fromInt),
+    )
+  )->Array.map(row => row["output"])
+
+let readCalls = () => state().calls->Array.filter(call => !(call->String.startsWith("notify")))
+
 let metrics = (indexer: IndexerRunner.t, names) =>
   names
   ->Array.map(async name =>
@@ -190,7 +221,7 @@ let catchUnhandledRejections: unit => unhandled = %raw(`() => {
   };
 }`)
 
-describe("The effects of handlers that don't read isPreload", () => {
+describe("The effects of handlers that run ahead of their turn", () => {
   // The second attempt comes after the only event is stored.
   scenario->Scenario.it(
     "that nobody awaits stop the indexer where they fail for good",
@@ -299,29 +330,72 @@ describe("The effects of handlers that don't read isPreload", () => {
   )
 
   scenario->Scenario.it(
+    "without a mode get an attempt for each event, of the same input too",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      // Ahead of the turn, then for the first event.
+      setSteps(["throw", "throw"])
+      await source(1)->deliver(~blocks=[5, 6], "legacyOfAll")
+      await indexer.getBatchWritePromise()
+      t.expect((readCalls(), state().caught, await indexer->results)).toEqual((
+        ["legacyOfAll:all", "legacyOfAll:all", "legacyOfAll:all"],
+        ["no answer for all"],
+        ["5: failed", "6: legacyOfAll(all)"],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "store no output of an input that only a run ahead of the turn asked for",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      setSteps([])
+      await source(1)->deliverEach([(5, "writes"), (6, "readsWritten")])
+      await indexer.advanceTime(0)
+      release()
+      await indexer.getBatchWritePromise()
+      t.expect((readCalls(), await indexer->results, await indexer->cached("read"))).toEqual((
+        ["read:wrong", "read:right"],
+        ["6: read(right)", "written: right"],
+        [JSON.String("read(right)")],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "are not called again after a restart for an output of undefined they stored",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      setSteps([])
+      await source(1)->deliver(~blocks=[5], "nothingOfAll")
+      await indexer.getBatchWritePromise()
+      let indexer = await indexer.restart()
+      await source(1)->deliver(~from=101, ~blocks=[105], "nothingOfAll")
+      await indexer.getBatchWritePromise()
+      t.expect((readCalls(), await indexer->results)).toEqual((
+        ["nothingOfAll:all"],
+        ["105: undefined", "5: undefined"],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
     "may call others, and are stored with what those returned",
     ~sources=[{chain: 1}],
     async (~t, ~indexer, ~source) => {
       setSteps(["throw"])
       await source(1)->deliver(~blocks=[5], "nested")
       await indexer.getBatchWritePromise()
-      let calls = state().calls
+      let calls = readCalls()
       let indexer = await indexer.restart()
       setSteps([])
       await source(1)->deliver(~from=101, ~blocks=[105], "read")
       await indexer.getBatchWritePromise()
 
-      let cached = async name =>
-        (
-          await indexer.queryEffectCache(
-            {"name": name}->(Utils.magic: {"name": string} => Envio.effect<string, string>),
-            ~scope=Chain(1->ChainId.fromInt),
-          )
-        )->Array.map(row => row["output"])
       t.expect((
-        calls->Array.filter(call => !(call->String.startsWith("notify"))),
-        await cached("nested"),
-        await cached("read"),
+        calls,
+        await indexer->cached("nested"),
+        await indexer->cached("read"),
         await indexer->results,
       )).toEqual((
         ["read:in-5", "read:in-5"],
