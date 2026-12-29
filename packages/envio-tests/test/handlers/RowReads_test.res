@@ -1,7 +1,7 @@
 open Vitest
 
-// Handlers that ask for nothing but rows: Rust plans their runs, for many events
-// before their turn. What a user sees is that of the one run that counts.
+// Handlers run for many events before their turn, on the rows the events before are about to
+// leave. What a user sees is that of the one run that counts.
 let scenario = (~name, ~effects="", ~handler) =>
   Scenario.make(
     ~configYaml=`
@@ -85,6 +85,7 @@ let answerThousands = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.
 }
 
 @val external startedOnOlderRow: array<int> = "globalThis.startedOnOlderRow"
+@val external lastEventsThatRanAgain: array<int> = "globalThis.lastEventsThatRanAgain"
 @val external startedAsItWrote: int = "globalThis.startedAsItWrote"
 let createRow: unit => unit = %raw(`() => globalThis.createsRow.resolve()`)
 @val external runsCount: int = "globalThis.runsCount"
@@ -108,7 +109,7 @@ let followsPath = `
   context.Step.set({ id: "last", path });
   context.Step.set({ id: "at" + path, path });`
 
-describe("Handlers that ask for nothing but rows", () => {
+describe("Handlers that read rows and run ahead of their turn", () => {
   scenario(
     ~name="row-reads",
     ~handler=followsPath,
@@ -491,34 +492,138 @@ shared.runsCount = 0;`,
     },
   )
 
+  // The first run of each goes on once later events ran, which read what it is yet to write. They
+  // leave out a required field then, as a handler does that takes a row for granted.
   scenario(
+    ~name="row-reads-too-early-for-a-required-field",
+    ~effects=`
+const thousandRan = (Promise as any).withResolvers();
+const runsOf = new Map<number, number>();
+shared.lastEventsThatRanAgain = [];`,
+    ~handler=`
+  const number = (block - 1) * 100 + event.logIndex;
+  runsOf.set(number, (runsOf.get(number) ?? 0) + 1);
+  if (number >= 3_000 && runsOf.get(number) !== 1) shared.lastEventsThatRanAgain.push(number);
+  if (number === 0) {
+    await thousandRan.promise;
+    return context.Step.set({ id: "pool", path: "token" });
+  }
+  if (number === 1_000) setImmediate(thousandRan.resolve);
+  const pool = await context.Step.get("pool");
+  const seat = await context.Seat.getOrCreate({ id: "seat", row: 0 });
+  context.Seat.set({ id: "seat", row: seat.row + 1 });
+  context.Step.set({ id: "swap" + (number % 3), path: pool?.path as string });`,
+  )->Scenario.it(
+    "store no row an early run left invalid, and run once from then on",
+    ~sources=[{chain: 1}],
+    // Real time: a handler goes on in between the others.
+    ~virtualTime=false,
+    async (~t, ~indexer, ~source) => {
+      await answerThousands(~indexer, ~source=source(1))
+      let seats: array<{"id": string, "row": int}> = await indexer.query("Seat")
+      let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
+      t.expect((
+        lastEventsThatRanAgain,
+        seats,
+        steps->Array.map(step => step["id"] ++ "=" ++ step["path"])->Array.toSorted(String.compare),
+      )).toEqual((
+        [],
+        [{"id": "seat", "row": 3_999}],
+        ["pool=token", "swap0=token", "swap1=token", "swap2=token"],
+      ))
+    },
+  )
+
+  let momentaryFailures: array<ErrorHandling.t> = []
+  scenario(
+    ~name="row-reads-that-fail-ahead",
+    ~effects=`
+const failed = new Set<number>();
+const lastFailed = (Promise as any).withResolvers();
+// As a request of the handler's own that is refused for a moment.
+const failAtFirst = (block: number) => {
+  if (failed.has(block)) return;
+  failed.add(block);
+  if (block === 5) lastFailed.resolve();
+  throw new Error("no connection");
+};`,
+    ~handler=`
+  if (block === 2) await lastFailed.promise;
+  if (block === 3) failAtFirst(block);
+  const last = await context.Step.getOrCreate({ id: "last", path: "" });
+  if (block > 3) failAtFirst(block);
+  context.log.info("from " + last.path);
+  context.Step.set({ id: "last", path: last.path + "/" + block });`,
+  )->Scenario.it(
+    "go on where only a run ahead of the turn fails",
+    ~sources=[{chain: 1}],
+    ~onError=error => momentaryFailures->Array.push(error)->ignore,
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4, 5])
+      await indexer.advanceTime(1_000)
+      let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
+      t.expect((momentaryFailures, indexer->handlerMessages, steps)).toEqual((
+        [],
+        ["from ", "from /2", "from /2/3", "from /2/3/4"],
+        [{"id": "last", "path": "/2/3/4/5"}],
+      ))
+    },
+  )
+
+  let stuck = scenario(
     ~name="row-reads-stuck",
     ~handler=`
-  console.log("before the wait");
-  await shared.plannedRunsGate;
-  console.log("after the wait");`,
-  )->Scenario.it("print after 5 seconds where they are stuck", ~sources=[{chain: 1}], async (
-    ~t,
-    ~indexer,
-    ~source,
+  if (block < 100) return context.Step.set({ id: "last", path: "seed" });
+  const last = await context.Step.getOrThrow("last");
+  console.log(block + " before the wait, after " + last.path);
+  await shared.stuckHandlersGates[block];
+  console.log(block + " after the wait");
+  const other = await context.Step.get("only storage knows of " + block);
+  console.log(block + " found " + other?.path);
+  context.Step.set({ id: "last", path: last.path + "/" + block });`,
+  )
+  // Each block's handler waits until let go. Only storage has the row they start with.
+  let startStuckHandlers = async (
+    ~indexer: IndexerRunner.t,
+    ~source: int => ScriptedSource.t,
+    ~blocks,
   ) => {
-    let release: unit => unit = %raw(`(() => {
-        let release;
-        globalThis.plannedRunsGate = new Promise((resolve) => (release = resolve));
-        return release;
-      })()`)
+    let letGoOf: array<int> => int => unit = %raw(`(blocks) => {
+      const gates = new Map(blocks.map((block) => [block, Promise.withResolvers()]));
+      globalThis.stuckHandlersGates = Object.fromEntries([...gates].map(([block, { promise }]) => [block, promise]));
+      return (block) => gates.get(block).resolve();
+    }`)
+    let letGoOf = letGoOf(blocks)
     source(1).resolveGetHeightOrThrow(300)
-    await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2])
-    await indexer.advanceTime(4_999)
-    let early = indexer->handlerMessages
-    await indexer.advanceTime(1)
-    let stuck = indexer->handlerMessages
-    release()
+    await answerBlocks(~source, ~from=1, ~blocks=[2])
     await indexer.getBatchWritePromise()
-    t.expect((early, stuck, indexer->handlerMessages)).toEqual((
-      [],
-      ["before the wait"],
-      ["before the wait", "after the wait"],
-    ))
-  })
+    let indexer = await indexer.restart()
+    source(1).resolveGetHeightOrThrow(300)
+    await answerBlocks(~source, ~from=101, ~blocks)
+    (indexer, letGoOf)
+  }
+
+  stuck->Scenario.it(
+    "print after 5 seconds where they are stuck, each line once",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      let (indexer, letGoOf) = await startStuckHandlers(
+        ~indexer,
+        ~source=chain => source(chain),
+        ~blocks=[102],
+      )
+      await indexer.advanceTime(4_999)
+      let early = indexer->handlerMessages
+      await indexer.advanceTime(1)
+      let stuck = indexer->handlerMessages
+      letGoOf(102)
+      await indexer.getBatchWritePromise()
+      t.expect((early, stuck, indexer->handlerMessages)).toEqual((
+        [],
+        ["102 before the wait, after seed"],
+        ["102 before the wait, after seed", "102 after the wait", "102 found undefined"],
+      ))
+    },
+  )
 })
