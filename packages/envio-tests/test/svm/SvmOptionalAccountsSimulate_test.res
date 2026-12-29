@@ -147,6 +147,29 @@ describe("SVM optional accounts through simulate", () => {
       mint: "${mintPk}",
     });
   });
+
+  it("names the item and the field holding text that is no pubkey", async (t) => {
+    const failure = (item: object) =>
+      createTestIndexer()
+        .process({
+          chains: {
+            7565164: { simulate: [{ program: "Swapper", instruction: "swap", ...item }] },
+          },
+        })
+        .then(
+          () => "succeeded",
+          (error: Error) => error.message,
+        );
+    t.expect([
+      await failure({ accounts: { payer: { address: "payer" } } }),
+      await failure({ accountArguments: ["${payerPk}", "payer"] }),
+      await failure({ programId: "Swapper" }),
+    ]).toEqual([
+      'chains.7565164.simulate[0].accounts.payer.address: expected base58 text of 32 bytes, got "payer"',
+      'chains.7565164.simulate[0].accountArguments[1]: expected base58 text of 32 bytes, got "payer"',
+      'chains.7565164.simulate[0].programId: expected base58 text of 32 bytes, got "Swapper"',
+    ]);
+  });
 });
 `,
 )
