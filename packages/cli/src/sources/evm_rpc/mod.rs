@@ -17,8 +17,7 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::schedule::BlockSelection;
 use crate::chain_buffer::selection::evm::{BuiltLogSelection, fold_listed_selections};
-use crate::chain_buffer::tables::evm::{LogView, log_column};
-use crate::chain_buffer::tables::table::make_key;
+use crate::chain_buffer::tables::evm::{LogRow, LogView, push_log_row};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
 use crate::ecosystems::evm::log_filter::LogContent;
@@ -742,10 +741,10 @@ impl EvmRpcClient {
         let mut rows = page.events.builder();
         let mut registering_blocks = Vec::new();
         // A log can satisfy more than one selection, so the same log can come
-        // back twice; it is stored once. Each copy's hashes are still recorded:
-        // the two `eth_getLogs` calls ran concurrently and can straddle a fork,
-        // and the disagreement between their block hashes is what catches it.
-        let mut seen: HashSet<(u64, u64)> = HashSet::new();
+        // back twice; the table stores it once. Each copy's hashes are still
+        // recorded: the two `eth_getLogs` calls ran concurrently and can straddle
+        // a fork, and the disagreement between their block hashes is what catches
+        // it.
         for log in matched {
             let mut fields = SelectedFields::default();
             for registration in &log.registrations {
@@ -772,25 +771,22 @@ impl EvmRpcClient {
                 &log.transaction_hash,
                 fields,
             );
-            if !seen.insert((log.block_number, log.log_index)) {
-                continue;
-            }
             if log.registers {
                 registering_blocks.push(log.block_number);
             }
-            if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
-                return Err(PageError::Enrich(EnrichError::Transient(format!(
-                    "the RPC reported log index {} in block {}, past what the buffer keys hold",
-                    log.log_index, log.block_number
-                ))));
-            }
-            rows.push_row(make_key(log.block_number, log.log_index), 0, 0);
-            rows.set_u64(log_column::TRANSACTION_INDEX, log.transaction_index as u64);
-            rows.set_bytes(log_column::ADDRESS, &log.address);
-            for (position, topic) in log.topics.iter().enumerate() {
-                rows.set_bytes(log_column::TOPIC0 + position, topic);
-            }
-            rows.set_bytes(log_column::DATA, &log.data);
+            push_log_row(
+                &mut rows,
+                &LogRow {
+                    block_number: log.block_number,
+                    log_index: log.log_index,
+                    transaction_index: log.transaction_index,
+                    address: &log.address,
+                    topics: std::array::from_fn(|position| {
+                        log.topics.get(position).map(|topic| topic.as_slice())
+                    }),
+                    data: &log.data,
+                },
+            );
         }
         page.add_events(rows.finish());
         page.add_registering_blocks(registering_blocks);
