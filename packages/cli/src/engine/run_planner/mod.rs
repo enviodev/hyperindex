@@ -168,6 +168,8 @@ struct RunUnderWay {
 /// The run at the front that sees no rows but its own.
 struct RunOnOwnRows {
     position: u64,
+    rows: BTreeMap<CellId, Version>,
+    awaits_answers: bool,
     /// What it waits for.
     asked: Vec<CellId>,
 }
@@ -545,13 +547,15 @@ impl RunPlanner {
                 // Memory has it, or another run's writes will be it.
                 self.rows_found.remove(cell);
             }
+            let rows = || run.rows.iter().map(|&(cell, version, _)| (cell, version));
             if !run.rows.is_empty() {
-                let rows = run.rows.iter().map(|&(cell, version, _)| (cell, version));
-                self.rows_told.insert(run.position, rows.collect());
+                self.rows_told.insert(run.position, rows().collect());
             }
-            if run.sees == RowsSeen::ItsOwn {
+            if run.sees != RowsSeen::AtHand {
                 self.on_own_rows = Some(RunOnOwnRows {
                     position: run.position,
+                    rows: rows().collect(),
+                    awaits_answers: run.sees == RowsSeen::ItsOwnAndAnswers,
                     asked: Vec::new(),
                 });
             }

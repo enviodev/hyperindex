@@ -154,7 +154,6 @@ type rec run = {
   mutable hasReadTooMuch: bool,
   mutable readsCount: int,
   // All it sees, where that isn't whatever is at hand: each row as every event before left it.
-  // Such a run awaits answers.
   ownRows: Null.t<Map.t<cell, row>>,
   // The rows that match what its event filtered by before, as every event before left them.
   mutable ownFilters: Null.t<Map.t<cell, array<cell>>>,

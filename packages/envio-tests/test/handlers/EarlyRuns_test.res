@@ -736,3 +736,67 @@ indexer.onEvent({ contract: "Pool", event: "Count" }, async ({ context }) => {
     },
   )
 })
+
+// One branch reads from storage what names its next row, the other awaits code of its own. Which
+// adds first depends on whether the rows are at hand: the run that counts has them all.
+describe("Branches of a handler that add to one row", () => {
+  makeScenario(
+    ~name="branches-add",
+    ~events=["Seed", "Add"],
+    ~schema=`
+type Link {
+  id: ID!
+  next: String!
+}
+type Total {
+  id: ID!
+  value: Int!
+}
+`,
+    ~handlers=`
+indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ context }) => {
+  context.Link.set({ id: "a", next: "b" });
+  context.Link.set({ id: "b", next: "c" });
+  context.Link.set({ id: "c", next: "" });
+});
+const ownWork = async () => {};
+indexer.onEvent({ contract: "Pool", event: "Add" }, async ({ context }) => {
+  const add = async () => {
+    const total = await context.Total.getOrCreate({ id: "total", value: 0 });
+    context.Total.set({ ...total, value: total.value + 1 });
+  };
+  await Promise.all([
+    (async () => {
+      const a = await context.Link.getOrThrow("a");
+      const b = await context.Link.getOrThrow(a.next);
+      await context.Link.getOrThrow(b.next);
+      await add();
+    })(),
+    (async () => {
+      await ownWork();
+      await ownWork();
+      await add();
+    })(),
+  ]);
+});
+`,
+  )->Scenario.it("add in the same order whether or not its rows were at hand", ~sources, async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    let source = source(1)
+    await source->respond(~from=1, ~block=2, [item(~block=1, "Seed"), item(~block=2, "Add")])
+    await indexer.getBatchWritePromise()
+    let atHand: array<seen> = await indexer.query("Total")
+    // For storage alone to have the rows.
+    let indexer = await indexer.restart()
+    await source->respond(~from=3, ~block=3, [item(~block=3, "Add")])
+    await indexer.getBatchWritePromise()
+
+    t.expect((atHand, (await indexer.query("Total"): array<seen>))).toEqual((
+      [{id: "total", value: 1}],
+      [{id: "total", value: 2}],
+    ))
+  })
+})

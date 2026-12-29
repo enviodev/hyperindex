@@ -383,9 +383,10 @@ pub enum HostRequest {
         hand_overs: u32,
         /// What `positions` count from.
         first_position: i64,
-        /// The event among them whose run sees no rows but those told with it, and gets an answer
-        /// to all else it asks for.
+        /// The event among them whose run sees no rows but those told with it.
         on_own_rows: Option<i64>,
+        /// That run gets an answer to all else it asks for.
+        awaits_answers: bool,
         /// Once these ran: JavaScript lets go of every row and number.
         forgets_rows: bool,
         /// JavaScript starts the events it never ran by itself, in order, up to this one.

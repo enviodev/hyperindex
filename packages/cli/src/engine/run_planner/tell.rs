@@ -161,7 +161,8 @@ impl RunPlanner {
         self.told_waiting = is_front_waiting;
         let positions = started.iter().map(|run| run.position);
         let first_position = positions.min().unwrap_or(front);
-        let on_own_rows = started.iter().find(|run| run.sees == RowsSeen::ItsOwn);
+        let on_own_rows = started.iter().find(|run| run.sees != RowsSeen::AtHand);
+        let awaits_answers = on_own_rows.is_some_and(|run| run.sees == RowsSeen::ItsOwnAndAnswers);
         let on_own_rows = on_own_rows.map(|run| u64_to_js(run.position));
         let mut positions = Vec::with_capacity(started.len());
         let mut row_ends = Vec::with_capacity(started.len());
@@ -241,6 +242,7 @@ impl RunPlanner {
             hand_overs: self.hand_overs,
             first_position: u64_to_js(first_position),
             on_own_rows,
+            awaits_answers,
             forgets_rows,
             may_start_until: u64_to_js(self.may_start_until),
             settled,
