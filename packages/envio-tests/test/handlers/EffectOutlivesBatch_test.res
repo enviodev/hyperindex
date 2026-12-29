@@ -107,6 +107,90 @@ describe("An effect nobody awaits", () => {
       },
     )
   })
+
+  // Handlers that read `context.isPreload` may ask for an output that nothing stored uses.
+  Async.it("keeps the outputs it was made of for a later event that uses it", async t => {
+    let innerReturned = Utils.Promise.withResolvers()
+    let outerIsAskedAgain = Utils.Promise.withResolvers()
+    let options: Envio.effectOptions<string, string> = {
+      name: "inner",
+      input: S.string,
+      output: S.string,
+      rateLimit: Disable,
+      cache: true,
+    }
+    let inner = Envio.createEffect(options, async ({input}) => input ++ " inner")
+    let outer = Envio.createEffect(
+      {...options, name: "outer"},
+      async ({input, context}) => {
+        let output = await context.effect(inner, input)
+        innerReturned.resolve()
+        await outerIsAskedAgain.promise
+        output ++ " outer"
+      },
+    )
+    await scenario->Scenario.run(
+      ~sources=[{chain: 1}],
+      ~inMemoryObjectsTarget=10,
+      async (~indexer, ~source) => {
+        let mock = source(1)
+        mock.resolveGetHeightOrThrow(300)
+        await mock.expectItemsQueries([
+          {
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 5,
+                  logIndex: 0,
+                  preloadHandler: async args => {
+                    let {effect} = args->contextOf
+                    // More than are kept while nothing asks for them.
+                    let others = Array.fromInitializer(
+                      ~length=20,
+                      at => `unused ${at->Int.toString}`,
+                    )
+                    (await Promise.all(others->Array.map(input => effect(inner, input))))->ignore
+                    (await effect(outer, "a"))->ignore
+                  },
+                },
+              ],
+              latestFetchedBlockNumber: 100,
+            }),
+          },
+        ])
+        await mock.expectItemsQueries([
+          {
+            fromBlock: 101,
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 105,
+                  logIndex: 0,
+                  preloadHandler: async args => {
+                    await innerReturned.promise
+                    let output = (args->contextOf).effect(outer, "a")
+                    outerIsAskedAgain.resolve()
+                    (await output)->ignore
+                  },
+                  handler: async args => (await (args->contextOf).effect(outer, "a"))->ignore,
+                },
+              ],
+              latestFetchedBlockNumber: 200,
+            }),
+          },
+        ])
+        await indexer.waitUntilIdle()
+        let storedOf = async effect =>
+          (await indexer.queryEffectCache(effect, ~scope=CrossChain))->Array.map(
+            row => row["output"],
+          )
+        t.expect((await storedOf(outer), await storedOf(inner))).toEqual((
+          [%raw(`"a inner outer"`)],
+          [%raw(`"a inner"`)],
+        ))
+      },
+    )
+  })
 })
 
 let perChainScenario = Scenario.make(

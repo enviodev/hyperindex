@@ -59,8 +59,18 @@ let read = (loop: t, run: run, cell, ~matching: option<array<cell>>=?) => {
   }
 }
 
+// A run of the event at that position asked for the output. Those it is made of are stored
+// along with it, so they are of use for as long.
+let rec noteUse = (call: call, position) =>
+  if call.usedAt < position {
+    call.usedAt = position
+    call.attempt
+    ->Null.toOption
+    ->Option.forEach(({uses}) => uses->Array.forEach(noteUse(_, position)))
+  }
+
 let readOutput = (loop: t, run: run, call) => {
-  call.usedAt = Math.max(call.usedAt, run.event.position)
+  call->noteUse(run.event.position)
   if run.isInOrder {
     switch run.outputsUsed->Null.toOption {
     | Some(calls) => calls->Array.push(call)->ignore

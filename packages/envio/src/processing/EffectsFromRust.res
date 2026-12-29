@@ -149,7 +149,7 @@ and callFromEffect = (loop: t, {ofCall, uses} as attempt, effect: Internal.effec
   | ReadWithSpeculativeInput(_) | DeprecatedReadWithSpeculativeInput =>
     let scope = hostState->EffectContext.scopeOf(effect, ~caller, ~chainId)
     let call = loop->callOf(effect, input, ~scope, ~calledFor)
-    call.usedAt = Math.max(call.usedAt, ofCall.usedAt)
+    call->noteUse(ofCall.usedAt)
     uses->Array.push(call)->ignore
     if call.hasOutput {
       Promise.resolve(call.output)

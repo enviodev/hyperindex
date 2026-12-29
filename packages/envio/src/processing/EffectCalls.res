@@ -144,7 +144,7 @@ let rec goOnLater = (output: promise<unknown>, ~awaited: unit => option<promise<
   }
 
 let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectOutput> => {
-  call.usedAt = Math.max(call.usedAt, run.event.position)
+  call->noteUse(run.event.position)
   switch call->outcomeFor(run) {
   | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
   | Some(outcome) if !run.lacksOutput && !(run->isHeldUp(~byOutputs=true)) =>
