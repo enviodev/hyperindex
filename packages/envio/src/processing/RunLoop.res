@@ -82,7 +82,7 @@ and step = (loop: t) => {
   }
   let now = loop->clock->Clock.readTimeRef
   if loop.runtime.hostState->HostState.isStopped {
-    loop->failBatch(HostState.stoppedWhileReading())
+    loop->endBatch(HostState.stoppedWhileReading())
   } else if Clock.secondsBetween(~from=loop.turnedAt, ~to=now) >= maxSecondsWithoutTurn {
     // Rust can do nothing about part of a stretch, but calls wait for others.
     if loop.stretch === Null.null || loop.callsOver->Utils.Array.notEmpty || loop->readsIsPreload {

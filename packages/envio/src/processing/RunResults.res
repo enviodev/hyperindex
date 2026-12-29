@@ -150,19 +150,6 @@ let wake = (loop: t, ~turn) =>
     Microtasks.onceOver(() => RunScope.outside(() => turn(loop)))
   }
 
-let failBatch = (loop: t, exn) =>
-  switch loop.batch {
-  | None => ()
-  | Some({reject}) =>
-    loop.batch = None
-    // The lines of the event at the front may tell what led to it.
-    switch loop.events->Array.get(0) {
-    | Some({run}) => run->Null.toOption->Option.forEach(printHeldLines)
-    | None => ()
-    }
-    reject(exn)
-  }
-
 let stopWatching = (loop: t) =>
   switch loop.stuckTimer->Null.toOption {
   | Some(timer) =>
@@ -170,6 +157,27 @@ let stopWatching = (loop: t) =>
     loop.stuckTimer = Null.null
   | None => ()
   }
+
+let endBatch = (loop: t, exn) => {
+  loop->stopWatching
+  switch loop.batch {
+  | None => ()
+  | Some({reject}) =>
+    loop.batch = None
+    reject(exn)
+  }
+}
+
+let failBatch = (loop: t, exn) => {
+  if loop.batch !== None {
+    // The lines of the event at the front may tell what led to it.
+    switch loop.events->Array.get(0) {
+    | Some({run}) => run->Null.toOption->Option.forEach(printHeldLines)
+    | None => ()
+    }
+  }
+  loop->endBatch(exn)
+}
 
 let startStretch = (loop: t, ~from) =>
   loop.stretch = {from, changed: [], used: Map.make()}->Null.make

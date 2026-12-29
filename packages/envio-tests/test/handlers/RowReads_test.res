@@ -171,7 +171,7 @@ describe("Handlers that read rows and run ahead of their turn", () => {
       source(1).resolveGetHeightOrThrow(300)
       await answerBlocks(~source=chain => source(chain), ~from=101, ~blocks=[102])
       await indexer.getBatchWritePromise()
-      t.expect(indexer->handlerMessages).toEqual(["of x\\0, of y"])
+      t.expect(indexer->IndexerRunner.handlerMessages).toEqual(["of x\\0, of y"])
     },
   )
 
@@ -403,7 +403,7 @@ const ofLast = createEffect(
       await indexer.getBatchWritePromise()
       await answerBlocks(~source=chain => source(chain), ~from=201, ~blocks=[202, 203])
       await indexer.getBatchWritePromise()
-      t.expect(indexer->handlerMessages).toEqual(
+      t.expect(indexer->IndexerRunner.handlerMessages).toEqual(
         [102, 103, 104, 202, 203]->Array.map(block => `${block->Int.toString}: made anew`),
       )
     },
@@ -625,6 +625,22 @@ const failAtFirst = (block: number) => {
       ))
     },
   )
+
+  stuck->Scenario.it("print nothing once the indexer stopped", ~sources=[{chain: 1}], async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    let (indexer, _) = await startStuckHandlers(
+      ~indexer,
+      ~source=chain => source(chain),
+      ~blocks=[102],
+    )
+    await indexer.advanceTime(4_999)
+    await indexer.stop()
+    await indexer.advanceTime(1)
+    t.expect(indexer->IndexerRunner.handlerMessages).toEqual([])
+  })
 
   // The second starts on the row as it was before the first.
   stuck->Scenario.it(
