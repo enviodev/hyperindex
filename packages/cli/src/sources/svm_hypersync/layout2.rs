@@ -9,8 +9,8 @@
 //! - `token_state`: not_a_token 0, opened 1, closed 2, persisted 3
 //! - `version`: the number, or 255 for legacy
 //!
-//! `hypersync-client-solana` 0.2 reads only the text columns. The release that
-//! reads these too makes everything below `read_ipc_stream` redundant.
+//! `hypersync-client-solana` reads only the text columns up to 0.3 and only these
+//! from 0.4, so while servers may send either, these are read here.
 
 use std::io::Read;
 
