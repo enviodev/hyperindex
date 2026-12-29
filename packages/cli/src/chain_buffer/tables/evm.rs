@@ -29,7 +29,7 @@ pub(crate) fn logs_schema() -> Schema {
     Schema {
         columns: vec![
             ColumnKind::Fixed(20),
-            ColumnKind::Fixed(32),
+            ColumnKind::Repeated(32),
             ColumnKind::Fixed(32),
             ColumnKind::Fixed(32),
             ColumnKind::Fixed(32),

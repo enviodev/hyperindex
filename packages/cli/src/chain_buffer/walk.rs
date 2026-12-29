@@ -329,6 +329,7 @@ impl Walker<'_> {
                 .peekable()
         });
         let mut block = from_block;
+        let (mut block_rows, mut block_transactions) = (Vec::new(), Vec::new());
         loop {
             let next = first_block_to_walk(
                 &mut rows,
@@ -340,11 +341,11 @@ impl Walker<'_> {
             let Some(next) = next else {
                 return Some(max_block);
             };
-            let mut block_rows = Vec::new();
+            block_rows.clear();
             while let Some(row) = rows.next_if(|row| row.block_number() == next) {
                 block_rows.push(row);
             }
-            let mut block_transactions = Vec::new();
+            block_transactions.clear();
             if let Some(transactions) = transactions.as_mut() {
                 while let Some(row) = transactions.next_if(|row| row.block_number() == next) {
                     block_transactions.push(row);

@@ -4,7 +4,7 @@
 //! replaces it in the table.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::ecosystems::word_filter::ValueFilter;
@@ -55,6 +55,9 @@ pub(crate) enum ColumnKind {
     U32,
     U64,
     Fixed(usize),
+    /// Fixed-width values that few rows differ in: a chunk holds each distinct
+    /// one once.
+    Repeated(usize),
     Var,
 }
 
@@ -102,7 +105,56 @@ enum Values {
     U32(Vec<u32>),
     U64(Vec<u64>),
     Fixed { width: usize, bytes: Vec<u8> },
+    Repeated(Repeated),
     Var { ends: Vec<u32>, bytes: Vec<u8> },
+}
+
+/// Fixed-width cells as positions among the column's distinct values.
+#[derive(Clone, Debug)]
+struct Repeated {
+    width: usize,
+    cells: Vec<u32>,
+    distinct: Vec<u8>,
+    /// Where each distinct value is. Kept only while rows are added.
+    positions: HashMap<Box<[u8]>, u32>,
+}
+
+impl Repeated {
+    fn value(&self, position: u32) -> &[u8] {
+        let start = position as usize * self.width;
+        &self.distinct[start..start + self.width]
+    }
+
+    /// The position of `value`, adding it when it's new. Neighbouring rows
+    /// mostly hold the same value, so `previous` is tried first.
+    fn position_of(&mut self, value: &[u8], previous: Option<u32>) -> u32 {
+        assert_eq!(
+            value.len(),
+            self.width,
+            "a fixed-width cell takes exactly its width"
+        );
+        if let Some(previous) = previous
+            && !self.distinct.is_empty()
+            && self.value(previous) == value
+        {
+            return previous;
+        }
+        if let Some(position) = self.positions.get(value) {
+            return *position;
+        }
+        let position = u32_len(&self.positions);
+        self.distinct.extend_from_slice(value);
+        self.positions.insert(value.into(), position);
+        position
+    }
+}
+
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "a chunk holds no more distinct values than one page's or one merge's rows"
+)]
+fn u32_len(positions: &HashMap<Box<[u8]>, u32>) -> u32 {
+    positions.len() as u32
 }
 
 /// Where the cell just written to a var column's `bytes` ends.
@@ -129,6 +181,9 @@ impl ColumnData {
             Values::U32(values) => values.capacity() * 4,
             Values::U64(values) => values.capacity() * 8,
             Values::Fixed { bytes, .. } => bytes.capacity(),
+            Values::Repeated(repeated) => {
+                repeated.cells.capacity() * 4 + repeated.distinct.capacity()
+            }
             Values::Var { ends, bytes } => ends.capacity() * 4 + bytes.capacity(),
         };
         values + self.presence.words.capacity() * 8
@@ -142,6 +197,12 @@ impl ColumnData {
                 width,
                 bytes: Vec::new(),
             },
+            ColumnKind::Repeated(width) => Values::Repeated(Repeated {
+                width,
+                cells: Vec::new(),
+                distinct: Vec::new(),
+                positions: HashMap::new(),
+            }),
             ColumnKind::Var => Values::Var {
                 ends: Vec::new(),
                 bytes: Vec::new(),
@@ -158,6 +219,7 @@ impl ColumnData {
             Values::U32(values) => values.is_empty(),
             Values::U64(values) => values.is_empty(),
             Values::Fixed { bytes, .. } => bytes.is_empty(),
+            Values::Repeated(repeated) => repeated.cells.is_empty(),
             Values::Var { ends, .. } => ends.is_empty(),
         }
     }
@@ -170,6 +232,7 @@ impl ColumnData {
             Values::U32(values) => values.resize(rows, 0),
             Values::U64(values) => values.resize(rows, 0),
             Values::Fixed { width, bytes } => bytes.resize(rows * *width, 0),
+            Values::Repeated(repeated) => repeated.cells.resize(rows, 0),
             Values::Var { ends, .. } => ends.resize(rows, 0),
         }
     }
@@ -182,6 +245,7 @@ impl ColumnData {
             Values::U32(values) => values.push(0),
             Values::U64(values) => values.push(0),
             Values::Fixed { width, bytes } => bytes.resize(bytes.len() + *width, 0),
+            Values::Repeated(repeated) => repeated.cells.push(0),
             Values::Var { ends, bytes } => ends.push(var_end(bytes)),
         }
         self.presence.set(row, false);
@@ -194,7 +258,9 @@ impl ColumnData {
         match &self.values {
             Values::U32(values) => Some(values[row] as u64),
             Values::U64(values) => Some(values[row]),
-            Values::Fixed { .. } | Values::Var { .. } => unreachable!("not a number column"),
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
+                unreachable!("not a number column")
+            }
         }
     }
 
@@ -205,7 +271,7 @@ impl ColumnData {
         }
         match &self.values {
             Values::U32(_) | Values::U64(_) => self.u64_at(row) != other.u64_at(other_row),
-            Values::Fixed { .. } | Values::Var { .. } => {
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
                 self.bytes_at(row) != other.bytes_at(other_row)
             }
         }
@@ -217,7 +283,7 @@ impl ColumnData {
         }
         match &self.values {
             Values::U32(values) => Some(values[row]),
-            Values::U64(_) | Values::Fixed { .. } | Values::Var { .. } => {
+            Values::U64(_) | Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
                 unreachable!("not a u32 column")
             }
         }
@@ -229,6 +295,7 @@ impl ColumnData {
         }
         match &self.values {
             Values::Fixed { width, bytes } => Some(&bytes[row * width..(row + 1) * width]),
+            Values::Repeated(repeated) => Some(repeated.value(repeated.cells[row])),
             Values::Var { ends, bytes } => {
                 let start = if row == 0 { 0 } else { ends[row - 1] as usize };
                 Some(&bytes[start..ends[row] as usize])
@@ -258,6 +325,11 @@ impl ColumnData {
                 debug_assert_eq!(width, from_width);
                 bytes.extend_from_slice(&from[row * *width..(row + 1) * *width]);
             }
+            (Values::Repeated(repeated), Values::Repeated(from)) => {
+                let position = repeated
+                    .position_of(from.value(from.cells[row]), repeated.cells.last().copied());
+                repeated.cells.push(position);
+            }
             (Values::Var { ends, bytes }, Values::Var { .. }) => {
                 if let Some(cell) = other.bytes_at(row) {
                     bytes.extend_from_slice(cell);
@@ -274,6 +346,11 @@ impl ColumnData {
             Values::U32(values) => values.shrink_to_fit(),
             Values::U64(values) => values.shrink_to_fit(),
             Values::Fixed { bytes, .. } => bytes.shrink_to_fit(),
+            Values::Repeated(repeated) => {
+                repeated.cells.shrink_to_fit();
+                repeated.distinct.shrink_to_fit();
+                repeated.positions = HashMap::new();
+            }
             Values::Var { ends, bytes } => {
                 ends.shrink_to_fit();
                 bytes.shrink_to_fit();
@@ -399,7 +476,9 @@ impl ChunkBuilder {
                 values[row] = u32::try_from(value).expect("value fits a u32 column");
             }
             Values::U64(values) => values[row] = value,
-            Values::Fixed { .. } | Values::Var { .. } => unreachable!("not a number column"),
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
+                unreachable!("not a number column")
+            }
         }
         data.presence.set(row, true);
     }
@@ -416,6 +495,10 @@ impl ChunkBuilder {
                     "a fixed-width cell takes exactly its width"
                 );
                 bytes[row * *width..(row + 1) * *width].copy_from_slice(value);
+            }
+            Values::Repeated(repeated) => {
+                let previous = row.checked_sub(1).map(|previous| repeated.cells[previous]);
+                repeated.cells[row] = repeated.position_of(value, previous);
             }
             Values::Var { ends, bytes } => {
                 let start = if row == 0 { 0 } else { ends[row - 1] as usize };
@@ -685,7 +768,7 @@ impl<'a> RowRef<'a> {
             Values::U64(_) => self
                 .u64_at(column)
                 .is_some_and(|value| filter.matches_u64(value)),
-            Values::Fixed { .. } | Values::Var { .. } => self
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => self
                 .bytes_at(column)
                 .is_some_and(|bytes| filter.matches_bytes(bytes)),
         }
@@ -1269,6 +1352,42 @@ mod tests {
                 vec![(1, 10), (2, 20), (3, 30)],
                 Some((make_key(1, 0), 2))
             )
+        );
+    }
+
+    #[test]
+    fn a_repeated_column_reads_back_each_rows_value_after_a_merge() {
+        let mut table = Table::new(Schema {
+            columns: vec![ColumnKind::Repeated(2)],
+            has_tiebreak: false,
+            has_fetched: false,
+        });
+        for rows in [
+            [(5, Some(b"bb")), (1, None), (3, Some(b"aa"))],
+            [(2, Some(b"cc")), (4, Some(b"aa")), (6, None)],
+        ] {
+            let mut builder = table.builder();
+            for (block, value) in rows {
+                builder.push_row(make_key(block, 0), 0, 0);
+                builder.set_optional_bytes(0, value.map(|value| value.as_slice()));
+            }
+            table.merge(builder.finish());
+        }
+        let read: Vec<_> = table
+            .rows_in_block_range(0, LAST_BLOCK)
+            .map(|row| row.bytes_at(0).map(|bytes| bytes.to_vec()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                None,
+                Some(b"cc"),
+                Some(b"aa"),
+                Some(b"aa"),
+                Some(b"bb"),
+                None
+            ]
+            .map(|value| value.map(|value| value.to_vec()))
         );
     }
 
