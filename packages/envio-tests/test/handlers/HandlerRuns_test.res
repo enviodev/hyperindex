@@ -64,6 +64,7 @@ const step = async (index: number, store: Store): Promise<number> => {
 `
 
 let _ = InternalTestIndexer.fromUserApi(
+  ~abortsRuns=true,
   ~configYaml=`
 name: handler-runs
 full_batch_size: 100

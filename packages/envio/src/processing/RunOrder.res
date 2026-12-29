@@ -27,7 +27,7 @@ type nextRun = {position: float, isPreload: bool}
 // Of handlers that read `context.isPreload`: the run that counts, once the one of the event
 // before is over, or the next that finds out what an event needs.
 let nextAfterPreloads = (loop: t) => {
-  let {nextFresh, nextPreload, front, mayStartUntil} = loop
+  let {nextFresh, nextPreload, front, mayStartUntil, runtime: {hostState}} = loop
   let end = front +. loop.events->Array.length->Int.toFloat
   let fresh = loop->eventAt(nextFresh)
   // One of a later batch may yet have to run again.
@@ -46,6 +46,8 @@ let nextAfterPreloads = (loop: t) => {
     switch fresh->Option.flatMap(({run}) => run->Null.toOption) {
     // A handler that tells preload runs apart may count on one being over.
     | Some({status: Running, toldIsPreload: true}) => None
+    // It would be dropped as another takes its place.
+    | Some({status: Running, isPreload: true}) if !(hostState->HostState.abortsRuns) => None
     // The one that counts would wait for the same rows, though maybe not for the same effects.
     | Some({status: Running, asked, event: {isStuck: false}}) if asked->waitsForRowsAlone => None
     // Nor before the effects it called are.

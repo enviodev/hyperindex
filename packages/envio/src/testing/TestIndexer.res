@@ -33,6 +33,11 @@ type testIndexerState = {
   mutable unappliedAddresses: array<AddressRows.row>,
 }
 
+module Testing = {
+  // Envio's own tests of how handlers run have them run as in an indexer.
+  let abortsRuns = ref(false)
+}
+
 let checkpointKey = (~chainId, ~blockNumber) =>
   `${chainId->ChainId.toString}:${blockNumber->Int.toString}`
 
@@ -926,6 +931,7 @@ let createTestIndexer = (): t<'processConfig> => {
                   },
                 ~registrations,
                 ~simulateByChainId,
+                ~abortsRuns=Testing.abortsRuns.contents,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,
                 ~runsDeliveries=false,

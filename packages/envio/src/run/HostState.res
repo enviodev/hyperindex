@@ -129,8 +129,13 @@ type t = {
   onArrivedAtHead: option<unit => unit>,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
+  // Ends the wait of the running batch for what won't come then.
+  mutable onStopped: unit => unit,
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
+  // Whether a run of a handler ends at what isn't at hand, to start again once it is. Off for the
+  // test indexer: promises of such a run are rejected, and a test runner fails at one nobody handles.
+  abortsRuns: bool,
   // Whether a read effect's failed attempt in a handler's run is retried. Off
   // for the test indexer, which reports the function's error instead.
   effectRetries: bool,
@@ -185,6 +190,7 @@ let make = (
   ~onArrivedAtHead=?,
   ~clock=Clock.real,
   ~readsIsPreload,
+  ~abortsRuns=true,
   ~effectRetries=true,
   ~effectCallRecorder=?,
   ~runsDeliveries=true,
@@ -229,7 +235,9 @@ let make = (
     onExit,
     onArrivedAtHead,
     isStopped: false,
+    onStopped: ignore,
     readsIsPreload,
+    abortsRuns,
     effectRetries,
     effectCallRecorder,
     runsDeliveries,
@@ -258,6 +266,7 @@ let makeFromDbState = (
   ~onError,
   ~onExit,
   ~onArrivedAtHead=?,
+  ~abortsRuns=?,
   ~effectRetries=?,
   ~effectCallRecorder=?,
   ~runsDeliveries=?,
@@ -313,6 +322,7 @@ let makeFromDbState = (
     ~scriptedSources,
     ~sourceTiming=?sourceTiming->Option.map(Runtime.nativeTimingOf),
     ~readsIsPreload=registrations.readsIsPreload,
+    ~abortsRuns?,
     ~effectRetries?,
     ~effectCallRecorder?,
     ~runsDeliveries?,
@@ -345,6 +355,7 @@ let errorExit = (state: t, errHandler) =>
   if !state.isStopped {
     state.isStopped = true
     state.runtime->Runtime.stop
+    state.onStopped()
     state.onError(errHandler)
   }
 
@@ -358,6 +369,7 @@ let stoppedWhileReading = () =>
 let stop = (state: t) => {
   state.isStopped = true
   state.runtime->Runtime.stop
+  state.onStopped()
 }
 
 let getChain = (state: t, ~chainId: ChainId.t): chain =>
@@ -407,6 +419,8 @@ let writtenBlocks = (state: t) => state.writtenBlocks
 // RuntimeHost's answer to what the runtime asks.
 let bindDispatch = (state: t, dispatch) => state.dispatch := dispatch
 
+let bindOnStopped = (state: t, onStopped) => state.onStopped = onStopped
+
 // Rust may ask its first questions before this returns, so the dispatch is
 // bound first.
 let startRuntime = (state: t) =>
@@ -421,6 +435,7 @@ let onExit = (state: t) => state.onExit
 let onArrivedAtHead = (state: t) => state.onArrivedAtHead
 let isStopped = (state: t) => state.isStopped
 let readsIsPreload = (state: t) => state.readsIsPreload
+let abortsRuns = (state: t) => state.abortsRuns
 let effectRetries = (state: t) => state.effectRetries
 let effectCallRecorder = (state: t) => state.effectCallRecorder
 let resumedEffects = (state: t) => state.resumedEffects

@@ -159,6 +159,7 @@ let start = (state: HostState.t) => {
   let handlerRuntime = HandlerRuntime.make(state, ~isRealtime)
   let runs = RunLoop.make(handlerRuntime)
   runs.context = HandlerContext.make(runs)
+  state->HostState.bindOnStopped(() => runs->RunResults.failBatch(HostState.stoppedWhileReading()))
 
   let failUnexpectedly = exn =>
     state->HostState.errorExit(

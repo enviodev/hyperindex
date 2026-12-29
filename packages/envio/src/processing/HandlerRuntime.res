@@ -5,7 +5,8 @@
 type t = {
   hostState: HostState.t,
   contractRegisterContext: Internal.contractRegisterContext,
-  // Some handler reads context.isPreload, as far as its source or a run of it told.
+  // Some handler reads context.isPreload, as far as its source or a run of it told. Or its runs are
+  // to be made as if it did, for none that is aborted.
   mutable readsIsPreload: bool,
   mutable isRealtime: bool,
   // Made anew when a batch flips `isRealtime`.
@@ -24,7 +25,7 @@ let makeChains = (hostChains: dict<HostState.chain>, ~isRealtime): Internal.chai
 let make = (hostState: HostState.t, ~isRealtime) => {
   hostState,
   contractRegisterContext: ContractRegisterContext.make(~config=hostState->HostState.config),
-  readsIsPreload: hostState->HostState.readsIsPreload,
+  readsIsPreload: hostState->HostState.readsIsPreload || !(hostState->HostState.abortsRuns),
   isRealtime,
   chains: hostState->HostState.chains->makeChains(~isRealtime),
 }

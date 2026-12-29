@@ -115,8 +115,12 @@ let fromUserApi = (
   // expose what it registered as `parsed.registrations`. Without it a
   // `handlers` source is only type-checked.
   ~registerHandlers=false,
+  // Whether `createTestIndexer` has runs of handlers end at what isn't at hand,
+  // as the indexer of a user does.
+  ~abortsRuns=false,
   ~configYaml,
 ): parsed => {
+  TestIndexer.Testing.abortsRuns := abortsRuns
   let withIndexerTypes = handlers->Option.isSome || test->Option.isSome
   let native = Core.Testing.runConfigFromUserApi(configYaml, {?schema, ?env, ?files})
 
