@@ -481,7 +481,11 @@ shared.runsCount = 0;`,
         error->Option.map(((message, _)) => message),
         indexer->IndexerRunner.handlerMessages,
       )).toEqual((
-        Some(`Failed to insert items into table "Step"`),
+        Some(
+          IndexerRunner.selectedBackend === #clickhouse
+            ? `Failed to convert items for ClickHouse table "envio_history_Step"`
+            : `Failed to insert items into table "Step"`,
+        ),
         ["start 2", "from [nowhere] to /2", "start 3", "from [/2] to /2/3"],
       ))
     },
