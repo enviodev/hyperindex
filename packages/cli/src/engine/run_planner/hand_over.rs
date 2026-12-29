@@ -579,7 +579,7 @@ impl RunPlanner {
                     self.forgets_done += 1;
                     // JavaScript asks again for what its runs still wait for.
                     self.lookups.clear();
-                    self.free_unused_cells(named, current.as_ref())?;
+                    self.free_unused_cells(named, current.as_ref(), wanted)?;
                     continue;
                 }
                 LogEntry::IsOver => RunEnd::Over,
@@ -715,11 +715,17 @@ impl RunPlanner {
     }
 
     /// JavaScript let go of all numbers, so cells that nothing here uses either are free to stand
-    /// for something else.
-    fn free_unused_cells(&mut self, named: &[CellId], current: Option<&RunUnderWay>) -> Result<()> {
+    /// for something else. `wanted` has those whose rows are about to be found.
+    fn free_unused_cells(
+        &mut self,
+        named: &[CellId],
+        current: Option<&RunUnderWay>,
+        wanted: &[(CellId, u64)],
+    ) -> Result<()> {
         let mut is_used = self.runs.named_cells();
         let mut use_cell = |CellId(number): CellId| is_used[number as usize] = true;
         named.iter().copied().for_each(&mut use_cell);
+        wanted.iter().for_each(|&(cell, _)| use_cell(cell));
         self.free_cells.iter().copied().for_each(&mut use_cell);
         self.batch.iter().for_each(|change| use_cell(change.cell));
         self.on_their_way.keys().copied().for_each(&mut use_cell);

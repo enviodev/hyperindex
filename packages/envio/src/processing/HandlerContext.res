@@ -26,6 +26,18 @@ let throwIfRollback = (subject: HandlerRun.subject, ~prop, ~op) =>
   | Item(_) => ()
   }
 
+// The run that a call of the context belongs to. In a test, a context kept from an earlier
+// `process()` is of an indexer that is gone.
+let currentRunOrThrow = ({runtime}: RunState.t, ~prop) => {
+  let run = RunScope.currentHandlerRunOrThrow(~prop)
+  if run.hostState !== runtime.hostState {
+    JsError.throwWithMessage(
+      `Impossible to use context.${prop} of an earlier process() call. Use the context that the handler is called with, and don't keep it outside the handler.`,
+    )
+  }
+  run
+}
+
 type entityContext = {
   get: string => promise<option<Internal.entity>>,
   getWhere: dict<dict<unknown>> => promise<array<Internal.entity>>,
@@ -84,13 +96,13 @@ let makeEntityContext = (loop: RunState.t, ~entityConfig: Internal.entityConfig)
     row->Null.toOption->(Utils.magic: 'a => unknown),
   )
   let get = (entityId, ~answer) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let run = loop->currentRunOrThrow(~prop)
     entityId->isNoId
       ? RunAsks.toPromise(run->answer(Null.null))
       : loop->RowReads.ask(run, run->cellOf(entityId), ~answer)
   }
   let write = (id, row, ~op) => {
-    let run = RunScope.currentHandlerRunOrThrow(~prop)
+    let run = loop->currentRunOrThrow(~prop)
     run.event.subject->throwIfRollback(~prop, ~op)
     run->RunAsks.write(run->cellOf(id), row)
   }
@@ -117,7 +129,7 @@ let makeEntityContext = (loop: RunState.t, ~entityConfig: Internal.entityConfig)
           ->get(~answer=found)
           ->(Utils.magic: promise<unknown> => promise<option<Internal.entity>>),
         getWhere: filter => {
-          let {event: {subject}} as run = RunScope.currentHandlerRunOrThrow(~prop)
+          let {event: {subject}} as run = loop->currentRunOrThrow(~prop)
           let table = tableOf(subject->HandlerRun.chainIdOf)
           // Rejecting rather than throwing keeps a bad filter failing only its own
           // call, even when the caller batches several with Promise.all.
@@ -139,7 +151,7 @@ let makeEntityContext = (loop: RunState.t, ~entityConfig: Internal.entityConfig)
           )
           ->(Utils.magic: promise<unknown> => promise<Internal.entity>),
         getOrCreate: entity => {
-          let run = RunScope.currentHandlerRunOrThrow(~prop)
+          let run = loop->currentRunOrThrow(~prop)
           run.event.subject->throwIfRollback(~prop, ~op="getOrCreate")
           let id = entity.id->EntityId.unsafeOfString
           let {table} as cell = run->cellOf(id)
@@ -174,7 +186,7 @@ let make = (loop: RunState.t): Internal.handlerContext => {
     context
     ->Utils.Object.defineProperty(
       name,
-      {enumerable: true, get: () => get(RunScope.currentHandlerRunOrThrow(~prop=name))},
+      {enumerable: true, get: () => get(loop->currentRunOrThrow(~prop=name))},
     )
     ->ignore
   define("log", run =>
@@ -190,7 +202,7 @@ let make = (loop: RunState.t): Internal.handlerContext => {
   )
   // Reads the run when called: a kept `context.effect` is refused once its handler resolved.
   let effect = (effect: Internal.effect, input) =>
-    loop->EffectCalls.call(RunScope.currentHandlerRunOrThrow(~prop="effect"), effect, input)
+    loop->EffectCalls.call(loop->currentRunOrThrow(~prop="effect"), effect, input)
   context
   ->Utils.Object.definePropertyWithValue(
     "effect",

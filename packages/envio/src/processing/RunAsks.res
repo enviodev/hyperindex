@@ -52,7 +52,10 @@ let write = (run: run, cell, row) =>
 
 let read = (loop: t, run: run, cell, ~matching: option<array<cell>>=?) => {
   run.readsCount = run.readsCount + 1 + matching->Option.mapOr(0, Array.length)
-  if run->isInOrder {
+  if run.status !== Running {
+    // The handler ended without it, and Rust was told so.
+    ()
+  } else if run->isInOrder {
     loop.reads->Array.push(cell)->ignore
   } else if run.kind !== Preload {
     loop->goOnTellingOf(run)
@@ -77,7 +80,7 @@ let readOutput = (loop: t, run: run, call) => {
     | Some(calls) => calls->Array.push(call)->ignore
     | None => run.outputsUsed = [call]->Null.make
     }
-  } else if run.kind !== Preload {
+  } else if run.status === Running && run.kind !== Preload {
     loop->goOnTellingOf(run)
     loop->pushCall(ReadsOutput, call)
   }

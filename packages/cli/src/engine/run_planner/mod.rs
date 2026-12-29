@@ -404,9 +404,12 @@ impl RunPlanner {
             }
             let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
             started.extend(runs);
-            // Planning the runs may have found out that the event at the front needs no other.
-            let is_front_done = self.runs.is_front_done() && self.runs.front() < self.batch_end;
-            if wanted.is_empty() && !is_front_done {
+            // Planning the runs may have found out that the last run of the event at the front is
+            // right. Then it is to be stored, or goes on without the outputs it waits for.
+            let front = self.runs.front();
+            let goes_on = front < self.batch_end
+                && (self.runs.is_front_done() || self.runs.is_waiting_for_outputs(front));
+            if wanted.is_empty() && !goes_on {
                 break false;
             }
             self.bring(wanted, &mut missing, stored)?;

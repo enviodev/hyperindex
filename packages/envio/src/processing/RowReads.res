@@ -57,6 +57,8 @@ let findInRust = (loop: t, run: run, cell: cell) => {
 // The row as the run gets it without waiting. None if it isn't at hand or in memory.
 let find = (loop: t, run: run, cell: cell) =>
   switch run.kind {
+  // Rust may have stored its event, so nothing more is told of it.
+  | _ if run.status !== Running => None
   | OnOwnRows({rows}) =>
     switch rows->Map.get(cell) {
     // Every event before its own is stored, so memory has the right row.

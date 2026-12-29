@@ -16,7 +16,9 @@
 //! Events that JavaScript runs in order, each after all before it ended on the right rows, need
 //! no such comparison. It hands over from which event to which it did so, and the rows they left.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use hashbrown::{HashMap, HashSet};
 
 /// A row by its table and id, or a filter of a table's rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -892,7 +894,8 @@ impl EventRuns {
         }
     }
 
-    /// All the last run of the event read or missed, with the rows the filters among it match.
+    /// All the last run of the event read or missed, with the rows the filters among it match, each
+    /// once.
     fn asked_by_last_run(&self, position: u64) -> (Vec<CellId>, Vec<FilterAnswer>) {
         let RunRecord { reads, misses, .. } = &self.events[self.index_of(position)].last_run;
         let reads = reads.iter().map(|&(cell, _)| cell);
@@ -901,11 +904,9 @@ impl EventRuns {
             .iter()
             .filter_map(|&id| self.answer_of(id, position))
             .collect();
-        if !answers.is_empty() {
-            asked.extend(answers.iter().flat_map(|answer| &answer.matching));
-            asked.sort_unstable();
-            asked.dedup();
-        }
+        asked.extend(answers.iter().flat_map(|answer| &answer.matching));
+        asked.sort_unstable();
+        asked.dedup();
         (asked, answers)
     }
 
@@ -936,15 +937,12 @@ impl EventRuns {
             };
             let CellId(number) = id;
             let in_javascript = self.cells[number as usize].in_javascript;
-            if sees == RowsSeen::AtHand && in_javascript == Some(version)
-                || rows.iter().any(|&(cell, ..)| cell == id)
-            {
+            if sees == RowsSeen::AtHand && in_javascript == Some(version) {
                 continue;
             }
             match row_of(id, writer, position) {
                 Some(row) => rows.push((id, version, row)),
-                None if !lost.contains(&id) => lost.push(id),
-                None => {}
+                None => lost.push(id),
             }
         }
         if lost.is_empty() { Ok(rows) } else { Err(lost) }
@@ -1026,8 +1024,13 @@ impl EventRuns {
         if std::mem::take(&mut self.event(position).is_first_run) {
             self.learn_from_first_run(&now);
         }
+        // An event may read and write many rows, so they aren't compared one by one.
+        let written: HashSet<CellId> = match is_over {
+            true => now.writes.iter().map(|&(cell, _)| cell).collect(),
+            false => HashSet::new(),
+        };
         for &(id, _) in &now.reads {
-            let is_rewritten = is_over && now.writes.iter().any(|&(cell, _)| cell == id);
+            let is_rewritten = written.contains(&id);
             let cell = self.cell(id);
             cell.read_by.insert(position, ());
             cell.is_rewritten |= is_rewritten;
@@ -1474,28 +1477,31 @@ impl EventRuns {
     /// that changed run again, and so do those that read by a filter that a row started or stopped
     /// to match.
     fn replace_writes(&mut self, position: u64, before: &RunRecord, now: &RunRecord) {
-        let mut touched: Vec<CellId> = Vec::new();
-        for &(id, version) in &before.writes {
-            if !now.writes.contains(&(id, version)) {
-                touched.push(id);
-            }
-        }
-        for &(id, version) in &now.writes {
-            if !before.writes.contains(&(id, version)) && !touched.contains(&id) {
-                touched.push(id);
-            }
-        }
+        // An event may leave many rows, so they aren't compared one by one.
+        let left_before: HashMap<CellId, Version> = before.writes.iter().copied().collect();
+        let left_now: HashMap<CellId, Version> = now.writes.iter().copied().collect();
+        let changed = now
+            .writes
+            .iter()
+            .filter(|(id, version)| left_before.get(id) != Some(version));
+        let taken_back = before
+            .writes
+            .iter()
+            .filter(|(id, _)| !left_now.contains_key(id));
+        let touched: Vec<CellId> = changed.chain(taken_back).map(|&(id, _)| id).collect();
         if touched.is_empty() {
             return;
+        }
+        let mut matched_now: HashMap<CellId, Vec<CellId>> = HashMap::new();
+        for &(filter, row) in &now.matched {
+            matched_now.entry(row).or_default().push(filter);
         }
         let mut memberships: Vec<(CellId, CellId, bool)> = Vec::new();
         for &row in &touched {
             let known = self.cell(row).in_filters.clone();
-            let new = now
-                .matched
-                .iter()
-                .filter(|&&(filter, other)| other == row && !known.contains(&filter));
-            let filters = known.iter().copied().chain(new.map(|&(filter, _)| filter));
+            let matched = matched_now.get(&row).into_iter().flatten().copied();
+            let new = matched.filter(|filter| !known.contains(filter));
+            let filters = known.iter().copied().chain(new);
             memberships.extend(
                 filters.map(|filter| (filter, row, self.is_member_after(filter, row, position))),
             );
@@ -1504,7 +1510,7 @@ impl EventRuns {
             self.takes_match_back(position, filter, row);
         }
         for &(id, _) in &before.writes {
-            if !now.writes.iter().any(|&(cell, _)| cell == id) {
+            if !left_now.contains_key(&id) {
                 self.cell(id).written_by.remove(position);
             }
         }
