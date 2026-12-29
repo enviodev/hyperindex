@@ -1,5 +1,6 @@
 // The one way into the game for its tests. src/game.ts opens it only in a build made with `--mode whole`, so nobody who plays
 // has it: test/whole/published.check.ts looks. It tells what is there, and draws less often. It never does anything a player can't.
+import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import * as THREE from "three";
 import { Cabin } from "../../src/cabin/cabin.ts";
 import { CardPage } from "../../src/cards/card-page.ts";
@@ -61,6 +62,8 @@ export interface WagonState {
   isPaused: boolean;
   /** The job that it is at, and which step of it. */
   quest: string | null;
+  /** The hall in which it stops for the next one that is still to be done. */
+  waitsInHall: number | null;
   step: string | null;
   /** What the lamp has to be held on and hasn't been, ahead of the wagon. The odd one out is nobody's duty, so it isn't here. */
   toLight: Spot[];
@@ -350,6 +353,7 @@ export function openProbe(game: unknown, services: Services): void {
     standsAt: ride.speed === 0 ? (ride.stops.find(({ z }) => Math.abs(z - ride.z) < STANDS_AT)?.id ?? null) : null,
     isPaused: ride.isPaused,
     quest: ride.quests.current?.job.id ?? null,
+    waitsInHall: ride.quests.stopAt === null ? null : Math.floor(-ride.quests.stopAt / HALL_LENGTH),
     step: ride.quests.current?.step.id ?? null,
     toLight: ride.spots.filter((spot) => !spot.read && spot.position.z < ride.z && !(ride as unknown as { aboard: { oddOne: { spots: readonly unknown[] } | null } }).aboard.oddOne?.spots.includes(spot)).map(({ position }) => justSpot(spotOf(position))),
     year: yearsOf(ride),

@@ -127,8 +127,8 @@ export interface HallSite {
   scenes?: readonly (-1 | 1)[];
   /** The wall that the sun is behind. */
   sunny: -1 | 1;
-  /** Has something on its shelf. */
-  shelved: readonly Bay[];
+  /** Has something on its shelf. `free` is the board in the middle that toys may stand on: none under a tag. */
+  shelved: readonly (Bay & { free?: 1 | 2 })[];
   /** Kept for what has to be seen in this hall. */
   kept: readonly Bay[];
   /** Has something in front of the wall, or belongs to somebody else. */

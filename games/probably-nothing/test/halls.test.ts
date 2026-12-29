@@ -2,7 +2,7 @@ import { Vector3 } from "three";
 import { describe, expect, test } from "vitest";
 import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
-import { bayZ, HallPlan, type HallSite, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
+import { bayZ, HallPlan, type HallSite, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
 import { SOLD, STYLES, type StyleId } from "../src/world/looks.ts";
 import { decalCell } from "../src/world/prints.ts";
 import { RULER_THICK, SHELF_DEEP, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
@@ -43,6 +43,15 @@ test("a sign on a shelf never hangs before the thing that the joke of the hall i
     return isAt(2, 1) || isAt(0, 1) || isAt(0, -1) ? [`${style} ${index}`] : [];
   })));
   expect(wrong).toEqual([]);
+});
+
+test("the board beside the thing that somebody looks for is full of toys, and the thing has its own to itself", () => {
+  const on = (free?: 1 | 2) => {
+    const { placed, start } = build("market", 3, { shelved: [{ side: 1, bay: 2, ...(free && { free }) }] });
+    const heights = placed.filter(({ part }) => !/shelf|dowel|sticker/i.test(part)).map(({ matrix }) => new Vector3().setFromMatrixPosition(matrix)).filter(({ x, z }) => Math.abs(x - SHELF_X) < 0.15 && Math.abs(start - z - bayZ(2)) < 0.6).map(({ y }) => y);
+    return SHELF_TOPS.slice(1, 3).map((top) => heights.filter((y) => Math.abs(y - top) < 0.15).length);
+  };
+  expect([on(), on(1), on(2)]).toEqual([[0, 0], [4, 0], [0, 4]]);
 });
 
 describe.each(styles)("%s", (style) => {

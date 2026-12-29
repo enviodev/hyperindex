@@ -369,26 +369,29 @@ test("only what is there for a job slows the wagon or can be had while there is 
 });
 
 /** A lever like the ones on the wagon, whose ball goes up before it comes down. `goes` is how far, if something is in its way. */
-function lever(bench: Bench, goes = 1) {
+function lever(bench: Bench, goes = 1, extra: { isLookedAt?: true } = {}) {
   let pulls = 0;
   const path = (t: number) => new THREE.Vector3(-0.67, 0.835, -0.46).add(new THREE.Vector3(0, 0.3, 0).applyAxisAngle(new THREE.Vector3(1, 0, 0), -0.42 + t * 1.25));
-  const grip: Grip = { id: "lever", on: bench.cart, object: new THREE.Object3D(), radius: 0.09, enabled: true, owner: "wagon", verb: "pull", path, springsBack: true, most: () => goes, onDone: () => pulls++ };
+  const grip: Grip = { id: "lever", on: bench.cart, object: new THREE.Object3D(), radius: 0.09, enabled: true, owner: "wagon", verb: "pull", path, springsBack: true, most: () => goes, onDone: () => pulls++, ...extra };
   bench.hands.add(grip);
   bench.look();
   /** Holds it, moves the pointer this many pixels down, and gives how far it came. */
-  return (pixels: number, seconds = 0.5) => {
+  return (pixels: number, seconds = 0.5, aside = 0) => {
     // The head turns after the pointer, so it takes a moment to be on it.
     for (let i = 0; i < 1 / DT; i++) {
       bench.pointAt(bench.hands.pointOf(grip));
       bench.step();
     }
     bench.pointAt(bench.hands.pointOf(grip));
-    const { y } = bench.input.finger;
+    const { x, y } = bench.input.finger;
     bench.input.press("press");
     let furthest = 0;
     for (let i = 0; i <= (seconds + 1.5) / DT; i++) {
       if (i * DT >= seconds) bench.input.release("press");
-      else bench.input.finger.y = y - ((pixels * 2) / SIZE.height) * Math.min(1, (i * DT) / (seconds * 0.6));
+      else {
+        const share = Math.min(1, (i * DT) / (seconds * 0.6));
+        Object.assign(bench.input.finger, { x: x + ((aside * 2) / SIZE.width) * share, y: y - ((pixels * 2) / SIZE.height) * share });
+      }
       bench.step();
       furthest = Math.max(furthest, bench.hands.pulled(grip));
     }
@@ -403,6 +406,15 @@ test("a handle is pulled by a drag, by a tap, and by a press that isn't moved, a
   expect({ dragged: played(62), notFarEnough: played(30), tapped: played(0, 0.1), tappedInAHurry: played(9, 0.15), held: played(4, 2), stuckDragged: played(150, 0.5, 0.4), stuckTapped: played(0, 0.1, 0.4) }).toEqual({
     dragged: done, notFarEnough: { furthest: 0.4, pulls: 0, endsAt: 0 }, tapped: done, tappedInAHurry: done, held: done, stuckDragged: stuck, stuckTapped: stuck,
   });
+});
+
+test("a finger that lies on a handle which is better left alone only looks at it, one that slides over it turns the head, and a tap or a drag still pulls it", () => {
+  const pulls = (byTouch: boolean, pixels: number, seconds: number, aside = 0) => {
+    const bench = new Bench();
+    bench.input.byTouch = byTouch;
+    return lever(bench, 1, { isLookedAt: true })(pixels, seconds, aside).pulls;
+  };
+  expect({ lies: pulls(true, 0, 2), turnsTheHead: pulls(true, 0, 0.2, 120), taps: pulls(true, 0, 0.5), drags: pulls(true, 62, 2), restsWithAMouse: pulls(false, 0, 2) }).toEqual({ lies: 0, turnsTheHead: 0, taps: 1, drags: 1, restsWithAMouse: 1 });
 });
 
 /** Carry three things to three places, one after the other. */

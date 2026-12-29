@@ -148,7 +148,7 @@ export class CatBox extends Machine {
     const jumps = this.isStill ? 0 : Math.exp(-this.pulled * 8) * 0.25;
     notices.show(LETTERS[this.goes]!, posed(this.matrix, 0.02, 1.76, -0.28, { size: 1 + jumps }));
     notices.show(LARGER, posed(this.matrix, LEVER.x, 0.84, LEVER.z + 0.03, { size: 1.35 }));
-    if (!this.hasBurst) notices.show(COPIES, posed(this.matrix, 0.86, 0.22, 0.62, { tilt: -0.3 }));
+    if (!this.hasBurst) notices.show(COPIES, posed(this.matrix, BOX.x, 0.34, BOX.z + 0.31, { size: 1.12 }));
     // It has given way.
     const flat = since === null ? 0 : smoothstep(WHEN.bursts, WHEN.bursts + 0.16, since);
     const { grown } = this;

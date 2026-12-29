@@ -35,6 +35,8 @@ interface Held {
   owner?: "wagon" | "nobody";
   /** Metres from which it can be pressed, if that is further than an arm reaches. */
   within?: number;
+  /** A finger that stays on it wants to see it from near, and hasn't pressed or pulled it. */
+  isLookedAt?: true;
 }
 /** Something to lean in to, such as a note. In line space. */
 export interface Readable {
@@ -80,8 +82,6 @@ interface PullGrip {
 }
 interface PressGrip {
   verb: "press";
-  /** A finger that stays on it wants to see it from near, and hasn't pressed it. */
-  isLookedAt?: true;
   onPress(): void;
 }
 export type Grip = Held & (CarryGrip | PullGrip | PressGrip);
@@ -118,6 +118,8 @@ const SOMEWHERE_ON_IT = 0.95;
 const ON_SHAPE = 1000;
 /** A touch is a tap for this long, and until it has moved this far. */
 const TAP = { seconds: 0.35, pixels: 12 };
+/** Seconds after which a finger that lies still on a handle only looks at it, and pixels from which on one that slides turns the head. */
+const ONLY_LOOKS = { after: 0.8, slides: 24 };
 /** Metres a second that a tap gives something on elastic. */
 const TUG = 6;
 /** Seconds that a thing has been in the hand before a socket may take it out of there. */
@@ -721,7 +723,8 @@ export class Hands {
     this.held = null;
     if (grip?.verb === "pull") {
       const { t } = this.states.get(grip)!;
-      const isTap = this.strayed < TAP.pixels || (this.heldFor < TAP.seconds && Math.abs(t - this.pulledFrom) < HARDLY_PULLED);
+      const isLooking = this.input.byTouch && grip.isLookedAt === true && (this.heldFor > ONLY_LOOKS.after || this.strayed > ONLY_LOOKS.slides);
+      const isTap = !isLooking && (this.strayed < TAP.pixels || (this.heldFor < TAP.seconds && Math.abs(t - this.pulledFrom) < HARDLY_PULLED));
       const most = grip.most?.() ?? 1;
       if (isTap && most < 1) this.motions.push({ kind: "pull", grip, goal: most, rate: 3, then: restOf(grip) });
       else if (isTap) this.motions.push({ kind: "pull", grip, goal: 1, rate: paceOf(grip, 2.2), acts: true });

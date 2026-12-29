@@ -45,7 +45,7 @@ function curtain(): Promise<THREE.Group> {
 export const drawsTheCurtain = scene({
   still: 3.5,
   looksAt: 1.05,
-  size: 1.35,
+  size: 1.15,
   make: async () => {
     const [bath, bar, cloth] = await Promise.all([tub(), rail(), curtain()]);
     return { bath, bar, cloth };

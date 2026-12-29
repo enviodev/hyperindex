@@ -1,4 +1,4 @@
-// Whoever only rides along, and does what there is to do, hears about every scene, with the scene in the picture.
+// Whoever only rides along, and does what there is to do, hears about every scene, with the scene in the picture, and about none before the job that comes first.
 import { expect } from "vitest";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { MORNING, STORY } from "../../src/story/script.ts";
@@ -17,6 +17,7 @@ for (const ride of LOOKED_AT) {
     const scenes = (ride === "morning" ? MORNING.ride : STORY[ride as ChapterId].ride).filter(({ hall, about }) => hall < halls && (about === "scene" || typeof about === "object"));
     const unheard = new Map(scenes.map((scene) => [scene.lines[0]![1], scene]));
     const unseen: string[] = [];
+    const tooEarly: string[] = [];
     let state = await game.state();
     let count = 0;
     for (let seconds = 0; seconds < RIDE && state.place === "ride" && unheard.size > 0; seconds += 0.5) {
@@ -28,9 +29,10 @@ for (const ride of LOOKED_AT) {
       for (const [first, { hall, about }] of [...unheard]) {
         if (!said.some((text) => first.startsWith(text))) continue;
         unheard.delete(first);
+        if ((state.wagon?.waitsInHall ?? Infinity) < hall) tooEarly.push(first);
         if (!(await game.page.evaluate(({ about, hall }) => window.wholeLooks!.spotOf(about as "scene", hall), { about, hall }))) unseen.push(first);
       }
     }
-    expect({ unheard: [...unheard.keys()], unseen }).toEqual({ unheard: [], unseen: [] });
+    expect({ unheard: [...unheard.keys()], unseen, tooEarly }).toEqual({ unheard: [], unseen: [], tooEarly: [] });
   }, { ...onto(ride), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse"] });
 }

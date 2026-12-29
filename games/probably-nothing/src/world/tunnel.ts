@@ -244,7 +244,11 @@ export class Tunnel {
     for (const target of targets) {
       // Tags of two neighbours are before each other, and too close together for a finger. So is one at nearly the same place in the hall before.
       const isClear = (bay: Bay) => [...before, ...tagged].every((other) => other.side !== bay.side || Math.abs(other.bay - bay.bay) > 1);
-      const [bay] = bays.splice(tagOf(target) ? Math.max(0, bays.findIndex((bay) => bay.bay !== 0 && isClear(bay))) : 0, 1);
+      // What is played at one side, and the shops of the street, would stand before it.
+      const isBesideScene = ({ side }: Bay) => this.scenes.get(index)?.includes(side) === true;
+      const isInFront = (bay: Bay) => bay.bay !== 0 && isClear(bay);
+      const place = bays.find((bay) => isInFront(bay) && !isBesideScene(bay)) ?? bays.find((bay) => bay.bay !== 0 && !isBesideScene(bay)) ?? bays.find(isInFront) ?? bays[0]!;
+      const [bay] = bays.splice(tagOf(target) ? bays.indexOf(place) : 0, 1);
       if (tagOf(target)) tagged.push(bay!);
       hall.records.push(this.record(target, hall, bay!, random));
     }
@@ -331,7 +335,7 @@ export class Tunnel {
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
     const index = hall === this.entrance ? BUILT_LIKE : hall.index;
-    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: hall === this.entrance ? 0 : clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay }) => bay), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
+    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: hall === this.entrance ? 0 : clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay, data, position }) => (tagOf(data) ? bay : { ...bay, free: position.y > SHELF_TOPS[2] ? 1 : 2 })), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
     style.build(plan);
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     if (hall === this.entrance) plan.move(HALL_LENGTH * (BUILT_LIKE + 1));

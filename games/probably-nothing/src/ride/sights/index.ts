@@ -14,6 +14,7 @@ import { merge } from "./in-merge.ts";
 import { morning } from "./in-morning.ts";
 import { peg } from "./in-peg.ts";
 import { weekend } from "./in-weekend.ts";
+import { STREET } from "../street.ts";
 import type { Tale } from "../tale.ts";
 import type { SightList } from "./list.ts";
 import type { Sight, SightHost, Spot } from "./sight.ts";
@@ -28,10 +29,11 @@ function sightsOn(look: string, tale?: Tale): SightList["sights"] {
   return tale ? [...own.filter(({ hall }) => !tale.without.includes(hall)), ...tale.sights] : own;
 }
 export const sightHalls = (look: string, tale?: Tale): number[] => withEnd(look, tale).flatMap(({ hall, halls = 1 }) => Array.from({ length: halls }, (_, i) => hall + i));
-/** On which sides of each hall something is that nothing may stand in front of: a scene. */
+/** On which sides of each hall something is that nothing may stand in front of, or behind: a scene, and the shops of the street. */
 export function sightSides(look: string, tale?: Tale): Map<number, (-1 | 1)[]> {
   const sides = new Map<number, (-1 | 1)[]>();
   for (const { hall, halls = 1, side } of withEnd(look, tale)) for (let i = 0; i < halls; i++) sides.set(hall + i, [...(sides.get(hall + i) ?? []), side]);
+  if (look === "head") for (let hall = STREET[0]; hall <= STREET[1]; hall++) sides.set(hall, [...(sides.get(hall) ?? []), 1]);
   return sides;
 }
 /** Years in which people lost what they had, or are about to: every duck is a plain yellow one. */

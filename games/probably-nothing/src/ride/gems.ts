@@ -6,8 +6,8 @@ import { isJokeThing } from "../world/joke-things.ts";
 
 /** Things that stand on the shelves of every hall at least, with a tag or without. */
 const LEAST_THINGS = 5;
-/** Halls in which something large stands before the shelves: the doorman, a switch, a row of ducks, a counter, an alarm clock, and shops. Nobody could read a tag there. */
-const COVERED: Partial<Record<RideId, readonly number[]>> = { defi: [2], halt: [7], head: [3, 4, 6], letters: [3], locks: [1], merge: [0, 3], morning: [2, 3, 4, 5] };
+/** Halls in which something large stands before the shelves: the doorman, a switch, a row of ducks, a counter and an alarm clock. Nobody could read a tag there. */
+const COVERED: Partial<Record<RideId, readonly number[]>> = { defi: [2], halt: [7], head: [6], letters: [3], locks: [1], merge: [0, 3], morning: [2, 3, 4, 5] };
 /** Pictures hang on the wall instead. */
 const isPicture = ({ kind }: Target): boolean => kind === "nft" || kind === "mint";
 

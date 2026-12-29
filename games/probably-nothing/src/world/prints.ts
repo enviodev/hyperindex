@@ -223,7 +223,8 @@ const DRAWINGS = {
     c.fill("#f2ecff", 340, 260, 340, 420);
     c.line(PURPLE, [[300, 760], [300, 380], [400, 210], [620, 210], [720, 380], [720, 760], [650, 690], [580, 760], [512, 690], [440, 760], [370, 690], [300, 760]], 20);
     for (const x of [430, 590]) c.circle(INK, x, 400, 26, 22);
-    c.words("PRIVATE PERSON", 512, 930, 116, PURPLE);
+    c.words("PRIVATE", 512, 150, 170, PURPLE);
+    c.words("PERSON", 512, 940, 170, PURPLE);
   },
   cake(c: Crayon) {
     c.fill("#f5d9a8", 260, 480, 500, 230);

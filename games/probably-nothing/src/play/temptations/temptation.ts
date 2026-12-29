@@ -75,7 +75,8 @@ export abstract class Temptation {
     machine.group.rotation.y = -side * 0.32;
     machine.group.visible = false;
     ride.scene.add(machine.group);
-    for (const grip of machine.grips) ride.hands.add(grip);
+    // It ends the ride, so nobody does it who only wants to read what is written there.
+    for (const grip of machine.grips) ride.hands.add(Object.assign(grip, { isLookedAt: true }));
   }
 
   /** While the ride loads. */

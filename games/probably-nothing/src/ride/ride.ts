@@ -145,6 +145,8 @@ const ANYWHERE: readonly RideLines[] = [
   { hall: 0, about: "approval", lines: BARKS["approval"]! },
   { hall: 0, about: "approval", lines: BARKS["approvalAgain"]! },
 ];
+/** Halves of the height of the picture between a finger and the thing that it is still on. */
+const BESIDE_FINGER = 0.1;
 /** Halves of the picture that a finger goes before it is on something else. */
 const SLIDES_OFF = 0.14;
 /** Metres that anybody can throw something. */
@@ -720,8 +722,13 @@ export class Ride implements Place {
         return frame !== null && smallestAt([frame], finger) !== null;
       };
       const isSeen = ({ position }: ThingRecord) => this.plainSight.sees(this.camera.position, position, TAG.width / 2);
-      // The lamp may still be on the thing beside it.
-      const meant = [...tagged.filter(isUnderFinger).sort((one, other) => away(one) - away(other)), ...tagged.filter(({ position }) => position === this.aimedAt.thing)];
+      // A finger may be on the thing that the tag belongs to. Where the lamp is says nothing: it is still on its way there.
+      const isBesideFinger = (record: ThingRecord) => {
+        const { x, y } = this.inPicture(record.position);
+        return this.frameOfTag(record) !== null && Math.hypot((x - finger.x) * this.camera.aspect, y - finger.y) < BESIDE_FINGER;
+      };
+      const byDistance = (one: ThingRecord, other: ThingRecord) => away(one) - away(other);
+      const meant = [...tagged.filter(isUnderFinger).sort(byDistance), ...tagged.filter(isBesideFinger).sort(byDistance)];
       const record = meant.find(isSeen);
       this.heldOn = record ? { record, finger: { x: finger.x, y: finger.y } } : null;
     }
@@ -747,6 +754,9 @@ export class Ride implements Place {
     const at = about === "scene" ? this.sights.map((one) => one.pointIn(hall)).find((point) => point) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
     // Some scenes go along with the wagon, so where one is now doesn't say which stop is its own.
     const stop = about === "scene" ? this.stops.find(({ id }) => id === `scene ${hall}`) : stopFor(this.stops, at!.z);
+    // What comes after a job tells how it ends.
+    const { stopAt } = this;
+    if (stop && stopAt !== null && stop.z < stopAt) return { is: "ahead" };
     return at && stop && !this.fast && stop.z - this.z > -TOLD_FROM && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
   }
   /** What a thrown toy can hit. */

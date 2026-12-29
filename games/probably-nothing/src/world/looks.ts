@@ -260,7 +260,7 @@ interface Shelving {
   /** 0 to 1: how many there are that nothing needs. */
   spare: number;
   /** 0 to 1: how much is on them besides. */
-  full: number;
+  full: number | readonly number[];
   /** What there is on them. No two rides have the same toys. */
   junk: readonly PartId[];
   /** One to a hall, spread over the first eight. Null where shops stand before the shelves. */
@@ -291,6 +291,7 @@ const PRICE_TAG = 0.5;
 
 const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall) => {
   const { random, site, damage } = hall;
+  const fullHere = typeof full === "number" ? full : full[Math.min(site.index, full.length - 1)]!;
   const extra: Bay[] = [];
   for (let i = hall.freeBays.length; i > 0; i--) {
     if (!random.chance(spare)) continue;
@@ -309,7 +310,8 @@ const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall
   for (const [i, bay] of shelves.entries()) {
     const { side } = bay;
     const into = bayZ(bay.bay);
-    const needed = site.shelved.includes(bay);
+    const holding = site.shelved.find((one) => one === bay);
+    const needed = holding !== undefined;
     const slipped = !needed && random.chance(damage * 0.5) ? 2 : -1;
     const turn = (side * Math.PI) / 2;
     const color = random.pick(colors);
@@ -324,9 +326,9 @@ const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall
       const lean = isSlipped ? 0.3 : random.range(-0.012, 0.012);
       hall.put(sags ? "saggingShelf" : "shelf", side * SHELF_X, top - (isSlipped ? 0.2 : SHELF_THICK / 2), into, { turn, lean, color: hall.shade(WOOD, 0.08) });
       lies.set(level, { sags, lean });
-      if (isSlipped || (needed && (level === 1 || level === 2))) continue;
+      if (isSlipped || (holding && (level === 1 || level === 2) && level !== holding.free)) continue;
       for (const along of [-0.42, -0.14, 0.14, 0.42]) {
-        if (!toys.chance(full)) continue;
+        if (!toys.chance(fullHere)) continue;
         const part = toys.pick(junk);
         const isRound = part === "marble" || part === "woolBall";
         const x = side * (SHELF_X + toys.range(-0.08, 0.06));
@@ -1007,7 +1009,7 @@ export const STYLES: Record<StyleId, Style> = {
       if (hall.site.index === 1) makeBelieveBank(hall);
       happens(doorway, spill, collapse("clothCorner"))(hall);
     },
-    shelves: { colors: ["#8fb0dc", CREAM], spare: 0.6, full: 0.12, junk: ["parcel", "coin", "fluff", "umbrellaStand"], prices: ["soldOut", "trustUs"] },
+    shelves: { colors: ["#8fb0dc", CREAM], spare: 0.6, full: [0.5, 0.2, 1, 0.85, 0.35, 0.1, 0.05], junk: ["parcel", "coin", "coin", "box", "umbrellaStand", "snowGlobe", "teapot"], prices: ["soldOut", "trustUs"] },
     doorAt: doorInPanel,
     walls: cardboard("#dfe3ea", ["fragile", "sideways", "heavy", "boxes"]),
     roof: lids("#dfe3ea"),
@@ -1130,7 +1132,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack(CREAM, WOOD),
     planted: { 0: twoMugs, 7: show("changedMyMind") },
     events: happens(doorway, doorsAcross, rulerBridge, flags, bookRamp),
-    shelves: { colors: [PINK, YELLOW, "#9fd0c0"], spare: 0.2, full: 0.85, junk: ["teapot", "snowGlobe", "rocket", "toyBoat", "xylophone", "smallBook", "marble"], prices: ["paid", "yours"] },
+    shelves: { colors: [PINK, YELLOW, "#9fd0c0"], spare: 0.2, full: 0.85, junk: ["teapot", "bowlOfMilk", "button", "toyBoat", "yoyo", "smallBook", "marble"], prices: ["paid", "yours"] },
     holes: blocksOut(true),
     walls: blockWalls({ color: anyOf(["#f7dcae", "#f5b8b0", "#a9d6c4", "#a9cbe8", CREAM, "#f7cf7a"]), letters: 0.3, cornice: "#f5b8b0" }),
     roof: blanket(["quilt", "awning"], PENCILS),
