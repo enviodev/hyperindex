@@ -280,7 +280,7 @@ impl RunPlanner {
             at_their_turn.clear();
         }
         self.rows_found.clear();
-        self.reads.clear();
+        self.on_their_way.clear();
         self.refused.clear();
         self.filters.clear();
         self.woken_filters.clear();
@@ -757,8 +757,7 @@ impl RunPlanner {
         named.iter().copied().for_each(&mut use_cell);
         self.free_cells.iter().copied().for_each(&mut use_cell);
         self.batch.iter().for_each(|change| use_cell(change.cell));
-        let reads = self.reads.values().flatten();
-        reads.for_each(|&(cell, _)| use_cell(cell));
+        self.on_their_way.keys().copied().for_each(&mut use_cell);
         for run in self.under_way.values().chain(current) {
             let RunRecord {
                 reads,

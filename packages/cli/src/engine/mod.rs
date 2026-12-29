@@ -264,6 +264,12 @@ impl Engine {
         is_running
     }
 
+    /// Runs the task off the JavaScript thread, which goes on running handlers.
+    fn spawn_beside_handlers(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) {
+        let task = failing_on_panic(Arc::downgrade(self), Box::pin(task));
+        self.clock.spawn(task);
+    }
+
     /// Runs a task and hands back its outcome, or `if_stopped` when the run
     /// has stopped and the task never runs: what waits for it still settles.
     fn launch_answered(

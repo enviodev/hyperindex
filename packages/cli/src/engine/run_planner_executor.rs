@@ -10,11 +10,10 @@ use anyhow::{Context, Result, bail};
 use super::entities::filter::Filter;
 use super::entities::value::Key;
 use super::entities::{Found, Table};
-use super::entity_reads::describe;
 use super::entity_rows::StagedChanges;
 use super::host::{
-    EffectBackoff, EffectRateLimit, EffectToCall, FilterKind, HandedOver, HostRequest, Refusal,
-    RowTable, WrittenRows,
+    EffectBackoff, EffectRateLimit, EffectToCall, FilterKind, HandedOver, HostRequest, RowTable,
+    WrittenRows,
 };
 use super::run_effects::{Backoff, EffectSettings, RateLimit};
 use super::run_filters::{FiltersWanted, NamedFilter};
@@ -22,10 +21,9 @@ use super::run_planner::{
     Named, Plan, PlannerInput, RowsWanted, RunPlanner, RunsHandedOver, StoredRows, WrittenRow,
 };
 use super::tasks::{Failure, Outcome};
-use super::{Engine, TaskError, failing_on_panic};
+use super::{Engine, TaskError};
 use crate::entity_filter::Condition;
 use crate::js_number::{chain_id_from_js, count_to_js};
-use crate::storage::postgres::error::message_of;
 
 /// JavaScript numbers its events from here.
 const FIRST_POSITION: u64 = 1;
@@ -137,21 +135,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Tells the planner of its reads that are over.
-    pub(super) fn reads_landed(self: &Arc<Self>, reads: Vec<u32>, refusal: Option<Refusal>) {
-        if reads.is_empty() {
-            return;
-        }
-        self.plan_on(
-            match refusal {
-                None => PlannerInput::RowsLanded(reads),
-                Some(refusal) => PlannerInput::RowsRefused(reads, refusal),
-            },
-            None,
-        );
-    }
-
-    fn plan_on(self: &Arc<Self>, input: PlannerInput, names: Option<NamesHandedOver>) {
+    pub(super) fn plan_on(self: &Arc<Self>, input: PlannerInput, names: Option<NamesHandedOver>) {
         let starts = {
             let mut state = self.state();
             let planning = &mut state.planning;
@@ -160,11 +144,7 @@ impl Engine {
         };
         if starts {
             let engine = self.clone();
-            // Off the JavaScript thread, which goes on running handlers.
-            self.clock.spawn(failing_on_panic(
-                Arc::downgrade(self),
-                Box::pin(async move { engine.work_through_inputs() }),
-            ));
+            self.spawn_beside_handlers(async move { engine.work_through_inputs() });
         }
     }
 
@@ -251,7 +231,7 @@ impl Engine {
         }
         let engine = self.clone();
         let millis = at_ms.saturating_sub(self.now_in_ms());
-        self.clock.spawn(Box::pin(async move {
+        self.spawn_beside_handlers(async move {
             engine.clock.sleep("calls of effects", millis).await;
             let is_next = {
                 let planning = &mut engine.state().planning;
@@ -263,7 +243,7 @@ impl Engine {
             if is_next {
                 engine.plan_on(PlannerInput::TimeCame, None);
             }
-        }));
+        });
     }
 
     fn carry_out(self: &Arc<Self>, plan: Plan) {
@@ -296,12 +276,11 @@ impl Engine {
                     table,
                     conditions,
                     rows,
-                    first,
-                    last,
-                    read,
                 } = wanted;
                 state.row_templates.entry(table).or_insert(conditions);
-                state.row_loader.want(table, rows, first, last, read);
+                for (row, position) in rows {
+                    state.row_loader.want(table, row, position);
+                }
             }
             let events = state.row_loader.events_ahead();
             let before = std::mem::replace(&mut state.events_ahead, events);
@@ -321,7 +300,7 @@ impl Engine {
 
     fn read_by_filters(self: &Arc<Self>, wanted: FiltersWanted) {
         let engine = self.clone();
-        self.clock.spawn(Box::pin(async move {
+        self.spawn_beside_handlers(async move {
             let FiltersWanted {
                 read,
                 table,
@@ -343,15 +322,13 @@ impl Engine {
                 }
                 Err(TaskError::Stopped) => return,
                 Err(TaskError::Failed(error)) => {
-                    let refusal = Refusal {
-                        message: error.to_string(),
-                        reason: message_of(&error),
-                    };
+                    let conditions = conditions.first().map_or(&[][..], Vec::as_slice);
+                    let refusal = engine.refusal(table, conditions, &error);
                     PlannerInput::FiltersRefused(read, refusal)
                 }
             };
             engine.plan_on(input, None);
-        }));
+        });
     }
 
     fn runs_handed_over(&self, handed: HandedOver) -> Result<(RunsHandedOver, NamesHandedOver)> {
@@ -508,13 +485,8 @@ impl Engine {
                     for (condition, values) in conditions.iter_mut().zip(values) {
                         condition.values = values;
                     }
-                    let filter = Filter::compile(shape, &conditions).map_err(|error| {
-                        let message = self.refused(of_table, &describe(&conditions));
-                        Refusal {
-                            reason: format!("{message}: {}", message_of(&error)),
-                            message,
-                        }
-                    });
+                    let filter = Filter::compile(shape, &conditions)
+                        .map_err(|error| self.refusal(of_table, &conditions, &error));
                     let filter = filter.map(|filter| NamedFilter {
                         conditions,
                         filter: Arc::new(filter),

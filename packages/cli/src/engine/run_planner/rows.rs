@@ -236,10 +236,7 @@ impl RunPlanner {
                     continue;
                 }
                 is_there = false;
-                let is_asked = |&(other, _): &(CellId, u64)| other == cell;
-                if !missing.iter().any(is_asked) && !self.reads.values().flatten().any(is_asked) {
-                    missing.push((cell, run.position));
-                }
+                missing.push((cell, run.position));
             }
             if !is_there {
                 run.asked.push(asked);
@@ -311,10 +308,7 @@ impl RunPlanner {
                     continue;
                 }
                 is_there = false;
-                let is_asked = |&(other, _): &(CellId, u64)| other == cell;
-                if !missing.iter().any(is_asked) && !self.reads.values().flatten().any(is_asked) {
-                    missing.push((cell, position));
-                }
+                missing.push((cell, position));
             }
             if is_there {
                 answered.insert(cell);
@@ -347,36 +341,33 @@ impl RunPlanner {
         Some(row.row())
     }
 
+    /// What storage is to be asked for, or sooner than it would be.
     pub(super) fn want(&mut self, missing: Vec<(CellId, u64)>) -> Vec<RowsWanted> {
-        let mut by_table: BTreeMap<u32, Vec<(CellId, u64)>> = BTreeMap::new();
+        let mut by_table: BTreeMap<u32, Vec<(NamedRow, u64)>> = BTreeMap::new();
         for (cell, position) in missing {
+            let nearest = self.on_their_way.entry(cell).or_insert(u64::MAX);
+            if *nearest <= position {
+                continue;
+            }
+            *nearest = position;
             let CellId(number) = cell;
-            let table = self.cells[number as usize].table;
-            by_table.entry(table).or_default().push((cell, position));
+            let NamedCell { table, key, id, .. } = &self.cells[number as usize];
+            let row = NamedRow {
+                cell,
+                key: key.clone(),
+                id: id.clone(),
+            };
+            by_table.entry(*table).or_default().push((row, position));
         }
         by_table
             .into_iter()
-            .map(|(number, cells)| {
-                let read = self.next_read;
-                self.next_read = read.wrapping_add(1);
+            .map(|(number, rows)| {
                 let (table, conditions) = &self.tables[number as usize];
-                let positions = || cells.iter().map(|&(_, position)| position);
-                let wanted = RowsWanted {
+                RowsWanted {
                     table: *table,
                     conditions: conditions.clone(),
-                    rows: cells
-                        .iter()
-                        .map(|&(CellId(number), _)| {
-                            let NamedCell { key, id, .. } = &self.cells[number as usize];
-                            (key.clone(), id.clone())
-                        })
-                        .collect(),
-                    first: positions().min().unwrap_or_default(),
-                    last: positions().max().unwrap_or_default(),
-                    read,
-                };
-                self.reads.insert(read, cells);
-                wanted
+                    rows,
+                }
             })
             .collect()
     }

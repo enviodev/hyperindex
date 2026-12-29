@@ -109,6 +109,14 @@ pub(crate) struct StartedRuns<R> {
     pub(crate) wanted: Vec<(CellId, u64)>,
 }
 
+/// How an event that starts to wait for a cell stands to the others that do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Want {
+    /// Storage is to be asked for it, or sooner than it would be.
+    IsNearest,
+    ComesAfterOthers,
+}
+
 /// What the event at the front leaves.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Front {
@@ -873,10 +881,9 @@ impl EventRuns {
                 let missing = u32::try_from(lost.len()).expect("a run reads fewer than 2^32 rows");
                 self.set_state(position, EventState::WaitingForRows { missing });
                 for id in lost {
-                    if self.cell(id).wanted_by.is_empty() {
+                    if self.wants(id, position) == Some(Want::IsNearest) {
                         wanted.push((id, position));
                     }
-                    self.cell(id).wanted_by.push(position);
                 }
                 continue;
             }
@@ -1016,10 +1023,11 @@ impl EventRuns {
                     lacks_output = true;
                     continue;
                 }
-                if self.cell(cell).wanted_by.is_empty() {
-                    wanted.push(cell);
+                match self.wants(cell, position) {
+                    Some(Want::IsNearest) => wanted.push(cell),
+                    Some(Want::ComesAfterOthers) => {}
+                    None => continue,
                 }
-                self.cell(cell).wanted_by.push(position);
                 missing += 1;
             }
         }
@@ -1069,6 +1077,22 @@ impl EventRuns {
         }
     }
 
+    /// The event waits for the cell from now on. None where it does already: a run may ask for the
+    /// same twice.
+    fn wants(&mut self, id: CellId, position: u64) -> Option<Want> {
+        let wanted_by = &mut self.cell(id).wanted_by;
+        if wanted_by.last() == Some(&position) {
+            return None;
+        }
+        let is_nearest = wanted_by.iter().all(|&other| other > position);
+        wanted_by.push(position);
+        Some(if is_nearest {
+            Want::IsNearest
+        } else {
+            Want::ComesAfterOthers
+        })
+    }
+
     /// Compares a run that asked for what isn't there with the one before it.
     fn note_asks(&mut self, position: u64, before: &RunRecord, now: &RunRecord) {
         if now.end != RunEnd::AskedForMissingRows {
@@ -1100,8 +1124,10 @@ impl EventRuns {
     fn waits_for_outputs(&mut self, position: u64) {
         let mut missing = 0;
         for cell in self.event(position).last_run.misses.clone() {
-            if self.is_output(cell) && self.version_before(cell, position).is_none() {
-                self.cell(cell).wanted_by.push(position);
+            if self.is_output(cell)
+                && self.version_before(cell, position).is_none()
+                && self.wants(cell, position).is_some()
+            {
                 missing += 1;
             }
         }
@@ -2318,6 +2344,31 @@ mod tests {
             let pace = Pace { ahead, a_turn, late, forgets, a_batch, behind, finds, events_per_probe };
             prop_assert_eq!(handle(&handlers, &pace).rows, handle_in_order(&handlers));
         }
+    }
+
+    #[test]
+    fn a_row_is_asked_for_again_as_soon_as_a_nearer_event_wants_it() {
+        let mut runs = EventRuns::default();
+        let (row, other) = (runs.add_cell(), runs.add_cell());
+        runs.add_events(3);
+        (0..3).for_each(|position| runs.started(position));
+        let mut asks = |position, misses| {
+            let end = RunEnd::AskedForMissingRows;
+            let record = RunRecord {
+                misses,
+                end,
+                ..RunRecord::default()
+            };
+            runs.finish_run(position, record)
+        };
+        assert_eq!(
+            [
+                asks(1, vec![row, row]),
+                asks(2, vec![row, other]),
+                asks(0, vec![other]),
+            ],
+            [vec![row], vec![other], vec![other]]
+        );
     }
 
     #[test]

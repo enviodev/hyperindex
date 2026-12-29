@@ -24,6 +24,7 @@ use super::event_runs::{
     StartedRuns, Version, version_of_members,
 };
 use super::host::{self, FiltersToRuns, HostRequest, Refusal, RefusedLookup, RunsAhead, Settled};
+use super::row_loader::NamedRow;
 use super::run_effects::{
     AttemptEnd, CallId, EffectSettings, EffectsToDo, FailedForCaller, RetriedCall, RunEffects,
     WaitingForLimit,
@@ -89,9 +90,9 @@ pub(crate) struct RunsHandedOver {
 /// What the planner hears of.
 pub(crate) enum PlannerInput {
     HandedOver(Box<RunsHandedOver>),
-    /// All rows of these reads are in memory.
-    RowsLanded(Vec<u32>),
-    RowsRefused(Vec<u32>, Refusal),
+    /// These rows storage was asked for are in memory.
+    RowsLanded(Vec<CellId>),
+    RowRefused(CellId, Refusal),
     /// What storage has for a read of `Plan::filters_wanted`.
     FiltersLanded(u32, Vec<(Key, Row)>),
     FiltersRefused(u32, Refusal),
@@ -103,11 +104,8 @@ pub(crate) enum PlannerInput {
 pub(crate) struct RowsWanted {
     pub(crate) table: Table,
     pub(crate) conditions: Vec<Condition>,
-    pub(crate) rows: Vec<(Key, String)>,
-    /// The nearest event that wants one, and the last.
-    pub(crate) first: u64,
-    pub(crate) last: u64,
-    pub(crate) read: u32,
+    /// Each with the event that wants it. It may be on its way for one further away.
+    pub(crate) rows: Vec<(NamedRow, u64)>,
 }
 
 /// What follows from what the planner heard.
@@ -213,8 +211,8 @@ pub(crate) struct RunPlanner {
     batch: Vec<StoredChange>,
     /// Rows found that a run is to start with.
     rows_found: HashMap<CellId, FoundRow>,
-    reads: BTreeMap<u32, Vec<(CellId, u64)>>,
-    next_read: u32,
+    /// The rows storage is asked for, each with the nearest event that wants it.
+    on_their_way: HashMap<CellId, u64>,
     refused: BTreeMap<CellId, Refusal>,
     filters: RunFilters,
     /// Not compared yet with what events left. Storage is yet to tell what they match, and
@@ -309,8 +307,7 @@ impl RunPlanner {
             is_batch_over: true,
             batch: Vec::new(),
             rows_found: HashMap::new(),
-            reads: BTreeMap::new(),
-            next_read: 0,
+            on_their_way: HashMap::new(),
             refused: BTreeMap::new(),
             filters: RunFilters::new(shapes),
             woken_filters: BTreeSet::new(),
@@ -343,14 +340,17 @@ impl RunPlanner {
             match input {
                 PlannerInput::HandedOver(handed) => self.take(*handed, &mut wanted, now_ms)?,
                 PlannerInput::TimeCame => {}
-                PlannerInput::RowsLanded(reads) => {
-                    let rows = reads.iter().filter_map(|read| self.reads.remove(read));
-                    wanted.extend(rows.flatten());
+                PlannerInput::RowsLanded(cells) => {
+                    let on_their_way = &mut self.on_their_way;
+                    let rows = cells.into_iter().filter_map(|cell| {
+                        let position = on_their_way.remove(&cell)?;
+                        Some((cell, position))
+                    });
+                    wanted.extend(rows);
                 }
-                PlannerInput::RowsRefused(reads, refusal) => {
-                    let rows = reads.iter().filter_map(|read| self.reads.remove(read));
-                    for (cell, _) in rows.flatten() {
-                        self.refused.insert(cell, refusal.clone());
+                PlannerInput::RowRefused(cell, refusal) => {
+                    if self.on_their_way.remove(&cell).is_some() {
+                        self.refused.insert(cell, refusal);
                     }
                 }
                 PlannerInput::FiltersLanded(read, rows) => {
@@ -359,8 +359,8 @@ impl RunPlanner {
                     }
                 }
                 PlannerInput::FiltersRefused(read, refusal) => {
-                    for cell in self.filters.refused(read) {
-                        self.refused.insert(cell, refusal.clone());
+                    if let Some(cell) = self.filters.refused(read) {
+                        self.refused.insert(cell, refusal);
                     }
                 }
             }

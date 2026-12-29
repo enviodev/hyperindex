@@ -925,7 +925,7 @@ describe("Handler runs", () => {
 
     const { refusals } = globalThis as unknown as { refusals: string[] };
     const message =
-      'Check the value the handler reads by, then restart the indexer. Failed loading "Price" from storage by "value" Eq NaN: \`NaN\` is not a number';
+      'Failed loading Price where value = NaN: \`NaN\` is not a number. Check the value the handler reads by, then restart the indexer.';
     t.expect({ refusals, reason }).toEqual({ refusals: ["Error: " + message], reason: message });
   });
 

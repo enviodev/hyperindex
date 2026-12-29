@@ -92,6 +92,8 @@ pub(crate) struct RunFilters {
     under_way: BTreeSet<CellId>,
     reads: BTreeMap<u32, FilterRead>,
     next_read: u32,
+    /// Of reads storage refused, each to be asked for alone.
+    halves: Vec<Vec<CellId>>,
 }
 
 fn value_of(row: &Held<StagedChanges>, field: usize) -> Result<Value> {
@@ -237,6 +239,7 @@ impl RunFilters {
         self.wanted.clear();
         self.under_way.clear();
         self.reads.clear();
+        self.halves.clear();
     }
 
     /// Those of the filters the row matches.
@@ -363,8 +366,17 @@ impl RunFilters {
                 by_kind.entry(kind).or_default().push(cell);
             }
         }
+        let halves: Vec<_> = std::mem::take(&mut self.halves)
+            .into_iter()
+            .filter_map(|mut half| {
+                half.retain(|cell| self.known.contains_key(cell));
+                let KnownFilter { table, named, .. } = self.known.get(half.first()?)?;
+                Some(((*table, named.operation.clone()), half))
+            })
+            .collect();
         by_kind
             .into_iter()
+            .chain(halves)
             .map(|((table, operation), filters)| {
                 let read = self.next_read;
                 self.next_read = read.wrapping_add(1);
@@ -407,13 +419,17 @@ impl RunFilters {
         })
     }
 
-    pub(crate) fn refused(&mut self, read: u32) -> Vec<CellId> {
-        let read = self.reads.remove(&read);
-        let filters = read.map_or_else(Vec::new, |read| read.filters);
-        for cell in &filters {
-            self.under_way.remove(cell);
+    /// Storage refused the read, maybe for one filter of many: each half is asked for again.
+    /// Returns the filter where it is one alone.
+    pub(crate) fn refused(&mut self, read: u32) -> Option<CellId> {
+        let mut filters = self.reads.remove(&read)?.filters;
+        if let &[cell] = filters.as_slice() {
+            self.under_way.remove(&cell);
+            return Some(cell);
         }
-        filters
+        let further = filters.split_off(filters.len() / 2);
+        self.halves.extend([filters, further]);
+        None
     }
 
     /// Those storage is asked for.

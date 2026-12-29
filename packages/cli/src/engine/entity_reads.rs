@@ -19,6 +19,7 @@ use super::entity_rows::{
 };
 use super::host::{HostRequest, ReadTime, Refusal, RolledBackRows};
 use super::row_loader::{Landed, RowsQuery};
+use super::run_planner::PlannerInput;
 use super::tasks::{Failure, Outcome};
 use super::write::{
     LOST_CONNECTION_MESSAGE, RETRY_DEADLINE_MS, UNREACHABLE_MESSAGE, retry_delay_ms,
@@ -38,37 +39,39 @@ use crate::storage::types::Bounds;
 /// The values of a filter an error names.
 const MAX_VALUES_NAMED: usize = 3;
 
-/// What a load filtered on, for an error to name.
-pub(super) fn describe(conditions: &[Condition]) -> String {
-    conditions
-        .iter()
-        .filter(|condition| !condition.is_chain_id)
-        .map(|condition| {
-            let mut values: Vec<String> = condition
-                .values
-                .iter()
-                .take(MAX_VALUES_NAMED)
-                .map(|elements| {
-                    elements
-                        .iter()
-                        .map(|element| element.as_deref().unwrap_or("null"))
-                        .collect::<Vec<_>>()
-                        .join(",")
-                })
-                .collect();
-            let unnamed = condition.values.len() - values.len();
-            if unnamed > 0 {
-                values.push(format!("{unnamed} more"));
-            }
-            format!(
-                "\"{}\" {:?} {}",
-                condition.column,
-                condition.operator,
-                values.join(", ")
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
+/// What a load filtered on, for an error to name as schema.graphql does.
+fn describe(entity: &Entity, conditions: &[Condition]) -> String {
+    let conditions = conditions.iter().filter(|condition| !condition.is_chain_id);
+    let described = conditions.map(|condition| {
+        let mut fields = entity.fields.iter();
+        let field = fields.find(|field| field.pg_column == condition.column);
+        let name = field.map_or(&condition.column, |field| &field.name);
+        let mut values: Vec<String> = condition
+            .values
+            .iter()
+            .take(MAX_VALUES_NAMED)
+            .map(|elements| {
+                let elements = elements.iter();
+                let elements = elements.map(|element| element.as_deref().unwrap_or("null"));
+                elements.collect::<Vec<_>>().join(",")
+            })
+            .collect();
+        let unnamed = condition.values.len() - values.len();
+        if unnamed > 0 {
+            values.push(format!("{unnamed} more"));
+        }
+        let operator = match condition.operator {
+            Operator::Eq => "=",
+            Operator::Gt => ">",
+            Operator::Lt => "<",
+            Operator::Gte => ">=",
+            Operator::Lte => "<=",
+            Operator::In if condition.values.len() == 1 => "=",
+            Operator::In => "in",
+        };
+        format!("{name} {operator} {}", values.join(", "))
+    });
+    described.collect::<Vec<_>>().join(" and ")
 }
 
 /// Every entity of the schema with how its fields compare, by index.
@@ -97,46 +100,6 @@ fn name_ids(mut template: Vec<Condition>, ids: Vec<Vec<Option<String>>>) -> Vec<
         condition.values = ids;
     }
     template
-}
-
-/// A query of the row loader's, from when it is taken. However it ends, dropped half
-/// way included, what waited for it goes on, and what waited for a turn gets one.
-struct QueryUnderWay {
-    engine: Arc<Engine>,
-    query: RowsQuery,
-    has_landed: bool,
-}
-
-impl QueryUnderWay {
-    fn new(engine: &Arc<Engine>, query: RowsQuery) -> Self {
-        Self {
-            engine: engine.clone(),
-            query,
-            has_landed: false,
-        }
-    }
-
-    fn land(&mut self) -> Landed {
-        self.has_landed = true;
-        self.engine.state().row_loader.landed(self.query.number)
-    }
-
-    /// The query told nothing: others are to read what runs ahead want of it.
-    fn put_back(&mut self) {
-        self.has_landed = true;
-        self.engine.state().row_loader.put_back(self.query.number);
-    }
-}
-
-impl Drop for QueryUnderWay {
-    fn drop(&mut self) {
-        if !self.has_landed {
-            self.put_back();
-        }
-        if !self.engine.state().stopped {
-            self.engine.start_wanted();
-        }
-    }
 }
 
 impl Engine {
@@ -259,13 +222,14 @@ impl Engine {
 
     /// Reads the query's rows into memory, and tells the planner. A lost connection is waited
     /// out.
-    async fn read_rows_of(self: Arc<Self>, mut under_way: QueryUnderWay, template: Vec<Condition>) {
-        let RowsQuery { table, .. } = under_way.query;
-        let ids: Vec<Vec<Option<String>>> = std::mem::take(&mut under_way.query.rows)
-            .into_iter()
-            .map(|(_, id)| vec![Some(id)])
-            .collect();
-        let count = ids.len();
+    async fn read_rows_of(self: Arc<Self>, query: RowsQuery, template: Vec<Condition>) {
+        let RowsQuery {
+            number,
+            table,
+            rows,
+        } = query;
+        let count = rows.len();
+        let ids = rows.into_iter().map(|row| vec![Some(row.id)]).collect();
         let started_ms = self.clock.now_ms();
         let committed = self.state().entities.last_committed();
         let conditions = name_ids(template, ids);
@@ -281,18 +245,17 @@ impl Engine {
                 },
             )
             .await;
-        let stored = match answer {
-            Ok(stored) => Ok(stored),
-            Err(TaskError::Failed(error)) => Err(error),
+        match answer {
             Err(TaskError::Stopped) => return,
-        };
-        let Landed { rows, reads } = under_way.land();
-        let refusal = match stored {
-            Err(error) => Some(Refusal {
-                message: self.refused(table, "id"),
-                reason: message_of(&error),
-            }),
+            Err(TaskError::Failed(error)) => {
+                let refused = self.state().row_loader.refused(number);
+                if let Some(cell) = refused {
+                    let refusal = self.refusal(table, &conditions, &error);
+                    self.plan_on(PlannerInput::RowRefused(cell, refusal), None);
+                }
+            }
             Ok(stored) => {
+                let landed = self.state().row_loader.landed(number);
                 let of_chain = table.chain_id.map(|chain_id| format!(".{chain_id}"));
                 self.host.tell(HostRequest::StorageRead {
                     entity: table.entity,
@@ -303,7 +266,8 @@ impl Engine {
                     rows: count_to_js(stored.len()),
                 });
                 let mut by_key: HashMap<Key, Row> = stored.into_iter().collect();
-                let mut rows = rows.into_iter().map(|(key, until)| {
+                let cells = landed.iter().map(|row| row.cell).collect();
+                let mut rows = landed.into_iter().map(|Landed { key, until, .. }| {
                     let row = by_key.remove(&key);
                     (key, row, until)
                 });
@@ -316,10 +280,10 @@ impl Engine {
                     state.entities.remember(table, committed, some);
                     MutexGuard::unlock_fair(state);
                 }
-                None
+                self.plan_on(PlannerInput::RowsLanded(cells), None);
             }
-        };
-        self.reads_landed(reads, refusal);
+        }
+        self.start_wanted();
     }
 
     async fn read_where(
@@ -369,7 +333,6 @@ impl Engine {
                         engine
                             .read_where(entity, shape, &filter, table, query.clone(), uncommitted)
                             .await
-                            .with_context(|| engine.refused(table, &describe(query)))
                     });
                     let rows = futures_util::future::try_join_all(read).await?;
                     rows.into_iter()
@@ -431,18 +394,28 @@ impl Engine {
         format!("{name}.{operator}")
     }
 
-    /// What a read that failed was, for its error, which says why after it.
-    pub(super) fn refused(&self, table: Table, described: &str) -> String {
-        let entity = self
-            .entity_of(table.entity)
-            .map_or("an entity", |(entity, _)| &entity.name);
+    /// What the user is told of a read that storage, or the entity's schema, refuses.
+    pub(super) fn refusal(
+        &self,
+        table: Table,
+        conditions: &[Condition],
+        error: &anyhow::Error,
+    ) -> Refusal {
+        let (name, described) = match self.entity_of(table.entity) {
+            Ok((entity, _)) => (entity.name.as_str(), describe(entity, conditions)),
+            Err(_) => ("an entity", String::new()),
+        };
         let of_chain = table
             .chain_id
             .map_or_else(String::new, |chain_id| format!(" on chain {chain_id}"));
-        format!(
-            "Check the value the handler reads by, then restart the indexer. Failed loading \
-             \"{entity}\" from storage by {described}{of_chain}"
-        )
+        let message = format!("Failed loading {name} where {described}{of_chain}");
+        Refusal {
+            reason: format!(
+                "{message}: {}. Check the value the handler reads by, then restart the indexer.",
+                message_of(error)
+            ),
+            message,
+        }
     }
 
     pub(super) fn read_since(&self, started_ms: f64) -> ReadTime {
@@ -462,9 +435,7 @@ impl Engine {
                 let template = state.row_templates.get(&query.table).cloned();
                 (query, template.unwrap_or_default())
             };
-            let query = QueryUnderWay::new(self, query);
-            self.clock
-                .spawn(Box::pin(self.clone().read_rows_of(query, template)));
+            self.spawn_beside_handlers(self.clone().read_rows_of(query, template));
         }
     }
 
