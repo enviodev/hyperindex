@@ -4,7 +4,7 @@ import { boardRide, goToHall, onto } from "./look-around.ts";
 import { inkOf } from "./measure.ts";
 
 /** What stood in the brightest beams, and how many halls from the start that is seen. */
-const IN_A_BEAM = { kitties: { "Next year's plan": 5.1 }, genesis: { "Page one": 2.4 }, letters: { "To somebody": 1.8 }, merge: { "Did it work?": 2.1 } };
+const IN_A_BEAM = { kitties: { "Next year's plan": 5.1 }, genesis: { "Page one": 2.4 }, letters: { "To somebody": 1.45 }, merge: { "Did it work?": 2.1 } };
 /** The small ones, two halls off, had 1.4 when the beam went over their ink, and 2.1 without that. */
 const LEAST = 2;
 /** Seconds until the curtain is up. */

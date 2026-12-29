@@ -138,6 +138,8 @@ const YEARS_RUN = { far: 1.6, near: 0.8 };
 const LEFT_UP_FOR = 5;
 /** Metres before a stop from which its scene is told of, so that the wagon need not dawdle there until all is said, and past it. */
 const [TOLD_FROM, TOLD_UNTIL] = [13, 2.5];
+/** Metres that a thing beside the line is out of an upright picture sooner than out of a wide one. */
+const OUT_OF_UPRIGHT_SOONER = 2.5;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
@@ -619,9 +621,13 @@ export class Ride implements Place {
   private get isBusy(): boolean {
     return this.services.talk.busy || this.isStanding || this.isHolding;
   }
-  /** Says something about what has just been touched or read, if nobody speaks. */
+  /** The story goes first: a scene is told as soon as it has been quiet for long enough. */
+  private get isSceneNext(): boolean {
+    return this.stops.some((stop) => stop.kind === "scene" && stop.z < this.z && this.z - stop.z < TOLD_FROM && this.told.owesScene(stop.hall));
+  }
+  /** Says something about what has just been touched or read, if nobody speaks and no scene is about to be told. */
   private answer(lines: RideLines["lines"], onlyEver = false): void {
-    this.told.answer(lines, { isBusy: !this.services.talk.isFreeForThings || this.isStanding || this.isHolding || this.temptations.some(({ isNear }) => isNear), onlyEver });
+    this.told.answer(lines, { isBusy: !this.services.talk.isFreeForThings || this.isSceneNext || this.isStanding || this.isHolding || this.temptations.some(({ isNear }) => isNear), onlyEver });
   }
 
   private lit(hall: Hall): void {
@@ -1129,9 +1135,10 @@ export class Ride implements Place {
   private get tellsOf(): Orders["tellsOf"] {
     const { speaksOf, z, services: { talk } } = this;
     const { secondsLeft, secondsUntilRested } = talk;
-    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z, secondsLeft };
+    const sooner = this.isNarrow ? OUT_OF_UPRIGHT_SOONER : 0;
+    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z - sooner, secondsLeft };
     const owed = this.stops.find((stop) => stop.kind === "scene" && stop.z < z && z - stop.z < CRUISE * secondsUntilRested && this.told.owesScene(stop.hall));
-    return owed ? { ahead: z - owed.z, secondsLeft: secondsUntilRested } : null;
+    return owed ? { ahead: z - owed.z - sooner, secondsLeft: secondsUntilRested } : null;
   }
   private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
     if (!this.fast) return null;
