@@ -10,6 +10,7 @@ use serde::de::IgnoredAny;
 
 use crate::chain_buffer::selection::svm::BuiltSelection;
 use crate::chain_buffer::tables::svm::{InstructionView, SvmTransactionCounts};
+use crate::ecosystems::svm::base58;
 
 const VOTE_PROGRAM: &str = "Vote111111111111111111111111111111111111111";
 
@@ -253,16 +254,18 @@ impl BlockRows {
             let data = bs58::decode(&instruction.data)
                 .into_vec()
                 .context("instruction data")?;
+            let program_id = address(program)?;
+            let accounts = instruction
+                .accounts
+                .iter()
+                .map(|position| Ok(address(key(*position)?)?.0))
+                .collect::<Result<Vec<_>>>()?;
             let view = InstructionView {
                 slot: self.slot,
                 transaction_index: index,
                 path: 0,
-                program_id: program,
-                accounts: instruction
-                    .accounts
-                    .iter()
-                    .map(|position| key(*position).cloned())
-                    .collect::<Result<_>>()?,
+                program_id: &program_id.0,
+                accounts: &accounts,
                 data: &data,
                 is_inner: path.len() > 1,
                 logs: None,
@@ -276,13 +279,8 @@ impl BlockRows {
                     slot: Some(self.slot),
                     transaction_index: Some(index),
                     instruction_address: Some(path.clone()),
-                    executing_account: Some(address(program)?),
-                    account_arguments: Some(
-                        view.accounts
-                            .iter()
-                            .map(|account| address(account))
-                            .collect::<Result<_>>()?,
-                    ),
+                    executing_account: Some(program_id),
+                    account_arguments: Some(accounts.iter().copied().map(Address).collect()),
                     is_inner: Some(view.is_inner),
                     tx_success: Some(true),
                     data: Some(data),
@@ -384,8 +382,9 @@ impl Message {
 }
 
 fn address(text: &str) -> Result<Address> {
-    text.parse()
-        .map_err(|error| anyhow::anyhow!("account key {text:?}: {error}"))
+    base58::decode_32(text)
+        .map(Address)
+        .with_context(|| format!("account key {text:?} is not base58 of 32 bytes"))
 }
 
 /// Every call of a transaction beside its path in the call tree: the outer

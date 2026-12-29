@@ -119,7 +119,7 @@ impl Ecosystem {
 
     pub(crate) fn parse_hash(self, text: &str) -> Result<Vec<u8>> {
         match self {
-            Ecosystem::Svm => Ok(svm::hash_bytes(text)),
+            Ecosystem::Svm => svm::hash_bytes(text),
             Ecosystem::Fuel => fuel::hash_bytes(text),
             Ecosystem::Evm => evm::hash_bytes(text),
         }
@@ -997,13 +997,19 @@ mod tests {
     const SCANNED: [(i64, &str); 4] =
         [(1, "0x123"), (50, "0x456"), (300, "0x789"), (500, "0x5432")];
 
-    // SVM keeps a hash as its text, so a short mock hash reads back as written.
+    /// The base58 hash a short mock one stands for.
+    fn hash(mock: &str) -> String {
+        let mut bytes = [0; 32];
+        bytes[..mock.len()].copy_from_slice(mock.as_bytes());
+        svm::hash_text(&bytes)
+    }
+
     fn page_of(blocks: &[(i64, &str)]) -> Page {
         let blocks: Vec<ObservedBlock> = blocks
             .iter()
-            .map(|(block_number, hash)| ObservedBlock {
+            .map(|(block_number, mock)| ObservedBlock {
                 block_number: *block_number,
-                block_hash: Some(hash.to_string()),
+                block_hash: Some(hash(mock)),
                 block_timestamp: None,
             })
             .collect();
@@ -1061,8 +1067,8 @@ mod tests {
     fn mismatch(block_number: i64, stored_hash: &str, received_hash: &str) -> HashMismatch {
         HashMismatch {
             block_number,
-            stored_hash: Some(stored_hash.to_string()),
-            received_hash: Some(received_hash.to_string()),
+            stored_hash: Some(hash(stored_hash)),
+            received_hash: Some(hash(received_hash)),
         }
     }
 
@@ -1102,11 +1108,7 @@ mod tests {
         .collect();
         assert_eq!(
             (merged, hashed(&buffer, 0, 501), hash_at(&buffer, 300)),
-            (
-                vec![None; 4],
-                vec![1, 50, 300, 500],
-                Some("0x789".to_string())
-            )
+            (vec![None; 4], vec![1, 50, 300, 500], Some(hash("0x789")))
         );
     }
 
@@ -1121,11 +1123,7 @@ mod tests {
         );
         assert_eq!(
             (reported, hash_at(&buffer, 50), hash_at(&buffer, 400)),
-            (
-                None,
-                Some("0x50-different".to_string()),
-                Some("0x400".to_string())
-            )
+            (None, Some(hash("0x50-different")), Some(hash("0x400")))
         );
     }
 
@@ -1143,9 +1141,9 @@ mod tests {
             ),
             (
                 Some(mismatch(10, "0x10-invalid", "0x10")),
-                Some("0x10-invalid".to_string()),
+                Some(hash("0x10-invalid")),
                 Some(mismatch(10, "0x10-invalid", "0x10")),
-                Some("0x10".to_string()),
+                Some(hash("0x10")),
                 None,
             )
         );
@@ -1213,7 +1211,7 @@ mod tests {
             Ecosystem::Svm,
             &[ObservedBlock {
                 block_number: 11,
-                block_hash: Some("0x11".to_string()),
+                block_hash: Some(hash("0x11")),
                 block_timestamp: Some(1_700_000_011),
             }],
         )
@@ -1275,7 +1273,7 @@ mod tests {
                 hash_at(&buffer, 50),
                 hash_at(&buffer, 300)
             ),
-            (vec![300, 500], None, Some("0x789".to_string()))
+            (vec![300, 500], None, Some(hash("0x789")))
         );
     }
 
