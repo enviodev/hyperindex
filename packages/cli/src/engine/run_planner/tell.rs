@@ -125,20 +125,27 @@ impl RunPlanner {
     pub(super) fn every_run_counts(
         &mut self,
         in_order_from: Option<(u64, Vec<CellId>)>,
-    ) -> Option<EveryRunCounts> {
-        let (from, wrong) = in_order_from?;
+    ) -> Result<Option<EveryRunCounts>> {
+        let Some((from, wrong)) = in_order_from else {
+            return Ok(None);
+        };
         if self.is_told_every_run_counts || from == self.runs.end() {
-            return None;
+            return Ok(None);
         }
         self.is_told_every_run_counts = true;
         let goes_back = from < self.runs.fresh_from();
-        self.runs.drop_runs_from(from);
+        for position in self.runs.drop_runs_from(from) {
+            // Otherwise a filter asked for later would find what the event didn't leave.
+            let event = self.event(position)?;
+            event.written.clear();
+            event.outputs.clear();
+        }
         let wrong: Vec<u32> = wrong.iter().map(|&CellId(number)| number).collect();
-        Some(EveryRunCounts {
+        Ok(Some(EveryRunCounts {
             position: u64_to_js(from),
             goes_back,
             wrong_rows: wrong.into(),
-        })
+        }))
     }
 
     /// None if there is nothing new for JavaScript.

@@ -425,7 +425,8 @@ impl RunPlanner {
         let may_start_until = self.runs_until(events_ahead).max(self.may_start_until);
         let reaches_further = may_start_until > self.may_start_until;
         self.may_start_until = may_start_until;
-        let every_run_counts = self.every_run_counts(in_order_from.filter(|_| started.is_empty()));
+        let every_run_counts =
+            self.every_run_counts(in_order_from.filter(|_| started.is_empty()))?;
         self.stop_comparing_unread_filters()?;
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;

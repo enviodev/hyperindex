@@ -443,8 +443,12 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           break;
         }
         case 18:
-          // An id no other run asks for.
-          if (random(8) === 0) see(await context.Row.get("new-" + crypto.randomUUID()));
+          // An id no other run asks for. So the run that counts has to wait, and the branches of what
+          // came after would go on in the order of the answers.
+          if (random(8) === 0) {
+            see(await context.Row.get("new-" + crypto.randomUUID()));
+            operation = 0;
+          }
           break;
         case 19: {
           // The promise of whichever run of the events nearby asked first.

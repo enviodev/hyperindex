@@ -489,7 +489,9 @@ impl EventRuns {
 
     /// The filter, which nobody asked for before, matches the row as the event left it.
     pub(crate) fn add_match(&mut self, position: u64, filter: CellId, row: CellId) {
-        self.event(position).last_run.matched.push((filter, row));
+        let last_run = &mut self.event(position).last_run;
+        debug_assert!(last_run.writes.iter().any(|&(written, _)| written == row));
+        last_run.matched.push((filter, row));
         self.leaves_match(position, filter, row);
     }
 
@@ -619,8 +621,10 @@ impl EventRuns {
     }
 
     /// JavaScript is told to run the events from this one on in order. So the runs they had don't
-    /// count, but those that wait for something still say what to bring.
-    pub(crate) fn drop_runs_from(&mut self, from: u64) {
+    /// count, but those that wait for something still say what to bring. Returns the events that
+    /// are as if they never ran.
+    pub(crate) fn drop_runs_from(&mut self, from: u64) -> Vec<u64> {
+        let mut dropped = Vec::new();
         // The last goes first, so that none has to run again for what an earlier one takes back.
         for position in (from..self.fresh_from).rev() {
             if !matches!(
@@ -639,7 +643,9 @@ impl EventRuns {
             self.replace_writes(position, &last_run, &RunRecord::default());
             self.set_state(position, EventState::LeftForItsTurn);
             self.left_for_their_turn += 1;
+            dropped.push(position);
         }
+        dropped
     }
 
     /// JavaScript can't run them in order now. So those left for their turn run like any other as
