@@ -6,8 +6,6 @@ open Vitest
 let port = 18822
 let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
-@module("viem") external toEventSelector: string => string = "toEventSelector"
-
 let firstPool = 1000
 let poolsCount = 80
 let batchSize = 20
@@ -16,43 +14,7 @@ let seedBlock = 1
 let headAfterSeeding = 1
 let lastBlock = headAfterSeeding + poolsCount
 
-let log = (~blockNumber, ~signature, ~value): ServedEvmChain.log => {
-  blockNumber,
-  logIndex: 0,
-  address,
-  topics: [toEventSelector(signature)],
-  data: value->BigInt.fromInt->ServedEvmChain.uintTopic,
-}
-
-let logsOf = (~swap) =>
-  Array.concat(
-    [log(~blockNumber=seedBlock, ~signature="event Seed(uint256)", ~value=poolsCount)],
-    Array.fromInitializer(~length=poolsCount, index =>
-      log(
-        ~blockNumber=headAfterSeeding + 1 + index,
-        ~signature=`event ${swap}(uint256)`,
-        ~value=firstPool + index,
-      )
-    ),
-  )
-let logs = ref([])
-
-let height = ref(headAfterSeeding)
-let server = ref(None)
-Async.beforeAll(async () =>
-  server :=
-    Some(
-      await MockRpcServer.makeWithParams(~port, ~getResult=(~method, ~params) =>
-        ServedEvmChain.rpcResult(~logs=logs.contents, ~height=height.contents, ~method, ~params)
-      ),
-    )
-)
-Async.afterAll(async () =>
-  switch server.contents {
-  | Some(server) => await server.closeAsync()
-  | None => ()
-  }
-)
+let chain = ServedEvmChain.growDuringSuite(~port)
 
 let scenario = Scenario.make(
   ~configYaml=`
@@ -187,23 +149,22 @@ indexer.onEvent({ contract: "Exchange", event: "PreloadedSwap" }, async ({ event
 
 type swap = {id: string, symbol: string, runs: int}
 
-let waitForBlock = (indexer: IndexerRunner.t, blockNumber) =>
-  Scenario.waitUntilAsync(
-    async () =>
-      (await indexer.queryChains())->Array.every(chain => chain.progressBlock === blockNumber),
-    ~message=`block ${blockNumber->Int.toString} to be stored`,
-    ~timeoutMs=20_000.,
-  )
-
 // Indexes the pools and tokens, then the swaps in a run that knows none of the
 // rows the first one wrote.
 let indexSwaps = async (indexer: IndexerRunner.t, ~swap="Swap") => {
-  logs := logsOf(~swap)
-  height := headAfterSeeding
-  await indexer->waitForBlock(headAfterSeeding)
+  chain.logs = ServedEvmChain.logsAfterSeed(
+    ~address,
+    ~seed=poolsCount,
+    ~event=swap,
+    ~count=poolsCount,
+    ~perBlock=1,
+    ~firstValue=firstPool,
+  )
+  chain.height = headAfterSeeding
+  await indexer->Scenario.waitForProgress(~block=headAfterSeeding)
   let indexer = await indexer.restart()
-  height := lastBlock
-  await indexer->waitForBlock(lastBlock)
+  chain.height = lastBlock
+  await indexer->Scenario.waitForProgress(~block=lastBlock)
   indexer
 }
 

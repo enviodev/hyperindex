@@ -533,6 +533,14 @@ let failThroughBackoff = async (
   early
 }
 
+// Until every chain has stored what there is up to the block.
+let waitForProgress = (indexer: IndexerRunner.t, ~block, ~timeoutMs=20_000.) =>
+  waitUntilAsync(
+    async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock === block),
+    ~message=`block ${block->Int.toString} to be stored`,
+    ~timeoutMs,
+  )
+
 let resolveInitialHeight = async (~source: ScriptedSource.t, ~head) => {
   await source.waitForHeightCall()
   source.resolveGetHeightOrThrow(head)

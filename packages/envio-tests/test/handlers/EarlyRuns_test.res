@@ -68,12 +68,6 @@ let respond = async (source: ScriptedSource.t, ~from, ~block, items) => {
   ])
 }
 
-let waitForBlock = (indexer: IndexerRunner.t, block) =>
-  Scenario.waitUntilAsync(
-    async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock === block),
-    ~message=`block ${block->Int.toString} to be stored`,
-  )
-
 type seen = {id: string, value: int}
 
 let seenSchema = `
@@ -134,7 +128,7 @@ describe("An early run that waits for an effect past 5 seconds of its event's tu
         control.settle("first")
         await indexer.advanceTime(7_000)
         control.settle("price")
-        await indexer->waitForBlock(1)
+        await indexer->Scenario.waitForProgress(~block=1)
 
         t.expect((await indexer.query("Seen"): array<seen>)).toEqual([
           {id: "first", value: 1},
@@ -178,7 +172,7 @@ indexer.onEvent({ contract: "Pool", event: "Races" }, async ({ context }) => {
     await source(1)->respond(~from=1, ~block=1, [item(~block=1, "Races")])
     await indexer.advanceTime(0)
     control.settle("own")
-    await indexer->waitForBlock(1)
+    await indexer->Scenario.waitForProgress(~block=1)
 
     t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "races", value: -1}])
     control.settle("price")
@@ -242,7 +236,7 @@ indexer.onEvent({ contract: "Pool", event: "Fails" }, async ({ context }) => {
     async (~t, ~indexer, ~source) => {
       let control = makeControl()
       await source(1)->respond(~from=1, ~block=1, [item(~block=1, "Seed")])
-      await indexer->waitForBlock(1)
+      await indexer->Scenario.waitForProgress(~block=1)
       await source(1)->respond(
         ~from=2,
         ~block=6,
@@ -262,9 +256,9 @@ indexer.onEvent({ contract: "Pool", event: "Fails" }, async ({ context }) => {
       )
       await indexer.advanceTime(0)
       control.settle("fill")
-      await indexer->waitForBlock(4)
+      await indexer->Scenario.waitForProgress(~block=4)
       control.settle("own")
-      await indexer->waitForBlock(6)
+      await indexer->Scenario.waitForProgress(~block=6)
 
       t.expect((await indexer.query("Seen"): array<seen>)).toEqual([{id: "own", value: 1}])
     },
@@ -322,7 +316,7 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
       async (~t, ~indexer, ~source) => {
         let control = makeControl()
         await source(1)->respond(~from=1, ~block=1, [item(~block=1, "Warm")])
-        await indexer->waitForBlock(1)
+        await indexer->Scenario.waitForProgress(~block=1)
         await indexer.getBatchWritePromise()
         // For storage alone to know which rows there are.
         let indexer = await indexer.restart()
@@ -334,7 +328,7 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
             index => item(~block=2, ~logIndex=index, ~index, "Misses"),
           ),
         )
-        await indexer->waitForBlock(2)
+        await indexer->Scenario.waitForProgress(~block=2)
         await source(1)->respond(
           ~from=3,
           ~block=3,
@@ -349,7 +343,7 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
         await Scenario.waitUntil(() => control.count("use") > 0, ~message="an early run")
         await indexer.advanceTime(0)
         control.settle("create")
-        await indexer->waitForBlock(3)
+        await indexer->Scenario.waitForProgress(~block=3)
 
         t.expect(
           (await indexer.query("Seen"): array<seen>)->Array.toSorted(
@@ -381,7 +375,7 @@ indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ context }) => {
 // Stores the tokens, and restarts for storage alone to know them.
 let seedAndRestart = async (~indexer: IndexerRunner.t, source: ScriptedSource.t) => {
   await source->respond(~from=1, ~block=1, [item(~block=1, "Seed")])
-  await indexer->waitForBlock(1)
+  await indexer->Scenario.waitForProgress(~block=1)
   await indexer.getBatchWritePromise()
   await indexer.restart()
 }
@@ -455,7 +449,7 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
             index => item(~block=2, ~logIndex=index, ~index, "Use"),
           ),
         )
-        await indexer->waitForBlock(2)
+        await indexer->Scenario.waitForProgress(~block=2)
 
         t.expect(
           (await indexer.query("Seen"): array<seen>)->Array.toSorted(
@@ -657,7 +651,7 @@ indexer.onEvent({ contract: "Pool", event: "Walk" }, async ({ context }) => {
     let control = makeControl()
     let indexer = await seedAndRestart(~indexer, source(1))
     await source(1)->respond(~from=2, ~block=2, [item(~block=2, "Warm")])
-    await indexer->waitForBlock(2)
+    await indexer->Scenario.waitForProgress(~block=2)
     await source(1)->respond(
       ~from=3,
       ~block=3,
@@ -730,7 +724,7 @@ indexer.onEvent({ contract: "Pool", event: "Count" }, async ({ context }) => {
           index => item(~block=1, ~logIndex=index, ~index, "Count"),
         ),
       )
-      await indexer->waitForBlock(1)
+      await indexer->Scenario.waitForProgress(~block=1)
       let turns = control.count("turn")
       control.settle("the end")
 

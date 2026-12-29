@@ -139,8 +139,10 @@ describe("The error of a handler that fails among many that ran ahead", () => {
             }),
           },
         ])
-        let levelIs = (line, level) => line->Dict.get("level") === Some(JSON.String(level))
-        let errors = () => indexer.allLogsAsJson()->Array.filter(line => line->levelIs("error"))
+        let errors = () =>
+          indexer.allLogsAsJson()->Array.filter(
+            line => line->Dict.get("level") === Some(JSON.String("error")),
+          )
         await Scenario.waitUntil(
           () => errors()->Utils.Array.notEmpty,
           ~message="the indexer to stop",
@@ -148,18 +150,12 @@ describe("The error of a handler that fails among many that ran ahead", () => {
         await indexer.advanceTime(10_000)
         let handledBefore = 28 * 3 + kinds->Array.indexOf(failing)
         t.expect((
-          indexer.allLogsAsJson()
-          ->Array.filter(line => line->levelIs("uinfo"))
-          ->Array.map(line => line->Dict.get("msg")),
+          indexer->IndexerRunner.handlerMessages,
           errors()->Array.map(withoutStack),
         )).toEqual((
           Array.fromInitializer(
             ~length=handledBefore,
-            index => Some(
-              JSON.String(
-                `${kinds->Array.getUnsafe(mod(index, 3))} ${(2 + index / 3)->Int.toString}`,
-              ),
-            ),
+            index => `${kinds->Array.getUnsafe(mod(index, 3))} ${(2 + index / 3)->Int.toString}`,
           ),
           [
             Dict.fromArray(

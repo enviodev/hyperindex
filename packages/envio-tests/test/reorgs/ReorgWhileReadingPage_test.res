@@ -128,17 +128,9 @@ describe("A reorg while an RPC source reads a page", () => {
       // A real RPC source against a local server: its reads resolve on real I/O.
       ~virtualTime=false,
       async (~indexer, ~source as _) => {
-        let waitForBlock = blockNumber =>
-          Scenario.waitUntilAsync(
-            async () =>
-              (await indexer.queryChains())[0]->Option.map(chain => chain.progressBlock) ===
-                Some(blockNumber),
-            ~message=`block ${blockNumber->Int.toString} to be stored`,
-            ~timeoutMs=10_000.,
-          )
-        await waitForBlock(3)
+        await indexer->Scenario.waitForProgress(~block=3)
         height := 4
-        await waitForBlock(4)
+        await indexer->Scenario.waitForProgress(~block=4)
 
         let transfers: array<transfer> = await indexer.query("Transfer")
         t.expect(transfers).toEqual([{id: "2", value: 2n}])

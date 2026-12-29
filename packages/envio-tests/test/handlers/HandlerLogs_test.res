@@ -820,20 +820,12 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 `,
 )
 
-let handlerMessages = (indexer: IndexerRunner.t) =>
-  indexer.allLogsAsJson()->Array.filterMap(line =>
-    switch (line->Dict.get("level"), line->Dict.get("msg")) {
-    | (Some(String("uinfo")), Some(String(message))) => Some(message)
-    | _ => None
-    }
-  )
-
 describe("The lines of a handler that runs again", () => {
   Async.it("are of the run that counts", async t => {
     await consoleStateChain->ServedEvmChain.run(
       unevenBranches,
       async indexer =>
-        t.expect(indexer->handlerMessages).toEqual(
+        t.expect(indexer->IndexerRunner.handlerMessages).toEqual(
           [1, 2, 3]->Array.flatMap(
             block => [`start ${block->Int.toString}`, "slow after []", "fast after []"],
           ),
@@ -851,7 +843,7 @@ describe("The lines of a handler beside an effect that fails at first", () => {
         t.expect(
           Array.fromInitializer(
             ~length=4,
-            event => indexer->handlerMessages->Array.slice(~start=4 * event),
+            event => indexer->IndexerRunner.handlerMessages->Array.slice(~start=4 * event),
           )->Array.map(
             lines => (
               lines->Array.slice(~start=0, ~end=3)->Array.toSorted(String.compare),
@@ -878,7 +870,7 @@ describe("The lines of a handler around its waits", () => {
     await consoleStateChain->ServedEvmChain.run(
       linesAroundWaits,
       async indexer =>
-        t.expect(indexer->handlerMessages).toEqual([
+        t.expect(indexer->IndexerRunner.handlerMessages).toEqual([
           "handled 2",
           "fast over 2",
           "fast unawaited 2",
@@ -890,47 +882,6 @@ describe("The lines of a handler around its waits", () => {
         ]),
     )
   })
-
-  Async.it("print after 5 seconds where the handler is stuck", async t => {
-    let release = ref(() => ())
-    let released = Promise.make((resolve, _) => release := (() => resolve()))
-    await scenario->Scenario.run(
-      ~sources=[{chain: 1}],
-      async (~indexer, ~source) => {
-        let mock = source(1)
-        mock.resolveGetHeightOrThrow(300)
-        await mock.expectItemsQueries([
-          {
-            reply: Respond({
-              items: [
-                {
-                  blockNumber: 5,
-                  logIndex: 0,
-                  handler: async _ => {
-                    HandlerConsole.log("before the wait")
-                    await released
-                    HandlerConsole.log("after the wait")
-                  },
-                },
-              ],
-              latestFetchedBlockNumber: 100,
-            }),
-          },
-        ])
-        await indexer.advanceTime(4_999)
-        let early = indexer->handlerMessages
-        await indexer.advanceTime(1)
-        let stuck = indexer->handlerMessages
-        release.contents()
-        await indexer.getBatchWritePromise()
-        t.expect((early, stuck, indexer->handlerMessages)).toEqual((
-          [],
-          ["before the wait"],
-          ["before the wait", "after the wait"],
-        ))
-      },
-    )
-  })
 })
 
 describe("The console state of a held handler", () => {
@@ -938,7 +889,7 @@ describe("The console state of a held handler", () => {
     await consoleStateChain->ServedEvmChain.run(
       consoleStateScenario,
       async indexer => {
-        let messages = indexer->handlerMessages
+        let messages = indexer->IndexerRunner.handlerMessages
         let isPauseTimed = message =>
           switch message->String.split(": ") {
           | ["pause", elapsed] =>

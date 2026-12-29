@@ -3,16 +3,7 @@ open Vitest
 // How many events past the one being handled run ahead: no more than it takes for the
 // rows to be there in time, and as many as there are where something else is slow.
 let proxyPort = 18835
-let proxy = ref(None)
-Async.beforeAll(async () =>
-  proxy := Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=TestEnv.read().pgPort))
-)
-Async.afterAll(async () =>
-  switch proxy.contents {
-  | Some(proxy) => await proxy.close()
-  | None => ()
-  }
-)
+let proxy = PostgresOutage.serveDuringSuite(~port=proxyPort)
 
 let batchSize = 5_000
 let events = 3 * batchSize
@@ -167,7 +158,7 @@ type tally = {id: string, count: int}
 
 // Creates the rows, restarts, for only storage to have them, and handles the events.
 let handle = async (~event, ~events=events, assert_) => {
-  let proxy = proxy.contents->Option.getOrThrow
+  let proxy = proxy()
   await scenario->Scenario.run(
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
     // Real time: the front waits for a database or an effect that takes a while.

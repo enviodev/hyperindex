@@ -231,6 +231,15 @@ type rec t = {
   releaseRealtime: unit => unit,
 }
 
+// What handlers logged with `context.log.info` or the console, in order.
+let handlerMessages = (indexer: t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    switch (line->Dict.get("level"), line->Dict.get("msg")) {
+    | (Some(String("uinfo")), Some(String(message))) => Some(message)
+    | _ => None
+    }
+  )
+
 // How long `advanceTime` waits on a database call or a source's request before
 // counting it as held by the test, as a row lock or a server it keeps from
 // answering holds it.

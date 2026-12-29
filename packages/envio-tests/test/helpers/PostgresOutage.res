@@ -213,3 +213,18 @@ let start: (
       }),
   };
 }`)
+
+// In front of the test Postgres while the suite runs.
+let serveDuringSuite = (~port) => {
+  let proxy = ref(None)
+  Vitest.Async.beforeAll(async () =>
+    proxy := Some(await start(~port, ~upstreamPort=TestEnv.read().pgPort))
+  )
+  Vitest.Async.afterAll(async () =>
+    switch proxy.contents {
+    | Some(proxy) => await proxy.close()
+    | None => ()
+    }
+  )
+  () => proxy.contents->Option.getOrThrow(~message="the Postgres proxy was never started")
+}

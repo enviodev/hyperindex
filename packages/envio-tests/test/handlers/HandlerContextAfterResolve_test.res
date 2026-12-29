@@ -53,7 +53,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
         resolve();
       }, 0),
     );
-  } else if (!context.isPreload) {
+  } else {
     await lateWorkRan;
   }
   context.Account.set({ id: event.params.to, balance: event.params.value });

@@ -91,14 +91,6 @@ let createRow: unit => unit = %raw(`() => globalThis.createsRow.resolve()`)
 @val external runsCount: int = "globalThis.runsCount"
 @val external mostRunsOfAnEventThatWaits: int = "globalThis.mostRunsOfAnEventThatWaits"
 
-let handlerMessages = (indexer: IndexerRunner.t) =>
-  indexer.allLogsAsJson()->Array.filterMap(line =>
-    switch (line->Dict.get("level"), line->Dict.get("msg")) {
-    | (Some(String("uinfo")), Some(String(message))) => Some(message)
-    | _ => None
-    }
-  )
-
 // Each event names the rows it reads by what the ones before it wrote.
 let followsPath = `
   context.log.info("start " + block);
@@ -120,7 +112,7 @@ describe("Handlers that read rows and run ahead of their turn", () => {
       source(1).resolveGetHeightOrThrow(300)
       await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
       await indexer.getBatchWritePromise()
-      let first = indexer->handlerMessages
+      let first = indexer->IndexerRunner.handlerMessages
       await indexer.stop()
       let indexer = await indexer.restart()
       source(1).resolveGetHeightOrThrow(300)
@@ -129,7 +121,7 @@ describe("Handlers that read rows and run ahead of their turn", () => {
       let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
       t.expect((
         first,
-        indexer->handlerMessages->Array.slice(~start=first->Array.length),
+        indexer->IndexerRunner.handlerMessages->Array.slice(~start=first->Array.length),
         steps->Array.map(step => step["id"] ++ "=" ++ step["path"])->Array.toSorted(String.compare),
       )).toEqual((
         [
@@ -203,7 +195,7 @@ describe("Handlers that read rows and run ahead of their turn", () => {
         failure.contents->Option.map(error =>
           (error.exn->Utils.prettifyExn->(Utils.magic: exn => {"message": string}))["message"]
         )
-      t.expect((reason, indexer->handlerMessages)).toEqual((
+      t.expect((reason, indexer->IndexerRunner.handlerMessages)).toEqual((
         Some("no way from /2"),
         ["start 2", "from [nowhere] to /2", "start 3", "from [/2] to /2/3"],
       ))
@@ -236,7 +228,7 @@ describe("Handlers that read rows and run ahead of their turn", () => {
       source(1).resolveGetHeightOrThrow(300)
       await answerBlocks(~source=chain => source(chain), ~from=101, ~blocks=[108, 109, 110, 111])
       await indexer.getBatchWritePromise()
-      t.expect(indexer->handlerMessages).toEqual([
+      t.expect(indexer->IndexerRunner.handlerMessages).toEqual([
         "2: own / own",
         "3: own,seat2 / ",
         "4: own / own",
@@ -485,7 +477,10 @@ shared.runsCount = 0;`,
       source(1).resolveGetHeightOrThrow(300)
       await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4])
       let error = await refusal.awaitStorageError()
-      t.expect((error->Option.map(((message, _)) => message), indexer->handlerMessages)).toEqual((
+      t.expect((
+        error->Option.map(((message, _)) => message),
+        indexer->IndexerRunner.handlerMessages,
+      )).toEqual((
         Some(`Failed to insert items into table "Step"`),
         ["start 2", "from [nowhere] to /2", "start 3", "from [/2] to /2/3"],
       ))
@@ -563,7 +558,7 @@ const failAtFirst = (block: number) => {
       await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2, 3, 4, 5])
       await indexer.advanceTime(1_000)
       let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
-      t.expect((momentaryFailures, indexer->handlerMessages, steps)).toEqual((
+      t.expect((momentaryFailures, indexer->IndexerRunner.handlerMessages, steps)).toEqual((
         [],
         ["from ", "from /2", "from /2/3", "from /2/3/4"],
         [{"id": "last", "path": "/2/3/4/5"}],
@@ -614,12 +609,12 @@ const failAtFirst = (block: number) => {
         ~blocks=[102],
       )
       await indexer.advanceTime(4_999)
-      let early = indexer->handlerMessages
+      let early = indexer->IndexerRunner.handlerMessages
       await indexer.advanceTime(1)
-      let stuck = indexer->handlerMessages
+      let stuck = indexer->IndexerRunner.handlerMessages
       letGoOf(102)
       await indexer.getBatchWritePromise()
-      t.expect((early, stuck, indexer->handlerMessages)).toEqual((
+      t.expect((early, stuck, indexer->IndexerRunner.handlerMessages)).toEqual((
         [],
         ["102 before the wait, after seed"],
         ["102 before the wait, after seed", "102 after the wait", "102 found undefined"],
@@ -640,7 +635,7 @@ const failAtFirst = (block: number) => {
       await indexer.advanceTime(0)
       letGoOf(102)
       await indexer.advanceTime(5_000)
-      let stuck = indexer->handlerMessages
+      let stuck = indexer->IndexerRunner.handlerMessages
       letGoOf(103)
       await indexer.getBatchWritePromise()
       let expected = [
@@ -651,7 +646,7 @@ const failAtFirst = (block: number) => {
         "103 after the wait",
         "103 found undefined",
       ]
-      t.expect((stuck, indexer->handlerMessages)).toEqual((
+      t.expect((stuck, indexer->IndexerRunner.handlerMessages)).toEqual((
         expected->Array.slice(~start=0, ~end=4),
         expected,
       ))

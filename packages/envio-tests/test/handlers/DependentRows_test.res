@@ -9,8 +9,6 @@ let port = 18837
 let proxyPort = 18838
 let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
-@module("viem") external toEventSelector: string => string = "toEventSelector"
-
 type kind =
   | WritesFirst
   | TwoLevels
@@ -33,36 +31,8 @@ let kindName = kind =>
 let kinds = [WritesFirst, TwoLevels, FourLevels, CreatesOrder, NewIds, Quotes, ManyWrites]
 let eventsPerBlock = 50
 
-let log = (~blockNumber, ~logIndex, ~event, ~value): ServedEvmChain.log => {
-  blockNumber,
-  logIndex,
-  address,
-  topics: [toEventSelector(`event ${event}(uint256)`)],
-  data: value->BigInt.fromInt->ServedEvmChain.uintTopic,
-}
-let logs = ref([])
-let height = ref(1)
-let server = ref(None)
-let proxy = ref(None)
-Async.beforeAll(async () => {
-  server :=
-    Some(
-      await MockRpcServer.makeWithParams(~port, ~getResult=(~method, ~params) =>
-        ServedEvmChain.rpcResult(~logs=logs.contents, ~height=height.contents, ~method, ~params)
-      ),
-    )
-  proxy := Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=TestEnv.read().pgPort))
-})
-Async.afterAll(async () => {
-  switch proxy.contents {
-  | Some(proxy) => await proxy.close()
-  | None => ()
-  }
-  switch server.contents {
-  | Some(server) => await server.closeAsync()
-  | None => ()
-  }
-})
+let chain = ServedEvmChain.growDuringSuite(~port)
+let proxy = PostgresOutage.serveDuringSuite(~port=proxyPort)
 
 let scenario = Scenario.make(
   ~configYaml=`
@@ -238,14 +208,6 @@ let inOrder: array<(string, int)> => promise<array<row>> = %raw(`(events) =>
 let resetCalls: unit => unit = %raw(`() => { globalThis.dependentRows.calls.count = 0; }`)
 let callsCount: unit => int = %raw(`() => globalThis.dependentRows.calls.count`)
 
-let waitForBlock = (indexer: IndexerRunner.t, blockNumber) =>
-  Scenario.waitUntilAsync(
-    async () =>
-      (await indexer.queryChains())->Array.every(chain => chain.progressBlock === blockNumber),
-    ~message=`block ${blockNumber->Int.toString} to be stored`,
-    ~timeoutMs=100_000.,
-  )
-
 let byId = rows =>
   rows->Array.toSorted((a: row, b: row) => a.id < b.id ? -1. : a.id > b.id ? 1. : 0.)
 
@@ -253,7 +215,7 @@ let upTo = (count, limit) =>
   count <= limit ? "few" : `${count->Int.toString}, not ${limit->Int.toString} at most`
 
 let check = async (~t: Vitest.testContext, ~kind, ~events, ~mostWaits, ~mostCalls=0) => {
-  let proxy = proxy.contents->Option.getOrThrow
+  let proxy = proxy()
   let blocks = (events - 1) / eventsPerBlock + 1
   let seeded = events / 2
   await scenario->Scenario.run(
@@ -262,26 +224,21 @@ let check = async (~t: Vitest.testContext, ~kind, ~events, ~mostWaits, ~mostCall
     ~virtualTime=false,
     ~postgresPort=proxyPort,
     async (~indexer, ~source as _) => {
-      logs :=
-        Array.concat(
-          [log(~blockNumber=1, ~logIndex=0, ~event="Seed", ~value=seeded)],
-          Array.fromInitializer(~length=events, index =>
-            log(
-              ~blockNumber=2 + index / eventsPerBlock,
-              ~logIndex=mod(index, eventsPerBlock),
-              ~event=kind->kindName,
-              ~value=index,
-            )
-          ),
-        )
-      height := 1
-      await indexer->waitForBlock(1)
+      chain.logs = ServedEvmChain.logsAfterSeed(
+        ~address,
+        ~seed=seeded,
+        ~event=kind->kindName,
+        ~count=events,
+        ~perBlock=eventsPerBlock,
+      )
+      chain.height = 1
+      await indexer->Scenario.waitForProgress(~block=1)
       // For only storage to know which rows there are.
       let indexer = await indexer.restart()
       resetCalls()
       proxy.answerReadsInRounds(~table="Row")
-      height := 1 + blocks
-      await indexer->waitForBlock(1 + blocks)
+      chain.height = 1 + blocks
+      await indexer->Scenario.waitForProgress(~block=1 + blocks, ~timeoutMs=100_000.)
       let waits = proxy.endRounds()
       let calls = callsCount()
       let rows: array<row> = await indexer.query("Row")

@@ -8,60 +8,12 @@ let port = 18829
 let proxyPort = 18834
 let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
-@module("viem") external toEventSelector: string => string = "toEventSelector"
-
 let eventsPerBlock = 50
 let blocks = 100
 let events = blocks * eventsPerBlock
 
-let log = (~blockNumber, ~logIndex, ~signature, ~value): ServedEvmChain.log => {
-  blockNumber,
-  logIndex,
-  address,
-  topics: [toEventSelector(`event ${signature}(uint256)`)],
-  data: value->BigInt.fromInt->ServedEvmChain.uintTopic,
-}
-
-let logsOf = (~signature, ~events) =>
-  Array.concat(
-    [log(~blockNumber=1, ~logIndex=0, ~signature="Seed", ~value=events)],
-    Array.fromInitializer(~length=events, index =>
-      log(
-        ~blockNumber=2 + index / eventsPerBlock,
-        ~logIndex=mod(index, eventsPerBlock),
-        ~signature,
-        ~value=index,
-      )
-    ),
-  )
-let logs = ref([])
-let height = ref(1)
-let server = ref(None)
-Async.beforeAll(async () =>
-  server :=
-    Some(
-      await MockRpcServer.makeWithParams(~port, ~getResult=(~method, ~params) =>
-        ServedEvmChain.rpcResult(~logs=logs.contents, ~height=height.contents, ~method, ~params)
-      ),
-    )
-)
-Async.afterAll(async () =>
-  switch server.contents {
-  | Some(server) => await server.closeAsync()
-  | None => ()
-  }
-)
-
-let proxy = ref(None)
-Async.beforeAll(async () =>
-  proxy := Some(await PostgresOutage.start(~port=proxyPort, ~upstreamPort=TestEnv.read().pgPort))
-)
-Async.afterAll(async () =>
-  switch proxy.contents {
-  | Some(proxy) => await proxy.close()
-  | None => ()
-  }
-)
+let chain = ServedEvmChain.growDuringSuite(~port)
+let proxy = PostgresOutage.serveDuringSuite(~port=proxyPort)
 
 let scenario = Scenario.make(
   ~configYaml=`
@@ -190,20 +142,12 @@ indexer.onEvent({ contract: "Token", event: "FiltersById" }, async ({ event, con
 `,
 )
 
-let waitForBlock = (indexer: IndexerRunner.t, blockNumber) =>
-  Scenario.waitUntilAsync(
-    async () =>
-      (await indexer.queryChains())->Array.every(chain => chain.progressBlock === blockNumber),
-    ~message=`block ${blockNumber->Int.toString} to be stored`,
-    ~timeoutMs=60_000.,
-  )
-
 type tally = {id: string, count: int}
 
 // Creates the rows, restarts and handles the events. What the rows count then, and
 // how often the indexer had nothing to do but wait for reads, where `countsRounds`.
 let readRows = async (~signature, ~blocks=blocks, ~countsRounds=false, assert_) => {
-  let proxy = proxy.contents->Option.getOrThrow
+  let proxy = proxy()
   await scenario->Scenario.run(
     ~yamlSources=true,
     // A real RPC source against a local server: its polls resolve on real I/O.
@@ -213,15 +157,22 @@ let readRows = async (~signature, ~blocks=blocks, ~countsRounds=false, assert_) 
     ~interceptStorage=async _ =>
       await Promise.make((resolve, _) => setTimeout(() => resolve(), 5)->ignore),
     async (~indexer, ~source as _) => {
-      logs := logsOf(~signature, ~events=blocks * eventsPerBlock)
-      height := 1
-      await indexer->waitForBlock(1)
+      let events = blocks * eventsPerBlock
+      chain.logs = ServedEvmChain.logsAfterSeed(
+        ~address,
+        ~seed=events,
+        ~event=signature,
+        ~count=events,
+        ~perBlock=eventsPerBlock,
+      )
+      chain.height = 1
+      await indexer->Scenario.waitForProgress(~block=1)
       let indexer = await indexer.restart()
       if countsRounds {
         proxy.answerReadsInRounds(~table="Tally")
       }
-      height := 1 + blocks
-      await indexer->waitForBlock(1 + blocks)
+      chain.height = 1 + blocks
+      await indexer->Scenario.waitForProgress(~block=1 + blocks)
       let rounds = proxy.endRounds()
       let tallies: array<tally> = await indexer.query("Tally")
       assert_({
