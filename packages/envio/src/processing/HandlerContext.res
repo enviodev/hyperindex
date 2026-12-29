@@ -141,12 +141,15 @@ let makeEntityContext = (loop: RunState.t, ~entityConfig: Internal.entityConfig)
         getOrCreate: entity => {
           let run = RunScope.currentHandlerRunOrThrow(~prop)
           run.event.subject->throwIfRollback(~prop, ~op="getOrCreate")
-          let cell = run->cellOf(entity.id->EntityId.unsafeOfString)
+          let id = entity.id->EntityId.unsafeOfString
+          let {table} as cell = run->cellOf(id)
           loop
           ->RowReads.ask(run, cell, ~answer=(run, row) =>
             switch row->Null.toOption {
             | Some(stored) => Ok(stored->(Utils.magic: Internal.entity => unknown))
             | None =>
+              // The run may be another one, after all rows were let go of.
+              let cell = table->RowsAtHand.cellOf(id)
               // What the run wrote of it since it asked comes after.
               switch run->RunAsks.writtenIn(cell) {
               | Some(written) if written !== Null.null => ()

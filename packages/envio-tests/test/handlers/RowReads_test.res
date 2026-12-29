@@ -59,6 +59,12 @@ let answerBlocks = async (~source: int => ScriptedSource.t, ~from, ~blocks) => {
   ])
 }
 
+let waitForBlock = (indexer: IndexerRunner.t, block) =>
+  Scenario.waitUntilAsync(
+    async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock === block),
+    ~message="every event to be stored",
+  )
+
 // 4,000 events in 40 blocks, which are stored after.
 let answerThousands = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.t) => {
   source.resolveGetHeightOrThrow(1_000)
@@ -75,14 +81,13 @@ let answerThousands = async (~indexer: IndexerRunner.t, ~source: ScriptedSource.
       }),
     },
   ])
-  await Scenario.waitUntilAsync(
-    async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock === 100),
-    ~message="every event to be stored",
-  )
+  await indexer->waitForBlock(100)
 }
 
 @val external startedOnOlderRow: array<int> = "globalThis.startedOnOlderRow"
 @val external startedAsItWrote: int = "globalThis.startedAsItWrote"
+let createRow: unit => unit = %raw(`() => globalThis.createsRow.resolve()`)
+@val external runsCount: int = "globalThis.runsCount"
 @val external mostRunsOfAnEventThatWaits: int = "globalThis.mostRunsOfAnEventThatWaits"
 
 let handlerMessages = (indexer: IndexerRunner.t) =>
@@ -378,6 +383,36 @@ const ofLast = createEffect(
       await indexer.getBatchWritePromise()
       let steps: array<{"id": string, "path": string}> = await indexer.query("Step")
       t.expect(steps).toEqual([{"id": "found", "path": "a"}])
+    },
+  )
+
+  // The promise is of a run that asked storage for the row. Rust lets go of all rows between events.
+  scenario(
+    ~name="row-reads-of-a-kept-promise",
+    ~handler=`
+  if (block === 2) return context.Step.set({ id: "stored", path: "" });
+  shared.keptStep ??= context.Step.getOrCreate({ id: "kept", path: "made anew" });
+  await shared.keptStep;
+  await Promise.all(Array.from({ length: 30 }, (_, at) => context.Step.get(block + "-" + at)));
+  context.log.info(block + ": " + (await context.Step.get("kept"))?.path);
+  context.Step.deleteUnsafe("kept");`,
+  )->Scenario.it(
+    "make the row again for each event that awaits a promise another one kept",
+    ~sources=[{chain: 1}],
+    ~inMemoryObjectsTarget=10,
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2])
+      await indexer.getBatchWritePromise()
+      let indexer = await indexer.restart()
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=101, ~blocks=[102, 103, 104])
+      await indexer.getBatchWritePromise()
+      await answerBlocks(~source=chain => source(chain), ~from=201, ~blocks=[202, 203])
+      await indexer.getBatchWritePromise()
+      t.expect(indexer->handlerMessages).toEqual(
+        [102, 103, 104, 202, 203]->Array.map(block => `${block->Int.toString}: made anew`),
+      )
     },
   )
 

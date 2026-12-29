@@ -26,29 +26,31 @@ let foundShareWeight = 0.02
 let findInRust = (loop: t, run: run, cell: cell) => {
   let {table} = cell
   let {entityConfig, scope, toEntity} = table
-  let row = switch loop.runtime.hostState
-  ->HostState.runtime
-  ->Runtime.findRow(
-    ~entity=entityConfig.index,
-    ~chainId=scope->Internal.chainScopeChainId,
-    ~id=cell->idText,
-  ) {
-  | Undefined => None
-  | Null => Some(Null.null)
-  | Value(values) => Some(toEntity(values)->Null.make)
-  }
+  let found =
+    loop.runtime.hostState
+    ->HostState.runtime
+    ->Runtime.findRow(
+      ~entity=entityConfig.index,
+      ~chainId=scope->Internal.chainScopeChainId,
+      ~id=cell->idText,
+    )
   table.foundShare =
-    table.foundShare +. ((row === None ? 0. : 1.) -. table.foundShare) *. foundShareWeight
-  switch row {
-  | Some(row) =>
+    table.foundShare +. ((found === Undefined ? 0. : 1.) -. table.foundShare) *. foundShareWeight
+  if found === Undefined {
+    None
+  } else {
+    // Whatever comes of the row here: Rust keeps those it answered for as many entries.
     if !run.isInOrder && !run.isPreload {
       loop->goOnTellingOf(run)
     }
     loop->pushCell(Finds, cell)
+    let row = switch found {
+    | Undefined | Null => Null.null
+    | Value(values) => toEntity(values)->Null.make
+    }
     cell->putRow(row, ~leftAt=0.)
-  | None => ()
+    Some(row)
   }
-  row
 }
 
 // The row the run has without a wait.
@@ -89,10 +91,21 @@ let miss = (loop: t, run: run, cell) => {
 let hasReadTooMuch = (run: run) =>
   run.readsCount > maxReads && run.ownRows === Null.null && !run.isInOrder
 
+// Handlers may keep a promise outside: a run that awaits what another was given asks for itself.
+let askedAgainByOthers = (run: run, ~askFor: run => promise<'a>, ~own: unit => promise<'a>) =>
+  LazyPromise.make(~ask=run, ~answer=(run, _) =>
+    switch RunScope.currentHandlerRun() {
+    | Some({status: Running} as asker) if asker !== run => askFor(asker)
+    | _ => own()
+    }
+  )
+
 // The row as the run finds it. `answer` makes it what the handler asked for.
 let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unknown, exn>): promise<
   unknown,
 > => {
+  // By the id: a cell from before all rows were let go of may have the number of another one now.
+  let askFor = asker => loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
   let written = switch run->writtenIn(cell) {
   | None => loop->expectedBy(run, cell)
   | written => written
@@ -140,24 +153,10 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
             },
         )
       )
-      LazyPromise.make(~ask=run, ~answer=(run, _) =>
-        switch RunScope.currentHandlerRun() {
-        | Some({status: Running} as asker) if asker !== run =>
-          loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
-        | _ => row
-        }
-      )
+      run->askedAgainByOthers(~askFor, ~own=() => row)
     | _ =>
       loop->miss(run, cell)
-      // One kept outside the handler: a run that awaits what another was given asks for
-      // itself.
-      LazyPromise.make(~ask=run, ~answer=(run, _) =>
-        switch RunScope.currentHandlerRun() {
-        | Some({status: Running} as asker) if asker !== run =>
-          loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
-        | _ => loop->makeAbort(run)
-        }
-      )
+      run->askedAgainByOthers(~askFor, ~own=() => loop->makeAbort(run))
     }
   }
 }
@@ -208,13 +207,18 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
   array<Internal.entity>,
 > => {
   let {table} = cell
+  let askFor = asker => {
+    let cell = loop->filterOf(table, filter.parsed)
+    loop->askWhere(asker, cell, cell.filter->Null.getUnsafe)
+  }
+  let abort = () => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
   switch loop->findWhere(run, cell, filter) {
-  | _ if run.status !== Running => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
+  | _ if run.status !== Running => abort()
   | Some((matching, [])) if !(run->isHeldUp(~byOutputs=run.holdsForOutputs)) =>
     loop->read(run, cell, ~matching)
     if run->hasReadTooMuch {
       run.hasReadTooMuch = true
-      loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
+      abort()
     } else {
       Promise.resolve(run->rowsWhere(filter, matching, ~table, ~written=run.writes))
     }
@@ -245,27 +249,13 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
           },
       )
     )
-    LazyPromise.make(~ask=run, ~answer=(run, _) =>
-      switch RunScope.currentHandlerRun() {
-      | Some({status: Running} as asker) if asker !== run =>
-        let cell = loop->filterOf(table, filter.parsed)
-        loop->askWhere(asker, cell, cell.filter->Null.getUnsafe)
-      | _ => rows
-      }
-    )
+    run->askedAgainByOthers(~askFor, ~own=() => rows)
   | found =>
     switch found {
     | Some((_, missing)) if missing->Utils.Array.notEmpty =>
       missing->Array.forEach(cell => loop->miss(run, cell))
     | Some(_) | None => loop->miss(run, cell)
     }
-    LazyPromise.make(~ask=run, ~answer=(run, _) =>
-      switch RunScope.currentHandlerRun() {
-      | Some({status: Running} as asker) if asker !== run =>
-        let cell = loop->filterOf(table, filter.parsed)
-        loop->askWhere(asker, cell, cell.filter->Null.getUnsafe)
-      | _ => loop->makeAbort(run)->(Utils.magic: promise<unknown> => _)
-      }
-    )
+    run->askedAgainByOthers(~askFor, ~own=abort)
   }
 }
