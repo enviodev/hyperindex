@@ -1295,6 +1295,8 @@ describe("Isolated multichain rollback", () => {
     "Reads back the rolled-back value while a sibling's batch carries the diff",
     ~sources=[{chain: 100, methods}, {chain: 1337, methods}],
     ~reorgThresholdReadyTolerance=0,
+    // Each thread carries its own chains' rollbacks.
+    ~onTwoHandlerThreads=false,
     async (~t, ~indexer, ~source) => {
       let source100 = source(100)
       let source1337 = source(1337)

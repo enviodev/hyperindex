@@ -81,9 +81,9 @@ let headOf = slots => {
   head
 }
 
-/// What is stored once `first` was read up to slot 14 and once the chain went
+/// What is stored once the chain served was read up to slot 14 and once it went
 /// on as `continued`, and the reorgs logged on the way.
-let indexAcross = async (~indexer: IndexerRunner.t, ~first, ~continued, ~restarts) => {
+let indexAcross = async (~indexer: IndexerRunner.t, ~continued, ~restarts) => {
   let stored = async (indexer: IndexerRunner.t) => {
     let rows: array<slotSeen> = await indexer.query("SlotSeen")
     rows
@@ -97,7 +97,6 @@ let indexAcross = async (~indexer: IndexerRunner.t, ~first, ~continued, ~restart
     }, ~message=`slot ${slot->Int.toString} to be stored`)
     await stored(indexer)
   }
-  serve(first, ~head=14)
   let before = await indexer->storedUpTo(14)
   let indexer = restarts ? await indexer.restart() : indexer
   serve(continued, ~head=headOf(continued))
@@ -129,15 +128,17 @@ let rowsOf = (slots, ~head) =>
   })
 
 let itIndexes = (name, ~first=chain, ~continued, ~restarts=false, ~reorgs) =>
-  Async.it(name, async t =>
+  Async.it(name, async t => {
+    // Before the indexer starts, or it reads what the last test left served.
+    serve(first, ~head=14)
     await scenario->Scenario.run(~yamlSources=true, async (~indexer, ~source as _) =>
-      t.expect(await indexAcross(~indexer, ~first, ~continued, ~restarts)).toEqual({
+      t.expect(await indexAcross(~indexer, ~continued, ~restarts)).toEqual({
         before: rowsOf(first, ~head=14),
         after: rowsOf(continued, ~head=headOf(continued)),
         reorgs,
       })
     )
-  )
+  })
 
 let reorgOfSlot14 = (
   ~indexedBlockHash=JSON.String("Aar2pvoLwXtJ6hG8E3Wk9Ln5rSgUY7EfamTTAzu4RBFR"),
