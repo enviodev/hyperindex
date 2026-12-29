@@ -171,10 +171,10 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
         promise
       }
     LazyPromise.make(~ask=run, ~answer=(run, takesError) =>
-      switch RunScope.currentHandlerRun() {
-      | Some({status: Running} as asker) if asker !== run => askFor(asker)
-      | _ if takesError => awaitOnce()
-      | _ =>
+      switch run->otherRunAwaiting {
+      | Some(asker) => askFor(asker)
+      | None if takesError => awaitOnce()
+      | None =>
         call
         ->whenLate
         ->(Utils.magic: promise<Internal.effectOutput> => promise<unknown>)

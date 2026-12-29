@@ -148,6 +148,15 @@ and answerNextRound = (loop: t, run: run) =>
     )
   }
 
+// Handlers may keep a promise outside. This is the run that awaits one, if it isn't `run`, which got
+// it. In a test, the promise may even be of an earlier indexer. Then it is awaited as it is.
+let otherRunAwaiting = (run: run) =>
+  switch RunScope.currentHandlerRun() {
+  | Some({status: Running} as other) if other !== run && other.hostState === run.hostState =>
+    Some(other)
+  | _ => None
+  }
+
 type madeAsk = {ofRound: int, asksBefore: int}
 
 let makeAsk = (run: run) => {

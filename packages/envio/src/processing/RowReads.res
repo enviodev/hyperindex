@@ -92,13 +92,12 @@ let miss = (loop: t, run: run, cell) => {
 let hasReadTooMuch = (run: run) =>
   run.readsCount > maxReads && run->ownRows === None && !(run->isInOrder)
 
-// Handlers may keep a promise outside. If another run awaits it than the one that got it, that one
-// asks for itself with `askFor`.
+// A promise for the run. If another run awaits it, that one asks for itself with `askFor`.
 let askedAgainByOthers = (run: run, ~askFor: run => promise<'a>, ~own: unit => promise<'a>) =>
   LazyPromise.make(~ask=run, ~answer=(run, _) =>
-    switch RunScope.currentHandlerRun() {
-    | Some({status: Running} as asker) if asker !== run => askFor(asker)
-    | _ => own()
+    switch run->otherRunAwaiting {
+    | Some(asker) => askFor(asker)
+    | None => own()
     }
   )
 
