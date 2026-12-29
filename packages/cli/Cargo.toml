@@ -73,11 +73,12 @@ hyperfuel-format = "4"
 hyperfuel-net-types = "5"
 hypersync-client-solana = "0.2.0"
 hypersync-solana-net-types = "0.2.0"
-# Validate user-supplied SVM program and account IDs decode to exactly 32 bytes.
+# Base58 of any length: RPC instruction data and IDL constants.
 bs58 = "0.5.1"
-# Base58 of 32 and 64 byte values only, for the addresses, hashes and signatures
-# of fetched rows.
+# Base58 of 32 and 64 bytes only, several times faster: addresses, hashes and
+# signatures.
 five8 = "0.2.1"
+borsh = { version = "1", features = ["derive"] }
 faster-hex = "0.9"
 ruint = "1"
 env_logger = "0.11"

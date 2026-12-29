@@ -21,6 +21,7 @@ use super::{
 };
 use crate::ecosystems::evm::registration::{EvmParams, ParamCell};
 use crate::ecosystems::simulated_value::PlaceholderAddresses;
+use crate::ecosystems::svm::base58::Pubkey;
 use crate::js_value::JsTape;
 
 pub(crate) enum Item {
@@ -45,8 +46,9 @@ pub(crate) enum Item {
         transaction_index: u32,
         path: Vec<i64>,
         registration: u32,
-        program_id: String,
-        accounts: Vec<String>,
+        program_id: Pubkey,
+        /// Empty unless the registration reads them.
+        accounts: Vec<Pubkey>,
         data: Vec<u8>,
         is_inner: bool,
         args: Option<JsTape>,

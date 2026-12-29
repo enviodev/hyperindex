@@ -36,6 +36,7 @@ use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::simulated_value::{
     self as value, PlaceholderAddresses, ValueError, ValueResult, at_index, at_key,
 };
+use crate::ecosystems::svm::base58::Pubkey;
 
 /// A registration as `simulate` items name it.
 #[derive(Clone)]
@@ -229,8 +230,8 @@ enum EventRow {
         slot: u64,
         transaction_index: u32,
         path: Vec<u32>,
-        program_id: String,
-        accounts: Vec<String>,
+        program_id: Pubkey,
+        accounts: Vec<Pubkey>,
         data: Vec<u8>,
         is_inner: bool,
         logs: Option<Vec<(String, String)>>,
@@ -267,7 +268,9 @@ impl EventRow {
             EventRow::Fuel {
                 root_contract_id, ..
             } => crate::hex::to_hex(root_contract_id),
-            EventRow::Svm { program_id, .. } => program_id.clone(),
+            EventRow::Svm { program_id, .. } => {
+                crate::ecosystems::svm::base58::encode_32(program_id)
+            }
         }
     }
 
@@ -418,7 +421,7 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
                 transaction_index: *transaction_index,
                 path: 0,
                 program_id,
-                accounts: accounts.clone(),
+                accounts,
                 data,
                 is_inner: *is_inner,
                 logs: None,
@@ -1103,24 +1106,22 @@ impl<'a> Reader<'a> {
         paths.insert(path.clone(), index);
 
         let program_id = match field("programId") {
-            Some(given) => {
-                at_key("programId", || value::text(given).map(str::to_string)).map_err(in_item)?
-            }
-            None => config.program_id.clone(),
+            Some(given) => at_key("programId", || pubkey(given)).map_err(in_item)?,
+            None => config
+                .program_key
+                .ok_or_else(|| format!("program {program} is not on the chain"))?,
         };
         // `accountArguments` is the list the call carries, so it stands as
         // written. Named accounts go back onto their declared slots, a slot
         // the item leaves out carrying the program id: chain's own stand-in
         // for an absent account.
-        let accounts: Vec<String> = match (field("accountArguments"), field("accounts")) {
+        let accounts: Vec<Pubkey> = match (field("accountArguments"), field("accounts")) {
             (Some(given), _) => at_key("accountArguments", || {
                 value::array(given)?
                     .iter()
                     .enumerate()
-                    .map(|(position, account)| {
-                        at_index(position, || value::text(account).map(str::to_string))
-                    })
-                    .collect::<ValueResult<Vec<String>>>()
+                    .map(|(position, account)| at_index(position, || pubkey(account)))
+                    .collect::<ValueResult<Vec<_>>>()
             })
             .map_err(in_item)?,
             (None, Some(named)) => {
@@ -1130,21 +1131,21 @@ impl<'a> Reader<'a> {
                     .iter()
                     .map(|slot| {
                         let Some(name) = slot else {
-                            return Ok(program_id.clone());
+                            return Ok(program_id);
                         };
                         match named.get(name).filter(|value| !value.is_null()) {
-                            None => Ok(program_id.clone()),
+                            None => Ok(program_id),
                             Some(account) => at_key("accounts", || {
                                 at_key(name, || {
                                     let address = value::object(account)?
                                         .get("address")
                                         .unwrap_or(&Value::Null);
-                                    at_key("address", || value::text(address).map(str::to_string))
+                                    at_key("address", || pubkey(address))
                                 })
                             }),
                         }
                     })
-                    .collect::<ValueResult<Vec<String>>>()
+                    .collect::<ValueResult<Vec<_>>>()
                     .map_err(in_item)?
             }
             (None, None) => Vec::new(),
@@ -1274,8 +1275,7 @@ impl<'a> Reader<'a> {
             Ecosystem::Svm => {
                 for (transaction, activities) in self.svm_transactions.values() {
                     let touched: Vec<&simple::AccountActivity> = activities.iter().collect();
-                    svm::push_transaction(&mut transaction_rows, transaction, Some(&touched))
-                        .map_err(fail)?;
+                    svm::push_transaction(&mut transaction_rows, transaction, Some(&touched));
                 }
                 for (block, counts) in self.svm_blocks.values() {
                     svm::push_block(&mut block_rows, block, *counts).map_err(fail)?;
@@ -1371,18 +1371,21 @@ fn svm_block(
     ))
 }
 
-fn base58<T: std::str::FromStr>(text: &str) -> ValueResult<T>
-where
-    T::Err: std::fmt::Display,
-{
-    text.parse::<T>()
-        .map_err(|error| ValueError::new(format!("{text:?} is not valid base58: {error}")))
+/// An address, a hash or a signature a test wrote.
+fn base58<T: std::str::FromStr>(text: &str) -> ValueResult<T> {
+    text.parse().map_err(|_| {
+        ValueError::new(format!(
+            "expected base58 text of {} bytes, got {text:?}",
+            size_of::<T>()
+        ))
+    })
 }
 
-fn keyed_field<T: std::str::FromStr>(given: Option<&Value>, key: &str) -> ValueResult<Option<T>>
-where
-    T::Err: std::fmt::Display,
-{
+fn pubkey(given: &Value) -> ValueResult<Pubkey> {
+    base58::<simple::Address>(value::text(given)?).map(|address| address.0)
+}
+
+fn keyed_field<T: std::str::FromStr>(given: Option<&Value>, key: &str) -> ValueResult<Option<T>> {
     given
         .map(|given| at_key(key, || base58(value::text(given)?)))
         .transpose()
@@ -1391,10 +1394,7 @@ where
 fn keyed_list_field<T: std::str::FromStr>(
     given: Option<&Value>,
     key: &str,
-) -> ValueResult<Option<Vec<T>>>
-where
-    T::Err: std::fmt::Display,
-{
+) -> ValueResult<Option<Vec<T>>> {
     given
         .map(|given| {
             at_key(key, || {

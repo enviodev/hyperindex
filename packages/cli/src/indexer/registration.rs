@@ -36,7 +36,7 @@ use crate::ecosystems::evm::log_filter::{DataFilter, LogFilter, LogFilters, Topi
 use crate::ecosystems::evm::param_filter::{data_words, parse_topic_filter, parse_value_filter};
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
 use crate::ecosystems::evm::topic_encoding::is_address;
-use crate::ecosystems::svm::pubkey::is_svm_pubkey;
+use crate::ecosystems::svm::base58;
 use crate::ecosystems::word_filter::Word;
 use crate::fetching::fetch_state::{BlockRegistration, EventRegistration, TransactionRegistration};
 
@@ -825,10 +825,11 @@ fn svm_filter(
                 let values = values
                     .into_iter()
                     .map(|value| match value {
-                        Value::String(pubkey) if is_svm_pubkey(&pubkey) => Ok(pubkey),
-                        Value::String(pubkey) => Err(invalid(format!(
-                            "The \"{name}\" filter value \"{pubkey}\" is not a base58 SVM pubkey."
-                        ))),
+                        Value::String(pubkey) => base58::decode_32(&pubkey).ok_or_else(|| {
+                            invalid(format!(
+                                "The \"{name}\" filter value \"{pubkey}\" is not a base58 SVM pubkey."
+                            ))
+                        }),
                         _ => Err(invalid(format!(
                             "The \"{name}\" filter must list base58 pubkeys as strings."
                         ))),
@@ -2382,7 +2383,11 @@ programs:
                     .map(|group| {
                         group
                             .iter()
-                            .map(|filter| json!([filter.position, filter.values]))
+                            .map(|filter| {
+                                let values: Vec<String> =
+                                    filter.values.iter().map(base58::encode_32).collect();
+                                json!([filter.position, values])
+                            })
                             .collect()
                     })
                     .collect();
