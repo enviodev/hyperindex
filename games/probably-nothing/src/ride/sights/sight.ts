@@ -7,7 +7,7 @@ import { USUAL_RADIUS } from "../looked-at.ts";
 import type { Ride } from "../ride.ts";
 
 /** What a sight needs of a ride. */
-export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow"> & {
+export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow" | "hasHandsFull"> & {
   glanceAt: Ride["glanceAt"];
   /** Where what somebody speaks of is. */
   readonly speaksOf: Ride["speaksOf"];
@@ -36,7 +36,7 @@ const BEHIND = 26;
 const HEARD_WITHIN = 11;
 /** Metres from the middle of a scene to where nothing of it is any more. */
 const FROM_ITS_EDGE = 4;
-/** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless the player aims. From so many metres before it to so many, and this share of the way to its middle. */
+/** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless there is something to do. From so many metres before it to so many, and this share of the way to its middle. */
 const GLANCES = { from: 18, to: 3, share: 0.75 };
 /** What somebody speaks of is looked at from wherever they begin, round a bend too, until it is so many metres ahead. */
 const GLANCES_UNTIL_TOLD = 1.2;
@@ -118,7 +118,9 @@ export abstract class Sight {
     const { input, gfx } = host.services;
     const away = host.z - point.z;
     const isInReach = host.speaksOf === point ? away > GLANCES_UNTIL_TOLD : away < GLANCES.from && away > GLANCES.to;
-    if (host.isNarrow && !gfx.reducedMotion && !host.fast && isInReach && !input.held.has("press")) host.glanceAt ??= glance.set(point.x * GLANCES.share, point.y, point.z);
+    const mayLook = host.isNarrow && !gfx.reducedMotion && !host.fast && !host.hasHandsFull && isInReach;
+    // What a finger comes down on mustn't move away from under it.
+    if (mayLook && (host.glanceAt === glance || !input.held.has("press"))) host.glanceAt ??= glance.set(point.x * GLANCES.share, point.y, point.z);
     else if (host.glanceAt === glance) host.glanceAt = null;
   }
   dispose(): void {

@@ -63,9 +63,15 @@ check("whoever touches a duck beside the line is told who it is", async (game) =
   const player = new Player(game);
   await player.start();
   const isNear = ({ id, isInPicture }: { id: string; isInPicture: boolean }) => /^duck-\d+$/.test(id) && isInPicture;
-  const { things } = await player.rideUntil("a duck beside the line", ({ things }) => things.some(isNear));
-  await game.press(things.find(isNear)!.id);
-  await game.picture("the duck");
   const words = Object.values(DUCK_WORDS).map(([, text]) => text);
-  await player.until("what the duck is", ({ said }) => said.some(({ text }) => words.some((word) => word.startsWith(text))), { seconds: 15 });
+  const isTold = ({ said }: { said: { text: string }[] }) => said.some(({ text }) => words.some((word) => word.startsWith(text)));
+  await player.rideUntil("a duck beside the line", ({ things }) => things.some(isNear));
+  // While the story is told a duck only squeaks, so whoever wants to know touches it again.
+  await player.until("what the duck is", isTold, {
+    seconds: 15,
+    meanwhile: async ({ things }) => {
+      const duck = things.find(isNear);
+      if (duck) await game.tap(duck);
+    },
+  });
 }, { address: "?ride=jpegs&hall=0", drawOneOf: 60 });

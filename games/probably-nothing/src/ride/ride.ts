@@ -520,6 +520,10 @@ export class Ride implements Place {
   private get isHolding(): boolean {
     return this.lyingToys.some(({ isHeld }) => isHeld) || this.dressingUp?.isBefore === true || this.setPiece.isHolding === true;
   }
+  /** There is something to do here, and the eyes belong to that too. */
+  get hasHandsFull(): boolean {
+    return this.isStanding || this.isHolding;
+  }
   wear(id: MaskId): void {
     this.maskOn.wear(id);
   }
@@ -621,7 +625,7 @@ export class Ride implements Place {
     gfx.looksAt = { as: "held", distance: mesh.getWorldPosition(new THREE.Vector3()).distanceTo(this.camera.position) };
   }
   private get isBusy(): boolean {
-    return this.services.talk.busy || this.isStanding || this.isHolding;
+    return this.services.talk.busy || this.hasHandsFull;
   }
   /** The story goes first: a scene is told as soon as it has been quiet for long enough. */
   private get isSceneNext(): boolean {
@@ -629,7 +633,7 @@ export class Ride implements Place {
   }
   /** Says something about what has just been touched or read, if nobody speaks and no scene is about to be told. */
   private answer(lines: RideLines["lines"], onlyEver = false): void {
-    this.told.answer(lines, { isBusy: !this.services.talk.isFreeForThings || this.isSceneNext || this.isStanding || this.isHolding || this.temptations.some(({ isNear }) => isNear), onlyEver });
+    this.told.answer(lines, { isBusy: !this.services.talk.isFreeForThings || this.isSceneNext || this.hasHandsFull || this.temptations.some(({ isNear }) => isNear), onlyEver });
   }
 
   private lit(hall: Hall): void {
@@ -1239,7 +1243,7 @@ export class Ride implements Place {
     }
     save.data.played += dt;
     this.plainSight.update(dt);
-    this.told.update(dt, { isBusy: this.isBusy, isResting: talk.isResting, isFreeForThings: talk.busy && talk.isFreeForThings && !this.isStanding && !this.isHolding, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
+    this.told.update(dt, { isBusy: this.isBusy, isResting: talk.isResting, isFreeForThings: talk.busy && talk.isFreeForThings && !this.hasHandsFull, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
     this.turnTheYear(dt);
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);

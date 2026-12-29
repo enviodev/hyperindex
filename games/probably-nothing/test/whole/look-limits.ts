@@ -19,6 +19,10 @@ export const LOOK_LIMITS = {
     /** Halls between two places that a sign is looked at from. The wagon needs about two seconds for that. */
     every: 0.25,
   },
+  /** The least contrast of ink with its paper in a sunbeam. Small signs two halls off had 1.4 when the beam went over their ink, and 2.1 without that. */
+  inkInSun: 2,
+  /** Places 0.65 m apart from which a lesson's note can be read, so 0.4 seconds without turning one's head. Notes right behind an arch had none on a phone. */
+  lessonReadFrom: 2,
   /** The share of a scene that the wagon and GM-9 may be in front of where the wagon stops for it. On an upright phone the view turns to a scene on the left, and more of the desk comes with it. */
   behindWagon: { mouse: 0.1, touch: 0.25 } satisfies Record<Hand, number>,
   /** Pixels of a phone that a finger needs. */
