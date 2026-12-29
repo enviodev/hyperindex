@@ -9,6 +9,8 @@ import type { Ride } from "../ride.ts";
 /** What a sight needs of a ride. */
 export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow"> & {
   glanceAt: Ride["glanceAt"];
+  /** Where what somebody speaks of is. */
+  readonly speaksOf: Ride["speaksOf"];
   readonly tunnel: Pick<Ride["tunnel"], "falls">;
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
   readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
@@ -35,7 +37,9 @@ const HEARD_WITHIN = 11;
 /** Metres from the middle of a scene to where nothing of it is any more. */
 const FROM_ITS_EDGE = 4;
 /** Held upright, a picture is too narrow for a scene and the line, so the driver looks round at it, unless the player aims. From so many metres before it to so many, and this share of the way to its middle. */
-const GLANCES = { from: 11, to: 3, share: 0.75 };
+const GLANCES = { from: 18, to: 3, share: 0.75 };
+/** What somebody speaks of is looked at from wherever they begin, round a bend too, until it is so many metres ahead. */
+const GLANCES_UNTIL_TOLD = 1.2;
 
 /**
  * A scene of the story beside the line, seen from a wagon that stands before it. Who, doing what,
@@ -62,9 +66,9 @@ export abstract class Sight {
   protected readonly point: THREE.Vector3;
   /** Metres from there to its edge. */
   readonly radius: number = USUAL_RADIUS;
-  /** What there is to look at, if this is its hall. Whoever has the lamp near it hears what is said about it. */
+  /** What there is to look at, if this is its hall. Whoever has the lamp near it hears what is said about it. It goes along with a scene that moves. */
   pointIn(hall: number): THREE.Vector3 | null {
-    return hall === this.hall ? this.point.clone() : null;
+    return hall === this.hall ? this.point : null;
   }
   /** The first thing in it that a ray meets. */
   hitBy(ray: THREE.Raycaster): THREE.Intersection | null {
@@ -110,9 +114,11 @@ export abstract class Sight {
     if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) this.sounds(this.since - dt, this.since);
   }
   private lookRound(): void {
-    const { host, ahead, point, glance } = this;
+    const { host, point, glance } = this;
     const { input, gfx } = host.services;
-    if (host.isNarrow && !gfx.reducedMotion && !host.fast && ahead < GLANCES.from && ahead > GLANCES.to && !input.held.has("press")) host.glanceAt ??= glance.set(point.x * GLANCES.share, point.y, point.z);
+    const away = host.z - point.z;
+    const isInReach = host.speaksOf === point ? away > GLANCES_UNTIL_TOLD : away < GLANCES.from && away > GLANCES.to;
+    if (host.isNarrow && !gfx.reducedMotion && !host.fast && isInReach && !input.held.has("press")) host.glanceAt ??= glance.set(point.x * GLANCES.share, point.y, point.z);
     else if (host.glanceAt === glance) host.glanceAt = null;
   }
   dispose(): void {

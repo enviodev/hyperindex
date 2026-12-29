@@ -35,7 +35,7 @@ async function along(look: RideId, { reducedMotion = false } = {}) {
   const heard: string[] = [];
   const audio = new Proxy({}, { get: (_, name) => () => heard.push(String(name)) });
   const people = await loadPeople(look, "low");
-  const ride = { people, scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null as THREE.Vector3 | null, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { input: { held: new Set() }, audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
+  const ride = { people, scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null as THREE.Vector3 | null, speaksOf: null as THREE.Vector3 | null, tunnel: { falls: null }, hands: { add: (grip: Grip) => grips.push(grip), remove: (grip: Grip) => grips.splice(grips.indexOf(grip), 1) }, services: { input: { held: new Set() }, audio, talk: { busy: false }, gfx: { quality: "low", reducedMotion } } };
   const sights = await loadSights(look, ride as unknown as SightHost);
   const groupOf = (sight: (typeof sights)[number]) => (sight as unknown as { group: THREE.Group }).group;
   const pose = (root: THREE.Object3D) => {
@@ -96,16 +96,17 @@ test.each(WITH_SIGHTS)("no pane and no flame beside the line of %s flickers", as
   expect(wrong).toEqual([]);
 });
 
-test("whoever holds it upright looks round at a scene until it is passed, unless they aim", async () => {
+test("whoever holds it upright looks round at a scene until it is passed, unless they aim, and for as long as somebody speaks of it", async () => {
   const { ride, sights, groupOf } = await along("peg");
   ride.isNarrow = true;
-  const looksAt = (ahead: number, held: string[] = []) => {
+  const looksAt = (ahead: number, held: string[] = [], isSpokenOf = false) => {
+    ride.speaksOf = isSpokenOf ? sights[0]!.pointIn(sights[0]!.hall) : null;
     ride.services.input.held = new Set(held);
     ride.z = groupOf(sights[0]!).position.z + ahead;
     sights[0]!.update(DT);
     return ride.glanceAt !== null;
   };
-  expect({ far: looksAt(15), near: looksAt(8), aims: looksAt(8, ["press"]), again: looksAt(6), past: looksAt(1) }).toEqual({ far: false, near: true, aims: false, again: true, past: false });
+  expect({ far: looksAt(20), near: looksAt(8), aims: looksAt(8, ["press"]), again: looksAt(6), past: looksAt(1), toldFrom: looksAt(20, [], true), toldUntil: looksAt(2, [], true), toldAndPast: looksAt(1, [], true) }).toEqual({ far: false, near: true, aims: false, again: true, past: false, toldFrom: true, toldUntil: true, toldAndPast: false });
 });
 
 test("the coin maker makes a coin of whoever presses it, once at a time", async () => {

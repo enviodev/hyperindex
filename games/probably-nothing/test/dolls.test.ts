@@ -21,7 +21,7 @@ afterEach(() => {
 
 async function along(look: RideId) {
   const people = await loadPeople(look, "low");
-  const ride = { people, brakes: new Map<string, number>(), scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null, tunnel: { falls: null }, hands: { add: () => {}, remove: () => {} }, services: { input: { held: new Set() }, audio: new Proxy({}, { get: () => () => {} }), talk: { busy: false }, gfx: { quality: "low", reducedMotion: false } } };
+  const ride = { people, brakes: new Map<string, number>(), scene: new THREE.Scene(), z: 0, fast: false, isNarrow: false, glanceAt: null, speaksOf: null, tunnel: { falls: null }, hands: { add: () => {}, remove: () => {} }, services: { input: { held: new Set() }, audio: new Proxy({}, { get: () => () => {} }), talk: { busy: false }, gfx: { quality: "low", reducedMotion: false } } };
   const sights = await loadSights(look, ride as unknown as SightHost);
   return { people, ride, sights: sights.map((sight) => ({ sight, group: (sight as unknown as { group: THREE.Group }).group })) };
 }

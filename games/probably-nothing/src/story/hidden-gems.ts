@@ -255,5 +255,5 @@ export const ODD_TAGS: Record<RideId, Gem & { hall: number }> = {
   head: { ...gem("token", "0.00024 dollars", "For you. Don't spend it all at once."), hall: 8 },
   // One wei.
   locks: { ...gem("eth", "0.000000000000000001", "Money can't get any smaller."), hall: 5 },
-  morning: { ...gem("reward", "* Star *", "Signed with stars on both sides"), hall: 5 },
+  morning: { ...gem("reward", "* Star *", "Signed with stars on both sides"), hall: 6 },
 };

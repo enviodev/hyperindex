@@ -35,7 +35,7 @@ test("every ride shows its years, and says where one ends", () => {
     letters: "0: 2023",
     head: "0: 2026",
     locks: "0: 2026",
-    morning: "0: 2019, 5: 2026",
+    morning: "0: 2019, 6: 2026",
   });
 });
 
@@ -50,7 +50,7 @@ test("the entrance that one rolls towards says the same year as the screen, or n
     const screen = [...String(yearOf(blocks[i]!))].map(glyphIndex);
     return sign.join() === screen.join() ? [] : [`${ride} ${i}: ${sign.length === 0 ? "none" : "another"}`];
   }));
-  expect(signs).toEqual(["genesis 1: none", "genesis 2: none", "kitties 6: none", "jpegs 2: none", "halt 1: none", "halt 6: none", "morning 4: none"]);
+  expect(signs).toEqual(["genesis 1: none", "genesis 2: none", "kitties 6: none", "jpegs 2: none", "halt 1: none", "halt 6: none", "morning 5: none"]);
 });
 
 test("time never goes backwards within a ride", () => {

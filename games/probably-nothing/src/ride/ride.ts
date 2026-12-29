@@ -138,6 +138,8 @@ const YEARS_RUN = { far: 1.6, near: 0.8 };
 const LEFT_UP_FOR = 5;
 /** Metres before a stop from which its scene is told of, so that the wagon need not dawdle there until all is said, and past it. */
 const [TOLD_FROM, TOLD_UNTIL] = [13, 2.5];
+/** Metres before it from which it is told of even if it isn't in the picture yet: somebody may be looking elsewhere. */
+const TOLD_UNSEEN_FROM = 3;
 /** Metres that a thing beside the line is out of an upright picture sooner than out of a wide one. */
 const OUT_OF_UPRIGHT_SOONER = 2.5;
 /** Metres from the middle of a thing on a shelf to its edge. */
@@ -721,6 +723,11 @@ export class Ride implements Place {
     const { x, y } = line.toWorld(at, new THREE.Vector3()).project(this.services.gfx.camera);
     return { x: clamp(x, -1, 1), y: clamp(y, -1, 1) };
   }
+  private isInPicture(at: THREE.Vector3): boolean {
+    const { x, y, z } = line.toWorld(at, new THREE.Vector3()).project(this.services.gfx.camera);
+    // Behind the eye it is further off than the end of the view.
+    return Math.abs(x) < 1 && Math.abs(y) < 1 && z < 1;
+  }
   /** The tag that a finger stays on, in the last picture. The view may bring it in from the edge, away from under the finger, and it is still the one that is meant. */
   private wordsHeldOn(): Frame | null {
     const { finger } = this.services.input;
@@ -768,7 +775,8 @@ export class Ride implements Place {
     // What comes after a job tells how it ends, and nobody sees past the mirror.
     const waitsAt = Math.max(this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
     if (stop && stop.z < waitsAt) return { is: "ahead" };
-    return at && stop && !this.fast && stop.z - this.z > -TOLD_FROM && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
+    const from = at && this.isInPicture(at) ? TOLD_FROM : TOLD_UNSEEN_FROM;
+    return at && stop && !this.fast && stop.z - this.z > -from && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
   }
   /** What a thrown toy can hit. */
   private readonly surroundings: Surroundings = {
