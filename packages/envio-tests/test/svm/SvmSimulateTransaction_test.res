@@ -132,8 +132,8 @@ describe("SVM simulate transaction fields", () => {
       accountKeys: [feePayerAddr],
       recentBlockhash: blockhash,
       version: "legacy",
-      // Without their indexes, in the order of their base58 text.
-      touched: [mint, blockhash],
+      // Given without their indexes, they stay in the order given.
+      touched: [blockhash, mint],
     });
   });
 

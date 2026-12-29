@@ -193,7 +193,10 @@ pub(crate) const INSTRUCTION: &[HandlerField] = &[
 
 pub(crate) const BLOCK_KEYS: &[&str] = &["slot", "blockhash", "block_time"];
 pub(crate) const TX_KEYS: &[&str] = &["slot", "transaction_index"];
-pub(crate) const ACTIVITY_KEYS: &[&str] = &["slot", "transaction_index", "account"];
+/// With the account's place in the transaction, which orders its activities:
+/// HyperSync returns older ones in no useful order.
+pub(crate) const ACTIVITY_KEYS: &[&str] =
+    &["slot", "transaction_index", "account", "account_index"];
 pub(crate) const LOG_KEYS: &[&str] = &["slot", "transaction_index", "instruction_address"];
 
 /// Always fetched for matching and join keys. Handler `fields.instruction`
@@ -468,7 +471,13 @@ mod tests {
     fn lamports_pre_does_not_fetch_post() {
         assert_eq!(
             account_activity_query_columns(&["lamports.pre".to_string()]).unwrap(),
-            vec!["slot", "transaction_index", "account", "pre_balance"]
+            vec![
+                "slot",
+                "transaction_index",
+                "account",
+                "account_index",
+                "pre_balance"
+            ]
         );
     }
 

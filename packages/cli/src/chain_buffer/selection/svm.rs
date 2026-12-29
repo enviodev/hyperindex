@@ -859,7 +859,13 @@ mod tests {
             (
                 vec!["slot", "blockhash", "block_time", "block_height"],
                 vec!["slot", "transaction_index", "transaction_id"],
-                vec!["slot", "transaction_index", "account", "mint"],
+                vec![
+                    "slot",
+                    "transaction_index",
+                    "account",
+                    "account_index",
+                    "mint"
+                ],
                 vec![
                     "slot",
                     "transaction_index",
@@ -893,6 +899,7 @@ mod tests {
                     "slot",
                     "transaction_index",
                     "account",
+                    "account_index",
                     "mint",
                     "post_balance"
                 ],
@@ -911,7 +918,7 @@ mod tests {
         );
         assert_eq!(
             built.account_activity_columns,
-            vec!["slot", "transaction_index", "account"]
+            vec!["slot", "transaction_index", "account", "account_index"]
         );
     }
 

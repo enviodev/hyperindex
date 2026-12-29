@@ -568,16 +568,8 @@ pub(crate) fn push_transaction(
             .iter()
             .filter_map(|row| StoredActivity::of(row))
             .collect();
-        // An account whose index wasn't selected sorts by its base58 text.
-        stored.sort_by_cached_key(|activity| {
-            (
-                activity.account_index.unwrap_or(u32::MAX),
-                activity
-                    .account_index
-                    .is_none()
-                    .then(|| base58::encode_32(&activity.address)),
-            )
-        });
+        // A simulated activity can come without its index. Those stay as given.
+        stored.sort_by_key(|activity| activity.account_index.unwrap_or(u32::MAX));
         borsh::to_vec(&stored).expect("writing to a Vec does not fail")
     });
     let bit = |field: SvmTxField, present: bool| present_tx_bit(field, present);
