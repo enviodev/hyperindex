@@ -61,7 +61,7 @@ let keepWritten = (loop: t, run: run) =>
   }
 
 // Notes the time the run took until it was over or left behind.
-let recordSeconds = (loop: t, {event: {handler: {stat}}, isAtTurn, isPreload, startedAt}: run) =>
+let recordSeconds = (loop: t, {event: {stat}, isAtTurn, isPreload, startedAt}: run) =>
   stat->Option.forEach(stat => {
     let to = loop->clock->Clock.readTimeRef
     isAtTurn && !isPreload
@@ -74,38 +74,11 @@ let awaitingRuns = (loop: t) => {
   loop.awaiting
 }
 
-// The runs that find out what later events need go by what this one wrote so far.
-let leaveExpected = (loop: t, {writes, event: {position}}: run) =>
-  writes
-  ->Null.toOption
-  ->Option.forEach(writes =>
-    writes->Map.forEachWithKey((row, cell) =>
-      switch loop.expectedRows->Map.get(cell) {
-      | Some((_, leftAt)) if leftAt > position => ()
-      | _ => loop.expectedRows->Map.set(cell, (row, position))
-      }
-    )
-  )
-
-// Unless its event was handled since.
-let expectedBy = (loop: t, {isPreload, event: {position}}: run, cell) =>
-  if isPreload {
-    switch loop.expectedRows->Map.get(cell) {
-    | Some((row, leftAt)) if leftAt < position && leftAt >= loop.nextFresh => Some(row)
-    | _ => None
-    }
-  } else {
-    None
-  }
-
 // The run asked for all it can without an answer.
 let endBurst = (loop: t, run: run) => {
   run.isBurstWatched = false
   switch run.status {
   | Running if run.isPreload || (run.isInOrder && run.awaitsAnswers) =>
-    if run.isPreload {
-      loop->leaveExpected(run)
-    }
     if run.hasReadTooMuch {
       run.status = Aborted
       loop->recordSeconds(run)

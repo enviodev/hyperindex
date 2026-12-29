@@ -75,12 +75,10 @@ type t = {
   // How many hand-overs Rust had taken as it told last.
   mutable heardOf: int,
   mutable forgottenUntil: float,
-  // What preload runs left of rows, for those of the events after them, each with the last
-  // event that did.
-  expectedRows: Map.t<cell, (row, float)>,
+  // How many events in a row, by now, found all that their first run asked for at hand.
+  mutable eventsSinceMiss: int,
   // Some run read `context.isPreload`, which no source told. Every event starts over.
   mutable foundIsPreload: bool,
-  handlers: Map.t<unknown, handlerUse>,
   mutable stretch: Null.t<stretch>,
   // What the run in order that goes on read, in case it won't count.
   reads: array<cell>,
@@ -150,6 +148,13 @@ let clock = (loop: t) => loop.runtime.hostState->HostState.clock
 // Of handlers that read `context.isPreload`, runs early are for what they find out alone. The
 // one that counts comes at the event's turn, one after another, and is never aborted.
 let readsIsPreload = (loop: t) => loop.runtime.readsIsPreload
+
+// What so many events in a row that miss nothing show: the handlers find all they ask for at
+// hand, and need no preload run.
+let eventsToSkipPreload = 64
+
+let needsPreload = ({eventsSinceMiss}: t, {hadPreload}: event) =>
+  !hadPreload && eventsSinceMiss < eventsToSkipPreload
 
 let eventAt = (loop: t, position) => loop.events->Array.get((position -. loop.front)->Float.toInt)
 

@@ -152,7 +152,7 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
   | outcome =>
     if outcome === None {
       run.lacksOutput = true
-      run->noteWait
+      loop->noteWait(run)
       run->onStored(() => call.isLeftByStored = true)
       loop->tellWhoAsks(run)
       loop->pushCall(Calls, call)

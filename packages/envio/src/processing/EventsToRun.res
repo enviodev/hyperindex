@@ -15,7 +15,7 @@ let storeUpTo = (loop: t, front) => {
   if count > 0 {
     loop->stopWatching
     for at in 0 to count - 1 {
-      let {run, handler: {stat}} = loop.events->Array.getUnsafe(at)
+      let {run, stat} = loop.events->Array.getUnsafe(at)
       switch run->Null.toOption {
       | Some(run) =>
         run.status = Stored
@@ -154,28 +154,18 @@ let receive = (
   }
 }
 
-let handlerUseOf = (loop: t, subject: HandlerRun.subject) => {
-  let key = switch subject {
-  | Item(Event({eventConfig})) => eventConfig->(Utils.magic: Internal.eventConfig => unknown)
-  | Item(Block({handler})) => handler->Obj.magic
-  | Item(Transaction({handler})) => handler->Obj.magic
-  | Rollback({handler}) => handler->Obj.magic
+let statOf = (loop: t, subject: HandlerRun.subject) =>
+  switch subject {
+  | Item(Event({eventConfig})) =>
+    Some(loop.runtime.hostState->HostState.handlerStatFor(eventConfig))
+  | Item(Block(_) | Transaction(_)) | Rollback(_) => None
   }
-  loop.handlers->Utils.Map.getOrAdd(key, () => {
-    stat: switch subject {
-    | Item(Event({eventConfig})) =>
-      Some(loop.runtime.hostState->HostState.handlerStatFor(eventConfig))
-    | Item(Block(_) | Transaction(_)) | Rollback(_) => None
-    },
-    eventsSinceMiss: 0,
-  })
-}
 
 let eventsOf = (loop: t, subjects: array<HandlerRun.subject>) => {
   let first = loop.front +. loop.events->Array.length->Int.toFloat
   subjects->Array.mapWithIndex((subject, at) => {
     subject,
-    handler: loop->handlerUseOf(subject),
+    stat: loop->statOf(subject),
     position: first +. at->Int.toFloat,
     isLastOfChunk: at === subjects->Array.length - 1,
     run: Null.null,

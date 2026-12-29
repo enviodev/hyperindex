@@ -173,7 +173,6 @@ let forgetRows = (loop: t) => {
   loop.unnumbered->Array.forEach(release)
   release(loop.named)
   loop.cellsByNumber = Map.make()
-  loop.expectedRows->Map.clear
   loop->noteLost
   loop.tables->Array.forEach(table => {
     table.cells = Map.make()

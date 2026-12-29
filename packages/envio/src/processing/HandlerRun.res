@@ -134,12 +134,6 @@ type askedFor = Cell(cell) | OutputOf(call)
 
 type found = Row(row) | Matching(array<cell>) | Outcome(result<Internal.effectOutput, exn>)
 
-type handlerUse = {
-  stat: option<HostState.handlerStat>,
-  // How many events in a row found at hand all their first run asked for.
-  mutable eventsSinceMiss: int,
-}
-
 type rec run = {
   event: event,
   hostState: HostState.t,
@@ -222,7 +216,8 @@ and asked = {
 
 and event = {
   subject: subject,
-  handler: handlerUse,
+  // What it counts for in metrics.
+  stat: option<HostState.handlerStat>,
   // Its place among all the events of this start of the indexer.
   position: float,
   // The last of the items handed over at once, which are stored together.
@@ -312,13 +307,6 @@ let drop = (run: run) => {
   run.onStored = Null.null
   run.writes = Null.null
 }
-
-// What so many events in a row that miss nothing show: their handler finds all it asks for at
-// hand, and needs no preload run.
-let eventsToTrustHandler = 64
-
-let needsPreload = ({hadPreload, handler}: event) =>
-  !hadPreload && handler.eventsSinceMiss < eventsToTrustHandler
 
 // Has it done once the run is stored.
 let onStored = (run: run, apply) =>

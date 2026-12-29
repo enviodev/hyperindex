@@ -41,7 +41,8 @@ let nextAfterPreloads = (loop: t) => {
   switch fresh {
   // Rust is yet to tell which events are stored.
   | _ if mayStartUntil < front => None
-  | Some(event) if mayCount && event->needsPreload => Some({position: nextFresh, isPreload: true})
+  | Some(event) if mayCount && loop->needsPreload(event) =>
+    Some({position: nextFresh, isPreload: true})
   | _ =>
     switch fresh->Option.flatMap(({run}) => run->Null.toOption) {
     // A handler that tells preload runs apart may count on one being over.
@@ -57,7 +58,8 @@ let nextAfterPreloads = (loop: t) => {
     }->Option.orElse({
       let next = ref(Math.max(nextPreload, nextFresh))
       while (
-        next.contents < end && !(loop->eventAt(next.contents)->Option.mapOr(false, needsPreload))
+        next.contents < end &&
+          !(loop->eventAt(next.contents)->Option.mapOr(false, needsPreload(loop, _)))
       ) {
         next := next.contents +. 1.
       }

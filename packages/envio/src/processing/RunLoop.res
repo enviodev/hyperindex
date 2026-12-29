@@ -212,7 +212,7 @@ and start = (
       loop->recordSeconds(before)
     }
     before->drop
-  | None => event.handler.eventsSinceMiss = event.handler.eventsSinceMiss + 1
+  | None => loop.eventsSinceMiss = loop.eventsSinceMiss + 1
   }
   event.hadPreload = event.hadPreload || isPreload
   if !isFresh {
@@ -318,7 +318,6 @@ and end = (loop: t, run: run, status) => {
   switch run.status {
   | Running if run.hasMissed || run.hasReadTooMuch => loop->endBurst(run)
   | Running if run.isPreload =>
-    loop->leaveExpected(run)
     run.status = status
     loop->recordSeconds(run)
     run.refusedRead->Option.forEach(exn => loop->failBatch(exn))
@@ -438,9 +437,8 @@ let make = (runtime: HandlerRuntime.t): t => {
     rowsPutBackIn: -1,
     heardOf: 0,
     forgottenUntil: 0.,
-    expectedRows: Map.make(),
+    eventsSinceMiss: 0,
     foundIsPreload: false,
-    handlers: Map.make(),
     stretch: Null.null,
     reads: [],
     irregularIn: -1,

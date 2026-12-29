@@ -106,10 +106,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
 > => {
   // By the id: a cell from before all rows were let go of may have the number of another one now.
   let askFor = asker => loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
-  let written = switch run->writtenIn(cell) {
-  | None => loop->expectedBy(run, cell)
-  | written => written
-  }
+  let written = run->writtenIn(cell)
   switch written === None ? loop->find(run, cell) : written {
   | exception exn => toPromise(Error(exn))
   | _ if run.status !== Running => loop->makeAbort(run)
@@ -129,7 +126,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
     | exception exn => toPromise(Error(exn))
     | _ if run.awaitsAnswers =>
       if found === None {
-        run->noteWait
+        loop->noteWait(run)
         run.hasWaitedForRows = true
         loop->tellWhoAsks(run)
         loop->pushCell(AsksFor, cell)
@@ -224,7 +221,7 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
     }
   | found if run.awaitsAnswers =>
     if found === None {
-      run->noteWait
+      loop->noteWait(run)
       run.hasWaitedForRows = true
       loop->tellWhoAsks(run)
       loop->pushCell(AsksFor, cell)

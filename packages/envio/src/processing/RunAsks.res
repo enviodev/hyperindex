@@ -192,10 +192,9 @@ let waitFor = (
   loop->answerNextRound(run)
 }
 
-// The event may need a preload run to have it at hand.
-let noteWait = (run: run) => {
+let noteWait = (loop: t, run: run) => {
   run.hasWaited = true
-  run.event.handler.eventsSinceMiss = 0
+  loop.eventsSinceMiss = 0
 }
 
 // What other branches of the run wait for comes first.
