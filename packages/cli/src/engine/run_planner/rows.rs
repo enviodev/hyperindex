@@ -74,7 +74,7 @@ impl RunPlanner {
     }
 
     pub(super) fn rest_filters(&mut self) -> Result<()> {
-        let unread: BTreeSet<CellId> = self
+        let mut unread: BTreeSet<CellId> = self
             .filters
             .costly()
             .filter(|&cell| {
@@ -84,6 +84,12 @@ impl RunPlanner {
                     && !self.lookups.iter().any(|lookup| lookup.cell == cell)
             })
             .collect();
+        if !unread.is_empty() {
+            // What came for an event that is yet to run again is still to be of use to it.
+            for cell in self.runs.missed_cells() {
+                unread.remove(&cell);
+            }
+        }
         for &cell in &unread {
             self.filters.rest(cell)?;
         }

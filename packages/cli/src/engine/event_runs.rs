@@ -490,6 +490,12 @@ impl EventRuns {
         cell.read_by.is_empty() && cell.wanted_by.is_empty()
     }
 
+    /// What the last run of some event asked for in vain, there by now or not.
+    pub(crate) fn missed_cells(&self) -> impl Iterator<Item = CellId> {
+        let events = self.events.iter();
+        events.flat_map(|event| event.last_run.misses.iter().copied())
+    }
+
     /// Nobody asks for these filters any more.
     pub(crate) fn remove_filters(&mut self, filters: &BTreeSet<CellId>) {
         for &id in filters {
