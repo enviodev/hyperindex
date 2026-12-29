@@ -142,19 +142,12 @@ impl Repeated {
         if let Some(position) = self.positions.get(value) {
             return *position;
         }
-        let position = u32_len(&self.positions);
+        let position = u32::try_from(self.positions.len())
+            .expect("a chunk holds fewer rows than a u32 counts");
         self.distinct.extend_from_slice(value);
         self.positions.insert(value.into(), position);
         position
     }
-}
-
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "a chunk holds no more distinct values than one page's or one merge's rows"
-)]
-fn u32_len(positions: &HashMap<Box<[u8]>, u32>) -> u32 {
-    positions.len() as u32
 }
 
 /// Where the cell just written to a var column's `bytes` ends.
@@ -367,6 +360,8 @@ pub(crate) struct Chunk {
     tiebreaks: Vec<u64>,
     fetched: Vec<u64>,
     columns: Vec<ColumnData>,
+    /// The first key that two rows with different cells were folded under, in a
+    /// table that keeps no fetched mask: the second one is lost.
     first_dropped: Option<SortKey>,
 }
 
@@ -412,8 +407,26 @@ impl Chunk {
                 .sum::<usize>()
     }
 
-    fn sort_key(&self, row: usize) -> (u64, u64) {
+    fn sort_key(&self, row: usize) -> SortKey {
         (self.key(row), self.tiebreak(row))
+    }
+
+    /// Whether some column holds a value in both rows and the two differ.
+    fn differs_from(&self, row: usize, other: &Chunk, other_row: usize) -> bool {
+        self.columns
+            .iter()
+            .zip(&other.columns)
+            .any(|(column, other)| column.differs_from(row, other, other_row))
+    }
+
+    fn shrunk(mut self) -> Chunk {
+        self.keys.shrink_to_fit();
+        self.tiebreaks.shrink_to_fit();
+        self.fetched.shrink_to_fit();
+        for column in &mut self.columns {
+            column.shrink_to_fit();
+        }
+        self
     }
 }
 
@@ -526,29 +539,16 @@ impl ChunkBuilder {
     /// Sorts by key and tiebreak and folds rows of the same key together:
     /// the first keeps its cells, and fills the ones it lacks from the rest.
     pub(crate) fn finish(self) -> Chunk {
-        let sorted = (1..self.keys.len()).all(|row| {
-            let sort_key = |row: usize| (self.keys[row], self.tiebreaks.get(row).copied());
-            sort_key(row - 1) < sort_key(row)
-        });
-        let raw = OutChunk {
+        let raw = Chunk {
             keys: self.keys,
             tiebreaks: self.tiebreaks,
             fetched: self.fetched,
             columns: self.columns,
-            has_tiebreak: self.schema.has_tiebreak,
-            has_fetched: self.schema.has_fetched,
             first_dropped: None,
         };
-        if sorted {
-            return raw.finish();
+        if (1..raw.len()).all(|row| raw.sort_key(row - 1) < raw.sort_key(row)) {
+            return raw.shrunk();
         }
-        let raw = Chunk {
-            keys: raw.keys,
-            tiebreaks: raw.tiebreaks,
-            fetched: raw.fetched,
-            columns: raw.columns,
-            first_dropped: None,
-        };
         let mut order: Vec<usize> = (0..raw.len()).collect();
         order.sort_by_key(|&row| raw.sort_key(row));
         let mut out = OutChunk::new(&self.schema, raw.len());
@@ -563,35 +563,33 @@ impl ChunkBuilder {
             out.push_folded(&rows);
             index = end;
         }
-        out.finish()
+        out.chunk.shrunk()
     }
 }
 
 /// A chunk being assembled from rows of other chunks.
 struct OutChunk {
-    keys: Vec<u64>,
-    tiebreaks: Vec<u64>,
-    fetched: Vec<u64>,
-    columns: Vec<ColumnData>,
+    chunk: Chunk,
     has_tiebreak: bool,
     has_fetched: bool,
-    first_dropped: Option<SortKey>,
 }
 
 impl OutChunk {
     fn new(schema: &Schema, capacity: usize) -> Self {
         OutChunk {
-            keys: Vec::with_capacity(capacity),
-            tiebreaks: Vec::new(),
-            fetched: Vec::new(),
-            columns: schema
-                .columns
-                .iter()
-                .map(|kind| ColumnData::new(*kind))
-                .collect(),
+            chunk: Chunk {
+                keys: Vec::with_capacity(capacity),
+                tiebreaks: Vec::new(),
+                fetched: Vec::new(),
+                columns: schema
+                    .columns
+                    .iter()
+                    .map(|kind| ColumnData::new(*kind))
+                    .collect(),
+                first_dropped: None,
+            },
             has_tiebreak: schema.has_tiebreak,
             has_fetched: schema.has_fetched,
-            first_dropped: None,
         }
     }
 
@@ -602,51 +600,32 @@ impl OutChunk {
     /// Pushes one row from several rows of the same key: the first one's
     /// cells, filled in from the others where it has none.
     fn push_folded(&mut self, rows: &[(&Chunk, usize)]) {
-        let to = self.keys.len();
+        let out = &mut self.chunk;
+        let to = out.len();
         let (first, first_row) = rows[0];
-        if self.first_dropped.is_none()
-            && rows[1..].iter().any(|(chunk, row)| {
-                let columns = first.columns.iter().zip(&chunk.columns);
-                columns
-                    .into_iter()
-                    .any(|(kept, other)| kept.differs_from(first_row, other, *row))
-            })
-        {
-            self.first_dropped = Some(first.sort_key(first_row));
-        }
-        self.keys.push(first.key(first_row));
+        out.keys.push(first.key(first_row));
         if self.has_tiebreak {
-            self.tiebreaks.push(first.tiebreak(first_row));
+            out.tiebreaks.push(first.tiebreak(first_row));
         }
         if self.has_fetched {
-            self.fetched.push(
+            out.fetched.push(
                 rows.iter()
                     .fold(0, |mask, (chunk, row)| mask | chunk.fetched(*row)),
             );
+        } else if out.first_dropped.is_none()
+            && rows[1..]
+                .iter()
+                .any(|(chunk, row)| first.differs_from(first_row, chunk, *row))
+        {
+            out.first_dropped = Some(first.sort_key(first_row));
         }
-        for (column, data) in self.columns.iter_mut().enumerate() {
+        for (column, data) in out.columns.iter_mut().enumerate() {
             let (chunk, row) = rows
                 .iter()
                 .copied()
                 .find(|(chunk, row)| chunk.columns[column].presence.get(*row))
                 .unwrap_or((first, first_row));
             data.push_from(to, &chunk.columns[column], row);
-        }
-    }
-
-    fn finish(mut self) -> Chunk {
-        self.keys.shrink_to_fit();
-        self.tiebreaks.shrink_to_fit();
-        self.fetched.shrink_to_fit();
-        for column in &mut self.columns {
-            column.shrink_to_fit();
-        }
-        Chunk {
-            keys: self.keys,
-            tiebreaks: self.tiebreaks,
-            fetched: self.fetched,
-            columns: self.columns,
-            first_dropped: self.first_dropped,
         }
     }
 }
@@ -701,7 +680,7 @@ impl Slice {
         for row in self.start..self.end {
             out.push_copy(&self.chunk, row);
         }
-        let chunk = Arc::new(out.finish());
+        let chunk = Arc::new(out.chunk.shrunk());
         let end = chunk.len();
         Slice {
             chunk,
@@ -838,8 +817,7 @@ impl Table {
         }
     }
 
-    /// The first row ever dropped here because a row with other cells already
-    /// had its key: two different rows the key can't tell apart.
+    /// The first key ever to have held two different rows here.
     pub(crate) fn first_dropped(&self) -> Option<SortKey> {
         self.first_dropped
     }
@@ -964,7 +942,7 @@ impl Table {
                 }
             }
         }
-        let merged = out.finish();
+        let merged = out.chunk.shrunk();
         self.first_dropped = self.first_dropped.or(merged.first_dropped);
         replacement.push(Slice {
             end: merged.len(),

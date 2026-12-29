@@ -80,11 +80,6 @@ pub(crate) struct LogRow<'a> {
     pub(crate) data: &'a [u8],
 }
 
-/// A stored log's index in its block or, on some chains, in its transaction.
-pub(crate) fn log_index_of(row: &RowRef) -> u64 {
-    row.tiebreak()
-}
-
 pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) {
     builder.push_row(
         make_key(log.block_number, u64::from(log.transaction_index)),

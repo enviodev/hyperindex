@@ -164,7 +164,7 @@ describe("A chain whose logIndex restarts in every transaction", () => {
               dict{
                 "level": JSON.String("error"),
                 "msg": JSON.String(
-                  "Lost an event: the source returned two different logs with the same block, transactionIndex and logIndex, and only the first is indexed. Other blocks of this chain can be affected too, and this is reported once. Try another source for the chain in config.yaml, and report it at https://github.com/enviodev/hyperindex/issues",
+                  "Lost an event: the source returned two different logs with the same block, transactionIndex and logIndex, and only the first is indexed. This is reported once per chain, so other blocks can be affected too. Try another source for the chain in config.yaml, or report it at https://github.com/enviodev/hyperindex/issues",
                 ),
                 "chainId": JSON.Number(chainId),
                 "blockNumber": JSON.Number(2.),

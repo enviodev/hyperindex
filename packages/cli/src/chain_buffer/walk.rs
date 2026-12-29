@@ -610,7 +610,7 @@ impl Walker<'_> {
                 .clone();
             self.items.push(Item::EvmLog {
                 block_number: log.block_number,
-                log_index: evm::log_index_of(row),
+                log_index: row.tiebreak(),
                 transaction_index,
                 registration: registration.index,
                 src_address,
