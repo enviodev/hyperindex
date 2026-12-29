@@ -81,8 +81,6 @@ type t = {
   // Some run read `context.isPreload`, which no source told. Every event starts over.
   mutable foundIsPreload: bool,
   handlers: Map.t<unknown, handlerUse>,
-  // One in so many of them.
-  mutable eventsPerProbe: float,
   mutable stretch: Null.t<stretch>,
   // What the run in order that goes on read, in case it won't count.
   reads: array<cell>,

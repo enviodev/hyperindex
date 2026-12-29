@@ -75,18 +75,17 @@ let nextAfterPreloads = (loop: t) => {
 // event before others had put back, or it would have to run again, and put back rows as well:
 // Rust first names those others.
 let nextInOrder = (loop: t) => {
-  let {nextFresh, eventsPerProbe} = loop
+  let {nextFresh} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
-  if nextFresh >= end {
-    None
-  } else if loop.stretch !== Null.null {
+  if (
+    nextFresh < end &&
+      (loop.stretch !== Null.null ||
+        (loop.heardOf > loop.rowsPutBackIn &&
+        nextFresh <= loop.mayStartUntil &&
+        !(loop->waitsForRollback(nextFresh))))
+  ) {
     Some(nextFresh)
-  } else if loop.heardOf <= loop.rowsPutBackIn {
-    None
   } else {
-    let probe = Math.ceil(nextFresh /. eventsPerProbe) *. eventsPerProbe
-    // The front waits for nobody.
-    let next = probe < end && nextFresh > loop.front ? probe : nextFresh
-    next <= loop.mayStartUntil && !(loop->waitsForRollback(next)) ? Some(next) : None
+    None
   }
 }

@@ -112,10 +112,6 @@ and step = (loop: t) => {
     | None =>
       switch loop->RunOrder.nextInOrder {
       | Some(position) =>
-        if position > loop.nextFresh {
-          // Rust is to have those left out run first.
-          loop->isIrregular
-        }
         loop.nextFresh = position +. 1.
         loop->start(position, ~isFresh=true, ~startedAt=now)
       | None => loop->rest(~now)
@@ -445,7 +441,6 @@ let make = (runtime: HandlerRuntime.t): t => {
     expectedRows: Map.make(),
     foundIsPreload: false,
     handlers: Map.make(),
-    eventsPerProbe: 1.,
     stretch: Null.null,
     reads: [],
     irregularIn: -1,
