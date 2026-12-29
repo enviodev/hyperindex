@@ -81,7 +81,6 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 2, about: "scene", lines: [["gm9", "People make the coins at home. Their computers get hot enough to fry an egg."]] },
       { hall: 3, about: "lamp", lines: [["gm9", "August 2015. This is a blockchain: a notebook that nobody can rub out."], LAMP_LESSON] },
       { hall: 6, about: "scene", lines: [["gm9", "Now people fill whole sheds with computers. The house gets the electricity that's left."]] },
-      { hall: 7, lines: [["gm9", "Those boxes are from 2015. Twenty-six million more came after them."]] },
     ],
   },
 
@@ -142,7 +141,6 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       { hall: 1, about: "scene", lines: [["gm9", "Spring 2022. This coin is always worth a dollar, they say. She's saving for a roof."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "It's late, and all she can do is watch."]] },
       { hall: 6, about: "scene", lines: [["gm9", "Everybody wants to get out at once. There's only one small door."]] },
       { hall: 7, about: "scene", lines: [["gm9", "About forty billion dollars are gone."], ["gm9", "People who lost their money ask each other: are you all right?"]] },
     ],
@@ -153,9 +151,8 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 0, lines: [["gm9", "September 2022. These machines guess a number. The first one right makes the next box."]] },
       { hall: 1, about: "scene", lines: [["gm9", "This machine is called Barbara. She has just put the neighbour's lamp out."]] },
-      { hall: 2, about: "scene", lines: [["gm9", "In the new way you leave a deposit, and keep watch."]] },
       { hall: 6, about: "scene", lines: [["gm9", "They changed it all while it was running. Nobody dares to breathe yet."]] },
-      { hall: 7, about: "scene", lines: [["gm9", "The new way needs hardly any electricity. So this computer got slippers."]] },
+      { hall: 7, about: "scene", lines: [["gm9", "The new way needs hardly any electricity. This computer got slippers."]] },
       { hall: 8, about: "scene", lines: [["gm9", "It worked!"]] },
     ],
   },
@@ -213,7 +210,6 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 1, about: [2.1, 1.2, 9.4], lines: [["gm9", "We're nearly at today. These shops are real, so take something out."]] },
       { hall: 5, about: "scene", lines: [["gm9", "She pays with a digital dollar, and nobody notices. It took years to get that boring."]] },
-      { hall: 9, about: "scene", lines: [["gm9", "Now even serious papers go in the box. She has brought a plant, so it's official."]] },
       { hall: 10, about: "scene", lines: [["gm9", "A robot buys from a machine. He doesn't read the receipt either."]] },
     ],
   },
