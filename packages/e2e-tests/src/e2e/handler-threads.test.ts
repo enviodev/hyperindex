@@ -123,11 +123,11 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
     try {
       const ended = ending(indexer);
       const [runtime, metrics] = await Promise.all([
-        // Each thread's readings, told apart by label.
+        // Each thread's readings, told apart by the chains it runs.
         scrapeUntil(
           "/metrics/runtime",
           (body) =>
-            ["1", "2"].every((worker) =>
+            ["1", "8453"].every((worker) =>
               body.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
             )
         ),
@@ -141,7 +141,7 @@ describe.skipIf(!reachable)("E2E: an indexer on several handler threads", () => 
 
       expect({
         endedWith: await ended,
-        runtimeThreads: ["1", "2"].map((worker) =>
+        runtimeThreads: ["1", "8453"].map((worker) =>
           runtime.includes(`nodejs_heap_size_used_bytes{worker="${worker}"}`)
         ),
         metricsChains: [1, 8453].map((chainId) =>
