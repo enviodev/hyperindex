@@ -132,7 +132,6 @@ pub(crate) fn merge_page(
             registering_blocks: Vec::new(),
         };
     }
-    let had_lost_log = tables.events.first_dropped().is_some();
     let rows_kept = tables.events.merge_table(&page.events)
         + tables.decoded.merge(&page.decoded)
         + count_newly_matched_transactions(shared, &tables.transactions, &page.transactions);
@@ -148,13 +147,16 @@ pub(crate) fn merge_page(
     );
     registering_blocks.sort_unstable();
     registering_blocks.dedup();
+    // After a reorg the same key holds another log, and nothing is lost.
+    let first_lost_log = tables
+        .events
+        .take_first_dropped()
+        .filter(|_| mismatch.is_none() && !tables.has_lost_log)
+        .map(LostLog::of_sort_key);
+    tables.has_lost_log |= first_lost_log.is_some();
     Merged {
         rows_kept,
-        // After a reorg the same key holds another log, and nothing is lost. An
-        // SVM row's cells depend on the fields its query asked for.
-        first_lost_log: (page.ecosystem == Ecosystem::Evm && !had_lost_log && mismatch.is_none())
-            .then(|| tables.events.first_dropped().map(LostLog::of_sort_key))
-            .flatten(),
+        first_lost_log,
         mismatch,
         registering_blocks,
     }

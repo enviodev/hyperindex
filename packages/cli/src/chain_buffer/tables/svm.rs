@@ -40,6 +40,7 @@ pub(crate) fn instructions_schema() -> Schema {
         ],
         has_tiebreak: true,
         has_fetched: false,
+        rows_are_whole: false,
     }
 }
 
@@ -237,6 +238,7 @@ pub(crate) fn blocks_schema() -> Schema {
             .collect(),
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 
@@ -451,6 +453,7 @@ pub(crate) fn transactions_schema() -> Schema {
             .collect(),
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 

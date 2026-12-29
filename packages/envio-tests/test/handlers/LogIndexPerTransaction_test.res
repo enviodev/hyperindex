@@ -49,7 +49,16 @@ let sharedTransactionIndex = ServedEvmChain.serveDuringSuite(
     tokenLog(~blockNumber=2, ~transactionIndex=0, ~logIndex=0, ~value=10n),
     tokenLog(~blockNumber=2, ~transactionIndex=0, ~logIndex=0, ~value=20n),
     tokenLog(~blockNumber=3, ~transactionIndex=0, ~logIndex=0, ~value=30n),
-    tokenLog(~blockNumber=3, ~transactionIndex=0, ~logIndex=0, ~value=40n),
+    // An NftTransfer. Its extra topic must not end up on the Transfer before it.
+    {
+      ...tokenLog(~blockNumber=3, ~transactionIndex=0, ~logIndex=0, ~value=40n),
+      topics: [
+        transferTopic,
+        alice->ServedEvmChain.addressTopic,
+        bob->ServedEvmChain.addressTopic,
+        ServedEvmChain.uintTopic(40n),
+      ],
+    },
   ],
 )
 
@@ -62,6 +71,8 @@ contracts:
   - name: Token
     events:
       - event: Transfer(address indexed from, address indexed to, uint256 value)
+      - event: Transfer(address indexed from, address indexed to, uint256 indexed id)
+        name: NftTransfer
       - event: Approval(address indexed owner, address indexed spender, uint256 value)
 chains:${served->ServedEvmChain.chainsYaml(
         ~hyperSync=[1],

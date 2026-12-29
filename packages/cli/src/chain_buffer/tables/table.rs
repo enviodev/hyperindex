@@ -69,6 +69,10 @@ pub(crate) struct Schema {
     /// Rows carry a mask of the fields fetched for them, one bit per column,
     /// and merging the same key fills the columns the stored row lacks.
     pub(crate) has_fetched: bool,
+    /// Whether every row comes with all its cells. Then a second row of a key
+    /// never fills in the first: it is the same row again, or a different one
+    /// that is dropped.
+    pub(crate) rows_are_whole: bool,
 }
 
 /// Set bit: the cell holds a value.
@@ -257,11 +261,7 @@ impl ColumnData {
         }
     }
 
-    /// Whether both cells hold a value and the two values differ.
     fn differs_from(&self, row: usize, other: &ColumnData, other_row: usize) -> bool {
-        if !self.presence.get(row) || !other.presence.get(other_row) {
-            return false;
-        }
         match &self.values {
             Values::U32(_) | Values::U64(_) => self.u64_at(row) != other.u64_at(other_row),
             Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
@@ -360,8 +360,7 @@ pub(crate) struct Chunk {
     tiebreaks: Vec<u64>,
     fetched: Vec<u64>,
     columns: Vec<ColumnData>,
-    /// The first key that two rows with different cells were folded under, in a
-    /// table that keeps no fetched mask: the second one is lost.
+    /// Where rows are whole, the first key that held two different ones.
     first_dropped: Option<SortKey>,
 }
 
@@ -411,7 +410,6 @@ impl Chunk {
         (self.key(row), self.tiebreak(row))
     }
 
-    /// Whether some column holds a value in both rows and the two differ.
     fn differs_from(&self, row: usize, other: &Chunk, other_row: usize) -> bool {
         self.columns
             .iter()
@@ -572,6 +570,7 @@ struct OutChunk {
     chunk: Chunk,
     has_tiebreak: bool,
     has_fetched: bool,
+    rows_are_whole: bool,
 }
 
 impl OutChunk {
@@ -590,6 +589,7 @@ impl OutChunk {
             },
             has_tiebreak: schema.has_tiebreak,
             has_fetched: schema.has_fetched,
+            rows_are_whole: schema.rows_are_whole,
         }
     }
 
@@ -598,8 +598,8 @@ impl OutChunk {
     }
 
     /// Pushes one row from several rows of the same key: the first one's
-    /// cells, filled in from the others where it has none.
-    fn push_folded(&mut self, rows: &[(&Chunk, usize)]) {
+    /// cells, filled in from the others where it has none unless rows are whole.
+    fn push_folded(&mut self, mut rows: &[(&Chunk, usize)]) {
         let out = &mut self.chunk;
         let to = out.len();
         let (first, first_row) = rows[0];
@@ -612,12 +612,16 @@ impl OutChunk {
                 rows.iter()
                     .fold(0, |mask, (chunk, row)| mask | chunk.fetched(*row)),
             );
-        } else if out.first_dropped.is_none()
-            && rows[1..]
-                .iter()
-                .any(|(chunk, row)| first.differs_from(first_row, chunk, *row))
-        {
-            out.first_dropped = Some(first.sort_key(first_row));
+        }
+        if self.rows_are_whole {
+            if out.first_dropped.is_none()
+                && rows[1..]
+                    .iter()
+                    .any(|(chunk, row)| first.differs_from(first_row, chunk, *row))
+            {
+                out.first_dropped = Some(first.sort_key(first_row));
+            }
+            rows = &rows[..1];
         }
         for (column, data) in out.columns.iter_mut().enumerate() {
             let (chunk, row) = rows
@@ -817,9 +821,10 @@ impl Table {
         }
     }
 
-    /// The first key ever to have held two different rows here.
-    pub(crate) fn first_dropped(&self) -> Option<SortKey> {
-        self.first_dropped
+    /// The first key that held two different rows since the last call, where
+    /// rows are whole.
+    pub(crate) fn take_first_dropped(&mut self) -> Option<SortKey> {
+        self.first_dropped.take()
     }
 
     pub(crate) fn schema(&self) -> &Arc<Schema> {
@@ -1097,6 +1102,7 @@ mod tests {
             columns: vec![ColumnKind::U64, ColumnKind::Var],
             has_tiebreak: false,
             has_fetched,
+            rows_are_whole: false,
         }
     }
 
@@ -1308,6 +1314,7 @@ mod tests {
             columns: vec![ColumnKind::U32],
             has_tiebreak: true,
             has_fetched: false,
+            rows_are_whole: true,
         });
         let mut builder = table.builder();
         for (tiebreak, value) in [(3, 30), (1, 10), (2, 20)] {
@@ -1324,11 +1331,45 @@ mod tests {
             .map(|row| (row.tiebreak(), row.u64_at(0).unwrap()))
             .collect();
         assert_eq!(
-            (added, read, table.first_dropped()),
+            (added, read, table.take_first_dropped()),
             (
                 0,
                 vec![(1, 10), (2, 20), (3, 30)],
                 Some((make_key(1, 0), 2))
+            )
+        );
+    }
+
+    #[test]
+    fn a_whole_row_is_never_filled_in_from_another() {
+        let mut table = Table::new(Schema {
+            columns: vec![ColumnKind::U32, ColumnKind::U32],
+            has_tiebreak: false,
+            has_fetched: false,
+            rows_are_whole: true,
+        });
+        let dropped: Vec<_> = [None, None, Some(7)]
+            .into_iter()
+            .map(|optional| {
+                let mut builder = table.builder();
+                builder.push_row(make_key(1, 0), 0, 0);
+                builder.set_u64(0, 10);
+                if let Some(value) = optional {
+                    builder.set_u64(1, value);
+                }
+                table.merge(builder.finish());
+                table.take_first_dropped()
+            })
+            .collect();
+        let read: Vec<_> = table
+            .rows_in_block_range(0, 5)
+            .map(|row| (row.u64_at(0), row.u64_at(1)))
+            .collect();
+        assert_eq!(
+            (dropped, read),
+            (
+                vec![None, None, Some((make_key(1, 0), 0))],
+                vec![(Some(10), None)]
             )
         );
     }
@@ -1339,6 +1380,7 @@ mod tests {
             columns: vec![ColumnKind::Repeated(2)],
             has_tiebreak: false,
             has_fetched: false,
+            rows_are_whole: false,
         });
         for rows in [
             [(5, Some(b"bb")), (1, None), (3, Some(b"aa"))],
@@ -1375,6 +1417,7 @@ mod tests {
             columns: vec![ColumnKind::U64, ColumnKind::Fixed(32), ColumnKind::Var],
             has_tiebreak: false,
             has_fetched: false,
+            rows_are_whole: false,
         });
         let mut builder = table.builder();
         for block in 0..1000 {

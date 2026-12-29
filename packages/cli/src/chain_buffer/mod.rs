@@ -344,6 +344,8 @@ pub(crate) struct Tables {
     pub(crate) transactions: Table,
     pub(crate) blocks: Table,
     pub(crate) decoded: DecodedEvents,
+    /// Whether a page has reported a lost log, which the chain does once.
+    pub(crate) has_lost_log: bool,
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
@@ -756,6 +758,7 @@ impl ChainBuffer {
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
+                has_lost_log: false,
             })),
         })
     }
@@ -1361,6 +1364,69 @@ mod tests {
                 .collect(),
             buffer.row_count(),
         )
+    }
+
+    /// A page holding one block, and one log in it.
+    fn page_of_log(block_number: u64, hash: u8, data: u8) -> Page {
+        let block = ObservedBlock {
+            block_number: u64_to_js(block_number),
+            block_hash: Some(format!("0x{}", format!("{hash:02x}").repeat(32))),
+            block_timestamp: None,
+        };
+        let mut page = PageData::of_observed_blocks(Ecosystem::Evm, &[block]).unwrap();
+        let mut rows = page.events.builder();
+        evm::push_log_row(
+            &mut rows,
+            &evm::LogRow {
+                block_number,
+                log_index: 0,
+                transaction_index: 0,
+                address: &[1; 20],
+                topics: [None; 4],
+                data: &[data],
+            },
+        );
+        page.add_events(rows.finish());
+        Page::from_data(page)
+    }
+
+    #[test]
+    fn a_reorg_that_is_only_reported_does_not_hide_a_later_lost_log() {
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+                dispatch: Default::default(),
+            },
+            &evm_store(&[]),
+        )
+        .unwrap();
+        let lost: Vec<Option<u64>> = [
+            (5, 0xaa, 1),
+            // Block 5 on another fork.
+            (5, 0xbb, 2),
+            (6, 0xcc, 1),
+            // The same block with another log at the same place, twice.
+            (6, 0xcc, 2),
+            (6, 0xcc, 3),
+        ]
+        .into_iter()
+        .map(|(block_number, hash, data)| {
+            buffer
+                .merge_page(&page_of_log(block_number, hash, data), 0, true)
+                .first_lost_log
+                .map(|lost| lost.block_number)
+        })
+        .collect();
+        assert_eq!(lost, [None, None, None, Some(6), None]);
     }
 
     /// Events decoded in JS at `blocks`, none carrying its block, for one
