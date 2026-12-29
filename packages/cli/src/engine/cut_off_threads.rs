@@ -70,7 +70,6 @@ impl IndexerState {
             thread.lifetime = Lifetime::TakingBackUnfinishedWork { by };
             thread.stalled_on_fetch.settle(lent.now_ms);
             if by == CutOffBy::OutOfMemory {
-                self.counters.handlers_out_of_memory_count += 1;
                 self.start_no_more_threads_for_now(lent);
             }
         }

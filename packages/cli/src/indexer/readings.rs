@@ -255,7 +255,6 @@ impl Indexing {
             rollback_count,
             rollback_events_count,
             handler_threads_count,
-            handlers_out_of_memory_count,
             chains,
         ) = {
             let state = engine.state();
@@ -291,7 +290,6 @@ impl Indexing {
                 state.counters.rollback_count,
                 state.counters.rollback_events_count,
                 state.running_handler_threads(),
-                state.counters.handlers_out_of_memory_count,
                 chain_metrics_under(engine, &state),
             )
         };
@@ -311,7 +309,6 @@ impl Indexing {
             rollback_count,
             rollback_events_count,
             handler_threads_count,
-            handlers_out_of_memory_count,
             chains,
             source_requests: engine
                 .chains

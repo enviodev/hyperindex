@@ -268,7 +268,6 @@ pub(crate) struct Snapshot {
     pub rollback_count: u32,
     pub rollback_events_count: f64,
     pub handler_threads_count: usize,
-    pub handlers_out_of_memory_count: u32,
     pub chains: Vec<ChainMetrics>,
     pub source_requests: Vec<SourceRequestMetrics>,
     /// A source with no height yet is left out.
@@ -718,12 +717,6 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "How many threads run handlers, each those of different chains.",
         "gauge",
         handler_threads_count,
-    );
-    b.single(
-        "envio_handlers_out_of_memory_total",
-        "How often handlers ran out of memory, and what they were on ran again with fewer events at a time. If it keeps growing, keep less in memory in the handlers, or give the indexer more memory.",
-        "counter",
-        f64::from(metrics.handlers_out_of_memory_count),
     );
     // The legacy name, kept for the dashboards built on it.
     b.single(

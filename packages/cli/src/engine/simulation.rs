@@ -2432,10 +2432,9 @@ fn a_handler_that_throws_costs_one_thread_and_leaves_no_block_before_it_out() {
             (0..3)
                 .map(|index| simulation.held(index).0)
                 .collect::<Vec<_>>(),
-            simulation.state.counters.handlers_out_of_memory_count,
             simulation.failures,
         ),
-        (vec![None, None, None], 1, vec![398, 99, 398], 0, 0)
+        (vec![None, None, None], 1, vec![398, 99, 398], 0)
     );
 }
 

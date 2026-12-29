@@ -230,7 +230,6 @@ fn renders_every_metric_family_from_a_fully_populated_snapshot() {
         rollback_count: 2,
         rollback_events_count: 42.,
         handler_threads_count: 2,
-        handlers_out_of_memory_count: 1,
         chains: vec![ChainMetrics {
             chain_id: 1,
             powered_by_hyper_sync: true,

@@ -246,7 +246,6 @@ pub(crate) struct RunCounters {
     pub(crate) rollback_seconds: f64,
     pub(crate) rollback_count: u32,
     pub(crate) rollback_events_count: f64,
-    pub(crate) handlers_out_of_memory_count: u32,
 }
 
 /// A chain's counters behind its metrics.
