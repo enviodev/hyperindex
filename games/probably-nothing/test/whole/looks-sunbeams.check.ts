@@ -5,8 +5,6 @@ import { LOOK_LIMITS } from "./look-limits.ts";
 
 /** Their beams are few, slim and cool. */
 const QUIET: readonly string[] = ["peg", "halt", "weekend", "letters"];
-/** Halls between two that are looked at: one more than a round of `sunshine` in src/world/hall-plan.ts, so that all kinds are seen. */
-const EVERY = 5;
 /** Of a hall, for the arch at its start to be behind. */
 const INTO = 0.12;
 const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
@@ -15,7 +13,7 @@ for (const ride of LOOKED_AT) {
   check(`the sun comes into the ride ${ride}`, async (game) => {
     const halls = await boardRide(game);
     const shares: number[] = [];
-    for (let hall = 0; hall < halls - 1; hall += EVERY) {
+    for (let hall = 0; hall < halls - 1; hall++) {
       await goToHall(game, hall + INTO);
       await game.step(0.3);
       shares.push(await game.page.evaluate(() => {

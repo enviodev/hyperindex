@@ -662,22 +662,33 @@ const makeBelieveBank: Build = (hall) => {
 
 // ---- Curtains and paper ----
 
-const cutCurtain = (hall: HallPlan, { side, bay }: Bay) => hall.cut({ side, into: (Math.floor(bayZ(bay) / 1.3) + 0.5) * 1.3 - side * 0.22, y: 1.5, width: 0.92, height: 2 });
+const cutCurtain = (hall: HallPlan, { side, bay }: Bay) => hall.cut({ side, into: (Math.floor(bayZ(bay) / CURTAIN.width) + 0.5) * CURTAIN.width - side * 0.22, y: 1.5, width: 0.92, height: 2 });
+/** Metres: how wide a curtain is, and from where to where there is none, above the shelves and the pictures. */
+const CURTAIN = { width: 1.3, short: 2.35, top: 4.1 } as const;
+/** How many curtains beside each other are too short, and the first of them, the best first. */
+const SHORT_CURTAINS = { broad: 3, usual: 2, narrow: 1 } as const;
+const FIRST_SHORT = [5, 6, 4, 3, 2] as const;
+/** The sun comes in over the short ones, and below by one that is tied back where there is room. */
+const drawnCurtains: Build = (hall) => {
+  const { sunny } = hall.site;
+  const width = SHORT_CURTAINS[hall.beam] * CURTAIN.width;
+  const into = FIRST_SHORT.map((first) => first * CURTAIN.width + width / 2).find((middle) => !hall.isShown(sunny, middle));
+  if (into === undefined) hall.hasTornRoof = true;
+  else hall.cut({ side: sunny, into, y: (CURTAIN.short + CURTAIN.top) / 2, width: width - 0.1, height: CURTAIN.top - CURTAIN.short });
+  if (countHoles(hall, 0.2) === 0) return;
+  const other = hall.takeBay(0, hall.sideForHole());
+  if (other) cutCurtain(hall, other);
+};
 const curtains = (colors: readonly string[]): Build => (hall) => {
-  const { random, site: { sunny } } = hall;
-  const beam = hall.freeBays.some(({ side, bay }) => side === sunny && bay >= 2) && hall.takeBay(2, sunny);
-  if (beam) cutCurtain(hall, beam);
-  else hall.hasTornRoof = true;
-  for (let i = countHoles(hall, 0.2); i > 0; i--) {
-    const bay = hall.takeBay(0, hall.sideForHole());
-    if (bay) cutCurtain(hall, bay);
-  }
+  const { random } = hall;
   for (const side of [-1, 1] as const) {
     hall.boardUp(side, hall.wall + 0.36, () => ROOF + 0.2, "#c96a88");
     for (let i = 0; i < 10; i++) {
-      const into = 0.65 + i * 1.3;
-      const isTied = hall.isHole(side, into, 1.5, 0.05);
-      hall.put(isTied ? "tiedCurtain" : "curtain", side * (hall.wall + 0.14), 0.02, into, { turn: (-side * Math.PI) / 2, size: [1.04, 4.25 + random.range(-0.05, 0.1), 1.2], color: hall.shade(random.pick(colors), 0.05) });
+      const into = (i + 0.5) * CURTAIN.width;
+      const isTied = hall.isHole(side, into, 1.5, 0.05), isShort = !isTied && hall.isHole(side, into, 3);
+      const long = isShort ? CURTAIN.short : 4.25 + random.range(-0.05, 0.1);
+      hall.put(isTied ? "tiedCurtain" : "curtain", side * (hall.wall + 0.14), 0.02, into, { turn: (-side * Math.PI) / 2, size: [1.04, long, 1.2], color: hall.shade(random.pick(colors), 0.05) });
+      if (isShort) hall.put("dowel", side * (hall.wall + 0.1), CURTAIN.short, into, { tilt: Math.PI / 2, size: [0.06, CURTAIN.width, 0.06], color: YELLOW });
     }
     hall.put("pole", side * hall.wall, 4.2, 0, { color: YELLOW });
   }
@@ -825,7 +836,7 @@ function place({ floor, track, planted, leaning, events, shelves, holes, walls, 
       // A drawn day has its scene to look at, and no real things that need a shelf.
       shelve(open || data.drawn ? { ...shelves, spare: 0 } : shelves)(hall);
       if (!open) {
-        // Blocks have their holes by now, and lie flat behind a picture. Other walls are cut as they are put up.
+        // Blocks and curtains have their holes by now, and lie flat behind a picture. Other walls are cut as they are put up.
         if (!holes) walls(hall);
         for (const dress of dressing) dress(hall);
         if (holes) walls(hall);
@@ -941,6 +952,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack("#e2b86a"),
     events: happens(doorway, flags, dominoes),
     shelves: { colors: [BUTTER], spare: 0, full: 0.85, junk: ["paintPot", "paintPot", "crayon", "trumpet", "spinningTop", "box", "coin"], prices: ["sold", "justCopyIt"] },
+    holes: drawnCurtains,
     walls: curtains(["#f398a8", "#f7b0b8", "#fbdcc0"]),
     roof: blanket(["plainSheet"], [YELLOW], ["#fbe3bd"]),
     entrance: woodenArch([BUTTER], [CREAM, "#f398a8"]),
