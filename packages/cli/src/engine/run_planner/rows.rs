@@ -251,11 +251,6 @@ impl RunPlanner {
             for (cell, row) in &rows {
                 self.row_arrived(*cell, row.clone())?;
                 self.rows_found.remove(cell);
-                let version = self
-                    .runs
-                    .stored_version(*cell)
-                    .context("a row that arrived has a version")?;
-                run.rows.insert(*cell, version);
             }
             answers.rows.extend(rows);
             answers.filters.extend(filter);

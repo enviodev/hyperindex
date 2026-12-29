@@ -95,12 +95,9 @@ pub(crate) struct FilterAnswer {
 pub(crate) enum RowsSeen {
     /// Whatever JavaScript has, which later events may have written.
     AtHand,
-    /// `rows` alone, which are all its last run asked for, at hand already or not. Every event before it is stored,
-    /// so they are right.
-    OnlyItsOwn,
-    /// The same, and it gets an answer to whatever else it asks for: that is something new
-    /// in every run, such as a row by a random id.
-    ItsOwnAndAnswers,
+    /// `rows`, which are all its last run asked for, at hand already or not, and an answer to
+    /// whatever else it asks for. Every event before it is stored, so all of that is right.
+    ItsOwn,
 }
 
 pub(crate) struct StartedRuns<R> {
@@ -126,10 +123,6 @@ pub(crate) enum Front {
     Failed,
     NotYet,
 }
-
-/// Runs of an event at the front that may ask for what isn't at hand, each for more than the
-/// one before. A long way along rows that each name the next takes too many.
-const MOST_RUNS_AT_FRONT: u32 = 20;
 
 /// Where most events wait for outputs that others asked for already, one in so many finds out
 /// what is needed, and those after it run once that is there.
@@ -219,7 +212,7 @@ enum EventState {
     },
     /// The last event before it that writes a row it reads has to run first.
     WaitingForEvent,
-    /// It read too much for a run on rows that may be wrong.
+    /// It `MayRun` only then.
     WaitingForItsTurn,
     /// It saw what the events before it leave, as far as they ran.
     Finished,
@@ -240,6 +233,18 @@ impl EventState {
     }
 }
 
+/// Whether an event may run before every event before it is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum MayRun {
+    BeforeItsTurn,
+    /// But not again for a row it read that changed since: its handler waits for something of its
+    /// own, while later events change the rows at hand.
+    BeforeItsTurnUntilRowsChange,
+    /// On the same rows it asked for others than before, so nothing brought for it is of use. Or it
+    /// read more than any handler does.
+    AtItsTurn,
+}
+
 #[derive(Debug)]
 struct Event {
     state: EventState,
@@ -247,24 +252,15 @@ struct Event {
     last_run: RunRecord,
     /// Later events that wait for it.
     waited_for_by: Vec<u64>,
-    /// How many of its runs started with every event before it stored.
-    runs_at_front: u32,
-    /// Its latest run sees no rows but its own.
-    has_own_rows: bool,
-    /// So did the one before it.
-    had_own_rows_before: bool,
+    may_run: MayRun,
+    /// Some run of it started with every event before it stored, and didn't count.
+    ran_at_front: bool,
     /// Its latest run started right after one likely to leave another version of this row,
     /// which it read before.
     follows: Option<CellId>,
     is_first_run: bool,
     /// It asked for rows before it was at the front.
     asked_ahead: bool,
-    /// On the same rows it asked for others than before.
-    asks_at_random: bool,
-    /// Its runs go on at outputs that aren't there, as far as they can without.
-    awaits_outputs: bool,
-    /// Its handler waits for something of its own, while later events change the rows at hand.
-    waits_by_itself: bool,
     /// The rows its runs that called effects saw.
     called_on: Option<Vec<(CellId, Version)>>,
     /// One of them saw others than those before.
@@ -277,15 +273,11 @@ impl Event {
             state: EventState::Fresh,
             last_run: RunRecord::default(),
             waited_for_by: Vec::new(),
-            runs_at_front: 0,
-            has_own_rows: false,
-            had_own_rows_before: false,
+            may_run: MayRun::BeforeItsTurn,
+            ran_at_front: false,
             follows: None,
             is_first_run: false,
             asked_ahead: false,
-            asks_at_random: false,
-            awaits_outputs: false,
-            waits_by_itself: false,
             called_on: None,
             called_on_others: false,
         }
@@ -475,7 +467,8 @@ impl EventRuns {
     pub(crate) fn may_call_effects(&self, position: u64) -> bool {
         let event = &self.events[self.index_of(position)];
         position == self.front
-            || !event.asks_at_random && (!event.called_on_others || self.saw_final_rows(position))
+            || event.may_run != MayRun::AtItsTurn
+                && (!event.called_on_others || self.saw_final_rows(position))
     }
 
     /// The last run of the event left the row so that the filter, asked for only now, matches.
@@ -625,15 +618,20 @@ impl EventRuns {
         self.probing.events_per_probe
     }
 
+    fn restrict(&mut self, position: u64, may_run: MayRun) {
+        let event = self.event(position);
+        event.may_run = event.may_run.max(may_run);
+    }
+
     pub(crate) fn waits_by_itself(&mut self, position: u64) {
         if position >= self.front {
-            self.event(position).waits_by_itself = true;
+            self.restrict(position, MayRun::BeforeItsTurnUntilRowsChange);
         }
     }
 
     /// The event ran as the next of a stretch in order, with every event before it done.
     pub(crate) fn runs_in_its_turn(&mut self, position: u64) {
-        self.event(position).runs_at_front += 1;
+        self.event(position).ran_at_front = true;
     }
 
     /// Each event of these ran to its end once every one before it had, on the rows those
@@ -844,18 +842,11 @@ impl EventRuns {
             }
             let is_at_front = position == self.front;
             let event = self.event(position);
-            let sees = if is_at_front && event.awaits_outputs {
-                RowsSeen::ItsOwnAndAnswers
-            } else if !is_at_front
-                || event.runs_at_front == 0
-                    && event.last_run.end != RunEnd::ReadTooMuch
-                    && !event.waits_by_itself
-            {
-                RowsSeen::AtHand
-            } else if event.asks_at_random || event.runs_at_front >= MOST_RUNS_AT_FRONT {
-                RowsSeen::ItsOwnAndAnswers
+            let may_see_others = event.may_run == MayRun::BeforeItsTurn && !event.ran_at_front;
+            let sees = if is_at_front && !may_see_others {
+                RowsSeen::ItsOwn
             } else {
-                RowsSeen::OnlyItsOwn
+                RowsSeen::AtHand
             };
             let mut rows: Vec<(CellId, Version, R)> = Vec::new();
             let mut lost = Vec::new();
@@ -896,9 +887,7 @@ impl EventRuns {
             for &(id, version, _) in &rows {
                 self.cell(id).in_javascript = Some(version);
             }
-            let event = self.event(position);
-            event.runs_at_front += u32::from(is_at_front);
-            event.has_own_rows = sees != RowsSeen::AtHand;
+            self.event(position).ran_at_front |= is_at_front;
             let on_settled_rows = self.is_settled_before(position);
             self.set_state(position, EventState::Running { on_settled_rows });
             // It is likely to leave other rows than before. So those who read them run again
@@ -933,7 +922,9 @@ impl EventRuns {
     /// before it did, as far as they have to.
     fn may_rerun(&mut self, position: u64) -> bool {
         // The rows at hand are others' by the time it goes on, and its turn waits for it.
-        if position != self.front && self.event(position).waits_by_itself {
+        if position != self.front
+            && self.event(position).may_run == MayRun::BeforeItsTurnUntilRowsChange
+        {
             return false;
         }
         let Reruns { from, reach, last } = self.reruns;
@@ -965,11 +956,9 @@ impl EventRuns {
         }
         // What was sent for one run may have come after another wrote the row, so what the runs
         // saw tells better which version JavaScript has.
-        if !self.event(position).has_own_rows {
-            for &(cell, version) in &record.reads {
-                if !self.is_filter(cell) {
-                    self.cell(cell).in_javascript = Some(version);
-                }
+        for &(cell, version) in &record.reads {
+            if !self.is_filter(cell) {
+                self.cell(cell).in_javascript = Some(version);
             }
         }
         for &(cell, version) in &record.writes {
@@ -978,19 +967,11 @@ impl EventRuns {
         for &cell in &record.misses {
             self.cell(cell).in_javascript = None;
         }
-        let event = self.event(position);
-        let before = std::mem::replace(&mut event.last_run, record);
-        event.asks_at_random |= event.has_own_rows
-            && event.had_own_rows_before
-            && before
-                .misses
-                .iter()
-                .any(|&miss| !event.last_run.reads.iter().any(|&(cell, _)| cell == miss));
-        event.had_own_rows_before = event.has_own_rows;
+        let before = std::mem::take(&mut self.event(position).last_run);
         for &(cell, _) in &before.reads {
             self.cell(cell).read_by.remove(position);
         }
-        let mut now = std::mem::take(&mut self.event(position).last_run);
+        let mut now = record;
         self.note_asks(position, &before, &now);
         if std::mem::take(&mut self.event(position).is_first_run) {
             self.learn_from_first_run(&now);
@@ -1011,7 +992,7 @@ impl EventRuns {
         }
         if now.end == RunEnd::AskedForMissingRows
             && position != self.front
-            && self.event(position).asks_at_random
+            && self.event(position).may_run == MayRun::AtItsTurn
         {
             // Whatever came for it, it would ask for something else.
             self.event(position).last_run = now;
@@ -1044,6 +1025,7 @@ impl EventRuns {
             self.event(position).asked_ahead |= is_ahead;
             self.set_state(position, EventState::WaitingForRows { missing });
         } else if end == RunEnd::ReadTooMuch {
+            self.restrict(position, MayRun::AtItsTurn);
             self.set_state(position, EventState::WaitingForItsTurn);
         } else if end == RunEnd::AskedForMissingRows && lacks_output {
             if self.saw_right_rows(position) {
@@ -1109,7 +1091,9 @@ impl EventRuns {
         };
         let asks_others =
             now.reads.starts_with(&before.reads) && !before.misses.iter().all(still_asks);
-        self.event(position).asks_at_random |= asks_others;
+        if asks_others {
+            self.restrict(position, MayRun::AtItsTurn);
+        }
         if !now.misses.iter().any(|&cell| self.is_output(cell)) {
             return;
         }
@@ -1210,7 +1194,7 @@ impl EventRuns {
         let position = self.front;
         match event.state {
             EventState::Finished => {}
-            EventState::FailedOnRightRows if event.runs_at_front > 0 => return Front::Failed,
+            EventState::FailedOnRightRows if event.ran_at_front => return Front::Failed,
             // What an early run fails on may be of the moment, such as a request of its own.
             EventState::FailedOnRightRows | EventState::WaitingForItsTurn => {
                 self.make_ready(position);
@@ -1226,7 +1210,7 @@ impl EventRuns {
             // timer.
             EventState::WaitingForOutputs { .. } => {
                 self.stops_waiting_for_outputs(position);
-                self.event(position).awaits_outputs = true;
+                self.event(position).ran_at_front = true;
                 self.set_state(position, EventState::ReadyToRun);
                 return Front::NotYet;
             }
@@ -1996,12 +1980,7 @@ mod tests {
                         Some(row)
                     })
                 }
-                RowsSeen::OnlyItsOwn => {
-                    let mut own = start.rows.iter();
-                    own.find(|(CellId(own), ..)| *own as usize == cell)
-                        .map(|&(_, version, ())| value_of(version))
-                }
-                RowsSeen::ItsOwnAndAnswers => Some(stored(cell)),
+                RowsSeen::ItsOwn => Some(stored(cell)),
             };
             let find_where = |left_over: usize| {
                 let id = id_of(CELLS + left_over);
@@ -2016,8 +1995,7 @@ mod tests {
                         let known = this.known.get(&left_over)?;
                         Some(known.iter().copied().collect())
                     }),
-                    RowsSeen::OnlyItsOwn => told,
-                    RowsSeen::ItsOwnAndAnswers => Some(
+                    RowsSeen::ItsOwn => Some(
                         (0..CELLS)
                             .filter(|&cell| filter_of(stored(cell)) == left_over)
                             .collect(),
@@ -2025,10 +2003,10 @@ mod tests {
                 }
             };
             let has_output = |input: usize| {
-                start.sees == RowsSeen::ItsOwnAndAnswers || this.borrow().outputs.contains(&input)
+                start.sees == RowsSeen::ItsOwn || this.borrow().outputs.contains(&input)
             };
             let (mut record, written) = run(&handlers[position], read, find_where, has_output);
-            if start.sees == RowsSeen::ItsOwnAndAnswers {
+            if start.sees == RowsSeen::ItsOwn {
                 // Every event before it is stored, and Rust answered what it read.
                 record.reads.clear();
             }
@@ -2413,7 +2391,7 @@ mod tests {
             Step::Write(1, 1),
             Step::Write(2, 1),
         ];
-        assert_eq!((count(counter), count(chain)), ((1_400, 600), (2_200, 600)));
+        assert_eq!((count(counter), count(chain)), ((1_400, 600), (2_199, 599)));
     }
 
     /// Which row an event reads next depends on a value every event changes, so what it read last

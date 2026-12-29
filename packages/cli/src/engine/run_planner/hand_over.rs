@@ -451,15 +451,10 @@ impl RunPlanner {
                         matching.push(cell);
                     }
                     // It found the row as the last event stored left it, which is the one before.
-                    let is_awaiting = self.is_awaiting(position);
-                    let version = match &self.on_own_rows {
-                        Some(run) if run.position == position => run.rows.get(&cell).copied(),
-                        _ => self.at_hand[number as usize],
-                    }
-                    .unwrap_or(UNKNOWN);
-                    let run = current.get_or_insert_default();
-                    if !is_awaiting {
-                        run.record.reads.push((CellId(number), version));
+                    if !self.sees_its_own(position) {
+                        let version = self.at_hand[number as usize].unwrap_or(UNKNOWN);
+                        let run = current.get_or_insert_default();
+                        run.record.reads.push((cell, version));
                     }
                     continue;
                 }
@@ -484,7 +479,7 @@ impl RunPlanner {
                         continue;
                     }
                     match &mut self.on_own_rows {
-                        Some(run) if run.position == position && run.awaits_answers => {
+                        Some(run) if run.position == position => {
                             run.asked.push(cell());
                         }
                         _ => {
@@ -503,13 +498,6 @@ impl RunPlanner {
                     // Unless an event stored since left another.
                     self.runs.row_arrived(cell, version);
                     self.is_at_hand(cell, version);
-                    if let Some(run) = &mut self.on_own_rows
-                        && run.position == position
-                    {
-                        // No event was stored since, though storage may spell the row otherwise.
-                        let version = self.runs.stored_version(cell).unwrap_or(version);
-                        run.rows.insert(cell, version);
-                    }
                     continue;
                 }
                 LogEntry::Writes => {
@@ -576,9 +564,9 @@ impl RunPlanner {
                         continue;
                     }
                     self.effects.asked(id, position);
-                    let is_awaiting = self.is_awaiting(position);
+                    let sees_its_own = self.sees_its_own(position);
                     let run = current.get_or_insert_default();
-                    if !is_awaiting {
+                    if !sees_its_own {
                         run.record.reads.push((cell, OUTPUT));
                     }
                     run.outputs.push(id);
@@ -593,7 +581,7 @@ impl RunPlanner {
                     let run = current.get_or_insert_default();
                     run.calls.retain(|&other| other != id);
                     match &mut self.on_own_rows {
-                        Some(run) if run.position == position && run.awaits_answers => {
+                        Some(run) if run.position == position => {
                             run.asked.push(cell);
                             self.effects.wants_too(position, id, true);
                         }
@@ -662,13 +650,7 @@ impl RunPlanner {
             } else {
                 self.is_settled_told = false;
             }
-            if self
-                .on_own_rows
-                .as_ref()
-                .is_some_and(|run| run.position == position)
-            {
-                self.on_own_rows = None;
-            }
+            self.on_own_rows.take_if(|run| run.position == position);
             let missed = if self.effects.is_empty() {
                 Vec::new()
             } else {
@@ -689,11 +671,10 @@ impl RunPlanner {
         self.match_events_with_woken()
     }
 
-    /// Whether the run of the event gets answers to what it asks for.
-    fn is_awaiting(&self, position: u64) -> bool {
-        self.on_own_rows
-            .as_ref()
-            .is_some_and(|run| run.position == position && run.awaits_answers)
+    /// Whether the run of the event sees no rows but its own, which are right whatever they are.
+    fn sees_its_own(&self, position: u64) -> bool {
+        let own = self.on_own_rows.as_ref();
+        own.is_some_and(|run| run.position == position)
     }
 
     fn keep_filtered(
@@ -702,12 +683,11 @@ impl RunPlanner {
         filtered: &mut Vec<(CellId, Vec<CellId>)>,
         record: &mut RunRecord,
     ) {
-        let is_awaiting = self.is_awaiting(position);
-        for (filter, matching) in filtered.drain(..) {
-            if !is_awaiting {
-                let version = version_of_members(matching.into_iter());
-                record.reads.push((filter, version));
-            }
+        let filtered = filtered.drain(..);
+        if !self.sees_its_own(position) {
+            let versions = filtered
+                .map(|(filter, matching)| (filter, version_of_members(matching.into_iter())));
+            record.reads.extend(versions);
         }
     }
 
@@ -780,8 +760,7 @@ impl RunPlanner {
             cells.chain(misses.iter().copied()).for_each(&mut use_cell);
         }
         if let Some(run) = &self.on_own_rows {
-            let cells = run.rows.keys().chain(&run.asked);
-            cells.copied().for_each(&mut use_cell);
+            run.asked.iter().copied().for_each(&mut use_cell);
         }
         self.lookups.iter().for_each(|lookup| use_cell(lookup.cell));
         self.filters.under_way().for_each(&mut use_cell);

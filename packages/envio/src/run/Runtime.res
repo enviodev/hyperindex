@@ -214,7 +214,6 @@ type runHandlers = {
   // The event among them whose run sees no rows but those told with it, and whether it gets
   // an answer to all else it asks for.
   onOwnRows?: float,
-  awaitsAnswers: bool,
   // Once these ran: every row and number is let go of.
   forgetsRows: bool,
   // Up to here, the events that never ran are run without a word, in order.

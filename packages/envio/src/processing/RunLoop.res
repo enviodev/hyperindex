@@ -158,7 +158,7 @@ and watchForStuck = (loop: t) =>
   }
 
 and goOnWith = (loop: t, {message, at} as told, ~now) => {
-  let {positions, firstPosition, ?onOwnRows, awaitsAnswers} = message
+  let {positions, firstPosition, ?onOwnRows} = message
   if at === 0 {
     loop->introduceCells(message)
     loop->takeAnswers(message)
@@ -171,7 +171,7 @@ and goOnWith = (loop: t, {message, at} as told, ~now) => {
       position,
       ~isFresh=false,
       ~hasOwnRows,
-      ~awaitsAnswers=hasOwnRows && awaitsAnswers,
+      ~awaitsAnswers=hasOwnRows,
       ~withRows=(message, at),
       ~startedAt=now,
     )
