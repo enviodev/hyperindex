@@ -622,10 +622,6 @@ impl RunPlanner {
             }
             if end == RunEnd::Over {
                 record.matched = self.matches_of(&written)?;
-                let event = self.event(position)?;
-                event.written = written;
-                event.outputs = outputs;
-                event.outputs.extend(&calls);
             } else {
                 self.is_told_every_run_counts = false;
             }
@@ -642,8 +638,15 @@ impl RunPlanner {
                 let misses = record.misses.iter();
                 misses.filter_map(|&cell| self.call_of(cell)).collect()
             };
-            let cells = self.runs.finish_run(position, record);
-            wanted.extend(cells.into_iter().map(|cell| (cell, position)));
+            if let Some(cells) = self.runs.finish_run(position, record) {
+                wanted.extend(cells.into_iter().map(|cell| (cell, position)));
+                if end == RunEnd::Over {
+                    let event = self.event(position)?;
+                    event.written = written;
+                    event.outputs = outputs;
+                    event.outputs.extend(&calls);
+                }
+            }
             if !self.effects.is_empty() {
                 let may_call = self.runs.may_call_effects(position);
                 self.effects.run_called(position, missed, calls, may_call);

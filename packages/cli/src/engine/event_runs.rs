@@ -1108,12 +1108,16 @@ impl EventRuns {
         true
     }
 
-    /// Takes in what the run of the event did. Returns the cells to read from storage for it.
-    pub(crate) fn finish_run(&mut self, position: u64, record: RunRecord) -> Vec<CellId> {
+    /// Takes in what the run of the event did. Returns the cells to read from storage for it, or
+    /// None if the run was dropped before JavaScript told of its end.
+    pub(crate) fn finish_run(&mut self, position: u64, record: RunRecord) -> Option<Vec<CellId>> {
         if position < self.front
             || !matches!(self.event(position).state, EventState::Running { .. })
         {
-            return Vec::new();
+            for (cell, version) in record.writes {
+                self.cell(cell).in_javascript = Some(version);
+            }
+            return None;
         }
         let is_over = record.end == RunEnd::Over;
         if let Some(cell) = self.event(position).rewritten_before_it.take() {
@@ -1168,7 +1172,7 @@ impl EventRuns {
         {
             self.event(position).last_run = now;
             self.set_state(position, EventState::WaitingForItsTurn);
-            return Vec::new();
+            return Some(Vec::new());
         }
         let mut wanted = Vec::new();
         let mut missing = 0;
@@ -1216,7 +1220,7 @@ impl EventRuns {
         if is_over {
             self.wake_waiting(position);
         }
-        wanted
+        Some(wanted)
     }
 
     fn learn_from_first_run(&mut self, now: &RunRecord) {
@@ -2454,7 +2458,7 @@ mod tests {
                             held_back.retain(|&(event, _)| event != position);
                             let missed = record.misses.iter().filter(|&&cell| runs.is_output(cell));
                             held_back.extend(missed.map(|&cell| (position, cell)));
-                            let cells = runs.finish_run(position, record);
+                            let cells = runs.finish_run(position, record).unwrap_or_default();
                             asked.extend(cells.into_iter().map(|cell| (turn + pace.late, cell)));
                         }
                         Did::RunInOrder(from, until, writes) => {
@@ -2648,7 +2652,7 @@ mod tests {
                 end,
                 ..RunRecord::default()
             };
-            runs.finish_run(position, record)
+            runs.finish_run(position, record).unwrap_or_default()
         };
         assert_eq!(
             [

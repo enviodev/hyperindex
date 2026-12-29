@@ -506,8 +506,8 @@ impl RunPlanner {
         record.end = RunEnd::ReadTooMuch;
         self.asked_for(front, record.reads.iter().map(|&(cell, _)| cell))?;
         self.compare_events_with_new_filters()?;
-        let cells = self.runs.finish_run(front, record).into_iter();
-        Ok(Some(cells.map(|cell| (cell, front)).collect()))
+        let cells = self.runs.finish_run(front, record).unwrap_or_default();
+        Ok(Some(cells.into_iter().map(|cell| (cell, front)).collect()))
     }
 
     fn event(&mut self, position: u64) -> Result<&mut PlannedEvent> {
