@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { GameAudio } from "../engine/audio.ts";
-import { clamp, smoothstep } from "../engine/math.ts";
+import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { fittedLines } from "../engine/line-breaks.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
@@ -46,6 +46,15 @@ export function standsBetween(count: number, { from, to, most }: { from: number;
   return { size, lines: Array.from({ length: count }, (_, i) => first + i * size * LETTERS.apart) };
 }
 
+/** Radians. Whoever turns further than this looks for something else than the paper. */
+const COMES_ALONG = 0.5;
+/** How far to the side a paper hangs, in metres from the middle of the eye: at its own place, or as near to that as it is in the picture whole. `away` is how far in front of the eye it is, and `half` half its width and half of how wide the picture is, in radians. */
+export function inViewAt(paper: { x: number; away: number; half: number }, view: { yaw: number; half: number }): number {
+  const yaw = clamp(view.yaw, -COMES_ALONG, COMES_ALONG);
+  const [least, most] = [paper.away * Math.tan(-yaw - view.half) + paper.half, paper.away * Math.tan(-yaw + view.half) - paper.half];
+  return least > most ? paper.away * Math.tan(-yaw) : clamp(paper.x, least, most);
+}
+
 /** How wide something is in handwriting of a size. */
 const widthIn = (context: CanvasRenderingContext2D) => (text: string, size: number): number => {
   context.font = `400 ${size}px ${FONTS.hand}`;
@@ -61,6 +70,8 @@ export class Slip {
   private readonly sheet: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   private readonly from: THREE.Vector3;
   private readonly sounds: Pick<GameAudio, "bell" | "key" | "strike" | "plate" | "fanfare" | "rattle">;
+  /** Metres that it has come along to the side with a head that is turned. */
+  private aside = 0;
   private words: SlipWords = { what: "" };
   private evidence: (EvidenceWords & { by: string }) | null = null;
   private ticks: { text: string; age: number }[] = [];
@@ -136,7 +147,8 @@ export class Slip {
     if (isProud) this.sounds.plate();
   }
 
-  update(dt: number, isNarrow: boolean): void {
+  /** `eye` is where the driver's is, on the wagon, and `view` where it looks. */
+  update(dt: number, isNarrow: boolean, eye: { x: number; z: number }, view: { yaw: number; half: number }): void {
     this.time += dt;
     this.out = clamp(this.out + (this.isWanted ? dt : -dt) / FLIGHT_SECONDS, 0, 1);
     const { paper, stick } = this;
@@ -145,13 +157,18 @@ export class Slip {
     // It leaves over the front, so that whoever has read it can see it go.
     const width = isNarrow ? "narrow" : "wide";
     const { evidence } = this;
-    const peg = evidence ? AWARDED[width] : PEGGED[width][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"];
+    const size = evidence ? AWARDED.first + (evidence.number - 1) * AWARDED.grows : 1;
+    const peg = (evidence ? AWARDED[width] : PEGGED[width][this.words.isClearOfWhistle ? "clearOfWhistle" : "usual"]).clone();
+    // It may not come over the whistle.
+    const goal = !evidence && this.words.isClearOfWhistle ? 0 : eye.x + inViewAt({ x: peg.x - eye.x, away: eye.z - peg.z, half: (SIZE.width / 2) * size * 1.06 }, view) - peg.x;
+    this.aside = approach(this.aside, goal, 6, dt);
+    peg.x += this.aside;
     const start = this.isWanted ? this.from : new THREE.Vector3(peg.x - 0.2, peg.y - 0.5, peg.z);
     paper.position.lerpVectors(start, peg, t).y += Math.sin(t * Math.PI) * 0.16 - (evidence ? evidence.number * AWARDED.sinks * t : 0);
     stick.visible = paper.visible && !evidence;
     stick.position.set(peg.x, STICK.from, peg.z - STICK.behind);
     paper.rotation.set((evidence ? AWARDED.tilt : PEGGED.tilt) + (1 - t) * 0.6, 0, PEGGED.lean + (1 - t) * 0.5 + Math.sin(this.time * 1.7) * 0.006);
-    paper.scale.setScalar((0.3 + 0.7 * t) * (evidence ? AWARDED.first + (evidence.number - 1) * AWARDED.grows : 1));
+    paper.scale.setScalar((0.3 + 0.7 * t) * size);
     let changed = false;
     for (const box of this.ticks) {
       if (box.age < 0 || box.age > TICK_SECONDS) continue;

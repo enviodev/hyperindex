@@ -25,6 +25,8 @@ export interface Step {
   isDone(): boolean;
   act(): Act;
   begin?(): void;
+  /** Where on a small screen one sees what comes of it, in line space. */
+  showsAt?(): THREE.Vector3;
 }
 /** What a job may lean on. Tests fake this. */
 export interface Stage {

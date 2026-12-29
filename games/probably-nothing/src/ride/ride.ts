@@ -1076,7 +1076,8 @@ export class Ride implements Place {
     const { leaningTo } = this.hands;
     // The view is only led as long as nobody turns it.
     if (isDragging || this.glanceAt === null) this.turnedFrom = this.glanceAt;
-    const lookAt = leaningTo?.at ?? (this.head.isDragged || (input.byTouch && (this.glanceAt === this.turnedFrom || Math.abs(this.head.yaw) > TURNED)) ? null : this.glanceAt);
+    const outcome = this.isNarrow && !this.head.isDragged ? this.quests.current?.step.showsAt?.() : null;
+    const lookAt = leaningTo?.at ?? outcome ?? (this.head.isDragged || (input.byTouch && (this.glanceAt === this.turnedFrom || Math.abs(this.head.yaw) > TURNED)) ? null : this.glanceAt);
     if (lookAt) {
       const to = lookAt.clone().sub(camera.position);
       yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
@@ -1208,7 +1209,7 @@ export class Ride implements Place {
     this.physics.update(dt, this.z);
     this.life.update(dt);
     this.damage.update(dt, this.speed);
-    this.aboard.slip.update(dt, this.isNarrow);
+    this.aboard.slip.update(dt, this.isNarrow, this.cart.eye, { yaw: this.look.yaw, half: this.halfView.x });
     this.aboard.souvenir?.update(dt);
     this.aboard.oddOne?.update(dt);
     if (!this.isHolding) this.useEyes();

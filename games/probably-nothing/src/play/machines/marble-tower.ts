@@ -107,6 +107,10 @@ export class MarbleTower extends Machine {
   /** How far things shake, squash and swing: 0 for whoever asked for less of that. */
   private readonly sway: number;
 
+  /** Between what was paid and the page that says what was owed. */
+  get sum(): THREE.Vector3 {
+    return this.group.localToWorld(new THREE.Vector3(PAGE.x * 0.62, 0.5, PAGE.z));
+  }
   static async load(sounds: MachineSounds, isCalm = false): Promise<MarbleTower> {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const still = new Workbench("marble tower");
