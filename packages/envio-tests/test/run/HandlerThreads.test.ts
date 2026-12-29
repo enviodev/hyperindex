@@ -918,6 +918,7 @@ const runLive = async (
   );
   child.stdout.on("data", (chunk) => (output += chunk));
   child.stderr.on("data", (chunk) => (output += chunk));
+  child.on("exit", (code, signal) => (output += `\nThe indexer exited: ${signal ?? code}\n`));
   const lastBlocks = async () =>
     (
       await Sql.queryForTests(
@@ -929,7 +930,10 @@ const runLive = async (
   // By the metric, and by GraphQL's `_meta`.
   const withError = async () => ({
     metric: chainsWithIndexingError(
-      await (await fetch(`http://127.0.0.1:${port}/metrics`)).text(),
+      await fetch(`http://127.0.0.1:${port}/metrics`).then(
+        (response) => response.text(),
+        (error) => assert.fail(`No metrics: ${error.cause}\n${output}`),
+      ),
     ),
     meta: (await readIndexingErrors(sql, pgSchema)).map((row) => row.indexingErrorBlock),
   });

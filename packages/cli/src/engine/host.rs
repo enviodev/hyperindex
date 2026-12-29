@@ -319,14 +319,7 @@ impl Host {
         &self,
         request: impl FnOnce(u32) -> HostRequest,
     ) -> TaskResult<HostAnswer> {
-        let mut cut_off_by = self.cut_off_by.subscribe();
-        tokio::select! {
-            biased;
-            Ok(by) = async { cut_off_by.wait_for(Option::is_some).await.map(|by| *by) } => {
-                Err(by.map_or(TaskError::Stopped, TaskError::HandlersCutOff))
-            }
-            answer = self.ask(request) => answer.map_err(TaskError::from),
-        }
+        unless_cut_off(&self.cut_off_by, self.ask(request)).await
     }
 
     /// An answer to a request nothing waits for any more is dropped.
@@ -430,5 +423,45 @@ impl Host {
         self.stopped.send_replace(true);
         self.dispatch
             .release(&self.js_thread, self.clock.busy(), false);
+    }
+}
+
+/// What the handlers answer, unless they are cut off before it is read. A thread
+/// that is says so first and answers right after, so both can come between a look
+/// at the one and a look at the other.
+async fn unless_cut_off<T>(
+    cut_off_by: &watch::Sender<Option<CutOffBy>>,
+    answer: impl Future<Output = Result<T, Stopped>>,
+) -> TaskResult<T> {
+    let mut is_cut_off = cut_off_by.subscribe();
+    let answer = tokio::select! {
+        // Asks nothing of a thread already cut off.
+        biased;
+        _ = is_cut_off.wait_for(Option::is_some) => Err(Stopped),
+        answer = answer => answer,
+    };
+    let by = *cut_off_by.borrow();
+    match by {
+        Some(by) => Err(TaskError::HandlersCutOff(by)),
+        None => answer.map_err(TaskError::from),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_that_comes_with_the_cut_off_is_dropped() {
+        let cut_off_by = watch::channel(None).0;
+        let answer = async {
+            cut_off_by.send_replace(Some(CutOffBy::OutOfMemory));
+            Ok(())
+        };
+        let result = unless_cut_off(&cut_off_by, answer).await;
+        assert!(matches!(
+            result,
+            Err(TaskError::HandlersCutOff(CutOffBy::OutOfMemory))
+        ));
     }
 }
