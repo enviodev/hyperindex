@@ -379,7 +379,8 @@ const ofLast = createEffect(
     },
   )
 
-  // The promise is of a run that asked storage for the row. Rust lets go of all rows between events.
+  // The promise is of a run that asked storage for the row. Rust lets go of all rows between
+  // events.
   scenario(
     ~name="row-reads-of-a-kept-promise",
     ~handler=`
@@ -539,7 +540,7 @@ shared.lastEventsThatRanAgain = [];`,
     ~effects=`
 const failed = new Set<number>();
 const lastFailed = (Promise as any).withResolvers();
-// As a request of the handler's own that is refused for a moment.
+// Fails once, like a request of the handler that is refused for a moment.
 const failAtFirst = (block: number) => {
   if (failed.has(block)) return;
   failed.add(block);

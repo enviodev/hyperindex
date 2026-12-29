@@ -1,13 +1,12 @@
 open Vitest
 
-// A handler that starts before its event's turn may ask storage for rows long before the
-// answer is there. What events before it store until then, or what a reorg takes back, is
-// not in the answer.
+// A handler that starts before the turn of its event may wait long for an answer of storage. The
+// answer lacks what earlier events store meanwhile, and may have rows that a reorg took back.
 let proxyPort = 18839
 let proxy = PostgresOutage.serveDuringSuite(~port=proxyPort)
 
 let scenario = Scenario.make(
-  // A batch for each block, for memory to let go of what one stored soon after.
+  // Each block is a batch, so memory soon lets go of what an earlier one stored.
   ~configYaml=`
 name: overtaken-reads
 full_batch_size: 1
@@ -123,7 +122,7 @@ describe("The answer to a read that others overtook", () => {
       let proxy = proxy()
       await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
       await indexer.getBatchWritePromise()
-      // For storage alone to have the row.
+      // After the restart only storage has the rows.
       let indexer = await indexer.restart()
 
       let goOn = holdEvents()
@@ -160,7 +159,7 @@ describe("The answer to a read that others overtook", () => {
       let proxy = proxy()
       await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
       await indexer.getBatchWritePromise()
-      // For storage alone to have the rows.
+      // After the restart only storage has the rows.
       let indexer = await indexer.restart()
 
       let goOn = holdEvents()
@@ -198,7 +197,7 @@ describe("The answer to a read that others overtook", () => {
       let proxy = proxy()
       await source->respond(~from=1, ~block=1, [item(~event="Price", ~block=1, price(1))])
       await indexer.getBatchWritePromise()
-      // For storage alone to have the row.
+      // After the restart only storage has the rows.
       let indexer = await indexer.restart()
 
       let goOn = holdEvents()
@@ -230,7 +229,7 @@ describe("The answer to a read that others overtook", () => {
       (proxy: PostgresOutage.t) => proxy.holdFilterReads(~table="Token"),
       Some(1),
     ),
-    // Nor does memory, which has room for it.
+    // Memory, which has room for the row here, doesn't bring it back either.
     ("by its id", "ReadById", proxy => proxy.holdReadsById(~table="Token"), None),
   ]->Array.forEach(((how, event, holdReads, inMemoryObjectsTarget)) =>
     scenario->Scenario.it(
@@ -247,7 +246,7 @@ describe("The answer to a read that others overtook", () => {
         await indexer.getBatchWritePromise()
         await source->respond(~from=2, ~block=2, [item(~event="Price", ~block=2, price(2))])
         await indexer.getBatchWritePromise()
-        // For storage alone to have the row.
+        // After the restart only storage has the rows.
         let indexer = await indexer.restart()
 
         let goOn = holdEvents()

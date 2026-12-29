@@ -1,6 +1,7 @@
 open Vitest
 
-// What a run that another took the place of asks for is nothing to the events being handled.
+// A run may go on after another one of its event took its place. What it asks for then has no
+// effect.
 let item = (~event, ~block, ~logIndex=0, params): ScriptedSource.itemMock => {
   event: `Pool.${event}`,
   blockNumber: block,
@@ -86,7 +87,7 @@ describe("What an early run asks for once another took its place", () => {
         },
       ])
       await indexer.getBatchWritePromise()
-      // For storage alone to know whether there is another counter.
+      // After the restart only storage knows whether there is another counter.
       let indexer = await indexer.restart()
       source.resolveGetHeightOrThrow(2)
       await source.expectItemsQueries([

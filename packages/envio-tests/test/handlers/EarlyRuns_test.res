@@ -183,7 +183,7 @@ describe("An early run whose own write memory let go of", () => {
   makeScenario(
     ~name="own-write",
     ~events=["Seed", "Hold", "Fill", "Own", "Fails"],
-    // A batch for each block, for memory to let go of what one stored soon after.
+    // Each block is a batch, so memory soon lets go of what an earlier one stored.
     ~fullBatchSize=1,
     ~schema=`${seenSchema}
 type Counter {
@@ -221,7 +221,7 @@ indexer.onEvent({ contract: "Pool", event: "Own" }, async ({ context }) => {
   context.Seen.set({ id: "own", value: counter.value });
   context.Condition.set({ id: "met" });
 });
-// Writes the same row, and its early run is of no use.
+// Writes the same row. Its early run never counts.
 indexer.onEvent({ contract: "Pool", event: "Fails" }, async ({ context }) => {
   context.Counter.set({ id: "counter", value: 2 });
   note("fails");
@@ -282,7 +282,7 @@ type Token {
 indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {
   context.Token.set({ id: 5, at: new Date(5) });
 });
-// None of these rows is there: runs learn that it is rarely worth it to ask for one.
+// None of these rows is there, so runs learn that asking memory for a row is rarely worth it.
 indexer.onEvent({ contract: "Pool", event: "Misses" }, async ({ event, context }) => {
   await context.Token.get(1000 + Number(event.params.index));
 });
@@ -318,7 +318,7 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
         await source(1)->respond(~from=1, ~block=1, [item(~block=1, "Warm")])
         await indexer->Scenario.waitForProgress(~block=1)
         await indexer.getBatchWritePromise()
-        // For storage alone to know which rows there are.
+        // After the restart only storage has the rows.
         let indexer = await indexer.restart()
         await source(1)->respond(
           ~from=2,
@@ -372,7 +372,7 @@ indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ context }) => {
 });
 `
 
-// Stores the tokens, and restarts for storage alone to know them.
+// Stores the tokens, and restarts, so that only storage has them.
 let seedAndRestart = async (~indexer: IndexerRunner.t, source: ScriptedSource.t) => {
   await source->respond(~from=1, ~block=1, [item(~block=1, "Seed")])
   await indexer->Scenario.waitForProgress(~block=1)
@@ -475,8 +475,9 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
 
 let keptErrors = []
 describe("A promise a handler keeps outside itself", () => {
-  // Accepted: Envio aborts a run it started early once that asks for what isn't at hand, and
-  // the promise with it. A handler that keeps a fallback there instead stores wrong rows.
+  // This is accepted behaviour. Envio aborts an early run that asks for something that isn't at
+  // hand, and the promise it kept rejects. A handler that keeps a fallback value in its place
+  // stores wrong rows.
   makeScenario(
     ~name="kept-promise",
     ~events=["Seed", "Use"],
@@ -604,7 +605,7 @@ indexer.onEvent({ contract: "Pool", event: "Seed" }, async ({ context }) => {
   names.forEach((id, at) => context.Node.set({ id, previous: names[at - 1], next: names[at + 1] }));
   context.Path.set({ id: "head", nodes: "a" });
 });
-// For the list to be at hand, and the tokens not.
+// Puts the list at hand, but not the tokens.
 indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {
   await context.Path.get("head");
   for (const name of names) await context.Node.get(name);
@@ -789,7 +790,7 @@ indexer.onEvent({ contract: "Pool", event: "Add" }, async ({ context }) => {
     await source->respond(~from=1, ~block=2, [item(~block=1, "Seed"), item(~block=2, "Add")])
     await indexer.getBatchWritePromise()
     let atHand: array<seen> = await indexer.query("Total")
-    // For storage alone to have the rows.
+    // After the restart only storage has the rows.
     let indexer = await indexer.restart()
     await source->respond(~from=3, ~block=3, [item(~block=3, "Add")])
     await indexer.getBatchWritePromise()

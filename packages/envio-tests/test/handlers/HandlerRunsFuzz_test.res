@@ -14,7 +14,8 @@ open Vitest
 // Handlers that name isPreload anywhere are run differently from those that
 // don't, so both are fuzzed.
 //
-// FUZZ_FIRST_SEED and FUZZ_SEEDS run other seeds; FUZZ_REPORT names a file that takes the outcome of each.
+// FUZZ_FIRST_SEED and FUZZ_SEEDS run other seeds; FUZZ_REPORT names a file that takes the outcome
+// of each.
 
 let makeRandom: int => unit => float = %raw(`seed => {
   let a = seed >>> 0
@@ -98,7 +99,7 @@ type Result {
 }
 `
 
-// Of the transactions their handler runs on.
+// The address in the transactions that their handler runs on.
 let pickedAddress = "0x00000000000000000000000000000000000000aa"
 
 let handlersWith = (~readsIsPreload) =>
@@ -138,7 +139,7 @@ const labelled = createEffect(
 );
 effects.set(labelled, cached("labelled", label));
 
-// Refuses what it is only ever asked before the events ahead are handled.
+// Fails for an input that only comes up in runs before earlier events are handled.
 const agree = (input: string) => {
   const [left, right] = input.split(" ");
   if (left !== right) throw new Error("twins differ: " + left + " and " + right);
@@ -180,7 +181,7 @@ const limited = createEffect(
   }
 );
 effects.set(limited, (input) => input + 5);
-// Awaits others, of which one may fail for good before its turn.
+// Calls others, one of which may fail before the turn of the event.
 const nested = createEffect(
   { ...readOptions, name: "nested", rateLimit: false, cache: true },
   async ({ input, context }) => {
@@ -310,8 +311,8 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
 
   if (kind !== "Tally" && random(5) === 0) await pause();
 
-  // Once an effect failed an early run, all that run asks for is an error, which it can't
-  // tell from a failure of what it asks for.
+  // After an effect failed in an early run, everything that run asks for rejects. The handler can't
+  // tell that from a failure of its own call.
   let hasFailed = false;
   if (kind === "Step") {
     for (let operation = random(7); operation >= 0; operation--) {
@@ -372,7 +373,7 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           ${readsIsPreload ? "else if (random(6) === 0 && context.isPreload) return;" : ""}
           break;
         case 14: {
-          // Branches over the same rows that wait a different number of times.
+          // Branches that change the same rows after a different number of waits.
           const branches = [0, 1, 2].map(() => ({
             path: Array.from({ length: random(4) }, () => ids[random(ids.length)]!),
             filter: random(3) === 0 ? where() : undefined,
@@ -458,19 +459,19 @@ const handle = async (kind: string, event: any, context: any, pause: () => Promi
           see(await context.Row.get(id));
           break;
         case 21:
-          // Goes on without the effect where that takes longer.
+          // Goes on without the effect if that takes longer.
           await Promise.race([context.effect(tripled, seen % 50), pause()]);
           see(await context.Row.get(id));
           break;
         case 22: {
-          // What an effect returned, kept once it is there. A fallback kept in its place, or a
-          // promise, may be of a run Envio aborted, which handlers are told not to do.
+          // Keeps what an effect returned outside the handler. The docs say not to keep a promise
+          // or a fallback value there, because it may come from a run that Envio aborted.
           const input = random(2) === 0 ? seen % 50 : Number(index % 50n);
           mix(String((kept["value-" + input] ??= await context.effect(tripled, input))));
           break;
         }
         case 23: {
-          // The same of a function that asks for one thing after another.
+          // The same with a function that asks for one thing after another.
           const input = random(2) === 0 ? seen % 50 : Number(index % 50n);
           const load = async () => {
             const row = await context.Row.get("absent-" + input);
@@ -555,7 +556,7 @@ ${readsIsPreload
     context.Row.set(newRow(ids[random(ids.length)]!));
   }
   if (kind === "Tally") {
-    // Waits for nothing but rows, which hold what every event before did to them.
+    // Only waits for rows, which add up what every earlier event did to them.
     for (const id of [Number(index % 7n), 10 + Number((a - 1000n) * 9n + (b - 5000n))]) {
       const token = await context.Token.getOrCreate({ id, swaps: 0, volume: 0n });
       see(token);
@@ -568,8 +569,8 @@ ${readsIsPreload
     else if (random(9) === 0) context.Account.deleteUnsafe("tally-" + a + "-" + b);
   }
   if (kind === "Race") {
-    // Rows at hand come before the event loop turns, and rows waited for after. All it needs
-    // is asked for at once, so the run that counts has it at hand.
+    // A row at hand comes before the event loop turns, and one that is waited for after. All rows
+    // are asked for at once, so the run that counts has them at hand.
     const order: number[] = [];
     await Promise.all([
       new Promise<void>((resolve) => setImmediate(resolve)).then(() => order.push(9)),
@@ -598,8 +599,8 @@ indexer.onEvent({ contract: "Fuzz", event: "Sum" }, ({ event, context }) => hand
 indexer.onEvent({ contract: "Fuzz", event: "Race" }, ({ event, context }) => handle("Race", event, context, pause));
 indexer.onEvent({ contract: "Fuzz", event: "Tally" }, ({ event, context }) => handle("Tally", event, context, pause));
 
-// The handlers of blocks and transactions, and those of a contract another event registers just
-// before it emits.
+// The handlers for blocks and transactions, and for a contract that another event registers right
+// before its first event.
 const about = (chainId: number, block: number, place: string, index: bigint) => ({
   chainId,
   block: { number: block },
@@ -635,7 +636,7 @@ indexer.contractRegister({ contract: "Fuzz", event: "Spawn" }, async ({ event, c
 indexer.onEvent({ contract: "Fuzz", event: "Spawn" }, ({ event, context }) => handle("Step", event, context, pause));
 indexer.onEvent({ contract: "Child", event: "Hatch" }, ({ event, context }) => handle("Swap", event, context, pause));
 
-// Reads all there is, for it to be compared with what the blocks left hold.
+// Reads all rows, to compare them with what the blocks that remain give.
 indexer.onRollback(async ({ rollback, context }) => {
   const toBlock = rollback.progressBlockAfter.number;
   if (Math.random() < 0.3) await pause();
@@ -681,7 +682,7 @@ const notify = (_: { id: string; seen: number }) => {};
 const compute = async <I, O>(of: (input: I) => O, input: I) => of(input);
 const noRows = async (_: any): Promise<any[]> => [];
 ` ++
-  between("const ids = ", "// The handlers of blocks and")
+  between("const ids = ", "// The handlers for blocks and")
   ->String.replaceAll("context.effect(", "compute(")
   ->(source =>
     readsByFilter ? source : source->String.replaceRegExp(/context\.\w+\.getWhere\(/g, "noRows("))
@@ -692,12 +693,12 @@ const noRows = async (_: any): Promise<any[]> => [];
 let handlersOfEffects = () => {
   let source = handlersWith(~readsIsPreload=false)
   source
-  ->String.slice(~start=0, ~end=source->String.indexOf("// The handlers of blocks and"))
+  ->String.slice(~start=0, ~end=source->String.indexOf("// The handlers for blocks and"))
   ->String.replaceRegExp(/^ *\/\/.*\n/gm, "")
 }
 
 type handlers = Any | ReadIsPreload | HideIsPreload | ReadRowsById | ReadRows | CallEffects
-// Whether they are of blocks, transactions and registered contracts too.
+// Whether there are handlers for blocks, transactions and registered contracts too.
 let handleAll = handlers =>
   switch handlers {
   | Any | ReadIsPreload | HideIsPreload => true
@@ -708,7 +709,8 @@ let sourceOf = handlers =>
   switch handlers {
   | Any => handlersWith(~readsIsPreload=false)
   | ReadIsPreload => handlersWith(~readsIsPreload=true)
-  // As a package the handlers import may, which nobody looks through.
+  // A package that the handlers import may read it like this, where no check of the source finds
+  // it.
   | HideIsPreload =>
     handlersWith(~readsIsPreload=true)->String.replaceAll(
       "context.isPreload",
@@ -719,7 +721,8 @@ let sourceOf = handlers =>
   | CallEffects => handlersOfEffects()
   }
 
-// Three chains a real RPC source reads, as in production. The ports are this file's own: config.yaml names them before any hook runs.
+// Three chains that the real RPC source reads. No other file uses these ports, which config.yaml
+// has to name before any hook runs.
 let chainIds = [1, 10, 137]
 let basePort = 18840
 let portOf = chainId => basePort + chainId
@@ -777,13 +780,12 @@ type chain = {chainId: int, mutable blocks: array<block>, mutable head: int}
 type checkpoint = {id: bigint, chainId: int, blockNumber: int}
 
 type modelled = {
-  // By entity, the rows left, each keyed by chain and id where chains keep
-  // rows apart.
+  // The rows that are left, by entity. Their keys have the chain if chains keep their rows apart.
   rows: dict<array<JSON.t>>,
   history: dict<array<JSON.t>>,
-  // The deliveries called, each as its id and what the handler had seen.
+  // The deliveries made, each as its id and what the handler had seen.
   deliveries: array<string>,
-  // Of the rows `onRollback` reads.
+  // Stands for the rows `onRollback` reads.
   digest: int,
   // What the handlers logged.
   lines: array<string>,
@@ -791,7 +793,7 @@ type modelled = {
   outputs: dict<dict<JSON.t>>,
 }
 
-// What each chain's node answers for now: whatever its blocks hold.
+// What the node of each chain answers right now.
 let served: dict<chain> = Dict.make()
 let answerRpc: (
   ~chain: option<chain>,
@@ -804,7 +806,7 @@ let answerRpc: (
   const hex = (n) => "0x" + BigInt(n).toString(16);
   const word = (n) => BigInt(n).toString(16).padStart(64, "0");
   if (method === "eth_chainId") return hex(chain?.chainId ?? 1);
-  // Between runs: a chain with nothing on it.
+  // Between two runs a chain is empty.
   if (chain === undefined) return method === "eth_getLogs" ? [] : method === "eth_blockNumber" ? "0x0" : null;
   const same = (x, y) => x.toLowerCase() === y.toLowerCase();
   const matches = (wanted, actual) =>
@@ -999,7 +1001,7 @@ let linesOfChain: (array<string>, int) => array<string> = %raw(`(lines, chainId)
   }
   return own;
 }`)
-// Of the lines an event logs each time it is handled, the last. Only of the events `among` names.
+// The last of each line that an event logs every time it is handled, for the events in `among`.
 let lastOfEach: (array<string>, ~among: array<string>) => array<string> = %raw(`(lines, among) => {
   const keyOf = (line) => line.split(" ").slice(0, 3).join(" ");
   const wanted = new Set(among.map(keyOf));
@@ -1018,7 +1020,7 @@ let differenceAt: (array<string>, array<string>) => int = %raw(`(these, those) =
 }`)
 
 let cachedEffects = ["labelled", "flaky", "nested"]
-// Those of every chain and across chains, by the input's JSON.
+// The stored outputs of all chains and across chains, by the JSON of the input.
 let storedOutputs = async (indexer: IndexerRunner.t, ~effect) => {
   let outputs = Dict.make()
   let scopes = [

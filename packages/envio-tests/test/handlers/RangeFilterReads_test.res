@@ -1,6 +1,6 @@
 open Vitest
 
-// An event that filters by a range of its own: no other event asks for the same.
+// Events that each read by a range that no other event reads by.
 let proxyPort = 18978
 let proxy = PostgresOutage.serveDuringSuite(~port=proxyPort)
 

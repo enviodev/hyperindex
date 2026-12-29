@@ -94,7 +94,7 @@ const read = async (store: Store, id: string) => (await store.get(id)) ?? { id, 
 const mix = (seen: number, value: number) => (Math.imul(seen, 31) + value) | 0;
 
 const handlers = {
-  // Only rows storage has, for the ids that no event ahead creates.
+  // The rows are in storage from before, so no earlier event creates them.
   Seed: async (store: Store, index: number) => {
     for (let i = 0; i < index; i++) {
       store.set({ id: "shop-" + i, count: 0, seen: i, next: "token-" + i });
@@ -147,7 +147,7 @@ const handlers = {
     const none = await store.get(crypto.randomUUID());
     store.set({ ...account, count: account.count + 1, seen: mix(account.seen, none === undefined ? index : 0) });
   },
-  // Asks the outside about what every event of the account changes.
+  // Calls an effect with a value that every event of the account changes.
   Quotes: async (store: Store, index: number) => {
     const account = await read(store, "account-" + (index % accounts));
     const entry = await read(store, account.id + "-" + account.count);
@@ -233,7 +233,7 @@ let check = async (~t: Vitest.testContext, ~kind, ~events, ~mostWaits, ~mostCall
       )
       chain.height = 1
       await indexer->Scenario.waitForProgress(~block=1)
-      // For only storage to know which rows there are.
+      // After the restart only storage has the rows.
       let indexer = await indexer.restart()
       resetCalls()
       proxy.answerReadsInRounds(~table="Row")

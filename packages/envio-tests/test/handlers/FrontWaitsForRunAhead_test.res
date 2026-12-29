@@ -1,8 +1,7 @@
 open Vitest
 
-// At its event's turn, a handler that reads context.isPreload is waited for in the early
-// run in which that is true, also when memory has no room for what more events need: what
-// that run reads is brought all the same.
+// A handler that reads `context.isPreload` may still be in its early run when its event is at its
+// turn. That run gets the rows it asks for, even if memory has no room for those of more events.
 let events = 200
 // More than memory keeps once they are saved.
 let rows = 300
@@ -64,8 +63,8 @@ indexer.onEvent({ contract: "Registry", event: "Swap" }, async ({ event, context
   context.Swap.set({ id: String(event.params.row), symbol: token.symbol });
 });
 
-// The early run of the last event that reads asks for its row only once the event before
-// is handled, and memory has long no room.
+// The early run of the last event that reads only asks for its row once the event before it is
+// handled. By then memory has long been full.
 const lastRead = 64n;
 let passOthers = () => {};
 const frontPassedOthers = new Promise<void>((resolve) => (passOthers = resolve));
@@ -110,7 +109,7 @@ describe("An event at its turn", () => {
         }
         let seed = (~block, ~rows) => [item(~event="Seed", ~block, ~param="rows", ~value=rows)]
         await respond(~indexer, ~fromBlock=1, seed(~block=1, ~rows))
-        // For storage alone to have the rows.
+        // After the restart only storage has the rows.
         let indexer = await indexer.restart()
         await respond(
           ~indexer,

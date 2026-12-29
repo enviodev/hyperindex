@@ -1,7 +1,7 @@
 open Vitest
 
-// A run that calls an effect whose output isn't there is over, and Rust decides when the effect
-// is called, and how often. Handlers that read isPreload are in EffectRetry.
+// A run that needs the output of an effect that isn't there is aborted. Rust decides when the
+// effect is called, and how often. EffectRetry has the tests for handlers that read isPreload.
 let handlers = `
 import { indexer, createEffect, S } from "envio";
 
@@ -40,7 +40,7 @@ const effects = {
   legacy: createEffect({ name: "legacy", input: S.string, output: S.string, rateLimit: false }, ({ input }) =>
     answer("legacy", input)
   ),
-  // Of the same input for every event.
+  // Every event calls it with the same input.
   legacyOfAll: createEffect({ name: "legacyOfAll", input: S.string, output: S.string, rateLimit: false }, () =>
     answer("legacyOfAll", "all")
   ),
@@ -51,7 +51,7 @@ const effects = {
   limited: createEffect({ ...options, name: "limited", rateLimit: { calls: 2, per: "minute" } }, ({ input }) =>
     answer("limited", input)
   ),
-  // Its fallback is of no use where the call it made failed for being too early.
+  // The fallback doesn't count if the call it made only failed because it was too early.
   nested: createEffect({ ...options, name: "nested", cache: true }, async ({ input, context }) => {
     try {
       return "nested " + (await context.effect(read, input));
@@ -205,7 +205,7 @@ let warnings = (indexer: IndexerRunner.t) =>
     ->Option.map(wait => (line->Dict.get("input"), line->Dict.get("attempt"), wait))
   )
 
-// What a process running the indexer stops at, in place of what stops the test.
+// Replaces what a test does with unhandled rejections by what the process of an indexer does.
 type unhandled = {reasons: array<string>, listenAgain: unit => unit}
 let catchUnhandledRejections: unit => unhandled = %raw(`() => {
   const listeners = process.listeners("unhandledRejection");

@@ -92,7 +92,7 @@ const tripled = createEffect(
 
 const runs: Record<string, string[]> = {};
 
-// Reads context.isPreload in no run it reports.
+// Reports its runs, none of which reads context.isPreload.
 indexer.onEvent({ contract: "Counter", event: "Plain" }, async ({ event, context }) => {
   const id = event.params.index.toString();
   (runs[id] ??= []).push("unread");
@@ -385,8 +385,7 @@ const failsFirst = (name: string, milliseconds: number) =>
   });
 const failingFirst = [failsFirst("failsFirstSlow", 6), failsFirst("failsFirstFast", 0)];
 
-// Both calls of an event's first run fail, and those of the run after it have
-// an output.
+// Both calls fail in the first run of an event, and return an output in the next one.
 indexer.onEvent({ contract: "Counter", event: "FailsFirst" }, async ({ event, context }) => {
   const id = event.params.index.toString();
   const list: string[] = [];
@@ -431,8 +430,8 @@ indexer.onEvent({ contract: "Counter", event: "NeverAwaited" }, async ({ event, 
 
 const refusals = ((globalThis as unknown as { refusals: string[] }).refusals = []) as string[];
 
-// Storage refuses NaN, and the handler catches it. Any other run than the one that counts may
-// catch that Envio aborted it.
+// Storage refuses NaN, and the handler catches the error. A run that doesn't count may catch
+// another one, which says that Envio aborted it.
 indexer.onEvent({ contract: "Counter", event: "CaughtRefusal" }, async ({ context }) => {
   if (context.isPreload) return;
   try {

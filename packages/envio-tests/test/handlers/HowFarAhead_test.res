@@ -158,7 +158,7 @@ let item = (~event, ~block, ~logIndex=0, ~param, ~value): ScriptedSource.itemMoc
 
 type tally = {id: string, count: int}
 
-// Creates the rows, restarts, for only storage to have them, and handles the events.
+// Creates the rows, restarts, so that only storage has them, and handles the events.
 let handle = async (~event, ~events=events, assert_) => {
   let proxy = proxy()
   await scenario->Scenario.run(
