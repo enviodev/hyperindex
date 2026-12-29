@@ -326,7 +326,7 @@ const shelve = ({ colors, spare, full, junk, prices }: Shelving): Build => (hall
       lies.set(level, { sags, lean });
       if (isSlipped || (needed && (level === 1 || level === 2))) continue;
       for (const along of [-0.42, -0.14, 0.14, 0.42]) {
-        if (!toys.chance(full * (0.35 + site.data.fullness * 0.65))) continue;
+        if (!toys.chance(full)) continue;
         const part = toys.pick(junk);
         const isRound = part === "marble" || part === "woolBall";
         const x = side * (SHELF_X + toys.range(-0.08, 0.06));
@@ -938,7 +938,7 @@ export const STYLES: Record<StyleId, Style> = {
     floor: [layFloor("floor"), layFloor("rug", "#a9d6c4", 0.02)],
     track: woodenTrack("#e2b86a"),
     events: happens(doorway, flags, dominoes),
-    shelves: { colors: [BUTTER], spare: 0, full: 0.65, junk: ["paintPot", "paintPot", "crayon", "trumpet", "spinningTop", "box", "coin"], prices: ["sold", "justCopyIt"] },
+    shelves: { colors: [BUTTER], spare: 0, full: 0.85, junk: ["paintPot", "paintPot", "crayon", "trumpet", "spinningTop", "box", "coin"], prices: ["sold", "justCopyIt"] },
     walls: curtains(["#f398a8", "#f7b0b8", "#fbdcc0"]),
     roof: blanket(["plainSheet"], [YELLOW], ["#fbe3bd"]),
     entrance: woodenArch([BUTTER], [CREAM, "#f398a8"]),
@@ -1050,7 +1050,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack("#e9dcc0"),
     quietFrom: 12,
     events: happens(flags, spill, dominoes),
-    shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.65, junk: ["smallBook", "toyTelephone", "toyTelephone", "stamp", "marble", "box"], prices: ["payWithYou", "passItOn"] },
+    shelves: { colors: ["#e0708a", "#f3d9b0"], spare: 0.1, full: 0.85, junk: ["smallBook", "toyTelephone", "toyTelephone", "stamp", "marble", "box"], prices: ["payWithYou", "passItOn"] },
     entranceDepth: 0.05,
     walls: cutouts("#4f9fce", "#ff9d78"),
     entrance: (hall) => {

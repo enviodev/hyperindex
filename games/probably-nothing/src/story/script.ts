@@ -193,6 +193,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 0, lines: [["gm9", "July 2023. Everything in the notebook is open to everybody."]] },
       { hall: 1, about: "scene", lines: [["gm9", "It's like a letterbox of glass. The neighbour can read what you earn."]] },
       { hall: 2, about: "letter", lines: [["gm9", "This letter is sealed. You can see it, but not who it's for."]] },
+      { hall: 2, about: "scene", lines: [["gm9", "He has nothing to hide. He'd still like the curtain."]] },
       { hall: 6, about: "scene", lines: [["gm9", "This shop buys what others know about you. If anybody asks, I'm called Kevin."]] },
       { hall: 7, about: "scene", lines: [["gm9", "Nobody is holding those binoculars, and they're looking at us."], ["gm9", "It's probably nothing."]] },
     ],
