@@ -1,10 +1,11 @@
 //! Hands the planner what JavaScript did and what storage answered, off the JavaScript
 //! thread, and does what it plans.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 
 use super::entities::filter::Filter;
 use super::entities::value::Key;
@@ -59,6 +60,22 @@ pub(super) struct NamesHandedOver {
 
 /// Those of one condition of a filter, each its elements.
 type ValuesOfCondition = Vec<Vec<Option<String>>>;
+
+/// An id as it was before JavaScript put `\0` for a NUL and `\\` for a backslash.
+fn unescaped(id: &str) -> Cow<'_, str> {
+    if !id.contains('\\') {
+        return Cow::Borrowed(id);
+    }
+    let mut chars = id.chars();
+    let mut text = String::with_capacity(id.len());
+    while let Some(char) = chars.next() {
+        text.push(match char {
+            '\\' if chars.next() == Some('0') => '\0',
+            char => char,
+        });
+    }
+    Cow::Owned(text)
+}
 
 /// How many values the queries name.
 fn values_of(queries: &[Vec<Condition>]) -> usize {
@@ -460,8 +477,19 @@ impl Engine {
             serde_json::from_str(values).context("The values of filters are no JSON")?
         };
         let mut filters = filters.as_chunks::<2>().0.iter().zip(values).peekable();
+        let ids: Vec<&str> = match tables.as_slice() {
+            [] => Vec::new(),
+            _ => ids.split('\0').collect(),
+        };
+        if ids.len() != tables.len() {
+            bail!(
+                "JavaScript named {} rows in {} tables",
+                ids.len(),
+                tables.len()
+            );
+        }
         (0..)
-            .zip(tables.iter().zip(ids.split('\0')))
+            .zip(tables.iter().zip(ids))
             .map(|(place, (&table, id))| {
                 let of_table = *all_tables
                     .get(table as usize)
@@ -494,10 +522,12 @@ impl Engine {
                     });
                     return Ok((table, Named::Filter(id.to_owned(), filter)));
                 }
+                let id = unescaped(id);
                 let key = shape
-                    .key_of_text(id)
-                    .with_context(|| format!("`{id}` is no id"))?;
-                Ok((table, Named::Row(key.into_owned(), id.to_owned())))
+                    .key_of_text(&id)
+                    .with_context(|| format!("`{id}` is no id"))?
+                    .into_owned();
+                Ok((table, Named::Row(key, id.into_owned())))
             })
             .collect()
     }

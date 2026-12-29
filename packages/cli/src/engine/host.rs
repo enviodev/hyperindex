@@ -272,7 +272,8 @@ pub struct HandedOver {
     /// Rows JavaScript knows no number of, by their table and id. `RunHandlers` answers with
     /// their numbers.
     pub named_tables: Uint32Array,
-    /// Between NULs, which no id storage takes has: one string crosses faster than many.
+    /// With a NUL between two, for one string crosses faster than many. In an id `\0` stands for a
+    /// NUL, and `\\` for a backslash.
     pub named_ids: String,
     /// Of the filters among them, two numbers each: its place, and its kind. Its id is a text no
     /// other filter of the table has.

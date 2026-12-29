@@ -152,6 +152,31 @@ describe("Handlers that ask for nothing but rows", () => {
     },
   )
 
+  // As it comes when the bytes of a contract are read as text.
+  scenario(
+    ~name="row-reads-nul-id",
+    ~handler=`
+  const ids = ["a" + String.fromCharCode(0) + "b", "x\\\\0", "y"];
+  if (block === 2) for (const id of ids) context.Step.set({ id, path: "of " + id });
+  else {
+    const [, x, y] = await Promise.all(ids.map((id) => context.Step.get(id)));
+    context.log.info(x?.path + ", " + y?.path);
+  }`,
+  )->Scenario.it(
+    "find the rows of ids read along with one that has a NUL byte",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=1, ~blocks=[2])
+      await indexer.getBatchWritePromise()
+      let indexer = await indexer.restart()
+      source(1).resolveGetHeightOrThrow(300)
+      await answerBlocks(~source=chain => source(chain), ~from=101, ~blocks=[102])
+      await indexer.getBatchWritePromise()
+      t.expect(indexer->handlerMessages).toEqual(["of x\\0, of y"])
+    },
+  )
+
   let failure: ref<option<ErrorHandling.t>> = ref(None)
   scenario(
     ~name="row-reads-failure",

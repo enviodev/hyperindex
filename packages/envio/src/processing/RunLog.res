@@ -87,8 +87,10 @@ let pushRead = (loop: t, cell: cell, ~matching: option<array<cell>>=?) =>
   }
 
 // Throws where the id can't be one of the entity.
-let idText = ({id, key, filter, table: {entityConfig}}: cell) =>
-  filter === Null.null ? id->LoadFilter.idTextOrThrow(~table=entityConfig.table) : key
+let idText = ({id, table: {entityConfig}}: cell) =>
+  id->LoadFilter.idTextOrThrow(~table=entityConfig.table)
+
+let nameOf = ({filter, key} as cell: cell) => filter === Null.null ? cell->idText->escapeNul : key
 
 let writtenOf = (loop: t, entityConfig: Internal.entityConfig) =>
   loop.written->Utils.Map.getOrAdd(entityConfig, () => {
@@ -330,7 +332,7 @@ let rec handOver = (
         namedTables: Uint32Array.fromArray(
           named.namedCells->Array.map(({table: {tableNumber}}) => tableNumber),
         ),
-        namedIds: named.namedCells->Array.map(idText)->Array.join("\x00"),
+        namedIds: named.namedCells->Array.map(nameOf)->Array.join("\x00"),
         namedFilters: Uint32Array.fromArray(namedFilters),
         filterValues: namedFilters->Utils.Array.isEmpty
           ? ""

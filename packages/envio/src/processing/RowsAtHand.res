@@ -25,15 +25,14 @@ let cellOf = (table: table, id: EntityId.t) => {
   }
 }
 
+// The names a hand-over tells Rust have a NUL between them, and may have one of their own.
+let escapeNul: string => string = %raw(`(name) =>
+  /[\\\0]/.test(name) ? name.replaceAll("\\", "\\\\").replaceAll("\0", "\\0") : name`)
+
 // The filter's cell. Throws where the filter can't be asked storage.
 let filterOf = (loop: t, table: table, parsed: EntityFilter.t) => {
   let {entityConfig, scope} = table
-  // A value may have the NUL that stands between two ids where Rust is told of them.
-  let key =
-    parsed
-    ->EntityFilter.toString(~table=entityConfig.table)
-    ->String.replaceAll("\\", "\\\\")
-    ->String.replaceAll("\x00", "\\0")
+  let key = parsed->EntityFilter.toString(~table=entityConfig.table)->escapeNul
   switch table.filters->Map.get(key) {
   | Some(cell) => cell
   | None =>
