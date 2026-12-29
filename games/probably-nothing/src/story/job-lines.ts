@@ -20,7 +20,7 @@ export const JOB_LINES = {
     evidence: 1,
   },
   "dao-bell": {
-    why: "The club's machine pays first, and writes it down later. Somebody noticed that.",
+    why: "The club's machine pays first, and writes it down later.",
     slip: { what: "Try the same trick. Drop the ball in." },
     evidence: 2,
     said: ["gm9", "It has paid twice. It's still writing down the first one."],

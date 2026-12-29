@@ -4,9 +4,9 @@ import type { Line } from "./script.ts";
 import { inParts } from "./spoken-parts.ts";
 
 /** From one line to the next, as somebody breathes who goes on talking. */
-export const PAUSE_SECONDS = 0.45;
+export const PAUSE_SECONDS = 0.35;
 /** Of quiet after the last word, for whoever wants to think about it and look round. Only what somebody asks for is said sooner. */
-const REST_SECONDS = 4;
+const REST_SECONDS = 3.5;
 /** About as long as it takes to say. */
 const secondsToSay = (text: string): number => 1 + text.length * 0.055;
 /** A slow reader, who has to find the card first. Only for whoever hears nothing: a voice is followed, and nobody waits for the card. */

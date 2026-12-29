@@ -101,11 +101,11 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     right: [["gm9", "{answer} votes! They really did. The door's open, so let's see how it went."]],
     ride: [
       { hall: 0, lines: [["gm9", "2016. This club has no boss. A machine holds its money."]] },
-      { hall: 1, about: "scene", lines: [["gm9", "Everybody puts money in one jar. A hundred and fifty million dollars!"], ["gm9", "Everybody thinks that somebody else is watching it."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Everybody puts money in one jar. Everybody thinks somebody else is watching it."]] },
       { hall: 2, about: "scene", lines: [["gm9", "One of the rules had a hole in it. Somebody is taking the money out through it."]] },
       { hall: 5, about: "scene", lines: [["gm9", "The robbery is in the notebook. Should they rub it out, just this once?"]] },
-      { hall: 6, about: "scene", lines: [["gm9", "They couldn't agree, so now there are two notebooks."], ["gm9", "One without the robbery, and one with it. Both are still here today."]] },
-      { hall: 7, about: "scene", lines: [["gm9", "This is the notebook without the robbery. Everybody can fetch their money back."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "They couldn't agree, so now there are two notebooks. Both are still here."]] },
+      { hall: 7, about: "scene", lines: [["gm9", "In this one the robbery is rubbed out. Everybody gets their money back."]] },
     ],
   },
 
@@ -113,7 +113,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       { hall: 0, lines: [["gm9", "December 2017. The whole world plays a game with cartoon cats."]] },
-      { hall: 1, about: "scene", lines: [["gm9", "You can buy the cats, with real money, and they have kittens."], ["gm9", "Nobody has told the cats."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "You can buy the cats, and they have kittens. Nobody has told the cats."]] },
       { hall: 2, about: "scene", lines: [["gm9", "He only wants to send some money. But the box is full of cats, so he has to wait."]] },
       { hall: 7, about: "scene", lines: [["gm9", "The queue has gone. Now they plan a second window, for next time."]] },
     ],
@@ -122,11 +122,11 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   defi: {
     ...NOTHING,
     ride: [
-      { hall: 0, lines: [["gm9", "August 2020. People put money in machines. They hope that more comes out."]] },
+      { hall: 0, lines: [["gm9", "August 2020. People put money in machines, and hope that more comes out."]] },
       { hall: 2, about: [1.85, 1.1, 9.6], lines: [["gm9", "All the prices went down today. He waits under a bucket until it's over."]] },
       { hall: 3, about: [1.85, 1.3, 9.6], lines: [["gm9", "Now they went up. He says he always knew it."]] },
       { hall: 6, about: "scene", lines: [["gm9", "This is the Yam, and it's brand new. By tonight people have brought it millions of dollars."]] },
-      { hall: 8, about: "scene", lines: [["gm9", "The next night. The Yam changed its size, and there was a mistake in it."], ["gm9", "It grows and grows, and nobody can stop it."]] },
+      { hall: 8, about: "scene", lines: [["gm9", "The next night. There was a mistake in the Yam, and nobody can stop it."]] },
     ],
   },
 
@@ -134,10 +134,10 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       { hall: 0, lines: [["gm9", "2021. People pay a lot of money for pictures and for jokes."]] },
-      { hall: 1, about: "scene", lines: [["gm9", "Some coins began as a joke about a dog. Strangers sent him half of all of them."], ["gm9", "He never asked."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Some coins began as a joke about a dog. He never asked."]] },
       { hall: 2, about: "scene", lines: [["gm9", "People pay a fortune for a picture of a monkey. Then they wear it."]] },
       { hall: 7, about: "scene", lines: [["gm9", "This is his land. The game isn't made yet, but he waters it anyway."]] },
-      { hall: 8, about: "scene", lines: [["gm9", "This pigeon says: sign here, and get your money back. Don't!"], ["gm9", "It would take everything."]] },
+      { hall: 8, about: "scene", lines: [["gm9", "Never sign to get your money back. This pigeon would take everything."]] },
     ],
   },
 
@@ -146,7 +146,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 0, lines: [["gm9", "Spring 2022. This coin is meant to be as good as a dollar."]] },
       { hall: 1, about: "scene", lines: [["gm9", "She's saving for a new roof. They told her that this dollar always stays a dollar."]] },
-      { hall: 3, about: "scene", lines: [["gm9", "It's late, and she's still up. All she can do is watch."]] },
+      { hall: 3, about: "scene", lines: [["gm9", "It's late, and all she can do is watch."]] },
       { hall: 6, about: "scene", lines: [["gm9", "Everybody wants to get out at once. There's only one small door."]] },
       { hall: 7, about: "scene", lines: [["gm9", "About forty billion dollars are gone."], ["gm9", "People who lost their money ask each other: are you all right?"]] },
     ],
@@ -168,7 +168,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ...NOTHING,
     ride: [
       { hall: 1, about: "scene", lines: [["gm9", "Tokyo, 2014. This shop kept people's coins, and lost them."]] },
-      { hall: 2, about: "scene", lines: [["gm9", "November 2022. The new shop looks after your duck for you."], ["gm9", "All you keep is a slip of paper."]] },
+      { hall: 2, about: "scene", lines: [["gm9", "November 2022. The new shop looks after your duck. You keep a slip of paper."]] },
       { hall: 4, about: "scene", lines: [["gm9", "Now it shuts. The shop has used up other people's coins."]] },
       { hall: 7, about: "scene", lines: [["gm9", "He has his duck back, after more than two years. Others are still waiting."]] },
     ],
@@ -177,8 +177,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
   weekend: {
     ...NOTHING,
     ride: [
-      { hall: 1, about: "scene", lines: [["gm9", "Friday, March 2023. The bank has broken, and it's shut until Monday."]] },
-      { hall: 2, about: [1.72, 2.6, -0.22], lines: [["gm9", "The digital dollar should be worth one. Tonight it isn't."]] },
+      { hall: 1, about: "scene", lines: [["gm9", "Friday, March 2023. The bank has broken, and the digital dollar falls."]] },
       { hall: 5, about: "scene", lines: [["gm9", "Sunday. The radio says that everybody will get their money."]] },
       { hall: 8, about: "scene", lines: [["gm9", "Monday. The bank is open. The blue coin is worth a dollar again."]] },
     ],
@@ -217,21 +216,20 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     },
     right: [["gm9", "Look at it go! It has caught up with today, and it doesn't stop."]],
     ride: [
-      { hall: 0, lines: [["gm9", "We're nearly at today. These are some of the newest boxes."]] },
+      { hall: 0, lines: [["gm9", "We're nearly at today. These boxes are almost new."]] },
       { hall: 1, about: [2.1, 1.2, 9.4], lines: [["gm9", "These shops are real, and open today. Take something out and have a look."]] },
       { hall: 5, about: "scene", lines: [["gm9", "She pays with a digital dollar, and nobody notices. It took years to get that boring."]] },
       { hall: 9, about: "scene", lines: [["gm9", "Now even serious papers go in the box. She has brought a plant, so it's official."]] },
-      { hall: 10, about: "scene", lines: [["gm9", "A robot buys from a machine, without any of us. He doesn't read the receipt either."]] },
+      { hall: 10, about: "scene", lines: [["gm9", "A robot buys from a machine. He doesn't read the receipt either."]] },
     ],
   },
 
   locks: {
     ...NOTHING,
-    debrief: [["gm9", "The Helpline can open every old lock, and take the money. We have to warn everybody."]],
+    debrief: [["gm9", "The Helpline can open every old lock. We have to warn everybody."]],
     ride: [
       { hall: 0, lines: [["gm9", "Tonight we warn everybody. Light a door, and whoever lives there changes the lock."]] },
       { hall: 2, about: "scene", lines: [["gm9", "Nobody who helps you needs your twelve words. Not even a nice pigeon."]] },
-      { hall: 6, about: "scene", lines: [["gm9", "She has a new lock, so now she helps the next one."]] },
       { hall: 8, about: [1.92, 0.9, 3.1], lines: [["gm9", "They all came, and nobody is in charge. Usually that's a complaint."]] },
     ],
   },
