@@ -8,8 +8,8 @@
 //! ```
 //!
 //! `guard_len` is 0 when the server has no in-memory window to report. Each
-//! table's IPC file is read in place in the body, and says itself whether its
-//! buffers are compressed.
+//! table's IPC file is read in place in the body. A query also offers to take
+//! the compact `layout2`; the response's own header says which one it is in.
 
 use anyhow::{Context, Result, bail};
 use arrow::array::RecordBatch;
@@ -19,9 +19,34 @@ use hypersync_solana_net_types::RollbackGuard;
 use hypersync_solana_net_types::query::SolanaQuery;
 use reqwest::Method;
 
+use super::layout2;
 use crate::hypersync_http::{HttpClient, Reply, classify_reply, read_body, read_ipc_file};
 
+const LAYOUT_HEADER: &str = "x-hypersync-arrow-layout";
+
+/// How a response's columns are encoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Layout {
+    /// The column types of `hypersync-solana-schema`, uncompressed.
+    One,
+    /// See `layout2`.
+    Two,
+}
+
+type TableReader<T> = fn(&RecordBatch) -> Result<Vec<T>>;
+
+impl Layout {
+    /// Whichever of a table's two readers fits this layout.
+    pub(super) fn reader<T>(self, one: TableReader<T>, two: TableReader<T>) -> TableReader<T> {
+        match self {
+            Layout::One => one,
+            Layout::Two => two,
+        }
+    }
+}
+
 pub(super) struct SvmResponse {
+    pub(super) layout: Layout,
     pub(super) next_slot: u64,
     pub(super) rollback_guard: Option<RollbackGuard>,
     pub(super) response_bytes: usize,
@@ -58,18 +83,22 @@ pub(super) async fn height(http: &HttpClient) -> Result<u64> {
 pub(super) async fn query(http: &HttpClient, query: &SolanaQuery) -> Result<QueryOutcome> {
     let response = http
         .request(Method::POST, &["query", "arrow"])?
-        // Without it the server never compresses; one that doesn't know it
-        // ignores it.
-        .header("x-hypersync-arrow-compression", "zstd")
+        .header(LAYOUT_HEADER, "2")
         .json(query)
         .send()
         .await
         .context("execute http req")?;
     match classify_reply(response).await? {
         Reply::Success(response) => {
+            // A server that doesn't know layout 2, or can't use it for these
+            // rows, answers in layout 1.
+            let layout = match response.headers().get(LAYOUT_HEADER) {
+                Some(value) if value == "2" => Layout::Two,
+                _ => Layout::One,
+            };
             let body = read_body(response).await?;
             Ok(QueryOutcome::Response(
-                decode_frame(&body).context("decode arrow response")?,
+                decode_body(&body, layout).context("decode arrow response")?,
             ))
         }
         Reply::RateLimited(info) => Ok(QueryOutcome::RateLimited(info)),
@@ -106,7 +135,16 @@ impl Frame<'_> {
     }
 }
 
-fn decode_frame(body: &Buffer) -> Result<SvmResponse> {
+fn decode_body(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
+    let mut response = match layout {
+        Layout::One => decode_frame(body, layout),
+        Layout::Two => decode_frame(&layout2::decompress(body)?, layout),
+    }?;
+    response.response_bytes = body.len();
+    Ok(response)
+}
+
+fn decode_frame(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
     let mut frame = Frame { body, position: 0 };
     let next_slot = frame.u64("next slot")?;
     let guard_length = frame.u32("rollback guard length")?;
@@ -128,10 +166,15 @@ fn decode_frame(body: &Buffer) -> Result<SvmResponse> {
         let file_length = usize::try_from(frame.u64("IPC length")?).context("IPC length")?;
         let file_range = frame.take(file_length, "IPC data")?;
         let file = body.slice_with_length(file_range.start, file_range.len());
-        let batches = read_ipc_file(&file).with_context(|| format!("read {name} table"))?;
+        let batches = match layout {
+            Layout::One => read_ipc_file(&file),
+            Layout::Two => layout2::read_ipc_stream(&file),
+        }
+        .with_context(|| format!("read {name} table"))?;
         tables.push((name, batches));
     }
     Ok(SvmResponse {
+        layout,
         next_slot,
         rollback_guard,
         response_bytes: body.len(),
@@ -179,10 +222,17 @@ mod tests {
     use crate::hypersync_http::HttpVersion;
     use crate::sources::testing::mock_http;
 
-    /// Asks a server that holds one page for it. The header is what makes the
-    /// server compress the page.
-    #[tokio::test]
-    async fn a_query_asks_for_zstd_and_reads_the_compressed_page() {
+    /// One response encoded twice by the server: real rows from two sources
+    /// and an empty rewards table.
+    const LAYOUT_1: &[u8] = include_bytes!("fixtures/layout1.bin");
+    const LAYOUT_2: &[u8] = include_bytes!("fixtures/layout2.bin");
+
+    /// The layout a query to a server answering with `page` offered to take,
+    /// and what it read.
+    async fn ask(
+        page: &'static [u8],
+        layout: Option<&'static str>,
+    ) -> (Option<String>, SvmResponse) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -191,17 +241,16 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-            let page = test_support::frame(11, &[("blocks", &blocks(0..3))]);
-            mock_http::write_response(&mut stream, 200, &[], &page)
+            let headers: Vec<_> = layout.map(|v| (LAYOUT_HEADER, v)).into_iter().collect();
+            mock_http::write_response(&mut stream, 200, &headers, page)
                 .await
                 .unwrap();
-            let compression = request
+            request
                 .head
                 .lines()
                 .filter_map(|line| line.split_once(": "))
-                .find(|(name, _)| name.eq_ignore_ascii_case("x-hypersync-arrow-compression"))
-                .map(|(_, value)| value.to_string());
-            (request.path, compression)
+                .find(|(name, _)| name.eq_ignore_ascii_case(LAYOUT_HEADER))
+                .map(|(_, value)| value.to_string())
         });
         let http = HttpClient::new(
             &url,
@@ -215,13 +264,33 @@ mod tests {
         else {
             panic!("the server answered with a page");
         };
-        assert_eq!(
-            (server.await.unwrap(), response.table("blocks").to_vec()),
+        (server.await.unwrap(), response)
+    }
+
+    /// An older server answers the same query without the header, in layout 1.
+    #[tokio::test]
+    async fn both_layouts_read_as_the_same_rows() {
+        let rows = |response: &SvmResponse| {
+            let rows = super::super::decode_rows(response).unwrap();
+            assert!(!rows.transactions.is_empty() && !rows.account_activity.is_empty());
             (
-                ("/query/arrow".to_string(), Some("zstd".to_string())),
-                vec![blocks(0..3)]
+                (rows.next_slot, rows.blocks, rows.transactions),
+                (rows.instruction_calls, rows.logs),
+                (rows.account_activity, rows.rewards),
             )
+        };
+        let (offered_old, old) = ask(LAYOUT_1, None).await;
+        let (offered_new, new) = ask(LAYOUT_2, Some("2")).await;
+        assert_eq!(
+            [offered_old.as_deref(), offered_new.as_deref()],
+            [Some("2"), Some("2")]
         );
+        assert_eq!([old.layout, new.layout], [Layout::One, Layout::Two]);
+        assert_eq!(
+            [old.response_bytes, new.response_bytes],
+            [LAYOUT_1.len(), LAYOUT_2.len()]
+        );
+        assert_eq!(rows(&new), rows(&old));
     }
 
     fn blocks(slots: std::ops::Range<u64>) -> RecordBatch {
@@ -238,7 +307,7 @@ mod tests {
             11,
             &[("blocks", &blocks(0..3)), ("logs", &blocks(5..6))],
         ));
-        let response = decode_frame(&body).unwrap();
+        let response = decode_frame(&body, Layout::One).unwrap();
         assert_eq!(
             (
                 response.next_slot,
@@ -263,7 +332,9 @@ mod tests {
         .map(|body| {
             format!(
                 "{:#}",
-                decode_frame(&Buffer::from_slice_ref(body)).err().unwrap()
+                decode_frame(&Buffer::from_slice_ref(body), Layout::One)
+                    .err()
+                    .unwrap()
             )
         })
         .collect();

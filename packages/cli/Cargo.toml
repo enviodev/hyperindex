@@ -68,6 +68,8 @@ hypersync-net-types = "0.12.3"
 # Cap'n Proto. arrow must stay the version hypersync-client builds on, whose row
 # readers take our record batches.
 arrow = { version = "57", default-features = false, features = ["ipc", "ipc_compression"] }
+# Solana HyperSync compresses its layout 2 responses as a whole.
+zstd = { version = "0.13", default-features = false }
 capnp = "0.23"
 hyperfuel-format = "4"
 hyperfuel-net-types = "5"

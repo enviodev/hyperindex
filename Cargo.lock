@@ -1950,6 +1950,7 @@ dependencies = [
  "url",
  "vt100",
  "webpki-roots 1.0.7",
+ "zstd",
 ]
 
 [[package]]
