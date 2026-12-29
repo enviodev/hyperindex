@@ -176,7 +176,8 @@ let keptShareWorthStarting = 0.5
 
 // After so many events in a row that missed nothing. A handler that misses something more often
 // gains from finding that out early, though most of its early runs are of no use otherwise.
-let eventsToLeaveForTheirTurn = 256
+// The fuzz test changes it.
+let eventsToLeaveForTheirTurn = ref(256)
 
 let eventsPerTrial = 16
 
@@ -184,7 +185,7 @@ let eventsPerTrial = 16
 // of its early runs were of no use, because earlier events changed what they had read. One in so many
 // starts all the same, to notice when that changes.
 let isLeftForItsTurn = ({handler: {eventsSinceMiss, keptShare}, position}: event) =>
-  eventsSinceMiss >= eventsToLeaveForTheirTurn &&
+  eventsSinceMiss >= eventsToLeaveForTheirTurn.contents &&
   keptShare < keptShareWorthStarting &&
   mod(position->Float.toInt, eventsPerTrial) !== 0
 

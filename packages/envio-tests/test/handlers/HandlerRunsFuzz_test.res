@@ -1076,6 +1076,8 @@ let runSeed = async (
   ~stats,
   ~proxy: PostgresOutage.t,
 ) => {
+  // Most seeds have too few events for a handler to be left for its turn otherwise.
+  RunState.eventsToLeaveForTheirTurn := (mod(seed, 2) === 0 ? 8 : 256)
   let random = makeRandom(seed)
   let below = count => (random() *. count->Int.toFloat)->Float.toInt
   let chance = probability => random() < probability
