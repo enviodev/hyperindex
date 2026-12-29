@@ -38,11 +38,6 @@ envio_progress_ready{chainId="1"} 1
 # TYPE envio_indexing_error gauge
 envio_indexing_error{chainId="1"} 0
 
-# HELP envio_handler_threads How many threads run handlers, each those of different chains.
-# TYPE envio_handler_threads gauge
-envio_handler_threads 2
-
-
 # HELP hyperindex_synced_to_head All chains fully synced
 # TYPE hyperindex_synced_to_head gauge
 hyperindex_synced_to_head 1

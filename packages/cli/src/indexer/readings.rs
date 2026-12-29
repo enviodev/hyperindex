@@ -5,6 +5,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
+use itertools::Itertools;
 use tokio::sync::watch;
 
 use super::metrics::{
@@ -158,16 +159,23 @@ impl Readings {
     }
 
     /// The `/metrics/runtime` body: the Node runtime of the process, each
-    /// handler thread's under a `worker` label with its number while there are
-    /// several.
+    /// handler thread's under a `worker` label with its chains while there are
+    /// several. One that waits for chains is left out: it has nothing to be
+    /// named by.
     pub(crate) async fn render_runtime_metrics(&self) -> String {
         let Phase::Indexing(indexing) = self.phase() else {
             return metrics::render_runtime(0., &[]);
         };
-        let samples = indexing.runtime_samples().await.unwrap_or_default();
+        let mut samples = indexing.runtime_samples().await.unwrap_or_default();
+        let chain_ids = indexing.engine.chain_ids_by_handler_thread();
+        if samples.len() > 1 {
+            samples.retain(|(thread_index, _)| !chain_ids[*thread_index].is_empty());
+        }
         let workers: Vec<Option<String>> = samples
             .iter()
-            .map(|(thread_index, _)| (samples.len() > 1).then(|| (thread_index + 1).to_string()))
+            .map(|(thread_index, _)| {
+                (samples.len() > 1).then(|| chain_ids[*thread_index].iter().join(";"))
+            })
             .collect();
         metrics::render_runtime(
             indexing.memory_limit_bytes,
@@ -254,7 +262,6 @@ impl Indexing {
             rollback_seconds,
             rollback_count,
             rollback_events_count,
-            handler_threads_count,
             chains,
         ) = {
             let state = engine.state();
@@ -289,7 +296,6 @@ impl Indexing {
                 state.counters.rollback_seconds,
                 state.counters.rollback_count,
                 state.counters.rollback_events_count,
-                state.running_handler_threads(),
                 chain_metrics_under(engine, &state),
             )
         };
@@ -308,7 +314,6 @@ impl Indexing {
             rollback_seconds,
             rollback_count,
             rollback_events_count,
-            handler_threads_count,
             chains,
             source_requests: engine
                 .chains

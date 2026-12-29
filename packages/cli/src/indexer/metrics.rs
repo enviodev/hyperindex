@@ -267,7 +267,6 @@ pub(crate) struct Snapshot {
     pub rollback_seconds: f64,
     pub rollback_count: u32,
     pub rollback_events_count: f64,
-    pub handler_threads_count: usize,
     pub chains: Vec<ChainMetrics>,
     pub source_requests: Vec<SourceRequestMetrics>,
     /// A source with no height yet is left out.
@@ -709,14 +708,6 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
         "gauge",
         &chains,
         |m| if m.indexing_error_at_block.is_some() { 1. } else { 0. },
-    );
-    #[expect(clippy::cast_precision_loss, reason = "a handful of threads")]
-    let handler_threads_count = metrics.handler_threads_count as f64;
-    b.single(
-        "envio_handler_threads",
-        "How many threads run handlers, each those of different chains.",
-        "gauge",
-        handler_threads_count,
     );
     // The legacy name, kept for the dashboards built on it.
     b.single(
@@ -1224,8 +1215,8 @@ fn render_snapshot(b: &mut Builder, metrics: &Snapshot) {
 type Reading<T> = (&'static str, &'static str, fn(&T) -> f64);
 
 /// The `/metrics/runtime` body: the process's own readings, and every sample of
-/// a JavaScript thread under a `worker` label with its number
-/// (`worker="2"`), or None for a run on one thread. The names are
+/// a JavaScript thread under a `worker` label with its chains
+/// (`worker="1;137"`), or None for a run on one thread. The names are
 /// the ones prom-client's default collectors exposed, so existing dashboards
 /// keep working.
 pub(crate) fn render_runtime(

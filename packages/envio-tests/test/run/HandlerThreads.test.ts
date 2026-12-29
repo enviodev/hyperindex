@@ -285,6 +285,28 @@ describe("Handlers of chains that share no entity", () => {
     );
   });
 
+  it("are named on the runtime metrics of their thread", async () => {
+    const port = await freePort();
+    const scrapes = new Set<string>();
+    const scraping = setInterval(async () => {
+      const metrics = await fetch(`http://127.0.0.1:${port}/metrics/runtime`).then(
+        (answer) => answer.text(),
+        () => "",
+      );
+      const workers = [...metrics.matchAll(/^nodejs_heap_size_used_bytes\{worker="(.*)"\}/gm)];
+      scrapes.add(workers.map((match) => match[1]).join(" and "));
+    }, 100);
+    const { exitCode, output } = await runAndRead(
+      { TEST_SLOW_CALLS: "true", ENVIO_DEV_HANDLER_THREADS: "2", ENVIO_INDEXER_PORT: `${port}` },
+      ["--config", "config.busy.yaml"],
+    ).finally(() => clearInterval(scraping));
+    assert.equal(exitCode, 0, output);
+    // Which chains share a thread changes as they move.
+    const namesEveryChain = (scrape: string) =>
+      scrape.includes(" and ") && scrape.split(/;| and /).sort().join() === "1,10,137";
+    assert.ok([...scrapes].some(namesEveryChain), [...scrapes].join("\n"));
+  });
+
   it("move to a thread that ran out of chains, with the entities they had", async () => {
     const { exitCode, rows, counts, output } = await runAndRead({ ENVIO_DEV_HANDLER_THREADS: "2" }, [
       "--config",

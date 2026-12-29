@@ -280,6 +280,22 @@ impl Engine {
         )
     }
 
+    /// In the order the chains are listed everywhere.
+    pub(crate) fn chain_ids_by_handler_thread(&self) -> Vec<Vec<u64>> {
+        self.state()
+            .handler_threads
+            .iter()
+            .map(|thread| {
+                self.chains
+                    .iter()
+                    .enumerate()
+                    .filter(|(chain_index, _)| thread.chain_indexes.contains(chain_index))
+                    .map(|(_, chain)| chain.config.chain_id)
+                    .collect()
+            })
+            .collect()
+    }
+
     /// The thread `Task::StartHandlerThread` asked for.
     pub(crate) fn add_handler_thread(self: &Arc<Self>, thread_index: usize, host: Arc<Host>) {
         {
