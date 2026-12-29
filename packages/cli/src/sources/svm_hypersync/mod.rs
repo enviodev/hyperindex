@@ -28,7 +28,7 @@ use crate::sources::block_hash_pagination::{HashPage, paginate_block_hashes};
 use crate::sources::failure::ClientError;
 use crate::sources::request_stats::RequestStat;
 use crate::sources::svm_page::{
-    ItemsQuery, ItemsResponse, SourceInstruction, add_parent_links, build_page,
+    ItemsQuery, ItemsResponse, SourceInstruction, add_skipped_slots_and_parent, build_page,
 };
 pub(crate) use config::SvmClientConfig;
 use transport::{QueryOutcome, SvmResponse};
@@ -182,7 +182,7 @@ impl SvmHyperSyncClient {
                     // the paginator, which reports it as a source behind the
                     // head rather than a malformed coverage range.
                     if next > request_from {
-                        page.add_covered(request_from, next.min(to_slot_exclusive));
+                        page.add_skipped_slots(request_from..next.min(to_slot_exclusive));
                     }
                     Ok(HashPage {
                         next,
@@ -327,7 +327,7 @@ impl SvmHyperSyncClient {
             )
         })?;
         if block_query.read_every_block {
-            add_parent_links(&mut page, &resp.blocks)?;
+            add_skipped_slots_and_parent(&mut page, &resp.blocks, from_slot..resp.next_slot)?;
         }
         let response = ItemsResponse {
             next_slot: i64::try_from(block_query.fetched_until(resp.next_slot))

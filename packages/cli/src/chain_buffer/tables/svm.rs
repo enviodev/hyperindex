@@ -47,6 +47,7 @@ pub(crate) fn instructions_schema() -> Schema {
         ],
         has_tiebreak: true,
         has_fetched: false,
+        rows_are_whole: false,
     }
 }
 
@@ -304,6 +305,7 @@ pub(crate) fn blocks_schema() -> Schema {
             .collect(),
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 
@@ -383,6 +385,21 @@ pub(crate) fn push_observed_block(
     );
     builder.set_optional_bytes(BLOCK_HASH_COLUMN, hash);
     builder.set_optional_u64(BLOCK_TIME_COLUMN, time);
+}
+
+/// Appends a slot read without a block: its hash is fetched, and there is none.
+pub(crate) fn push_skipped_slot(builder: &mut ChunkBuilder, slot: u64) {
+    builder.push_row(
+        make_key(slot, 0),
+        0,
+        SLOT_BIT | present_bit(SvmBlockField::Hash, true),
+    );
+}
+
+/// Whether the row is one `push_skipped_slot` appended.
+pub(crate) fn is_skipped_slot(row: &RowRef) -> bool {
+    row.fetched() & present_bit(SvmBlockField::Hash, true) != 0
+        && row.bytes_at(BLOCK_HASH_COLUMN).is_none()
 }
 
 pub(crate) fn block_timestamp(row: &RowRef) -> Option<i64> {
@@ -503,6 +520,7 @@ pub(crate) fn transactions_schema() -> Schema {
             .collect(),
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 
