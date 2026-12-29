@@ -13,8 +13,8 @@ let approve = "0x095ea7b3"
 let args = String.repeat("0", 64)
 
 let served = ServedEvmChain.serveDuringSuite(
-  ~hyperSyncPort=18761,
-  ~rpcPort=18762,
+  ~hyperSyncPort=18777,
+  ~rpcPort=18778,
   ~height=6,
   ~logs=[],
   ~transactions=[

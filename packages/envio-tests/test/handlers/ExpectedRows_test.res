@@ -3,7 +3,7 @@ open Vitest
 // While a handler waits for its rows, the events after it run ahead, which brings
 // theirs into memory. So handlers past the first batches wait for no read, though
 // only storage has the rows.
-let port = 18822
+let port = 18781
 let address = "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
 
 let firstPool = 1000
