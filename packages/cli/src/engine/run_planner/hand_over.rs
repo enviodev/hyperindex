@@ -274,6 +274,7 @@ impl RunPlanner {
         self.at_hand.fill(None);
         self.rows_told.clear();
         self.under_way.clear();
+        self.left_run = None;
         self.on_own_rows = None;
         self.lookups.clear();
         if let Some(at_their_turn) = &mut self.at_their_turn {
@@ -424,7 +425,14 @@ impl RunPlanner {
                     if matches!(kind, LogEntry::StartsInItsTurn) {
                         self.runs.runs_in_its_turn(position);
                     }
-                    current = Some(self.under_way.remove(&position).unwrap_or_default());
+                    let before = self.under_way.remove(&position);
+                    if matches!(kind, LogEntry::GoesOnWith) {
+                        current = Some(before.unwrap_or_default());
+                        continue;
+                    }
+                    current = Some(RunUnderWay::default());
+                    self.left_run.take_if(|left| *left == position);
+                    // JavaScript puts them at hand for this run. One it left may tell more before.
                     for (cell, version) in self.rows_told.remove(&position).unwrap_or_default() {
                         self.is_at_hand(cell, version);
                     }
@@ -636,6 +644,9 @@ impl RunPlanner {
             record.end = end;
             for &(cell, version) in &record.writes {
                 self.is_at_hand(cell, version);
+            }
+            if self.left_run == Some(position) {
+                continue;
             }
             // Before the event leaves its rows, which are compared with a filter that wakes.
             if !self.filters.is_empty() {

@@ -1366,9 +1366,13 @@ impl EventRuns {
     }
 
     fn saw_right_rows(&self, position: u64) -> bool {
-        self.events[self.index_of(position)]
-            .last_run
-            .reads
+        let RunRecord { reads, .. } = &self.events[self.index_of(position)].last_run;
+        self.are_right(position, reads)
+    }
+
+    /// Whether the events before `position` leave these, as far as they ran.
+    pub(crate) fn are_right(&self, position: u64, reads: &[(CellId, Version)]) -> bool {
+        reads
             .iter()
             .all(|&(cell, version)| self.version_before(cell, position) == Some(version))
     }

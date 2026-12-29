@@ -194,6 +194,9 @@ pub(crate) struct RunPlanner {
     /// The rows the runs it was told of start with.
     rows_told: HashMap<u64, Vec<(CellId, Version)>>,
     under_way: BTreeMap<u64, RunUnderWay>,
+    /// The run of this event went on by itself on wrong rows. It is left behind, and nothing it did
+    /// counts, until JavaScript starts another in its place.
+    left_run: Option<u64>,
     on_own_rows: Option<RunOnOwnRows>,
     lookups: Vec<Lookup>,
     /// JavaScript waits to hear that a lookup was taken in.
@@ -295,6 +298,7 @@ impl RunPlanner {
             at_hand: Vec::new(),
             rows_told: HashMap::new(),
             under_way: BTreeMap::new(),
+            left_run: None,
             on_own_rows: None,
             lookups: Vec::new(),
             is_answer_due: false,
@@ -377,6 +381,10 @@ impl RunPlanner {
             for &cell in self.refused.keys() {
                 self.runs.is_refused(cell);
             }
+            if let Some(wanted) = self.leave_wrong_run_at_front()? {
+                self.bring(wanted, &mut missing, stored)?;
+                continue;
+            }
             let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
             started.extend(runs);
             // An event turns out done as well where it was to run again.
@@ -448,6 +456,28 @@ impl RunPlanner {
             batch,
             wake_at_ms,
         })
+    }
+
+    /// Whatever the run at the front waits for, it won't count once it read what an event before it
+    /// changed since. Its event runs again without it. Returns the rows that needs from storage,
+    /// if it was so.
+    fn leave_wrong_run_at_front(&mut self) -> Result<Option<Vec<(CellId, u64)>>> {
+        let front = self.runs.front();
+        let is_wrong = |run: &RunUnderWay| {
+            run.goes_on_by_itself && !self.runs.are_right(front, &run.record.reads)
+        };
+        if self.left_run == Some(front) || !self.under_way.get(&front).is_some_and(is_wrong) {
+            return Ok(None);
+        }
+        let Some(RunUnderWay { mut record, .. }) = self.under_way.remove(&front) else {
+            return Ok(None);
+        };
+        self.left_run = Some(front);
+        record.end = RunEnd::ReadTooMuch;
+        self.asked_for(front, record.reads.iter().map(|&(cell, _)| cell))?;
+        self.match_events_with_woken()?;
+        let cells = self.runs.finish_run(front, record).into_iter();
+        Ok(Some(cells.map(|cell| (cell, front)).collect()))
     }
 
     fn event(&mut self, position: u64) -> Result<&mut PlannedEvent> {
