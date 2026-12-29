@@ -234,10 +234,6 @@ struct Event {
     asked_ahead: bool,
     /// Its runs go on at outputs that aren't there, as far as they can without.
     awaits_outputs: bool,
-    /// The rows its runs that called effects saw.
-    called_on: Option<Vec<(CellId, Version)>>,
-    /// One of them saw others than those before.
-    called_on_others: bool,
 }
 
 impl Event {
@@ -252,8 +248,6 @@ impl Event {
             follows: None,
             asked_ahead: false,
             awaits_outputs: false,
-            called_on: None,
-            called_on_others: false,
         }
     }
 }
@@ -430,14 +424,9 @@ impl EventRuns {
     ///
     /// One ahead of the front may see rows an earlier event is about to change, and what it
     /// calls an effect with may come of them. That is made up for by what is gained where the
-    /// rows are right, once per event: each later run could call with yet another input. So an
-    /// event may call as long as its runs see the rows the first that did saw, and otherwise once
-    /// no event before it that ran is to change what it read. At the front every row is right.
+    /// rows are right.
     pub(crate) fn may_call_effects(&self, position: u64) -> bool {
-        let event = &self.events[self.index_of(position)];
-        position == self.front
-            || event.may_run != MayRun::AtItsTurn
-                && (!event.called_on_others || self.saw_final_rows(position))
+        position == self.front || self.events[self.index_of(position)].may_run != MayRun::AtItsTurn
     }
 
     /// The last run of the event left the row so that the filter, asked for only now, matches.
@@ -1018,21 +1007,6 @@ impl EventRuns {
         if asks_others {
             self.restrict(position, MayRun::AtItsTurn);
         }
-        if !now.misses.iter().any(|&cell| self.is_output(cell)) {
-            return;
-        }
-        let rows: Vec<(CellId, Version)> = now
-            .reads
-            .iter()
-            .filter(|&&(cell, _)| !self.is_output(cell))
-            .copied()
-            .collect();
-        let event = self.event(position);
-        event.called_on_others |= event
-            .called_on
-            .as_ref()
-            .is_some_and(|called_on| !rows.starts_with(called_on));
-        event.called_on = Some(rows);
     }
 
     fn waits_for_outputs(&mut self, position: u64) {
@@ -1481,18 +1455,13 @@ impl EventRuns {
     /// The events it read from ran again, and left the same rows.
     fn saw_right_rows_after_all(&self, position: u64) -> bool {
         let RunRecord { reads, .. } = &self.events[self.index_of(position)].last_run;
-        // Which events left what a filter matches is not looked up here.
-        !reads.iter().any(|&(cell, _)| self.is_filter(cell)) && self.saw_final_rows(position)
-    }
-
-    /// No event before it that ran is to leave another version of a row it read.
-    fn saw_final_rows(&self, position: u64) -> bool {
-        let RunRecord { reads, .. } = &self.events[self.index_of(position)].last_run;
         self.saw_right_rows(position)
             && reads.iter().all(|&(cell, _)| {
-                self.last_writer(cell, position).is_none_or(|writer| {
-                    self.events[self.index_of(writer)].state == EventState::Finished
-                })
+                // Which events left what a filter matches is not looked up here.
+                !self.is_filter(cell)
+                    && self.last_writer(cell, position).is_none_or(|writer| {
+                        self.events[self.index_of(writer)].state == EventState::Finished
+                    })
             })
     }
 
