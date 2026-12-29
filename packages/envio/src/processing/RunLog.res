@@ -32,6 +32,7 @@ type logEntry =
   | @as(22) LooksUpFor
   | @as(23) LooksUpAtItsTurn
   | @as(24) LeavesThoseBefore
+  | @as(25) WaitsForAnswer
 
 // From here on a number in the log is a place in the list of names the hand-over brings.
 let firstNamed = 2147483648.
@@ -52,6 +53,7 @@ let push = (loop: t, entry: logEntry, of_: float) => {
 
 let tellOf = (loop: t, entry, position) => {
   loop.logOf = position
+  loop.lastHandOverWithRuns = loop.handOvers
   loop->push(entry, position -. loop.logFrom)
 }
 
@@ -323,6 +325,9 @@ let rec handOver = (
   ~addedEvents: array<Runtime.addedEvents>=[],
   ~batchEnd=?,
 ) => {
+  if loop.lastHandOverThatHoldsFresh === loop.handOvers {
+    loop->push(WaitsForAnswer, 0.)
+  }
   let hasNews =
     loop.logLength > 0 ||
     loop.callsOver->Utils.Array.notEmpty ||

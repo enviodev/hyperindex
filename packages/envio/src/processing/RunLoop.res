@@ -224,7 +224,6 @@ and start = (
   loop.untouchedFrom = Math.max(loop.untouchedFrom, position +. 1.)
   if kind === Early && withRows === None {
     event.isStartedEarly = position > loop.front
-    loop.lastHandOverWithFresh = loop.handOvers
   }
   if withRows !== None {
     loop->endStretch(~end=loop.nextFresh)
@@ -454,7 +453,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     stretch: Null.null,
     reads: [],
     lastHandOverNotInOrder: -1,
-    lastHandOverWithFresh: -1,
+    lastHandOverWithRuns: -1,
     keepsBlocks: (runtime.hostState->HostState.config).userEntities->Array.some(({storage}) =>
       storage.clickhouse
     ),

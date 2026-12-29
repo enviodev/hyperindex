@@ -58,6 +58,8 @@ enum LogEntry {
     /// JavaScript passed over the events before this one that never ran, because early runs of their
     /// handlers are of no use lately.
     LeavesThoseBefore,
+    /// JavaScript starts no fresh event before it hears that this hand-over was taken in.
+    WaitsForAnswer,
 }
 
 /// What became of a call. Its place here is its number in `calls_over`, as `EffectsFromRust.res`
@@ -377,13 +379,10 @@ impl RunPlanner {
                     }
                     position = first_position + u64::from(of);
                     looks_up = None;
-                    // An event that isn't fresh may have put back rows that later events had left.
-                    // JavaScript starts no fresh event before it hears that this was taken in.
-                    self.is_answer_due |= position < self.runs.fresh_from();
-                    // JavaScript doesn't go on in order, or no more. It starts no fresh event before
-                    // it is told what to do instead.
-                    self.is_answer_due |= std::mem::take(&mut self.is_told_every_run_counts);
-                    self.runs.started(position);
+                    self.is_told_every_run_counts = false;
+                    if !matches!(kind, LogEntry::GoesOnWith) {
+                        self.runs.started(position);
+                    }
                     if matches!(kind, LogEntry::StartsInItsTurn) {
                         self.runs.ran_at_its_turn(position);
                     }
@@ -398,6 +397,10 @@ impl RunPlanner {
                     for (cell, version) in self.rows_told.remove(&position).unwrap_or_default() {
                         self.is_at_hand(cell, version);
                     }
+                    continue;
+                }
+                LogEntry::WaitsForAnswer => {
+                    self.is_answer_due = true;
                     continue;
                 }
                 LogEntry::LeavesThoseBefore => {

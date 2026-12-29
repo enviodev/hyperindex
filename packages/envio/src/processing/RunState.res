@@ -95,8 +95,8 @@ type t = {
   reads: array<cell>,
   // Tells of anything other than events that ran to their end one after another.
   mutable lastHandOverNotInOrder: int,
-  // Tells of an event that started without being told, and not in a stretch.
-  mutable lastHandOverWithFresh: int,
+  // Tells of a run that isn't part of a stretch, such as one that ended after others had started.
+  mutable lastHandOverWithRuns: int,
   // Some store needs what each block left, and not only the last version of a row in the batch.
   mutable keepsBlocks: bool,
   // When a store refuses a row, all events that have run by then start again. Before this position,

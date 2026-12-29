@@ -74,7 +74,7 @@ let goOnInOrder = (loop: t, {position, goesBack, wrongRows}: Runtime.everyRunCou
     ()
   } else if (
     loop.lastHandOverNotInOrder >= handOvers ||
-      (loop.lastHandOverWithFresh >= handOvers && (goesBack || wrongRows->TypedArray.length > 0))
+      (loop.lastHandOverWithRuns >= handOvers && (goesBack || wrongRows->TypedArray.length > 0))
   ) {
     loop.lastHandOverThatHoldsFresh = loop.handOvers
   } else {
@@ -87,6 +87,15 @@ let goOnInOrder = (loop: t, {position, goesBack, wrongRows}: Runtime.everyRunCou
       }
     )
     if goesBack {
+      // A run that still waits for something, such as a timer, would change rows at hand later.
+      for at in (position -. loop.front)->Float.toInt to loop.events->Array.length - 1 {
+        switch loop.events->Array.getUnsafe(at) {
+        | {run: Value({status: Running} as run)} =>
+          loop->recordSeconds(run)
+          run->drop
+        | _ => ()
+        }
+      }
       // A row at hand may be right though a later event left it, which counts no more.
       loop.cellsByNumber->Map.forEach(cell =>
         if cell.leftAt >= position {
