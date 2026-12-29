@@ -817,11 +817,12 @@ impl EventRuns {
                 continue;
             }
             let follows = self.unfinished_rewriter(position);
-            let is_ready_to_follow =
-                |&(rewriter, _): &(u64, CellId)| !likely_over.contains(&rewriter);
+            let is_misled = |&(rewriter, cell): &(u64, CellId)| {
+                self.cell_at(cell).misleads && !likely_over.contains(&rewriter)
+            };
             let waits_for = self
                 .unfinished_writer(position, &started)
-                .max(follows.filter(is_ready_to_follow).map(|(event, _)| event));
+                .max(follows.filter(is_misled).map(|(event, _)| event));
             if let Some(event) = waits_for {
                 self.set_state(position, EventState::WaitingForEvent);
                 self.event(event).waited_for_by.push(position);
@@ -960,9 +961,6 @@ impl EventRuns {
             return Vec::new();
         }
         let is_over = record.end == RunEnd::Over;
-        if let Some(cell) = self.event(position).follows.take() {
-            self.cell(cell).misleads = record.end == RunEnd::AskedForMissingRows;
-        }
         // What was sent for one run may have come after another wrote the row, so what the runs
         // saw tells better which version JavaScript has.
         if !self.event(position).has_own_rows {
@@ -991,6 +989,10 @@ impl EventRuns {
             self.cell(cell).read_by.remove(position);
         }
         let mut now = std::mem::take(&mut self.event(position).last_run);
+        if let Some(cell) = self.event(position).follows.take() {
+            self.cell(cell).misleads =
+                now.end == RunEnd::AskedForMissingRows && !still_asks_for_all(&before.misses, &now);
+        }
         self.note_asks(position, &before, &now);
         if std::mem::take(&mut self.event(position).is_first_run) {
             self.learn_from_first_run(&now);
@@ -1104,11 +1106,8 @@ impl EventRuns {
         if now.end != RunEnd::AskedForMissingRows {
             return;
         }
-        let still_asks = |cell: &CellId| {
-            now.misses.contains(cell) || now.reads.iter().any(|(read, _)| read == cell)
-        };
         let asks_others =
-            now.reads.starts_with(&before.reads) && !before.misses.iter().all(still_asks);
+            now.reads.starts_with(&before.reads) && !still_asks_for_all(&before.misses, now);
         self.event(position).asks_at_random |= asks_others;
         if !now.misses.iter().any(|&cell| self.is_output(cell)) {
             return;
@@ -1259,6 +1258,10 @@ impl EventRuns {
     fn event(&mut self, position: u64) -> &mut Event {
         let index = self.index_of(position);
         &mut self.events[index]
+    }
+
+    fn cell_at(&self, CellId(id): CellId) -> &Cell {
+        &self.cells[id as usize]
     }
 
     fn cell(&mut self, CellId(id): CellId) -> &mut Cell {
@@ -1619,6 +1622,13 @@ impl EventRuns {
             })
             .collect()
     }
+}
+
+/// Whether the run found or missed all of these as well.
+fn still_asks_for_all(cells: &[CellId], run: &RunRecord) -> bool {
+    let still_asks =
+        |cell: &CellId| run.misses.contains(cell) || run.reads.iter().any(|(read, _)| read == cell);
+    cells.iter().all(still_asks)
 }
 
 /// `started` is in the order of positions.
@@ -2354,6 +2364,36 @@ mod tests {
             let pace = Pace { ahead, a_turn, late, forgets, a_batch, behind, finds, events_per_probe };
             prop_assert_eq!(handle(&handlers, &pace).rows, handle_in_order(&handlers));
         }
+    }
+
+    #[test]
+    fn events_go_on_past_one_that_waits_where_the_row_they_share_names_none_of_the_others() {
+        let mut runs = EventRuns::default();
+        let [shared, late, named] = [(); 3].map(|()| runs.add_cell());
+        runs.add_events(4);
+        (0..4).for_each(|position| runs.started(position));
+        runs.row_arrived(shared, version(0));
+        runs.finish_run(
+            0,
+            RunRecord {
+                reads: vec![(shared, version(0))],
+                writes: vec![(shared, version(1))],
+                ..RunRecord::default()
+            },
+        );
+        for (position, row) in [(1, late), (2, named), (3, named)] {
+            let record = RunRecord {
+                reads: vec![(shared, version(1))],
+                misses: vec![row],
+                end: RunEnd::AskedForMissingRows,
+                ..RunRecord::default()
+            };
+            runs.finish_run(position, record);
+        }
+        runs.row_arrived(named, version(0));
+        let started = runs.start_runs(usize::MAX, u64::MAX, |_, _, _| Some(()));
+        let started: Vec<u64> = started.runs.iter().map(|run| run.position).collect();
+        assert_eq!(started, [2, 3]);
     }
 
     #[test]
