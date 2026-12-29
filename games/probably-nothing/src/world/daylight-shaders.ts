@@ -1,5 +1,6 @@
 import { SUNLIT_PAINT } from "../engine/cartoon.ts";
 import { DRAWN } from "../engine/raytrace-shaders.ts";
+import { IS_WRITTEN_ON } from "../engine/raytrace-surface.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
 import { LINE_GLSL } from "./line.ts";
 
@@ -183,7 +184,8 @@ void main() {
 `;
 export const SHAFT_FRAGMENT = /* glsl */ `
 precision highp sampler3D;
-${DRAWN}${LIGHT_IN_THE_AIR}
+${DRAWN}${IS_WRITTEN_ON}
+${LIGHT_IN_THE_AIR}
 uniform sampler3D uNoise;
 uniform float uTime, uHaze;
 /** How far a shaft stays off whoever looks at it: 1 on the wagon, and next to nothing in a room, which is only a few metres deep. */
@@ -252,6 +254,12 @@ void main() {
   #else
     seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 1.1, uNear);
   #endif
+  ivec2 pixel = ivec2(gl_FragCoord.xy);
+  if (isWrittenOn(texelFetch(tDrawnSurface, pixel, 0))) {
+    // As if it landed there: paper is as bright in it as the air beside it, and ink stays dark.
+    vec3 paint = texelFetch(tDrawnPaint, pixel, 0).rgb;
+    seen *= paint * paint;
+  }
   gl_FragColor = vec4(seen, 1.0);
 }
 `;

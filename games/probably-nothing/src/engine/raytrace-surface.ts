@@ -6,15 +6,19 @@ import { change } from "./cartoon.ts";
  * it: light that bounces onto a thing has to be multiplied by the paint of that thing.
  *
  * Texture 0: its colour, as `DRAWN_COLOR` keeps it, and in w one over its distance.
- * Texture 1: normal in view space (octahedral, xy), roughness (z), metalness (w).
+ * Texture 1: normal in view space (octahedral, xy), roughness (z), metalness (w), which for paper with writing on it is `WRITING`.
  * Texture 2: base colour (square root, rgb). In w, as one byte is all there is: the share of the light
  * on it that is ambient, below a half, and a half more if it moves by itself. raytrace-shaders.ts takes it apart.
  * All of it is the world outside, which daylight-shaders.ts writes down itself.
  */
+/** So little metal that nobody sees it, in bytes: light in the air spares the ink of what has it. Nothing else has as much. */
+const WRITING = 5;
 const OUTPUTS = /* glsl */ `
 layout(location = 1) out highp vec4 surfaceOut;
 layout(location = 2) out highp vec4 paintOut;
 `;
+/** For a material that has `HAS_WRITING` defined. */
+export const IS_WRITTEN_ON = /* glsl */ `bool isWrittenOn(vec4 surface) { return abs(surface.w * 255.0 - ${WRITING}.0) < 0.6; }`;
 /** Facing the eye and black, so no light bounces onto it. Lamps, screens and the sky. */
 const EMITTER = "surfaceOut = vec4(0.5, 0.5, 1.0, 0.0); paintOut = vec4(0.0);";
 
@@ -37,6 +41,9 @@ const WRITE_SURFACE = /* glsl */ `
   #endif
   #ifdef STANDARD
     surfaceOut = vec4(facing.xy * 0.5 + 0.5, roughnessFactor, metalnessFactor);
+    #ifdef HAS_WRITING
+      surfaceOut.w = ${WRITING}.0 / 255.0;
+    #endif
   #else
     surfaceOut = vec4(facing.xy * 0.5 + 0.5, 1.0, 0.0);
   #endif

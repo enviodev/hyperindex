@@ -52,7 +52,7 @@ test("every duck takes the colour that its paint comes nearest to, from its bill
 test("whoever touches a duck hears it squeak and once who it is, and it is pressed flat for a moment", async () => {
   const people = await loadPeople("genesis", "low");
   const [grips, heard]: [Grip[], unknown[]] = [[], []];
-  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (line) => heard.push(line), hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
+  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (line) => heard.push(line) > 0, hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
   const draw = () => {
     people.begin();
     people.draw({ x: 0, z: 0, size: 1, color: DUCKS.hodler });

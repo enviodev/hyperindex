@@ -3,8 +3,12 @@ import { CAST, type Device, type Speaker } from "./cast.ts";
 import type { Line } from "./script.ts";
 import { inParts } from "./spoken-parts.ts";
 
-/** From one sentence to the next, as somebody breathes who goes on talking. */
-const PAUSE_SECONDS = 0.12;
+/** From one line to the next, as somebody breathes who goes on talking. */
+export const PAUSE_SECONDS = 0.45;
+/** Of quiet after the last word, for whoever wants to think about it and look round. Only what somebody asks for is said sooner. */
+const REST_SECONDS = 4;
+/** About as long as it takes to say. */
+const secondsToSay = (text: string): number => 1 + text.length * 0.055;
 /** A slow reader, who has to find the card first. Only for whoever hears nothing: a voice is followed, and nobody waits for the card. */
 const READS = { wordsPerSecond: 2, findsItIn: 2 };
 export const secondsToRead = (text: string): number => READS.findsItIn + text.split(/\s+/).length / READS.wordsPerSecond;
@@ -40,6 +44,9 @@ export class Talk {
   private isLeftUp = false;
   private starting: Turn | null = null;
   private round = 0;
+  /** Since anybody spoke. */
+  private quietFor = Infinity;
+  private isHeard = true;
 
   constructor(voices: Voices) {
     this.voices = voices;
@@ -65,9 +72,18 @@ export class Talk {
   get line(): Line | null {
     return this.current?.turn.line ?? null;
   }
-  /** Seconds until that has been said. */
+  /** Seconds until everything has been said, about. */
   get secondsLeft(): number {
-    return Math.max(0, this.current?.left ?? 0);
+    const waiting = this.starting ? [this.starting, ...this.queue] : this.queue;
+    return Math.max(0, this.current?.left ?? 0) + waiting.reduce((sum, { line: [, text] }) => sum + PAUSE_SECONDS + (this.isHeard ? secondsToSay(text) : secondsToRead(text)), 0);
+  }
+  /** It has only just gone quiet, and nobody speaks up without being asked. */
+  get isResting(): boolean {
+    return !this.busy && this.quietFor < REST_SECONDS;
+  }
+  /** Seconds until somebody may speak up again. */
+  get secondsUntilRested(): number {
+    return this.busy ? this.secondsLeft + REST_SECONDS : Math.max(0, REST_SECONDS - this.quietFor);
   }
 
   /** Resolves when the last of them has been said, or skipped. What `givesWay` stops after the line it is at, for whatever else there is to say. */
@@ -91,10 +107,11 @@ export class Talk {
     if (this.busy) this.hush();
     void this.say(lines, { givesWay: true, isAboutThing: true });
   }
-  /** An answer to what somebody has just touched: at once if only a thing was spoken of, and else right after the sentence that is being said. */
-  answer(line: Line): void {
-    if (this.isFreeForThings) this.sayOfThing([line]);
-    else this.queue.unshift({ line, done: null, givesWay: false, isAboutThing: false });
+  /** An answer to what somebody has just touched: at once, or not at all while the story is told. Whether it was given. */
+  answer(line: Line): boolean {
+    const mayAnswer = this.isFreeForThings;
+    if (mayAnswer) this.sayOfThing([line]);
+    return mayAnswer;
   }
   /** They have read it: on to the next part, or the next line. */
   skip(): void {
@@ -123,6 +140,7 @@ export class Talk {
   }
 
   update(dt: number): void {
+    this.quietFor = this.busy ? 0 : this.quietFor + dt;
     if (this.current) {
       this.current.left -= dt;
       if (this.current.left > 0) return this.write();
@@ -155,6 +173,7 @@ export class Talk {
     }
     this.starting = null;
     this.isLeftUp = false;
+    this.isHeard = said.seconds > 0;
     const texts = inParts(text);
     const letters = texts.join("").length;
     const parts = texts.map((part) => ({ text: part, for: said.seconds > 0 ? (said.seconds * part.length) / letters : secondsToRead(part) }));

@@ -65,6 +65,17 @@ const lightOf = (red: number, green: number, blue: number): number => {
   const [r, g, b] = [red, green, blue].map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
+/** How much the ink of a sign stands out from its paper, as WCAG 2.2 has it: from 1, for nothing, to 21. `at` is its middle, and `high` its largest letters, in pixels of the picture. */
+export async function inkOf(picture: Buffer | string, at: { x: number; y: number }, high: number): Promise<number> {
+  const { width, height } = await sharp(picture).metadata();
+  const [left, top] = [Math.max(0, Math.round(at.x - high * 2)), Math.max(0, Math.round(at.y - high))];
+  const part = { left, top, width: Math.min(width! - left, Math.round(high * 4)), height: Math.min(height! - top, Math.round(high * 2)) };
+  const { data, info } = await sharp(picture).extract(part).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const lights = Array.from({ length: info.width * info.height }, (_, i) => lightOf(data[i * info.channels]!, data[i * info.channels + 1]!, data[i * info.channels + 2]!)).sort((a, b) => a - b);
+  // Letters are a small part of it.
+  const [ink, paper] = [0.03, 0.9].map((share) => lights[Math.floor(lights.length * share)]!);
+  return (paper! + 0.05) / (ink! + 0.05);
+}
 /** In the order of `quartersOf`. */
 export const QUARTERS = ["upper left", "upper right", "lower left", "lower right"] as const;
 /** How bright each quarter of a picture is, 0 to 1. */

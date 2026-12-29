@@ -156,11 +156,11 @@ export class Tunnel {
   /** What is written on every tag and every date, in place of what they say. */
   private everySign: string | null = null;
 
-  /** `scenes`: on which sides of a hall something is played. No shelf, picture or note stands in front of it. */
-  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map()): Promise<Tunnel> {
+  /** `scenes`: on which sides of a hall something is played. No shelf, picture or note stands in front of it. `noted`: halls that a note will be pinned in, which has the best place there. */
+  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map(), noted: ReadonlySet<number> = new Set()): Promise<Tunnel> {
     // Everything with writing on it is drawn once, so its letters have to be there.
     await document.fonts.load(`400 40px ${FONTS.hand}`);
-    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny, scenes);
+    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny, scenes, noted);
     const { walls, floor } = tunnel.style.bounce;
     await Promise.all([setHallBounce(new THREE.Color(walls), new THREE.Color(floor)), tunnel.loadAll()]);
     return tunnel;
@@ -168,7 +168,9 @@ export class Tunnel {
 
   private readonly sunny: -1 | 1;
   private readonly scenes: ReadonlyMap<number, readonly (-1 | 1)[]>;
-  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>) {
+  private readonly noted: ReadonlySet<number>;
+  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>, noted: ReadonlySet<number>) {
+    this.noted = noted;
     this.sunny = sunny;
     this.scenes = scenes;
     this.style = style;
@@ -237,8 +239,9 @@ export class Tunnel {
     const hall = this.newHall(data, index);
     const kept = style.keptBays(index);
     const cleared = this.clearedIn(index);
-    const bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
+    let bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 || this.scenes.has(index) ? 1 : SPARE_BAYS)));
+    if (this.noted.has(index)) bays = bays.filter((bay) => !isAmong(this.noteBays(index).slice(0, 1), bay));
     // The arch is in front of the first bay, so nothing that is written goes there as long as there is another one.
     bays.sort((one, other) => Number(one.bay === 0) - Number(other.bay === 0));
     const before = this.halls[index - 1]?.records.filter(({ data }) => tagOf(data)).map(({ bay }) => bay) ?? [];
@@ -257,6 +260,13 @@ export class Tunnel {
     this.halls[index] = hall;
     this.changed = true;
     return hall;
+  }
+  /** Where a note can stand in a hall, the best first. The nearer it is to the arch before it, the later it comes out from behind that. On the shady side the beam of the hall is down on the floor already. */
+  private noteBays(hall: number): Bay[] {
+    const shady = this.sunny === 1 ? -1 : 1;
+    const at = (side: -1 | 1, ...of: number[]) => of.map((bay): Bay => ({ side, bay }));
+    const all = [...at(shady, 2, 3), ...at(this.sunny, 2, 3), ...at(shady, 4, 1), ...at(this.sunny, 4, 1), ...at(shady, 0), ...at(this.sunny, 0)];
+    return all.filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
   }
   /** Where a hall gets no shelf, picture or note. */
   private clearedIn(hall: number): Bay[] {
@@ -298,11 +308,7 @@ export class Tunnel {
     const pinned = this.pins.get(place) ?? [];
     const random = new Random(`${place.data.hash}note`);
     const isTaken = ({ bay, side }: Bay) => [...place.records, ...pinned].some((other) => other.bay.bay === bay && other.bay.side === side);
-    // A beam before a note washes out its words. So it stands nearer than the beam of the hall, or else on the side where that is down on the floor already. The first bay is the last choice: the arch is in front of it.
-    const shady = this.sunny === 1 ? -1 : 1;
-    const at = (side: -1 | 1, ...of: number[]) => of.map((bay): Bay => ({ side, bay }));
-    const bays = [...at(shady, 1), ...at(this.sunny, 1), ...at(shady, 2, 3, 4), ...at(this.sunny, 2, 3, 4), ...at(shady, 0), ...at(this.sunny, 0)].filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
-    const bay = bays.find((candidate) => !isTaken(candidate));
+    const bay = this.noteBays(hall).find((candidate) => !isTaken(candidate));
     if (!bay) return;
     const mesh = stickyNote(note);
     mesh.position.set(bay.side * NOTE.x, NOTE.top, -(hall * HALL_LENGTH) - bayZ(bay.bay) + 0.04);

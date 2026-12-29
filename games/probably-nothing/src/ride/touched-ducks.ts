@@ -14,7 +14,8 @@ interface DuckHost {
   readonly hands: { add(grip: PressGrip): void; remove(grip: PressGrip): void };
   readonly audio: { squeak(pitch?: number): void };
   readonly isStill: boolean;
-  answer(line: Line): void;
+  /** Whether it was said: nobody speaks into the story. */
+  answer(line: Line): boolean;
 }
 /** Metres from which a finger can tell one from the next. */
 const WITHIN = 9;
@@ -53,9 +54,7 @@ export class TouchedDucks {
     // The larger, the lower.
     host.audio.squeak(1.5 / Math.max(0.8, duck.size));
     const word = DUCK_WORDS[duck.duck];
-    if (this.told.has(word)) return;
-    this.told.add(word);
-    host.answer(word);
+    if (!this.told.has(word) && host.answer(word)) this.told.add(word);
   }
   /** Call it once everybody has been drawn. */
   update(dt: number): void {

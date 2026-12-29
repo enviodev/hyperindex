@@ -31,8 +31,9 @@ export function patch<T extends THREE.Material>(material: T, name: string, chang
   return material;
 }
 
-/** Paper with writing on it never gets brighter than can be read, even with a torch on it. */
+/** Paper with writing on it never gets brighter than can be read, even with a torch on it, and light in the air before it leaves its ink dark. */
 export function readable<T extends THREE.Material>(material: T): T {
+  material.defines = { ...material.defines, HAS_WRITING: "" };
   return patch(material, "readable", (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace("#include <opaque_fragment>", "outgoingLight = min(outgoingLight, diffuseColor.rgb * 1.1 + totalEmissiveRadiance);\n#include <opaque_fragment>");
   });

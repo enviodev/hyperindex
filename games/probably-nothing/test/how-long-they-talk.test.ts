@@ -5,14 +5,14 @@ import { CHAPTERS } from "../shared/chapters.ts";
 import type { RecordedRun } from "../shared/recording.ts";
 import { fill, formatAnswer, voiceKey } from "../src/story/lines.ts";
 import { BARKS, BIG_COMPUTER, DARK_ROOM, DOOR, FIRST_CALL, type Line, LOOK, MORNING, NO_OLD_LOCKS, READ_YOU, STORY, WAKE } from "../src/story/script.ts";
+import { PAUSE_SECONDS } from "../src/story/talk.ts";
 
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8"));
 const recorded = Object.assign({}, ...Object.values(read<Record<string, object>>("audio/voices.json"))) as Record<string, [start: number, length: number]>;
 const runs = read<Record<string, RecordedRun>>("data/indexers.json");
 
-const BETWEEN_LINES = 0.12;
 const seconds = (lines: readonly Line[]) =>
-  lines.reduce((sum, [who, text]) => sum + (recorded[voiceKey(who, text)]?.[1] ?? 1 + text.length * 0.055) + BETWEEN_LINES, 0);
+  lines.reduce((sum, [who, text]) => sum + (recorded[voiceKey(who, text)]?.[1] ?? 1 + text.length * 0.055) + PAUSE_SECONDS, 0);
 
 /** How long somebody may be talked to before there is something to do. */
 const ONE_STRETCH = 20;

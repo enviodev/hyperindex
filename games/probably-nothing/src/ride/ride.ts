@@ -354,8 +354,9 @@ export class Ride implements Place {
     const envelope = look === chapter.id && !tale ? ENVELOPES[chapter.id] : undefined;
     const block = envelope && !claimedBy(jobs, envelope.hall) && level.blocks[envelope.hall];
     if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
+    const notes = trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : []);
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale)),
+      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale), new Set(notes.map(({ hall }) => hall))),
       Cart.load(services.gfx.shadowSize),
       loadSetPiece(look),
       trip?.ending ?? tale?.end?.ending ?? loadEnding(look, { found: services.save.data.cards }),
@@ -375,7 +376,7 @@ export class Ride implements Place {
       save.write();
       ride.told.answer([said], { isBusy: !talk.isFreeForThings });
     } }) : null;
-    for (const { hall, note } of trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : [])) tunnel.pin(note, hall);
+    for (const { hall, note } of notes) tunnel.pin(note, hall);
     for (const { claims } of jobs) tunnel.claim(...claims);
     const tempted = trip || tale ? undefined : temptedIn(look);
     if (tempted !== undefined) tunnel.claim(tempted);
@@ -1123,15 +1124,14 @@ export class Ride implements Place {
 
   /**
    * Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away from it. Nor may it pass a
-   * scene that nobody has been told of while something else is still being said.
+   * scene that nobody has been told of while something else is still being said, or has only just been.
    */
   private get tellsOf(): Orders["tellsOf"] {
     const { speaksOf, z, services: { talk } } = this;
-    const { busy, secondsLeft } = talk;
+    const { secondsLeft, secondsUntilRested } = talk;
     if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z, secondsLeft };
-    if (!busy) return null;
-    const owed = this.stops.find((stop) => stop.kind === "scene" && stop.z < z && z - stop.z < CRUISE * secondsLeft && this.told.owesScene(stop.hall));
-    return owed ? { ahead: z - owed.z, secondsLeft } : null;
+    const owed = this.stops.find((stop) => stop.kind === "scene" && stop.z < z && z - stop.z < CRUISE * secondsUntilRested && this.told.owesScene(stop.hall));
+    return owed ? { ahead: z - owed.z, secondsLeft: secondsUntilRested } : null;
   }
   private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
     if (!this.fast) return null;
@@ -1224,7 +1224,7 @@ export class Ride implements Place {
     }
     save.data.played += dt;
     this.plainSight.update(dt);
-    this.told.update(dt, { isBusy: this.isBusy, isFreeForThings: talk.isFreeForThings && !this.isStanding && !this.isHolding, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
+    this.told.update(dt, { isBusy: this.isBusy, isResting: talk.isResting, isFreeForThings: talk.busy && talk.isFreeForThings && !this.isStanding && !this.isHolding, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
     this.turnTheYear(dt);
     for (const spot of this.spots) spot.update(this, dt);
     this.setPiece.update?.(this, dt);

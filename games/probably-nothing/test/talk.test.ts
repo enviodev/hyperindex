@@ -42,6 +42,25 @@ test("what is said about the next thing cuts off the last one at once, and never
   expect(heard).toEqual(["0 Two pizzas.", "10 Fried eggs.", "21 Mind the step."]);
 });
 
+test("nothing that is touched gets between two lines of the story, and after the last one there is quiet", async () => {
+  vi.stubGlobal("document", { querySelector: () => ({ append: () => {}, childElementCount: 0 }), createElement: () => ({}) });
+  const talk = new Talk({ say: async () => ({ seconds: 2, stop: () => {} }) } as unknown as Voices);
+  const [pizzas, first, duck]: Line[] = [["gm9", "Two pizzas."], ["gm9", "The first thing they bought."], ["gm9", "Just a duck."]];
+  void talk.say([pizzas!, first!]);
+  const heard: string[] = [];
+  const answered: boolean[] = [];
+  let restedAt = 0;
+  for (let i = 0; i < 200; i++) {
+    if (i === 10 || i === 60) answered.push(talk.answer(duck!));
+    talk.update(0.1);
+    await Promise.resolve();
+    await Promise.resolve();
+    if (talk.line && talk.line[1] !== heard.at(-1)) heard.push(talk.line[1]);
+    if (talk.isResting || talk.busy) restedAt = i / 10;
+  }
+  expect({ heard, answered, restedAt }).toEqual({ heard: ["Two pizzas.", "The first thing they bought.", "Just a duck."], answered: [false, true], restedAt: expect.closeTo(12.5, 0) });
+});
+
 test("on the way only what the wagon waits for, an ending and what comes of a temptation speak without being looked at", () => {
   const speaks = ["ride", "play"].flatMap((folder) =>
     readdirSync(new URL(`../src/${folder}/`, import.meta.url), { recursive: true, encoding: "utf8" })

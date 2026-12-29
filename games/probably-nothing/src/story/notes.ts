@@ -27,7 +27,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(6, "green", "MINER", "Makes the next box and gets paid for it. They don't dig. They just like the word."),
   ],
   dao: [
-    note(2, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
+    note(1, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
     note(4, "yellow", "SMART CONTRACT", "A machine that does just what its rules say. Even if they're wrong."),
   ],
   kitties: [
@@ -40,7 +40,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
   jpegs: [
     note(4, "yellow", "NFT", "Anybody can copy the picture. The gold label says which one is yours."),
-    note(7, "blue", "APPROVAL", "You tell a machine: you may take my things. Read HOW MANY."),
+    note(5, "blue", "APPROVAL", "You tell a machine: you may take my things. Read HOW MANY."),
   ],
   peg: [note(5, "yellow", "STABLECOIN", "A coin that promises to be worth one dollar. Ask what's behind it.")],
   merge: [
@@ -51,7 +51,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   weekend: [
     note(3, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
     note(4, "pink", "RESERVES", "The real dollars behind the digital one. Some are in this bank."),
-    note(4, "green", "OPEN", "The notebook never shuts. Not on Saturday. Not at CHRISTMAS."),
+    note(6, "green", "OPEN", "The notebook never shuts. Not on Saturday. Not at CHRISTMAS."),
   ],
   letters: [
     note(1, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why."),
@@ -63,7 +63,6 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(10, "pink", "SECRET WORDS", "Twelve words that open everything. Never tell ANYBODY. Even if they say please."),
   ],
   locks: [
-    note(1, "pink", "NEW LOCKS", "In real life you needn't hurry. A message that says hurry is a trick."),
     note(2, "yellow", "SMART ACCOUNT", "Like a little robot. You can teach it a new lock."),
     note(4, "green", "DECENTRALISED", "Nobody's in charge. If you need help, you ask everybody."),
   ],

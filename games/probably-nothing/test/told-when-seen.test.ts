@@ -28,7 +28,7 @@ test("a thing is spoken of once somebody has looked at it for a moment, and only
   }).toEqual({ looks: ["1.1 Two pizzas."], glances: [], neverLooks: [] });
 });
 
-test("whoever turns to the next thing is told about it at once, in the middle of what is said about the last, and a scene lets go a little later", () => {
+test("whoever turns to the next thing is told about it at once, in the middle of what is said about the last", () => {
   const eyes = (time: number) => ({ at: time < 2 ? 1 : time < 4 ? 2 : 3, isBusy: time > 0.2, isFreeForThings: true });
   expect(ride([about(1, "One.", "kitty"), about(2, "Two.", "kitty"), about(3, "Three.", "kitty")], 20, eyes)).toEqual(["0.1 One.", "2.1 Two.", "4.1 Three."]);
 });
@@ -93,13 +93,10 @@ test("an answer comes once in a ride, and never into what somebody is saying", (
   expect(said).toEqual(["Hello.", "Bye."]);
 });
 
-test("two scenes that stand close together are both told: the second waits until the first is over, or the wagon has gone on from it", () => {
-  const rides = [6, 20].map((speaksFor) => {
-    const said: string[] = [];
-    let [now, busyUntil] = [0, 0];
-    const teller = new ToldWhenSeen(entriesOf([about(1, "The bank has broken.", "scene"), about(2, "The dollar falls.", "scene")]), { say: ([line]) => { said.push(`${now} ${line![1]}`); busyUntil = now + speaksFor; }, told: { data: { told: {}, played: 0 }, write() {} } });
-    for (; now < 30; now++) teller.update(1, { isBusy: now < busyUntil, isFreeForThings: true, find: (_, hall): Sighting => ((hall === 1 ? now >= 2 && now < 12 : now >= 3 && now < 18) ? { is: "stop", at: null } : { is: "ahead" }) });
-    return said;
-  });
-  expect(rides).toEqual([["2 The bank has broken.", "8 The dollar falls."], ["2 The bank has broken.", "12 The dollar falls."]]);
+test("two scenes that stand close together are both told: the second waits until the first is over and it has been quiet for a while", () => {
+  const said: string[] = [];
+  let [now, busyUntil] = [0, 0];
+  const teller = new ToldWhenSeen(entriesOf([about(1, "The bank has broken.", "scene"), about(2, "The dollar falls.", "scene"), about(3, "A cat.", "kitty")]), { say: ([line]) => { said.push(`${now} ${line![1]}`); busyUntil = now + 6; }, told: { data: { told: {}, played: 0 }, write() {} } });
+  for (; now < 40; now++) teller.update(1, { isBusy: now < busyUntil, isResting: now < busyUntil + 4, find: (_, hall): Sighting => (hall === 3 ? { is: "lookedAt", at: null } : (hall === 1 ? now >= 2 && now < 12 : now >= 3 && now < 18) ? { is: "stop", at: null } : { is: "ahead" }) });
+  expect(said).toEqual(["4 The bank has broken.", "14 The dollar falls.", "24 A cat."]);
 });

@@ -132,7 +132,7 @@ export abstract class Temptation {
     if (this.hasWarned || this.machine.goes !== 1) return;
     this.hasWarned = true;
     const { talk } = this.ride.services;
-    talk.hush();
+    if (talk.isFreeForThings) talk.hush();
     void talk.say([this.lines.once]).then(() => void (this.isWarned = true));
   }
   /** The wagon stands for whoever has taken hold of it, and for as long as something comes of that the driver looks there. */
