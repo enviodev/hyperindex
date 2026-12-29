@@ -10,11 +10,11 @@ use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
 use super::entities::{EntityRows, Table};
 use super::entity_rows::StagedChanges;
-use super::host::{FilterKind, RuntimeActivity};
+use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
-use super::row_loader::{LEAST_EVENTS_AHEAD, RowLoader};
+use super::row_loader::RowLoader;
 use super::run_planner::{BatchBlocks, FoundRow, PlannerInput, RowHashers, RowsStored, RunPlanner};
 use super::run_planner_executor::NamesHandedOver;
 use super::tasks::{Lent, Tasks};
@@ -329,9 +329,6 @@ pub(super) struct Planning {
     /// The next time it goes on without any input.
     pub(super) wakes_at_ms: Option<u64>,
     pub(super) inputs: Vec<(PlannerInput, Option<NamesHandedOver>)>,
-    /// Those JavaScript numbered.
-    pub(super) tables: Vec<Table>,
-    pub(super) filter_kinds: Vec<FilterKind>,
     /// What the events of the running batch left, or of the last one: memory has it once
     /// the next batch starts.
     pub(super) rows_stored: RowsStored,
@@ -378,8 +375,6 @@ pub(crate) struct IndexerState {
     pub(crate) entities: EntityRows<StagedChanges>,
     /// The rows runs ahead of the front ask for.
     pub(super) row_loader: RowLoader,
-    /// How many events past the front run ahead.
-    pub(super) events_ahead: u64,
     /// How a read by id of each table those are of is written.
     pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
     pub(super) planning: Planning,
@@ -422,7 +417,6 @@ impl IndexerState {
             chains,
             entities,
             row_loader: RowLoader::new(connections),
-            events_ahead: LEAST_EVENTS_AHEAD,
             row_templates: BTreeMap::new(),
             planning: Planning::default(),
             next_chunk: 0,

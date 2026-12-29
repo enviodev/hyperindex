@@ -147,12 +147,15 @@ impl RunPlanner {
 
     pub(super) fn filters_landed(&mut self, landed: FiltersLanded) -> Result<()> {
         let FiltersLanded {
-            table_number,
             rows,
             changed,
             filters,
         } = landed;
-        let (table, _) = self.tables[table_number as usize];
+        let Some(&CellId(filter)) = filters.first() else {
+            return Ok(());
+        };
+        let table_number = self.cells[filter as usize].table;
+        let table = self.numbered.tables[table_number as usize];
         let mut matching: BTreeMap<CellId, Vec<CellId>> =
             filters.into_iter().map(|cell| (cell, Vec::new())).collect();
         let mut add = |filters: Vec<CellId>, row: CellId| {
@@ -163,8 +166,7 @@ impl RunPlanner {
             }
         };
         for (key, row) in rows {
-            let id = key.text();
-            let cell = self.cell_named(table_number, key, id, false)?;
+            let cell = self.cell_named(table_number, key, false)?;
             if changed.contains_key(&cell) {
                 continue;
             }
@@ -192,12 +194,39 @@ impl RunPlanner {
             return Some(row.clone());
         }
         let CellId(number) = cell;
-        let NamedCell { table, key, .. } = &self.cells[number as usize];
-        let (table, _) = &self.tables[*table as usize];
-        match stored.find(*table, key, position) {
+        let NamedCell { key, .. } = &self.cells[number as usize];
+        match stored.find(self.table_of(cell), key, position) {
             Found::Known(row) => Some(row),
             Found::Unknown => None,
         }
+    }
+
+    /// The row, or the rows the filter matches as the events before `position` leave them. None as
+    /// long as storage is yet to tell.
+    fn rows_asked_for(
+        &mut self,
+        asked: CellId,
+        position: u64,
+        missing: &mut Vec<(CellId, u64)>,
+        mut find: impl FnMut(&Self, CellId) -> Option<FoundRow>,
+    ) -> Option<Answers> {
+        let mut found = Answers::default();
+        let mut cells = vec![asked];
+        if self.runs.is_filter(asked) {
+            let Some(answer) = self.runs.answer_of(asked, position) else {
+                self.filters.want(asked);
+                return None;
+            };
+            cells.clone_from(&answer.matching);
+            found.filters.push(answer);
+        }
+        for &cell in &cells {
+            match find(self, cell) {
+                Some(row) => found.rows.push((cell, row)),
+                None => missing.push((cell, position)),
+            }
+        }
+        (found.rows.len() == cells.len()).then_some(found)
     }
 
     /// What the run at the front asked for and is there.
@@ -220,35 +249,14 @@ impl RunPlanner {
                 }
                 continue;
             }
-            let filter = if self.runs.is_filter(asked) {
-                let Some(answer) = self.runs.answer_of(asked, run.position) else {
-                    self.filters.want(asked);
-                    run.asked.push(asked);
-                    continue;
-                };
-                Some(answer)
-            } else {
-                None
-            };
-            let cells = match &filter {
-                Some(answer) => answer.matching.clone(),
-                None => vec![asked],
-            };
-            let mut rows = Vec::with_capacity(cells.len());
-            let mut is_there = true;
-            for cell in cells {
-                if let Some(row) = self.find_stored(cell, run.position, stored) {
-                    rows.push((cell, row));
-                    continue;
-                }
-                is_there = false;
-                missing.push((cell, run.position));
-            }
-            if !is_there {
+            let found = self.rows_asked_for(asked, run.position, missing, |this, cell| {
+                this.find_stored(cell, run.position, stored)
+            });
+            let Some(found) = found else {
                 run.asked.push(asked);
                 continue;
-            }
-            for (cell, row) in &rows {
+            };
+            for (cell, row) in &found.rows {
                 self.row_arrived(*cell, row.clone())?;
                 self.rows_found.remove(cell);
                 let version = self
@@ -257,8 +265,8 @@ impl RunPlanner {
                     .context("a row that arrived has a version")?;
                 run.rows.insert(*cell, version);
             }
-            answers.rows.extend(rows);
-            answers.filters.extend(filter);
+            answers.rows.extend(found.rows);
+            answers.filters.extend(found.filters);
         }
         self.on_own_rows = Some(run);
         Ok(answers)
@@ -290,35 +298,14 @@ impl RunPlanner {
             }
             self.asked_for(position, std::iter::once(cell))?;
             self.match_events_with_woken()?;
-            let filter = if self.runs.is_filter(cell) {
-                let Some(answer) = self.runs.answer_of(cell, position) else {
-                    self.filters.want(cell);
-                    continue;
-                };
-                Some(answer)
-            } else {
-                None
-            };
-            let cells = match &filter {
-                Some(answer) => answer.matching.clone(),
-                None => vec![cell],
-            };
-            let mut is_there = true;
-            for cell in cells {
-                if rows.contains_key(&cell) {
-                    continue;
-                }
-                let row = self.find_left(cell);
-                if let Some(row) = row.or_else(|| self.find_stored(cell, position, stored)) {
-                    rows.insert(cell, row);
-                    continue;
-                }
-                is_there = false;
-                missing.push((cell, position));
-            }
-            if is_there {
+            let found = self.rows_asked_for(cell, position, missing, |this, cell| {
+                let row = this.find_left(cell);
+                row.or_else(|| this.find_stored(cell, position, stored))
+            });
+            if let Some(found) = found {
                 answered.insert(cell);
-                answers.filters.extend(filter);
+                answers.filters.extend(found.filters);
+                rows.extend(found.rows);
             }
         }
         self.lookups
@@ -349,7 +336,7 @@ impl RunPlanner {
 
     /// What storage is to be asked for, or sooner than it would be.
     pub(super) fn want(&mut self, missing: Vec<(CellId, u64)>) -> Vec<RowsWanted> {
-        let mut by_table: BTreeMap<u32, Vec<(NamedRow, u64)>> = BTreeMap::new();
+        let mut by_table: BTreeMap<Table, Vec<(NamedRow, u64)>> = BTreeMap::new();
         for (cell, position) in missing {
             let nearest = self.on_their_way.entry(cell).or_insert(u64::MAX);
             if *nearest <= position {
@@ -357,24 +344,18 @@ impl RunPlanner {
             }
             *nearest = position;
             let CellId(number) = cell;
-            let NamedCell { table, key, id, .. } = &self.cells[number as usize];
+            let NamedCell { key, .. } = &self.cells[number as usize];
             let row = NamedRow {
                 cell,
                 key: key.clone(),
-                id: id.clone(),
+                id: key.text(),
             };
-            by_table.entry(*table).or_default().push((row, position));
+            let table = self.table_of(cell);
+            by_table.entry(table).or_default().push((row, position));
         }
         by_table
             .into_iter()
-            .map(|(number, rows)| {
-                let (table, conditions) = &self.tables[number as usize];
-                RowsWanted {
-                    table: *table,
-                    conditions: conditions.clone(),
-                    rows,
-                }
-            })
+            .map(|(table, rows)| RowsWanted { table, rows })
             .collect()
     }
 }

@@ -39,8 +39,6 @@ pub(crate) struct FiltersWanted {
 }
 
 struct KnownFilter {
-    /// As JavaScript numbers it.
-    table_number: u32,
     table: Table,
     named: NamedFilter,
     /// The first event that asked for it, and whether others did.
@@ -65,7 +63,6 @@ struct Other {
 }
 
 struct FilterRead {
-    table_number: u32,
     table: Table,
     filters: Vec<CellId>,
     /// The rows events stored since it started left, or may have left shortly before: what
@@ -75,7 +72,6 @@ struct FilterRead {
 
 /// What storage told.
 pub(crate) struct FiltersLanded {
-    pub(crate) table_number: u32,
     pub(crate) rows: Vec<(Key, Row)>,
     pub(crate) changed: BTreeMap<CellId, WrittenRow>,
     pub(crate) filters: Vec<CellId>,
@@ -167,17 +163,11 @@ impl RunFilters {
         shape.cloned().context("A filter is of an unknown entity")
     }
 
-    pub(crate) fn add(
-        &mut self,
-        cell: CellId,
-        (table_number, table): (u32, Table),
-        named: NamedFilter,
-    ) -> Result<()> {
+    pub(crate) fn add(&mut self, cell: CellId, table: Table, named: NamedFilter) -> Result<()> {
         let shape = self.shape(table)?;
         let index = self.by_table.entry(table).or_default();
         index.add(cell, &named.filter, &shape);
         let known = KnownFilter {
-            table_number,
             table,
             named,
             asked_by: None,
@@ -381,10 +371,8 @@ impl RunFilters {
                 let read = self.next_read;
                 self.next_read = read.wrapping_add(1);
                 let known = filters.iter().map(|cell| &self.known[cell]);
-                let table_number = self.known[&filters[0]].table_number;
                 let conditions = merged(known.map(|known| known.named.conditions.as_slice()));
                 let under_way = FilterRead {
-                    table_number,
                     table,
                     filters,
                     changed: changed(table),
@@ -403,16 +391,12 @@ impl RunFilters {
     /// None for a read nobody waits for any more.
     pub(crate) fn landed(&mut self, read: u32, rows: Vec<(Key, Row)>) -> Option<FiltersLanded> {
         let FilterRead {
-            table_number,
-            filters,
-            changed,
-            ..
+            filters, changed, ..
         } = self.reads.remove(&read)?;
         for cell in &filters {
             self.under_way.remove(cell);
         }
         Some(FiltersLanded {
-            table_number,
             rows,
             changed,
             filters,

@@ -5,8 +5,9 @@ use super::*;
 /// Numbers of rows from here on are places among those the hand-over names.
 const FIRST_NAMED: u32 = 1 << 31;
 
-/// An entry of the log. Its place here is its number there.
-#[derive(Clone, Copy, Debug)]
+/// An entry of the log. Its place here is its number there, as `RunLog.res` spells it out.
+#[derive(Clone, Copy, Debug, strum::FromRepr)]
+#[repr(u32)]
 enum LogEntry {
     /// The run of the event at the position starts. What follows is of it.
     Starts,
@@ -54,51 +55,18 @@ enum LogEntry {
     LooksUpAtItsTurn,
 }
 
-const LOG_ENTRIES: [LogEntry; 24] = [
-    LogEntry::Starts,
-    LogEntry::StartsInItsTurn,
-    LogEntry::GoesOnWith,
-    LogEntry::Reads,
-    LogEntry::AsksFor,
-    LogEntry::Finds,
-    LogEntry::Filters,
-    LogEntry::Matches,
-    LogEntry::Writes,
-    LogEntry::IsOver,
-    LogEntry::IsAborted,
-    LogEntry::Fails,
-    LogEntry::ReadsTooMuch,
-    LogEntry::GoesOnByItself,
-    LogEntry::ForgetsRows,
-    LogEntry::LetsGoOf,
-    LogEntry::RanInOrderFrom,
-    LogEntry::LeftBy,
-    LogEntry::RanInOrderUntil,
-    LogEntry::ReadsOutput,
-    LogEntry::AsksForOutput,
-    LogEntry::Calls,
-    LogEntry::LooksUpFor,
-    LogEntry::LooksUpAtItsTurn,
-];
-
-/// What became of a call. Its place here is its number in `calls_over`.
-const ENDS_OF_CALLS: [EndOfCall; 6] = [
-    EndOfCall::Attempt(AttemptEnd::Returned {
-        is_to_be_stored: true,
-    }),
-    EndOfCall::Attempt(AttemptEnd::Returned {
-        is_to_be_stored: false,
-    }),
-    EndOfCall::Attempt(AttemptEnd::Failed),
-    EndOfCall::Attempt(AttemptEnd::Aborted),
-    EndOfCall::Read { is_there: true },
-    EndOfCall::Read { is_there: false },
-];
-
-#[derive(Clone, Copy, Debug)]
+/// What became of a call. Its place here is its number in `calls_over`, as `EffectsFromRust.res`
+/// spells it out.
+#[derive(Clone, Copy, Debug, strum::FromRepr)]
+#[repr(u32)]
 enum EndOfCall {
-    Attempt(AttemptEnd),
-    Read { is_there: bool },
+    ReturnedToBeStored,
+    Returned,
+    Failed,
+    Aborted,
+    /// Storage has its output.
+    IsStored,
+    IsNotStored,
 }
 
 /// Events that ran in order, and the rows they left, each with the event that did last.
@@ -140,7 +108,6 @@ impl RunPlanner {
             // Storage and memory have what the last one changed.
             self.batch.clear();
         }
-        self.tables.extend(handed.added_tables);
         for settings in handed.added_effects {
             self.effects.add_effect(settings, now_ms);
         }
@@ -180,26 +147,26 @@ impl RunPlanner {
             table: 0,
             is_filter: false,
             key: Key::Text("".into()),
-            id: String::new(),
             known_since: None,
         };
-        let cell = match self.free_cells.pop() {
-            Some(cell) => {
-                let CellId(number) = cell;
-                self.runs.reuse_cell(cell);
-                self.at_hand[number as usize] = None;
-                self.cells[number as usize] = named;
-                cell
-            }
-            None => {
-                self.cells.push(named);
-                self.at_hand.push(None);
-                self.runs.add_cell()
-            }
-        };
+        let cell = self.add_cell(named);
         self.runs.make_output(cell);
         self.cells_of_calls.insert(id, cell);
         self.effects.add_call(id, effect);
+    }
+
+    /// Gives the number of a cell nobody names any more, or a new one.
+    fn add_cell(&mut self, named: NamedCell) -> CellId {
+        let Some(cell) = self.free_cells.pop() else {
+            self.cells.push(named);
+            self.at_hand.push(None);
+            return self.runs.add_cell();
+        };
+        let CellId(number) = cell;
+        self.runs.reuse_cell(cell);
+        self.at_hand[number as usize] = None;
+        self.cells[number as usize] = named;
+        cell
     }
 
     fn calls_are_over(&mut self, calls_over: &[u32], now_ms: u64) -> Result<()> {
@@ -210,15 +177,23 @@ impl RunPlanner {
                 .context("The calls that are over end within one")?;
             left = after;
             let id = CallId(number);
-            let end = ENDS_OF_CALLS
-                .get(end as usize)
+            let end = EndOfCall::from_repr(end)
                 .with_context(|| format!("A call of an effect ended in the way {end}"))?;
-            let is_there = match *end {
-                EndOfCall::Attempt(end) => {
-                    let uses = uses.iter().map(|&number| CallId(number)).collect();
-                    self.effects.attempt_ended(id, attempt, end, uses, now_ms)
-                }
-                EndOfCall::Read { is_there } => self.effects.was_read(id, is_there),
+            let mut attempt_ended = |end| {
+                let uses = uses.iter().map(|&number| CallId(number)).collect();
+                self.effects.attempt_ended(id, attempt, end, uses, now_ms)
+            };
+            let is_there = match end {
+                EndOfCall::ReturnedToBeStored => attempt_ended(AttemptEnd::Returned {
+                    is_to_be_stored: true,
+                }),
+                EndOfCall::Returned => attempt_ended(AttemptEnd::Returned {
+                    is_to_be_stored: false,
+                }),
+                EndOfCall::Failed => attempt_ended(AttemptEnd::Failed),
+                EndOfCall::Aborted => attempt_ended(AttemptEnd::Aborted),
+                EndOfCall::IsStored => self.effects.was_read(id, true),
+                EndOfCall::IsNotStored => self.effects.was_read(id, false),
             };
             // One from before a rollback is nobody's.
             if is_there && let Some(&cell) = self.cells_of_calls.get(&id) {
@@ -298,15 +273,14 @@ impl RunPlanner {
         let mut new_filters: BTreeSet<CellId> = BTreeSet::new();
         for (table, named) in named {
             cells.push(match named {
-                Named::Row(key, id) => self.cell_named(table, key, id, false)?,
+                Named::Row(key) => self.cell_named(table, key, false)?,
                 Named::Filter(text, filter) => {
                     let key = Key::Text(text.into());
-                    let cell = self.cell_named(table, key, String::new(), true)?;
+                    let cell = self.cell_named(table, key, true)?;
                     if !self.runs.is_filter(cell) {
                         self.runs.make_filter(cell);
-                        let (of, _) = self.tables[table as usize];
                         match filter {
-                            Ok(filter) => self.filters.add(cell, (table, of), filter)?,
+                            Ok(filter) => self.filters.add(cell, self.table_of(cell), filter)?,
                             Err(refusal) => {
                                 self.refused.insert(cell, refusal);
                             }
@@ -325,14 +299,8 @@ impl RunPlanner {
         Ok(cells)
     }
 
-    pub(super) fn cell_named(
-        &mut self,
-        table: u32,
-        key: Key,
-        id: String,
-        is_filter: bool,
-    ) -> Result<CellId> {
-        if table as usize >= self.tables.len() {
+    pub(super) fn cell_named(&mut self, table: u32, key: Key, is_filter: bool) -> Result<CellId> {
+        if table as usize >= self.numbered.tables.len() {
             bail!("JavaScript named a row of a table it never told of");
         }
         let hash = self.key_hasher.hash_one((table, is_filter, &key));
@@ -348,22 +316,9 @@ impl RunPlanner {
             table,
             is_filter,
             key,
-            id,
             known_since: None,
         };
-        let cell = match self.free_cells.pop() {
-            Some(cell) => {
-                let CellId(number) = cell;
-                self.runs.reuse_cell(cell);
-                self.cells[number as usize] = named;
-                cell
-            }
-            None => {
-                self.cells.push(named);
-                self.at_hand.push(None);
-                self.runs.add_cell()
-            }
-        };
+        let cell = self.add_cell(named);
         let RunPlanner {
             cells_by_key,
             key_hasher,
@@ -402,8 +357,7 @@ impl RunPlanner {
         // By what the run that goes on filtered since the log told of it last.
         let mut filtered: Vec<(CellId, Vec<CellId>)> = Vec::new();
         for &[kind, of] in log.as_chunks::<2>().0 {
-            let kind = LOG_ENTRIES
-                .get(kind as usize)
+            let kind = LogEntry::from_repr(kind)
                 .with_context(|| format!("The log of runs has an entry of kind {kind}"))?;
             let cell = || match of.checked_sub(FIRST_NAMED) {
                 Some(place) => named[place as usize],
@@ -514,8 +468,7 @@ impl RunPlanner {
                 }
                 LogEntry::Writes => {
                     let cell = cell();
-                    let CellId(number) = cell;
-                    let (table, _) = &self.tables[self.cells[number as usize].table as usize];
+                    let table = self.table_of(cell);
                     let index = rows_written.entry(table.entity).or_default();
                     let row = WrittenRow {
                         changes: written
@@ -824,5 +777,49 @@ impl RunPlanner {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Debug;
+
+    use pretty_assertions::assert_eq;
+
+    use super::{EndOfCall, LogEntry};
+
+    /// The variants of a ReScript type, each with the number it is told as.
+    fn variants_of(source: &str, name: &str) -> Vec<(u32, String)> {
+        let (_, after) = source.split_once(&format!("type {name} =\n")).unwrap();
+        let lines = after
+            .lines()
+            .map_while(|line| line.strip_prefix("  | @as("));
+        lines
+            .map(|variant| {
+                let (number, name) = variant.split_once(") ").unwrap();
+                (number.parse().unwrap(), name.to_owned())
+            })
+            .collect()
+    }
+
+    fn numbered<T: Debug>(from_repr: impl Fn(u32) -> Option<T>) -> Vec<(u32, String)> {
+        let entries = (0..).map_while(|number| Some((number, format!("{:?}", from_repr(number)?))));
+        entries.collect()
+    }
+
+    #[test]
+    fn javascript_numbers_what_it_hands_over_the_same_way() {
+        let processing = concat!(env!("CARGO_MANIFEST_DIR"), "/../envio/src/processing");
+        let read = |file| std::fs::read_to_string(format!("{processing}/{file}")).unwrap();
+        assert_eq!(
+            [
+                variants_of(&read("RunLog.res"), "logEntry"),
+                variants_of(&read("EffectsFromRust.res"), "endOfCall"),
+            ],
+            [
+                numbered(LogEntry::from_repr),
+                numbered(EndOfCall::from_repr)
+            ]
+        );
     }
 }

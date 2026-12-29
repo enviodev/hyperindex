@@ -5,7 +5,7 @@ open HandlerRun
 open RunState
 open RowsAtHand
 
-// In the order of `LogEntry` in Rust.
+// As `LogEntry` in Rust, where a test compares them.
 type logEntry =
   | @as(0) Starts
   | @as(1) StartsInItsTurn

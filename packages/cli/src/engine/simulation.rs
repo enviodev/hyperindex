@@ -758,7 +758,7 @@ impl Simulation {
             }
             Task::Prebuild(prebuild) => {
                 self.runtime.block_on(prebuild.run(|_, _| false));
-                self.tell(Outcome::Prebuilt);
+                self.tell(Outcome::ItemsAheadWanted);
                 return;
             }
             Task::TellExit => {

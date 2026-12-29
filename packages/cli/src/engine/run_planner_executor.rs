@@ -11,14 +11,11 @@ use super::entities::filter::Filter;
 use super::entities::value::Key;
 use super::entities::{Found, Table};
 use super::entity_rows::StagedChanges;
-use super::host::{
-    EffectBackoff, EffectRateLimit, EffectToCall, FilterKind, HandedOver, HostRequest, RowTable,
-    WrittenRows,
-};
-use super::run_effects::{Backoff, EffectSettings, RateLimit};
+use super::host::{FilterKind, HandedOver, HostRequest, RowTable, WrittenRows};
 use super::run_filters::{FiltersWanted, NamedFilter};
 use super::run_planner::{
-    Named, Plan, PlannerInput, RowsWanted, RunPlanner, RunsHandedOver, StoredRows, WrittenRow,
+    Named, NumberedByHost, Plan, PlannerInput, RowsWanted, RunPlanner, RunsHandedOver, StoredRows,
+    WrittenRow,
 };
 use super::tasks::{Failure, Outcome};
 use super::{Engine, TaskError};
@@ -50,6 +47,8 @@ impl StoredRows for RowsOfEngine<'_> {
 
 /// What a hand-over names, as it came.
 pub(super) struct NamesHandedOver {
+    added_tables: Vec<Table>,
+    added_kinds: Vec<FilterKind>,
     tables: Vec<u32>,
     ids: String,
     filters: Vec<u32>,
@@ -82,35 +81,6 @@ fn values_of(queries: &[Vec<Condition>]) -> usize {
         .filter(|condition| !condition.is_chain_id)
         .map(|condition| condition.values.len())
         .sum()
-}
-
-fn settings_of(effect: EffectToCall) -> EffectSettings {
-    let EffectToCall {
-        timeout_ms,
-        backoff,
-        rate_limit,
-        has_stored_outputs,
-    } = effect;
-    EffectSettings {
-        timeout_ms: timeout_ms.map(u64::from),
-        backoff: backoff.map(|backoff| {
-            let EffectBackoff {
-                initial_ms,
-                factor,
-                max_ms,
-            } = backoff;
-            Backoff {
-                initial_ms,
-                factor,
-                max_ms,
-            }
-        }),
-        rate_limit: rate_limit.map(|EffectRateLimit { calls, per_ms }| RateLimit {
-            calls,
-            per_ms: u64::from(per_ms),
-        }),
-        has_stored_outputs,
-    }
 }
 
 impl Engine {
@@ -184,8 +154,8 @@ impl Engine {
                 )
             };
             let inputs = inputs.into_iter().map(|(mut input, names)| {
-                if let (PlannerInput::HandedOver(handed), Some(names)) = (&mut input, &names) {
-                    handed.named = self.read_names(names)?;
+                if let (PlannerInput::HandedOver(handed), Some(names)) = (&mut input, names) {
+                    handed.named = self.read_names(names, &mut planner.numbered)?;
                 }
                 Ok(input)
             });
@@ -271,23 +241,17 @@ impl Engine {
                 state.row_loader.front_waits();
             }
             state.entities.front_reached(last_stored);
+            let events_ahead = state.row_loader.events_ahead();
             state
                 .row_loader
                 .front_reached(last_stored, runs_ahead, hand_overs);
             for wanted in wanted {
-                let RowsWanted {
-                    table,
-                    conditions,
-                    rows,
-                } = wanted;
-                state.row_templates.entry(table).or_insert(conditions);
+                let RowsWanted { table, rows } = wanted;
                 for (row, position) in rows {
                     state.row_loader.want(table, row, position);
                 }
             }
-            let events = state.row_loader.events_ahead();
-            let before = std::mem::replace(&mut state.events_ahead, events);
-            events > before
+            state.row_loader.events_ahead() > events_ahead
         };
         if let Some(request) = request {
             self.host.tell(request);
@@ -297,7 +261,7 @@ impl Engine {
             self.read_by_filters(wanted);
         }
         if reaches_further {
-            self.drive(Outcome::ReachedFurther);
+            self.drive(Outcome::ItemsAheadWanted);
             self.plan_on(PlannerInput::PlanOn, None);
         }
     }
@@ -362,22 +326,24 @@ impl Engine {
             chain_id_from_js(chain_id).map_err(|error| anyhow::anyhow!("{}", error.reason))
         };
         let schema = self.commit.stores.schema();
-        let mut state = self.state();
-        let tables = &mut state.planning.tables;
+        let mut tables = Vec::with_capacity(added_tables.len());
         for RowTable {
             entity,
             chain_id: of_chain,
-            ..
-        } in &added_tables
+            conditions,
+        } in added_tables
         {
-            tables.push(Table {
-                entity: *entity,
+            let table = Table {
+                entity,
                 chain_id: of_chain.map(chain_id).transpose()?,
-            });
+            };
+            self.entity_of(entity)?;
+            self.state().row_templates.insert(table, conditions);
+            tables.push(table);
         }
-        state.planning.filter_kinds.extend(added_kinds);
-        drop(state);
         let names = NamesHandedOver {
+            added_tables: tables,
+            added_kinds,
             tables: named_tables.to_vec(),
             ids: named_ids,
             filters: named_filters.to_vec(),
@@ -392,21 +358,6 @@ impl Engine {
                 .map(|added| Ok((chain_id(added.chain_id)?, added.block_numbers.to_vec())))
                 .collect::<Result<_>>()?,
             batch_end: batch_end.map(i64::cast_unsigned),
-            added_tables: added_tables
-                .into_iter()
-                .map(|table| {
-                    let RowTable {
-                        entity,
-                        chain_id: of_chain,
-                        conditions,
-                    } = table;
-                    let table = Table {
-                        entity,
-                        chain_id: of_chain.map(chain_id).transpose()?,
-                    };
-                    Ok((table, conditions))
-                })
-                .collect::<Result<_>>()?,
             named: Vec::new(),
             first_position: first_position.cast_unsigned(),
             log: log.to_vec(),
@@ -424,7 +375,7 @@ impl Engine {
                     Ok((entity, Arc::new(rows)))
                 })
                 .collect::<Result<BTreeMap<_, _>>>()?,
-            added_effects: added_effects.into_iter().map(settings_of).collect(),
+            added_effects,
             first_added_call,
             added_calls: added_calls.to_vec(),
             awaited_outputs: awaited_outputs.to_vec(),
@@ -435,27 +386,25 @@ impl Engine {
     }
 
     /// Reads what a hand-over names, off the JavaScript thread.
-    fn read_names(&self, names: &NamesHandedOver) -> Result<Vec<(u32, Named)>> {
+    fn read_names(
+        &self,
+        names: NamesHandedOver,
+        numbered: &mut NumberedByHost,
+    ) -> Result<Vec<(u32, Named)>> {
         let NamesHandedOver {
+            added_tables,
+            added_kinds,
             tables,
             ids,
             filters,
             values,
         } = names;
-        let (all_tables, kinds) = {
-            let state = self.state();
-            let planning = &state.planning;
-            let kinds = if filters.is_empty() {
-                Vec::new()
-            } else {
-                planning.filter_kinds.clone()
-            };
-            (planning.tables.clone(), kinds)
-        };
+        numbered.tables.extend(added_tables);
+        numbered.filter_kinds.extend(added_kinds);
         let values: Vec<Vec<ValuesOfCondition>> = if filters.is_empty() {
             Vec::new()
         } else {
-            serde_json::from_str(values).context("The values of filters are no JSON")?
+            serde_json::from_str(&values).context("The values of filters are no JSON")?
         };
         let mut filters = filters.as_chunks::<2>().0.iter().zip(values).peekable();
         let ids: Vec<&str> = match tables.as_slice() {
@@ -472,17 +421,19 @@ impl Engine {
         (0..)
             .zip(tables.iter().zip(ids))
             .map(|(place, (&table, id))| {
-                let of_table = *all_tables
+                let of_table = *numbered
+                    .tables
                     .get(table as usize)
                     .context("JavaScript named a row of a table it never told of")?;
-                let (_, shape) = self.entity_of(of_table.entity)?;
+                let (_, shape) = self.entity_of_table(of_table);
                 if let Some((&[_, kind], values)) =
                     filters.next_if(|&(&[filter, _], _)| filter == place)
                 {
                     let FilterKind {
                         mut conditions,
                         operation,
-                    } = kinds
+                    } = numbered
+                        .filter_kinds
                         .get(kind as usize)
                         .context("JavaScript named a filter of a kind it never told of")?
                         .clone();
@@ -503,7 +454,7 @@ impl Engine {
                     .key_of_text(&id)
                     .with_context(|| format!("`{id}` is no id"))?
                     .into_owned();
-                Ok((table, Named::Row(key, id.into_owned())))
+                Ok((table, Named::Row(key)))
             })
             .collect()
     }

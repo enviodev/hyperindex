@@ -8,7 +8,7 @@ open RunAsks
 open RunLoop
 open EffectCalls
 
-// The places of `ENDS_OF_CALLS` in Rust.
+// As `EndOfCall` in Rust, where a test compares them.
 type endOfCall =
   | @as(0) ReturnedToBeStored
   | @as(1) Returned

@@ -71,7 +71,7 @@ impl RunPlanner {
         while self.runs.front() < self.batch_end {
             let position = self.runs.front();
             match self.runs.store_front() {
-                Front::Stored(_) => {}
+                Front::Stored => {}
                 Front::Failed => {
                     has_failed = true;
                     break;
@@ -108,7 +108,7 @@ impl RunPlanner {
             stored.store(&mut self.batch[stored_before..].iter().map(|change| {
                 let CellId(number) = change.cell;
                 let NamedCell { table, key, .. } = &self.cells[number as usize];
-                (self.tables[*table as usize].0, key, &change.row)
+                (self.numbered.tables[*table as usize], key, &change.row)
             }));
         }
         has_failed
@@ -131,8 +131,7 @@ impl RunPlanner {
         let mut later: HashSet<(CellId, Option<(u64, u32)>)> = HashSet::new();
         let mut by_table: BTreeMap<Table, Vec<BatchChange>> = BTreeMap::new();
         for change in self.batch.iter().rev() {
-            let CellId(number) = change.cell;
-            let (table, _) = &self.tables[self.cells[number as usize].table as usize];
+            let table = self.table_of(change.cell);
             let keeps_every_change = schema.entity(table.entity)?.clickhouse.is_some()
                 || match table.chain_id {
                     Some(chain_id) => blocks.history_chain_ids.contains(&chain_id),
@@ -153,7 +152,7 @@ impl RunPlanner {
                 })?;
             let WrittenRow { changes, index } = change.row.clone();
             by_table
-                .entry(*table)
+                .entry(table)
                 .or_default()
                 .push((changes, index, checkpoint_id));
         }

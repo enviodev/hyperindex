@@ -23,15 +23,16 @@ use super::event_runs::{
     CellId, EventRuns, FilterAnswer, Front, OUTPUT, RowsSeen, RunEnd, RunRecord, RunToStart,
     StartedRuns, Version, version_of_members,
 };
-use super::host::{self, FiltersToRuns, HostRequest, Refusal, RefusedLookup, RunsAhead, Settled};
+use super::host::{
+    self, EffectToCall, FilterKind, FiltersToRuns, HostRequest, Refusal, RefusedLookup, RunsAhead,
+    Settled,
+};
 use super::row_loader::NamedRow;
 use super::run_effects::{
-    AttemptEnd, CallId, EffectSettings, EffectsToDo, FailedForCaller, RetriedCall, RunEffects,
-    WaitingForLimit,
+    AttemptEnd, CallId, EffectsToDo, FailedForCaller, RetriedCall, RunEffects, WaitingForLimit,
 };
 use super::run_filters::{FiltersLanded, FiltersWanted, NamedFilter, RunFilters};
 use super::state::StagedRows;
-use crate::entity_filter::Condition;
 use crate::js_number::u64_to_js;
 use crate::js_value::JsTape;
 use crate::storage::schema::Schema;
@@ -54,9 +55,16 @@ const MOST_CALLS_AT_ONCE: usize = 50_000;
 /// What a run read that JavaScript wasn't known to have: right for none.
 const UNKNOWN: Version = Version([u64::MAX; 2]);
 
+/// What JavaScript numbered.
+#[derive(Default)]
+pub(crate) struct NumberedByHost {
+    pub(crate) tables: Vec<Table>,
+    pub(crate) filter_kinds: Vec<FilterKind>,
+}
+
 /// What JavaScript names in a table.
 pub(crate) enum Named {
-    Row(Key, String),
+    Row(Key),
     /// With a text no other filter has.
     Filter(String, Result<NamedFilter, Refusal>),
 }
@@ -68,7 +76,6 @@ pub(crate) struct RunsHandedOver {
     pub(crate) is_rolled_back: bool,
     pub(crate) added_events: Vec<(u64, Vec<u32>)>,
     pub(crate) batch_end: Option<u64>,
-    pub(crate) added_tables: Vec<(Table, Vec<Condition>)>,
     pub(crate) named: Vec<(u32, Named)>,
     pub(crate) first_position: u64,
     pub(crate) log: Vec<u32>,
@@ -77,7 +84,7 @@ pub(crate) struct RunsHandedOver {
     /// By entity.
     pub(crate) written: BTreeMap<u32, Arc<StagedChanges>>,
     /// Numbered on from those before.
-    pub(crate) added_effects: Vec<EffectSettings>,
+    pub(crate) added_effects: Vec<EffectToCall>,
     /// The number of the first call that is new, and of which effect each is from there on.
     pub(crate) first_added_call: u32,
     pub(crate) added_calls: Vec<u32>,
@@ -104,7 +111,6 @@ pub(crate) enum PlannerInput {
 /// Rows of one table to bring from storage.
 pub(crate) struct RowsWanted {
     pub(crate) table: Table,
-    pub(crate) conditions: Vec<Condition>,
     /// Each with the event that wants it. It may be on its way for one further away.
     pub(crate) rows: Vec<(NamedRow, u64)>,
 }
@@ -151,7 +157,6 @@ struct NamedCell {
     table: u32,
     is_filter: bool,
     key: Key,
-    id: String,
     /// The last time JavaScript let go of its numbers before it learned this one, if it did.
     known_since: Option<u32>,
 }
@@ -187,7 +192,7 @@ pub(crate) struct RunPlanner {
     runs: EventRuns,
     /// From the front on.
     events: VecDeque<PlannedEvent>,
-    tables: Vec<(Table, Vec<Condition>)>,
+    pub(crate) numbered: NumberedByHost,
     cells: Vec<NamedCell>,
     cells_by_key: HashTable<CellId>,
     key_hasher: DefaultHashBuilder,
@@ -293,7 +298,7 @@ impl RunPlanner {
             epoch: 0,
             runs: EventRuns::starting_at(front),
             events: VecDeque::new(),
-            tables: Vec::new(),
+            numbered: NumberedByHost::default(),
             cells: Vec::new(),
             cells_by_key: HashTable::new(),
             key_hasher: DefaultHashBuilder::default(),
@@ -437,7 +442,6 @@ impl RunPlanner {
                     RunsAhead::AreFarEnough
                 }
             }
-            None if started.is_empty() => RunsAhead::AreOver,
             Some(_) | None => RunsAhead::GoOn,
         };
         let is_late = |lookup: &Lookup| lookup.is_ahead && lookup.position == front;
@@ -509,7 +513,7 @@ impl RunPlanner {
     }
 
     fn table_of(&self, CellId(number): CellId) -> Table {
-        self.tables[self.cells[number as usize].table as usize].0
+        self.numbered.tables[self.cells[number as usize].table as usize]
     }
 
     fn is_at_hand(&mut self, CellId(number): CellId, version: Version) {
@@ -532,7 +536,7 @@ impl RunPlanner {
         let until = self.runs_until(events_ahead);
         let mut runs = std::mem::take(&mut self.runs);
         let front = runs.front();
-        let started = runs.start_runs(usize::MAX, until, |cell, writer, position| match writer {
+        let started = runs.start_runs(until, |cell, writer, position| match writer {
             Some(writer) => {
                 let place = usize::try_from(writer - front).ok()?;
                 let mut written = self.events[place].written.iter();

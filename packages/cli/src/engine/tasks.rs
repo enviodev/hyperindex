@@ -107,7 +107,7 @@ pub(crate) enum Task {
     RunBatch(Box<BatchRun>),
     /// Build the next batch's first items while this one's handlers run.
     /// Builds a batch's items ahead, to be handed to JavaScript ahead.
-    /// Answered `Prebuilt`.
+    /// Answered `ItemsAheadWanted`.
     Prebuild(Prebuilding),
     /// Tell the supervisor this process arrived at the head.
     TellArrivedAtHead,
@@ -153,9 +153,8 @@ pub(crate) enum Outcome {
     EventLoopTurned,
     /// `Err(None)`: the run stopped.
     BatchBuilt(Result<Batch, Option<String>>),
-    Prebuilt,
-    /// Runs ahead of the front are to go further.
-    ReachedFurther,
+    /// Items of a batch to come are built, or runs ahead of the front are to go further.
+    ItemsAheadWanted,
     /// `Err(None)`: the run stopped.
     BatchRan(Result<Box<BatchRan>, Option<String>>),
     /// A chain's sources saw a block above its known height.
@@ -238,7 +237,7 @@ impl IndexerState {
             }
             Outcome::EventLoopTurned => self.turned_event_loop(lent),
             Outcome::BatchBuilt(built) => self.built_batch(lent, built),
-            Outcome::Prebuilt | Outcome::ReachedFurther => self.prebuild(lent),
+            Outcome::ItemsAheadWanted => self.prebuild(lent),
             Outcome::BatchRan(ran) => self.ran_batch(lent, ran),
             Outcome::Wrote(result) => self.apply_write(lent, result),
             Outcome::Pruned(timings) => self.apply_prune(lent, timings),

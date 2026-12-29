@@ -127,10 +127,8 @@ pub struct ReadTime {
 /// Whether JavaScript runs more events ahead of the front, and why not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunsAhead {
-    /// It does.
+    /// It does, or there are none left.
     GoOn,
-    /// There are none left.
-    AreOver,
     /// The next is too far ahead, and the front waits for rows or for its next batch.
     AreFarEnough,
     /// The next is too far ahead, and the front waits for something else than rows, such
@@ -191,15 +189,19 @@ pub struct FiltersToRuns {
 
 /// An effect within one chain scope, as its calls name it from here on.
 #[napi(object, object_to_js = false)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct EffectToCall {
+    /// Of one attempt.
     pub timeout_ms: Option<u32>,
-    /// None without a mode.
+    /// None for an effect without a mode: its handler gets the error.
     pub backoff: Option<EffectBackoff>,
     pub rate_limit: Option<EffectRateLimit>,
+    /// Storage has outputs of it, from runs of the indexer before.
     pub has_stored_outputs: bool,
 }
 
 #[napi(object, object_to_js = false)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectBackoff {
     pub initial_ms: f64,
     pub factor: f64,
@@ -207,6 +209,7 @@ pub struct EffectBackoff {
 }
 
 #[napi(object, object_to_js = false)]
+#[derive(Clone, Copy, Debug)]
 pub struct EffectRateLimit {
     pub calls: u32,
     pub per_ms: u32,

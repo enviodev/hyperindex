@@ -109,6 +109,11 @@ impl Engine {
             .with_context(|| format!("No entity is numbered {index}"))
     }
 
+    /// Of a table JavaScript numbered, whose entity was looked up then.
+    pub(super) fn entity_of_table(&self, table: Table) -> &(Arc<Entity>, Shape) {
+        &self.entities[table.entity as usize]
+    }
+
     /// The row by id where memory knows it: undefined where only storage can
     /// say, null where there is none, its values in field order otherwise.
     /// Called from JavaScript as its handlers run, once per row a batch reads.
@@ -228,6 +233,7 @@ impl Engine {
             table,
             rows,
         } = query;
+        let entity = &self.entity_of_table(table).0;
         let count = rows.len();
         let ids = rows.into_iter().map(|row| vec![Some(row.id)]).collect();
         let started_ms = self.clock.now_ms();
@@ -235,11 +241,11 @@ impl Engine {
         let conditions = name_ids(template, ids);
         let answer = self
             .until_reachable(
-                || self.operation_of(table, "get"),
+                || format!("{}.get", entity.name),
                 |engine| {
                     let conditions = conditions.clone();
                     async move {
-                        let (entity, _) = engine.entity_of(table.entity)?;
+                        let (entity, _) = engine.entity_of_table(table);
                         engine.load_stored(entity, table.chain_id, conditions).await
                     }
                 },
@@ -257,9 +263,10 @@ impl Engine {
             Ok(stored) => {
                 let landed = self.state().row_loader.landed(number);
                 let of_chain = table.chain_id.map(|chain_id| format!(".{chain_id}"));
+                let of_chain = of_chain.unwrap_or_default();
                 self.host.tell(HostRequest::StorageRead {
                     entity: table.entity,
-                    operation: self.operation_of(table, "get") + &of_chain.unwrap_or_default(),
+                    operation: format!("{}.get{of_chain}", entity.name),
                     time: self.read_since(started_ms),
                     queries: 1,
                     values: count_to_js(count),
@@ -321,12 +328,13 @@ impl Engine {
         queries: &[Vec<Condition>],
     ) -> TaskResult<Vec<(Key, Row)>> {
         let queries: Arc<[Vec<Condition>]> = queries.into();
+        let entity = &self.entity_of_table(table).0;
         self.until_reachable(
-            || self.operation_of(table, "getWhere"),
+            || format!("{}.getWhere", entity.name),
             |engine| {
                 let queries = queries.clone();
                 async move {
-                    let (entity, shape) = engine.entity_of(table.entity)?;
+                    let (entity, shape) = engine.entity_of_table(table);
                     let uncommitted = &engine.uncommitted(std::iter::once(table));
                     let read = queries.iter().map(async |query| {
                         let filter = Filter::compile(shape, query)?;
@@ -387,13 +395,6 @@ impl Engine {
         storage.load_where(entity, conditions).await.map(Some)
     }
 
-    /// The read as handlers write it.
-    fn operation_of(&self, table: Table, operator: &str) -> String {
-        let entity = self.entity_of(table.entity);
-        let name = entity.map_or("an entity", |(entity, _)| &entity.name);
-        format!("{name}.{operator}")
-    }
-
     /// What the user is told of a read that storage, or the entity's schema, refuses.
     pub(super) fn refusal(
         &self,
@@ -401,14 +402,12 @@ impl Engine {
         conditions: &[Condition],
         error: &anyhow::Error,
     ) -> Refusal {
-        let (name, described) = match self.entity_of(table.entity) {
-            Ok((entity, _)) => (entity.name.as_str(), describe(entity, conditions)),
-            Err(_) => ("an entity", String::new()),
-        };
+        let entity = &self.entity_of_table(table).0;
+        let described = describe(entity, conditions);
         let of_chain = table
             .chain_id
             .map_or_else(String::new, |chain_id| format!(" on chain {chain_id}"));
-        let message = format!("Failed loading {name} where {described}{of_chain}");
+        let message = format!("Failed loading {} where {described}{of_chain}", entity.name);
         Refusal {
             reason: format!(
                 "{message}: {}. Check the value the handler reads by, then restart the indexer.",

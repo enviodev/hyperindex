@@ -606,7 +606,7 @@ impl IndexerState {
         // hold them up.
         let most_items_ahead = if lent.settings.hands_items_ahead {
             target_items.saturating_mul(LEAST_BATCHES_AHEAD).max(
-                u32::try_from(self.events_ahead)
+                u32::try_from(self.row_loader.events_ahead())
                     .unwrap_or(u32::MAX)
                     .saturating_add(target_items),
             )

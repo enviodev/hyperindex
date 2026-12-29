@@ -161,7 +161,7 @@ impl RowLoader {
     pub(crate) fn front_reached(&mut self, position: u64, runs_ahead: RunsAhead, hand_over: u32) {
         self.reach.front_reached(position);
         let most = match runs_ahead {
-            RunsAhead::GoOn | RunsAhead::AreOver => None,
+            RunsAhead::GoOn => None,
             // Where storage is what holds the front up, more needs only wait longer.
             RunsAhead::AreFarEnough => (self.reach.was_late
                 && self.rows_owed() < self.turns * MAX_IDS_PER_QUERY / 2)
@@ -453,10 +453,9 @@ mod tests {
                 // Storage has enough to do already.
                 reach_after(RunsAhead::AreFarEnough, true, 500),
                 reach_after(RunsAhead::AreFarEnough, false, 0),
-                reach_after(RunsAhead::AreOver, true, 0),
                 reach_after(RunsAhead::GoOn, true, 0),
             ],
-            [7_500, 5_000, 7_500, 5_000, 5_000, 5_000, 5_000]
+            [7_500, 5_000, 7_500, 5_000, 5_000, 5_000]
         );
     }
 

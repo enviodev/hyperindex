@@ -122,8 +122,7 @@ enum Want {
 /// What the event at the front leaves.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Front {
-    /// It is stored: these are its writes.
-    Stored(Vec<(CellId, Version)>),
+    Stored,
     /// Its handler fails on the right rows, not for the first time.
     Failed,
     NotYet,
@@ -691,12 +690,11 @@ impl EventRuns {
         self.cells[id as usize].stored
     }
 
-    /// The nearest events to run again, at most `most`, none past `until`. `row_of` finds the row
+    /// The nearest events to run again, none past `until`. `row_of` finds the row
     /// of a cell the event at a position left, or the last stored one, for the event at
     /// another. Where it finds none any more, that is to be brought first.
     pub(crate) fn start_runs<R>(
         &mut self,
-        most: usize,
         until: u64,
         mut row_of: impl FnMut(CellId, Option<u64>, u64) -> Option<R>,
     ) -> StartedRuns<R> {
@@ -705,7 +703,7 @@ impl EventRuns {
         let mut likely_over: HashSet<u64> = HashSet::new();
         let mut asked: Vec<CellId> = Vec::new();
         let mut may_rerun = true;
-        while started.len() < most {
+        loop {
             let stale = self.stale.first().copied().filter(|_| may_rerun);
             let next = self
                 .ready
@@ -1117,7 +1115,7 @@ impl EventRuns {
         for (cell, _) in reads {
             self.cell(cell).read_by.remove(position);
         }
-        for &(cell, version) in &writes {
+        for (cell, version) in writes {
             let stored = self.cell(cell);
             stored.written_by.remove(position);
             stored.stored = Some(version);
@@ -1127,7 +1125,7 @@ impl EventRuns {
         }
         self.events.pop_front();
         self.front += 1;
-        Front::Stored(writes)
+        Front::Stored
     }
 
     #[expect(
@@ -2115,11 +2113,11 @@ mod tests {
             }
             let a_batch = pace.a_batch as u64;
             let batch_end = (runs.front() / a_batch + 1) * a_batch;
-            while runs.front() < batch_end && matches!(runs.store_front(), Front::Stored(_)) {}
+            while runs.front() < batch_end && runs.store_front() == Front::Stored {}
             if runs.front() == count {
                 break;
             }
-            let started = runs.start_runs(pace.a_turn, u64::MAX, |_, writer, _| {
+            let started = runs.start_runs(u64::MAX, |_, writer, _| {
                 looked_up = (looked_up * 25_173 + 13_849) % 65_536;
                 (writer.is_some() || looked_up / 64 % (pace.forgets * 8) != 0).then_some(())
             });

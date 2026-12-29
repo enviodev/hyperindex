@@ -12,29 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hashbrown::HashMap;
 
+use super::host::{EffectBackoff, EffectRateLimit, EffectToCall};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct CallId(pub(crate) u32);
 
-/// The options `createEffect` took, of one effect within one chain scope.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct EffectSettings {
-    /// Of one attempt.
-    pub(crate) timeout_ms: Option<u64>,
-    /// None for an effect without a mode: its handler gets the error.
-    pub(crate) backoff: Option<Backoff>,
-    pub(crate) rate_limit: Option<RateLimit>,
-    /// Storage has outputs of it, from runs of the indexer before.
-    pub(crate) has_stored_outputs: bool,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct Backoff {
-    pub(crate) initial_ms: f64,
-    pub(crate) factor: f64,
-    pub(crate) max_ms: f64,
-}
-
-impl Backoff {
+impl EffectBackoff {
     fn wait_ms(&self, failures: u32) -> u64 {
         let wait = self.initial_ms * self.factor.powi(failures.saturating_sub(1).cast_signed());
         #[expect(
@@ -45,12 +28,6 @@ impl Backoff {
         let wait_ms = wait.min(self.max_ms) as u64;
         wait_ms
     }
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct RateLimit {
-    pub(crate) calls: u32,
-    pub(crate) per_ms: u64,
 }
 
 /// How an attempt ended.
@@ -180,7 +157,7 @@ type Turn = (u64, bool, u64, CallId);
 
 #[derive(Debug)]
 struct Effect {
-    settings: EffectSettings,
+    settings: EffectToCall,
     waiting: BTreeSet<Turn>,
     window_from_ms: u64,
     calls_left: u32,
@@ -191,10 +168,10 @@ struct Effect {
 
 impl Effect {
     fn takes_slot(&mut self, now_ms: u64) -> bool {
-        let Some(RateLimit { calls, per_ms }) = self.settings.rate_limit else {
+        let Some(EffectRateLimit { calls, per_ms }) = self.settings.rate_limit else {
             return true;
         };
-        let until_ms = self.window_from_ms + per_ms;
+        let until_ms = self.window_from_ms + u64::from(per_ms);
         if now_ms >= until_ms {
             self.waited_ms += self
                 .waiting_since_ms
@@ -263,7 +240,7 @@ impl RunEffects {
         }
     }
 
-    pub(crate) fn add_effect(&mut self, settings: EffectSettings, now_ms: u64) {
+    pub(crate) fn add_effect(&mut self, settings: EffectToCall, now_ms: u64) {
         self.effects.push(Effect {
             settings,
             waiting: BTreeSet::new(),
@@ -958,13 +935,13 @@ impl RunEffects {
         self.start_calls(now_ms);
         let mut next = self.timers.first().map(|&(at_ms, _)| at_ms);
         for (number, effect) in (0..).zip(&mut self.effects) {
-            let Some(RateLimit { per_ms, .. }) = effect.settings.rate_limit else {
+            let Some(EffectRateLimit { per_ms, .. }) = effect.settings.rate_limit else {
                 continue;
             };
             let waiting = u32::try_from(effect.waiting.len()).unwrap_or(u32::MAX);
             if waiting > 0 && effect.calls_left == 0 {
                 effect.waiting_since_ms.get_or_insert(now_ms);
-                let opens_ms = effect.window_from_ms + per_ms;
+                let opens_ms = effect.window_from_ms + u64::from(per_ms);
                 // It is open already where others have to be over first.
                 if opens_ms > now_ms {
                     next = Some(next.map_or(opens_ms, |next| next.min(opens_ms)));
@@ -1011,7 +988,7 @@ impl RunEffects {
                 id,
                 CallState::Running {
                     is_at_turn,
-                    until_ms: timeout_ms.map(|timeout_ms| now_ms + timeout_ms),
+                    until_ms: timeout_ms.map(|timeout_ms| now_ms + u64::from(timeout_ms)),
                 },
             );
             let next = self.effects[number].waiting.first();
@@ -1027,8 +1004,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        AttemptEnd, Backoff, CallId, EffectSettings, EffectsToDo, FailedForCaller, RateLimit,
-        RunEffects,
+        AttemptEnd, CallId, EffectBackoff, EffectRateLimit, EffectToCall, EffectsToDo,
+        FailedForCaller, RunEffects,
     };
 
     #[derive(Clone, Debug)]
@@ -1047,7 +1024,7 @@ mod tests {
     }
 
     /// The calls in so many milliseconds, the timeout, and whether failures are retried.
-    type Options = (Option<(u32, u64)>, Option<u64>, bool);
+    type Options = (Option<(u32, u32)>, Option<u32>, bool);
 
     #[derive(Clone, Debug)]
     struct Case {
@@ -1063,8 +1040,8 @@ mod tests {
 
     fn case() -> impl Strategy<Value = Case> {
         let effect = (
-            proptest::option::of((1..4_u32, 1..30_u64)),
-            proptest::option::of(8..20_u64),
+            proptest::option::of((1..4_u32, 1..30_u32)),
+            proptest::option::of(8..20_u32),
             any::<bool>(),
         );
         let attempt =
@@ -1144,14 +1121,14 @@ mod tests {
             let mut effects = RunEffects::new(case.most_at_once, usize::MAX);
             for &(limit, timeout_ms, retries) in &case.effects {
                 effects.add_effect(
-                    EffectSettings {
+                    EffectToCall {
                         timeout_ms,
-                        backoff: retries.then_some(Backoff {
+                        backoff: retries.then_some(EffectBackoff {
                             initial_ms: 2.,
                             factor: 2.,
                             max_ms: 7.,
                         }),
-                        rate_limit: limit.map(|(calls, per_ms)| RateLimit { calls, per_ms }),
+                        rate_limit: limit.map(|(calls, per_ms)| EffectRateLimit { calls, per_ms }),
                         has_stored_outputs: timeout_ms.is_some(),
                     },
                     0,
@@ -1294,7 +1271,7 @@ mod tests {
                 let timeout_ms = self.case.effects[self.case.inputs[input].effect].1;
                 assert_eq!(
                     (running, Some(self.model.now_ms - since)),
-                    (attempt, timeout_ms)
+                    (attempt, timeout_ms.map(u64::from))
                 );
                 *self.model.failures.entry(input).or_default() += 1;
                 self.model.resting.insert(input);
@@ -1405,7 +1382,7 @@ mod tests {
                     if of != effect {
                         continue;
                     }
-                    if at_ms >= from_ms + per_ms {
+                    if at_ms >= from_ms + u64::from(per_ms) {
                         (from_ms, started) = (at_ms, 0);
                     }
                     started += 1;
@@ -1489,12 +1466,12 @@ mod tests {
     fn a_rollback_gives_no_new_calls_within_a_rate_limit() {
         let mut effects = RunEffects::new(10, usize::MAX);
         effects.add_effect(
-            EffectSettings {
-                rate_limit: Some(RateLimit {
+            EffectToCall {
+                rate_limit: Some(EffectRateLimit {
                     calls: 1,
                     per_ms: 500,
                 }),
-                ..EffectSettings::default()
+                ..EffectToCall::default()
             },
             0,
         );

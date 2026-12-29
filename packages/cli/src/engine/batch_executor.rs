@@ -19,7 +19,6 @@ use super::state::StagedRows;
 use super::tasks::Outcome;
 use super::{Engine, TaskError, TaskResult};
 use crate::js_number::u64_to_js;
-use crate::storage::stores::Stores;
 
 impl Engine {
     pub(super) fn turn_event_loop(self: &Arc<Self>) {
@@ -58,8 +57,7 @@ impl Engine {
         self.launch(async move {
             prebuild
                 .run(|prebuild, items| {
-                    let is_wanted = matches!(engine.commit.stores, Stores::Database(_))
-                        && !engine.state().stopped;
+                    let is_wanted = engine.config.hands_items_ahead && !engine.state().stopped;
                     if is_wanted {
                         engine.host.tell(HostRequest::HandOverAhead {
                             chunk: prebuild.chunk,
@@ -71,7 +69,7 @@ impl Engine {
                     is_wanted
                 })
                 .await;
-            engine.drive(Outcome::Prebuilt);
+            engine.drive(Outcome::ItemsAheadWanted);
         });
     }
 
