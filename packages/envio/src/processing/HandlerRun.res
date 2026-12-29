@@ -91,6 +91,9 @@ type rec call = {
   mutable output: Internal.effectOutput,
   // Rust knows all about what is to be stored of it.
   mutable isStored: bool,
+  // An event stored called it and may have gone on without: its output is of use to that one
+  // even after a rollback.
+  mutable isLeftByStored: bool,
   // The last event a run of which used it or asked for it.
   mutable usedAt: float,
   // Where the last event stored that used it is.

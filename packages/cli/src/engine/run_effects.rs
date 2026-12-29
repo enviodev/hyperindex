@@ -234,7 +234,9 @@ pub(crate) struct RunEffects {
     most_at_once: usize,
     /// So many outputs are too much for JavaScript to keep.
     most_outputs: usize,
-    /// The event before which all are stored, of a batch that runs.
+    /// The first event that isn't stored.
+    front: u64,
+    /// The same, once its run that counts may come.
     turn: Option<u64>,
     /// Whose errors its handler is told, which may ask again before it hears.
     failed_at_turn: Vec<CallId>,
@@ -254,6 +256,7 @@ impl RunEffects {
             waited: 0,
             most_at_once,
             most_outputs,
+            front: 0,
             turn: None,
             failed_at_turn: Vec::new(),
             to_do: EffectsToDo::default(),
@@ -315,19 +318,28 @@ impl RunEffects {
         &self.to_do.failed_for_front
     }
 
-    /// No run counts any more. Calls may go on, but not those of blocks a rollback took back.
+    /// No run counts any more. Calls may go on, but after a rollback alone those that events stored
+    /// went on without: other blocks may have other outputs.
     pub(crate) fn start_over(&mut self, front: u64, is_rolled_back: bool) {
+        self.front = front;
         self.held_back.clear();
         self.failed_at_turn.clear();
         if is_rolled_back {
-            self.calls.clear();
             self.by_event.clear();
-            self.timers.clear();
-            self.running = 0;
-            self.awaiting = 0;
-            self.to_do = EffectsToDo::default();
-            for effect in &mut self.effects {
-                effect.waiting.clear();
+            let kept = self.calls_of_stored_events();
+            let mut dropped: Vec<CallId> = self.calls.keys().copied().collect();
+            dropped.retain(|id| !kept.contains(id));
+            dropped.sort_unstable();
+            for id in dropped {
+                self.enter(id, CallState::Unwanted);
+                self.calls.remove(&id);
+            }
+            for id in kept {
+                if let Some(call) = self.calls.get_mut(&id) {
+                    call.wanted_by = call.wanted_by.range(..front).copied().collect();
+                    // Its output is of before the rollback, and not to be stored.
+                    call.is_used = false;
+                }
             }
             return;
         }
@@ -336,6 +348,25 @@ impl RunEffects {
                 self.drop_wants(position, &wants, &[]);
             }
         }
+    }
+
+    /// The calls that events stored went on without, and those they await.
+    fn calls_of_stored_events(&self) -> BTreeSet<CallId> {
+        let is_stored = |position: &u64| *position < self.front;
+        let calls = self.calls.iter();
+        let mut to_visit: Vec<CallId> = calls
+            .filter(|(_, call)| call.wanted_by.first().is_some_and(is_stored))
+            .map(|(&id, _)| id)
+            .collect();
+        let mut found = BTreeSet::new();
+        while let Some(id) = to_visit.pop() {
+            if found.insert(id)
+                && let Some(call) = self.calls.get(&id)
+            {
+                to_visit.extend(&call.awaits);
+            }
+        }
+        found
     }
 
     // --- What runs called. ---
@@ -637,7 +668,7 @@ impl RunEffects {
     /// Whether an event at its turn waits for the call, or one that is stored and went on without
     /// it: another attempt has the input it is to have.
     fn is_at_turn(&self, call: &Call) -> bool {
-        let is_reached = |&position: &u64| self.turn.is_some_and(|turn| position <= turn);
+        let is_reached = |&position: &u64| position < self.front || self.turn == Some(position);
         // What awaited it may have timed out, and comes again.
         call.is_nested && is_reached(&call.position)
             || call.wanted_by.first().is_some_and(is_reached)
@@ -789,24 +820,21 @@ impl RunEffects {
 
     /// Those at their turn are told. Others get attempts of their own.
     fn fails_for_events(&mut self, id: CallId) {
-        let Some(turn) = self.turn else {
-            return;
-        };
         let Some(call) = self.calls.get_mut(&id) else {
             return;
         };
         call.has_failed = false;
         call.is_called_to_count = false;
+        let is_stored = |position: u64| position < self.front;
         while let Some(&position) = call.wanted_by.first()
-            && position <= turn
+            && (is_stored(position) || self.turn == Some(position))
         {
             call.wanted_by.pop_first();
-            if position < turn && self.to_do.failed_for_stored.last() != Some(&id) {
-                self.to_do.failed_for_stored.push(id);
-            }
-            if position == turn
-                && let Some(wants) = self.by_event.get_mut(&turn)
-            {
+            if is_stored(position) {
+                if self.to_do.failed_for_stored.last() != Some(&id) {
+                    self.to_do.failed_for_stored.push(id);
+                }
+            } else if let Some(wants) = self.by_event.get_mut(&position) {
                 let before = wants.calls.len();
                 wants.calls.retain(|&other| other != id);
                 if wants.calls.len() < before {
@@ -822,7 +850,7 @@ impl RunEffects {
     /// The event is stored. What its run called and went on without is still to be made.
     pub(crate) fn event_stored(&mut self, position: u64) {
         self.held_back.remove(&position);
-        self.turn = self.turn.max(Some(position));
+        self.front = position + 1;
         self.failed_at_turn.clear();
         let wants = self.by_event.remove(&position).unwrap_or_default();
         self.drop_wants(position, &wants, &wants.unawaited);
@@ -909,9 +937,16 @@ impl RunEffects {
         }
     }
 
-    /// What is to be done, where the event at `turn` is the first not stored. With the next time
-    /// there may be more.
-    pub(crate) fn plan(&mut self, now_ms: u64, turn: Option<u64>) -> (EffectsToDo, Option<u64>) {
+    /// What is to be done, where the event at `front` is the first not stored, and the run of it
+    /// that counts may come or not. With the next time there may be more.
+    pub(crate) fn plan(
+        &mut self,
+        now_ms: u64,
+        front: u64,
+        is_at_turn: bool,
+    ) -> (EffectsToDo, Option<u64>) {
+        self.front = front;
+        let turn = is_at_turn.then_some(front);
         if self.turn != turn {
             self.failed_at_turn.clear();
         }
@@ -1085,6 +1120,8 @@ mod tests {
         resting: BTreeSet<usize>,
         started: Vec<(u64, usize)>,
         told_front: BTreeSet<(usize, usize)>,
+        /// Whose failure events stored before were told.
+        told_stored: BTreeSet<usize>,
     }
 
     fn id_of(input: usize) -> CallId {
@@ -1248,6 +1285,7 @@ mod tests {
                 retried: _,
                 failed_for_callers,
                 failed_for_front,
+                failed_for_stored,
                 ..
             } = to_do;
             for (id, attempt) in timed_out {
@@ -1264,6 +1302,8 @@ mod tests {
             for id in failed_for_front {
                 self.model.told_front.insert((self.front, input_of(id)));
             }
+            let told = failed_for_stored.into_iter().map(input_of);
+            self.model.told_stored.extend(told);
             for FailedForCaller {
                 call,
                 caller,
@@ -1381,8 +1421,10 @@ mod tests {
                 assert!(turns < 5_000, "it never ends");
                 self.store_events();
                 self.effects.time_passed(self.model.now_ms);
-                let turn = (self.front < self.case.events.len()).then_some(self.front as u64);
-                let (to_do, wake_at_ms) = self.effects.plan(self.model.now_ms, turn);
+                let is_at_turn = self.front < self.case.events.len();
+                let (to_do, wake_at_ms) =
+                    self.effects
+                        .plan(self.model.now_ms, self.front as u64, is_at_turn);
                 let is_idle = to_do == EffectsToDo::default();
                 self.act(to_do);
                 self.check_limits();
@@ -1430,6 +1472,16 @@ mod tests {
                 self.case.events.len(),
                 "an event waits for ever"
             );
+            for (inputs, waits) in &self.case.events {
+                for input in inputs {
+                    assert!(
+                        *waits
+                            || self.model.outputs.contains(input)
+                            || self.model.told_stored.contains(input),
+                        "an event went on without a call nobody made to its end"
+                    );
+                }
+            }
         }
     }
 
@@ -1448,12 +1500,12 @@ mod tests {
         );
         effects.add_call(CallId(0), 0);
         effects.wants(1, vec![CallId(0)], Vec::new(), true);
-        let (before, _) = effects.plan(0, Some(1));
+        let (before, _) = effects.plan(0, 1, true);
         effects.start_over(1, true);
         effects.add_call(CallId(1), 0);
         effects.wants(1, vec![CallId(1)], Vec::new(), true);
-        let (within, opens_at) = effects.plan(10, Some(1));
-        let (after, _) = effects.plan(500, Some(1));
+        let (within, opens_at) = effects.plan(10, 1, true);
+        let (after, _) = effects.plan(500, 1, true);
         assert_eq!(
             (before.calls, within.calls, opens_at, after.calls),
             (

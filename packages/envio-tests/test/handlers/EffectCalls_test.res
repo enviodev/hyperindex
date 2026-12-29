@@ -68,12 +68,19 @@ const notify = createEffect(
 
 indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, context }) => {
   const id = String(event.block.number);
-  const { effect } = event.params as unknown as { effect: keyof typeof effects | "two" };
+  const { effect } = event.params as unknown as {
+    effect: keyof typeof effects | "two" | "left legacy" | "left read";
+  };
   context.effect(notify, id);
   if (effect === "two") {
     const order: string[] = [];
     await Promise.all(["held", "in-5"].map((input) => context.effect(read, input).then(() => order.push(input))));
     context.Result.set({ id, value: order.join() });
+    return;
+  }
+  if (effect === "left legacy" || effect === "left read") {
+    void context.effect(effect === "left read" ? effects.read : effects.legacy, "in-" + id);
+    context.Result.set({ id, value: "went on" });
     return;
   }
   try {
@@ -167,7 +174,59 @@ let warnings = (indexer: IndexerRunner.t) =>
     ->Option.map(wait => (line->Dict.get("input"), line->Dict.get("attempt"), wait))
   )
 
+// What a process running the indexer stops at, in place of what stops the test.
+type unhandled = {reasons: array<string>, listenAgain: unit => unit}
+let catchUnhandledRejections: unit => unhandled = %raw(`() => {
+  const listeners = process.listeners("unhandledRejection");
+  const reasons = [];
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", (reason) => reasons.push(reason.message));
+  return {
+    reasons,
+    listenAgain: () => {
+      process.removeAllListeners("unhandledRejection");
+      for (const listener of listeners) process.on("unhandledRejection", listener);
+    },
+  };
+}`)
+
 describe("The effects of handlers that don't read isPreload", () => {
+  // The second attempt comes after the only event is stored.
+  scenario->Scenario.it(
+    "that nobody awaits stop the indexer where they fail for good",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      setSteps(["throw", "throw"])
+      let unhandled = catchUnhandledRejections()
+      await source(1)->deliver(~blocks=[5], "left legacy")
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(0)
+      unhandled.listenAgain()
+      let calls = state().calls->Array.filter(call => call->String.startsWith("legacy"))
+      t.expect((calls, unhandled.reasons, await indexer->results)).toEqual((
+        ["legacy:in-5", "legacy:in-5"],
+        ["no answer for in-5"],
+        ["5: went on"],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "that nobody awaits are called again after their event is stored",
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source) => {
+      setSteps(["throw", "throw"])
+      await source(1)->deliver(~blocks=[5], "left read")
+      await indexer.getBatchWritePromise()
+      await indexer.advanceTime(1_000)
+      let calls = state().calls->Array.filter(call => call->String.startsWith("read"))
+      t.expect((calls, await indexer->results)).toEqual((
+        ["read:in-5", "read:in-5", "read:in-5"],
+        ["5: went on"],
+      ))
+    },
+  )
+
   scenario->Scenario.it(
     "are called again at the turn of their event, first at once and then after each wait",
     ~sources=[{chain: 1}],

@@ -403,16 +403,14 @@ impl RunPlanner {
         let front = self.runs.front();
         self.effects
             .let_call(|position| self.runs.may_call_effects(position));
-        let turn = Some(front).filter(|&front| front < self.batch_end);
+        let is_batch_waiting = front < self.batch_end;
         // Until the run that counts is there, what the front calls may fail.
-        let turn = turn.map(|front| match &mut self.at_their_turn {
-            Some(at_their_turn) => {
+        let is_at_turn = is_batch_waiting
+            && self.at_their_turn.as_mut().is_none_or(|at_their_turn| {
                 *at_their_turn = at_their_turn.split_off(&front);
-                front - u64::from(!at_their_turn.contains(&front))
-            }
-            None => front,
-        });
-        let (effects, wake_at_ms) = self.effects.plan(now_ms, turn);
+                at_their_turn.contains(&front)
+            });
+        let (effects, wake_at_ms) = self.effects.plan(now_ms, front, is_at_turn);
         let runs_ahead = match self.runs.next_ready(self.may_start_until) {
             Some(next) if next > self.runs_until(events_ahead) => {
                 let goes_on = |run: &RunUnderWay| run.goes_on_by_itself;
@@ -428,7 +426,6 @@ impl RunPlanner {
             None if started.is_empty() => RunsAhead::AreOver,
             Some(_) | None => RunsAhead::GoOn,
         };
-        let is_batch_waiting = front < self.batch_end;
         let is_late = |lookup: &Lookup| lookup.is_ahead && lookup.position == front;
         let is_front_late =
             is_batch_waiting && (self.runs.is_front_late() || self.lookups.iter().any(is_late));

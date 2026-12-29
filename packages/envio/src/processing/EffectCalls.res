@@ -55,6 +55,7 @@ let callOf = (loop: t, effect: Internal.effect, input, ~scope, ~calledFor) => {
       hasOutput: false,
       output: %raw(`undefined`),
       isStored: false,
+      isLeftByStored: false,
       usedAt: 0.,
       storedAt: None,
       attempt: Null.null,
@@ -152,6 +153,7 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
     if outcome === None {
       run.lacksOutput = true
       run->noteWait
+      run->onStored(() => call.isLeftByStored = true)
       loop->tellWhoAsks(run)
       loop->pushCall(Calls, call)
     }

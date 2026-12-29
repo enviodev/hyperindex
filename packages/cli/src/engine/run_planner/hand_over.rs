@@ -276,6 +276,9 @@ impl RunPlanner {
         self.under_way.clear();
         self.on_own_rows = None;
         self.lookups.clear();
+        if let Some(at_their_turn) = &mut self.at_their_turn {
+            at_their_turn.clear();
+        }
         self.rows_found.clear();
         self.reads.clear();
         self.refused.clear();

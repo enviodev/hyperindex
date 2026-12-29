@@ -281,7 +281,12 @@ let letGoOf = (loop: t, call) => {
   | None => true
   }
   if isWritten && call.usedAt < loop.front && call.awaitedBy->Utils.Array.isEmpty {
-    (loop->callsOf(call.outputs)).byKey->Map.delete(call.cacheKey)->ignore
+    let {byKey} = loop->callsOf(call.outputs)
+
+    // Since a rollback another may be the call with that input.
+    if byKey->Map.get(call.cacheKey) === Some(call) {
+      byKey->Map.delete(call.cacheKey)->ignore
+    }
     loop.callsByNumber->Map.delete(call.callNumber)->ignore
     loop.outputsLetGoOf->Array.push(call.callNumber)->ignore
   }
@@ -315,9 +320,13 @@ let receive = (
     loop->forEachCall(failedForFront, call => loop->failForFront(call))
   }
   loop->forEachCall(failedForStored, call => {
-    call.late
-    ->Null.toOption
-    ->Option.forEach(late => late.refuseLate(call.error->Option.getOr(PreloadAbort.error)))
+    let error = call.error->Option.getOr(PreloadAbort.error)
+    switch call.late->Null.toOption {
+    | Some(late) => late.refuseLate(error)
+    // The handler did nothing with the promise. Nobody handles that it is rejected, which stops the
+    // indexer.
+    | None => RunScope.outside(() => Promise.reject(error)->ignore)
+    }
     call.late = Null.null
   })
   loop->forEachCall(toStore, call => call->store(lastStored))

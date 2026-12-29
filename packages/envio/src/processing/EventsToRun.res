@@ -279,6 +279,8 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
 // Every item handed over may be of blocks a rollback took back.
 let rollBack = (loop: t) => {
   loop.chunks = []
+  // Rust is to know what calls that go on await.
+  loop->handOver
   loop->forgetCalls
   loop->startOverWithChunks(~isRolledBack=true)
 }

@@ -263,17 +263,27 @@ let forgetRuns = (loop: t) => {
   loop->forgetRows
 }
 
-// What those of blocks a rollback took back returned is nobody's.
+// After a rollback other blocks may have other outputs, so every call is made anew. Those go on
+// that events stored went on without, with the calls they await, as they do in Rust.
 let forgetCalls = (loop: t) => {
-  loop.callsByNumber->Map.forEach(({attempt}) =>
-    attempt->Null.toOption->Option.forEach(attempt => attempt.isOver = true)
+  let kept = Map.make()
+  let rec keep = ({callNumber, hasOutput, attempt} as call: call) =>
+    if !hasOutput && !(kept->Map.has(callNumber)) {
+      kept->Map.set(callNumber, call)
+      attempt->Null.toOption->Option.forEach(({uses}) => uses->Array.forEach(keep))
+    }
+  loop.callsByNumber->Map.forEach(call =>
+    if call.isLeftByStored {
+      call->keep
+    }
   )
-  loop.callsByNumber = Map.make()
+  loop.callsByNumber->Map.forEach(({callNumber, attempt}) =>
+    if !(kept->Map.has(callNumber)) {
+      attempt->Null.toOption->Option.forEach(attempt => attempt.isOver = true)
+    }
+  )
+  loop.callsByNumber = kept
   loop.callsOf->Map.forEach(calls => calls.byKey = Map.make())
-  loop.addedCalls = []
-  loop.awaitedOutputs = []
-  loop.callsOver = []
-  loop.outputsLetGoOf = []
 }
 
 // Of those that are filters, their places and kinds, and the values of their conditions.
