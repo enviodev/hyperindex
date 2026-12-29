@@ -234,6 +234,15 @@ impl IndexerState {
                 .iter()
                 .map(|chain| chain.config.chain_id)
                 .collect();
+            // This one loads again what `onRollback` threw on.
+            let to_retry: Vec<_> = self.chains[rolled_back.clone()]
+                .iter_mut()
+                .filter_map(|chain_state| chain_state.rollback_to_retry.take())
+                .collect();
+            let thread = &mut self.handler_threads[thread_index];
+            for rollback in to_retry {
+                thread.keep_rollback(rollback);
+            }
             // From here on no batch can carry the pending rollback before this
             // one merges into it. What it took from each events counter is
             // given back first, since this one takes it again.
@@ -399,6 +408,13 @@ impl IndexerState {
 }
 
 impl IndexerState {
+    /// Whether a rollback can be loaded on the thread again: nothing it runs
+    /// stages the rows it restores, or deletes the history it reads.
+    pub(super) fn can_repeat_rollback_on(&self, thread_index: usize) -> bool {
+        let thread = &self.handler_threads[thread_index];
+        thread.is_idle() && !thread.is_repeating_rollback && !self.commits.writer.is_pruning()
+    }
+
     /// Has the thread load again what a rollback restores, since the one that
     /// had it was cut off before its write.
     pub(super) fn repeat_rollback(&mut self, thread_index: usize, rollback: PendingRollback) {

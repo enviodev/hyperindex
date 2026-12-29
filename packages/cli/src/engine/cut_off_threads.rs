@@ -172,8 +172,35 @@ impl IndexerState {
                     self.stop_at_block(lent, chain_index, block_number, Cause::HandlerThrew);
                 }
             }
+            CutOffBy::RollbackHandlerThatThrew { chain_id } => {
+                self.tasks.push(Task::EndHandlerThread { thread_index });
+                let chain_index = chain_id_from_js(chain_id)
+                    .ok()
+                    .and_then(|chain_id| lent.chain_index(chain_id));
+                if let Some(chain_index) = chain_index {
+                    self.stop_with_its_rollback(lent, thread_index, chain_index);
+                }
+            }
             CutOffBy::OutOfMemory => self.shrink_batches(lent, lost_work),
         }
+    }
+
+    /// The chain stops where its rollback put it, and the rollbacks of other
+    /// chains go on with them.
+    fn stop_with_its_rollback(&mut self, lent: &Lent, thread_index: usize, chain_index: usize) {
+        let taken_back: Vec<u64> = lent.chains[self.chains_rolled_back_with(chain_index)]
+            .iter()
+            .map(|chain| chain.config.chain_id)
+            .collect();
+        let pending = &mut self.handler_threads[thread_index].pending_rollback;
+        let own = pending
+            .as_mut()
+            .and_then(|pending| pending.split_off(&taken_back));
+        pending.take_if(|pending| pending.floors.checkpoints.is_empty());
+        let chain_state = &mut self.chains[chain_index];
+        chain_state.rollback_to_retry = own;
+        let at_block = chain_state.committed_progress_block_number + 1;
+        self.stop_at_block(lent, chain_index, at_block, Cause::RollbackHandlerThrew);
     }
 
     /// Runs what didn't fit again in smaller parts, up to the block it is on its

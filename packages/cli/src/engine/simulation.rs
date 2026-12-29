@@ -504,6 +504,8 @@ struct Simulation {
     never_fits: Option<(u64, i64)>,
     /// Whether its handler throws instead.
     throws: bool,
+    /// The chain whose `onRollback` throws.
+    rollback_throws_for: Option<u64>,
     /// Whether settling waits for the pauses before a block is tried again,
     /// which one that never fits has without end.
     waits_for_block_retries: bool,
@@ -801,6 +803,7 @@ impl Simulation {
         let mut simulation = Simulation {
             never_fits: None,
             throws: false,
+            rollback_throws_for: None,
             waits_for_block_retries: false,
             failure_message: String::new(),
             settings: ProcessingSettings {
@@ -1010,7 +1013,10 @@ impl Simulation {
                 );
                 assert_eq!(
                     self.last_item_of(self.ran_to[&chain_id]),
-                    self.last_item_of(self.storage.chains[&chain_id].progress_block),
+                    self.last_item_of(
+                        self.unwritten_progress(chain_index)
+                            .unwrap_or_else(|| self.storage.chains[&chain_id].progress_block)
+                    ),
                     "chain {chain_id} moved with a block it ran not written"
                 );
                 return;
@@ -1158,6 +1164,17 @@ impl Simulation {
             .unwrap()
     }
 
+    /// Where a rollback that `onRollback` threw on left the chain, which the
+    /// engine keeps for the retry, and the thread of the retry until its write.
+    fn unwritten_progress(&self, chain_index: usize) -> Option<i64> {
+        let thread = &self.state.handler_threads[self.state.handler_thread_of(chain_index)];
+        self.state.chains[chain_index]
+            .rollback_to_retry
+            .as_ref()
+            .or(thread.pending_rollback.as_ref())
+            .and_then(|rollback| rollback.progress_of(chain_id_at(chain_index)))
+    }
+
     fn is_any_taken_back_by(&self, read: &RollbackRead, moved: &Frontier) -> bool {
         self.state
             .chains_rolled_back_with(read.chain_index)
@@ -1275,6 +1292,13 @@ impl Simulation {
         }
         for chain_items in &run.batch.chains {
             let chain_index = self.chain_index(chain_items.chain_id);
+            assert!(
+                self.state
+                    .chains_rolled_back_with(chain_index)
+                    .all(|taken_back| self.state.chains[taken_back].rollback_to_retry.is_none()),
+                "chain {} ran without its rollback",
+                chain_items.chain_id
+            );
             let ran_to = self.ran_to.get_mut(&chain_items.chain_id).unwrap();
             for meta in &chain_items.items.meta {
                 let block = i64::try_from(meta.block_number).unwrap();
@@ -1439,6 +1463,20 @@ impl Simulation {
         } else {
             task
         };
+        // Before the handlers of the batch's own blocks.
+        if let Some(chain_id) = self.rollback_throws_for
+            && let Outstanding::RunBatch(run) = &self.outstanding[task]
+            && !self.cut_off.contains_key(&run.thread_index)
+            && run
+                .rollback
+                .as_ref()
+                .is_some_and(|rollback| rollback.progress_of(chain_id).is_some())
+        {
+            let thrown = CutOffBy::RollbackHandlerThatThrew {
+                chain_id: chain_id.cast_signed(),
+            };
+            self.cut_off.insert(run.thread_index, thrown);
+        }
         if let Some((chain_id, block)) = self.never_fits
             && runs_block(&self.outstanding[task], chain_id, block)
             && let Some(thread_index) = thread_running(&self.outstanding[task])
@@ -2413,6 +2451,41 @@ fn handlers_that_dont_load_after_one_threw_are_loaded_again() {
             simulation.failures,
         ),
         (vec![5, 15, 60, 60], vec![40, 40, 40], 0)
+    );
+}
+
+// The files load on one thread only, which the other chain keeps busy.
+#[test]
+fn a_rollback_handler_runs_again_beside_a_chain_that_never_stops() {
+    let mut simulation = Simulation::new(Setup {
+        heights: vec![40, 40],
+        handler_threads: 1,
+        max_reorg_depth: 5,
+        ..three_chains().setup
+    });
+    simulation.settle();
+    simulation.rollback_throws_for = Some(2);
+    simulation.run(Event::Fork { chain: 1, depth: 1 });
+    simulation.grow(1, 42);
+    simulation.settle();
+    let error_before = simulation.state.chains[1].indexing_error.is_some();
+    simulation.tell(refused());
+    simulation.rollback_throws_for = None;
+    simulation.grow(0, 240);
+    simulation.step_until("the write of its rollback", |simulation| {
+        simulation.held(1).0 == 39
+    });
+    let has_other_blocks_left = simulation.held(0).0 < 200;
+    simulation.settle();
+    assert_eq!(
+        (
+            error_before,
+            has_other_blocks_left,
+            simulation.held(0).0,
+            simulation.held(1).0,
+            simulation.failures
+        ),
+        (true, true, 240, 42, 0)
     );
 }
 
@@ -3493,6 +3566,67 @@ proptest! {
         prop_assert_eq!(
             (progress, errors, simulation.failures, simulation.exits > 0 && is_reached),
             (expected, expected_errors, 0, false)
+        );
+    }
+
+    #[test]
+    fn a_chain_goes_on_once_its_rollback_handler_passes(
+        setup in setup(),
+        chain in any::<usize>(),
+        block in prop::option::of(0i64..40),
+        events in prop::collection::vec(event(), 0..400),
+    ) {
+        let blocks_per_item = i64::from(setup.blocks_per_item);
+        let mut simulation = Simulation::new(setup);
+        let chain_index = chain % simulation.chains.len();
+        let chain_id = chain_id_at(chain_index);
+        simulation.rollback_throws_for = Some(chain_id);
+        // A block of it may throw besides.
+        simulation.throws = true;
+        simulation.never_fits =
+            block.map(|block| (chain_id, block / blocks_per_item * blocks_per_item));
+        for event in events {
+            simulation.run(event);
+        }
+        simulation.settle();
+        prop_assert_eq!(simulation.failures, 0);
+        if !simulation.setup.shared_sequence && simulation.state.is_realtime() {
+            let others = |simulation: &Simulation, of: fn(&Simulation, usize) -> i64| -> Vec<i64> {
+                (0..simulation.chains.len())
+                    .filter(|&index| index != chain_index)
+                    .map(|index| of(simulation, index))
+                    .collect()
+            };
+            for index in 0..simulation.chains.len() {
+                let height = simulation.blockchains[index].height() + 1;
+                simulation.grow(index, height);
+            }
+            simulation.settle();
+            prop_assert_eq!(
+                others(&simulation, |simulation, index| simulation.held(index).0),
+                others(&simulation, |simulation, index| simulation.last_block(index))
+            );
+        }
+        simulation.never_fits = None;
+        simulation.rollback_throws_for = None;
+        simulation.waits_for_block_retries = true;
+        simulation.settle();
+        for chain_index in 0..simulation.chains.len() {
+            let height = simulation.blockchains[chain_index].height() + 1;
+            simulation.grow(chain_index, height);
+        }
+        simulation.settle();
+        let chain_indexes = 0..simulation.chains.len();
+        let progress: Vec<i64> =
+            chain_indexes.clone().map(|index| simulation.held(index).0).collect();
+        let expected: Vec<i64> =
+            chain_indexes.clone().map(|index| simulation.last_block(index)).collect();
+        let errors: Vec<bool> = chain_indexes
+            .map(|index| simulation.state.chains[index].indexing_error.is_some())
+            .collect();
+        prop_assert_eq!(
+            (progress, errors, simulation.failures),
+            (expected.clone(), vec![false; expected.len()], 0)
         );
     }
 

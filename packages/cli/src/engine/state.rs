@@ -305,6 +305,10 @@ pub(crate) struct ChainState {
     /// have been full of something else, so it gets one more try on another.
     pub(crate) block_lost_on_its_own: Option<i64>,
     pub(crate) indexing_error: Option<IndexingError>,
+    /// The rollback `onRollback` threw on, which the chain stopped with. No
+    /// thread has it until the retry, or another chain's batch would run
+    /// `onRollback` again with it.
+    pub(crate) rollback_to_retry: Option<PendingRollback>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
     pub(crate) counters: ChainCounters,
@@ -341,6 +345,7 @@ impl ChainState {
             has_saved_running_batch: false,
             block_lost_on_its_own: None,
             indexing_error: None,
+            rollback_to_retry: None,
             reported_finished: false,
             counters: ChainCounters::default(),
         }

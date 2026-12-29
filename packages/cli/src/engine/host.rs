@@ -194,6 +194,10 @@ pub enum HostAnswer {
         chain_id: i64,
         block_number: i64,
     },
+    /// As `HandlerThrew`, for `onRollback`.
+    RollbackHandlerThrew {
+        chain_id: i64,
+    },
     BatchDone {
         staged: StagedBatch,
         /// The part of the thread's heap limit its last full garbage
@@ -328,17 +332,24 @@ impl Host {
     pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
         // Before the answer, so whatever waits for the handlers ends for the one
         // reason.
-        if let HostAnswer::HandlerThrew {
-            chain_id,
-            block_number,
-        } = answer
-        {
-            let thrown_at = ThrownAt {
+        let thrown = match answer {
+            HostAnswer::HandlerThrew {
                 chain_id,
                 block_number,
-            };
-            self.cut_off_by
-                .send_replace(Some(CutOffBy::HandlerThatThrew(thrown_at)));
+            } => Some(CutOffBy::HandlerThatThrew(ThrownAt {
+                chain_id,
+                block_number,
+            })),
+            HostAnswer::RollbackHandlerThrew { chain_id } => {
+                Some(CutOffBy::RollbackHandlerThatThrew { chain_id })
+            }
+            HostAnswer::Done
+            | HostAnswer::BatchDone { .. }
+            | HostAnswer::Registrations { .. }
+            | HostAnswer::Metrics { .. } => None,
+        };
+        if thrown.is_some() {
+            self.cut_off_by.send_replace(thrown);
         }
         if let Some(sender) = self.take_waiting(request) {
             let _ = sender.send(answer);

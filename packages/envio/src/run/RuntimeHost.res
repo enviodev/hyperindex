@@ -33,7 +33,10 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
   state->HostState.setRunningHandlers(false)
   switch result {
-  | Error(HandlerThrew({error, item})) => state->HostState.handlerThrew(error, ~item)
+  | Error(HandlerThrew({error, item})) =>
+    state->HostState.handlerThrew(error, ~answer=HostState.handlerThrewOn(item))
+  | Error(RollbackHandlerThrew({error, chainId})) =>
+    state->HostState.handlerThrew(error, ~answer=RollbackHandlerThrew({chainId: chainId}))
   | Error(Unrecoverable(error)) =>
     state->HostState.errorExit(error)
     None
@@ -52,7 +55,8 @@ let runContractRegister = async (
   let items = items->StoredItems.read(~context=chain.itemContext)
   switch await ContractRegistration.run(items, ~runtime=handlerRuntime, ~chainLogger=chain.logger) {
   | Ok(registrations) => Some(Runtime.Registrations({registrations: registrations}))
-  | Error({error, item}) => state->HostState.handlerThrew(error, ~item)
+  | Error({error, item}) =>
+    state->HostState.handlerThrew(error, ~answer=HostState.handlerThrewOn(item))
   }
 }
 

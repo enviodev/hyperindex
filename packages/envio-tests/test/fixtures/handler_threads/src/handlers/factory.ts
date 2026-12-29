@@ -9,3 +9,6 @@ if (process.env.TEST_FACTORY) {
     context.chain.Token.add(event.params.token);
   });
 }
+if (process.env.TEST_ON_ROLLBACK_THROWS) {
+  indexer.onEvent({ contract: "Factory", event: "Created" }, async () => {});
+}

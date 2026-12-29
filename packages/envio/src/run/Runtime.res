@@ -194,6 +194,7 @@ type answer =
   // A handler threw, which is logged. This thread runs no more
   // handlers, and answers no other request for them.
   | HandlerThrew({chainId: ChainId.t, blockNumber: int})
+  | RollbackHandlerThrew({chainId: ChainId.t})
   | BatchDone({staged: staged, heapUse: float})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})

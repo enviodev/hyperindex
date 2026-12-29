@@ -273,6 +273,50 @@ pub(crate) struct PendingRollback {
 }
 
 impl PendingRollback {
+    #[cfg(test)]
+    pub(super) fn progress_of(&self, chain_id: u64) -> Option<i64> {
+        self.progress
+            .iter()
+            .find(|progress| progress.chain_id == chain_id)
+            .map(|progress| progress.progress_block)
+    }
+
+    /// Takes out what it says of these chains. None if that is nothing.
+    pub(crate) fn split_off(&mut self, chain_ids: &[u64]) -> Option<PendingRollback> {
+        let is_own = |chain_id: u64| chain_ids.contains(&chain_id);
+        let floors = self.floors.of_chains(chain_ids);
+        if floors.checkpoints.is_empty() {
+            return None;
+        }
+        self.floors.checkpoints.retain(|&id, _| !is_own(id));
+        self.floors.fork_blocks.retain(|&id, _| !is_own(id));
+        Some(PendingRollback {
+            floors,
+            progress: self
+                .progress
+                .extract_if(.., |progress| is_own(progress.chain_id))
+                .collect(),
+            blocks_before: self
+                .blocks_before
+                .extract_if(.., |&mut (chain_id, _)| is_own(chain_id))
+                .collect(),
+            removed_addresses: self
+                .removed_addresses
+                .extract_if(.., |address| is_own(address.chain_id))
+                .collect(),
+            diff_blocks: self
+                .diff_blocks
+                .extract_if(.., |&mut (chain_id, _)| is_own(chain_id))
+                .collect(),
+            cancelled_at: self.cancelled_at,
+            events_processed_diff: self
+                .events_processed_diff
+                .extract_if(.., |&chain_id, _| is_own(chain_id))
+                .collect(),
+            repeats_out_of_memory: 0,
+        })
+    }
+
     /// `self` is the pending one. `later` supersedes it for the chains it
     /// takes back, and was read against its floors for them; what `self` says
     /// of other chains stays.

@@ -1,8 +1,9 @@
-exception ProcessingError({message: string, exn: exn, logger: Logger.t})
+exception RollbackHandlerError({message: string, exn: exn, logger: Logger.t, chainId: ChainId.t})
 exception HandlerError({message: string, exn: exn, logger: Logger.t, item: Internal.item})
 
 type failure =
   | HandlerThrew({error: ErrorHandling.t, item: Internal.item})
+  | RollbackHandlerThrew({error: ErrorHandling.t, chainId: ChainId.t})
   | Unrecoverable(ErrorHandling.t)
 
 // An event registered only for its contract register has no handler to run.
@@ -192,10 +193,11 @@ let runRollbackHandlerOrThrow = async (runtime, run) => {
   | exception exn =>
     scope->RunScope.resolve
     throw(
-      ProcessingError({
+      RollbackHandlerError({
         message: `Unexpected error in the onRollback handler for chain ${run.chainId->ChainId.toString}. Please handle the error to keep the indexer running smoothly.`,
         exn,
         logger: (runtime.params.hostState->HostState.getChain(~chainId=run.chainId)).logger,
+        chainId: run.chainId,
       }),
     )
   | () => scope->RunScope.resolve
@@ -310,8 +312,8 @@ let processEventBatch = async (~batch: Batch.t, ~runtime: HandlerRuntime.t) => {
     Error(Unrecoverable(reason->ErrorHandling.make(~msg=message, ~logger)))
   | HandlerError({message, exn, logger, item}) =>
     Error(HandlerThrew({error: exn->ErrorHandling.make(~msg=message, ~logger), item}))
-  | ProcessingError({message, exn, logger}) =>
-    Error(Unrecoverable(exn->ErrorHandling.make(~msg=message, ~logger)))
+  | RollbackHandlerError({message, exn, logger, chainId}) =>
+    Error(RollbackHandlerThrew({error: exn->ErrorHandling.make(~msg=message, ~logger), chainId}))
   | exn => Error(Unrecoverable(exn->ErrorHandling.make(~msg="Failed processing batch", ~logger)))
   }
   switch processed {

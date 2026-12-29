@@ -149,3 +149,12 @@ indexer.onBlock({ name: "every block" }, async ({ block, context }) => {
   const count = await context.BlockCount.getOrCreate({ id: "handled", blocks: 0 });
   context.BlockCount.set({ ...count, blocks: count.blocks + 1 });
 });
+
+const rollbackThrowsOn = Number(process.env.TEST_ON_ROLLBACK_THROWS);
+if (rollbackThrowsOn) {
+  indexer.onRollback(async ({ context }) => {
+    if (context.chain.id === rollbackThrowsOn && !existsSync(process.env.TEST_GREEDY_UNTIL_FILE ?? "")) {
+      throw new Error("the rollback is bad");
+    }
+  });
+}

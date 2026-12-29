@@ -26,7 +26,11 @@ type LogsFilter = {
   toBlock: string;
 };
 
-const answer = (head: number, method: string, params: unknown[]) => {
+// What the chain asked by this path has from this block on is replaced.
+type Reorg = { path: string; fromBlock: number };
+
+const answer = (head: number, isReplaced: (block: number) => boolean, method: string, params: unknown[]) => {
+  const hashOf = (block: number) => hex(block + 1 + (isReplaced(block) ? 1_000_000 : 0), 32);
   switch (method) {
     case "eth_blockNumber":
       return hex(head);
@@ -40,7 +44,7 @@ const answer = (head: number, method: string, params: unknown[]) => {
         topics: [[topics[0]].flat()[0]],
         data: hex(from + index, 32),
         blockNumber: hex(from + index),
-        blockHash: hex(from + index + 1, 32),
+        blockHash: hashOf(from + index),
         transactionHash: hex(from + index, 32),
         transactionIndex: "0x0",
         logIndex: "0x0",
@@ -51,8 +55,8 @@ const answer = (head: number, method: string, params: unknown[]) => {
       const block = params[0] === "latest" ? head : Number(params[0]);
       return {
         number: hex(block),
-        hash: hex(block + 1, 32),
-        parentHash: hex(block, 32),
+        hash: hashOf(block),
+        parentHash: hashOf(block - 1),
         timestamp: hex(1_700_000_000 + block),
         transactions: [],
       };
@@ -62,20 +66,28 @@ const answer = (head: number, method: string, params: unknown[]) => {
   }
 };
 
-type Rpc = { server: Server; url: string; setHead: (block: number) => void };
+type Rpc = {
+  server: Server;
+  url: string;
+  setHead: (block: number) => void;
+  setReorg: (reorg: Reorg) => void;
+};
 
 const startRpc = (): Promise<Rpc> =>
   new Promise((resolve) => {
     let head = HEAD;
+    let reorg: Reorg | undefined;
     const server = createServer((request, response) => {
       let body = "";
       request.on("data", (chunk) => (body += chunk));
       request.on("end", () => {
         const asked = JSON.parse(body);
+        const isReplaced = (block: number) =>
+          reorg !== undefined && request.url === reorg.path && block >= reorg.fromBlock;
         const reply = (call: { id: number; method: string; params: unknown[] }) => ({
           jsonrpc: "2.0",
           id: call.id,
-          result: answer(head, call.method, call.params),
+          result: answer(head, isReplaced, call.method, call.params),
         });
         response.setHeader("content-type", "application/json");
         response.end(JSON.stringify(Array.isArray(asked) ? asked.map(reply) : reply(asked)));
@@ -87,6 +99,7 @@ const startRpc = (): Promise<Rpc> =>
         server,
         url: `http://127.0.0.1:${port}`,
         setHead: (block) => (head = block),
+        setReorg: (next) => (reorg = next),
       });
     });
   });
@@ -849,79 +862,129 @@ describe("A contractRegister that throws", () => {
   });
 });
 
+// Two chains that caught up, 137 with what `env` makes of it, and what they say
+// and save from then on. `mend` ends what is wrong with 137.
+const runLive = async (
+  config: string,
+  env: Record<string, string>,
+  use: (live: {
+    rpc: Rpc;
+    output: () => string;
+    mend: () => void;
+    waitForLastBlocks: (expected: string[], timeout: number) => Promise<unknown>;
+    waitForError: (expected: { metric: string[]; meta: (number | null)[] }) => Promise<unknown>;
+  }) => Promise<void>,
+) => {
+  const rpc = await startRpc();
+  const port = await freePort();
+  const pgSchema = TestPgSchema.make();
+  const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
+  const directory = mkdtempSync(path.join(tmpdir(), "envio-fits-"));
+  const fits = path.join(directory, "fits");
+  let output = "";
+  const child = start(
+    {
+      ENVIO_PG_SCHEMA: pgSchema,
+      ENVIO_TEST_RPC_URL: rpc.url,
+      ENVIO_INDEXER_PORT: `${port}`,
+      ...env,
+      TEST_GREEDY_UNTIL_FILE: fits,
+    },
+    ["--config", config, "-r"],
+  );
+  child.stdout.on("data", (chunk) => (output += chunk));
+  child.stderr.on("data", (chunk) => (output += chunk));
+  const lastBlocks = async () =>
+    (
+      await Sql.queryForTests(
+        sql,
+        `SELECT "chainId"::text AS chain, MAX(id::int)::text AS block
+         FROM "${pgSchema}"."HandledBlock" GROUP BY 1 ORDER BY 1;`,
+      )
+    ).map((row: { chain: string; block: string }) => `${row.chain}: ${row.block}`);
+  // By the metric, and by GraphQL's `_meta`.
+  const withError = async () => ({
+    metric: chainsWithIndexingError(
+      await (await fetch(`http://127.0.0.1:${port}/metrics`)).text(),
+    ),
+    meta: (await readIndexingErrors(sql, pgSchema)).map((row) => row.indexingErrorBlock),
+  });
+  try {
+    await vi.waitFor(() => assert.equal(output.match(/Fully indexed for queries/g)?.length, 2), {
+      timeout: 30_000,
+    });
+    await use({
+      rpc,
+      output: () => output,
+      mend: () => writeFileSync(fits, ""),
+      waitForLastBlocks: (expected, timeout) =>
+        vi.waitFor(async () => assert.deepEqual(await lastBlocks(), expected, output), {
+          timeout,
+          interval: 200,
+        }),
+      waitForError: (expected) =>
+        vi.waitFor(async () => assert.deepEqual(await withError(), expected, output), {
+          timeout: 30_000,
+          interval: 200,
+        }),
+    });
+  } finally {
+    child.kill("SIGKILL");
+    rmSync(directory, { recursive: true, force: true });
+    await TestPgSchema.drop(sql, pgSchema);
+    rpc.server.close();
+  }
+};
+
 describe("A chain that stopped at a block once live", () => {
   it.each([
     ["fits", { ENVIO_DEV_MEMORY_LIMIT_MB: "1024" }],
     ["no longer throws", { TEST_GREEDY_HOW: "throws" }],
-  ])("goes on within about a minute of when the block %s, beside the others", async (_, how) => {
-    const { server, url, setHead } = await startRpc();
-    const port = await freePort();
-    const pgSchema = TestPgSchema.make();
-    const sql = TestPgSchema.client(undefined, undefined, undefined, undefined, undefined);
-    const directory = mkdtempSync(path.join(tmpdir(), "envio-fits-"));
-    const fits = path.join(directory, "fits");
-    let output = "";
-    const child = start(
-      {
-        ENVIO_PG_SCHEMA: pgSchema,
-        ENVIO_TEST_RPC_URL: url,
-        ENVIO_INDEXER_PORT: `${port}`,
-        ...how,
-        TEST_GREEDY_BLOCK: "137:10005",
-        TEST_GREEDY_UNTIL_FILE: fits,
-      },
-      ["--config", "config.head.yaml", "-r"],
-    );
-    child.stdout.on("data", (chunk) => (output += chunk));
-    child.stderr.on("data", (chunk) => (output += chunk));
-    const lastBlocks = async () =>
-      (
-        await Sql.queryForTests(
-          sql,
-          `SELECT "chainId"::text AS chain, MAX(id::int)::text AS block
-           FROM "${pgSchema}"."HandledBlock" GROUP BY 1 ORDER BY 1;`,
-        )
-      ).map((row: { chain: string; block: string }) => `${row.chain}: ${row.block}`);
-    const waitForLastBlocks = (expected: string[], timeout: number) =>
-      vi.waitFor(async () => assert.deepEqual(await lastBlocks(), expected, output), {
-        timeout,
-        interval: 200,
-      });
-    // By the metric, and by GraphQL's `_meta`.
-    const withError = async () => ({
-      metric: chainsWithIndexingError(
-        await (await fetch(`http://127.0.0.1:${port}/metrics`)).text(),
+  ])(
+    "goes on within about a minute of when the block %s, beside the others",
+    (_, how) =>
+      runLive(
+        "config.head.yaml",
+        { ...how, TEST_GREEDY_BLOCK: "137:10005" },
+        async ({ rpc, output, mend, waitForLastBlocks, waitForError }) => {
+          rpc.setHead(10_010);
+          await waitForLastBlocks(["1: 10010", "137: 10004"], 30_000);
+          await waitForError({ metric: ["137"], meta: [null, 10_005] });
+          assert.match(output(), /Indexing error at block 10005/);
+          rpc.setHead(10_020);
+          await waitForLastBlocks(["1: 10020", "137: 10004"], 10_000);
+          mend();
+          await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
+          await waitForError({ metric: [], meta: [null, null] });
+          assert.match(output(), /The chain is past block 10005/);
+        },
       ),
-      meta: (await readIndexingErrors(sql, pgSchema)).map((row) => row.indexingErrorBlock),
-    });
-    try {
-      await vi.waitFor(() => assert.equal(output.match(/Fully indexed for queries/g)?.length, 2), {
-        timeout: 30_000,
-      });
-      setHead(10_010);
-      await waitForLastBlocks(["1: 10010", "137: 10004"], 30_000);
-      await vi.waitFor(() => assert.match(output, /Indexing error at block 10005/), {
-        timeout: 30_000,
-      });
-      const waitForError = (expected: Awaited<ReturnType<typeof withError>>) =>
-        vi.waitFor(async () => assert.deepEqual(await withError(), expected, output), {
-          timeout: 5_000,
-          interval: 200,
-        });
-      await waitForError({ metric: ["137"], meta: [null, 10_005] });
-      setHead(10_020);
-      await waitForLastBlocks(["1: 10020", "137: 10004"], 10_000);
-      writeFileSync(fits, "");
-      await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
-      await waitForError({ metric: [], meta: [null, null] });
-      assert.match(output, /The chain is past block 10005/);
-    } finally {
-      child.kill("SIGKILL");
-      rmSync(directory, { recursive: true, force: true });
-      await TestPgSchema.drop(sql, pgSchema);
-      server.close();
-    }
-  }, 180_000);
+    180_000,
+  );
+});
+
+describe("An onRollback handler that throws", () => {
+  it("stops only its chain, and runs again until it doesn't throw", () =>
+    runLive(
+      "config.reorg.yaml",
+      { TEST_ON_ROLLBACK_THROWS: "137" },
+      async ({ rpc, output, mend, waitForLastBlocks, waitForError }) => {
+        rpc.setReorg({ path: "/137", fromBlock: 9_998 });
+        rpc.setHead(10_010);
+        await waitForError({ metric: ["137"], meta: [null, 9_998] });
+        assert.match(
+          output(),
+          /Indexing error at block 9998: an onRollback handler threw the error above/,
+        );
+        rpc.setHead(10_020);
+        // The rollback is saved with the first block after it.
+        await waitForLastBlocks(["1: 10020", "137: 10000"], 10_000);
+        mend();
+        await waitForLastBlocks(["1: 10020", "137: 10020"], 75_000);
+        await waitForError({ metric: [], meta: [null, null] });
+        assert.match(output(), /The chain is past block 9998/);
+      },
+    ), 180_000);
 });
 
 describe("Handlers of a run told how much to use", () => {

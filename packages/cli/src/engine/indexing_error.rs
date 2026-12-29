@@ -32,6 +32,8 @@ pub(crate) enum Cause {
     OutOfMemory,
     KilledProcess,
     HandlerThrew,
+    /// Its rollback is kept to run it again: `rollback_to_retry`.
+    RollbackHandlerThrew,
 }
 
 impl Cause {
@@ -41,6 +43,9 @@ impl Cause {
                 "keep less in memory in the handlers that run on it, or give the indexer more memory, and start it again."
             }
             Cause::HandlerThrew => "fix the handler and start the indexer again.",
+            Cause::RollbackHandlerThrew => {
+                "fix the onRollback handler and start the indexer again."
+            }
         }
     }
 }
@@ -57,8 +62,12 @@ pub(crate) struct IndexingError {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Retry {
     OnNextStart,
-    AfterPause { until_ms: f64 },
+    AfterPause {
+        until_ms: f64,
+    },
     WaitingForHandlerThread,
+    /// Its thread starts no batch until the chain's rollback is loaded there.
+    WaitingForIdleHandlerThread,
     Running,
 }
 
@@ -69,7 +78,7 @@ fn pause_seconds(cause: Cause, is_beside_a_backfill: bool, failed_retries: usize
         &SHORT_PAUSES
     };
     let first = match cause {
-        Cause::HandlerThrew => 0,
+        Cause::HandlerThrew | Cause::RollbackHandlerThrew => 0,
         Cause::OutOfMemory | Cause::KilledProcess => FIRST_PAUSE_OF_MEMORY,
     };
     pauses[(first + failed_retries).min(pauses.len() - 1)]
@@ -99,15 +108,31 @@ impl IndexingError {
     }
 
     fn is_being_retried(&self) -> bool {
-        matches!(self.retry, Retry::WaitingForHandlerThread | Retry::Running)
+        self.waits_for_handler_thread() || self.is_running()
+    }
+
+    fn waits_for_handler_thread(&self) -> bool {
+        matches!(
+            self.retry,
+            Retry::WaitingForHandlerThread | Retry::WaitingForIdleHandlerThread
+        )
     }
 }
 
 impl ChainState {
     /// The next start is to be as careful with it.
     pub(super) fn has_block_that_does_not_fit(&self) -> bool {
-        self.indexing_error
-            .is_some_and(|error| error.cause != Cause::HandlerThrew)
+        self.indexing_error.is_some_and(|error| match error.cause {
+            Cause::OutOfMemory | Cause::KilledProcess => true,
+            Cause::HandlerThrew | Cause::RollbackHandlerThrew => false,
+        })
+    }
+
+    pub(super) fn waits_for_idle_handler_thread(&self) -> bool {
+        self.rollback_to_retry.is_some()
+            && self
+                .indexing_error
+                .is_some_and(|error| error.retry == Retry::WaitingForIdleHandlerThread)
     }
 
     /// Up to the one before the block it stopped at, which is tried on its own
@@ -163,6 +188,10 @@ impl IndexerState {
             (Cause::OutOfMemory, _) => "its handlers still need more memory than there is.",
             (Cause::HandlerThrew, 0) => "a handler threw the error above.",
             (Cause::HandlerThrew, _) => "a handler threw the error above, again.",
+            (Cause::RollbackHandlerThrew, 0) => "an onRollback handler threw the error above.",
+            (Cause::RollbackHandlerThrew, _) => {
+                "an onRollback handler threw the error above, again."
+            }
         };
         let others = match (failed_retries, self.can_others_go_on()) {
             (0, true) => " This chain stops there, and the other chains go on without it.",
@@ -252,7 +281,10 @@ impl IndexerState {
             .filter(|chain| chain.is_at_its_indexing_error())
             .filter_map(|chain| match chain.indexing_error?.retry {
                 Retry::AfterPause { until_ms } => Some(until_ms),
-                Retry::OnNextStart | Retry::WaitingForHandlerThread | Retry::Running => None,
+                Retry::OnNextStart
+                | Retry::WaitingForHandlerThread
+                | Retry::WaitingForIdleHandlerThread
+                | Retry::Running => None,
             })
             .min_by(f64::total_cmp)
     }
@@ -278,7 +310,7 @@ impl IndexerState {
         for chain_index in 0..self.chains.len() {
             let Some(error) = self.chains[chain_index]
                 .indexing_error
-                .filter(|error| error.retry == Retry::WaitingForHandlerThread)
+                .filter(IndexingError::waits_for_handler_thread)
             else {
                 continue;
             };
@@ -297,7 +329,10 @@ impl IndexerState {
                     && !self.has_nothing_left_without_others(lent, other)
             });
             let mut thread_index = from_thread_index;
-            if has_others_beside && self.can_start_more_threads() {
+            if has_others_beside
+                && self.can_start_more_threads()
+                && !self.chains[chain_index].waits_for_idle_handler_thread()
+            {
                 // The next batch there writes what it restores.
                 if from.pending_rollback.is_some() {
                     continue;
@@ -321,14 +356,26 @@ impl IndexerState {
                 self.move_chain(lent, chain_index, empty);
                 thread_index = empty;
             }
+            let can_repeat_rollback = self.can_repeat_rollback_on(thread_index);
             let chain_state = &mut self.chains[chain_index];
+            let is_ready = chain_state.rollback_to_retry.is_none() || can_repeat_rollback;
             chain_state.indexing_error = Some(IndexingError {
-                retry: Retry::Running,
+                retry: if is_ready {
+                    Retry::Running
+                } else {
+                    Retry::WaitingForIdleHandlerThread
+                },
                 ..error
             });
+            if !is_ready {
+                continue;
+            }
             chain_state.item_limit = Some(1);
             // It had its tries, so one more failure is enough.
             chain_state.block_lost_on_its_own = Some(error.at_block);
+            if let Some(rollback) = chain_state.rollback_to_retry.take() {
+                self.repeat_rollback(thread_index, rollback);
+            }
             self.plan_fetch(lent);
             self.start_contract_registers(thread_index);
             self.kick_handler_thread(lent, thread_index);

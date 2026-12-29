@@ -347,7 +347,7 @@ let errorExit = (state: t, errHandler) =>
   }
 
 // None stops the indexer, where no other thread can go on after the error.
-let handlerThrew = (state: t, errHandler, ~item: Internal.item): option<Runtime.answer> =>
+let handlerThrew = (state: t, errHandler, ~answer: Runtime.answer): option<Runtime.answer> =>
   // What a handler waited for fails as the indexer stops. And what else ran as
   // the first one threw runs again with it.
   if state.isStopped || state.hasHandlerThrown {
@@ -355,16 +355,16 @@ let handlerThrew = (state: t, errHandler, ~item: Internal.item): option<Runtime.
   } else if state.isWorkerThread && state.runtime->Indexer.canReplaceHandlerThread {
     state.hasHandlerThrown = true
     errHandler->ErrorHandling.log
-    Some(
-      HandlerThrew({
-        chainId: item->Internal.getItemChainId,
-        blockNumber: item->Internal.getItemBlockNumber,
-      }),
-    )
+    Some(answer)
   } else {
     state->errorExit(errHandler)
     None
   }
+
+let handlerThrewOn = (item: Internal.item): Runtime.answer => HandlerThrew({
+  chainId: item->Internal.getItemChainId,
+  blockNumber: item->Internal.getItemBlockNumber,
+})
 
 let hasHandlerThrown = (state: t) => state.hasHandlerThrown
 

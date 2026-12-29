@@ -81,6 +81,10 @@ pub(crate) struct ThrownAt {
 pub(crate) enum CutOffBy {
     OutOfMemory,
     HandlerThatThrew(ThrownAt),
+    /// `onRollback`, for this chain.
+    RollbackHandlerThatThrew {
+        chain_id: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -423,10 +427,11 @@ impl IndexerState {
     pub(super) fn is_held_by_rollback(&self, thread_index: usize) -> bool {
         let thread = &self.handler_threads[thread_index];
         thread.is_repeating_rollback
-            || thread
-                .chain_indexes
-                .iter()
-                .any(|&chain_index| self.chains[chain_index].reorg.holds_handler_thread())
+            || thread.chain_indexes.iter().any(|&chain_index| {
+                let chain_state = &self.chains[chain_index];
+                chain_state.reorg.holds_handler_thread()
+                    || chain_state.waits_for_idle_handler_thread()
+            })
     }
 
     /// The thread's chains but one that is leaving it, those a reorg takes back
