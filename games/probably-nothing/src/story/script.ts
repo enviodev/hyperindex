@@ -220,7 +220,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
 
   locks: {
     ...NOTHING,
-    debrief: [["gm9", "The Helpline can open every old lock. We have to warn everybody."]],
+    debrief: [["gm9", "Everybody needs a new lock. We have to warn them."]],
     ride: [
       { hall: 0, lines: [["gm9", "Tonight we warn everybody. Light a door, and whoever lives there changes the lock."]] },
       { hall: 2, about: "scene", lines: [["gm9", "Nobody who helps you needs your twelve words. Not even a nice pigeon."]] },

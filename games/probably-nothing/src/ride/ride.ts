@@ -137,7 +137,7 @@ const YEARS_RUN = { far: 1.6, near: 0.8 };
 /** Metres that the last words stay up for, once the wagon goes on. */
 const LEFT_UP_FOR = 5;
 /** Metres before a stop from which its scene is told of, so that the wagon need not dawdle there until all is said, and past it. */
-const [TOLD_FROM, TOLD_UNTIL] = [9, 2.5];
+const [TOLD_FROM, TOLD_UNTIL] = [13, 2.5];
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */

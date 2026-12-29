@@ -8,7 +8,7 @@ const FAST = 10;
 /** Metres a second at most while the driver reaches for something beside the line. */
 const LINGERING = 1.5;
 /** What is spoken of is so many metres ahead when the last word is said: any nearer, and it is beside the picture. The wagon never seems to be stuck because of it. */
-const TOLD = { ahead: 2, slowest: 0.9, fastest: 2.2 };
+const TOLD = { ahead: 2, slowest: 0.9, fastest: 2.6 };
 /** Metres a second, for each second. It sets off at once and very softly, and more with every metre a second that it has. Pulling up for a stop is planned from far enough away, and `stops` is for whoever looks aside. */
 const CHANGES = { starts: { least: 0.4, grows: 1.5, most: 1.6 }, startsFast: 3, pullsUp: 1, pullsUpFast: 2.6, slows: 3, stops: 6 };
 /** So that the last centimetres don't take for ever. */
