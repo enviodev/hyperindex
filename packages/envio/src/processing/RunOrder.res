@@ -30,8 +30,7 @@ let nextAfterPreloads = (loop: t) => {
   switch fresh {
   // Everything started over, and Rust hasn't said yet which events are stored.
   | _ if mayStartUntil < front => None
-  | Some(event) if mayCount && loop->needsPreload(event) =>
-    Some({position: nextFresh, isPreload: true})
+  | Some(event) if mayCount && event->needsPreload => Some({position: nextFresh, isPreload: true})
   | _ =>
     switch fresh->Option.flatMap(({run}) => run->Null.toOption) {
     // The handler read `context.isPreload`, so it may count on this run being over first.
@@ -48,8 +47,7 @@ let nextAfterPreloads = (loop: t) => {
     }->Option.orElse({
       let next = ref(Math.max(nextPreload, nextFresh))
       while (
-        next.contents < end &&
-          !(loop->eventAt(next.contents)->Option.mapOr(false, needsPreload(loop, _)))
+        next.contents < end && !(loop->eventAt(next.contents)->Option.mapOr(false, needsPreload))
       ) {
         next := next.contents +. 1.
       }
@@ -63,22 +61,30 @@ let nextAfterPreloads = (loop: t) => {
   }
 }
 
-// The next fresh event, if it may run now. Only a limited number run early, because each may have
-// to run again. None does after a run has replaced a row by an older version, until Rust named the
-// events that have to run on the new ones first.
+// The next event, if JavaScript may start it without being told. Out of a stretch that is one that
+// never ran and wasn't passed over, because Rust names all others. Only a limited number of them run
+// early, since each may have to run again. None does after a run has replaced a row by an older
+// version, until Rust named the events that have to run on the new ones first.
 let nextInOrder = (loop: t) => {
-  let {nextFresh, eventsPerProbe} = loop
+  let {nextFresh, untouchedFrom, eventsPerProbe} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
-  if nextFresh >= end {
-    None
-  } else if loop.stretch !== Null.null {
-    Some(nextFresh)
-  } else if loop.handOversRustHadTaken <= loop.lastHandOverThatPutRowsBack {
+  if loop.stretch !== Null.null {
+    nextFresh < end ? Some(nextFresh) : None
+  } else if untouchedFrom >= end || loop.handOversRustHadTaken <= loop.lastHandOverThatHoldsFresh {
     None
   } else {
-    let probe = Math.ceil(nextFresh /. eventsPerProbe) *. eventsPerProbe
-    // The event at the front never waits for a probe.
-    let next = probe < end && nextFresh > loop.front ? probe : nextFresh
-    next <= loop.mayStartUntil && !(loop->waitsForRollback(next)) ? Some(next) : None
+    let probe = Math.ceil(untouchedFrom /. eventsPerProbe) *. eventsPerProbe
+    // The event at the front never waits for another, nor is it left for its turn, which came.
+    let next = ref(probe < end && untouchedFrom > loop.front ? probe : untouchedFrom)
+    if next.contents > loop.front {
+      while (
+        next.contents <= loop.mayStartUntil &&
+          loop->eventAt(next.contents)->Option.mapOr(false, isLeftForItsTurn)
+      ) {
+        next := next.contents +. eventsPerProbe
+      }
+    }
+    let next = next.contents
+    next < end && next <= loop.mayStartUntil && !(loop->waitsForRollback(next)) ? Some(next) : None
   }
 }

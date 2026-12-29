@@ -113,8 +113,8 @@ and step = (loop: t) => {
     | None =>
       switch loop->RunOrder.nextInOrder {
       | Some(position) =>
-        if position > loop.nextFresh {
-          // Rust names the events left out.
+        if loop.stretch === Null.null && position > loop.untouchedFrom {
+          // Rust names the events passed over.
           loop->noteNotInOrder
         }
         loop.nextFresh = position +. 1.
@@ -214,9 +214,15 @@ and start = (
       loop->recordSeconds(before)
     }
     before->drop
-  | None => loop.eventsSinceMiss = loop.eventsSinceMiss + 1
+  | None => event.handler.eventsSinceMiss = event.handler.eventsSinceMiss + 1
   }
   event.hadPreload = event.hadPreload || kind === Preload
+  event.runs = event.runs + 1
+  loop.untouchedFrom = Math.max(loop.untouchedFrom, position +. 1.)
+  if kind === Early && withRows === None {
+    event.isStartedEarly = position > loop.front
+    loop.lastHandOverWithFresh = loop.handOvers
+  }
   if withRows !== None {
     loop->endStretch(~end=loop.nextFresh)
   }
@@ -399,6 +405,7 @@ let readIsPreload = (loop: t, run: run) => {
 // The run asked for something that isn't at hand, so it is aborted at the end of its burst.
 let missed = (loop: t, run: run) => {
   run.hasMissed = true
+  run.event.handler.eventsSinceMiss = 0
   if run.awaitsOwnWork && !run.isEndOfBurstWatched {
     run.isEndOfBurstWatched = true
     Microtasks.onceOver(() =>
@@ -430,19 +437,21 @@ let make = (runtime: HandlerRuntime.t): t => {
     usesFilters: false,
     leftSince: [],
     nextFresh: 1.,
+    untouchedFrom: 1.,
     mayStartUntil: 0.,
     nextPreload: 1.,
     lastHandOverThatForgotRows: -1,
-    lastHandOverThatPutRowsBack: -1,
+    lastHandOverThatHoldsFresh: -1,
     handOversRustHadTaken: 0,
     frontFromWhichMemoryIsRight: 0.,
     rowsPreloadsLeft: Map.make(),
-    eventsSinceMiss: 0,
+    handlers: Map.make(),
     foundIsPreload: false,
     eventsPerProbe: 1.,
     stretch: Null.null,
     reads: [],
     lastHandOverNotInOrder: -1,
+    lastHandOverWithFresh: -1,
     keepsBlocks: (runtime.hostState->HostState.config).userEntities->Array.some(({storage}) =>
       storage.clickhouse
     ),

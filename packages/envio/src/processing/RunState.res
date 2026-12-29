@@ -63,15 +63,19 @@ type t = {
   tableOf: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
   mutable cellsByNumber: Map.t<int, cell>,
   mutable told: array<told>,
-  // The first event that never ran, and the last one that may start early.
+  // The next event to run in order.
   mutable nextFresh: float,
+  // The first event that never ran and that no later one passed over, and the last that may start
+  // early.
+  mutable untouchedFrom: float,
   mutable mayStartUntil: float,
   // For handlers that read `context.isPreload`: the first event that may need a preload run.
   mutable nextPreload: float,
   // Hand-overs are named by their number, and -1 stands for none.
   mutable lastHandOverThatForgotRows: int,
-  // Tells of a run that replaced a row a later event had left by an older version of it.
-  mutable lastHandOverThatPutRowsBack: int,
+  // No fresh event starts before Rust has heard of it: a run in it replaced a row that a later event
+  // had left by an older version, or Rust wanted the events to run in order meanwhile.
+  mutable lastHandOverThatHoldsFresh: int,
   // How many hand-overs Rust had taken in when it sent its last message.
   mutable handOversRustHadTaken: int,
   // Since all rows were let go of, rows may be missing that events left and that aren't stored.
@@ -80,8 +84,8 @@ type t = {
   // For preload runs: what the ones before them wrote, as each row was left last, with the position
   // of the event that did.
   rowsPreloadsLeft: Map.t<cell, (row, float)>,
-  // How many events in a row, by now, found all that their first run asked for at hand.
-  mutable eventsSinceMiss: int,
+  // By the event's config, or else by the function.
+  handlers: Map.t<unknown, handlerUse>,
   // Some run read `context.isPreload`, though no handler source names it. Every event starts over.
   mutable foundIsPreload: bool,
   // One in so many fresh events starts early. Rust names the others later.
@@ -91,6 +95,8 @@ type t = {
   reads: array<cell>,
   // Tells of anything other than events that ran to their end one after another.
   mutable lastHandOverNotInOrder: int,
+  // Tells of an event that started without being told, and not in a stretch.
+  mutable lastHandOverWithFresh: int,
   // Some store needs what each block left, and not only the last version of a row in the batch.
   mutable keepsBlocks: bool,
   // When a store refuses a row, all events that have run by then start again. Before this position,
@@ -155,12 +161,32 @@ let clock = (loop: t) => loop.runtime.hostState->HostState.clock
 // that counts comes at the turn of the event, and is never aborted.
 let readsIsPreload = (loop: t) => loop.runtime.readsIsPreload
 
-// After so many events in a row whose rows and outputs were all at hand, the next ones need no
-// preload run.
+// After so many events in a row whose rows and outputs were all at hand, the next ones of the
+// handler need no preload run. Handlers are told apart, because one that seldom runs may miss
+// something each time.
 let eventsToSkipPreload = 64
 
-let needsPreload = ({eventsSinceMiss}: t, {hadPreload}: event) =>
-  !hadPreload && eventsSinceMiss < eventsToSkipPreload
+let needsPreload = ({hadPreload, handler}: event) =>
+  !hadPreload && handler.eventsSinceMiss < eventsToSkipPreload
+
+// How much one event counts in a handler's `keptShare`.
+let keptShareWeight = 0.02
+
+let keptShareWorthStarting = 0.5
+
+// After so many events in a row that missed nothing. A handler that misses something more often
+// gains from finding that out early, though most of its early runs are of no use otherwise.
+let eventsToLeaveForTheirTurn = 256
+
+let eventsPerTrial = 16
+
+// Whether to leave the event for its turn. Its handler lately had all it asked for at hand, and most
+// of its early runs were of no use, because earlier events changed what they had read. One in so many
+// starts all the same, to notice when that changes.
+let isLeftForItsTurn = ({handler: {eventsSinceMiss, keptShare}, position}: event) =>
+  eventsSinceMiss >= eventsToLeaveForTheirTurn &&
+  keptShare < keptShareWorthStarting &&
+  mod(position->Float.toInt, eventsPerTrial) !== 0
 
 let eventAt = (loop: t, position) => loop.events->Array.get((position -. loop.front)->Float.toInt)
 

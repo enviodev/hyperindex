@@ -391,8 +391,10 @@ impl RunPlanner {
         let mut missing: Vec<(CellId, u64)> = Vec::new();
         let mut started: Vec<RunToStart<FoundRow>> = Vec::new();
         self.bring(wanted, &mut missing, stored)?;
+        let mut in_order_from;
         let has_failed = loop {
             if self.store_finished(stored) {
+                in_order_from = None;
                 break true;
             }
             for &cell in self.refused.keys() {
@@ -402,6 +404,12 @@ impl RunPlanner {
                 self.bring(wanted, &mut missing, stored)?;
                 continue;
             }
+            // While JavaScript runs events in order, any other would interrupt it.
+            in_order_from = self.in_order_from();
+            if in_order_from.is_some() {
+                break false;
+            }
+            self.runs.run_left_for_their_turn();
             let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
             started.extend(runs);
             // Planning the runs may have found out that the last run of the event at the front is
@@ -417,7 +425,7 @@ impl RunPlanner {
         let may_start_until = self.runs_until(events_ahead).max(self.may_start_until);
         let reaches_further = may_start_until > self.may_start_until;
         self.may_start_until = may_start_until;
-        let every_run_counts = self.every_run_counts();
+        let every_run_counts = self.every_run_counts(in_order_from.filter(|_| started.is_empty()));
         self.stop_comparing_unread_filters()?;
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;

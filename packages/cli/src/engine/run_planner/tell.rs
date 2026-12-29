@@ -107,18 +107,36 @@ impl From<EffectsToDo> for host::EffectsToDo {
 }
 
 impl RunPlanner {
-    /// Tells JavaScript once that every run it handed over counts, so it can run the fresh events
-    /// in order, and which rows it has to let go of first. None if there are runs that don't count.
-    pub(super) fn every_run_counts(&mut self) -> Option<EveryRunCounts> {
-        if self.is_told_every_run_counts || self.runs.fresh_from() == self.runs.end() {
-            return None;
+    /// The event from which JavaScript can run all in order, with the rows it has to let go of
+    /// first. See `EventRuns::wrong_rows_at_hand`.
+    pub(super) fn in_order_from(&self) -> Option<(u64, Vec<CellId>)> {
+        if self.is_told_every_run_counts {
+            // JavaScript is at it.
+            return Some((self.runs.fresh_from(), Vec::new()));
         }
         let at_hand = |CellId(number): CellId| self.at_hand[number as usize];
-        let wrong = self.runs.wrong_rows_at_hand(self.front_heard, at_hand)?;
-        self.is_told_every_run_counts = wrong.is_empty();
+        let (from, wrong) = self.runs.wrong_rows_at_hand(self.front_heard, at_hand)?;
+        // What JavaScript knows of filters is of the rows it has at hand.
+        let is_back = from < self.runs.fresh_from();
+        (!is_back || self.filters.is_empty()).then_some((from, wrong))
+    }
+
+    /// Tells JavaScript that once.
+    pub(super) fn every_run_counts(
+        &mut self,
+        in_order_from: Option<(u64, Vec<CellId>)>,
+    ) -> Option<EveryRunCounts> {
+        let (from, wrong) = in_order_from?;
+        if self.is_told_every_run_counts || from == self.runs.end() {
+            return None;
+        }
+        self.is_told_every_run_counts = true;
+        let goes_back = from < self.runs.fresh_from();
+        self.runs.drop_runs_from(from);
         let wrong: Vec<u32> = wrong.iter().map(|&CellId(number)| number).collect();
         Some(EveryRunCounts {
-            position: u64_to_js(self.runs.fresh_from()),
+            position: u64_to_js(from),
+            goes_back,
             wrong_rows: wrong.into(),
         })
     }

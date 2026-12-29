@@ -144,6 +144,16 @@ type askedFor = Cell(cell) | OutputOf(call)
 type found = Row(row) | Matching(array<cell>) | Outcome(result<Internal.effectOutput, exn>)
 
 // What a run is for, and which rows it sees.
+// The events of one handler.
+type handlerUse = {
+  // What they count for in metrics.
+  stat: option<HostState.handlerStat>,
+  // How many of them in a row, by now, found all that their first run asked for at hand.
+  mutable eventsSinceMiss: int,
+  // The share of its events lately whose first run was early and got stored.
+  mutable keptShare: float,
+}
+
 type rec runKind =
   // It runs on the rows at hand, which events after its own may have left. Rust hears of all it
   // reads, and tells whether it counts.
@@ -234,8 +244,7 @@ and asked = {
 
 and event = {
   subject: subject,
-  // What it counts for in metrics.
-  stat: option<HostState.handlerStat>,
+  handler: handlerUse,
   // Its place among all the events of this start of the indexer.
   position: float,
   // The last of the items that Rust handed over at once. A batch may end after it.
@@ -244,6 +253,9 @@ and event = {
   mutable run: Null.t<run>,
   // A preload run started since all started over.
   mutable hadPreload: bool,
+  mutable runs: int,
+  // JavaScript started it before its turn, without being told.
+  mutable isStartedEarly: bool,
   // How many runs that were to count didn't.
   mutable repeatedRuns: int,
   // It has waited at the front for long: its lines print as they come.

@@ -21,6 +21,8 @@ contracts:
       - event: "Call(uint256 row)"
       - event: "CallTogether(uint256 row)"
       - event: "CallSlowly(uint256 row)"
+      - event: "Count(uint256 row)"
+      - event: "CallSeldom(uint256 row)"
       - event: "Hold(uint256 row)"
       - event: "Arrive(uint256 row)"
 chains:
@@ -118,6 +120,24 @@ indexer.onEvent({ contract: "Token", event: "CallSlowly" }, async ({ event, cont
   context.Tally.set({ id: String(row), count });
 });
 
+// All of these change the same row.
+indexer.onEvent({ contract: "Token", event: "Count" }, async ({ event, context }) => {
+  seen.runs++;
+  const total = await context.Tally.getOrCreate({ id: "total", count: 0 });
+  context.Tally.set({ ...total, count: total.count + 1 });
+  // Handlers that take a while, so that many run while an effect does.
+  for (const until = performance.now() + 0.05; performance.now() < until; );
+  context.Tally.set({ id: String(event.params.row), count: 1 });
+});
+indexer.onEvent({ contract: "Token", event: "CallSeldom" }, async ({ event, context }) => {
+  seen.runs++;
+  const row = Number(event.params.row);
+  const answer = await context.effect(shared, row);
+  const total = await context.Tally.getOrCreate({ id: "total", count: 0 });
+  context.Tally.set({ ...total, count: total.count + 1 });
+  context.Tally.set({ id: String(row), count: 1 + answer - row });
+});
+
 const held = createEffect(
   { name: "held", input: S.number, output: S.number, rateLimit: false, cache: false },
   async ({ input }) => {
@@ -159,7 +179,7 @@ let item = (~event, ~block, ~logIndex=0, ~param, ~value): ScriptedSource.itemMoc
 type tally = {id: string, count: int}
 
 // Creates the rows, restarts, so that only storage has them, and handles the events.
-let handle = async (~event, ~events=events, assert_) => {
+let handle = async (~event, ~eventAt=_ => event, ~events=events, assert_) => {
   let proxy = proxy()
   await scenario->Scenario.run(
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
@@ -181,7 +201,7 @@ let handle = async (~event, ~events=events, assert_) => {
       await respond(
         ~block=2,
         Array.fromInitializer(~length=events, index =>
-          item(~event, ~block=2, ~logIndex=index, ~param="row", ~value=index)
+          item(~event=eventAt(index), ~block=2, ~logIndex=index, ~param="row", ~value=index)
         ),
       )
       await Scenario.waitUntilAsync(
@@ -232,6 +252,20 @@ describe("Events run ahead of the one being handled", () => {
         )).toEqual((events, "mostly one run")),
     )
   )
+
+  Async.it("seldom where they would only have to run again", ~timeout=90_000, async t => {
+    let events = 12 * batchSize
+    await handle(
+      ~event="Count",
+      ~eventAt=row => mod(row, 250) === 0 ? "CallSeldom" : "Count",
+      ~events,
+      (counted, {runs}) =>
+        t.expect((
+          counted,
+          runs < events * 3 / 2 ? "mostly one run" : `${runs->Int.toString} runs`,
+        )).toEqual((events, "mostly one run")),
+    )
+  })
 
   Async.it("much further where the front keeps waiting", ~timeout=90_000, async t =>
     await handle(

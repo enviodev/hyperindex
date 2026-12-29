@@ -15,9 +15,14 @@ let storeUpTo = (loop: t, front) => {
   if count > 0 {
     loop->stopWatching
     for at in 0 to count - 1 {
-      let {run, stat} = loop.events->Array.getUnsafe(at)
+      let {run, handler: {stat} as handler} as event = loop.events->Array.getUnsafe(at)
       switch run->Null.toOption {
       | Some(run) =>
+        if event.isStartedEarly {
+          let isKept = run.kind === Early && event.runs === 1
+          handler.keptShare =
+            handler.keptShare +. ((isKept ? 1. : 0.) -. handler.keptShare) *. keptShareWeight
+        }
         run.status = Stored
         run->printHeldLines
         run->applyStored
@@ -28,6 +33,7 @@ let storeUpTo = (loop: t, front) => {
     loop.events->Array.splice(~start=0, ~remove=count, ~insert=[])
     loop.front = front
     loop.nextFresh = Math.max(loop.nextFresh, front)
+    loop.untouchedFrom = Math.max(loop.untouchedFrom, front)
   }
   last
 }
@@ -57,26 +63,41 @@ let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
   })
 }
 
-// Every run told by the hand-over `handOvers` counts. If only fresh events ran in order since, the
-// ones to come do as well, and they start a stretch.
-let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.everyRunCounts, ~handOvers) =>
-  if loop->readsIsPreload {
+// Goes on in order from the event at `position`, as Rust said after it heard of the hand-over
+// `handOvers`. If some event from there on ran already, it runs once more.
+//
+// It can't if something ran since that may have left or read wrong rows. Rust hears of that, and says
+// anew from where to go on. No fresh event starts until then.
+let goOnInOrder = (loop: t, {position, goesBack, wrongRows}: Runtime.everyRunCounts, ~handOvers) =>
+  if loop->readsIsPreload || loop.stretch !== Null.null {
     // The runs that count go in order anyway.
     ()
-  } else if wrongRows->TypedArray.length === 0 {
-    if loop.lastHandOverNotInOrder < handOvers && loop.stretch === Null.null {
-      loop->startStretch(~from=loop.nextFresh)
-    }
+  } else if (
+    loop.lastHandOverNotInOrder >= handOvers ||
+      (loop.lastHandOverWithFresh >= handOvers && (goesBack || wrongRows->TypedArray.length > 0))
+  ) {
+    loop.lastHandOverThatHoldsFresh = loop.handOvers
   } else {
     wrongRows->TypedArray.forEach(number =>
       switch loop.cellsByNumber->Map.get(number) {
-      | Some({isAtHand: true, leftAt} as cell) if leftAt < position =>
+      | Some({isAtHand: true} as cell) =>
         loop->letGoOf(cell)
         loop->pushCell(LetsGoOf, cell)
-        loop->noteNotInOrder
       | _ => ()
       }
     )
+    if goesBack {
+      // A row at hand may be right though a later event left it, which counts no more.
+      loop.cellsByNumber->Map.forEach(cell =>
+        if cell.leftAt >= position {
+          cell.leftAt = 0.
+        }
+      )
+      loop.nextFresh = position
+    } else {
+      loop.nextFresh = loop.untouchedFrom
+    }
+    loop->startStretch(~from=loop.nextFresh)
   }
 
 let receive = (
@@ -157,22 +178,35 @@ let receive = (
   }
 }
 
-let statOf = (loop: t, subject: HandlerRun.subject) =>
-  switch subject {
-  | Item(Event({eventConfig})) =>
-    Some(loop.runtime.hostState->HostState.handlerStatFor(eventConfig))
-  | Item(Block(_) | Transaction(_)) | Rollback(_) => None
+let handlerUseOf = (loop: t, subject: HandlerRun.subject) => {
+  let key = switch subject {
+  | Item(Event({eventConfig})) => eventConfig->(Utils.magic: Internal.eventConfig => unknown)
+  | Item(Block({handler})) => handler->Obj.magic
+  | Item(Transaction({handler})) => handler->Obj.magic
+  | Rollback({handler}) => handler->Obj.magic
   }
+  loop.handlers->Utils.Map.getOrAdd(key, () => {
+    stat: switch subject {
+    | Item(Event({eventConfig})) =>
+      Some(loop.runtime.hostState->HostState.handlerStatFor(eventConfig))
+    | Item(Block(_) | Transaction(_)) | Rollback(_) => None
+    },
+    eventsSinceMiss: 0,
+    keptShare: 1.,
+  })
+}
 
 let eventsOf = (loop: t, subjects: array<HandlerRun.subject>) => {
   let first = loop.front +. loop.events->Array.length->Int.toFloat
   subjects->Array.mapWithIndex((subject, at) => {
     subject,
-    stat: loop->statOf(subject),
+    handler: loop->handlerUseOf(subject),
     position: first +. at->Int.toFloat,
     isLastOfChunk: at === subjects->Array.length - 1,
     run: Null.null,
     hadPreload: false,
+    runs: 0,
+    isStartedEarly: false,
     repeatedRuns: 0,
     isStuck: false,
     linesPrinted: 0,
@@ -292,7 +326,7 @@ let takeBatch = (
   let startsOver =
     startsOver ||
     rollbackEvents->Utils.Array.notEmpty ||
-    (isBlockLost && loop.nextFresh > loop.front)
+    (isBlockLost && loop.untouchedFrom > loop.front)
   let before = loop.chunks
   let taken = chains->Array.map(ofChain =>
     switch ofChain {

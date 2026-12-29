@@ -266,9 +266,10 @@ let forgetRuns = (loop: t) => {
   loop.stretch = Null.null
   loop->noteNotInOrder
   loop.nextFresh = loop.front
+  loop.untouchedFrom = loop.front
   loop.nextPreload = loop.front
   loop.lastHandOverThatForgotRows = -1
-  loop.lastHandOverThatPutRowsBack = -1
+  loop.lastHandOverThatHoldsFresh = -1
   loop.frontFromWhichMemoryIsRight = 0.
   loop.mayStartUntil = loop.front -. 1.
   loop->forgetRows
@@ -332,7 +333,7 @@ let rec handOver = (
   if hasNews && !(loop.runtime.hostState->HostState.isStopped) {
     switch loop->stageAll {
     | exception RefusedRows(_) =>
-      loop.checksRowsBefore = loop.nextFresh
+      loop.checksRowsBefore = loop.untouchedFrom
       let added =
         addedEvents->Array.reduce(0, (sum, {blockNumbers}) => sum + blockNumbers->TypedArray.length)
       let known = loop.events->Array.length - added

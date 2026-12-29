@@ -150,7 +150,7 @@ type frontier = StorageClient.frontier
 type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
 
 // `EveryRunCounts` in Rust.
-type everyRunCounts = {position: float, wrongRows: Uint32Array.t}
+type everyRunCounts = {position: float, goesBack: bool, wrongRows: Uint32Array.t}
 
 // `FiltersToRuns` in Rust.
 type filtersToRuns = {

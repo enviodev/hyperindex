@@ -100,7 +100,7 @@ let putRow = (cell: cell, row, ~leftAt) => {
 // version, which this one replaces.
 let putRowOf = (loop: t, cell: cell, row, ~position, ~leftAt) => {
   if cell.isAtHand && cell.leftAt > position {
-    loop.lastHandOverThatPutRowsBack = loop.handOvers
+    loop.lastHandOverThatHoldsFresh = loop.handOvers
   }
   cell->putRow(row, ~leftAt)
 }

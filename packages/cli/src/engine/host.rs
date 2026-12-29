@@ -326,15 +326,16 @@ pub struct Refusal {
     pub reason: String,
 }
 
-/// Every run that JavaScript handed over counts, and it has the right rows at hand except for
-/// `wrong_rows`. So the fresh events count as well if it runs them in order, for as long as each
-/// of them finds its rows.
+/// Every run that JavaScript handed over of the events before `position` counts, and it has the rows
+/// at hand that those left, except for `wrong_rows`. So the events from there on count as well if it
+/// runs them in order, for as long as each of them finds its rows.
 #[napi(object, object_from_js = false)]
 pub struct EveryRunCounts {
-    /// The first event after those runs.
+    /// Some events after it may have run already. They run again.
     pub position: i64,
-    /// Rows to let go of, unless a run wrote them since. If there are any, JavaScript has to hand
-    /// over that it did so before it can run events in order.
+    /// Whether some event from there on ran.
+    pub goes_back: bool,
+    /// Rows to let go of first.
     pub wrong_rows: Uint32Array,
 }
 

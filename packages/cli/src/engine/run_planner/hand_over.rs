@@ -377,6 +377,9 @@ impl RunPlanner {
                     // An event that isn't fresh may have put back rows that later events had left.
                     // JavaScript starts no fresh event before it hears that this was taken in.
                     self.is_answer_due |= position < self.runs.fresh_from();
+                    // JavaScript doesn't go on in order, or no more. It starts no fresh event before
+                    // it is told what to do instead.
+                    self.is_answer_due |= std::mem::take(&mut self.is_told_every_run_counts);
                     self.runs.started(position);
                     if matches!(kind, LogEntry::StartsInItsTurn) {
                         self.runs.ran_at_its_turn(position);
@@ -499,7 +502,6 @@ impl RunPlanner {
                 LogEntry::LetsGoOf => {
                     let CellId(number) = cell();
                     self.at_hand[number as usize] = None;
-                    self.is_told_every_run_counts = false;
                     continue;
                 }
                 LogEntry::RanInOrderFrom => {
@@ -689,6 +691,9 @@ impl RunPlanner {
             let holds_calls = self.at_their_turn.is_some();
             let event = self.event(position)?;
             event.written.clear();
+            self.under_way.remove(&position);
+            self.rows_told.remove(&position);
+            let event = self.event(position)?;
             // For handlers that read `context.isPreload` it already has the calls the run made.
             if !holds_calls {
                 event.outputs.clear();

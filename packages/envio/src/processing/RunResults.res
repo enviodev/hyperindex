@@ -64,7 +64,7 @@ let keepWritten = (loop: t, run: run) =>
   }
 
 // Records how long the run took, for metrics.
-let recordSeconds = (loop: t, {event: {stat}, isAtTurn, kind, startedAt}: run) =>
+let recordSeconds = (loop: t, {event: {handler: {stat}}, isAtTurn, kind, startedAt}: run) =>
   stat->Option.forEach(stat => {
     let to = loop->clock->Clock.readTimeRef
     isAtTurn && kind !== Preload

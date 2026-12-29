@@ -207,9 +207,9 @@ let waitFor = (
   loop->answerNextRound(run)
 }
 
-let noteWait = (loop: t, run: run) => {
+let noteWait = (run: run) => {
   run.hasWaited = true
-  loop.eventsSinceMiss = 0
+  run.event.handler.eventsSinceMiss = 0
 }
 
 // Whether other branches of the run wait for something, which has to come first. With `byOutputs`
