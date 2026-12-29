@@ -4,8 +4,8 @@ import { STORY } from "../../src/story/script.ts";
 import { check } from "./check.ts";
 import { Player, savedBefore } from "./story.ts";
 
-/** Between two pieces of the story: three seconds, seen from one look to the next. */
-const LEAST_QUIET = 2.4;
+/** Between two pieces of the story: about three and a half seconds, seen from one look to the next. */
+const LEAST_QUIET = 2.8;
 const PIECES = STORY.genesis.ride.map(({ lines }) => lines.map(([, text]) => text).join(" "));
 
 check("in the first ride it is quiet after each piece of the story, and touching ducks cuts off none of it", async (game) => {

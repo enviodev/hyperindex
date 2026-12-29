@@ -69,9 +69,9 @@ export const firstFlame = scene({
   },
 });
 
-const HALLS = 4;
+const HALLS = 2;
 /** Metres from one duck to the next, and from the wagon to where they sit. */
-const ROW = { apart: 3, count: 17, y: 0.72, x: 2.12, size: 1.05 };
+const ROW = { apart: 3, count: 9, y: 0.72, x: 2.12, size: 1.05 };
 const BEFORE = 4.4;
 /** How many of them can be made out behind and ahead of the flame. */
 const SHOWN = { behind: 2, ahead: 7 };

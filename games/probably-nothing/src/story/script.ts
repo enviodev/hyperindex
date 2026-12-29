@@ -319,9 +319,9 @@ export const MORNING: { room: Line[]; call: Line[]; way: Line[]; ride: RideLines
   way: [["gm9", "One last ride. Come on!"]],
   ride: [
     { hall: 1, about: "scene", lines: [["gm9", "2019. Somebody sends a stranger a little money, to pass on."]] },
-    { hall: 4, about: "scene", lines: [["gm9", "Nobody had to do it. 278 people passed it on, in 56 countries."]] },
-    { hall: 6, about: "scene", lines: [["gm9", "In the end, the money bought food for people who needed it."]] },
-    { hall: 7, about: [2.9, 1.85, 6.45], lines: [["gm9", "Grandad wrote: nice idea, won't work. We've just ridden through it."]] },
+    { hall: 3, about: "scene", lines: [["gm9", "Nobody had to do it. 278 people passed it on, in 56 countries."]] },
+    { hall: 4, about: "scene", lines: [["gm9", "In the end, the money bought food for people who needed it."]] },
+    { hall: 5, about: [2.9, 1.85, 6.45], lines: [["gm9", "Grandad wrote: nice idea, won't work. We've just ridden through it."]] },
   ],
   whistle: [["gm9", "It's asking you. Pull the whistle."]],
   pullsIt: [["gm9", "I'll do it."]],

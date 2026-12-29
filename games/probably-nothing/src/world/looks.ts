@@ -1142,7 +1142,7 @@ export const STYLES: Record<StyleId, Style> = {
     strings: { colors: PARTY_LIGHTS, waiting: 0.15, lit: 0.61 },
     floor: [layFloor("floor"), layFloor("rug", "#f0c9a0", 0.02)],
     track: woodenTrack(CREAM, WOOD),
-    planted: { 0: twoMugs, 7: show("changedMyMind") },
+    planted: { 0: twoMugs, 5: show("changedMyMind") },
     events: happens(doorway, doorsAcross, rulerBridge, flags, bookRamp),
     shelves: { colors: [PINK, YELLOW, "#9fd0c0"], spare: 0.2, full: 0.85, junk: ["teapot", "bowlOfMilk", "button", "toyBoat", "yoyo", "smallBook", "marble"], prices: ["paid", "yours"] },
     holes: blocksOut(true),

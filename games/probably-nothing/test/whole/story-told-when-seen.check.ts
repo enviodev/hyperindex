@@ -1,4 +1,4 @@
-// Whoever only rides along, and does what there is to do, hears about every scene, with the scene in the picture, and about none before the job that comes first.
+// Whoever only rides along, and does what there is to do, hears about every scene, with the scene in the picture at every sentence, and about none before the job that comes first.
 import { expect } from "vitest";
 import type { ChapterId } from "../../shared/chapters.ts";
 import { MORNING, STORY } from "../../src/story/script.ts";
@@ -20,10 +20,14 @@ for (const ride of LOOKED_AT) {
     const tooEarly: string[] = [];
     let state = await game.state();
     let count = 0;
+    let last: string | null = null;
     for (let seconds = 0; seconds < RIDE && state.place === "ride" && unheard.size > 0; seconds += 0.5) {
       if (state.wagon?.quest || state.buttons.some(({ text }) => text === "mask fox")) await player.goAlong(state);
       await game.step(0.5);
       state = await game.state();
+      const now = state.saying?.text ?? null;
+      if (now !== null && now !== last && state.wagon?.wasInPictureWhenSpokenOf === false) unseen.push(now);
+      last = now;
       const said = state.said.slice(count).map(({ text }) => text);
       count = state.said.length;
       for (const [first, { hall, about }] of [...unheard]) {
@@ -34,5 +38,5 @@ for (const ride of LOOKED_AT) {
       }
     }
     expect({ unheard: [...unheard.keys()], unseen, tooEarly }).toEqual({ unheard: [], unseen: [], tooEarly: [] });
-  }, { ...onto(ride), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse"] });
+  }, { ...onto(ride), ...UNDRAWN, sharpness: LOOK_LIMITS.proofs, hands: ["mouse", "touch"] });
 }

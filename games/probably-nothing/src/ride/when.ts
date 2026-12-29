@@ -19,7 +19,7 @@ export const OTHER_DAYS: Partial<Record<string, readonly OtherDay[]>> = {
   merge: [day(8, 8, 2022, "A quarter of an hour later")],
   halt: [day(0, 1, 2014, "February 2014"), day(7, 7, 2025, "February 2025")],
   weekend: [day(0, 1, 2023, "Friday, 10 March 2023"), day(5, 7, 2023, "Sunday, 12 March 2023"), day(8, 8, 2023, "Monday, 13 March 2023")],
-  morning: [day(0, 6, 2019, "Winter 2019")],
+  morning: [day(0, 4, 2019, "Winter 2019")],
 };
 
 /** Puts the other days on the ride, without the prices of the box that is there. */

@@ -58,7 +58,7 @@ test("nothing that is touched gets between two lines of the story, and after the
     if (talk.line && talk.line[1] !== heard.at(-1)) heard.push(talk.line[1]);
     if (talk.isResting || talk.busy) restedAt = i / 10;
   }
-  expect({ heard, answered, restedAt }).toEqual({ heard: ["Two pizzas.", "The first thing they bought.", "Just a duck."], answered: [false, true], restedAt: expect.closeTo(11.3, 0) });
+  expect({ heard, answered, restedAt }).toEqual({ heard: ["Two pizzas.", "The first thing they bought.", "Just a duck."], answered: [false, true], restedAt: expect.closeTo(11.8, 0) });
 });
 
 test("on the way only what the wagon waits for, an ending and what comes of a temptation speak without being looked at", () => {
