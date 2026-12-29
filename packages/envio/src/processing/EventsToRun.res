@@ -1,4 +1,4 @@
-// The events the runs are for, in chunks and batches, and what Rust tells of them.
+// Takes in the events to run, in chunks and batches, and what Rust tells of them.
 
 open HandlerRun
 open RunState
@@ -8,7 +8,7 @@ open RunAsks
 open RunResults
 open RunLoop
 
-// Returns what the last event stored so is of.
+// The events before `front` are stored. Returns what the last of them was for.
 let storeUpTo = (loop: t, front) => {
   let count = (front -. loop.front)->Float.toInt
   let last = loop.events->Array.get(count - 1)->Option.map(({subject}) => subject)
@@ -57,14 +57,14 @@ let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
   })
 }
 
-// Every run up to a hand-over counts. So do those since, if each was the next event's and
-// found its rows, and those to come.
-let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.settled, ~handOvers) =>
+// Every run told by the hand-over `handOvers` counts. If only fresh events ran in order since, the
+// ones to come do as well, and they start a stretch.
+let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.everyRunCounts, ~handOvers) =>
   if loop->readsIsPreload {
-    // They run in order anyway.
+    // The runs that count go in order anyway.
     ()
   } else if wrongRows->TypedArray.length === 0 {
-    if loop.irregularIn < handOvers && loop.stretch === Null.null {
+    if loop.lastHandOverNotInOrder < handOvers && loop.stretch === Null.null {
       loop->startStretch(~from=loop.nextFresh)
     }
   } else {
@@ -73,7 +73,7 @@ let goOnInOrder = (loop: t, {position, wrongRows}: Runtime.settled, ~handOvers) 
       | Some({isAtHand: true, leftAt} as cell) if leftAt < position =>
         loop->letGoOf(cell)
         loop->pushCell(LetsGoOf, cell)
-        loop->isIrregular
+        loop->noteNotInOrder
       | _ => ()
       }
     )
@@ -87,7 +87,7 @@ let receive = (
     numbers,
     handOvers,
     mayStartUntil,
-    ?settled,
+    ?everyRunCounts,
     front,
     isFrontWaiting,
     hasFailed,
@@ -96,7 +96,7 @@ let receive = (
   } as message: Runtime.runHandlers,
 ) => {
   if !(loop.runtime.hostState->HostState.isStopped) {
-    // Whatever it started over since, these events are stored.
+    // This holds even if everything started over since Rust sent the message.
     let lastStored = loop->storeUpTo(front)
     effects->Option.forEach(effects =>
       loop->EffectsFromRust.receive(effects, ~lastStored, ~isCurrent=epoch === loop.epoch)
@@ -109,12 +109,12 @@ let receive = (
     }
   }
   if epoch === loop.epoch && !(loop.runtime.hostState->HostState.isStopped) {
-    // The next run of an event starts once the one before heard that it was aborted.
+    // An aborted run has to hear of it before its event runs again.
     loop->abortNow
-    // It ends what was waited for so far.
+    // This ends the time the batch waited.
     loop->wake(~turn)
     loop.isFrontWaiting = isFrontWaiting
-    loop.heardOf = handOvers
+    loop.handOversRustHadTaken = handOvers
     let at = ref(0)
     for _ in 1 to answers {
       loop.unnumbered
@@ -144,9 +144,10 @@ let receive = (
     }
     loop.told->Array.push({message, at: 0})->ignore
     loop.mayStartUntil = mayStartUntil
-    settled->Option.forEach(settled => loop->goOnInOrder(settled, ~handOvers))
+    everyRunCounts->Option.forEach(told => loop->goOnInOrder(told, ~handOvers))
     if loop.usesFilters {
-      // What is told of runs may be from before Rust heard of the last ones.
+      // Runs that aren't started yet were planned before Rust heard of the latest rows, so those
+      // are still to be compared with the filters the runs bring.
       let {message: {handOvers: knownUntil}} = loop.told->Array.getUnsafe(0)
       loop.leftSince = loop.leftSince->Array.filter(({leftIn}) => leftIn >= knownUntil)
     }
@@ -181,7 +182,6 @@ let eventsOf = (loop: t, subjects: array<HandlerRun.subject>) => {
 let addEvents = (loop: t, subjects): array<Runtime.addedEvents> => {
   let events = loop->eventsOf(subjects)
   loop.events->Array.pushMany(events)
-  // It may start them already.
   loop->wake(~turn)
   let added = []
   let from = ref(0)
@@ -201,7 +201,7 @@ let addEvents = (loop: t, subjects): array<Runtime.addedEvents> => {
           ->Array.map(subject =>
             switch subject {
             | Item(item) => item->Internal.getItemBlockNumber
-            // It changes no row.
+            // Rust only uses the block for the rows an event leaves, and this one leaves none.
             | Rollback(_) => 0
             }
           ),
@@ -219,8 +219,8 @@ let handledItems = (items): array<HandlerRun.subject> =>
 
 let addItems = (loop: t, items) => loop->addEvents(items->handledItems)
 
-// Forgets every run and row, and the events from `end` on. Those of the chunks left follow
-// again.
+// Forgets every run and row, and the events from `end` on. The caller adds the events of the chunks
+// that are left once more.
 let startOver = (loop: t, ~end) => {
   loop->forgetRuns
   loop.events->setLength((end -. loop.front)->Float.toInt)
@@ -239,9 +239,8 @@ let startOverWithChunks = (loop: t, ~isRolledBack=false) => {
   loop->handOver(~startsOverAt=end, ~isRolledBack, ~addedEvents)
 }
 
-// The items of a batch of the chain to come, after those of the chunk `follows`
-// names: what JavaScript was handed after that one is not to be run any more, nor
-// is any of the chain where it names none.
+// Takes the items of a later batch of the chain, which come after those of the chunk `follows`.
+// Items of the chain that came after that chunk before are dropped. Without `follows`, all are.
 let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
   let left = loop.chunks->Array.filter(chunk =>
     chunk.chainId !== chainId ||
@@ -254,7 +253,7 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
   loop.chunks = left
   loop.chunks->Array.push({chunkNumber: number, chainId, items})->ignore
   if loop.runtime.hostState->HostState.hasRollbackToReport {
-    // The onRollback handlers go first, once the next batch starts over with them.
+    // The next batch starts over, because its `onRollback` handlers have to run first.
     ()
   } else if isAnyDropped {
     loop->startOverWithChunks
@@ -264,25 +263,27 @@ let receiveChunk = (loop: t, ~chainId, ~number, ~follows, items) => {
   }
 }
 
-// Every item handed over may be of blocks a rollback took back.
+// Drops all items handed over ahead, because they may be of blocks that a rollback took back.
 let rollBack = (loop: t) => {
   loop.chunks = []
-  // Rust is to know what calls that go on await.
+  // Rust has to know which calls await others, to keep the same ones.
   loop->handOver
   loop->forgetCalls
   loop->startOverWithChunks(~isRolledBack=true)
 }
 
-// The items of the batch that starts, in order. Its events are the next, or all start over.
+// Starts a batch, and returns its items in order and the position after its last event. Its events
+// are the next ones already, or else everything starts over.
 let takeBatch = (
   loop: t,
   ~chains: array<Runtime.chainItems>,
   ~startsOver,
-  // Of the rollback the batch carries, which come first.
+  // The events of the rollback that the batch carries. They come first.
   ~rollbackEvents: array<HandlerRun.subject>,
   ~read: (~chainId: ChainId.t, ChainBuffer.builtItems) => array<Internal.item>,
 ) => {
-  // What ran ahead may have left out what a block left.
+  // From this batch on rows keep history. Events that ran before may not have told what each block
+  // left, so they have to run again.
   let isBlockLost =
     !loop.keepsBlocks && loop.runtime.hostState->HostState.historyChainIds->Utils.Array.notEmpty
   loop.keepsBlocks = loop.keepsBlocks || isBlockLost
@@ -310,7 +311,7 @@ let takeBatch = (
       {chunkNumber: -1, chainId, items: read(~chainId, items)}
     }
   )
-  // The chunks it was handed, then items it wasn't.
+  // Whether the batch has the chunks that were handed over, in the same order, and then maybe more.
   let areNext =
     taken->Array.everyWithIndex((chunk, at) =>
       before->Array.get(at)->Option.getOr(chunk) === chunk
@@ -334,8 +335,7 @@ let takeBatch = (
   (items, batchEnd)
 }
 
-// Resolves once the events of the batch are stored, with the seconds in which there was
-// nothing to do but wait.
+// Resolves once the events of the batch are stored, with the time in seconds that was only waited.
 let whenStored = (loop: t, ~end) =>
   if end <= loop.front {
     Promise.resolve(0.)
@@ -345,7 +345,7 @@ let whenStored = (loop: t, ~end) =>
     Promise.make((resolve, reject) => {
       loop.batch = Some({end, resolve: () => resolve(loop.secondsWaited), reject})
       if loop->readsIsPreload {
-        // The runs that count waited for it.
+        // The runs that count may start now.
         loop->wake(~turn)
       } else if loop.isIdle {
         loop->watchForStuck

@@ -1,8 +1,8 @@
-// Ends an early run of a handler that asked for what isn't at hand, or whose effect failed:
-// its event starts again. One instance is thrown
-// for every abort and recognised by identity, as React does with its SuspenseException, so
-// it is not exported: user code is not meant to test for it. Not frozen: test runners and
-// stack-trace tools assign properties to the errors they handle.
+// The error that ends a run of a handler that asked for something that isn't at hand, or whose
+// effect failed early. Its event runs again. One instance is thrown for every abort and recognised
+// by identity, as React does with its SuspenseException. It is not exported, because user code is
+// not meant to test for it, and not frozen, because test runners and stack-trace tools assign
+// properties to the errors they handle.
 %%raw(`
 class EnvioPreloadAbort extends Error {
   constructor() {

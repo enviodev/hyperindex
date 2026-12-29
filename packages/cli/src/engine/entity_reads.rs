@@ -36,10 +36,10 @@ use crate::storage::schema::{Entity, Schema};
 use crate::storage::stores::Stores;
 use crate::storage::types::Bounds;
 
-/// The values of a filter an error names.
+/// How many values of a filter an error names at most.
 const MAX_VALUES_NAMED: usize = 3;
 
-/// What a load filtered on, for an error to name as schema.graphql does.
+/// The conditions of a read as an error shows them, with the field names of schema.graphql.
 fn describe(entity: &Entity, conditions: &[Condition]) -> String {
     let conditions = conditions.iter().filter(|condition| !condition.is_chain_id);
     let described = conditions.map(|condition| {
@@ -90,8 +90,8 @@ struct UncommittedView {
     committed: u64,
 }
 
-/// Rows taken in or looked up at once: JavaScript looks up rows of its own in
-/// between.
+/// How many rows are taken in under one lock. In between, JavaScript can look
+/// up rows of its own.
 const ROWS_PER_HOLD: usize = 32;
 
 fn name_ids(mut template: Vec<Condition>, ids: Vec<Vec<Option<String>>>) -> Vec<Condition> {
@@ -109,7 +109,7 @@ impl Engine {
             .with_context(|| format!("No entity is numbered {index}"))
     }
 
-    /// Of a table JavaScript numbered, whose entity was looked up then.
+    /// The entity of a table that JavaScript numbered. It was checked when it did.
     pub(super) fn entity_of_table(&self, table: Table) -> &(Arc<Entity>, Shape) {
         &self.entities[table.entity as usize]
     }

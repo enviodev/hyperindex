@@ -318,8 +318,8 @@ let withChainId = (logger: t, chainId: ChainId.t) => logger->withFields({"chainI
 
 let takes = (logger: t, level: level) => levelSeverity(level) >= logger.minLevel
 
-// A line as it is now, params and time included, and what writes it:
-// at once, or when it counts.
+// Fixes the text, params and time of a line, and returns what writes it. That may be called much
+// later.
 let lineAt = (
   logger: t,
   level: level,
@@ -415,8 +415,8 @@ type formatWithOptions
 // The rest format through a `Console`, as Node's would; `console.group` indents
 // only those.
 //
-// What a call is given is formatted first, and only then is the line written, or
-// the counter, timer or indentation moved, when `print` makes the call, if ever.
+// The arguments of a call are formatted when it is made. `print` decides when, and whether, the
+// line is written, or the counter, timer or indentation changes.
 let routeConsoleTo: (
   consoleClass,
   writableClass,
@@ -460,11 +460,11 @@ let routeConsoleTo: (
   };
   let formatted;
   const formatter = consoleTo((text) => { formatted = text; });
-  // Holds the counters and the indentation. Each call writes as made where and
-  // when its handler made it.
+  // This has the counters and the indentation. What it writes gets the logger and the time of the
+  // call.
   let made;
   const kept = consoleTo((text) => lineOf(made.logger, made.level, text, undefined, made.time)());
-  // A line that would be dropped mustn't move a counter or a timer either.
+  // If the level drops the line, the counter or timer doesn't change either.
   const viaKept = (name, level, prepare) => replace(name, (...args) => {
     const logger = loggerFor(level);
     if (logger == null) return;
@@ -533,9 +533,9 @@ let routeConsoleTo: (
 
 // A handler's `console` writes lines through `logger`, at the `u*` level its
 // method names, instead of writing stdout behind the logger's back.
-// `loggerFor` picks the logger in scope where the call is made. `print` makes a line,
-// or a call that moves a counter, a timer or the indentation, when it is to be made.
-// Returns the function that puts the original methods back.
+// `loggerFor` picks the logger for where a call is made. `print` is given each line to write, or
+// change of a counter, a timer or the indentation, and decides when that happens. Returns the
+// function that puts the original methods back.
 let routeConsole = (logger: t, ~loggerFor: t => t, ~print: (unit => unit) => unit) =>
   routeConsoleTo(
     consoleClass,

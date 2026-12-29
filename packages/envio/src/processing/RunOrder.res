@@ -1,6 +1,4 @@
-// Which event runs next.
-//
-// Those run early may have to run again, so only so many do.
+// Tells which event runs next.
 
 open HandlerRun
 open RunState
@@ -14,13 +12,14 @@ let waitsForRowsAlone = (asked: array<asked>) => {
 
 type nextRun = {position: float, isPreload: bool}
 
-// Of handlers that read `context.isPreload`: the run that counts, once the one of the event
-// before is over, or the next that finds out what an event needs.
+// For handlers that read `context.isPreload`. The next run is the one that counts of the next
+// event, if the one of the event before is over. Otherwise it is one that finds out what a later
+// event needs.
 let nextAfterPreloads = (loop: t) => {
   let {nextFresh, nextPreload, front, mayStartUntil, runtime: {hostState}} = loop
   let end = front +. loop.events->Array.length->Int.toFloat
   let fresh = loop->eventAt(nextFresh)
-  // One of a later batch may yet have to run again.
+  // An event of a later batch may still have to start over, so its run that counts has to wait.
   let isOfBatch = loop.batch->Option.mapOr(false, ({end}) => nextFresh < end)
   let mayCount =
     isOfBatch &&
@@ -29,20 +28,21 @@ let nextAfterPreloads = (loop: t) => {
     | Some({subject: Item(_)}) | None => loop->ranUntil === nextFresh
     }
   switch fresh {
-  // Rust is yet to tell which events are stored.
+  // Everything started over, and Rust hasn't said yet which events are stored.
   | _ if mayStartUntil < front => None
   | Some(event) if mayCount && loop->needsPreload(event) =>
     Some({position: nextFresh, isPreload: true})
   | _ =>
     switch fresh->Option.flatMap(({run}) => run->Null.toOption) {
-    // A handler that tells preload runs apart may count on one being over.
+    // The handler read `context.isPreload`, so it may count on this run being over first.
     | Some({status: Running, toldIsPreload: true}) => None
-    // It would be dropped as another takes its place.
+    // The test indexer aborts no run, and the one that counts would take the place of this one.
     | Some({status: Running, kind: Preload}) if !(hostState->HostState.abortsRuns) => None
-    // The one that counts would wait for the same rows, though maybe not for the same effects.
+    // The run that counts would only wait for the same rows. It may do without the same effects.
     | Some({status: Running, asked, event: {isStuck: false}}) if asked->waitsForRowsAlone => None
-    // Nor before the effects it called are.
-    | Some({lookedUpIn}) if lookedUpIn >= loop.heardOf => None
+    // Rust hasn't heard yet of what this run asked for.
+    | Some({lastHandOverThatLooksUp}) if lastHandOverThatLooksUp >= loop.handOversRustHadTaken =>
+      None
     | _ if mayCount && nextFresh < end => Some({position: nextFresh, isPreload: false})
     | _ => None
     }->Option.orElse({
@@ -63,16 +63,16 @@ let nextAfterPreloads = (loop: t) => {
   }
 }
 
-// Those run early may have to run again, so only so many do. None starts on rows that a run of an
-// event before others had put back, or it would have to run again, and put back rows as well:
-// Rust first names those others.
+// The next fresh event, if it may run now. Only a limited number run early, because each may have
+// to run again. None does after a run has replaced a row by an older version, until Rust named the
+// events that have to run on the new ones first.
 let nextInOrder = (loop: t) => {
   let {nextFresh} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
   if (
     nextFresh < end &&
       (loop.stretch !== Null.null ||
-        (loop.heardOf > loop.rowsPutBackIn &&
+        (loop.handOversRustHadTaken > loop.lastHandOverThatPutRowsBack &&
         nextFresh <= loop.mayStartUntil &&
         !(loop->waitsForRollback(nextFresh))))
   ) {

@@ -1,5 +1,5 @@
-// What Rust hears of the runs: one log per turn of the event loop, and the rows they left. It
-// plays the log back.
+// What Rust hears of the runs: a log of what they did, and the rows they left. It is handed over
+// when the event loop turns, and Rust plays it back (`cli/src/engine/run_planner/hand_over.rs`).
 
 open HandlerRun
 open RunState
@@ -20,7 +20,7 @@ type logEntry =
   | @as(10) IsAborted
   | @as(11) Fails
   | @as(12) ReadsTooMuch
-  | @as(13) GoesOnByItself
+  | @as(13) AwaitsOwnWork
   | @as(14) ForgetsRows
   | @as(15) LetsGoOf
   | @as(16) RanInOrderFrom
@@ -32,7 +32,7 @@ type logEntry =
   | @as(22) LooksUpFor
   | @as(23) LooksUpAtItsTurn
 
-// Numbers of rows from here on are places among those the hand-over names.
+// From here on a number in the log is a place in the list of names the hand-over brings.
 let firstNamed = 2147483648.
 
 @set_index external setAt: (Uint32Array.t, int, float) => unit = ""
@@ -54,13 +54,13 @@ let tellOf = (loop: t, entry, position) => {
   loop->push(entry, position -. loop.logFrom)
 }
 
-// Another run may have told something since.
+// Has the log be about the run, after it may have been about another one.
 let goOnTellingOf = (loop: t, {event: {position}}: run) =>
   if loop.logOf !== position {
     loop->tellOf(GoesOnWith, position)
   }
 
-// The cell by its number, or by its place among those this hand-over names.
+// Names the cell by its number, or by its place in the list of names if it has none yet.
 let pushCell = (loop: t, entry, cell: cell) =>
   switch cell.number {
   | Some(number) => loop->push(entry, number->Int.toFloat)
@@ -75,7 +75,7 @@ let pushCell = (loop: t, entry, cell: cell) =>
 
 let pushCall = (loop: t, entry, {callNumber}: call) => loop->push(entry, callNumber->Int.toFloat)
 
-// The run read the row, or the rows the filter matches.
+// The run read the row, or read by the filter and got the rows it matches.
 let pushRead = (loop: t, cell: cell, ~matching: option<array<cell>>=?) =>
   switch cell.filter->Null.toOption {
   | None => loop->pushCell(Reads, cell)
@@ -102,13 +102,13 @@ let writtenOf = (loop: t, entityConfig: Internal.entityConfig) =>
 
 let pushWritten = (loop: t, cell: cell, row) => {
   loop->pushCell(Writes, cell)
-  loop->noteLeft(cell)
+  loop->noteRowPutAtHand(cell)
   let {writtenCells, left} = loop->writtenOf(cell.table.entityConfig)
   writtenCells->Array.push(cell)->ignore
   left->Array.push(row)->ignore
 }
 
-// No store takes a value the handlers set.
+// Handlers set a value that no store takes.
 exception RefusedRows(exn)
 
 let stageWritten = (
@@ -166,9 +166,9 @@ let stageAll = (loop: t) => {
   }
 }
 
-let isIrregular = (loop: t) => loop.irregularIn = loop.handOvers
+let noteNotInOrder = (loop: t) => loop.lastHandOverNotInOrder = loop.handOvers
 
-// Tells of the events of the stretch before the one at `end`, and has it go on from there.
+// Tells of the events of the stretch before the one at `end`. The stretch goes on from there.
 let tellOfStretch = (loop: t, ~end) =>
   switch loop.stretch->Null.toOption {
   | Some({from, changed, used} as stretch) if end > from =>
@@ -198,10 +198,10 @@ let tellOfStretch = (loop: t, ~end) =>
 let endStretch = (loop: t, ~end) => {
   loop->tellOfStretch(~end)
   loop.stretch = Null.null
-  loop->isIrregular
+  loop->noteNotInOrder
 }
 
-// The run doesn't count, or not for sure.
+// The run ends the stretch, because it won't count, or because Rust has to tell whether it does.
 let leaveOrder = (loop: t, run: run) =>
   if run->isInOrder {
     // One that awaited what it asked for found it as the events before left it.
@@ -218,7 +218,8 @@ let leaveOrder = (loop: t, run: run) =>
     }
   }
 
-// Of a run nothing aborts, once every event before its own is over.
+// Tells that the run that counts of a handler that reads `context.isPreload` failed, once every
+// event before its own is over.
 let tellOfFailure = (loop: t) =>
   switch loop->eventAt(loop->ranUntil)->Option.flatMap(({run}) => run->Null.toOption) {
   | Some({status: Failed(_), kind: OnceInOrder} as run) =>
@@ -228,14 +229,14 @@ let tellOfFailure = (loop: t) =>
   | _ => ()
   }
 
-// Before an entry that tells what the run asks for.
+// Has the log be about what the run asks for, before an entry that names it.
 let tellWhoAsks = (loop: t, {event: {position}} as run: run) =>
   if run.kind === Preload || run.kind === OnceInOrder {
     if run.kind === OnceInOrder {
       // The answer is to be as those before left it.
       loop->tellOfStretch(~end=loop->ranUntil)
     }
-    run.lookedUpIn = loop.handOvers
+    run.lastHandOverThatLooksUp = loop.handOvers
     loop->tellOf(run.kind === Preload ? LooksUpFor : LooksUpAtItsTurn, position)
     loop.logOf = -1.
   } else {
@@ -243,12 +244,12 @@ let tellWhoAsks = (loop: t, {event: {position}} as run: run) =>
     loop->goOnTellingOf(run)
   }
 
-// Lets go of every run and row. All events run anew.
+// Forgets all runs and rows, so that every event runs again.
 let forgetRuns = (loop: t) => {
   loop.events->Array.forEach(({run} as event) => {
     event.hadPreload = false
     switch run->Null.toOption {
-    // It may count: Rust tells later than it stores.
+    // Rust may have stored the event already, and tell so later.
     | Some({status: Over}) | None => ()
     | Some(run) => run->drop
     }
@@ -263,18 +264,19 @@ let forgetRuns = (loop: t) => {
   loop.leftSince = []
   loop.current = Null.null
   loop.stretch = Null.null
-  loop->isIrregular
+  loop->noteNotInOrder
   loop.nextFresh = loop.front
   loop.nextPreload = loop.front
-  loop.forgottenIn = -1
-  loop.rowsPutBackIn = -1
-  loop.forgottenUntil = 0.
+  loop.lastHandOverThatForgotRows = -1
+  loop.lastHandOverThatPutRowsBack = -1
+  loop.frontFromWhichMemoryIsRight = 0.
   loop.mayStartUntil = loop.front -. 1.
   loop->forgetRows
 }
 
-// After a rollback other blocks may have other outputs, so every call is made anew. Those go on
-// that events stored went on without, with the calls they await, as they do in Rust.
+// Forgets the calls of effects after a rollback, because other blocks may have other outputs. Calls
+// that stored events made and didn't wait for go on, and so do the calls those await. Rust does
+// the same.
 let forgetCalls = (loop: t) => {
   let kept = Map.make()
   let rec keep = ({callNumber, hasOutput, attempt} as call: call) =>
@@ -296,7 +298,7 @@ let forgetCalls = (loop: t) => {
   loop.callsOf->Map.forEach(calls => calls.byKey = Map.make())
 }
 
-// Of those that are filters, their places and kinds, and the values of their conditions.
+// The place and the kind of each filter among the names, and the values of its conditions.
 let filtersNamed = (cells: array<cell>) => {
   let filters = []
   let values = []

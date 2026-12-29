@@ -46,7 +46,7 @@ let effectLogger = (run: effectRun) =>
 // a function made once instead of one per run.
 let enter = (scope, f: ('a, 'b) => 'r, a: 'a, b: 'b) => storage->runInStorage2(scope, f, a, b)
 
-// Runs what is of no user code, though that may have led to it.
+// Runs code of Envio itself outside any scope, though user code may have led to it.
 let outside: (unit => unit) => unit = f => storage->runInStorage(%raw(`undefined`), f)
 
 let resolvedError = (~prop, ~runName) =>
@@ -76,7 +76,7 @@ let currentHandlerRunOrThrow = (~prop) =>
     switch run.status {
     | Running => run
     | Stored => throwResolved(~prop, ~runName="handler", ~logger=run->HandlerRun.logger)
-    // Only the run that counts says so.
+    // The message is only printed if the run counts.
     | Over =>
       let error = resolvedError(~prop, ~runName="handler")
       run->HandlerRun.print(() =>
@@ -100,16 +100,16 @@ let currentContractRegisterRunOrThrow = (~prop) =>
   | Some(Handler(_) | Effect(_) | Delivery(_)) | None => throwOutside(~prop)
   }
 
-// For a rejection nobody handled. Returns whether it is of a handler run that isn't
-// stored. Of one that is, it ends the indexer: what the handler printed may tell why.
+// Handles a rejection that nobody handled. Returns whether to ignore it, because it is of a run of
+// a handler that isn't stored. Otherwise it ends the indexer, and the lines the handler logged so
+// far may tell why.
 let absorbRejection = exn =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler(run)) => run->HandlerRun.absorbRejection(exn)
   | _ => false
   }
 
-// The logger a `console` line goes through: the scope's, or `root` outside any. Work
-// left behind by a run another one took the place of prints like any other code.
+// The logger for a `console` call: that of the scope it is made in, or `root` outside of any.
 let loggerFor = (root: Logger.t) =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler({status: Dropped})) => root
@@ -120,9 +120,9 @@ let loggerFor = (root: Logger.t) =>
   | None => root
   }
 
-// Prints a line, or makes a `console` call that moves a counter, a timer or the
-// indentation: in a handler once its run is stored. An effect runs once for every run
-// that calls it, so its lines print as they come.
+// Prints a line, or makes a `console` call that changes a counter, a timer or the indentation. For
+// a handler that happens once its run is stored. An effect runs once for all runs that call it, so
+// its lines are printed as they come.
 let print = line =>
   switch storage->getStore->Nullable.toOption {
   | Some(Handler(run)) => run->HandlerRun.print(line)

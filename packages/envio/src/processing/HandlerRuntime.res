@@ -1,12 +1,11 @@
-// What user code of one indexer runs against, but for the context of its handlers. Created when the
-// indexer starts and handed to the code that runs handlers and contract
-// registers.
+// What the handlers and contract registers of one indexer run with, except for the `context` of
+// handlers, which `HandlerContext` makes.
 
 type t = {
   hostState: HostState.t,
   contractRegisterContext: Internal.contractRegisterContext,
-  // Some handler reads context.isPreload, as far as its source or a run of it told. Or its runs are
-  // to be made as if it did, for none that is aborted.
+  // Some handler reads `context.isPreload`, by its source or because a run did. The test indexer
+  // runs all handlers as if they did, because then no run that counts is aborted.
   mutable readsIsPreload: bool,
   mutable isRealtime: bool,
   // Made anew when a batch flips `isRealtime`.

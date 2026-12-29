@@ -1,12 +1,17 @@
-//! The calls of effects that runs of handlers wait for: which of them JavaScript makes next,
-//! which it makes again, and which of their outputs are stored and let go of.
+//! Decides which calls of effects JavaScript makes next, which it makes again after a failure, and
+//! which outputs are stored or let go of.
 //!
-//! A run that calls an effect whose output isn't there is over, like one that asks for a row
-//! that isn't at hand. Its event runs again once the output came. An output never changes, so
-//! it is there or it isn't: no run is wrong because of one. JavaScript keeps the outputs, and
-//! names a call by a number no other has.
+//! A call stands for all calls of an effect with the same input, and JavaScript keeps its output. A
+//! run that needs an output that isn't there is aborted, like one that lacks a row, and its
+//! event runs again once the output came. An output never changes, so no run is wrong because of
+//! one.
 //!
-//! Alone an effect that calls another one awaits it, for the time its attempt may take.
+//! The function of an effect may call other effects. It really awaits those, because Envio can't
+//! run it again at will, and the time that takes counts towards its timeout.
+//!
+//! Before the turn of its event a run may call an effect with an input made of rows that are about
+//! to change. So a failure only counts, for the backoff and for the handler, if the event is at its
+//! turn and an attempt had failed before.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,11 +42,12 @@ pub(crate) enum AttemptEnd {
         is_to_be_stored: bool,
     },
     Failed,
-    /// An effect it called failed before the event's turn, whatever the attempt made of it.
+    /// An effect it called had failed before the event's turn. Nothing the attempt did after that
+    /// counts.
     Aborted,
 }
 
-/// An attempt at the event's turn whose failure counts, after which there is another.
+/// An attempt whose failure counts and that is made again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RetriedCall {
     pub(crate) call: CallId,
@@ -50,16 +56,16 @@ pub(crate) struct RetriedCall {
     pub(crate) wait_ms: u64,
 }
 
-/// A call an effect made, which failed for good.
+/// A failed call that another effect made and awaits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FailedForCaller {
     pub(crate) call: CallId,
     pub(crate) caller: CallId,
-    /// The caller's attempt is over with it: another follows.
+    /// The attempt of the caller is over because of it, and another one follows.
     pub(crate) is_abort: bool,
 }
 
-/// How many calls wait for the rate limit of an effect, and for how long any did so far.
+/// How many calls wait for the rate limit of an effect, and for how long there were any in total.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct WaitingForLimit {
     pub(crate) effect: u32,
@@ -67,44 +73,39 @@ pub(crate) struct WaitingForLimit {
     pub(crate) waited_ms: u64,
 }
 
-/// What JavaScript is to do.
+/// What JavaScript is to do. See `host::EffectsToDo`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct EffectsToDo {
-    /// To look for in storage before anything calls them.
+    /// The calls whose outputs may be in storage.
     pub(crate) reads: Vec<CallId>,
-    /// Each with the number of its attempt.
+    /// The calls to make, each with the number of the attempt.
     pub(crate) calls: Vec<(CallId, u32)>,
     pub(crate) timed_out: Vec<(CallId, u32)>,
     pub(crate) retried: Vec<RetriedCall>,
     pub(crate) failed_for_callers: Vec<FailedForCaller>,
-    /// The handler at its turn gets the error of the last attempt.
     pub(crate) failed_for_front: Vec<CallId>,
-    /// Events stored before went on without the output, which won't come.
     pub(crate) failed_for_stored: Vec<CallId>,
-    /// An event that used these outputs is stored.
     pub(crate) to_store: Vec<CallId>,
-    /// To let go of, unless a run used them since.
     pub(crate) to_let_go_of: Vec<CallId>,
     pub(crate) waiting_for_limits: Vec<WaitingForLimit>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CallState {
-    /// Nobody who may wants it.
+    /// No event or effect that may call it waits for it.
     Unwanted,
     ReadingStored,
-    /// For the rate limit, or for others to be over.
+    /// It waits for the rate limit, or for one of the calls that run to end.
     WaitingForSlot,
     Running {
-        /// Its failure counts.
+        /// An event at its turn waited for it when the attempt started.
         is_at_turn: bool,
         until_ms: Option<u64>,
     },
     WaitingToRetry {
         at_ms: u64,
     },
-    /// It failed before the turn of any event that wants it. Its input may have come of rows an
-    /// earlier event is about to change, and never work.
+    /// It failed, and rests until an event at its turn waits for it.
     FailedEarly,
     HasOutput,
 }
@@ -113,35 +114,35 @@ enum CallState {
 struct Call {
     effect: usize,
     state: CallState,
-    /// The events that want it and may call it.
+    /// The events that wait for it and may call it.
     wanted_by: BTreeSet<u64>,
-    /// The nearest of them, or of those the calls that await it are for.
+    /// The nearest event that waits for it, or for an effect that awaits it.
     position: u64,
     last_asked_by: u64,
-    /// How many started to wait for a slot before it did.
+    /// Its place among all calls that ever waited for a slot, by when they started to.
     waits_since: u64,
     awaited_by: Vec<CallId>,
-    /// Some attempt awaited it. The next one of that call will as well, so it is made even where
-    /// that one timed out.
+    /// Some effect called it. The next attempt of that effect is likely to do so again, so the call
+    /// is made even if the attempt that awaited it timed out.
     is_nested: bool,
-    /// What its attempt awaits.
+    /// The calls its attempt awaits.
     awaits: Vec<CallId>,
     was_read: bool,
     attempts: u32,
-    /// Some attempt failed since anyone was told. The first one is forgiven, and there is another
-    /// at the turn of an event: the next failure at one counts.
+    /// Some attempt failed since anyone was told of a failure. The first failure doesn't count, and
+    /// the next one does if it is at the turn of an event.
     has_failed: bool,
-    /// The next attempt is not to be forgiven.
+    /// Even the first failure counts.
     is_called_to_count: bool,
-    /// Of the attempts at the turn of an event, since the first.
+    /// How many failures counted in a row, and when the first of them was.
     failures: u32,
     failing_since_ms: u64,
-    /// An event that used it is stored, maybe before the output came.
+    /// An event that used it is stored, maybe even before the output came.
     is_used: bool,
     is_to_be_stored: bool,
     is_from_storage: bool,
     is_stored: bool,
-    /// What the attempt that returned called, to be stored along with it.
+    /// The calls made by the attempt that returned. Their outputs are stored along with this one.
     uses: Vec<CallId>,
 }
 
@@ -151,8 +152,8 @@ impl Call {
     }
 }
 
-/// In which order calls are made: by the nearest event, then what another call needs first, and
-/// then those that have waited for longer.
+/// The order in which calls are made: for the nearest event first, then those another effect
+/// awaits, then those that waited longest.
 type Turn = (u64, bool, u64, CallId);
 
 #[derive(Debug)]
@@ -186,11 +187,11 @@ impl Effect {
     }
 }
 
-/// What the last run of an event called without finding the output.
+/// The calls of the last run of an event whose outputs weren't there.
 #[derive(Debug, Default)]
 struct Wants {
     calls: Vec<CallId>,
-    /// Those of them it goes on without.
+    /// Calls that the run made and didn't wait for.
     unawaited: Vec<CallId>,
 }
 
@@ -199,23 +200,24 @@ pub(crate) struct RunEffects {
     effects: Vec<Effect>,
     calls: HashMap<CallId, Call>,
     by_event: BTreeMap<u64, Wants>,
-    /// Those `by_event` that may not call yet.
+    /// The events of `by_event` whose calls may not be made yet.
     held_back: BTreeSet<u64>,
-    /// When attempts time out, and when others start.
+    /// When each attempt times out, and when each call that failed is made again.
     timers: BTreeSet<(u64, CallId)>,
-    /// The attempts that go on, and how many of them only await others.
+    /// How many attempts are under way, and how many of those await another call.
     running: usize,
     awaiting: usize,
     /// How many calls ever started to wait for a slot.
     waited: u64,
     most_at_once: usize,
-    /// So many outputs are too much for JavaScript to keep.
+    /// Above this number of calls, JavaScript lets go of outputs that nothing uses.
     most_outputs: usize,
     /// The first event that isn't stored.
     front: u64,
-    /// The same, once its run that counts may come.
+    /// The event at the front, if its run that counts may come. Then failures count for it.
     turn: Option<u64>,
-    /// Whose errors its handler is told, which may ask again before it hears.
+    /// The calls whose errors the handler at its turn is being told. It may ask for them once more
+    /// before it hears.
     failed_at_turn: Vec<CallId>,
     to_do: EffectsToDo,
 }
@@ -290,13 +292,14 @@ impl RunEffects {
             .is_some_and(|call| call.state == CallState::HasOutput)
     }
 
-    /// Whose failures the handler at its turn is told since the last plan.
+    /// The calls whose errors the next plan tells the handler of the event at its turn.
     pub(crate) fn failed_for_front(&self) -> &[CallId] {
         &self.to_do.failed_for_front
     }
 
-    /// No run counts any more. Calls may go on, but after a rollback alone those that events stored
-    /// went on without: other blocks may have other outputs.
+    /// No run done so far counts any more, but the outputs stay. After a rollback they don't,
+    /// because other blocks may have other outputs. Then only calls go on that stored events made
+    /// and didn't wait for.
     pub(crate) fn start_over(&mut self, front: u64, is_rolled_back: bool) {
         self.front = front;
         self.held_back.clear();
@@ -314,7 +317,7 @@ impl RunEffects {
             for id in kept {
                 if let Some(call) = self.calls.get_mut(&id) {
                     call.wanted_by = call.wanted_by.range(..front).copied().collect();
-                    // Its output is of before the rollback, and not to be stored.
+                    // Its output is from before the rollback, so it isn't stored.
                     call.is_used = false;
                 }
             }
@@ -327,7 +330,7 @@ impl RunEffects {
         }
     }
 
-    /// The calls that events stored went on without, and those they await.
+    /// The calls that stored events made and didn't wait for, and those that these await.
     fn calls_of_stored_events(&self) -> BTreeSet<CallId> {
         let is_stored = |position: &u64| *position < self.front;
         let calls = self.calls.iter();
@@ -348,9 +351,9 @@ impl RunEffects {
 
     // --- What runs called. ---
 
-    /// All that the last run of the event called without finding the output, and that it goes on
-    /// without.
-    pub(crate) fn wants(
+    /// The last run of the event ended. It awaited `calls` and made `unawaited` without waiting,
+    /// and the output of none of them is there. These replace the calls of the run before.
+    pub(crate) fn run_called(
         &mut self,
         position: u64,
         calls: Vec<CallId>,
@@ -379,8 +382,8 @@ impl RunEffects {
         }
     }
 
-    /// The run of the event that goes on called this as well.
-    pub(crate) fn wants_too(&mut self, position: u64, id: CallId, may_call: bool) {
+    /// The run of the event that goes on made another call and waits for it.
+    pub(crate) fn run_calls(&mut self, position: u64, id: CallId, may_call: bool) {
         let mut wants = self.by_event.remove(&position).unwrap_or_default();
         if !wants.calls.contains(&id) {
             wants.calls.push(id);
@@ -395,16 +398,15 @@ impl RunEffects {
         self.want(id, position, may_call);
     }
 
-    /// The run of the event at its turn called this, which counts whatever comes of it. It may go
-    /// on without the output.
-    pub(crate) fn wants_at_its_turn(&mut self, position: u64, id: CallId) {
+    /// The run of the event that counts made a call, and may not wait for the output.
+    pub(crate) fn run_calls_at_its_turn(&mut self, position: u64, id: CallId) {
         let wants = self.by_event.get(&position);
         let was_called_ahead = wants.is_some_and(|wants| wants.calls.contains(&id));
-        // One the event called ahead of its turn has an attempt that is forgiven.
+        // If the event had called it ahead of its turn, the first failure doesn't count.
         if !was_called_ahead && let Some(call) = self.calls.get_mut(&id) {
             call.is_called_to_count = true;
         }
-        self.wants_too(position, id, true);
+        self.run_calls(position, id, true);
         if let Some(wants) = self.by_event.get_mut(&position) {
             wants.calls.retain(|&other| other != id);
             if !wants.unawaited.contains(&id) {
@@ -419,7 +421,7 @@ impl RunEffects {
         wants.is_some_and(|wants| wants.calls.iter().any(|&id| !self.has_output(id)))
     }
 
-    /// Lets those events call that may now.
+    /// Has the calls made of the events in `held_back` that `may_call` now.
     pub(crate) fn let_call(&mut self, may_call: impl Fn(u64) -> bool) {
         let allowed: Vec<u64> = self
             .held_back
@@ -464,15 +466,15 @@ impl RunEffects {
         }
     }
 
-    /// The run of the event found the output.
+    /// A run of the event used the output.
     pub(crate) fn asked(&mut self, id: CallId, position: u64) {
         if let Some(call) = self.calls.get_mut(&id) {
             call.last_asked_by = call.last_asked_by.max(position);
         }
     }
 
-    /// The attempt of `caller` that goes on awaits the output.
-    pub(crate) fn is_awaited_by(&mut self, id: CallId, caller: CallId) {
+    /// The attempt of `caller` that is under way awaits the output.
+    pub(crate) fn add_awaiter(&mut self, id: CallId, caller: CallId) {
         let Some(&mut Call {
             state: CallState::Running { .. },
             ref mut awaits,
@@ -501,7 +503,8 @@ impl RunEffects {
         }
         self.moved(id);
         self.starts_again_at_turn(id);
-        // It failed before, so it would keep the caller waiting past its own turn.
+        // It rests after a failure, and the caller would wait for it until it is at its turn
+        // itself.
         if self
             .calls
             .get(&id)
@@ -533,7 +536,8 @@ impl RunEffects {
 
     // --- Who comes first. ---
 
-    /// Who wants the call changed.
+    /// Updates the place of the call, and whether it is made at all, after a change of what waits
+    /// for it.
     fn moved(&mut self, id: CallId) {
         let Some(call) = self.calls.get(&id) else {
             return;
@@ -548,7 +552,8 @@ impl RunEffects {
         let (before, state, was_read, effect) =
             (call.position, call.state, call.was_read, call.effect);
         let position = match nearest {
-            // What awaited it comes again as soon, and would take its slot for ever.
+            // The effect that awaited it is made again for the same event. If this one had moved
+            // back until then, that effect would take its slot each time.
             Some(nearest) if call.is_nested => nearest.min(before),
             nearest => nearest.unwrap_or(before),
         };
@@ -585,7 +590,8 @@ impl RunEffects {
         }
     }
 
-    /// Leaves the state the call is in for this one.
+    /// Changes the state of the call, along with all that is kept about calls in the old and the
+    /// new state.
     fn enter(&mut self, id: CallId, state: CallState) {
         let Some(call) = self.calls.get_mut(&id) else {
             return;
@@ -642,11 +648,11 @@ impl RunEffects {
         }
     }
 
-    /// Whether an event at its turn waits for the call, or one that is stored and went on without
-    /// it: another attempt has the input it is to have.
+    /// Whether an event at its turn needs the call, or a stored one that didn't wait for it. Then
+    /// the input comes of right rows, and another attempt is worth making.
     fn is_at_turn(&self, call: &Call) -> bool {
         let is_reached = |&position: &u64| position < self.front || self.turn == Some(position);
-        // What awaited it may have timed out, and comes again.
+        // The effect that awaited it may have timed out, and will be called again.
         call.is_nested && is_reached(&call.position)
             || call.wanted_by.first().is_some_and(is_reached)
             || call
@@ -679,7 +685,7 @@ impl RunEffects {
 
     // --- What came of the calls. ---
 
-    /// Storage has the output, which JavaScript took, or it has none. Returns whether it is there.
+    /// JavaScript looked for the output in storage. Returns whether it is there now.
     pub(crate) fn was_read(&mut self, id: CallId, is_there: bool) -> bool {
         let Some(call) = self.calls.get_mut(&id) else {
             return false;
@@ -698,7 +704,8 @@ impl RunEffects {
         false
     }
 
-    /// The attempt ended, and called `uses`. Returns whether the output is there.
+    /// The attempt ended, and had made the calls in `uses`. Returns whether the output is there
+    /// now.
     pub(crate) fn attempt_ended(
         &mut self,
         id: CallId,
@@ -712,7 +719,7 @@ impl RunEffects {
         };
         let is_known = matches!(call.state, CallState::Running { .. }) && call.attempts == attempt;
         match end {
-            // One that timed out may return before JavaScript hears of it.
+            // An attempt that timed out may return before JavaScript hears that it did.
             AttemptEnd::Returned { is_to_be_stored } if call.state != CallState::HasOutput => {
                 call.is_to_be_stored = is_to_be_stored;
                 call.uses = uses;
@@ -781,7 +788,7 @@ impl RunEffects {
             .map(|call| call.awaited_by.clone())
             .unwrap_or_default();
         for caller in callers {
-            // Another attempt is to tell a caller at its turn, whose own failure counts.
+            // A caller at its turn only hears of a failure that counts. Another attempt follows.
             let is_caller_at_turn = self.is_running_at_turn(caller);
             if is_caller_at_turn && (!is_at_turn || backoff.is_some()) {
                 continue;
@@ -795,7 +802,8 @@ impl RunEffects {
         self.starts_again_at_turn(id);
     }
 
-    /// Those at their turn are told. Others get attempts of their own.
+    /// The call failed for good for the event at its turn, whose handler gets the error, and for
+    /// stored events. The other events that wait for it get another attempt at their turn.
     fn fails_for_events(&mut self, id: CallId) {
         let Some(call) = self.calls.get_mut(&id) else {
             return;
@@ -824,7 +832,7 @@ impl RunEffects {
 
     // --- What becomes of the outputs. ---
 
-    /// The event is stored. What its run called and went on without is still to be made.
+    /// The event is stored. The calls it made and didn't wait for are still made.
     pub(crate) fn event_stored(&mut self, position: u64) {
         self.held_back.remove(&position);
         self.front = position + 1;
@@ -837,7 +845,7 @@ impl RunEffects {
         }
     }
 
-    /// An event stored used the output, or called for one that is yet to come.
+    /// A stored event used the output, or made the call without waiting for the output.
     pub(crate) fn used_by_stored(&mut self, id: CallId) {
         let mut used = vec![id];
         while let Some(id) = used.pop() {
@@ -855,8 +863,9 @@ impl RunEffects {
         }
     }
 
-    /// Once there are too many, those no event from the front on asked for go: at first those
-    /// JavaScript computed, of which a cache was asked for less often.
+    /// Has JavaScript let go of outputs that no event from the front on asked for, once there are
+    /// too many. Those that were read from storage go last, because a later event is more likely to
+    /// ask for them again.
     pub(crate) fn let_go_of_unused(&mut self, front: u64) {
         let mut left = self.calls.len();
         for with_read in [false, true] {
@@ -884,7 +893,7 @@ impl RunEffects {
         }
     }
 
-    pub(crate) fn is_let_go_of(&mut self, id: CallId) {
+    pub(crate) fn let_go_of(&mut self, id: CallId) {
         self.enter(id, CallState::Unwanted);
         if let Some(call) = self.calls.remove(&id)
             && call.is_stored
@@ -895,7 +904,7 @@ impl RunEffects {
 
     // --- Time. ---
 
-    /// Attempts time out, and others are due.
+    /// Ends the attempts whose timeout passed, and queues the calls that are due to be made again.
     pub(crate) fn time_passed(&mut self, now_ms: u64) {
         while let Some(&(at_ms, id)) = self.timers.first()
             && at_ms <= now_ms
@@ -914,8 +923,8 @@ impl RunEffects {
         }
     }
 
-    /// What is to be done, where the event at `front` is the first not stored, and the run of it
-    /// that counts may come or not. With the next time there may be more.
+    /// What JavaScript is to do now, and when there may be more to do. `is_at_turn` tells whether
+    /// the run that counts may come for the event at `front`.
     pub(crate) fn plan(
         &mut self,
         now_ms: u64,
@@ -959,13 +968,14 @@ impl RunEffects {
         (std::mem::take(&mut self.to_do), next)
     }
 
-    /// The nearest first, whichever effect they are of.
+    /// Starts as many calls as may run at once, for the nearest events first, whatever their
+    /// effect.
     fn start_calls(&mut self, now_ms: u64) {
         let mut nearest: BTreeSet<(Turn, usize)> = BTreeSet::new();
         for (number, effect) in self.effects.iter().enumerate() {
             nearest.extend(effect.waiting.first().map(|&turn| (turn, number)));
         }
-        // One that awaits another leaves its place to it.
+        // A call that awaits another doesn't count, or the other might never get its place.
         while self.running - self.awaiting < self.most_at_once
             && let Some(((.., id), number)) = nearest.pop_first()
         {
@@ -1168,7 +1178,8 @@ mod tests {
             } else {
                 (Vec::new(), calls)
             };
-            self.effects.wants(event as u64, waited, unawaited, true);
+            self.effects
+                .run_called(event as u64, waited, unawaited, true);
         }
 
         fn store_events(&mut self) {
@@ -1335,7 +1346,7 @@ mod tests {
                 if doing == Doing::AwaitsChild
                     && let Some(child) = child
                 {
-                    self.effects.is_awaited_by(id_of(child), id);
+                    self.effects.add_awaiter(id_of(child), id);
                     let awaited = self.model.awaited.entry(child).or_insert(position);
                     *awaited = position.min(*awaited);
                 }
@@ -1476,11 +1487,11 @@ mod tests {
             0,
         );
         effects.add_call(CallId(0), 0);
-        effects.wants(1, vec![CallId(0)], Vec::new(), true);
+        effects.run_called(1, vec![CallId(0)], Vec::new(), true);
         let (before, _) = effects.plan(0, 1, true);
         effects.start_over(1, true);
         effects.add_call(CallId(1), 0);
-        effects.wants(1, vec![CallId(1)], Vec::new(), true);
+        effects.run_called(1, vec![CallId(1)], Vec::new(), true);
         let (within, opens_at) = effects.plan(10, 1, true);
         let (after, _) = effects.plan(500, 1, true);
         assert_eq!(

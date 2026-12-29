@@ -1,7 +1,8 @@
 // What a run asks for, and how it is answered.
 //
-// Branches of a run that awaits answers go on in the order they would with everything at hand:
-// in rounds, each once all of it is there.
+// The branches of a run that awaits answers, as in `Promise.all`, are to go on in the order they
+// would if everything were at hand. So what they ask for is answered in rounds. All that is asked
+// for before the first answer is one round, and it is answered at once when all of it is there.
 
 open HandlerRun
 open RunState
@@ -17,7 +18,7 @@ let abortNow = (loop: t) =>
 
 let makeAbort = (loop: t, run: run) =>
   switch loop.abort->Null.toOption {
-  // One that tries until it works would never end.
+  // A handler that tries until it works would never end.
   | _ if run.refusals > maxRefusals => Promise.make((_, _) => ())
   | Some({promise}) => promise
   | None =>
@@ -25,7 +26,7 @@ let makeAbort = (loop: t, run: run) =>
     promise->Microtasks.ignoreRejection
     let abort = {promise, reject}->Null.make
     loop.abort = abort
-    // All its branches asked for what they need before the event loop turns.
+    // By then all branches of the run asked for what they need.
     NodeJs.setImmediate(() =>
       if loop.abort === abort {
         loop->abortNow
@@ -59,8 +60,8 @@ let read = (loop: t, run: run, cell, ~matching: option<array<cell>>=?) => {
   }
 }
 
-// A run of the event at that position asked for the output. Those it is made of are stored
-// along with it, so they are of use for as long.
+// A run of the event at that position asked for the output. The outputs of the calls its attempt
+// made are stored along with it, so they are of use for as long.
 let rec noteUse = (call: call, position) =>
   if call.usedAt < position {
     call.usedAt = position
@@ -94,19 +95,21 @@ let isOutput = found =>
   | Outcome(Error(_)) | Row(_) | Matching(_) => false
   }
 
-// Answers what the run asked for first, once all it waits for is there. What its branches ask
-// for then belongs to the next round.
+// Answers the lowest round of what the run waits for, if all of it is there. What its branches ask
+// for after that belongs to the next round.
 let rec answerRound = (loop: t, run: run) => {
   let lacks = isOf =>
-    run.asked->Array.some(({askedFor, answered, isAlone}) =>
-      answered === None && !isAlone && askedFor->isOf
+    run.asked->Array.some(({askedFor, answered, goesOnWithoutTheOthers}) =>
+      answered === None && !goesOnWithoutTheOthers && askedFor->isOf
     )
   let lacksRow = lacks(askedFor => !(askedFor->isForOutput))
   let lacksOutput = lacks(isForOutput)
-  // Rows wait for no effect: it may take long, or never end.
-  let mayGo = ({askedFor, answered, isAlone}: asked) =>
+  // Unless the run still holds rows back for outputs, they don't wait for those: an effect may take
+  // long, or never end.
+  let mayGo = ({askedFor, answered, goesOnWithoutTheOthers}: asked) =>
     answered !== None &&
-      (isAlone || (!lacksRow && !(lacksOutput && (run.holdsForOutputs || askedFor->isForOutput))))
+      (goesOnWithoutTheOthers ||
+      (!lacksRow && !(lacksOutput && (run.holdsForOutputs || askedFor->isForOutput))))
   switch run.asked->Array.find(mayGo) {
   | Some({inRound}) =>
     let isNext = (asked: asked) => asked.inRound === inRound && asked->mayGo
@@ -135,11 +138,11 @@ let rec answerRound = (loop: t, run: run) => {
 }
 
 and answerNextRound = (loop: t, run: run) =>
-  if !run.isBurstWatched {
-    run.isBurstWatched = true
+  if !run.isEndOfBurstWatched {
+    run.isEndOfBurstWatched = true
     Microtasks.onceOver(() =>
       RunScope.outside(() => {
-        run.isBurstWatched = false
+        run.isEndOfBurstWatched = false
         loop->answerRound(run)
       })
     )
@@ -171,19 +174,19 @@ let waitFor = (
   ~answered,
   ~answer,
 ) => {
-  if !run.isBurstWatched && loop.current->Null.toOption !== Some(run) {
+  if !run.isEndOfBurstWatched && loop.current->Null.toOption !== Some(run) {
     run.holdsForOutputs = false
   }
-  let isAlone = run.event.isStuck && askedFor->isForOutput
+  let goesOnWithoutTheOthers = run.event.isStuck && askedFor->isForOutput
   let asked: asked = {
     askedFor,
     inRound,
     asksBefore,
     isOwnWrite,
-    askedIn: loop.handOvers,
+    toldInHandOver: loop.handOvers,
     answered,
     answer,
-    isAlone,
+    goesOnWithoutTheOthers,
   }
   run.asked = switch run.asked->Array.findIndex(other => other.asksBefore > asksBefore) {
   | -1 => run.asked->Array.concat([asked])
@@ -197,10 +200,11 @@ let noteWait = (loop: t, run: run) => {
   loop.eventsSinceMiss = 0
 }
 
-// What other branches of the run wait for comes first.
+// Whether other branches of the run wait for something, which has to come first. With `byOutputs`
+// that includes outputs that aren't there.
 let isHeldUp = ({asked}: run, ~byOutputs) =>
-  asked->Array.some(({isAlone, askedFor, answered}) =>
-    !isAlone && (byOutputs || answered !== None || !(askedFor->isForOutput))
+  asked->Array.some(({goesOnWithoutTheOthers, askedFor, answered}) =>
+    !goesOnWithoutTheOthers && (byOutputs || answered !== None || !(askedFor->isForOutput))
   )
 
 let toPromise = answer =>

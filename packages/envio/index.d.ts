@@ -739,21 +739,20 @@ type EventIdentity<
  */
 type BaseHandlerContext<Config extends IndexerConfigTypes = GlobalConfig, ChainId = unknown> = {
   /**
-   * Access the logger instance. The lines of a handler, those of `console` too, appear once its
-   * event is handled or fails the indexer, and those of a run Envio discards never do. Where the
-   * handler waits for longer than 5 seconds after the events before it are handled, its lines so far
-   * appear then.
+   * Access the logger instance. The lines a handler logs, also with `console`, appear once its event
+   * is handled or stops the indexer. Lines of a run that Envio discards never appear. If the handler
+   * still waits 5 seconds after all earlier events are handled, its lines so far appear then.
    */
   readonly log: Logger;
   /** Call an Effect with the given input. */
   readonly effect: EffectCaller;
-  /** True in a run that only finds out what the event needs, and may start before earlier events are
-   * handled. Envio discards that run and handles the event again. An event may go without such a
-   * run where the handler lately had all it reads in memory. Once a run reads false here it counts,
-   * and what follows happens once per event, in the order of the events.
-   * Advanced: handlers are faster without it. Where any source file of the project names it, no
-   * handler's early run is kept, for variables outside handlers to be as the events before left
-   * them (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
+  /** True in a run that only finds out what the event needs. It may start before earlier events are
+   * handled, and Envio discards it and runs the handler again. An event has no such run if handlers
+   * lately found all they read in memory. False in the run that counts. What comes after this was
+   * read as false happens once per event, in the order of the events.
+   * Advanced: handlers are faster without it. If any source file of the project names it, Envio
+   * keeps no early run of any handler, so that variables outside handlers are as the earlier
+   * events left them (https://docs.envio.dev/docs/HyperIndex/preload-optimization). */
   readonly isPreload: boolean;
   /** Chain state for the current event's chain. */
   readonly chain: {
@@ -787,7 +786,7 @@ type EntityId<Entity> = Entity extends { readonly id: infer Id } ? Id : string;
 type EntityOperations<Entity> = {
   readonly get: (id: EntityId<Entity>) => Promise<Entity | undefined>;
   readonly getOrThrow: (id: EntityId<Entity>, message?: string) => Promise<Entity>;
-  /** Every entity the filter matches, in no order to rely on: sort them where it matters. */
+  /** Every entity that matches the filter. The order isn't defined, so sort them if it matters. */
   readonly getWhere: (filter: GetWhereFilter<Entity>) => Promise<Entity[]>;
   readonly getOrCreate: (entity: Entity) => Promise<Entity>;
   readonly set: (entity: Entity) => void;
@@ -808,8 +807,8 @@ export type RollbackProgressBlockAfter = {
 export type OnRollbackContext<Config extends IndexerConfigTypes = GlobalConfig> = Prettify<
   {
     /**
-     * Access the logger instance. The lines of a handler appear once it is over, and those of a run
-     * Envio discards never do. Where it waits for longer than 5 seconds, its lines so far appear then.
+     * Access the logger instance. The lines a handler logs appear once it ended. Lines of a run that
+     * Envio discards never appear. If it waits for longer than 5 seconds, its lines so far appear then.
      */
     readonly log: Logger;
     /** Call an Effect with the given input. */

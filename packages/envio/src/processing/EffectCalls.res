@@ -1,5 +1,5 @@
-// The effects handlers call. An output that is there is given at once. Otherwise the run is
-// aborted, or waits, and Rust hears of the call. Here are the outputs, by input.
+// The calls of effects that handlers make. If the output is there, the handler gets it at once.
+// Otherwise Rust hears of the call, and the run is aborted or waits.
 
 open HandlerRun
 open RunState
@@ -87,7 +87,8 @@ let giveOutcome = (loop: t, run: run, call, outcome) => {
   toPromise(outcome)
 }
 
-// A preload run waits for no other attempt: that one may have the input of another run.
+// Aborts a preload run once an effect it waits for failed. Another attempt may come of the input of
+// the run that counts, which can be another one.
 let abortPreload = (loop: t, run) => {
   loop->recordSeconds(run)
   run->leaveBehind(Aborted)
@@ -99,8 +100,8 @@ let hasFailedEarly = ({error, attempt}) =>
 
 let whenLate = call =>
   switch call.late->Null.toOption {
-  // Whoever awaits what comes of it does so in a microtask, and then it has to wait for the
-  // outputs called for before.
+  // This gives the handler the microtask it takes to await the result. Then the run waits for the
+  // outputs it asked for before this one, too.
   | _ if call.hasOutput =>
     Promise.make((resolve, _) => Microtasks.onceOver(() => resolve(call.output)))
   | Some({awaitedLate}) => awaitedLate
@@ -110,9 +111,9 @@ let whenLate = call =>
     promise
   }
 
-// What to give for `then` with one callback, which doesn't tell yet that somebody waits: that
-// goes on once the output came. Where what comes of it is awaited before that, the run waits
-// with `awaited` like for any other output.
+// What `then` with one callback returns for an output. The callback runs once the output came, and
+// the run doesn't wait for that. If the handler awaits the result before then, the run waits for
+// the output like for any other, by calling `awaited`.
 let rec goOnLater = (output: promise<unknown>, ~awaited: unit => option<promise<unknown>>) =>
   {
     "then": onOutput => {
@@ -158,8 +159,8 @@ let rec askOutput = (loop: t, run: run, call, ~askFor): promise<Internal.effectO
       loop->pushCall(Calls, call)
     }
     let ask = run->makeAsk
-    // A run may go on without: it waits only once it awaits the output. One that awaits what
-    // another was given asks for itself.
+    // The run only waits once it awaits the output. If another run awaits it, that one asks for
+    // itself.
     let awaited = ref(None)
     let awaitOnce = () =>
       switch awaited.contents {
@@ -232,7 +233,8 @@ let setOutputOnceThere = (recorded, call) =>
     ->Microtasks.settle(output => recorded->HostState.setEffectCallOutput(output), _ => ())
   }
 
-// Notes the call, with its output once there is one, if the run counts.
+// For the test indexer, which reports the calls of effects: notes the call with its output, to be
+// told if the run counts.
 let record = (loop: t, run: run, effect: Internal.effect, input) =>
   loop.runtime.hostState
   ->HostState.effectCallRecorder

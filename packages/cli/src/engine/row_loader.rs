@@ -1,7 +1,7 @@
-//! The rows events ahead of the front need, and when to read them.
+//! Reads the rows by id that runs of handlers wait for, and decides how far ahead events run.
 //!
-//! Nearest events first, a few queries at a time. What comes while they all run shares
-//! the next one of its table.
+//! The rows for the nearest events come first, a few queries at a time. Rows asked for while all
+//! queries are under way are read together by the next one of their table.
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeMap, HashMap};
@@ -11,30 +11,31 @@ use super::entities::value::Key;
 use super::event_runs::CellId;
 use super::host::RunsAhead;
 
-/// Ids one query names at most.
+/// The most ids one query names.
 pub(crate) const MAX_IDS_PER_QUERY: usize = 1_000;
 const MAX_QUERIES: usize = 4;
 
-/// How many events past the front run ahead at least. Further than they have to, more
-/// of what they leave outlives a garbage collection for nothing.
+/// How many events past the front run ahead at least. More than that only pays off if the front
+/// waits otherwise: the rows events leave take memory until the front gets there.
 pub(crate) const LEAST_EVENTS_AHEAD: u64 = 5_000;
-/// However slow the effects the front waits for are, the items of so many events are in
-/// memory at most.
+/// How many events run ahead at most, however slow the effects are that the front waits for. The
+/// items of all of them are in memory.
 const MOST_EVENTS_AHEAD: u64 = 50_000;
-/// The same where it waits for storage, which more runs would only ask for more at once.
+/// The same if the front waits for storage. More events would ask for more rows at once, which
+/// take storage longer.
 const MOST_EVENTS_AHEAD_OF_STORAGE: u64 = 15_000;
 
-/// How many events past the front run ahead. It grows by half whenever the front waits
-/// for what more of them would have asked for in time, and goes back a little for every
-/// stretch of that many events in which it never did.
+/// How many events past the front run ahead. The number grows by half each time the front waits for
+/// something that a run further ahead would have asked for in time. It shrinks a little after as
+/// many events in which that never happened.
 struct Reach {
     events: u64,
-    /// The front was here when it last changed.
+    /// The position of the front when `events` last changed.
     changed_at: u64,
-    /// The front asked for a row that was wanted and not there yet.
+    /// The front waited for a row that it had asked for before its turn.
     was_late: bool,
-    /// The hand-over that told last what runs did as it grew. Runs are yet to go as far as they may
-    /// since, so what the front waits for says nothing new until there is another.
+    /// The number of the last hand-over when `events` last grew. It doesn't grow again before
+    /// another one, because no run went further ahead until then.
     grown_after: Option<u32>,
 }
 
@@ -69,7 +70,7 @@ impl Reach {
     }
 }
 
-/// A row by id, with the id as a condition spells it, and the cell of the planner it is for.
+/// A row to read, with its id as a query names it, and the cell that stands for it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct NamedRow {
     pub(crate) cell: CellId,
@@ -86,12 +87,12 @@ pub(crate) struct RowsQuery {
 }
 
 struct Wanted {
-    /// The latest to stand for the row.
+    /// The cell that stands for the row now. It may have been another one when the row was queued.
     cell: CellId,
-    /// Where it is queued: by the position of the nearest event that wants it, then in the order
-    /// asked.
+    /// Its place in the queue: the position of the nearest event that needs it, then how many rows
+    /// were asked for before.
     place: (u64, u64),
-    /// The last event it is wanted for.
+    /// The last event that needs it.
     until: u64,
 }
 
@@ -104,35 +105,35 @@ struct TableQueue {
 struct InFlight {
     table: Table,
     rows: Vec<NamedRow>,
-    /// It takes one of the few turns runs ahead have.
+    /// It counts as one of the `turns` that run at once.
     takes_turn: bool,
 }
 
-/// A row of a query that is over.
+/// A row that storage answered for.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Landed {
     pub(crate) cell: CellId,
     pub(crate) key: Key,
-    /// The last event it is wanted for.
+    /// The last event that needs it.
     pub(crate) until: u64,
 }
 
 pub(crate) struct RowLoader {
     tables: BTreeMap<Table, TableQueue>,
     in_flight: BTreeMap<u64, InFlight>,
-    /// Of queries storage refused.
+    /// Queries to make in place of ones that storage refused.
     halves: Vec<(Table, Vec<NamedRow>)>,
     asked: u64,
     next_query: u64,
     turns_taken: usize,
     turns: usize,
-    /// The event at the front.
+    /// The position of the first event that isn't stored, or of the one before it.
     front: u64,
     reach: Reach,
 }
 
 impl RowLoader {
-    /// Leaves one of `connections` to the front and the writes.
+    /// If there is more than one connection, one of them is left for the front and for writes.
     pub(crate) fn new(connections: usize) -> RowLoader {
         RowLoader {
             tables: BTreeMap::new(),
@@ -147,26 +148,26 @@ impl RowLoader {
         }
     }
 
-    /// Rows asked for and not there yet.
+    /// How many rows are asked for and not there yet.
     pub(crate) fn rows_owed(&self) -> usize {
         self.tables.values().map(|table| table.rows.len()).sum()
     }
 
-    /// How many events past the front are to run ahead.
+    /// How many events past the front run ahead.
     pub(crate) fn events_ahead(&self) -> u64 {
         self.reach.events
     }
 
-    /// The front is at the event at `position`, as far as `hand_over` and those before it told.
+    /// The event at `position` is the last one stored, after `hand_over` was taken in.
     pub(crate) fn front_reached(&mut self, position: u64, runs_ahead: RunsAhead, hand_over: u32) {
         self.reach.front_reached(position);
         let most = match runs_ahead {
             RunsAhead::GoOn => None,
-            // Where storage is what holds the front up, more needs only wait longer.
+            // Events further ahead would only ask storage for more, so it has to keep up.
             RunsAhead::AreFarEnough => (self.reach.was_late
                 && self.rows_owed() < self.turns * MAX_IDS_PER_QUERY / 2)
                 .then_some(MOST_EVENTS_AHEAD_OF_STORAGE),
-            // A run ahead that the front waits for may wait for some of them.
+            // What the front waits for may be another run, which in turn waits for some row.
             RunsAhead::WaitWithTheFront => (self.rows_owed() == 0).then_some(MOST_EVENTS_AHEAD),
         };
         if let Some(most) = most {
@@ -175,13 +176,13 @@ impl RowLoader {
         self.front = self.front.max(position);
     }
 
-    /// The front waits for rows that are on their way.
+    /// The front waits for rows that it had asked for before its turn.
     pub(crate) fn front_waits(&mut self) {
         self.reach.was_late = true;
     }
 
-    /// Queues the row for the event at `position`, or moves it there where it is queued for one
-    /// further away.
+    /// Queues the row for the event at `position`, or moves it forward if it is queued for a later
+    /// one.
     pub(crate) fn want(&mut self, table: Table, row: NamedRow, position: u64) {
         let place = (position, self.asked);
         self.asked += 1;
@@ -209,8 +210,8 @@ impl RowLoader {
         }
     }
 
-    /// The query to start, if there is a turn for it. Where the event at the front may wait for
-    /// rows wanted like any other, those need none, one query at a time.
+    /// The next query to start, if there is a turn for it. A query for the event at the front needs
+    /// no turn, but only one such query runs at a time.
     pub(crate) fn next(&mut self) -> Option<RowsQuery> {
         let takes_turn = self.turns_taken < self.turns;
         if takes_turn && let Some((table, rows)) = self.halves.pop() {
@@ -253,7 +254,7 @@ impl RowLoader {
         }
     }
 
-    /// The query is over, and brought its rows or tells that there are none.
+    /// Storage answered the query.
     pub(crate) fn landed(&mut self, number: u64) -> Vec<Landed> {
         let Some(query) = self.is_over(number) else {
             return Vec::new();
@@ -261,8 +262,8 @@ impl RowLoader {
         self.no_longer_wanted(query)
     }
 
-    /// Storage refused the query, maybe for one row of many: each half is asked for again. Returns
-    /// the row where it is one alone.
+    /// Storage refused the query, maybe because of a single row. So each half of it is asked for
+    /// again. Returns the row once there is only one.
     pub(crate) fn refused(&mut self, number: u64) -> Option<Landed> {
         let mut query = self.is_over(number)?;
         if query.rows.len() < 2 {

@@ -11,7 +11,7 @@ type handlerStat = {
   mutable preloadCount: float,
   // Cumulative per-call preload time; exceeds preloadSeconds under parallel execution.
   mutable preloadSecondsTotal: float,
-  // Where the preload runs counted in `preloadSeconds` end.
+  // When the last of the preload runs counted in `preloadSeconds` ended.
   mutable preloadedUntil: option<Clock.timeRef>,
 }
 
@@ -28,7 +28,7 @@ type storageLoadStat = {
   mutable size: float,
   mutable pendingCount: int,
   mutable pendingTimerRef: Clock.timeRef,
-  // Where the reads Rust timed end, by its clock.
+  // When the last of the reads that Rust timed ended, by its clock.
   mutable readUntilMs: float,
 }
 
@@ -129,12 +129,13 @@ type t = {
   onArrivedAtHead: option<unit => unit>,
   // Set once on any fatal error, so a single failure quiesces the indexer.
   mutable isStopped: bool,
-  // Ends the wait of the running batch for what won't come then.
+  // Ends the running batch when the indexer stops, because what it waits for won't come.
   mutable onStopped: unit => unit,
   // The source of the handlers names context.isPreload.
   readsIsPreload: bool,
   // Whether a run of a handler ends at what isn't at hand, to start again once it is. Off for the
-  // test indexer: promises of such a run are rejected, and a test runner fails at one nobody handles.
+  // test indexer: promises of such a run are rejected, and a test runner fails at one nobody
+  // handles.
   abortsRuns: bool,
   // Whether a read effect's failed attempt in a handler's run is retried. Off
   // for the test indexer, which reports the function's error instead.
@@ -527,10 +528,10 @@ let handlerStatFor = (state: t, eventConfig: Internal.eventConfig) =>
 let recordHandlerDuration = (stat: handlerStat, ~duration) =>
   stat.processingSeconds = stat.processingSeconds +. duration
 
-// Once per event, whichever of its runs was stored.
+// Counts an event once, however many runs its handler had.
 let countHandled = (stat: handlerStat) => stat.processingCount = stat.processingCount +. 1.
 
-// A run that started before its event's turn, or wasn't stored.
+// Records the time of a run before the turn of its event.
 let recordPreload = (stat: handlerStat, ~from, ~to) => {
   let duration = Clock.secondsBetween(~from, ~to)
   let counted = switch stat.preloadedUntil {
@@ -589,7 +590,7 @@ let endStorageLoad = (state: t, timerRef, ~storage, ~operation, ~whereSize, ~siz
   stat.size = stat.size +. size->Int.toFloat
 }
 
-// A read of entity rows, which Rust makes and times.
+// Records a read of entity rows, which Rust made and timed.
 let recordStorageRead = (
   state: t,
   ~storage,
@@ -637,7 +638,7 @@ let recordRollbackForHandlers = (
   state.rollbackForHandlers = Some({chains, changedEntityIds})
 }
 
-// Whether an onRollback handler is yet to hear of a rollback.
+// Whether there is a rollback that the `onRollback` handlers haven't run for yet.
 let hasRollbackToReport = (state: t) =>
   switch state.rollbackForHandlers {
   | Some({chains}) =>
@@ -665,9 +666,9 @@ let markCommitted = (state: t, ~frontier: Frontier.t, ~writtenBlocks: WrittenBlo
 
 let startBatch = (state: t, ~historyChainIds) => state.historyChainIds = historyChainIds
 
-// Drops what JavaScript holds of the state a rollback took back: effect outputs, and the blocks written past where the rollback left
-// each chain it moved. Rust keeps the rows it restores, which the batch that
-// carries the rollback writes.
+// Drops what JavaScript has of the state a rollback took back: the outputs of effects, and the
+// blocks written past where the rollback left each chain. Rust has the rows it restored, which the
+// next batch writes.
 let beginRollback = (
   state: t,
   ~bounds: StorageClient.frontier,

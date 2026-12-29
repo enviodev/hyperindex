@@ -320,24 +320,24 @@ impl ChainState {
     }
 }
 
-/// The runs of handlers, which JavaScript hands over.
+/// What planning the runs of handlers needs.
 #[derive(Default)]
 pub(super) struct Planning {
-    /// Lent to the one task that works through `inputs`.
+    /// None before the first input, and while a task works through `inputs` with it.
     pub(super) planner: Option<Box<RunPlanner>>,
     pub(super) is_working: bool,
-    /// The next time it goes on without any input.
+    /// When the planner goes on next even if there is no input.
     pub(super) wakes_at_ms: Option<u64>,
     pub(super) inputs: Vec<(PlannerInput, Option<NamesHandedOver>)>,
-    /// What the events of the running batch left, or of the last one: memory has it once
-    /// the next batch starts.
+    /// The rows that events of the running batch left, or of the last one if none runs. `entities`
+    /// has them once the next batch starts.
     pub(super) rows_stored: RowsStored,
-    /// Those JavaScript found by itself since it last handed over.
+    /// The rows JavaScript got from `find_row` since its last hand-over.
     pub(super) rows_found: VecDeque<FoundRow>,
     pub(super) hashers: RowHashers,
-    /// Of the batch that runs.
+    /// The blocks of the running batch.
     pub(super) blocks: BatchBlocks,
-    /// The rows the batch changed, once its events are stored and until its write is made.
+    /// The rows the batch changed, from when its events are stored until its write is made.
     pub(super) batch: Vec<StagedRows>,
 }
 
@@ -375,7 +375,7 @@ pub(crate) struct IndexerState {
     pub(crate) entities: EntityRows<StagedChanges>,
     /// The rows runs ahead of the front ask for.
     pub(super) row_loader: RowLoader,
-    /// How a read by id of each table those are of is written.
+    /// For each table, the conditions of a read by ids, without any id.
     pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
     pub(super) planning: Planning,
     /// Numbers the chunks of items handed to JavaScript ahead of their batch.

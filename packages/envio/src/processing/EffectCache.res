@@ -1,14 +1,14 @@
-// What storage keeps of the outputs of effects.
+// Reads the outputs of effects that storage has, and collects those to store.
 
-// What the metrics call a read of the effect's outputs.
+// The name metrics have for a read of the effect's outputs.
 let operationOf = ({effect, scope}: EffectState.effectOutputs) =>
   switch scope {
   | CrossChain => `${effect.name}.effect`
   | Chain(chainId) => `${effect.name}.effect.${chainId->ChainId.toString}`
   }
 
-// Reads the outputs storage has for those inputs. The effect is called for the others, and for
-// those whose output its schema refuses by now.
+// Reads the stored outputs for the inputs. Those that don't fit the output schema of the effect are
+// left out, so the effect is called again.
 let readStored = async (
   hostState,
   {effect, scope, table} as inMemTable: EffectState.effectOutputs,

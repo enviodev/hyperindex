@@ -96,7 +96,7 @@ A handler can run many times for an event: early, before the events ahead of it 
 - **External calls.** Read external data with a read effect (`indexer-external-reads`), and send webhooks or messages with a delivery effect (`indexer-durable-delivery`).
 - **Variables outside handlers.** Every run changes them, not in the order of the events, and a restart loses them. Keep counters and running values in an entity. A run started early ends with an error at an `await` on `context` whose answer has to be loaded. So for a cache outside handlers, store the value after its `await`: never the promise, nor a fallback from a `catch`.
 
-Past `if (context.isPreload) return;` a handler runs once per event, in order. Don't use it: where any file in `src` names it, no early run is kept, whichever handler it is of, and all are slower.
+Past `if (context.isPreload) return;` a handler runs once per event, in order. Don't use it: if any file in `src` names it, Envio keeps no early run of any handler, and all are slower.
 
 ## Spread Operator for Updates
 

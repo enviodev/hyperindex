@@ -1,6 +1,6 @@
-// A promise that asks for its answer once somebody waits for it, every time somebody
-// does. Only made, it costs an object, and no promise. `answer` hears whether who waits
-// takes an error too, as `await` does and `then` with one callback doesn't.
+// A promise that calls `answer` each time somebody waits for it, and not before. Until then it is a
+// plain object, which costs less than a promise. `answer` is told whether whoever waits also
+// takes an error, as `await` does and `then` with one callback doesn't.
 %%raw(`
 const prototype = Object.create(Promise.prototype, {
   then: {

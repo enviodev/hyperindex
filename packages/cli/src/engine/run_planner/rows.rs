@@ -1,13 +1,13 @@
-//! Has the rows and the matches of filters at hand that runs ask for: found in what events before
-//! left, or read from storage.
+//! Finds the rows runs ask for, and which rows match the filters they read by: in memory, among
+//! what events left, or else in storage.
 
 use super::*;
 
-/// What a run asked for that goes on until it gets it.
+/// A row or filter that a run of a handler that reads `context.isPreload` waits for.
 pub(super) struct Lookup {
     pub(super) cell: CellId,
     pub(super) position: u64,
-    /// It asked before the turn of its event.
+    /// The run only finds out what the event needs, before its turn.
     pub(super) is_ahead: bool,
 }
 
@@ -28,14 +28,15 @@ impl RunPlanner {
             || self.runs.is_wanted_by(cell, self.runs.front())
     }
 
-    /// Compares the filters that woke since the last time with what events left.
-    pub(super) fn match_events_with_woken(&mut self) -> Result<()> {
-        let woken = std::mem::take(&mut self.woken_filters);
-        self.match_events_with(&woken)
+    /// Compares the filters of `filters_to_compare` with what events left.
+    pub(super) fn compare_events_with_new_filters(&mut self) -> Result<()> {
+        let woken = std::mem::take(&mut self.filters_to_compare);
+        self.compare_events_with(&woken)
     }
 
-    /// These filters were asked for only now, after events ran.
-    pub(super) fn match_events_with(&mut self, new_filters: &BTreeSet<CellId>) -> Result<()> {
+    /// Finds which rows that events left match the filters, which weren't known when the events
+    /// ran.
+    pub(super) fn compare_events_with(&mut self, new_filters: &BTreeSet<CellId>) -> Result<()> {
         if new_filters.is_empty() {
             return Ok(());
         }
@@ -52,8 +53,8 @@ impl RunPlanner {
         Ok(())
     }
 
-    /// The event asked for these. A filter that rests is compared with rows again, and
-    /// `match_events_with_woken` is to follow.
+    /// Notes that the event asked for these. A filter that wasn't compared with rows any more is
+    /// from now on, and the caller has to call `compare_events_with_new_filters` afterwards.
     pub(super) fn asked_for(
         &mut self,
         position: u64,
@@ -65,15 +66,15 @@ impl RunPlanner {
                 self.filters.asked(cell, position);
                 if !self.runs.is_filter(cell) {
                     self.runs.make_filter(cell);
-                    self.filters.wake(cell)?;
-                    self.woken_filters.insert(cell);
+                    self.filters.compare_again(cell)?;
+                    self.filters_to_compare.insert(cell);
                 }
             }
         }
         Ok(())
     }
 
-    pub(super) fn rest_filters(&mut self) -> Result<()> {
+    pub(super) fn stop_comparing_unread_filters(&mut self) -> Result<()> {
         let mut unread: BTreeSet<CellId> = self
             .filters
             .costly()
@@ -85,13 +86,13 @@ impl RunPlanner {
             })
             .collect();
         if !unread.is_empty() {
-            // What came for an event that is yet to run again is still to be of use to it.
+            // An event whose last run missed the filter still has to run on the answer.
             for cell in self.runs.missed_cells() {
                 unread.remove(&cell);
             }
         }
         for &cell in &unread {
-            self.filters.rest(cell)?;
+            self.filters.stop_comparing(cell)?;
         }
         if !unread.is_empty() {
             self.runs.remove_filters(&unread);
@@ -99,7 +100,7 @@ impl RunPlanner {
         Ok(())
     }
 
-    /// Looks the rows up that the events wait for. `missing` gets those only storage has.
+    /// Finds the rows the events wait for in memory. `missing` gets those only storage can tell.
     pub(super) fn bring(
         &mut self,
         wanted: Vec<(CellId, u64)>,
@@ -183,7 +184,7 @@ impl RunPlanner {
         Ok(())
     }
 
-    /// The row as the last event stored left it. None where only storage can say.
+    /// The row as the last stored event left it. None if only storage can tell.
     pub(super) fn find_stored(
         &self,
         cell: CellId,
@@ -201,8 +202,8 @@ impl RunPlanner {
         }
     }
 
-    /// The row, or the rows the filter matches as the events before `position` leave them. None as
-    /// long as storage is yet to tell.
+    /// The row, or the rows that match the filter as the events before `position` leave them. None
+    /// if only storage can tell. Then it is asked, or `missing` gets the rows to ask for.
     fn rows_asked_for(
         &mut self,
         asked: CellId,
@@ -229,7 +230,7 @@ impl RunPlanner {
         (found.rows.len() == cells.len()).then_some(found)
     }
 
-    /// What the run at the front asked for and is there.
+    /// What the run at the front waits for, as far as it is there.
     pub(super) fn answer(
         &mut self,
         missing: &mut Vec<(CellId, u64)>,
@@ -240,10 +241,10 @@ impl RunPlanner {
             return Ok(answers);
         };
         self.asked_for(run.position, run.asked.iter().copied())?;
-        self.match_events_with_woken()?;
+        self.compare_events_with_new_filters()?;
         for asked in std::mem::take(&mut run.asked) {
             if let Some(id) = self.call_of(asked) {
-                // JavaScript had it first.
+                // JavaScript has every output before Rust does, so it needs no answer.
                 if !self.effects.has_output(id) {
                     run.asked.push(asked);
                 }
@@ -272,7 +273,8 @@ impl RunPlanner {
         Ok(answers)
     }
 
-    /// What is looked up and is there, as the events told so far leave it.
+    /// Adds what `lookups` ask for, as far as it is there, as all events handed over so far leave
+    /// it.
     pub(super) fn answer_lookups(
         &mut self,
         answers: &mut Answers,
@@ -297,7 +299,7 @@ impl RunPlanner {
                 continue;
             }
             self.asked_for(position, std::iter::once(cell))?;
-            self.match_events_with_woken()?;
+            self.compare_events_with_new_filters()?;
             let found = self.rows_asked_for(cell, position, missing, |this, cell| {
                 let row = this.find_left(cell);
                 row.or_else(|| this.find_stored(cell, position, stored))
@@ -325,7 +327,7 @@ impl RunPlanner {
         Ok(())
     }
 
-    /// The row as the last event left it that isn't stored.
+    /// The row as the last event left it that wrote it and isn't stored.
     fn find_left(&self, cell: CellId) -> Option<FoundRow> {
         let writer = self.runs.last_writer(cell, u64::MAX)?;
         let place = usize::try_from(writer - self.runs.front()).ok()?;
@@ -334,7 +336,7 @@ impl RunPlanner {
         Some(row.row())
     }
 
-    /// What storage is to be asked for, or sooner than it would be.
+    /// The rows to ask storage for, and those to ask for sooner because a nearer event needs them.
     pub(super) fn want(&mut self, missing: Vec<(CellId, u64)>) -> Vec<RowsWanted> {
         let mut by_table: BTreeMap<Table, Vec<(NamedRow, u64)>> = BTreeMap::new();
         for (cell, position) in missing {

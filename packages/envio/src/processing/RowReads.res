@@ -1,4 +1,4 @@
-// What `context` answers reads of rows with.
+// Answers the reads of rows that a handler makes through `context`.
 
 open HandlerRun
 open RunState
@@ -8,18 +8,18 @@ open RunAsks
 open RunResults
 open RunLoop
 
-// More than handlers read. The rows at hand may never have been together, and lead a run in a
-// circle.
+// More than any handler reads. The rows at hand may be of different times, and lead a run that
+// follows them in a circle.
 let maxReads = 10_000
 
-// Asking Rust for a row takes about as long as a short handler. Runs do where it had so large
-// a share lately of those not at hand here, and otherwise one time in so many, to tell when
-// that changes.
+// Asking Rust for a row takes about as long as a short handler. So early runs only do if Rust had
+// at least this share of the rows that weren't at hand lately. If not, they try once in
+// `readsPerTrial` times, to notice when that changes.
 let foundShareWorthAsking = 0.1
 
 let readsPerTrial = 16
 
-// How much one row counts in that share.
+// How much one read counts in that share.
 let foundShareWeight = 0.02
 
 // Puts the row at hand if it is in memory, as the last event stored left it.
@@ -39,7 +39,8 @@ let findInRust = (loop: t, run: run, cell: cell) => {
   if found === Undefined {
     None
   } else {
-    // Whatever comes of the row here: Rust keeps those it answered for as many entries.
+    // This comes before anything that can throw. Rust pairs each row it gave with the next entry
+    // `Finds`, so a missing one would shift all others.
     if !(run->isInOrder) && run.kind !== Preload {
       loop->goOnTellingOf(run)
     }
@@ -53,12 +54,12 @@ let findInRust = (loop: t, run: run, cell: cell) => {
   }
 }
 
-// The row the run has without a wait.
+// The row as the run gets it without waiting. None if it isn't at hand or in memory.
 let find = (loop: t, run: run, cell: cell) =>
   switch run.kind {
   | OnOwnRows({rows}) =>
     switch rows->Map.get(cell) {
-    // Every event before it is stored, and none after it.
+    // Every event before its own is stored, so memory has the right row.
     | None =>
       let row = loop->findInRust(run, cell)
       row->Option.forEach(row => rows->Map.set(cell, row))
@@ -66,8 +67,9 @@ let find = (loop: t, run: run, cell: cell) =>
     | found => found
     }
   | _ if cell.isAtHand => Some(cell.row)
-  | Preload | OnceInOrder => loop.front >= loop.forgottenUntil ? loop->findInRust(run, cell) : None
-  // Without the row its stretch is over.
+  | Preload | OnceInOrder =>
+    loop.front >= loop.frontFromWhichMemoryIsRight ? loop->findInRust(run, cell) : None
+  // Always worth asking, because without the row the stretch ends.
   | InOrder => loop->findInRust(run, cell)
   | Early =>
     let {table} = cell
@@ -86,11 +88,12 @@ let miss = (loop: t, run: run, cell) => {
   loop->missed(run)
 }
 
-// A run in order sees rows that were together.
+// Runs that see the right rows may read as much as they like.
 let hasReadTooMuch = (run: run) =>
   run.readsCount > maxReads && run->ownRows === None && !(run->isInOrder)
 
-// Handlers may keep a promise outside: a run that awaits what another was given asks for itself.
+// Handlers may keep a promise outside. If another run awaits it than the one that got it, that one
+// asks for itself with `askFor`.
 let askedAgainByOthers = (run: run, ~askFor: run => promise<'a>, ~own: unit => promise<'a>) =>
   LazyPromise.make(~ask=run, ~answer=(run, _) =>
     switch RunScope.currentHandlerRun() {
@@ -99,17 +102,17 @@ let askedAgainByOthers = (run: run, ~askFor: run => promise<'a>, ~own: unit => p
     }
   )
 
-// The row as the run finds it. `answer` makes it what the handler asked for.
+// A promise of the row as the run finds it. `answer` turns the row into what the handler asked for.
 let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unknown, exn>): promise<
   unknown,
 > => {
-  // By the id: a cell from before all rows were let go of may have the number of another one now.
+  // The cell is looked up by the id, because the number of this one may stand for another row by
+  // then.
   let askFor = asker => loop->ask(asker, cell.table->cellOf(cell.id), ~answer)
   let written = run->writtenIn(cell)
   switch written === None ? loop->find(run, cell) : written {
   | exception exn => toPromise(Error(exn))
   | _ if run.status !== Running => loop->makeAbort(run)
-  // What other branches of it wait for comes first.
   | Some(row) if !(run->isHeldUp(~byOutputs=run.holdsForOutputs)) =>
     if written === None {
       loop->read(run, cell)
@@ -159,8 +162,8 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
 
 // --- By filters. ---
 
-// The rows a run finds that match, and those of them that aren't at hand. None where nobody
-// told which match.
+// The rows that match the filter as the run finds them, and those of them that aren't at hand. None
+// if it isn't known which rows match.
 let findWhere = (loop: t, run: run, cell: cell, {isKnown, matching}: filter) =>
   switch run.ownFilters->Null.toOption->Option.flatMap(own => own->Map.get(cell)) {
   | Some(cells) => Some((cells, cells->Array.filter(cell => loop->find(run, cell) === None)))
@@ -168,13 +171,14 @@ let findWhere = (loop: t, run: run, cell: cell, {isKnown, matching}: filter) =>
   | None => None
   }
 
-// What the handler gets: those rows as the run finds them, but for what it wrote itself before
-// it asked.
+// What the handler gets for the filter. For rows the run wrote before it asked, that is what it
+// wrote.
 let rowsWhere = (run: run, {matches}: filter, cells: array<cell>, ~table, ~written) => {
   let rows = []
   let take = (row: row) =>
     switch row->Null.toOption {
-    // Rust goes by the values as storage takes them, and leaves out what text can't hold.
+    // Rust compares values as storage has them, where text lacks NUL characters. So they are
+    // compared once more as handlers know them.
     | Some(entity) if matches(entity) => rows->Array.push(entity)->ignore
     | _ => ()
     }

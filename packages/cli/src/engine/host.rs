@@ -100,13 +100,14 @@ pub struct StagedEffectCache {
     pub handle: u32,
 }
 
-/// What a batch's handlers left to write but for entity rows, staged by JavaScript.
+/// What JavaScript staged for the write of a batch: all that its handlers changed except entity
+/// rows.
 #[napi(object, object_to_js = false)]
 pub struct StagedBatch {
     pub raw_events: Option<u32>,
     pub deliveries: Option<u32>,
     pub effect_caches: Vec<StagedEffectCache>,
-    /// Charged to the write.
+    /// Counted as time spent writing.
     pub staging_seconds: f64,
 }
 
@@ -124,29 +125,29 @@ pub struct ReadTime {
     pub seconds: f64,
 }
 
-/// Whether JavaScript runs more events ahead of the front, and why not.
+/// Whether JavaScript has more events to run ahead of the front, and if not, why.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RunsAhead {
-    /// It does, or there are none left.
+    /// It does, or no event is left.
     GoOn,
-    /// The next is too far ahead, and the front waits for rows or for its next batch.
+    /// The next event is too far ahead, and the front waits for rows or for its next batch.
     AreFarEnough,
-    /// The next is too far ahead, and the front waits for something else than rows, such
-    /// as an effect.
+    /// The next event is too far ahead, and the front waits for something other than rows, such as
+    /// an effect.
     WaitWithTheFront,
 }
 
-/// The rows of an entity within one chain scope, as runs handed over name them from here on.
+/// The rows of an entity within one chain scope. Hand-overs name them by the number of the table.
 #[napi(object, object_to_js = false)]
 pub struct RowTable {
     pub entity: u32,
     /// The scope's chain, for a per-chain entity.
     pub chain_id: Option<i64>,
-    /// A read by id in this scope, naming none.
+    /// The conditions of a read by ids in this scope, without any id.
     pub conditions: Vec<Condition>,
 }
 
-/// Events of a chain that come after all JavaScript told of before.
+/// Events of a chain, which come after all events added before.
 #[napi(object, object_to_js = false)]
 pub struct AddedEvents {
     pub chain_id: i64,
@@ -156,47 +157,48 @@ pub struct AddedEvents {
 #[napi(object, object_to_js = false)]
 pub struct WrittenRows {
     pub entity: u32,
-    /// Staged as a batch's changes, but for their checkpoints.
+    /// The rows are staged like the changes of a batch, but without checkpoints.
     pub handle: u32,
 }
 
-/// Filters of a table that differ in the values alone.
+/// Filters of a table that only differ in their values.
 #[napi(object, object_to_js = false)]
 #[derive(Clone)]
 pub struct FilterKind {
-    /// Without their values.
+    /// The conditions without any value.
     pub conditions: Vec<Condition>,
-    /// What metrics call reads by filters of its kind.
+    /// The name metrics have for reads by filters of this kind.
     pub operation: String,
 }
 
-/// The rows filters match as the events before a run leave them.
+/// Which rows match the filters runs read by, as the events before each run leave them.
 #[napi(object, object_from_js = false)]
 pub struct FiltersToRuns {
-    /// Where the filters of each run end in `numbers`. Those past the last are what the run
-    /// that awaits answers asked for.
+    /// For each run, where its filters end in `numbers`. Any filters after the last run's answer
+    /// what the run that awaits answers asked for.
     pub run_ends: Uint32Array,
     pub numbers: Uint32Array,
-    /// Two for each filter: where the rows that match end in `rows`, and then those the event
-    /// or a later one may have left so that they do.
+    /// Two numbers for each filter. The first is where the rows that match end in `rows`. The
+    /// second is where the rows end that the event or a later one may have left so that they match.
     pub row_ends: Uint32Array,
     pub rows: Uint32Array,
-    /// Filters JavaScript has let go of the numbers of, with their tables and texts.
+    /// The filters among `numbers` that JavaScript doesn't know by number, with their tables and
+    /// texts.
     pub introduced_numbers: Uint32Array,
     pub introduced_tables: Uint32Array,
     pub introduced_texts: Vec<String>,
 }
 
-/// An effect within one chain scope, as its calls name it from here on.
+/// The options of an effect within one chain scope. Calls name it by its number.
 #[napi(object, object_to_js = false)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EffectToCall {
-    /// Of one attempt.
+    /// How long one attempt may take.
     pub timeout_ms: Option<u32>,
-    /// None for an effect without a mode: its handler gets the error.
+    /// None for an effect without a mode. It isn't retried, and the handler gets the error.
     pub backoff: Option<EffectBackoff>,
     pub rate_limit: Option<EffectRateLimit>,
-    /// Storage has outputs of it, from runs of the indexer before.
+    /// Storage has outputs of it from before the indexer started.
     pub has_stored_outputs: bool,
 }
 
@@ -215,7 +217,7 @@ pub struct EffectRateLimit {
     pub per_ms: u32,
 }
 
-/// An attempt that failed at the turn of its event, after which there is another.
+/// A failed attempt at a call that an event waits for at its turn. Another attempt follows.
 #[napi(object, object_from_js = false)]
 pub struct RetriedCall {
     pub call: u32,
@@ -224,7 +226,7 @@ pub struct RetriedCall {
     pub wait_ms: i64,
 }
 
-/// How many calls wait for the rate limit of an effect, and how long any did so far.
+/// How many calls wait for the rate limit of an effect, and for how long there were any in total.
 #[napi(object, object_from_js = false)]
 pub struct WaitingForLimit {
     pub effect: u32,
@@ -232,79 +234,82 @@ pub struct WaitingForLimit {
     pub waited_ms: i64,
 }
 
-/// What to do about calls of effects, which `HandedOver` numbers.
+/// What JavaScript is to do about calls of effects, named by their numbers.
 #[napi(object, object_from_js = false)]
 pub struct EffectsToDo {
-    /// To read the stored outputs of.
+    /// The calls whose outputs to read from storage.
     pub reads: Uint32Array,
-    /// To make, each with the number of its attempt.
+    /// The calls to make. Two numbers each: the call and the attempt.
     pub calls: Uint32Array,
-    /// Those no longer waited for, the same way.
+    /// The attempts that took too long, as in `calls`.
     pub timed_out: Uint32Array,
     pub retried: Vec<RetriedCall>,
-    /// Three numbers each: the call, the one whose attempt awaits it, and 1 where that is over
-    /// with it.
+    /// Calls that failed for an effect that made them. Three numbers each: the call, the call of
+    /// the effect that awaits it, and 1 if the attempt of that one is over, so that nothing it does
+    /// counts any more.
     pub failed_for_callers: Uint32Array,
-    /// The handler of the event at the front is to get their errors.
+    /// Calls whose errors the handler of the event at the front gets.
     pub failed_for_front: Uint32Array,
-    /// Handlers of events stored before went on without their outputs, which won't come.
+    /// Calls that failed for good, made by handlers of stored events that went on without the
+    /// output.
     pub failed_for_stored: Uint32Array,
-    /// Events that used their outputs are stored.
+    /// Calls whose outputs to store, because an event that used them is stored.
     pub to_store: Uint32Array,
-    /// To let go of, but for those a run used since.
+    /// Calls whose outputs to let go of, unless a run used them since.
     pub to_let_go_of: Uint32Array,
     pub waiting_for_limits: Vec<WaitingForLimit>,
 }
 
-/// All that runs of handlers did since the last time, in one go. Events are named by their
-/// position, tables and rows by numbers.
+/// All that runs of handlers did since the last hand-over. Events are named by their position.
+/// Tables, rows, filters, effects and calls are named by numbers. JavaScript gives out those of
+/// tables, effects and calls, in the order it adds them.
 #[napi(object, object_to_js = false)]
 pub struct HandedOver {
-    /// Counts how often JavaScript started over.
+    /// How often JavaScript started over.
     pub epoch: u32,
-    /// Set as it does: no run counts any more, and no event from this position on is to
-    /// come.
+    /// Set if JavaScript starts over. No run done so far counts, and the events from this position
+    /// on are dropped.
     pub starts_over_at: Option<i64>,
-    /// A rollback changed rows of events stored.
+    /// It starts over because of a rollback, which changed rows of stored events.
     pub is_rolled_back: bool,
     pub added_events: Vec<AddedEvents>,
-    /// Set as a batch starts: the position after its last event.
+    /// Set if a batch starts: the position after its last event.
     pub batch_end: Option<i64>,
     /// Numbered on from those before.
     pub added_tables: Vec<RowTable>,
-    /// Rows JavaScript knows no number of, by their table and id. `RunHandlers` answers with
-    /// their numbers.
+    /// The rows and filters among those in `log` that JavaScript knows no number of. This has the
+    /// table of each, and `named_ids` its id. `RunHandlers` answers with their numbers.
     pub named_tables: Uint32Array,
-    /// With a NUL between two, for one string crosses faster than many. In an id `\0` stands for a
-    /// NUL, and `\\` for a backslash.
+    /// The ids, joined by NUL characters because one string crosses faster than many. In an id,
+    /// `\0` stands for a NUL and `\\` for a backslash.
     pub named_ids: String,
-    /// Of the filters among them, two numbers each: its place, and its kind. Its id is a text no
-    /// other filter of the table has.
+    /// Which of the names are filters. Two numbers each: its place among the names, and its kind.
+    /// The id of a filter is a text that no other filter of the table has.
     pub named_filters: Uint32Array,
-    /// JSON: for each of those, the values of its conditions.
+    /// The values of the conditions of each filter, as JSON.
     pub filter_values: String,
     /// Numbered on from those before.
     pub added_kinds: Vec<FilterKind>,
-    /// What positions in `log` count from.
+    /// Positions in `log` count from this one.
     pub first_position: i64,
-    /// What the runs did, in order: pairs of a `LogEntry` and what it is of.
+    /// What the runs did, in order. Two numbers each: a `LogEntry`, and what it is about.
     pub log: Uint32Array,
     pub written: Vec<WrittenRows>,
     /// Numbered on from those before.
     pub added_effects: Vec<EffectToCall>,
-    /// Which effect each new call is of. They are numbered from the first on, and no two calls
-    /// ever have the same number.
+    /// The effect of each new call, and the number of the first of them. A number is never used for
+    /// another call.
     pub first_added_call: u32,
     pub added_calls: Uint32Array,
-    /// Two numbers each: a call whose attempt goes on, and the one whose output it awaits.
+    /// Effects that await others. Two numbers each: the call of the effect, and the call it awaits.
     pub awaited_outputs: Uint32Array,
-    /// Of each attempt or read of an output that is over: the call, the attempt, how it ended (see
-    /// `EndOfCall`), and how many calls it made whose numbers follow.
+    /// The attempts and the reads of stored outputs that ended. Four numbers each: the call, the
+    /// attempt, an `EndOfCall`, and how many calls the attempt made. The numbers of those follow.
     pub calls_over: Uint32Array,
     pub outputs_let_go_of: Uint32Array,
 }
 
-/// A row or a filter storage refused to read, which runs that go on wait for.
+/// A row or filter that runs wait for and storage refused to read.
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct RefusedLookup {
@@ -316,19 +321,20 @@ pub struct RefusedLookup {
 #[derive(Clone)]
 #[napi(object, object_from_js = false)]
 pub struct Refusal {
-    /// The read it refused.
+    /// Which read it refused.
     pub message: String,
     pub reason: String,
 }
 
-/// Every run JavaScript handed over counts, and the rows it has are those they left but for
-/// `wrong_rows`. So the runs after them count as well, as long as each is of the next event
-/// and finds its rows.
+/// Every run that JavaScript handed over counts, and it has the right rows at hand except for
+/// `wrong_rows`. So the fresh events count as well if it runs them in order, for as long as each
+/// of them finds its rows.
 #[napi(object, object_from_js = false)]
-pub struct Settled {
-    /// The first event those runs don't cover.
+pub struct EveryRunCounts {
+    /// The first event after those runs.
     pub position: i64,
-    /// Those not written since are to be let go of, and only the runs after that count.
+    /// Rows to let go of, unless a run wrote them since. If there are any, JavaScript has to hand
+    /// over that it did so before it can run events in order.
     pub wrong_rows: Uint32Array,
 }
 
@@ -362,50 +368,53 @@ pub enum HostRequest {
         chain_id: i64,
         items: BuiltItems,
     },
-    /// Run the handlers of these events again, in this order, each once JavaScript has its rows.
-    /// Not answered, but handed over.
+    /// Run the handlers of these events in this order, each on the rows that come with it.
+    /// JavaScript hands over what the runs did.
     RunHandlers {
         epoch: u32,
-        /// Answers so many hand-overs, oldest first, with the numbers of the rows they named.
+        /// How many hand-overs `numbers` answers, the oldest first. It has the number of each row
+        /// and filter they named.
         answers: u32,
         numbers: Uint32Array,
-        /// Rows to come JavaScript knows no number of, their tables and ids.
+        /// The rows among those told here that JavaScript doesn't know by number, with their tables
+        /// and ids.
         introduced_numbers: Uint32Array,
         introduced_tables: Uint32Array,
         introduced_ids: JsTape,
         positions: Uint32Array,
-        /// Where the rows of each end in `row_numbers`. Those past the last are what the run
-        /// that awaits answers asked for.
+        /// For each event, where its rows end in `row_numbers`. Any rows after the last event's
+        /// answer what the run that awaits answers asked for.
         row_ends: Uint32Array,
         row_numbers: Uint32Array,
-        /// The values of each in field order, or null where there is none.
+        /// The values of each row in field order, or null for a row that isn't there.
         rows: JsTape,
         filters: FiltersToRuns,
         effects: Option<EffectsToDo>,
-        /// How often JavaScript had handed over by then.
+        /// How many hand-overs were taken in before this was told.
         hand_overs: u32,
         /// What `positions` count from.
         first_position: i64,
-        /// The event among them whose run sees no rows but those told with it.
+        /// The event whose run only sees the rows that come with it. See `RowsSeen`.
         on_own_rows: Option<i64>,
-        /// That run gets an answer to all else it asks for.
+        /// That run waits for whatever else it asks for.
         awaits_answers: bool,
-        /// Once these ran: JavaScript lets go of every row and number.
+        /// After these runs, JavaScript has to let go of all rows and numbers.
         forgets_rows: bool,
-        /// JavaScript starts the events it never ran by itself, in order, up to this one.
+        /// JavaScript runs the events up to this one that it never ran, in order and without being
+        /// told.
         may_start_until: i64,
-        settled: Option<Settled>,
+        every_run_counts: Option<EveryRunCounts>,
         /// The position of the first event not stored.
         front: i64,
-        /// That event waits for rows, outputs or something of its handler's own.
+        /// The run of that event waits for rows, outputs, or something other than `context`.
         is_front_waiting: bool,
-        /// The handler of the event at the front fails, for good.
+        /// The handler of the event at the front failed for good.
         has_failed: bool,
-        /// Storage refused what it asks for.
+        /// Storage refused what the event at the front asks for.
         refusal: Option<Refusal>,
         refused_lookups: Vec<RefusedLookup>,
     },
-    /// Storage was read for runs, by so many ids or values of filters. Not answered.
+    /// Storage was read for runs of handlers, by so many ids or values of filters. Not answered.
     StorageRead {
         entity: u32,
         operation: String,

@@ -1,10 +1,12 @@
-// What a run leaves as it ends or waits, and what is told of it.
+// What happens with what a run did, when it ends or waits.
 
 open HandlerRun
 open RunState
 open RowsAtHand
 open RunLog
 
+// Throws if a row the run wrote has an id that can't be stored, or a value that can't. Values are
+// only checked for some events: see `checksRowsBefore`.
 let check = (loop: t, {event: {position}}: run, writes) =>
   writes->Map.forEachWithKey((row, cell: cell) => {
     if cell.number === None {
@@ -24,7 +26,8 @@ let check = (loop: t, {event: {position}}: run, writes) =>
     }
   })
 
-// Tells who wants to know what the run left of each row, once it counts.
+// For the test indexer, which reports the rows that events left: notes those of the run, to be told
+// if it counts.
 let recordWrites = (loop: t, {event: {subject}} as run: run, writes) =>
   switch loop.runtime.hostState->HostState.onRowStored {
   | None => ()
@@ -60,7 +63,7 @@ let keepWritten = (loop: t, run: run) =>
     })
   }
 
-// Notes the time the run took until it was over or left behind.
+// Records how long the run took, for metrics.
 let recordSeconds = (loop: t, {event: {stat}, isAtTurn, kind, startedAt}: run) =>
   stat->Option.forEach(stat => {
     let to = loop->clock->Clock.readTimeRef
@@ -74,38 +77,39 @@ let awaitingRuns = (loop: t) => {
   loop.awaiting
 }
 
-// The run asked for all it can without an answer.
+// The run did all it can without an answer. It is aborted if it asked for something that isn't at
+// hand.
 let endBurst = (loop: t, run: run) => {
-  run.isBurstWatched = false
+  run.isEndOfBurstWatched = false
   switch run.status {
   | Running if run.kind === Preload || run.kind === OnceInOrder =>
     if run.hasReadTooMuch {
       run.status = Aborted
       loop->recordSeconds(run)
     } else {
-      run.goesOnByItself = true
+      run.awaitsOwnWork = true
     }
   | Running if run.hasMissed || run.hasReadTooMuch =>
     loop->goOnTellingOf(run)
 
-    // Its event is likely to leave the same once it has all, so the ones after it go by that.
+    // It is likely to write the same when it runs again, so the runs after it go by that.
     if run.hasMissed {
       try loop->keepWritten(run) catch {
-      // Whether a row can be stored is up to the run that counts.
+      // Only a row of a run that counts has to be fit to be stored.
       | _ => ()
       }
     }
     loop->push(run.hasMissed ? IsAborted : ReadsTooMuch, 0.)
-    loop->isIrregular
+    loop->noteNotInOrder
     run.status = Aborted
     run.writes = Null.null
     loop->recordSeconds(run)
-  | Running if !run.goesOnByItself =>
-    run.goesOnByItself = true
+  | Running if !run.awaitsOwnWork =>
+    run.awaitsOwnWork = true
     loop->leaveOrder(run)
     loop->goOnTellingOf(run)
-    loop->isIrregular
-    loop->push(GoesOnByItself, 0.)
+    loop->noteNotInOrder
+    loop->push(AwaitsOwnWork, 0.)
   | _ => ()
   }
 }
@@ -162,7 +166,7 @@ let isLastOfBlock = (loop: t, {subject, position}: event) =>
   | None => true
   }
 
-// Of a run in order.
+// Takes what a run in order left into the stretch.
 let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
   let {position} = event
   switch writes->Null.toOption {
@@ -188,7 +192,7 @@ let addToStretch = (loop: t, {writes, event} as run: run, stretch) => {
     )
   )
   if (
-    // Handlers of other chains' `onRollback` may go on.
+    // Runs of `onRollback` for other chains may still go on.
     !(loop->isAfterRollback) &&
     (event.isLastOfChunk || (loop.keepsBlocks && loop->isLastOfBlock(event)))
   ) {

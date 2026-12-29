@@ -557,8 +557,8 @@ impl IndexerState {
         }
     }
 
-    /// Drops the only items built ahead when they are fewer than a batch takes and
-    /// there are more by now: batches would stay small.
+    /// Drops the items built ahead if they are for one batch only, fewer than it can take, and
+    /// more have come since. Otherwise batches would stay small.
     fn drop_outdated_prebuilt(&mut self, lent: &Lent) {
         let mut all = self.chains.iter().enumerate().flat_map(|(index, chain)| {
             chain.prebuilt.iter().map(move |prebuilt| (index, prebuilt))
@@ -576,7 +576,8 @@ impl IndexerState {
         }
     }
 
-    /// Items came while handlers run: those of the next batch may start early on them.
+    /// Builds items ahead when some arrive while handlers run, so the handlers of the next batch
+    /// can start early.
     pub(super) fn hand_over_arrived(&mut self, lent: &Lent) {
         if lent.settings.hands_items_ahead
             && matches!(self.processing, Processing::RunningHandlers { .. })
@@ -588,7 +589,7 @@ impl IndexerState {
     /// Builds the items of the next batch, then full ones for the batches after
     /// it, one after another while there is room for more.
     pub(super) fn prebuild(&mut self, lent: &Lent) {
-        // A batch being built has what was built ahead, and goes on from there.
+        // A batch that is being built has taken the items built ahead.
         if self.is_processing_paused()
             || matches!(self.processing, Processing::BuildingBatch { .. })
         {
@@ -602,8 +603,7 @@ impl IndexerState {
             items_ahead = items_ahead.saturating_add(built.count);
         }
         let target_items = lent.settings.batch_size;
-        // Past what runs ahead of the front get to, so that it is never the items that
-        // hold them up.
+        // More than the runs ahead of the front get to, so that they never wait for items.
         let most_items_ahead = if lent.settings.hands_items_ahead {
             target_items.saturating_mul(LEAST_BATCHES_AHEAD).max(
                 u32::try_from(self.row_loader.events_ahead())

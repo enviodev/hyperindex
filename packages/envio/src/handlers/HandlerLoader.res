@@ -86,7 +86,7 @@ let findIsPreloadIn = async files =>
     ->Array.map(async file =>
       switch await file->readFile {
       | source => source->String.includes("isPreload") ? Some(file) : None
-      // What is wrong with a handler file, importing it says.
+      // A handler file that can't be read or parsed fails with a better error once it is imported.
       | exception _ => None
       }
     )

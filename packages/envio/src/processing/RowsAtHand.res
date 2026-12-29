@@ -1,4 +1,4 @@
-// The rows and filters at hand. A row is there as the last run left it, or as Rust told.
+// The rows and filters at hand. A row is there as the latest run left it, or as Rust told it.
 
 open HandlerRun
 open RunState
@@ -25,11 +25,12 @@ let cellOf = (table: table, id: EntityId.t) => {
   }
 }
 
-// The names a hand-over tells Rust have a NUL between them, and may have one of their own.
+// A hand-over joins its names by NUL characters, so one within a name is written another way. Rust
+// undoes it with `unescaped`.
 let escapeNul: string => string = %raw(`(name) =>
   /[\\\0]/.test(name) ? name.replaceAll("\\", "\\\\").replaceAll("\0", "\\0") : name`)
 
-// The filter's cell. Throws where the filter can't be asked storage.
+// The cell of the filter. Throws if storage can't be read by it.
 let filterOf = (loop: t, table: table, parsed: EntityFilter.t) => {
   let {entityConfig, scope} = table
   let key = parsed->EntityFilter.toString(~table=entityConfig.table)->escapeNul
@@ -83,7 +84,7 @@ let filterOf = (loop: t, table: table, parsed: EntityFilter.t) => {
   }
 }
 
-// Puts the row at hand, and with it whether each known filter matches it.
+// Puts the row at hand, and updates which known filters match it.
 let putRow = (cell: cell, row, ~leftAt) => {
   switch cell.table.knownFilters->Null.toOption {
   | Some(known) =>
@@ -95,10 +96,11 @@ let putRow = (cell: cell, row, ~leftAt) => {
   cell.leftAt = leftAt
 }
 
-// The same for a run of the event at `position`, which later ones may have run before.
+// The same for a run of the event at `position`. A later event may have run before and left a newer
+// version, which this one replaces.
 let putRowOf = (loop: t, cell: cell, row, ~position, ~leftAt) => {
   if cell.isAtHand && cell.leftAt > position {
-    loop.rowsPutBackIn = loop.handOvers
+    loop.lastHandOverThatPutRowsBack = loop.handOvers
   }
   cell->putRow(row, ~leftAt)
 }
@@ -116,8 +118,9 @@ let forgetFilters = (table: table) =>
     )
   }
 
-// Notes a row put at hand that a filter may match Rust tells of without knowing the row.
-let noteLeft = (loop: t, cell: cell) =>
+// Notes that the row was put at hand. Rust hears of that later, so what it tells of a filter until
+// then may lack the row.
+let noteRowPutAtHand = (loop: t, cell: cell) =>
   if loop.usesFilters {
     let left = switch loop.leftSince->Array.last {
     | Some({leftIn} as left) if leftIn === loop.handOvers => left
@@ -134,17 +137,18 @@ let noteLeft = (loop: t, cell: cell) =>
     left.cells->Array.push(cell)->ignore
   }
 
-let noteLost = (loop: t) => loop.leftSince->Array.forEach(left => left.isAnyLost = true)
+let noteRowLetGoOf = (loop: t) => loop.leftSince->Array.forEach(left => left.isAnyLost = true)
 
-// Which filters match the right row nobody here can tell.
+// Lets go of a row that is wrong. The matches of filters aren't known any more, because the right
+// row may match others.
 let letGoOf = (loop: t, cell: cell) => {
   cell.isAtHand = false
   cell.table->forgetFilters
-  loop->noteLost
+  loop->noteRowLetGoOf
 }
 
-// Keeps which rows match from now on, told as of some event, where every row at hand that may
-// since is among `mayMatch`.
+// Has the matches of the filter known from now on. No row outside `mayMatch` matches it. Nothing is
+// learned if one of those isn't at hand any more.
 let learnFilter = (cell: cell, {matches} as filter: filter, ~mayMatch: array<cell>) =>
   if !filter.isKnown && mayMatch->Array.every(({isAtHand}) => isAtHand) {
     filter.isKnown = true
@@ -166,14 +170,14 @@ let learnFilter = (cell: cell, {matches} as filter: filter, ~mayMatch: array<cel
     known->KnownFilters.add(cell, filter)
   }
 
-// Lets go of every row at hand and its number. Runs that go on by themselves still know those
-// they wrote, were told of or wait for.
+// Lets go of all rows at hand, and of all numbers. Runs that are under way keep the cells they
+// wrote, were told of or wait for, but those have to be named anew as well.
 let forgetRows = (loop: t) => {
   let release = (named: named) => named.keptFrom = named.namedCells->Array.length
   loop.unnumbered->Array.forEach(release)
   release(loop.named)
   loop.cellsByNumber = Map.make()
-  loop->noteLost
+  loop->noteRowLetGoOf
   loop.tables->Array.forEach(table => {
     table.cells = Map.make()
     table->forgetFilters
@@ -215,7 +219,7 @@ let tableFor = (loop: t, ~entityConfig: Internal.entityConfig, ~scope) =>
       cells: Map.make(),
       filters: Map.make(),
       knownFilters: Null.null,
-      // Worth asking for until it shows otherwise.
+      // High enough to ask Rust at first. See `RowReads.find`.
       foundShare: 0.5,
       readsNotAtHand: 0,
     }

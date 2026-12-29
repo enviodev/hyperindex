@@ -1,5 +1,5 @@
-//! Hands the planner what JavaScript did and what storage answered, off the JavaScript
-//! thread, and does what it plans.
+//! Gives the planner what JavaScript handed over and what storage answered, and carries out its
+//! plans. This runs off the JavaScript thread.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
@@ -22,7 +22,7 @@ use super::{Engine, TaskError};
 use crate::entity_filter::Condition;
 use crate::js_number::{chain_id_from_js, count_to_js};
 
-/// JavaScript numbers its events from here.
+/// The position of the first event of a run of the indexer, as in `RunLoop.make` in JavaScript.
 const FIRST_POSITION: u64 = 1;
 
 struct RowsOfEngine<'a>(&'a Engine);
@@ -45,7 +45,7 @@ impl StoredRows for RowsOfEngine<'_> {
     }
 }
 
-/// What a hand-over names, as it came.
+/// The names in a hand-over, as they came: see `HandedOver`.
 pub(super) struct NamesHandedOver {
     added_tables: Vec<Table>,
     added_kinds: Vec<FilterKind>,
@@ -55,10 +55,11 @@ pub(super) struct NamesHandedOver {
     values: String,
 }
 
-/// Those of one condition of a filter, each its elements.
+/// The values of one condition of a filter. Each is a list of elements, which is one long for a
+/// value that is no list.
 type ValuesOfCondition = Vec<Vec<Option<String>>>;
 
-/// An id as it was before JavaScript put `\0` for a NUL and `\\` for a backslash.
+/// Undoes `escapeNul` of JavaScript, which writes `\0` for a NUL and `\\` for a backslash.
 fn unescaped(id: &str) -> Cow<'_, str> {
     if !id.contains('\\') {
         return Cow::Borrowed(id);
@@ -74,7 +75,6 @@ fn unescaped(id: &str) -> Cow<'_, str> {
     Cow::Owned(text)
 }
 
-/// How many values the queries name.
 fn values_of(queries: &[Vec<Condition>]) -> usize {
     let conditions = queries.iter().flatten();
     conditions
@@ -84,10 +84,9 @@ fn values_of(queries: &[Vec<Condition>]) -> usize {
 }
 
 impl Engine {
-    /// Takes over what JavaScript's runs of handlers did. What is to run next comes as
-    /// `RunHandlers`.
+    /// Takes in what JavaScript did. The answer comes as `HostRequest::RunHandlers`.
     pub(crate) fn hand_over(self: &Arc<Self>, handed: HandedOver) -> Result<()> {
-        // Memory has what the last batch changed by the time another starts.
+        // By the time another batch starts, `entities` has what the last one changed.
         let forgets_stored = handed.is_rolled_back || handed.batch_end.is_some();
         let starts_over = handed.starts_over_at.is_some();
         let (mut handed, names) = self.runs_handed_over(handed)?;
@@ -190,7 +189,7 @@ impl Engine {
         now_ms
     }
 
-    /// Has the planner go on at that time.
+    /// Has the planner go on at that time without any input.
     fn wake_at(self: &Arc<Self>, at_ms: u64) {
         {
             let planning = &mut self.state().planning;
@@ -233,7 +232,7 @@ impl Engine {
         }
         let reaches_further = {
             let mut state = self.state();
-            // Before JavaScript hears that the batch is over.
+            // This comes before JavaScript hears that the batch is over, and asks to write it.
             if let Some(batch) = batch {
                 state.planning.batch = batch;
             }
@@ -385,7 +384,7 @@ impl Engine {
         Ok((handed, names))
     }
 
-    /// Reads what a hand-over names, off the JavaScript thread.
+    /// Reads the ids and filters a hand-over names.
     fn read_names(
         &self,
         names: NamesHandedOver,

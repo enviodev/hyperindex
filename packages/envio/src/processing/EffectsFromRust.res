@@ -1,5 +1,5 @@
-// The calls of effects Rust has made (`cli/src/engine/run_effects.rs`), and what became of them:
-// Rust tells which to make and when, who hears of a failure, and which outputs are stored.
+// Makes the calls of effects that Rust decides on (`cli/src/engine/run_effects.rs`), and tells Rust
+// what became of them. Rust also decides who hears of a failure and which outputs are stored.
 
 open HandlerRun
 open RunState
@@ -17,7 +17,7 @@ type endOfCall =
   | @as(4) IsStored
   | @as(5) IsNotStored
 
-// Many calls end at once, and Rust is to hear of them in one go.
+// Many calls end at about the same time, so Rust hears of them together.
 let wakeOnceAllAreOver = (loop: t) =>
   if loop.isIdle && !loop.isWakeAsked {
     loop.isWakeAsked = true
@@ -27,7 +27,7 @@ let wakeOnceAllAreOver = (loop: t) =>
     })
   }
 
-let isOver = (loop: t, {callNumber}, end: endOfCall, ~attempt=0, ~uses=[]) => {
+let tellCallIsOver = (loop: t, {callNumber}, end: endOfCall, ~attempt=0, ~uses=[]) => {
   loop.callsOver->Array.pushMany([callNumber, attempt, (end :> int), uses->Array.length])
   loop.callsOver->Array.pushMany(uses->Array.map(({callNumber}) => callNumber))
   loop->wakeOnceAllAreOver
@@ -120,7 +120,7 @@ let rec makeAttempt = (loop: t, call, number) => {
         loop->abortPreloads(call)
         effectRun.sawAbort ? Aborted : Failed
       }
-      loop->isOver(call, end, ~attempt=number, ~uses=attempt.uses)
+      loop->tellCallIsOver(call, end, ~attempt=number, ~uses=attempt.uses)
     }
   }
   running->Microtasks.settle(
@@ -129,7 +129,7 @@ let rec makeAttempt = (loop: t, call, number) => {
   )
 }
 
-// Alone an effect that calls another really awaits it.
+// Unlike a handler, an effect that calls another really awaits it.
 and callFromEffect = (loop: t, {ofCall, uses} as attempt, effect: Internal.effect, input) => {
   let {hostState} = loop.runtime
   let {calledFor} = ofCall
@@ -171,15 +171,15 @@ let readStored = async (loop: t, outputs, calls: array<call>) => {
     ~onOutput=(cacheKey, output) => found->Map.set(cacheKey, output),
   )
   calls->Array.forEach(call =>
-    // Unless a rollback came.
+    // After a rollback the call is another one.
     if loop.callsByNumber->Map.get(call.callNumber) === Some(call) {
       // An output may be undefined.
       if found->Map.has(call.cacheKey) {
         call.isStored = true
         loop->takeOutput(call, found->Map.get(call.cacheKey)->(Utils.magic: option<'a> => 'a))
-        loop->isOver(call, IsStored)
+        loop->tellCallIsOver(call, IsStored)
       } else {
-        loop->isOver(call, IsNotStored)
+        loop->tellCallIsOver(call, IsNotStored)
       }
     }
   )
@@ -188,7 +188,8 @@ let readStored = async (loop: t, outputs, calls: array<call>) => {
 let forEachCall = (loop: t, numbers: Uint32Array.t, f) =>
   numbers->TypedArray.forEach(number => loop.callsByNumber->Map.get(number)->Option.forEach(f))
 
-// `fields` numbers each, the first of them a call. One from before a rollback is gone.
+// `numbers` has `fields` numbers for each entry, the first of which names a call. Calls from before
+// a rollback are gone, so entries for those are skipped.
 let forEachCallOf = (loop: t, numbers: Uint32Array.t, ~fields, f) =>
   for at in 0 to numbers->TypedArray.length / fields - 1 {
     let field = field => numbers->TypedArray.get(at * fields + field)->Option.getUnsafe
@@ -271,7 +272,8 @@ let store = (call, lastStored: option<HandlerRun.subject>) => {
   call.storedAt = lastStored->Option.map(subject => (subject->chainIdOf, subject->blockOf))
 }
 
-// Once nothing here uses the output any more, and the next one to ask for it can read it.
+// Lets go of the output, unless something uses it, or storage doesn't have it yet for the next one
+// that asks.
 let letGoOf = (loop: t, call) => {
   let isWritten = switch call.storedAt {
   | Some((chainId, block)) =>
@@ -283,7 +285,7 @@ let letGoOf = (loop: t, call) => {
   if isWritten && call.usedAt < loop.front && call.awaitedBy->Utils.Array.isEmpty {
     let {byKey} = loop->callsOf(call.outputs)
 
-    // Since a rollback another may be the call with that input.
+    // Since a rollback another call may stand for that input.
     if byKey->Map.get(call.cacheKey) === Some(call) {
       byKey->Map.delete(call.cacheKey)->ignore
     }
@@ -292,8 +294,8 @@ let letGoOf = (loop: t, call) => {
   }
 }
 
-// `lastStored` is the last event stored just now. `isCurrent` is whether nothing started over
-// since Rust told.
+// `lastStored` is the last event stored with this message. `isCurrent` tells whether nothing
+// started over since Rust sent it.
 let receive = (
   loop: t,
   {
@@ -323,8 +325,8 @@ let receive = (
     let error = call.error->Option.getOr(PreloadAbort.error)
     switch call.late->Null.toOption {
     | Some(late) => late.refuseLate(error)
-    // The handler did nothing with the promise. Nobody handles that it is rejected, which stops the
-    // indexer.
+    // The handler did nothing with the promise, so nobody handles this rejection. It stops the
+    // indexer, as it does for a promise of the user's own.
     | None => RunScope.outside(() => Promise.reject(error)->ignore)
     }
     call.late = Null.null
@@ -343,7 +345,7 @@ let receive = (
   )
   toRead->Map.forEachWithKey((calls, outputs) => loop->readStored(outputs, calls)->Promise.ignore)
   loop->forEachCallOf(calls, ~fields=2, (call, field) =>
-    // It may have come of the attempt that timed out.
+    // An attempt that timed out may have returned the output since.
     if !call.hasOutput {
       loop->makeAttempt(call, field(1))
     }

@@ -106,8 +106,8 @@ pub(crate) struct ChainBeforeBatch {
     /// Whether the chain's writes keep history, as the batch begins: entering
     /// the reorg threshold after this batch leaves its decision as it was.
     pub(crate) should_save_history: bool,
-    /// Items built ahead for this batch and those after it, taken when they
-    /// answer its build.
+    /// Items built ahead for this batch and those after it. The batch takes them
+    /// if building them now would give the same.
     pub(crate) prebuilt: VecDeque<Prebuilt>,
 }
 
@@ -130,7 +130,7 @@ pub(crate) struct BuiltAhead {
     pub(crate) count: u32,
 }
 
-/// Builds a prebuilt's items: what it is waiting on.
+/// What it takes to build the items of a `Prebuilt`.
 pub(crate) struct Prebuild {
     pub(crate) chunk: u32,
     /// The chunk of the chain it comes after.
@@ -142,15 +142,15 @@ pub(crate) struct Prebuild {
     pub(crate) target_items: u32,
 }
 
-/// A prebuild with whom it answers.
+/// A `Prebuild` with where to send what it builds.
 pub(crate) struct Prebuilding {
     prebuild: Prebuild,
     built: Arc<OnceLock<BuiltAhead>>,
     items: oneshot::Sender<Result<BatchItems>>,
 }
 
-/// A chain's items, and the number JavaScript knows them by when it has them
-/// already.
+/// A chain's items. JavaScript has them already if they have the number of a
+/// chunk.
 pub(crate) struct BatchItems {
     pub(crate) items: HeldItems,
     pub(crate) chunk: Option<u32>,
@@ -165,7 +165,7 @@ impl Prebuilt {
             && self.target_items == target_items
     }
 
-    /// Whether building them again now would build the same.
+    /// Whether building the items now would give the same ones.
     pub(crate) fn is_up_to_date(&self, chain: &ChainOrderInput, target_items: u32) -> bool {
         let from_block = chain.progress_block_number + 1;
         self.fits(from_block, chain.buffer_block_number, target_items)
@@ -176,7 +176,7 @@ impl Prebuilt {
                     >= target_items)
     }
 
-    /// Whether they start where the chain got to.
+    /// Whether the items start where the chain got to.
     pub(crate) fn starts_after(&self, progress_block_number: i64) -> bool {
         self.from_block == progress_block_number + 1
     }
@@ -366,7 +366,7 @@ async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<
         {
             return built;
         }
-        // Those after it start where it would have ended.
+        // The items after them start where these would have ended, so they are of no use either.
         chain.prebuilt.clear();
     }
     let items = chain
@@ -390,8 +390,8 @@ pub(crate) async fn make(
             .collect::<Vec<_>>(),
         target_items,
     );
-    // Those of the items built ahead in the order they were: JavaScript runs them ahead in that
-    // one, and all over again in any other.
+    // Items built ahead come in the order they were built. JavaScript runs them ahead in that
+    // order, and would have to run them all over again in any other.
     order.sort_by_key(|&index| {
         let next = chains[index].prebuilt.front();
         next.map_or(u32::MAX, |prebuilt| prebuilt.chunk)
@@ -408,7 +408,7 @@ pub(crate) async fn make(
             break;
         }
         let chain = &mut chains[index];
-        // Those built ahead are for a batch of their own.
+        // Items built ahead make up a batch of their own.
         if total_batch_size > 0 && !chain.prebuilt.is_empty() {
             break;
         }

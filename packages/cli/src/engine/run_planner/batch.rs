@@ -1,8 +1,8 @@
-//! Stores the events whose runs count, and gathers what those of a batch left.
+//! Stores the events whose runs count, and collects what the events of a batch left.
 
 use super::*;
 
-/// Where a run's row is among those handed over with it.
+/// A row that a run left, as its place in the hand-over that brought it.
 #[derive(Clone)]
 pub(crate) struct WrittenRow {
     pub(super) changes: Arc<StagedChanges>,
@@ -18,10 +18,10 @@ impl WrittenRow {
     }
 }
 
-/// What the events of a batch left, by table and key.
+/// The rows that the events of a batch left, by table and key.
 #[derive(Default)]
 pub(crate) struct RowsStored {
-    /// With the hash of each.
+    /// Each with its hash.
     rows: HashTable<(u64, Table, WrittenRow)>,
     hasher: DefaultHashBuilder,
 }
@@ -64,7 +64,8 @@ pub(super) struct StoredChange {
 }
 
 impl RunPlanner {
-    /// Stores the events of the batch whose runs count. Returns whether the next fails for good.
+    /// Stores the events of the batch from the front on whose runs count. Returns whether the
+    /// handler of the next one failed for good.
     pub(super) fn store_finished(&mut self, stored: &mut dyn StoredRows) -> bool {
         let stored_before = self.batch.len();
         let mut has_failed = false;
@@ -114,8 +115,9 @@ impl RunPlanner {
         has_failed
     }
 
-    /// What the batch's write takes: of a row that keeps history or that some store keeps
-    /// every change of, the last change of each block, and else the last one.
+    /// The changes to write for the batch. For a row with history, or one that ClickHouse keeps
+    /// every change of, that is the last change of each block. For any other row it is the last
+    /// change.
     pub(super) fn finish_batch(
         &mut self,
         schema: &Schema,
@@ -135,7 +137,7 @@ impl RunPlanner {
             let keeps_every_change = schema.entity(table.entity)?.clickhouse.is_some()
                 || match table.chain_id {
                     Some(chain_id) => blocks.history_chain_ids.contains(&chain_id),
-                    // Any chain's rollback reaches it.
+                    // The rollback of any chain may take back changes of a row all chains share.
                     None => !blocks.history_chain_ids.is_empty(),
                 };
             let block = (change.chain_id, change.block_number);

@@ -1,4 +1,4 @@
-// The filters of a table whose matches are at hand, kept as rows change.
+// Keeps which rows at hand match the filters of a table, as the rows change.
 
 open HandlerRun
 
@@ -42,7 +42,7 @@ let compare = (filterCell: cell, cell, row: row) =>
   | None => ()
   }
 
-// The row at hand was `before`, or not at hand and matches none of them.
+// The row changed from `before`, which is null if it wasn't at hand.
 let update = ({byField, others}: knownFilters, cell: cell, ~before: row, row) => {
   byField->Array.forEach(({fieldName, keyOf, byValue}) => {
     let compareWhereEqual = (of_: row) =>
@@ -66,24 +66,23 @@ let update = ({byField, others}: knownFilters, cell: cell, ~before: row, row) =>
   others->Array.forEach(filterCell => filterCell->compare(cell, row))
 }
 
-// The rows put at hand between two hand-overs, for a filter learned later to be compared with
-// few of them.
+// The rows put at hand between two hand-overs, arranged so that a filter is compared with few.
 type rec left = {
-  // The hand-over that tells of them.
+  // The hand-over that tells Rust of them.
   leftIn: int,
   cells: array<cell>,
   indexes: array<leftIndex>,
-  // Some row at hand was let go of since.
+  // Some row was let go of since, so one of these may be missing.
   mutable isAnyLost: bool,
 }
 
-// By the value of one field.
+// The rows of one table by the value of one field.
 and leftIndex = {
   table: table,
   field: string,
   keyOf: unknown => unknown,
   byValue: Map.t<unknown, array<cell>>,
-  // So many of `cells` are in it.
+  // How many of `cells` were added to it so far.
   mutable indexed: int,
 }
 
@@ -118,7 +117,7 @@ let indexOf = (left: left, table: table, field) => {
   index
 }
 
-// Those of them that may match.
+// The rows that may match the filter.
 let mayMatch = (left: left, table: table, filter: EntityFilter.t) =>
   switch filter->valuesNamed {
   | None => left.cells->Array.filter(cell => cell.table === table)

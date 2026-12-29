@@ -1,12 +1,13 @@
-// What the events of a batch left of each row, every block's change of it.
+// Collects the rows that the events of a batch left, for the test indexer: the last change of each
+// block.
 
 // The rows of an entity within one chain scope.
 type rows = {
   entityConfig: Internal.entityConfig,
   scope: Internal.chainScope,
-  // The last of each row, by its key.
+  // The last change of each row, by its key.
   latest: Map.t<string, Change.t<Internal.entity>>,
-  // Those of blocks before.
+  // The changes of earlier blocks.
   previous: array<Change.t<Internal.entity>>,
 }
 
@@ -35,7 +36,7 @@ type changedRows = {
   changes: array<Change.t<Internal.entity>>,
 }
 
-// Those of the batch. The next starts with none.
+// Returns the changes of the batch, and starts the next one with none.
 let take = (self: t) => {
   let {byTable} = self
   self.byTable = Map.make()

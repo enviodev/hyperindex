@@ -1,8 +1,8 @@
-//! Tells JavaScript what to run next, with the rows it takes.
+//! Tells JavaScript what to run next, with the rows that needs.
 
 use super::*;
 
-/// `host::FiltersToRuns`, as it is put together.
+/// Builds a `host::FiltersToRuns`.
 #[derive(Default)]
 struct FiltersTold {
     run_ends: Vec<u32>,
@@ -107,35 +107,35 @@ impl From<EffectsToDo> for host::EffectsToDo {
 }
 
 impl RunPlanner {
-    /// Whether every run JavaScript handed over counts, told once until it does anything but
-    /// go on in order: with the rows it has to let go of first.
-    pub(super) fn settled(&mut self) -> Option<Settled> {
-        if self.is_settled_told || self.runs.fresh_from() == self.runs.end() {
+    /// Tells JavaScript once that every run it handed over counts, so it can run the fresh events
+    /// in order, and which rows it has to let go of first. None if there are runs that don't count.
+    pub(super) fn every_run_counts(&mut self) -> Option<EveryRunCounts> {
+        if self.is_told_every_run_counts || self.runs.fresh_from() == self.runs.end() {
             return None;
         }
         let at_hand = |CellId(number): CellId| self.at_hand[number as usize];
         let wrong = self.runs.wrong_rows_at_hand(self.front_heard, at_hand)?;
-        self.is_settled_told = wrong.is_empty();
+        self.is_told_every_run_counts = wrong.is_empty();
         let wrong: Vec<u32> = wrong.iter().map(|&CellId(number)| number).collect();
-        Some(Settled {
+        Some(EveryRunCounts {
             position: u64_to_js(self.runs.fresh_from()),
             wrong_rows: wrong.into(),
         })
     }
 
-    /// None where there is nothing to tell.
+    /// None if there is nothing new for JavaScript.
     pub(super) fn tell(
         &mut self,
         started: Vec<RunToStart<FoundRow>>,
         answers: Answers,
         effects: EffectsToDo,
-        settled: Option<Settled>,
+        every_run_counts: Option<EveryRunCounts>,
         reaches_further: bool,
         has_failed: bool,
         refusal: Option<Refusal>,
     ) -> Result<Option<HostRequest>> {
         let front = self.runs.front();
-        let goes_on = |run: &RunUnderWay| run.goes_on_by_itself;
+        let goes_on = |run: &RunUnderWay| run.awaits_own_work;
         let is_front_waiting = front < self.batch_end
             && (self.runs.is_front_waiting() || self.under_way.get(&front).is_some_and(goes_on));
         let forgets_rows = self.cells_since_forgotten > self.most_cells;
@@ -148,7 +148,7 @@ impl RunPlanner {
             || front != self.told_front
             || is_front_waiting != self.told_waiting
             || forgets_rows
-            || settled.is_some()
+            || every_run_counts.is_some()
             || effects != EffectsToDo::default()
             || reaches_further
             || has_failed
@@ -217,7 +217,7 @@ impl RunPlanner {
             write_key(&mut ids, key);
         }
         if forgets_rows {
-            // Last: what is told here is still at hand when JavaScript lets go.
+            // JavaScript does this after the runs told here, so they still know all numbers.
             self.forgets_told += 1;
             self.cells_since_forgotten = 0;
             self.runs.javascript_forgets_rows();
@@ -245,7 +245,7 @@ impl RunPlanner {
             awaits_answers,
             forgets_rows,
             may_start_until: u64_to_js(self.may_start_until),
-            settled,
+            every_run_counts,
             front: u64_to_js(front),
             is_front_waiting,
             has_failed,

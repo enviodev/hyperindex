@@ -116,8 +116,8 @@ pub(crate) struct ProcessingSettings {
     pub(crate) hands_items_ahead: bool,
 }
 
-/// Batches handed to JavaScript ahead of the one that runs at least, for its handlers
-/// to find out what they need while the front waits.
+/// How many batches are handed to JavaScript ahead of the running one at least. Their handlers find
+/// out what they need while the front waits.
 const LEAST_BATCHES_AHEAD: u32 = 3;
 
 /// What an object of the in-memory objects target is taken to weigh, for the

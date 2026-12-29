@@ -1,62 +1,64 @@
-//! Takes in what JavaScript hands over: plays the log of its runs back.
+//! Takes in what JavaScript hands over, and plays back the log of its runs.
 
 use super::*;
 
-/// Numbers of rows from here on are places among those the hand-over names.
+/// From here on a number of a row or filter in the log is its place in the list of names the
+/// hand-over brings. Below, it is a `CellId`.
 const FIRST_NAMED: u32 = 1 << 31;
 
-/// An entry of the log. Its place here is its number there, as `RunLog.res` spells it out.
+/// An entry of the log, which is a pair of numbers. The first one is the place of the entry here,
+/// as `RunLog.res` has it too. The second one names what it is about: a position, a cell or a call.
 #[derive(Clone, Copy, Debug, strum::FromRepr)]
 #[repr(u32)]
 enum LogEntry {
-    /// The run of the event at the position starts. What follows is of it.
+    /// The event at the position starts a run. The entries after it are about that run.
     Starts,
-    /// The same, for the event that ends a stretch run in order.
+    /// The same. JavaScript ran the event in order until it found that the run may not count.
     StartsInItsTurn,
-    /// What follows is of the run of that event, which went on by itself.
+    /// The entries after it are about the run of the event at the position, which started before.
     GoesOnWith,
     Reads,
     AsksFor,
-    /// JavaScript took the row from memory, by `find_row`.
+    /// JavaScript got the row from memory with `find_row`.
     Finds,
-    /// What follows are the rows the filter matched.
+    /// The run read by the filter. An entry `Matches` follows for each row it matched.
     Filters,
-    /// The run read the row, which the filter matched.
     Matches,
-    /// The next row of its table among those handed over is what the run leaves in this one.
+    /// The run leaves this row as the next one in the hand-over of its entity.
     Writes,
     IsOver,
-    /// It asked for rows that aren't at hand.
+    /// It asked for something JavaScript doesn't have.
     IsAborted,
     Fails,
     ReadsTooMuch,
-    /// It waits for something of its own.
-    GoesOnByItself,
+    /// Its handler waits for something other than `context`, such as a timer.
+    AwaitsOwnWork,
+    /// JavaScript let go of all rows and numbers.
     ForgetsRows,
-    /// It was told that it has the wrong row.
+    /// JavaScript let go of this row, because it was told that it is a wrong one.
     LetsGoOf,
-    /// Every event from the position on ran to its end in order, on right rows. What follows
-    /// is what the last of them left.
+    /// The events from this position to the one of `RanInOrderUntil` ran in order, on right rows.
+    /// The entries between tell what they left.
     RanInOrderFrom,
-    /// The rows that follow are of the event at the position.
+    /// The entries after it are about what the event at the position left.
     LeftBy,
     RanInOrderUntil,
-    // What follows names a call of an effect.
-    /// The run found the output, or in order the one the last `LeftBy` names.
+    /// The run, or the event of the last `LeftBy`, used the output of the call.
     ReadsOutput,
-    /// The run awaits an output that isn't there.
+    /// The run awaits the output of the call, which isn't there.
     AsksForOutput,
-    /// The run called for one that isn't there, and may go on without.
+    /// The run made the call, whose output isn't there, and may go on without it.
     Calls,
-    /// What follows is asked for the event at the position by a run that goes on until it gets it,
-    /// and that is told of no more than that: it finds out what the event needs.
+    /// For handlers that read `context.isPreload`: the run that finds out what the event at the
+    /// position needs asks for what the entries after it name, and waits for it. Nothing else is
+    /// told of that run.
     LooksUpFor,
-    /// The same, by the run that counts. Those of every event before it are told.
+    /// The same for the run that counts, once all runs before it are told.
     LooksUpAtItsTurn,
 }
 
 /// What became of a call. Its place here is its number in `calls_over`, as `EffectsFromRust.res`
-/// spells it out.
+/// has it too.
 #[derive(Clone, Copy, Debug, strum::FromRepr)]
 #[repr(u32)]
 enum EndOfCall {
@@ -64,12 +66,13 @@ enum EndOfCall {
     Returned,
     Failed,
     Aborted,
-    /// Storage has its output.
+    /// The output was found in storage, or it wasn't.
     IsStored,
     IsNotStored,
 }
 
-/// Events that ran in order, and the rows they left, each with the event that did last.
+/// Events that ran in order, with the rows and outputs told of them. Each row comes once, with the
+/// last event that left it.
 struct Stretch {
     from: u64,
     left_by: u64,
@@ -115,7 +118,7 @@ impl RunPlanner {
             self.add_call(CallId(number), effect);
         }
         for &[caller, awaited] in handed.awaited_outputs.as_chunks::<2>().0 {
-            self.effects.is_awaited_by(CallId(awaited), CallId(caller));
+            self.effects.add_awaiter(CallId(awaited), CallId(caller));
         }
         self.calls_are_over(&handed.calls_over, now_ms)?;
         let named = self.cells_named(handed.named)?;
@@ -131,7 +134,7 @@ impl RunPlanner {
             wanted,
         )?;
         for id in handed.outputs_let_go_of.into_iter().map(CallId) {
-            self.effects.is_let_go_of(id);
+            self.effects.let_go_of(id);
             if let Some(cell) = self.cells_of_calls.remove(&id) {
                 let CellId(number) = cell;
                 self.cells[number as usize].call = None;
@@ -155,7 +158,7 @@ impl RunPlanner {
         self.effects.add_call(id, effect);
     }
 
-    /// Gives the number of a cell nobody names any more, or a new one.
+    /// Takes a cell that stands for nothing any more, or else a new one.
     fn add_cell(&mut self, named: NamedCell) -> CellId {
         let Some(cell) = self.free_cells.pop() else {
             self.cells.push(named);
@@ -195,7 +198,7 @@ impl RunPlanner {
                 EndOfCall::IsStored => self.effects.was_read(id, true),
                 EndOfCall::IsNotStored => self.effects.was_read(id, false),
             };
-            // One from before a rollback is nobody's.
+            // JavaScript may still tell of calls from before a rollback.
             if is_there && let Some(&cell) = self.cells_of_calls.get(&id) {
                 self.runs.output_arrived(cell);
             }
@@ -209,7 +212,7 @@ impl RunPlanner {
             let Some(cell) = self.cells_of_calls.get(id) else {
                 continue;
             };
-            self.runs.output_failed(*cell, front);
+            self.runs.go_on_without(*cell, front);
             if let Some(run) = &mut self.on_own_rows {
                 run.asked.retain(|asked| asked != cell);
             }
@@ -249,7 +252,7 @@ impl RunPlanner {
         self.at_hand.fill(None);
         self.rows_told.clear();
         self.under_way.clear();
-        self.left_run = None;
+        self.given_up_run = None;
         self.on_own_rows = None;
         self.lookups.clear();
         if let Some(at_their_turn) = &mut self.at_their_turn {
@@ -259,15 +262,15 @@ impl RunPlanner {
         self.on_their_way.clear();
         self.refused.clear();
         self.filters.clear();
-        self.woken_filters.clear();
+        self.filters_to_compare.clear();
         self.may_start_until = self.runs.front().saturating_sub(1);
-        self.is_settled_told = false;
-        // JavaScript waits for no answer from before.
+        self.is_told_every_run_counts = false;
+        // JavaScript expects no answer to what it handed over before.
         self.answers = 0;
         self.numbers.clear();
     }
 
-    /// JavaScript gets to know the number of each.
+    /// The cells of what the hand-over names. JavaScript is told their numbers.
     fn cells_named(&mut self, named: Vec<(u32, Named)>) -> Result<Vec<CellId>> {
         let mut cells = Vec::with_capacity(named.len());
         let mut new_filters: BTreeSet<CellId> = BTreeSet::new();
@@ -295,7 +298,7 @@ impl RunPlanner {
             let known_since = &mut self.cells[number as usize].known_since;
             *known_since = Some(self.forgets_done).max(*known_since);
         }
-        self.match_events_with(&new_filters)?;
+        self.compare_events_with(&new_filters)?;
         Ok(cells)
     }
 
@@ -349,12 +352,12 @@ impl RunPlanner {
     ) -> Result<()> {
         let mut rows_written: BTreeMap<u32, usize> = BTreeMap::new();
         let mut position = 0;
-        // None once it is over, or goes on by itself.
+        // The run that the next entries are about.
         let mut current: Option<RunUnderWay> = None;
         let mut stretch: Option<Stretch> = None;
-        // The event that is looked up for, and whether it is at its turn.
+        // The event of the last `LooksUpFor` or `LooksUpAtItsTurn`, and whether it was the latter.
         let mut looks_up: Option<(u64, bool)> = None;
-        // By what the run that goes on filtered since the log told of it last.
+        // The filters `current` read by, each with the rows it matched.
         let mut filtered: Vec<(CellId, Vec<CellId>)> = Vec::new();
         for &[kind, of] in log.as_chunks::<2>().0 {
             let kind = LogEntry::from_repr(kind)
@@ -371,13 +374,12 @@ impl RunPlanner {
                     }
                     position = first_position + u64::from(of);
                     looks_up = None;
-                    // A run that puts back a row comes after one of these in the log, whether it
-                    // runs again or goes on after a wait. JavaScript starts no new event until
-                    // it hears that this was taken in.
+                    // An event that isn't fresh may have put back rows that later events had left.
+                    // JavaScript starts no fresh event before it hears that this was taken in.
                     self.is_answer_due |= position < self.runs.fresh_from();
                     self.runs.started(position);
                     if matches!(kind, LogEntry::StartsInItsTurn) {
-                        self.runs.runs_in_its_turn(position);
+                        self.runs.ran_at_its_turn(position);
                     }
                     let before = self.under_way.remove(&position);
                     if matches!(kind, LogEntry::GoesOnWith) {
@@ -385,8 +387,8 @@ impl RunPlanner {
                         continue;
                     }
                     current = Some(RunUnderWay::default());
-                    self.left_run.take_if(|left| *left == position);
-                    // JavaScript puts them at hand for this run. One it left may tell more before.
+                    self.given_up_run.take_if(|left| *left == position);
+                    // JavaScript puts these at hand as the run starts.
                     for (cell, version) in self.rows_told.remove(&position).unwrap_or_default() {
                         self.is_at_hand(cell, version);
                     }
@@ -404,7 +406,6 @@ impl RunPlanner {
                     {
                         matching.push(cell);
                     }
-                    // It found the row as the last event stored left it, which is the one before.
                     let is_awaiting = self.is_awaiting(position);
                     let version = match &self.on_own_rows {
                         Some(run) if run.position == position => run.rows.get(&cell).copied(),
@@ -454,13 +455,13 @@ impl RunPlanner {
                         .pop_front()
                         .context("JavaScript found a row nobody looked up")?;
                     let version = version_of(row.as_ref(), &self.hashers)?;
-                    // Unless an event stored since left another.
                     self.runs.row_arrived(cell, version);
                     self.is_at_hand(cell, version);
                     if let Some(run) = &mut self.on_own_rows
                         && run.position == position
                     {
-                        // No event was stored since, though storage may spell the row otherwise.
+                        // The row from memory is the stored one, though the versions of the two
+                        // may differ by how a value is written.
                         let version = self.runs.stored_version(cell).unwrap_or(version);
                         run.rows.insert(cell, version);
                     }
@@ -488,17 +489,17 @@ impl RunPlanner {
                     run.written.push((cell, row));
                     continue;
                 }
-                LogEntry::GoesOnByItself => {
+                LogEntry::AwaitsOwnWork => {
                     let run = current.get_or_insert_default();
-                    run.goes_on_by_itself = true;
-                    self.runs.waits_by_itself(position);
-                    self.is_settled_told = false;
+                    run.awaits_own_work = true;
+                    self.runs.awaits_own_work(position);
+                    self.is_told_every_run_counts = false;
                     continue;
                 }
                 LogEntry::LetsGoOf => {
                     let CellId(number) = cell();
                     self.at_hand[number as usize] = None;
-                    self.is_settled_told = false;
+                    self.is_told_every_run_counts = false;
                     continue;
                 }
                 LogEntry::RanInOrderFrom => {
@@ -540,7 +541,7 @@ impl RunPlanner {
                 LogEntry::AsksForOutput => {
                     let (id, cell) = self.cell_of(of)?;
                     if let Some((position, _)) = looks_up {
-                        self.effects.wants_too(position, id, true);
+                        self.effects.run_calls(position, id, true);
                         continue;
                     }
                     let run = current.get_or_insert_default();
@@ -548,7 +549,7 @@ impl RunPlanner {
                     match &mut self.on_own_rows {
                         Some(run) if run.position == position && run.awaits_answers => {
                             run.asked.push(cell);
-                            self.effects.wants_too(position, id, true);
+                            self.effects.run_calls(position, id, true);
                         }
                         _ => run.record.misses.push(cell),
                     }
@@ -559,30 +560,30 @@ impl RunPlanner {
                     if let Some((position, is_at_turn)) = looks_up {
                         if is_at_turn {
                             self.event(position)?.outputs.push(id);
-                            self.effects.wants_at_its_turn(position, id);
+                            self.effects.run_calls_at_its_turn(position, id);
                         } else {
-                            self.effects.wants_too(position, id, true);
+                            self.effects.run_calls(position, id, true);
                         }
                         continue;
                     }
                     current.get_or_insert_default().calls.push(id);
-                    // One that goes on by itself may do so for long.
+                    // It is called now, because the run may go on for long.
                     let may_call = self.runs.may_call_effects(position);
-                    self.effects.wants_too(position, id, may_call);
+                    self.effects.run_calls(position, id, may_call);
                     continue;
                 }
                 LogEntry::ForgetsRows => {
-                    self.is_settled_told = false;
+                    self.is_told_every_run_counts = false;
                     self.at_hand.fill(None);
                     self.runs.rows_are_forgotten();
                     self.forgets_done += 1;
-                    // JavaScript asks for them again.
+                    // JavaScript asks again for what its runs still wait for.
                     self.lookups.clear();
                     self.free_unused_cells(named, current.as_ref())?;
                     continue;
                 }
                 LogEntry::IsOver => RunEnd::Over,
-                LogEntry::IsAborted => RunEnd::AskedForMissingRows,
+                LogEntry::IsAborted => RunEnd::AskedForWhatIsMissing,
                 LogEntry::Fails => RunEnd::Failed,
                 LogEntry::ReadsTooMuch => RunEnd::ReadTooMuch,
             };
@@ -598,10 +599,10 @@ impl RunPlanner {
             for &(cell, version) in &record.writes {
                 self.is_at_hand(cell, version);
             }
-            if self.left_run == Some(position) {
+            if self.given_up_run == Some(position) {
                 continue;
             }
-            // Before the event leaves its rows, which are compared with a filter that wakes.
+            // This comes before the rows the run left are compared with the filters.
             if !self.filters.is_empty() {
                 let reads = record.reads.iter().map(|&(cell, _)| cell);
                 self.asked_for(position, reads.chain(record.misses.iter().copied()))?;
@@ -613,7 +614,7 @@ impl RunPlanner {
                 event.outputs = outputs;
                 event.outputs.extend(&calls);
             } else {
-                self.is_settled_told = false;
+                self.is_told_every_run_counts = false;
             }
             if self
                 .on_own_rows
@@ -632,14 +633,14 @@ impl RunPlanner {
             wanted.extend(cells.into_iter().map(|cell| (cell, position)));
             if !self.effects.is_empty() {
                 let may_call = self.runs.may_call_effects(position);
-                self.effects.wants(position, missed, calls, may_call);
+                self.effects.run_called(position, missed, calls, may_call);
             }
         }
         if let Some(mut run) = current {
             self.keep_filtered(position, &mut filtered, &mut run.record);
             self.under_way.insert(position, run);
         }
-        self.match_events_with_woken()
+        self.compare_events_with_new_filters()
     }
 
     /// Whether the run of the event gets answers to what it asks for.
@@ -664,7 +665,7 @@ impl RunPlanner {
         }
     }
 
-    /// Which filters each row matches.
+    /// Pairs of a filter and a row of `written` that it matches.
     fn matches_of(&self, written: &[(CellId, WrittenRow)]) -> Result<Vec<(CellId, CellId)>> {
         let mut matched = Vec::new();
         if !self.filters.is_empty() {
@@ -676,7 +677,7 @@ impl RunPlanner {
         Ok(matched)
     }
 
-    /// Every event of it counts as it is.
+    /// All runs of the stretch count.
     fn finish_stretch(&mut self, stretch: Stretch, until: u64) -> Result<()> {
         let Stretch {
             from,
@@ -688,7 +689,7 @@ impl RunPlanner {
             let holds_calls = self.at_their_turn.is_some();
             let event = self.event(position)?;
             event.written.clear();
-            // Else it holds what the run called and went on without.
+            // For handlers that read `context.isPreload` it already has the calls the run made.
             if !holds_calls {
                 event.outputs.clear();
             }
@@ -713,8 +714,8 @@ impl RunPlanner {
         Ok(())
     }
 
-    /// JavaScript has no number from before any more, so those of rows nothing here names
-    /// can be another's.
+    /// JavaScript let go of all numbers, so cells that nothing here uses either are free to stand
+    /// for something else.
     fn free_unused_cells(&mut self, named: &[CellId], current: Option<&RunUnderWay>) -> Result<()> {
         let mut is_used = self.runs.named_cells();
         let mut use_cell = |CellId(number): CellId| is_used[number as usize] = true;
@@ -739,7 +740,7 @@ impl RunPlanner {
         self.lookups.iter().for_each(|lookup| use_cell(lookup.cell));
         self.filters.under_way().for_each(&mut use_cell);
         self.filters.changed_rows().for_each(&mut use_cell);
-        // Rows are kept as long as a filter that matches them.
+        // A row has to keep its cell as long as a filter that matches it is there.
         let mut unused: BTreeSet<CellId> = BTreeSet::new();
         for (cell, named) in (0..).map(CellId).zip(&self.cells) {
             let CellId(number) = cell;

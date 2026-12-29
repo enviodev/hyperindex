@@ -1,17 +1,16 @@
-// Runs the handlers of the events, one after another, on the rows at hand, and tells Rust what
-// they did, which tells which runs count and which events are to run again.
+// Runs the handlers of the events one after another on the rows at hand, and tells Rust what each
+// run did. Rust tells which runs count and which events have to run again.
 //
-// Most events run in order, on rows Rust told are right. Of a stretch of those it hears from
-// which to which it goes, and once of each row what the last of them left.
+// Most events run in order, on rows that Rust said are right. Of a stretch of those it only hears
+// where it starts and ends, and how each row was left by the last of them.
 //
-// A run that asks for a row or an output that isn't at hand is aborted, once it asked for all it can.
-// Nothing of it is left but its log lines. So here are only the items, the rows at hand, and
-// of the events not stored what their handler printed or failed with.
+// A run that asks for a row or an output that isn't at hand is aborted at the end of its burst,
+// when it has asked for all it can. Its log lines are printed only if it counts.
 //
-// Handlers that read `context.isPreload` are the exception. Their early runs find out what an
-// event needs, for the rows to be at hand, and never count. The run that does comes at the event's
-// turn, one after another, awaits what isn't at hand and is never aborted: what follows happens
-// once per event. Rust hears of what both look up, and of those that count as run in order.
+// Handlers that read `context.isPreload` are the exception. Their early runs find out what an event
+// needs, and never count. The run that counts comes at the turn of the event, waits for what
+// isn't at hand and is never aborted, so what comes after `context.isPreload` was read happens
+// once per event.
 
 open HandlerRun
 open RunState
@@ -21,20 +20,21 @@ open RunAsks
 open RunResults
 open RowsFromRust
 
-// Runs never let the event loop turn while there are more, and Rust hears of what they did
-// as it turns.
+// Runs follow each other without letting the event loop turn. After this long it has to, and Rust
+// hears of what they did.
 let maxSecondsWithoutTurn = 0.005
 
-// Unless its handler read that the run counts, one is repeated that waited for rows, which then
-// are at hand, or for a promise an aborted run of another event left behind. It may find the next.
+// How often the run that counts is repeated because it waited for rows, which then are at hand, or
+// because it waited for a promise that an aborted run of another event had left. It isn't
+// repeated once the handler read `context.isPreload`.
 let maxRepeatedRuns = 2
 
-// The event at the front is stuck: what its handler printed is shown.
+// After this long at the front, an event is stuck, and the lines its handler logged are printed.
 let millisUntilStuck = 5_000
 
 let keptPromiseMessage = "The handler waits for a promise that another run of a handler made and that Envio aborted. Handlers start for many events before their turn, and such a run ends once it asks `context` for something that has to be loaded. So don't keep a promise outside the handler, for example in a map at the top of the file: keep the value once it is there. An effect with `cache: true` keeps its output for you."
 
-// Most runs await nothing.
+// Shared by all runs, because most of them wait for nothing.
 let noneAsked = []
 
 // What a handler returns needn't be a promise.
@@ -57,7 +57,7 @@ let rec turn = (loop: t) => {
   loop->step
 }
 
-// Starts the next run, or waits.
+// Starts the next run, or goes idle.
 and step = (loop: t) => {
   if loop.foundIsPreload {
     loop.foundIsPreload = false
@@ -84,10 +84,11 @@ and step = (loop: t) => {
   if loop.runtime.hostState->HostState.isStopped {
     loop->endBatch(HostState.stoppedWhileReading())
   } else if Clock.secondsBetween(~from=loop.turnedAt, ~to=now) >= maxSecondsWithoutTurn {
-    // Rust can do nothing about part of a stretch, but calls wait for others.
+    // A stretch is handed over once it is over: Rust can do nothing with part of it. But calls that
+    // ended may let others start.
     if loop.stretch === Null.null || loop.callsOver->Utils.Array.notEmpty || loop->readsIsPreload {
       if loop->readsIsPreload {
-        // The last run of a batch waits until Rust stored all of it.
+        // A batch may be stored up to here, while the handler of the next event still waits.
         loop->tellOfStretch(~end=loop->ranUntil)
       }
       loop->handOver
@@ -129,7 +130,7 @@ and rest = (loop: t, ~now) => {
   loop->watchForStuck
 }
 
-// The event at the front has nothing to do but wait, maybe for good.
+// Notices an event at the front that waits for long, maybe for ever.
 and watchForStuck = (loop: t) =>
   switch (loop.batch, loop.events->Array.get(0)) {
   | (Some({end}), Some({isStuck: false} as event))
@@ -144,7 +145,9 @@ and watchForStuck = (loop: t) =>
           ->Null.toOption
           ->Option.forEach(run => {
             printHeldLines(run)
-            run.asked->Array.forEach(asked => asked.isAlone = asked.askedFor->isForOutput)
+            run.asked->Array.forEach(asked =>
+              asked.goesOnWithoutTheOthers = asked.askedFor->isForOutput
+            )
             loop->answerNextRound(run)
           })
         },
@@ -177,8 +180,8 @@ and goOnWith = (loop: t, {message, at} as told, ~now) => {
       loop->push(ForgetsRows, 0.)
       loop->forgetRows
       if loop->readsIsPreload {
-        loop.forgottenIn = loop.handOvers
-        loop.forgottenUntil = end
+        loop.lastHandOverThatForgotRows = loop.handOvers
+        loop.frontFromWhichMemoryIsRight = end
         if isInOrder {
           loop->startStretch(~from=end)
         }
@@ -223,7 +226,7 @@ and start = (
     toldItCounts: false,
     hasWaited: false,
     hasWaitedForRows: false,
-    lookedUpIn: -1,
+    lastHandOverThatLooksUp: -1,
     holdsForOutputs: loop->readsIsPreload,
     refusedRead: None,
     hasMissed: false,
@@ -235,8 +238,8 @@ and start = (
     round: 0,
     asksMade: 0,
     isRoundOpen: false,
-    goesOnByItself: false,
-    isBurstWatched: false,
+    awaitsOwnWork: false,
+    isEndOfBurstWatched: false,
     writes: Null.null,
     outputsUsed: Null.null,
     onStored: Null.null,
@@ -257,7 +260,7 @@ and start = (
     for at in from to rowEnds->TypedArray.get(at)->Option.getUnsafe - 1 {
       loop->takeRow(message, at, (cell, row) => {
         loop->putRowOf(cell, row, ~position, ~leftAt=0.)
-        loop->noteLeft(cell)
+        loop->noteRowPutAtHand(cell)
         run->ownRows->Option.forEach(ownRows => ownRows->Map.set(cell, row))
       })
     }
@@ -286,7 +289,8 @@ and start = (
   }
   if !loop.isTickAsked {
     loop.isTickAsked = true
-    // By way of a microtask: a tick asked for in a tick comes before the microtasks do.
+    // It is asked for from a microtask, because a `nextTick` asked for within another one would run
+    // before the microtasks of the run do.
     Microtasks.resolved
     ->Promise.thenResolve(() =>
       Microtasks.onceOver(() => {
@@ -347,7 +351,7 @@ and end = (loop: t, run: run, status) => {
     }
     if run.status !== Over && run.kind !== OnceInOrder {
       loop->leaveOrder(run)
-      loop->isIrregular
+      loop->noteNotInOrder
       loop->push(Fails, 0.)
     }
     loop->recordSeconds(run)
@@ -356,7 +360,7 @@ and end = (loop: t, run: run, status) => {
   if loop.current->Null.toOption === Some(run) {
     loop.current = Null.null
 
-    // What the batch waits for.
+    // The batch may end here.
     if run->isInOrder && run.event.isLastOfChunk {
       loop->handOver
     }
@@ -366,10 +370,11 @@ and end = (loop: t, run: run, status) => {
   }
 }
 
-// What `context.isPreload` is in the run. Only one that counts reads false.
+// What `context.isPreload` is in the run. It is false only in the run that counts.
 let readIsPreload = (loop: t, run: run) => {
   if !(loop->readsIsPreload) {
-    // No source told. This one goes on as a preload run, and all else runs again.
+    // No handler source names it, so this is the first to know. The run goes on as a preload run,
+    // and every other one starts over.
     loop.runtime.readsIsPreload = true
     loop.foundIsPreload = true
     run.kind = Preload
@@ -386,11 +391,11 @@ let readIsPreload = (loop: t, run: run) => {
   isPreload
 }
 
-// The event runs again once what the run asked for is there.
+// The run asked for something that isn't at hand, so it is aborted at the end of its burst.
 let missed = (loop: t, run: run) => {
   run.hasMissed = true
-  if run.goesOnByItself && !run.isBurstWatched {
-    run.isBurstWatched = true
+  if run.awaitsOwnWork && !run.isEndOfBurstWatched {
+    run.isEndOfBurstWatched = true
     Microtasks.onceOver(() =>
       RunScope.outside(() => {
         loop->endBurst(run)
@@ -422,15 +427,15 @@ let make = (runtime: HandlerRuntime.t): t => {
     nextFresh: 1.,
     mayStartUntil: 0.,
     nextPreload: 1.,
-    forgottenIn: -1,
-    rowsPutBackIn: -1,
-    heardOf: 0,
-    forgottenUntil: 0.,
+    lastHandOverThatForgotRows: -1,
+    lastHandOverThatPutRowsBack: -1,
+    handOversRustHadTaken: 0,
+    frontFromWhichMemoryIsRight: 0.,
     eventsSinceMiss: 0,
     foundIsPreload: false,
     stretch: Null.null,
     reads: [],
-    irregularIn: -1,
+    lastHandOverNotInOrder: -1,
     keepsBlocks: (runtime.hostState->HostState.config).userEntities->Array.some(({storage}) =>
       storage.clickhouse
     ),

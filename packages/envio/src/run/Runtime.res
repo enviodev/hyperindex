@@ -149,9 +149,8 @@ type frontier = StorageClient.frontier
 // with the chain column of a per-chain entity.
 type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
 
-// What `RunLoop` does next. Rows are named by numbers and events by their position.
-// `Settled` in Rust.
-type settled = {position: float, wrongRows: Uint32Array.t}
+// `EveryRunCounts` in Rust.
+type everyRunCounts = {position: float, wrongRows: Uint32Array.t}
 
 // `FiltersToRuns` in Rust.
 type filtersToRuns = {
@@ -169,66 +168,43 @@ type retriedCall = {call: int, failures: int, failingForMs: float, waitMs: int}
 type waitingForLimit = {effect: int, calls: int, waitedMs: float}
 
 type effectsToDo = {
-  // To read the stored outputs of.
   reads: Uint32Array.t,
-  // To make, each with the number of its attempt.
   calls: Uint32Array.t,
-  // Those no longer waited for, the same way.
   timedOut: Uint32Array.t,
   retried: array<retriedCall>,
-  // Three numbers each: the call, the one whose attempt awaits it, and 1 where that is over
-  // with it.
   failedForCallers: Uint32Array.t,
-  // The handler of the event at the front is to get their errors.
   failedForFront: Uint32Array.t,
-  // Handlers of events stored before went on without their outputs, which won't come.
   failedForStored: Uint32Array.t,
-  // Events that used their outputs are stored.
   toStore: Uint32Array.t,
-  // To let go of, but for those a run used since.
   toLetGoOf: Uint32Array.t,
   waitingForLimits: array<waitingForLimit>,
 }
 
+// `HostRequest::RunHandlers` in Rust, which tells what each field is.
 type runHandlers = {
   epoch: int,
-  // Answers so many hand-overs, oldest first, with the numbers of the rows they named.
   answers: int,
   numbers: Uint32Array.t,
-  // Rows to come JavaScript knows no number of, their tables and ids.
   introducedNumbers: Uint32Array.t,
   introducedTables: Uint32Array.t,
   introducedIds: array<unknown>,
   positions: Uint32Array.t,
-  // Where the rows of each end in `rowNumbers`. Those past the last are what the run that
-  // awaits answers asked for.
   rowEnds: Uint32Array.t,
   rowNumbers: Uint32Array.t,
   rows: array<Null.t<array<unknown>>>,
   filters: filtersToRuns,
   effects?: effectsToDo,
-  // How often JavaScript had handed over by then.
   handOvers: int,
-  // What `positions` count from.
   firstPosition: float,
-  // The event among them whose run sees no rows but those told with it, and whether it gets
-  // an answer to all else it asks for.
   onOwnRows?: float,
   awaitsAnswers: bool,
-  // Once these ran: every row and number is let go of.
   forgetsRows: bool,
-  // Up to here, the events that never ran are run without a word, in order.
   mayStartUntil: float,
-  settled?: settled,
-  // The position of the first event not stored.
+  everyRunCounts?: everyRunCounts,
   front: float,
-  // Its event waits for rows, outputs or something of its handler's own.
   isFrontWaiting: bool,
-  // The handler of the event at the front fails, for good.
   hasFailed: bool,
-  // Storage refused what it asks for.
   refusal?: refusal,
-  // The rows and filters storage refused to read that runs wait for as they go on.
   refusedLookups: array<refusedLookup>,
 }
 
@@ -240,10 +216,9 @@ type request =
   // ran, or next: a batch that runs them names them by `chunk`. What was handed
   // over after `follows` before is not to run. Not answered.
   | HandOverAhead({chunk: int, follows?: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
-  // Run the handlers of these events, in this order, each once its rows are at hand: see
-  // `HostRequest`. Not answered, but handed over.
+  // Run the handlers of these events, in this order. What the runs did is handed over.
   | RunHandlers({})
-  // Storage was read for runs, by so many ids or values.
+  // Storage was read for runs of handlers, by so many ids or values of filters.
   | StorageRead({
       entity: int,
       operation: string,

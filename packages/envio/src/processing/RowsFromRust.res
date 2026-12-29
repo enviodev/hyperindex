@@ -1,5 +1,5 @@
-// The rows, the matches of filters and the refusals Rust tells of, for those at hand and for
-// runs that wait for them.
+// Takes in the rows, the matches of filters and the refused reads that Rust tells of, and answers
+// the runs that wait for them.
 
 open HandlerRun
 open RunState
@@ -8,7 +8,7 @@ open RunLog
 open RunAsks
 open RunResults
 
-// Rust forgot what runs wait for.
+// Asks once more for all that runs wait for, after Rust forgot it.
 let askAgain = (loop: t) =>
   loop
   ->awaitingRuns
@@ -18,7 +18,7 @@ let askAgain = (loop: t) =>
       | {askedFor: Cell(cell), answered: None} =>
         loop->tellWhoAsks(run)
         loop->pushCell(AsksFor, cell)
-        asked.askedIn = loop.handOvers
+        asked.toldInHandOver = loop.handOvers
       | {askedFor: OutputOf(call), answered: None} =>
         loop->tellWhoAsks(run)
         loop->pushCall(AsksForOutput, call)
@@ -46,7 +46,7 @@ let introduceCells = (
       table->cellOf(id->S.parseOrThrow(table.entityConfig.table->Table.getIdSchema)),
     ))
   )
-  // One nothing here waits for is gone.
+  // A filter that nothing here uses any more is gone.
   filters.introducedTexts->Array.forEachWithIndex((text, at) =>
     introduce(filters.introducedNumbers, filters.introducedTables, at, table =>
       table.filters->Map.get(text)
@@ -54,7 +54,7 @@ let introduceCells = (
   )
 }
 
-// Calls `take` with the cell and the row told at that place.
+// Calls `take` with the cell and the row at that place in the message.
 let takeRow = (loop: t, {rowNumbers, rows}: Runtime.runHandlers, at, take) => {
   let cell =
     loop.cellsByNumber
@@ -69,7 +69,7 @@ let takeRow = (loop: t, {rowNumbers, rows}: Runtime.runHandlers, at, take) => {
   )
 }
 
-// The cells of rows Rust names, from one place to another.
+// The cells of the rows that match filters, from one place in the message to another.
 let cellsTold = (loop: t, {filters: {rows}}: Runtime.runHandlers, ~from, ~end) => {
   let cells = []
   for at in from to end - 1 {
@@ -80,8 +80,8 @@ let cellsTold = (loop: t, {filters: {rows}}: Runtime.runHandlers, ~from, ~end) =
   cells
 }
 
-// Has the filter at hand from now on if that is of use, told at that place for the event at
-// `position`.
+// Has the matches of the filter known from now on, if that is of use. `at` is the place of the
+// filter in the message, and `position` that of the event it was told for.
 let learnFrom = (
   loop: t,
   {handOvers, filters: {rowEnds}} as message: Runtime.runHandlers,
@@ -94,8 +94,8 @@ let learnFrom = (
   let isShared = filter.toldTo !== 0. && filter.toldTo !== position
   filter.toldTo = position
 
-  // Each row is compared with any that names no values, and a handler may filter by
-  // another range for each event.
+  // Each row at hand is compared with every known filter that names no values. A handler may read
+  // by another range for each event, so such a filter is only kept once two events asked for it.
   if !filter.isKnown && (isShared || filter.parsed->KnownFilters.valuesNamed !== None) {
     let since = loop.leftSince->Array.filter(({leftIn}) => leftIn >= handOvers)
     let endAt = place => rowEnds->TypedArray.get(place)->Option.getUnsafe
@@ -108,7 +108,7 @@ let learnFrom = (
   }
 }
 
-// Tells the run which rows match the filters told at those places.
+// Tells the run which rows match the filters at those places in the message.
 let takeFilters = (
   loop: t,
   run: run,
@@ -134,14 +134,15 @@ let takeFilters = (
       ->Option.forEach(filter =>
         loop->learnFrom(message, cell, filter, ~at, ~position=run.event.position, ~matching)
       )
-    // It let go of the filter, and asks again.
+    // The filter was let go of since, and the run asks again.
     | None => ()
     }
   }
 
 let earlyRefusalMessage = "Storage couldn't read what the handler asked for."
 
-// Before the turn of its event a run may have asked for it by what a row held then.
+// Storage refused a read that the run waits for. That only fails the batch if the run counts. An
+// early one may have read by a value that a row had by mistake.
 let refuse = (loop: t, run, cell, {message, reason}: Runtime.refusal) => {
   let {position} = run.event
   let isForGood = switch loop.batch {
@@ -162,7 +163,8 @@ let refuse = (loop: t, run, cell, {message, reason}: Runtime.refusal) => {
   )
 }
 
-// What was looked up. Rows are put at hand, unless some event left them since.
+// Takes in what runs of handlers that read `context.isPreload` wait for. Rows that an event left
+// since are at hand already, in a newer version.
 let takeLookups = (
   loop: t,
   {
@@ -172,17 +174,17 @@ let takeLookups = (
     refusedLookups,
   } as message: Runtime.runHandlers,
 ) =>
-  if handOvers > loop.forgottenIn {
+  if handOvers > loop.lastHandOverThatForgotRows {
     for at in 0 to rowNumbers->TypedArray.length - 1 {
       loop->takeRow(message, at, (cell, row) =>
         if !cell.isAtHand {
           cell->putRow(row, ~leftAt=0.)
-          loop->noteLeft(cell)
+          loop->noteRowPutAtHand(cell)
         }
       )
     }
     if numbers->TypedArray.length > 0 {
-      // What they left is known to those that match.
+      // Rust hears of the rows left so far, so what it tells of filters later covers them.
       loop->tellOfStretch(~end=loop->ranUntil)
     }
     let runs = loop->awaitingRuns
@@ -195,7 +197,7 @@ let takeLookups = (
           run.asked->Array.forEach(asked =>
             if (
               asked.answered === None &&
-              asked.askedIn < handOvers &&
+              asked.toldInHandOver < handOvers &&
               switch asked.askedFor {
               | Cell(other) => other === cell
               | OutputOf(_) => false
