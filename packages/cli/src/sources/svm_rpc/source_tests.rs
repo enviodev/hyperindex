@@ -777,7 +777,7 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
     .unwrap();
     let mut expected = hyper_sync.run_query(&query).await.unwrap();
     let rpc = client_at("https://api.mainnet-beta.solana.com".to_string());
-    let mut rows = match rpc.blocks.read(slot, Detail::Transactions).await {
+    let rows = match rpc.blocks.read(slot, Detail::Transactions).await {
         Ok(Some(rows)) => BlockRows::clone(&rows),
         Ok(None) => panic!("slot {slot} was skipped, run it again"),
         Err(failure) => panic!("{failure:?}"),
@@ -789,12 +789,6 @@ async fn live_rpc_reads_the_rows_hypersync_has() {
             .iter()
             .any(|transaction| transaction.transaction_index == activity.transaction_index)
     });
-    // HyperSync tells no version 1 transaction from a version 0 one.
-    for transaction in &mut rows.transactions {
-        if transaction.version.as_deref() == Some("1") {
-            transaction.version = Some("0".to_string());
-        }
-    }
     let ordered = |rows: &mut simple::SolanaResponse| {
         rows.transactions.sort_by_key(|row| row.transaction_index);
         rows.instruction_calls
