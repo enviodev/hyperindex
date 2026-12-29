@@ -27,7 +27,7 @@ use crate::chain_buffer::tables::svm::SvmTransactionCounts;
 use crate::chain_buffer::tables::svm::{InstructionRow, InstructionView, push_instruction};
 use crate::chain_buffer::tables::table::{ChunkBuilder, LAST_BLOCK, Table, make_key};
 use crate::chain_buffer::tables::{fuel, svm};
-use crate::chain_buffer::walk::ItemMeta;
+use crate::chain_buffer::walk::{EventPosition, ItemMeta};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, RegistrationsInput, Shared};
 use crate::clock::Clock;
 use crate::ecosystems::evm::fields::EvmTxField;
@@ -125,26 +125,16 @@ pub(crate) struct SimulateChain {
 /// Where an item lands, as the batch that runs it reports it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DeliveryKey {
-    Event {
-        block: u64,
-        /// A log's or receipt's index, or an instruction's transaction index.
-        position: u64,
-        /// An instruction's path, empty otherwise.
-        path: Vec<i64>,
-    },
-    Transaction {
-        block: u64,
-        index: u32,
-    },
+    Event { block: u64, position: EventPosition },
+    Transaction { block: u64, index: u32 },
 }
 
 impl DeliveryKey {
     fn of(meta: &ItemMeta) -> Option<DeliveryKey> {
-        match (&meta.log, meta.transaction_index) {
-            (Some(log), _) => Some(DeliveryKey::Event {
+        match (&meta.event, meta.transaction_index) {
+            (Some(position), _) => Some(DeliveryKey::Event {
                 block: meta.block_number,
-                position: log.log_index,
-                path: log.order_path.clone(),
+                position: position.clone(),
             }),
             (None, Some(index)) => Some(DeliveryKey::Transaction {
                 block: meta.block_number,
@@ -280,19 +270,22 @@ impl EventRow {
                 address,
                 topics,
                 data,
-            } => push_log_row(
-                rows,
-                &LogRow {
-                    block_number: *block_number,
-                    log_index: Some(*log_index),
-                    transaction_index: *transaction_index,
-                    address,
-                    topics: std::array::from_fn(|position| {
-                        topics.get(position).map(|topic| topic.as_slice())
-                    }),
-                    data,
-                },
-            ),
+            } => {
+                push_log_row(
+                    rows,
+                    &LogRow {
+                        block_number: *block_number,
+                        log_index: *log_index,
+                        transaction_index: *transaction_index,
+                        address,
+                        topics: std::array::from_fn(|position| {
+                            topics.get(position).map(|topic| topic.as_slice())
+                        }),
+                        data,
+                    },
+                );
+                Ok(())
+            }
             EventRow::Fuel {
                 block_height,
                 receipt_index,
@@ -530,9 +523,8 @@ struct Reader<'a> {
     /// The next logIndex an item that leaves it out takes, or `None` once every
     /// automatic logIndex is used up.
     next_log_index: Option<u64>,
-    /// `(block, position)` to the first item there.
-    coordinates: HashMap<(u64, u64), usize>,
     events: Vec<EventRow>,
+    /// Where each item lands, which no two items share.
     delivery: BTreeMap<DeliveryKey, usize>,
     /// EVM: per block, its transactions' fields by index, as RPC values.
     evm_transactions: BTreeMap<u64, BTreeMap<u32, Map<String, Value>>>,
@@ -867,15 +859,9 @@ impl<'a> Reader<'a> {
         let block = optional_object(item, "block").map_err(in_item)?;
         let transaction = optional_object(item, "transaction").map_err(in_item)?;
         let block = self.read_block(block, false).map_err(in_item)?;
-        if let Some(first) = self.coordinates.get(&(block, log_index)) {
-            return Err(simulate_error(format!(
-                "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
-            )));
-        }
-        self.coordinates.insert((block, log_index), index);
         let params = item.get("params").cloned().unwrap_or(Value::Null);
         let registration = registrations[0].index;
-        let row = match ecosystem {
+        let (row, position) = match ecosystem {
             Ecosystem::Evm => {
                 let fail = |message: String| {
                     format!("simulate: event at index {index} on chain {chain_id}: {message}")
@@ -901,14 +887,19 @@ impl<'a> Reader<'a> {
                     encode_log(sighash, &input.params, &params, &mut self.placeholders)
                 })
                 .map_err(in_item)?;
-                EventRow::Evm {
+                let row = EventRow::Evm {
                     block_number: block,
                     log_index,
                     transaction_index,
                     address: src_address,
                     topics: log.topics,
                     data: log.data,
-                }
+                };
+                let position = EventPosition::Log {
+                    transaction_index,
+                    log_index,
+                };
+                (row, position)
             }
             Ecosystem::Fuel => {
                 let tx_id = transaction
@@ -975,25 +966,28 @@ impl<'a> Reader<'a> {
                         ..FuelPayload::default()
                     },
                 };
-                EventRow::Fuel {
+                let row = EventRow::Fuel {
                     block_height: block,
                     receipt_index: log_index,
                     receipt_type: kind.receipt_type(),
                     root_contract_id: src_address,
                     tx_id,
                     payload,
-                }
+                };
+                let position = EventPosition::Receipt {
+                    receipt_index: log_index,
+                };
+                (row, position)
             }
             Ecosystem::Svm => unreachable!("an SVM item is an instruction"),
         };
-        self.delivery.insert(
-            DeliveryKey::Event {
-                block,
-                position: log_index,
-                path: Vec::new(),
-            },
-            index,
-        );
+        let key = DeliveryKey::Event { block, position };
+        if let Some(first) = self.delivery.get(&key) {
+            return Err(simulate_error(format!(
+                "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
+            )));
+        }
+        self.delivery.insert(key, index);
         self.events.push(row);
         Ok(())
     }
@@ -1205,8 +1199,10 @@ impl<'a> Reader<'a> {
         self.delivery.insert(
             DeliveryKey::Event {
                 block: slot,
-                position: u64::from(transaction_index),
-                path: path.iter().map(|step| i64::from(*step)).collect(),
+                position: EventPosition::Instruction {
+                    transaction_index,
+                    path: path.iter().map(|step| i64::from(*step)).collect(),
+                },
             },
             index,
         );
@@ -1593,7 +1589,6 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         current_block: chain.first_block,
         highest_block: chain.first_block,
         next_log_index: Some(0),
-        coordinates: HashMap::new(),
         events: Vec::new(),
         delivery: BTreeMap::new(),
         evm_transactions: BTreeMap::new(),

@@ -3,7 +3,7 @@
 
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
-use super::tables::table::{LAST_BLOCK, Table, make_key};
+use super::tables::table::{LAST_BLOCK, SortKey, Table, block_of_key, make_key, position_of_key};
 use super::{Ecosystem, SeenBlock, Shared, Tables};
 use crate::js_number::u64_to_js;
 
@@ -81,9 +81,30 @@ fn blocks_with_other_hash(stored: &Table, incoming: &Table, ecosystem: Ecosystem
         .collect()
 }
 
+/// A log dropped because the source gave a different one the same block,
+/// transactionIndex and logIndex.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LostLog {
+    pub(crate) block_number: u64,
+    pub(crate) transaction_index: u32,
+    pub(crate) log_index: u64,
+}
+
+impl LostLog {
+    fn of_sort_key((key, log_index): SortKey) -> LostLog {
+        LostLog {
+            block_number: block_of_key(key),
+            transaction_index: position_of_key(key),
+            log_index,
+        }
+    }
+}
+
 pub(crate) struct Merged {
     pub(crate) mismatch: Option<HashMismatch>,
     pub(crate) rows_kept: usize,
+    /// Set by the one page that brought the chain's first such log.
+    pub(crate) first_lost_log: Option<LostLog>,
     pub(crate) registering_blocks: Vec<u64>,
 }
 
@@ -107,6 +128,7 @@ pub(crate) fn merge_page(
         return Merged {
             mismatch,
             rows_kept: 0,
+            first_lost_log: None,
             registering_blocks: Vec::new(),
         };
     }
@@ -125,9 +147,17 @@ pub(crate) fn merge_page(
     );
     registering_blocks.sort_unstable();
     registering_blocks.dedup();
+    // After a reorg the same key holds another log, and nothing is lost.
+    let first_lost_log = tables
+        .events
+        .take_first_dropped()
+        .filter(|_| mismatch.is_none() && !tables.has_lost_log)
+        .map(LostLog::of_sort_key);
+    tables.has_lost_log |= first_lost_log.is_some();
     Merged {
-        mismatch,
         rows_kept,
+        first_lost_log,
+        mismatch,
         registering_blocks,
     }
 }
