@@ -56,6 +56,9 @@ indexer, handlers go on on a new thread after one throws or runs out of memory. 
 a module-level variable to hold what an earlier handler left in it: keep state in
 entities.
 
+Run one indexer process per container: each process takes the container's whole
+memory limit as its own, so several in one can get the container killed.
+
 Outside a handler there is no chain in context, so the test indexer's
 chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })`.
 
