@@ -285,7 +285,9 @@ type Token {
 `
   let handlers = (~read) =>
     `
-indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {});
+indexer.onEvent({ contract: "Pool", event: "Warm" }, async ({ context }) => {
+  context.Token.set({ id: 5, at: new Date(5) });
+});
 // None of these rows is there: runs learn that it is rarely worth it to ask for one.
 indexer.onEvent({ contract: "Pool", event: "Misses" }, async ({ event, context }) => {
   await context.Token.get(1000 + Number(event.params.index));
@@ -302,12 +304,13 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
 });
 `
   [
-    ("an id that is no number", `(await context.Token.get(Number(pool?.token)))?.id ?? 0`),
+    ("an id that is no number", `(await context.Token.get(Number(pool?.token)))?.id ?? 0`, 5),
     (
       "a filter by an invalid date",
       `(await context.Token.getWhere({ at: { _eq: new Date(pool?.token as any) } })).length`,
+      1,
     ),
-  ]->Array.forEach(((name, read)) =>
+  ]->Array.forEach(((name, read, value)) =>
     makeScenario(
       ~name="no-sense",
       ~events=["Warm", "Misses", "Create", "Use"],
@@ -348,8 +351,15 @@ indexer.onEvent({ contract: "Pool", event: "Use" }, async ({ event, context }) =
         control.settle("create")
         await indexer->waitForBlock(3)
 
-        let seen: array<seen> = await indexer.query("Seen")
-        t.expect(seen->Array.length).toBe(30)
+        t.expect(
+          (await indexer.query("Seen"): array<seen>)->Array.toSorted(
+            (a, b) =>
+              Int.compare(
+                a.id->Int.fromString->Option.getOrThrow,
+                b.id->Int.fromString->Option.getOrThrow,
+              ),
+          ),
+        ).toEqual(Array.fromInitializer(~length=30, index => {id: index->Int.toString, value}))
       },
     )
   )

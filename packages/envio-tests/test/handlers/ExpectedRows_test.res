@@ -289,7 +289,8 @@ describe("Rows handlers read by id", () => {
         let swaps: array<slowSwap> = await indexer.query("SlowSwap")
         // Run ahead only once the batch before was over: none, past the first
         // batches, which show that the handler reads isPreload.
-        t.expect(
+        t.expect((
+          swaps->Array.length,
           swaps
           ->Array.filter(
             ({id, ranAheadBy}) => {
@@ -299,7 +300,7 @@ describe("Rows handlers read by id", () => {
             },
           )
           ->Array.map(({id}) => id),
-        ).toEqual([])
+        )).toEqual((poolsCount, []))
       },
     )
   })
@@ -312,7 +313,8 @@ describe("Rows handlers read by id", () => {
       async (~indexer, ~source as _) => {
         let indexer = await indexer->indexSwaps(~swap="Link")
         let links: array<link> = await indexer.query("Link")
-        t.expect(
+        t.expect((
+          links->Array.length,
           links->Array.filter(
             ({id, runs}) => {
               // The first is of the event nothing ran ahead of.
@@ -320,7 +322,7 @@ describe("Rows handlers read by id", () => {
               index > 0 && index < 2 * batchSize && runs !== 2
             },
           ),
-        ).toEqual([])
+        )).toEqual((poolsCount / 2, []))
       },
     )
   })

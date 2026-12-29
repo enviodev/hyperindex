@@ -847,10 +847,27 @@ describe("The lines of a handler beside an effect that fails at first", () => {
     await consoleStateChain->ServedEvmChain.run(
       failingBranch,
       async indexer =>
-        t.expect(indexer->handlerMessages->Array.toSorted(String.compare)).toEqual(
-          ["done", "meta", "price", "token"]->Array.flatMap(
-            line => [1, 2, 3]->Array.map(block => `${line} ${block->Int.toString}`),
+        // Of an event's branches either may be first. Nothing comes after the last event's.
+        t.expect(
+          Array.fromInitializer(
+            ~length=4,
+            event => indexer->handlerMessages->Array.slice(~start=4 * event),
+          )->Array.map(
+            lines => (
+              lines->Array.slice(~start=0, ~end=3)->Array.toSorted(String.compare),
+              lines->Array.slice(~start=3, ~end=4),
+            ),
           ),
+        ).toEqual(
+          [
+            ...[1, 2, 3]->Array.map(
+              block => (
+                ["meta", "price", "token"]->Array.map(line => `${line} ${block->Int.toString}`),
+                [`done ${block->Int.toString}`],
+              ),
+            ),
+            ([], []),
+          ],
         ),
     )
   })

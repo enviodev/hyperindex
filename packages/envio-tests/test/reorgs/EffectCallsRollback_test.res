@@ -110,13 +110,17 @@ describe("A reorg", () => {
           reply: Respond({items: [set(~block=302, "replacing")], latestFetchedBlockNumber: 302}),
         },
       ])
-      await indexer.advanceTime(0)
-      await indexer.advanceTime(1_000)
+      // The slot the call taken back used is still used.
+      await indexer.advanceTime(999)
+      let before = called()->Array.copy
+      await indexer.advanceTime(1)
+      await indexer.getBatchWritePromise()
       let priced: array<{"id": string}> = await indexer.query("Priced")
       t.expect((
+        before,
         called(),
         priced->Array.map(row => row["id"])->Array.toSorted(String.compare),
-      )).toEqual((["held", "replacing"], ["replacing"]))
+      )).toEqual((["held"], ["held", "replacing"], ["replacing"]))
     },
   )
 })
