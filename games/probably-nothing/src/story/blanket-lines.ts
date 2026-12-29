@@ -4,6 +4,8 @@ import type { Line } from "./script.ts";
 export const BLANKET = {
   /** Once, when it is first looked at. */
   seen: ["gm9", "Every patch is one day. Press one, and we'll go there."] satisfies Line,
+  /** On the wall over it. */
+  sign: { title: "HOW BUSY IT WAS", text: "One patch is one day. Red is a crowd." },
   lunchtimes: (count: number) => `${count} days`,
   /** Before a finger is on a year, and while it is. */
   slide: "slide along the years",

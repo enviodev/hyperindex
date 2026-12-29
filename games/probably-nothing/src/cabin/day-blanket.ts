@@ -9,7 +9,7 @@ import { bestFactOf } from "../together/day-fact.ts";
 import { blanketCloth, type Cloth, hangingWool, PATCH, YARN } from "../world/blanket-cloth.ts";
 import { cueCardLayout } from "../world/cue-card.ts";
 import { wrap } from "../world/screen.ts";
-import { board, cord, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "../world/workshop.ts";
+import { board, cord, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "../world/workshop.ts";
 import { paperMaterial } from "./indexer-toy-parts.ts";
 
 /** Metres. */
@@ -158,6 +158,10 @@ export class DayBlanket {
   hangAt(x: number, z: number): void {
     this.group.position.set(x, HANGS_AT, z - OFF_THE_WALL);
     this.group.rotation.y = Math.PI;
+  }
+  /** The end of it that is furthest round, where the newest year is. */
+  get lastDay(): THREE.Vector3 {
+    return this.group.localToWorld(new THREE.Vector3(WIDTH / 2, 0, 0));
   }
   open(): void {
     if (this.isOpen) return;
@@ -573,5 +577,11 @@ async function props(blanket: Blanket): Promise<THREE.Group> {
     const ring = i === 0 ? 0 : 0.142;
     wound(basket.x + Math.cos(i * 0.785) * ring, floor + (i === 0 ? 0.265 : 0.19 + (i % 2) * 0.03), basket.z + Math.sin(i * 0.785) * ring, 0.068, color, i * 1.3);
   }
-  return bench.glue();
+  const things = await bench.glue();
+  const hand = (text: string, size: number) => ({ text, size, font: FONTS.hand, weight: 400 });
+  const sign = new Label([hand(BLANKET.sign.title, 84), hand(BLANKET.sign.text, 50)], 0.98, 0.2, { background: "#f6ecd2", ink: INK });
+  sign.mesh.position.set(0, top + 0.17, 0.012 - OFF_THE_WALL);
+  sign.mesh.rotation.z = -0.012;
+  things.add(sign.mesh);
+  return things;
 }

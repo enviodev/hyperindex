@@ -50,6 +50,7 @@ import { BACK, CEILING, DESK, FRONT, HALF, TEAR, WINDOW } from "./floor-plan.ts"
 import { DarkRoom, type DarkThing, SLIT, SUN_FROM } from "./dark-room.ts";
 import { LIST_IN_VIEW, wallInView } from "./dark-list.ts";
 import { DayBlanket } from "./day-blanket.ts";
+import { TURNS, turnsToBlanket } from "./turns.ts";
 import { PutStraight } from "./put-straight.ts";
 import { TodaysCorner } from "./todays-corner.ts";
 import { ForgottenToys } from "./forgotten-toys.ts";
@@ -79,14 +80,12 @@ const DESK_END = 1.02;
 const TODAY_STANDS_AT = -0.72;
 /** On the wall behind the player, far enough to the right for its edge to be seen past the door. */
 const BLANKET_HANGS_AT = 1.32;
-/** Radians that the head can be turned: to the right, further where the blanket hangs, and to the left. */
 /** From here on, of 1, somebody wants to see more, even with the pointer on something large. */
 const AT_THE_EDGE = 0.9;
 /** Seconds that a press may last to be a tap, and how far it may go, in halves of the picture. */
 const TAP = { seconds: 0.35, moves: 0.06 };
 /** What only says something when it is pressed, so that the same press can come closer to it. */
 const READS_WITH: ReadonlySet<string> = new Set(["shelf", "board", "poster", "coats", "clock", "plug"]);
-const TURNS = { right: -1.55, toBlanket: -2.35, left: 1.75 };
 /** Radians that a finger tilts it up and down, below what somebody looks at who does neither, and how closely the picture follows that finger. */
 const NODS = { most: 0.5, rest: 0.13, follows: 30 };
 /** The lamp's light, borrowed for the blanket, from where it hangs. */
@@ -1095,10 +1094,14 @@ export class Cabin implements Place {
     if (!this.fallen) this.blanket?.open();
   }
   private get turnsRight(): number {
-    if (this.blanket) return TURNS.toBlanket;
+    const { fov, aspect } = this.services.gfx.camera;
+    if (this.blanket) {
+      const end = this.blanket.lastDay;
+      return turnsToBlanket(Math.atan2(-(end.x - EYE.x), -(end.z - EYE.z)), Math.atan(Math.tan(THREE.MathUtils.degToRad(fov / 2)) * aspect));
+    }
     // An upright picture is so narrow that the shelf has to be in its middle to be in it whole.
     const { x, z } = this.furniture.shelf.group.position;
-    return this.services.gfx.camera.aspect < 1 ? Math.min(TURNS.right, Math.atan2(-(x - EYE.x), -(z - EYE.z))) : TURNS.right;
+    return aspect < 1 ? Math.min(TURNS.right, Math.atan2(-(x - EYE.x), -(z - EYE.z))) : TURNS.right;
   }
 
   /** Sits down at the television. */
