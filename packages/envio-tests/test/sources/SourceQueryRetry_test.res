@@ -158,7 +158,7 @@ describe("Items query retries on a single source", () => {
         Some(
           JSON.parseOrThrow(`{
             "level": "warn",
-            "msg": "ScriptedSource is still catching up to block 1. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.",
+            "msg": "ScriptedSource is still catching up to block 1. This is a delay on the provider's side; indexing will continue automatically.",
             "logType": "Block Range Query",
             "partitionId": "0",
             "source": "ScriptedSource",

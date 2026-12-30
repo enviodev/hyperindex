@@ -127,11 +127,10 @@ impl Heads for SourceHeads {
     }
 }
 
-/// One attempt per source that can serve historical sync, sync sources before
-/// fallbacks: the order a backfill would use. Trying the next source is not a
-/// retry, it's the failover the config asked for, but no source is asked
-/// twice. A realtime-only source is left out: it isn't what this chain reads
-/// its history from.
+/// One attempt per source, sync sources before fallbacks. Trying the next
+/// source is not a retry, it's the failover the config asked for, but no source
+/// is asked twice. A realtime-only source is left out: it isn't what this chain
+/// reads its history from.
 async fn read_head_once(
     chain_id: i64,
     sources: Vec<Arc<dyn DataSource>>,

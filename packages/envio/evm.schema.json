@@ -635,7 +635,7 @@
           "const": "sync"
         },
         {
-          "description": "Use RPC as a backup for the main data-source. Currently, it acts as a fallback when real-time indexing stalls, with potential for more cases in the future.",
+          "description": "Use RPC as a backup for the main data-source once every chain has caught up: it takes over while the main one is failing or behind. Historical sync waits for the main data-source instead, as reading history can take an RPC request per block and per transaction. To read it from an RPC anyway, use `sync`.",
           "type": "string",
           "const": "fallback"
         },

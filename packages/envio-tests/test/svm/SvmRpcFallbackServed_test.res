@@ -1,10 +1,10 @@
 open Vitest
 
-// Solana chains whose HyperSync is unreachable, with an RPC fallback served by
-// a local JSON-RPC server. Nothing listens on the HyperSync port, so every row
-// comes from the RPC's `getBlock`.
-let hyperSyncPort = 18811
-let rpcPort = 18812
+// Solana chains whose HyperSync goes down at the slot before the first one, with
+// an RPC fallback served by a local JSON-RPC server. That leaves no history to
+// sync, so the RPC takes over and every row comes from its `getBlock`.
+let hyperSyncPort = 18783
+let rpcPort = 18784
 
 let program = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
 let vote = "Vote111111111111111111111111111111111111111"
@@ -144,6 +144,16 @@ let _ = RpcE2eChain.serveDuringSuite(() =>
   })
 )
 
+let hyperSync: ref<option<MockHyperSyncServer.t>> = ref(None)
+Async.beforeAll(async () => hyperSync := Some(MockHyperSyncServer.make(~port=hyperSyncPort)))
+// Its one height. Every later request gets an EVM reply, which it can't read.
+Async.beforeEach(async () =>
+  hyperSync.contents
+  ->Option.getOrThrow
+  ->MockHyperSyncServer.pushHeightReply({status: 200, body: "9"})
+)
+Async.afterAll(async () => hyperSync.contents->Option.forEach(MockHyperSyncServer.close))
+
 let scenario = (~endSlot, ~moreHandlers="") =>
   Scenario.make(
     ~configYaml=`
@@ -282,7 +292,7 @@ let indexedFrom = (blocks, ~head) => {
   ]),
 }
 
-describe("A Solana chain whose HyperSync is unreachable", () => {
+describe("A Solana chain whose HyperSync goes down once it caught up", () => {
   Async.it("indexes every slot from the RPC fallback's getBlock", async t => {
     let exited = ref(false)
     await ended->Scenario.run(

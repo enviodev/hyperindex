@@ -5,8 +5,8 @@ open Vitest
 // that keeps up, both real sources against local servers. HyperSync answers a
 // query past its height with a page that ends where it began, which the source
 // reads as being behind the head.
-let hyperSyncPort = 18761
-let rpcPort = 18762
+let hyperSyncPort = 18785
+let rpcPort = 18786
 
 let token = "0x1000000000000000000000000000000000000001"
 let transfer = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"

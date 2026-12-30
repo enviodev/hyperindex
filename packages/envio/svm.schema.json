@@ -318,7 +318,7 @@
     "For": {
       "oneOf": [
         {
-          "description": "Use RPC as a backup for HyperSync, when it stalls or fails.",
+          "description": "Use RPC as a backup for HyperSync once every chain has caught up: it takes over while HyperSync stalls or fails. Historical sync waits for HyperSync instead.",
           "type": "string",
           "const": "fallback"
         }
