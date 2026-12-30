@@ -383,13 +383,25 @@ describe("indexer.onRollback", () => {
             | Delete({entityId}) => (entityId->EntityId.unsafeToAny, None)
             },
         ),
-      ).toEqual([
-        ("a", Some(1n)),
-        ("a", Some(3n)),
-        ("a", Some(4n)),
-        ("a", Some(5n)),
-        ("d", Some(1n)),
-      ])
+      ).toEqual(
+        switch IndexerRunner.selectedBackend {
+        // It keeps what the rollback took back, followed by what undid that.
+        | #clickhouse => [
+            ("a", Some(1n)),
+            ("a", Some(2n)),
+            ("a", Some(1n)),
+            ("a", Some(3n)),
+            ("a", Some(4n)),
+            ("a", Some(5n)),
+            ("b", Some(1n)),
+            ("b", None),
+            ("d", Some(1n)),
+            ("d", None),
+            ("d", Some(1n)),
+          ]
+        | _ => [("a", Some(1n)), ("a", Some(3n)), ("a", Some(4n)), ("a", Some(5n)), ("d", Some(1n))]
+        },
+      )
     },
   )
 
