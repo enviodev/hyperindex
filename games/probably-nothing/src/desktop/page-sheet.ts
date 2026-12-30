@@ -1,9 +1,9 @@
 import "./desktop.css";
-import { type Page, settingsSize } from "./pages.ts";
+import type { Page, Size } from "./pages.ts";
 import { dotsPerPixel, paintPage } from "./picture.ts";
 
 /** A page as one drawing with real buttons over it. A window that is too low for it scrolls. `inset` is for round corners. */
-export function sheetOf(page: Page, { width, height }: { width: number; height: number }, inset?: number): { sheet: HTMLElement; buttons: HTMLButtonElement[] } {
+export function sheetOf(page: Page, { width, height }: Size, inset?: number): { sheet: HTMLElement; buttons: HTMLButtonElement[] } {
   const dots = dotsPerPixel();
   const drawing = Object.assign(document.createElement("canvas"), { width: Math.round(width * dots), height: Math.round(height * dots) });
   Object.assign(drawing.style, { width: `${width}px`, height: `${height}px` });
@@ -25,14 +25,16 @@ export function sheetOf(page: Page, { width, height }: { width: number; height: 
   return { sheet, buttons };
 }
 
-/** The settings before everything else, in the size of the window, for whoever has only a finger: on a television in the picture they would be too small for it. */
-export class SettingsInFront {
-  private readonly make: (size: { width: number; height: number }) => Page;
+/** A page before everything else, in the size of the window, for whoever has only a finger: on a television in the picture it would be too small for it. */
+export class PageInFront {
+  private readonly sizeIn: (window: Size) => Size;
+  private readonly make: (size: Size) => Page;
   private readonly goBack: () => void;
   private readonly element = Object.assign(document.createElement("div"), { className: "desktop" });
   private readonly game = document.querySelector<HTMLElement>("#game")!;
 
-  constructor(make: (size: { width: number; height: number }) => Page, goBack: () => void) {
+  constructor(sizeIn: (window: Size) => Size, make: (size: Size) => Page, goBack: () => void) {
+    this.sizeIn = sizeIn;
     this.make = make;
     this.goBack = goBack;
     this.game.inert = true;
@@ -49,7 +51,7 @@ export class SettingsInFront {
   /** Again, after something has been chosen or the window has another shape. */
   readonly draw = (): void => {
     const before = this.element.querySelector(".page");
-    const size = settingsSize({ width: innerWidth, height: innerHeight });
+    const size = this.sizeIn({ width: innerWidth, height: innerHeight });
     const pressed = [...this.element.querySelectorAll("button")].indexOf(document.activeElement as HTMLButtonElement);
     const { sheet, buttons } = sheetOf(this.make(size), size);
     this.element.replaceChildren(sheet);

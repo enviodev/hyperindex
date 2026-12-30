@@ -1,8 +1,8 @@
 import * as THREE from "three";
 import { PageHeldUp } from "../desktop/page-held-up.ts";
 import { layoutOf, makerSpot } from "../desktop/layout.ts";
-import { askingPage, gridPage, type Page, settingsPage, type Way } from "../desktop/pages.ts";
-import { SettingsInFront } from "../desktop/page-sheet.ts";
+import { askingPage, gridPage, type Page, settingsPage, settingsSize, type Size, type Way } from "../desktop/pages.ts";
+import { PageInFront } from "../desktop/page-sheet.ts";
 import { type OnShow, paintOnGlass, paintPage } from "../desktop/picture.ts";
 import { applySettings, type Services } from "../services.ts";
 import type { Settings } from "../settings.ts";
@@ -52,7 +52,7 @@ export class Console {
   private readonly events: ConsoleEvents;
   private readonly glass: PageHeldUp;
   private isDrawn = false;
-  private inFront: SettingsInFront | null = null;
+  private inFront: PageInFront | null = null;
   /** The calendar, once it is known where the tape ends. */
   private picker: DayPicker | null = null;
   private problem = "";
@@ -81,7 +81,7 @@ export class Console {
     this.shown = page;
     this.before = before;
     this.inFront?.remove();
-    this.inFront = page === "settings" && this.services.input.usesTouch ? new SettingsInFront((size) => this.settingsIn(size), () => this.back()) : null;
+    this.inFront = this.services.input.usesTouch && (page === "settings" || page === "forget" || page === "startAgain") ? new PageInFront(page === "settings" ? settingsSize : (whole) => whole, (size) => this.pageIn(page, size), () => this.back()) : null;
     this.isLent = this.isDrawn = false;
     this.problem = "";
     if (page === "day") void this.openCalendar();
@@ -138,8 +138,13 @@ export class Console {
     if (shown === "phrase") return this.drawPhrase();
     if (shown === "wall") return this.drawWall();
     if (shown === "menu") return this.drawMenu();
-    const page = shown === "settings" ? this.settingsIn(glass.size) : shown === "day" ? this.day : shown === "forget" ? askingPage(glass.size, FORGET, () => this.forgetEverything(), () => this.back()) : askingPage(glass.size, START_AGAIN, () => this.events.startAgain?.(), () => this.back());
+    const page = shown === "day" ? this.day : this.pageIn(shown, glass.size);
     glass.draw(page.presses, (context, dots) => paintPage(context, glass.size, page, dots, ROUND_CORNER));
+  }
+  private pageIn(shown: "settings" | "startAgain" | "forget", size: Size): Page {
+    if (shown === "settings") return this.settingsIn(size);
+    if (shown === "forget") return askingPage(size, FORGET, () => this.forgetEverything(), () => this.back());
+    return askingPage(size, START_AGAIN, () => this.leave(() => this.events.startAgain?.()), () => this.back());
   }
   private drawMenu(): void {
     const { glass, events, services: { save: { data: { isSilent } } } } = this;
@@ -167,7 +172,7 @@ export class Console {
     this.services.save.forgetEverything();
     location.reload();
   }
-  private settingsIn(size: { width: number; height: number }): Page {
+  private settingsIn(size: Size): Page {
     const { save } = this.services;
     const { goHome } = this.events;
     const goOn: Way = { text: goHome ? SETTINGS.goOn : SETTINGS.back, press: () => this.back() };

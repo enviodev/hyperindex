@@ -22,7 +22,7 @@ export interface Way {
   text: string;
   press: () => void;
 }
-interface Size {
+export interface Size {
   width: number;
   height: number;
 }

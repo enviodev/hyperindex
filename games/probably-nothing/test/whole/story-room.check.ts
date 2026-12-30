@@ -55,7 +55,7 @@ check("the television in the room: settings, and all the rides from the start", 
   await press("Subtitles: No");
   await press("Back");
   await player.pressDrawn("From the start");
-  await player.pressDrawn("Yes, from the start");
+  await press("Yes, from the start");
   await player.until("the room from the start", ({ place, saved }) => place === "room" && saved.completed.length === 0, { seconds: 60 });
   const kept = await game.page.evaluate(() => {
     const { cueCard, completed, cards } = JSON.parse(localStorage.getItem("probably-nothing-2")!);
