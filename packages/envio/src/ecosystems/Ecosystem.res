@@ -15,15 +15,6 @@ type t = {
       a second time in `HandlerRegister.res` by the shared `blockRangeSchema`,
       which keeps range-field validation in one place for every ecosystem. */
   onBlockFilterSchema: S.t<option<unknown>>,
-  /** Schema that unwraps the ecosystem-specific `block` wrapper from the
-      user's `onEvent` `where` value (`block.number` on EVM, `block.height`
-      on Fuel) and surfaces the raw inner `{_gte?}` chunk as
-      `option<unknown>`. Separate from `onBlockFilterSchema` because event
-      block filters support only `_gte` (→ per-event `startBlock`). `_lte`
-      and `_every` are rejected by the inner `eventBlockRangeSchema` in
-      `HandlerRegister.res`. SVM reads its own `block.slot` chunk, so its
-      schema always surfaces `None`. */
-  onEventBlockFilterSchema: S.t<option<unknown>>,
   /** Materialise the user-facing event handed to handlers and contract
       registration from an item's opaque payload. `event.transaction` is written
       onto the payload at batch prep (HyperSync) or inline (RPC). */

@@ -1176,7 +1176,6 @@ name: svm-config
 ecosystem: svm
 chains:
   - id: solana
-    rpc: https://solana.example.test
     start_slot: 8
 `,
     )

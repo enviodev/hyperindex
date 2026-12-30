@@ -96,7 +96,11 @@ describe("Items query retries on a single source", () => {
           retryCount: 0,
           // Block 9 twice with different hashes: once as the range's parent
           // guard and once as the reported latest block.
-          reply: Respond({items: [], latestFetchedBlockNumber: 9, latestFetchedBlockHash: "0x0a"}),
+          reply: RespondUnchecked({
+            items: [],
+            latestFetchedBlockNumber: 9,
+            latestFetchedBlockHash: "0x0a",
+          }),
         },
       ])
       await indexer.advanceTime(100)

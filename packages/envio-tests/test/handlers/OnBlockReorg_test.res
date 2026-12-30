@@ -75,23 +75,10 @@ let answerFromChain = async (
   ~source: ScriptedSource.t,
   ~blocks: array<ScriptedSource.blockMock>,
   ~head,
-  ~reorged=false,
 ) =>
   await Scenario.answerUntilSettled(~indexer, ~source, () => {
-    if source.getBlockHashesCalls->Array.length > 0 {
-      let requested = source.getBlockHashesCalls->Array.copy
-      source.resolveGetBlockHashes(
-        requested
-        ->Array.flat
-        ->Array.map((blockNumber): ScriptedSource.blockData => {
-          blockNumber,
-          blockHash: blockNumber <= 100
-            ? `0x${blockNumber->Int.toString}`
-            : `0x${blockNumber->Int.toString}a`,
-          blockTimestamp: blockNumber,
-        }),
-      )
-      source.getBlockHashesCalls->Utils.Array.clearInPlace
+    if source.hasPendingBlockHashLookups() {
+      source.answerBlockHashLookups()
     }
     source.pendingItemsQueries
     ->Array.copy
@@ -108,14 +95,6 @@ let answerFromChain = async (
             )
           : [],
         latestFetchedBlockNumber: toBlock,
-        prevRangeLastBlock: ?(
-          reorged && query.fromBlock - 1 > 100
-            ? Some({
-                ScriptedSource.blockNumber: query.fromBlock - 1,
-                blockHash: `0x${(query.fromBlock - 1)->Int.toString}a`,
-              })
-            : None
-        ),
       })
     })
   })
@@ -142,6 +121,7 @@ describe("A reorg under a block handler selecting fields", () => {
 
       // The next block arrives on a new chain: everything above 100 re-orged.
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=101)
       await answerFromChain(
         ~indexer,
         ~source,
@@ -151,7 +131,6 @@ describe("A reorg under a block handler selecting fields", () => {
           block(251, ~hash="0x251a", ~timestamp=2251),
         ],
         ~head=301,
-        ~reorged=true,
       )
       await indexer.waitUntilIdle()
 

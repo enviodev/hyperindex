@@ -24,6 +24,7 @@ use crate::entity_filter::Condition;
 use crate::storage::clickhouse;
 use crate::storage::postgres;
 use crate::storage::postgres::indexes::{Coverage, Purpose};
+use crate::storage::postgres::schema_indexes::query_indexes;
 
 pub(crate) struct Storage {
     pub schema: Arc<Schema>,
@@ -144,6 +145,13 @@ impl Storage {
 
     pub(crate) async fn add_chain(&self, input: AddChain) -> Result<()> {
         self.postgres.add_chain(&input).await
+    }
+
+    /// ClickHouse is left to `take_over_clickhouse`, which every run starts with:
+    /// the chains' frontier is back at 0, so it trims all their rows, and does
+    /// so on the next start should this one die in between.
+    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
+        self.postgres.reset_chains(inputs).await
     }
 
     pub(crate) async fn read_stored_config(&self) -> Result<StoredConfig> {
@@ -290,7 +298,7 @@ impl Storage {
         if !entity.postgres {
             return None;
         }
-        let definitions = self.postgres.query_indexes(entity, chain_id, columns);
+        let definitions = query_indexes(entity, chain_id, &columns);
         let indexes = &self.postgres.indexes;
         if indexes.covers_all(&definitions, Coverage::LeadingColumns) {
             return None;
@@ -353,16 +361,18 @@ impl Storage {
         self.clickhouse()?.history(entity).await
     }
 
-    /// Uploads the caches saved under `cache_dir`. A failed upload is
-    /// reported, and the run goes on without them.
+    /// Uploads the caches saved under `cache_dir` that `wanted` keeps. A
+    /// failed upload is reported, and the run goes on without them.
     pub(crate) async fn upload_effect_cache(
         &self,
         cache_dir: &Path,
+        wanted: impl Fn(&EffectCache) -> bool,
         report: &(dyn Fn(CacheEvent) + Sync),
     ) -> Result<()> {
         let files = effect_cache::saved(cache_dir)
             .await?
             .into_iter()
+            .filter(|(cache, _)| wanted(cache))
             .map(|(cache, path)| CacheFile {
                 table: cache.table_name(),
                 path: path.to_string_lossy().into_owned(),

@@ -4,11 +4,9 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-mod classify;
-pub(crate) mod client;
+pub(super) mod classify;
 mod enrich;
 mod head_checks;
-mod inflight;
 mod interval;
 mod logs;
 #[cfg(test)]
@@ -19,18 +17,19 @@ use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::schedule::BlockSelection;
 use crate::chain_buffer::selection::evm::{BuiltLogSelection, fold_listed_selections};
-use crate::chain_buffer::tables::evm::{LogView, log_column};
-use crate::chain_buffer::tables::table::make_key;
+use crate::chain_buffer::tables::evm::{LogRow, LogView, push_log_row};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, EvmRegistrations, Shared};
 use crate::ecosystems::evm::fields::BlockField;
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::evm::rpc_fields::{self, parse_hex_u64};
 use crate::logger::{BoundLogger, Level};
 use crate::sources::failure::{ClientError, SourceFailure, block_u32};
+use crate::sources::json_rpc::{JsonRpcClient, MAX_CONCURRENT_REQUESTS, RpcError};
+use crate::sources::request_pacer::RequestPacer;
 use crate::sources::request_stats::RequestStat;
 use classify::{
     is_response_too_large_message, is_unsupported_request, suggested_block_interval_from_message,
 };
-use client::{JsonRpcClient, RpcError};
 use enrich::{
     BlockRead, EnrichError, EnrichRequest, Fetches, LogTimestampTrust, PageRefs, SelectedFields,
 };
@@ -142,9 +141,12 @@ impl MatchedLog {
         LogView {
             block_number: self.block_number,
             address: &self.address,
-            topics: std::array::from_fn(|position| {
-                self.topics.get(position).map(|topic| topic.as_slice())
-            }),
+            content: LogContent {
+                topics: std::array::from_fn(|position| {
+                    self.topics.get(position).map(|topic| topic.as_slice())
+                }),
+                data: &self.data,
+            },
         }
     }
 }
@@ -360,7 +362,7 @@ impl EvmRpcClient {
         let inner = JsonRpcClient::new(
             cfg.url,
             request_timeout_millis,
-            JsonRpcClient::default_max_concurrent_requests(),
+            RequestPacer::fixed(MAX_CONCURRENT_REQUESTS),
             cfg.headers,
         )?;
         let chain = buffer.shared();
@@ -459,7 +461,11 @@ impl EvmRpcClient {
     /// The chain's height. A poll that failed still cost a request, so its
     /// timing comes back either way.
     pub(crate) async fn get_height(&self) -> (Result<u64, ClientError>, Vec<RequestStat>) {
-        let result = self.inner.get_height().await;
+        let result: Result<u64, RpcError> = self
+            .inner
+            .request("eth_blockNumber", serde_json::json!([]))
+            .await
+            .and_then(|height: String| parse_hex_u64(&height).map_err(RpcError::Other));
         (
             result.map_err(|err| ClientError::Other(anyhow::anyhow!(err.to_string()))),
             self.inner.take_stats(),
@@ -735,10 +741,10 @@ impl EvmRpcClient {
         let mut rows = page.events.builder();
         let mut registering_blocks = Vec::new();
         // A log can satisfy more than one selection, so the same log can come
-        // back twice; it is stored once. Each copy's hashes are still recorded:
-        // the two `eth_getLogs` calls ran concurrently and can straddle a fork,
-        // and the disagreement between their block hashes is what catches it.
-        let mut seen: HashSet<(u64, u64)> = HashSet::new();
+        // back twice; the table stores it once. Each copy's hashes are still
+        // recorded: the two `eth_getLogs` calls ran concurrently and can straddle
+        // a fork, and the disagreement between their block hashes is what catches
+        // it.
         for log in matched {
             let mut fields = SelectedFields::default();
             for registration in &log.registrations {
@@ -765,25 +771,22 @@ impl EvmRpcClient {
                 &log.transaction_hash,
                 fields,
             );
-            if !seen.insert((log.block_number, log.log_index)) {
-                continue;
-            }
             if log.registers {
                 registering_blocks.push(log.block_number);
             }
-            if log.log_index > crate::chain_buffer::tables::table::MAX_POSITION {
-                return Err(PageError::Enrich(EnrichError::Transient(format!(
-                    "the RPC reported log index {} in block {}, past what the buffer keys hold",
-                    log.log_index, log.block_number
-                ))));
-            }
-            rows.push_row(make_key(log.block_number, log.log_index), 0, 0);
-            rows.set_u64(log_column::TRANSACTION_INDEX, log.transaction_index as u64);
-            rows.set_bytes(log_column::ADDRESS, &log.address);
-            for (position, topic) in log.topics.iter().enumerate() {
-                rows.set_bytes(log_column::TOPIC0 + position, topic);
-            }
-            rows.set_bytes(log_column::DATA, &log.data);
+            push_log_row(
+                &mut rows,
+                &LogRow {
+                    block_number: log.block_number,
+                    log_index: log.log_index,
+                    transaction_index: log.transaction_index,
+                    address: &log.address,
+                    topics: std::array::from_fn(|position| {
+                        log.topics.get(position).map(|topic| topic.as_slice())
+                    }),
+                    data: &log.data,
+                },
+            );
         }
         page.add_events(rows.finish());
         page.add_registering_blocks(registering_blocks);

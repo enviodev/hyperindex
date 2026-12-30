@@ -97,6 +97,41 @@ pub(crate) fn create_partition_query(
     )
 }
 
+/// Deletes the chains' rows of a table, or None for one that keeps none by
+/// chain. The column is found by its type, so a table gaining one is covered.
+pub(crate) fn delete_chains_query(
+    spec: &TableSpec,
+    pg_schema: &str,
+    chain_ids: &[i64],
+) -> Option<String> {
+    let chain_id = spec
+        .columns
+        .iter()
+        .find(|column| column.field_type == FieldType::ChainId)?;
+    let ids = chain_ids
+        .iter()
+        .map(i64::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "DELETE FROM \"{pg_schema}\".\"{}\" WHERE \"{}\" IN ({ids});",
+        spec.table_name, chain_id.name
+    ))
+}
+
+/// Empties the tables, or None for no tables.
+pub(crate) fn truncate_query(pg_schema: &str, table_names: &[String]) -> Option<String> {
+    if table_names.is_empty() {
+        return None;
+    }
+    let tables = table_names
+        .iter()
+        .map(|name| format!("\"{pg_schema}\".\"{name}\""))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!("TRUNCATE {tables};"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

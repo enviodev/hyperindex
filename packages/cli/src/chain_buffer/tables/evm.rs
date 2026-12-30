@@ -7,34 +7,37 @@ use hypersync_client::format;
 use hypersync_client::simple_types;
 use strum::VariantArray;
 
-use super::table::{ChunkBuilder, ColumnKind, MAX_POSITION, RowRef, Schema, make_key};
+use super::table::{ChunkBuilder, ColumnKind, RowRef, Schema, make_key};
 use crate::chain_buffer::deliver::{Column, Columns, build_columns, cells, hex_quantity};
 use crate::ecosystems::evm::fields::{EvmBlockField, EvmTxField};
 use crate::ecosystems::evm::format::{
     AccessList as AccessListItem, Authorization as AuthorizationItem, encode_address, map_i64,
 };
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::js_number::u64_to_js;
 
-pub(crate) mod log_column {
-    pub(crate) const TRANSACTION_INDEX: usize = 0;
-    pub(crate) const ADDRESS: usize = 1;
-    pub(crate) const TOPIC0: usize = 2;
-    pub(crate) const DATA: usize = 6;
+mod log_column {
+    pub(super) const ADDRESS: usize = 0;
+    pub(super) const TOPIC0: usize = 1;
+    pub(super) const DATA: usize = 5;
 }
 
+/// A log is keyed by its transaction's index, with its log index as the
+/// tiebreak. The log index alone orders a block on most chains, but Aurora, Zeta
+/// and early Polygon zkEVM count it from 0 in every transaction.
 pub(crate) fn logs_schema() -> Schema {
     Schema {
         columns: vec![
-            ColumnKind::U32,
             ColumnKind::Fixed(20),
-            ColumnKind::Fixed(32),
+            ColumnKind::Repeated(32),
             ColumnKind::Fixed(32),
             ColumnKind::Fixed(32),
             ColumnKind::Fixed(32),
             ColumnKind::Var,
         ],
-        has_tiebreak: false,
+        has_tiebreak: true,
         has_fetched: false,
+        rows_are_whole: true,
     }
 }
 
@@ -42,7 +45,7 @@ pub(crate) fn logs_schema() -> Schema {
 pub(crate) struct LogView<'a> {
     pub(crate) block_number: u64,
     pub(crate) address: &'a [u8],
-    pub(crate) topics: [Option<&'a [u8]>; 4],
+    pub(crate) content: LogContent<'a>,
 }
 
 impl<'a> LogView<'a> {
@@ -51,13 +54,17 @@ impl<'a> LogView<'a> {
         Some(LogView {
             block_number: row.block_number(),
             address: row.bytes_at(log_column::ADDRESS)?,
-            topics: std::array::from_fn(|topic| row.bytes_at(log_column::TOPIC0 + topic)),
+            content: LogContent {
+                topics: std::array::from_fn(|topic| row.bytes_at(log_column::TOPIC0 + topic)),
+                data: row.bytes_at(log_column::DATA).unwrap_or(&[]),
+            },
         })
     }
 
     /// Topics up to the last present one.
     pub(crate) fn topic_count(&self) -> usize {
-        self.topics
+        self.content
+            .topics
             .iter()
             .rposition(Option::is_some)
             .map_or(0, |last| last + 1)
@@ -67,31 +74,24 @@ impl<'a> LogView<'a> {
 /// A log's stored fields, borrowed from wherever the source holds them.
 pub(crate) struct LogRow<'a> {
     pub(crate) block_number: u64,
-    pub(crate) log_index: Option<u64>,
+    pub(crate) log_index: u64,
     pub(crate) transaction_index: u32,
     pub(crate) address: &'a [u8],
     pub(crate) topics: [Option<&'a [u8]>; 4],
     pub(crate) data: &'a [u8],
 }
 
-/// Appends a log. A log without its index can't be keyed.
-pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) -> Result<()> {
-    let log_index = log.log_index.context("log.logIndex missing")?;
-    anyhow::ensure!(
-        log_index <= MAX_POSITION,
-        "log.logIndex {log_index} is past what the buffer keys hold"
-    );
-    builder.push_row(make_key(log.block_number, log_index), 0, 0);
-    builder.set_u64(
-        log_column::TRANSACTION_INDEX,
-        u64::from(log.transaction_index),
+pub(crate) fn push_log_row(builder: &mut ChunkBuilder, log: &LogRow) {
+    builder.push_row(
+        make_key(log.block_number, u64::from(log.transaction_index)),
+        log.log_index,
+        0,
     );
     builder.set_bytes(log_column::ADDRESS, log.address);
     for (position, topic) in log.topics.iter().enumerate() {
         builder.set_optional_bytes(log_column::TOPIC0 + position, *topic);
     }
     builder.set_bytes(log_column::DATA, log.data);
-    Ok(())
 }
 
 impl EvmBlockField {
@@ -127,6 +127,7 @@ pub(crate) fn blocks_schema() -> Schema {
             .collect(),
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 
@@ -399,6 +400,7 @@ pub(crate) fn transactions_schema() -> Schema {
             .collect(),
         has_tiebreak: false,
         has_fetched: true,
+        rows_are_whole: false,
     }
 }
 

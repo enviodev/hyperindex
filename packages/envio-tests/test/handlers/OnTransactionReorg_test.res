@@ -77,23 +77,10 @@ let answerFromChain = async (
   ~source: ScriptedSource.t,
   ~transactions: array<ScriptedSource.transactionMock>,
   ~head,
-  ~reorged=false,
 ) =>
   await Scenario.answerUntilSettled(~indexer, ~source, () => {
-    if source.getBlockHashesCalls->Array.length > 0 {
-      let requested = source.getBlockHashesCalls->Array.copy
-      source.resolveGetBlockHashes(
-        requested
-        ->Array.flat
-        ->Array.map((blockNumber): ScriptedSource.blockData => {
-          blockNumber,
-          blockHash: blockNumber <= 100
-            ? `0x${blockNumber->Int.toString}`
-            : `0x${blockNumber->Int.toString}a`,
-          blockTimestamp: blockNumber,
-        }),
-      )
-      source.getBlockHashesCalls->Utils.Array.clearInPlace
+    if source.hasPendingBlockHashLookups() {
+      source.answerBlockHashLookups()
     }
     source.pendingItemsQueries
     ->Array.copy
@@ -111,14 +98,6 @@ let answerFromChain = async (
             )
           : [],
         latestFetchedBlockNumber: toBlock,
-        prevRangeLastBlock: ?(
-          reorged && query.fromBlock - 1 > 100
-            ? Some({
-                ScriptedSource.blockNumber: query.fromBlock - 1,
-                blockHash: `0x${(query.fromBlock - 1)->Int.toString}a`,
-              })
-            : None
-        ),
       })
     })
   })
@@ -146,6 +125,7 @@ describe("A reorg under a transaction handler", () => {
       // The next block arrives on a new chain: everything above 100 re-orged,
       // and block 251's transaction is gone.
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=101)
       await answerFromChain(
         ~indexer,
         ~source,
@@ -155,7 +135,6 @@ describe("A reorg under a transaction handler", () => {
           transaction(201, ~marker="201a", ~value=30n),
         ],
         ~head=301,
-        ~reorged=true,
       )
       await indexer.waitUntilIdle()
 

@@ -85,7 +85,12 @@ describe("Checkpoint pruning", () => {
 
       t.expect(
         (await indexer.queryCheckpoints())->Array.map(({id, blockNumber}) => (id, blockNumber)),
-      ).toEqual([(2n, 112), (3n, 120), (4n, 130)])
+      ).toEqual(
+        [
+          (3n, 112),
+          ...Array.fromInitializer(~length=16, index => (BigInt.fromInt(4 + index), 115 + index)),
+        ],
+      )
     },
   )
 })
