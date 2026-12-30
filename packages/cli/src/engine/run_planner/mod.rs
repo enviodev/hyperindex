@@ -25,17 +25,15 @@ use super::entities::{Changes, Found, Held, Table};
 use super::entity_rows::{BatchChange, StagedChanges, gather_changes};
 use super::entity_rows::{hash_row, write_key, write_row};
 use super::event_runs::{
-    CellId, EventRuns, FilterAnswer, Front, OUTPUT, RowsSeen, RunEnd, RunRecord, RunToStart,
-    StartedRuns, Version, version_of_members,
+    CellId, EventRuns, EventState, FilterAnswer, Front, NextRuns, OUTPUT, RowsSeen, RunEnd,
+    RunRecord, RunToStart, Version, version_of_members,
 };
 use super::host::{
     self, EffectToCall, EveryRunCounts, FilterKind, FiltersToRuns, HostRequest, Refusal,
     RefusedLookup, RunsAhead,
 };
 use super::row_loader::NamedRow;
-use super::run_effects::{
-    AttemptEnd, CallId, EffectsToDo, FailedForCaller, RetriedCall, RunEffects, WaitingForLimit,
-};
+use super::run_effects::{AttemptEnd, CallId, EffectsToDo, FailedForCaller, RunEffects};
 use super::run_filters::{FiltersLanded, FiltersWanted, NamedFilter, RunFilters};
 use super::state::StagedRows;
 use crate::js_number::u64_to_js;
@@ -241,8 +239,6 @@ pub(crate) struct RunPlanner {
     hand_overs: u32,
     /// The front that JavaScript knew of as it did what it handed over last.
     front_heard: u64,
-    /// JavaScript was told that it may go on in order, and did nothing else since.
-    is_told_every_run_counts: bool,
     answers: u32,
     numbers: Vec<u32>,
     told_front: u64,
@@ -333,7 +329,6 @@ impl RunPlanner {
             may_start_until: front.saturating_sub(1),
             hand_overs: 0,
             front_heard: front,
-            is_told_every_run_counts: false,
             answers: 0,
             numbers: Vec::new(),
             told_front: front,
@@ -391,10 +386,9 @@ impl RunPlanner {
         let mut missing: Vec<(CellId, u64)> = Vec::new();
         let mut started: Vec<RunToStart<FoundRow>> = Vec::new();
         self.bring(wanted, &mut missing, stored)?;
-        let mut in_order_from;
+        let mut every_run_counts = None;
         let has_failed = loop {
             if self.store_finished(stored) {
-                in_order_from = None;
                 break true;
             }
             for &cell in self.refused.keys() {
@@ -404,19 +398,39 @@ impl RunPlanner {
                 self.bring(wanted, &mut missing, stored)?;
                 continue;
             }
-            // While JavaScript runs events in order, any other would interrupt it.
-            in_order_from = self.in_order_from();
-            if in_order_from.is_some() {
-                break false;
-            }
-            self.runs.run_left_for_their_turn();
-            let StartedRuns { runs, wanted } = self.start_runs(events_ahead, stored);
+            let (runs, wanted) = match self.plan_next_runs(events_ahead, stored) {
+                NextRuns::AreNamed { runs, wanted } => (runs, wanted),
+                NextRuns::AreUpToJavaScript => break false,
+                NextRuns::GoInOrder {
+                    from,
+                    wrong_rows,
+                    goes_back,
+                    dropped,
+                } => {
+                    for position in dropped {
+                        // Otherwise a filter asked for later would find what the event didn't leave.
+                        let event = self.event(position)?;
+                        event.written.clear();
+                        event.outputs.clear();
+                    }
+                    let wrong_rows = wrong_rows.iter().map(|&CellId(number)| number);
+                    every_run_counts = Some(EveryRunCounts {
+                        position: u64_to_js(from),
+                        goes_back,
+                        wrong_rows: wrong_rows.collect::<Vec<_>>().into(),
+                    });
+                    break false;
+                }
+            };
             started.extend(runs);
             // Planning the runs may have found out that the last run of the event at the front is
             // right. Then it is to be stored, or goes on without the outputs it waits for.
             let front = self.runs.front();
             let goes_on = front < self.batch_end
-                && (self.runs.is_front_done() || self.runs.is_waiting_for_outputs(front));
+                && matches!(
+                    self.runs.state_of_front(),
+                    Some(EventState::Finished | EventState::WaitingForOutputs { .. })
+                );
             if wanted.is_empty() && !goes_on {
                 break false;
             }
@@ -425,8 +439,6 @@ impl RunPlanner {
         let may_start_until = self.runs_until(events_ahead).max(self.may_start_until);
         let reaches_further = may_start_until > self.may_start_until;
         self.may_start_until = may_start_until;
-        let every_run_counts =
-            self.every_run_counts(in_order_from.filter(|_| started.is_empty()))?;
         self.stop_comparing_unread_filters()?;
         let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
             self.is_batch_over = true;
@@ -453,7 +465,10 @@ impl RunPlanner {
             Some(next) if next > self.runs_until(events_ahead) => {
                 let goes_on = |run: &RunUnderWay| run.awaits_own_work;
                 if self.under_way.get(&front).is_some_and(goes_on)
-                    || self.runs.is_waiting_for_outputs(front)
+                    || matches!(
+                        self.runs.state_of_front(),
+                        Some(EventState::WaitingForOutputs { .. })
+                    )
                     || self.effects.is_waited_for_by(front)
                 {
                     RunsAhead::WaitWithTheFront
@@ -548,17 +563,18 @@ impl RunPlanner {
         }
     }
 
-    fn start_runs(
+    fn plan_next_runs(
         &mut self,
         events_ahead: u64,
         stored: &mut dyn StoredRows,
-    ) -> StartedRuns<FoundRow> {
+    ) -> NextRuns<FoundRow> {
         let until = self.runs_until(events_ahead);
         let near = self.runs_until(events_ahead / 2);
         self.runs.start_all_until(near);
         let mut runs = std::mem::take(&mut self.runs);
         let front = runs.front();
-        let started = runs.start_runs(until, |cell, writer, position| match writer {
+        let at_hand = |CellId(number): CellId| self.at_hand[number as usize];
+        let row_of = |cell, writer: Option<u64>, position| match writer {
             Some(writer) => {
                 let place = usize::try_from(writer - front).ok()?;
                 let mut written = self.events[place].written.iter();
@@ -566,9 +582,15 @@ impl RunPlanner {
                 Some(row.row())
             }
             None => self.find_stored(cell, position, stored),
-        });
+        };
+        // What JavaScript knows of filters is of the rows it has at hand.
+        let may_go_back = self.filters.is_empty();
+        let next = runs.plan_next_runs(until, self.front_heard, may_go_back, at_hand, row_of);
         self.runs = runs;
-        for run in &started.runs {
+        let NextRuns::AreNamed { runs, .. } = &next else {
+            return next;
+        };
+        for run in runs {
             for (cell, ..) in &run.rows {
                 // From now on it is found in memory, or among the rows another run wrote.
                 self.rows_found.remove(cell);
@@ -586,6 +608,6 @@ impl RunPlanner {
                 });
             }
         }
-        started
+        next
     }
 }

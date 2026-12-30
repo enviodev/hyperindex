@@ -219,6 +219,7 @@ pub struct EffectRateLimit {
 
 /// A failed attempt at a call that an event waits for at its turn. Another attempt follows.
 #[napi(object, object_from_js = false)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RetriedCall {
     pub call: u32,
     pub failures: u32,
@@ -228,6 +229,7 @@ pub struct RetriedCall {
 
 /// How many calls wait for the rate limit of an effect, and for how long there were any in total.
 #[napi(object, object_from_js = false)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WaitingForLimit {
     pub effect: u32,
     pub calls: u32,

@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use hashbrown::HashMap;
 
-use super::host::{EffectBackoff, EffectRateLimit, EffectToCall};
+use super::host::{EffectBackoff, EffectRateLimit, EffectToCall, RetriedCall, WaitingForLimit};
+use crate::js_number::u64_to_js;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct CallId(pub(crate) u32);
@@ -47,15 +48,6 @@ pub(crate) enum AttemptEnd {
     Aborted,
 }
 
-/// An attempt whose failure counts and that is made again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct RetriedCall {
-    pub(crate) call: CallId,
-    pub(crate) failures: u32,
-    pub(crate) failing_for_ms: u64,
-    pub(crate) wait_ms: u64,
-}
-
 /// A failed call that another effect made and awaits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FailedForCaller {
@@ -63,14 +55,6 @@ pub(crate) struct FailedForCaller {
     pub(crate) caller: CallId,
     /// The attempt of the caller is over because of it, and another one follows.
     pub(crate) is_abort: bool,
-}
-
-/// How many calls wait for the rate limit of an effect, and for how long there were any in total.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct WaitingForLimit {
-    pub(crate) effect: u32,
-    pub(crate) calls: u32,
-    pub(crate) waited_ms: u64,
 }
 
 /// What JavaScript is to do. See `host::EffectsToDo`.
@@ -771,11 +755,12 @@ impl RunEffects {
             }
             call.failures += 1;
             let wait_ms = backoff.wait_ms(call.failures);
+            let CallId(number) = id;
             self.to_do.retried.push(RetriedCall {
-                call: id,
+                call: number,
                 failures: call.failures,
-                failing_for_ms: now_ms - call.failing_since_ms,
-                wait_ms,
+                failing_for_ms: u64_to_js(now_ms - call.failing_since_ms),
+                wait_ms: u64_to_js(wait_ms),
             });
             let at_ms = now_ms + wait_ms;
             self.enter(id, CallState::WaitingToRetry { at_ms });
@@ -961,7 +946,7 @@ impl RunEffects {
                 self.to_do.waiting_for_limits.push(WaitingForLimit {
                     effect: number,
                     calls: waiting,
-                    waited_ms: effect.waited_ms,
+                    waited_ms: u64_to_js(effect.waited_ms),
                 });
             }
         }

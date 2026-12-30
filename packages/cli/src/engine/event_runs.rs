@@ -111,12 +111,6 @@ pub(crate) enum RowsSeen {
     ItsOwnAndAnswers,
 }
 
-pub(crate) struct StartedRuns<R> {
-    pub(crate) runs: Vec<RunToStart<R>>,
-    /// Cells to read from storage, each with the event that waits for it.
-    pub(crate) wanted: Vec<(CellId, u64)>,
-}
-
 /// The place of an event among those that wait for the same cell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Want {
@@ -206,7 +200,7 @@ impl Default for Reruns {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EventState {
+pub(crate) enum EventState {
     /// No run of it was handed over. JavaScript starts such events without being told.
     Fresh,
     /// What its last run asked for is there.
@@ -217,6 +211,7 @@ enum EventState {
     Running {
         /// Every event before it was settled as this run started.
         on_settled_rows: bool,
+        started_by: StartedBy,
     },
     WaitingForRows {
         missing: u32,
@@ -244,10 +239,49 @@ impl EventState {
         matches!(
             self,
             EventState::Running {
-                on_settled_rows: true
+                on_settled_rows: true,
+                ..
             } | EventState::Finished
                 | EventState::FailedOnRightRows
         )
+    }
+}
+
+/// Who had a run start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartedBy {
+    /// It took the next event by itself.
+    JavaScript,
+    /// It named the event.
+    Rust {
+        /// The run doesn't see the rows at hand: see `RowsSeen`.
+        has_own_rows: bool,
+        /// The row that the event before is likely to leave otherwise than before, if this run
+        /// started right after that one.
+        rewritten_before_it: Option<CellId>,
+    },
+}
+
+/// The runs of an event since every event before it is stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunsAtItsTurn {
+    None,
+    /// Some were aborted for what they lacked.
+    Aborted {
+        runs: u32,
+    },
+    /// It waited for outputs. So its runs wait for answers, and go on without an output as far as
+    /// they can.
+    WaitForAnswers,
+}
+
+impl RunsAtItsTurn {
+    fn with_one_more(self) -> RunsAtItsTurn {
+        match self {
+            RunsAtItsTurn::None => RunsAtItsTurn::Aborted { runs: 1 },
+            RunsAtItsTurn::Aborted { runs } => RunsAtItsTurn::Aborted { runs: runs + 1 },
+            RunsAtItsTurn::WaitForAnswers => RunsAtItsTurn::WaitForAnswers,
+        }
     }
 }
 
@@ -270,21 +304,10 @@ struct Event {
     last_run: RunRecord,
     /// Later events in the state `WaitingForEvent`.
     waited_for_by: Vec<u64>,
-    runs_at_front: u32,
+    runs_at_its_turn: RunsAtItsTurn,
     may_run: MayRun,
-    /// Its latest run doesn't see the rows at hand: see `RowsSeen`.
-    has_own_rows: bool,
-    /// The row that the event before is likely to leave otherwise than before, if its latest run
-    /// started right after that one.
-    rewritten_before_it: Option<CellId>,
-    /// Its first run is under way.
-    is_first_run: bool,
-    /// JavaScript was told to run it, and hasn't told of the start yet.
-    is_told_to_start: bool,
     /// Some run before its turn asked for rows that weren't there.
     asked_ahead: bool,
-    /// At its turn it waited for outputs. So the next run goes on without them as far as it can.
-    awaits_outputs: bool,
 }
 
 impl Event {
@@ -293,14 +316,9 @@ impl Event {
             state: EventState::Fresh,
             last_run: RunRecord::default(),
             waited_for_by: Vec::new(),
-            runs_at_front: 0,
-            has_own_rows: false,
+            runs_at_its_turn: RunsAtItsTurn::None,
             may_run: MayRun::BeforeItsTurn,
-            rewritten_before_it: None,
-            is_first_run: false,
-            is_told_to_start: false,
             asked_ahead: false,
-            awaits_outputs: false,
         }
     }
 }
@@ -404,8 +422,38 @@ struct Filter {
     left_by: BTreeMap<CellId, ByEvent<()>>,
 }
 
+/// How JavaScript goes on from here.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Mode {
+    /// It starts events ahead of their turn, and Rust names those that are to run again.
+    #[default]
+    RunsAreNamed,
+    /// It runs one event after another, each on right rows. Any that Rust named would interrupt it.
+    RunsGoInOrder,
+}
+
+/// What follows, for JavaScript to do.
+pub(crate) enum NextRuns<R> {
+    /// Nothing until it tells more.
+    AreUpToJavaScript,
+    /// It runs all events from this one on in order, after it let go of the wrong rows.
+    GoInOrder {
+        from: u64,
+        wrong_rows: Vec<CellId>,
+        /// Events after `from` ran already. Those here are as if they never did.
+        goes_back: bool,
+        dropped: Vec<u64>,
+    },
+    AreNamed {
+        runs: Vec<RunToStart<R>>,
+        /// Cells to read from storage, each with the event that waits for it.
+        wanted: Vec<(CellId, u64)>,
+    },
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct EventRuns {
+    mode: Mode,
     /// The position of the first event not stored.
     front: u64,
     events: VecDeque<Event>,
@@ -420,7 +468,7 @@ pub(crate) struct EventRuns {
     /// JavaScript let go of its rows when this was the first fresh event. Until all before it are
     /// stored, it finds older versions of some rows in memory than those events left.
     rows_lost_before: u64,
-    /// How many events ran and aren't `Finished`.
+    /// How many events are neither `Fresh` nor `Finished`.
     unfinished: usize,
     probing: Probing,
     /// The last fresh event that JavaScript started.
@@ -430,8 +478,8 @@ pub(crate) struct EventRuns {
     reruns: Reruns,
     /// How many events are `LeftForItsTurn`.
     left_for_their_turn: usize,
-    /// How many events have `is_told_to_start`.
-    told_to_start: usize,
+    /// The events Rust named that JavaScript hasn't told of the start of yet.
+    still_to_start: BTreeSet<u64>,
 }
 
 impl EventRuns {
@@ -557,10 +605,6 @@ impl EventRuns {
         self.settled_until
     }
 
-    pub(crate) fn fresh_from(&self) -> u64 {
-        self.fresh_from
-    }
-
     pub(crate) fn end(&self) -> u64 {
         self.front + self.events.len() as u64
     }
@@ -573,14 +617,18 @@ impl EventRuns {
     /// turn it is the first that isn't done, though later ones ran: they run once more then.
     ///
     /// None if that isn't possible yet: that event waits for something, or JavaScript may lack a row
-    /// that an event left and storage doesn't have.
-    pub(crate) fn wrong_rows_at_hand(
+    /// that an event left and storage doesn't have. Or it can't tell which filters match the rows
+    /// that later events left, as `may_go_back` says.
+    fn wrong_rows_at_hand(
         &self,
         front_heard: u64,
+        may_go_back: bool,
         at_hand: impl Fn(CellId) -> Option<Version>,
     ) -> Option<(u64, Vec<CellId>)> {
         let from = if self.unfinished == 0 {
             self.fresh_from
+        } else if !may_go_back {
+            return None;
         } else {
             self.first_left_for_its_turn()?
         };
@@ -604,14 +652,16 @@ impl EventRuns {
     fn first_left_for_its_turn(&self) -> Option<u64> {
         let first = self.settled_until;
         // JavaScript would start those it was told of once more, after it ran them in order.
-        if self.left_for_their_turn == 0 || self.told_to_start > 0 || first >= self.fresh_from {
+        if self.left_for_their_turn == 0
+            || !self.still_to_start.is_empty()
+            || first >= self.fresh_from
+        {
             return None;
         }
         let place = self.index_of(first);
         let event = &self.events[place];
         // One that ran at its turn before asked for more then, and may do so each time.
-        let may_run = event.runs_at_front == 0
-            && !event.awaits_outputs
+        let may_run = event.runs_at_its_turn == RunsAtItsTurn::None
             && matches!(
                 event.state,
                 EventState::LeftForItsTurn | EventState::Stale | EventState::ReadyToRun
@@ -623,7 +673,7 @@ impl EventRuns {
     /// JavaScript is told to run the events from this one on in order. So the runs they had don't
     /// count, but those that wait for something still say what to bring. Returns the events that
     /// are as if they never ran.
-    pub(crate) fn drop_runs_from(&mut self, from: u64) -> Vec<u64> {
+    fn drop_runs_from(&mut self, from: u64) -> Vec<u64> {
         let mut dropped = Vec::new();
         // The last goes first, so that none has to run again for what an earlier one takes back.
         for position in (from..self.fresh_from).rev() {
@@ -642,23 +692,23 @@ impl EventRuns {
             }
             self.replace_writes(position, &last_run, &RunRecord::default());
             self.set_state(position, EventState::LeftForItsTurn);
-            self.left_for_their_turn += 1;
             dropped.push(position);
         }
         dropped
     }
 
-    /// JavaScript can't run them in order now. So those left for their turn run like any other as
-    /// soon as every event before them is settled.
+    /// Has the events left for their turn run like any other, as soon as every event before them is
+    /// settled, because JavaScript can't run them in order now.
     ///
-    /// While JavaScript still has others to start it may be able to once it did.
-    pub(crate) fn run_left_for_their_turn(&mut self) {
-        if self.told_to_start > 0 {
-            return;
-        }
+    /// It may be able to once it started all that were named. So the turn of an event has to wait
+    /// for that: this returns false, and no more may be named, or it might wait for ever.
+    fn run_left_for_their_turn(&mut self) -> bool {
         let mut position = self.settled_until;
         while self.left_for_their_turn > 0 && position < self.fresh_from {
             let state = self.event(position).state;
+            if !self.still_to_start.is_empty() {
+                return state != EventState::LeftForItsTurn;
+            }
             if state == EventState::LeftForItsTurn {
                 self.set_state(position, EventState::Stale);
             } else if !matches!(state, EventState::Stale | EventState::Finished) {
@@ -666,43 +716,76 @@ impl EventRuns {
             }
             position += 1;
         }
+        true
     }
 
-    /// The turn of an event left for it has come, and it waits until JavaScript started all that it
-    /// was told to. Were it told of more meanwhile, it might never be done with them.
-    fn is_turn_of_one_left(&self) -> bool {
-        self.told_to_start > 0
-            && self.settled_until < self.fresh_from
-            && self.events[self.index_of(self.settled_until)].state == EventState::LeftForItsTurn
+    /// Decides what follows. This is the only place that does.
+    ///
+    /// `front_heard` is the front JavaScript knew of before it did what it handed over last, and
+    /// `at_hand` tells which rows it has. See `start_runs` for `until` and `row_of`.
+    pub(crate) fn plan_next_runs<R>(
+        &mut self,
+        until: u64,
+        front_heard: u64,
+        may_go_back: bool,
+        at_hand: impl Fn(CellId) -> Option<Version>,
+        row_of: impl FnMut(CellId, Option<u64>, u64) -> Option<R>,
+    ) -> NextRuns<R> {
+        match self.mode {
+            Mode::RunsGoInOrder => NextRuns::AreUpToJavaScript,
+            Mode::RunsAreNamed => {
+                match self.wrong_rows_at_hand(front_heard, may_go_back, at_hand) {
+                    Some((from, _)) if from == self.end() => NextRuns::AreUpToJavaScript,
+                    Some((from, wrong_rows)) => {
+                        self.mode = Mode::RunsGoInOrder;
+                        NextRuns::GoInOrder {
+                            from,
+                            wrong_rows,
+                            goes_back: from < self.fresh_from,
+                            dropped: self.drop_runs_from(from),
+                        }
+                    }
+                    None if self.run_left_for_their_turn() => {
+                        let (runs, wanted) = self.start_runs(until, row_of);
+                        NextRuns::AreNamed { runs, wanted }
+                    }
+                    None => NextRuns::AreUpToJavaScript,
+                }
+            }
+        }
+    }
+
+    /// JavaScript did something other than to run the next event to its end on right rows.
+    pub(crate) fn runs_out_of_order(&mut self) {
+        self.mode = Mode::RunsAreNamed;
     }
 
     /// JavaScript let go of all its rows.
     pub(crate) fn rows_are_forgotten(&mut self) {
+        self.runs_out_of_order();
         self.rows_lost_before = self.fresh_from;
     }
 
     /// A run of the event started, maybe without being told to. The fresh events before it were left
     /// out: see `Probing`.
     pub(crate) fn started(&mut self, position: u64) {
+        self.runs_out_of_order();
+        if position < self.front {
+            return;
+        }
         if position < self.fresh_from {
-            if position >= self.front && std::mem::take(&mut self.event(position).is_told_to_start)
-            {
-                self.told_to_start -= 1;
-            }
-            // Unless it was told to, JavaScript started it as the next one in order.
-            if position >= self.front
-                && !matches!(self.event(position).state, EventState::Running { .. })
-            {
+            self.still_to_start.remove(&position);
+            if !matches!(self.event(position).state, EventState::Running { .. }) {
+                // JavaScript started it as the next one in order.
                 self.stops_waiting(position);
-                let on_settled_rows = self.is_settled_before(position);
-                self.set_state(position, EventState::Running { on_settled_rows });
-                self.event(position).is_first_run = true;
+                let state = self.running(position, StartedBy::JavaScript);
+                self.set_state(position, state);
             }
             return;
         }
         while self.fresh_from < position {
             let left_out = self.fresh_from;
-            self.leaves_fresh();
+            self.fresh_from += 1;
             let probe = self.last_probe;
             if probe < self.front || self.event(probe).state == EventState::Finished {
                 self.set_state(left_out, EventState::ReadyToRun);
@@ -721,23 +804,23 @@ impl EventRuns {
     pub(crate) fn leave_for_their_turn(&mut self, until: u64) {
         while self.fresh_from < until {
             let position = self.fresh_from;
-            self.leaves_fresh();
+            self.fresh_from += 1;
             self.set_state(position, EventState::LeftForItsTurn);
-            self.left_for_their_turn += 1;
         }
-    }
-
-    fn leaves_fresh(&mut self) {
-        self.fresh_from += 1;
-        self.unfinished += 1;
     }
 
     fn starts_fresh(&mut self) {
         let position = self.fresh_from;
-        self.leaves_fresh();
-        let on_settled_rows = self.is_settled_before(position);
-        self.set_state(position, EventState::Running { on_settled_rows });
-        self.event(position).is_first_run = true;
+        self.fresh_from += 1;
+        let state = self.running(position, StartedBy::JavaScript);
+        self.set_state(position, state);
+    }
+
+    fn running(&self, position: u64, started_by: StartedBy) -> EventState {
+        EventState::Running {
+            on_settled_rows: self.is_settled_before(position),
+            started_by,
+        }
     }
 
     pub(crate) fn events_per_probe(&self) -> u64 {
@@ -751,6 +834,7 @@ impl EventRuns {
 
     /// The handler waits for something other than `context`.
     pub(crate) fn awaits_own_work(&mut self, position: u64) {
+        self.runs_out_of_order();
         if position >= self.front {
             self.restrict(position, MayRun::BeforeItsTurnUntilRowsChange);
         }
@@ -758,7 +842,8 @@ impl EventRuns {
 
     /// The event ran in order, with every event before it done.
     pub(crate) fn ran_at_its_turn(&mut self, position: u64) {
-        self.event(position).runs_at_front += 1;
+        let event = self.event(position);
+        event.runs_at_its_turn = event.runs_at_its_turn.with_one_more();
     }
 
     /// The events ran in order, and all of their runs count. `writes` has each row once, with the
@@ -776,7 +861,6 @@ impl EventRuns {
         let mut before: BTreeMap<u64, RunRecord> = BTreeMap::new();
         for position in from..=until {
             self.stops_waiting(position);
-            self.event(position).is_first_run = false;
             let last_run = std::mem::take(&mut self.event(position).last_run);
             if last_run != RunRecord::default() {
                 for &(cell, _) in &last_run.reads {
@@ -808,10 +892,9 @@ impl EventRuns {
         }
     }
 
-    pub(crate) fn is_front_done(&self) -> bool {
-        self.events
-            .front()
-            .is_some_and(|event| event.state == EventState::Finished)
+    /// None if every event is stored.
+    pub(crate) fn state_of_front(&self) -> Option<EventState> {
+        self.events.front().map(|event| event.state)
     }
 
     /// The nearest event that could run if more were allowed to. JavaScript starts the fresh ones
@@ -827,22 +910,6 @@ impl EventRuns {
         self.events.front().is_some_and(|event| {
             event.asked_ahead && matches!(event.state, EventState::WaitingForRows { .. })
         })
-    }
-
-    /// Whether the event at the front waits for rows or outputs.
-    pub(crate) fn is_front_waiting(&self) -> bool {
-        self.events.front().is_some_and(|event| {
-            matches!(
-                event.state,
-                EventState::WaitingForRows { .. } | EventState::WaitingForOutputs { .. }
-            )
-        })
-    }
-
-    pub(crate) fn is_waiting_for_outputs(&self, position: u64) -> bool {
-        self.events
-            .get(self.index_of(position))
-            .is_some_and(|event| matches!(event.state, EventState::WaitingForOutputs { .. }))
     }
 
     pub(crate) fn is_wanted_by(&self, CellId(id): CellId, position: u64) -> bool {
@@ -899,17 +966,11 @@ impl EventRuns {
     /// Starts the nearest events that are to run again, none past `until`. `row_of` finds the row
     /// of a cell as the event at a position left it, or else as stored, for the event at another
     /// position. Where it finds none any more, the row is to be brought from storage first.
-    pub(crate) fn start_runs<R>(
+    fn start_runs<R>(
         &mut self,
         until: u64,
         mut row_of: impl FnMut(CellId, Option<u64>, u64) -> Option<R>,
-    ) -> StartedRuns<R> {
-        if self.is_turn_of_one_left() {
-            return StartedRuns {
-                runs: Vec::new(),
-                wanted: Vec::new(),
-            };
-        }
+    ) -> (Vec<RunToStart<R>>, Vec<(CellId, u64)>) {
         let mut wanted = Vec::new();
         let mut started: Vec<RunToStart<R>> = Vec::new();
         // Those of `started` whose rows the events after them can count on.
@@ -955,16 +1016,16 @@ impl EventRuns {
             for &(id, version, _) in &rows {
                 self.cell(id).in_javascript = Some(version);
             }
-            let is_at_front = position == self.front;
-            let event = self.event(position);
-            event.runs_at_front += u32::from(is_at_front);
-            event.is_told_to_start = true;
-            self.told_to_start += 1;
-            let event = self.event(position);
-            event.has_own_rows = sees != RowsSeen::AtHand;
-            event.rewritten_before_it = rewriter.map(|(_, cell)| cell);
-            let on_settled_rows = self.is_settled_before(position);
-            self.set_state(position, EventState::Running { on_settled_rows });
+            if position == self.front {
+                self.ran_at_its_turn(position);
+            }
+            let started_by = StartedBy::Rust {
+                has_own_rows: sees != RowsSeen::AtHand,
+                rewritten_before_it: rewriter.map(|(_, cell)| cell),
+            };
+            let state = self.running(position, started_by);
+            self.set_state(position, state);
+            self.still_to_start.insert(position);
             self.rerun_readers_of_last_run(position);
             if rewriter.is_none_or(|(_, cell)| !self.cell(cell).decides_what_is_read_next) {
                 likely_to_end.insert(position);
@@ -977,10 +1038,7 @@ impl EventRuns {
                 sees,
             });
         }
-        StartedRuns {
-            runs: started,
-            wanted,
-        }
+        (started, wanted)
     }
 
     fn next_to_start(&self, may_rerun: bool) -> Option<u64> {
@@ -1011,19 +1069,23 @@ impl EventRuns {
     fn rows_seen(&self, position: u64) -> RowsSeen {
         let event = &self.events[self.index_of(position)];
         if position != self.front {
-            RowsSeen::AtHand
-        } else if event.awaits_outputs
-            || event.runs_at_front > 0 && event.may_run == MayRun::AtItsTurn
-            || event.runs_at_front >= MOST_RUNS_AT_FRONT
-        {
-            RowsSeen::ItsOwnAndAnswers
-        } else if event.runs_at_front > 0
-            || event.last_run.end == RunEnd::ReadTooMuch
-            || event.may_run == MayRun::BeforeItsTurnUntilRowsChange
-        {
-            RowsSeen::OnlyItsOwn
-        } else {
-            RowsSeen::AtHand
+            return RowsSeen::AtHand;
+        }
+        match event.runs_at_its_turn {
+            RunsAtItsTurn::WaitForAnswers => RowsSeen::ItsOwnAndAnswers,
+            RunsAtItsTurn::Aborted { runs }
+                if event.may_run == MayRun::AtItsTurn || runs >= MOST_RUNS_AT_FRONT =>
+            {
+                RowsSeen::ItsOwnAndAnswers
+            }
+            RunsAtItsTurn::Aborted { .. } => RowsSeen::OnlyItsOwn,
+            RunsAtItsTurn::None
+                if event.last_run.end == RunEnd::ReadTooMuch
+                    || event.may_run == MayRun::BeforeItsTurnUntilRowsChange =>
+            {
+                RowsSeen::OnlyItsOwn
+            }
+            RunsAtItsTurn::None => RowsSeen::AtHand,
         }
     }
 
@@ -1125,21 +1187,29 @@ impl EventRuns {
     /// Takes in what the run of the event did. Returns the cells to read from storage for it, or
     /// None if the run was dropped before JavaScript told of its end.
     pub(crate) fn finish_run(&mut self, position: u64, record: RunRecord) -> Option<Vec<CellId>> {
-        if position < self.front
-            || !matches!(self.event(position).state, EventState::Running { .. })
-        {
+        self.runs_out_of_order();
+        let state = position.checked_sub(self.front);
+        let state = state.map(|_| self.event(position).state);
+        let Some(EventState::Running { started_by, .. }) = state else {
             for (cell, version) in record.writes {
                 self.cell(cell).in_javascript = Some(version);
             }
             return None;
-        }
+        };
         let is_over = record.end == RunEnd::Over;
-        if let Some(cell) = self.event(position).rewritten_before_it.take() {
+        let (has_own_rows, rewritten_before_it) = match started_by {
+            StartedBy::JavaScript => (false, None),
+            StartedBy::Rust {
+                has_own_rows,
+                rewritten_before_it,
+            } => (has_own_rows, rewritten_before_it),
+        };
+        if let Some(cell) = rewritten_before_it {
             self.cell(cell).decides_what_is_read_next = record.end == RunEnd::AskedForWhatIsMissing;
         }
         // A row sent to JavaScript may be overwritten there by a run it did before the row came. So
         // what runs saw tells better which version it has.
-        if !self.event(position).has_own_rows {
+        if !has_own_rows {
             for &(cell, version) in &record.reads {
                 if !self.is_filter(cell) {
                     self.cell(cell).in_javascript = Some(version);
@@ -1158,7 +1228,7 @@ impl EventRuns {
         }
         let mut now = record;
         self.note_changing_misses(position, &before, &now);
-        if std::mem::take(&mut self.event(position).is_first_run) {
+        if started_by == StartedBy::JavaScript {
             self.learn_from_first_run(&now);
         }
         // An event may read and write many rows, so they aren't compared one by one.
@@ -1374,7 +1444,9 @@ impl EventRuns {
         let position = self.front;
         match event.state {
             EventState::Finished => {}
-            EventState::FailedOnRightRows if event.runs_at_front > 0 => return Front::Failed,
+            EventState::FailedOnRightRows if event.runs_at_its_turn != RunsAtItsTurn::None => {
+                return Front::Failed;
+            }
             // An early run may fail for a reason of that moment, such as a request the handler
             // makes.
             EventState::FailedOnRightRows | EventState::WaitingForItsTurn => {
@@ -1392,7 +1464,7 @@ impl EventRuns {
             // time.
             EventState::WaitingForOutputs { .. } => {
                 self.stops_waiting(position);
-                self.event(position).awaits_outputs = true;
+                self.event(position).runs_at_its_turn = RunsAtItsTurn::WaitForAnswers;
                 self.set_state(position, EventState::ReadyToRun);
                 return Front::NotYet;
             }
@@ -1585,28 +1657,26 @@ impl EventRuns {
             self.stops_waiting(position);
         }
         let before = std::mem::replace(&mut self.event(position).state, state);
-        self.unfinished += usize::from(before == EventState::Finished);
-        self.unfinished -= usize::from(state == EventState::Finished);
-        if before == EventState::LeftForItsTurn && state != before {
-            self.left_for_their_turn -= 1;
-        }
-        match before {
-            EventState::ReadyToRun => self.ready.remove(&position),
-            EventState::Stale => self.stale.remove(&position),
-            EventState::Fresh
-            | EventState::Running { .. }
-            | EventState::WaitingForRows { .. }
-            | EventState::WaitingForOutputs { .. }
-            | EventState::WaitingForEvent
-            | EventState::LeftForItsTurn
-            | EventState::WaitingForItsTurn
-            | EventState::Finished
-            | EventState::FailedOnRightRows => false,
+        let count = |count: &mut usize, is_counted: fn(EventState) -> bool| {
+            *count += usize::from(is_counted(state));
+            *count -= usize::from(is_counted(before));
         };
-        if state == EventState::ReadyToRun {
-            self.ready.insert(position);
-        } else if state == EventState::Stale {
-            self.stale.insert(position);
+        count(&mut self.unfinished, |state| {
+            !matches!(state, EventState::Fresh | EventState::Finished)
+        });
+        count(&mut self.left_for_their_turn, |state| {
+            state == EventState::LeftForItsTurn
+        });
+        for (events, of) in [
+            (&mut self.ready, EventState::ReadyToRun),
+            (&mut self.stale, EventState::Stale),
+        ] {
+            if before == of {
+                events.remove(&position);
+            }
+            if state == of {
+                events.insert(position);
+            }
         }
         if !state.is_settled() {
             self.settled_until = self.settled_until.min(position);
@@ -1810,8 +1880,8 @@ mod tests {
     use proptest::prelude::*;
 
     use super::{
-        CellId, EventRuns, FilterAnswer, Front, OUTPUT, RowsSeen, RunEnd, RunRecord, RunToStart,
-        StartedRuns, Version, version_of_members,
+        CellId, EventRuns, FilterAnswer, Front, NextRuns, OUTPUT, RowsSeen, RunEnd, RunRecord,
+        RunToStart, Version, version_of_members,
     };
 
     /// A handler over `CELLS` rows of one number each.
@@ -2434,9 +2504,8 @@ mod tests {
         let mut asked: Vec<(usize, CellId)> = Vec::new();
         let mut looked_up = 0;
         let mut known_until = 0;
-        // What JavaScript handed over last, and whether it runs events in order since it was told.
+        // What JavaScript handed over last.
         let mut last: Option<(usize, u64, HashMap<usize, u64>)> = None;
-        let mut is_in_order = false;
         for turn in 1.. {
             assert!(turn < 5_000, "it never ends");
             let is_taken_in = |handed: &mut HandedOver| handed.turn + pace.behind < turn;
@@ -2459,7 +2528,6 @@ mod tests {
                             position,
                             in_its_turn,
                         } => {
-                            is_in_order = false;
                             assert!(position >= runs.front(), "it is stored");
                             runs.started(position);
                             if in_its_turn {
@@ -2490,10 +2558,7 @@ mod tests {
                             runs.finish_in_order(from, until, &versions, &matched);
                         }
                         Did::Find(cell, version) => runs.row_arrived(cell, version),
-                        Did::ForgetRows => {
-                            is_in_order = false;
-                            runs.rows_are_forgotten();
-                        }
+                        Did::ForgetRows => runs.rows_are_forgotten(),
                     }
                 }
                 last = Some((handed.turn, handed.front, handed.rows));
@@ -2540,44 +2605,36 @@ mod tests {
                 break;
             }
             runs.start_all_until(runs.settled_until() + pace.ahead as u64 / 2);
-            let in_order = last.as_ref().and_then(|(after, front, rows)| {
-                let at_hand = |CellId(cell): CellId| {
-                    let row = rows.get(&(cell as usize));
-                    row.map(|&row| version(row))
-                };
-                let (from, wrong) = runs.wrong_rows_at_hand(*front, at_hand)?;
-                let is_back = from < runs.fresh_from();
-                let is_filtered = (CELLS..CELLS + FILTERS).any(|cell| runs.is_filter(id_of(cell)));
-                (!is_back || !is_filtered).then_some((*after, from, wrong))
-            });
-            let in_order = in_order.filter(|_| !is_in_order);
-            if let Some((after, from, wrong)) = in_order {
-                is_in_order = true;
-                let goes_back = from < runs.fresh_from();
-                runs.drop_runs_from(from);
-                javascript.hear(after, from, goes_back, wrong);
-            }
-            if !is_in_order {
-                runs.run_left_for_their_turn();
-            }
+            let is_filtered = (CELLS..CELLS + FILTERS).any(|cell| runs.is_filter(id_of(cell)));
             let find_row = |_, writer: Option<u64>, _| {
                 looked_up = (looked_up * 25_173 + 13_849) % 65_536;
                 (writer.is_some() || looked_up / 64 % (pace.forgets * 8) != 0).then_some(())
             };
-            let started = if is_in_order {
-                StartedRuns {
-                    runs: Vec::new(),
-                    wanted: Vec::new(),
+            let mut named: Vec<RunToStart<()>> = Vec::new();
+            if let Some((after, front, rows)) = &last {
+                let at_hand = |CellId(cell): CellId| {
+                    let row = rows.get(&(cell as usize));
+                    row.map(|&row| version(row))
+                };
+                match runs.plan_next_runs(u64::MAX, *front, !is_filtered, at_hand, find_row) {
+                    NextRuns::AreNamed { runs, wanted } => {
+                        named = runs;
+                        let wanted = wanted.into_iter();
+                        asked.extend(wanted.map(|(cell, _)| (turn + pace.late, cell)));
+                    }
+                    NextRuns::AreUpToJavaScript => {}
+                    NextRuns::GoInOrder {
+                        from,
+                        goes_back,
+                        wrong_rows,
+                        ..
+                    } => javascript.hear(*after, from, goes_back, wrong_rows),
                 }
-            } else {
-                runs.start_runs(u64::MAX, find_row)
-            };
-            let wanted = started.wanted.iter();
-            asked.extend(wanted.map(|&(cell, _)| (turn + pace.late, cell)));
+            }
             if let Some((after, ..)) = &last {
                 known_until = *after;
             }
-            let told = started.runs.into_iter();
+            let told = named.into_iter();
             let told = told.map(|start| Told::Run(start, known_until));
             javascript.told.extend(told);
             if turn % pace.forgets == 0 {
@@ -2586,7 +2643,7 @@ mod tests {
             }
             javascript.front = runs.front();
             javascript.events_per_probe = runs.events_per_probe();
-            javascript.may_start_before = (runs.fresh_from() + pace.ahead as u64)
+            javascript.may_start_before = (runs.fresh_from + pace.ahead as u64)
                 .max(javascript.may_start_before)
                 .min(count);
             let in_memory: Vec<Option<u64>> = runs

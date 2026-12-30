@@ -269,7 +269,6 @@ impl RunPlanner {
         self.filters.clear();
         self.filters_to_compare.clear();
         self.may_start_until = self.runs.front().saturating_sub(1);
-        self.is_told_every_run_counts = false;
         // JavaScript expects no answer to what it handed over before.
         self.answers = 0;
         self.numbers.clear();
@@ -379,8 +378,9 @@ impl RunPlanner {
                     }
                     position = first_position + u64::from(of);
                     looks_up = None;
-                    self.is_told_every_run_counts = false;
-                    if !matches!(kind, LogEntry::GoesOnWith) {
+                    if matches!(kind, LogEntry::GoesOnWith) {
+                        self.runs.runs_out_of_order();
+                    } else {
                         self.runs.started(position);
                     }
                     if matches!(kind, LogEntry::StartsInItsTurn) {
@@ -507,7 +507,6 @@ impl RunPlanner {
                     let run = current.get_or_insert_default();
                     run.awaits_own_work = true;
                     self.runs.awaits_own_work(position);
-                    self.is_told_every_run_counts = false;
                     continue;
                 }
                 LogEntry::LetsGoOf => {
@@ -586,7 +585,6 @@ impl RunPlanner {
                     continue;
                 }
                 LogEntry::ForgetsRows => {
-                    self.is_told_every_run_counts = false;
                     self.at_hand.fill(None);
                     self.runs.rows_are_forgotten();
                     self.forgets_done += 1;
@@ -622,8 +620,6 @@ impl RunPlanner {
             }
             if end == RunEnd::Over {
                 record.matched = self.matches_of(&written)?;
-            } else {
-                self.is_told_every_run_counts = false;
             }
             if self
                 .on_own_rows
