@@ -208,7 +208,7 @@ describe("simulate with dynamically registered addresses", () => {
     );
 
     t.expect(message).toBe(
-      "simulate: items at index 0 and 1 on chain 1 both resolve to block 1, logIndex 0. " +
+      "chains.1.simulate[1]: resolves to block 1, logIndex 0, the same as simulate[0]. " +
         "Give each item a distinct logIndex (or omit logIndex so they auto-increment).",
     );
   });

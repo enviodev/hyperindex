@@ -46,12 +46,16 @@ describe("A simulate item with a field value its column can't hold", () => {
       await errorOf([transfer, { ...transfer, block: { hash: "0x02" } }]),
       await errorOf([transfer, { block: { number: 1, parentHash: "0x03" } }]),
       await errorOf([transfer, { ...transfer, block: { hsah: "0x" + "0".repeat(64) } }]),
+      await errorOf([{ transaction: { transactionIndex: 2 } }, { transaction: { transactionIndex: 2 } }]),
+      await errorOf([{ block: { number: 1 } }, { block: { number: 1 } }]),
     ]).toEqual([
-      "simulate: event at index 1 on chain 1: transaction.hash: expected 32 bytes, got 1",
-      'simulate: transaction at index 1 on chain 1: transaction.hash: Invalid hex prefix. Hex string doesn\\'t start with "0x". Value was: "abc"',
+      "chains.1.simulate[1].transaction.hash: expected 32 bytes, got 1",
+      'chains.1.simulate[1].transaction.hash: Invalid hex prefix. Hex string doesn\\'t start with "0x". Value was: "abc"',
       "chains.1.simulate[1].block.hash: expected 32 bytes, got 1",
       "chains.1.simulate[1].block.parentHash: expected 32 bytes, got 1",
       'chains.1.simulate[1].block.hsah: unknown block field "hsah"',
+      "chains.1.simulate[1].transaction: block 0 already has a transaction at index 2. Give each one a distinct transactionIndex (or omit it to take the next free one).",
+      "chains.1.simulate[1].block: another item is already block 1. Give each block's fields in one item.",
     ]);
   });
 });
