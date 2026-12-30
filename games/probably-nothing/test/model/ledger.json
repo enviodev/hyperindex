@@ -1,0 +1,59 @@
+{
+  "places": {
+    "plain": {
+      "room before genesis": 28.8,
+      "ride genesis": 73.4,
+      "room before dao": 33.3,
+      "ride dao": 70.1,
+      "ride kitties": 63.4,
+      "ride defi": 65.3,
+      "ride jpegs": 74.2,
+      "ride peg": 66.1,
+      "ride merge": 73.9,
+      "ride halt": 66,
+      "ride weekend": 69,
+      "room before letters": 15.4,
+      "ride letters": 77.2,
+      "room before head": 33.6,
+      "ride head": 82.4,
+      "room before locks": 70.8,
+      "ride locks": 75.9,
+      "room before the morning": 18.1,
+      "ride morning": 158.2
+    },
+    "curious": {
+      "room before genesis": 32.9,
+      "ride genesis": 182.2,
+      "room before dao": 56,
+      "ride dao": 108.3,
+      "ride kitties": 119.3,
+      "ride defi": 119.4,
+      "ride jpegs": 112.5,
+      "ride peg": 91.5,
+      "ride merge": 89.8,
+      "ride halt": 113.5,
+      "ride weekend": 105.2,
+      "room before letters": 25,
+      "ride letters": 102.7,
+      "room before head": 35.8,
+      "ride head": 111.4,
+      "room before locks": 70.8,
+      "ride locks": 95.3,
+      "room before the morning": 19.7,
+      "ride morning": 206
+    }
+  },
+  "curiousAtFirst": 1813.6,
+  "changes": [
+    {
+      "because": "The first evening that was written down",
+      "adds": 1222.1,
+      "seconds": 1222.1
+    },
+    {
+      "because": "Shorter words before the vote and in the dark room, and the Helpline's last call",
+      "adds": -7,
+      "seconds": 1215.1
+    }
+  ]
+}
