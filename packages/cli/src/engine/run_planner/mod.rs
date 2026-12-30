@@ -337,8 +337,9 @@ impl RunPlanner {
         }
     }
 
-    /// Takes in what happened and plans what follows, for up to `events_ahead` events past the
-    /// front.
+    /// The one entry of the planner: takes in what happened and says all that is to be done, for up
+    /// to `events_ahead` events past the front. It reads no clock and asks nobody but `stored`,
+    /// which is in memory.
     pub(crate) fn plan(
         &mut self,
         inputs: Vec<PlannerInput>,
@@ -350,36 +351,7 @@ impl RunPlanner {
     ) -> Result<Plan> {
         let mut wanted: Vec<(CellId, u64)> = Vec::new();
         for input in inputs {
-            match input {
-                PlannerInput::HandedOver(handed) => self.take(*handed, &mut wanted, now_ms)?,
-                PlannerInput::PlanOn => {}
-                PlannerInput::RowsLanded(cells) => {
-                    let on_their_way = &mut self.on_their_way;
-                    let rows = cells.into_iter().filter_map(|cell| {
-                        let position = on_their_way.remove(&cell)?;
-                        Some((cell, position))
-                    });
-                    wanted.extend(rows);
-                }
-                PlannerInput::RowRefused(cell, key, refusal) => {
-                    let CellId(number) = cell;
-                    if self.cells[number as usize].key == key
-                        && self.on_their_way.remove(&cell).is_some()
-                    {
-                        self.refused.insert(cell, refusal);
-                    }
-                }
-                PlannerInput::FiltersLanded(read, rows) => {
-                    if let Some(landed) = self.filters.landed(read, rows) {
-                        self.filters_landed(landed)?;
-                    }
-                }
-                PlannerInput::FiltersRefused(read, refusal) => {
-                    if let Some(cell) = self.filters.refused(read) {
-                        self.refused.insert(cell, refusal);
-                    }
-                }
-            }
+            self.take_in(input, &mut wanted, now_ms)?;
         }
         self.effects.time_passed(now_ms);
         self.tell_front_of_failures();
@@ -501,6 +473,46 @@ impl RunPlanner {
             batch,
             wake_at_ms,
         })
+    }
+
+    /// What became known since the last plan. `wanted` gets the cells that events wait for now.
+    fn take_in(
+        &mut self,
+        input: PlannerInput,
+        wanted: &mut Vec<(CellId, u64)>,
+        now_ms: u64,
+    ) -> Result<()> {
+        match input {
+            PlannerInput::HandedOver(handed) => self.take(*handed, wanted, now_ms)?,
+            PlannerInput::PlanOn => {}
+            PlannerInput::RowsLanded(cells) => {
+                let on_their_way = &mut self.on_their_way;
+                let rows = cells.into_iter().filter_map(|cell| {
+                    let position = on_their_way.remove(&cell)?;
+                    Some((cell, position))
+                });
+                wanted.extend(rows);
+            }
+            PlannerInput::RowRefused(cell, key, refusal) => {
+                let CellId(number) = cell;
+                if self.cells[number as usize].key == key
+                    && self.on_their_way.remove(&cell).is_some()
+                {
+                    self.refused.insert(cell, refusal);
+                }
+            }
+            PlannerInput::FiltersLanded(read, rows) => {
+                if let Some(landed) = self.filters.landed(read, rows) {
+                    self.filters_landed(landed)?;
+                }
+            }
+            PlannerInput::FiltersRefused(read, refusal) => {
+                if let Some(cell) = self.filters.refused(read) {
+                    self.refused.insert(cell, refusal);
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Gives up the run at the front if its handler waits for something other than `context` and it
