@@ -572,6 +572,95 @@ jobs:
           details: "E2E Tests Failed on main!"
           webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
 
+  # Compares the build with main's: which rows it stores, and how much work it does for them. See
+  # packages/benchmarks/README.md.
+  benchmarks:
+    runs-on: ubuntu-latest
+    needs: build-envio-package
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The build of main is an artifact of another run.
+      actions: read
+      pull-requests: read
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: testing
+          POSTGRES_DB: envio-dev
+          POSTGRES_USER: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres -d envio-dev"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5433:5432
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-envio-artifacts
+
+      # Every push to main uploads a build, kept for 90 days. The one the branch started from shows
+      # what the branch itself changed. Without it, as on main, the latest one has to do.
+      - name: Download a build of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/build_and_verify.yml/runs?branch=main&event=push&status=success&per_page=1"
+          start=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$HEAD_SHA" --jq '.merge_base_commit.sha')
+          run_id=$(gh api "$runs&head_sha=$start" --jq '.workflow_runs[0].id // empty')
+          run_id=${run_id:-$(gh api "$runs" --jq '.workflow_runs[0].id')}
+          for package in envio envio-linux-x64; do
+            gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "npm-pkg-$package" --dir ".envio-baseline/$package" || {
+              echo "::error::Run $run_id on main has no build of $package any more. Run Build & Verify on main again, then this job."
+              exit 1
+            }
+          done
+
+      - name: Install what both builds depend on
+        run: |
+          for build in .envio-baseline .envio-artifacts; do
+            (cd "$build/envio" && pnpm install --prod --no-optional --ignore-workspace)
+          done
+
+      # The key changes with the block ranges and checksums, which are in cases.ts.
+      - name: Cache recorded logs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/benchmarks/.recorded-logs
+          key: benchmark-logs-${{ hashFiles('packages/benchmarks/src/cases.ts') }}
+
+      - name: Fetch recorded logs
+        working-directory: packages/benchmarks
+        run: pnpm fetch-recorded-logs
+        env:
+          ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
+
+      - name: Test the comparison
+        working-directory: packages/benchmarks
+        run: pnpm test
+
+      # The label is read here and not from the event, which stays as it was when a job runs again.
+      - name: Compare with main
+        working-directory: packages/benchmarks
+        run: |
+          accept=()
+          if [ -n "$PULL_REQUEST" ] && gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '.labels[].name' | grep -qx benchmark-change-accepted; then
+            accept=(--accept-more-work)
+          fi
+          pnpm compare --baseline ../../.envio-baseline --candidate ../../.envio-artifacts --report-to "$GITHUB_STEP_SUMMARY" "${accept[@]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+
   # ── Merge gate ──────────────────────────────────────────────────────
 
   # The one check the branch rules require, so a renamed job or a new matrix
@@ -592,6 +681,7 @@ jobs:
       - envio-tests
       - scenarios-test
       - e2e-test
+      - benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}
