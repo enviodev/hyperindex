@@ -28,7 +28,7 @@ import { RIDES } from "../together/rides.ts";
 import { holdingIn } from "../toys/holding.ts";
 import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
-import { BARKS, ENVELOPES, MORNING, type RideLines, STORY } from "../story/script.ts";
+import { BARKS, ENVELOPES, type Line, MORNING, type RideLines, STORY } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
 import { type NotePlace, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
@@ -627,9 +627,19 @@ export class Ride implements Place {
   private get isBusy(): boolean {
     return this.services.talk.busy || this.hasHandsFull;
   }
+  /** The next scene within so many metres that nobody has been told of, and what there is to say about it. Nothing is told of what comes after a job or the mirror. */
+  private sceneToCome(within: number): { at: THREE.Vector3; lines: readonly Line[] } | null {
+    const until = Math.max(this.z - within, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
+    for (const { kind, hall, z } of this.stops) {
+      const lines = kind === "scene" && z < this.z && z > until ? this.told.owedScene(hall) : null;
+      const at = lines && this.sights.map((sight) => sight.pointIn(hall)).find((point) => point);
+      if (at) return { at, lines: lines! };
+    }
+    return null;
+  }
   /** The story goes first: a scene is told as soon as it has been quiet for long enough. */
   private get isSceneNext(): boolean {
-    return this.stops.some((stop) => stop.kind === "scene" && stop.z < this.z && this.z - stop.z < TOLD_FROM && this.told.owesScene(stop.hall));
+    return this.sceneToCome(TOLD_FROM) !== null;
   }
   /** Says something about what has just been touched or read, if nobody speaks and no scene is about to be told. */
   private answer(lines: RideLines["lines"], onlyEver = false): void {
@@ -1142,16 +1152,16 @@ export class Ride implements Place {
   }
 
   /**
-   * Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away from it. Nor may it pass a
-   * scene that nobody has been told of while something else is still being said, or has only just been.
+   * The speed carries the story. Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away
+   * from it. And before a scene that is still to be told, it goes just so fast that the quiet and the whole of the telling fit in.
    */
   private get tellsOf(): Orders["tellsOf"] {
     const { speaksOf, z, services: { talk } } = this;
     const { secondsLeft, secondsUntilRested } = talk;
     const sooner = this.isNarrow ? OUT_OF_UPRIGHT_SOONER : 0;
     if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z - sooner, secondsLeft };
-    const owed = this.stops.find((stop) => stop.kind === "scene" && stop.z < z && z - stop.z < CRUISE * secondsUntilRested && this.told.owesScene(stop.hall));
-    return owed ? { ahead: z - owed.z - sooner, secondsLeft: secondsUntilRested } : null;
+    const next = this.sceneToCome(Math.max(TOLD_FROM, CRUISE * secondsUntilRested));
+    return next && { ahead: z - next.at.z - sooner, secondsLeft: secondsUntilRested + talk.secondsFor(next.lines) };
   }
   private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
     if (!this.fast) return null;

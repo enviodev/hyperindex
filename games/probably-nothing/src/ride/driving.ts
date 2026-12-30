@@ -7,8 +7,11 @@ export const CRUISE = 3;
 const FAST = 10;
 /** Metres a second at most while the driver reaches for something beside the line. */
 const LINGERING = 1.5;
-/** What is spoken of is so many metres ahead when the last word is said: any nearer, and it is beside the picture. The wagon never seems to be stuck because of it. */
-const TOLD = { ahead: 2, slowest: 0.9, fastest: 2.6 };
+/**
+ * What is spoken of is so many metres ahead when the last word is said: any nearer, and it is beside the picture. The wagon never seems to be stuck because of it.
+ * It `eases` into that, in metres a second for each second: a story that begins with a brake is a story that nobody listens to.
+ */
+const TOLD = { ahead: 2, slowest: 0.9, fastest: 2.6, eases: 1.2 };
 /** Metres a second, for each second. It sets off at once and very softly, and more with every metre a second that it has. Pulling up for a stop is planned from far enough away, and `stops` is for whoever looks aside. */
 const CHANGES = { starts: { least: 0.4, grows: 1.5, most: 1.6 }, startsFast: 3, pullsUp: 1, pullsUpFast: 2.6, slows: 3, stops: 6 };
 /** So that the last centimetres don't take for ever. */
@@ -36,7 +39,7 @@ export interface Orders {
   goesTo: number | null;
   isFast: boolean;
   isLingering: boolean;
-  /** Somebody speaks of a thing: how many metres it is ahead, and how long there is still to say. */
+  /** Somebody speaks of a thing, or is about to: how many metres it is ahead, and how long until everything about it is said. */
   tellsOf: { ahead: number; secondsLeft: number } | null;
   /** Everything that holds the wagon back, each a share of its speed: 0 stops it for as long as that is there. */
   brakes: Iterable<number>;
@@ -51,13 +54,16 @@ export function drive({ z, speed }: Driving, { goesTo, isFast, isLingering, tell
   let wanted = isFast ? FAST : CRUISE;
   wanted = Math.min(wanted, MOST_TURN / line.sharpest(z, LOOKS_AHEAD)) * share;
   if (isLingering) wanted = Math.min(wanted, LINGERING);
-  if (isTelling) wanted = Math.min(wanted, clamp((tellsOf.ahead - TOLD.ahead) / Math.max(tellsOf.secondsLeft, 0.1), TOLD.slowest, TOLD.fastest));
+  const told = isTelling ? clamp((tellsOf.ahead - TOLD.ahead) / Math.max(tellsOf.secondsLeft, 0.1), TOLD.slowest, TOLD.fastest) : Infinity;
+  const eases = told < wanted;
+  wanted = Math.min(wanted, told);
   // The speed from which it just comes to a stand there.
   const pullingUp = Math.sqrt(2 * (isFast ? CHANGES.pullsUpFast : CHANGES.pullsUp) * left);
-  if (share > 0) wanted = Math.min(wanted, Math.max(ROLLS_OUT, pullingUp));
+  const isPullingUp = share > 0 && pullingUp < wanted;
+  if (isPullingUp) wanted = Math.max(ROLLS_OUT, pullingUp);
   const goal = way * wanted;
   const isStarting = Math.abs(goal) > Math.abs(speed) && goal * speed >= 0;
-  const change = isStarting ? (isFast ? CHANGES.startsFast : Math.min(CHANGES.starts.most, CHANGES.starts.least + Math.abs(speed) * CHANGES.starts.grows)) : way === 0 || share === 0 || goal * speed < 0 ? CHANGES.stops : CHANGES.slows;
+  const change = isStarting ? (isFast ? CHANGES.startsFast : Math.min(CHANGES.starts.most, CHANGES.starts.least + Math.abs(speed) * CHANGES.starts.grows)) : way === 0 || share === 0 || goal * speed < 0 ? CHANGES.stops : eases && !isPullingUp ? TOLD.eases : CHANGES.slows;
   const next = speed + clamp(goal - speed, -change * dt, change * dt);
   const moved = z - next * dt;
   const isThere = goesTo !== null && (z - goesTo) * (moved - goesTo) <= 0;

@@ -70,6 +70,7 @@ export const SETTINGS = {
   yes: "Yes",
   no: "No",
   back: "Back",
+  forget: "Forget everything",
   /** To the three chapters at an address of their own. */
   envelope: "The envelope",
   /** While the train stands. */
@@ -77,7 +78,15 @@ export const SETTINGS = {
   goOn: "Go on",
   toTheRoom: "Back to the room",
 } as const;
-export const START_AGAIN = { title: "From the start?", says: ["All the rides begin again.", "You keep your cards."], yes: "Yes, from the start", no: "No, go back" } as const;
+/** Asked before anything is lost. */
+export interface Question {
+  title: string;
+  says: readonly string[];
+  yes: string;
+  no: string;
+}
+export const START_AGAIN: Question = { title: "From the start?", says: ["All the rides begin again.", "You keep your cards."], yes: "Yes, from the start", no: "No, go back" };
+export const FORGET: Question = { title: "Forget everything?", says: ["Your rides, cards, toys and settings go.", "Nobody can bring them back."], yes: "Yes, forget it all", no: "No, keep it" };
 
 const many = (count: number, one: string): string[] => (count > 0 ? [`${count} ${one}${count === 1 ? "" : "s"}`] : []);
 /** Under the title, for somebody who has been here. Boxes are only counted: a day missed is nobody's business. */

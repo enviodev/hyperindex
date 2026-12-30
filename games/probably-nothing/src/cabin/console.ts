@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { PageHeldUp } from "../desktop/page-held-up.ts";
 import { layoutOf, makerSpot } from "../desktop/layout.ts";
-import { gridPage, type Page, settingsPage, startAgainPage, type Way } from "../desktop/pages.ts";
+import { askingPage, gridPage, type Page, settingsPage, type Way } from "../desktop/pages.ts";
 import { SettingsInFront } from "../desktop/page-sheet.ts";
 import { type OnShow, paintOnGlass, paintPage } from "../desktop/picture.ts";
 import { applySettings, type Services } from "../services.ts";
 import type { Settings } from "../settings.ts";
-import { DESKTOP, SETTINGS } from "../story/desktop-words.ts";
+import { DESKTOP, FORGET, SETTINGS, START_AGAIN } from "../story/desktop-words.ts";
 import { DAY_PAGE, loadCalendar } from "../together/any-day.ts";
 import { DayPicker } from "../together/any-day-picker.ts";
 import { clearScreen, PHOSPHOR, PHOSPHOR_DIM, wrap, write, type Screen } from "../world/screen.ts";
@@ -25,7 +25,7 @@ const BLINKS = 0.55;
 const FIRST: Omit<OnShow, "isSilent"> = { entrance: null, about: DESKTOP.back, promise: DESKTOP.promise, day: { number: "", rest: "" }, isBack: true };
 
 /** `phrase` and `wall` are somebody's trick, and look like it. All the others are Envio OS. */
-type PageName = "menu" | "settings" | "startAgain" | "day" | "phrase" | "wall";
+type PageName = "menu" | "settings" | "startAgain" | "forget" | "day" | "phrase" | "wall";
 /** What the console can bring about. */
 export interface ConsoleEvents {
   leave(): void;
@@ -43,6 +43,8 @@ export class Console {
   private shown: PageName = "menu";
   /** Where one step back leads. Null is away from here. */
   private before: PageName | null = null;
+  /** The same for the settings, while they ask whether to forget everything. */
+  private beforeSettings: PageName | null = null;
   /** Somebody else's picture is on the glass, until there is something to show here. */
   private isLent = false;
   private readonly services: Services;
@@ -87,6 +89,7 @@ export class Console {
   /** One step back, and out from the first page. */
   back(): void {
     if (this.shown === "day" && this.picker?.back()) this.isDrawn = false;
+    else if (this.shown === "forget") this.open("settings", this.beforeSettings);
     else if (this.before) this.open(this.before);
     else this.leave(() => this.events.leave());
   }
@@ -135,7 +138,7 @@ export class Console {
     if (shown === "phrase") return this.drawPhrase();
     if (shown === "wall") return this.drawWall();
     if (shown === "menu") return this.drawMenu();
-    const page = shown === "settings" ? this.settingsIn(glass.size) : shown === "day" ? this.day : startAgainPage(glass.size, () => this.events.startAgain?.(), () => this.back());
+    const page = shown === "settings" ? this.settingsIn(glass.size) : shown === "day" ? this.day : shown === "forget" ? askingPage(glass.size, FORGET, () => this.forgetEverything(), () => this.back()) : askingPage(glass.size, START_AGAIN, () => this.events.startAgain?.(), () => this.back());
     glass.draw(page.presses, (context, dots) => paintPage(context, glass.size, page, dots, ROUND_CORNER));
   }
   private drawMenu(): void {
@@ -160,6 +163,10 @@ export class Console {
     save.write();
     applySettings(this.services, change);
   }
+  private forgetEverything(): void {
+    this.services.save.forgetEverything();
+    location.reload();
+  }
   private settingsIn(size: { width: number; height: number }): Page {
     const { save } = this.services;
     const { goHome } = this.events;
@@ -167,7 +174,10 @@ export class Console {
     return settingsPage(size, save.data, (change) => {
       this.choose(change);
       this.inFront?.draw();
-    }, goHome ? [goOn, { text: SETTINGS.toTheRoom, press: () => this.leave(goHome) }] : [goOn], goHome ? SETTINGS.pause : DESKTOP.settings);
+    }, goHome ? [goOn, { text: SETTINGS.toTheRoom, press: () => this.leave(goHome) }] : [goOn], () => {
+      this.beforeSettings = this.before;
+      this.open("forget");
+    }, goHome ? SETTINGS.pause : DESKTOP.settings);
   }
 
   // ---- Another day, for whoever comes home from one ----

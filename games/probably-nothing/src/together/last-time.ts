@@ -9,6 +9,15 @@ export const isRide = (value: unknown): value is RideId => (RIDES as readonly un
 /** The same without the last morning, which goes over one of them again and is saved as `finished`. */
 export const isRideOfStory = (value: unknown): value is Exclude<RideId, "morning"> => isRide(value) && value !== "morning";
 
+/** As if nobody had ever been here. The page has to begin again afterwards. */
+export function forgetEverything(): void {
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // Private browsing or a sandbox: there is nothing to forget.
+  }
+}
+
 export interface LastTime {
   completed: string[];
   cards: number;

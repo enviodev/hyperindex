@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { Save } from "../src/save.ts";
 import { keepSettings, settingsHere, USUAL } from "../src/settings.ts";
-import { SAVE_KEY } from "../src/together/last-time.ts";
+import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -21,4 +21,13 @@ test("the first screen and the game read and write the same settings, and nothin
     completed: [],
     unheardOf: 1,
   });
+});
+
+test("after everything has been forgotten, nothing is left in the browser, and the game that still runs puts nothing back", () => {
+  const drawer = new Map<string, string>([[SAVE_KEY, JSON.stringify({ completed: ["genesis"], heard: ["wake"], cards: ["tin"], toys: ["lost-sock"], told: { hello: 3 }, music: 0.1 })]]);
+  vi.stubGlobal("localStorage", { getItem: (key: string) => drawer.get(key) ?? null, setItem: (key: string, value: string) => drawer.set(key, value), removeItem: (key: string) => drawer.delete(key) });
+  const save = new Save();
+  save.forgetEverything();
+  save.write();
+  expect({ left: [...drawer.keys()], isNew: lastTime() === null, settings: settingsHere() }).toEqual({ left: [], isNew: true, settings: USUAL });
 });

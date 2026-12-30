@@ -75,7 +75,11 @@ export class Talk {
   /** Seconds until everything has been said, about. */
   get secondsLeft(): number {
     const waiting = this.starting ? [this.starting, ...this.queue] : this.queue;
-    return Math.max(0, this.current?.left ?? 0) + waiting.reduce((sum, { line: [, text] }) => sum + PAUSE_SECONDS + (this.isHeard ? secondsToSay(text) : secondsToRead(text)), 0);
+    return Math.max(0, this.current?.left ?? 0) + this.secondsFor(waiting.map(({ line }) => line));
+  }
+  /** Seconds that these would take, about. */
+  secondsFor(lines: readonly Line[]): number {
+    return lines.reduce((sum, [, text]) => sum + PAUSE_SECONDS + (this.isHeard ? secondsToSay(text) : secondsToRead(text)), 0);
   }
   /** It has only just gone quiet, and nobody speaks up without being asked. */
   get isResting(): boolean {

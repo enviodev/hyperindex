@@ -90,9 +90,9 @@ export class ToldWhenSeen {
     this.answered.add(key);
     this.tell(lines, true);
   }
-  /** Whether the scene of a hall has never been told on this ride. */
-  owesScene(hall: number): boolean {
-    return this.waiting.some((entry) => entry.about === "scene" && entry.hall === hall && !this.toldScenes.has(entry));
+  /** What is still to be told of the scene of a hall, if it never was on this ride. */
+  owedScene(hall: number): readonly Line[] | null {
+    return this.waiting.find((entry) => entry.about === "scene" && entry.hall === hall && !this.toldScenes.has(entry))?.lines ?? null;
   }
 
   update(dt: number, { isBusy, isFreeForThings = false, isResting = false, find }: Now): void {

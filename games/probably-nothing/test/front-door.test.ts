@@ -9,9 +9,9 @@ import { OutOfGlass, viewAt } from "../src/cabin/out-of-glass.ts";
 import { LINKS, type LinkId } from "../src/cards/words.ts";
 import { glassIn, glassOfSet, type Opening } from "../src/desktop/casing.ts";
 import { cornerAt, layoutOf, makerSpot, type Spot } from "../src/desktop/layout.ts";
-import { type Page, settingsPage, settingsSize, startAgainPage } from "../src/desktop/pages.ts";
+import { type Page, askingPage, settingsPage, settingsSize } from "../src/desktop/pages.ts";
 import { type Settings, USUAL } from "../src/settings.ts";
-import { countOf, DESKTOP, ENTRANCES, SETTINGS, SLOW, START_AGAIN, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
+import { countOf, DESKTOP, ENTRANCES, FORGET, SETTINGS, SLOW, START_AGAIN, STEP_WORDS, STEPS, welcomeBack } from "../src/story/desktop-words.ts";
 import { entranceFrom } from "../src/together/front-door.ts";
 import { linkToToday } from "../src/together/todays-link.ts";
 import { lastTime, SAVE_KEY } from "../src/together/last-time.ts";
@@ -122,11 +122,11 @@ describe("the desktop", () => {
     const shapes = [[1280, 720], [800, 500], [844, 390], [932, 320], [740, 373], [740, 340], [740, 331], [640, 360], [568, 320], [390, 844], [360, 640], [320, 568], [640, 480]].filter(([width, height]) => {
       const size = { width: width!, height: height! };
       const [whole, ways] = [settingsSize(size), [{ text: "a", press() {} }, { text: "b", press() {} }]];
-      return !isFine(settingsPage(whole, settings, () => {}, ways), whole.width, whole.height) || !isFine(startAgainPage(size, () => {}, () => {}), width!, height!);
+      return !isFine(settingsPage(whole, settings, () => {}, ways, () => {}), whole.width, whole.height) || [START_AGAIN, FORGET].some((question) => !isFine(askingPage(size, question, () => {}, () => {}), width!, height!));
     });
     // What isn't a page of its own can't scroll.
     const glass = { width: 640, height: 480 };
-    const chosen = () => settingsPage({ width: 640, height: 480 }, settings, (change) => Object.assign(settings, change), []).presses;
+    const chosen = () => settingsPage({ width: 640, height: 480 }, settings, (change) => Object.assign(settings, change), [], null).presses;
     for (const name of ["Music: off", "Voices: 5 of 5", "Picture: Best", "Less movement: Yes", "Blur far things: No", "Subtitles: No"]) chosen().find((press) => press.name === name)!.press();
     const on = chosen().filter(({ look, isOn }) => look === "choice" && isOn).map(({ name }) => name);
     vi.unstubAllGlobals();
@@ -184,7 +184,7 @@ describe("the desktop", () => {
 
   it("is written short and plain, and asks for nothing", () => {
     const texts = [
-      ...Object.values(DESKTOP).flat(), ...Object.values(ENTRANCES).flatMap((words) => Object.values(words)), ...Object.values(SETTINGS).flatMap((words) => (typeof words === "string" ? [words] : Object.values(words))), ...Object.values(START_AGAIN).flat(),
+      ...Object.values(DESKTOP).flat(), ...Object.values(ENTRANCES).flatMap((words) => Object.values(words)), ...Object.values(SETTINGS).flatMap((words) => (typeof words === "string" ? [words] : Object.values(words))), ...[START_AGAIN, FORGET].flatMap((question) => Object.values(question).flat()),
       ...STEPS.flatMap((step) => [STEP_WORDS[step], countOf(step)]), ...SLOW.map(([, words]) => words),
     ];
     // It says itself that it asks for none of that.

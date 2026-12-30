@@ -2,7 +2,7 @@ import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
 import { isNoticed, type Noticed } from "./story/helpline-has-read-you.ts";
 import { SETTING_LOOKS_RIGHT, type Settings, USUAL } from "./settings.ts";
-import { isRide, isRideOfStory, SAVE_KEY as KEY } from "./together/last-time.ts";
+import { forgetEverything, isRide, isRideOfStory, SAVE_KEY as KEY } from "./together/last-time.ts";
 import { GOES } from "./together/todays-question.ts";
 import type { MaskId } from "./toys/masks.ts";
 import { MASK_IDS, WHERE } from "./toys/where.ts";
@@ -112,6 +112,7 @@ export class Save {
   readonly data: SaveData;
   /** What was in the drawer when this tab last looked. Another tab may have been there since. */
   private known: SaveData;
+  private isForgotten = false;
   constructor() {
     this.data = understood(this.look());
     this.known = structuredClone(this.data);
@@ -127,6 +128,7 @@ export class Save {
   }
   /** Lays what this tab has changed over what is there now, so that two tabs don't undo each other. */
   write(): void {
+    if (this.isForgotten) return;
     const { data, known } = this;
     const stored = this.look();
     // From a drawer that forgets, there is nothing to lay it over.
@@ -155,6 +157,11 @@ export class Save {
   startAgain(): void {
     Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null });
     this.write();
+  }
+  /** The browser keeps nothing of them any more. Until the page begins again the game goes on, and mustn't put it back. */
+  forgetEverything(): void {
+    this.isForgotten = true;
+    forgetEverything();
   }
   /** They have been in the room. A card alone says only that a friend's link was opened. */
   get started(): boolean {

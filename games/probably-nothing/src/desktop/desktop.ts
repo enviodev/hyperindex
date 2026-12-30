@@ -2,13 +2,14 @@ import "./desktop.css";
 import { smoothstep } from "../engine/math.ts";
 import { goToEnvelopePage } from "../envelope/address.ts";
 import { isStill, keepSettings, setStill, type Settings, settingsHere } from "../settings.ts";
+import { forgetEverything, lastTime } from "../together/last-time.ts";
 import { drawCasing, drawPowerMark, glassIn, glassOfSet, lampSpot, type Opening, powerSpot } from "./casing.ts";
-import { countOf, DESKTOP, SETTINGS, SLOW, type Step, STEP_WORDS, STEPS } from "../story/desktop-words.ts";
+import { countOf, DESKTOP, FORGET, SETTINGS, SLOW, START_AGAIN, type Step, STEP_WORDS, STEPS } from "../story/desktop-words.ts";
 import { type Corners, transformOnto } from "./corners.ts";
 import { type Drawing, grain, Hand, INK } from "./hand.ts";
 import { cornerAt, type Layout, layoutOf, makerSpot, seatOf, type Spot, tapeOf } from "./layout.ts";
 import { sheetOf } from "./page-sheet.ts";
-import { type Page, settingsPage, settingsSize, startAgainPage } from "./pages.ts";
+import { askingPage, type Page, settingsPage, settingsSize } from "./pages.ts";
 import { CARGO, dotsPerPixel, lettersOf, type OnShow, paint } from "./picture.ts";
 import { letterBlock } from "./things.ts";
 
@@ -454,13 +455,19 @@ export class Desktop {
     this.putAway();
     const size = (which === "settings" ? settingsSize : (whole: { width: number; height: number }) => whole)({ width: this.layout.width, height: this.layout.height });
     const goBack = () => {
+      if (which === "forget") return this.show("settings");
       this.putAway();
       (which === "settings" ? this.settings : this.again).focus({ preventScroll: true });
     };
     const page: Page =
       which === "settings"
-        ? settingsPage(size, this.chosen, (change) => this.choose(change), [...(this.onShow.entrance ? [] : [{ text: SETTINGS.envelope, press: () => this.startEnvelope() }]), { text: SETTINGS.back, press: goBack }])
-        : startAgainPage(size, () => {
+        ? settingsPage(size, this.chosen, (change) => this.choose(change), [...(this.onShow.entrance ? [] : [{ text: SETTINGS.envelope, press: () => this.startEnvelope() }]), { text: SETTINGS.back, press: goBack }], lastTime() && (() => this.show("forget")))
+        : which === "forget"
+        ? askingPage(size, FORGET, () => {
+            forgetEverything();
+            location.reload();
+          }, goBack)
+        : askingPage(size, START_AGAIN, () => {
             this.putAway();
             this.isFromTheStart = true;
             this.press();
@@ -484,7 +491,7 @@ export class Desktop {
     this.reachable();
   }
 }
-type PageName = "settings" | "startAgain";
+type PageName = "settings" | "startAgain" | "forget";
 
 function sprite(size: number, draw: Drawing, seed: number): HTMLCanvasElement {
   const dots = dotsPerPixel();

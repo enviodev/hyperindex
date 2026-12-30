@@ -22,7 +22,7 @@ beforeAll(() => {
 function television(events: Partial<ConsoleEvents>) {
   const done: string[] = [];
   const data = { ...USUAL };
-  const services = { save: { data, started: true, write: () => done.push("kept") }, audio: { key() {}, setVolume: (...volumes: number[]) => done.push(volumes.join(" ")) }, gfx: { choose() {} }, cueCard: {}, input: {} } as unknown as Services;
+  const services = { save: { data, started: true, write: () => done.push("kept"), forgetEverything: () => done.push("forgotten") }, audio: { key() {}, setVolume: (...volumes: number[]) => done.push(volumes.join(" ")) }, gfx: { choose() {} }, cueCard: {}, input: {} } as unknown as Services;
   const canvas = { width: 1024, height: 768 };
   const context = new Proxy({ canvas } as Record<string, unknown>, { get: (target, name) => (name in target ? target[name as string] : name === "measureText" ? () => ({ width: 10 }) : () => context), set: () => true }) as unknown as CanvasRenderingContext2D;
   const tv = new Console(services, { context, canvas, commit() {} } as never, { leave: () => done.push("away"), ...events });
@@ -57,6 +57,30 @@ test("the television in the room starts the game, has the settings, and begins a
   expect({ spots: [...spots].sort(), music: data.music, kept, page: tv.page }).toEqual({
     spots: ["away", "https://envio.dev", "kept", "settings", "startAgain"], music: 0, kept: ["kept", "0 0.8 0.9"], page: "menu",
   });
+});
+
+test("everything is only forgotten after asking, and whoever says no is back in the settings, and from there in the menu", () => {
+  const { tv, done } = television({});
+  vi.stubGlobal("location", { reload: () => done.push("a new page") });
+  const small = () => {
+    tv.open("settings", "menu");
+    for (let y = 0.02; y < 0.4 && tv.page === "settings"; y += 0.04) at(0.88, y);
+    return tv.page;
+  };
+  const at = (x: number, y: number) => {
+    tv.update(0.1);
+    tv.point({ x, y } as never);
+    tv.press();
+  };
+  const asks = small();
+  tv.back();
+  const after = tv.page;
+  tv.back();
+  const last = tv.page;
+  small();
+  done.length = 0;
+  for (let y = 0.1; y < 0.5 && done.length === 0; y += 0.04) at(0.3, y);
+  expect({ asks, after, last, done }).toEqual({ asks: "forget", after: "settings", last: "menu", done: ["forgotten", "a new page"] });
 });
 
 test("a setting can be changed, and the telephone book asked, by keys alone, and the name of each press is said", async () => {

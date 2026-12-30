@@ -1,7 +1,7 @@
 // What can be opened on Envio OS besides the first screen itself. A page says what is on it and where: the first screen lays
 // real buttons over the drawing, and the televisions in the game look where on the glass somebody has pressed.
 import { isStill, type Quality, type Settings } from "../settings.ts";
-import { DESKTOP, SETTINGS, START_AGAIN } from "../story/desktop-words.ts";
+import { DESKTOP, type Question, SETTINGS } from "../story/desktop-words.ts";
 import { type Spot, tapeOf } from "./layout.ts";
 
 export interface Press extends Spot {
@@ -52,7 +52,8 @@ const settingsTop = (height: number) => tapeOf(height) + 5;
 export function settingsSize({ width, height }: Size): Size {
   return { width, height: Math.max(height, settingsTop(height) + ROWS * (LEAST_ROW + (width < NARROW ? LABEL_ABOVE : 0)) + FINGER + 14) };
 }
-export function settingsPage(size: Size, settings: Settings, change: (change: Partial<Settings>) => void, ways: readonly Way[], title: string = DESKTOP.settings): Page {
+/** `forget` is null where there is nothing to forget. */
+export function settingsPage(size: Size, settings: Settings, change: (change: Partial<Settings>) => void, ways: readonly Way[], forget: (() => void) | null, title: string = DESKTOP.settings): Page {
   const { width, height } = size;
   const above = width < NARROW ? LABEL_ABOVE : 0;
   const top = settingsTop(height);
@@ -80,17 +81,19 @@ export function settingsPage(size: Size, settings: Settings, change: (change: Pa
     loud(0, "music"), loud(1, "effects"), loud(2, "voices"), line(3, SETTINGS.quality, qualities),
     yesOrNo(4, "isStill", settings.isStill ?? isStill()), yesOrNo(5, "hasSoftBackground", settings.hasSoftBackground), yesOrNo(6, "cueCard", settings.cueCard),
   ];
-  return { title, words: lines.map(({ words }) => words), presses: [...lines.flatMap(({ presses }) => presses), ...waysOut(size, ways, clamp(height - top - ROWS * row - 14, FINGER, 52))] };
+  // Beside the last row, which leaves half of its room free, and smaller than anything else.
+  const small: Press[] = forget ? [{ name: SETTINGS.forget, text: SETTINGS.forget, look: "choice", x: left + labels + room * 0.62, y: top + (ROWS - 1) * row + above + 2, width: room * 0.38 - 4, height: row - above - 4, press: forget }] : [];
+  return { title, words: lines.map(({ words }) => words), presses: [...lines.flatMap(({ presses }) => presses), ...small, ...waysOut(size, ways, clamp(height - top - ROWS * row - 14, FINGER, 52))] };
 }
 
-/** Nobody loses their rides by one press. */
-export function startAgainPage(size: Size, yes: () => void, no: () => void): Page {
+/** Nobody loses anything by one press. */
+export function askingPage(size: Size, question: Question, yes: () => void, no: () => void): Page {
   const { width, height } = size;
   const letters = clamp(height * 0.07, 22, 34);
   return {
-    title: START_AGAIN.title,
-    words: [START_AGAIN.title, ...START_AGAIN.says].map((text, i) => ({ text, x: width / 2, y: height * 0.32 + i * letters * 1.6, size: letters * (i ? 1 : 1.5), align: "center" })),
-    presses: waysOut({ width, height: height * 0.8 }, [{ text: START_AGAIN.yes, press: yes }, { text: START_AGAIN.no, press: no }], 56),
+    title: question.title,
+    words: [question.title, ...question.says].map((text, i) => ({ text, x: width / 2, y: height * 0.32 + i * letters * 1.6, size: letters * (i ? 1 : 1.5), align: "center" })),
+    presses: waysOut({ width, height: height * 0.8 }, [{ text: question.yes, press: yes }, { text: question.no, press: no }], 56),
   };
 }
 
