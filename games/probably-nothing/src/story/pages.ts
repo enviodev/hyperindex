@@ -61,7 +61,7 @@ export const PAGES: Partial<Record<PageId, Page>> = {
   // indexers.json, jpegs-101: up to this box.
   jpegs: {
     title: "Four of the same",
-    so: "Anybody can have the picture. They paid for the gold label, and there's only one.",
+    so: "Anybody can have the picture. People paid for the gold label, and there's only one.",
     found: "Many copies, one label.",
     word: "NFT",
     wordMeans: "A label that there is only one of. It says who owns this.",

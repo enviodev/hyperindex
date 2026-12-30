@@ -1,3 +1,5 @@
+import type { Booked } from "../booked.ts";
+
 export default {
   seconds: [
     { where: "kitties", adds: -3, why: "Nobody stops at the queue any more, and nobody says a word there." },
@@ -9,4 +11,4 @@ export default {
     { where: "room", adds: 1.8, why: "GM-9 owns up to the one thing that was pretended." },
     { where: "room", adds: -2.9, why: "Shorter words before the vote, on two calls and in the dark room." },
   ],
-};
+} satisfies Booked;

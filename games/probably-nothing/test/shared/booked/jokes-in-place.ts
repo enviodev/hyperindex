@@ -1,3 +1,5 @@
+import type { Booked } from "../booked.ts";
+
 // What stands on the shelves of a ride, before and after: triangles in the four halls next to each other that have most of them, one draw for each kind of thing.
 export default {
   costs: [
@@ -29,4 +31,4 @@ export default {
     { ride: "head", hall: 4, what: "a yellow notepad", why: "It was held up on television." },
     { ride: "morning", hall: 6, what: "an alarm clock that nods off", why: "The odd one out." },
   ],
-};
+} satisfies Booked;
