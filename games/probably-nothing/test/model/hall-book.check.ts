@@ -73,9 +73,14 @@ function boxOf(...roots: THREE.Object3D[]): THREE.Box3 {
   return box;
 }
 
-function findAll(ride: Ride): Found[] {
+const show = <T extends THREE.Object3D>(group: T): T => ((group.visible = true), group);
+/** What is new is found by its name: the group of whoever builds it is called what `NEW_THINGS` calls it. Light has no edges to measure. */
+const newOnes = (scene: THREE.Object3D, things: readonly NewThing[]): Found[] =>
+  things.filter(({ isBuilt, isLight }) => isBuilt && !isLight).flatMap(({ what }) => scene.getObjectsByProperty("name", what).map((group): Found => ({ kinds: ["newThing"], what, box: boxOf(show(group)) })));
+
+function findAll(ride: Ride, id: RideId): Found[] {
   const { sights, people, littleThing, lyingToys, temptations, dressingUp, jobs, setPiece, tunnel } = inside(ride);
-  const found: Found[] = [];
+  const found = newOnes(ride.scene, NEW_THINGS[id]);
   /** One for each hall that it goes through, if it is longer than one. */
   const add = (what: string, box: THREE.Box3, ...kinds: Kind[]) => {
     if (box.isEmpty()) return;
@@ -97,7 +102,6 @@ function findAll(ride: Ride): Found[] {
     sight.since = null;
     add("the scene", box, "scene");
   }
-  const show = (group: THREE.Object3D) => ((group.visible = true), group);
   if (littleThing) add("the little thing", boxOf(show(littleThing.group)), "little");
   for (const { stand, spot } of lyingToys) add("the forgotten toy", boxOf(show(stand), show(spot)), "artifact");
   for (const { machine, doors } of temptations) {
@@ -143,10 +147,10 @@ const outOfTheirBoxes = (found: readonly Found[], book: readonly Entry[]): strin
     return `${one.what} in hall ${hall} is at ${from.toFixed(2)} to ${to.toFixed(2)} m, x ${min.x.toFixed(2)} to ${max.x.toFixed(2)}, y ${min.y.toFixed(2)} to ${max.y.toFixed(2)}: ${reachesOut(one, book).toFixed(2)} m out of its box`;
   });
 /** What the book says is there, and nobody has found. */
-const missing = (found: readonly Found[], book: readonly Entry[], kinds: readonly Kind[]): string[] => book.filter((one) => one.isBuilt && kinds.includes(one.kind) && !found.some((thing) => reachesOut(thing, [one]) <= LOOSE)).map(({ owner, hall }) => `${owner} in hall ${hall}`);
+const missing = (found: readonly Found[], book: readonly Entry[], kinds: readonly Kind[]): string[] => book.filter((one) => one.isBuilt && !one.isLight && kinds.includes(one.kind) && !found.some((thing) => reachesOut(thing, [one]) <= LOOSE)).map(({ owner, hall }) => `${owner} in hall ${hall}`);
 
 const SIDES: readonly (Side | undefined)[] = [undefined, -1, 0, 1];
-const FOUND_ONCE: readonly Kind[] = ["scene", "artifact", "little", "mirror", "envelope", "print", "street"];
+const FOUND_ONCE: readonly Kind[] = ["scene", "artifact", "little", "mirror", "envelope", "print", "street", "newThing"];
 
 let world: World;
 beforeAll(async () => {
@@ -159,7 +163,7 @@ test.for(RIDES)("on %s the book tells the truth", { timeout: 60_000 }, async (id
   const book = bookOf(id, { hashes: ride.tunnel.halls.map(({ data }) => data.hash) });
   const halls = ride.tunnel.halls.map((_, hall) => hall);
   const loose = inside(ride).looseToys.spots.map(({ hall, x, z }) => `${hall} ${x.toFixed(2)} ${(-z - hall * HALL_LENGTH).toFixed(2)}`);
-  const all = findAll(ride);
+  const all = findAll(ride, id);
   found.set(id, all);
   expect({
     out: outOfTheirBoxes(all, book),
@@ -300,10 +304,23 @@ test("the check sees what is wrong, and leaves alone what is not", () => {
     const lies = book.find(({ kind }) => kind === "artifact")!;
     return outOfTheirBoxes([{ ...toy, box: toy.box.clone().translate(new THREE.Vector3(-lies.x[1] - metres - toy.box.min.x, 0, 0)) }], book);
   };
+  /** A jar that is agreed on for 4 to 5 m into the hall, and what is said of it when somebody has put one there, so many metres further on. */
+  const jar: NewThing = { what: "a jar", hall: 0, side: 1, into: [4, 5], x: [1, 2], y: [0, 1], isBuilt: true };
+  const jarAt = (further: number | null): number => {
+    const scene = new THREE.Scene();
+    const group = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1)));
+    group.name = jar.what;
+    if (further !== null) scene.add(group);
+    group.position.set(1.5, 0.5, -4.5 - (further ?? 0));
+    const itsBook: Entry[] = [{ owner: jar.what, kind: "newThing", needs: "side", asks: false, isLight: false, isBuilt: true, hall: 0, side: 1, into: jar.into, x: jar.x, y: jar.y }];
+    const there = newOnes(scene, [jar]);
+    return outOfTheirBoxes(there, itsBook).length + missing(there, itsBook, FOUND_ONCE).length;
+  };
   /** A hole that is seen for so long in a quiet hall. */
   const seenFor = (seconds: number): number => canBegin(Array.from({ length: 80 }, (_, i): Look => ({ second: i / 4, wagon: i / 40, isSeen: i / 4 >= 5 && i / 4 <= 5 + seconds, isQuiet: true, hasJob: false }))).length;
   expect({
     aMetreOut: pushed(1).length, justTooFar: pushed(LOOSE * 1.2).length, justInside: pushed(LOOSE * 0.8).length,
+    jarInPlace: jarAt(LOOSE * 0.8) > 0, jarBeside: jarAt(LOOSE * 1.2) > 0, noJar: jarAt(null) > 0,
     hardlySeen: seenFor(1), justTooShort: seenFor(SHADE.seconds / 1.2), longEnough: seenFor(SHADE.seconds * 1.25) > 0,
-  }).toEqual({ aMetreOut: 1, justTooFar: 1, justInside: 0, hardlySeen: 0, justTooShort: 0, longEnough: true });
+  }).toEqual({ aMetreOut: 1, justTooFar: 1, justInside: 0, jarInPlace: false, jarBeside: true, noJar: true, hardlySeen: 0, justTooShort: 0, longEnough: true });
 });

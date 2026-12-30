@@ -108,7 +108,7 @@ function spokenOfTooSoon(all: readonly PlotLine[]): { neverMet: string[]; tooSoo
         continue;
       }
       const where = INTRODUCED[thing]!;
-      const met = where === "in the room" ? 0 : "seen" in where ? firstBeside(where.seen, all) : all.findIndex((line) => line.text.includes(where.said));
+      const met = where === "in the room" ? 0 : "seen" in where ? firstBeside(where.seen, all) : all.findIndex(({ text: earlier }) => earlier.toLowerCase().includes(where.said.toLowerCase()));
       if (met < 0 || met > i) wrong.tooSoon.add(`the ${thing}: ${text}`);
     }
     for (const [, name] of text.matchAll(/(?<=[a-z,'] )([A-Z][\w-]+)/g)) if (!NAMES.includes(name!) && !DATES.test(name!)) wrong.strangers.add(name!);

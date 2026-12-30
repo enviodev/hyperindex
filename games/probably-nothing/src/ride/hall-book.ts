@@ -73,7 +73,7 @@ const around = (middle: number, before: number, after = before): Span => [middle
 
 // ---- What is new ----
 
-/** What was agreed on for a hall. It is written here before anybody builds it, and `isBuilt` goes with whoever does. */
+/** What was agreed on for a hall. It is written here before anybody builds it. Whoever does sets `isBuilt`, and names its group in the scene after `what`, by which test/model/hall-book.check.ts finds it. */
 export interface NewThing extends Pick<Entry, "hall" | "side" | "into" | "x" | "y"> {
   what: string;
   /** Whether life, loose toys and the rest keep out of its side once it is there. */
