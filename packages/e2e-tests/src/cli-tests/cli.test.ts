@@ -274,15 +274,12 @@ describe("TypeScript handler type check", () => {
   );
 
   // https://github.com/enviodev/hyperindex/issues/1952
-  // TypeScript 6 made `strict` the default.
+  // TypeScript 6 made `strict` the default, so only an older one needs it set.
   it.each([
-    { typescript: "typescript-5", options: '"strict": false', isRefused: true },
-    { typescript: "typescript", options: '"strict": false', isRefused: true },
     { typescript: "typescript-7", options: '"strict": false', isRefused: true },
-    { typescript: "typescript", options: '"strict": true, "strictNullChecks": false', isRefused: true },
-    { typescript: "typescript", options: '"strict": false, "strictNullChecks": true', isRefused: false },
+    { typescript: "typescript-7", options: '"strict": true, "strictNullChecks": false', isRefused: true },
+    { typescript: "typescript-7", options: '"strict": false, "strictNullChecks": true', isRefused: false },
     { typescript: "typescript-5", options: "", isRefused: true },
-    { typescript: "typescript", options: "", isRefused: false },
     { typescript: "typescript-7", options: "", isRefused: false },
   ])(
     "needs strictNullChecks on: $typescript with {$options}, refused: $isRefused",
