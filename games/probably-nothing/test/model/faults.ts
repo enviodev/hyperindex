@@ -23,7 +23,7 @@ export function flawless(pictures = 900): Recording {
   const none = flat(() => 0), nothing = flat(() => -1);
   return {
     ride: "nowhere", player: "does it", screen: "computer", isStill: false, isByKeys: false, seed: 1, pictures, isOver: true,
-    channels: { second: flat((picture) => picture / A_SECOND), z: flat((picture) => -picture / 10), speed: flat(() => 3), hall: none, yaw: none, pitch: none, fov: flat(() => 62), isDown: none, pointed: none, step: nothing, line: nothing, lit: none, isHeld: none, wavers: none, brakes: flat(() => 1), happens: none },
+    channels: { second: flat((picture) => picture / A_SECOND), z: flat((picture) => -picture / 10), speed: flat(() => 3), hall: none, yaw: none, pitch: none, fov: flat(() => 62), isDown: none, pointed: none, step: nothing, line: nothing, lit: none, isHeld: none, wavers: none, brakes: flat(() => 1), falls: none, happens: none },
     steps: [], jobs: [], longestStand: { seconds: 0, at: null }, glows: [], lines: [], sounds: [], touched: [], moved: [], missed: [], tellings: null, costs: { drawCalls: 0, triangles: 0 }, left: [],
     hashes: { place: "", view: "", lines: "", sounds: "", lights: "", all: "" },
   };
@@ -131,12 +131,12 @@ export const TRIALS: Record<JudgeId, Trials> = {
   "no-jolt": {
     gross: { name: "stops dead at 3 m/s", put: withStep(3) },
     justOver: { name: "brakes with 1.44 m/s2", change: channel("speed", (picture) => Math.max(0, 3 - Math.max(0, picture - 300) * (1.44 / A_SECOND))) },
-    harmless: { name: "brakes with 0.96 m/s2", change: channel("speed", (picture) => Math.max(0, 3 - Math.max(0, picture - 300) * (0.96 / A_SECOND))) },
+    harmless: { name: "brakes with 1.2 m/s2, which is allowed", change: channel("speed", (picture) => Math.max(0, 3 - Math.max(0, picture - 300) * (1.2 / A_SECOND))) },
   },
   "no-lurch": {
     gross: { name: "the view turns round in a second", put: (_, ride) => afterEach(ride, (seconds) => void (seconds > 5 && ride.hands.camera.rotateY(Math.PI * (seconds - 5)))) },
     justOver: { name: "7.2 degrees a second up", change: channel("pitch", (picture) => Math.min(20, picture * (7.2 / A_SECOND))) },
-    harmless: { name: "16.8 degrees a second to a side", change: channel("yaw", (picture) => Math.min(60, picture * (16.8 / A_SECOND))) },
+    harmless: { name: "21 degrees a second to a side, which is allowed", change: channel("yaw", (picture) => Math.min(60, picture * (21 / A_SECOND))) },
   },
   "story-unbroken": {
     gross: {

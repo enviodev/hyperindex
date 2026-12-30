@@ -5,7 +5,7 @@ import type { Stay } from "./evening.ts";
 export const MOST_SECONDS = 1230;
 /** Whoever spends a second while there are more than this names somebody who has saved one. */
 export const SPENDS_FREELY_UNTIL = 1224;
-/** Seconds that whoever is curious may take longer than what was written down for them. */
+/** Seconds that whoever is curious may take longer than they did before anything was added. */
 export const MORE_FOR_CURIOUS = 90;
 /** Seconds that a place may be longer or shorter than what was written down for it. */
 export const NOT_THE_SAME = 1;
@@ -24,7 +24,15 @@ export interface Told {
 /** Seconds of each place, and why they aren't what they were. */
 export interface Ledger {
   places: Record<GuestId, Record<string, number>>;
-  changes: { because: string; adds: number; seconds: number; savedBy?: string }[];
+  /** What the curious evening took before anything was added. It stays, or it would grow a little with everybody who writes something down. */
+  curiousAtFirst: number;
+  changes: Change[];
+}
+interface Change {
+  because: string;
+  adds: number;
+  seconds: number;
+  savedBy?: string;
 }
 
 const round = (value: number) => Math.round(value * 10) / 10;
@@ -39,13 +47,20 @@ export function changed(written: Record<string, number>, now: Record<string, num
     return [`${place}: ${before ?? "nothing"} s are written down, and it takes ${after ?? "no"} s`];
   });
 }
+/** The part of what is spent that is over the line, and that somebody has to have saved. */
+const owedBy = ({ adds, seconds }: Pick<Change, "adds" | "seconds">): number => round(Math.max(0, Math.min(adds, seconds - SPENDS_FREELY_UNTIL)));
 /** The ledger with this evening in it. Throws what is wrong with that, if something is. */
 export function enter(ledger: Ledger, now: Ledger["places"], because: string, savedBy?: string): Ledger {
   const [before, seconds] = [sumOf(ledger.places.plain), round(sumOf(now.plain))];
   const adds = round(seconds - before);
   if (seconds > MOST_SECONDS) throw new Error(`The evening would take ${seconds} s, and ${MOST_SECONDS} are the most. Nothing was written. Save ${round(seconds - MOST_SECONDS)} s first.`);
+  const [curious, most] = [round(sumOf(now.curious)), ledger.curiousAtFirst + MORE_FOR_CURIOUS];
+  if (curious > most) throw new Error(`Whoever is curious would take ${curious} s, and ${most} are the most. Nothing was written. Make what is new shorter to play with.`);
   const saving = savedBy === undefined ? undefined : ledger.changes.find((change) => change.because === savedBy && change.adds < 0);
   if (savedBy !== undefined && !saving) throw new Error(`Nobody has saved anything because "${savedBy}". These have: ${ledger.changes.filter((change) => change.adds < 0).map((change) => `"${change.because}"`).join(", ") || "nobody"}. Nothing was written.`);
-  if (adds > 0 && seconds > SPENDS_FREELY_UNTIL && !saving) throw new Error(`This adds ${adds} s, and the evening is over ${SPENDS_FREELY_UNTIL} s. Say who has saved them, with --saved-by "their reason". Nothing was written.`);
-  return { places: now, changes: [...ledger.changes, { because, adds, seconds, ...(savedBy !== undefined && { savedBy }) }] };
+  const owed = owedBy({ adds, seconds });
+  if (owed > 0 && !saving) throw new Error(`This adds ${adds} s, and the evening is over ${SPENDS_FREELY_UNTIL} s. Say who has saved them, with --saved-by "their reason". Nothing was written.`);
+  const left = saving && round(-saving.adds - ledger.changes.filter((change) => change.savedBy === savedBy).reduce((sum, change) => sum + owedBy(change), 0));
+  if (left !== undefined && owed > left) throw new Error(`This needs ${owed} s, and of those saved because "${savedBy}" ${left} are left. Nothing was written.`);
+  return { ...ledger, places: now, changes: [...ledger.changes, { because, adds, seconds, ...(savedBy !== undefined && { savedBy }) }] };
 }

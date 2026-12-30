@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { parseArgs } from "node:util";
 import type { Stay } from "../test/model/evening.ts";
 import { enter, GUESTS, type GuestId, type Ledger, MOST_SECONDS, placesOf, readLedger, sumOf, type Told } from "../test/model/ledger.ts";
+import type { Booked } from "../test/shared/booked.ts";
 
 const HELP = `Where the seconds of an evening go, for somebody who stops for nothing and for somebody who looks at each new thing and touches it, once.
 
@@ -13,10 +14,6 @@ const HELP = `Where the seconds of an evening go, for somebody who stops for not
 const root = new URL("..", import.meta.url);
 const LEDGER = new URL("test/model/ledger.json", root);
 const BOOKED = new URL("test/shared/booked/", root);
-/** What each part of the game says it will cost. */
-interface Booked {
-  seconds?: { where: string; adds: number; why: string }[];
-}
 
 const { values } = parseArgs({ options: { because: { type: "string" }, "saved-by": { type: "string" }, help: { type: "boolean" } } });
 if (values.help) {
@@ -24,7 +21,7 @@ if (values.help) {
   process.exit(0);
 }
 const evenings = Object.fromEntries(await Promise.all(GUESTS.map(async (who) => [who, await eveningOf(who)] as const))) as Record<GuestId, Told>;
-const written: Ledger = existsSync(LEDGER) ? readLedger() : { places: { plain: {}, curious: {} }, changes: [] };
+const written: Ledger = readLedger();
 const booked = await readBooked();
 
 for (const who of GUESTS) print(who, evenings[who], written.places[who]);
@@ -63,7 +60,8 @@ async function readBooked(): Promise<{ by: string; where: string; adds: number; 
   return all.flatMap(({ name, booked: { seconds = [] } }) => seconds.map((entry) => ({ by: name.replace(/\.ts$/, ""), ...entry })));
 }
 function told(seconds: number): string {
-  return `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")} (${Math.round(seconds)} s)`;
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")} (${whole} s)`;
 }
 function print(who: GuestId, { stays, ended, errors, twice }: Told, before: Record<string, number>): void {
   const cell = (value: number) => value.toFixed(1).padStart(9);

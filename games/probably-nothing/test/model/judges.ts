@@ -29,6 +29,8 @@ export interface Judge {
 const A_SECOND = 30;
 /** Seconds of a recorded line that nobody misses. The last word is over before the recording is. */
 const BREATH_AT_ITS_END = 0.25;
+/** A wagon that brakes as hard as it may isn't over its limit, though a speed that is written down is a hair off. */
+const HAIR = 1e-3;
 /** Seconds of one voice in another that are only the pictures not falling on the words. */
 const HARDLY_TOGETHER = 0.05;
 const least = (values: readonly number[]): number => values.reduce((a, b) => Math.min(a, b), Infinity);
@@ -46,7 +48,7 @@ function runs(recording: Recording, limit: number, thing: string, numberAt: (pic
   let on: Fault | null = null;
   for (let picture = 1; picture < recording.pictures; picture++) {
     const number = numberAt(picture);
-    if (!(number > limit)) on = null;
+    if (!(number > limit * (1 + HAIR))) on = null;
     else if (!on) faults.push((on = faultAt(recording, picture, thing, number)));
     else on.number = Math.max(on.number, round(number));
   }
@@ -82,8 +84,9 @@ function swings(levels: Float32Array, atLeast: number): { rate: number; picture:
 }
 const linesOf = ({ lines }: Recording) => lines.map((line) => ({ ...line, to: Math.min(line.stoppedAt ?? Infinity, line.from + line.seconds) }));
 
-/** Whether the ride itself moves everybody then: a fall, a visit, a board or a page before the eyes. */
-const happens = ({ channels }: Recording, picture: number): boolean => channels.happens[picture] === 1 || channels.happens[picture - 1] === 1 || channels.happens[picture + 1] === 1;
+const isAround = (values: Float32Array, picture: number): boolean => values[picture] === 1 || values[picture - 1] === 1 || values[picture + 1] === 1;
+/** Whether the ride itself has taken hold of the view or the hands then: a fall, a visit, a board or a page before the eyes. */
+const happens = ({ channels }: Recording, picture: number): boolean => isAround(channels.happens, picture) || isAround(channels.falls, picture);
 /** Seconds in which a view that a hand has just moved may still come to rest. */
 const COMES_TO_REST = 1;
 
@@ -94,9 +97,9 @@ export const JUDGES = define({
     says: "The wagon changes its speed with a jolt",
     limit: 1.2,
     unit: "m/s2",
-    because: "A tram brakes with 1.2, and whoever stands in it needs no strap.",
+    because: "A tram brakes with 1.2, and whoever stands in it needs no strap. Only when a wheel comes off it may jolt.",
     counts: ({ pictures }) => pictures,
-    judge: (recording) => runs(recording, 1.2, "wagon", (picture) => (happens(recording, picture) ? 0 : Math.abs(recording.channels.speed[picture]! - recording.channels.speed[picture - 1]!) * A_SECOND)),
+    judge: (recording) => runs(recording, 1.2, "wagon", (picture) => (isAround(recording.channels.falls, picture) ? 0 : Math.abs(recording.channels.speed[picture]! - recording.channels.speed[picture - 1]!) * A_SECOND)),
   },
   "no-lurch": {
     says: "The view turns by itself, faster than a head does",

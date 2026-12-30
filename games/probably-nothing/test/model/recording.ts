@@ -27,8 +27,8 @@ export const CHANNELS = [
   "wavers",
   /** The share of its speed that somebody or something leaves the wagon, 0 to 1. */
   "brakes",
-  /** 1 while something large happens by itself: a fall, a visit, a board or a page before the eyes. */
-  "happens",
+  /** 1 while a wheel comes off, and while something else has the hands or the eyes for itself: a visit, a board or a page before them. */
+  "falls", "happens",
 ] as const;
 export type Channel = (typeof CHANNELS)[number];
 
@@ -551,7 +551,8 @@ export async function recordRide(world: World, { ride: id, player, screen, isSti
       lit: ride.hands.breathing.length, isHeld: Number(ride.hands.held !== null),
       wavers: glows.wavers,
       brakes: Math.min(1, ...inside.brakes.values()),
-      happens: Number(inside.isHolding || inside.temptations.some(({ isFalling }) => isFalling) || inside.ending.made?.giant?.isPlaying === true),
+      falls: Number(inside.temptations.some(({ isFalling }) => isFalling)),
+      happens: Number(inside.isHolding || inside.ending.made?.giant?.isPlaying === true),
     };
     Object.assign(pointerWas, input.finger);
     for (const name of CHANNELS) channels[name].push(now[name]);

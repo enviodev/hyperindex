@@ -19,7 +19,7 @@ test("no two notes say the same", () => {
 });
 
 test("the ledger takes no more seconds than there are, and near the end only for those that somebody has saved", () => {
-  const evening = (seconds: number): Ledger["places"] => ({ plain: { "ride dao": seconds }, curious: {} });
+  const evening = (seconds: number, curious = 1800): Ledger["places"] => ({ plain: { "ride dao": seconds }, curious: { "ride dao": curious } });
   const refusal = (write: () => unknown): string | null => {
     try {
       return write(), null;
@@ -27,19 +27,25 @@ test("the ledger takes no more seconds than there are, and near the end only for
       return (error as Error).message.split(". ")[0]!;
     }
   };
-  const today = enter({ places: { plain: {}, curious: {} }, changes: [] }, evening(1220), "today");
-  const shorter = enter(today, evening(1210), "a joke is told once");
+  const today = enter({ places: { plain: {}, curious: {} }, curiousAtFirst: 1800, changes: [] }, evening(1220), "today");
+  const shorter = enter(today, evening(1217), "a joke is told once");
+  const paid = enter(shorter, evening(1226), "a longer joke", "a joke is told once");
   expect({
     tooLong: refusal(() => enter(shorter, evening(1231), "a longer joke")),
     unpaid: refusal(() => enter(shorter, evening(1225), "a longer joke")),
     unknownSaver: refusal(() => enter(shorter, evening(1225), "a longer joke", "nobody")),
-    paid: enter(shorter, evening(1225), "a longer joke", "a joke is told once").changes.at(-1),
-    cheap: enter(shorter, evening(1215), "a short joke").changes.at(-1),
+    paid: paid.changes.at(-1),
+    paidTwice: refusal(() => enter(paid, evening(1228), "another joke", "a joke is told once")),
+    cheap: enter(shorter, evening(1218), "a short joke").changes.at(-1),
+    // A little more each time is refused once it has come to 90 s.
+    tooMuchToTouch: refusal(() => enter(enter(today, evening(1220, 1889), "a toy"), evening(1220, 1891), "another toy")),
   }).toEqual({
     tooLong: "The evening would take 1231 s, and 1230 are the most",
-    unpaid: "This adds 15 s, and the evening is over 1224 s",
+    unpaid: "This adds 8 s, and the evening is over 1224 s",
     unknownSaver: 'Nobody has saved anything because "nobody"',
-    paid: { because: "a longer joke", adds: 15, seconds: 1225, savedBy: "a joke is told once" },
-    cheap: { because: "a short joke", adds: 5, seconds: 1215 },
+    paid: { because: "a longer joke", adds: 9, seconds: 1226, savedBy: "a joke is told once" },
+    paidTwice: 'This needs 2 s, and of those saved because "a joke is told once" 1 are left',
+    cheap: { because: "a short joke", adds: 1, seconds: 1218 },
+    tooMuchToTouch: "Whoever is curious would take 1891 s, and 1890 are the most",
   });
 });

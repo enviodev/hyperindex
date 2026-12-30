@@ -23,7 +23,8 @@ const into = new URL(".cache/moment.json", root).pathname;
 const how = { player: values["only-looks"] ? "only looks" : "does it", screen: values.phone ? "phone" : "computer" };
 const run = spawnSync("pnpm", ["exec", "vitest", "run", "--config", "test/model/vitest.config.ts", "test/model/moment.show.ts"], { cwd: root, encoding: "utf8", env: { ...process.env, MODEL: "show", RIDE: ride, SECOND: second, HOW: JSON.stringify(how), INTO: into } });
 if (run.status !== 0) {
-  console.error(/Error: .*/.exec(run.stdout)?.[0] ?? run.stdout + run.stderr);
+  const told = run.stdout + run.stderr;
+  console.error(/Error: (.*)/.exec(told)?.[1] ?? told);
   process.exit(1);
 }
 const { hall, speed, line, lit, things } = JSON.parse(readFileSync(into, "utf8")) as ToldMoment;
