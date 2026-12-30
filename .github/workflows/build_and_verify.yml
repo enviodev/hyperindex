@@ -377,21 +377,6 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-      - name: Test Failure Notification
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push'
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2) Failed on main!"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
-
   # Scenario integration tests
   # GraphQL/Hasura coverage lives in the e2e-test job
   scenarios-test:
@@ -451,21 +436,6 @@ jobs:
         run: |
           pnpm exec envio codegen
           pnpm test
-
-      - name: Test Failure Notification
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push'
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "Tests Failed on main!"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
 
   # E2E test - runs envio dev with a real indexer scenario
   e2e-test:
@@ -557,21 +527,6 @@ jobs:
         env:
           ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
 
-      - name: E2E Test Failure Notification
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push'
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "E2E Tests Failed on main!"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
-
   # ── Merge gate ──────────────────────────────────────────────────────
 
   # The one check the branch rules require, so a renamed job or a new matrix
@@ -599,3 +554,29 @@ jobs:
     steps:
       - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
         run: exit 1
+
+  # One message per commit, however many jobs fail. A re-run is the same commit,
+  # so it stays silent. Names come from the API because `needs` has no matrix legs.
+  # The health check can't fail this run; waiting for it lets the message list it.
+  notify-main-failing:
+    name: Notify Discord that main is failing
+    if: failure() && github.event_name == 'push' && github.run_attempt == 1
+    needs: [merge-gate, hypersync-health-check]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Send message
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+        run: node .github/scripts/main-failing-alert.mjs
