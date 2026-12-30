@@ -15,6 +15,8 @@ const HIGH = Math.min(0.25, ((LONG / PER_ROW) * 0.94 * SMALL.height) / SMALL.wid
 const CARD = { width: (HIGH * SMALL.width) / SMALL.height, height: HIGH };
 /** Seconds that a card which has only just been hung up goes on swinging. */
 const NEW_FOR = 4;
+/** As it happened, then what never has, and the good one last. */
+const BY_YEAR = [...CARDS].sort((one, other) => yearIn(one) - yearIn(other));
 const SLIP = { width: 0.15, height: 0.1 };
 const PEGS = [PAINT.red, PAINT.yellow, PAINT.teal, PAINT.blue, PAINT.orange];
 
@@ -61,7 +63,7 @@ export class CardString {
   static async load(found: readonly CardId[]): Promise<CardString> {
     const bench = new Workbench("card-string");
     const pictures = Promise.all(found.map(fetchSmall));
-    const places = CARDS.map((card, i) => {
+    const places = BY_YEAR.map((card, i) => {
       const [row, along] = [Math.floor(i / PER_ROW), (i % PER_ROW) + 0.5];
       const x = (along / PER_ROW - 0.5) * LONG;
       return { card, x, y: -row * ROW - sagAt(x) };
@@ -133,3 +135,6 @@ export class CardString {
   }
 }
 const sagAt = (x: number): number => 0.05 * (1 - (x / (LONG / 2 + 0.1)) ** 2);
+function yearIn({ year, isPretend }: Card): number {
+  return Number(year) || (isPretend ? 9998 : 9999);
+}

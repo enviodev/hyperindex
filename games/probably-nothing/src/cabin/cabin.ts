@@ -71,7 +71,7 @@ const EYE = new THREE.Vector3(0, 1.5, 0.95);
 /** The television is the wagon's, made for somebody with more room. */
 const TELEVISION = 2;
 const TUBE = { width: SMALL_TUBE.width * TELEVISION, height: SMALL_TUBE.height * TELEVISION };
-const NOTE_WIDTH = 0.2;
+const NOTE_WIDTH = 0.28;
 /** Of its own letters, with the sticks under it. */
 const CUE_CARD_HIGH = 3.75;
 /** Where the wooden indexer waits on the desk. */
@@ -697,11 +697,11 @@ export class Cabin implements Place {
 
     // ---- The notes ----
     writing.updateWorldMatrix(true, false);
-    const onBoard = writing.localToWorld(new THREE.Vector3(0.24, -0.27, 0.012));
+    const onBoard = writing.localToWorld(new THREE.Vector3(0.2, -0.22, 0.012));
     const pinned: [keyof typeof ROOM_NOTES, number, number, number, number][] = [
-      ["window", -1.14, 1.6, BACK + 0.012, 0],
+      ["window", -0.94, 2.06, BACK + 0.012, 0],
       ["stove", -HALF + 0.012, 1.5, -0.95, Math.PI / 2], ["board", onBoard.x, onBoard.y, onBoard.z, 0],
-      ["tin", -0.86, 1.6, BACK + 0.012, 0], ["notebook", -0.6, 1.6, BACK + 0.012, 0],
+      ["tin", -0.94, 1.7, BACK + 0.012, 0], ["notebook", -0.61, 1.7, BACK + 0.012, 0],
     ];
     for (const [i, [id, x, y, z, turn]] of pinned.entries()) {
       const mesh = stickyNote(ROOM_NOTES[id]!);

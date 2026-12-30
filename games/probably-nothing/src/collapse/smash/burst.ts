@@ -79,7 +79,7 @@ const RESTS: Partial<Record<Piece, Rest>> = {
   cube: { turns: "any", rest: 0.32 }, looseCube: { turns: "any", rest: 0.31 }, digit: { turns: "any", rest: 0.22 }, brick: { turns: "halves", rest: 0.32 }, slab: { turns: "halves", rest: 0.155 },
   shelf: { turns: "halves", rest: 0.04 }, saggingShelf: { turns: "halves", rest: 0.04 }, plank: { turns: "halves", rest: 0.03 }, book: { turns: "halves", rest: 0.5 },
   dowel: { turns: "liesDown", rest: 0.055 }, domino: { turns: "liesDown", rest: 0.05 }, lollyStick: { turns: "liesDown", rest: 0.025 }, standingBook: { turns: "liesDown", rest: 0.08 }, key: { turns: "liesDown", rest: 0.05 },
-  feltPatch: { turns: "liesDown", rest: 0.02 }, sticker: { turns: "liesDown", rest: 0.01 }, peeledSticker: { turns: "liesDown", rest: 0.05 }, looseYarn: { turns: "liesDown", rest: 0.05 }, cloud: { turns: "liesDown", rest: 0.05 },
+  feltPatch: { turns: "liesDown", rest: 0.02 }, feltFish: { turns: "liesDown", rest: 0.03 }, feltHeart: { turns: "liesDown", rest: 0.03 }, feltBolt: { turns: "liesDown", rest: 0.03 }, feltLeaf: { turns: "liesDown", rest: 0.03 }, sticker: { turns: "liesDown", rest: 0.01 }, peeledSticker: { turns: "liesDown", rest: 0.05 }, looseYarn: { turns: "liesDown", rest: 0.05 }, cloud: { turns: "liesDown", rest: 0.05 },
   tag: { turns: "liesDown", rest: 0.01 }, date: { turns: "liesDown", rest: 0.02 }, lampshade: { turns: "liesDown", rest: 0.3, long: 1.4 }, lampBulb: { turns: "whole", rest: 0.15 }, bulb: { turns: "whole", rest: 0.05 }, tagBulb: { turns: "whole", rest: 0.03 },
   shortPencil: { turns: "whole", rest: 0.11 },
 };

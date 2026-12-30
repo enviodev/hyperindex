@@ -508,7 +508,8 @@ const BEAM_BANDS = { broad: [3, 5, 6], usual: [3, 5], narrow: [5] } as const;
 const threadsForLights: Build = (hall) => {
   for (const side of [-1, 1]) for (const share of [1, 3, 5]) hall.put("dowel", side * STRING.x, STRING.y + 0.03, (share / 6) * HALL_LENGTH, { size: [0.07, 0.6, 0.07], color: CREAM });
 };
-const knitted = (colors: readonly string[]): Build => (hall) => {
+/** `sewnOn` is what the ride is about, cut out of felt. */
+const knitted = (colors: readonly string[], sewnOn: readonly PartId[]): Build => (hall) => {
   const { random, site } = hall;
   const length = HALL_LENGTH / KNIT.bands;
   const holes = new Map<number, -1 | 0 | 1>();
@@ -536,7 +537,11 @@ const knitted = (colors: readonly string[]): Build => (hall) => {
   }
   for (let i = 0; i < 3 + hall.damage * 6; i++) {
     const [side, y, into] = [random.pick([-1, 1]), random.range(0.5, 2), random.range(0.6, 12.4)];
-    if (!hall.isHole(side, into, y, 0.45)) hall.put("feltPatch", side * 3.33, y, into, { turn: (-side * Math.PI) / 2, lean: random.range(-0.4, 0.4), size: random.range(0.5, 1), color: random.pick(PAINTBOX) });
+    if (hall.isHole(side, into, y, 0.45)) continue;
+    const [lean, size, color] = [random.range(-0.4, 0.4), random.range(0.5, 1), random.pick(PAINTBOX)];
+    const turn = (-side * Math.PI) / 2;
+    hall.put("feltPatch", side * 3.33, y, into, { turn, lean, size, color });
+    hall.put(random.pick(sewnOn), side * (3.33 - 0.02 * size), y, into, { turn, lean, size, color: color === CREAM ? RED : CREAM });
   }
   threadsForLights(hall);
 };
@@ -911,7 +916,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woolTrack(RED, "#b98a5e"),
     events: happens(spill, dominoes, flags),
     shelves: { colors: [ORANGE, PINK, YELLOW], spare: 0.25, full: 0.95, junk: ["woolBall", "woolBall", "button", "yoyo", "xylophone", "bowlOfMilk", "box"], prices: ["lastOne", "purrs", "cute"] },
-    walls: knitted(["#e8836b", "#f3d9b0", "#6fa8a0", "#f3d9b0", "#f0b45a", "#f3d9b0"]),
+    walls: knitted(["#e8836b", "#f3d9b0", "#6fa8a0", "#f3d9b0", "#f0b45a", "#f3d9b0"], ["feltFish", "feltHeart"]),
     roof: pompoms(["#e8836b", "#f0b45a", "#6fa8a0", PINK, CREAM], 7),
     entrance: plushArch("#f0a04b"),
     dressing: [litter(13, ["woolBall", "woolBall", "woolBall", "button", "button", "fluff", "marble"])],
@@ -997,7 +1002,7 @@ export const STYLES: Record<StyleId, Style> = {
     track: woodenTrack("#dfe6f2", "#b9c8e0"),
     events: happens(flags, dominoes),
     shelves: { colors: [CREAM, "#8fa6df"], spare: 0.3, full: 0.85, junk: ["woolBall", "fan", "fan", "snowGlobe", "parcel", "marble", "box"], prices: ["soon", "nightWork"] },
-    walls: knitted(["#8fa6df", "#b3bff0", "#f5c7d6", "#eef3ff"]),
+    walls: knitted(["#8fa6df", "#b3bff0", "#f5c7d6", "#eef3ff"], ["feltBolt", "feltLeaf"]),
     roof: pompoms(["#f4f7ff", "#cfd8e6"], 12),
     entrance: plushArch("#eef2fb"),
     dressing: [snowdrifts(11), litter(4, ["button", "marble", "crayon"])],

@@ -618,6 +618,15 @@ function tinKey(): THREE.BufferGeometry {
   return merged([cylinder(0.05, 0.05, 0.6, 12, 0, 0.3), ...[-1, 1].map((side) => new THREE.TorusGeometry(0.2, 0.05, 8, 24).translate(side * 0.22, 0.72, 0))]);
 }
 
+/** Cut out of felt, to be sewn onto a patch: it faces +z and is about half a metre across. */
+const feltShape = (shape: THREE.Shape) => () => metreUv(new THREE.ExtrudeGeometry(shape, { depth: 0.022, bevelSize: 0.008, bevelThickness: 0.008, bevelSegments: 1, curveSegments: 10 }), 1);
+const FELT = {
+  fish: () => new THREE.Shape().moveTo(-0.27, 0).quadraticCurveTo(-0.06, 0.24, 0.13, 0.03).lineTo(0.28, 0.16).quadraticCurveTo(0.22, 0, 0.28, -0.16).lineTo(0.13, -0.03).quadraticCurveTo(-0.06, -0.24, -0.27, 0),
+  heart: () => new THREE.Shape().moveTo(0, -0.24).bezierCurveTo(-0.42, 0.06, -0.2, 0.34, 0, 0.13).bezierCurveTo(0.2, 0.34, 0.42, 0.06, 0, -0.24),
+  bolt: () => new THREE.Shape().moveTo(0.07, 0.29).lineTo(-0.19, -0.04).lineTo(-0.02, -0.04).lineTo(-0.08, -0.29).lineTo(0.19, 0.06).lineTo(0.02, 0.06).closePath() as THREE.Shape,
+  leaf: () => new THREE.Shape().moveTo(-0.24, -0.24).quadraticCurveTo(-0.3, 0.2, 0.24, 0.24).quadraticCurveTo(0.24, -0.26, -0.17, -0.2).closePath() as THREE.Shape,
+} as const;
+
 // ---- What there is ----
 
 interface PartKind {
@@ -699,6 +708,10 @@ const PARTS = {
   sleepers: flat("felt", feltSleepers),
   woolBall: shaded("knit", () => metreUv(new THREE.SphereGeometry(0.16, 14, 9), 0.9).translate(0, 0.155, 0)),
   looseYarn: flat("knit", looseYarn),
+  feltFish: flat("felt", feltShape(FELT.fish())),
+  feltHeart: flat("felt", feltShape(FELT.heart())),
+  feltBolt: flat("felt", feltShape(FELT.bolt())),
+  feltLeaf: flat("felt", feltShape(FELT.leaf())),
   feltPatch: flat("felt", () => roundedBox(0.8, 0.8, 0.04, 0.02, 1)),
   sock: shaded("felt", sock),
   pole: flat("gloss", () => new THREE.CylinderGeometry(0.055, 0.055, HALL_LENGTH, 10, 13).rotateX(Math.PI / 2).translate(0, 0, -HALL_LENGTH / 2)),
