@@ -55,7 +55,7 @@ class Numbers extends Picture {
 const MIRRORED = new Numbers(new THREE.DataTexture(Uint16Array.from(readFileSync(new URL("../../node_modules/three/src/renderers/shaders/DFGLUTData.js", import.meta.url), "utf8").match(/0x[\da-f]{4}/g)!, Number), 16, 16, THREE.RGFormat, THREE.HalfFloatType));
 const valueOf = (value: unknown): Value => (value instanceof THREE.DataTexture || value instanceof THREE.Data3DTexture ? new Numbers(value) : value instanceof THREE.Color ? value.toArray() : value instanceof THREE.Vector2 || value instanceof THREE.Vector3 || value instanceof THREE.Vector4 ? value.toArray() : value instanceof THREE.Texture || value === null ? new PlainPicture(0, 0, 0, 1) : (value as Value));
 /** Uniforms as they stand now. */
-export const givenBy = (uniforms: Readonly<Record<string, THREE.IUniform>>): Given => Object.fromEntries(Object.entries(uniforms).map(([name, { value }]) => [name, valueOf(value)]));
+const givenBy = (uniforms: Readonly<Record<string, THREE.IUniform>>): Given => Object.fromEntries(Object.entries(uniforms).map(([name, { value }]) => [name, valueOf(value)]));
 
 // ---- The lens ----
 
@@ -79,7 +79,7 @@ export function oklabOf([r, g, b]: Rgb): Rgb {
   const [l, m, s] = [0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b].map(Math.cbrt) as [number, number, number];
   return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
 }
-export const oklabOnScreen = ([r, g, b]: Rgb): Rgb => oklabOf([fromScreen(r), fromScreen(g), fromScreen(b)]);
+const oklabOnScreen = ([r, g, b]: Rgb): Rgb => oklabOf([fromScreen(r), fromScreen(g), fromScreen(b)]);
 export const apart = (one: Rgb, other: Rgb): number => Math.hypot(one[0] - other[0], one[1] - other[1], one[2] - other[2]);
 /** Between two colours of the screen, times 100: about 2 can just be seen where they are side by side. */
 export const oklabDistance = (one: Rgb, other: Rgb): number => 100 * apart(oklabOnScreen(one), oklabOnScreen(other));
@@ -242,15 +242,4 @@ export class LightOnPaper {
   seen(dot: Dot, how?: Extra): Rgb {
     return lens(this.drawn(dot, how), { shaders: this.shaders });
   }
-}
-
-/** How much light a sheet of white paper sends back from a lamp beside it, as a share of the most. `facing` is 1 where it is turned to the lamp and 0 where it is edge on. */
-export function cartoonStep(facing: number): number {
-  // Far from every hall, whose lamps are all at the height of a room.
-  const [eye, at, normal] = [new THREE.Vector3(0, 500, 5000), new THREE.Vector3(0, 500, 4998), new THREE.Vector3(0, 0, 1)];
-  const comesBack = (cosine: number): number => {
-    const lamp = new THREE.Vector3(Math.sqrt(1 - cosine * cosine), 0, cosine).add(at);
-    return LightOnPaper.even(0).with([{ position: list(lamp), color: [0.1, 0.1, 0.1], distance: 0, decay: 2 }]).lit({ paint: [1, 1, 1], roughness: 1, at, normal, eye })[1];
-  };
-  return comesBack(facing) / comesBack(1);
 }

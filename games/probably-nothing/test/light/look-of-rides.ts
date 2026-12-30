@@ -8,7 +8,7 @@ import { type Dot, LightOnPaper, lightOf, lstarOf, type Rgb } from "./lens-on-pa
 import { paintOf } from "./paint.ts";
 
 /** Metres from the eye. */
-export const DISTANCES = [4, 8, 13, 52] as const;
+const DISTANCES = [4, 8, 13, 52] as const;
 type Distance = `${(typeof DISTANCES)[number]} m`;
 /** Colours as the screen has them, 0 to 1. */
 export interface LookOfAnHour {

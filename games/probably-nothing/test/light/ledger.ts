@@ -39,7 +39,7 @@ export function moved(written: Pick<Ledger, "rides" | "paints">, now: Pick<Ledge
   });
 }
 const nearOf = ({ wall, floor }: LookOfAnHour): Near => ({ wall: { "4 m": wall["4 m"], "8 m": wall["8 m"] }, floor: { "4 m": floor["4 m"], "8 m": floor["8 m"] } });
-export const nearIn = (rides: Ledger["rides"]): Ledger["nearAtFirst"] => Object.fromEntries(Object.entries(rides).map(([id, { first, last }]) => [id, { first: nearOf(first), last: nearOf(last) }]));
+const nearIn = (rides: Ledger["rides"]): Ledger["nearAtFirst"] => Object.fromEntries(Object.entries(rides).map(([id, { first, last }]) => [id, { first: nearOf(first), last: nearOf(last) }]));
 /** Walls and floors that all changes together have moved too far. */
 export const drifted = ({ rides, nearAtFirst }: Pick<Ledger, "rides" | "nearAtFirst">): string[] => {
   const now = new Map([...linesOf(nearIn(rides))].map(({ path, value }) => [path.join(", "), value as Rgb]));

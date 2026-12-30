@@ -61,12 +61,28 @@ test.each(LIMITS)("%s of a fifth more than may be is told, a fifth less isn't, a
   }
   expect(told).toEqual([[false, false, false], [true, true, false], [true, true, true]]);
 });
+/** Its scene so many times as high, and its light so many times as strong. */
+const seenAs = ({ stops, ...air }: ApprovedRide, { high = 1, bright = 1 }: { high?: number; bright?: number }): ApprovedRide => {
+  const look = structuredClone(stops[STOP]!);
+  look.computer.scenes["right"]!.high *= high;
+  look.light.sum *= bright;
+  return { ...air, stops: { ...stops, [STOP]: look } };
+};
+const told = (written: ApprovedRide, now: ApprovedRide): string[] => unapproved(written, now).map((one) => tell(RIDE, one));
 test("small steps are added up from the first look, and only the stop that is meant is written", () => {
-  const before = structuredClone(approved[RIDE]!) as ApprovedRide, { first: wide, high } = { first: 2.05, high: 0.8 };
-  const { stops, ...air } = before, { changed: _, ...look } = stops[STOP]!;
-  const as = (grown: number) => ({ ...air, stops: { ...stops, "scene 1": { ...stops["scene 1"]!, places: {} }, [STOP]: { ...look, computer: { ...look.computer, scenes: { right: { ...look.computer.scenes["right"]!, high: high * grown } } } } } });
-  const start: ApprovedRide = { ...before, stops: { ...stops, [STOP]: { ...as(1).stops[STOP]! } } };
-  const once = approve(start, as(1.1), STOP, "a little larger"), twice = approve(once, as(1.2), STOP, "and larger still");
-  expect({ wide, told: unapproved(once, as(1.2), [STOP]).map((one) => tell(RIDE, one)), changes: [changesIn({ peg: once }), changesIn({ peg: twice })].map((lines) => lines.filter((line) => line.includes(STOP))), first: twice.stops[STOP]!.changed!.first!.computer.scenes["right"]!.high, others: twice.stops["scene 1"] === before.stops["scene 1"], silent: () => approve(start, as(1.1), STOP, " ") })
-    .toEqual({ wide: 2.05, told: ["peg scene 3, computer, scene, right, height .88 to .96 (+9%)"], changes: [["peg scene 3: a little larger"], ["peg scene 3, to be shown to the lead: a little larger Then: and larger still"]], first: high, others: true, silent: expect.toSatisfy((act: () => unknown) => { try { act(); return false; } catch { return true; } }) });
+  const start = approved[RIDE]!, one = seenAs(start, { high: 1.1 }), other = seenAs(start, { high: 1.2 });
+  const once = approve(start, one, STOP, "a little larger"), twice = approve(once, other, STOP, "and larger still");
+  expect({ changes: [once, twice].map((ride) => changesIn({ [RIDE]: ride })), first: twice.stops[STOP]!.changed!.first, others: twice.stops["scene 1"] === start.stops["scene 1"], told: [told(start, one).length, told(once, one).length, told(once, other).length] })
+    .toEqual({ changes: [["peg scene 3: a little larger"], ["peg scene 3, to be shown to the lead: a little larger Then: and larger still"]], first: start.stops[STOP], others: true, told: [1, 0, 1] });
+  expect(() => approve(start, one, STOP, " ")).toThrow("Say in a few words");
+});
+test("whoever approves of one thing doesn't let another slip by", () => {
+  const start = approved[RIDE]!, once = approve(start, seenAs(start, { high: 1.1, bright: 1.05 }), STOP, "a little larger"), again = seenAs(start, { high: 1.1, bright: 1.1 });
+  const twice = approve(once, again, STOP, "and a brighter lamp");
+  expect([told(once, again), told(twice, again)]).toEqual([[expect.stringMatching(/light at the eye.*\(\+10%\), little by little$/)], []]);
+});
+test("a stop that is taken out leaves its reason", () => {
+  const start = approved[RIDE]!, { [STOP]: _, ...stops } = start.stops, now = { ...start, stops };
+  expect([told(start, now), changesIn({ [RIDE]: approve(start, now, STOP, "nobody looked") }), told(approve(start, now, STOP, "nobody looked"), now)])
+    .toEqual([["peg scene 3, nobody stops here any more, to be shown to the lead"], ["peg scene 3, where nobody stops any more: nobody looked"], []]);
 });

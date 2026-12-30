@@ -24,7 +24,7 @@ export function finished(text: string, { hemispheres, points }: Lamps): string {
 }
 
 /** What three puts before the shader of an ordinary material that is lit, solid and in fog. */
-export const BEFORE_THREE = "precision highp float;\nvec4 linearToOutputTexel( vec4 value ) { return value; }\n";
+const BEFORE_THREE = "precision highp float;\nvec4 linearToOutputTexel( vec4 value ) { return value; }\n";
 export const DRAWN_SOLID = { USE_FOG: "", FOG_EXP2: "", OPAQUE: "" } as const;
 /** What walls, floors, shelves and toys are drawn with, and the textures that it reads. */
 export function litSurface(lamps: Lamps): { text: string; uniforms: Record<string, THREE.IUniform> } {

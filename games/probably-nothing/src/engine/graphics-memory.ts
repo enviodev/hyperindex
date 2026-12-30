@@ -32,7 +32,7 @@ function bytesOf({ format, type, name }: THREE.Texture): number {
   if (channels === undefined || bytes === undefined) throw new Error(`Nobody has said yet how large a dot of "${name}" is (format ${format}, type ${type}). Say so in src/engine/graphics-memory.ts.`);
   return channels * bytes;
 }
-export function targetOf(name: string, target: THREE.WebGLRenderTarget): Target {
+function targetOf(name: string, target: THREE.WebGLRenderTarget): Target {
   const { width, height, textures, depthBuffer, depthTexture, samples } = target, dots = width * height;
   const colors = textures.reduce((sum, texture) => sum + bytesOf(texture), 0), copies = textures.reduce((sum, texture) => sum + (texture.generateMipmaps ? bytesOf(texture) * COPIES : 0), 0);
   const depth = depthBuffer || depthTexture ? DEPTH_BYTES : 0;

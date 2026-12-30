@@ -1,7 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import * as CANNON from "cannon-es";
 import * as THREE from "three";
-import { type Costs, countCosts, materialsOf, type Part, partsOf } from "../../src/engine/count-costs.ts";
+import { type Costs, countCosts, materialsOf, type Part, partsOf, texturesOf } from "../../src/engine/count-costs.ts";
 import type { Ride } from "../../src/ride/ride.ts";
 import { nameOf } from "../model/eye.ts";
 import { PICTURE, SCREENS, type World } from "../model/world.ts";
@@ -60,7 +60,7 @@ function* onCard(root: THREE.Object3D, lent: THREE.Object3D): Generator<{ thing:
     yield { thing: root.geometry as THREE.BufferGeometry, name: `shape of ${name}` };
     for (const material of materialsOf(root)) {
       yield { thing: material, name: `${material.type} of ${name}` };
-      for (const value of Object.values(material)) if (value instanceof THREE.Texture) yield { thing: value, name: `picture on ${name}` };
+      for (const picture of texturesOf(material)) yield { thing: picture, name: `picture on ${name}` };
     }
   }
   for (const child of root.children) yield* onCard(child, lent);

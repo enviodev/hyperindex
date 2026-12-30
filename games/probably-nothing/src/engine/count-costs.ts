@@ -62,7 +62,7 @@ function programOf(mesh: Drawn, material: THREE.Material): string {
   const flags = Object.entries({ vertexColors, isCut: alphaTest > 0, isDouble: side === THREE.DoubleSide, isFlipped: side === THREE.BackSide, transparent, alphaToCoverage, takesShadow: mesh.receiveShadow }).flatMap(([name, isOn]) => (isOn ? [name] : []));
   return [type, vertexShader, fragmentShader, JSON.stringify(defines ?? {}), material.customProgramCacheKey(), ...maps, ...many, ...flags].join("|");
 }
-function* texturesOf(material: THREE.Material): Generator<THREE.Texture> {
+export function* texturesOf(material: THREE.Material): Generator<THREE.Texture> {
   const { uniforms = {} } = material as Partial<THREE.ShaderMaterial>;
   for (const value of [...Object.values(material), ...Object.values(uniforms).map((uniform) => uniform.value as unknown)]) if (value instanceof THREE.Texture) yield value;
 }

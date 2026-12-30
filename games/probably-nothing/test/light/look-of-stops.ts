@@ -9,7 +9,7 @@ import { PICTURE, SCREENS, type World } from "../model/world.ts";
 import { oklabOf, type Rgb } from "./lens-on-paper.ts";
 import { drawnOn, paintAt } from "./paint.ts";
 
-export type ScreenId = keyof typeof SCREENS;
+type ScreenId = keyof typeof SCREENS;
 type PartOfPicture = (typeof PARTS)[number];
 /** What is seen from one stop, on one screen. */
 export interface LookOfAView {

@@ -3,20 +3,27 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { countCosts } from "../src/engine/count-costs.ts";
 import { type Page, megabytesOf, shadowMap, targetsOf } from "../src/engine/graphics-memory.ts";
 import type { Quality } from "../src/settings.ts";
-import { RIDES } from "../src/together/rides.ts";
-import { deskTooDear, overPromised, tooDear } from "./budget/judge.ts";
+import { type RideId, RIDES } from "../src/together/rides.ts";
+import { dearestDesk, deskTooDear, overPromised, tooDear } from "./budget/judge.ts";
 import { KNOWN_LEFT } from "./budget/known-left.ts";
 import { type MeasuredRide, measureRide, watchFiles } from "./budget/measure.ts";
 import { timesWorkedOut } from "./budget/dots.ts";
-import { type Column, DESK, type Desk, deskLimits, limitsOf, MOST_MEMORY, POT, promisedTo, SCREENS_HELD } from "./budgets.ts";
-import { openWorld, SCREENS, type World } from "./model/world.ts";
+import { type Column, type Desk, deskLimits, limitsOf, MOST_MEMORY, POT, promisedTo, SCREENS_HELD } from "./budgets.ts";
+import { openWorld, PICTURE, SCREENS, type World } from "./model/world.ts";
 import { BOOKED, type Booked, type Cost } from "./shared/booked.ts";
 
 // Every ride has a price, and a pot that new things are paid from: ./budgets.ts. All of them are built here, a hall at a time, without a graphics card.
 
 const NOTHING_LEFT = { things: [], hall: 0 };
 let world: World;
-const measured = new Map<string, MeasuredRide>();
+const measured = new Map<RideId, MeasuredRide>();
+/** The rides up to this one, in their order, for a file counts for the first of them that asks for it. */
+async function measuredTo(last: RideId): Promise<MeasuredRide[]> {
+  const rides = RIDES.slice(0, RIDES.indexOf(last) + 1);
+  for (const ride of rides) if (!measured.has(ride)) measured.set(ride, await measureRide(world, ride));
+  return rides.map((ride) => measured.get(ride)!);
+}
+const allMeasured = (): Promise<MeasuredRide[]> => measuredTo(RIDES.at(-1)!);
 beforeAll(async () => {
   world = await openWorld({ size: SCREENS.phone });
   watchFiles();
@@ -24,24 +31,21 @@ beforeAll(async () => {
 
 describe.each(RIDES)("%s", (ride) => {
   test("costs no more than it may, and leaves nothing behind", async () => {
-    const now = await measureRide(world, ride);
-    measured.set(ride, now);
+    const now = (await measuredTo(ride)).at(-1)!;
     expect({ tooDear: tooDear(ride, now, BOOKED), left: now.left.filter((name) => !KNOWN_LEFT.includes(name)) }).toEqual({ tooDear: [], left: [] });
-  }, 60_000);
+  }, 120_000);
 });
-test("the wagon costs no more than it may", () => {
-  const desks = [...measured.values()].map(({ desk }) => desk);
-  const most = Object.fromEntries((Object.keys(DESK) as (keyof Desk)[]).map((column) => [column, Math.max(...desks.map((desk) => desk[column]))])) as unknown as Desk;
-  expect(deskTooDear(most)).toEqual([]);
-});
+test("the wagon costs no more than it may", async () => {
+  expect(deskTooDear(dearestDesk(await allMeasured()))).toEqual([]);
+}, 120_000);
 test("no ride has been promised more than there is in its pot", () => {
   expect(overPromised(RIDES, BOOKED)).toEqual([]);
 });
 
-test("nothing is known to be left behind that isn't any more", () => {
-  const left = new Set([...measured.values()].flatMap((ride) => ride.left));
+test("nothing is known to be left behind that isn't any more", async () => {
+  const left = new Set((await allMeasured()).flatMap((ride) => ride.left));
   expect(KNOWN_LEFT.filter((name) => !left.has(name))).toEqual([]);
-});
+}, 120_000);
 
 describe("the book itself", () => {
   const limits = limitsOf("defi", promisedTo("defi", {})), columns = Object.keys(limits) as Column[];
@@ -107,7 +111,12 @@ test("pictures that others are made from fit on the card of a phone", () => {
 });
 test("the shadow of the sun has the size that it is counted with", async () => {
   world.startAgain({ size: SCREENS.phone });
-  const ride = await world.ride("genesis"), { x, y } = ride.daylight.sun.shadow.mapSize;
+  const { gfx } = world.services, ride = await world.ride("genesis"), { sun } = ride.daylight, sizes: Record<string, { x: number; y: number }> = {};
+  for (const quality of Object.keys(SUN) as Quality[]) {
+    gfx.quality = quality;
+    await world.step(ride, PICTURE);
+    sizes[quality] = sun.castShadow ? { x: sun.shadow.mapSize.x, y: sun.shadow.mapSize.y } : { x: 0, y: 0 };
+  }
   ride.dispose();
-  expect({ x, y }).toEqual(SUN.medium);
+  expect(sizes).toEqual(SUN);
 }, 60_000);
