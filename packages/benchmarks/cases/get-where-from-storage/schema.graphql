@@ -1,0 +1,10 @@
+type Position {
+  id: ID!
+  owner: String! @index
+  amount: BigInt!
+}
+
+type Owner {
+  id: ID!
+  total: BigInt!
+}

@@ -1,0 +1,44 @@
+name: uniswap-v4
+disable_default_cross_chain: true
+contracts:
+  - name: PoolManager
+    events:
+      - event: Initialize(bytes32 indexed id, address indexed currency0, address indexed currency1, uint24 fee, int24 tickSpacing, address hooks, uint160 sqrtPriceX96, int24 tick)
+      - event: ModifyLiquidity(bytes32 indexed id, address indexed sender, int24 tickLower, int24 tickUpper, int256 liquidityDelta, bytes32 salt)
+        field_selection:
+          transaction_fields:
+            - "hash"
+      - event: Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)
+        field_selection:
+          transaction_fields:
+            - "hash"
+  - name: PositionManager
+    events:
+      - event: Subscription(uint256 indexed tokenId, address indexed subscriber)
+        field_selection:
+          transaction_fields:
+            - "hash"
+      - event: Transfer(address indexed from, address indexed to, uint256 indexed id)
+        field_selection:
+          transaction_fields:
+            - "hash"
+      - event: Unsubscription(uint256 indexed tokenId, address indexed subscriber)
+        field_selection:
+          transaction_fields:
+            - "hash"
+chains:
+  - id: 1
+    rpc:
+      - url: ${ENVIO_BENCHMARK_RPC_URL}/1
+        for: sync
+        initial_block_interval: 1000
+        interval_ceiling: 1000
+    start_block: 21688329
+    end_block: ${ENVIO_BENCHMARK_END_BLOCK_1}
+    contracts:
+      - name: PositionManager
+        address:
+          - 0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e
+      - name: PoolManager
+        address:
+          - "0x000000000004444c5dc75cB358380D2e3dE08A90"
