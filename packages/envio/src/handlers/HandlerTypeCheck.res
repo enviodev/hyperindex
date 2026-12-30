@@ -1,6 +1,7 @@
 type result =
   | Passed
   | TypeErrors(string)
+  | StrictNullChecksOff({tsconfig: string})
   | Skipped(string)
 
 let timeoutSeconds = 30
@@ -132,6 +133,27 @@ let failure = ({error, output}) =>
     `Skipped the handler type check: tsc failed to run:\n\n${reason}`
   }
 
+// Whether the project's options, `extends` resolved, leave strictNullChecks
+// off. A tsconfig tsc can't read is left to the type check, which reports it.
+let isStrictNullChecksOff = async (~tsc, ~cwd, ~tsconfig) => {
+  let {output} = await runTsc(~tsc, ~cwd, ["--project", tsconfig, "--showConfig"])
+  switch output->JSON.parseOrThrow {
+  | exception _ => false
+  | JSON.Object(dict{"compilerOptions": JSON.Object(options)}) =>
+    switch (options->Dict.get("strictNullChecks"), options->Dict.get("strict")) {
+    | (Some(JSON.Boolean(isOn)), _) | (None, Some(JSON.Boolean(isOn))) => !isOn
+    // `strict` is on by default since TypeScript 6.
+    | _ =>
+      let {output} = await runTsc(~tsc, ~cwd, ["--version"])
+      switch /^Version (\d+)\./->RegExp.exec(output)->Option.map(RegExp.Result.matches) {
+      | Some([Some(major)]) => major->Int.fromString->Option.mapOr(false, major => major < 6)
+      | _ => false
+      }
+    }
+  | _ => false
+  }
+}
+
 let check = async (~cwd, ~files) => {
   switch (resolveTsc(~cwd), findUp(cwd, "tsconfig.json")) {
   | (None, _) =>
@@ -142,6 +164,8 @@ let check = async (~cwd, ~files) => {
     Skipped(
       "Skipped the handler type check: no tsconfig.json found. Add one, like the one envio init creates, to type-check handlers on start.",
     )
+  | (Some(tsc), Some(tsconfig)) if await isStrictNullChecksOff(~tsc, ~cwd, ~tsconfig) =>
+    StrictNullChecksOff({tsconfig: NodeJs.Path.relative(cwd, tsconfig)})
   | (Some(tsc), Some(tsconfig)) =>
     // The project's own `tsc --noEmit`, minus the build info it would write.
     // `explainFiles` would replace the listed files' absolute paths with

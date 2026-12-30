@@ -72,6 +72,10 @@ let typeCheck = async (~config: Config.t, ~logger, ~autoLoadFiles) => {
       JsError.throwWithMessage(
         `The handler type check found errors. Fix them to start the indexer:\n\n${errors}`,
       )
+    | StrictNullChecksOff({tsconfig}) =>
+      JsError.throwWithMessage(
+        `The handler type check needs strictNullChecks, which is off in ${tsconfig}. Without it, TypeScript doesn't report a handler that uses an entity it never checked exists. Set "strictNullChecks": true in compilerOptions, then fix the errors TypeScript finds.`,
+      )
     | Skipped(warning) => logger->Logger.warn(warning)
     | Passed => ()
     }

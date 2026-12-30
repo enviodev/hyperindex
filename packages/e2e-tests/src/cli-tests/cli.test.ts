@@ -234,7 +234,7 @@ describe("TypeScript handler type check", () => {
     return {
       exitCode: result.exitCode,
       // A log message ends where the logger resets its color.
-      typeErrors: output.match(/The handler type check found errors[^\x1b]*/)?.[0] ?? null,
+      typeErrors: output.match(/The handler type check (?:found errors|needs)[^\x1b]*/)?.[0] ?? null,
       warning: output.match(/Skipped the handler type check[^\x1b]*/)?.[0] ?? null,
       loadedHandlers: output.includes("handler loaded"),
       written,
@@ -266,6 +266,40 @@ describe("TypeScript handler type check", () => {
       expect(await startTypeCheckProject({ typescript })).toEqual({
         exitCode: 1,
         typeErrors: typeErrors(typescript),
+        warning: null,
+        loadedHandlers: false,
+        written: [],
+      });
+    }
+  );
+
+  // https://github.com/enviodev/hyperindex/issues/1952
+  // TypeScript 6 made `strict` the default.
+  it.each([
+    { typescript: "typescript-5", options: '"strict": false', isRefused: true },
+    { typescript: "typescript", options: '"strict": false', isRefused: true },
+    { typescript: "typescript-7", options: '"strict": false', isRefused: true },
+    { typescript: "typescript", options: '"strict": true, "strictNullChecks": false', isRefused: true },
+    { typescript: "typescript", options: '"strict": false, "strictNullChecks": true', isRefused: false },
+    { typescript: "typescript-5", options: "", isRefused: true },
+    { typescript: "typescript", options: "", isRefused: false },
+    { typescript: "typescript-7", options: "", isRefused: false },
+  ])(
+    "needs strictNullChecks on: $typescript with {$options}, refused: $isRefused",
+    async ({ typescript, options, isRefused }) => {
+      const base = fixtureTsconfig.replace('"strict": true,', options && `${options},`);
+
+      expect(
+        await startTypeCheckProject({
+          typescript,
+          tsconfig: '{ "extends": "./tsconfig.base.json" }',
+          files: { "tsconfig.base.json": base },
+        })
+      ).toEqual({
+        exitCode: 1,
+        typeErrors: isRefused
+          ? 'The handler type check needs strictNullChecks, which is off in tsconfig.json. Without it, TypeScript doesn\'t report a handler that uses an entity it never checked exists. Set "strictNullChecks": true in compilerOptions, then fix the errors TypeScript finds.'
+          : typeErrors(typescript),
         warning: null,
         loadedHandlers: false,
         written: [],
