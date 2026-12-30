@@ -22,6 +22,18 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+it("asks whether there is a server, unless it was built for a host that has none", async () => {
+  const asked: string[] = [];
+  vi.stubGlobal("location", { search: "" });
+  vi.stubGlobal("fetch", async (url: string) => (asked.push(url), new Response("404", { status: 404 })));
+  const usual = await Backend.connect();
+  const askedByTheUsual = asked.splice(0);
+  vi.stubEnv("VITE_STATIC", "1");
+  const forAHost = await Backend.connect();
+  expect({ askedByTheUsual, asked, haveServers: [usual.hasServer, forAHost.hasServer] }).toEqual({ askedByTheUsual: ["./api/status"], asked: [], haveServers: [false, false] });
 });
 
 it("plays a run slowly enough to watch, and still says how long it really took", async () => {

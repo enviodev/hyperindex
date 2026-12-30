@@ -24,6 +24,10 @@
     "record:dolls": "node scripts/record-dolls.ts",
     "draw:cards": "node scripts/draw-cards.ts",
     "show:links": "node scripts/show-links.ts",
+    "show:seconds": "node scripts/show-seconds.ts",
+    "show:moment": "node scripts/show-moment.ts",
+    "show:budget": "node scripts/show-budget.ts",
+    "approve:look": "node scripts/approve-look.ts",
     "record:voices": "python3 scripts/record-voices.py",
     "fetch:models": "node scripts/fetch-models.ts",
     "fetch:forest": "node scripts/fetch-forest.ts"

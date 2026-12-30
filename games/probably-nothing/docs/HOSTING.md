@@ -8,14 +8,15 @@ The game is a folder of files. Any static host can serve it, under any path. It 
 git clone https://github.com/enviodev/probably-nothing
 cd probably-nothing
 pnpm install
-VITE_PLAY_URL=https://envio.dev/probably-nothing pnpm build
+VITE_STATIC=1 VITE_PLAY_URL=https://envio.dev/probably-nothing pnpm build
 ```
 
-Upload `dist/`, with `licenses.txt` in it: it holds the notices that the libraries and fonts ask for. The variable is read when you build, and isn't a secret.
+Upload `dist/`, with `licenses.txt` in it: it holds the notices that the libraries and fonts ask for. The variables are read when you build, and are no secrets.
 
 | Variable | What it does | Without it |
 | --- | --- | --- |
 | `VITE_PLAY_URL` | The whole address where `dist/` will be. Shared links lead there, the previews of links get the full addresses they need, and the pages find their files whether or not the address ends with a slash. | The build works from any folder. Links lead to the address the game is open at, a link to a card opens without its own preview, and previews lack the picture, because chats want its whole address. |
+| `VITE_STATIC` | The game knows that it has no server, and doesn't ask for one. Leave it out of a build for `pnpm start`, or that builds no indexers for real. | It asks for `api/status` once, after START, and plays on when the answer is a 404. A host that doesn't answer holds it up for at most 2.5 seconds. |
 
 A build with `VITE_PLAY_URL` works only at that path: the pages say `<base href="/probably-nothing/">`. For another path, build again. `pnpm start` serves such a build at its path, too, so you can look at it: http://localhost:2140/probably-nothing/.
 
@@ -124,7 +125,7 @@ A toy computer that is off first: about 50 KB of page, code and lettering, and n
 
 While it loads, a block of the button goes onto a toy train for each thing that has really happened: the code is here, the lettering, the room, its paint, the first pictures. Then the view goes back out of that computer into the room it stands in. A ride has no such computer, so there the first screen fades.
 
-Once, after START, it asks for `api/status` to see whether it runs on a player's own computer. A 404 there is the right answer from a static host.
+Built without `VITE_STATIC`, it asks for `api/status` once, after START, to see whether it runs on a player's own computer. A 404 there is the right answer from a static host.
 
 ## Headers
 
@@ -136,7 +137,7 @@ Once, after START, it asks for `api/status` to see whether it runs on a player's
 
 Keep the files of the last few builds in `assets/` for some days when you upload a new one. Whoever has the game open still asks for the old names.
 
-Compress HTML, JavaScript, CSS, JSON and `.glb` with gzip or Brotli.
+Compress HTML, JavaScript, CSS, JSON, `.glb` and `.bin` with gzip or Brotli.
 
 A content security policy. `pnpm start` sends the same one, and `pnpm test:whole` plays under it. Put in `frame-ancestors` the sites that may frame it:
 
