@@ -90,6 +90,6 @@ export const BUN_IS_BACK: Line = ["gm9", "They've brought your wheel back!"];
 export const FIRST_EVIDENCE: Line = ["gm9", "That's our first piece of evidence. We'll see if it was nothing."];
 /** Once in a lifetime each: the first time there is a handle to pull, and the first time a hand is full. */
 export const FIRST_TIMES = {
-  pull: ["gm9", "Press the handle, or pull it."],
+  pull: ["gm9", "Press it, or pull it."],
   carry: ["gm9", "I'll hold the light. You need both hands."],
 } satisfies Record<string, Line>;

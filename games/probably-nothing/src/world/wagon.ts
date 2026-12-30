@@ -36,6 +36,8 @@ const ANCHORS = {
 export type AnchorId = keyof typeof ANCHORS;
 /** An upright picture is too narrow for the sides of the wagon. */
 const NARROW = { whistle: [-0.42, 1.06, -1.02] } satisfies Partial<Record<AnchorId, [number, number, number]>>;
+/** Metres. There the pipes of the whistle would hide what lies in the corner of a tray. */
+const WHISTLE_SINKS = 0.11;
 type HandleId = keyof typeof NARROW;
 export const handlesAt = (isNarrow: boolean): Record<HandleId, readonly [number, number, number]> => (isNarrow ? NARROW : ANCHORS) as Record<HandleId, readonly [number, number, number]>;
 
@@ -262,6 +264,7 @@ export class Wagon {
   /** What stands at an anchor and goes along with it. */
   private readonly standing: { object: THREE.Object3D; at: HandleId; above: number }[] = [];
   private isNarrow = false;
+  private whistleSunk = 0;
   /** The television and the cushion on it. */
   private readonly set = new THREE.Group();
   private readonly cushion: THREE.Object3D;
@@ -405,9 +408,16 @@ export class Wagon {
     this.isNarrow = isNarrow;
     this.stand();
   }
+  /** 1 while a tray hangs there that the whistle has to stay under, and 0 while it doesn't. */
+  sinkWhistle(share: number): void {
+    const sunk = this.isNarrow ? share * WHISTLE_SINKS : 0;
+    if (sunk === this.whistleSunk) return;
+    this.whistleSunk = sunk;
+    this.stand();
+  }
   private stand(): void {
     const places = handlesAt(this.isNarrow);
-    this.anchors.whistle.position.set(...places.whistle);
+    this.anchors.whistle.position.set(...places.whistle).y -= this.whistleSunk;
     for (const { object, at, above } of this.standing) object.position.copy(this.anchors[at].position).y += above;
     const { at, size } = GM9_AT[this.isNarrow ? "narrow" : "wide"];
     this.gm9.group.position.set(at[0], at[1], at[2]);

@@ -8,7 +8,7 @@ import type { Wagon } from "../world/wagon.ts";
 import { readable } from "../world/toys.ts";
 import { board, PAINT, put, scrap, turned, Workbench } from "../world/workshop.ts";
 
-const SIZE = { width: 0.42, height: 0.3 };
+export const SIZE = { width: 0.42, height: 0.3 };
 const PIXELS = 2000;
 /** What is written on it. */
 export interface SlipWords {
@@ -25,9 +25,9 @@ export interface EvidenceWords {
 /** In the middle, where nobody can miss it, and how much of the picture one more of them takes. The larger, the lower: whoever claps stands above it. Nearer than the duck, or she would stick out of it. */
 const AWARDED = { wide: new THREE.Vector3(-0.02, 1.55, -0.66), narrow: new THREE.Vector3(0, 1.53, -0.66), tilt: -0.1, first: 1.16, grows: 0.052, sinks: 0.014 };
 /** On a stick of its own beside the television, facing the driver, and further in where the picture is narrow. */
-const PEGGED = {
+export const PEGGED = {
   wide: { usual: new THREE.Vector3(-0.45, 1.225, -0.8), clearOfWhistle: new THREE.Vector3(-0.325, 1.235, -0.8) },
-  narrow: { usual: new THREE.Vector3(-0.235, 1.27, -0.8), clearOfWhistle: new THREE.Vector3(-0.165, 1.255, -0.8) },
+  narrow: { usual: new THREE.Vector3(-0.235, 1.245, -0.8), clearOfWhistle: new THREE.Vector3(-0.08, 1.245, -0.8) },
   tilt: -0.24,
   lean: 0.035,
 };
@@ -140,6 +140,10 @@ export class Slip {
   /** Where it is, in line space, while there is something on it to read. */
   get at(): THREE.Vector3 | null {
     return this.isWanted ? this.paper.getWorldPosition(new THREE.Vector3()) : null;
+  }
+  /** Whether what is on it can only be done with the whistle. */
+  get asksForWhistle(): boolean {
+    return this.isWanted && this.words.isClearOfWhistle === true;
   }
   /** Off its peg. `isProud` is with a chord. */
   takeOff(isProud: boolean): void {

@@ -1032,6 +1032,7 @@ export class Ride implements Place {
     this.cart.power = isFlat ? (this.chapterLook === "locks" ? 0.22 : 0.6) : 0.62 + 0.38 * Math.min(1, this.charge * 2.4);
     if (isStanding) this.workedAt = this.z;
     this.atWork = approach(this.atWork, this.workedAt - this.z < AT_WORK.metres ? 1 : 0, 4, dt);
+    this.cart.wagon.sinkWhistle(this.aboard.slip.asksForWhistle ? 0 : this.atWork);
     if (!this.staysDark) this.cart.power *= 1 - this.atWork;
     for (const { torch } of this.temptations) this.cart.power *= torch;
     this.cart.power *= this.ending.torch ?? 1;
