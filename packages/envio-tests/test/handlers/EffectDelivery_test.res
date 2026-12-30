@@ -333,7 +333,7 @@ describe("A delivery", () => {
         ["resolved with undefined"],
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="succeeded",
             ~attemptCount=1,
@@ -382,7 +382,7 @@ describe("A delivery", () => {
         ["notifySwap:p106 amount 106 on chain 1", "notifySwap:p5 amount 5 on chain 1"],
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="succeeded",
             ~attemptCount=3,
@@ -392,7 +392,7 @@ describe("A delivery", () => {
             ~lastError="notifySwap:p5 failed on attempt 2",
           ),
           row(
-            ~checkpointId=3,
+            ~checkpointId=106,
             ~pool="p106",
             ~status="succeeded",
             ~attemptCount=1,
@@ -439,7 +439,7 @@ describe("A delivery", () => {
         ["notifySwap:p5", "notifySwap:p5", "notifySwap:p5"],
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="succeeded",
             ~attemptCount=3,
@@ -484,7 +484,7 @@ describe("A delivery", () => {
         ],
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="succeeded",
             ~attemptCount=1,
@@ -493,7 +493,7 @@ describe("A delivery", () => {
             ~finishedAt=0.,
           ),
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~index=1,
             ~effect="notifyBounded",
             ~pool="p5",
@@ -505,7 +505,7 @@ describe("A delivery", () => {
             ~lastError="notifyBounded:p5 failed on attempt 10",
           ),
           row(
-            ~checkpointId=2,
+            ~checkpointId=6,
             ~pool="p6",
             ~status="succeeded",
             ~attemptCount=1,
@@ -514,7 +514,7 @@ describe("A delivery", () => {
             ~finishedAt=0.,
           ),
           row(
-            ~checkpointId=2,
+            ~checkpointId=6,
             ~index=1,
             ~effect="notifyBounded",
             ~pool="p6",
@@ -560,7 +560,7 @@ describe("A delivery", () => {
         ["notifyBoundedLimited:p5"],
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~index=1,
             ~effect="notifyBoundedLimited",
             ~pool="p5",
@@ -597,7 +597,7 @@ describe("A delivery", () => {
         10,
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~index=1,
             ~effect="notifyBounded",
             ~pool="p5",
@@ -627,7 +627,7 @@ describe("A delivery", () => {
       t.expect((beforeRestart, await resumed.queryDeliveries(), readState().attempts)).toEqual((
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="pending",
             ~attemptCount=1,
@@ -638,7 +638,7 @@ describe("A delivery", () => {
         ],
         [
           row(
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="succeeded",
             ~attemptCount=2,
@@ -1018,7 +1018,7 @@ describe("A delivery", () => {
           row(
             ~effect="notifyLimited",
             ~index=1,
-            ~checkpointId=1,
+            ~checkpointId=5,
             ~pool="p5",
             ~status="succeeded",
             ~attemptCount=2,

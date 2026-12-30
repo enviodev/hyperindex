@@ -31,7 +31,7 @@ use crate::js_number::{count_to_js, field_mask_from_js, u64_to_js};
 use decoded::DecodedEvents;
 use deliver::{BuiltItems, Columns};
 use matching::transactions::{OnTransactionRegistrationInput, TransactionMatcher};
-use merge::HashMismatch;
+use merge::{HashMismatch, LostLog};
 use page::{ObservedBlock, Page, PageData};
 use schedule::{BlockHandlerInput, Schedule};
 use selection::evm as evm_selection;
@@ -97,6 +97,19 @@ impl Ecosystem {
         }
     }
 
+    /// What was read at the row's block number, unless its hash wasn't.
+    pub(crate) fn seen_block<'r>(self, row: &RowRef<'r>) -> Option<SeenBlock<'r>> {
+        match row.bytes_at(self.hash_column()) {
+            Some(hash) => Some(SeenBlock::Hash(hash)),
+            None => self.is_skipped_slot(row).then_some(SeenBlock::Skipped),
+        }
+    }
+
+    /// Whether the row stands for a slot the chain skipped, not for a block.
+    pub(crate) fn is_skipped_slot(self, row: &RowRef) -> bool {
+        self == Ecosystem::Svm && svm::is_skipped_slot(row)
+    }
+
     pub(crate) fn hash_text(self, bytes: &[u8]) -> String {
         match self {
             Ecosystem::Svm => svm::hash_text(bytes),
@@ -106,7 +119,7 @@ impl Ecosystem {
 
     pub(crate) fn parse_hash(self, text: &str) -> Result<Vec<u8>> {
         match self {
-            Ecosystem::Svm => Ok(svm::hash_bytes(text)),
+            Ecosystem::Svm => svm::hash_bytes(text),
             Ecosystem::Fuel => fuel::hash_bytes(text),
             Ecosystem::Evm => evm::hash_bytes(text),
         }
@@ -133,6 +146,14 @@ impl Ecosystem {
             Ecosystem::Evm => evm::block_timestamp(row),
         }
     }
+}
+
+/// What a read found at a block number.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SeenBlock<'r> {
+    Hash(&'r [u8]),
+    /// SVM: the chain skipped the slot.
+    Skipped,
 }
 
 pub(crate) struct EvmRegistrations {
@@ -323,6 +344,8 @@ pub(crate) struct Tables {
     pub(crate) transactions: Table,
     pub(crate) blocks: Table,
     pub(crate) decoded: DecodedEvents,
+    /// Whether a page has reported a lost log, which the chain does once.
+    pub(crate) has_lost_log: bool,
 }
 
 /// A chain's event registrations, tagged by its ecosystem.
@@ -448,6 +471,7 @@ pub(crate) struct MergedPage {
     /// merge only reports, nothing was merged.
     pub mismatch: Option<HashMismatch>,
     pub rows_kept: u32,
+    pub first_lost_log: Option<LostLog>,
     /// Blocks holding an event a `contractRegister` runs on, ascending.
     pub registering_block_numbers: Vec<i64>,
 }
@@ -734,6 +758,7 @@ impl ChainBuffer {
                 transactions: Table::new(transactions),
                 blocks: Table::new(blocks),
                 decoded: DecodedEvents::default(),
+                has_lost_log: false,
             })),
         })
     }
@@ -758,6 +783,7 @@ impl ChainBuffer {
         MergedPage {
             mismatch: merged.mismatch,
             rows_kept: count_to_js(merged.rows_kept),
+            first_lost_log: merged.first_lost_log,
             registering_block_numbers: merged
                 .registering_blocks
                 .into_iter()
@@ -767,12 +793,21 @@ impl ChainBuffer {
     }
 
     /// Holds the block hashes scanned before a restart, so reorg detection
-    /// resumes against them.
-    pub(crate) fn seed_block_hashes(&self, blocks: &[ObservedBlock]) -> napi::Result<()> {
-        if blocks.is_empty() {
+    /// resumes against them. A chain that rolls back on a reorg, as every SVM
+    /// one does, stores the hash of each block it read, so every slot between
+    /// the last of them and `progress_block` was read without a block.
+    pub(crate) fn seed_block_hashes(
+        &self,
+        blocks: &[ObservedBlock],
+        progress_block: i64,
+    ) -> napi::Result<()> {
+        let Some(last_block) = blocks.iter().map(|seen| seen.block_number).max() else {
             return Ok(());
+        };
+        let mut data = PageData::of_observed_blocks(self.shared.ecosystem, blocks)?;
+        if self.shared.ecosystem == Ecosystem::Svm {
+            data.add_skipped_slots(block(last_block) + 1..block(progress_block) + 1);
         }
-        let data = PageData::of_observed_blocks(self.shared.ecosystem, blocks)?;
         merge::merge_page(&self.shared, &mut self.tables(), data, block(0), false);
         Ok(())
     }
@@ -924,7 +959,9 @@ impl ChainBuffer {
         let number = u64::try_from(block_number).ok()?;
         let ecosystem = self.shared.ecosystem;
         let tables = self.tables();
-        if let Some(row) = tables.blocks.find(make_key(number, 0), 0) {
+        if let Some(row) = tables.blocks.find(make_key(number, 0), 0)
+            && !ecosystem.is_skipped_slot(&row)
+        {
             return ecosystem.block_timestamp(&row);
         }
         if ecosystem != Ecosystem::Svm || !allow_skipped_slot {
@@ -964,13 +1001,19 @@ mod tests {
     const SCANNED: [(i64, &str); 4] =
         [(1, "0x123"), (50, "0x456"), (300, "0x789"), (500, "0x5432")];
 
-    // SVM keeps a hash as its text, so a short mock hash reads back as written.
+    /// The base58 hash a short mock one stands for.
+    fn hash(mock: &str) -> String {
+        let mut bytes = [0; 32];
+        bytes[..mock.len()].copy_from_slice(mock.as_bytes());
+        svm::hash_text(&bytes)
+    }
+
     fn page_of(blocks: &[(i64, &str)]) -> Page {
         let blocks: Vec<ObservedBlock> = blocks
             .iter()
-            .map(|(block_number, hash)| ObservedBlock {
+            .map(|(block_number, mock)| ObservedBlock {
                 block_number: *block_number,
-                block_hash: Some(hash.to_string()),
+                block_hash: Some(hash(mock)),
                 block_timestamp: None,
             })
             .collect();
@@ -1028,8 +1071,8 @@ mod tests {
     fn mismatch(block_number: i64, stored_hash: &str, received_hash: &str) -> HashMismatch {
         HashMismatch {
             block_number,
-            stored_hash: stored_hash.to_string(),
-            received_hash: received_hash.to_string(),
+            stored_hash: Some(hash(stored_hash)),
+            received_hash: Some(hash(received_hash)),
         }
     }
 
@@ -1069,11 +1112,7 @@ mod tests {
         .collect();
         assert_eq!(
             (merged, hashed(&buffer, 0, 501), hash_at(&buffer, 300)),
-            (
-                vec![None; 4],
-                vec![1, 50, 300, 500],
-                Some("0x789".to_string())
-            )
+            (vec![None; 4], vec![1, 50, 300, 500], Some(hash("0x789")))
         );
     }
 
@@ -1088,11 +1127,7 @@ mod tests {
         );
         assert_eq!(
             (reported, hash_at(&buffer, 50), hash_at(&buffer, 400)),
-            (
-                None,
-                Some("0x50-different".to_string()),
-                Some("0x400".to_string())
-            )
+            (None, Some(hash("0x50-different")), Some(hash("0x400")))
         );
     }
 
@@ -1110,9 +1145,9 @@ mod tests {
             ),
             (
                 Some(mismatch(10, "0x10-invalid", "0x10")),
-                Some("0x10-invalid".to_string()),
+                Some(hash("0x10-invalid")),
                 Some(mismatch(10, "0x10-invalid", "0x10")),
-                Some("0x10".to_string()),
+                Some(hash("0x10")),
                 None,
             )
         );
@@ -1129,6 +1164,83 @@ mod tests {
                 false
             ),
             Some(mismatch(11, "0x11", "0x11-different"))
+        );
+    }
+
+    /// Slots `[10, 15)` read, holding `blocks`.
+    fn read_page(blocks: &[(i64, &str)]) -> Page {
+        let page = page_of(blocks);
+        page.data.lock().add_skipped_slots(10..15);
+        page
+    }
+
+    #[test]
+    fn a_slot_two_reads_disagree_on_having_a_block_mismatches_from_the_threshold_on() {
+        let first_mismatch = |reorg_threshold| {
+            let buffer = svm_buffer();
+            buffer.merge_page(
+                &read_page(&[(10, "0x10"), (11, "0x11"), (14, "0x14")]),
+                0,
+                false,
+            );
+            buffer
+                .merge_page(
+                    &read_page(&[(10, "0x10"), (13, "0x13"), (14, "0x14-other")]),
+                    reorg_threshold,
+                    false,
+                )
+                .mismatch
+        };
+        assert_eq!(
+            [0, 12, 14, 15].map(first_mismatch),
+            [
+                Some(HashMismatch {
+                    received_hash: None,
+                    ..mismatch(11, "0x11", "")
+                }),
+                Some(HashMismatch {
+                    stored_hash: None,
+                    ..mismatch(13, "", "0x13")
+                }),
+                Some(mismatch(14, "0x14", "0x14-other")),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_skipped_slot_has_the_time_of_the_block_below_it_when_asked() {
+        let buffer = svm_buffer();
+        let page = PageData::of_observed_blocks(
+            Ecosystem::Svm,
+            &[ObservedBlock {
+                block_number: 11,
+                block_hash: Some(hash("0x11")),
+                block_timestamp: Some(1_700_000_011),
+            }],
+        )
+        .unwrap();
+        let page = Page::from_data(page);
+        page.data.lock().add_skipped_slots(10..15);
+        buffer.merge_page(&page, 0, false);
+        assert_eq!(
+            [true, false].map(|allow| buffer.get_block_timestamp(14, allow)),
+            [Some(1_700_000_011), None]
+        );
+    }
+
+    #[test]
+    fn a_slot_nobody_has_read_yet_does_not_mismatch() {
+        let unread = svm_buffer();
+        unread.merge_page(&page_of(&[(10, "0x10")]), 0, false);
+        let forgotten = svm_buffer();
+        forgotten.merge_page(&read_page(&[(10, "0x10")]), 0, false);
+        forgotten.remove_blocks_in_block_range(11, i64::MAX);
+        assert_eq!(
+            [unread, forgotten].map(|buffer| buffer
+                .merge_page(&read_page(&[(10, "0x10"), (13, "0x13")]), 0, false)
+                .mismatch),
+            [None, None]
         );
     }
 
@@ -1165,7 +1277,7 @@ mod tests {
                 hash_at(&buffer, 50),
                 hash_at(&buffer, 300)
             ),
-            (vec![300, 500], None, Some("0x789".to_string()))
+            (vec![300, 500], None, Some(hash("0x789")))
         );
     }
 
@@ -1252,6 +1364,69 @@ mod tests {
         )
     }
 
+    /// A page holding one block, and one log in it.
+    fn page_of_log(block_number: u64, hash: u8, data: u8) -> Page {
+        let block = ObservedBlock {
+            block_number: u64_to_js(block_number),
+            block_hash: Some(format!("0x{}", format!("{hash:02x}").repeat(32))),
+            block_timestamp: None,
+        };
+        let mut page = PageData::of_observed_blocks(Ecosystem::Evm, &[block]).unwrap();
+        let mut rows = page.events.builder();
+        evm::push_log_row(
+            &mut rows,
+            &evm::LogRow {
+                block_number,
+                log_index: 0,
+                transaction_index: 0,
+                address: &[1; 20],
+                topics: [None; 4],
+                data: &[data],
+            },
+        );
+        page.add_events(rows.finish());
+        Page::from_data(page)
+    }
+
+    #[test]
+    fn a_reorg_that_is_only_reported_does_not_hide_a_later_lost_log() {
+        let buffer = ChainBuffer::make(
+            ChainBufferConfig {
+                registrations: RegistrationsInput::Evm {
+                    registrations: vec![],
+                },
+                should_checksum: false,
+                contract_register_indexes: vec![],
+                block_handlers: vec![],
+                chain_start_block: 0,
+                transaction_masks: vec![],
+                event_block_masks: vec![],
+                transaction_registrations: vec![],
+                dispatch: Default::default(),
+            },
+            &evm_store(&[]),
+        )
+        .unwrap();
+        let lost: Vec<Option<u64>> = [
+            (5, 0xaa, 1),
+            // Block 5 on another fork.
+            (5, 0xbb, 2),
+            (6, 0xcc, 1),
+            // The same block with another log at the same place, twice.
+            (6, 0xcc, 2),
+            (6, 0xcc, 3),
+        ]
+        .into_iter()
+        .map(|(block_number, hash, data)| {
+            buffer
+                .merge_page(&page_of_log(block_number, hash, data), 0, true)
+                .first_lost_log
+                .map(|lost| lost.block_number)
+        })
+        .collect();
+        assert_eq!(lost, [None, None, None, Some(6), None]);
+    }
+
     /// Events decoded in JS at `blocks`, none carrying its block, for one
     /// registration selecting `block_mask`: each event's block row and those
     /// rows' fields.
@@ -1303,7 +1478,6 @@ mod tests {
                 block_number: u64::try_from(*block_number).unwrap(),
                 is_block: false,
                 log_index,
-                order_path: Vec::new(),
                 registration: 0,
                 tape,
                 transaction_index: None,

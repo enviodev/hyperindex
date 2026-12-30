@@ -296,6 +296,8 @@ pub enum TransactionField {
 
 /// Returns `Some(camelCaseFieldName)` if the user requested this field but the
 /// server's response omits it AND the field isn't inherently nullable per-row.
+/// A field is nullable exactly when its generated type is optional, which a
+/// test in `config_parsing::indexer_config` checks.
 pub(crate) fn block_field_missing(
     block: &hypersync_client::simple_types::Block,
     field: BlockField,
@@ -345,14 +347,12 @@ pub(crate) fn transaction_field_missing(
 ) -> Option<&'static str> {
     use TransactionField::*;
     match field {
+        // A list is null on a transaction whose type has none: `accessList` on a
+        // legacy one, `authorizationList` on any but EIP-7702.
         GasPrice | V | R | S | YParity | MaxPriorityFeePerGas | MaxFeePerGas | MaxFeePerBlobGas
         | BlobVersionedHashes | ContractAddress | Root | Status | L1Fee | L1GasPrice
-        | L1GasUsed | L1FeeScalar | GasUsedForL1 | From | To | Type => None,
-        AccessList => tx.access_list.is_none().then_some("accessList"),
-        AuthorizationList => tx
-            .authorization_list
-            .is_none()
-            .then_some("authorizationList"),
+        | L1GasUsed | L1FeeScalar | GasUsedForL1 | From | To | Type | AccessList
+        | AuthorizationList => None,
         BlockHash => tx.block_hash.is_none().then_some("blockHash"),
         BlockNumber => tx.block_number.is_none().then_some("blockNumber"),
         Gas => tx.gas.is_none().then_some("gas"),

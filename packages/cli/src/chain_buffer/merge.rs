@@ -3,37 +3,42 @@
 
 use super::matching::transactions::TransactionView;
 use super::page::PageData;
-use super::tables::table::{LAST_BLOCK, Table, make_key};
-use super::{Ecosystem, Shared, Tables};
+use super::tables::table::{LAST_BLOCK, SortKey, Table, block_of_key, make_key, position_of_key};
+use super::{Ecosystem, SeenBlock, Shared, Tables};
 use crate::js_number::u64_to_js;
 
-/// The lowest block whose received hash differs from the stored one.
+/// The lowest block two reads of the chain disagree on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct HashMismatch {
     pub block_number: i64,
-    pub stored_hash: String,
-    pub received_hash: String,
+    /// Absent for a slot that was read as skipped.
+    pub stored_hash: Option<String>,
+    /// Absent for a slot the chain now skips.
+    pub received_hash: Option<String>,
 }
 
-/// The lowest block at or above `from_block` both tables hold a hash for,
-/// where they differ.
+/// The lowest block at or above `from_block` that both tables have read and
+/// disagree on: its hash, or whether the chain skipped it.
 pub(crate) fn first_hash_mismatch(
     stored: &Table,
     incoming: &Table,
     from_block: u64,
     ecosystem: Ecosystem,
 ) -> Option<HashMismatch> {
-    let column = ecosystem.hash_column();
+    let hash_text = |seen| match seen {
+        SeenBlock::Hash(hash) => Some(ecosystem.hash_text(hash)),
+        SeenBlock::Skipped => None,
+    };
     incoming
         .rows_in_block_range(from_block, LAST_BLOCK)
         .find_map(|row| {
-            let received = row.bytes_at(column)?;
+            let received = ecosystem.seen_block(&row)?;
             let stored = stored.find(make_key(row.block_number(), 0), 0)?;
-            let stored = stored.bytes_at(column)?;
+            let stored = ecosystem.seen_block(&stored)?;
             (stored != received).then(|| HashMismatch {
                 block_number: u64_to_js(row.block_number()),
-                stored_hash: ecosystem.hash_text(stored),
-                received_hash: ecosystem.hash_text(received),
+                stored_hash: hash_text(stored),
+                received_hash: hash_text(received),
             })
         })
 }
@@ -76,13 +81,34 @@ fn blocks_with_other_hash(stored: &Table, incoming: &Table, ecosystem: Ecosystem
         .collect()
 }
 
+/// A log dropped because the source gave a different one the same block,
+/// transactionIndex and logIndex.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LostLog {
+    pub(crate) block_number: u64,
+    pub(crate) transaction_index: u32,
+    pub(crate) log_index: u64,
+}
+
+impl LostLog {
+    fn of_sort_key((key, log_index): SortKey) -> LostLog {
+        LostLog {
+            block_number: block_of_key(key),
+            transaction_index: position_of_key(key),
+            log_index,
+        }
+    }
+}
+
 pub(crate) struct Merged {
     pub(crate) mismatch: Option<HashMismatch>,
     pub(crate) rows_kept: usize,
+    /// Set by the one page that brought the chain's first such log.
+    pub(crate) first_lost_log: Option<LostLog>,
     pub(crate) registering_blocks: Vec<u64>,
 }
 
-/// Merges `page` into `tables` unless its hashes at or above
+/// Merges `page` into `tables` unless its blocks at or above
 /// `reorg_threshold` disagree with the stored ones; `report_only` merges it
 /// even then.
 pub(crate) fn merge_page(
@@ -102,6 +128,7 @@ pub(crate) fn merge_page(
         return Merged {
             mismatch,
             rows_kept: 0,
+            first_lost_log: None,
             registering_blocks: Vec::new(),
         };
     }
@@ -120,9 +147,17 @@ pub(crate) fn merge_page(
     );
     registering_blocks.sort_unstable();
     registering_blocks.dedup();
+    // After a reorg the same key holds another log, and nothing is lost.
+    let first_lost_log = tables
+        .events
+        .take_first_dropped()
+        .filter(|_| mismatch.is_none() && !tables.has_lost_log)
+        .map(LostLog::of_sort_key);
+    tables.has_lost_log |= first_lost_log.is_some();
     Merged {
-        mismatch,
         rows_kept,
+        first_lost_log,
+        mismatch,
         registering_blocks,
     }
 }

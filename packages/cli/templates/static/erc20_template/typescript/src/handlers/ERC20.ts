@@ -1,77 +1,42 @@
-import { indexer, type Account, type Approval } from "envio";
+import { indexer } from "envio";
 
 indexer.onEvent(
   { contract: "ERC20", event: "Approval" },
   async ({ event, context }) => {
-    //  getting the owner Account entity
-    let ownerAccount = await context.Account.get(event.params.owner);
+    const { owner, spender, value } = event.params;
 
-    if (ownerAccount === undefined) {
-      // Usually an account that is being approved already has/has had a balance, but it is possible they haven't.
+    // Either account can be in an approval before it ever holds the token.
+    await Promise.all([
+      context.Account.getOrCreate({ id: owner, balance: 0n }),
+      context.Account.getOrCreate({ id: spender, balance: 0n }),
+    ]);
 
-      // create the account
-      let accountObject: Account = {
-        id: event.params.owner,
-        balance: 0n,
-      };
-      context.Account.set(accountObject);
-    }
-
-    let approvalId = event.params.owner + "-" + event.params.spender;
-
-    let approvalObject: Approval = {
-      id: approvalId,
-      amount: event.params.value,
-      owner_id: event.params.owner,
-      spender_id: event.params.spender,
-    };
-
-    // this is the same for create or update as the amount is overwritten
-    context.Approval.set(approvalObject);
+    // A new approval replaces the amount of the previous one.
+    context.Approval.set({
+      id: `${owner}-${spender}`,
+      amount: value,
+      owner_id: owner,
+      spender_id: spender,
+    });
   },
 );
 
 indexer.onEvent(
   { contract: "ERC20", event: "Transfer" },
   async ({ event, context }) => {
-    let [senderAccount, receiverAccount] = await Promise.all([
-      context.Account.get(event.params.from),
-      context.Account.get(event.params.to),
+    const { from, to, value } = event.params;
+
+    // A transfer to oneself moves nothing. Below, the two writes would be to
+    // one account, and the second would undo the first.
+    if (from === to) return;
+
+    const [sender, receiver] = await Promise.all([
+      context.Account.getOrCreate({ id: from, balance: 0n }),
+      context.Account.getOrCreate({ id: to, balance: 0n }),
     ]);
 
-    if (senderAccount === undefined) {
-      // create the account
-      // This is likely only ever going to be the zero address in the case of the first mint
-      let accountObject: Account = {
-        id: event.params.from,
-        balance: 0n - event.params.value,
-      };
-
-      context.Account.set(accountObject);
-    } else {
-      // subtract the balance from the existing users balance
-      let accountObject: Account = {
-        id: senderAccount.id,
-        balance: senderAccount.balance - event.params.value,
-      };
-      context.Account.set(accountObject);
-    }
-
-    if (receiverAccount === undefined) {
-      // create new account
-      let accountObject: Account = {
-        id: event.params.to,
-        balance: event.params.value,
-      };
-      context.Account.set(accountObject);
-    } else {
-      // update existing account
-      let accountObject: Account = {
-        id: receiverAccount.id,
-        balance: receiverAccount.balance + event.params.value,
-      };
-
-      context.Account.set(accountObject);
-    }
+    // Mints come from the zero address, so its balance goes below zero.
+    context.Account.set({ ...sender, balance: sender.balance - value });
+    context.Account.set({ ...receiver, balance: receiver.balance + value });
   },
 );

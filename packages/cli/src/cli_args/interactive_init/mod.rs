@@ -249,7 +249,7 @@ pub(crate) async fn prompt_missing_init_args(
             if is_non_interactive {
                 anyhow::bail!(
                     "Running non-interactively but no project directory was provided. Pass \
-                     `--directory <name>` (or `-d <name>`) to set where the indexer is created."
+                     `--directory <name>` to set where the indexer is created."
                 );
             }
             Text::new("Specify a folder name (ENTER to skip): ")

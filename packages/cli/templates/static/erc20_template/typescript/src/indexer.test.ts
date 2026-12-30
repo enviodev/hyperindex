@@ -1,6 +1,5 @@
 import { describe, it } from "vitest";
-import { createTestIndexer } from "envio";
-import { TestHelpers } from "envio";
+import { createTestIndexer, TestHelpers } from "envio";
 const { Addresses } = TestHelpers;
 
 describe("Indexer Testing", () => {
@@ -58,12 +57,12 @@ describe("Indexer Testing", () => {
             "Account": {
               "sets": [
                 {
-                  "balance": 999999998000000000000000000n,
-                  "id": "0x41653c7d61609D856f29355E404F310Ec4142Cfb",
-                },
-                {
                   "balance": 2000000000000000000n,
                   "id": "0xe5737257D9406019768167C26f5C6123864ceC1e",
+                },
+                {
+                  "balance": 999999998000000000000000000n,
+                  "id": "0x41653c7d61609D856f29355E404F310Ec4142Cfb",
                 },
               ],
             },
@@ -121,5 +120,53 @@ describe("Transfers", () => {
       { from: account1.balance, to: account2.balance },
       "Transfer of 3 should move balance from userAddress1 (5 → 2) to userAddress2 (0 → 3)"
     ).toEqual({ from: 2n, to: 3n });
+  });
+
+  it("A transfer from an account to itself leaves its balance", async (t) => {
+    const indexer = createTestIndexer();
+    const userAddress = Addresses.mockAddresses[0]!;
+    indexer.Account.set({ id: userAddress, balance: 5n, chainId: 1 });
+
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [
+            {
+              contract: "ERC20",
+              event: "Transfer",
+              params: { from: userAddress, to: userAddress, value: 3n },
+            },
+          ],
+        },
+      },
+    });
+
+    const account = await indexer.Account.getOrThrow(userAddress);
+    t.expect(account.balance).toBe(5n);
+  });
+});
+
+describe("Approvals", () => {
+  it("An approval creates both accounts, and a later one replaces the amount", async (t) => {
+    const indexer = createTestIndexer();
+    const owner = Addresses.mockAddresses[0]!;
+    const spender = Addresses.mockAddresses[1]!;
+    const approve = (value: bigint) =>
+      ({ contract: "ERC20", event: "Approval", params: { owner, spender, value } }) as const;
+
+    await indexer.process({ chains: { 1: { simulate: [approve(5n), approve(2n)] } } });
+
+    t.expect({
+      accounts: await indexer.Account.getAll(),
+      approvals: await indexer.Approval.getAll(),
+    }).toEqual({
+      accounts: [
+        { id: owner, balance: 0n, chainId: 1 },
+        { id: spender, balance: 0n, chainId: 1 },
+      ],
+      approvals: [
+        { id: `${owner}-${spender}`, amount: 2n, owner_id: owner, spender_id: spender, chainId: 1 },
+      ],
+    });
   });
 });
