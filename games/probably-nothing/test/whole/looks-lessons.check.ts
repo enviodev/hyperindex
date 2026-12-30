@@ -16,9 +16,11 @@ for (const ride of LOOKED_AT) {
     const readable = LOOK_LIMITS.words.sign[game.hand];
     await boardRide(game);
     await game.step(1);
+    const last = await game.page.evaluate(() => window.wholeLooks!.halls()) - 1;
     for (const { hall, note } of notes) {
       let looks = 0;
-      for (let at = Math.max(0, hall - 0.8); at < hall + 0.9; at += STEP) {
+      // A jump goes no further than the start of the last hall. Beyond it every look would be from the same place.
+      for (let at = Math.max(0, hall - 0.8); at < hall + 0.9 && at <= last; at += STEP) {
         await goToHall(game, at);
         await game.step(1 / 30);
         const signs = await game.page.evaluate(() => window.wholeLooks!.signs(1));
