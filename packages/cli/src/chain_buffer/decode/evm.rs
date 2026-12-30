@@ -7,6 +7,7 @@ use alloy_primitives::B256;
 use anyhow::{Context, Result};
 use hypersync_client::format::{Hex, LogArgument};
 
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::evm::registration::{
     EvmParams, OnEventRegistrationInput, ParamMeta, ParamSchema,
 };
@@ -49,19 +50,18 @@ impl EvmDecoder {
 
     /// The log's params under the registration's own declaration, `None`
     /// when the log doesn't decode under it.
-    pub(crate) fn decode(
-        &self,
-        registration: u32,
-        topics: &[Option<&[u8]>; 4],
-        data: &[u8],
-    ) -> Option<EvmParams> {
+    pub(crate) fn decode(&self, registration: u32, log: &LogContent) -> Option<EvmParams> {
         let registration = self.by_index.get(registration as usize)?.as_ref()?;
-        let topics = topics
+        let topics = log
+            .topics
             .iter()
             .map_while(|topic| *topic)
             .map(|topic| B256::try_from(topic).ok())
             .collect::<Option<Vec<_>>>()?;
-        let decoded = registration.decoder.decode_log_parts(topics, data).ok()?;
+        let decoded = registration
+            .decoder
+            .decode_log_parts(topics, log.data)
+            .ok()?;
         EvmParams::from_decoded(decoded, &registration.schema)
     }
 }

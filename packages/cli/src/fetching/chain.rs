@@ -121,18 +121,6 @@ pub(crate) struct Chain {
     pub(crate) simulate_delivery: Option<Arc<SimulateDelivery>>,
 }
 
-/// The last block this chain can fetch right now: the lagged head, or the end
-/// block when it's below that head. Matching `is_fetching_at_head`'s
-/// definition of the head is what lets a chain parked at its lagged head read
-/// 100% progress instead of looking behind against blocks it can't fetch.
-fn fetch_ceiling(fetch_state: &FetchState) -> i64 {
-    let head = 0.max(fetch_state.known_height - fetch_state.block_lag);
-    match fetch_state.end_block {
-        Some(end_block) => end_block.min(head),
-        None => head,
-    }
-}
-
 /// Events/block over the ready part of the buffer: a live signal that reacts
 /// to what fetching just found, unlike the processing EMA which only moves as
 /// batches commit.
@@ -172,7 +160,7 @@ fn target_block(
     effective_density: Option<f64>,
     chain_target_items: f64,
 ) -> i64 {
-    let fetch_ceiling = fetch_ceiling(fetch_state);
+    let fetch_ceiling = fetch_state.fetch_ceiling();
     let buffer_block_number = fetch_state.buffer_block_number();
     match effective_density {
         // Decided by comparison so no unbounded value is ever converted to
@@ -196,7 +184,7 @@ fn target_block(
 /// would make two chains sitting at the same block read different progress
 /// fractions depending on whether each has discovered its first event yet.
 fn progress_range(fetch_state: &FetchState) -> (i64, i64) {
-    (fetch_state.start_block, fetch_ceiling(fetch_state))
+    (fetch_state.start_block, fetch_state.fetch_ceiling())
 }
 
 /// A degenerate range (chain already at or past its last block) maps to 1 so

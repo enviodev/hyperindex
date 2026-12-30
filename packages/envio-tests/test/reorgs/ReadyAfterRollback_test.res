@@ -59,39 +59,21 @@ describe("A batch finished while a reorg resolves", () => {
       // The next head's range reports a different hash for block 300: a reorg
       // under the batch still running.
       mock.resolveGetHeightOrThrow(301)
+      mock.reorg(~fromBlock=251)
       await mock.expectItemsQueries([
         {
           fromBlock: 301,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
-      await Scenario.waitUntil(
-        () => mock.getBlockHashesCalls->Utils.Array.notEmpty,
-        ~message="the reorg depth lookup",
-      )
-      // Blocks above 250 are orphaned, so the rollback goes back to block 200,
-      // the last one the chain scanned below them.
-      mock.resolveGetBlockHashes(
-        mock.getBlockHashesCalls
-        ->Array.flat
-        ->Array.map(
-          (blockNumber): ScriptedSource.blockData => {
-            blockNumber,
-            blockHash: blockNumber <= 250
-              ? `0x${blockNumber->Int.toString}`
-              : `0x${blockNumber->Int.toString}a`,
-            blockTimestamp: blockNumber,
-          },
-        ),
-      )
+      await mock.expectBlockHashLookup({fromBlock: 102, toBlock: 299})
       release.contents()
       await indexer.getRollbackReadyPromise()
       // The rolled back blocks are fetched again, and not answered yet.
-      await mock.expectItemsQueries([{fromBlock: 201, reply: LeavePending}])
+      await mock.expectItemsQueries([{fromBlock: 251, reply: LeavePending}])
       await indexer.waitUntilIdle()
 
       t.expect(

@@ -126,6 +126,30 @@ let querySimpleEntities = (indexer: IndexerRunner.t) =>
 let simpleEntityHistory = (indexer: IndexerRunner.t): promise<array<HistoryRow.t<simpleEntity>>> =>
   indexer.queryHistory("SimpleEntity")
 
+let checkpoint = (id, ~chain, ~block, ~events=0, ~isReorged=false): InternalTable.Checkpoints.t => {
+  id,
+  eventsProcessed: events,
+  chainId: chain->ChainId.fromInt,
+  blockNumber: block,
+  blockHash: Js.Null.Value(
+    ScriptedSource.evmBlockHash(`0x${block->Int.toString}${isReorged ? "a" : ""}`),
+  ),
+}
+
+// The six-block chunks chain 100 refetches in after a rollback, above the first,
+// up to the alignment cap: chain 1337's fork block plus `ALIGNMENT_MARGIN` of
+// chain 100's range.
+let chunksAbove109: array<ScriptedSource.expectedItemsQuery> = Array.fromInitializer(
+  ~length=11,
+  index => {
+    ScriptedSource.partitionId: "0",
+    fromBlock: 110 + index * 6,
+    toBlock: Bounded(115 + index * 6),
+    retryCount: 0,
+    reply: LeavePending,
+  },
+)
+
 describe("E2E rollback tests", () => {
   let testSingleChainRollback = async (
     ~t,
@@ -305,6 +329,7 @@ describe("E2E rollback tests", () => {
     ))
 
     // Should trigger rollback
+    sourceMock.reorg(~fromBlock=101)
     await sourceMock.expectItemsQueries([
       {
         partitionId: "0",
@@ -327,22 +352,11 @@ describe("E2E rollback tests", () => {
               },
             },
           ],
-          prevRangeLastBlock: {
-            blockNumber: 102,
-            blockHash: "0x102a",
-          },
         }),
       },
     ])
 
-    await sourceMock.expectBlockHashLookup({
-      blockNumbers: [101],
-      reply: [
-        // 101 came back on a different hash, so it belongs to the reorg, and the
-        // rollback lands on the last block below the reorg window.
-        {blockNumber: 101, blockHash: "0x101a", blockTimestamp: 101},
-      ],
-    })
+    await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
 
     await indexer.getRollbackReadyPromise()
 
@@ -387,7 +401,7 @@ describe("E2E rollback tests", () => {
       [
         {
           id: firstHistoryCheckpointId->BigInt.add(afterRollback),
-          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0101")),
+          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x101a")),
           blockNumber: 101,
           chainId,
           eventsProcessed: 1,
@@ -636,13 +650,13 @@ describe("E2E rollback tests", () => {
 
       // Detect a reorg at block 103, then establish block 102 (the DELETE
       // checkpoint) as the latest valid block.
+      sourceMock.reorg(~fromBlock=103)
       await sourceMock.expectItemsQueries([
         {
           coversBlock: 104,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 104,
-            prevRangeLastBlock: {blockNumber: 103, blockHash: "0x0103ee"},
           }),
         },
         // The chunks above, voided by the rollback.
@@ -650,13 +664,7 @@ describe("E2E rollback tests", () => {
       ])
 
       // The rollback queries the scanned blocks below the reorg.
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101, 102],
-        reply: [
-          {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101},
-          {blockNumber: 102, blockHash: "0x0102", blockTimestamp: 102},
-        ],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 102})
 
       switch await Promise.race([
         indexer.getRollbackReadyPromise()->Promise.thenResolve(_ => Ok()),
@@ -673,7 +681,6 @@ describe("E2E rollback tests", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 103,
-            latestFetchedBlockHash: "0x0103ee",
           }),
         },
       ])
@@ -717,7 +724,6 @@ describe("E2E rollback tests", () => {
               },
             ],
             latestFetchedBlockNumber: 101,
-            latestFetchedBlockHash: "0x0101",
           }),
         },
       ])
@@ -731,13 +737,13 @@ describe("E2E rollback tests", () => {
       // flight, blocked in the handler above. A reorg lands mid-batch: block 101
       // came back with a different hash.
       let reorgsBefore = sourceMock.reorgCallCount()
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           fromBlock: 102,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            prevRangeLastBlock: {blockNumber: 101, blockHash: "0x101a"},
           }),
         },
       ])
@@ -828,20 +834,17 @@ describe("E2E rollback tests", () => {
       ])
       await indexer.getBatchWritePromise()
 
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           fromBlock: 103,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 103,
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x101a", blockTimestamp: 101}],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
 
       await sourceMock.expectItemsQueries([
@@ -850,7 +853,6 @@ describe("E2E rollback tests", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x102a",
           }),
         },
       ])
@@ -877,28 +879,23 @@ describe("E2E rollback tests", () => {
               },
             ],
             latestFetchedBlockNumber: 103,
-            latestFetchedBlockHash: "0x103a",
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
       await indexer.getBatchWritePromise()
 
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           fromBlock: 104,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 104,
-            prevRangeLastBlock: {blockNumber: 103, blockHash: "0x103b"},
           }),
         },
         {reply: LeavePending},
       ])
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [102],
-        reply: [{blockNumber: 102, blockHash: "0x102b", blockTimestamp: 102}],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 102})
       await indexer.getRollbackReadyPromise()
 
       await sourceMock.expectItemsQueries([
@@ -907,7 +904,6 @@ describe("E2E rollback tests", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 104,
-            latestFetchedBlockHash: "0x104b",
           }),
         },
         {reply: LeavePending},
@@ -987,20 +983,17 @@ describe("E2E rollback tests", () => {
       ])
       await indexer.getBatchWritePromise()
 
+      sourceMock100.reorg(~fromBlock=101)
       await sourceMock100.expectItemsQueries([
         {
           fromBlock: 103,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 103,
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
-      await sourceMock100.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x101a", blockTimestamp: 101}],
-      })
+      await sourceMock100.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
 
       await sourceMock100.expectItemsQueries([
@@ -1009,7 +1002,6 @@ describe("E2E rollback tests", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x102a",
           }),
         },
       ])
@@ -1038,16 +1030,8 @@ describe("E2E rollback tests", () => {
 
       t.expect(
         await indexer.queryCheckpoints(),
-        ~message="Should have added a checkpoint even though there are no items in the batch",
-      ).toEqual([
-        {
-          id: 1n,
-          eventsProcessed: 0,
-          chainId: 1337->ChainId.fromInt,
-          blockNumber: 102,
-          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0102")),
-        },
-      ])
+        ~message="Should have added a checkpoint per block even though there are no items in the batch",
+      ).toEqual([checkpoint(1n, ~chain=1337, ~block=101), checkpoint(2n, ~chain=1337, ~block=102)])
     },
   )
 
@@ -1064,27 +1048,18 @@ describe("E2E rollback tests", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      let reorgsBefore = sourceMock.reorgCallCount()
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           fromBlock: 103,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 103,
-            prevRangeLastBlock: {
-              blockNumber: 102,
-              blockHash: "0x102a",
-            },
           }),
         },
       ])
 
-      // Nothing scanned is left below block 102, so the depth search asks for
-      // no hash and rolls back to the threshold's lower edge, block 100.
-      await Scenario.waitUntil(
-        () => sourceMock.reorgCallCount() > reorgsBefore,
-        ~message="the rollback's depth search to start",
-      )
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
       // The fetch state is rolled back and items re-requested.
       await sourceMock.expectItemsQueries([
@@ -1097,7 +1072,6 @@ describe("E2E rollback tests", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            latestFetchedBlockHash: "0x102a",
           }),
         },
       ])
@@ -1107,13 +1081,8 @@ describe("E2E rollback tests", () => {
         await indexer.queryCheckpoints(),
         ~message="Should update the checkpoint without retriggering a reorg",
       ).toEqual([
-        {
-          id: 3n,
-          eventsProcessed: 0,
-          chainId: 1337->ChainId.fromInt,
-          blockNumber: 102,
-          blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x102a")),
-        },
+        checkpoint(4n, ~chain=1337, ~block=101, ~isReorged=true),
+        checkpoint(5n, ~chain=1337, ~block=102, ~isReorged=true),
       ])
     },
   )
@@ -1293,30 +1262,20 @@ describe("E2E rollback tests", () => {
       ).toEqual(2)
 
       // Should trigger rollback
+      sourceMock.reorg(~fromBlock=103)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "1",
           coversBlock: 104,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 103,
-              blockHash: "0x103a",
-            },
           }),
         },
         // The DC partition's chunks above, voided by the rollback.
         {partitionId: "1", reply: LeavePending},
       ])
 
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101, 102],
-        reply: [
-          // The block 102 is untouched so we can rollback to it
-          {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101},
-          {blockNumber: 102, blockHash: "0x0102", blockTimestamp: 102},
-        ],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 102})
 
       await sourceMock.expectItemsQueries([
         {
@@ -1515,50 +1474,21 @@ describe("E2E rollback tests", () => {
         ~message=`Should create history rows and checkpoints`,
       ).toEqual((
         [
-          {
-            id: 1n,
-            eventsProcessed: 1,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          {
-            id: 2n,
-            eventsProcessed: 2,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          {
-            id: 3n,
-            eventsProcessed: 1,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 106,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
-          },
-          {
-            id: 4n,
-            eventsProcessed: 1,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 106,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
-          },
-          {
-            id: 5n,
-            eventsProcessed: 1,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 107,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0107")),
-          },
-          // Block 108 is skipped, since we don't have
-          // ether events processed or block hash for it
-          {
-            id: 6n,
-            eventsProcessed: 0,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 109,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0109")),
-          },
+          checkpoint(1n, ~chain=100, ~block=101),
+          checkpoint(2n, ~chain=100, ~block=102),
+          checkpoint(3n, ~chain=100, ~block=103, ~events=1),
+          checkpoint(4n, ~chain=1337, ~block=101),
+          checkpoint(5n, ~chain=1337, ~block=102),
+          checkpoint(6n, ~chain=1337, ~block=103, ~events=2),
+          checkpoint(7n, ~chain=1337, ~block=104),
+          checkpoint(8n, ~chain=1337, ~block=105),
+          checkpoint(9n, ~chain=1337, ~block=106, ~events=1),
+          checkpoint(10n, ~chain=100, ~block=104),
+          checkpoint(11n, ~chain=100, ~block=105),
+          checkpoint(12n, ~chain=100, ~block=106, ~events=1),
+          checkpoint(13n, ~chain=1337, ~block=107, ~events=1),
+          checkpoint(14n, ~chain=1337, ~block=108),
+          checkpoint(15n, ~chain=1337, ~block=109),
         ],
         [
           {
@@ -1568,7 +1498,7 @@ describe("E2E rollback tests", () => {
         ],
         [
           Set({
-            checkpointId: 1n,
+            checkpointId: 3n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -1576,7 +1506,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 2n,
+            checkpointId: 6n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -1584,7 +1514,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 3n,
+            checkpointId: 9n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -1592,7 +1522,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 4n,
+            checkpointId: 12n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -1600,7 +1530,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 5n,
+            checkpointId: 13n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -1654,26 +1584,17 @@ describe("E2E rollback tests", () => {
       ).toEqual([{value: "0", labels: Dict.make()}])
 
       // Should trigger rollback
+      sourceMock1337.reorg(~fromBlock=104)
       await sourceMock1337.expectItemsQueries([
         {
           coversBlock: 110,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 106,
-              blockHash: "0x106a",
-            },
           }),
         },
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [103],
-        reply: [
-          // The block 103 is untouched so we can rollback to it
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103},
-        ],
-      })
+      await sourceMock1337.expectBlockHashLookup({fromBlock: 101, toBlock: 108})
 
       // Clean up pending calls from before rollback
       await sourceMock100.drainPendingItemsQueries()
@@ -1692,12 +1613,8 @@ describe("E2E rollback tests", () => {
         await indexer.metric("envio_progress_block"),
         ~message="Progress block number after rollback",
       ).toEqual([
-        {value: "105", labels: dict{"chainId": "100"}},
-        // Chain 1337 forked at 103. Blocks 104-105 held no events on the
-        // orphaned chain, so no checkpoint of its own survives between the two,
-        // but the chain replacing them can have events there, so the rollback
-        // leaves it at the fork rather than at the block below its next
-        // checkpoint.
+        {value: "103", labels: dict{"chainId": "100"}},
+        // Chain 1337 forked above 103.
         {value: "103", labels: dict{"chainId": "1337"}},
       ])
       t.expect(
@@ -1717,107 +1634,47 @@ describe("E2E rollback tests", () => {
         {partitionId: "0", fromBlock: 104, toBlock: Unbounded, retryCount: 0, reply: LeavePending},
       ])
       // Chain 100: partition KEPT (lfb <= target), chunk history preserved.
-      // chunkRange=3 -> chunkSize=ceil(3*1.8)=6, tiled uniformly from 106 and
+      // chunkRange=3 -> chunkSize=ceil(3*1.8)=6, tiled uniformly from 104 and
       // stopping at the alignment cap (chain 1337's fork block plus
       // `ALIGNMENT_MARGIN` of chain 100's range).
-      await sourceMock100.expectItemsQueries([
-        {
-          partitionId: "0",
-          fromBlock: 106,
-          toBlock: Bounded(111),
-          retryCount: 0,
-          reply: Respond({
-            items: [
-              {
-                blockNumber: 106,
-                logIndex: 0,
-                handler: async args => {
-                  let context = args.context->asContext
-                  context.simpleEntity.set({
-                    id: "1",
-                    value: `should-be-ignored-by-filter`,
-                  })
+      await sourceMock100.expectItemsQueries(
+        [
+          {
+            ScriptedSource.partitionId: "0",
+            fromBlock: 104,
+            toBlock: Bounded(109),
+            retryCount: 0,
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 106,
+                  logIndex: 0,
+                  handler: async args => {
+                    let context = args.context->asContext
+                    context.simpleEntity.set({
+                      id: "1",
+                      value: `should-be-ignored-by-filter`,
+                    })
+                  },
                 },
-              },
-              {
-                blockNumber: 106,
-                logIndex: 2,
-                handler: async args => {
-                  let context = args.context->asContext
-                  // Set the same value as before rollback
-                  context.simpleEntity.set({
-                    id: "1",
-                    value: `call-4`,
-                  })
+                {
+                  blockNumber: 106,
+                  logIndex: 2,
+                  handler: async args => {
+                    let context = args.context->asContext
+                    // Set the same value as before rollback
+                    context.simpleEntity.set({
+                      id: "1",
+                      value: `call-4`,
+                    })
+                  },
                 },
-              },
-            ],
-          }),
-        },
-        {
-          partitionId: "0",
-          fromBlock: 112,
-          toBlock: Bounded(117),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 118,
-          toBlock: Bounded(123),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 124,
-          toBlock: Bounded(129),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 130,
-          toBlock: Bounded(135),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 136,
-          toBlock: Bounded(141),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 142,
-          toBlock: Bounded(147),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 148,
-          toBlock: Bounded(153),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 154,
-          toBlock: Bounded(159),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 160,
-          toBlock: Bounded(163),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-      ])
+              ],
+            }),
+          },
+          ...chunksAbove109,
+        ],
+      )
 
       await indexer.getBatchWritePromise()
 
@@ -1828,37 +1685,20 @@ describe("E2E rollback tests", () => {
         )),
       ).toEqual((
         [
-          {
-            id: 1n,
-            eventsProcessed: 1,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          {
-            id: 2n,
-            eventsProcessed: 2,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          // Reorg checkpoint id was checkpoint id 3
-          // for chain 1337. After rollback it was removed
-          // and replaced with chain id 100.
-          {
-            id: 9n,
-            eventsProcessed: 2,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 106,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
-          },
-          {
-            id: 10n,
-            eventsProcessed: 0,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 111,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0111")),
-          },
+          checkpoint(1n, ~chain=100, ~block=101),
+          checkpoint(2n, ~chain=100, ~block=102),
+          checkpoint(3n, ~chain=100, ~block=103, ~events=1),
+          checkpoint(4n, ~chain=1337, ~block=101),
+          checkpoint(5n, ~chain=1337, ~block=102),
+          checkpoint(6n, ~chain=1337, ~block=103, ~events=2),
+          // Every checkpoint after 6 was removed, and chain 100 indexed its
+          // blocks again.
+          checkpoint(18n, ~chain=100, ~block=104),
+          checkpoint(19n, ~chain=100, ~block=105),
+          checkpoint(20n, ~chain=100, ~block=106, ~events=2),
+          checkpoint(21n, ~chain=100, ~block=107),
+          checkpoint(22n, ~chain=100, ~block=108),
+          checkpoint(23n, ~chain=100, ~block=109),
         ],
         [
           {
@@ -1871,7 +1711,7 @@ describe("E2E rollback tests", () => {
         async _ =>
           t.expect(await simpleEntityHistory(indexer)).toEqual([
             Set({
-              checkpointId: 1n,
+              checkpointId: 3n,
               entityId: "1"->EntityId.unsafeOfString,
               entity: {
                 id: "1",
@@ -1879,7 +1719,7 @@ describe("E2E rollback tests", () => {
               },
             }),
             Set({
-              checkpointId: 2n,
+              checkpointId: 6n,
               entityId: "1"->EntityId.unsafeOfString,
               entity: {
                 id: "1",
@@ -1887,7 +1727,7 @@ describe("E2E rollback tests", () => {
               },
             }),
             Set({
-              checkpointId: 9n,
+              checkpointId: 20n,
               entityId: "1"->EntityId.unsafeOfString,
               entity: {
                 id: "1",
@@ -2039,50 +1879,21 @@ describe("E2E rollback tests", () => {
         ~message=`Should create history rows and checkpoints`,
       ).toEqual((
         [
-          {
-            id: 1n,
-            eventsProcessed: 1,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          {
-            id: 2n,
-            eventsProcessed: 2,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          {
-            id: 3n,
-            eventsProcessed: 1,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 106,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
-          },
-          {
-            id: 4n,
-            eventsProcessed: 2,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 106,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
-          },
-          {
-            id: 5n,
-            eventsProcessed: 1,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 107,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0107")),
-          },
-          // Block 108 is skipped, since we don't have
-          // ether events processed or block hash for it
-          {
-            id: 6n,
-            eventsProcessed: 0,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 109,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0109")),
-          },
+          checkpoint(1n, ~chain=100, ~block=101),
+          checkpoint(2n, ~chain=100, ~block=102),
+          checkpoint(3n, ~chain=100, ~block=103, ~events=1),
+          checkpoint(4n, ~chain=1337, ~block=101),
+          checkpoint(5n, ~chain=1337, ~block=102),
+          checkpoint(6n, ~chain=1337, ~block=103, ~events=2),
+          checkpoint(7n, ~chain=1337, ~block=104),
+          checkpoint(8n, ~chain=1337, ~block=105),
+          checkpoint(9n, ~chain=1337, ~block=106, ~events=1),
+          checkpoint(10n, ~chain=100, ~block=104),
+          checkpoint(11n, ~chain=100, ~block=105),
+          checkpoint(12n, ~chain=100, ~block=106, ~events=2),
+          checkpoint(13n, ~chain=1337, ~block=107, ~events=1),
+          checkpoint(14n, ~chain=1337, ~block=108),
+          checkpoint(15n, ~chain=1337, ~block=109),
         ],
         [
           {
@@ -2092,7 +1903,7 @@ describe("E2E rollback tests", () => {
         ],
         [
           Set({
-            checkpointId: 1n,
+            checkpointId: 3n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -2100,7 +1911,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 2n,
+            checkpointId: 6n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -2108,7 +1919,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 3n,
+            checkpointId: 9n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -2116,7 +1927,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 4n,
+            checkpointId: 12n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -2124,7 +1935,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 5n,
+            checkpointId: 13n,
             entityId: "1"->EntityId.unsafeOfString,
             entity: {
               id: "1",
@@ -2152,7 +1963,7 @@ describe("E2E rollback tests", () => {
         ],
         [
           Set({
-            checkpointId: 4n,
+            checkpointId: 12n,
             entityId: "foo"->EntityId.unsafeOfString,
             entity: {
               id: "foo",
@@ -2163,26 +1974,17 @@ describe("E2E rollback tests", () => {
       ))
 
       // Should trigger rollback
+      sourceMock1337.reorg(~fromBlock=104)
       await sourceMock1337.expectItemsQueries([
         {
           coversBlock: 110,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 106,
-              blockHash: "0x106a",
-            },
           }),
         },
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [103],
-        reply: [
-          // The block 103 is untouched so we can rollback to it
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103},
-        ],
-      })
+      await sourceMock1337.expectBlockHashLookup({fromBlock: 101, toBlock: 108})
 
       // Clean up pending calls from before rollback
       await sourceMock100.drainPendingItemsQueries()
@@ -2198,12 +2000,12 @@ describe("E2E rollback tests", () => {
         {partitionId: "0", fromBlock: 104, toBlock: Unbounded, retryCount: 0, reply: LeavePending},
       ])
       // Chain 100: partition KEPT, chunk history preserved.
-      // chunkRange=3 -> chunkSize=6, first uniform chunk is 106-111.
+      // chunkRange=3 -> chunkSize=6, first uniform chunk is 104-109.
       await sourceMock100.expectItemsQueries([
         {
-          partitionId: "0",
-          fromBlock: 106,
-          toBlock: Bounded(111),
+          ScriptedSource.partitionId: "0",
+          fromBlock: 104,
+          toBlock: Bounded(109),
           retryCount: 0,
           reply: Respond({
             items: [
@@ -2245,37 +2047,20 @@ describe("E2E rollback tests", () => {
         )),
       ).toEqual((
         [
-          {
-            id: 1n,
-            eventsProcessed: 1,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          {
-            id: 2n,
-            eventsProcessed: 2,
-            chainId: 1337->ChainId.fromInt,
-            blockNumber: 103,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0103")),
-          },
-          // Reorg checkpoint id was checkpoint id 3
-          // for chain 1337. After rollback it was removed
-          // and replaced with chain id 100.
-          {
-            id: 9n,
-            eventsProcessed: 2,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 106,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0106")),
-          },
-          {
-            id: 10n,
-            eventsProcessed: 0,
-            chainId: 100->ChainId.fromInt,
-            blockNumber: 111,
-            blockHash: Js.Null.Value(ScriptedSource.evmBlockHash("0x0111")),
-          },
+          checkpoint(1n, ~chain=100, ~block=101),
+          checkpoint(2n, ~chain=100, ~block=102),
+          checkpoint(3n, ~chain=100, ~block=103, ~events=1),
+          checkpoint(4n, ~chain=1337, ~block=101),
+          checkpoint(5n, ~chain=1337, ~block=102),
+          checkpoint(6n, ~chain=1337, ~block=103, ~events=2),
+          // Every checkpoint after 6 was removed, and chain 100 indexed its
+          // blocks again.
+          checkpoint(18n, ~chain=100, ~block=104),
+          checkpoint(19n, ~chain=100, ~block=105),
+          checkpoint(20n, ~chain=100, ~block=106, ~events=2),
+          checkpoint(21n, ~chain=100, ~block=107),
+          checkpoint(22n, ~chain=100, ~block=108),
+          checkpoint(23n, ~chain=100, ~block=109),
         ],
         [
           {
@@ -2288,7 +2073,7 @@ describe("E2E rollback tests", () => {
         async _ =>
           t.expect(await simpleEntityHistory(indexer)).toEqual([
             Set({
-              checkpointId: 1n,
+              checkpointId: 3n,
               entityId: "1"->EntityId.unsafeOfString,
               entity: {
                 id: "1",
@@ -2296,7 +2081,7 @@ describe("E2E rollback tests", () => {
               },
             }),
             Set({
-              checkpointId: 2n,
+              checkpointId: 6n,
               entityId: "1"->EntityId.unsafeOfString,
               entity: {
                 id: "1",
@@ -2304,7 +2089,7 @@ describe("E2E rollback tests", () => {
               },
             }),
             Set({
-              checkpointId: 9n,
+              checkpointId: 20n,
               entityId: "1"->EntityId.unsafeOfString,
               entity: {
                 id: "1",
@@ -2333,7 +2118,7 @@ describe("E2E rollback tests", () => {
             ~message="Should also add history for the non-reorg chain's entity",
           ).toEqual([
             Set({
-              checkpointId: 9n,
+              checkpointId: 20n,
               entityId: "foo"->EntityId.unsafeOfString,
               entity: {
                 id: "foo",
@@ -2399,19 +2184,16 @@ describe("E2E rollback tests", () => {
 
       // First reorg: rolls back past block 102, so the address store drops the
       // registration and hands its row over for deletion.
+      sourceMock.reorg(~fromBlock=102)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "1",
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"},
           }),
         },
       ])
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101}],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
 
       // Second reorg before any batch is written: the store has already
@@ -2419,13 +2201,13 @@ describe("E2E rollback tests", () => {
       // The ChainWide partition stays, though only the config address is left
       // for it.
       let reorgsBefore = sourceMock.reorgCallCount()
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           partitionId: "0",
           coversBlock: 102,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 101, blockHash: "0x101a"},
           }),
         },
         // The chunks the first rollback voided.
@@ -2492,15 +2274,12 @@ describe("E2E rollback tests", () => {
       ).toEqual([{value: "1", labels: dict{"chainId": "1337"}}])
 
       // Trigger first reorg
+      sourceMock.reorg(~fromBlock=102)
       await sourceMock.expectItemsQueries([
         {
           coversBlock: 103,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 102,
-              blockHash: "0x102a",
-            },
           }),
         },
         // The chunks above, voided by the rollback.
@@ -2509,10 +2288,7 @@ describe("E2E rollback tests", () => {
 
       // Block 101 comes back on the same hash, so the rollback lands on it and
       // only block 102, with the one event, is reorged.
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x0101", blockTimestamp: 101}],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
 
       await indexer.getRollbackReadyPromise()
 
@@ -2529,15 +2305,12 @@ describe("E2E rollback tests", () => {
 
       // Detects second reorg
       let reorgsBefore = sourceMock.reorgCallCount()
+      sourceMock.reorg(~fromBlock=101)
       await sourceMock.expectItemsQueries([
         {
           coversBlock: 102,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 101,
-              blockHash: "0x101a",
-            },
           }),
         },
       ])
@@ -2686,26 +2459,19 @@ describe("E2E rollback tests", () => {
       ])
 
       // === FIRST REORG on chain 1337 at block 103 ===
+      sourceMock1337.reorg(~fromBlock=101)
       await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 104,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 103,
-              blockHash: "0x103a",
-            },
           }),
         },
       ])
 
-      // getBlockHashes called with [102]: the only block stored in the
-      // threshold below 103. It came back on the new fork, so the rollback
-      // falls back to getHighestBlockBelowThreshold = 300 - 199 - 1 = 100.
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [102],
-        reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
-      })
+      // Both blocks below 103 in the reorg window came back on the new fork, so
+      // the rollback falls back to just below the window: 300 - 199 - 1 = 100.
+      await sourceMock1337.expectBlockHashLookup({fromBlock: 101, toBlock: 102})
 
       // Clean up pending calls from before rollback
       await sourceMock100.drainPendingItemsQueries()
@@ -2730,20 +2496,15 @@ describe("E2E rollback tests", () => {
       ])
 
       // === SECOND REORG on chain 1337 at block 100 ===
-      // After first rollback, stored blocks: {0: "0x0", 100: "0x100"}
-      // Chain 1337 re-fetches from block 101, prevRangeLastBlock auto = {100, "0x100"}
-      // We override to trigger reorg: block 100 hash changed
-      // No getBlockHashes call needed: getThresholdBlockNumbersBelowBlock(~blockNumber=100) = []
-      // so getHighestBlockBelowThreshold = 300 - 199 - 1 = 100 is used directly.
+      // Chain 1337 re-fetches from block 101 and reads block 100 with a new hash.
+      // The reorg window starts at 101, so there is no block to look up, and the
+      // rollback lands just below the window: 300 - 199 - 1 = 100.
+      sourceMock1337.reorg(~fromBlock=100)
       await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 101,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 100,
-              blockHash: "0x100a",
-            },
           }),
         },
       ])
@@ -2848,19 +2609,16 @@ describe("E2E rollback tests", () => {
 
       // The first reorg takes every event back from both chains. Its diff
       // stays unwritten until the next batch carries it to storage.
+      sourceMock1337.reorg(~fromBlock=101)
       await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 104,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 103, blockHash: "0x103a"},
           }),
         },
       ])
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [102],
-        reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
-      })
+      await sourceMock1337.expectBlockHashLookup({fromBlock: 101, toBlock: 102})
       await sourceMock100.drainPendingItemsQueries()
       await indexer.getRollbackReadyPromise()
 
@@ -2891,12 +2649,12 @@ describe("E2E rollback tests", () => {
         () => isHandlerHeld.contents,
         ~message="the batch moving chain 1337 to run its handler",
       )
+      sourceMock1337.reorg(~fromBlock=101)
       await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 102,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {blockNumber: 101, blockHash: "0x101a"},
           }),
         },
       ])
@@ -3052,23 +2810,17 @@ describe("E2E rollback tests", () => {
       ])
 
       // === FIRST REORG on chain 1337 at block 103 ===
+      sourceMock1337.reorg(~fromBlock=101)
       await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 104,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 103,
-              blockHash: "0x103a",
-            },
           }),
         },
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [102],
-        reply: [{blockNumber: 102, blockHash: "0x102a", blockTimestamp: 102}],
-      })
+      await sourceMock1337.expectBlockHashLookup({fromBlock: 101, toBlock: 102})
 
       await indexer.getRollbackReadyPromise()
 
@@ -3095,15 +2847,12 @@ describe("E2E rollback tests", () => {
 
       // === SECOND REORG on chain 1337 at block 100 ===
       // After the rollback the reorg chain's refetch query goes out directly.
+      sourceMock1337.reorg(~fromBlock=100)
       await sourceMock1337.expectItemsQueries([
         {
           fromBlock: 101,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 100,
-              blockHash: "0x100a",
-            },
           }),
         },
       ])
@@ -3209,30 +2958,18 @@ describe("E2E rollback tests", () => {
       ).toEqual(([{partitionId: "0", fromBlock: 116, toBlock: Bounded(118), retryCount: 0}], true))
 
       // 8. Trigger rollback via reorg detection to block 116
+      sourceMock.reorg(~fromBlock=113)
       await sourceMock.expectItemsQueries([
         {
           coversBlock: 116,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 115,
-              blockHash: "0x115a",
-            },
           }),
         },
       ])
 
       // Rollback to block 112
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101, 103, 104, 106, 112],
-        reply: [
-          {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 100},
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 100},
-          {blockNumber: 104, blockHash: "0x0104", blockTimestamp: 100},
-          {blockNumber: 106, blockHash: "0x0106", blockTimestamp: 100},
-          {blockNumber: 112, blockHash: "0x0112", blockTimestamp: 100},
-        ],
-      })
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 114})
 
       // Clean up pending calls from before rollback
       await sourceMock.drainPendingItemsQueries()
@@ -3317,35 +3054,20 @@ describe("E2E rollback tests", () => {
       ])
       await indexer.getBatchWritePromise()
 
-      // Trigger rollback on the tail query that starts after 118, so the reorged
-      // prevRangeLastBlock=118 is that query's real parent block.
+      // The query after block 118 finds its parent block reorged.
+      sourceMock.reorg(~fromBlock=116)
       await sourceMock.expectItemsQueries([
         {
           fromBlock: 119,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 118,
-              blockHash: "0x118a",
-            },
           }),
         },
         {partitionId: "0", reply: LeavePending},
       ])
 
-      // Stored checkpoints below reorgBlockNumber(118): [103, 106, 112, 115]
-      // All searched blocks are valid, so the reorg is shallow (only block 118).
-      await sourceMock.expectBlockHashLookup({
-        blockNumbers: [101, 103, 104, 106, 112, 115],
-        reply: [
-          {blockNumber: 101, blockHash: "0x0101", blockTimestamp: 100},
-          {blockNumber: 103, blockHash: "0x0103", blockTimestamp: 100},
-          {blockNumber: 104, blockHash: "0x0104", blockTimestamp: 100},
-          {blockNumber: 106, blockHash: "0x0106", blockTimestamp: 100},
-          {blockNumber: 112, blockHash: "0x0112", blockTimestamp: 100},
-          {blockNumber: 115, blockHash: "0x0115", blockTimestamp: 100},
-        ],
-      })
+      // Blocks up to 115 kept their hashes, so the rollback lands there.
+      await sourceMock.expectBlockHashLookup({fromBlock: 101, toBlock: 117})
 
       // Clean up pending calls from before rollback
       await sourceMock.drainPendingItemsQueries()
@@ -3424,23 +3146,19 @@ describe("E2E rollback tests", () => {
       ])
 
       // Chain 1337 now has a pending fetch from block 102 (started by NextQuery
-      // once chain 100's budget released). Resolve it with prevRangeLastBlock
-      // having a DIFFERENT hash for block 101.
-      // The merge compares stored "0x101" vs received "0x101a" → MISMATCH.
+      // once chain 100's budget released). Its parent block 101 comes back
+      // with a new hash.
       // Reorg is detected while the batch write is still in-flight,
       // so chain 1337 never gets a checkpoint at block 101.
       // getRollbackProgressDiff won't return an entry for chain 1337 (None branch).
       let reorgsBefore = sourceMock1.reorgCallCount()
+      sourceMock1.reorg(~fromBlock=101)
       await sourceMock1.expectItemsQueries([
         {
           fromBlock: 102,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 102,
-            prevRangeLastBlock: {
-              blockNumber: 101,
-              blockHash: "0x101a",
-            },
           }),
         },
       ])
@@ -3486,7 +3204,6 @@ describe("E2E rollback tests", () => {
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 101,
-            latestFetchedBlockHash: "0x101a",
           }),
         },
       ])
@@ -3636,25 +3353,19 @@ describe("E2E rollback tests", () => {
       )
 
       // Reorg on chain 1337 while chain 100's batch write is still in-flight
+      sourceMock1337.reorg(~fromBlock=104)
       await sourceMock1337.expectItemsQueries([
         {
           coversBlock: 107,
           reply: Respond({
             items: [],
-            prevRangeLastBlock: {
-              blockNumber: 106,
-              blockHash: "0x106a",
-            },
           }),
         },
         // The chunks above, drained once the rollback starts.
         {partitionId: "0", reply: LeavePending},
       ])
 
-      await sourceMock1337.expectBlockHashLookup({
-        blockNumbers: [103],
-        reply: [{blockNumber: 103, blockHash: "0x0103", blockTimestamp: 103}],
-      })
+      await sourceMock1337.expectBlockHashLookup({fromBlock: 101, toBlock: 105})
 
       // Let the rollback proceed to the flush of the stalled write, then
       // release it. If the rollback read the progress diff before flushing,
@@ -3681,99 +3392,39 @@ describe("E2E rollback tests", () => {
       await sourceMock1337.expectItemsQueries([
         {partitionId: "0", fromBlock: 104, toBlock: Unbounded, retryCount: 0, reply: LeavePending},
       ])
-      // Chain 100 refetches from block 106 after rollback: its in-flight
+      // Chain 100 refetches from block 104 after rollback: its in-flight
       // checkpoint was flushed and included in the progress diff.
       // Partition kept (lfb <= target), chunk history preserved.
-      // chunkRange=3 -> chunkSize=6, tiled uniformly from 106 and stopping at
+      // chunkRange=3 -> chunkSize=6, tiled uniformly from 104 and stopping at
       // the alignment cap (chain 1337's fork block plus
       // `ALIGNMENT_MARGIN` of chain 100's range).
-      await sourceMock100.expectItemsQueries([
-        {
-          partitionId: "0",
-          fromBlock: 106,
-          toBlock: Bounded(111),
-          retryCount: 0,
-          reply: Respond({
-            items: [
-              {
-                blockNumber: 106,
-                logIndex: 0,
-                handler: async args => {
-                  let context = args.context->asContext
-                  context.simpleEntity.set({
-                    id: "victim",
-                    value: "reapplied",
-                  })
+      await sourceMock100.expectItemsQueries(
+        [
+          {
+            ScriptedSource.partitionId: "0",
+            fromBlock: 104,
+            toBlock: Bounded(109),
+            retryCount: 0,
+            reply: Respond({
+              items: [
+                {
+                  blockNumber: 106,
+                  logIndex: 0,
+                  handler: async args => {
+                    let context = args.context->asContext
+                    context.simpleEntity.set({
+                      id: "victim",
+                      value: "reapplied",
+                    })
+                  },
                 },
-              },
-            ],
-            latestFetchedBlockNumber: 106,
-          }),
-        },
-        {
-          partitionId: "0",
-          fromBlock: 112,
-          toBlock: Bounded(117),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 118,
-          toBlock: Bounded(123),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 124,
-          toBlock: Bounded(129),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 130,
-          toBlock: Bounded(135),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 136,
-          toBlock: Bounded(141),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 142,
-          toBlock: Bounded(147),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 148,
-          toBlock: Bounded(153),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 154,
-          toBlock: Bounded(159),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-        {
-          partitionId: "0",
-          fromBlock: 160,
-          toBlock: Bounded(163),
-          retryCount: 0,
-          reply: LeavePending,
-        },
-      ])
+              ],
+              latestFetchedBlockNumber: 106,
+            }),
+          },
+          ...chunksAbove109,
+        ],
+      )
       await indexer.getBatchWritePromise()
 
       t.expect(
@@ -3795,7 +3446,7 @@ describe("E2E rollback tests", () => {
       await indexer.usePostgresSql(async _ =>
         t.expect(await simpleEntityHistory(indexer)).toEqual([
           Set({
-            checkpointId: 2n,
+            checkpointId: 6n,
             entityId: "reorg"->EntityId.unsafeOfString,
             entity: {
               id: "reorg",
@@ -3803,7 +3454,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 1n,
+            checkpointId: 3n,
             entityId: "victim"->EntityId.unsafeOfString,
             entity: {
               id: "victim",
@@ -3811,7 +3462,7 @@ describe("E2E rollback tests", () => {
             },
           }),
           Set({
-            checkpointId: 7n,
+            checkpointId: 17n,
             entityId: "victim"->EntityId.unsafeOfString,
             entity: {
               id: "victim",

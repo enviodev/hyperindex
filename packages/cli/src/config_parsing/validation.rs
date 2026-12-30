@@ -192,19 +192,27 @@ fn validate_blocks_fit_storage(
     Ok(())
 }
 
-/// Rejects an address listed twice for one contract on a chain, which would
-/// write the same address row twice. Addresses are compared
-/// case-insensitively: checksum and lowercase spellings are one address at
-/// runtime. The same address under two different contracts is allowed: each
+/// Rejects a contract listed twice on a chain, and an address listed twice for
+/// one contract, which would write the same address row twice. Addresses are
+/// compared case-insensitively: checksum and lowercase spellings are one address
+/// at runtime. The same address under two different contracts is allowed: each
 /// contract indexes it with its own events.
-fn validate_addresses_listed_once<T>(
+fn validate_contracts_and_addresses_listed_once<T>(
     chain_id: impl std::fmt::Display,
     contracts: Option<&[human_config::ChainContract<T>]>,
 ) -> anyhow::Result<()> {
-    let mut addresses_by_contract = std::collections::HashSet::new();
+    let mut contract_names = std::collections::HashSet::new();
     for contract in contracts.unwrap_or_default() {
+        if !contract_names.insert(contract.name.to_lowercase()) {
+            return Err(anyhow!(
+                "Contract {} is listed more than once on chain {chain_id}. Keep one entry in \
+                 config.yaml and list all its addresses there: `address: [<first>, <second>]`.",
+                contract.name,
+            ));
+        }
+        let mut addresses = std::collections::HashSet::new();
         for contract_address in contract.address.clone().into_iter() {
-            if !addresses_by_contract.insert((contract_address.to_lowercase(), &contract.name)) {
+            if !addresses.insert(contract_address.to_lowercase()) {
                 return Err(anyhow!(
                     "Address {} is listed multiple times for the contract {} on chain {}. \
                      Please remove the duplicate from your config.",
@@ -221,6 +229,13 @@ fn validate_addresses_listed_once<T>(
 pub(crate) fn validate_deserialized_fuel_config_yaml(
     fuel_config: &human_config::fuel::HumanConfig,
 ) -> anyhow::Result<()> {
+    validate_contract_names_unique(&defined_contract_names(
+        fuel_config.contracts.as_ref(),
+        fuel_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    ))?;
     for chain in &fuel_config.chains {
         validate_blocks_fit_storage(
             &chain.id.to_string(),
@@ -234,15 +249,8 @@ pub(crate) fn validate_deserialized_fuel_config_yaml(
             chain.start_block,
             chain.contracts.as_ref(),
         )?;
-        validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
+        validate_contracts_and_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
-    validate_contract_names_unique(&defined_contract_names(
-        fuel_config.contracts.as_ref(),
-        fuel_config
-            .chains
-            .iter()
-            .map(|chain| chain.contracts.as_ref()),
-    ))?;
     Ok(())
 }
 
@@ -274,6 +282,15 @@ impl human_config::evm::Chain {
 }
 
 pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> anyhow::Result<()> {
+    let contract_names = defined_contract_names(
+        evm_config.contracts.as_ref(),
+        evm_config
+            .chains
+            .iter()
+            .map(|chain| chain.contracts.as_ref()),
+    );
+    validate_contract_names_unique(&contract_names)?;
+    validate_names_are_identifiers(&contract_names, "contract".to_string())?;
     for chain in &evm_config.chains {
         validate_blocks_fit_storage(
             &chain.id.to_string(),
@@ -300,26 +317,10 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
                 }
             }
         }
-        validate_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
+        validate_contracts_and_addresses_listed_once(chain.id, chain.contracts.as_deref())?;
     }
-    let contract_names = defined_contract_names(
-        evm_config.contracts.as_ref(),
-        evm_config
-            .chains
-            .iter()
-            .map(|chain| chain.contracts.as_ref()),
-    );
-    validate_contract_names_unique(&contract_names)?;
-    validate_names_are_identifiers(&contract_names, "contract".to_string())?;
 
     Ok(())
-}
-
-pub(crate) fn is_valid_solana_pubkey(s: &str) -> bool {
-    let mut decoded = [0_u8; 32];
-    bs58::decode(s)
-        .onto(&mut decoded)
-        .is_ok_and(|decoded_len| decoded_len == decoded.len())
 }
 
 pub(crate) fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
@@ -490,7 +491,7 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
                 .collect(),
         };
         for (chain, address) in addresses {
-            if !is_valid_solana_pubkey(address) {
+            if crate::ecosystems::svm::base58::decode_32(address).is_none() {
                 return Err(match chain {
                     Some(chain) => anyhow!(
                         "Program {:?} has an invalid program_id {:?} for chain {:?}: must be a \
@@ -862,32 +863,8 @@ mod tests {
     mod svm {
         use crate::config_parsing::human_config::svm::HumanConfig;
         use crate::config_parsing::validation::{
-            is_valid_solana_pubkey, validate_deserialized_svm_config_yaml,
-            validate_svm_discriminator,
+            validate_deserialized_svm_config_yaml, validate_svm_discriminator,
         };
-
-        const TOKEN_METADATA: &str = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
-
-        #[test]
-        fn pubkey_accepts_real_program_ids() {
-            assert!(is_valid_solana_pubkey(TOKEN_METADATA));
-            // System program (32 ones; base58 lower bound).
-            assert!(is_valid_solana_pubkey("11111111111111111111111111111111"));
-        }
-
-        #[test]
-        fn pubkey_rejects_garbage() {
-            assert!(!is_valid_solana_pubkey(""));
-            assert!(!is_valid_solana_pubkey("short"));
-            // Contains '0' which is not in the base58 alphabet.
-            assert!(!is_valid_solana_pubkey(
-                "0mp02000000000000000000000000000000000000000"
-            ));
-            // Too long.
-            assert!(!is_valid_solana_pubkey(&"1".repeat(64)));
-            // Valid base58 syntax and plausible encoded length, but decodes to 33 bytes.
-            assert!(!is_valid_solana_pubkey(&"1".repeat(33)));
-        }
 
         #[test]
         fn discriminator_accepts_any_whole_byte_length() {
@@ -964,7 +941,6 @@ name: x
 ecosystem: svm
 chains:
   - id: solana
-    rpc: https://api.mainnet-beta.solana.com
     start_slot: 0
 "#,
             );

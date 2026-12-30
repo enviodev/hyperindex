@@ -73,30 +73,29 @@ fn predicate(entity: &Entity, conditions: &[IndexCondition]) -> Option<String> {
 }
 
 /// The physical tables an index on the entity is built on. A per-chain
-/// entity's rows are partitioned by chain, and an index declared on the parent
-/// cascades to every partition, which is what a run driving every chain wants:
-/// one declaration, one build. An isolated run instead builds on its own
-/// chains' partitions only: the planner uses a partition's own index either
-/// way, and building one chain's index then neither waits for nor locks the
-/// rows of a chain a sibling process drives.
-pub(crate) fn index_tables(entity: &Entity, partitions: Option<&[i64]>) -> Vec<String> {
-    match (&entity.chain_id, partitions) {
-        (Some(_), Some(chain_ids)) => chain_ids
+/// entity's rows are partitioned by chain, and each chain's partition gets an
+/// index of its own rather than a share of one declared on the parent: the
+/// planner uses it either way, and it is built, dropped and waited for without
+/// touching another chain's rows.
+fn index_tables(entity: &Entity, chain_ids: &[i64]) -> Vec<String> {
+    if entity.chain_id.is_some() {
+        chain_ids
             .iter()
             .map(|&chain_id| entity.partition_table_name(chain_id))
-            .collect(),
-        _ => vec![entity.name.clone()],
+            .collect()
+    } else {
+        vec![entity.name.clone()]
     }
 }
 
 /// Every index the schema promises for the entities Postgres keeps: an
 /// `@index` field, a composite, covering or partial index, or the index
-/// backing a derived relationship. With `partitions`, a per-chain entity's index is one per
-/// partition of those chains rather than one on the parent.
+/// backing a derived relationship. A per-chain entity's index is one per
+/// partition of the given chains.
 ///
 /// Every `@derivedFrom` target among them resolves: config parsing rejects a
 /// Postgres entity deriving from one that isn't in Postgres.
-pub(crate) fn schema_indexes(schema: &Schema, partitions: Option<&[i64]>) -> Vec<IndexDefinition> {
+pub(crate) fn schema_indexes(schema: &Schema, chain_ids: &[i64]) -> Vec<IndexDefinition> {
     let entities = schema
         .entities
         .iter()
@@ -174,13 +173,29 @@ pub(crate) fn schema_indexes(schema: &Schema, partitions: Option<&[i64]>) -> Vec
                 .iter()
                 .find(|entity| entity.name == definition.table_name)
                 .expect("an index is on an entity Postgres keeps");
-            index_tables(entity, partitions)
+            index_tables(entity, chain_ids)
                 .into_iter()
                 .map(move |table_name| IndexDefinition {
                     table_name,
                     ..definition.clone()
                 })
         })
+        .collect()
+}
+
+/// The single-column indexes a getWhere on `columns` of the entity wants, on
+/// the table its query for `chain_id`'s scope is planned against: a per-chain
+/// entity's query carries the chain, so it is planned against that chain's
+/// partition.
+pub(crate) fn query_indexes(
+    entity: &Entity,
+    chain_id: Option<i64>,
+    columns: &[String],
+) -> Vec<IndexDefinition> {
+    let table_name = entity.table_name_in_scope(chain_id);
+    columns
+        .iter()
+        .map(|column| single(&table_name, column))
         .collect()
 }
 
@@ -243,19 +258,19 @@ mod tests {
 
     #[test]
     fn every_promised_index_once_on_the_tables_that_hold_it() {
-        let described = |partitions: Option<&[i64]>| {
-            schema_indexes(&schema(), partitions)
+        let described = |chain_ids: &[i64]| {
+            schema_indexes(&schema(), chain_ids)
                 .iter()
                 .map(IndexDefinition::describe)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            (described(None), described(Some(&[1, 10]))),
+            (described(&[1]), described(&[1, 10])),
             (
                 vec![
-                    "Account(balance) using btree".to_string(),
-                    "Account(owner_id) using btree".to_string(),
-                    "Account(owner_id, balance DESC) using btree".to_string(),
+                    "Account$1(balance) using btree".to_string(),
+                    "Account$1(owner_id) using btree".to_string(),
+                    "Account$1(owner_id, balance DESC) using btree".to_string(),
                 ],
                 vec![
                     "Account$1(balance) using btree".to_string(),
@@ -294,7 +309,7 @@ type Child {{
             )
             .unwrap();
             let schema = Schema::from_indexer_config(&config).unwrap();
-            schema_indexes(&schema, None)
+            schema_indexes(&schema, &[1])
                 .iter()
                 .map(IndexDefinition::describe)
                 .collect::<Vec<_>>()
@@ -315,7 +330,7 @@ type Child {{
         )
         .unwrap();
         let schema = Schema::from_indexer_config(&config).unwrap();
-        schema_indexes(&schema, None)
+        schema_indexes(&schema, &[1])
             .iter()
             .map(IndexDefinition::describe)
             .collect()
@@ -681,7 +696,7 @@ type Safe {{
   timestamp: Timestamp!
 }"
             ),
-            vec!["Transfer(chainId, timestamp) using btree".to_string()]
+            vec!["Transfer$1(chainId, timestamp) using btree".to_string()]
         );
     }
 
@@ -703,16 +718,16 @@ type Safe {{
         )
         .unwrap();
         let schema = Schema::from_indexer_config(&config).unwrap();
-        let described = |partitions: Option<&[i64]>| {
-            schema_indexes(&schema, partitions)
+        let described = |chain_ids: &[i64]| {
+            schema_indexes(&schema, chain_ids)
                 .iter()
                 .map(IndexDefinition::describe)
                 .collect::<Vec<_>>()
         };
         assert_eq!(
-            (described(None), described(Some(&[1, 10]))),
+            (described(&[1]), described(&[1, 10])),
             (
-                vec!["Transfer(timestamp) include (amount, chainId) using btree".to_string()],
+                vec!["Transfer$1(timestamp) include (amount, chainId) using btree".to_string()],
                 vec![
                     "Transfer$1(timestamp) include (amount, chainId) using btree".to_string(),
                     "Transfer$10(timestamp) include (amount, chainId) using btree".to_string(),
