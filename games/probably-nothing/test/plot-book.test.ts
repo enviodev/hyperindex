@@ -176,7 +176,8 @@ test("every ride shows one thing that keeps somebody's money safe", () => {
 test("the book sees what is wrong, and leaves alone what is not", () => {
   /** The plot, with one more line said at the end of the first ride. */
   const withLine = ([who, text]: Line): PlotLine[] => lines.toSpliced(lines.findIndex(({ ride }) => ride === "dao"), 0, { place: "ride", ride: "genesis", hall: 7, who, text, seconds: 3, isAside: false });
-  const over = (adds: number) => evening({ somebody: { seconds: [{ where: "peg", adds, why: "a song" }] } }, spokenIn(lines)).seconds > MOST_SECONDS;
+  /** Whether so many seconds more than there is room for are too many. */
+  const over = (more: number) => evening({ somebody: { seconds: [{ where: "peg", adds: MOST_SECONDS - MEASURED.seconds + more, why: "a song" }] } }, spokenIn(lines)).seconds > MOST_SECONDS;
   /** Somebody has cut nine seconds, and somebody else says three more without booking them. */
   const behindACut = (cut: { isWaiting?: true }, spoken: number) => Math.round(evening({ somebody: { seconds: [{ where: "peg", adds: -9, why: "shorter", ...cut }] } }, MEASURED.spoken + spoken).unbooked);
   const more = <T>(rule: (all: readonly PlotLine[]) => T, text: string, count: (found: T) => number): number => count(rule(withLine(["gm9", text]))) - count(rule(lines));

@@ -1,7 +1,10 @@
 import type { Booked } from "../shared/booked.ts";
 
-/** The whole game as `pnpm test:whole` last played it, by somebody who stops for nothing: from START to the last word of the good ending. `spoken` is what `plot()` came to on that day. */
-export const MEASURED = { seconds: 1223.1, spoken: 578.7, on: "2026-12-30" } as const;
+/**
+ * The evening of somebody who stops for nothing, from START to the last word of the good ending, as `pnpm show:seconds` measured it when the files in
+ * test/shared/booked were last emptied. Whatever is booked there comes on top. `spoken` is what `plot()` came to on that day.
+ */
+export const MEASURED = { seconds: 1215.1, spoken: 565.2, on: "2026-12-30" } as const;
 /** Nobody should have to sit for longer. */
 export const MOST_SECONDS = 1223;
 

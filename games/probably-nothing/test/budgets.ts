@@ -53,8 +53,8 @@ export const MEASURED: Record<RideId, Measured> = {
 };
 /** Of these numbers, what the wagon takes with everything that is fixed to it. */
 export const DESK: Desk = { triangles: 71328, draws: 53, lights: 2, geometryKb: 8857 };
-/** These have been merged, and are in the numbers above: what they booked is no promise any more. */
-export const IN_THE_NUMBERS: readonly string[] = ["books", "jokes-in-place", "scenes-fit", "words-and-save", "paper-instruments"];
+/** These have been merged and measured, and are in the numbers above: what they booked is no promise any more. Once their files are emptied, nobody has to be named here. */
+export const IN_THE_NUMBERS: readonly string[] = [];
 /** Limits that somebody needed to be larger. */
 export const RAISED: readonly { ride: RideId | "desk"; column: Column; to: number; why: string }[] = [];
 /** That much more is less than one more shelf of toys. Whatever costs more has to be a decision. */
