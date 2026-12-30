@@ -63,7 +63,8 @@ const failedJobs = jobs.filter(
 const commitLine = `[${commit.id.slice(0, 7)}](${commit.url}) by ${commit.author.name}`;
 const description = [...(await Promise.all(failedJobs.map(describeJob))), "", commitLine].join("\n");
 
-await postJson(requireEnv("DISCORD_WEBHOOK_URL"), {
+// Without `wait`, Discord answers OK even for a message it then drops.
+await postJson(`${requireEnv("DISCORD_WEBHOOK_URL")}?wait=true`, {
   username: "GitHub Actions",
   embeds: [
     {

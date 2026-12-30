@@ -557,10 +557,11 @@ jobs:
 
   # One message per commit, however many jobs fail. A re-run is the same commit,
   # so it stays silent. Names come from the API because `needs` has no matrix legs.
+  # The health check can't fail this run; waiting for it lets the message list it.
   notify-main-failing:
     name: Notify Discord that main is failing
     if: failure() && github.event_name == 'push' && github.run_attempt == 1
-    needs: merge-gate
+    needs: [merge-gate, hypersync-health-check]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
