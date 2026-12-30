@@ -377,21 +377,6 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
-      - name: Test Failure Notification
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push'
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "envio-tests (${{ matrix.storage }} ${{ matrix.shard }}/2) Failed on main!"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
-
   # Scenario integration tests
   # GraphQL/Hasura coverage lives in the e2e-test job
   scenarios-test:
@@ -451,21 +436,6 @@ jobs:
         run: |
           pnpm exec envio codegen
           pnpm test
-
-      - name: Test Failure Notification
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push'
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "Tests Failed on main!"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
 
   # E2E test - runs envio dev with a real indexer scenario
   e2e-test:
@@ -557,21 +527,6 @@ jobs:
         env:
           ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
 
-      - name: E2E Test Failure Notification
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push'
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "E2E Tests Failed on main!"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
-
   # ── Merge gate ──────────────────────────────────────────────────────
 
   # The one check the branch rules require, so a renamed job or a new matrix
@@ -597,5 +552,30 @@ jobs:
     permissions: {}
 
     steps:
-      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        run: exit 1
+      - name: Fail if any job failed
+        id: failed-jobs
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          names="$(jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")' <<< "$NEEDS")"
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+          echo "::error::Failed or cancelled: $names"
+          exit 1
+
+      # Sent from here, not from each job, so a commit is announced once however
+      # many jobs fail. A re-run is the same commit, so it stays silent.
+      - name: Notify Discord that main is failing
+        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
+        if: failure() && github.event_name == 'push' && github.run_attempt == 1
+        with:
+          severity: error
+          description: |
+            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
+            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - **Event:** ${{ github.event_name }}
+            - **Branch:** ${{ github.ref_name }}
+            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
+            - **Triggering Actor:** ${{ github.triggering_actor }}
+          details: "Failed on main: ${{ steps.failed-jobs.outputs.names }}"
+          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
