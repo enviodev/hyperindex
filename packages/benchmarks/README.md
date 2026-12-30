@@ -23,7 +23,15 @@ mkdir -p /tmp/mine/envio-linux-x64 && cp target/ci/libenvio.so /tmp/mine/envio-l
 (cd /tmp/mine/envio && pnpm install --prod --no-optional --ignore-workspace)
 ```
 
-Do the same in a checkout of `main`, or download its build with `gh run download RUN_ID --name npm-pkg-envio --dir /tmp/main/envio`. Then, here:
+Do the same in a checkout of `main`, or download its build:
+
+```sh
+gh run download RUN_ID --name npm-pkg-envio --dir /tmp/main/envio
+gh run download RUN_ID --name npm-pkg-envio-linux-x64 --dir /tmp/main/envio-linux-x64
+(cd /tmp/main/envio && pnpm install --prod --no-optional --ignore-workspace)
+```
+
+Then, here:
 
 ```sh
 pnpm fetch-recorded-logs   # once, with ENVIO_API_TOKEN

@@ -85,7 +85,13 @@ const sha256 = (text: string) => createHash("sha256").update(text).digest("hex")
 /// What is kept of the chain, if that is what `cases.ts` asks for.
 const readKept = (chain: RecordedChain): string | undefined => {
   if (!existsSync(fileOf(chain))) return undefined;
-  const text = gunzipSync(readFileSync(fileOf(chain))).toString();
+  let text: string;
+  try {
+    text = gunzipSync(readFileSync(fileOf(chain))).toString();
+  } catch {
+    // Fetching was interrupted while it wrote the file.
+    return undefined;
+  }
   return sha256(text) === chain.sha256 ? text : undefined;
 };
 

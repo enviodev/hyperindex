@@ -141,15 +141,22 @@ export class CaseRunner {
       clearTimeout(timeout);
       gaveUp.abort();
     });
+    // Without it the indexer would ask again until the timeout.
+    const giveUp = () => gaveUp.abort();
+    this.chainServer.once("exit", giveUp);
     return {
       pid: indexer.pid!,
       waitUntilStored: (blockOf: (chain: CaseRunner["chains"]["chains"][number]) => number) =>
         waitUntilStored(database, new Map(this.chains.chains.map((chain) => [chain.chainId, blockOf(chain)])), gaveUp.signal).catch(() => {
+          if (this.chainServer.exitCode !== null) {
+            throw new Error(`The chain server of ${this.benchmark.name} ended while the ${envio.name} ran. Its error is in the output above.`);
+          }
           const lastLines = readFileSync(logPath, "utf8").trimEnd().split("\n").slice(-30).join("\n");
           throw new Error(`${this.benchmark.name} did not finish on the ${envio.name}. The end of its output:\n${lastLines}`);
         }),
       readMetrics: async () => (await fetch(`http://127.0.0.1:${metricsPort}/metrics`)).text(),
       stop: async () => {
+        this.chainServer.off("exit", giveUp);
         indexer.kill("SIGKILL");
         await exited;
       },
