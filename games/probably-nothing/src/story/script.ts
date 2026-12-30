@@ -123,7 +123,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
       { hall: 0, lines: [["gm9", "August 2020. People put money in machines, and hope that more comes out."]] },
       { hall: 2, about: [1.85, 1.1, 9.6], lines: [["gm9", "All the prices went down today. He waits under a bucket until it's over."]] },
       { hall: 3, about: [1.85, 1.3, 9.6], lines: [["gm9", "Now they went up. He says he always knew it."]] },
-      { hall: 6, about: "scene", lines: [["gm9", "This is the Yam, and it's brand new. By tonight people have brought it millions of dollars."]] },
+      { hall: 6, about: "scene", lines: [["gm9", "This new coin is called the Yam. By tonight people have brought it millions of dollars."]] },
       { hall: 8, about: "scene", lines: [["gm9", "The next night. There was a mistake in the Yam, and nobody can stop it."]] },
     ],
   },
