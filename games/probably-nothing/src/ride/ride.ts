@@ -68,8 +68,6 @@ import { drawOtherDays } from "./when.ts";
 import { Whistle } from "./whistle.ts";
 import type { YearCounter } from "./year-counter.ts";
 
-export { LOOKS } from "./looks-of-rides.ts";
-
 /** Radians from which the line behind the wagon comes into the picture. */
 const LOOKS_ROUND = 0.9;
 /** Where a ride begins, in line space: nobody goes back further. */

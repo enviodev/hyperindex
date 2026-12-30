@@ -42,7 +42,7 @@ async function rideOf(look: "merge" | "letters" | "kitties" | "defi" | "head" | 
   const light = () => new THREE.PointLight();
   const lamp = new THREE.Group().add(light());
   const ride = {
-    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, isRolling: true, fast: false, brakes: new Map<string, number>(), stop: () => void (ride.isRolling = false), glanceAt: null, borrowedLights: [light(), light()], quests: { stopAt: null },
+    scene: new THREE.Scene(), z: -(hall - 3) * HALL_LENGTH, isRolling: true, fast: false, brakes: new Map<string, number>(), stop: () => void (ride.isRolling = false), glanceAt: null, attention: { asks: () => true }, borrowedLights: [light(), light()], quests: { stopAt: null },
     hands: { held: null, claimed: null, stir: () => told.push({ stirs: ahead() }), add: (grip: Hands["held"]) => grips.push(grip) },
     services: { audio: silent, talk, gfx: { reducedMotion: false, camera: { aspect: 16 / 9 }, addShake() {}, dip() {}, fadeTo: async () => {} }, save: { data: { cards: owned } } },
     daylight: { setOpenings() {}, shade: 0, sunSide: null, forestAllRound: () => new ForestAllRound({ ...daylightUniforms }, false) }, told: { add: (offer: RideLines) => offers.push(offer) },

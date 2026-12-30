@@ -79,7 +79,7 @@ test("on the way only what the wagon waits for, an ending and what comes of a te
     "ride/good-ending/asked-and-answered.ts",
     "ride/good-ending/giant-visit.ts",
     "ride/outside.ts",
-    "ride/ride.ts",
+    "ride/ride-storyteller.ts",
     "ride/spot.ts",
   ]);
 });

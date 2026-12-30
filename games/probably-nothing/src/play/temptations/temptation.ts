@@ -33,6 +33,8 @@ interface Stands {
 const IN_SIGHT = 40;
 /** Metres ahead at which it moves once by itself, to show that it can be moved. */
 const STIRS_AT = 9;
+/** Seconds that it moves for. */
+const STIR_LASTS = 0.9;
 /** Metres ahead at which the driver turns to it, and at which nobody speaks of anything else. */
 const GLANCES_WITHIN = 6.5;
 const NEAR = 11;
@@ -123,9 +125,12 @@ export abstract class Temptation {
   }
   private stir(ahead: number): void {
     if (this.hasStirred || ahead > STIRS_AT || ahead < 0) return;
-    this.hasStirred = true;
     const grip = this.machine.grips.find(({ enabled }) => enabled);
-    if (grip && this.machine.goes === 0) this.ride.hands.stir(grip);
+    if (grip && this.machine.goes === 0) {
+      if (!this.ride.attention.asks({ kind: "stir", seconds: STIR_LASTS })) return;
+      this.ride.hands.stir(grip);
+    }
+    this.hasStirred = true;
   }
   /** Nobody can do it again before they have heard what comes of it. */
   private warn(): void {
