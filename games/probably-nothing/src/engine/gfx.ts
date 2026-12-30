@@ -12,7 +12,7 @@ import { sharpnessOf } from "./how-sharp.ts";
 import { isStill, type Quality, setStill } from "../settings.ts";
 
 /** What a lens, a film and a printer do to the light. The last pass, straight to the screen. */
-const LENS_SHADER = {
+export const LENS_SHADER = {
   uniforms: {
     tDiffuse: { value: null as THREE.Texture | null },
     tGlow: { value: null as THREE.Texture | null },
@@ -88,11 +88,24 @@ interface Settings {
   /** What spreads the light of what is very bright: a pyramid of blurs, or three small pictures. */
   bloom: "wide" | "cheap";
 }
-const LOOK: Record<Quality, Settings> = {
+export const LOOK: Record<Quality, Settings> = {
   low: { shadows: 1024, rays: { rays: 0, raySteps: 0, mirrorSteps: 0, smoothing: 0, samples: 4 }, focus: { smaller: 4, taps: 12 }, alwaysSoft: false, bloom: "cheap" },
   medium: { shadows: 1024, rays: { rays: 2, raySteps: 8, mirrorSteps: 10, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 22 }, alwaysSoft: true, bloom: "wide" },
   high: { shadows: 2048, rays: { rays: 4, raySteps: 10, mirrorSteps: 18, smoothing: 3, samples: 4 }, focus: { smaller: 2, taps: 32 }, alwaysSoft: true, bloom: "wide" },
 };
+
+/** The finished picture in linear light, before the lens. */
+export const finishedPicture = (): THREE.WebGLRenderTarget => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, stencilBuffer: true });
+/** Everything that a picture of this quality goes through on its way to the lens. graphics-memory.ts counts what it keeps. */
+export function passesOf(quality: Quality, canRenderFloats: boolean): { rays: Raytrace; blur: Focus; bloom: UnrealBloomPass | null; glow: Glow | null } {
+  const { rays, focus, bloom } = LOOK[quality];
+  return {
+    rays: new Raytrace(rays, canRenderFloats),
+    blur: new Focus(focus),
+    bloom: bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.6, 0.9) : null,
+    glow: bloom === "cheap" ? new Glow(0.9) : null,
+  };
+}
 
 /** Something huge has come down: how far the view goes with it, in metres and radians, and the seconds until it is as low as it gets. */
 const DIP = { down: 0.04, nod: 0.0085, lowest: 0.12 };
@@ -106,8 +119,7 @@ export class Gfx {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.PerspectiveCamera(62, 1, 0.03, 900);
   scene = new THREE.Scene();
-  /** The finished picture in linear light, before the lens. */
-  private readonly picture = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, stencilBuffer: true });
+  private readonly picture = finishedPicture();
   private rays!: Raytrace;
   private blur!: Focus;
   private bloom: UnrealBloomPass | null = null;
@@ -175,11 +187,8 @@ export class Gfx {
     this.blur?.dispose();
     this.bloom?.dispose();
     this.glow?.dispose();
-    this.rays = new Raytrace(look.rays, this.renderer.extensions.has("EXT_color_buffer_float"));
-    this.blur = new Focus(look.focus);
+    ({ rays: this.rays, blur: this.blur, bloom: this.bloom, glow: this.glow } = passesOf(this.quality, this.renderer.extensions.has("EXT_color_buffer_float")));
     this.gaze.softAtRest = look.alwaysSoft && !this.hasFinger;
-    this.bloom = look.bloom === "wide" ? new UnrealBloomPass(new THREE.Vector2(256, 256), 0.06, 0.6, 0.9) : null;
-    this.glow = look.bloom === "cheap" ? new Glow(0.9) : null;
     this.lens.uniforms["uGlow"]!.value = this.glow ? 0.16 : 0;
     this.resize();
     this.onQuality?.(look.shadows);
