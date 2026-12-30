@@ -180,7 +180,8 @@ pub(crate) enum SourceRole {
 }
 
 /// Determines whether a source is Primary or Secondary given the current
-/// mode. Backfill: Sync=Primary, Fallback=Secondary, Realtime=ignored (None).
+/// mode. Backfill: Sync=Primary, Fallback=Secondary (see `get_next_sources`
+/// for when it serves one), Realtime=ignored (None).
 /// Realtime with a realtime source: Realtime=Primary, Sync+Fallback=Secondary.
 /// Realtime without one: Sync=Primary, Fallback=Secondary.
 pub(crate) fn get_source_role(
@@ -961,7 +962,10 @@ impl SourceManager {
     }
 
     /// Priority: working primaries > working secondaries > all primaries > all
-    /// secondaries.
+    /// secondaries. Backfill waits for a primary that isn't working instead:
+    /// an outage only delays it, while an RPC takes a request per block and
+    /// per transaction to read the same history. A secondary serves it only
+    /// where waiting can't help, with no primary left that can.
     fn get_next_sources(
         &self,
         inner: &Inner,
@@ -1000,7 +1004,7 @@ impl SourceManager {
         }
         if !working_primary.is_empty() {
             working_primary
-        } else if !working_secondary.is_empty() {
+        } else if !working_secondary.is_empty() && (is_realtime || all_primary.is_empty()) {
             working_secondary
         } else {
             // Nothing is working: the last resort, the source that failed
@@ -1123,8 +1127,7 @@ impl SourceManager {
                 Level::WARN,
                 format!(
                     "{source} is still catching up to block {block_number}. This is a delay on \
-                     the provider's side; indexing will continue automatically, using another \
-                     data source if one is configured."
+                     the provider's side; indexing will continue automatically."
                 ),
             )
         };
@@ -1217,13 +1220,26 @@ impl SourceManager {
         cause: Option<&str>,
         excluded: Option<&HashSet<usize>>,
     ) {
-        let (level, msg) = stalled_log(
+        const WARN_AFTER_RETRIES: u32 = 4;
+        let (level, mut msg) = stalled_log(
             retry,
-            4,
+            WARN_AFTER_RETRIES,
             msg,
             " No source available to this chain has served this query on any attempt since, so \
              indexing has stopped making progress.",
         );
+        // Not for a fallback that took a query no main source can serve.
+        if retry >= WARN_AFTER_RETRIES
+            && self.sources[index].source.source_for() == SourceFor::Sync
+            && self.is_fallback_unused(&self.inner(), is_realtime)
+        {
+            msg += &format!(
+                " Historical sync waits for {} and continues once it answers. The RPC fallback is \
+                 only used after every chain has caught up; to read an EVM chain's history from \
+                 the RPC now, set its `for` to `sync` in config.yaml.",
+                self.name(index)
+            );
+        }
         logger.log(
             level,
             &msg,
@@ -1293,6 +1309,7 @@ impl SourceManager {
         let wait = Arc::new(Wait {
             manager: self.me.clone(),
             known_height,
+            is_realtime,
             logger,
             main_sources: main_sources.clone(),
             settled: AtomicBool::new(false),
@@ -1317,7 +1334,7 @@ impl SourceManager {
             // fallback has seen a block that the main stream is about to push.
             // On its own timer, so a check that hangs until its timeout
             // doesn't hold it back.
-            let warning = self.warn_without_fallback(&wait, is_realtime, stall_timeout);
+            let warning = self.warn_without_fallback(&wait, stall_timeout);
             tokio::pin!(warning);
             loop {
                 let check = self.clock.sleep("stall check", stall_timeout);
@@ -1331,7 +1348,7 @@ impl SourceManager {
                 if wait.settled.load(Ordering::SeqCst) {
                     break;
                 }
-                let checked = self.on_stall(&wait, is_realtime, reduced_polling);
+                let checked = self.on_stall(&wait, reduced_polling);
                 tokio::select! {
                     biased;
                     height = &mut answered => return height.unwrap_or(known_height),
@@ -1344,17 +1361,41 @@ impl SourceManager {
         answered.await.unwrap_or(known_height)
     }
 
+    /// Whether the chain has a fallback that backfill leaves alone, waiting
+    /// for a main source instead.
+    fn is_fallback_unused(&self, inner: &Inner, is_realtime: bool) -> bool {
+        let has_role = |wanted: SourceRole| {
+            self.sources
+                .iter()
+                .zip(&inner.states)
+                .any(|(managed, state)| {
+                    !state.disabled
+                        && get_source_role(
+                            managed.source.source_for(),
+                            is_realtime,
+                            inner.has_realtime,
+                        ) == Some(wanted)
+                })
+        };
+        !is_realtime && has_role(SourceRole::Primary) && has_role(SourceRole::Secondary)
+    }
+
     /// Non-disabled sources not in the main ones with a valid role, even ones
-    /// failing or held.
-    fn fallback_sources(&self, wait: &Wait, is_realtime: bool) -> Vec<usize> {
+    /// failing or held. None for a backfill that has a height: realtime starts
+    /// once every chain is at its head, so a head only the fallback has seen
+    /// would hold the run in the backfill that doesn't query the fallback.
+    fn fallback_sources(&self, wait: &Wait) -> Vec<usize> {
         let inner = self.inner();
+        if wait.known_height > 0 && self.is_fallback_unused(&inner, wait.is_realtime) {
+            return Vec::new();
+        }
         (0..self.sources.len())
             .filter(|index| {
                 !inner.states[*index].disabled
                     && !wait.main_sources.contains(index)
                     && get_source_role(
                         self.sources[*index].source.source_for(),
-                        is_realtime,
+                        wait.is_realtime,
                         inner.has_realtime,
                     )
                     .is_some()
@@ -1366,20 +1407,25 @@ impl SourceManager {
     /// no fallback, then never finishes. With nothing to compare against, a
     /// quiet chain and a stalled source look the same, and there is nothing to
     /// switch to: the window only decides when an operator hears about it, so
-    /// it is the longer one. A chain with a fallback arms no timer.
-    async fn warn_without_fallback(&self, wait: &Wait, is_realtime: bool, stall_timeout: u64) {
-        if self.fallback_sources(wait, is_realtime).is_empty() {
+    /// it is the longer one. A chain with a fallback in use arms no timer.
+    async fn warn_without_fallback(&self, wait: &Wait, stall_timeout: u64) {
+        if self.fallback_sources(wait).is_empty() {
             let warn_after = stall_timeout.max(self.timing.new_block_stall_timeout);
             self.clock.sleep("no fallback warning", warn_after).await;
-            if self.fallback_sources(wait, is_realtime).is_empty()
-                && !wait.settled.load(Ordering::SeqCst)
-            {
+            if self.fallback_sources(wait).is_empty() && !wait.settled.load(Ordering::SeqCst) {
                 wait.warned.store(true, Ordering::SeqCst);
+                let advice = if self.is_fallback_unused(&self.inner(), wait.is_realtime) {
+                    "The RPC fallback is only used after every chain has caught up."
+                } else {
+                    "To also check a second data source, add a fallback RPC: \
+                     https://docs.envio.dev/docs/HyperIndex/rpc-sync"
+                };
                 wait.logger.log(
                     Level::WARN,
-                    "No new block for a while. This can be normal on a quiet chain, and indexing \
-                     continues with the next block. To also check a second data source, add a \
-                     fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync",
+                    &format!(
+                        "No new block for a while. This can be normal on a quiet chain, and \
+                         indexing continues with the next block. {advice}"
+                    ),
                     &json!({ "waitedSeconds": wait.waited_seconds(&*self.clock) }),
                 );
             }
@@ -1394,12 +1440,7 @@ impl SourceManager {
     /// that has seen a newer block tells the two apart. Nothing polls between
     /// checks: a fallback recruited to poll would see the next block before the
     /// main stream pushes it, and read as the main source falling behind.
-    fn on_stall(
-        &self,
-        wait: &Arc<Wait>,
-        is_realtime: bool,
-        reduced_polling: bool,
-    ) -> oneshot::Receiver<()> {
+    fn on_stall(&self, wait: &Arc<Wait>, reduced_polling: bool) -> oneshot::Receiver<()> {
         // The sources already watching slow down from their next poll.
         if !wait.stalled.swap(true, Ordering::SeqCst) && !reduced_polling {
             for waiter in wait.watched() {
@@ -1407,7 +1448,7 @@ impl SourceManager {
             }
         }
 
-        let fallback_sources = self.fallback_sources(wait, is_realtime);
+        let fallback_sources = self.fallback_sources(wait);
 
         // A main source being polled is asked anyway; only one that relies on
         // its stream needs asking.
@@ -1420,7 +1461,6 @@ impl SourceManager {
         let (done, checked) = oneshot::channel();
         let round = Arc::new(StallCheck {
             wait: wait.clone(),
-            is_realtime,
             reduced_polling,
             remaining: AtomicUsize::new(main_checked.len() + fallback_sources.len()),
             done: Mutex::new(Some(done)),
@@ -1846,7 +1886,6 @@ impl SourceManager {
 /// again while it still owes an answer.
 struct StallCheck {
     wait: Arc<Wait>,
-    is_realtime: bool,
     reduced_polling: bool,
     remaining: AtomicUsize,
     done: Mutex<Option<oneshot::Sender<()>>>,
@@ -1866,7 +1905,7 @@ impl StallCheck {
         if self.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
             // Only in realtime has every chain caught up.
             if let Some(manager) = &manager
-                && self.is_realtime
+                && self.wait.is_realtime
                 && !self.wait.settled.load(Ordering::SeqCst)
             {
                 self.wait.logger.log(
@@ -1893,6 +1932,7 @@ impl StallCheck {
 struct Wait {
     manager: Weak<SourceManager>,
     known_height: u64,
+    is_realtime: bool,
     logger: BoundLogger,
     main_sources: Vec<usize>,
     settled: AtomicBool,
@@ -2008,11 +2048,18 @@ impl Wait {
             if let Some((source, source_height)) = furthest
                 && height.saturating_sub(source_height) > 1
             {
+                let msg = if manager.is_fallback_unused(&manager.inner(), self.is_realtime) {
+                    "The primary data source hasn't reported the latest block for a while, so it \
+                     was read from the RPC fallback. Historical sync starts once the primary \
+                     source answers."
+                } else {
+                    "The primary data source has had no new blocks for a while, but the fallback \
+                     has newer ones. Indexing continues with the help of the fallback until the \
+                     primary source catches up."
+                };
                 self.logger.log(
                     Level::INFO,
-                    "The primary data source has had no new blocks for a while, but the fallback has \
-                     newer ones. Indexing continues with the help of the fallback until the primary \
-                     source catches up.",
+                    msg,
                     &without_nulls(json!({
                         "source": manager.name(source),
                         "sourceHeight": (source_height > 0).then_some(source_height),

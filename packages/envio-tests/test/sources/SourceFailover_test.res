@@ -49,6 +49,13 @@ let failOver = async (
   await next.expectItemsQueries([{fromBlock, retryCount: 3, reply: upTo(toBlock)}])
 }
 
+// Only in realtime does a fallback take over from a failing sync source.
+let catchUp = async (~indexer: IndexerRunner.t, ~sync: ScriptedSource.t) => {
+  sync.resolveGetHeightOrThrow(100)
+  await sync.expectItemsQueries([{fromBlock: 1, reply: upTo(100)}])
+  await indexer.waitUntilIdle()
+}
+
 // What an operator is told about a source by name, such as it falling behind.
 let sourceLogs = (indexer: IndexerRunner.t) =>
   indexer.infoAndAboveLogs()->Array.filterMap(({msg}) =>
@@ -88,33 +95,150 @@ type Gravatar {
 `,
 )
 
+let twoChainScenario = Scenario.make(
+  ~configYaml=`
+name: source-failover-two-chains
+rollback_on_reorg: false
+contracts:
+  - name: Gravatar
+    events:
+      - event: "TestEvent()"
+chains:
+  - id: 100
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+  - id: 1337
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    max_reorg_depth: 0
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+`,
+  ~schema=`
+type Gravatar {
+  id: ID!
+  owner: String!
+}
+`,
+)
+
 describe("Source failover", () => {
+  // https://github.com/enviodev/hyperindex/issues/1818
   scenario->Scenario.it(
-    "Retries on same source twice before switching, then alternates every second retry",
-    ~sources=[{chain: 1337}, {chain: 1337, sourceFor: Fallback}],
-    async (~t, ~indexer as _, ~source) => {
+    "Keeps a failing backfill on the sync source, and fails over once caught up",
+    ~sources=[
+      {chain: 1337, pollingInterval: 50},
+      {chain: 1337, sourceFor: Fallback, pollingInterval: 50},
+    ],
+    async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let fallback = source(1337, ~index=1)
       sync.resolveGetHeightOrThrow(100)
+      for retryCount in 0 to 7 {
+        await sync.expectItemsQueries([{fromBlock: 1, retryCount, reply: withBackoff}])
+      }
+      await sync.expectItemsQueries([{fromBlock: 1, retryCount: 8, reply: upTo(100)}])
+      await indexer.waitUntilIdle()
+
+      sync.setAutoHeight(101)
+      await indexer.advanceTime(50)
+      await failOver(~failing=sync, ~next=fallback, ~fromBlock=101, ~toBlock=101)
+      t.expect(indexer->switchCount).toEqual(1)
+    },
+  )
+
+  // Entering realtime takes every chain at its head, so a height only the
+  // fallback has seen would hold the indexer in the backfill it can't leave.
+  twoChainScenario->Scenario.it(
+    "Leaves the backfill while a chain's sync source is stuck, then moves that chain to its fallback",
+    ~sources=[
+      {chain: 100, pollingInterval: 50},
+      {chain: 100, sourceFor: Fallback, pollingInterval: 50, autoHeight: 200},
+      {chain: 1337, pollingInterval: 50},
+    ],
+    ~sourceTiming={
+      newBlockStallTimeout: 100,
+      newBlockStallTimeoutRealtime: 100,
+      stalledPollingInterval: 50,
+      reducedPollingInterval: 50,
+    },
+    async (~t, ~indexer, ~source) => {
+      let stuck = source(100)
+      let fallback = source(100, ~index=1)
+      let slow = source(1337)
+      stuck.resolveGetHeightOrThrow(100)
+      slow.resolveGetHeightOrThrow(100)
+      await stuck.expectItemsQueries([{fromBlock: 1, reply: upTo(100)}])
+      stuck.setAutoHeight(100)
+      await slow.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
+      // Well past the stall window.
+      await indexer.advanceTime(1_000)
+      await fallback.expectNewHeightCalls(0)
+
+      await slow.expectItemsQueries([{fromBlock: 1, reply: upTo(100)}])
+      slow.setAutoHeight(100)
+      await indexer.waitUntilIdle()
+      await indexer.advanceTime(100)
+      await fallback.expectNewHeightCalls(1)
+      await fallback.expectItemsQueries([{fromBlock: 101, reply: LeavePending}])
+      t.expect((
+        stuck.pendingItemsQueries,
+        // The other chain has no fallback, and is told how to add one.
+        indexer.infoAndAboveLogs()->Array.filterMap(
+          ({msg, params}) =>
+            msg->String.startsWith("No new block") &&
+              params->Dict.get("chainId") == Some(JSON.Number(100.))
+              ? Some(msg)
+              : None,
+        ),
+      )).toEqual((
+        [],
+        [
+          "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. The RPC fallback is only used after every chain has caught up.",
+        ],
+      ))
+    },
+  )
+
+  scenario->Scenario.it(
+    "Retries on same source twice before switching, then alternates every second retry",
+    ~sources=[{chain: 1337, pollingInterval: 50}, {chain: 1337, sourceFor: Fallback}],
+    async (~t, ~indexer, ~source) => {
+      let sync = source(1337)
+      let fallback = source(1337, ~index=1)
+      await catchUp(~indexer, ~sync)
+      sync.setAutoHeight(101)
+      await indexer.advanceTime(50)
       // Back to sync once the fallback has had its two attempts: sync failed
       // longest ago, so it is the closest to recovering.
       let attempts = [(sync, 0), (sync, 1), (sync, 2), (fallback, 3), (fallback, 4)]
       for idx in 0 to attempts->Array.length - 1 {
         let (mock, retryCount) = attempts->Array.getUnsafe(idx)
-        await mock.expectItemsQueries([{fromBlock: 1, retryCount, reply: withBackoff}])
+        await mock.expectItemsQueries([{fromBlock: 101, retryCount, reply: withBackoff}])
       }
-      await sync.expectItemsQueries([{fromBlock: 1, retryCount: 5, reply: LeavePending}])
+      await sync.expectItemsQueries([{fromBlock: 101, retryCount: 5, reply: LeavePending}])
       t.expect(fallback.pendingItemsQueries).toEqual([])
     },
   )
 
   scenario->Scenario.it(
     "Keeps retrying a source behind the head for about 10 seconds before failing over",
-    ~sources=[{chain: 1337}, {chain: 1337, sourceFor: Fallback}],
+    ~sources=[{chain: 1337, pollingInterval: 50}, {chain: 1337, sourceFor: Fallback}],
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let fallback = source(1337, ~index=1)
-      sync.resolveGetHeightOrThrow(100)
+      await catchUp(~indexer, ~sync)
+      sync.setAutoHeight(101)
+      await indexer.advanceTime(50)
       // 100ms doubling to a 1s cap: about 10s on the source before the 13th
       // attempt moves to the fallback, paced only by the 50ms floor. A replica
       // only briefly behind its siblings must not be traded away within a few
@@ -127,8 +251,9 @@ describe("Source failover", () => {
         ~waits=[100, 200, 400, 800, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 50],
       )
       await fallback.expectItemsQueries([{retryCount: 13, reply: LeavePending}])
-      // The first height, and the poll the hold starts on failing over.
-      await sync.expectNewHeightCalls(2)
+      // The first height, the next one, and the poll the hold starts on
+      // failing over.
+      await sync.expectNewHeightCalls(3)
       t.expect((
         early,
         indexer.allLogsAsJson()->Array.filterMap(
@@ -200,7 +325,7 @@ describe("Source failover", () => {
         [],
         [],
         [
-          "ScriptedSource is still catching up to block 150. This is a delay on the provider's side; indexing will continue automatically, using another data source if one is configured.",
+          "ScriptedSource is still catching up to block 150. This is a delay on the provider's side; indexing will continue automatically.",
         ],
         2,
       ))
@@ -285,20 +410,16 @@ describe("Source failover", () => {
   // https://github.com/enviodev/hyperindex/issues/1829
   twoPartitionScenario->Scenario.it(
     "Keeps a source held when a query sent before the hold succeeds",
-    ~sources=[
-      {chain: 1337, pollingInterval: 50},
-      {chain: 1337, sourceFor: Fallback, pollingInterval: 50},
-    ],
+    ~sources=[{chain: 1337, pollingInterval: 50}, {chain: 1337, pollingInterval: 50}],
     ~maxAddrInPartition=1,
-    ~sourceTiming={newBlockStallTimeout: 10, reducedPollingInterval: 1_000},
+    ~sourceTiming={reducedPollingInterval: 1_000},
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
-      let fallback = source(1337, ~index=1)
-      // Sync never answers the first height; the fallback, recruited once that
-      // stalls, reports 200.
-      fallback.setAutoHeight(200)
-      await indexer.advanceTime(10)
-      // Sync stopped at 100. Partition 1's first range stays in flight on it.
+      let other = source(1337, ~index=1)
+      // The server that answered the height is ahead of those that answer the
+      // queries, which stopped at 100.
+      sync.resolveGetHeightOrThrow(200)
+      // Partition 1's first range stays in flight on it.
       await sync.expectItemsQueries([
         {partitionId: "0", fromBlock: 1, reply: upTo(100)},
         {partitionId: "1", fromBlock: 1, reply: LeavePending},
@@ -314,14 +435,14 @@ describe("Source failover", () => {
         ])
         await indexer.advanceTime(waits->Array.getUnsafe(retryCount))
       }
-      await fallback.expectItemsQueries([
+      await other.expectItemsQueries([
         {partitionId: "0", fromBlock: 101, retryCount: 13, reply: upTo(200)},
       ])
 
       // The range it was sent before the hold is one it can serve, which shows
       // nothing about the head.
       await sync.expectItemsQueries([{partitionId: "1", fromBlock: 1, reply: upTo(100)}])
-      await fallback.expectItemsQueries([{partitionId: "1", fromBlock: 101, reply: LeavePending}])
+      await other.expectItemsQueries([{partitionId: "1", fromBlock: 101, reply: LeavePending}])
       t.expect(sync.pendingItemsQueries).toEqual([])
     },
   )
@@ -540,12 +661,22 @@ describe("Source failover", () => {
     ~sources=[{chain: 1337}, {chain: 1337, sourceFor: Fallback}],
     // Recruits the fallback for the very first wait.
     ~sourceTiming={newBlockStallTimeout: 0},
-    async (~t, ~indexer as _, ~source) => {
+    async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       let fallback = source(1337, ~index=1)
       await Scenario.resolveInitialHeight(~source=fallback, ~head=100)
       await sync.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
-      t.expect(fallback.pendingItemsQueries).toEqual([])
+      t.expect((
+        fallback.pendingItemsQueries,
+        indexer.infoAndAboveLogs()->Array.filterMap(
+          ({msg}) => msg->String.startsWith("The primary data source") ? Some(msg) : None,
+        ),
+      )).toEqual((
+        [],
+        [
+          "The primary data source hasn't reported the latest block for a while, so it was read from the RPC fallback. Historical sync starts once the primary source answers.",
+        ],
+      ))
     },
   )
 
@@ -564,28 +695,26 @@ describe("Source failover", () => {
         [sync, fallback]->Array.forEach(mock => mock.setAutoHeight(head))
         await indexer.advanceTime(50)
       }
-      sync.resolveGetHeightOrThrow(100)
-      await failOver(~failing=sync, ~next=fallback, ~fromBlock=1, ~toBlock=100)
-      // Caught up at block 100: entering realtime re-sends what is in flight,
-      // so it finishes before the next head is fetched.
-      await indexer.waitUntilIdle()
+      await catchUp(~indexer, ~sync)
+      await newHead(101)
+      await failOver(~failing=sync, ~next=fallback, ~fromBlock=101, ~toBlock=101)
 
       // Sync is still within its recovery timeout.
-      await newHead(101)
-      await fallback.expectItemsQueries([{fromBlock: 101, reply: upTo(101)}])
+      await newHead(102)
+      await fallback.expectItemsQueries([{fromBlock: 102, reply: upTo(102)}])
 
       await indexer.advanceTime(200)
-      await newHead(102)
+      await newHead(103)
       // A success clears the failure, so failing again starts a fresh recovery
       // timeout rather than counting from the first one.
-      await failOver(~failing=sync, ~next=fallback, ~fromBlock=102, ~toBlock=102)
+      await failOver(~failing=sync, ~next=fallback, ~fromBlock=103, ~toBlock=103)
 
-      await newHead(103)
-      await fallback.expectItemsQueries([{fromBlock: 103, reply: upTo(103)}])
+      await newHead(104)
+      await fallback.expectItemsQueries([{fromBlock: 104, reply: upTo(104)}])
 
       await indexer.advanceTime(200)
-      await newHead(104)
-      await sync.expectItemsQueries([{fromBlock: 104, reply: LeavePending}])
+      await newHead(105)
+      await sync.expectItemsQueries([{fromBlock: 105, reply: LeavePending}])
       t.expect(fallback.pendingItemsQueries).toEqual([])
     },
   )

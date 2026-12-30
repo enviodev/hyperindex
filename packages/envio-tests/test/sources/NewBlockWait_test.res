@@ -37,7 +37,7 @@ let backfill = async (~sync: ScriptedSource.t, ~head=100) => {
 let hasLog = (indexer: IndexerRunner.t, msg) =>
   indexer.allLogsAsJson()->Array.some(line => line->Dict.get("msg") == Some(String(msg)))
 
-let fallbackAhead = "The primary data source has had no new blocks for a while, but the fallback has newer ones. Indexing continues with the help of the fallback until the primary source catches up."
+let readFromFallback = "The primary data source hasn't reported the latest block for a while, so it was read from the RPC fallback. Historical sync starts once the primary source answers."
 let noNewBlock = "No new block for a while. This can be normal on a quiet chain, and indexing continues with the next block. To also check a second data source, add a fallback RPC: https://docs.envio.dev/docs/HyperIndex/rpc-sync"
 
 describe("Waiting for the first height", () => {
@@ -180,7 +180,7 @@ describe("Waiting for the first height", () => {
       await indexer.advanceTime(49)
       await sync.expectNewHeightCalls(49)
       await fallback.expectNewHeightCalls(0)
-      let warnedEarly = indexer->hasLog(fallbackAhead)
+      let warnedEarly = indexer->hasLog(readFromFallback)
 
       // Sync is polled anyway, so the stall check asks only the fallback.
       await indexer.advanceTime(1)
@@ -198,7 +198,7 @@ describe("Waiting for the first height", () => {
       await fallback.expectNewHeightCalls(0)
       t.expect((
         warnedEarly,
-        indexer->hasLog(fallbackAhead),
+        indexer->hasLog(readFromFallback),
         fallback.pendingItemsQueries,
       )).toEqual((false, true, []))
     },

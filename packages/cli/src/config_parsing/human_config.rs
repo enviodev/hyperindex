@@ -746,10 +746,11 @@ pub(crate) mod evm {
         )]
         Sync,
         #[schemars(
-            description = "Use RPC as a backup for the main data-source: while the main one is \
-                           failing or behind, both during historical sync and at the head. RPC \
-                           can need a request per block and per transaction with events, so an \
-                           outage during historical sync can use up a metered endpoint's quota."
+            description = "Use RPC as a backup for the main data-source once every chain has \
+                           caught up: it takes over while the main one is failing or behind. \
+                           Historical sync waits for the main data-source instead, as reading \
+                           history can take an RPC request per block and per transaction. To read \
+                           it from an RPC anyway, use `sync`."
         )]
         Fallback,
         #[schemars(
@@ -1196,7 +1197,11 @@ pub(crate) mod svm {
     #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, JsonSchema)]
     #[serde(rename_all = "lowercase")]
     pub(crate) enum For {
-        #[schemars(description = "Use RPC as a backup for HyperSync, when it stalls or fails.")]
+        #[schemars(
+            description = "Use RPC as a backup for HyperSync once every chain has caught up: it \
+                           takes over while HyperSync stalls or fails. Historical sync waits for \
+                           HyperSync instead."
+        )]
         Fallback,
     }
 
