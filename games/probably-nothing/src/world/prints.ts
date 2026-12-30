@@ -618,7 +618,7 @@ function priceTag(g: CanvasRenderingContext2D, line: string, small: string, colo
   g.fillStyle = "#3a2417";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.font = `400 50px ${FONTS.hand}`;
+  g.font = `400 55px ${FONTS.hand}`;
   g.fillText(line, 128, 46, 220);
   g.font = `400 40px ${FONTS.hand}`;
   g.fillText(small, 128, 92, 220);

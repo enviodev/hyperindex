@@ -22,6 +22,9 @@ check("a thrown toy comes back from a shelf and from a duck, and the duck squeak
     landings[what] = past !== null && past < PAST;
   }
   const words = Object.values(DUCK_WORDS).map(([, text]) => text);
+  // While the story is told a duck only squeaks, so it is hit once more afterwards.
+  await game.until("the end of the story", ({ saying }) => saying === null, 15);
+  await game.page.evaluate(() => window.wholeLooks!.throwAt("duck"));
   await game.until("what the duck says", ({ said }) => said.some(({ text }) => words.some((word) => word.startsWith(text))), 15);
   expect(landings).toEqual({ shelf: true, duck: true });
 }, { ...onto("genesis"), drawOneOf: 60 });

@@ -1098,6 +1098,7 @@ export const STYLES: Record<StyleId, Style> = {
     lamp: "#ffc48c",
     brightness: 20,
     damage: 0.7,
+    beams: "broad",
     bounce: { walls: "#b9acd6", floor: "#b5a4a8" },
     strings: { colors: ["#ff8f6b", "#ffb45e", "#ffd592"], waiting: 0.07, lit: 0.66 },
     floor: [layFloor("floor"), layFloor("rug", PERIWINKLE, 0.02)],

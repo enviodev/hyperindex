@@ -27,12 +27,12 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(6, "green", "MINER", "Makes the next box and gets paid for it. They don't dig. They just like the word."),
   ],
   dao: [
-    note(1, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
+    note(3, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
     note(4, "yellow", "SMART CONTRACT", "A machine that does just what its rules say. Even if they're wrong."),
   ],
   kitties: [
-    note(2, "green", "FAILED", "It didn't work. You still pay."),
     note(3, "yellow", "GAS", "What you pay to get into a box. When it's full, you pay more."),
+    note(4, "green", "FAILED", "It didn't work. You still pay."),
   ],
   defi: [
     note(5, "yellow", "LIQUIDITY POOL", "Yams go in. Lemons come out. The fewer lemons, the more they cost."),
