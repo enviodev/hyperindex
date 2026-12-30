@@ -14,7 +14,7 @@ export interface Note {
 
 const note = (hall: number, color: Note["color"], title: string, text: string) => ({ hall, note: { title, text, color } });
 
-/** Stuck up just before the word matters. `hall` is counted from the first. */
+/** Stuck up just before the word matters, or just after the task whose answer it is. `hall` is counted from the first. */
 export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   dyor: [
     note(2, "yellow", "ADDRESS", "Where a coin lives. It's 40 letters and numbers. Nobody can remember them."),
@@ -47,7 +47,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
     note(5, "green", "PROOF OF STAKE", "Before: burn electricity to make a box. Now: leave a deposit, and take turns."),
     note(6, "blue", "THE MERGE", "The day they stopped guessing. It saved nearly all the electricity. There was no cake."),
   ],
-  halt: [note(6, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.")],
+  halt: [note(7, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.")],
   weekend: [
     note(3, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
     note(4, "pink", "RESERVES", "The real dollars behind the digital one. Some are in this bank."),
@@ -55,7 +55,7 @@ export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
   ],
   letters: [
     note(1, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why."),
-    note(5, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them."),
+    note(6, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them."),
     note(7, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet."),
   ],
   head: [
