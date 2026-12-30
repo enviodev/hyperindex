@@ -1,0 +1,53 @@
+{
+  "places": {
+    "plain": {
+      "room before genesis": 28.8,
+      "ride genesis": 74.2,
+      "room before dao": 33.2,
+      "ride dao": 71.8,
+      "ride kitties": 62.5,
+      "ride defi": 65.3,
+      "ride jpegs": 74.3,
+      "ride peg": 67.5,
+      "ride merge": 75.8,
+      "ride halt": 64.6,
+      "ride weekend": 69.1,
+      "room before letters": 16,
+      "ride letters": 77.4,
+      "room before head": 34,
+      "ride head": 82.4,
+      "room before locks": 72.2,
+      "ride locks": 76,
+      "room before the morning": 21,
+      "ride morning": 156
+    },
+    "curious": {
+      "room before genesis": 32.8,
+      "ride genesis": 175.8,
+      "room before dao": 56,
+      "ride dao": 117.8,
+      "ride kitties": 110.2,
+      "ride defi": 118.6,
+      "ride jpegs": 123.4,
+      "ride peg": 89,
+      "ride merge": 89.1,
+      "ride halt": 109.1,
+      "ride weekend": 95.1,
+      "room before letters": 25.6,
+      "ride letters": 98.1,
+      "room before head": 36.2,
+      "ride head": 137.9,
+      "room before locks": 72.2,
+      "ride locks": 93,
+      "room before the morning": 22.6,
+      "ride morning": 211.1
+    }
+  },
+  "changes": [
+    {
+      "because": "The first evening that was written down",
+      "adds": 1222.1,
+      "seconds": 1222.1
+    }
+  ]
+}
