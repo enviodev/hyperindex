@@ -2342,7 +2342,9 @@ type EvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
-            /** Override block fields. */
+            /** Override block fields, which all items on one block share. Without a
+             * number, the item is on the previous item's block, or on the next one if
+             * it gives a field another value. */
             block?: Partial<Contracts[C][E]["block"]>;
             /** Override transaction fields. The event belongs to the block's
              * transaction at `transactionIndex` (0 by default, settable when
@@ -2386,7 +2388,9 @@ type FuelSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             srcAddress?: Address;
             /** Override the log index. Auto-increments by default. */
             logIndex?: number;
-            /** Override block fields. */
+            /** Override block fields, which all items on one block share. Without a
+             * height, the item is on the previous item's block, or on the next one if
+             * it gives a field another value. */
             block?: Partial<Contracts[C][E]["block"]>;
             /** Override transaction fields. */
             transaction?: Partial<Contracts[C][E]["transaction"]>;
@@ -2456,7 +2460,9 @@ type SvmSimulateItem<Config extends IndexerConfigTypes = GlobalConfig> =
             accountArguments?: readonly string[];
             /** Logs scoped to this instruction. */
             logs?: readonly { readonly kind?: string; readonly message?: string }[];
-            /** Override block fields. */
+            /** Override block fields, which all items on one block share. Without a
+             * slot, the item is on the previous item's block, or on the next one if
+             * it gives a field another value. */
             block?: Partial<SvmAllBlockFields>;
             /** Override transaction fields. `accountActivities` are joined onto named accounts at process time. */
             transaction?: Partial<SvmAllTransactionFields> & {

@@ -507,15 +507,6 @@ fn rpc_object(fields: &Map<String, Value>, is_block: bool) -> ValueResult<Map<St
     Ok(object)
 }
 
-/// A block number a test gave, `None` for none or 0, which reads as unset.
-fn block_number_in(fields: Option<&Map<String, Value>>, key: &str) -> ValueResult<Option<u64>> {
-    match fields.and_then(|fields| fields.get(key)) {
-        None | Some(Value::Null) => Ok(None),
-        Some(number) => at_key(key, || value::unsigned_u64(number))
-            .map(|number| (number != 0).then_some(number)),
-    }
-}
-
 fn optional_object<'v>(
     item: &'v Map<String, Value>,
     key: &str,
@@ -542,12 +533,9 @@ struct Reader<'a> {
     /// EVM: per block, its transactions' fields by index, as RPC values.
     evm_transactions: BTreeMap<u64, BTreeMap<u32, Map<String, Value>>>,
     simulated_transactions: HashSet<(u64, u32)>,
-    /// One block per number: one given on its own, else the first an item
-    /// carried. EVM as RPC values.
-    evm_blocks: BTreeMap<u64, Map<String, Value>>,
+    /// Per block, the fields the items on it gave, as they gave them.
+    blocks: BTreeMap<u64, Map<String, Value>>,
     own_blocks: HashSet<u64>,
-    fuel_blocks: BTreeMap<u64, (Option<Vec<u8>>, u64)>,
-    svm_blocks: BTreeMap<u64, (simple::Block, Option<SvmTransactionCounts>)>,
     svm_transactions: BTreeMap<(u64, u32), (simple::Transaction, Vec<simple::AccountActivity>)>,
     /// SVM: per `(slot, transaction)`, its instructions' paths to the item.
     svm_paths: HashMap<(u64, u32), BTreeMap<Vec<u32>, usize>>,
@@ -609,58 +597,42 @@ impl<'a> Reader<'a> {
     }
 
     /// The block an item lands on, its fields read and the block made
-    /// current.
-    /// The block the item being read, and each after it that names none,
-    /// lands on.
-    fn land_on(&mut self, number: u64) {
+    /// current. One that gives no number and disagrees with the current block
+    /// lands on the next block it agrees with.
+    fn read_block(&mut self, block: Option<&Map<String, Value>>) -> ValueResult<u64> {
+        let ecosystem = self.shared.ecosystem;
+        let number_key = match ecosystem {
+            Ecosystem::Evm => "number",
+            Ecosystem::Fuel => "height",
+            Ecosystem::Svm => "slot",
+        };
+        let mut fields = block.cloned().unwrap_or_default();
+        fields.retain(|_, value| !value.is_null() && value.as_str() != Some(""));
+        let number = at_key("block", || {
+            let given_number = fields
+                .remove(number_key)
+                .map(|number| at_key(number_key, || value::unsigned_u64(&number)))
+                .transpose()?;
+            let mut number = given_number.unwrap_or(self.current_block);
+            loop {
+                let held = self.blocks.entry(number).or_default();
+                let Some(key) = conflicting_block_field(ecosystem, number, held, &fields)? else {
+                    held.extend(fields);
+                    return Ok(number);
+                };
+                if given_number.is_some() {
+                    return Err(ValueError::new(format!(
+                        "the block at {number_key} {number} already has {}, got {}. Items on one block share its fields. Give this item another {number_key}, or leave the {number_key} out to put it on the next block.",
+                        value::shown(&held[&key]),
+                        value::shown(&fields[&key]),
+                    ))
+                    .at_key(&key));
+                }
+                number += 1;
+            }
+        })?;
         self.current_block = number;
         self.highest_block = self.highest_block.max(number);
-    }
-
-    fn read_block(&mut self, block: Option<&Map<String, Value>>, own: bool) -> ValueResult<u64> {
-        let number = match self.shared.ecosystem {
-            Ecosystem::Evm => {
-                let number = block_number_in(block, "number")?.unwrap_or(self.current_block);
-                let mut row = match block {
-                    Some(block) => at_key("block", || rpc_object(block, true))?,
-                    None => Map::new(),
-                };
-                row.insert("number".to_string(), hex_quantity(number));
-                for (key, default) in evm_block_defaults(number) {
-                    row.entry(key).or_insert(default);
-                }
-                carry(&mut self.evm_blocks, number, row, own);
-                number
-            }
-            Ecosystem::Fuel => {
-                let number = block_number_in(block, "height")?.unwrap_or(self.current_block);
-                let field = |key: &str| {
-                    block
-                        .and_then(|block| block.get(key))
-                        .filter(|value| !value.is_null())
-                };
-                let id = field("id")
-                    .filter(|id| id.as_str() != Some(""))
-                    .map(|id| at_key("block", || at_key("id", || value::fixed_bytes(id, 32))))
-                    .transpose()?;
-                let time = field("time")
-                    .map(|time| at_key("block", || at_key("time", || value::unsigned_u64(time))))
-                    .transpose()?
-                    .unwrap_or(0);
-                carry(&mut self.fuel_blocks, number, (id, time), own);
-                number
-            }
-            Ecosystem::Svm => {
-                let number = match block.and_then(|block| block.get("slot")) {
-                    None | Some(Value::Null) => self.current_block,
-                    Some(slot) => at_key("block", || at_key("slot", || value::unsigned_u64(slot)))?,
-                };
-                let row = at_key("block", || svm_block(number, block))?;
-                carry(&mut self.svm_blocks, number, row, own);
-                number
-            }
-        };
-        self.land_on(number);
         Ok(number)
     }
 
@@ -669,7 +641,7 @@ impl<'a> Reader<'a> {
         let block =
             optional_object(item, "block").map_err(|error| item_error(chain_id, index, error))?;
         let number = self
-            .read_block(block, true)
+            .read_block(block)
             .map_err(|error| item_error(chain_id, index, error))?;
         if !self.own_blocks.insert(number) {
             let error = ValueError::new(format!(
@@ -735,9 +707,7 @@ impl<'a> Reader<'a> {
                 None => {
                     held.insert(key, value);
                 }
-                // RPC values are hex, which reads the same in either case.
-                Some(kept)
-                    if kept.to_string().to_lowercase() == value.to_string().to_lowercase() => {}
+                Some(kept) if is_same_rpc_value(kept, &value) => {}
                 Some(_) => {
                     return Err(ValueError::new(format!(
                         "block {block} already has a transaction at index {transaction_index} with another \"{key}\""
@@ -756,7 +726,7 @@ impl<'a> Reader<'a> {
         let block =
             optional_object(item, "block").map_err(|error| item_error(chain_id, index, error))?;
         let block = self
-            .read_block(block, false)
+            .read_block(block)
             .map_err(|error| item_error(chain_id, index, error))?;
         let fields = optional_object(item, "transaction")
             .map_err(|error| item_error(chain_id, index, error))?
@@ -874,7 +844,7 @@ impl<'a> Reader<'a> {
         };
         let block = optional_object(item, "block").map_err(in_item)?;
         let transaction = optional_object(item, "transaction").map_err(in_item)?;
-        let block = self.read_block(block, false).map_err(in_item)?;
+        let block = self.read_block(block).map_err(in_item)?;
         let params = item.get("params").cloned().unwrap_or(Value::Null);
         let registration = registrations[0].index;
         let (row, position) = match ecosystem {
@@ -1049,17 +1019,19 @@ impl<'a> Reader<'a> {
                     .map_err(in_item)?,
             ),
         };
-        let slot = slot.or(block_slot).unwrap_or(self.current_block);
-        if let Some(block_slot) = block_slot.filter(|block_slot| *block_slot != slot) {
+        if let (Some(slot), Some(block_slot)) = (slot, block_slot)
+            && slot != block_slot
+        {
             let error = ValueError::new(format!(
                 "is {slot} but block.slot is {block_slot}. Give the slot once."
             ));
             return Err(in_item(error.at_key("slot")));
         }
-        self.land_on(slot);
         let mut block = block.cloned().unwrap_or_default();
-        block.insert("slot".to_string(), Value::from(slot));
-        self.read_block(Some(&block), false).map_err(in_item)?;
+        if let Some(slot) = slot {
+            block.insert("slot".to_string(), Value::from(slot));
+        }
+        let slot = self.read_block(Some(&block)).map_err(in_item)?;
 
         let transaction = optional_object(item, "transaction").map_err(in_item)?;
         let transaction_index = match transaction
@@ -1207,7 +1179,11 @@ impl<'a> Reader<'a> {
             }
             std::collections::btree_map::Entry::Occupied(mut entry) => {
                 let (held, held_activities) = entry.get_mut();
-                merge_svm_transaction(held, transaction_row);
+                if let Some(field) = merge_svm_transaction(held, transaction_row) {
+                    return Err(in_item(ValueError::new(format!(
+                        "slot {slot} already has a transaction at index {transaction_index} with another \"{field}\". Give this item its own transaction.transactionIndex (0 when left out) or the same {field}."
+                    )).at_key("transaction")));
+                }
                 held_activities.extend(activities);
             }
         }
@@ -1256,6 +1232,7 @@ impl<'a> Reader<'a> {
         let mut transaction_rows = transactions.builder();
         let mut block_rows = blocks.builder();
         let fail = |error: anyhow::Error| format!("simulate: {error:#}");
+        let block_error = |error: ValueError| simulate_error(error.describe("block"));
         match ecosystem {
             Ecosystem::Evm => {
                 for (block, by_index) in &self.evm_transactions {
@@ -1273,13 +1250,15 @@ impl<'a> Reader<'a> {
                         push_simulated_transaction(&mut transaction_rows, &row).map_err(fail)?;
                     }
                 }
-                for fields in self.evm_blocks.values() {
-                    push_simulated_block(&mut block_rows, fields).map_err(fail)?;
+                for (number, given) in &self.blocks {
+                    let fields = evm_block(*number, given).map_err(block_error)?;
+                    push_simulated_block(&mut block_rows, &fields).map_err(fail)?;
                 }
             }
             Ecosystem::Fuel => {
-                for (height, (id, time)) in &self.fuel_blocks {
-                    fuel::push_block(&mut block_rows, *height, id.as_deref(), Some(*time));
+                for (height, given) in &self.blocks {
+                    let (id, time) = fuel_block(given).map_err(block_error)?;
+                    fuel::push_block(&mut block_rows, *height, id.as_deref(), Some(time));
                 }
             }
             Ecosystem::Svm => {
@@ -1287,8 +1266,9 @@ impl<'a> Reader<'a> {
                     let touched: Vec<&simple::AccountActivity> = activities.iter().collect();
                     svm::push_transaction(&mut transaction_rows, transaction, Some(&touched));
                 }
-                for (block, counts) in self.svm_blocks.values() {
-                    svm::push_block(&mut block_rows, block, *counts).map_err(fail)?;
+                for (slot, given) in &self.blocks {
+                    let (block, counts) = svm_block(*slot, given).map_err(block_error)?;
+                    svm::push_block(&mut block_rows, &block, counts).map_err(fail)?;
                 }
             }
         }
@@ -1311,53 +1291,93 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A block given on its own replaces the one an item carried; a carried one
-/// keeps the first.
-fn carry<T>(blocks: &mut BTreeMap<u64, T>, number: u64, row: T, own: bool) {
-    if own {
-        blocks.insert(number, row);
-    } else {
-        blocks.entry(number).or_insert(row);
+/// RPC values are hex, which reads the same in either case.
+fn is_same_rpc_value(one: &Value, other: &Value) -> bool {
+    one.to_string().eq_ignore_ascii_case(&other.to_string())
+}
+
+/// The first field given another value than the block holds, however the two are
+/// spelled: `7n` is `"0x7"`. Reads each one, so a bad value names the item.
+fn conflicting_block_field(
+    ecosystem: Ecosystem,
+    number: u64,
+    held: &Map<String, Value>,
+    given: &Map<String, Value>,
+) -> ValueResult<Option<String>> {
+    for (key, value) in given {
+        let one = Map::from_iter([(key.clone(), value.clone())]);
+        let other = Map::from_iter([(key.clone(), held.get(key).unwrap_or(value).clone())]);
+        let is_same = match ecosystem {
+            Ecosystem::Evm => is_same_rpc_value(
+                &Value::Object(evm_block(number, &one)?),
+                &Value::Object(evm_block(number, &other)?),
+            ),
+            Ecosystem::Fuel => fuel_block(&one)? == fuel_block(&other)?,
+            Ecosystem::Svm => svm_block(number, &one)? == svm_block(number, &other)?,
+        };
+        if !is_same {
+            return Ok(Some(key.clone()));
+        }
     }
+    Ok(None)
+}
+
+/// A block as a JSON-RPC node returns it: the fields the items gave, and a
+/// default for each other one every block has.
+fn evm_block(number: u64, given: &Map<String, Value>) -> ValueResult<Map<String, Value>> {
+    let mut block = rpc_object(given, true)?;
+    block.insert("number".to_string(), hex_quantity(number));
+    for (key, default) in evm_block_defaults(number) {
+        block.entry(key).or_insert(default);
+    }
+    Ok(block)
+}
+
+/// A Fuel block's id, `None` for one no item gave, and its time.
+fn fuel_block(given: &Map<String, Value>) -> ValueResult<(Option<Vec<u8>>, u64)> {
+    let id = given
+        .get("id")
+        .map(|id| at_key("id", || value::fixed_bytes(id, 32)))
+        .transpose()?;
+    let time = given
+        .get("time")
+        .map(|time| at_key("time", || value::unsigned_u64(time)))
+        .transpose()?
+        .unwrap_or(0);
+    Ok((id, time))
 }
 
 /// A slot's block. Its transaction counts, which a source tallies from the
 /// slot's transactions, are taken as given.
 fn svm_block(
     slot: u64,
-    block: Option<&Map<String, Value>>,
+    given: &Map<String, Value>,
 ) -> ValueResult<(simple::Block, Option<SvmTransactionCounts>)> {
-    let field = |key: &str| {
-        block
-            .and_then(|block| block.get(key))
-            .filter(|value| !value.is_null())
-    };
     let number = |key: &str| {
-        field(key)
+        given
+            .get(key)
             .map(|given| at_key(key, || value::unsigned_u64(given)))
             .transpose()
     };
     let hash = |key: &str| {
-        field(key)
+        given
+            .get(key)
             .map(|given| at_key(key, || base58(value::text(given)?)))
             .transpose()
     };
-    if let Some(block) = block {
-        for key in block.keys() {
-            if ![
-                "slot",
-                "time",
-                "hash",
-                "height",
-                "parentSlot",
-                "parentHash",
-                "transactionCount",
-                "failedTransactionCount",
-            ]
-            .contains(&key.as_str())
-            {
-                return Err(ValueError::new(format!("unknown block field \"{key}\"")));
-            }
+    for key in given.keys() {
+        if ![
+            "time",
+            "hash",
+            "height",
+            "parentSlot",
+            "parentHash",
+            "transactionCount",
+            "failedTransactionCount",
+        ]
+        .contains(&key.as_str())
+        {
+            return Err(ValueError::new(format!("unknown block field \"{key}\"")));
         }
     }
     let total = number("transactionCount")?;
@@ -1568,27 +1588,33 @@ fn svm_activity(
 }
 
 /// Fills what the held transaction lacks from another instruction's view of
-/// it.
-fn merge_svm_transaction(held: &mut simple::Transaction, other: simple::Transaction) {
+/// it. Gives the first field the two disagree on.
+fn merge_svm_transaction(
+    held: &mut simple::Transaction,
+    other: simple::Transaction,
+) -> Option<&'static str> {
     macro_rules! fill {
-        ($($field:ident),*) => {
-            $(if held.$field.is_none() {
-                held.$field = other.$field;
+        ($($field:ident: $name:literal),* $(,)?) => {
+            $(match (&held.$field, other.$field) {
+                (None, given) => held.$field = given,
+                (Some(kept), Some(given)) if *kept != given => return Some($name),
+                (Some(_), _) => {}
             })*
         };
     }
     fill!(
-        transaction_id,
-        signatures,
-        fee_payer,
-        success,
-        err,
-        fee,
-        compute_units_consumed,
-        account_keys,
-        recent_blockhash,
-        version
+        transaction_id: "signature",
+        signatures: "allSignatures",
+        fee_payer: "feePayer",
+        success: "success",
+        err: "err",
+        fee: "fee",
+        compute_units_consumed: "computeUnitsConsumed",
+        account_keys: "accountKeys",
+        recent_blockhash: "recentBlockhash",
+        version: "version",
     );
+    None
 }
 
 /// Reads the chain's items into the rows a node would return for them.
@@ -1607,10 +1633,8 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         delivery: BTreeMap::new(),
         evm_transactions: BTreeMap::new(),
         simulated_transactions: HashSet::new(),
-        evm_blocks: BTreeMap::new(),
+        blocks: BTreeMap::new(),
         own_blocks: HashSet::new(),
-        fuel_blocks: BTreeMap::new(),
-        svm_blocks: BTreeMap::new(),
         svm_transactions: BTreeMap::new(),
         svm_paths: HashMap::new(),
         placeholders: PlaceholderAddresses::default(),
