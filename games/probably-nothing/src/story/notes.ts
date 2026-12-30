@@ -46,7 +46,7 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   ],
   jpegs: [
     note(4, "yellow", "NFT", "Anybody can copy the picture. The gold label says which one is yours."),
-    note(5, "blue", "APPROVAL", "You tell a machine: you may take my things. Read HOW MANY."),
+    note(8, "blue", "APPROVAL", "You tell a machine: you may take my things. Read HOW MANY."),
   ],
   peg: [note(5, "yellow", "STABLECOIN", "A coin that promises to be worth one dollar. Ask what's behind it.")],
   merge: [
@@ -66,11 +66,11 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   ],
   head: [
     note(8, "yellow", "INDEXER", "It reads the whole notebook once and remembers."),
-    note(10, "pink", "SECRET WORDS", "Twelve words that open everything. Never tell ANYBODY. Even if they say please.", 1),
   ],
   locks: [
-    note(2, "yellow", "SMART ACCOUNT", "Like a little robot. You can teach it a new lock."),
+    note(2, "pink", "SECRET WORDS", "Twelve words that open everything you have. Keep them on paper, never in a photo."),
     note(4, "green", "DECENTRALISED", "Nobody's in charge. If you need help, you ask everybody."),
+    note(6, "yellow", "SMART ACCOUNT", "Like a little robot. You can teach it a new lock."),
   ],
 };
 
