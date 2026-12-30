@@ -85,9 +85,9 @@ function shown(look: string, ride: { z: number }, people: People, sight: Sight):
   };
 }
 const spare = new THREE.Matrix4();
-/** The driver's eyes where the wagon stops for a scene. */
-export function eyesBefore({ look, hall }: Shown): THREE.Vector3 {
-  return new THREE.Vector3(0, EYES_HIGH, stopsOf(look).find(({ id }) => id === `scene ${hall}`)!.z);
+/** The driver's eyes where the wagon stops for a scene, or before one that it only rolls past. */
+export function eyesBefore({ look, hall, group }: Shown): THREE.Vector3 {
+  return new THREE.Vector3(0, EYES_HIGH, stopsOf(look).find(({ id }) => id === `scene ${hall}`)?.z ?? group.position.z + STANDS);
 }
 /** The seconds at which a scene is looked at. */
 export const seconds = (): number[] => Array.from({ length: MOMENTS.many }, (_, i) => (i / (MOMENTS.many - 1)) * MOMENTS.seconds);
