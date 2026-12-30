@@ -109,6 +109,25 @@ describe("Simulate items on one block", () => {
     ]);
   });
 
+  it("land on block 0 when they give it after a later block", async (t) => {
+    const indexer = createTestIndexer();
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [
+            { ...transfer, block: { number: 5, timestamp: 500 } },
+            { ...transfer, block: { number: 0, timestamp: 100 } },
+          ],
+        },
+      },
+    });
+
+    t.expect(await indexer.Transfer.getAll()).toEqual([
+      { id: "0_1", timestamp: 100, gasUsed: 0n },
+      { id: "5_0", timestamp: 500, gasUsed: 0n },
+    ]);
+  });
+
   it("refuse another value on a block given by number, from an event or a block on its own", async (t) => {
     const errorOf = (second: object) =>
       createTestIndexer()
@@ -120,7 +139,7 @@ describe("Simulate items on one block", () => {
           (error: Error) => error.message,
         );
     const message =
-      "chains.1.simulate[1].block.timestamp: the block at number 0 already has 100, got 200. Items on one block share its fields. Give this item another block.number, or leave it out to take the next block.";
+      "chains.1.simulate[1].block.timestamp: the block at number 0 already has 100, got 200. Items on one block share its fields. Give this item another number, or leave the number out to put it on the next block.";
 
     t.expect([
       await errorOf({ ...transfer, block: { number: 0, timestamp: 200 } }),

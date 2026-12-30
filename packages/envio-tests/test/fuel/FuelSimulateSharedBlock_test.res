@@ -53,7 +53,7 @@ describe("Fuel simulate items on one block", () => {
         }),
       )
       .rejects.toThrow(
-        "chains.0.simulate[1].block.time: the block at height 0 already has 100, got 200. Items on one block share its fields. Give this item another block.height, or leave it out to take the next block.",
+        "chains.0.simulate[1].block.time: the block at height 0 already has 100, got 200. Items on one block share its fields. Give this item another height, or leave the height out to put it on the next block.",
       );
   });
 });

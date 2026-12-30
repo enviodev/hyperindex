@@ -73,7 +73,7 @@ describe("SVM simulate items on one slot", () => {
         }),
       )
       .rejects.toThrow(
-        "chains.7565164.simulate[1].block.time: the block at slot 100 already has 100, got 200. Items on one block share its fields. Give this item another block.slot, or leave it out to take the next block.",
+        "chains.7565164.simulate[1].block.time: the block at slot 100 already has 100, got 200. Items on one block share its fields. Give this item another slot, or leave the slot out to put it on the next block.",
       );
   });
 });
