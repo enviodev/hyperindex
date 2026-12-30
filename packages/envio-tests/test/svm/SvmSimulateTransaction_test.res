@@ -150,7 +150,16 @@ describe("SVM simulate transaction fields", () => {
         }),
       )
       .rejects.toThrowError(
-        "simulate: item at index 0 on chain 7565164 is at slot 142 but its block is slot 143. Give the slot once.",
+        "chains.7565164.simulate[0].slot: is 142 but block.slot is 143. Give the slot once.",
+      );
+  });
+
+  it("rejects two items at the same instruction path", async (t) => {
+    const swap = { program: "Swapper", instruction: "swap", slot: 142, path: [1] } as const;
+    await t
+      .expect(createTestIndexer().process({ chains: { 7565164: { simulate: [swap, swap] } } }))
+      .rejects.toThrowError(
+        "chains.7565164.simulate[1]: resolves to slot 142, transaction 0, path [1], the same as simulate[0]. Give each item a distinct path (or omit path to take the transaction's next one).",
       );
   });
 
