@@ -668,6 +668,14 @@ impl EventRuns {
         }
     }
 
+    /// The turn of an event left for it has come, and it waits until JavaScript started all that it
+    /// was told to. Were it told of more meanwhile, it might never be done with them.
+    fn is_turn_of_one_left(&self) -> bool {
+        self.told_to_start > 0
+            && self.settled_until < self.fresh_from
+            && self.events[self.index_of(self.settled_until)].state == EventState::LeftForItsTurn
+    }
+
     /// JavaScript let go of all its rows.
     pub(crate) fn rows_are_forgotten(&mut self) {
         self.rows_lost_before = self.fresh_from;
@@ -896,6 +904,12 @@ impl EventRuns {
         until: u64,
         mut row_of: impl FnMut(CellId, Option<u64>, u64) -> Option<R>,
     ) -> StartedRuns<R> {
+        if self.is_turn_of_one_left() {
+            return StartedRuns {
+                runs: Vec::new(),
+                wanted: Vec::new(),
+            };
+        }
         let mut wanted = Vec::new();
         let mut started: Vec<RunToStart<R>> = Vec::new();
         // Those of `started` whose rows the events after them can count on.
@@ -2637,6 +2651,55 @@ mod tests {
             };
             prop_assert_eq!(handle(&handlers, &pace).rows, handle_in_order(&handlers));
         }
+    }
+
+    /// Those after it lose the rows they wait for again and again, so there is always one to run.
+    #[test]
+    fn an_event_left_for_its_turn_runs_though_later_ones_have_to_run_again_all_the_time() {
+        let handlers: Vec<Vec<Step>> = vec![
+            vec![Step::Write(0, 2)],
+            vec![Step::Call(0)],
+            vec![Step::ReadWhere(1)],
+            vec![],
+            vec![Step::ReadWhere(0), Step::Write(3, 3), Step::Write(0, 1)],
+            vec![],
+            vec![],
+            vec![],
+            vec![Step::Call(0), Step::ReadWhere(1), Step::Read(1)],
+            vec![],
+            vec![Step::Read(1), Step::Read(4), Step::ReadWhere(2)],
+            vec![],
+            vec![Step::Read(4), Step::Write(5, 1)],
+            vec![],
+            vec![Step::Read(3), Step::Read(0), Step::Write(5, 1)],
+            vec![],
+            vec![],
+            vec![],
+            vec![Step::ReadWhere(0), Step::Write(2, 1)],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![],
+            vec![Step::Read(0)],
+            vec![],
+            vec![Step::Call(0), Step::Read(0), Step::ReadWhere(0)],
+            vec![],
+            vec![Step::Read(3), Step::Read(2), Step::ReadWhere(0)],
+        ];
+        let pace = Pace {
+            ahead: 11,
+            a_turn: 3,
+            late: 2,
+            forgets: 2,
+            a_batch: 1,
+            behind: 2,
+            finds: 3,
+            events_per_probe: 1,
+            events_per_trial: 2,
+            waits_each: 4,
+        };
+        assert_eq!(handle(&handlers, &pace).rows, handle_in_order(&handlers));
     }
 
     #[test]

@@ -2,7 +2,6 @@
 
 open HandlerRun
 open RunState
-open RunLog
 open RunAsks
 
 let waitsForRowsAlone = (asked: array<asked>) => {
