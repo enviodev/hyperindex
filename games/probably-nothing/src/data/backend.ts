@@ -138,7 +138,8 @@ export class Backend {
   }
 
   static async connect(): Promise<Backend> {
-    if (!new URLSearchParams(location.search).has("recorded")) {
+    // A page that was built for a static host knows that there is nobody to ask.
+    if (!import.meta.env.VITE_STATIC && !new URLSearchParams(location.search).has("recorded")) {
       try {
         const response = await fetch("./api/status", { signal: AbortSignal.timeout(2500) });
         const status = response.ok ? await response.json() : null;
