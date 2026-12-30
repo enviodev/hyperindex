@@ -57,11 +57,13 @@ test("whatever makes a sound passes one volume on every way to the speakers, and
   await audio.whenToysSound;
   const made = new Map<string, PaperNode[]>([["always there", [...paper.sources]]]);
   audio.setHash(HASH);
+  // Or its way out wouldn't be among those that are followed.
+  audio.musicBox(1);
   for (const [name, call] of calls) {
     const before = paper.sources.length;
     call(audio);
     goOnPaper(paper, audio, 3, () => {});
-    made.set(name, paper.sources.slice(before).filter(({ stopsAt }) => stopsAt < Infinity || !/^play/.test(name)));
+    made.set(name, paper.sources.slice(before));
     audio.stop();
     audio.cryo(0);
   }
@@ -87,6 +89,7 @@ test.skipIf(whyNothingIsHeard)("with everything turned down there is nothing to 
     audio.setVolume(0, 0, 0);
     audio.setHash(HASH);
     audio.setSpace(1);
+    audio.musicBox(1);
     for (const [i, [, call]] of calls.entries()) at(i * 0.25, () => call(audio));
   });
   // One step of 16 bits.
@@ -183,4 +186,16 @@ test("whoever turns everything down has a machine that stands still, until somet
     states: { "at first": "running", "while it fades": "running", "back on the page": "suspended", "after a press": "suspended", "turned up": "running", "page hidden": "suspended", "page back": "running" },
     begun: 0,
   });
+});
+
+test("whoever is cut off by turning everything down doesn't finish the sentence when something is turned up again", () => {
+  const { paper, audio } = openPage();
+  audio.setVolume(0.7, 0.8, 0.9);
+  const before = paper.sources.length;
+  audio.speak(recording(audio, 5), 0, 5, "radio", 0);
+  const said = paper.sources.slice(before);
+  audio.setVolume(0, 0, 0);
+  vi.advanceTimersByTime(400);
+  audio.setVolume(0.7, 0.8, 0.9);
+  expect(said.map(({ stopsAt }) => stopsAt <= paper.clock.now + 0.05)).toEqual([true, true]);
 });

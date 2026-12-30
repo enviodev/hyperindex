@@ -111,7 +111,7 @@ function breath(sound: Sound, hertz: number, width: number): () => number {
 }
 
 /** Something small and hard lands on something bigger. */
-export function* hit(rate: number, madeOf: MadeOf): Making {
+function* hit(rate: number, madeOf: MadeOf): Making {
   const modes: readonly Mode[] = MADE_OF[madeOf];
   const sound = new Sound(rate, modes.length > 0 ? Math.max(...modes.map(([, seconds]) => seconds)) * 1.1 + 0.03 : 0.15, madeOf);
   const push = sound.silence();
@@ -134,7 +134,7 @@ export function* hit(rate: number, madeOf: MadeOf): Making {
 }
 
 /** Two wooden blocks meet, face to face: a hollow knock, and the second edge a moment later. */
-export function* tock(rate: number): Making {
+function* tock(rate: number): Making {
   const sound = new Sound(rate, 0.24, "tock");
   const push = sound.silence();
   sound.touch(push, 0.001, 0.00036, 1);
@@ -146,7 +146,7 @@ export function* tock(rate: number): Making {
 }
 
 /** The spring behind a door, twanged: it wags slower and wider than it rings, and the wagging bends every note in it. */
-export function* boing(rate: number): Making {
+function* boing(rate: number): Making {
   const sound = new Sound(rate, 1.15, "boing");
   const coils = [[1, 1, 0.34], [2.07, 0.62, 0.27], [3.21, 0.5, 0.2], [4.63, 0.3, 0.14], [6.4, 0.2, 0.1], [8.7, 0.1, 0.07]] as const;
   const phases = coils.map(() => 0);
@@ -170,7 +170,7 @@ export function* boing(rate: number): Making {
 }
 
 /** Dry wood that turns under a weight: it sticks, slips, and sticks again, never evenly. */
-export function* creak(rate: number): Making {
+function* creak(rate: number): Making {
   const seconds = 1;
   const sound = new Sound(rate, seconds + 0.12, "creak");
   const push = sound.silence();
@@ -190,7 +190,7 @@ export function* creak(rate: number): Making {
 }
 
 /** A cork out of a bottle: the air inside rings, higher as the way out opens. */
-export function* pop(rate: number): Making {
+function* pop(rate: number): Making {
   const sound = new Sound(rate, 0.2, "pop");
   const air = breath(sound, 1500, 0.9);
   let phase = 0;
@@ -203,7 +203,7 @@ export function* pop(rate: number): Making {
 }
 
 /** One tooth of a brass ratchet: the pawl rides up, falls, and bounces once against a wooden case. */
-export function* tooth(rate: number): Making {
+function* tooth(rate: number): Making {
   const sound = new Sound(rate, 0.13, "tooth");
   const push = sound.silence();
   sound.touch(push, 0.001, 0.00025, 0.16);
@@ -215,7 +215,7 @@ export function* tooth(rate: number): Making {
 }
 
 /** A rubber duck: a reed that buzzes in a small hollow body. It is squeezed, and then it breathes in. */
-export function* squeak(rate: number): Making {
+function* squeak(rate: number): Making {
   const sound = new Sound(rate, 0.46, "squeak");
   const push = sound.silence();
   function* puff(from: number, seconds: number, low: number, high: number, volume: number): Generator<void, void> {
@@ -242,7 +242,7 @@ export function* squeak(rate: number): Making {
 }
 
 /** Paper with something alive in it: a hum behind a comb, that shivers. Four seconds that join up with themselves. */
-export function* hum(rate: number): Making {
+function* hum(rate: number): Making {
   const seconds = 4;
   const sound = new Sound(rate, seconds, "hum");
   // Every pitch and every wobble turns a whole number of times, or the loop would click.
@@ -259,7 +259,7 @@ export function* hum(rate: number): Making {
 }
 
 /** One steel tine of a musical box, in a wooden case. At its own pitch it is the A above the middle of a piano. */
-export function* tine(rate: number): Making {
+function* tine(rate: number): Making {
   const sound = new Sound(rate, 1.9, "tine");
   const push = sound.silence();
   sound.touch(push, 0.004, 0.0004, 1, 0.2);
@@ -274,7 +274,7 @@ export function* tine(rate: number): Making {
 }
 
 /** A wooden whistle with two holes a third apart, blown by somebody without much breath. */
-export function* toot(rate: number): Making {
+function* toot(rate: number): Making {
   const sound = new Sound(rate, 0.82, "toot");
   const air = breath(sound, 1500, 0.5);
   const pipes = [{ hertz: 622, phase: 0 }, { hertz: 784, phase: 0 }];
@@ -295,7 +295,7 @@ export function* toot(rate: number): Making {
 }
 
 /** A foot in a sock, five metres long, on a wooden floor. One knock is a small thing: a huge one is several, not quite together. */
-export function* stomp(rate: number): Making {
+function* stomp(rate: number): Making {
   const sound = new Sound(rate, 1.5, "stomp");
   const push = sound.silence();
   for (const [at, seconds, strength] of [[0.003, 0.0022, 1], [0.031, 0.0014, 0.5], [0.074, 0.0011, 0.62], [0.142, 0.0009, 0.3], [0.23, 0.0008, 0.2], [0.37, 0.0007, 0.1]] as const) sound.touch(push, at, seconds, strength, 0.6);
@@ -315,8 +315,8 @@ export function* stomp(rate: number): Making {
 }
 
 /** Wind in something hollow as large as a barn: in, nothing for a while, and out. No voice is in it. */
-export const BREATHES = { in: 3.5, holds: 1.5, out: 4 } as const;
-export function* sigh(rate: number): Making {
+const BREATHES = { in: 3.5, holds: 1.5, out: 4 } as const;
+function* sigh(rate: number): Making {
   const { in: takes, holds, out } = BREATHES;
   const sound = new Sound(rate, takes + holds + out, "sigh");
   const [low, high] = [breath(sound, 300, 0.7), breath(sound, 560, 0.8)];
@@ -330,7 +330,7 @@ export function* sigh(rate: number): Making {
 }
 
 /** A bowling ball as high as a house, over floorboards. It takes its time, and it is nearer at the end. */
-export function* roll(rate: number): Making {
+function* roll(rate: number): Making {
   const seconds = 2.6;
   const sound = new Sound(rate, seconds, "roll");
   const push = sound.silence();
@@ -347,7 +347,7 @@ export function* roll(rate: number): Making {
 }
 
 /** Thick paper, slowly: one fibre after another lets go, faster and faster, and then the rest of it. */
-export function* tear(rate: number): Making {
+function* tear(rate: number): Making {
   const seconds = 0.95;
   const sound = new Sound(rate, seconds, "tear");
   const push = sound.silence();
@@ -364,7 +364,7 @@ export function* tear(rate: number): Making {
 }
 
 /** Tape comes off its roll in tiny jerks, too many to count, and is bitten off at the end. */
-export function* tape(rate: number): Making {
+function* tape(rate: number): Making {
   const pulled = 0.92;
   const sound = new Sound(rate, 1.2, "tape");
   const push = sound.silence();

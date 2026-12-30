@@ -100,7 +100,8 @@ export class GameAudio {
   private readonly duck: Ways;
   private readonly entrances: Record<Entrance, Ways>;
   private readonly waysIn = new Map<string, AudioNode>();
-  private speaking = 0;
+  /** How to stop each recording that is playing. */
+  private readonly speaking = new Set<() => void>();
   private hasVolume = false;
   private stillness: ReturnType<typeof setTimeout> | undefined;
   /** Where nearly every effect goes in. */
@@ -135,6 +136,8 @@ export class GameAudio {
   private eighths: Beat | null = null;
   private readonly ground: Part;
   private readonly tune: Part;
+  /** The tune once more, on the musical box. */
+  private readonly tines: Part;
   private isBusyLoading: boolean;
   private coolerLevel = 0;
   private digits: number[] = Array.from({ length: 16 }, (_, i) => (i * 7) % 16);
@@ -224,6 +227,7 @@ export class GameAudio {
 
     this.humming = gain(0, this.effects);
     this.box = gain(0, this.out("musicalBox", ECHO.musicalBox));
+    this.tines = new Part(this.box);
     theme?.leadTo(this.out("music", ECHO.theme));
     this.whenToysSound = this.makeToys();
   }
@@ -289,10 +293,10 @@ export class GameAudio {
       const { make, rate = this.context.sampleRate } = TOY_SOUNDS[name];
       this.keep(name, await inSlices(make(rate)));
       if (name !== "hum") continue;
-      this.loop(this.made.get(name)!).connect(this.humming);
-      const { gain } = this.humming;
-      this.glide(gain, 0, 0);
-      this.glide(gain, this.humLevel, HUM_JOINS_IN);
+      const joinsIn = this.context.createGain();
+      joinsIn.gain.setValueAtTime(0, this.now);
+      joinsIn.gain.linearRampToValueAtTime(1, this.now + HUM_JOINS_IN);
+      this.loop(this.made.get(name)!).connect(joinsIn).connect(this.humming);
     }
   }
   private keep(name: ToySound, samples: Float32Array<ArrayBuffer>): AudioBuffer {
@@ -306,21 +310,23 @@ export class GameAudio {
     return this.made.get(name) ?? (QUICK.has(name) ? this.keep(name, atOnce(TOY_SOUNDS[name].make(this.context.sampleRate))) : null);
   }
 
-  private setFader(group: Group, level: number, seconds: number): void {
-    this.faders[group].turn(level, seconds);
-  }
   /** Each 0 to 1. Has to come out of a press if there was nothing to hear before. */
   setVolume(music: number, effects: number, voices: number): void {
     // The first time nobody has heard it any other way, and whoever wants none would hear it fade.
     const seconds = this.hasVolume ? 0.1 : 0;
     this.hasVolume = true;
-    this.setFader("music", musicLevel(music), seconds);
-    this.setFader("effects", effects, seconds);
-    this.setFader("voices", voices * 1.5, seconds);
+    this.faders.music.turn(musicLevel(music), seconds);
+    this.faders.effects.turn(effects, seconds);
+    this.faders.voices.turn(voices * 1.5, seconds);
     this.voiceLevel = voices;
     clearTimeout(this.stillness);
     if (music + effects + voices > 0) turnDown(this.context, false);
-    else this.stillness = setTimeout(() => turnDown(this.context, true), STILL_AFTER * 1000);
+    else
+      this.stillness = setTimeout(() => {
+        // Or the rest of a sentence comes out whenever something is turned up again.
+        for (const stop of this.speaking) stop();
+        turnDown(this.context, true);
+      }, STILL_AFTER * 1000);
   }
   private voiceLevel = 1;
   /** Whether somebody who speaks now can be heard: a browser keeps quiet until the page has been touched. */
@@ -359,10 +365,8 @@ export class GameAudio {
   }
   /** A letter that knows whose it is. 0 to 1. */
   hum(level: number): void {
-    this.humLevel = level * 0.3;
-    this.glide(this.humming.gain, this.humLevel, 0.25);
+    this.glide(this.humming.gain, level * 0.3, 0.25);
   }
-  private humLevel = 0;
   /** The machine's cooler: a pulse tube, two dry breaths, 84 a minute. */
   cryo(volume: number): void {
     if (volume === this.coolerLevel) return;
@@ -395,7 +399,11 @@ export class GameAudio {
   private takeSongBack(): void {
     this.eighths = null;
     this.ground.takeBack(TAKEN_BACK_IN.ground);
-    this.tune.takeBack(TAKEN_BACK_IN.tune);
+    this.takeTuneBack();
+  }
+  /** On the musical box too, or what it was given already would be heard twice. */
+  private takeTuneBack(restsFor = 0): void {
+    for (const part of [this.tune, this.tines]) part.takeBack(TAKEN_BACK_IN.tune, restsFor);
   }
   /** Fades the music out or in and leaves everything else. For the story. */
   gateMusic(level: number, seconds: number): void {
@@ -408,7 +416,7 @@ export class GameAudio {
   /** Plays the tune on a musical box as well, and goes on when the music is silenced. 0 to 1. */
   musicBox(level: number): void {
     // The notes that are in already are without it.
-    if (this.boxLevel === 0 && level > 0) this.tune.takeBack(TAKEN_BACK_IN.tune);
+    if (this.boxLevel === 0 && level > 0) this.takeTuneBack();
     this.boxLevel = level;
     this.glide(this.box.gain, level, 0.4);
   }
@@ -432,7 +440,7 @@ export class GameAudio {
     if (!this.eighths) return;
     for (const { step, at } of this.ground.due(currentTime, until)) this.playGround(step, at);
     // Words come first.
-    if (this.speaking > 0) return;
+    if (this.speaking.size > 0) return;
     for (const { step, at } of this.tune.due(currentTime, until)) this.playTune(step, at);
   }
   private degree(degree: number, octave = 0): number {
@@ -461,7 +469,7 @@ export class GameAudio {
     const note = [0, 2, 4, 6, 7, 9, 11, 14][digit % 8]!;
     const loud = 0.078 + (beat % 4 === 0 ? 0.039 : 0);
     this.piano(this.degree(chord + note, 1), time + digit * 0.0015, loud, this.tune.entrance);
-    if (this.boxLevel > 0) this.playToy("tine", { volume: loud * 3, pitch: frequency(this.degree(chord + note, 2)) / 440, at: time, to: this.box });
+    if (this.boxLevel > 0) this.playToy("tine", { volume: loud * 3, pitch: frequency(this.degree(chord + note, 2)) / 440, at: time, to: this.tines.entrance });
   }
 
   /** Whatever sounds once begins here. While the browser keeps still time stands still as well, and everything would sound together once it goes on. */
@@ -557,12 +565,13 @@ export class GameAudio {
     last.connect(panner).connect(this.out("voices", device === "intercom" ? ECHO.intercom : ECHO.voices));
     if (device === "radio") last.connect(this.ear);
     source.start(context.currentTime + 0.04, lead, length + 0.12);
-    if (this.speaking++ === 0) this.tune.takeBack(TAKEN_BACK_IN.tune);
+    if (this.speaking.size === 0) this.takeTuneBack();
     this.duck.turn(0.42, 0.25);
     source.onended = () => {
-      if (--this.speaking > 0) return;
+      this.speaking.delete(stop);
+      if (this.speaking.size > 0) return;
       this.duck.turn(1, 1.2);
-      this.tune.takeBack(TAKEN_BACK_IN.tune, TUNE_RESTS);
+      this.takeTuneBack(TUNE_RESTS);
     };
     let line: AudioBufferSourceNode | null = null;
     if (device === "telephone" || device === "radio") {
@@ -573,10 +582,12 @@ export class GameAudio {
       line.connect(level).connect(panner);
       line.start(context.currentTime, Math.random() * 2, length + 0.3);
     }
-    return () => {
+    const stop = () => {
       source.stop();
       line?.stop();
     };
+    this.speaking.add(stop);
+    return stop;
   }
 
   /** How loud the robot is at this moment: 0 for not at all, 1 for his loudest. Nobody else counts, and neither does the volume. */

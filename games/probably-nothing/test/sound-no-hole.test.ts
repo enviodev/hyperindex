@@ -114,7 +114,30 @@ test("the tune gives way as soon as somebody speaks, though more than a second o
   expect({ faults, wereNotesTakenBack: planned > (SONGS.length * PHASES) / 2 }).toEqual({ faults: [], wereNotesTakenBack: true });
 }, 60_000);
 
-test.skipIf(whyNothingIsHeard)("the same is so in what comes out of the speakers", async () => {
+test("the musical box gives way with the tune, and has no note of it twice, however short the word was", async () => {
+  const { paper, audio } = openPaper();
+  await audio.whenToysSound;
+  audio.musicBox(1);
+  const faults: string[] = [];
+  for (const song of SONGS) {
+    for (let phase = 0; phase < PHASES; phase++) {
+      const [begins, says] = [1 + eighthOf(song) * phase, 0.3];
+      const from = paper.clock.now;
+      paper.sources.length = 0;
+      audio.play(song);
+      goOnPaper(paper, audio, begins + 1 + eighthOf(song) * 17, (at) => at(begins, () => audio.speak(audio.context.createBuffer(1, 1000, 1000), 0, says, "intercom", 0)));
+      const isTine = ({ kind, stopsAt }: PaperNode) => kind === "BufferSource" && stopsAt === Infinity;
+      const heard = paper.sources.filter((note) => isTine(note) && shareOf(note, note.startsAt! + 0.001) > NOTHING).map(({ startsAt }) => startsAt! - from);
+      if (heard.length === 0) faults.push(`${song} at ${phase}: silent`);
+      if (new Set(heard.map((second) => second.toFixed(3))).size < heard.length) faults.push(`${song} at ${phase}: some twice`);
+      if (heard.some((second) => second > begins + 1 / 30 + GIVES_WAY && second < begins + says)) faults.push(`${song} at ${phase}: goes on over the voice`);
+      audio.stop();
+    }
+  }
+  expect(faults).toEqual([]);
+}, 60_000);
+
+test.skipIf(whyNothingIsHeard)("the tune gives way in what comes out of the speakers", async () => {
   const each = 4;
   const heard = await hear(GameAudio, SONGS.length * each, (audio, at) => {
     audio.setVolume(1, 1, 1);

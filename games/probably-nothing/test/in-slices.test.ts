@@ -5,7 +5,7 @@ import { GameAudio } from "../src/engine/audio.ts";
 import { atOnce, inSlices } from "../src/engine/in-slices.ts";
 import { drawTheme, Theme } from "../src/engine/theme.ts";
 import { MADE_OF, type MadeOf, TOY_SOUNDS, type ToySound } from "../src/engine/toy-sounds.ts";
-import { goOnPaper, onPaper } from "./heard.ts";
+import { goOnPaper, onPaper, shareOf } from "./heard.ts";
 
 const RATE = 48_000;
 type Work = () => Generator<void, Float32Array>;
@@ -64,16 +64,20 @@ test("the sounds of the toys wait until the place is there, and the hum joins in
   audio.hum(1);
   const pause = () => new Promise((done) => setTimeout(done, 60));
   await pause();
+  // By then its level is where it was asked to be.
+  paper.clock.now = 1;
   audio.squeak();
   const whileLoading = paper.sources.length - alwaysThere;
   audio.isLoading = false;
   await audio.whenToysSound;
   audio.squeak();
   const [hum, squeak] = paper.sources.slice(alwaysThere);
-  const level = () => [...hum!.leadsTo].map((to) => ("setting" in to ? to.setting("gain").value : NaN))[0]!;
+  const level = () => shareOf(hum!, paper.clock.now);
   const atFirst = level();
-  goOnPaper(paper, audio, 1, () => {});
-  expect({ whileLoading, hums: hum!.loop, squeaks: squeak !== undefined, atFirst, later: Math.round(level() * 100) / 100 }).toEqual({ whileLoading: 0, hums: true, squeaks: true, atFirst: 0, later: 0.3 });
+  goOnPaper(paper, audio, 0.25, () => {});
+  const halfway = level();
+  goOnPaper(paper, audio, 0.75, () => {});
+  expect({ whileLoading, hums: hum!.loop, squeaks: squeak !== undefined, atFirst, halfway: Math.round((halfway / level()) * 10) / 10, isHeard: level() > 0.1 }).toEqual({ whileLoading: 0, hums: true, squeaks: true, atFirst: 0, halfway: 0.5, isHeard: true });
 });
 
 const BEAT = 60 / 84;
