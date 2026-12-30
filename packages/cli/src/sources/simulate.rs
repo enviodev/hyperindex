@@ -596,13 +596,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// The block the item being read, and each after it that names none,
-    /// lands on.
-    fn land_on(&mut self, number: u64) {
-        self.current_block = number;
-        self.highest_block = self.highest_block.max(number);
-    }
-
     /// The block an item lands on, its fields read and the block made
     /// current. One that gives no number and disagrees with the current block
     /// lands on the next block it agrees with.
@@ -638,7 +631,8 @@ impl<'a> Reader<'a> {
                 number += 1;
             }
         })?;
-        self.land_on(number);
+        self.current_block = number;
+        self.highest_block = self.highest_block.max(number);
         Ok(number)
     }
 
