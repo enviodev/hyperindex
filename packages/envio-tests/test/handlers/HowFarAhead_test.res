@@ -216,6 +216,11 @@ let handle = async (~event, ~eventAt=_ => event, ~events=events, assert_) => {
   )
 }
 
+// Where the event at the front waited for a row that its early run had asked for, those after it may
+// start 15,000 ahead. The proxy answers soon enough for that not to happen, but reads from ClickHouse
+// don't pass through it, and take as long as they take.
+let furthestForRows = IndexerRunner.selectedBackend === #clickhouse ? 3 * batchSize : batchSize
+
 describe("Events run ahead of the one being handled", () => {
   Async.it("no further than their rows need", ~timeout=90_000, async t =>
     await handle(
@@ -223,8 +228,8 @@ describe("Events run ahead of the one being handled", () => {
       (counted, {furthestAhead}) =>
         t.expect((
           counted,
-          furthestAhead <= batchSize ? "one batch" : furthestAhead->Int.toString,
-        )).toEqual((events, "one batch")),
+          furthestAhead <= furthestForRows ? "near enough" : furthestAhead->Int.toString,
+        )).toEqual((events, "near enough")),
     )
   )
 
