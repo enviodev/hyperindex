@@ -6,7 +6,6 @@ import { scrapGlows } from "./glow.ts";
 import type { Person } from "../rooms/people.ts";
 import type { SpotInTheWall } from "./list.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
-import type { Tunnel } from "../../world/tunnel.ts";
 
 /** For a metre: where an arm hangs from, and how long it is. */
 const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
@@ -122,8 +121,7 @@ class Scene<Parts extends Record<string, THREE.Object3D>> extends Sight {
 }
 /** A moment of the story: what is in it, and how it moves. */
 export const scene = <Parts extends Record<string, THREE.Object3D>>(plan: Plan<Parts>) => async (host: SightHost, { builtIn, ...spot }: SpotInTheWall): Promise<Sight> => {
-  const tunnel = host.tunnel as Partial<Pick<Tunnel, "buildIn">>;
-  const [parts] = await Promise.all([plan.make(spot.side), builtIn ? tunnel.buildIn?.(spot.hall, spot.side, builtIn) : null]);
+  const [parts] = await Promise.all([plan.make(spot.side), builtIn ? host.tunnel.buildIn?.(spot.hall, spot.side, builtIn) : null]);
   return new Scene(host, spot, plan, parts);
 };
 

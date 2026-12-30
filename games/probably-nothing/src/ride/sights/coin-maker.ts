@@ -165,7 +165,7 @@ export class FoodCoins extends CoinMaker {
     return new FoodCoins(host, spot, await madeFor(["noodle", "lemon", "yam"]), stand!, foods);
   }
   private constructor(host: SightHost, spot: Spot, made: Made, stand: THREE.Group, foods: THREE.Group[]) {
-    super(host, { ...spot, x: 1.9 }, made);
+    super(host, { ...spot, x: 1.94 }, made);
     this.foods = foods;
     const table = new THREE.Group();
     table.add(stand, ...foods);

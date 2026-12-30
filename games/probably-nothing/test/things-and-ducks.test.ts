@@ -1,10 +1,13 @@
 // Beside the line a thing touches a duck, and isn't stuck in it: anybody who rides by sees where the one ends and the other begins.
 import * as THREE from "three";
 import { expect, test } from "vitest";
+import { Market } from "../src/ride/rooms/market.ts";
+import type { People } from "../src/ride/rooms/people.ts";
+import type { RoomHost } from "../src/ride/rooms/room.ts";
 import { ENVELOPE_RIDES, EnvelopeStory } from "../src/envelope/chapters.ts";
 import { RIDES } from "../src/together/rides.ts";
-import { notOwed, type Shown, scenesOf, seconds } from "./scenes-at-moments.ts";
-import { depth, shareOutside, type Solid } from "./solid.ts";
+import { notOwed, type Shown, scenesOf, seconds, troupeOf } from "./scenes-at-moments.ts";
+import { depth, shareOutside, type Solid, solidOf } from "./solid.ts";
 
 /** Metres of a thing in a duck, or of a duck in a thing, that nobody sees. */
 const ALLOWED = 0.04;
@@ -66,4 +69,20 @@ test.each(RIDES)("%s: half of whatever is inside of a duck is seen", async (look
     }
   }
   expect(notOwed("seen", look, hidden)).toEqual([]);
+}, 60_000);
+test("the gardener of the market has his can and his plant before him, however much of them there is", async () => {
+  await scenesOf("defi");
+  const market = await Market.load({ scene: new THREE.Scene(), services: { gfx: { quality: "low" } } } as unknown as RoomHost);
+  const { people, things } = market as unknown as { people: People; things: Record<string, { group: THREE.Object3D }> };
+  const deepest: Record<string, number> = {};
+  for (const size of [0.5, 0.8, 1, 1.15])
+    for (const second of seconds()) {
+      market.show(2, () => market.gardener(0, second, [1, 1], size));
+      const [gardener] = troupeOf(people).ducks();
+      for (const [name, { group }] of Object.entries(things)) {
+        const thing = solidOf(group, name);
+        if (thing) deepest[name] = Math.max(deepest[name] ?? 0, depth(thing, gardener!).metres, depth(gardener!, thing).metres);
+      }
+    }
+  expect(Object.entries(deepest).filter(([, metres]) => metres > ALLOWED)).toEqual([]);
 }, 60_000);

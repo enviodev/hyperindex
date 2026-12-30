@@ -11,7 +11,7 @@ export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow
   glanceAt: Ride["glanceAt"];
   /** Where what somebody speaks of is. */
   readonly speaksOf: Ride["speaksOf"];
-  readonly tunnel: Pick<Ride["tunnel"], "falls">;
+  readonly tunnel: Pick<Ride["tunnel"], "falls"> & Partial<Pick<Ride["tunnel"], "buildIn">>;
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
   readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };

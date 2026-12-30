@@ -34,9 +34,9 @@ export interface Shown {
 }
 /** What is still to be repaired, in files that others are at work on. Whatever is repaired has to go from here: a test says so. */
 export const OWED: Record<"ducks" | "seen" | "room", readonly string[]> = {
-  ducks: ["kitties 1 right", "kitties 2 right", "kitties 7 right", "defi 6 left", "jpegs 2 right", "jpegs 7 left", "jpegs 7 right", "merge 1 right", "merge 2 right", "letters 1 left", "letters 2 right", "letters 6 right", "head 5 right", "head 9 left", "head 5 left", "head 9 right", "locks 2 left", "morning 1 right", "morning 3 left", "morning 4 left", "envelope halt 7 left"],
-  seen: ["letters 6 right"],
-  room: ["dao 6 left", "dao 7 right", "kitties 7 right", "defi 8 right", "defi 6 right", "defi 8 left", "jpegs 1 right", "jpegs 2 right", "jpegs 7 left", "jpegs 8 right", "jpegs 1 left", "jpegs 7 right", "peg 6 left", "merge 1 right", "letters 1 left", "letters 6 right", "head 10 left", "head 5 left", "morning 1 right", "morning 4 left"],
+  ducks: [],
+  seen: [],
+  room: [],
 };
 export const nameOf = ({ look, hall, side }: Shown): string => `${look} ${hall} ${side > 0 ? "right" : "left"}`;
 /** What is wrong, by scene, without what is owed. Only for the scenes of one ride. */
@@ -62,10 +62,6 @@ function shown(look: string, ride: { z: number }, people: People, sight: Sight):
   const { group, still, parts = {}, plan } = sight as unknown as { group: THREE.Group; still: number; parts?: Record<string, THREE.Object3D>; plan?: { touches?: Record<string, string> } };
   const names = new Map(Object.entries(parts).map(([name, part]) => [part, name]));
   let now = -1;
-  const crowd = (nth: number): THREE.InstancedMesh[] => people.group.children[nth]!.children as THREE.InstancedMesh[];
-  /** Bodies, arms and heads are drawn in this order: see `People.load`. */
-  const [BODIES, ARMS, HEADS] = [0, 1, 2];
-  const drawnOf = (meshes: readonly THREE.InstancedMesh[], i: number) => meshes.map((mesh) => ({ geometry: mesh.geometry as THREE.BufferGeometry, matrix: (mesh.getMatrixAt(i, spare), spare.clone()) }));
   const show = (seconds: number) => {
     ride.z = group.position.z + STANDS;
     people.begin();
@@ -80,11 +76,20 @@ function shown(look: string, ride: { z: number }, people: People, sight: Sight):
       now = second;
     },
     parts: () => group.children.filter((child) => !(child instanceof THREE.InstancedMesh)).flatMap((child) => solidOf(child, names.get(child) ?? child.name) ?? []),
-    ducks: () => people.drawn.map((_, i) => solidFrom(`duck ${i}`, [...drawnOf(crowd(BODIES), i), ...drawnOf(crowd(HEADS), i)])),
-    wings: () => Array.from({ length: people.drawn.length * 2 }, (_, i) => solidFrom(`wing ${i % 2} of duck ${i >> 1}`, drawnOf(crowd(ARMS), i))),
+    ...troupeOf(people),
   };
 }
 const spare = new THREE.Matrix4();
+/** Bodies, arms and heads are drawn in this order: see `People.load`. */
+const [BODIES, ARMS, HEADS] = [0, 1, 2];
+/** Whoever is drawn at this moment. */
+export function troupeOf(people: People): Pick<Shown, "ducks" | "wings"> {
+  const drawnOf = (nth: number, i: number) => (people.group.children[nth]!.children as THREE.InstancedMesh[]).map((mesh) => ({ geometry: mesh.geometry as THREE.BufferGeometry, matrix: (mesh.getMatrixAt(i, spare), spare.clone()) }));
+  return {
+    ducks: () => people.drawn.map((_, i) => solidFrom(`duck ${i}`, [...drawnOf(BODIES, i), ...drawnOf(HEADS, i)])),
+    wings: () => Array.from({ length: people.drawn.length * 2 }, (_, i) => solidFrom(`wing ${i % 2} of duck ${i >> 1}`, drawnOf(ARMS, i))),
+  };
+}
 /** The driver's eyes where the wagon stops for a scene, or before one that it only rolls past. */
 export function eyesBefore({ look, hall, group }: Shown): THREE.Vector3 {
   return new THREE.Vector3(0, EYES_HIGH, stopsOf(look).find(({ id }) => id === `scene ${hall}`)?.z ?? group.position.z + STANDS);

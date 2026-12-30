@@ -116,7 +116,7 @@ const PRONOUNS: Record<string, { said: string } | { seen: string }> = {
   "It has paid twice.": { said: "machine" }, "It's still writing": { said: "paid" }, "He only wants to send": { seen: "a duck with an envelope, in the queue of cats" },
   "He waits under a bucket": { seen: "a duck under a bucket" }, "He says he always": { seen: "the same duck, on a ladder" }, "He never asked.": { said: "dog" }, "He bought this land": { seen: "a duck on a square of lawn" },
   "She's saving": { seen: "a duck with a jar" }, "It was like that": { said: "coin" }, "She has just put": { said: "Barbara" }, "They really did that": { said: "wheels" },
-  "They changed how": { seen: "ducks holding their breath round the switch" }, "It worked!": { seen: "the same ducks, cheering" }, "He has his duck back": { seen: "a duck at the counter" },
+  "They changed how": { seen: "ducks holding their breath round the switch" }, "It worked!": { seen: "the same ducks, cheering" },
   "He has nothing to hide.": { seen: "a duck behind glass" }, "He'd still like": { said: "hide" }, "It has caught up": { said: "it" },
   "She pays with": { seen: "a duck with a loaf of bread" }, "It took years": { said: "digital dollar" }, "It says please wait": { said: "waiting" }, "It had read it all": { said: "It says" },
   "He doesn't read": { said: "robot" }, "It takes six people": { said: "wheel" }, "They've brought": { said: "all" }, "It wrote down": { said: "you" },

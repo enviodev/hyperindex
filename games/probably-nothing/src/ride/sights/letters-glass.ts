@@ -42,15 +42,15 @@ export const glassLetterboxes = scene({
   },
   pose: (stage, { mine, theirs, lens }, time) => {
     const { side } = stage;
-    lay(mine, [-side * 0.28, 0, 0.16], { turn: -side * 0.05 }, 1.1);
-    lay(theirs, [side * 0.66, 0, -0.5], { turn: -side * 0.15 }, 1.1);
+    lay(mine, [-side * 0.4, 0, 0.12], { turn: -side * 0.05 }, 1.1);
+    lay(theirs, [side * 0.42, 0, -0.62], { turn: -side * 0.15 }, 1.1);
     const part = time % NODS;
     const bends = smoothstep(0.2, 0.9, part) * (1 - smoothstep(3.1, 3.5, part));
     const nods = part > 1.5 && part < 2.7 ? Math.sin((part - 1.5) * Math.PI * 3.33) ** 2 : 0;
     const reader: Person = { x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: DUCKS.newcomer };
     stage.person(reader);
     // Turned a little to whoever comes by, or they see it from its edge.
-    stage.hold(lens, reader, side < 0 ? 0 : 1, { turn: 0.8 * side });
+    stage.hold(lens, reader, side < 0 ? 0 : 1, { turn: 0.8 * side }, [0, 0, 0.1]);
   },
 });
 
@@ -69,6 +69,7 @@ const PAYS = 4.6;
 export const aSweetPerName = scene({
   still: 2.9,
   looksAt: 1.3,
+  touches: { shop: "the shopkeeper stands in the hatch" },
   make: async () => {
     const bowl = new Workbench("bowl of sweets").add("gloss", put(turned(0.25, 0.13, 0.17, 26, 0.03), 0, 0.09, 0), "#8fd6dc");
     for (let i = 0; i < 16; i++) bowl.add("gloss", ball(0.062, Math.sin(i * 2.4) * 0.05 * Math.sqrt(i), 0.23 - i * 0.004, Math.cos(i * 2.4) * 0.05 * Math.sqrt(i), [1, 1, 1], 12), ["#e2604e", "#f2b93c", "#5fa364", "#f0909c"][i % 4]!);
@@ -80,7 +81,7 @@ export const aSweetPerName = scene({
   pose: (stage, { shop, sweets, paid, glasses }, time) => {
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
-    lay(sweets, [-side * 0.32, HATCH.hole.bottom + 0.01, -0.3], {}, 1.15);
+    lay(sweets, [-side * 0.37, HATCH.hole.bottom + 0.01, -0.28], {}, 1.15);
     const part = time % PAYS;
     // They spy over the line, and then turn round for what they get.
     const spies = 1 - smoothstep(1.5, 1.9, part) * (1 - smoothstep(3.9, 4.4, part));
@@ -89,12 +90,12 @@ export const aSweetPerName = scene({
     const hands = { fore: 0.8 + spies * 1.25, out: -0.28 };
     const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: DUCKS.hodler, arms: [hands, hands] };
     stage.person(spy);
-    stage.pin(glasses, spy, [0, 0.42 + spies * 0.31, 0.36 + spies * 0.02], { tilt: (1 - spies) * 0.7, size: 0.95 });
+    stage.pin(glasses, spy, [0, 0.42 + spies * 0.31, 0.58 - spies * 0.08], { tilt: (1 - spies) * 0.7, size: 0.95 });
     const reach = { fore: 0.9 + reaches * 0.75, out: 0.05 };
-    stage.person({ x: side * 0.12, y: 0.68, z: -0.5, size: 1, tilt: reaches * 0.16, looks: side * 0.3 * reaches, nods: 0.08, color: DUCKS.bull, arms: [reach, reach] });
-    const palm = between([side * 0.02, HATCH.hole.bottom + 0.1, -0.32], [side * 0.12, 1.2, -0.08], reaches);
+    stage.person({ x: side * 0.12, y: 0.68, z: -0.6, size: 1, tilt: reaches * 0.12, looks: side * 0.3 * reaches, nods: 0.08, color: DUCKS.bull, arms: [reach, reach] });
+    const palm = between([side * 0.02, HATCH.hole.bottom + 0.1, -0.1], [side * 0.12, 1.16, 0], reaches);
     const hand = new THREE.Object3D();
-    stage.pin(hand, spy, [0, 0.62, 0.34]);
+    stage.pin(hand, spy, [0, 0.4, 0.62]);
     lay(paid, between([palm[0], palm[1] + 0.05, palm[2]], hand.position.toArray(), has, 0.1), { turn: side * 0.5, lean: 0.3 }, part > 1.8 ? 1 - smoothstep(3.6, 3.9, part) : 0);
   },
   sounds: (audio, before, time) => {

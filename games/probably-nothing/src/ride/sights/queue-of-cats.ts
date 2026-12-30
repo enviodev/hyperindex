@@ -40,10 +40,10 @@ export const queueOfCats = scene({
     cat(last, lastHead, 0.42, 0, 0.62, -0.5, 0.6 * smoothstep(0.4, 0.8, time % 3) * (1 - smoothstep(1.9, 2.3, time % 3)));
     const part = time % LOOKS_AT.every;
     const up = smoothstep(0, LOOKS_AT.up, part) * (1 - smoothstep(LOOKS_AT.down, LOOKS_AT.down + 0.5, part));
-    const sender: Person = { ...SERIOUS, x: -0.38, z: 0.1, turn: 0.3, looks: -0.3 * up, nods: up * 0.42, arms: [{ out: -0.35 * up, fore: 1.5 * up }, { out: 0.12, fore: 0 }] };
+    const sender: Person = { ...SERIOUS, x: -0.38, z: 0.1, turn: 0.3, looks: -0.3 * up, nods: up * 0.42, arms: [{ out: 0.35 - 0.7 * up, fore: 1.5 * up }, { out: 0.12, fore: 0 }] };
     stage.person(sender);
     stage.hold(bag, sender, 1, {}, [0.03, 0, 0]);
-    stage.hold(clock, sender, 0, { tilt: -0.7 }, [0, 0, 0.03]);
+    stage.hold(clock, sender, 0, { tilt: -0.7 }, [-0.05 + up * 0.05, 0, 0.035 + up * 0.045]);
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, 0.6, LOOKS_AT.every)) audio.tock(2);
@@ -64,15 +64,15 @@ export const secondWindow = scene({
     return { post, wall, body, head, bag };
   },
   pose(stage, { post, wall, body, head, bag }, time) {
-    lay(post, [0.02, 0, -0.35], { turn: 0 });
-    lay(wall, [-0.7, 0, -1.7], { turn: 0.15 });
+    lay(post, [0.09, 0, -0.5]);
+    lay(wall, [-0.6, 0, -1.7], { turn: 0.15 });
     const strokes = Math.sin(time * 2.2);
     const breath = sway(time, 3);
-    lay(body, [0.22, HATCH.hole.bottom + 0.01, 0.02], { turn: -0.5 }, CAT * 0.92);
-    lay(head, [0.22, HATCH.hole.bottom + (0.29 + breath * 0.012) * CAT * 0.92, 0.02], { turn: -0.55, lean: 0.16 + strokes * 0.05, tilt: 0.12 }, CAT * 0.92);
+    lay(body, [0.28, HATCH.hole.bottom + 0.01, -0.05], { turn: -0.5 }, CAT * 0.92);
+    lay(head, [0.28, HATCH.hole.bottom + (0.29 + breath * 0.012) * CAT * 0.92, -0.05], { turn: -0.55, lean: 0.16 + strokes * 0.05, tilt: 0.12 }, CAT * 0.92);
     const sender: Person = { ...SERIOUS, x: -0.38, z: 0.4, turn: 1.1, looks: -0.25, nods: -0.08, arms: [{ out: 0.05, fore: 1.95 + strokes * 0.14 }, { out: 0.1, fore: 0 }] };
     stage.person(sender);
-    lay(bag, [-0.5, 0.42, 0.75], { turn: 0.5 }, 1.3);
+    lay(bag, [-0.2, 0.4, 1.15], { turn: 0.5 }, 1.3);
   },
 });
 /** An outline, as wide as chalk. */
@@ -95,12 +95,12 @@ export const twoCats = scene({
     return { bed, one, oneHead, two, twoHead };
   },
   pose(stage, { bed, one, oneHead, two, twoHead }, time) {
-    lay(bed, [0.32, 0, 0.3]);
+    lay(bed, [0.38, 0, 0.36], {}, 0.9);
     const tilt = Math.sin((time / SMILES) * Math.PI * 2);
-    for (const [body, head, x, turn, way] of [[one, oneHead, 0.04, 0.2, 1], [two, twoHead, 0.6, -0.35, -1]] as const) {
-      lay(body, [x, 0.6, 0.3], { turn }, 1.25);
+    for (const [body, head, x, turn, way] of [[one, oneHead, 0.16, 0.2, 1], [two, twoHead, 0.65, -0.35, -1]] as const) {
+      lay(body, [x, 0.54, 0.36], { turn }, 1.12);
       // They put their heads together.
-      lay(head, [x + way * 0.02 * tilt, 0.6 + 0.31 * 1.25, 0.3], { turn, lean: -way * (0.1 + 0.1 * tilt) }, 1.25);
+      lay(head, [x + way * 0.02 * tilt, 0.54 + 0.31 * 1.12, 0.36], { turn, lean: -way * (0.1 + 0.1 * tilt) }, 1.12);
     }
     const glad = Math.abs(Math.sin(time * 2)) * 0.03;
     stage.person({ x: -0.52, y: glad, z: 0, size: 1.4, turn: 0.75, tilt: 0.1, nods: 0.15, lean: -tilt * 0.04, arms: [{ out: 0.25, fore: 1.2 }, { out: 0.25, fore: 1.2 }], color: DUCKS.whale });

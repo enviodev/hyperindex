@@ -21,7 +21,7 @@ export const TOY_X = 1.85;
 export const TOY_SIZE = 1.45;
 export const BUCKET = { tall: 0.48, besideX: 0.85 };
 const GARDENER = { x: -1.82, size: 1.55 };
-const PLANT = { x: -1.2, nearer: 0.55 };
+const PLANT = { x: -1.09, nearer: 0.68 };
 const STOOL = 0.42;
 
 const PAPER = "#fff6e3";
@@ -184,8 +184,8 @@ export class Market {
     const k = (GARDENER.size / 1.3) * size;
     // He faces the plant, and nothing else.
     const holds = { fore: 1.05 + tips * 0.15, out: -0.2 };
-    this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.06, nods: 0.1 + tips * 0.08, arms: [holds, holds], color: GARDENER_COAT });
-    things.can.add(posed(this.at, GARDENER.x + 0.3 * k, 0.6 * k + tips * 0.1, z + 0.28 * k, { turn: -0.74, lean: -0.1 - tips * 0.5, size: 1.15 * k }));
+    this.people.draw({ x: GARDENER.x, z, size: GARDENER.size * size, turn: 0.7, tilt: tips * 0.03, nods: 0.1 - tips * 0.05, arms: [holds, holds], color: GARDENER_COAT });
+    things.can.add(posed(this.at, GARDENER.x + 0.4 * k, 0.6 * k + tips * 0.07, z + 0.42 * k, { turn: -0.74, lean: -0.1 - tips * 0.5, size: 1.15 * k }));
     things.plant.add(posed(this.at, PLANT.x, 0, z + PLANT.nearer, { size }));
     for (const [i, grown] of flowers.entries()) if (grown > 0) things.flower.add(posed(this.at, PLANT.x, (STOOL + (i ? 0.36 : 0.52)) * size, z + PLANT.nearer + 0.01, { lean: i ? -0.85 : 0.12, size: grown * size }));
     for (let i = 0; i < 4; i++) {

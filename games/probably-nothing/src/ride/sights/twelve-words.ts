@@ -15,6 +15,7 @@ const PIGEON = 1.05;
 /** A friendly pigeon sells a new lock, and only needs twelve words for it. The door is shut. */
 export const twelveWords = scene({
   still: 1.6,
+  touches: { front: "the owner stands in the doorway" },
   looksAt: 1.1,
   make: async () => {
     const card = new Workbench("sign of a pigeon").add("wood", put(turned(0.025, 0.025, 1.5, 10, 0.008), 0, 0.05, 0)).add("card", put(board(0.72, 0.44, 0.03, 0.01), 0, 0.8, 0.02));

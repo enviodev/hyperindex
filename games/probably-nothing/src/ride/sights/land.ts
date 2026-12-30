@@ -7,7 +7,7 @@ import { ball } from "./shapes.ts";
 
 /** Seconds from one can of sea to the next. The carpet drinks it. */
 const EVERY = 5;
-const POND = { x: 0.24, z: 0.2 };
+const POND = { x: 0.36, z: 0.2 };
 
 /** Somebody has bought a square of carpet with a fence round it, and a boat. Now it is watered, for the sea, by hands that let go of nothing. */
 export const land = scene({
@@ -28,16 +28,16 @@ export const land = scene({
     const part = time % EVERY;
     const pours = smoothstep(0.5, 0.9, part) * (1 - smoothstep(2.5, 2.9, part));
     const wet = smoothstep(1, 2.6, part) * (1 - smoothstep(3.1, 4.7, part));
-    lay(lawn, [0, 0, 0]);
+    lay(lawn, [0.02, 0, 0], {}, 0.96);
     lay(sea, [POND.x, 0.055, POND.z]);
     sea.scale.set(wet + 0.001, 1, wet + 0.001);
     // As long as there is a sea, it is at sea.
     lay(boat, [POND.x, 0.07 + wet * 0.05 + Math.sin(time * 4) * 0.015 * wet, POND.z], { turn: 0.35, lean: 0.3 * (1 - smoothstep(0.1, 0.5, wet)) + Math.sin(time * 2.8) * 0.12 * wet });
-    const owner: Person = { x: -0.5, y: 0.1, z: -0.05, size: 1.1, turn: 0.75, tilt: pours * 0.12, looks: -0.15, nods: 0.12 + pours * 0.1, arms: [{ out: 2.8, fore: 0.2 }, { out: -0.15, fore: 1 + pours * 0.4 }], color: DUCKS.dog };
+    const owner: Person = { x: -0.26, y: 0.1, z: -0.06, size: 1.1, turn: 0.75, tilt: pours * 0.12, looks: -0.15, nods: 0.12 + pours * 0.1, arms: [{ out: 2.8, fore: 0.2 }, { out: -0.15, fore: 1 + pours * 0.4 }], color: DUCKS.dog };
     stage.person(owner);
-    lay(can, [-0.08, 0.44 + pours * 0.12, 0.27], { turn: -0.35, lean: -0.75 * pours });
+    lay(can, [0.17, 0.46 + pours * 0.1, 0.32], { turn: -0.35, lean: -0.75 * pours });
     drops.visible = pours > 0.9;
-    lay(drops, [0.22, 0.48 - ((time * 1.6) % 0.085), 0.21]);
+    lay(drops, [0.42, 0.48 - ((time * 1.6) % 0.085), 0.21]);
   },
 });
 

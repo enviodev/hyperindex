@@ -21,12 +21,12 @@ export const nicerBox = scene({
   },
   pose(stage, { box, lid, prized }, time) {
     const { side } = stage;
-    lay(box, [0, 0, 0]);
-    lay(lid, [0, 0.98, -0.3], { tilt: -1.15 - sway(time, 5) * 0.08 });
+    lay(box, [side * 0.13, 0, -0.12]);
+    lay(lid, [side * 0.13, 0.98, -0.42], { tilt: -1.15 - sway(time, 5) * 0.08 });
     // It lets itself be looked at from both sides.
-    lay(prized, [0, 1.27, 0.02], { tilt: -0.1, turn: Math.sin(time * 1.1) * 0.45 });
+    lay(prized, [side * 0.13, 1.27, -0.1], { tilt: -0.1, turn: Math.sin(time * 1.1) * 0.45 });
     const bows = sway(time, 3.4) ** 2;
-    stage.person({ x: -side * 0.63, z: 0.42, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: DUCKS.coldStorage });
+    stage.person({ x: -side * 0.65, z: 0.46, size: 1.1, turn: side * 1.6, tilt: bows * 0.5, looks: -side * 0.5 * (1 - bows), nods: bows * 0.25, arms: [{ out: 0.35 }, { out: 0.35 }], color: DUCKS.coldStorage });
   },
 });
 function jewelBox(): Promise<THREE.Group> {
@@ -60,7 +60,7 @@ export class CrumbTill extends Sight {
   }
   private readonly side: number;
   private constructor(host: SightHost, spot: Spot, { till, robot, crumb, paper, bell }: Record<"till" | "robot" | "crumb" | "paper" | "bell", THREE.Group>) {
-    super(host, { ...spot, x: 1.75, turn: 0.3 });
+    super(host, { ...spot, x: 1.83, turn: 0.3 });
     [this.robot, this.crumb, this.bill, this.bell, this.side] = [robot, crumb, paper, bell, spot.side];
     this.show(till, robot, crumb, paper, bell);
   }
