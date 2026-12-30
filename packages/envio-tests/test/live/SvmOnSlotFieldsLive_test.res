@@ -3,7 +3,7 @@
 // which reports slots 420650429 and 420656316 as skipped. `sparse` runs every
 // 3000 slots from a skipped one, so the source reads its slots one at a time
 // and the first has no block. `dense` runs on every slot of a window holding a
-// skipped slot; within 1000 slots of it the page reads the whole range.
+// skipped slot, whose range is read whole.
 
 let _apiToken =
   TestEnv.read().envioApiToken->Option.getOrThrow(
@@ -104,8 +104,8 @@ describe("onSlot fields over live HyperSync", () => {
 )
 
 // The source's own queries, as the server received them: a slot-by-slot read
-// of each sparse slot, the first of them skipped, then the dense window's range
-// to the end. Nothing reads account activity, so none is selected.
+// of each sparse slot, the first of them skipped, then the dense window up to
+// its handler's last slot, and the sparse slot past it. Nothing reads account activity, so none is selected.
 Vitest.it("sends the queries the read plan names", t => {
   t.expect(JSON.Array(proxy().queries)).toEqual(
     JSON.parseOrThrow(`[
@@ -181,7 +181,42 @@ Vitest.it("sends the queries the read plan names", t => {
   },
   {
     "from_slot": 420656310,
-    "to_slot": 420656501,
+    "to_slot": 420656321,
+    "instruction_calls": [],
+    "transactions": [],
+    "include_all_blocks": true,
+    "field_selection": {
+      "block": [
+        "slot",
+        "blockhash",
+        "block_time",
+        "block_height"
+      ],
+      "transaction": [],
+      "instruction_call": [
+        "slot",
+        "transaction_index",
+        "instruction_address",
+        "executing_account",
+        "data",
+        "is_inner",
+        "tx_success"
+      ],
+      "log": [],
+      "account_activity": [],
+      "reward": []
+    },
+    "max_num_instructions": null,
+    "max_num_transactions": null,
+    "logs": [],
+    "max_num_blocks": null,
+    "max_num_logs": null,
+    "account_activity": [],
+    "max_num_account_activity": null
+  },
+  {
+    "from_slot": 420656429,
+    "to_slot": 420656430,
     "instruction_calls": [],
     "transactions": [],
     "include_all_blocks": true,

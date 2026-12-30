@@ -223,7 +223,8 @@ impl Indexer {
                     startup.chain_sources(chain.chain_id, max_addresses_per_request),
                 ),
             };
-            let handlers = registrations.chain_handlers(chain.chain_id)?;
+            let handlers =
+                registrations.chain_handlers(chain.chain_id, chain_progress.start_block)?;
             built.push(build_chain(
                 chain,
                 handlers,
@@ -751,6 +752,7 @@ mod tests {
             contract_name: contract_name.to_string(),
             depends_on_addresses: by_address,
             start_block,
+            end_block: None,
         }
     }
 

@@ -255,7 +255,7 @@ pub(crate) fn items_query(
     known_height: i64,
     is_head_fetching: bool,
 ) -> ItemsQuery {
-    let selection = narrow_selection_to_range(&query.selection, to_block);
+    let selection = narrow_selection_to_range(&query.selection, query.from_block, to_block);
     ItemsQuery {
         from_block: block_u32(query.from_block),
         to_block: to_block.map(block_u32),
@@ -423,26 +423,28 @@ fn block_u32(block: i64) -> u32 {
 }
 
 /// The selection a query over [from_block, to_block] actually needs: a
-/// registration whose own start block sits past the range can't produce an
+/// registration that starts past the range or ended before it can't produce an
 /// item there, so leaving it out keeps the source from asking the server for
-/// its logs at all.
+/// its logs at all. An open-ended query may reach any block, so a start block
+/// leaves nothing out of it.
 ///
-/// Returns the selection as-is when nothing is dropped (the common case), and
-/// for an open-ended query, which may reach any block and so can exclude
-/// nothing. Also when every registration would be dropped: a partition's
-/// cursor stays at or above its earliest start block, so a query below all of
-/// them shouldn't exist, and an empty selection is one no source can build.
+/// Returns the selection as-is when nothing is dropped (the common case). Also
+/// when every registration would be: a partition skips the blocks that hold
+/// nothing for it, so such a query shouldn't exist, and an empty selection is
+/// one no source can build.
 pub(crate) fn narrow_selection_to_range(
     selection: &Arc<Selection>,
+    from_block: i64,
     to_block: Option<i64>,
 ) -> Arc<Selection> {
-    let Some(to_block) = to_block else {
+    if to_block.is_none() && !selection.has_end_blocks {
         return selection.clone();
-    };
+    }
     let is_in_range = |registration: &&EventRegistration| {
         registration
             .start_block
-            .is_none_or(|start| start <= to_block)
+            .is_none_or(|start| to_block.is_none_or(|to| start <= to))
+            && registration.end_block.is_none_or(|end| end >= from_block)
     };
     // Counted first, so the common case clones no registration.
     let in_range_count = selection

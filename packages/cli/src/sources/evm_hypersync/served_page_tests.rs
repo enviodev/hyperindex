@@ -121,7 +121,7 @@ fn transfer_registration() -> OnEventRegistrationInput {
         contract_name: "Token".to_string(),
         is_wildcard: false,
         depends_on_addresses: true,
-        start_block: None,
+        blocks: Default::default(),
         params: vec![],
         joined_filter: Default::default(),
         log_filters: [topic0(TRANSFER_TOPIC0)].into(),

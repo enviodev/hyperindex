@@ -228,6 +228,7 @@ expectType<TypeEqual<SvmChainName, "7565164">>(true);
 import { indexer } from "envio";
 import type {
   Account,
+  NumberRange,
   FieldNotSelected,
   SvmBlock,
   SvmChainId,
@@ -240,6 +241,9 @@ import type {
   SvmOnSlotOptions,
   SvmOnSlotWhereArgs,
   SvmOnInstructionOptions,
+  SvmOnInstructionWhere,
+  SvmOnSlotWhere,
+  SvmOnSlotWhereFilter,
   SvmOnSlotWhereResult,
 } from "envio";
 import { expectType, type TypeEqual } from "ts-expect";
@@ -329,12 +333,18 @@ type _Bare = SvmOnSlotHandler;
 type _BareArgs = SvmOnSlotHandlerArgs;
 
 expectType<TypeEqual<SvmOnSlotWhereArgs["chain"]["id"], SvmChainId>>(true);
-expectType<TypeEqual<SvmOnSlotWhereResult, boolean | SvmOnSlotFilter>>(true);
+expectType<
+  TypeEqual<SvmOnSlotWhere, (args: SvmOnSlotWhereArgs) => SvmOnSlotWhereFilter | boolean>
+>(true);
+expectType<TypeEqual<SvmOnSlotOptions["where"], SvmOnSlotWhere | undefined>>(true);
+// The names the types had before.
+expectType<TypeEqual<SvmOnSlotFilter, SvmOnSlotWhereFilter>>(true);
+expectType<TypeEqual<SvmOnSlotWhereResult, boolean | SvmOnSlotWhereFilter>>(true);
 
-const _ok: SvmOnSlotFilter = { slot: { _gte: 1, _lte: 10, _every: 2 } };
-const _empty: SvmOnSlotFilter = {};
-expectType<SvmOnSlotFilter>(_ok);
-expectType<SvmOnSlotFilter>(_empty);
+const range: NumberRange = { _gte: 1, _gt: 1, _lte: 10, _lt: 10, _every: 2 };
+expectType<SvmOnSlotWhereFilter>({ slot: range });
+expectType<SvmOnSlotWhereFilter>({});
+expectType<SvmOnInstructionWhere<{}>>({ block: { slot: range } });
 `)
   )
 

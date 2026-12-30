@@ -39,7 +39,7 @@ fn buffer() -> ChainBuffer {
                         registrations: vec![SvmOnEventRegistrationInput {
                             index: 0,
                             is_wildcard: true,
-                            start_block: None,
+                            blocks: Default::default(),
                             is_inner: None,
                             account_filters: vec![],
                             transaction_fields: names(&[

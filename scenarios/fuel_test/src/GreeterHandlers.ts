@@ -36,8 +36,8 @@ function _typeCheckFuelWhereBlockShape() {
       where: {
         block: {
           height: {
-            // @ts-expect-error Only `_gte` is supported on event filters.
-            _lte: 1,
+            // @ts-expect-error A range has no `_eq`: `_gte` and `_lte` name one block.
+            _eq: 1,
           },
         },
       },

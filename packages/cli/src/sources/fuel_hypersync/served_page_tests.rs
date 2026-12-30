@@ -151,7 +151,7 @@ fn serve(receipts: u64, kept_one_in: u64) -> Arc<Fuel> {
         event_name: "E0".to_string(),
         contract_name: "C".to_string(),
         is_wildcard: false,
-        start_block: None,
+        blocks: Default::default(),
         kind: FuelEventKind::LogData,
         log_id: Some(LOG_ID.to_string()),
         abi: Some(crate::ecosystems::fuel::log_decoder::test_abi(

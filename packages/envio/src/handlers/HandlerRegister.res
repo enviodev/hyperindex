@@ -410,37 +410,6 @@ let throwIfFinishedRegistration = (~methodName) => {
 
 // --- onBlock and onSlot ---
 
-// The user-returned `{_gte?, _lte?, _every?}` once the ecosystem's wrapper
-// (`block.number` / `block.height` / `slot`) is stripped. Strict, so typos like
-// `_gt` surface; `_every` defaults to 1 and must be positive.
-type blockRange = {
-  _gte: option<int>,
-  _lte: option<int>,
-  _every: int,
-}
-
-let blockRangeSchema: S.t<blockRange> = S.object(s => {
-  _gte: s.field("_gte", S.option(S.int)),
-  _lte: s.field("_lte", S.option(S.int)),
-  _every: s.field("_every", S.option(S.int->S.intMin(1))->S.Option.getOr(1)),
-})->S.strict
-
-let defaultBlockRange: blockRange = {_gte: None, _lte: None, _every: 1}
-
-let extractRange = (filter: unknown, ~name, ~ecosystem: Ecosystem.t): blockRange => {
-  let invalid = `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: `
-  filter->refuseUndefined(~invalid, ~probe=%raw(`undefined`))
-  try {
-    switch filter->S.parseOrThrow(ecosystem.onBlockFilterSchema) {
-    | None => defaultBlockRange
-    | Some(inner) => inner->S.parseOrThrow(blockRangeSchema)
-    }
-  } catch {
-  | S.Raised(exn) =>
-    JsError.throwWithMessage(invalid ++ exn->Utils.prettifyExn->(Utils.magic: exn => string))
-  }
-}
-
 // The argument of the `indexer.onBlock` / `onSlot` / `onTransaction` `where`.
 type onBlockWhereArgs = {chain: unknown}
 
@@ -470,7 +439,7 @@ let registerOnBlock = (
       )
     }
 
-    let ranges =
+    let whereByChain =
       config.chainMap
       ->ChainMap.values
       ->Array.filterMap(chainConfig => {
@@ -482,12 +451,26 @@ let registerOnBlock = (
         | None => %raw(`true`)
         | Some(predicate) => UserStack.runUserCode(() => predicate({chain: chainObj}))
         }
-        let range = if result === %raw(`true`) {
-          Some(defaultBlockRange)
-        } else if result === %raw(`false`) {
+        if result === %raw(`false`) {
           None
-        } else if isPlainObject(result) {
-          Some(extractRange(result, ~name, ~ecosystem))
+        } else if result === %raw(`true`) || isPlainObject(result) {
+          result->refuseUndefined(
+            ~invalid=`\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` returned an invalid filter: `,
+            ~probe=%raw(`undefined`),
+          )
+          Some(
+            (
+              {
+                chainId,
+                // Off the object the predicate was handed: for `start_block: latest`
+                // the resolved head only lives there.
+                chainStartBlock: (
+                  chainObj->(Utils.magic: unknown => {"startBlock": int})
+                )["startBlock"],
+                value: result->plainData,
+              }: Core.chainBlockWhere
+            ),
+          )
         } else {
           JsError.throwWithMessage(
             `\`indexer.${ecosystem.onBlockMethodName}("${name}")\` \`where\` predicate returned an invalid value of type ${(typeof(
@@ -495,30 +478,17 @@ let registerOnBlock = (
               ) :> string)}. Expected boolean or a filter object.`,
           )
         }
-        range->Option.map(
-          (range): Core.chainBlockRange => {
-            chainId,
-            // Off the object the predicate was handed: for `start_block: latest`
-            // the resolved head only lives there.
-            chainStartBlock: (
-              chainObj->(Utils.magic: unknown => {"startBlock": int})
-            )["startBlock"],
-            startBlock: ?range._gte,
-            endBlock: ?range._lte,
-            interval: range._every,
-          },
-        )
       })
 
     let slot = r.registry->Core.registryOnBlock({
       name,
       fields: ?(fields === %raw(`undefined`) ? None : Some(fields->plainData)),
-      ranges,
+      whereByChain,
       callSite,
     })
     let kept = r->keepNamedCallback(~slot, ~name, handler)
 
-    if kept && ranges->Utils.Array.isEmpty {
+    if kept && whereByChain->Utils.Array.isEmpty {
       r.logger
       ->Logger.withFields({"onBlock": name})
       ->Logger.warn(

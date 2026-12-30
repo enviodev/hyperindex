@@ -2,6 +2,7 @@ use alloy_dyn_abi::{DecodedEvent, DynSolValue};
 
 use std::sync::Arc;
 
+use crate::block_range::AcceptedBlocks;
 use crate::ecosystems::evm::joined_filter::JoinedFilter;
 use crate::ecosystems::evm::log_filter::LogFilters;
 use crate::hex::to_hex;
@@ -34,9 +35,7 @@ pub struct OnEventRegistrationInput {
     /// Whether the query for this event must be scoped to (or derived from)
     /// the contract's registered addresses.
     pub depends_on_addresses: bool,
-    /// Earliest block this registration accepts; absent is unrestricted. See
-    /// `crate::registration_start_block`.
-    pub start_block: Option<i64>,
+    pub blocks: AcceptedBlocks,
     pub params: Vec<ParamMeta>,
     /// The registration's resolved `where` in disjunctive normal form (outer
     /// array is OR), topic0 included. Empty means the event is never fetched.

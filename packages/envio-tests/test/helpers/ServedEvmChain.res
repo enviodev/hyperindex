@@ -358,11 +358,11 @@ let chainsYaml = (served, ~hyperSync, ~rpc, ~contracts, ~rpcOptions="") => {
   )->Array.join("")
 }
 
-// A log filter as either source sent it: the range start, and per filter the
-// addresses and the topic values at each position, lowercased and sorted so
+// A log filter as either source sent it: the range, both ends inclusive, and
+// per filter the addresses and the topic values at each position, lowercased and sorted so
 // the assertion doesn't depend on the order a source lists them in.
 type logFilter = {address: array<string>, topics: array<array<string>>}
-type query = {fromBlock: int, filters: array<logFilter>}
+type query = {fromBlock: int, toBlock: int, filters: array<logFilter>}
 
 let normalize = values => values->Array.map(String.toLowerCase)->Array.toSorted(String.compare)
 
@@ -393,6 +393,13 @@ let takeHyperSyncQueries = served =>
       ->Option.flatMap(JSON.Decode.float)
       ->Option.getOr(0.)
       ->Float.toInt,
+      // Exclusive on the wire. Every served chain has an end block, so a query
+      // always names one.
+      toBlock: query
+      ->Dict.get("to_block")
+      ->Option.flatMap(JSON.Decode.float)
+      ->Option.getOrThrow(~message="the query names no to_block")
+      ->Float.toInt - 1,
       filters: switch query->Dict.get("logs") {
       | Some(JSON.Array(selections)) =>
         selections->Array.map(selection =>
@@ -427,11 +434,24 @@ let takeRpcQueries = served => {
       | Some(fromBlock) => fromBlock
       | None => filter->Dict.getUnsafe("blockHash")
       }
-      Some({fromBlock: fromBlock->quantity, filters: [filter->logFilter]})
+      let toBlock = filter->Dict.get("toBlock")->Option.getOr(fromBlock)
+      Some({
+        fromBlock: fromBlock->quantity,
+        toBlock: toBlock->quantity,
+        filters: [filter->logFilter],
+      })
     | _ => None
     }
   })
 }
+
+// The queries that asked for a log whose topic0 is `sighash`.
+let askingFor = (queries: array<query>, ~sighash) =>
+  queries->Array.filter(query =>
+    query.filters->Array.some(filter =>
+      filter.topics->Array.get(0)->Option.mapOr(false, topic0 => topic0->Array.includes(sighash))
+    )
+  )
 
 // Runs `scenario` until every chain reaches its `end_block`, which is when
 // everything served has been indexed, then `body`. The queries an earlier run

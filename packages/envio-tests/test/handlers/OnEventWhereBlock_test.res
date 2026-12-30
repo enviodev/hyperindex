@@ -186,15 +186,9 @@ let expectedRows = eventBlocks =>
 let earlyBlocks = (early, [15, 31])
 
 // The block a source first asked for `event` from.
-let firstBlock = (queries: array<ServedEvmChain.query>, event) =>
+let firstBlock = (queries, event) =>
   queries
-  ->Array.filter(query =>
-    query.filters->Array.some(filter =>
-      filter.topics
-      ->Array.get(0)
-      ->Option.mapOr(false, topic0 => topic0->Array.includes(event.sighash))
-    )
-  )
+  ->ServedEvmChain.askingFor(~sighash=event.sighash)
   ->Array.reduce(None, (first, query) => Some(
     first->Option.mapOr(query.fromBlock, first => Pervasives.min(first, query.fromBlock)),
   ))

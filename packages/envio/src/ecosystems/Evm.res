@@ -27,12 +27,6 @@ let make = (): Ecosystem.t => {
   name: Evm,
   blockNumberName: "number",
   onBlockMethodName: "onBlock",
-  // EVM filter shape: `{block: {number: {_gte?, _lte?, _every?}}}`.
-  // The inner range chunk is returned as raw `S.unknown` and parsed a
-  // second time in `HandlerRegister.res` by the shared `blockRangeSchema`.
-  onBlockFilterSchema: S.object(s =>
-    s.field("block", S.option(S.object(s2 => s2.field("number", S.unknown))))
-  ),
   // The payload carries `transaction` by batch prep (HyperSync) or inline
   // (RPC), so the event is the payload as-is.
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),
