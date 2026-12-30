@@ -1,6 +1,6 @@
 // Every word about a day somebody typed. The lines are the same whatever the day, so that they can be recorded:
 // what differs is on the notes, in numbers.
-import type { Note } from "../story/notes.ts";
+import type { NotePlace } from "../story/notes.ts";
 import type { Line } from "../story/script.ts";
 import type { Stretch } from "../world/line.ts";
 import { type AnyDay, DAY_ONE, daysSince, type Fact, FACTS, famousRide, inWords, type Miss, wasHard } from "./any-day.ts";
@@ -122,7 +122,7 @@ const AGES = ["", "one", "two", "three", "four", "five", "six", "seven", "eight"
 const ageOn = (day: string) => Number(day.slice(0, 4)) - Number(DAY_ONE.slice(0, 4)) - Number(day.slice(5) < DAY_ONE.slice(5));
 
 /** What was counted that day, in notes for the walls. */
-export function notesFor({ day, counted, level }: AnyDay): { hall: number; note: Note }[] {
+export function notesFor({ day, counted, level }: AnyDay): NotePlace[] {
   const { sinceYesterday, pace, fee, sent } = counted;
   const did = level.transactions;
   const every = `One every ${pace.toFixed(pace < 100 ? 1 : 0)} seconds.`;

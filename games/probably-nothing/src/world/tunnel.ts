@@ -156,8 +156,8 @@ export class Tunnel {
   /** What is written on every tag and every date, in place of what they say. */
   private everySign: string | null = null;
 
-  /** `scenes`: on which sides of a hall something is played. No shelf, picture or note stands in front of it. `noted`: halls that a note will be pinned in, which has the best place there. */
-  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map(), noted: ReadonlySet<number> = new Set()): Promise<Tunnel> {
+  /** `scenes`: on which sides of a hall something is played. No shelf, picture or note stands in front of it. `noted`: halls that a note will be pinned in, which has the best place there, or the bay that is given for it. */
+  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map(), noted: ReadonlyMap<number, number | undefined> = new Map()): Promise<Tunnel> {
     // Everything with writing on it is drawn once, so its letters have to be there.
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     const tunnel = new Tunnel(blocks, STYLES[styleId], sunny, scenes, noted);
@@ -168,8 +168,8 @@ export class Tunnel {
 
   private readonly sunny: -1 | 1;
   private readonly scenes: ReadonlyMap<number, readonly (-1 | 1)[]>;
-  private readonly noted: ReadonlySet<number>;
-  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>, noted: ReadonlySet<number>) {
+  private readonly noted: ReadonlyMap<number, number | undefined>;
+  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>, noted: ReadonlyMap<number, number | undefined>) {
     this.noted = noted;
     this.sunny = sunny;
     this.scenes = scenes;
@@ -265,7 +265,9 @@ export class Tunnel {
   private noteBays(hall: number): Bay[] {
     const shady = this.sunny === 1 ? -1 : 1;
     const at = (side: -1 | 1, ...of: number[]) => of.map((bay): Bay => ({ side, bay }));
-    const all = [...at(shady, 2, 3), ...at(this.sunny, 2, 3), ...at(shady, 4, 1), ...at(this.sunny, 4, 1), ...at(shady, 0), ...at(this.sunny, 0)];
+    const bay = this.noted.get(hall);
+    const given = bay === undefined ? [] : [bay];
+    const all = [...at(shady, ...given), ...at(this.sunny, ...given), ...at(shady, 2, 3), ...at(this.sunny, 2, 3), ...at(shady, 4, 1), ...at(this.sunny, 4, 1), ...at(shady, 0), ...at(this.sunny, 0)];
     return all.filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
   }
   /** Where a hall gets no shelf, picture or note. */
@@ -564,7 +566,7 @@ export function archSolids({ half, radius, spring, depth }: Pick<ArchSize, "half
   });
   return [...legs, ...stones];
 }
-const NOTE = { x: 2.12, top: 2.4, turn: 0.42 };
+const NOTE = { x: 1.8, top: 2.4, turn: 0.42 };
 const NO_PRINT = [-1, 0.2] as const;
 const glow = new THREE.Color();
 const bulbAt = new THREE.Vector3();

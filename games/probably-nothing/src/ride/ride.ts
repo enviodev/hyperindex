@@ -30,7 +30,7 @@ import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
 import { BARKS, ENVELOPES, MORNING, type RideLines, STORY } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
-import { type Note, RIDE_NOTES } from "../story/notes.ts";
+import { type NotePlace, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
 import { Cart, TUBE } from "../world/cart.ts";
 import { Daylight, type DaylightChapter, type Gap } from "../world/daylight.ts";
@@ -165,7 +165,7 @@ const RUSHES_BY = { from: 12, to: 4 };
 /** Radians beside the way ahead at which something is as far to the side as he looks. */
 const BESIDE = 0.35;
 /** The middle of a note beside the line, and what can be read on a tag. */
-const NOTE = { x: 2.12, y: 1.7, radius: 0.65 };
+const NOTE = { x: 1.8, y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
 /** Where a ride begins, in line space: nobody goes back further. */
 const STARTS_AT = 3;
@@ -193,7 +193,7 @@ export interface Trip {
   look: ChapterId;
   sun: ChapterId;
   lines: RideLines[];
-  notes: { hall: number; note: Note }[];
+  notes: NotePlace[];
   way: Stretch[];
   ending: Ending;
   /** Somebody aboard has never held the lamp. */
@@ -360,7 +360,7 @@ export class Ride implements Place {
     if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const notes = trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : []);
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale), new Set(notes.map(({ hall }) => hall))),
+      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale), new Map(notes.map(({ hall, bay }) => [hall, bay]))),
       Cart.load(services.gfx.shadowSize),
       loadSetPiece(look),
       trip?.ending ?? tale?.end?.ending ?? loadEnding(look, { found: services.save.data.cards }),

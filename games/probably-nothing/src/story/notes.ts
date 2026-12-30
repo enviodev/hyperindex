@@ -12,10 +12,16 @@ export interface Note {
   color: "yellow" | "pink" | "blue" | "green";
 }
 
-const note = (hall: number, color: Note["color"], title: string, text: string) => ({ hall, note: { title, text, color } });
+/** `bay` is given where the usual one is behind an arch, a bend or a scene for too long. */
+export interface NotePlace {
+  hall: number;
+  bay?: number;
+  note: Note;
+}
+const note = (hall: number, color: Note["color"], title: string, text: string, bay?: number): NotePlace => ({ hall, ...(bay === undefined ? {} : { bay }), note: { title, text, color } });
 
 /** Stuck up just before the word matters, or just after the task whose answer it is. `hall` is counted from the first. */
-export const RIDE_NOTES: Record<ChapterId, { hall: number; note: Note }[]> = {
+export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   dyor: [
     note(2, "yellow", "ADDRESS", "Where a coin lives. It's 40 letters and numbers. Nobody can remember them."),
     note(9, "pink", "LOOK FIRST", "Look at it yourself before you give it anything."),
