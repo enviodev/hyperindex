@@ -29,12 +29,13 @@ use super::event_runs::{
     RunRecord, RunToStart, Version, version_of_members,
 };
 use super::host::{
-    self, EffectToCall, EveryRunCounts, FilterKind, FiltersToRuns, HostRequest, Refusal,
-    RefusedLookup, RunsAhead,
+    self, EffectToCall, FilterKind, FiltersToRuns, GoInOrder, HostRequest, Refusal, RefusedLookup,
+    RunsAhead,
 };
 use super::row_loader::NamedRow;
 use super::run_effects::{AttemptEnd, CallId, EffectsToDo, FailedForCaller, RunEffects};
 use super::run_filters::{FiltersLanded, FiltersWanted, NamedFilter, RunFilters};
+use super::run_planner_executor::NamesHandedOver;
 use super::state::StagedRows;
 use crate::js_number::u64_to_js;
 use crate::js_value::JsTape;
@@ -80,6 +81,8 @@ pub(crate) struct RunsHandedOver {
     pub(crate) is_rolled_back: bool,
     pub(crate) added_events: Vec<(u64, Vec<u32>)>,
     pub(crate) batch_end: Option<u64>,
+    pub(crate) names: NamesHandedOver,
+    /// What `names` are read as before the planner gets it.
     pub(crate) named: Vec<(u32, Named)>,
     pub(crate) first_position: u64,
     pub(crate) log: Vec<u32>,
@@ -190,9 +193,10 @@ struct Answers {
     refused: Vec<RefusedLookup>,
 }
 
+#[derive(Default)]
 pub(crate) struct RunPlanner {
     epoch: u32,
-    runs: EventRuns,
+    event_runs: EventRuns,
     /// Those that aren't stored, in order.
     events: VecDeque<PlannedEvent>,
     pub(crate) numbered: NumberedByHost,
@@ -201,48 +205,48 @@ pub(crate) struct RunPlanner {
     key_hasher: DefaultHashBuilder,
     free_cells: Vec<CellId>,
     /// The version of each cell that JavaScript had at the point where the log is played back.
-    at_hand: Vec<Option<Version>>,
+    versions_at_hand: Vec<Option<Version>>,
     /// The rows JavaScript was told to run each event on.
     rows_told: HashMap<u64, Vec<(CellId, Version)>>,
-    under_way: BTreeMap<u64, RunUnderWay>,
+    runs_under_way: BTreeMap<u64, RunUnderWay>,
     /// The run of this event was given up while its handler waited, because it had read wrong rows.
     /// Nothing the log tells of it counts until another run of the event starts.
     given_up_run: Option<u64>,
-    on_own_rows: Option<RunOnOwnRows>,
+    run_on_own_rows: Option<RunOnOwnRows>,
     lookups: Vec<Lookup>,
     /// JavaScript waits to hear that its last hand-over was taken in, even if nothing follows.
     is_answer_due: bool,
     /// For handlers that read `context.isPreload`, the events whose run that counts looked
     /// something up. None for other handlers.
-    at_their_turn: Option<BTreeSet<u64>>,
+    events_at_their_turn: Option<BTreeSet<u64>>,
     /// How often JavaScript was told to let go of its rows and numbers, and how often it did.
     forgets_told: u32,
     forgets_done: u32,
     cells_since_forgotten: usize,
     /// After so many new cells JavaScript is told to let go of all it has.
-    most_cells: usize,
+    most_cells_in_javascript: usize,
     batch_end: u64,
     is_batch_over: bool,
     batch: Vec<StoredChange>,
     /// Rows read from storage or memory that the next run asking for them gets.
     rows_found: HashMap<CellId, FoundRow>,
     /// The rows storage was asked for, each with the nearest event that waits for it.
-    on_their_way: HashMap<CellId, u64>,
+    rows_asked_from_storage: HashMap<CellId, u64>,
     refused: BTreeMap<CellId, Refusal>,
     filters: RunFilters,
     /// Filters that still have to be compared with the rows events left before they were asked for.
     filters_to_compare: BTreeSet<CellId>,
     effects: RunEffects,
     cells_of_calls: HashMap<CallId, CellId>,
-    /// JavaScript may start fresh events up to this one without being told.
+    /// JavaScript may start new events up to this one without being told.
     may_start_until: u64,
     hand_overs: u32,
     /// The front that JavaScript knew of as it did what it handed over last.
-    front_heard: u64,
-    answers: u32,
-    numbers: Vec<u32>,
+    front_known_to_javascript: u64,
+    hand_overs_to_answer: u32,
+    cell_numbers_to_tell: Vec<u32>,
     told_front: u64,
-    told_waiting: bool,
+    told_front_is_waiting: bool,
     hashers: RowHashers,
 }
 
@@ -291,49 +295,22 @@ pub(crate) trait StoredRows {
 impl RunPlanner {
     pub(crate) fn new(
         front: u64,
-        most_cells: usize,
+        most_cells_in_javascript: usize,
         hashers: RowHashers,
         shapes: impl Iterator<Item = (u32, Arc<Shape>)>,
     ) -> RunPlanner {
         RunPlanner {
-            epoch: 0,
-            runs: EventRuns::starting_at(front),
-            events: VecDeque::new(),
-            numbered: NumberedByHost::default(),
-            cells: Vec::new(),
-            cells_by_key: HashTable::new(),
-            key_hasher: DefaultHashBuilder::default(),
-            free_cells: Vec::new(),
-            at_hand: Vec::new(),
-            rows_told: HashMap::new(),
-            under_way: BTreeMap::new(),
-            given_up_run: None,
-            on_own_rows: None,
-            lookups: Vec::new(),
-            is_answer_due: false,
-            at_their_turn: None,
-            forgets_told: 0,
-            forgets_done: 0,
-            cells_since_forgotten: 0,
-            most_cells,
+            event_runs: EventRuns::starting_at(front),
+            most_cells_in_javascript,
             batch_end: front,
             is_batch_over: true,
-            batch: Vec::new(),
-            rows_found: HashMap::new(),
-            on_their_way: HashMap::new(),
-            refused: BTreeMap::new(),
             filters: RunFilters::new(shapes),
-            filters_to_compare: BTreeSet::new(),
-            effects: RunEffects::new(MOST_CALLS_AT_ONCE, most_cells),
-            cells_of_calls: HashMap::new(),
+            effects: RunEffects::new(MOST_CALLS_AT_ONCE, most_cells_in_javascript),
             may_start_until: front.saturating_sub(1),
-            hand_overs: 0,
-            front_heard: front,
-            answers: 0,
-            numbers: Vec::new(),
+            front_known_to_javascript: front,
             told_front: front,
-            told_waiting: false,
             hashers,
+            ..RunPlanner::default()
         }
     }
 
@@ -357,17 +334,17 @@ impl RunPlanner {
         self.tell_front_of_failures();
         let mut missing: Vec<(CellId, u64)> = Vec::new();
         let mut started: Vec<RunToStart<FoundRow>> = Vec::new();
-        self.bring(wanted, &mut missing, stored)?;
-        let mut every_run_counts = None;
+        self.find_or_request_rows(wanted, &mut missing, stored)?;
+        let mut go_in_order = None;
         let has_failed = loop {
             if self.store_finished(stored) {
                 break true;
             }
             for &cell in self.refused.keys() {
-                self.runs.is_refused(cell);
+                self.event_runs.cell_was_refused(cell);
             }
             if let Some(wanted) = self.give_up_wrong_run_at_front()? {
-                self.bring(wanted, &mut missing, stored)?;
+                self.find_or_request_rows(wanted, &mut missing, stored)?;
                 continue;
             }
             let (runs, wanted) = match self.plan_next_runs(events_ahead, stored) {
@@ -386,7 +363,7 @@ impl RunPlanner {
                         event.outputs.clear();
                     }
                     let wrong_rows = wrong_rows.iter().map(|&CellId(number)| number);
-                    every_run_counts = Some(EveryRunCounts {
+                    go_in_order = Some(GoInOrder {
                         position: u64_to_js(from),
                         goes_back,
                         wrong_rows: wrong_rows.collect::<Vec<_>>().into(),
@@ -397,48 +374,53 @@ impl RunPlanner {
             started.extend(runs);
             // Planning the runs may have found out that the last run of the event at the front is
             // right. Then it is to be stored, or goes on without the outputs it waits for.
-            let front = self.runs.front();
+            let front = self.event_runs.front();
             let goes_on = front < self.batch_end
                 && matches!(
-                    self.runs.state_of_front(),
+                    self.event_runs.state_of_front(),
                     Some(EventState::Finished | EventState::WaitingForOutputs { .. })
                 );
             if wanted.is_empty() && !goes_on {
                 break false;
             }
-            self.bring(wanted, &mut missing, stored)?;
+            self.find_or_request_rows(wanted, &mut missing, stored)?;
         };
         let may_start_until = self.runs_until(events_ahead).max(self.may_start_until);
         let reaches_further = may_start_until > self.may_start_until;
         self.may_start_until = may_start_until;
         self.stop_comparing_unread_filters()?;
-        let batch = if !self.is_batch_over && self.runs.front() == self.batch_end {
+        let batch = if !self.is_batch_over && self.event_runs.front() == self.batch_end {
             self.is_batch_over = true;
-            self.effects.let_go_of_unused(self.runs.front());
+            self.effects.let_go_of_unused(self.event_runs.front());
             Some(self.finish_batch(schema, blocks)?)
         } else {
             None
         };
-        let mut answers = self.answer(&mut missing, stored)?;
+        let mut answers = self.answer_run_on_own_rows(&mut missing, stored)?;
         self.answer_lookups(&mut answers, &mut missing, stored)?;
-        let front = self.runs.front();
+        let front = self.event_runs.front();
         self.effects
-            .let_call(|position| self.runs.may_call_effects(position));
+            .let_call(|position| self.event_runs.may_call_effects(position));
         let is_batch_waiting = front < self.batch_end;
         // As long as only a run that finds out what the event needs called an effect, its failure
         // doesn't count.
         let is_at_turn = is_batch_waiting
-            && self.at_their_turn.as_mut().is_none_or(|at_their_turn| {
-                *at_their_turn = at_their_turn.split_off(&front);
-                at_their_turn.contains(&front)
-            });
+            && self
+                .events_at_their_turn
+                .as_mut()
+                .is_none_or(|events_at_their_turn| {
+                    *events_at_their_turn = events_at_their_turn.split_off(&front);
+                    events_at_their_turn.contains(&front)
+                });
         let (effects, wake_at_ms) = self.effects.plan(now_ms, front, is_at_turn);
-        let runs_ahead = match self.runs.next_ready(self.may_start_until) {
+        let runs_ahead = match self
+            .event_runs
+            .next_event_that_could_run(self.may_start_until)
+        {
             Some(next) if next > self.runs_until(events_ahead) => {
-                let goes_on = |run: &RunUnderWay| run.awaits_own_work;
-                if self.under_way.get(&front).is_some_and(goes_on)
+                if self.front_awaits_own_work()
                     || matches!(
-                        self.runs.state_of_front(),
+                        self.event_runs.state_of_front(),
                         Some(EventState::WaitingForOutputs { .. })
                     )
                     || self.effects.is_waited_for_by(front)
@@ -451,20 +433,20 @@ impl RunPlanner {
             Some(_) | None => RunsAhead::GoOn,
         };
         let is_late = |lookup: &Lookup| lookup.is_ahead && lookup.position == front;
-        let is_front_late =
-            is_batch_waiting && (self.runs.is_front_late() || self.lookups.iter().any(is_late));
+        let is_front_late = is_batch_waiting
+            && (self.event_runs.is_front_late() || self.lookups.iter().any(is_late));
         let refusal = is_batch_waiting.then(|| self.refusal_at_front()).flatten();
         Ok(Plan {
-            request: self.tell(
+            request: self.tell_javascript(
                 started,
                 answers,
                 effects,
-                every_run_counts,
+                go_in_order,
                 reaches_further,
                 has_failed,
                 refusal,
             )?,
-            wanted: self.want(missing),
+            wanted: self.rows_to_read(missing),
             filters_wanted: self.start_filter_reads(),
             runs_ahead,
             hand_overs: self.hand_overs,
@@ -483,12 +465,12 @@ impl RunPlanner {
         now_ms: u64,
     ) -> Result<()> {
         match input {
-            PlannerInput::HandedOver(handed) => self.take(*handed, wanted, now_ms)?,
+            PlannerInput::HandedOver(handed) => self.take_in_hand_over(*handed, wanted, now_ms)?,
             PlannerInput::PlanOn => {}
             PlannerInput::RowsLanded(cells) => {
-                let on_their_way = &mut self.on_their_way;
+                let rows_asked_from_storage = &mut self.rows_asked_from_storage;
                 let rows = cells.into_iter().filter_map(|cell| {
-                    let position = on_their_way.remove(&cell)?;
+                    let position = rows_asked_from_storage.remove(&cell)?;
                     Some((cell, position))
                 });
                 wanted.extend(rows);
@@ -496,7 +478,7 @@ impl RunPlanner {
             PlannerInput::RowRefused(cell, key, refusal) => {
                 let CellId(number) = cell;
                 if self.cells[number as usize].key == key
-                    && self.on_their_way.remove(&cell).is_some()
+                    && self.rows_asked_from_storage.remove(&cell).is_some()
                 {
                     self.refused.insert(cell, refusal);
                 }
@@ -515,31 +497,43 @@ impl RunPlanner {
         Ok(())
     }
 
+    fn front_awaits_own_work(&self) -> bool {
+        let run = self.runs_under_way.get(&self.event_runs.front());
+        run.is_some_and(|run| run.awaits_own_work)
+    }
+
     /// Gives up the run at the front if its handler waits for something other than `context` and it
     /// read rows that turned out wrong. Such a run never counts, so its event runs again at once.
     /// Returns the cells that needs from storage, or None if nothing was given up.
     fn give_up_wrong_run_at_front(&mut self) -> Result<Option<Vec<(CellId, u64)>>> {
-        let front = self.runs.front();
+        let front = self.event_runs.front();
         let is_wrong = |run: &RunUnderWay| {
-            run.awaits_own_work && !self.runs.are_right(front, &run.record.reads)
+            run.awaits_own_work && !self.event_runs.are_right_versions(front, &run.record.reads)
         };
-        if self.given_up_run == Some(front) || !self.under_way.get(&front).is_some_and(is_wrong) {
+        if self.given_up_run == Some(front)
+            || !self.runs_under_way.get(&front).is_some_and(is_wrong)
+        {
             return Ok(None);
         }
-        let Some(RunUnderWay { mut record, .. }) = self.under_way.remove(&front) else {
-            return Ok(None);
-        };
+        let mut record = self
+            .runs_under_way
+            .remove(&front)
+            .unwrap_or_default()
+            .record;
         self.given_up_run = Some(front);
         record.end = RunEnd::ReadTooMuch;
-        self.asked_for(front, record.reads.iter().map(|&(cell, _)| cell))?;
+        self.note_cells_asked_for(front, record.reads.iter().map(|&(cell, _)| cell))?;
         self.compare_events_with_new_filters()?;
-        let cells = self.runs.finish_run(front, record).unwrap_or_default();
+        let cells = self
+            .event_runs
+            .finish_run(front, record)
+            .unwrap_or_default();
         Ok(Some(cells.into_iter().map(|cell| (cell, front)).collect()))
     }
 
     fn event(&mut self, position: u64) -> Result<&mut PlannedEvent> {
         let place = position
-            .checked_sub(self.runs.front())
+            .checked_sub(self.event_runs.front())
             .and_then(|place| usize::try_from(place).ok())
             .context("JavaScript handed over a run of an event stored before")?;
         self.events
@@ -562,16 +556,19 @@ impl RunPlanner {
         self.numbered.tables[self.cells[number as usize].table as usize]
     }
 
-    fn is_at_hand(&mut self, CellId(number): CellId, version: Version) {
-        self.at_hand[number as usize] = Some(version);
+    fn note_version_at_hand(&mut self, CellId(number): CellId, version: Version) {
+        self.versions_at_hand[number as usize] = Some(version);
     }
 
     /// The last event that may run for now. It counts from the first that isn't settled, because
     /// those that are done only wait for their batch.
     fn runs_until(&self, events_ahead: u64) -> u64 {
         match events_ahead {
-            0 => self.runs.front(),
-            events_ahead => self.runs.settled_until().saturating_add(events_ahead - 1),
+            0 => self.event_runs.front(),
+            events_ahead => self
+                .event_runs
+                .first_unsettled()
+                .saturating_add(events_ahead - 1),
         }
     }
 
@@ -582,23 +579,24 @@ impl RunPlanner {
     ) -> NextRuns<FoundRow> {
         let until = self.runs_until(events_ahead);
         let near = self.runs_until(events_ahead / 2);
-        self.runs.start_all_until(near);
-        let mut runs = std::mem::take(&mut self.runs);
+        self.event_runs.start_events_passed_over_until(near);
+        let mut runs = std::mem::take(&mut self.event_runs);
         let front = runs.front();
-        let at_hand = |CellId(number): CellId| self.at_hand[number as usize];
-        let row_of = |cell, writer: Option<u64>, position| match writer {
-            Some(writer) => {
-                let place = usize::try_from(writer - front).ok()?;
-                let mut written = self.events[place].written.iter();
-                let (_, row) = written.find(|&&(other, _)| other == cell)?;
-                Some(row.row())
-            }
+        let at_hand = |CellId(number): CellId| self.versions_at_hand[number as usize];
+        let find_row = |cell, writer: Option<u64>, position| match writer {
+            Some(writer) => self.row_left_by(writer - front, cell),
             None => self.find_stored(cell, position, stored),
         };
         // What JavaScript knows of filters is of the rows it has at hand.
         let may_go_back = self.filters.is_empty();
-        let next = runs.plan_next_runs(until, self.front_heard, may_go_back, at_hand, row_of);
-        self.runs = runs;
+        let next = runs.plan_next_runs(
+            until,
+            self.front_known_to_javascript,
+            may_go_back,
+            at_hand,
+            find_row,
+        );
+        self.event_runs = runs;
         let NextRuns::AreNamed { runs, .. } = &next else {
             return next;
         };
@@ -612,7 +610,7 @@ impl RunPlanner {
                 self.rows_told.insert(run.position, rows().collect());
             }
             if run.sees != RowsSeen::AtHand {
-                self.on_own_rows = Some(RunOnOwnRows {
+                self.run_on_own_rows = Some(RunOnOwnRows {
                     position: run.position,
                     rows: rows().collect(),
                     awaits_answers: run.sees == RowsSeen::ItsOwnAndAnswers,

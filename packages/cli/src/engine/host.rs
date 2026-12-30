@@ -332,7 +332,7 @@ pub struct Refusal {
 /// at hand that those left, except for `wrong_rows`. So the events from there on count as well if it
 /// runs them in order, for as long as each of them finds its rows.
 #[napi(object, object_from_js = false)]
-pub struct EveryRunCounts {
+pub struct GoInOrder {
     /// Some events after it may have run already. They run again.
     pub position: i64,
     /// Whether some event from there on ran.
@@ -409,7 +409,7 @@ pub enum HostRequest {
         /// Of those events only one in so many is run early. JavaScript is told of the others later. In
         /// order it runs them all.
         events_per_probe: i64,
-        every_run_counts: Option<EveryRunCounts>,
+        go_in_order: Option<GoInOrder>,
         /// The position of the first event not stored.
         front: i64,
         /// The run of that event waits for rows, outputs, or something other than `context`.

@@ -42,7 +42,7 @@ let findInRust = (loop: t, run: run, cell: cell) => {
     // This comes before anything that can throw. Rust pairs each row it gave with the next entry
     // `Finds`, so a missing one would shift all others.
     if !(run->isInOrder) && run.kind !== Preload {
-      loop->goOnTellingOf(run)
+      loop->goOnWithEntriesOf(run)
     }
     loop->pushCell(Finds, cell)
     let row = switch found {
@@ -85,9 +85,18 @@ let find = (loop: t, run: run, cell: cell) =>
 
 let miss = (loop: t, run: run, cell) => {
   loop->leaveOrder(run)
-  loop->goOnTellingOf(run)
+  loop->goOnWithEntriesOf(run)
   loop->pushCell(AsksFor, cell)
   loop->missed(run)
+}
+
+// Has Rust find what a run waits for.
+let lookUp = (loop: t, run: run, cell) => {
+  run->noteWait
+  run.hasWaitedForRows = true
+  loop->tellWhoAsks(run)
+  loop->pushCell(AsksFor, cell)
+  loop->wake(~turn)
 }
 
 // Runs that see the right rows may read as much as they like.
@@ -132,11 +141,7 @@ let rec ask = (loop: t, run: run, cell: cell, ~answer: (run, row) => result<unkn
     | exception exn => toPromise(Error(exn))
     | _ if run->awaitsAnswers =>
       if found === None {
-        run->noteWait
-        run.hasWaitedForRows = true
-        loop->tellWhoAsks(run)
-        loop->pushCell(AsksFor, cell)
-        loop->wake(~turn)
+        loop->lookUp(run, cell)
       }
       let row = Promise.make((resolve, reject) =>
         loop->waitFor(
@@ -228,11 +233,7 @@ let rec askWhere = (loop: t, run: run, cell: cell, filter: filter): promise<
     }
   | found if run->awaitsAnswers =>
     if found === None {
-      run->noteWait
-      run.hasWaitedForRows = true
-      loop->tellWhoAsks(run)
-      loop->pushCell(AsksFor, cell)
-      loop->wake(~turn)
+      loop->lookUp(run, cell)
     }
     let written =
       run.writes

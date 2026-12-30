@@ -39,7 +39,7 @@ let firstNamed = 2147483648.
 
 @set_index external setAt: (Uint32Array.t, int, float) => unit = ""
 
-let push = (loop: t, entry: logEntry, of_: float) => {
+let pushEntry = (loop: t, entry: logEntry, of_: float) => {
   let at = loop.logLength
   if at + 2 > loop.log->TypedArray.length {
     let longer = Uint32Array.fromLength(loop.log->TypedArray.length * 2)
@@ -51,32 +51,33 @@ let push = (loop: t, entry: logEntry, of_: float) => {
   loop.logLength = at + 2
 }
 
-let tellOf = (loop: t, entry, position) => {
-  loop.logOf = position
+let startEntriesOf = (loop: t, entry, position) => {
+  loop.logIsAbout = position
   loop.lastHandOverWithRuns = loop.handOvers
-  loop->push(entry, position -. loop.logFrom)
+  loop->pushEntry(entry, position -. loop.logCountsFrom)
 }
 
 // Has the log be about the run, after it may have been about another one.
-let goOnTellingOf = (loop: t, {event: {position}}: run) =>
-  if loop.logOf !== position {
-    loop->tellOf(GoesOnWith, position)
+let goOnWithEntriesOf = (loop: t, {event: {position}}: run) =>
+  if loop.logIsAbout !== position {
+    loop->startEntriesOf(GoesOnWith, position)
   }
 
 // Names the cell by its number, or by its place in the list of names if it has none yet.
 let pushCell = (loop: t, entry, cell: cell) =>
   switch cell.number {
-  | Some(number) => loop->push(entry, number->Int.toFloat)
+  | Some(number) => loop->pushEntry(entry, number->Int.toFloat)
   | None =>
     if cell.namedIn !== loop.handOvers {
       cell.namedIn = loop.handOvers
       cell.namedAt = loop.named.namedCells->Array.length
       loop.named.namedCells->Array.push(cell)->ignore
     }
-    loop->push(entry, firstNamed +. cell.namedAt->Int.toFloat)
+    loop->pushEntry(entry, firstNamed +. cell.namedAt->Int.toFloat)
   }
 
-let pushCall = (loop: t, entry, {callNumber}: call) => loop->push(entry, callNumber->Int.toFloat)
+let pushCall = (loop: t, entry, {callNumber}: call) =>
+  loop->pushEntry(entry, callNumber->Int.toFloat)
 
 // The run read the row, or read by the filter and got the rows it matches.
 let pushRead = (loop: t, cell: cell, ~matching: option<array<cell>>=?) =>
@@ -144,8 +145,8 @@ let stageWritten = (
 
 let clearLog = (loop: t) => {
   loop.logLength = 0
-  loop.logFrom = loop.front
-  loop.logOf = -1.
+  loop.logCountsFrom = loop.front
+  loop.logIsAbout = -1.
 }
 
 let discard = (loop: t, staged: array<Runtime.writtenRows>) =>
@@ -169,30 +170,30 @@ let stageAll = (loop: t) => {
   }
 }
 
-let noteNotInOrder = (loop: t) => loop.lastHandOverNotInOrder = loop.handOvers
+let noteOutOfOrder = (loop: t) => loop.lastHandOverOutOfOrder = loop.handOvers
 
 // Tells of the events of the stretch before the one at `end`. The stretch goes on from there.
 let tellOfStretch = (loop: t, ~end) =>
   switch loop.stretch->Null.toOption {
   | Some({from, changed, used} as stretch) if end > from =>
-    loop->push(RanInOrderFrom, from -. loop.logFrom)
+    loop->pushEntry(RanInOrderFrom, from -. loop.logCountsFrom)
     let leftBy = ref(from)
     changed->Array.forEach(cell => {
       if cell.leftAt !== leftBy.contents {
         leftBy := cell.leftAt
-        loop->push(LeftBy, cell.leftAt -. loop.logFrom)
+        loop->pushEntry(LeftBy, cell.leftAt -. loop.logCountsFrom)
       }
       loop->pushWritten(cell, cell.row)
     })
     if used->Map.size > 0 {
       used->Map.forEachWithKey((position, call) => {
-        loop->push(LeftBy, position -. loop.logFrom)
+        loop->pushEntry(LeftBy, position -. loop.logCountsFrom)
         loop->pushCall(ReadsOutput, call)
       })
       used->Map.clear
     }
-    loop->push(RanInOrderUntil, end -. 1. -. loop.logFrom)
-    loop.logOf = -1.
+    loop->pushEntry(RanInOrderUntil, end -. 1. -. loop.logCountsFrom)
+    loop.logIsAbout = -1.
     stretch.from = end
     stretch.changed = []
   | _ => ()
@@ -201,7 +202,7 @@ let tellOfStretch = (loop: t, ~end) =>
 let endStretch = (loop: t, ~end) => {
   loop->tellOfStretch(~end)
   loop.stretch = Null.null
-  loop->noteNotInOrder
+  loop->noteOutOfOrder
 }
 
 // The run ends the stretch, because it won't count, or because Rust has to tell whether it does.
@@ -212,7 +213,7 @@ let leaveOrder = (loop: t, run: run) =>
     run.kind = Early
     let {position} = run.event
     loop->endStretch(~end=position)
-    loop->tellOf(StartsInItsTurn, position)
+    loop->startEntriesOf(StartsInItsTurn, position)
     if !isRight {
       loop.reads->Array.forEach(cell => loop->pushRead(cell))
       run.outputsUsed
@@ -227,8 +228,8 @@ let tellOfFailure = (loop: t) =>
   switch loop->eventAt(loop->ranUntil)->Option.flatMap(({run}) => run->Null.toOption) {
   | Some({status: Failed(_), kind: OnceInOrder} as run) =>
     loop->leaveOrder(run)
-    loop->push(Fails, 0.)
-    loop.logOf = -1.
+    loop->pushEntry(Fails, 0.)
+    loop.logIsAbout = -1.
   | _ => ()
   }
 
@@ -240,11 +241,11 @@ let tellWhoAsks = (loop: t, {event: {position}} as run: run) =>
       loop->tellOfStretch(~end=loop->ranUntil)
     }
     run.lastHandOverThatLooksUp = loop.handOvers
-    loop->tellOf(run.kind === Preload ? LooksUpFor : LooksUpAtItsTurn, position)
-    loop.logOf = -1.
+    loop->startEntriesOf(run.kind === Preload ? LooksUpFor : LooksUpAtItsTurn, position)
+    loop.logIsAbout = -1.
   } else {
     loop->leaveOrder(run)
-    loop->goOnTellingOf(run)
+    loop->goOnWithEntriesOf(run)
   }
 
 // Forgets all runs and rows, so that every event runs again.
@@ -258,7 +259,7 @@ let forgetRuns = (loop: t) => {
     }
   })
   loop.epoch = loop.epoch + 1
-  loop.told = []
+  loop.messages = []
   loop->clearLog
   loop.named = {namedCells: [], keptFrom: 0}
   loop.unnumbered = []
@@ -267,12 +268,12 @@ let forgetRuns = (loop: t) => {
   loop.leftSince = []
   loop.current = Null.null
   loop.stretch = Null.null
-  loop->noteNotInOrder
-  loop.nextFresh = loop.front
-  loop.untouchedFrom = loop.front
-  loop.nextPreload = loop.front
+  loop->noteOutOfOrder
+  loop.nextEventInOrder = loop.front
+  loop.firstNeverStarted = loop.front
+  loop.nextEventToPreload = loop.front
   loop.lastHandOverThatForgotRows = -1
-  loop.lastHandOverThatHoldsFresh = -1
+  loop.lastHandOverThatHoldsBackNewEvents = -1
   loop.frontFromWhichMemoryIsRight = 0.
   loop.mayStartUntil = loop.front -. 1.
   loop->forgetRows
@@ -325,8 +326,8 @@ let rec handOver = (
   ~addedEvents: array<Runtime.addedEvents>=[],
   ~batchEnd=?,
 ) => {
-  if loop.lastHandOverThatHoldsFresh === loop.handOvers {
-    loop->push(WaitsForAnswer, 0.)
+  if loop.lastHandOverThatHoldsBackNewEvents === loop.handOvers {
+    loop->pushEntry(WaitsForAnswer, 0.)
   }
   let hasNews =
     loop.logLength > 0 ||
@@ -339,7 +340,7 @@ let rec handOver = (
   if hasNews && !(loop.runtime.hostState->HostState.isStopped) {
     switch loop->stageAll {
     | exception RefusedRows(_) =>
-      loop.checksRowsBefore = loop.untouchedFrom
+      loop.checksRowsBefore = loop.firstNeverStarted
       let added =
         addedEvents->Array.reduce(0, (sum, {blockNumbers}) => sum + blockNumbers->TypedArray.length)
       let known = loop.events->Array.length - added
@@ -367,7 +368,7 @@ let rec handOver = (
           ? ""
           : filterValues->JSON.stringifyAny->Option.getUnsafe,
         addedKinds: loop.addedKinds,
-        firstPosition: loop.logFrom,
+        firstPosition: loop.logCountsFrom,
         log: loop.log->TypedArray.subarray(~start=0, ~end=loop.logLength),
         written,
         addedEffects: loop.addedEffects,

@@ -80,6 +80,12 @@ let cellsTold = (loop: t, {filters: {rows}}: Runtime.runHandlers, ~from, ~end) =
   cells
 }
 
+// The rows that match the filter at that place in the message.
+let matchingTold = (loop: t, {filters: {rowEnds}} as message: Runtime.runHandlers, ~at) => {
+  let endAt = place => place < 0 ? 0 : rowEnds->TypedArray.get(place)->Option.getUnsafe
+  loop->cellsTold(message, ~from=endAt(2 * at - 1), ~end=endAt(2 * at))
+}
+
 // Has the matches of the filter known from now on, if that is of use. `at` is the place of the
 // filter in the message, and `position` that of the event it was told for.
 let learnFrom = (
@@ -112,13 +118,12 @@ let learnFrom = (
 let takeFilters = (
   loop: t,
   run: run,
-  {filters: {numbers, rowEnds}} as message: Runtime.runHandlers,
+  {filters: {numbers}} as message: Runtime.runHandlers,
   ~from,
   ~end,
 ) =>
   for at in from to end - 1 {
-    let endAt = place => place < 0 ? 0 : rowEnds->TypedArray.get(place)->Option.getUnsafe
-    let matching = loop->cellsTold(message, ~from=endAt(2 * at - 1), ~end=endAt(2 * at))
+    let matching = loop->matchingTold(message, ~at)
     switch loop.cellsByNumber->Map.get(numbers->TypedArray.get(at)->Option.getUnsafe) {
     | Some({filter} as cell) =>
       let ownFilters = switch run.ownFilters->Null.toOption {
@@ -147,7 +152,8 @@ let refuse = (loop: t, run, cell, {message, reason}: Runtime.refusal) => {
   let {position} = run.event
   let isForGood = switch loop.batch {
   | _ if run.kind !== Preload => true
-  | Some({end}) => position < end && position === loop.nextFresh && loop->ranUntil === position
+  | Some({end}) =>
+    position < end && position === loop.nextEventInOrder && loop->ranUntil === position
   | None => false
   }
   let reason = Utils.Error.make(isForGood ? reason : earlyRefusalMessage)
@@ -167,12 +173,7 @@ let refuse = (loop: t, run, cell, {message, reason}: Runtime.refusal) => {
 // since are at hand already, in a newer version.
 let takeLookups = (
   loop: t,
-  {
-    handOvers,
-    rowNumbers,
-    filters: {numbers, rowEnds},
-    refusedLookups,
-  } as message: Runtime.runHandlers,
+  {handOvers, rowNumbers, filters: {numbers}, refusedLookups} as message: Runtime.runHandlers,
 ) =>
   if handOvers > loop.lastHandOverThatForgotRows {
     for at in 0 to rowNumbers->TypedArray.length - 1 {
@@ -189,8 +190,7 @@ let takeLookups = (
     }
     let runs = loop->awaitingRuns
     for at in 0 to numbers->TypedArray.length - 1 {
-      let endAt = place => place < 0 ? 0 : rowEnds->TypedArray.get(place)->Option.getUnsafe
-      let matching = loop->cellsTold(message, ~from=endAt(2 * at - 1), ~end=endAt(2 * at))
+      let matching = loop->matchingTold(message, ~at)
       switch loop.cellsByNumber->Map.get(numbers->TypedArray.get(at)->Option.getUnsafe) {
       | Some({filter} as cell) =>
         runs->Array.forEach(({event: {position}} as run) =>

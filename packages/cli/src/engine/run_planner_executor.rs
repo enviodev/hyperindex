@@ -46,7 +46,8 @@ impl StoredRows for RowsOfEngine<'_> {
 }
 
 /// The names in a hand-over, as they came: see `HandedOver`.
-pub(super) struct NamesHandedOver {
+#[derive(Default)]
+pub(crate) struct NamesHandedOver {
     added_tables: Vec<Table>,
     added_kinds: Vec<FilterKind>,
     tables: Vec<u32>,
@@ -89,7 +90,7 @@ impl Engine {
         // By the time another batch starts, `entities` has what the last one changed.
         let forgets_stored = handed.is_rolled_back || handed.batch_end.is_some();
         let starts_over = handed.starts_over_at.is_some();
-        let (mut handed, names) = self.runs_handed_over(handed)?;
+        let mut handed = self.runs_handed_over(handed)?;
         {
             let planning = &mut self.state().planning;
             let found = std::mem::take(&mut planning.rows_found);
@@ -100,15 +101,15 @@ impl Engine {
                 planning.rows_stored.clear();
             }
         }
-        self.plan_on(PlannerInput::HandedOver(Box::new(handed)), Some(names));
+        self.plan_on(PlannerInput::HandedOver(Box::new(handed)));
         Ok(())
     }
 
-    pub(super) fn plan_on(self: &Arc<Self>, input: PlannerInput, names: Option<NamesHandedOver>) {
+    pub(super) fn plan_on(self: &Arc<Self>, input: PlannerInput) {
         let starts = {
             let mut state = self.state();
             let planning = &mut state.planning;
-            planning.inputs.push((input, names));
+            planning.inputs.push(input);
             !std::mem::replace(&mut planning.is_working, true)
         };
         if starts {
@@ -152,8 +153,9 @@ impl Engine {
                     events_ahead,
                 )
             };
-            let inputs = inputs.into_iter().map(|(mut input, names)| {
-                if let (PlannerInput::HandedOver(handed), Some(names)) = (&mut input, names) {
+            let inputs = inputs.into_iter().map(|mut input| {
+                if let PlannerInput::HandedOver(handed) = &mut input {
+                    let names = std::mem::take(&mut handed.names);
                     handed.named = self.read_names(names, &mut planner.numbered)?;
                 }
                 Ok(input)
@@ -210,7 +212,7 @@ impl Engine {
                     .is_some()
             };
             if is_next {
-                engine.plan_on(PlannerInput::PlanOn, None);
+                engine.plan_on(PlannerInput::PlanOn);
             }
         });
     }
@@ -261,7 +263,7 @@ impl Engine {
         }
         if reaches_further {
             self.drive(Outcome::ItemsAheadWanted);
-            self.plan_on(PlannerInput::PlanOn, None);
+            self.plan_on(PlannerInput::PlanOn);
         }
     }
 
@@ -294,43 +296,21 @@ impl Engine {
                     PlannerInput::FiltersRefused(read, refusal)
                 }
             };
-            engine.plan_on(input, None);
+            engine.plan_on(input);
         });
     }
 
-    fn runs_handed_over(&self, handed: HandedOver) -> Result<(RunsHandedOver, NamesHandedOver)> {
-        let HandedOver {
-            epoch,
-            starts_over_at,
-            is_rolled_back,
-            added_events,
-            batch_end,
-            added_tables,
-            named_tables,
-            named_ids,
-            named_filters,
-            filter_values,
-            added_kinds,
-            first_position,
-            log,
-            written,
-            added_effects,
-            first_added_call,
-            added_calls,
-            awaited_outputs,
-            calls_over,
-            outputs_let_go_of,
-        } = handed;
+    fn runs_handed_over(&self, handed: HandedOver) -> Result<RunsHandedOver> {
         let chain_id = |chain_id: i64| {
             chain_id_from_js(chain_id).map_err(|error| anyhow::anyhow!("{}", error.reason))
         };
         let schema = self.commit.stores.schema();
-        let mut tables = Vec::with_capacity(added_tables.len());
+        let mut tables = Vec::with_capacity(handed.added_tables.len());
         for RowTable {
             entity,
             chain_id: of_chain,
             conditions,
-        } in added_tables
+        } in handed.added_tables
         {
             let table = Table {
                 entity,
@@ -342,26 +322,29 @@ impl Engine {
         }
         let names = NamesHandedOver {
             added_tables: tables,
-            added_kinds,
-            tables: named_tables.to_vec(),
-            ids: named_ids,
-            filters: named_filters.to_vec(),
-            values: filter_values,
+            added_kinds: handed.added_kinds,
+            tables: handed.named_tables.to_vec(),
+            ids: handed.named_ids,
+            filters: handed.named_filters.to_vec(),
+            values: handed.filter_values,
         };
-        let handed = RunsHandedOver {
-            epoch,
-            starts_over_at: starts_over_at.map(i64::cast_unsigned),
-            is_rolled_back,
-            added_events: added_events
+        Ok(RunsHandedOver {
+            epoch: handed.epoch,
+            starts_over_at: handed.starts_over_at.map(i64::cast_unsigned),
+            is_rolled_back: handed.is_rolled_back,
+            added_events: handed
+                .added_events
                 .into_iter()
                 .map(|added| Ok((chain_id(added.chain_id)?, added.block_numbers.to_vec())))
                 .collect::<Result<_>>()?,
-            batch_end: batch_end.map(i64::cast_unsigned),
+            batch_end: handed.batch_end.map(i64::cast_unsigned),
+            names,
             named: Vec::new(),
-            first_position: first_position.cast_unsigned(),
-            log: log.to_vec(),
+            first_position: handed.first_position.cast_unsigned(),
+            log: handed.log.to_vec(),
             found: VecDeque::new(),
-            written: written
+            written: handed
+                .written
                 .into_iter()
                 .map(|WrittenRows { entity, handle }| {
                     let arena = self
@@ -374,14 +357,13 @@ impl Engine {
                     Ok((entity, Arc::new(rows)))
                 })
                 .collect::<Result<BTreeMap<_, _>>>()?,
-            added_effects,
-            first_added_call,
-            added_calls: added_calls.to_vec(),
-            awaited_outputs: awaited_outputs.to_vec(),
-            calls_over: calls_over.to_vec(),
-            outputs_let_go_of: outputs_let_go_of.to_vec(),
-        };
-        Ok((handed, names))
+            added_effects: handed.added_effects,
+            first_added_call: handed.first_added_call,
+            added_calls: handed.added_calls.to_vec(),
+            awaited_outputs: handed.awaited_outputs.to_vec(),
+            calls_over: handed.calls_over.to_vec(),
+            outputs_let_go_of: handed.outputs_let_go_of.to_vec(),
+        })
     }
 
     /// Reads the ids and filters a hand-over names.
@@ -390,35 +372,33 @@ impl Engine {
         names: NamesHandedOver,
         numbered: &mut NumberedByHost,
     ) -> Result<Vec<(u32, Named)>> {
-        let NamesHandedOver {
-            added_tables,
-            added_kinds,
-            tables,
-            ids,
-            filters,
-            values,
-        } = names;
-        numbered.tables.extend(added_tables);
-        numbered.filter_kinds.extend(added_kinds);
-        let values: Vec<Vec<ValuesOfCondition>> = if filters.is_empty() {
+        numbered.tables.extend(names.added_tables);
+        numbered.filter_kinds.extend(names.added_kinds);
+        let values: Vec<Vec<ValuesOfCondition>> = if names.filters.is_empty() {
             Vec::new()
         } else {
-            serde_json::from_str(&values).context("The values of filters are no JSON")?
+            serde_json::from_str(&names.values).context("The values of filters are no JSON")?
         };
-        let mut filters = filters.as_chunks::<2>().0.iter().zip(values).peekable();
-        let ids: Vec<&str> = match tables.as_slice() {
+        let mut filters = names
+            .filters
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(values)
+            .peekable();
+        let ids: Vec<&str> = match names.tables.as_slice() {
             [] => Vec::new(),
-            _ => ids.split('\0').collect(),
+            _ => names.ids.split('\0').collect(),
         };
-        if ids.len() != tables.len() {
+        if ids.len() != names.tables.len() {
             bail!(
                 "JavaScript named {} rows in {} tables",
                 ids.len(),
-                tables.len()
+                names.tables.len()
             );
         }
         (0..)
-            .zip(tables.iter().zip(ids))
+            .zip(names.tables.iter().zip(ids))
             .map(|(place, (&table, id))| {
                 let of_table = *numbered
                     .tables

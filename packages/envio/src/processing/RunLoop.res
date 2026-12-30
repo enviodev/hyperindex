@@ -95,40 +95,40 @@ and step = (loop: t) => {
     }
     NodeJs.setImmediate(() => loop->turn)
   } else {
-    switch loop.told->Array.get(0) {
-    | Some(told) => loop->goOnWith(told, ~now)
+    switch loop.messages->Array.get(0) {
+    | Some(told) => loop->startNextNamedRun(told, ~now)
     | None if loop->readsIsPreload =>
-      switch loop->RunOrder.nextAfterPreloads {
+      switch loop->RunOrder.nextRunWithPreloads {
       | Some({position, isPreload: true}) =>
-        loop.nextPreload = Math.max(loop.nextPreload, position +. 1.)
+        loop.nextEventToPreload = Math.max(loop.nextEventToPreload, position +. 1.)
         loop->start(position, ~kind=Preload, ~startedAt=now)
       | Some({position}) =>
-        loop.nextFresh = position +. 1.
+        loop.nextEventInOrder = position +. 1.
         if loop.stretch === Null.null {
           loop->startStretch(~from=position)
         }
         loop->start(position, ~kind=OnceInOrder, ~startedAt=now)
-      | None => loop->rest(~now)
+      | None => loop->goIdle(~now)
       }
     | None =>
-      switch loop->RunOrder.nextInOrder {
+      switch loop->RunOrder.nextEventToStart {
       | Some({position, leavesOthers}) =>
-        if loop.stretch === Null.null && position > loop.untouchedFrom {
+        if loop.stretch === Null.null && position > loop.firstNeverStarted {
           // Rust names the events passed over.
-          loop->noteNotInOrder
+          loop->noteOutOfOrder
           if leavesOthers {
-            loop->push(LeavesThoseBefore, position -. loop.logFrom)
+            loop->pushEntry(LeavesThoseBefore, position -. loop.logCountsFrom)
           }
         }
-        loop.nextFresh = position +. 1.
+        loop.nextEventInOrder = position +. 1.
         loop->start(position, ~kind=loop.stretch === Null.null ? Early : InOrder, ~startedAt=now)
-      | None => loop->rest(~now)
+      | None => loop->goIdle(~now)
       }
     }
   }
 }
 
-and rest = (loop: t, ~now) => {
+and goIdle = (loop: t, ~now) => {
   loop->tellOfStretch(~end=loop->ranUntil)
   loop->tellOfFailure
   loop->handOver
@@ -163,7 +163,7 @@ and watchForStuck = (loop: t) =>
   | _ => ()
   }
 
-and goOnWith = (loop: t, {message, at} as told, ~now) => {
+and startNextNamedRun = (loop: t, {message, at} as told, ~now) => {
   let {positions, firstPosition, ?onOwnRows, awaitsAnswers} = message
   if at === 0 {
     loop->introduceCells(message)
@@ -179,12 +179,12 @@ and goOnWith = (loop: t, {message, at} as told, ~now) => {
       ~startedAt=now,
     )
   } else {
-    loop.told->Array.shift->ignore
+    loop.messages->Array.shift->ignore
     if message.forgetsRows {
       let end = loop->ranUntil
       let isInOrder = loop.stretch !== Null.null
       loop->endStretch(~end)
-      loop->push(ForgetsRows, 0.)
+      loop->pushEntry(ForgetsRows, 0.)
       loop->forgetRows
       if loop->readsIsPreload {
         loop.lastHandOverThatForgotRows = loop.handOvers
@@ -221,12 +221,12 @@ and start = (
   }
   event.hadPreload = event.hadPreload || kind === Preload
   event.runs = event.runs + 1
-  loop.untouchedFrom = Math.max(loop.untouchedFrom, position +. 1.)
+  loop.firstNeverStarted = Math.max(loop.firstNeverStarted, position +. 1.)
   if kind === Early && withRows === None {
     event.isStartedEarly = position > loop.front
   }
   if withRows !== None {
-    loop->endStretch(~end=loop.nextFresh)
+    loop->endStretch(~end=loop.nextEventInOrder)
   }
   let run = {
     event,
@@ -264,7 +264,7 @@ and start = (
   if run->isInOrder {
     loop.reads->setLength(0)
   } else if kind !== Preload {
-    loop->tellOf(Starts, position)
+    loop->startEntriesOf(Starts, position)
   }
   switch withRows {
   | Some(({rowEnds, filters: {runEnds}} as message, at)) =>
@@ -333,7 +333,7 @@ and end = (loop: t, run: run, status) => {
     if run.kind === OnceInOrder &&
     !run.toldItCounts &&
     run.event.repeatedRuns < maxRepeatedRuns &&
-    run.event.position === loop.nextFresh -. 1. &&
+    run.event.position === loop.nextEventInOrder -. 1. &&
     run.refusedRead === None &&
     (run.hasWaitedForRows ||
     switch status {
@@ -343,10 +343,10 @@ and end = (loop: t, run: run, status) => {
     loop->recordSeconds(run)
     run->drop
     run.event.repeatedRuns = run.event.repeatedRuns + 1
-    loop.nextFresh = run.event.position
+    loop.nextEventInOrder = run.event.position
   | Running =>
     if !(run->isInOrder) {
-      loop->goOnTellingOf(run)
+      loop->goOnWithEntriesOf(run)
     }
     run.status = switch status {
     | Over =>
@@ -354,7 +354,7 @@ and end = (loop: t, run: run, status) => {
       | Some(stretch) if run->isInOrder => loop->addToStretch(run, stretch)
       | _ =>
         loop->keepWritten(run)
-        loop->push(IsOver, 0.)
+        loop->pushEntry(IsOver, 0.)
       } {
       | () => Over
       | exception exn => Failed(exn)
@@ -364,8 +364,8 @@ and end = (loop: t, run: run, status) => {
     }
     if run.status !== Over && run.kind !== OnceInOrder {
       loop->leaveOrder(run)
-      loop->noteNotInOrder
-      loop->push(Fails, 0.)
+      loop->noteOutOfOrder
+      loop->pushEntry(Fails, 0.)
     }
     loop->recordSeconds(run)
   | Aborted | Over | Failed(_) | Stored | Dropped => ()
@@ -435,15 +435,15 @@ let make = (runtime: HandlerRuntime.t): t => {
     tables: [],
     tableOf: Map.make(),
     cellsByNumber: Map.make(),
-    told: [],
+    messages: [],
     usesFilters: false,
     leftSince: [],
-    nextFresh: 1.,
-    untouchedFrom: 1.,
+    nextEventInOrder: 1.,
+    firstNeverStarted: 1.,
     mayStartUntil: 0.,
-    nextPreload: 1.,
+    nextEventToPreload: 1.,
     lastHandOverThatForgotRows: -1,
-    lastHandOverThatHoldsFresh: -1,
+    lastHandOverThatHoldsBackNewEvents: -1,
     handOversRustHadTaken: 0,
     frontFromWhichMemoryIsRight: 0.,
     rowsPreloadsLeft: Map.make(),
@@ -452,7 +452,7 @@ let make = (runtime: HandlerRuntime.t): t => {
     eventsPerProbe: 1.,
     stretch: Null.null,
     reads: [],
-    lastHandOverNotInOrder: -1,
+    lastHandOverOutOfOrder: -1,
     lastHandOverWithRuns: -1,
     keepsBlocks: (runtime.hostState->HostState.config).userEntities->Array.some(({storage}) =>
       storage.clickhouse
@@ -460,8 +460,8 @@ let make = (runtime: HandlerRuntime.t): t => {
     checksRowsBefore: 0.,
     log: Uint32Array.fromLength(4_096),
     logLength: 0,
-    logFrom: 1.,
-    logOf: 0.,
+    logCountsFrom: 1.,
+    logIsAbout: 0.,
     handOvers: 0,
     named: {namedCells: [], keptFrom: 0},
     written: Map.make(),

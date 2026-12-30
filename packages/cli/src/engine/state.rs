@@ -16,7 +16,6 @@ use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
 use super::row_loader::RowLoader;
 use super::run_planner::{BatchBlocks, FoundRow, PlannerInput, RowHashers, RowsStored, RunPlanner};
-use super::run_planner_executor::NamesHandedOver;
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
 use crate::entity_filter::Condition;
@@ -328,7 +327,7 @@ pub(super) struct Planning {
     pub(super) is_working: bool,
     /// When the planner goes on next even if there is no input.
     pub(super) wakes_at_ms: Option<u64>,
-    pub(super) inputs: Vec<(PlannerInput, Option<NamesHandedOver>)>,
+    pub(super) inputs: Vec<PlannerInput>,
     /// The rows that events of the running batch left, or of the last one if none runs. `entities`
     /// has them once the next batch starts.
     pub(super) rows_stored: RowsStored,

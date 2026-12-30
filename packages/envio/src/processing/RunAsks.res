@@ -58,7 +58,7 @@ let read = (loop: t, run: run, cell, ~matching: option<array<cell>>=?) => {
   } else if run->isInOrder {
     loop.reads->Array.push(cell)->ignore
   } else if run.kind !== Preload {
-    loop->goOnTellingOf(run)
+    loop->goOnWithEntriesOf(run)
     loop->pushRead(cell, ~matching?)
   }
 }
@@ -81,7 +81,7 @@ let readOutput = (loop: t, run: run, call) => {
     | None => run.outputsUsed = [call]->Null.make
     }
   } else if run.status === Running && run.kind !== Preload {
-    loop->goOnTellingOf(run)
+    loop->goOnWithEntriesOf(run)
     loop->pushCall(ReadsOutput, call)
   }
 }

@@ -27,7 +27,7 @@ type batch = {
 }
 
 // A message of Rust, and how many of its runs were started.
-type told = {message: Runtime.runHandlers, mutable at: int}
+type takenMessage = {message: Runtime.runHandlers, mutable at: int}
 
 // The cells a hand-over names, which Rust answers with their numbers. The numbers of those before
 // `keptFrom` are of no use, because all numbers were let go of since.
@@ -62,20 +62,19 @@ type t = {
   tables: array<table>,
   tableOf: Map.t<Internal.entityConfig, Map.t<Internal.chainScope, table>>,
   mutable cellsByNumber: Map.t<int, cell>,
-  mutable told: array<told>,
-  // The next event to run in order.
-  mutable nextFresh: float,
+  mutable messages: array<takenMessage>,
+  mutable nextEventInOrder: float,
   // The first event that never ran and that no later one passed over, and the last that may start
   // early.
-  mutable untouchedFrom: float,
+  mutable firstNeverStarted: float,
   mutable mayStartUntil: float,
   // For handlers that read `context.isPreload`: the first event that may need a preload run.
-  mutable nextPreload: float,
+  mutable nextEventToPreload: float,
   // Hand-overs are named by their number, and -1 stands for none.
   mutable lastHandOverThatForgotRows: int,
-  // No fresh event starts before Rust has heard of it: a run in it replaced a row that a later event
+  // No new event starts before Rust has heard of it: a run in it replaced a row that a later event
   // had left by an older version, or Rust wanted the events to run in order meanwhile.
-  mutable lastHandOverThatHoldsFresh: int,
+  mutable lastHandOverThatHoldsBackNewEvents: int,
   // How many hand-overs Rust had taken in when it sent its last message.
   mutable handOversRustHadTaken: int,
   // Since all rows were let go of, rows may be missing that events left and that aren't stored.
@@ -88,13 +87,13 @@ type t = {
   handlers: Map.t<unknown, handlerUse>,
   // Some run read `context.isPreload`, though no handler source names it. Every event starts over.
   mutable foundIsPreload: bool,
-  // One in so many fresh events starts early. Rust names the others later.
+  // One in so many new events starts early. Rust names the others later.
   mutable eventsPerProbe: float,
   mutable stretch: Null.t<stretch>,
   // What the run in order that is under way read. Rust only hears of it if the run may not count.
   reads: array<cell>,
   // Tells of anything other than events that ran to their end one after another.
-  mutable lastHandOverNotInOrder: int,
+  mutable lastHandOverOutOfOrder: int,
   // Tells of a run that isn't part of a stretch, such as one that ended after others had started.
   mutable lastHandOverWithRuns: int,
   // Some store needs what each block left, and not only the last version of a row in the batch.
@@ -110,8 +109,8 @@ type t = {
   mutable log: Uint32Array.t,
   mutable logLength: int,
   // Positions in the log count from the first, and the second is the event it is about right now.
-  mutable logFrom: float,
-  mutable logOf: float,
+  mutable logCountsFrom: float,
+  mutable logIsAbout: float,
   mutable handOvers: int,
   mutable named: named,
   written: Map.t<Internal.entityConfig, writtenRows>,
@@ -169,10 +168,10 @@ let eventsToSkipPreload = 64
 let needsPreload = ({hadPreload, handler}: event) =>
   !hadPreload && handler.eventsSinceMiss < eventsToSkipPreload
 
-// How much one event counts in a handler's `keptShare`.
-let keptShareWeight = 0.02
+// How much one event counts in a handler's `shareOfEarlyRunsKept`.
+let weightOfOneEarlyRun = 0.02
 
-let keptShareWorthStarting = 0.5
+let shareWorthStartingEarly = 0.5
 
 // After so many events in a row that missed nothing. A handler that misses something more often
 // gains from finding that out early, though most of its early runs are of no use otherwise.
@@ -184,9 +183,9 @@ let eventsPerTrial = 16
 // Whether to leave the event for its turn. Its handler lately had all it asked for at hand, and most
 // of its early runs were of no use, because earlier events changed what they had read. One in so many
 // starts all the same, to notice when that changes.
-let isLeftForItsTurn = ({handler: {eventsSinceMiss, keptShare}, position}: event) =>
+let isLeftForItsTurn = ({handler: {eventsSinceMiss, shareOfEarlyRunsKept}, position}: event) =>
   eventsSinceMiss >= eventsToLeaveForTheirTurn.contents &&
-  keptShare < keptShareWorthStarting &&
+  shareOfEarlyRunsKept < shareWorthStartingEarly &&
   mod(position->Float.toInt, eventsPerTrial) !== 0
 
 let eventAt = (loop: t, position) => loop.events->Array.get((position -. loop.front)->Float.toInt)
@@ -200,10 +199,10 @@ let isAfterRollback = ({events}: t) =>
 
 // The first event whose run that counts isn't over. Only runs of `onRollback` go on side by side,
 // so for all others that is the last one that started, or the next.
-let ranUntil = ({nextFresh, front} as loop: t) => {
-  let until = ref(loop->isAfterRollback ? front : Math.max(front, nextFresh -. 1.))
+let ranUntil = ({nextEventInOrder, front} as loop: t) => {
+  let until = ref(loop->isAfterRollback ? front : Math.max(front, nextEventInOrder -. 1.))
   while (
-    until.contents < nextFresh &&
+    until.contents < nextEventInOrder &&
       switch loop->eventAt(until.contents)->Option.flatMap(({run}) => run->Null.toOption) {
       | Some({status: Running | Failed(_)}) => false
       | _ => true

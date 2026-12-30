@@ -179,7 +179,7 @@ struct Wants {
     unawaited: Vec<CallId>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct RunEffects {
     effects: Vec<Effect>,
     calls: HashMap<CallId, Call>,
@@ -209,20 +209,9 @@ pub(crate) struct RunEffects {
 impl RunEffects {
     pub(crate) fn new(most_at_once: usize, most_outputs: usize) -> RunEffects {
         RunEffects {
-            effects: Vec::new(),
-            calls: HashMap::new(),
-            by_event: BTreeMap::new(),
-            held_back: BTreeSet::new(),
-            timers: BTreeSet::new(),
-            running: 0,
-            awaiting: 0,
-            waited: 0,
             most_at_once,
             most_outputs,
-            front: 0,
-            turn: None,
-            failed_at_turn: Vec::new(),
-            to_do: EffectsToDo::default(),
+            ..RunEffects::default()
         }
     }
 

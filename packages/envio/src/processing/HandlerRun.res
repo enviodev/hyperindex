@@ -151,7 +151,7 @@ type handlerUse = {
   // How many of them in a row, by now, found all that their first run asked for at hand.
   mutable eventsSinceMiss: int,
   // The share of its events lately whose first run was early and got stored.
-  mutable keptShare: float,
+  mutable shareOfEarlyRunsKept: float,
 }
 
 type rec runKind =

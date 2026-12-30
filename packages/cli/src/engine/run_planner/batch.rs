@@ -69,9 +69,9 @@ impl RunPlanner {
     pub(super) fn store_finished(&mut self, stored: &mut dyn StoredRows) -> bool {
         let stored_before = self.batch.len();
         let mut has_failed = false;
-        while self.runs.front() < self.batch_end {
-            let position = self.runs.front();
-            match self.runs.store_front() {
+        while self.event_runs.front() < self.batch_end {
+            let position = self.event_runs.front();
+            match self.event_runs.store_front() {
                 Front::Stored => {}
                 Front::Failed => {
                     has_failed = true;

@@ -6,7 +6,7 @@ use super::*;
 fn filters_to_runs(
     answers: &[FilterAnswer],
     run_ends: Vec<u32>,
-    introduced: Vec<(u32, u32, String)>,
+    (introduced_numbers, introduced_tables, introduced_texts): (Vec<u32>, Vec<u32>, Vec<String>),
 ) -> Result<FiltersToRuns> {
     let numbers = |cells: &[CellId]| {
         cells
@@ -26,12 +26,6 @@ fn filters_to_runs(
         .iter()
         .map(|answer| answer.filter)
         .collect::<Vec<_>>();
-    let (introduced, introduced_texts): (Vec<(u32, u32)>, _) = introduced
-        .into_iter()
-        .map(|(number, table, text)| ((number, table), text))
-        .unzip();
-    let (introduced_numbers, introduced_tables): (Vec<u32>, Vec<u32>) =
-        introduced.into_iter().unzip();
     Ok(FiltersToRuns {
         run_ends: run_ends.into(),
         numbers: numbers(&named).into(),
@@ -80,34 +74,33 @@ impl From<EffectsToDo> for host::EffectsToDo {
 
 impl RunPlanner {
     /// None if there is nothing new for JavaScript.
-    pub(super) fn tell(
+    pub(super) fn tell_javascript(
         &mut self,
         started: Vec<RunToStart<FoundRow>>,
         answers: Answers,
         effects: EffectsToDo,
-        every_run_counts: Option<EveryRunCounts>,
+        go_in_order: Option<GoInOrder>,
         reaches_further: bool,
         has_failed: bool,
         refusal: Option<Refusal>,
     ) -> Result<Option<HostRequest>> {
-        let front = self.runs.front();
-        let goes_on = |run: &RunUnderWay| run.awaits_own_work;
+        let front = self.event_runs.front();
         let is_front_waiting = front < self.batch_end
             && (matches!(
-                self.runs.state_of_front(),
+                self.event_runs.state_of_front(),
                 Some(EventState::WaitingForRows { .. } | EventState::WaitingForOutputs { .. })
-            ) || self.under_way.get(&front).is_some_and(goes_on));
-        let forgets_rows = self.cells_since_forgotten > self.most_cells;
+            ) || self.front_awaits_own_work());
+        let forgets_rows = self.cells_since_forgotten > self.most_cells_in_javascript;
         let is_answer_due = std::mem::take(&mut self.is_answer_due);
         let is_news = !started.is_empty()
             || !answers.filters.is_empty()
             || !answers.rows.is_empty()
             || !answers.refused.is_empty()
-            || !self.numbers.is_empty()
+            || !self.cell_numbers_to_tell.is_empty()
             || front != self.told_front
-            || is_front_waiting != self.told_waiting
+            || is_front_waiting != self.told_front_is_waiting
             || forgets_rows
-            || every_run_counts.is_some()
+            || go_in_order.is_some()
             || effects != EffectsToDo::default()
             || reaches_further
             || has_failed
@@ -117,7 +110,7 @@ impl RunPlanner {
             return Ok(None);
         }
         self.told_front = front;
-        self.told_waiting = is_front_waiting;
+        self.told_front_is_waiting = is_front_waiting;
         let positions = started.iter().map(|run| run.position);
         let first_position = positions.min().unwrap_or(front);
         let on_own_rows = started.iter().find(|run| run.sees != RowsSeen::AtHand);
@@ -128,7 +121,7 @@ impl RunPlanner {
         let mut rows = Vec::new();
         let mut filters: Vec<FilterAnswer> = Vec::new();
         let mut filters_of_run_end = Vec::with_capacity(started.len());
-        let mut introduced_filters = Vec::new();
+        let mut introduced_filters = (Vec::new(), Vec::new(), Vec::new());
         for run in started {
             positions.push(u32::try_from(run.position - first_position)?);
             rows.extend(run.rows.into_iter().map(|(cell, _, row)| (cell, row)));
@@ -154,7 +147,9 @@ impl RunPlanner {
             cell.known_since = Some(self.forgets_told);
             if cell.is_filter {
                 let text = cell.key.text();
-                introduced_filters.push((number, cell.table, text));
+                introduced_filters.0.push(number);
+                introduced_filters.1.push(cell.table);
+                introduced_filters.2.push(text);
             } else {
                 introduced_numbers.push(number);
                 introduced_tables.push(cell.table);
@@ -178,12 +173,12 @@ impl RunPlanner {
             // JavaScript does this after the runs told here, so they still know all numbers.
             self.forgets_told += 1;
             self.cells_since_forgotten = 0;
-            self.runs.javascript_forgets_rows();
+            self.event_runs.javascript_will_forget_rows();
         }
         Ok(Some(HostRequest::RunHandlers {
             epoch: self.epoch,
-            answers: std::mem::take(&mut self.answers),
-            numbers: std::mem::take(&mut self.numbers).into(),
+            answers: std::mem::take(&mut self.hand_overs_to_answer),
+            numbers: std::mem::take(&mut self.cell_numbers_to_tell).into(),
             introduced_numbers: introduced_numbers.into(),
             introduced_tables: introduced_tables.into(),
             introduced_ids: ids,
@@ -203,8 +198,8 @@ impl RunPlanner {
             awaits_answers,
             forgets_rows,
             may_start_until: u64_to_js(self.may_start_until),
-            events_per_probe: u64_to_js(self.runs.events_per_probe()),
-            every_run_counts,
+            events_per_probe: u64_to_js(self.event_runs.events_per_probe()),
+            go_in_order,
             front: u64_to_js(front),
             is_front_waiting,
             has_failed,

@@ -20,8 +20,9 @@ let storeUpTo = (loop: t, front) => {
       | Some(run) =>
         if event.isStartedEarly {
           let isKept = run.kind === Early && event.runs === 1
-          handler.keptShare =
-            handler.keptShare +. ((isKept ? 1. : 0.) -. handler.keptShare) *. keptShareWeight
+          handler.shareOfEarlyRunsKept =
+            handler.shareOfEarlyRunsKept +.
+            ((isKept ? 1. : 0.) -. handler.shareOfEarlyRunsKept) *. weightOfOneEarlyRun
         }
         run.status = Stored
         run->printHeldLines
@@ -32,8 +33,8 @@ let storeUpTo = (loop: t, front) => {
     }
     loop.events->Array.splice(~start=0, ~remove=count, ~insert=[])
     loop.front = front
-    loop.nextFresh = Math.max(loop.nextFresh, front)
-    loop.untouchedFrom = Math.max(loop.untouchedFrom, front)
+    loop.nextEventInOrder = Math.max(loop.nextEventInOrder, front)
+    loop.firstNeverStarted = Math.max(loop.firstNeverStarted, front)
   }
   last
 }
@@ -67,16 +68,16 @@ let handlerError = (loop: t, subject: HandlerRun.subject, exn) => {
 // `handOvers`. If some event from there on ran already, it runs once more.
 //
 // It can't if something ran since that may have left or read wrong rows. Rust hears of that, and says
-// anew from where to go on. No fresh event starts until then.
-let goOnInOrder = (loop: t, {position, goesBack, wrongRows}: Runtime.everyRunCounts, ~handOvers) =>
+// anew from where to go on. No new event starts until then.
+let goInOrderFrom = (loop: t, {position, goesBack, wrongRows}: Runtime.goInOrder, ~handOvers) =>
   if loop->readsIsPreload || loop.stretch !== Null.null {
     // The runs that count go in order anyway.
     ()
   } else if (
-    loop.lastHandOverNotInOrder >= handOvers ||
+    loop.lastHandOverOutOfOrder >= handOvers ||
       (loop.lastHandOverWithRuns >= handOvers && (goesBack || wrongRows->TypedArray.length > 0))
   ) {
-    loop.lastHandOverThatHoldsFresh = loop.handOvers
+    loop.lastHandOverThatHoldsBackNewEvents = loop.handOvers
   } else {
     wrongRows->TypedArray.forEach(number =>
       switch loop.cellsByNumber->Map.get(number) {
@@ -102,11 +103,11 @@ let goOnInOrder = (loop: t, {position, goesBack, wrongRows}: Runtime.everyRunCou
           cell.leftAt = 0.
         }
       )
-      loop.nextFresh = position
+      loop.nextEventInOrder = position
     } else {
-      loop.nextFresh = loop.untouchedFrom
+      loop.nextEventInOrder = loop.firstNeverStarted
     }
-    loop->startStretch(~from=loop.nextFresh)
+    loop->startStretch(~from=loop.nextEventInOrder)
   }
 
 let receive = (
@@ -118,7 +119,7 @@ let receive = (
     handOvers,
     mayStartUntil,
     eventsPerProbe,
-    ?everyRunCounts,
+    ?goInOrder,
     front,
     isFrontWaiting,
     hasFailed,
@@ -173,14 +174,14 @@ let receive = (
       }
     | _ => ()
     }
-    loop.told->Array.push({message, at: 0})->ignore
+    loop.messages->Array.push({message, at: 0})->ignore
     loop.mayStartUntil = mayStartUntil
     loop.eventsPerProbe = eventsPerProbe
-    everyRunCounts->Option.forEach(told => loop->goOnInOrder(told, ~handOvers))
+    goInOrder->Option.forEach(told => loop->goInOrderFrom(told, ~handOvers))
     if loop.usesFilters {
       // Runs that aren't started yet were planned before Rust heard of the latest rows, so those
       // are still to be compared with the filters the runs bring.
-      let {message: {handOvers: knownUntil}} = loop.told->Array.getUnsafe(0)
+      let {message: {handOvers: knownUntil}} = loop.messages->Array.getUnsafe(0)
       loop.leftSince = loop.leftSince->Array.filter(({leftIn}) => leftIn >= knownUntil)
     }
     loop->wake(~turn)
@@ -201,7 +202,7 @@ let handlerUseOf = (loop: t, subject: HandlerRun.subject) => {
     | Item(Block(_) | Transaction(_)) | Rollback(_) => None
     },
     eventsSinceMiss: 0,
-    keptShare: 1.,
+    shareOfEarlyRunsKept: 1.,
   })
 }
 
@@ -335,7 +336,7 @@ let takeBatch = (
   let startsOver =
     startsOver ||
     rollbackEvents->Utils.Array.notEmpty ||
-    (isBlockLost && loop.untouchedFrom > loop.front)
+    (isBlockLost && loop.firstNeverStarted > loop.front)
   let before = loop.chunks
   let taken = chains->Array.map(ofChain =>
     switch ofChain {

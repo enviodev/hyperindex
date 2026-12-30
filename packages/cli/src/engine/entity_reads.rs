@@ -257,7 +257,7 @@ impl Engine {
                 let refused = self.state().row_loader.refused(number);
                 if let Some(Landed { cell, key, .. }) = refused {
                     let refusal = self.refusal(table, &conditions, &error);
-                    self.plan_on(PlannerInput::RowRefused(cell, key, refusal), None);
+                    self.plan_on(PlannerInput::RowRefused(cell, key, refusal));
                 }
             }
             Ok(stored) => {
@@ -287,7 +287,7 @@ impl Engine {
                     state.entities.remember(table, committed, some);
                     MutexGuard::unlock_fair(state);
                 }
-                self.plan_on(PlannerInput::RowsLanded(cells), None);
+                self.plan_on(PlannerInput::RowsLanded(cells));
             }
         }
         self.start_wanted();

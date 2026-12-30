@@ -14,22 +14,23 @@ type nextRun = {position: float, isPreload: bool}
 // For handlers that read `context.isPreload`. The next run is the one that counts of the next
 // event, if the one of the event before is over. Otherwise it is one that finds out what a later
 // event needs.
-let nextAfterPreloads = (loop: t) => {
-  let {nextFresh, nextPreload, front, mayStartUntil, runtime: {hostState}} = loop
+let nextRunWithPreloads = (loop: t) => {
+  let {nextEventInOrder, nextEventToPreload, front, mayStartUntil, runtime: {hostState}} = loop
   let end = front +. loop.events->Array.length->Int.toFloat
-  let fresh = loop->eventAt(nextFresh)
+  let fresh = loop->eventAt(nextEventInOrder)
   // An event of a later batch may still have to start over, so its run that counts has to wait.
-  let isOfBatch = loop.batch->Option.mapOr(false, ({end}) => nextFresh < end)
+  let isOfBatch = loop.batch->Option.mapOr(false, ({end}) => nextEventInOrder < end)
   let mayCount =
     isOfBatch &&
     switch fresh {
-    | Some({subject: Rollback(_)}) => !(loop->waitsForRollback(nextFresh))
-    | Some({subject: Item(_)}) | None => loop->ranUntil === nextFresh
+    | Some({subject: Rollback(_)}) => !(loop->waitsForRollback(nextEventInOrder))
+    | Some({subject: Item(_)}) | None => loop->ranUntil === nextEventInOrder
     }
   switch fresh {
   // Everything started over, and Rust hasn't said yet which events are stored.
   | _ if mayStartUntil < front => None
-  | Some(event) if mayCount && event->needsPreload => Some({position: nextFresh, isPreload: true})
+  | Some(event) if mayCount && event->needsPreload =>
+    Some({position: nextEventInOrder, isPreload: true})
   | _ =>
     switch fresh->Option.flatMap(({run}) => run->Null.toOption) {
     // The handler read `context.isPreload`, so it may count on this run being over first.
@@ -41,16 +42,17 @@ let nextAfterPreloads = (loop: t) => {
     // Rust hasn't heard yet of what this run asked for.
     | Some({lastHandOverThatLooksUp}) if lastHandOverThatLooksUp >= loop.handOversRustHadTaken =>
       None
-    | _ if mayCount && nextFresh < end => Some({position: nextFresh, isPreload: false})
+    | _ if mayCount && nextEventInOrder < end =>
+      Some({position: nextEventInOrder, isPreload: false})
     | _ => None
     }->Option.orElse({
-      let next = ref(Math.max(nextPreload, nextFresh))
+      let next = ref(Math.max(nextEventToPreload, nextEventInOrder))
       while (
         next.contents < end && !(loop->eventAt(next.contents)->Option.mapOr(false, needsPreload))
       ) {
         next := next.contents +. 1.
       }
-      loop.nextPreload = next.contents
+      loop.nextEventToPreload = next.contents
       next.contents < end &&
       next.contents <= mayStartUntil &&
       !(loop->waitsForRollback(next.contents))
@@ -70,17 +72,20 @@ type nextWithoutPreload = {
 // never ran and wasn't passed over, because Rust names all others. Only a limited number of them run
 // early, since each may have to run again. None does after a run has replaced a row by an older
 // version, until Rust named the events that have to run on the new ones first.
-let nextInOrder = (loop: t) => {
-  let {nextFresh, untouchedFrom, eventsPerProbe} = loop
+let nextEventToStart = (loop: t) => {
+  let {nextEventInOrder, firstNeverStarted, eventsPerProbe} = loop
   let end = loop.front +. loop.events->Array.length->Int.toFloat
   if loop.stretch !== Null.null {
-    nextFresh < end ? Some({position: nextFresh, leavesOthers: false}) : None
-  } else if untouchedFrom >= end || loop.handOversRustHadTaken <= loop.lastHandOverThatHoldsFresh {
+    nextEventInOrder < end ? Some({position: nextEventInOrder, leavesOthers: false}) : None
+  } else if (
+    firstNeverStarted >= end ||
+      loop.handOversRustHadTaken <= loop.lastHandOverThatHoldsBackNewEvents
+  ) {
     None
   } else {
-    let probe = Math.ceil(untouchedFrom /. eventsPerProbe) *. eventsPerProbe
+    let probe = Math.ceil(firstNeverStarted /. eventsPerProbe) *. eventsPerProbe
     // The event at the front never waits for another, nor is it left for its turn, which came.
-    let first = probe < end && untouchedFrom > loop.front ? probe : untouchedFrom
+    let first = probe < end && firstNeverStarted > loop.front ? probe : firstNeverStarted
     let next = ref(first)
     if first > loop.front {
       while (

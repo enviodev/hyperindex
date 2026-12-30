@@ -19,43 +19,39 @@ impl RunPlanner {
     }
 
     fn front_waits_for(&self, cell: CellId) -> bool {
-        let own = self.on_own_rows.as_ref();
+        let own = self.run_on_own_rows.as_ref();
         own.is_some_and(|run| run.asked.contains(&cell))
             || self
                 .lookups
                 .iter()
-                .any(|lookup| lookup.cell == cell && lookup.position == self.runs.front())
-            || self.runs.is_wanted_by(cell, self.runs.front())
+                .any(|lookup| lookup.cell == cell && lookup.position == self.event_runs.front())
+            || self.event_runs.is_wanted_by(cell, self.event_runs.front())
     }
 
-    /// Compares the filters of `filters_to_compare` with what events left.
+    /// Finds which rows that events left match the filters of `filters_to_compare`, which weren't
+    /// known when the events ran.
     pub(super) fn compare_events_with_new_filters(&mut self) -> Result<()> {
-        let woken = std::mem::take(&mut self.filters_to_compare);
-        self.compare_events_with(&woken)
-    }
-
-    /// Finds which rows that events left match the filters, which weren't known when the events
-    /// ran.
-    pub(super) fn compare_events_with(&mut self, new_filters: &BTreeSet<CellId>) -> Result<()> {
+        let new_filters = std::mem::take(&mut self.filters_to_compare);
         if new_filters.is_empty() {
             return Ok(());
         }
         let this = &*self;
-        let events = this.events.iter().zip(this.runs.front()..);
+        let events = this.events.iter().zip(this.event_runs.front()..);
         let left = events.flat_map(|(event, position)| {
             let written = event.written.iter();
             written.map(move |left| (position, this.table_of(left.0), left))
         });
-        let matching = this.filters.matching_before(new_filters, left)?;
+        let matching = this.filters.matching_before(&new_filters, left)?;
         for (position, filter, row) in matching {
-            self.runs.add_match(position, filter, row);
+            self.event_runs
+                .add_match_with_new_filter(position, filter, row);
         }
         Ok(())
     }
 
     /// Notes that the event asked for these. A filter that wasn't compared with rows any more is
     /// from now on, and the caller has to call `compare_events_with_new_filters` afterwards.
-    pub(super) fn asked_for(
+    pub(super) fn note_cells_asked_for(
         &mut self,
         position: u64,
         cells: impl Iterator<Item = CellId>,
@@ -64,8 +60,8 @@ impl RunPlanner {
             let CellId(number) = cell;
             if self.cells[number as usize].is_filter {
                 self.filters.asked(cell, position);
-                if !self.runs.is_filter(cell) {
-                    self.runs.make_filter(cell);
+                if !self.event_runs.is_filter(cell) {
+                    self.event_runs.make_filter(cell);
                     self.filters.compare_again(cell)?;
                     self.filters_to_compare.insert(cell);
                 }
@@ -79,7 +75,7 @@ impl RunPlanner {
             .filters
             .costly()
             .filter(|&cell| {
-                self.runs.is_unread(cell)
+                self.event_runs.is_unread(cell)
                     && !self.filters.is_read(cell)
                     && !self.front_waits_for(cell)
                     && !self.lookups.iter().any(|lookup| lookup.cell == cell)
@@ -87,7 +83,7 @@ impl RunPlanner {
             .collect();
         if !unread.is_empty() {
             // An event whose last run missed the filter still has to run on the answer.
-            for cell in self.runs.missed_cells() {
+            for cell in self.event_runs.missed_cells() {
                 unread.remove(&cell);
             }
         }
@@ -95,20 +91,20 @@ impl RunPlanner {
             self.filters.stop_comparing(cell)?;
         }
         if !unread.is_empty() {
-            self.runs.remove_filters(&unread);
+            self.event_runs.remove_filters(&unread);
         }
         Ok(())
     }
 
     /// Finds the rows the events wait for in memory. `missing` gets those only storage can tell.
-    pub(super) fn bring(
+    pub(super) fn find_or_request_rows(
         &mut self,
         wanted: Vec<(CellId, u64)>,
         missing: &mut Vec<(CellId, u64)>,
         stored: &mut dyn StoredRows,
     ) -> Result<()> {
         for (cell, position) in wanted {
-            if self.runs.is_filter(cell) {
+            if self.event_runs.is_filter(cell) {
                 self.filters.want(cell);
                 continue;
             }
@@ -121,12 +117,12 @@ impl RunPlanner {
     }
 
     pub(super) fn row_arrived(&mut self, cell: CellId, row: FoundRow) -> Result<()> {
-        let version = match self.runs.stored_version(cell) {
+        let version = match self.event_runs.stored_version(cell) {
             Some(version) => version,
             None => version_of(row.as_ref(), &self.hashers)?,
         };
         self.rows_found.insert(cell, row);
-        self.runs.row_arrived(cell, version);
+        self.event_runs.row_arrived(cell, version);
         Ok(())
     }
 
@@ -179,7 +175,7 @@ impl RunPlanner {
             add(self.filters.matching(table, &row.row())?, cell);
         }
         for (filter, rows) in matching {
-            self.runs.filter_arrived(filter, rows.into_iter());
+            self.event_runs.filter_arrived(filter, rows.into_iter());
         }
         Ok(())
     }
@@ -213,8 +209,8 @@ impl RunPlanner {
     ) -> Option<Answers> {
         let mut found = Answers::default();
         let mut cells = vec![asked];
-        if self.runs.is_filter(asked) {
-            let Some(answer) = self.runs.answer_of(asked, position) else {
+        if self.event_runs.is_filter(asked) {
+            let Some(answer) = self.event_runs.answer_of(asked, position) else {
                 self.filters.want(asked);
                 return None;
             };
@@ -231,16 +227,16 @@ impl RunPlanner {
     }
 
     /// What the run at the front waits for, as far as it is there.
-    pub(super) fn answer(
+    pub(super) fn answer_run_on_own_rows(
         &mut self,
         missing: &mut Vec<(CellId, u64)>,
         stored: &mut dyn StoredRows,
     ) -> Result<Answers> {
         let mut answers = Answers::default();
-        let Some(mut run) = self.on_own_rows.take() else {
+        let Some(mut run) = self.run_on_own_rows.take() else {
             return Ok(answers);
         };
-        self.asked_for(run.position, run.asked.iter().copied())?;
+        self.note_cells_asked_for(run.position, run.asked.iter().copied())?;
         self.compare_events_with_new_filters()?;
         for asked in std::mem::take(&mut run.asked) {
             if let Some(id) = self.call_of(asked) {
@@ -261,7 +257,7 @@ impl RunPlanner {
                 self.row_arrived(*cell, row.clone())?;
                 self.rows_found.remove(cell);
                 let version = self
-                    .runs
+                    .event_runs
                     .stored_version(*cell)
                     .context("a row that arrived has a version")?;
                 run.rows.insert(*cell, version);
@@ -269,7 +265,7 @@ impl RunPlanner {
             answers.rows.extend(found.rows);
             answers.filters.extend(found.filters);
         }
-        self.on_own_rows = Some(run);
+        self.run_on_own_rows = Some(run);
         Ok(answers)
     }
 
@@ -298,10 +294,12 @@ impl RunPlanner {
                 answered.insert(cell);
                 continue;
             }
-            self.asked_for(position, std::iter::once(cell))?;
+            self.note_cells_asked_for(position, std::iter::once(cell))?;
             self.compare_events_with_new_filters()?;
             let found = self.rows_asked_for(cell, position, missing, |this, cell| {
-                let row = this.find_left(cell);
+                let writer = this.event_runs.last_writer(cell, u64::MAX);
+                let left = writer.map(|writer| writer - this.event_runs.front());
+                let row = left.and_then(|left| this.row_left_by(left, cell));
                 row.or_else(|| this.find_stored(cell, position, stored))
             });
             if let Some(found) = found {
@@ -313,34 +311,32 @@ impl RunPlanner {
         self.lookups
             .retain(|lookup| !answered.contains(&lookup.cell));
         for (cell, row) in rows {
-            if self.runs.stored_version(cell).is_none()
-                && self.runs.last_writer(cell, u64::MAX).is_none()
+            if self.event_runs.stored_version(cell).is_none()
+                && self.event_runs.last_writer(cell, u64::MAX).is_none()
             {
                 self.row_arrived(cell, row.clone())?;
             }
             self.rows_found.remove(&cell);
-            if let Some(version) = self.runs.version_before(cell, u64::MAX) {
-                self.is_at_hand(cell, version);
+            if let Some(version) = self.event_runs.version_before(cell, u64::MAX) {
+                self.note_version_at_hand(cell, version);
             }
             answers.rows.push((cell, row));
         }
         Ok(())
     }
 
-    /// The row as the last event left it that wrote it and isn't stored.
-    fn find_left(&self, cell: CellId) -> Option<FoundRow> {
-        let writer = self.runs.last_writer(cell, u64::MAX)?;
-        let place = usize::try_from(writer - self.runs.front()).ok()?;
-        let mut written = self.events.get(place)?.written.iter();
-        let (_, row) = written.find(|&&(other, _)| other == cell)?;
+    /// The row as the event left it that is so many past the front.
+    pub(super) fn row_left_by(&self, past_the_front: u64, cell: CellId) -> Option<FoundRow> {
+        let event = self.events.get(usize::try_from(past_the_front).ok()?)?;
+        let (_, row) = event.written.iter().find(|&&(other, _)| other == cell)?;
         Some(row.row())
     }
 
     /// The rows to ask storage for, and those to ask for sooner because a nearer event needs them.
-    pub(super) fn want(&mut self, missing: Vec<(CellId, u64)>) -> Vec<RowsWanted> {
+    pub(super) fn rows_to_read(&mut self, missing: Vec<(CellId, u64)>) -> Vec<RowsWanted> {
         let mut by_table: BTreeMap<Table, Vec<(NamedRow, u64)>> = BTreeMap::new();
         for (cell, position) in missing {
-            let nearest = self.on_their_way.entry(cell).or_insert(u64::MAX);
+            let nearest = self.rows_asked_from_storage.entry(cell).or_insert(u64::MAX);
             if *nearest <= position {
                 continue;
             }

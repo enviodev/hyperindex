@@ -94,7 +94,8 @@ let noteRowsPreloadLeaves = (loop: t, {writes, event: {position}}: run) =>
 // was handled, because then the row at hand is right.
 let rowPreloadLeft = (loop: t, {kind, event: {position}}: run, cell) =>
   switch loop.rowsPreloadsLeft->Map.get(cell) {
-  | Some((row, leftAt)) if kind === Preload && leftAt < position && leftAt >= loop.nextFresh =>
+  | Some((row, leftAt))
+    if kind === Preload && leftAt < position && leftAt >= loop.nextEventInOrder =>
     Some(row)
   | _ => None
   }
@@ -115,7 +116,7 @@ let endBurst = (loop: t, run: run) => {
       run.awaitsOwnWork = true
     }
   | Running if run.hasMissed || run.hasReadTooMuch =>
-    loop->goOnTellingOf(run)
+    loop->goOnWithEntriesOf(run)
 
     // It is likely to write the same when it runs again, so the runs after it go by that.
     if run.hasMissed {
@@ -124,17 +125,17 @@ let endBurst = (loop: t, run: run) => {
       | _ => ()
       }
     }
-    loop->push(run.hasMissed ? IsAborted : ReadsTooMuch, 0.)
-    loop->noteNotInOrder
+    loop->pushEntry(run.hasMissed ? IsAborted : ReadsTooMuch, 0.)
+    loop->noteOutOfOrder
     run.status = Aborted
     run.writes = Null.null
     loop->recordSeconds(run)
   | Running if !run.awaitsOwnWork =>
     run.awaitsOwnWork = true
     loop->leaveOrder(run)
-    loop->goOnTellingOf(run)
-    loop->noteNotInOrder
-    loop->push(AwaitsOwnWork, 0.)
+    loop->goOnWithEntriesOf(run)
+    loop->noteOutOfOrder
+    loop->pushEntry(AwaitsOwnWork, 0.)
   | _ => ()
   }
 }
