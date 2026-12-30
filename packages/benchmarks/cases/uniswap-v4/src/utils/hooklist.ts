@@ -58,7 +58,7 @@ export function hookFlags(address: string): HookFlags {
 // Curated metadata from github.com/Uniswap/hooklist (hooklist.json, vendored
 // at the repo root and refreshed weekly by CI). Nothing here is on-chain, which
 // is the whole reason to carry the file. Fields are optional because the list's
-// entries are not uniform — `deployer` is missing on some.
+// entries are not uniform, `deployer` is missing on some.
 export interface HooklistEntry {
   hook: {
     address: string;
