@@ -309,6 +309,14 @@ impl Entity {
             &format!("${}${chain_id}", self.index),
         )
     }
+
+    /// The table that holds the rows of `chain_id`'s scope, and their indexes.
+    pub(crate) fn table_name_in_scope(&self, chain_id: Option<i64>) -> String {
+        match chain_id {
+            Some(chain_id) if self.chain_id.is_some() => self.partition_table_name(chain_id),
+            _ => self.name.clone(),
+        }
+    }
 }
 
 /// A Date's milliseconds as the ISO instant a timestamp column reads.

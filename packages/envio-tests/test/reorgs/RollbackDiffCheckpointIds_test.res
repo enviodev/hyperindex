@@ -147,10 +147,11 @@ describe("Rollback diff checkpoint ids", () => {
       // the rollback stages a diff row for each of them.
       source100.dropPendingCalls()
       let reorgsBefore = source1337.reorgCallCount()
+      source1337.reorg(~fromBlock=102)
       await source1337.expectItemsQueries([
         {
           coversBlock: 103,
-          reply: Respond({items: [], prevRangeLastBlock: {blockNumber: 102, blockHash: "0x102a"}}),
+          reply: Respond({items: []}),
         },
         // The chunks fetched ahead of it go unanswered: the rollback refetches from 102.
         {partitionId: "0", reply: LeavePending},
@@ -160,10 +161,7 @@ describe("Rollback diff checkpoint ids", () => {
         ~message="the reorg to be detected and the rollback's depth search to start",
       )
       // The rollback's depth search re-fetches the scanned block hashes.
-      await source1337.expectBlockHashLookup({
-        blockNumbers: [101],
-        reply: [{blockNumber: 101, blockHash: "0x101", blockTimestamp: 101}],
-      })
+      await source1337.expectBlockHashLookup({fromBlock: 101, toBlock: 101})
       await indexer.getRollbackReadyPromise()
 
       // The diff only reaches storage with the next batch, so chain 1337

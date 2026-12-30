@@ -180,7 +180,13 @@ fn hex_value<T: Hex>(field: &str, raw: &Json) -> Result<T> {
         .ok_or_else(|| anyhow!("expected a hex string, got {raw}"))
         .with_context(|| format!("field {field:?}"))?;
     T::decode_hex(text)
-        .map_err(|e| anyhow!("{e}"))
+        .map_err(|error| {
+            if let format::Error::UnexpectedLength { expected, got } = error {
+                anyhow!("expected {expected} bytes, got {got}")
+            } else {
+                anyhow!("{error}")
+            }
+        })
         .with_context(|| format!("field {field:?} value {text:?}"))
 }
 

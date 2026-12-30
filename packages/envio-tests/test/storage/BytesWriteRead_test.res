@@ -138,8 +138,8 @@ describe("Bytes as Uint8Array", () => {
         [first, second],
         dict{"eq": [first], "in": [second]},
         [
-          Set({checkpointId: 1n, entityId: "1"->EntityId.unsafeOfString, entity: first}),
-          Set({checkpointId: 1n, entityId: "2"->EntityId.unsafeOfString, entity: second}),
+          Set({checkpointId: 6n, entityId: "1"->EntityId.unsafeOfString, entity: first}),
+          Set({checkpointId: 6n, entityId: "2"->EntityId.unsafeOfString, entity: second}),
         ],
         switch IndexerRunner.selectedBackend {
         | #clickhouse | #both =>

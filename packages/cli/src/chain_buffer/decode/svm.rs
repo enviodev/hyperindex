@@ -71,8 +71,12 @@ pub(crate) fn instruction_items(
             transaction_index: call.transaction_index,
             path: path.clone(),
             registration: registration.index,
-            program_id: call.program_id.to_string(),
-            accounts: call.accounts.clone(),
+            program_id: *call.program_id,
+            accounts: if registration.selects_accounts {
+                call.accounts.to_vec()
+            } else {
+                Vec::new()
+            },
             data: call.data.to_vec(),
             is_inner: call.is_inner,
             args: args.filter(|_| registration.selects_args),

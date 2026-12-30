@@ -86,13 +86,13 @@ describe("Scenario rollback and history", () => {
       // Block 300 comes back with a different hash, so everything after the
       // last valid block is rolled back, including the block-200 write.
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=101)
       await source.expectItemsQueries([
         {
           fromBlock: 301,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
@@ -100,7 +100,7 @@ describe("Scenario rollback and history", () => {
       // The depth search asks which blocks still hold. Only those up to 100 do,
       // so the rollback target is the checkpoint at block 100 and the block-200
       // write has no history at or before it: it's removed rather than restored.
-      await Scenario.driveRollback(~indexer, ~source, ~validUpTo=100)
+      await Scenario.driveRollback(~indexer, ~source)
       await indexer.waitUntilIdle()
 
       let counters: array<counter> = await indexer.query("Counter")
@@ -165,17 +165,17 @@ describe("Scenario rollback and history", () => {
       ).toEqual([{id: "total", count: 2n}])
 
       source.resolveGetHeightOrThrow(301)
+      source.reorg(~fromBlock=101)
       await source.expectItemsQueries([
         {
           fromBlock: 301,
           reply: Respond({
             items: [],
             latestFetchedBlockNumber: 301,
-            prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
           }),
         },
       ])
-      await Scenario.driveRollback(~indexer, ~source, ~validUpTo=100)
+      await Scenario.driveRollback(~indexer, ~source)
       await indexer.waitUntilIdle()
 
       let counters: array<counter> = await indexer.query("Counter")
