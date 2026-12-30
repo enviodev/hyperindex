@@ -33,12 +33,14 @@ function shutterOfBank(): Promise<THREE.Group> {
 function words(text: string, ink: string): THREE.Mesh {
   return new Label([{ text, size: 216 }], 0.86, 0.38, { background: "#fff6df", ink, border: ink }, 0.25).mesh;
 }
+/** Its stick is so long that the door behind it is seen under the edge of the cloth. */
+const STICK = 1.14;
 /** Up, with its handle at the origin. */
 function umbrella(color: string): Promise<THREE.Group> {
   const bench = new Workbench(`umbrella ${color}`);
-  const cloth = new THREE.LatheGeometry([[0, 0.98], [0.2, 0.93], [0.4, 0.8], [0.52, 0.62], [0.5, 0.62], [0.38, 0.77], [0.19, 0.89], [0, 0.94]].map(([x, y]) => new THREE.Vector2(x, y)), 8);
-  bench.add("felt", plain(cloth), color).add("gloss", put(turned(0.016, 0.016, 0.98, 8, 0.004), 0, 0.5, 0), "#4a3a6a").add("gloss", ball(0.03, 0, 1.01, 0, [1, 1.4, 1], 10), "#fff6e8");
-  for (let i = 0; i < 8; i++) bench.add("felt", ball(0.035, Math.sin((i * Math.PI) / 4) * 0.52, 0.62, Math.cos((i * Math.PI) / 4) * 0.52, [1, 1, 1], 8), "#fff6e8");
+  const cloth = new THREE.LatheGeometry([[0, 0.98], [0.2, 0.93], [0.4, 0.8], [0.52, 0.62], [0.5, 0.62], [0.38, 0.77], [0.19, 0.89], [0, 0.94]].map(([x, y]) => new THREE.Vector2(x, STICK - 0.98 + y!)), 8);
+  bench.add("felt", plain(cloth), color).add("gloss", put(turned(0.016, 0.016, STICK, 8, 0.004), 0, STICK / 2, 0), "#4a3a6a").add("gloss", ball(0.03, 0, STICK + 0.03, 0, [1, 1.4, 1], 10), "#fff6e8");
+  for (let i = 0; i < 8; i++) bench.add("felt", ball(0.035, Math.sin((i * Math.PI) / 4) * 0.52, STICK - 0.36, Math.cos((i * Math.PI) / 4) * 0.52, [1, 1, 1], 8), "#fff6e8");
   return bench.add("gloss", cutTorus(0.045, 0.018, Math.PI).rotateZ(Math.PI).translate(0.045, 0, 0), "#a86f45").glue();
 }
 /** The same two on Friday and on Monday. */
@@ -71,8 +73,7 @@ export const bankIsShut = scene({
     for (const [i, one] of THEY.entries()) {
       const person: Person = { ...one, z: one.z + 0.1, lean: Math.sin(time * 1.6 + i * 2) * 0.03, looks: Math.sin(time * 0.9 + i * 2.2) * 0.5, nods: -0.12, arms: [{ out: 0.05 }, { out: 0.1, fore: 1.35 }] };
       stage.person(person);
-      // High enough for the door to be seen under the edge of it.
-      stage.hold(three[`umbrella${i as 0 | 1}`], person, 1, { lean: 0.05 }, [i ? 0.16 : -0.02, 0.1, 0.05]);
+      stage.hold(three[`umbrella${i as 0 | 1}`], person, 1, { lean: 0.05 }, [0, 0, 0.05]);
       three[`umbrella${i as 0 | 1}`].scale.setScalar(0.8);
     }
   },
@@ -107,7 +108,7 @@ export const bankOpens = scene({
       // Nobody holds on to them any more.
       const rolls = clamp((time - 1) / 3.5, 0, 1);
       // On the edge of the cloth and the end of the handle, and round that end, as an open umbrella rolls.
-      lay(cloth, [0.2 + i * 0.58, 0.05, 1.42 - i * 0.12], { tilt: Math.PI / 2 - 0.63, turn: -rolls }, 0.58);
+      lay(cloth, [0.2 + i * 0.58, 0.05, 1.42 - i * 0.12], { tilt: Math.PI / 2 - Math.atan(0.52 / (STICK - 0.36)) + 0.07, turn: -rolls }, 0.58);
       cloth.rotateY(-rolls * 1.58);
     }
   },

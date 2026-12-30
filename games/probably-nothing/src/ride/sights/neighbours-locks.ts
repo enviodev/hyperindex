@@ -51,10 +51,10 @@ export const makersTiptoeOut = scene({
     const gone = (time % LEAVING) / LEAVING;
     for (const [i, color] of [DUCKS.coldStorage, DUCKS.bull, DUCKS.crab].entries()) {
       const step = Math.abs(Math.sin((time / TIPTOE + i * 0.35) * Math.PI));
-      const along = 0.6 - i * 0.3 + gone * 0.4;
+      const along = 0.98 - i * 0.46 + gone * 0.3;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
       const isIn = smoothstep(0, 0.06, gone) * (1 - smoothstep(0.94, 1, gone));
-      stage.person({ x: -side * (0.2 - i * 0.48), y: step * 0.07, z: along, size: Math.max(0.01, 1.05 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
+      stage.person({ x: -side * (0.42 - i * 0.6), y: step * 0.07, z: along, size: Math.max(0.01, 0.92 * isIn), turn: -side * 0.75, tilt: 0.1, stretch: 0.05 + step * 0.05, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
     }
   },
   sounds: (audio, before, time) => {

@@ -25,12 +25,12 @@ export const everybodysJar = scene({
     const falls = clamp((part - DROPS.lets) / (DROPS.lands - DROPS.lets), 0, 1);
     const giver: Person = { x: -0.58, y: 0.62, z: 0.05, size: 1.2, turn: 1.15, lean: -lifts * 0.05, tilt: lifts * 0.1, nods: 0.3, arms: [{ out: 0.2, fore: 0.5 + lifts * 1.35 }, { out: 0.1, fore: 0.5 + lifts * 1.35 }], color: DUCKS.bull };
     stage.person(giver);
-    if (falls <= 0) stage.hold(one, giver, 0, { turn: 1.2 }, [0.1, 0, 0.1]);
+    if (falls <= 0) stage.hold(one, giver, 0, { turn: 1.2 }, [0.03, 0, 0.04]);
     else lay(one, [0.1, 1.5 - falls ** 2 * 0.42, 0.1], { tilt: falls * 3 }, 1);
     one.visible = part < DROPS.lands;
     const waiting: Person = { x: -0.45, z: 1.05, size: 1.05, turn: 1.9, lean: Math.sin(time * 2.4) * 0.04, nods: -0.25, arms: [{ out: 0.1, fore: 1.1 }, { out: 0.1, fore: 1.1 }], color: DUCKS.hodler };
     stage.person(waiting);
-    stage.hold(next, waiting, 1, { turn: -0.6 }, [-0.17, 0.05, 0.1]);
+    stage.hold(next, waiting, 1, { turn: -0.6 }, [-0.04, 0.03, 0.05]);
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, DROPS.lands, DROPS.every)) audio.pop(1.7, 0.5);

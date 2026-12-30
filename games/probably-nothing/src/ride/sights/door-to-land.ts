@@ -8,13 +8,16 @@ import { comesRound } from "./sight.ts";
 import * as THREE from "three";
 
 const PUSHES = { every: 1.15 };
+const PURSE = { high: 0.3 };
 /** Fuller than it can be shut. */
 function purse(): Promise<THREE.Group> {
-  const bench = new Workbench("fat purse").add("felt", put(board(0.46, 0.3, 0.2, 0.08), 0, 0, 0), "#3f9f9a").add("gloss", cutTorus(0.16, 0.028, Math.PI).translate(0, 0.1, 0), "#ffc83d");
+  const bench = new Workbench("fat purse").add("felt", put(board(0.46, PURSE.high, 0.2, 0.08), 0, 0, 0), "#3f9f9a").add("gloss", cutTorus(0.16, 0.028, Math.PI).translate(0, 0.1, 0), "#ffc83d");
   for (const [x, lean] of [[-0.13, 0.3], [0, -0.1], [0.13, -0.4]] as const) bench.add("gloss", put(turned(0.095, 0.095, 0.03, 18, 0.008), x, 0.24, 0, { tilt: Math.PI / 2, lean }), "#ffc83d");
   return bench.glue();
 }
-/** It opens this very minute. Three want to be first, and each holds up a purse. */
+/** The top of a head, for somebody a metre tall. */
+const ON_THE_HEAD = 1.01;
+/** It opens this very minute. Three want to be first, and each has a purse on their head. */
 export const doorToLand = scene({
   still: 1.2,
   looksAt: 1.1,
@@ -37,12 +40,11 @@ export const doorToLand = scene({
     lay(right, [0.7, 0, z + 0.05], { turn: opens * 1.45 });
     const beat = (time / PUSHES.every) * Math.PI * 2;
     // Nobody gets further than the others.
-    for (const [bag, x, color, phase] of [[first, -0.14, DUCKS.bull, 0], [second, 0.14, DUCKS.dog, 2.1], [third, 0.42, DUCKS.whale, 4.2]] as const) {
+    for (const [bag, x, color, phase] of [[first, -0.35, DUCKS.bull, 0], [second, 0, DUCKS.dog, 2.1], [third, 0.35, DUCKS.whale, 4.2]] as const) {
       const push = Math.sin(beat + phase);
-      const pusher: Person = { x: x + Math.sin(beat * 0.5 + phase) * 0.05, y: Math.max(0, push) * 0.07, z: 0.12 + (x === 0.14 ? 0.24 : 0) - push * 0.13, size: 1, turn: Math.PI + Math.sin(beat + phase) * 0.18, tilt: 0.24 + push * 0.08, lean: Math.sin(beat * 0.5 + phase) * 0.14, looks: phase === 0 ? 0.9 * clamp(push, 0, 1) : phase > 4 ? -0.9 * clamp(push, 0, 1) : 0, arms: [{ out: 0.7, fore: 1.6 }, { out: 0.25, fore: 2.75 }], color };
+      const pusher: Person = { x: x + Math.sin(beat * 0.5 + phase) * 0.02, y: Math.max(0, push) * 0.07, z: (x === 0 ? 0.82 : 0) - push * 0.07, size: 0.92, turn: Math.PI + Math.sin(beat + phase) * 0.1, tilt: 0.14 + push * 0.06, lean: Math.sin(beat * 0.5 + phase) * 0.06, looks: phase === 0 ? 0.9 * clamp(push, 0, 1) : phase > 4 ? -0.9 * clamp(push, 0, 1) : 0, arms: [{ out: 0.7, fore: 1.6 }, { out: 0.7, fore: 1.6 }], color };
       stage.person(pusher);
-      // Over the heads, square, and like nobody's coat: round and lower it is a head with curls.
-      stage.hold(bag, pusher, 1, { lean: push * 0.2 }, [0, 0.3, 0]);
+      stage.pin(bag, pusher, [0, ON_THE_HEAD + PURSE.high / 2, 0], { lean: push * 0.08 });
     }
   },
   sounds(audio, before, time) {

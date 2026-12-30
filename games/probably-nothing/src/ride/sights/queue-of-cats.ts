@@ -43,7 +43,7 @@ export const queueOfCats = scene({
     const sender: Person = { ...SERIOUS, x: -0.38, z: 0.1, turn: 0.3, looks: -0.3 * up, nods: up * 0.42, arms: [{ out: -0.35 * up, fore: 1.5 * up }, { out: 0.12, fore: 0 }] };
     stage.person(sender);
     stage.hold(bag, sender, 1, {}, [0.03, 0, 0]);
-    stage.hold(clock, sender, 0, { tilt: -0.7 }, [0, 0.05, 0.05]);
+    stage.hold(clock, sender, 0, { tilt: -0.7 }, [0, 0, 0.03]);
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, 0.6, LOOKS_AT.every)) audio.tock(2);

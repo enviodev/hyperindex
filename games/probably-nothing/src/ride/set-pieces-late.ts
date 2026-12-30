@@ -9,6 +9,7 @@ import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { bayZ, type Hall, type ThingRecord } from "../world/tunnel.ts";
 import type { Ride } from "./ride.ts";
+import { sightSides } from "./sights/index.ts";
 import { otherColor, Visitors } from "./visitors.ts";
 import { at, solid, type SetPiece } from "./set-piece.ts";
 
@@ -115,15 +116,19 @@ export class Bank extends Dials {
     const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.335), paper, shut.length * 2);
     notices.frustumCulled = false;
     notices.receiveShadow = true;
+    const scenes = sightSides("weekend");
+    let counted = 0;
     for (const hall of shut) {
-      for (const [i, side] of [-1, 1].entries()) {
+      for (const [i, side] of ([-1, 1] as const).entries()) {
         const z = -hall.index * HALL_LENGTH - bayZ(2);
         const slot = hall.index * 2 + i;
         windows.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.12), 0, z, (-side * Math.PI) / 2));
-        counters.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.12), 0, z, (-side * Math.PI) / 2));
+        // Whoever is in a scene there needs the room.
+        if (!scenes.get(hall.index)?.includes(side)) counters.setMatrixAt(counted++, at(side * (HALF_WIDTH - 0.12), 0, z, (-side * Math.PI) / 2));
         notices.setMatrixAt(slot, at(side * (HALF_WIDTH - 0.19), 1.75 + (slot % 3) * 0.05, z + ((slot % 5) - 2) * 0.12, (-side * Math.PI) / 2));
       }
     }
+    counters.count = counted;
     ride.scene.add(windows, counters, notices);
   }
 }

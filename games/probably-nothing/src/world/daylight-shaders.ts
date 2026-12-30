@@ -255,11 +255,13 @@ void main() {
     seen /= 1.0 + max(seen.r, max(seen.g, seen.b)) * mix(0.5, 1.1, uNear);
   #endif
   ivec2 pixel = ivec2(gl_FragCoord.xy);
-  if (isWrittenOn(texelFetch(tDrawnSurface, pixel, 0))) {
-    // As if it landed there: paper is as bright in it as the air beside it, and ink stays dark.
-    vec3 paint = texelFetch(tDrawnPaint, pixel, 0).rgb;
-    seen *= paint * paint;
-  }
+  vec3 paint = texelFetch(tDrawnPaint, pixel, 0).rgb;
+  paint *= paint;
+  float brightest = max(paint.r, max(paint.g, paint.b));
+  // As if it landed there: paper is as bright in it as the air beside it, and ink stays dark.
+  if (isWrittenOn(texelFetch(tDrawnSurface, pixel, 0))) seen *= paint;
+  // And whatever stands near keeps its colour in it, or a duck in the sun would be a ghost. Lamps, screens and the wood have no paint.
+  else if (brightest > 0.002) seen *= mix(vec3(1.0), 0.72 * paint / brightest, 0.8 * smoothstep(14.0, 8.0, drawnMetres(gl_FragCoord.xy / vec2(textureSize(tDrawnDepth, 0)))));
   gl_FragColor = vec4(seen, 1.0);
 }
 `;
