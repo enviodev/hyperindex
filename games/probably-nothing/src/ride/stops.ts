@@ -29,6 +29,9 @@ export interface Stop {
 
 /** Metres from the wagon to what it stands for: near enough to be large, and far enough to be clear of the desk. */
 const BEFORE: Record<Exclude<StopKind, "job" | "mirror">, number> = { scene: 4.4, tempting: 3.2, street: 2.8, place: 4 };
+/** Scenes that are only ridden past, for nobody has a word to say about them. */
+const RIDDEN_PAST: Partial<Record<string, readonly number[]>> = { kitties: [7] };
+export const isRiddenPast = (look: string, hall: number): boolean => RIDDEN_PAST[look]?.includes(hall) ?? false;
 /** A place that is nearer than this to another stop is seen from there. */
 const SEEN_FROM_NEXT = 9;
 
@@ -46,7 +49,7 @@ function linesOn(look: string): readonly RideLines[] {
  * A tale has its own lines and jobs, and nothing that tempts anybody.
  */
 export function stopsOf(look: string, tale?: Tale): Stop[] {
-  const stops: Stop[] = sightSpots(look, tale).map(({ hall, halls = 1, into = 6.4, seenFrom }) => before("scene", hall + Math.floor(halls / 2), into, seenFrom));
+  const stops: Stop[] = sightSpots(look, tale).filter(({ hall }) => !isRiddenPast(look, hall)).map(({ hall, halls = 1, into = 6.4, seenFrom }) => before("scene", hall + Math.floor(halls / 2), into, seenFrom));
   for (const hall of roomHalls(look)) stops.push(before("place", hall, PEOPLE_AT));
   for (const { stopAt, claims } of tale?.jobs ?? jobsFor(look).map((make) => make())) if (stopAt !== null) stops.push(at("job", claims[1], stopAt));
   if (!tale) for (const [card, into] of Object.entries(TEMPTING_INTO)) {

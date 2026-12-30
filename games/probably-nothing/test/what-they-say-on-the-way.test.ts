@@ -95,7 +95,7 @@ test("whatever is said on the way can be said, and is about something that is th
 });
 
 const MOST = { sentences: 2, words: 12, seconds: 14 };
-const remarks: Line[] = [...RIDES.flatMap(linesOf).flatMap(({ lines }) => lines), ...["approval", "approvalAgain", "tug"].flatMap((id) => BARKS[id]!)];
+const remarks: Line[] = [...RIDES.flatMap(linesOf).flatMap(({ lines }) => lines), ...BARKS.approval, ...BARKS.approvalAgain, ...BARKS.tug];
 /** What day it is, said before the rest. */
 const DATED = /^(?:\w+ )?(?:\d{4}|Friday|Saturday|Sunday|Monday)\. /;
 test("a remark is two short sentences at most, and never sends anybody's eyes somewhere else", () => {
