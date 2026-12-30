@@ -2,7 +2,7 @@ import { MASK_STOP } from "../../src/toys/where.ts";
 import type { Misplaced } from "./misplaced.ts";
 
 /** What is where it is on purpose. `why` is for whoever asks. */
-export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** The only places where it is, as "genesis 7": in others it is a fault. */ halls?: readonly string[]; why: string }[] = [
+const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** The only places where it is, as "genesis 7": in others it is a fault. */ halls?: readonly string[]; why: string }[] = [
   { what: "floats", thing: /^lampBulb$/, why: "Hangs inside of its shade, which hides the wire." },
   { what: "floats", thing: /ride's sights/, halls: ["genesis 3", "dao 5", "dao 6"], why: "A pencil that writes by itself." },
   { what: "floats", thing: /^egg on a computer/, halls: ["genesis 2"], why: "It is tossed out of its pan." },
@@ -15,7 +15,8 @@ export const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** 
   { what: "floats", thing: /^what the radio says/, halls: ["weekend 5"], why: "Three arcs over a radio, as one draws a sound." },
   { what: "is in another thing", thing: /^one of a million yams/, halls: ["defi 5"], why: "The tag of a shelf hangs before the yams of the job." },
   { what: "floats", thing: /^cloud$/, why: "A cloud of paper." },
-  { what: "floats", thing: /^jar/, halls: ["dao 2"], why: "The rim and the coins of a jar of glass, and glass counts as nothing here." },
+  { what: "floats", thing: /^jar|^dust on an old jar/, halls: ["dao 1", "dao 2", "locks 6"], why: "The rim and the coins of a jar of glass, and glass counts as nothing here." },
+  { what: "floats", thing: /^jar for a roof of with "ROOF"/, halls: ["peg 1", "peg 3"], why: "The label of a jar of glass, of which only the rims are drawn." },
   { what: "floats", thing: /^jam jar/, halls: ["morning 1", "morning 2", "morning 3", "morning 4", "morning 5"], why: "It is passed on, and is in the air between two ducks." },
   { what: "is through the floor", thing: /^snow on a quiet path/, why: "A drift of snow has its lower half in the floor." },
   { what: "floats", thing: /^with "1 DUCK"/, halls: ["halt 7"], why: "A slip on its way from one duck to the other." },

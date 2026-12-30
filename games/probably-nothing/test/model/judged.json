@@ -509,10 +509,6 @@
         "no-lurch": {
           "faults": 4,
           "worst": 3.419
-        },
-        "nothing-left": {
-          "faults": 1,
-          "worst": 2
         }
       }
     },
@@ -537,10 +533,6 @@
         "no-lurch": {
           "faults": 1,
           "worst": 1.724
-        },
-        "nothing-left": {
-          "faults": 1,
-          "worst": 2
         }
       }
     },
@@ -567,10 +559,6 @@
         "story-unbroken": {
           "faults": 1,
           "worst": 2.487
-        },
-        "nothing-left": {
-          "faults": 1,
-          "worst": 2
         },
         "always-something": {
           "faults": 1,
@@ -1218,10 +1206,6 @@
         "no-lurch": {
           "faults": 8,
           "worst": 37.305
-        },
-        "nothing-left": {
-          "faults": 1,
-          "worst": 1
         }
       }
     },
@@ -1246,10 +1230,6 @@
         "no-lurch": {
           "faults": 3,
           "worst": 2.808
-        },
-        "nothing-left": {
-          "faults": 1,
-          "worst": 1
         }
       }
     },
@@ -1276,10 +1256,6 @@
         "no-lurch": {
           "faults": 4,
           "worst": 2.808
-        },
-        "nothing-left": {
-          "faults": 1,
-          "worst": 1
         },
         "always-something": {
           "faults": 1,

@@ -1,12 +1,11 @@
 // Nothing floats, sticks through a wall, stands in the wagon's way or in another thing, in any hall of any ride.
 import { check } from "./check.ts";
 import { boardRide, goToHall, LOOKED_AT, onto, UNDRAWN } from "./look-around.ts";
-import { LOOK_LIMITS, ON_PURPOSE } from "./look-limits.ts";
+import { isOnPurpose } from "../shared/on-purpose.ts";
+import { LOOK_LIMITS } from "./look-limits.ts";
 import type { Misplaced } from "./look-probe.ts";
 
 type Placed = Misplaced & { hall: number };
-/** Metres into the last hall. */
-const END = 11;
 /** Halls before a thing from which it is photographed. */
 const LOOKS_FROM = 0.3;
 /** A scene moves, and has shown all of it after so many seconds. The wagon may come by at any of them. */
@@ -31,9 +30,7 @@ for (const ride of LOOKED_AT) {
         await game.page.evaluate(() => window.wholeLooks!.hold(false));
       }
       for (const wrong of all) {
-        if (ON_PURPOSE.some(({ what, thing, halls }) => what === wrong.what && thing.test(wrong.thing) && (!halls || halls.includes(`${ride} ${hall}`)))) continue;
-        // The end of the line is a wall across it, with a plate on it.
-        if (hall === halls - 1 && wrong.at[2] > END) continue;
+        if (isOnPurpose(wrong, { ride, hall, isLast: hall === halls - 1 })) continue;
         const key = `${wrong.what} ${wrong.thing}`;
         const before = found.get(key);
         if (before) before.push({ ...wrong, hall });

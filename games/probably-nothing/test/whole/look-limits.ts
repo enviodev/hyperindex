@@ -1,8 +1,6 @@
 import type { Hand } from "./driver.ts";
 import type { Sign } from "./look-probe.ts";
 
-export { ON_PURPOSE } from "../shared/on-purpose.ts";
-
 /**
  * Every limit of the checks of looks, with where it comes from. Measured on 25 December 2026, in the places that were good
  * then. Whoever makes one looser writes why. A bad place is mended, and not let through here.

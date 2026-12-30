@@ -13,6 +13,7 @@
     "start": "node server/index.ts",
     "test": "vitest run",
     "test:model": "vitest run --config test/model/vitest.config.ts",
+    "test:model:late": "MODEL=late vitest run --config test/model/vitest.config.ts",
     "test:whole": "vitest run --config test/whole/vitest.config.ts",
     "check:release": "node scripts/check-release.ts",
     "bake:light": "node scripts/bake-light.ts",

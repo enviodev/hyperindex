@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { posed } from "../../life/bodies.ts";
 import type { Crowd } from "../../world/assets.ts";
-import { board, PAINT, plain, put, turned as lathed, Workbench } from "../../world/workshop.ts";
+import { board, PAINT, plain, put, scrap, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Piece, Tunnel } from "../../world/tunnel.ts";
 import type { MachineSounds } from "./machine.ts";
 import { type Notice, Notices } from "./notices.ts";
@@ -104,6 +104,7 @@ export class PoliteDoors {
   }
   dispose(): void {
     this.group.removeFromParent();
+    for (const { group } of [this.doors, this.locks]) scrap(group);
     for (const crowd of [this.doors, this.locks, this.notices]) crowd.dispose();
   }
 }

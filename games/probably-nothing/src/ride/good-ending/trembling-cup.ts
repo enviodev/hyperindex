@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
-import { PAINT, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { PAINT, plain, put, scrap, turned, Workbench } from "../../world/workshop.ts";
 import type { Ride } from "../ride.ts";
 
 /** Metres. It stands beside the duck. */
@@ -69,6 +69,6 @@ export class TremblingCup {
   dispose(): void {
     this.group.removeFromParent();
     this.foam.dispose();
-    for (const { geometry } of this.rings) geometry.dispose();
+    scrap(this.group);
   }
 }

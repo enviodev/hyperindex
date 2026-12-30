@@ -77,6 +77,8 @@ const HELP_AT = 30;
 const HELP_EVERY = 2;
 /** Whoever touches everything but the right thing is as stuck as somebody who touches nothing, only a little later. */
 const LOOKS_ROUND = 15;
+/** And so is whoever takes hold of the right thing and lets go, again and again. They have moved something each time, so they get longer. */
+const TRIES = 30;
 /** A slip waits this long for whoever is still talking. */
 const PATIENCE = 1.5;
 /** Seconds that the edge of a thing shows where it goes, as its turn comes. */
@@ -106,6 +108,8 @@ export class Quests {
   /** Seconds that the wagon has stood before the job in hand. */
   stoodFor = 0;
   private idle = 0;
+  /** Seconds that they have been at this step. */
+  private triedFor = 0;
   /** Seconds since the slip was printed. Null before that. */
   private slipAge: number | null = null;
   private hasShownPlace = false;
@@ -212,7 +216,7 @@ export class Quests {
   }
   private beginStep(): void {
     this.hinted = this.hasShownPlace = false;
-    this.wiggleIn = 0;
+    this.wiggleIn = this.triedFor = 0;
     this.current?.step.begin?.();
   }
   private advance(): void {
@@ -287,7 +291,8 @@ export class Quests {
       this.hasShownPlace = true;
       hands.showPlace(act, SHOWS_PLACE);
     }
-    const help = helpFor(Math.max(this.idle, Math.min(this.slipAge, hands.missedFor) - LOOKS_ROUND), act.do);
+    this.triedFor += dt;
+    const help = helpFor(Math.max(this.idle, Math.min(this.slipAge, hands.missedFor) - LOOKS_ROUND, this.triedFor - TRIES), act.do);
     if (help !== "help") this.helpIn = 0;
     if (help === "nothing" || hands.held) return;
     this.wiggleIn -= dt;

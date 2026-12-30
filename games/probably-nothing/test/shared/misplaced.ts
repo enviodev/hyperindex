@@ -5,6 +5,7 @@ import type { Hands } from "../../src/play/hands.ts";
 import { Ride } from "../../src/ride/ride.ts";
 import type { Place } from "../../src/services.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
+import type { BuiltIn } from "../../src/world/hall-plan.ts";
 
 /** Something that is wrong with where a thing is. */
 export interface Misplaced {
@@ -19,7 +20,7 @@ export interface Misplaced {
 }
 /** Metres along the edge of one of the little cubes that a hall is cut into. A gap has to be wider than one to be seen as one. */
 const CUBE = 0.04;
-const HALL = { side: 4, below: 0.24, high: 5 };
+const HALL = { side: 4.2, below: 0.24, high: 5 };
 /** Metres outside of a hall that are looked at too, for what holds on to something there. */
 const MARGIN = 0.6;
 const GRID = { x: Math.ceil((HALL.side * 2) / CUBE), y: Math.ceil((HALL.high + HALL.below) / CUBE), z: Math.ceil((HALL_LENGTH + MARGIN * 2) / CUBE) };
@@ -174,6 +175,9 @@ export function openMisplaced(placeNow: () => Place | null, wordsOn: (picture: o
     /** Of what isn't the hall itself: which cubes each thing is in. */
     const things = new Map<number, Set<number>>();
     const openings = tunnel.openings.filter((hole) => hole.hall === hall);
+    const fronts = (tunnel as unknown as { builtIn: ReadonlyMap<object, readonly (BuiltIn & { side: number })[]> }).builtIn.get(tunnel.halls[hall]!) ?? [];
+    /** Where the wall was taken out for what stands in it. */
+    const isBuiltIn = (x: number, y: number, z: number) => fronts.some(({ side, from, to, up, deep }) => Math.sign(x) === side && start - z >= from && start - z <= to && y <= up && Math.abs(x) <= wall + deep);
     for (const [index, piece] of pieces.entries()) {
       const counts = { all: 0, behindWall: 0, underFloor: 0 };
       const reach = { out: 0, down: 0 };
@@ -181,7 +185,7 @@ export function openMisplaced(placeNow: () => Place | null, wordsOn: (picture: o
       const mine = isOfHall ? null : (things.get(piece.owner) ?? things.set(piece.owner, new Set()).get(piece.owner)!);
       forEachPoint(piece, (x, y, z) => {
         counts.all++;
-        if (Math.abs(x) > wall + SINKS_IN.wall && !openings.some((hole) => Math.abs(hole.z - z) < hole.width / 2 && Math.abs(hole.y - y) < hole.height / 2)) {
+        if (Math.abs(x) > wall + SINKS_IN.wall && !openings.some((hole) => Math.abs(hole.z - z) < hole.width / 2 && Math.abs(hole.y - y) < hole.height / 2) && !isBuiltIn(x, y, z)) {
           counts.behindWall++;
           reach.out = Math.max(reach.out, Math.abs(x) - wall);
         }

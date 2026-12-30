@@ -448,6 +448,27 @@ test("somebody who does nothing is told, and then helped until it is done", () =
   });
 });
 
+test("whoever takes hold and lets go, again and again, is helped after a minute", () => {
+  const bench = new Bench();
+  bench.z = -13;
+  const job = threeThings(bench);
+  const quests = new Quests({ stage: bench.stage, wagon: bench, jobs: [job] });
+  const { grip, to } = job.steps[0]!.act() as Act & { do: "carry" };
+  // They never bring it there by chance.
+  to.accepts = () => bench.hands.isHelping;
+  let took = 0;
+  while (quests.current?.step.id !== "thing 1" && bench.time < 120) {
+    const { touches } = bench.hands;
+    bench.pointAt(grip.object.getWorldPosition(new THREE.Vector3()));
+    if (bench.time % 3 < DT) bench.input.press("press");
+    else if (bench.time % 3 < DT * 5 && bench.time % 3 >= DT * 4) bench.input.release("press");
+    bench.step();
+    quests.update(DT);
+    took += bench.hands.touches - touches;
+  }
+  expect({ hasTried: took > 15, helpedAt: Math.round(bench.time / 5) * 5 }).toEqual({ hasTried: true, helpedAt: 60 });
+});
+
 test("somebody who does it themselves gets the credit, and no hints", () => {
   const bench = new Bench();
   bench.z = -13;

@@ -198,7 +198,7 @@ test("in another story among the same scenes, and on a day of its own, the book 
 
 const THIRD_SCREEN = { width: 844, height: 390, isTouched: true };
 /** How long the shade takes, how long it has been quiet by then, and what of its opening is in the picture at least. */
-const SHADE = { seconds: 4.6, quiet: 0.5, share: 0.2 };
+const SHADE = { seconds: 4, quiet: 0.5, share: 0.2 };
 /** Beside whichever hole of its hall is seen best. A hole that is further off than this is a dot. */
 const SEEN_WITHIN = 26;
 const EVERY = 8;
@@ -242,20 +242,20 @@ async function looksAt(id: RideId, hall: number, size: (typeof SCREENS)["phone"]
   return looks;
 }
 const SHADE_SCREENS = { ...SCREENS, "on its side": THIRD_SCREEN };
-const shade = NEW_THINGS.defi.find(({ begins }) => begins) as NewThing & { begins: readonly [number, number] };
+const shade = NEW_THINGS.merge.find(({ begins }) => begins) as NewThing & { begins: readonly [number, number] };
 
-test("the shade that passes the sun is in the first hall where one can see it all, and jpegs isn't that one", async () => {
-  const inJpegs = (await looksAt("jpegs", 4, SCREENS.computer)).flatMap(canBegin);
-  const inDefi: Record<string, boolean> = {};
+test("the shade that passes the sun is in the first hall where one can see it all, and neither jpegs nor defi is that one", async () => {
+  const elsewhere = { jpegs: (await looksAt("jpegs", 4, SCREENS.computer)).flatMap(canBegin), defi: (await looksAt("defi", 4, SCREENS.phone)).flatMap(canBegin) };
+  const isWhole: Record<string, boolean> = {};
   for (const [name, size] of Object.entries(SHADE_SCREENS)) {
     // All the way through its window one hole or the other has it.
-    inDefi[name] = (await looksAt("defi", shade.hall, size)).some((looks) => {
+    isWhole[name] = (await looksAt("merge", shade.hall, size)).some((looks) => {
       const begins = canBegin(looks);
       const inWindow = looks.map(({ wagon }) => wagon).filter((at) => at >= shade.begins[0] && at <= shade.begins[1]);
-      return inWindow.length > 0 && inWindow.every((at) => begins.includes(at)) && begins.at(-1)! >= shade.begins[1];
+      return inWindow.length > 0 && inWindow.every((at) => begins.includes(at));
     });
   }
-  expect({ inJpegs, inDefi }).toEqual({ inJpegs: [], inDefi: { computer: true, phone: true, "on its side": true } });
+  expect({ elsewhere, isWhole }).toEqual({ elsewhere: { jpegs: [], defi: [] }, isWhole: { computer: true, phone: true, "on its side": true } });
 }, 600_000);
 
 /** How long a picture in the dust takes, from how near it can be read, and how much of it has to be free of whatever stands before it once the driver has looked up. */

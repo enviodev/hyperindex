@@ -120,13 +120,17 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     // Ines's envelope lies on the left.
     tower(0, 1, 7.5, "red"),
     card(1, 1, 3, 3.2),
-    // GM-9 has finished half a second before, and the job begins when it is over.
-    { what: "something large goes past the sun", hall: 4, side: 1, into: [11.2, 13], x: [OUTSIDE, 3.6], y: [2.2, 4], needs: "spot", asks: true, isLight: true, begins: [3.32, 3.37] },
   ],
   jpegs: [card(2, -1, 2, 3.02), { what: "sixteen pictures in a row, and a duck", hall: 3, side: -1, into: [2.9, 8.8], x: [1.15, 1.55], y: [0, 0.6] }],
   peg: [],
-  // The first stands between two of the computers, and the second hangs over one.
-  merge: [plant(1, -1, 5.9, 1.4), { ...snail(2, -1, 2.1, 3.24), what: "the snail with a plaster" }],
+  merge: [
+    // It stands between two of the computers.
+    plant(1, -1, 5.9, 1.4),
+    // Over one of them.
+    { ...snail(2, -1, 2.1, 3.24), what: "the snail with a plaster" },
+    // It takes 4 s, for on an upright phone the hole is in the picture no longer than that.
+    { what: "something large goes past the sun", hall: 3, side: -1, into: [8.3, 9.6], x: [OUTSIDE, 3.6], y: [1.7, 3.2], needs: "spot", asks: true, isLight: true, begins: [2.29, 2.37] },
+  ],
   halt: [card(2, 1, 3, 3.2)],
   weekend: [snail(2, -1, 4.8, 3.13)],
   letters: [

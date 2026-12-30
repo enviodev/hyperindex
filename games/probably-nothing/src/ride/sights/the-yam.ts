@@ -50,7 +50,7 @@ export const yamIsPlanted = scene({
     const maker: Person = { x: side * 0.4, z: 0, size: 1.4, turn: -side * 0.7, tilt: down * (1 - again) * 0.16, nods: 0.25, arms: [{ fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }, { fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }], color: DUCKS.moon };
     stage.person(maker);
     // From its wings into the earth, and the next one out of there again.
-    lay(seed, [-side * (0.06 + down * 0.29), 0.98 - down * 0.32 - pats * 0.04, 0.48 - down * 0.1], { lean: 0.35 * down }, 0.66 * (1 - smoothstep(PLANTS.gone - 0.4, PLANTS.gone, part) + smoothstep(PLANTS.every - 0.3, PLANTS.every, part)));
+    lay(seed, [-side * (0.03 + down * 0.32), 0.93 - down * 0.27 - pats * 0.04, 0.38 + Math.sin(down * Math.PI) * 0.08], { lean: 0.35 * down }, 0.66 * (1 - smoothstep(PLANTS.gone - 0.4, PLANTS.gone, part) + smoothstep(PLANTS.every - 0.3, PLANTS.every, part)));
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, PLANTS.down + 0.2, PLANTS.every)) audio.pop(0.7, 0.5);

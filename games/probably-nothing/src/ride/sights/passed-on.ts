@@ -155,7 +155,7 @@ export const soupAtLast = scene({
     lay(house, [side * 0.1, 0, -1.12]);
     door.rotation.y = -2.1;
     shine(window, 1.1);
-    lay(envelope, [side * 0.1 + HOUSE.window.x, HOUSE.window.y - 0.02, -0.62], { lean: 0.06 }, 1.05);
+    lay(envelope, [side * 0.1 + HOUSE.window.x, HOUSE.window.y - 0.02, -0.745], { lean: 0.06 }, 1.05);
     const potX = side * 0.02;
     lay(stew, [potX, 0, 0.36], {}, 0.86);
     lay(jar, [potX, 0, 0.36], {}, 0.9);
