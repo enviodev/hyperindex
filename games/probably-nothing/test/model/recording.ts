@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import * as THREE from "three";
+import { partsOf } from "../../src/engine/count-costs.ts";
 import type { Grip } from "../../src/play/hands.ts";
 import type { Ride } from "../../src/ride/ride.ts";
 import type { Line, RideLines } from "../../src/story/script.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { LOOK_LIMITS } from "../whole/look-limits.ts";
-import { nameOf, Picture, shownMeshes } from "./eye.ts";
+import { nameOf, Picture } from "./eye.ts";
 import { SEEN_ENOUGH, SEES_FOR } from "./judges.ts";
 import { type Hand, keysOf, pointerOf } from "./hands-of.ts";
 import { play, type Played, type Player } from "./play.ts";
@@ -403,11 +404,11 @@ class Viewer {
 /** What a graphics card would be asked for if it drew everything that is solid once, without its shadow. */
 function costsOf(scene: THREE.Object3D): Recording["costs"] {
   const costs = { drawCalls: 0, triangles: 0 };
-  for (const { mesh } of shownMeshes(scene)) {
+  for (const { mesh, triangles, many } of partsOf(scene)) {
     const solid = materialsOf(mesh).filter(isSolid);
     if (solid.length === 0) continue;
     costs.drawCalls += solid.length;
-    costs.triangles += Math.round((mesh.geometry.index?.count ?? mesh.geometry.getAttribute("position").count) / 3) * (mesh instanceof THREE.InstancedMesh ? mesh.count : 1);
+    costs.triangles += Math.round(triangles) * many;
   }
   return costs;
 }

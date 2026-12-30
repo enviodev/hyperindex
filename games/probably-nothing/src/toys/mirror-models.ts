@@ -8,6 +8,9 @@ import { HEAD, INK, MaskBench, type Where } from "./masks/mask-bench.ts";
 
 const bench = (seed: string): MaskBench => new MaskBench(new Workbench(seed));
 const SKIN = "#ffd59a";
+// One of each for every mirror there will ever be.
+const FAR_WALL = new THREE.MeshBasicMaterial({ color: "#a9d9e4", fog: false });
+const BULBS = new THREE.MeshBasicMaterial({ color: "#ffe7a3", fog: false });
 
 /** Whoever is in the wagon: a wooden peg with a face. It is nobody's likeness. The head is as large as a mask wants it, with its chin on y = 0. */
 export async function makeYou(): Promise<{ whole: THREE.Group; head: THREE.Group; hat: THREE.Group; body: THREE.Group; hand: THREE.Group }> {
@@ -46,7 +49,7 @@ export async function makeBehind(): Promise<THREE.Group> {
     wall.add(flag(), colors[i % colors.length]!, [x, y, z]);
   }
   const group = await wall.glue();
-  return group.add(new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.5), new THREE.MeshBasicMaterial({ color: "#a9d9e4", fog: false })));
+  return group.add(new THREE.Mesh(new THREE.PlaneGeometry(2.1, 1.5), FAR_WALL));
 }
 const flag = () => plain(new THREE.ExtrudeGeometry(new THREE.Shape([new THREE.Vector2(-0.055, 0), new THREE.Vector2(0.055, 0), new THREE.Vector2(0, -0.12)]), { depth: 0.008, bevelEnabled: false }));
 
@@ -80,7 +83,7 @@ export async function makeBoard({ width, height, mirror }: BoardSize, pegs: read
   for (const { x, y } of pegs) board.drum(0.026, 0.032, 0.014, PAINT.cream, [x, y, 0.032], { tilt: Math.PI / 2, sides: 14 }).string([[x, y, 0.03], [x, y - 0.004, 0.09], [x, y + 0.022, 0.098]], 0.0095, PAINT.red, 5);
   const bulbs = bulbsRound(mirror);
   const group = await board.glue();
-  return group.add(new THREE.Mesh(bulbs, new THREE.MeshBasicMaterial({ color: "#ffe7a3", fog: false })));
+  return group.add(new THREE.Mesh(bulbs, BULBS));
 }
 /** As in the room of somebody famous. */
 function bulbsRound({ width, height, up }: BoardSize["mirror"]): THREE.BufferGeometry {

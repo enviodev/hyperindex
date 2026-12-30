@@ -114,16 +114,17 @@ const movingCopies = new WeakMap<THREE.Material, THREE.Material>();
 export function movingMaterial<T extends THREE.Material>(material: T): T {
   // Shaders of our own don't write what they are made of.
   if (material instanceof THREE.ShaderMaterial || material.defines?.["MOVES_BY_ITSELF"] !== undefined) return material;
-  let copy = movingCopies.get(material);
-  if (!copy) {
-    copy = material.clone();
-    copy.defines = { ...material.defines, MOVES_BY_ITSELF: "" };
-    // Three leaves these behind when it copies.
-    copy.onBeforeCompile = material.onBeforeCompile;
-    if (Object.hasOwn(material, "customProgramCacheKey")) copy.customProgramCacheKey = material.customProgramCacheKey;
-    movingCopies.set(material, copy);
-  }
-  return copy as T;
+  const known = movingCopies.get(material);
+  if (known) return known as T;
+  const copy = material.clone();
+  copy.defines = { ...material.defines, MOVES_BY_ITSELF: "" };
+  // Three leaves these behind when it copies.
+  copy.onBeforeCompile = material.onBeforeCompile;
+  if (Object.hasOwn(material, "customProgramCacheKey")) copy.customProgramCacheKey = material.customProgramCacheKey;
+  // Nobody else knows of it.
+  material.addEventListener("dispose", () => copy.dispose());
+  movingCopies.set(material, copy);
+  return copy;
 }
 /** For whatever isn't still and doesn't stand on the wagon. Call it once, when it is made. */
 export function markMoving(root: THREE.Object3D): void {

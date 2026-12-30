@@ -116,7 +116,7 @@ async function woodenWheel(perfect = false): Promise<THREE.Group> {
 }
 
 /** Two buns, squashed back to back with a leaf between them. The model is three in a row, in one mesh. */
-async function bunWheel(): Promise<THREE.Group> {
+async function bunWheel(): Promise<{ wheel: THREE.Group; toasted: THREE.Material }> {
   const { parts } = await loadModel("hamburger_buns");
   const { geometry, material } = parts[0]!;
   const whole = geometry.toNonIndexed();
@@ -153,7 +153,7 @@ async function bunWheel(): Promise<THREE.Group> {
   for (let i = 0; i < edge.count; i++) edge.setY(i, edge.getY(i) + Math.sin(Math.atan2(edge.getZ(i), edge.getX(i)) * 9) * 0.03 * (Math.hypot(edge.getX(i), edge.getZ(i)) / WHEEL.radius));
   leaf.computeVertexNormals();
   group.add(await new Workbench("leaf").add("felt", put(plain(leaf), 0, 0, 0, { lean: Math.PI / 2 }), "#79a94b").glue());
-  return group;
+  return { wheel: group, toasted };
 }
 
 /** A strip of sticking plaster on y = 0, `length` along x. */
@@ -270,6 +270,7 @@ export class Wagon {
   private readonly cushion: THREE.Object3D;
   private readonly keyCard: THREE.Object3D;
   private readonly seat: THREE.MeshStandardMaterial;
+  private readonly toasted: THREE.Material;
   private readonly lens = new THREE.MeshBasicMaterial({ color: "#000" });
   private turnedBy = 0;
   private time = 0;
@@ -285,7 +286,7 @@ export class Wagon {
     return new Wagon(made);
   }
 
-  private constructor(made: { [Id in "chassis" | "television" | "wheel" | "perfect" | "bun" | "torch" | "bumper" | "plasters"]: THREE.Group } & { whistle: { post: THREE.Group; cord: THREE.Group }; gm9: Gm9; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }) {
+  private constructor(made: { [Id in "chassis" | "television" | "wheel" | "perfect" | "torch" | "bumper" | "plasters"]: THREE.Group } & { bun: Awaited<ReturnType<typeof bunWheel>>; whistle: { post: THREE.Group; cord: THREE.Group }; gm9: Gm9; tillRoll: THREE.Group; seat: THREE.MeshStandardMaterial }) {
     const { body } = this;
     this.group.add(body);
     this.anchors = Object.fromEntries(Object.entries(ANCHORS).map(([id, at]) => {
@@ -339,6 +340,7 @@ export class Wagon {
     for (const { object } of this.standing) body.add(object);
 
     this.seat = made.seat;
+    this.toasted = made.bun.toasted;
     this.seat.color.set(PAINT.pink);
     const cushion = new THREE.Mesh(new THREE.SphereGeometry(0.085, 24, 12).scale(1, 0.24, 0.9), this.seat);
     cushion.castShadow = cushion.receiveShadow = true;
@@ -349,13 +351,13 @@ export class Wagon {
     this.wheels = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([side, end]) => {
       const wheel = new THREE.Group();
       wheel.position.set(side! * WHEEL.x, WHEEL.bottom + WHEEL.radius, end! * WHEEL.z);
-      if (side === -1 && end === -1) wheel.add(made.wheel, made.perfect, made.bun);
+      if (side === -1 && end === -1) wheel.add(made.wheel, made.perfect, made.bun.wheel);
       else wheel.add(made.wheel.clone());
       wheel.rotation.x = side! + end!;
       this.group.add(wheel);
       return wheel;
     });
-    this.wheelModels = { fine: made.wheel, bun: made.bun, perfect: made.perfect };
+    this.wheelModels = { fine: made.wheel, bun: made.bun.wheel, perfect: made.perfect };
     made.bumper.position.set(0, 0.6, -1.88);
     body.add(made.bumper);
 
@@ -462,7 +464,7 @@ export class Wagon {
     scrap(this.group);
     this.screen.dispose();
     for (const thing of [...this.labels, this.charge, this.speed]) thing.dispose();
-    for (const material of [this.lens, this.seat]) material.dispose();
+    for (const material of [this.lens, this.seat, this.toasted]) material.dispose();
   }
 }
 /** How much it sways while it stands: a share of what it does at speed. */
