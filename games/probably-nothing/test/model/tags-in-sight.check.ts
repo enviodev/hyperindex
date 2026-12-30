@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import type { Ride } from "../../src/ride/ride.ts";
+import { HIDDEN_GEMS, ODD_TAGS } from "../../src/story/hidden-gems.ts";
 import { RIDES } from "../../src/together/rides.ts";
 import { TAG, tagBefore } from "../../src/world/hall-plan.ts";
 import { line } from "../../src/world/line.ts";
@@ -61,11 +62,16 @@ beforeAll(async () => {
 const measured: string[] = [];
 afterAll(() => console.log(measured.join("\n")));
 
-test.each(RIDES)("every tag on %s can be read for a second on the way past", async (id) => {
+test.each(RIDES)("every written tag on %s is there, and can be read for a second on the way past", async (id) => {
   const ride = await world.ride(id);
   const tags = ride.tunnel.halls.flatMap(({ records }) => records.filter(({ data }) => data.tag));
   const seen = tags.map((record) => ({ title: record.data.tag!.title, hall: record.hall, bay: `${record.bay.side} ${record.bay.bay}`, ...inSight(ride, record) }));
   measured.push(...seen.filter(({ metres }) => metres < 5).map(({ title, hall, bay, metres, behind }) => `${id} ${hall} ${bay} ${title}: ${metres} ${behind.join()}`));
   ride.dispose();
-  expect(seen.filter(({ metres }) => metres < LEAST)).toEqual([]);
+  // An envelope or a job may want the shelves of a hall for itself.
+  const hung = new Set(seen.map(({ title }) => title));
+  expect({
+    hidden: seen.filter(({ metres }) => metres < LEAST),
+    leftOut: [...HIDDEN_GEMS[id], ODD_TAGS[id]].filter(({ title }) => !hung.has(title)).map(({ title }) => title),
+  }).toEqual({ hidden: [], leftOut: [] });
 });

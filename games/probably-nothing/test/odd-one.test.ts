@@ -77,12 +77,14 @@ test("no tag tells what hasn't happened yet, on the day of its hall or in the st
 });
 
 const EVERY_TAG = RIDES.flatMap((ride) => [...HIDDEN_GEMS[ride], ODD_TAGS[ride]]);
+/** What counts or measures without a digit. */
+const IN_WORDS = /\b(hundred|thousand|million|billion|half|third|doubled|tripled|(two|three|four|five|six|seven|eight|nine|ten|twenty) years)\b/i;
 /** Numbers and years in what is plainly silly, or only counts. */
 const PLAINLY_SILLY = ["Only for nerds", "A vote about voting", "Member number 12", "Lemonade", "One of a kind", "Please hold the line", "The small print", "Password1", "123456", "Your call is important"];
 
 test("whatever really happened has a source over it, with an address, and nothing is excused that needn't be", () => {
   const lines = readFileSync(new URL("../src/story/hidden-gems.ts", import.meta.url), "utf8").split("\n");
-  const tellsOfTheWorld = ({ title, under, since }: Gem) => since !== undefined || /\d/.test(title + under) || MONTHS.some((month) => month !== "May" && `${title} ${under}`.split(/\W/).includes(month));
+  const tellsOfTheWorld = ({ title, under, since }: Gem) => since !== undefined || /\d/.test(title + under) || IN_WORDS.test(`${title} ${under}`) || MONTHS.some((month) => month !== "May" && `${title} ${under}`.split(/\W/).includes(month));
   const commentOver = (title: string) => {
     const at = lines.findIndex((line) => line.includes(`gem(`) && line.includes(`${JSON.stringify(title)}, `));
     let from = at;

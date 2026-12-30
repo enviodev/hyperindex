@@ -195,7 +195,6 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(7, "nft", "Picture of the owner", "He's at the seaside."),
   ],
   letters: [
-    gem(0, "windowCurtains", "Nothing to hide?", "Then why the curtains?"),
     gem(0, "cookieJar", "Accept all cookies", "There are no cookies."),
     gem(0, "bigButton", "I agree", "To what?"),
     gem(1, "magnifier", "The small print", "Page 1 of 90. Yes, you did sign it."),
@@ -204,6 +203,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(2, "torch", "Who reads at this hour?", "Somebody does."),
     gem(4, "letter", "Read by", "The postman. His cousin. A computer."),
     gem(4, "deploy", "How to whisper", "Turn to page two. Quietly."),
+    gem(4, "windowCurtains", "Nothing to hide?", "Then why the curtains?", { after: 2 }),
     gem(5, "letter", "To somebody", "From somebody. Good."),
     gem(6, "stamp", "Sealed with wax", "Old trick. Still good."),
     gem(6, "mug", "You", "Likes: one coffee. Paid: one sweet.", { after: 5 }),
@@ -212,7 +212,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "slippers", "Boring, at last", "That's praise."),
     gem(0, "teapot", "Sent to Granny", "Quicker than the kettle"),
     gem(1, "deploy", "This time it's different", "Page one, every time"),
-    gem(2, "mug", "One coffee, please", "It took ten years to get here."),
+    gem(2, "mug", "One coffee, please", "It took years to get here."),
     gem(2, "emptyBox", "Probably nothing", "Definitely something"),
     // https://eips.ethereum.org/EIPS/eip-4844: such parcels are kept for "around 18 days".
     gem(2, "postParcel", "A parcel for next door", "It's gone in 18 days.", { since: "2024-03" }),
