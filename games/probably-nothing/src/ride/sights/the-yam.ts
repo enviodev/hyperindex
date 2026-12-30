@@ -45,12 +45,12 @@ export const yamIsPlanted = scene({
     const part = time % PLANTS.every;
     const down = smoothstep(0.4, PLANTS.down, part);
     const again = smoothstep(PLANTS.gone, PLANTS.gone + 0.6, part);
-    lay(earth, [-side * 0.3, 0, 0.36], {}, 1.05);
+    lay(earth, [-side * 0.37, 0, 0.4], {}, 1.05);
     const pats = part > PLANTS.down && part < PLANTS.gone ? Math.abs(Math.sin((part - PLANTS.down) * 4.3)) : 0;
     const maker: Person = { x: side * 0.4, z: 0, size: 1.4, turn: -side * 0.7, tilt: down * (1 - again) * 0.16, nods: 0.25, arms: [{ fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }, { fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }], color: DUCKS.moon };
     stage.person(maker);
     // From its wings into the earth, and the next one out of there again.
-    lay(seed, [side * (0.02 - down * 0.3), 0.98 - down * 0.32 - pats * 0.04, 0.42 - down * 0.1], { lean: 0.35 * down }, 0.66 * (1 - smoothstep(PLANTS.gone - 0.4, PLANTS.gone, part) + smoothstep(PLANTS.every - 0.3, PLANTS.every, part)));
+    lay(seed, [-side * (0.06 + down * 0.29), 0.98 - down * 0.32 - pats * 0.04, 0.48 - down * 0.1], { lean: 0.35 * down }, 0.66 * (1 - smoothstep(PLANTS.gone - 0.4, PLANTS.gone, part) + smoothstep(PLANTS.every - 0.3, PLANTS.every, part)));
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, PLANTS.down + 0.2, PLANTS.every)) audio.pop(0.7, 0.5);
@@ -66,9 +66,10 @@ export const yamIsTooBig = scene({
     return { earth, big, held, light: glowing(ball(0.07, 0, 0, 0.21, [1, 1, 0.4]), "#fff0b0") };
   },
   pose(stage, { earth, big, held, light }, time) {
+    const { side } = stage;
     const swells = sway(time, 1.6);
-    lay(earth, [0.05, 0, -0.45], {}, 1.15);
-    lay(big, [0.05, 1.12, -0.35], { lean: 0.12 + Math.sin(time * 2.2) * 0.02 }, 1.85 + swells * 0.1);
+    lay(earth, [-side * 0.12, 0, -0.4], {}, 1.05);
+    lay(big, [-side * 0.14, 1.04, -0.18], { lean: 0.12 + Math.sin(time * 2.2) * 0.02 }, 1.5 + swells * 0.08);
     const push = 0.18 - swells * 0.08;
     const left: Person = { x: -0.62, z: 0.42, size: 1.15, turn: 2.6, tilt: push, looks: -0.4, arms: [{ out: 0.4, fore: 1.9 }, { out: 0.4, fore: 1.9 }], color: DUCKS.moon };
     stage.person(left);

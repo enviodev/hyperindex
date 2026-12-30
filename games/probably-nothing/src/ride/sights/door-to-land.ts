@@ -36,8 +36,8 @@ export const doorToLand = scene({
     shine(day, 0.75);
     lay(sign, [0, 2.12, z + 0.1]);
     const opens = smoothstep(0.2, 0.55, time) * (1 + Math.sin(time * 9) * 0.04);
-    lay(left, [-0.7, 0, z + 0.05], { turn: -opens * 1.45 });
-    lay(right, [0.7, 0, z + 0.05], { turn: opens * 1.45 });
+    lay(left, [-0.7, 0, z + 0.05], { turn: opens * 1.45 });
+    lay(right, [0.7, 0, z + 0.05], { turn: -opens * 1.45 });
     const beat = (time / PUSHES.every) * Math.PI * 2;
     // Nobody gets further than the others.
     for (const [bag, x, color, phase] of [[first, -0.35, DUCKS.bull, 0], [second, 0, DUCKS.dog, 2.1], [third, 0.35, DUCKS.whale, 4.2]] as const) {

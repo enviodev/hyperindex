@@ -14,7 +14,7 @@ const nobody = { noticed: null, read: 0, completed: [], answered: [] };
 
 test("the Helpline says something true to anybody, however they got there", () => {
   const curious: Noticed = {
-    isWhole: true, first: ["Block reward", "Sent 5.04 ETH", "Birth of Kitty #88,624"], read: 212, longest: { label: "Birth of Kitty #88,624", seconds: 9.4 },
+    ...nothingNoticed(true), first: ["Block reward", "Sent 5.04 ETH", "Birth of Kitty #88,624"], read: 212, longest: { label: "Birth of Kitty #88,624", seconds: 9.4 },
     passed: 38, wrongs: 2, wrong: { about: "How many were born?", said: "Count every one" },
   };
   const careful: Noticed = { ...nothingNoticed(true), first: ["Block reward"], read: 90, longest: { label: "Block reward", seconds: 1.6 } };
@@ -74,7 +74,7 @@ test("what somebody lit, stayed with and rode past is noticed by its tag, and a 
   shineOn(kitty, 30);
   Object.assign(ride, { isStanding: false, hallIndex: 2 });
   shineOn(sent, 1);
-  expect(noticed).toEqual({ isWhole: true, first: ["Chocolate money", "Can't catch mice", "To the moon!"], read: 3, longest: { label: "Can't catch mice", seconds: 2 }, passed: 1, wrongs: 0, wrong: null });
+  expect(noticed).toEqual({ ...nothingNoticed(true), isWhole: true, first: ["Chocolate money", "Can't catch mice", "To the moon!"], read: 3, longest: { label: "Can't catch mice", seconds: 2 }, passed: 1, wrongs: 0, wrong: null });
 });
 
 test("a wrong answer is kept in words that anybody knows", () => {
@@ -84,8 +84,8 @@ test("a wrong answer is kept in words that anybody knows", () => {
 });
 
 test("a list that somebody has written themselves is only read if it could have been ours", () => {
-  const lists = [nothingNoticed(true), { ...nothingNoticed(false), longest: { label: "x", seconds: 3 } }, null, 7, {}, { ...nothingNoticed(true), first: [3] }, { ...nothingNoticed(true), passed: -1 }, { ...nothingNoticed(true), wrong: { about: "x" } }];
-  expect(lists.map(isNoticed)).toEqual([true, true, false, false, false, false, false, false]);
+  const lists = [nothingNoticed(true), { ...nothingNoticed(false), longest: { label: "x", seconds: 3 } }, null, 7, {}, { ...nothingNoticed(true), first: [3] }, { ...nothingNoticed(true), passed: -1 }, { ...nothingNoticed(true), wrong: { about: "x" } }, { ...nothingNoticed(true), hands: { squeaks: 1 } }, { ...nothingNoticed(true), hands: null }, { ...nothingNoticed(true), sold: 3 }];
+  expect(lists.map(isNoticed)).toEqual([true, true, ...Array.from({ length: 9 }, () => false)]);
 });
 
 test("in the dark nobody hears more than three lines without having done something", async () => {

@@ -35,7 +35,7 @@ function write(pencil: THREE.Object3D, line: Written, time: number, from: number
   const point = line.show(clamp((time - from) / (to - from), 0, 1));
   const waits = 1 - smoothstep(from - 0.6, from, time) + smoothstep(to + 0.1, to + 0.8, time);
   const wiggle = waits > 0.02 ? 0 : Math.sin(time * 22) * 0.02;
-  lay(pencil, [point.x + 0.06 * waits, point.y + (0.16 + sway(time, 2.6) * 0.05) * waits + wiggle, point.z + 0.02 + 0.14 * waits], { tilt: 0.45, lean: -0.55 + wiggle * 2 });
+  lay(pencil, [point.x + 0.06 * waits, point.y + (0.16 + sway(time, 2.6) * 0.05) * waits + wiggle, point.z + 0.02 + 0.14 * waits], { tilt: 0.75, lean: -0.12 + wiggle * 2 });
 }
 const written = new WeakMap<THREE.Object3D, Written>();
 async function withLine(words: string) {
@@ -51,7 +51,7 @@ export const oneNotebook = scene({
   pose(_stage, { drawing, pencil }, time) {
     layRobbery(drawing);
     const over = onPage(0.5, 2.2, 0.14);
-    lay(pencil, [over.x, over.y + sway(time, 2.6) * 0.06, over.z], { tilt: 0.45, lean: -0.55 + Math.sin(time * 1.3) * 0.08 });
+    lay(pencil, [over.x, over.y + sway(time, 2.6) * 0.06, over.z], { tilt: 0.75, lean: -0.12 + Math.sin(time * 1.3) * 0.08 });
   },
 });
 
@@ -86,7 +86,7 @@ export const leftAsItWas = scene({
   pose(stage, { drawing, pencil, line }, time) {
     layRobbery(drawing);
     write(pencil, written.get(line)!, time, GOES_ON.from, GOES_ON.to);
-    stage.person({ x: -0.64, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: DUCKS.bear });
+    stage.person({ x: -0.58, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: DUCKS.bear });
   },
 });
 /** Three seconds at each. */

@@ -44,6 +44,7 @@ function curtain(): Promise<THREE.Group> {
 /** Somebody in the bath. He draws the curtain as soon as he sees us. */
 export const drawsTheCurtain = scene({
   still: 3.5,
+  touches: { bath: "sits in it, up to the wings in foam" },
   looksAt: 1.05,
   size: 1.15,
   make: async () => {

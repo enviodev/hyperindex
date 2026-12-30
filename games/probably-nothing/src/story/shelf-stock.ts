@@ -17,7 +17,7 @@ export const SHELF_STOCK: Record<RideId, readonly JokeThing[]> = {
   // Somebody's home, late in the evening.
   peg: ["slippers", "teapot", "lightbulb", "knitting", "coin", "toyHouse", "glasses", "torch", "calculator", "drawer"],
   // A workshop.
-  merge: ["stepladder", "toyRobot", "torch", "calculator", "trophy", "magnifier", "abacus", "trumpet", "laptop", "mug"],
+  merge: ["stepladder", "toyRobot", "torch", "calculator", "calendar", "magnifier", "bat", "fan", "laptop", "mug"],
   // An office on an island, left in a hurry.
   halt: ["sunshade", "laptop", "calculator", "emptyBox", "bossChair", "drawer", "scroll", "coin", "doormat", "mug"],
   // A bank.

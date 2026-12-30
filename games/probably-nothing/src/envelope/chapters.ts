@@ -27,7 +27,7 @@ const WHERE = {
 } as const;
 /** The yam grows from its machine to where the Yam of the story is too big, in halls. */
 const YAM_GROWS = { from: 5.3, to: 7.9 };
-/** Of halt, where the duck of the whole story comes back. */
+/** Of halt, where the whole story gives back the price of a duck. */
 const LAST_HALL = 7;
 const LEFT_UP_FOR = 3.5;
 /** Of what there was at the start. Less, and the Helpline has heard of it. */

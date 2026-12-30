@@ -62,7 +62,6 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   letters: [
     note(1, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why.", 1),
     note(6, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them.", 1),
-    note(7, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet.", 1),
   ],
   head: [
     note(8, "yellow", "INDEXER", "It reads the whole notebook once and remembers."),
@@ -70,7 +69,7 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   locks: [
     note(2, "pink", "SECRET WORDS", "Twelve words that open everything you have. Keep them on paper, never in a photo."),
     note(4, "green", "DECENTRALISED", "Nobody's in charge. If you need help, you ask everybody."),
-    note(6, "yellow", "SMART ACCOUNT", "Like a little robot. You can teach it a new lock."),
+    note(6, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet."),
   ],
 };
 

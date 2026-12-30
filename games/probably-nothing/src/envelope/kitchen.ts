@@ -95,7 +95,7 @@ export class Kitchen implements Ending {
       const [soup, warm, dry, visit] = ORDER.map((thing) => this.share(thing)) as [number, number, number, number];
       const comes = since === null ? 0 : smoothstep(0, 0.8, since);
       const glad = clamp(soup + warm + dry + visit, 0, 1);
-      lay(parts.table, [0, 0, 0.3]);
+      lay(parts.table, [0, 0, 0.47]);
       lay(parts.stove, [-0.98, 0, -0.1], { turn: 0.25 });
       lay(parts.pipe, [-1.0, 1.42, -0.18]);
       lay(parts.fire, [-0.925, 0.44, 0.122], { turn: 0.25 }, warm * (1 + Math.sin(time * 2.2) * 0.04));
@@ -108,21 +108,21 @@ export class Kitchen implements Ending {
       lay(parts.stool, [-0.36, 0, -0.18]);
       const lucia: Person = { x: -0.36, y: 0.3, z: -0.18, size: 1.5, color: COLOR.lucia, tilt: 0.06 * comes * (1 - glad), nods: 0.26 * comes * (1 - glad), lean: glad * Math.sin(time * 3) * 0.04, looks: -0.35 * warm * (1 - dry) + 0.5 * visit, arms: [{ fore: 0.9, out: -0.1 }, { fore: 0.9, out: -0.1 }] };
       stage.person(lucia);
-      lay(parts.name, [-0.3, 0.54, 0.545]);
+      lay(parts.name, [-0.3, 0.54, 0.715]);
       const from: At = [-0.1, 0.8, 2.6];
-      const to: At = [-0.3, 0.68, 0.36];
+      const to: At = [-0.3, 0.68, 0.53];
       lay(parts.envelope, [from[0] + (to[0] - from[0]) * comes, from[1] + (to[1] - from[1]) * comes + Math.sin(comes * Math.PI) * 0.5, from[2] + (to[2] - from[2]) * comes], {}, since === null ? 0 : 1.15);
-      lay(parts.pot, [0.44, 0.67, 0.26], {}, soup);
-      lay(parts.steam, [0.44 + Math.sin(time * 1.4) * 0.03, 0.92 + ((time * 0.25) % 1) * 0.3, 0.26], {}, soup * (1 - ((time * 0.25) % 1)));
-      lay(parts.cat, [0.06, 0.67, 0.3], { turn: 0.35 }, journey.hasKitten ? 1.5 * comes : 0);
+      lay(parts.pot, [0.44, 0.67, 0.43], {}, soup);
+      lay(parts.steam, [0.44 + Math.sin(time * 1.4) * 0.03, 0.92 + ((time * 0.25) % 1) * 0.3, 0.43], {}, soup * (1 - ((time * 0.25) % 1)));
+      lay(parts.cat, [0.06, 0.67, 0.47], { turn: 0.35 }, journey.hasKitten ? 1.5 * comes : 0);
       // She has come with the train before ours.
       const ines: Person = { x: 0.36 + (1 - visit) * 1.6, y: 0.3 + Math.sin(visit * Math.PI * 3) * 0.05, z: -0.18, size: 1.35, turn: -0.3, lean: Math.sin(time * 3 + 1) * 0.04 * visit, color: COLOR.ines, arms: [{ fore: 1.2, out: 0.3 }, { fore: 1.2, out: 0.3 }] };
       lay(parts.ines, [0, 0, 0], {}, 0);
       if (visit > 0) {
         stage.person(ines);
-        lay(parts.ines, [0.3, 0.54, 0.545]);
+        lay(parts.ines, [0.3, 0.54, 0.715]);
       }
-      lay(parts.ticket, [0.16, 0.8, 0.42], { tilt: -0.3, lean: 0.12 }, visit);
+      lay(parts.ticket, [0.16, 0.8, 0.59], { tilt: -0.3, lean: 0.12 }, visit);
     },
   });
 

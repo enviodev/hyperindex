@@ -7,21 +7,21 @@ import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
-const BANK = { wide: 2.1, high: 1.72, door: { wide: 0.86, high: 1.34 }, steps: 0.12 };
+const BANK = { wide: 1.8, high: 1.72, door: { wide: 0.74, high: 1.34 }, steps: 0.12 };
 /** A bank that is only its front: a gable on four columns, and a hole where its door is. Its back is at z = 0. */
 async function bank(): Promise<THREE.Group> {
   const { wide, high, door, steps } = BANK;
   const bench = new Workbench("front of a bank");
   const wall = new THREE.Shape().moveTo(-wide / 2, 0).lineTo(-door.wide / 2, 0).lineTo(-door.wide / 2, door.high).lineTo(door.wide / 2, door.high).lineTo(door.wide / 2, 0).lineTo(wide / 2, 0).lineTo(wide / 2, high).lineTo(-wide / 2, high).closePath() as THREE.Shape;
   bench.add("felt", cutOut(wall, 0.12, 0.015).translate(0, steps, 0.06), "#f3dcc0").add("felt", put(board(wide - 0.2, high - 0.1, 0.03, 0.01), 0, steps + high / 2, 0.02), "#584a72");
-  const gable = new THREE.Shape().moveTo(-wide / 2 - 0.14, 0).lineTo(wide / 2 + 0.14, 0).lineTo(0, 0.56).closePath() as THREE.Shape;
-  bench.add("felt", cutOut(gable, 0.44, 0.03).translate(0, steps + high + 0.16, 0.04), "#fff0dc").add("felt", put(board(wide + 0.3, 0.2, 0.5, 0.03), 0, steps + high + 0.07, 0.27), "#fff0dc");
+  const gable = new THREE.Shape().moveTo(-wide / 2 - 0.09, 0).lineTo(wide / 2 + 0.09, 0).lineTo(0, 0.56).closePath() as THREE.Shape;
+  bench.add("felt", cutOut(gable, 0.44, 0.03).translate(0, steps + high + 0.16, 0.04), "#fff0dc").add("felt", put(board(wide + 0.2, 0.2, 0.5, 0.03), 0, steps + high + 0.07, 0.27), "#fff0dc");
   bench.add("gloss", put(turned(0.13, 0.13, 0.06, 24, 0.02), 0, steps + high + 0.34, 0.52, { tilt: Math.PI / 2 }), "#3f86dd");
-  for (const x of [-0.93, -0.58, 0.58, 0.93]) {
+  for (const x of [-0.79, -0.5, 0.5, 0.79]) {
     bench.add("felt", put(turned(0.09, 0.11, high - 0.1, 18, 0.02), x, steps + high / 2, 0.38), "#ffffff");
-    for (const y of [0.05, high - 0.06]) bench.add("felt", put(board(0.27, 0.1, 0.27, 0.025), x, steps + y, 0.38), "#fff0dc");
+    for (const y of [0.05, high - 0.06]) bench.add("felt", put(board(0.25, 0.1, 0.27, 0.025), x, steps + y, 0.38), "#fff0dc");
   }
-  return bench.add("felt", put(board(wide + 0.3, steps, 0.72, 0.03), 0, steps / 2, 0.36), "#d9c6b4").glue();
+  return bench.add("felt", put(board(wide + 0.2, steps, 0.72, 0.03), 0, steps / 2, 0.36), "#d9c6b4").glue();
 }
 /** Its upper edge is at the origin. */
 function shutterOfBank(): Promise<THREE.Group> {
@@ -45,8 +45,8 @@ function umbrella(color: string): Promise<THREE.Group> {
 }
 /** The same two on Friday and on Monday. */
 const THEY = [
-  { x: -0.54, z: 0.75, size: 1.06, turn: 2.5, color: DUCKS.bull, cloth: "#ffc83d" },
-  { x: 0.76, z: 0.8, size: 1.1, turn: -2.5, color: DUCKS.moon, cloth: "#5fb0ae" },
+  { x: -0.5, z: 0.75, size: 1.06, turn: 2.5, color: DUCKS.bull, cloth: "#ffc83d" },
+  { x: 0.74, z: 0.8, size: 1.1, turn: -2.5, color: DUCKS.moon, cloth: "#5fb0ae" },
 ] as const;
 const umbrellas = async () => Object.fromEntries((await Promise.all(THEY.map(({ cloth }) => umbrella(cloth)))).map((one, i) => [`umbrella${i}`, one])) as Record<`umbrella${0 | 1}`, THREE.Group>;
 
@@ -73,7 +73,7 @@ export const bankIsShut = scene({
     for (const [i, one] of THEY.entries()) {
       const person: Person = { ...one, z: one.z + 0.1, lean: Math.sin(time * 1.6 + i * 2) * 0.03, looks: Math.sin(time * 0.9 + i * 2.2) * 0.5, nods: -0.12, arms: [{ out: 0.05 }, { out: 0.1, fore: 1.35 }] };
       stage.person(person);
-      stage.hold(three[`umbrella${i as 0 | 1}`], person, 1, { lean: 0.05 }, [0, 0, 0.05]);
+      stage.hold(three[`umbrella${i as 0 | 1}`], person, 1, { lean: -0.05 }, [0.064, 0, 0.062]);
       three[`umbrella${i as 0 | 1}`].scale.setScalar(0.8);
     }
   },
@@ -88,7 +88,7 @@ const STANDS_UP = { from: 1.8, to: 2.9 };
 export const bankOpens = scene({
   still: 4,
   make: async () => {
-    const [front, shut, blue, three] = await Promise.all([bank(), shutterOfBank(), coin("dollar", 0.52), umbrellas()]);
+    const [front, shut, blue, three] = await Promise.all([bank(), shutterOfBank(), coin("dollar", 0.41), umbrellas()]);
     return { front, shut, blue, sign: words("OPEN", "#3d8a55"), ...three };
   },
   pose(stage, { front, shut, blue, sign, ...three }, time) {
@@ -99,7 +99,7 @@ export const bankOpens = scene({
     const up = smoothstep(STANDS_UP.from, STANDS_UP.to, time);
     const wobbles = Math.sin((time - STANDS_UP.to) * 9) * 0.12 * Math.exp(-Math.max(0, time - STANDS_UP.to) * 1.8) * Number(time > STANDS_UP.to);
     // It has been lying on its back since Friday.
-    lay(blue, [0.02, 0.09 + up * 0.44, 0.62], { tilt: -1.5 * (1 - up), lean: wobbles, turn: 0.15 });
+    lay(blue, [0.18, 0.09 + up * 0.34, 0.44], { tilt: -1.5 * (1 - up), lean: wobbles, turn: 0.15 });
     for (const [i, one] of THEY.entries()) {
       const cloth = three[`umbrella${i as 0 | 1}`];
       const glad = Math.abs(Math.sin(time * 5 + i)) * 0.09 * up;
@@ -132,30 +132,24 @@ export const sundayRadio = scene({
     // As one draws what is heard: three arcs, one after the other.
     const waves = new Workbench("what the radio says");
     for (const [i, radius] of [0.2, 0.32, 0.44].entries()) waves.add("felt", cutTorus(radius, 0.02 + i * 0.003, 1.3).rotateZ(Math.PI - 0.65), "#ffc83d");
-    const buttons = () => {
-      const bench = new Workbench("front of pyjamas");
-      for (const y of [0, -0.1, -0.2]) bench.add("gloss", ball(0.022, 0, y, 0.02 - y * 0.16, [1, 1, 0.5], 8), "#fff6e8");
-      for (const side of [-1, 1]) bench.add("felt", ball(0.06, side * 0.055, 0.05, 0, [1, 0.5, 0.45], 10).rotateZ(-side * 0.25), "#fff6e8");
-      return bench.glue();
-    };
-    const [board_, set, sound, one, two, front, otherFront] = await Promise.all([table.glue(), radio.glue(), waves.glue(), spoon(), spoon(), buttons(), buttons()]);
-    return { table: board_, set, sound, one, two, front, otherFront };
+    const [laid, set, sound, one, two] = await Promise.all([table.glue(), radio.glue(), waves.glue(), spoon(), spoon()]);
+    return { table: laid, set, sound, one, two };
   },
-  pose(stage, { table, set, sound, one, two, front, otherFront }, time) {
-    lay(table, [0, 0, 0]);
-    lay(set, [0, 0.6, -0.12]);
+  pose(stage, { table, set, sound, one, two }, time) {
+    lay(table, [0.02, 0, 0.47]);
+    lay(set, [-0.12, 0.6, 0.38]);
     const part = time % NEWS.every;
     const talks = Math.sin(time * 12) * 0.5 + 0.5;
     set.scale.y = 1 + talks * 0.03;
-    lay(sound, [0, 1.16, -0.1], { lean: -Math.PI / 2 }, 1 + talks * 0.16);
+    lay(sound, [-0.12, 1.16, 0.4], { lean: -Math.PI / 2 }, 1 + talks * 0.16);
     // They hold their spoons, and their breath.
     const hears = smoothstep(NEWS.heard, NEWS.heard + 0.25, part) * (1 - smoothstep(4, 4.5, part));
-    for (const [spoon, pyjamas, side, color] of [[one, front, -1, DUCKS.whale], [two, otherFront, 1, DUCKS.dog]] as const) {
-      const hand = side < 0 ? 1 : 0;
-      const lifts = { out: 0.1, fore: 0.7 + smoothstep(0.2, 0.9, part) * 0.95 * (1 - smoothstep(4, 4.5, part)) };
-      const person: Person = { x: side * 0.68, z: 0.05 + sway(time, 3) * 0.004, size: 1.3, turn: -side * 0.85, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
+    for (const [spoon, side, color] of [[one, -1, DUCKS.whale], [two, 1, DUCKS.dog]] as const) {
+      // The one that the radio is not in front of.
+      const hand = side < 0 ? 0 : 1;
+      const lifts = { out: 0.1, fore: 1.2 + smoothstep(0.2, 0.9, part) * 0.8 * (1 - smoothstep(4, 4.5, part)) };
+      const person: Person = { x: side * 0.5 - 0.02, z: -0.28 + sway(time, 3) * 0.004, size: 1.2, turn: -side * 0.45, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
       stage.person(person);
-      stage.pin(pyjamas, person, [0, 0.4, 0.178]);
       stage.hold(spoon, person, hand, { lean: side * 0.35 }, [0, 0.03, 0.06]);
     }
   },

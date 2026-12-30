@@ -12,6 +12,7 @@ const SHELF = HATCH.hole.bottom + 0.01;
 export const breadForABlueCoin = scene({
   still: 1,
   looksAt: 1.25,
+  touches: { shop: "the baker stands in the hatch" },
   make: async () => {
     const bread = new Workbench("bread on a counter");
     for (const [x, y, z, turn] of [[0, 0.09, 0, 0.2], [0.07, 0.25, -0.02, -0.25]] as const) {
@@ -26,7 +27,7 @@ export const breadForABlueCoin = scene({
   pose: (stage, { shop, loaves, stick, blue }, time) => {
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
-    lay(loaves, [side * 0.34, SHELF, -0.4]);
+    lay(loaves, [side * 0.46, SHELF, -0.3]);
     lay(blue, [-side * 0.36, SHELF + 0.17, -0.22], { tilt: -0.12, turn: -side * 0.1 });
     // Both heads follow the same thing, which goes past out here, behind whoever rides by.
     const part = time % CAR;
@@ -35,6 +36,6 @@ export const breadForABlueCoin = scene({
     const baker: Person = { x: -side * 0.04, y: 0.66, z: -0.5, size: 1.0, turn: -side * 0.1, looks, nods: -0.08, color: DUCKS.bear, arms: [{ fore: 0.95, out: 0.1 }, { fore: 0.95, out: 0.1 }] };
     const buyer: Person = { x: side * 0.7, z: 0.34, size: 1.35, turn: -side * 0.75, looks: looks + side * 0.65, nods: -0.08, color: DUCKS.shill, arms: side > 0 ? [{ out: 0.1 }, { fore: 0.7, out: 0.35 }] : [{ fore: 0.7, out: 0.35 }, { out: 0.1 }] };
     for (const person of [baker, buyer]) stage.person(person);
-    stage.pin(stick, buyer, [side * 0.27, 0.34, 0.12], { tilt: -0.35 });
+    stage.pin(stick, buyer, [side * 0.1, 0.3, 0.48], { tilt: -0.1, turn: 1.4 });
   },
 });

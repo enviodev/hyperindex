@@ -57,6 +57,15 @@ export interface Showpiece {
   /** How tall something here may be. */
   height: number;
 }
+/** The part of the wall that the front of something takes, in metres into its hall. */
+export interface BuiltIn {
+  from: number;
+  to: number;
+  /** How high it reaches, from the floor. */
+  up: number;
+  /** How far behind the face of the wall it reaches. */
+  deep: number;
+}
 interface Hole {
   side: -1 | 1;
   into: number;
@@ -135,6 +144,12 @@ export interface HallSite {
   taken: readonly Bay[];
 }
 
+/** A front stands on the floor, and leaves that alone. */
+const FLOOR_IS_UNDER = 0.1;
+/** Metres that a block may stand out of the wall and still be one of it, and how long it can be at most. */
+const [IN_THE_WALL, LONGEST_PIECE] = [0.12, 2.2];
+/** From the back of a front to the board behind it. */
+const BEHIND_A_FRONT = 0.05;
 /** What a scene in the middle of a hall is in front of, and what would be in front of the scene. */
 export const SCENE_BAYS: readonly number[] = [1, 2, 3];
 
@@ -320,6 +335,37 @@ export class HallPlan {
         if (low - floor > 0.02) this.put("board", side * x, (low + floor) / 2, middle, { size: [1, low - floor, to - from + 0.02], color });
         floor = Math.max(floor, high);
       }
+    }
+  }
+  /** Takes away every piece of the wall that a front stands in, and shuts what is left open behind it with one board. The blocks beside it are its frame. `boxOf` is how large a part is, before it is put anywhere. */
+  buildIn({ from, to, up, deep }: BuiltIn, side: -1 | 1, color: THREE.ColorRepresentation, boxOf: (part: PartId) => THREE.Box3 | null): void {
+    const front = new THREE.Box3(new THREE.Vector3(this.wall + 0.001, FLOOR_IS_UNDER, this.start - to), new THREE.Vector3(this.wall + deep, up, this.start - from));
+    const gone = new THREE.Box3();
+    const boxes = this.placed.map(({ part, matrix }) => {
+      const box = boxOf(part)?.clone().applyMatrix4(matrix);
+      // As if it stood on the right.
+      return box && side < 0 ? new THREE.Box3(new THREE.Vector3(-box.max.x, box.min.y, box.min.z), new THREE.Vector3(-box.min.x, box.max.y, box.max.z)) : box;
+    });
+    const isOfTheWall = ({ min, max }: THREE.Box3) => min.x > this.wall - IN_THE_WALL && max.z - min.z < LONGEST_PIECE;
+    const kept = this.placed.filter((_, i) => {
+      const box = boxes[i];
+      if (!box || !isOfTheWall(box) || !box.intersectsBox(front)) return true;
+      gone.union(box);
+      return false;
+    });
+    if (gone.isEmpty()) return;
+    // What was stuck on them.
+    this.placed.splice(0, Infinity, ...kept.filter(({ matrix, isOnlyInk, part }) => !((isOnlyInk || part === "sticker" || part === "peeledSticker") && gone.containsPoint(position.setFromMatrixPosition(matrix).setX(side * position.x + 0.1)))));
+    const [low, high, x] = [Math.max(0, gone.min.y), gone.max.y, this.wall + deep + BEHIND_A_FRONT];
+    const [start, end] = [this.start - gone.max.z, this.start - gone.min.z];
+    // Daylight still comes in where it did.
+    const holes = this.openings.filter((hole) => hole.side === side).map(({ y, z, width, height }) => ({ from: this.start - z - width / 2, to: this.start - z + width / 2, low: y - height / 2, high: y + height / 2 }));
+    const cuts = [...new Set([start, end, ...holes.flatMap((hole) => [hole.from, hole.to])])].filter((into) => into >= start && into <= end).sort((a, b) => a - b);
+    for (let i = 1; i < cuts.length; i++) {
+      const [near, far] = [cuts[i - 1]!, cuts[i]!];
+      const hole = holes.find((one) => one.from < (near + far) / 2 && one.to > (near + far) / 2);
+      for (const [bottom, top] of hole ? [[low, hole.low], [hole.high, high]] as const : [[low, high]] as const)
+        if (far - near > 0.01 && top - bottom > 0.01) this.put("board", side * x, (bottom + top) / 2, (near + far) / 2, { size: [1.5, top - bottom, far - near + 0.02], color });
     }
   }
   isFlat(side: number, into: number): boolean {

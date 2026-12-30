@@ -13,6 +13,7 @@ const EVERY = 3.6;
 export const oilRound = scene({
   still: 2.4,
   looksAt: 1.1,
+  size: 1.18,
   make: async (side) => {
     const can = new Workbench("oil can").add("gloss", put(turned(0.05, 0.13, 0.19, 20, 0.02), 0, 0, 0), "#e2604e").add("gloss", put(turned(0.011, 0.028, 0.34, 10, 0.004), 0, 0.12, 0.17, { tilt: 1.05 }), "#e2604e").add("gloss", ball(0.045, 0, 0.12, 0), "#ffc83d");
     const wire = new Workbench("one cord for two").add("gloss", cord([[side * 0.5, 0.95, -0.85], [side * 0.05, 1.05, -0.62], [-side * 0.1, 0.5, -0.35], [-side * 0.32, 0.3, -0.1]], 0.03), "#4a3a6a");
@@ -34,7 +35,7 @@ export const oilRound = scene({
     lay(cable, [0, 0, 0]);
     const rig: Person = { x: side * 0.76, z: 0.22, size: 1.45, turn: -side * 1.2, looks: side * 0.3, tilt: pours * 0.07, nods: 0.08, color: DUCKS.dog, arms: [{ fore: 1.5, out: side > 0 ? 0.1 : -0.3 }, { fore: 1.5, out: side > 0 ? -0.3 : 0.1 }] };
     stage.person(rig);
-    stage.pin(oil, rig, [0, 0.45, 0.36], { tilt: pours * 0.55, size: 0.95 });
+    stage.pin(oil, rig, [0, 0.42, 0.52], { tilt: pours * 0.55, size: 0.95 });
     const falls = (part * 2.2) % 1;
     lay(drop, [-side * 0.12, 0.74 - falls ** 2 * 0.2, 0.12], {}, pours > 0.9 ? 1.2 : 0);
   },

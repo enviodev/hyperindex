@@ -50,7 +50,7 @@ export const monkeysOnTheWall = scene({
     lay(portrayed, [-0.42, WALL.y, WALL.z]);
     lay(neighbours, [0.42, WALL.y, WALL.z], { lean: -0.04 });
     // From before a chest to over a head, and on the nail.
-    lay(monkeyed, [-0.42, 0.72 + up * (WALL.y - 0.72), 0.62 - smoothstep(0.55, 1, up) * (0.62 - WALL.z - 0.09)], { tilt: -0.2 * (1 - up) });
+    lay(monkeyed, [-0.42, 0.72 + up * (WALL.y - 0.72), 0.86 - smoothstep(0.7, 1, up) * (0.86 - WALL.z - 0.09)], { tilt: -0.2 * (1 - up) });
     const wave = 2.3 + Math.sin(time * 8) * 0.28;
     const holds = 1 - waves;
     const hanger: Person = { x: -0.44, z: 0.28, size: 1.02, turn: 0.25 * waves, looks: 0.7 * waves, arms: [{ out: 0.3, fore: (0.9 + up * 1.7) * holds }, { out: 0.3 + waves * (wave - 0.3), fore: (0.9 + up * 1.7) * holds }], color: DUCKS.bull };

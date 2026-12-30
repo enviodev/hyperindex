@@ -22,7 +22,7 @@ export const afterTheFair = scene({
       const [turn, out] = [i * 2.4, Math.sqrt(i / LEAVES)];
       leaf(Math.sin(turn) * out * 0.68, 0.24 * (1 - out ** 2) + 0.02, Math.cos(turn) * out * 0.46, 0.5);
     }
-    for (let i = 0; i < 14; i++) leaf(random.range(-0.9, 0.9), 0.02, random.range(-0.25, 0.9), 0.1);
+    for (let i = 0; i < 14; i++) leaf(random.range(-0.62, 0.62), 0.02, random.range(-0.45, 0.6), 0.1);
     const brush = new Workbench("broom for a fair").add("wood", put(turned(0.024, 0.024, 1.2, 10, 0.008), 0, 0.75, 0)).add("felt", put(turned(0.06, 0.13, 0.26, 14, 0.02), 0, 0.13, 0), "#ffc83d");
     brush.add("felt", put(turned(0.066, 0.075, 0.05, 14, 0.012), 0, 0.24, 0), "#e2604e");
     const [stall, shut, leaves, broom, dog, noodle, yam] = await Promise.all([counter({ wall: "#f3b7c6", trim: "#e2604e" }), shutter("#f0909c"), heap.glue(), brush.glue(), coin("dog", 0.25), coin("noodle", 0.21), coin("yam", 0.18)]);
@@ -40,14 +40,14 @@ export const afterTheFair = scene({
   },
   pose: (stage, { stall, leaves, broom }, time) => {
     const { side } = stage;
-    lay(stall, [side * 0.1, 0, -0.75]);
+    lay(stall, [0, 0, -0.75]);
     const part = (time % STROKE) / STROKE;
     const sweeps = smoothstep(0.1, 0.45, part) - smoothstep(0.6, 1, part);
-    lay(leaves, [-side * (0.2 + sweeps * 0.05), 0, 0.32]);
-    leaves.scale.x = 1 - sweeps * 0.05;
-    const sweeper: Person = { x: side * 0.68, z: 0.32, size: 1.35, turn: -side * (0.75 + sweeps * 0.18), tilt: 0.05 + sweeps * 0.05, nods: 0.22, color: DUCKS.shill, arms: [{ fore: 1.0, out: -0.15 }, { fore: 0.75, out: -0.15 }] };
+    lay(leaves, [-side * (0.16 + sweeps * 0.04), 0, 0.5], {}, 0.8);
+    leaves.scale.x *= 1 - sweeps * 0.05;
+    const sweeper: Person = { x: side * 0.62, z: 0.32, size: 1.35, turn: -side * (0.75 + sweeps * 0.18), tilt: 0.05 + sweeps * 0.05, nods: 0.22, color: DUCKS.shill, arms: [{ fore: 1.0, out: -0.15 }, { fore: 0.75, out: -0.15 }] };
     stage.person(sweeper);
-    lay(broom, [side * (0.42 - sweeps * 0.2), 0.02, 0.62], { lean: -side * (0.3 - sweeps * 0.42), tilt: -0.12 });
+    lay(broom, [side * (0.3 - sweeps * 0.2), 0.02, 0.86], { lean: -side * (0.3 - sweeps * 0.42), tilt: -0.12 });
   },
   sounds: (audio, before, time) => {
     if (comesRound(before, time, STROKE * 0.2, STROKE)) audio.tock(0, 0.25);

@@ -65,7 +65,6 @@ class FirstSounds {
   begin(): void {
     knock(this.effects, 210);
     chime(this.effects, BLOCKS_LAND);
-    // The tune is worked out first, and the click mustn't wait for that.
     this.tuneIn(IS_ON_AFTER);
   }
   tuneIn(seconds: number): void {
