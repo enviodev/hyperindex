@@ -1,6 +1,6 @@
 import type * as THREE from "three";
 import { voiceKey } from "../story/lines.ts";
-import type { Line, RideLines } from "../story/script.ts";
+import type { Line, RideLines, SceneAbout } from "../story/script.ts";
 
 /** Where what a line is about is now, for whoever rides: `lookedAt` is straight in front of their eyes, and at a `stop` the wagon stands before it. */
 export type Sighting = { is: "ahead" | "past" } | { is: "lookedAt" | "stop"; at: THREE.Vector3 | null };
@@ -90,9 +90,9 @@ export class ToldWhenSeen {
     this.answered.add(key);
     this.tell(lines, true);
   }
-  /** What is still to be told of the scene of a hall, if it never was on this ride. */
-  owedScene(hall: number): readonly Line[] | null {
-    return this.waiting.find((entry) => entry.about === "scene" && entry.hall === hall && !this.toldScenes.has(entry))?.lines ?? null;
+  /** The scenes that have never been told on this ride. */
+  get untoldScenes(): readonly (RideLines & { about: SceneAbout })[] {
+    return this.waiting.filter((entry): entry is Waiting & { about: SceneAbout } => entry.kind === "scene" && !this.toldScenes.has(entry));
   }
 
   update(dt: number, { isBusy, isFreeForThings = false, isResting = false, find }: Now): void {

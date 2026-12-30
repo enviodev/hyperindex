@@ -28,7 +28,7 @@ import { RIDES } from "../together/rides.ts";
 import { holdingIn } from "../toys/holding.ts";
 import { MaskOn } from "../toys/mask-on.ts";
 import type { MaskId } from "../toys/masks.ts";
-import { BARKS, ENVELOPES, type Line, MORNING, type RideLines, STORY } from "../story/script.ts";
+import { BARKS, ENVELOPES, type Line, MORNING, type RideLines, type SceneAbout, STORY } from "../story/script.ts";
 import { formatAnswer } from "../story/lines.ts";
 import { type NotePlace, RIDE_NOTES } from "../story/notes.ts";
 import { Console, standBefore } from "../cabin/console.ts";
@@ -629,13 +629,24 @@ export class Ride implements Place {
   }
   /** The next scene within so many metres that nobody has been told of, and what there is to say about it. Nothing is told of what comes after a job or the mirror. */
   private sceneToCome(within: number): { at: THREE.Vector3; lines: readonly Line[] } | null {
-    const until = Math.max(this.z - within, this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
-    for (const { kind, hall, z } of this.stops) {
-      const lines = kind === "scene" && z < this.z && z > until ? this.told.owedScene(hall) : null;
-      const at = lines && this.sights.map((sight) => sight.pointIn(hall)).find((point) => point);
-      if (at) return { at, lines: lines! };
+    const until = Math.max(this.z - within, this.waitsAt);
+    let next: { at: THREE.Vector3; lines: readonly Line[]; z: number } | null = null;
+    for (const { about, hall, lines } of this.told.untoldScenes) {
+      const { at, stop } = this.sceneAt(about, hall);
+      if (at && stop && stop.z < this.z && stop.z > until && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
     }
-    return null;
+    return next;
+  }
+  /** What comes after a job tells how it ends, and nobody sees past the mirror. */
+  private get waitsAt(): number {
+    return Math.max(this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
+  }
+  /** Where a scene, or a place that is told of like one, is now, and the stop that it is told at. */
+  private sceneAt(about: SceneAbout, hall: number): { at: THREE.Vector3 | null; stop: Stop | undefined } {
+    // Some scenes go along with the wagon, so where one is now doesn't say which stop is its own.
+    if (about === "scene") return { at: this.sights.map((one) => one.pointIn(hall)).find((point) => point) ?? null, stop: this.stops.find(({ id }) => id === `scene ${hall}`) };
+    const at = new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
+    return { at, stop: stopFor(this.stops, at.z) };
   }
   /** The story goes first: a scene is told as soon as it has been quiet for long enough. */
   private get isSceneNext(): boolean {
@@ -783,12 +794,8 @@ export class Ride implements Place {
       return lit && this.looksAt(lit.position, RECORD_RADIUS) ? { is: "lookedAt", at: lit.position } : { is: "ahead" };
     }
     // It stays where it is, so whoever comes back to its stop finds it again.
-    const at = about === "scene" ? this.sights.map((one) => one.pointIn(hall)).find((point) => point) : new THREE.Vector3(about[0], about[1], -hall * HALL_LENGTH - about[2]);
-    // Some scenes go along with the wagon, so where one is now doesn't say which stop is its own.
-    const stop = about === "scene" ? this.stops.find(({ id }) => id === `scene ${hall}`) : stopFor(this.stops, at!.z);
-    // What comes after a job tells how it ends, and nobody sees past the mirror.
-    const waitsAt = Math.max(this.stopAt ?? -Infinity, this.dressingUp?.stopAt ?? -Infinity);
-    if (stop && stop.z < waitsAt) return { is: "ahead" };
+    const { at, stop } = this.sceneAt(about, hall);
+    if (stop && stop.z < this.waitsAt) return { is: "ahead" };
     const from = at && this.isInPicture(at) ? TOLD_FROM : TOLD_UNSEEN_FROM;
     return at && stop && !this.fast && stop.z - this.z > -from && stop.z - this.z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
   }

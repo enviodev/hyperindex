@@ -8,9 +8,9 @@ import { Player, savedAtHall } from "./story.ts";
 const MOST_LOST = 1.1;
 const AROUND = { before: 1, after: 2 };
 
-for (const ride of ["genesis", "merge", "weekend"] as const) {
+for (const ride of ["genesis", "dao", "defi", "merge", "weekend"] as const) {
   check(`the wagon doesn't brake as a scene begins to be told, in the ride ${ride}`, async (game) => {
-    const firsts = STORY[ride].ride.filter(({ about }) => about === "scene").map(({ lines }) => lines[0]![1]);
+    const firsts = STORY[ride].ride.filter(({ about }) => about === "scene" || Array.isArray(about)).map(({ lines }) => lines[0]![1]);
     const player = new Player(game);
     await player.start();
     const looks: { second: number; speed: number; text: string | null }[] = [];

@@ -31,6 +31,8 @@ export interface ChapterStory {
   ride: RideLines[];
 }
 /** On the way. `hall` is counted from the first. */
+/** The scene of a hall, or a place in it that is told of like one. */
+export type SceneAbout = "scene" | readonly [x: number, y: number, into: number];
 export interface RideLines {
   hall: number;
   lines: Line[];
@@ -40,7 +42,7 @@ export interface RideLines {
    * is said there. The rest is only said to somebody who looks at it. "lamp" is what the wagon waits for. The first and
    * the last of a ride may do without: they say where one is. Any other is never said then.
    */
-  about?: "scene" | "lamp" | TargetKind | readonly [x: number, y: number, into: number];
+  about?: SceneAbout | "lamp" | TargetKind;
 }
 
 /** The first thing anybody hears. The telephone rings after it. */
