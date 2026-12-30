@@ -77,7 +77,39 @@ describe("Simulate items on one block", () => {
     ]);
   });
 
-  it("refuse a second value for a field, from an event or a block on its own", async (t) => {
+  it("move to the next block when one that gives no number gives another value", async (t) => {
+    const indexer = createTestIndexer();
+    await indexer.process({
+      chains: {
+        1: {
+          simulate: [
+            { ...transfer, block: { timestamp: 100 } },
+            { ...transfer, block: { timestamp: 200 } },
+            // Nothing conflicts: still the block of the item before.
+            transfer,
+            { block: { number: 1, gasUsed: 7n } },
+            { ...transfer, block: { number: 5, timestamp: 500 } },
+            { ...transfer, block: { number: 4, timestamp: 400 } },
+            // Block 5 holds another value too.
+            { ...transfer, block: { timestamp: 600 } },
+            transfer,
+          ],
+        },
+      },
+    });
+
+    t.expect(await indexer.Transfer.getAll()).toEqual([
+      { id: "0_0", timestamp: 100, gasUsed: 0n },
+      { id: "1_1", timestamp: 200, gasUsed: 7n },
+      { id: "1_2", timestamp: 200, gasUsed: 7n },
+      { id: "4_4", timestamp: 400, gasUsed: 0n },
+      { id: "5_3", timestamp: 500, gasUsed: 0n },
+      { id: "6_5", timestamp: 600, gasUsed: 0n },
+      { id: "6_6", timestamp: 600, gasUsed: 0n },
+    ]);
+  });
+
+  it("refuse another value on a block given by number, from an event or a block on its own", async (t) => {
     const errorOf = (second: object) =>
       createTestIndexer()
         .process({
@@ -88,10 +120,10 @@ describe("Simulate items on one block", () => {
           (error: Error) => error.message,
         );
     const message =
-      "chains.1.simulate[1].block.timestamp: the block at number 0 already has 100, got 200. Items on one block share its fields. Give this item its own block.number (left out, it is the previous item's) or the same timestamp.";
+      "chains.1.simulate[1].block.timestamp: the block at number 0 already has 100, got 200. Items on one block share its fields. Give this item another block.number, or leave it out to take the next block.";
 
     t.expect([
-      await errorOf({ ...transfer, block: { timestamp: 200 } }),
+      await errorOf({ ...transfer, block: { number: 0, timestamp: 200 } }),
       await errorOf({ block: { number: 0, timestamp: 200 } }),
     ]).toEqual([message, message]);
   });

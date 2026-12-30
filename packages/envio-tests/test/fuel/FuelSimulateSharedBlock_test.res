@@ -17,12 +17,15 @@ chains:
   ~schema=`
 type Receipt {
   id: ID!
+  time: Int!
 }
 `,
   ~handlers=`
 import { indexer } from "envio";
 
-indexer.onEvent({ contract: "Greeter", event: "Mint" }, async () => {});
+indexer.onEvent({ contract: "Greeter", event: "Mint" }, async ({ event, context }) => {
+  context.Receipt.set({ id: String(event.block.height), time: event.block.time });
+});
 `,
   ~test=`
 import { describe, it } from "vitest";
@@ -31,15 +34,26 @@ import { createTestIndexer } from "envio";
 const mint = { contract: "Greeter", event: "Mint" } as const;
 
 describe("Fuel simulate items on one block", () => {
-  it("refuse a second value for a block field", async (t) => {
+  it("move to the next block when one that gives no height gives another value", async (t) => {
+    const indexer = createTestIndexer();
+    await indexer.process({
+      chains: { 0: { simulate: [{ ...mint, block: { time: 100 } }, { ...mint, block: { time: 200 } }, mint] } },
+    });
+    t.expect(await indexer.Receipt.getAll()).toEqual([
+      { id: "0", time: 100 },
+      { id: "1", time: 200 },
+    ]);
+  });
+
+  it("refuse another value on a block given by height", async (t) => {
     await t
       .expect(
         createTestIndexer().process({
-          chains: { 0: { simulate: [{ ...mint, block: { time: 100 } }, { ...mint, block: { time: 200 } }] } },
+          chains: { 0: { simulate: [{ ...mint, block: { time: 100 } }, { ...mint, block: { height: 0, time: 200 } }] } },
         }),
       )
       .rejects.toThrow(
-        "chains.0.simulate[1].block.time: the block at height 0 already has 100, got 200. Items on one block share its fields. Give this item its own block.height (left out, it is the previous item's) or the same time.",
+        "chains.0.simulate[1].block.time: the block at height 0 already has 100, got 200. Items on one block share its fields. Give this item another block.height, or leave it out to take the next block.",
       );
   });
 });

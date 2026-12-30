@@ -613,7 +613,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The block an item lands on, its fields read and the block made
-    /// current.
+    /// current. One that gives no number and disagrees with the current block
+    /// lands on the next block it agrees with.
     fn read_block(&mut self, block: Option<&Map<String, Value>>) -> ValueResult<u64> {
         let (number_key, number) = match self.shared.ecosystem {
             Ecosystem::Evm => ("number", block_number_in(block, "number")?),
@@ -628,32 +629,40 @@ impl<'a> Reader<'a> {
                 },
             ),
         };
-        let number = number.unwrap_or(self.current_block);
-        let ecosystem = self.shared.ecosystem;
-        let held = self.blocks.entry(number).or_default();
+        // A 0 reads as no number, but the test still chose the block.
+        let is_number_given = block
+            .and_then(|block| block.get(number_key))
+            .is_some_and(|given| !given.is_null());
+        let mut number = number.unwrap_or(self.current_block);
+        let fields: Map<String, Value> = block
+            .into_iter()
+            .flatten()
+            .filter(|(key, value)| {
+                *key != number_key && !value.is_null() && value.as_str() != Some("")
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         at_key("block", || {
-            for (key, value) in block.into_iter().flatten() {
-                if key == number_key || value.is_null() || value.as_str() == Some("") {
-                    continue;
+            loop {
+                let held = self.blocks.entry(number).or_default();
+                match merge_block(self.shared.ecosystem, number, held, &fields)? {
+                    BlockMerge::Merged(merged) => {
+                        *held = merged;
+                        return Ok(());
+                    }
+                    BlockMerge::Conflict { .. } if !is_number_given && number < u64::MAX => {
+                        number += 1;
+                    }
+                    BlockMerge::Conflict { key, held, given } => {
+                        return Err(ValueError::new(format!(
+                            "the block at {number_key} {number} already has {}, got {}. Items on one block share its fields. Give this item another block.{number_key}, or leave it out to take the next block.",
+                            value::shown(&held),
+                            value::shown(&given),
+                        ))
+                        .at_key(&key));
+                    }
                 }
-                let mut merged = held.clone();
-                let kept = merged.insert(key.clone(), value.clone());
-                // Also reads a value none is held for, so a bad one names this
-                // item.
-                let is_same = is_same_block(ecosystem, number, held, &merged)?;
-                if let Some(kept) = kept
-                    && !is_same
-                {
-                    return Err(ValueError::new(format!(
-                        "the block at {number_key} {number} already has {}, got {}. Items on one block share its fields. Give this item its own block.{number_key} (left out, it is the previous item's) or the same {key}.",
-                        value::shown(&kept),
-                        value::shown(value),
-                    ))
-                    .at_key(key));
-                }
-                *held = merged;
             }
-            Ok(())
         })?;
         self.land_on(number);
         Ok(number)
@@ -1042,17 +1051,19 @@ impl<'a> Reader<'a> {
                     .map_err(in_item)?,
             ),
         };
-        let slot = slot.or(block_slot).unwrap_or(self.current_block);
-        if let Some(block_slot) = block_slot.filter(|block_slot| *block_slot != slot) {
+        if let (Some(slot), Some(block_slot)) = (slot, block_slot)
+            && slot != block_slot
+        {
             let error = ValueError::new(format!(
                 "is {slot} but block.slot is {block_slot}. Give the slot once."
             ));
             return Err(in_item(error.at_key("slot")));
         }
-        self.land_on(slot);
         let mut block = block.cloned().unwrap_or_default();
-        block.insert("slot".to_string(), Value::from(slot));
-        self.read_block(Some(&block)).map_err(in_item)?;
+        if let Some(slot) = slot {
+            block.insert("slot".to_string(), Value::from(slot));
+        }
+        let slot = self.read_block(Some(&block)).map_err(in_item)?;
 
         let transaction = optional_object(item, "transaction").map_err(in_item)?;
         let transaction_index = match transaction
@@ -1333,6 +1344,42 @@ fn is_same_block(
         Ecosystem::Fuel => fuel_block(one)? == fuel_block(other)?,
         Ecosystem::Svm => svm_block(number, one)? == svm_block(number, other)?,
     })
+}
+
+enum BlockMerge {
+    Merged(Map<String, Value>),
+    /// The first field that already has another value.
+    Conflict {
+        key: String,
+        held: Value,
+        given: Value,
+    },
+}
+
+/// The held block's fields with an item's added. Reads each one, so a bad value
+/// names the item.
+fn merge_block(
+    ecosystem: Ecosystem,
+    number: u64,
+    held: &Map<String, Value>,
+    fields: &Map<String, Value>,
+) -> ValueResult<BlockMerge> {
+    let mut merged = held.clone();
+    for (key, given) in fields {
+        let before = merged.clone();
+        let kept = merged.insert(key.clone(), given.clone());
+        let is_same = is_same_block(ecosystem, number, &before, &merged)?;
+        if let Some(kept) = kept
+            && !is_same
+        {
+            return Ok(BlockMerge::Conflict {
+                key: key.clone(),
+                held: kept,
+                given: given.clone(),
+            });
+        }
+    }
+    Ok(BlockMerge::Merged(merged))
 }
 
 /// A block as a JSON-RPC node returns it: the fields the items gave, and a

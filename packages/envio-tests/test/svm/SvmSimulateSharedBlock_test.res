@@ -16,6 +16,7 @@ programs:
   ~schema=`
 type Swap {
   id: ID!
+  time: Int
 }
 `,
   ~handlers=`
@@ -23,7 +24,9 @@ import { indexer } from "envio";
 
 indexer.onInstruction(
   { program: "Swapper", instruction: "swap", fields: { block: ["time"] } },
-  async () => {},
+  async ({ instruction, context }) => {
+    context.Swap.set({ id: String(instruction.block.slot), time: instruction.block.time });
+  },
 );
 `,
   ~test=`
@@ -47,17 +50,30 @@ describe("SVM simulate items on one slot", () => {
       );
   });
 
-  it("refuse a second value for a block field", async (t) => {
+  it("move to the next slot when one that gives no slot gives another value", async (t) => {
+    const indexer = createTestIndexer();
+    await indexer.process({
+      chains: {
+        7565164: { simulate: [{ ...swap, block: { time: 100 } }, { ...swap, block: { time: 200 } }, swap] },
+      },
+    });
+    t.expect(await indexer.Swap.getAll()).toEqual([
+      { id: "100", time: 100 },
+      { id: "101", time: 200 },
+    ]);
+  });
+
+  it("refuse another value on a slot given by number", async (t) => {
     await t
       .expect(
         createTestIndexer().process({
           chains: {
-            7565164: { simulate: [{ ...swap, block: { time: 100 } }, { ...swap, block: { time: 200 } }] },
+            7565164: { simulate: [{ ...swap, block: { time: 100 } }, { ...swap, slot: 100, block: { time: 200 } }] },
           },
         }),
       )
       .rejects.toThrow(
-        "chains.7565164.simulate[1].block.time: the block at slot 100 already has 100, got 200. Items on one block share its fields. Give this item its own block.slot (left out, it is the previous item's) or the same time.",
+        "chains.7565164.simulate[1].block.time: the block at slot 100 already has 100, got 200. Items on one block share its fields. Give this item another block.slot, or leave it out to take the next block.",
       );
   });
 });
