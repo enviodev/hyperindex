@@ -33,18 +33,6 @@ let make = (): Ecosystem.t => {
   onBlockFilterSchema: S.object(s =>
     s.field("block", S.option(S.object(s2 => s2.field("number", S.unknown))))
   ),
-  // EVM event filter shape: `{block: {number: {_gte?}}, params?, ...}`.
-  // Only the `block.number` wrapper is unwrapped here; sibling fields
-  // like `params` are left for Rust's registration to read. The inner
-  // range chunk is validated by `eventBlockRangeSchema` in
-  // `HandlerRegister.res` which rejects `_lte`/`_every` (use `onBlock` for
-  // stride- and endBlock-based block handlers).
-  // `S.strict` on the inner object rejects unknown `block` fields (e.g. a
-  // `numbre` typo or `block: {timestamp: ...}`) instead of silently
-  // ignoring them.
-  onEventBlockFilterSchema: S.object(s =>
-    s.field("block", S.option(S.object(s2 => s2.field("number", S.unknown))->S.strict))
-  ),
   // The payload carries `transaction` by batch prep (HyperSync) or inline
   // (RPC), so the event is the payload as-is.
   toEvent: eventItem => eventItem.payload->(Utils.magic: Internal.eventPayload => Internal.event),

@@ -255,30 +255,29 @@ describe("Progress block time", () => {
         ~message="both partitions reached block 100, so progress is at 100",
       ).toBe("100")
 
-      // Only partition 0 reaches the head, so the store learns block 300 while
-      // the progress frontier - the minimum across partitions - stays at 100.
-      // Partition 1 reports a different hash for block 300, so the reorg is
-      // above the progress block and the rollback leaves progress at 100.
-      // No stored block in the reorg window lies below the reorged 300, so the
-      // rollback falls back to block 100, just below the window, without a lookup.
+      // Only partition 0 reaches the head, so the store learns blocks 101 to 300
+      // while the progress frontier - the minimum across partitions - stays at
+      // 100. Partition 1 then reads them from a new chain, so the reorg is above
+      // the progress block and the rollback leaves progress at 100. No block
+      // below 101 is in the reorg window, so there is nothing to look up.
+      await mock.expectItemsQueries([
+        {
+          partitionId: "0",
+          fromBlock: 101,
+          reply: Respond({items: [], latestFetchedBlockNumber: 300}),
+        },
+        {partitionId: "1", fromBlock: 101, reply: LeavePending},
+      ])
+      mock.reorg(~fromBlock=101)
       let trace = await traceThroughRollback(
         ~indexer,
         ~mock,
         ~reorg=() =>
           mock.expectItemsQueries([
             {
-              partitionId: "0",
-              fromBlock: 101,
-              reply: Respond({items: [], latestFetchedBlockNumber: 300}),
-            },
-            {
               partitionId: "1",
               fromBlock: 101,
-              reply: Respond({
-                items: [],
-                latestFetchedBlockNumber: 300,
-                latestFetchedBlockHash: "0x300a",
-              }),
+              reply: Respond({items: [], latestFetchedBlockNumber: 300}),
             },
           ]),
       )
@@ -291,7 +290,7 @@ describe("Progress block time", () => {
   )
 
   rollbackScenario->Scenario.it(
-    "drops the timestamp a rollback invalidates rather than keeping the orphaned block's",
+    "replaces the orphaned block's timestamp with that of the block a rollback lands on",
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
     async (~t, ~indexer, ~source) => {
       let mock = source(1)
@@ -320,26 +319,24 @@ describe("Progress block time", () => {
         ~indexer,
         ~mock,
         ~answerRefetch=true,
-        ~reorg=() =>
+        ~lookup={fromBlock: 102, toBlock: 299},
+        ~reorg=() => {
+          mock.reorg(~fromBlock=102)
           mock.expectItemsQueries([
             {
               fromBlock: 301,
               reply: Respond({
                 items: [],
-                prevRangeLastBlock: {blockNumber: 300, blockHash: "0x300a"},
               }),
             },
-          ]),
+          ])
+        },
       )
 
       t.expect(
-        mock.getBlockHashesCalls,
-        ~message="no stored block in the reorg threshold lies below block 300, so there's nothing to look up",
-      ).toEqual([])
-      t.expect(
         trace,
         ~message="block 300 is orphaned, so its timestamp can't stand for the block progress lands on",
-      ).toEqual(["300|300", "101|", "301|301"])
+      ).toEqual(["300|300", "101|101", "301|301"])
     },
   )
 })

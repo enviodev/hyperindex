@@ -27,14 +27,16 @@ use crate::chain_buffer::tables::svm::SvmTransactionCounts;
 use crate::chain_buffer::tables::svm::{InstructionRow, InstructionView, push_instruction};
 use crate::chain_buffer::tables::table::{ChunkBuilder, LAST_BLOCK, Table, make_key};
 use crate::chain_buffer::tables::{fuel, svm};
-use crate::chain_buffer::walk::ItemMeta;
+use crate::chain_buffer::walk::{EventPosition, ItemMeta};
 use crate::chain_buffer::{ChainBuffer, Ecosystem, RegistrationsInput, Shared};
 use crate::clock::Clock;
 use crate::ecosystems::evm::fields::EvmTxField;
 use crate::ecosystems::evm::log_encoder::encode_log;
+use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::simulated_value::{
     self as value, PlaceholderAddresses, ValueError, ValueResult, at_index, at_key,
 };
+use crate::ecosystems::svm::base58::Pubkey;
 
 /// A registration as `simulate` items name it.
 #[derive(Clone)]
@@ -124,26 +126,16 @@ pub(crate) struct SimulateChain {
 /// Where an item lands, as the batch that runs it reports it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum DeliveryKey {
-    Event {
-        block: u64,
-        /// A log's or receipt's index, or an instruction's transaction index.
-        position: u64,
-        /// An instruction's path, empty otherwise.
-        path: Vec<i64>,
-    },
-    Transaction {
-        block: u64,
-        index: u32,
-    },
+    Event { block: u64, position: EventPosition },
+    Transaction { block: u64, index: u32 },
 }
 
 impl DeliveryKey {
     fn of(meta: &ItemMeta) -> Option<DeliveryKey> {
-        match (&meta.log, meta.transaction_index) {
-            (Some(log), _) => Some(DeliveryKey::Event {
+        match (&meta.event, meta.transaction_index) {
+            (Some(position), _) => Some(DeliveryKey::Event {
                 block: meta.block_number,
-                position: log.log_index,
-                path: log.order_path.clone(),
+                position: position.clone(),
             }),
             (None, Some(index)) => Some(DeliveryKey::Transaction {
                 block: meta.block_number,
@@ -228,8 +220,8 @@ enum EventRow {
         slot: u64,
         transaction_index: u32,
         path: Vec<u32>,
-        program_id: String,
-        accounts: Vec<String>,
+        program_id: Pubkey,
+        accounts: Vec<Pubkey>,
         data: Vec<u8>,
         is_inner: bool,
         logs: Option<Vec<(String, String)>>,
@@ -266,7 +258,9 @@ impl EventRow {
             EventRow::Fuel {
                 root_contract_id, ..
             } => crate::hex::to_hex(root_contract_id),
-            EventRow::Svm { program_id, .. } => program_id.clone(),
+            EventRow::Svm { program_id, .. } => {
+                crate::ecosystems::svm::base58::encode_32(program_id)
+            }
         }
     }
 
@@ -279,19 +273,22 @@ impl EventRow {
                 address,
                 topics,
                 data,
-            } => push_log_row(
-                rows,
-                &LogRow {
-                    block_number: *block_number,
-                    log_index: Some(*log_index),
-                    transaction_index: *transaction_index,
-                    address,
-                    topics: std::array::from_fn(|position| {
-                        topics.get(position).map(|topic| topic.as_slice())
-                    }),
-                    data,
-                },
-            ),
+            } => {
+                push_log_row(
+                    rows,
+                    &LogRow {
+                        block_number: *block_number,
+                        log_index: *log_index,
+                        transaction_index: *transaction_index,
+                        address,
+                        topics: std::array::from_fn(|position| {
+                            topics.get(position).map(|topic| topic.as_slice())
+                        }),
+                        data,
+                    },
+                );
+                Ok(())
+            }
             EventRow::Fuel {
                 block_height,
                 receipt_index,
@@ -350,15 +347,19 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
             block_number,
             address,
             topics,
+            data,
             ..
         } => {
             let evm = shared.evm()?;
             let view = LogView {
                 block_number: *block_number,
                 address,
-                topics: std::array::from_fn(|position| {
-                    topics.get(position).map(|topic| topic.as_slice())
-                }),
+                content: LogContent {
+                    topics: std::array::from_fn(|position| {
+                        topics.get(position).map(|topic| topic.as_slice())
+                    }),
+                    data,
+                },
             };
             let mut matched = Vec::new();
             evm.matcher
@@ -413,7 +414,7 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
                 transaction_index: *transaction_index,
                 path: 0,
                 program_id,
-                accounts: accounts.clone(),
+                accounts,
                 data,
                 is_inner: *is_inner,
                 logs: None,
@@ -525,9 +526,8 @@ struct Reader<'a> {
     /// The next logIndex an item that leaves it out takes, or `None` once every
     /// automatic logIndex is used up.
     next_log_index: Option<u64>,
-    /// `(block, position)` to the first item there.
-    coordinates: HashMap<(u64, u64), usize>,
     events: Vec<EventRow>,
+    /// Where each item lands, which no two items share.
     delivery: BTreeMap<DeliveryKey, usize>,
     /// EVM: per block, its transactions' fields by index, as RPC values.
     evm_transactions: BTreeMap<u64, BTreeMap<u32, Map<String, Value>>>,
@@ -862,15 +862,9 @@ impl<'a> Reader<'a> {
         let block = optional_object(item, "block").map_err(in_item)?;
         let transaction = optional_object(item, "transaction").map_err(in_item)?;
         let block = self.read_block(block, false).map_err(in_item)?;
-        if let Some(first) = self.coordinates.get(&(block, log_index)) {
-            return Err(simulate_error(format!(
-                "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
-            )));
-        }
-        self.coordinates.insert((block, log_index), index);
         let params = item.get("params").cloned().unwrap_or(Value::Null);
         let registration = registrations[0].index;
-        let row = match ecosystem {
+        let (row, position) = match ecosystem {
             Ecosystem::Evm => {
                 let fail = |message: String| {
                     format!("simulate: event at index {index} on chain {chain_id}: {message}")
@@ -896,14 +890,19 @@ impl<'a> Reader<'a> {
                     encode_log(sighash, &input.params, &params, &mut self.placeholders)
                 })
                 .map_err(in_item)?;
-                EventRow::Evm {
+                let row = EventRow::Evm {
                     block_number: block,
                     log_index,
                     transaction_index,
                     address: src_address,
                     topics: log.topics,
                     data: log.data,
-                }
+                };
+                let position = EventPosition::Log {
+                    transaction_index,
+                    log_index,
+                };
+                (row, position)
             }
             Ecosystem::Fuel => {
                 let tx_id = transaction
@@ -970,25 +969,28 @@ impl<'a> Reader<'a> {
                         ..FuelPayload::default()
                     },
                 };
-                EventRow::Fuel {
+                let row = EventRow::Fuel {
                     block_height: block,
                     receipt_index: log_index,
                     receipt_type: kind.receipt_type(),
                     root_contract_id: src_address,
                     tx_id,
                     payload,
-                }
+                };
+                let position = EventPosition::Receipt {
+                    receipt_index: log_index,
+                };
+                (row, position)
             }
             Ecosystem::Svm => unreachable!("an SVM item is an instruction"),
         };
-        self.delivery.insert(
-            DeliveryKey::Event {
-                block,
-                position: log_index,
-                path: Vec::new(),
-            },
-            index,
-        );
+        let key = DeliveryKey::Event { block, position };
+        if let Some(first) = self.delivery.get(&key) {
+            return Err(simulate_error(format!(
+                "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
+            )));
+        }
+        self.delivery.insert(key, index);
         self.events.push(row);
         Ok(())
     }
@@ -1098,24 +1100,22 @@ impl<'a> Reader<'a> {
         paths.insert(path.clone(), index);
 
         let program_id = match field("programId") {
-            Some(given) => {
-                at_key("programId", || value::text(given).map(str::to_string)).map_err(in_item)?
-            }
-            None => config.program_id.clone(),
+            Some(given) => at_key("programId", || pubkey(given)).map_err(in_item)?,
+            None => config
+                .program_key
+                .ok_or_else(|| format!("program {program} is not on the chain"))?,
         };
         // `accountArguments` is the list the call carries, so it stands as
         // written. Named accounts go back onto their declared slots, a slot
         // the item leaves out carrying the program id: chain's own stand-in
         // for an absent account.
-        let accounts: Vec<String> = match (field("accountArguments"), field("accounts")) {
+        let accounts: Vec<Pubkey> = match (field("accountArguments"), field("accounts")) {
             (Some(given), _) => at_key("accountArguments", || {
                 value::array(given)?
                     .iter()
                     .enumerate()
-                    .map(|(position, account)| {
-                        at_index(position, || value::text(account).map(str::to_string))
-                    })
-                    .collect::<ValueResult<Vec<String>>>()
+                    .map(|(position, account)| at_index(position, || pubkey(account)))
+                    .collect::<ValueResult<Vec<_>>>()
             })
             .map_err(in_item)?,
             (None, Some(named)) => {
@@ -1125,21 +1125,21 @@ impl<'a> Reader<'a> {
                     .iter()
                     .map(|slot| {
                         let Some(name) = slot else {
-                            return Ok(program_id.clone());
+                            return Ok(program_id);
                         };
                         match named.get(name).filter(|value| !value.is_null()) {
-                            None => Ok(program_id.clone()),
+                            None => Ok(program_id),
                             Some(account) => at_key("accounts", || {
                                 at_key(name, || {
                                     let address = value::object(account)?
                                         .get("address")
                                         .unwrap_or(&Value::Null);
-                                    at_key("address", || value::text(address).map(str::to_string))
+                                    at_key("address", || pubkey(address))
                                 })
                             }),
                         }
                     })
-                    .collect::<ValueResult<Vec<String>>>()
+                    .collect::<ValueResult<Vec<_>>>()
                     .map_err(in_item)?
             }
             (None, None) => Vec::new(),
@@ -1200,8 +1200,10 @@ impl<'a> Reader<'a> {
         self.delivery.insert(
             DeliveryKey::Event {
                 block: slot,
-                position: u64::from(transaction_index),
-                path: path.iter().map(|step| i64::from(*step)).collect(),
+                position: EventPosition::Instruction {
+                    transaction_index,
+                    path: path.iter().map(|step| i64::from(*step)).collect(),
+                },
             },
             index,
         );
@@ -1269,8 +1271,7 @@ impl<'a> Reader<'a> {
             Ecosystem::Svm => {
                 for (transaction, activities) in self.svm_transactions.values() {
                     let touched: Vec<&simple::AccountActivity> = activities.iter().collect();
-                    svm::push_transaction(&mut transaction_rows, transaction, Some(&touched))
-                        .map_err(fail)?;
+                    svm::push_transaction(&mut transaction_rows, transaction, Some(&touched));
                 }
                 for (block, counts) in self.svm_blocks.values() {
                     svm::push_block(&mut block_rows, block, *counts).map_err(fail)?;
@@ -1366,18 +1367,21 @@ fn svm_block(
     ))
 }
 
-fn base58<T: std::str::FromStr>(text: &str) -> ValueResult<T>
-where
-    T::Err: std::fmt::Display,
-{
-    text.parse::<T>()
-        .map_err(|error| ValueError::new(format!("{text:?} is not valid base58: {error}")))
+/// An address, a hash or a signature a test wrote.
+fn base58<T: std::str::FromStr>(text: &str) -> ValueResult<T> {
+    text.parse().map_err(|_| {
+        ValueError::new(format!(
+            "expected base58 text of {} bytes, got {text:?}",
+            size_of::<T>()
+        ))
+    })
 }
 
-fn keyed_field<T: std::str::FromStr>(given: Option<&Value>, key: &str) -> ValueResult<Option<T>>
-where
-    T::Err: std::fmt::Display,
-{
+fn pubkey(given: &Value) -> ValueResult<Pubkey> {
+    base58::<simple::Address>(value::text(given)?).map(|address| address.0)
+}
+
+fn keyed_field<T: std::str::FromStr>(given: Option<&Value>, key: &str) -> ValueResult<Option<T>> {
     given
         .map(|given| at_key(key, || base58(value::text(given)?)))
         .transpose()
@@ -1386,10 +1390,7 @@ where
 fn keyed_list_field<T: std::str::FromStr>(
     given: Option<&Value>,
     key: &str,
-) -> ValueResult<Option<Vec<T>>>
-where
-    T::Err: std::fmt::Display,
-{
+) -> ValueResult<Option<Vec<T>>> {
     given
         .map(|given| {
             at_key(key, || {
@@ -1588,7 +1589,6 @@ fn read_rows(chain: &SimulateChain, shared: &Shared) -> Result<Rows, String> {
         current_block: chain.first_block,
         highest_block: chain.first_block,
         next_log_index: Some(0),
-        coordinates: HashMap::new(),
         events: Vec::new(),
         delivery: BTreeMap::new(),
         evm_transactions: BTreeMap::new(),

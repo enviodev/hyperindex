@@ -26,8 +26,6 @@ use hypersync_client::format::{self, Hex};
 use hypersync_client::simple_types::{Block, Transaction};
 use serde_json::{Value as Json, json};
 
-use super::client::{JsonRpcClient, RpcError};
-use super::inflight::Inflight;
 use crate::chain_buffer::Ecosystem;
 use crate::chain_buffer::page::PageData;
 use crate::chain_buffer::tables::evm::{push_block, push_transaction};
@@ -37,6 +35,8 @@ use crate::ecosystems::evm::rpc_fields::{
     TX_EAGER_EXCLUDED_MASK, tx_fields_in, tx_mask_of,
 };
 use crate::ecosystems::evm::rpc_responses::{self as responses, ResponseError};
+use crate::sources::inflight::Inflight;
+use crate::sources::json_rpc::{JsonRpcClient, RpcError};
 
 /// What the chain already holds of each block and transaction, so a page
 /// asks only for what it lacks.
@@ -1521,7 +1521,15 @@ mod shared_read_tests {
     }
 
     fn client(url: String) -> Arc<JsonRpcClient> {
-        Arc::new(JsonRpcClient::new(url, 5_000, 10, None).unwrap())
+        Arc::new(
+            JsonRpcClient::new(
+                url,
+                5_000,
+                crate::sources::request_pacer::RequestPacer::fixed(10),
+                None,
+            )
+            .unwrap(),
+        )
     }
 
     #[tokio::test]

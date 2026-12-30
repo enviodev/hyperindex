@@ -1,15 +1,18 @@
 //! Postgres stays authoritative: nothing counts as present until it has been
-//! read back from pg_catalog. Builds are serialised per table, so two never
-//! fight over the same one, and concurrent requests for one index share its
-//! build.
+//! read back from pg_catalog. Builds a running indexer asks for are serialised
+//! per table, so two never fight over the same one, and concurrent requests for
+//! one index share its build. A finalization, with indexing paused, builds a
+//! few at once on any tables.
 
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{Result, anyhow, bail};
+use futures_util::stream::{self, StreamExt};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio_postgres::Row;
@@ -109,6 +112,18 @@ fn seconds_text(seconds: f64) -> String {
     format!("{}", (seconds * 100.0).round() / 100.0)
 }
 
+/// An indexer on many chains owes over a thousand indexes, one per chain each,
+/// and the console prints a list one name per line.
+const NAMES_LOGGED: usize = 20;
+
+fn first_names(names: &[String]) -> Vec<String> {
+    let mut logged = names.iter().take(NAMES_LOGGED).cloned().collect::<Vec<_>>();
+    if names.len() > NAMES_LOGGED {
+        logged.push(format!("and {} more", names.len() - NAMES_LOGGED));
+    }
+    logged
+}
+
 fn failure(error: &str, code: Option<&str>) -> Value {
     match code {
         Some(code) => json!({"err": error, "code": code}),
@@ -165,7 +180,7 @@ impl IndexEvent {
                      Writes are paused until they are committed. {SLOW_ON_LARGE_DATABASE}",
                     missing.len()
                 ),
-                json!({"indexes": missing}),
+                json!({"indexes": first_names(missing)}),
             ),
             IndexEvent::Building {
                 purpose,
@@ -284,9 +299,6 @@ pub(crate) struct Entry {
     pub is_partial: bool,
     pub is_expression: bool,
     pub predicate: Option<String>,
-    /// The index and table this one was cascaded from, when Postgres built it
-    /// as a partition's share of an index on the partitioned parent.
-    pub cascaded_from: Option<(String, String)>,
 }
 
 fn columns_text(columns: &[IndexColumn]) -> String {
@@ -302,24 +314,11 @@ impl Entry {
     /// `= ANY (ARRAY[...])`, casts added), so its text can't be compared with
     /// the one the index was created with. The name can: it carries a hash of
     /// the whole identity, predicate included, so a partial index under a
-    /// definition's name was built for that predicate. A partition's share of
-    /// an index on its parent is named by Postgres instead, and is known by
-    /// the parent index it was cascaded from.
+    /// definition's name was built for that predicate.
     fn is_restricted_as(&self, definition: &IndexDefinition) -> bool {
         match &definition.predicate {
             None => !self.is_partial,
-            Some(_) => {
-                self.is_partial
-                    && (self.name == definition.name()
-                        || self.cascaded_from.as_ref().is_some_and(|(index, table)| {
-                            *index
-                                == IndexDefinition {
-                                    table_name: table.clone(),
-                                    ..definition.clone()
-                                }
-                                .name()
-                        }))
-            }
+            Some(_) => self.is_partial && self.name == definition.name(),
         }
     }
 
@@ -588,9 +587,7 @@ fn catalog_query(by_name: bool) -> String {
   coalesce(
     array_agg(a.attname::text ORDER BY a.attname) FILTER (WHERE k.ord > ix.indnkeyatts),
     '{{}}'
-  ),
-  pi.relname::text,
-  pt.relname::text
+  )
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
 JOIN pg_class t ON t.oid = ix.indrelid
@@ -598,14 +595,9 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 JOIN pg_am am ON am.oid = i.relam
 JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord) ON true
 LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
-LEFT JOIN pg_inherits inh ON inh.inhrelid = ix.indexrelid
-LEFT JOIN pg_index pix ON pix.indexrelid = inh.inhparent
-LEFT JOIN pg_class pi ON pi.oid = pix.indexrelid
-LEFT JOIN pg_class pt ON pt.oid = pix.indrelid
 WHERE n.nspname = $1{}
 GROUP BY t.relname, i.relname, am.amname, ix.indisvalid, ix.indisready,
-         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL),
-         pi.relname, pt.relname;",
+         ix.indisunique, ix.indpred, ix.indrelid, ix.indexrelid, (ix.indexprs IS NOT NULL);",
         if by_name { " AND i.relname = $2" } else { "" }
     )
 }
@@ -622,9 +614,6 @@ fn entry_from_row(row: &Row) -> Result<Entry> {
         is_partial: row.try_get(5)?,
         is_expression: row.try_get(6)?,
         predicate: row.try_get(7)?,
-        cascaded_from: row
-            .try_get::<_, Option<String>>(11)?
-            .zip(row.try_get::<_, Option<String>>(12)?),
         include: row.try_get(10)?,
         columns: names
             .into_iter()
@@ -653,6 +642,12 @@ impl Db for PgClient {
         rows.iter().map(entry_from_row).collect()
     }
 }
+
+/// How many indexes a finalization builds at once. One build keeps about one
+/// core of the server busy, and two is the default connection budget. A budget
+/// set higher is sized for short statements: that many builds at once would each
+/// add their own sort memory and disk writes.
+const BUILDS_AT_ONCE: usize = 2;
 
 pub(crate) struct Indexes<D> {
     db: D,
@@ -706,16 +701,17 @@ impl<D: Db> Indexes<D> {
         Ok(())
     }
 
-    /// Every column a btree index on the table stores, whatever declared it:
-    /// the schema, a getWhere filter or the primary key. An included column
-    /// counts as much as a key one: it sits in the same index entry, under the
-    /// same size limit.
+    /// Every column a btree index on the table stores, whatever declared it: the
+    /// schema, a getWhere filter or the primary key. A partition has indexes of
+    /// its own, so rows that go to one are asked about under its name.
+    /// An included column counts as much as a key one: it sits in the same
+    /// index entry, under the same size limit.
     pub(crate) fn btree_columns(&self, table_name: &str) -> HashSet<String> {
         self.catalog
             .lock()
             .by_name
             .values()
-            .filter(|entry| entry.table_name == table_name && entry.method == BTREE)
+            .filter(|entry| entry.method == BTREE && entry.table_name == table_name)
             .flat_map(|entry| {
                 entry
                     .columns
@@ -827,10 +823,14 @@ impl<D: Db> Indexes<D> {
         }
     }
 
-    /// Builds every declared index the catalog doesn't hold exactly, one
-    /// committed index at a time: whatever is built before a failure stays
-    /// built and recorded, so the retry owes only the rest. Returns how many it
-    /// built.
+    /// Builds every declared index the catalog doesn't hold exactly,
+    /// `BUILDS_AT_ONCE` at a time and each committed on its own. A failure
+    /// starts no further build, and one already running is waited for: whatever
+    /// got built stays built and recorded, so the retry owes only the rest.
+    /// Returns how many it built.
+    ///
+    /// Two may be on the same table, unlike in `ensure`: each missing index is
+    /// planned up front, and PostgreSQL lets plain creates share a table.
     ///
     /// Not serialised with `ensure`: it runs with processing paused, so no
     /// getWhere can be building alongside it. A sibling process driving other
@@ -864,24 +864,42 @@ impl<D: Db> Indexes<D> {
                     .collect(),
             });
         }
-        for prepared in &missing {
-            if let Err(error) = self.build(prepared).await {
-                self.resync(&prepared.name).await;
-                // Whether the re-read left anything to do is what says if this
-                // is a failure at all: a sibling building the same index leaves
-                // none, and stopping the backfill over it would stop an indexer
-                // for having been beaten to its own work.
-                if self
-                    .catalog
-                    .lock()
-                    .prepare(&prepared.definition, Coverage::Exact, &self.pg_schema)?
-                    .is_some()
-                {
-                    return Err(error);
+        let count = missing.len();
+        let has_failed = &AtomicBool::new(false);
+        stream::iter(missing)
+            .map(|prepared| async move {
+                if has_failed.load(Ordering::Relaxed) {
+                    return Ok(());
                 }
-            }
-        }
-        Ok(missing.len())
+                let outcome = self.build_unless_a_sibling_did(&prepared).await;
+                has_failed.fetch_or(outcome.is_err(), Ordering::Relaxed);
+                outcome
+            })
+            .buffer_unordered(BUILDS_AT_ONCE)
+            // Every outcome rather than stopping at the first failure, which
+            // would drop the build beside it before it is recorded.
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .collect::<Result<()>>()?;
+        Ok(count)
+    }
+
+    /// Whether the re-read left anything to do is what says if a failed build
+    /// is a failure at all: a sibling building the same index leaves none, and
+    /// stopping the backfill over it would stop an indexer for having been
+    /// beaten to its own work.
+    async fn build_unless_a_sibling_did(&self, prepared: &Prepared) -> Result<()> {
+        let Err(error) = self.build(prepared).await else {
+            return Ok(());
+        };
+        self.resync(&prepared.name).await;
+        let still_missing = self
+            .catalog
+            .lock()
+            .prepare(&prepared.definition, Coverage::Exact, &self.pg_schema)?
+            .is_some();
+        if still_missing { Err(error) } else { Ok(()) }
     }
 
     /// Runs the DDL and reads the index back before it counts as existing.
@@ -932,7 +950,7 @@ impl<D: Db> Indexes<D> {
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use futures_util::future::join;
 
@@ -988,7 +1006,6 @@ mod tests {
             is_partial: false,
             is_expression: false,
             predicate: None,
-            cascaded_from: None,
         }
     }
 
@@ -1621,8 +1638,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_finalization_keeps_what_it_built_and_retries_only_the_rest() {
+    async fn a_finalization_builds_two_at_once_on_one_table() {
         let declared = vec![owner(), minted(), single("Token", "burnt_at")];
+        let (indexes, _) = indexes(Fake::knowing(declared.clone(), vec![])).await;
+        let built = indexes.finalize(declared).await.unwrap();
+        assert_eq!(
+            (built, indexes.db.most_running.load(Ordering::SeqCst)),
+            (3, 2)
+        );
+    }
+
+    /// The build beside the failed one is waited for and recorded, and the one
+    /// after them never starts.
+    #[tokio::test]
+    async fn a_finalization_keeps_what_it_built_and_retries_only_the_rest() {
+        let declared = vec![minted(), owner(), single("Token", "burnt_at")];
         let fake = Fake::knowing(declared.clone(), vec![]);
         fake.refused.lock().insert(minted().name());
         let (indexes, _) = indexes(fake).await;
@@ -1682,6 +1712,11 @@ mod tests {
                 missing: vec![],
                 rebuilt: vec![],
             },
+            IndexEvent::Planned {
+                declared: 1512,
+                missing: vec!["A_b".to_string(); 1512],
+                rebuilt: vec![],
+            },
             IndexEvent::Building {
                 purpose: Purpose::Query,
                 name: "A_b".to_string(),
@@ -1719,6 +1754,8 @@ mod tests {
             event.log(&bound, SCHEMA);
         }
         let slow = "This can take a long time on a large database.";
+        let mut first_of_many = vec!["A_b"; 20];
+        first_of_many.push("and 1492 more");
         assert_eq!(
             logger.in_memory_lines(),
             vec![
@@ -1726,6 +1763,7 @@ mod tests {
                 serde_json::json!({"level": "warn", "msg": "PostgreSQL reports 1 of the indexer's own indexes as invalid, so they can't serve queries. Rebuilding them.", "run": "a", "storage": "postgres", "indexes": ["A_c"]}),
                 serde_json::json!({"level": "info", "msg": format!("Creating the 1 remaining schema indexes before the indexer reports ready. Writes are paused until they are committed. {slow}"), "run": "a", "storage": "postgres", "indexes": ["A_b"]}),
                 serde_json::json!({"level": "info", "msg": "All 1 schema indexes are already in place. Marking the indexer ready.", "run": "a", "storage": "postgres"}),
+                serde_json::json!({"level": "info", "msg": format!("Creating the 1512 remaining schema indexes before the indexer reports ready. Writes are paused until they are committed. {slow}"), "run": "a", "storage": "postgres", "indexes": first_of_many}),
                 serde_json::json!({"level": "info", "msg": format!("Creating index \"A_b\" to serve a getWhere query on \"A\". Writes to the table are paused until it completes. {slow}"), "run": "a", "storage": "postgres"}),
                 serde_json::json!({"level": "info", "msg": format!("Rebuilding unusable index \"A_b\" the schema promises but the database no longer has. Writes to the table are paused until it completes. {slow}"), "run": "a", "storage": "postgres"}),
                 serde_json::json!({"level": "info", "msg": "Index \"A_b\" is ready after 1.23s. Resuming indexing.", "run": "a", "storage": "postgres"}),

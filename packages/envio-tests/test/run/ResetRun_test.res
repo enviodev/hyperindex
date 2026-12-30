@@ -1,6 +1,6 @@
 open Vitest
 
-// `envio dev -r` drops the schema and builds it again, enums included, and the
+// `envio dev --restart` drops the schema and builds it again, enums included, and the
 // handlers of the run after it read and write against the new one. A storage
 // reused across its own reset is pinned in the addon's live tests: no command
 // does that in one process.

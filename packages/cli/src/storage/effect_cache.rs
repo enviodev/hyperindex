@@ -74,8 +74,13 @@ impl EffectCache {
 
     /// A cross-chain cache serves every chain; a chain's, that chain alone.
     pub(crate) fn serves(&self, chain_ids: &[i64]) -> bool {
+        self.scope == Scope::CrossChain || self.belongs_to(chain_ids)
+    }
+
+    /// Whether it is the own cache of one of the chains.
+    pub(crate) fn belongs_to(&self, chain_ids: &[i64]) -> bool {
         match self.scope {
-            Scope::CrossChain => true,
+            Scope::CrossChain => false,
             Scope::Chain(chain_id) => chain_ids
                 .iter()
                 .any(|id| u64::try_from(*id) == Ok(chain_id)),
