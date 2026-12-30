@@ -6,25 +6,20 @@ use serde_json::json;
 
 use super::chain::{Chain, FetchCounters, items_query};
 use super::fetch_state::{FetchState, Query};
-use super::source_manager::{BlockRangeFetchResponse, Fatal};
+use super::source_manager::{BlockRangeFetchResponse, Fatal, WaitedBy};
 use crate::js_number::u64_to_js;
 use crate::logger::Level;
 
 /// Waits for a block above `known_height`. `None` when a later wait took it
-/// over (`fetch_epoch` is the wait's).
+/// over.
 pub(crate) async fn wait_for_new_block(
     chain: &Chain,
     known_height: i64,
-    fetch_epoch: u64,
-    is_realtime: bool,
+    waited_by: WaitedBy,
 ) -> Option<i64> {
     chain
         .source_manager
-        .wait_for_new_block_of_state(
-            u64::try_from(known_height).unwrap_or(0),
-            fetch_epoch,
-            is_realtime,
-        )
+        .wait_for_new_block_of_state(u64::try_from(known_height).unwrap_or(0), waited_by)
         .await
         .map(u64_to_js)
 }

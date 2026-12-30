@@ -360,6 +360,9 @@ describe("Postgres going away mid-run", () => {
   let repeatedErrors = []
   scenario->Scenario.it(
     "gives every outage its own minute",
+    // Its 80 seconds of waiting take 20 seconds of a machine with nothing else
+    // to do.
+    ~timeout=60_000,
     ~sources=[{chain: 1337, methods: [#getHeightOrThrow, #getItemsOrThrow]}],
     ~postgresPort=proxyPort,
     ~onError=error => repeatedErrors->Array.push(error.msg)->ignore,

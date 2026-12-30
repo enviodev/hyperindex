@@ -4,8 +4,8 @@ module ChainIdCmp = Belt.Id.MakeComparable({
 })
 
 // `keys` and `values` are parallel arrays in insertion order, which for a
-// config's chains is the order config.yaml lists them: the run splits chains
-// across workers in that order. `byChainId` only serves lookups by id.
+// config's chains is the order config.yaml lists them. `byChainId` only serves
+// lookups by id.
 type t<'a> = {
   keys: array<ChainId.t>,
   values: array<'a>,

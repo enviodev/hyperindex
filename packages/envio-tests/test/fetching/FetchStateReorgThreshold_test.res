@@ -143,7 +143,9 @@ describe("FetchState readiness for the reorg threshold", () => {
           fromBlock: 1,
           reply: Respond({
             items: [
-              {blockNumber: 798, logIndex: 0, handler: _ => holdFirstBatch.wait()},
+              {blockNumber: 797, logIndex: 0, handler: _ => holdFirstBatch.wait()},
+              // Built ahead while the first batch runs.
+              {blockNumber: 798, logIndex: 0},
               {blockNumber: 799, logIndex: 0},
             ],
             latestFetchedBlockNumber: 800,

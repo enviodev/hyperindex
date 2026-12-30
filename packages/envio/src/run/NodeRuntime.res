@@ -9,7 +9,22 @@ type runtimeCollectors = {
   // Fixed at collector start; recomputing per scrape lets rounding/clock jitter
   // move it and read as a phantom restart.
   processStartTimeSeconds: float,
+  // The part of the heap limit this thread started with in use after its last
+  // full garbage collection. Above 1 once the limit was raised
+  // (`cli/src/heap_guard.rs`). Before a collection it would count garbage,
+  // which fills a healthy heap.
+  heapUse: ref<float>,
 }
+
+// The area for short-lived objects of a handler thread's heap: twice Node's
+// default, as a batch's items outlive a small one, so collecting it copies them
+// over and over. Node counts it in the heap limit, but a thread runs out of
+// memory once the rest is full.
+let maxYoungGenerationMb = 96.
+
+// Empty on the main thread, whose own area is small enough to leave in.
+@module("node:worker_threads")
+external resourceLimits: {"maxYoungGenerationSizeMb": option<float>} = "resourceLimits"
 
 // perf_hooks GC kind constants: NODE_PERFORMANCE_GC_{MINOR,MAJOR,INCREMENTAL,WEAKCB}.
 let gcKindName = kind =>
@@ -32,6 +47,10 @@ let getRuntimeCollectors = () =>
     let eventLoopDelay = NodeJs.PerfHooks.monitorEventLoopDelay(~options={resolution: 10})
     let _ = eventLoopDelay->NodeJs.PerfHooks.enable
     let gcStats = Dict.make()
+    let heapUse = ref(0.)
+    let heapLimit =
+      NodeJs.V8.getHeapStatistics().heapSizeLimit -.
+      resourceLimits["maxYoungGenerationSizeMb"]->Option.getOr(0.) *. 1024. *. 1024.
     let observer = NodeJs.PerfHooks.makePerformanceObserver(list =>
       list
       ->NodeJs.PerfHooks.getEntries
@@ -44,6 +63,9 @@ let getRuntimeCollectors = () =>
           gcStats->Dict.set(kind, stat)
           stat
         }
+        if kind === "major" {
+          heapUse := NodeJs.V8.getHeapStatistics().usedHeapSize /. heapLimit
+        }
         stat.count = stat.count +. 1.
         stat.seconds = stat.seconds +. entry.duration /. 1000.
       })
@@ -52,6 +74,7 @@ let getRuntimeCollectors = () =>
     let collectors = {
       eventLoopDelay,
       gcStats,
+      heapUse,
       processStartTimeSeconds: Date.now() /. 1000. -. NodeJs.Process.uptime(),
     }
     runtimeCollectors := Some(collectors)
@@ -61,6 +84,8 @@ let getRuntimeCollectors = () =>
 // Called where the run starts, so GC pauses and event-loop delays are covered
 // from its beginning, not from the first scrape.
 let startCollectors = () => getRuntimeCollectors()->ignore
+
+let heapUse = () => getRuntimeCollectors().heapUse.contents
 
 type gc = {kind: string, count: float, seconds: float}
 type heapSpace = {space: string, size: float, used: float, available: float}

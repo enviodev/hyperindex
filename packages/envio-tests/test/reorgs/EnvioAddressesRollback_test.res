@@ -80,6 +80,7 @@ describe("A rollback of an address registration", () => {
   scenario->Scenario.it(
     "removes only the registrations after the target, by contract",
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
+    ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(300)
@@ -146,6 +147,7 @@ describe("An address registered again for the same contract", () => {
   scenario->Scenario.it(
     "is stored once, at the block it was first registered",
     ~sources=[{chain: 1, methods: [#getHeightOrThrow, #getItemsOrThrow, #getBlockHashes]}],
+    ~reorgThresholdReadyTolerance=0,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(300)

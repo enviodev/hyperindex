@@ -2,12 +2,14 @@
 //! environment variable the indexer runtime reads, parsed and validated in
 //! one pass, and what the command line decided. The runtime gets this as
 //! config and never reads the environment itself: what a run changes, such
-//! as its command, a worker's share of the budgets or `envio dev`'s
-//! ClickHouse, it sets on these values.
+//! as its command or `envio dev`'s ClickHouse, it sets on these values.
 
 use serde::{Deserialize, Serialize};
 
 use crate::fetching::fetch_state::MAX_CHAIN_CONCURRENCY;
+
+/// Each costs memory, and they all wait for the same storage.
+const MAX_HANDLER_THREADS: u32 = 4;
 
 /// The command that started the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +51,15 @@ pub(crate) struct RunSettings {
     /// The operator's `--directory` / `--config` flags, repeated in every command
     /// printed for them to run next.
     pub project_flags: String,
-    /// A split run's worker: waits for its supervisor before entering the
-    /// reorg threshold or switching to realtime.
-    pub hold_realtime: bool,
+    /// How many JavaScript threads a test makes the handlers run on,
+    /// `ENVIO_DEV_HANDLER_THREADS`. A user's run decides itself (None).
+    pub handler_threads: Option<u32>,
+    /// `ENVIO_EXPERIMENTAL_MAX_HANDLER_THREADS`: how many threads may run
+    /// handlers at once, where the chains and the memory are enough for them.
+    pub max_handler_threads: u32,
+    /// The memory a test makes the run stay within, `ENVIO_DEV_MEMORY_LIMIT_MB`.
+    /// A user's run has what the machine or container gives it (None).
+    pub memory_limit_mb: Option<u32>,
     pub indexing_max_buffer_size: u32,
     pub max_partition_size: u32,
     /// Per-contract registered-address count past which a contract switches to
@@ -115,17 +123,12 @@ pub(crate) struct DbSettings {
     pub database: String,
     pub schema: String,
     pub ssl_mode: &'static str,
-    /// The budget for the whole run, not for one process: a run that splits
-    /// across workers divides it among them, and each caps its own pool to its
-    /// share. Splitting takes two workers and a worker takes two connections, so
-    /// a budget under 4 (the default among them) keeps the run in one process.
+    /// The size of the run's one pool, whatever number of threads its handlers
+    /// run on.
     pub max_connections: u32,
 }
 
-/// Also what a supervisor hands its workers, since `envio dev` may have set it
-/// over the environment.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct ClickHouseSettings {
     pub host: Option<String>,
     pub database: Option<String>,
@@ -223,6 +226,15 @@ impl Reader<'_> {
                 dev_default
             }
         }
+    }
+
+    fn positive_u32(&mut self, name: &str) -> Option<u32> {
+        self.parsed(name, |value| {
+            javascript_integer(value)
+                .and_then(|number| u32::try_from(number).ok())
+                .filter(|&number| number > 0)
+                .ok_or_else(|| "a whole number from 1".to_string())
+        })
     }
 
     fn u32(&mut self, name: &str) -> Option<u32> {
@@ -450,6 +462,7 @@ impl RunSettings {
                     .or_else(|| env.raw("ENVIO_PG_PUBLIC_SCHEMA"))
                     .unwrap_or_else(|| "public".to_string()),
                 ssl_mode: env.dev_default("ENVIO_PG_SSL_MODE", ssl_mode, "false"),
+                // Enough for a write beside the handlers' reads.
                 max_connections: env.u32("ENVIO_PG_MAX_CONNECTIONS").unwrap_or(2),
             }
         };
@@ -521,7 +534,11 @@ impl RunSettings {
             command: RunCommand::Start,
             isolated_chains: None,
             project_flags: String::new(),
-            hold_realtime: false,
+            handler_threads: env.u32("ENVIO_DEV_HANDLER_THREADS"),
+            max_handler_threads: env
+                .positive_u32("ENVIO_EXPERIMENTAL_MAX_HANDLER_THREADS")
+                .unwrap_or(MAX_HANDLER_THREADS),
+            memory_limit_mb: env.u32("ENVIO_DEV_MEMORY_LIMIT_MB"),
             indexing_max_buffer_size: env.u32("ENVIO_INDEXING_MAX_BUFFER_SIZE").unwrap_or(300_000),
             max_partition_size,
             client_filter_address_threshold: env
@@ -578,7 +595,9 @@ mod tests {
                 command: RunCommand::Start,
                 isolated_chains: None,
                 project_flags: String::new(),
-                hold_realtime: false,
+                handler_threads: None,
+                max_handler_threads: 4,
+                memory_limit_mb: None,
                 indexing_max_buffer_size: 300_000,
                 max_partition_size: 5_000,
                 client_filter_address_threshold: 100_000,

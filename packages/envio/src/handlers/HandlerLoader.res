@@ -21,6 +21,16 @@ let registerTsHooks = () => {
   })
 }
 
+// The exception's own message and the user code it came from, such as the line
+// of a handler file that threw while loading. Wrapping it in an `err` field
+// buries the real cause under a nested `err: { type, message, stack, ... }`
+// block.
+let failureMessage = exn =>
+  switch exn->JsExn.anyToExnInternal {
+  | JsExn(e) => e->UserStack.summarize->Option.getOr("Failed at initialization")
+  | _ => "Failed at initialization"
+  }
+
 let isTypeScript = file => /\.m?tsx?$/->RegExp.test(file)
 
 // Paths are relative to the project root, which is the working directory.

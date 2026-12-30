@@ -16,17 +16,16 @@ impl IndexerState {
         chains: &[Chain],
         batch: &Batch,
     ) -> bool {
-        !self.hold_realtime
-            && chains.iter().zip(&self.chains).all(|(chain, state)| {
-                state.is_ready_to_enter_reorg_threshold(
-                    chain,
-                    batch
-                        .progressed(chain.config.chain_id)
-                        .map_or(state.processing_block_number, |after| {
-                            after.progress_block_number
-                        }),
-                )
-            })
+        chains.iter().zip(&self.chains).all(|(chain, state)| {
+            state.is_ready_to_enter_reorg_threshold(
+                chain,
+                batch
+                    .progressed(chain.config.chain_id)
+                    .map_or(state.processing_block_number, |after| {
+                        after.progress_block_number
+                    }),
+            )
+        })
     }
 
     /// Said by each chain: what crossing changes is a chain's own.
@@ -42,11 +41,10 @@ impl IndexerState {
         }
     }
 
-    /// Not while the run holds this process back: the hold keeps the
-    /// pre-threshold lag, and a chain that fetched to a lagged head reads as
-    /// settled without having indexed anything.
+    /// Nothing is left to fetch or to process: a batch still in JavaScript
+    /// ends before the run finalizes.
     pub(super) fn mark_caught_up_if_settled(&mut self, chains: &[Chain]) {
-        if !self.hold_realtime && self.is_settled_at_head(chains) {
+        if self.is_settled_at_head(chains) {
             self.catch_up();
         }
     }
@@ -80,9 +78,13 @@ impl IndexerState {
         self.enter_realtime();
     }
 
-    /// Each chain that has just finished indexing says so, once.
+    /// Each chain that has just finished indexing says so, once: not one a
+    /// reorg takes back.
     pub(super) fn report_finished(&mut self, chains: &[Chain]) {
         for chain_index in 0..chains.len() {
+            if self.is_rolling_back(chain_index) {
+                continue;
+            }
             let chain = &chains[chain_index];
             match self.chains[chain_index].take_finished(chain) {
                 Some(Finished::EndBlock(block)) => chain.logger.log(
@@ -122,6 +124,7 @@ impl IndexerState {
                 buffer_block: state.fetch.buffer_block_number(),
                 ready_at: state.ready_at,
                 is_hyper_sync: chain.source_manager.active_source().powered_by_hyper_sync(),
+                indexing_error_block: state.indexing_error.map(|error| error.at_block),
             })
             .collect()
     }

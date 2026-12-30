@@ -1,6 +1,5 @@
 // What only tests do to an indexer, through the addon's `testing` exports: a
-// run makes its own indexer, releases realtime and reports to its supervisor
-// in Rust.
+// run makes its own indexer in Rust.
 
 // Where a test points a storage instead of where the environment says.
 type storageOverrides = {
@@ -12,8 +11,6 @@ type storageOverrides = {
 
 type purpose =
   | @as("Index") Index
-  // A split run's supervisor, which indexes none of the chains.
-  | @as("Supervise") Supervise
   // `envio local db-migrate up/setup`.
   | @as("Migrate") Migrate
 
@@ -122,9 +119,9 @@ let makeClient = (
     logger.boundFieldsJson,
   )
 
-// The supervisor's go-ahead: every chain of the run reached the head.
-@send external releaseRealtimeNative: (Core.testingAddon, Indexer.t) => unit = "releaseRealtime"
-let releaseRealtime = indexer => Core.getAddon().testing->releaseRealtimeNative(indexer)
+@send external rollbackCountNative: (Core.testingAddon, Indexer.t) => int = "rollbackCount"
+// The rollbacks finished since the run started.
+let rollbackCount = indexer => Core.getAddon().testing->rollbackCountNative(indexer)
 
 @send external flushChainMetaNative: (Core.testingAddon, Indexer.t) => unit = "flushChainMeta"
 // Writes the chain metadata the throttle holds back, as a drained stop would.
@@ -152,17 +149,3 @@ external interceptStorageNative: (
 // promise rejects fails with its message. Set before the run starts.
 let interceptStorage = (indexer, hook) =>
   Core.getAddon().testing->interceptStorageNative(indexer, hook)
-
-// What JavaScript reports alongside Rust's own readings.
-type hostReport = {counters: HostCounters.t, runtime: NodeRuntime.sample}
-
-@send
-external metricsSnapshotNative: (Core.testingAddon, Indexer.t, hostReport) => string =
-  "metricsSnapshot"
-
-// What a split run's worker would hand its supervisor, opaque to both.
-let metricsSnapshot = (state: HostState.t) =>
-  Core.getAddon().testing->metricsSnapshotNative(
-    state->HostState.runtime,
-    {counters: state->HostState.hostCounters, runtime: NodeRuntime.sample()},
-  )

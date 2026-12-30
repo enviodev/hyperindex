@@ -19,7 +19,6 @@ let chainYaml = chainId =>
         address: "0x0000000000000000000000000000000000000001"`
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~schema=`
 type Total {
   id: ID!

@@ -54,6 +54,17 @@ chain-agnostic operations take one: `indexer.Counter.set({ id, count, chainId })
 To re-index one chain and keep the others' data, stop the process indexing it and
 run `envio start --chain 137 --restart` once. It needs every entity per-chain.
 
+## Handler Threads
+
+With no `@crossChain` entity, and no `durableDeliveryAfterCommit` effect, a
+backfill runs different chains on several threads. Each loads the handler files
+again, chains move between them, and a thread is replaced after a handler fails.
+So never count on a module-level variable to hold what an earlier handler left
+in it: keep state in entities.
+
+Run one indexer process per container: each takes the container's whole memory
+limit as its own, so several in one can get the container killed.
+
 ## Entity ID Namespacing
 
 Without per-chain data mode, prefix entity IDs with `chainId` to avoid

@@ -120,7 +120,7 @@ let run = async (
 }
 
 let rollbackScenario = (~bytesType) =>
-  Scenario.make(~supervised=false, ~schema, ~configYaml=configYaml(~bytesType, ~rollback=true))
+  Scenario.make(~schema, ~configYaml=configYaml(~bytesType, ~rollback=true))
 
 let tokenItem = (~block, handler): ScriptedSource.itemMock => {
   blockNumber: block,

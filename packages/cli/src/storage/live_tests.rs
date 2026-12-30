@@ -315,7 +315,7 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
     let account = live.storage.schema.entities[0].clone();
     let mut cached = Arena::new(1, &[ColumnKind::Text, ColumnKind::Text]).unwrap();
     cached.set_bytes(0, 0, b"k");
-    cached.set_bytes(1, 0, b"{}");
+    cached.set_bytes(1, 0, b"no JSON");
     cached
         .seal_unlent(&["id".to_string(), "output".to_string()])
         .unwrap();
@@ -335,10 +335,9 @@ async fn clickhouse_commits_what_postgres_committed_whatever_its_caches_do() {
                 &account,
                 &[("a", Some(("alice", "1")), 1)],
             ))],
-            // Never created, so the insert into it fails.
+            // Its row is no JSON, so the insert fails.
             effect_caches: vec![EffectCacheWrite {
                 table: "envio_effect_price".to_string(),
-                create: false,
                 rows: cached,
             }],
             ..Batch::default()
@@ -387,9 +386,8 @@ async fn a_table_clickhouse_refuses_leaves_postgres_unset() {
 }
 
 // https://github.com/enviodev/hyperindex/issues/1862
-/// A process of a split run resumes only the chains it indexes: their rows,
-/// addresses and effect caches, and every cross-chain cache. Its supervisor,
-/// which indexes none, reads only where every chain stands.
+/// A process of `envio start --chain` resumes only the chains it indexes:
+/// their rows, addresses and effect caches, and every cross-chain cache.
 #[tokio::test]
 #[ignore = "needs a Postgres and a ClickHouse server"]
 async fn a_resume_reads_only_the_chains_it_indexes() {
@@ -446,40 +444,29 @@ async fn a_resume_reads_only_the_chains_it_indexes() {
         )
     };
 
-    let worker = live.storage.resume(&[1]).await.map(read);
-    let supervisor = live
-        .storage
-        .read_chain_progress(&[1, 137])
-        .await
-        .map(|chains| chain_ids(&chains));
+    let resumed = live.storage.resume(&[1]).await.map(read);
 
     live.drop_all().await;
     assert_eq!(
-        (
-            worker.map_err(|error| format!("{error:#}")),
-            supervisor.map_err(|error| format!("{error:#}")),
-        ),
-        (
-            Ok((
-                vec![1],
-                vec![(1.0, vec![1; 20])],
-                vec![
-                    ("envio_1_effect_price".to_string(), 1),
-                    ("envio_effect_price".to_string(), 3),
-                ],
-            )),
-            Ok(vec![1, 137]),
-        )
+        resumed.map_err(|error| format!("{error:#}")),
+        Ok((
+            vec![1],
+            vec![(1.0, vec![1; 20])],
+            vec![
+                ("envio_1_effect_price".to_string(), 1),
+                ("envio_effect_price".to_string(), 3),
+            ],
+        ))
     );
 }
 
 // https://github.com/enviodev/hyperindex/issues/1862
 /// The address table can hold tens of millions of rows, and its config rows
-/// have no index of their own. A worker reads it once, for its own chains, and
-/// finds the config's addresses among them. Its supervisor never reads it.
+/// have no index of their own. A start reads it once, for its own chains, and
+/// finds the config's addresses among them.
 #[tokio::test]
 #[ignore = "needs a Postgres server"]
-async fn startup_reads_the_address_table_only_to_resume_a_chain() {
+async fn startup_reads_the_address_table_once() {
     let name = format!("envio_address_scans_{}", std::process::id());
     let client = postgres::live_tests::pinned_client();
     let schema: Arc<Schema> = clickhouse::live_tests::schema_of(Vec::new());
@@ -526,19 +513,13 @@ async fn startup_reads_the_address_table_only_to_resume_a_chain() {
     let before = scans().await;
     storage.read_stored_config().await.unwrap();
     storage.resume(&[1]).await.unwrap();
-    let after_worker = scans().await;
-    storage.read_stored_config().await.unwrap();
-    storage.read_chain_progress(&[1, 137]).await.unwrap();
-    let after_supervisor = scans().await;
+    let after = scans().await;
 
     client
         .batch(&format!("DROP SCHEMA IF EXISTS \"{name}\" CASCADE"))
         .await
         .unwrap();
-    assert_eq!(
-        (after_worker - before, after_supervisor - after_worker),
-        (1, 0)
-    );
+    assert_eq!(after - before, 1);
 }
 
 /// Every store is checked before any is reset, as before an initialize: a
@@ -709,6 +690,7 @@ async fn chain_metadata_from_before_the_ready_stamp_keeps_it() {
         buffer_block: 100,
         ready_at: None,
         is_hyper_sync: false,
+        indexing_error_block: None,
     };
     storage.finalize_backfill(&[1], 1_000.0).await.unwrap();
     storage.set_chain_meta(&[before_ready]).await.unwrap();

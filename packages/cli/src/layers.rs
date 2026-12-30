@@ -61,10 +61,13 @@ const FORBIDDEN_IMPORTS: &[(&str, &[&str])] = &[
     ("engine/chain_meta.rs", DECISIONS_FORBID),
     ("engine/contract_register.rs", DECISIONS_FORBID),
     ("engine/rollback.rs", DECISIONS_FORBID),
+    ("engine/cut_off_threads.rs", DECISIONS_FORBID),
+    ("engine/killed_process.rs", DECISIONS_FORBID),
     ("engine/write.rs", DECISIONS_FORBID),
     ("engine/process.rs", DECISIONS_FORBID),
     ("engine/chain.rs", DECISIONS_FORBID),
     ("engine/phases.rs", DECISIONS_FORBID),
+    ("engine/handler_threads.rs", DECISIONS_FORBID),
 ];
 
 /// What the engine's decisions must not name: they do no I/O, so they hold
@@ -142,6 +145,8 @@ fn layer_imports_point_down() {
 /// `None` allows every lock of the file.
 const ALLOWED_LOCKS: &[(&str, Option<(&str, &str)>)] = &[
     ("engine/mod.rs", Some(("Engine", "state"))),
+    // The threads' handles: one is added when a thread starts. Used outside the state lock.
+    ("engine/mod.rs", Some(("Engine", "hosts"))),
     ("engine/host.rs", Some(("Host", "pending"))),
     // The sources' own bookkeeping: what each source is asked and answers.
     ("fetching/source_manager.rs", None),
@@ -245,5 +250,68 @@ fn state_lives_in_one_lock() {
         "locks outside the engine's one state lock (put the state in `IndexerState`, or list \
          a data-plane handle's own lock in ALLOWED_LOCKS):\n{}",
         unlisted.join("\n")
+    );
+}
+
+/// napi runs an `async fn` on a borrow of what JavaScript holds, which is freed
+/// under it when its thread ends, and settles its promise, as `Env::spawn_future`
+/// does, through a channel that Node frees then too. `js_thread::spawn_future`
+/// takes only what it owns and knows when the thread is gone.
+#[test]
+fn promises_outlive_the_thread_they_were_made_on() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut violations = Vec::new();
+    for file in rust_files_under(&source_root) {
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut is_exported = false;
+        for line in text.lines().map(str::trim) {
+            if line.starts_with("#[napi") {
+                is_exported = true;
+                continue;
+            }
+            if line.starts_with("#[") || line.starts_with("//") {
+                continue;
+            }
+            if (is_exported && line.contains("async fn "))
+                || line.contains(concat!(".spawn_", "future("))
+            {
+                violations.push(format!("{}: {line}", file.display()));
+            }
+            is_exported = false;
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "take `env: &Env`, clone what the call needs, and return `js_thread::spawn_future(env, async move {{ .. }})`:\n{}",
+        violations.join("\n")
+    );
+}
+
+/// See `addon_runtime::handle`.
+#[test]
+fn only_one_place_asks_napi_for_its_runtime() {
+    let source_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let borrows = [
+        concat!("within_runtime_", "if_available"),
+        concat!("bindgen_prelude::", "spawn("),
+        concat!("bindgen_prelude::", "block_on("),
+        concat!("bindgen_prelude::", "spawn_blocking("),
+    ];
+    let mut violations = Vec::new();
+    for file in rust_files_under(&source_root) {
+        if file.ends_with("addon_runtime.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        for line in text.lines() {
+            if borrows.iter().any(|borrow| line.contains(borrow)) {
+                violations.push(format!("{}: {}", file.display(), line.trim()));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "use `crate::addon_runtime::handle()`, which holds no lock of napi's:\n{}",
+        violations.join("\n")
     );
 }

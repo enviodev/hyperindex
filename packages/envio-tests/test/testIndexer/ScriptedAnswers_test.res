@@ -206,7 +206,10 @@ Reply to them in this list, or keep them pending:
         mock.pendingItemsQueries,
         ~message="partition 0 was checked and left pending",
       ).toEqual([{partitionId: "0", fromBlock: 1, toBlock: Bounded(100), retryCount: 0}])
-      await mock.expectItemsQueries([{partitionId: "0", reply: Respond({items: []})}])
+      await mock.expectItemsQueries([
+        {partitionId: "0", reply: Respond({items: []})},
+        {partitionId: "1", fromBlock: 101, reply: LeavePending},
+      ])
       await indexer.getBatchWritePromise()
     },
   )
@@ -230,7 +233,7 @@ Reply to them in this list, or keep them pending:
         ),
       ).toEqual(
         Some(`expectItemsQueries matched every entry, but these pending queries are in none:
-  {partitionId: "1", fromBlock: 51, toBlock: Bounded(100), retryCount: 0}
+  {partitionId: "1", fromBlock: 51, toBlock: Unbounded, retryCount: 0}
 Reply to them in this list, or keep them pending:
   {partitionId: "1", reply: LeavePending}`),
       )
@@ -325,7 +328,10 @@ The list replies only once every entry matches, but the indexer may send a query
         {partitionId: "1", reply: Respond({items: []})},
         {partitionId: "0", reply: LeavePending},
       ])
-      await mock.expectItemsQueries([{partitionId: "0", reply: Respond({items: []})}])
+      await mock.expectItemsQueries([
+        {partitionId: "0", reply: Respond({items: []})},
+        {partitionId: "1", fromBlock: 101, reply: LeavePending},
+      ])
       let replied = mock.repliedItemsQueries->Array.copy
       let _ = await failureOf(
         mock.expectItemsQueries([

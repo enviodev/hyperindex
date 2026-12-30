@@ -211,6 +211,8 @@ describe("Stall check on a live height stream", () => {
       main.resolveGetHeightOrThrow(101)
       fallback.resolveGetHeightOrThrow(103)
       await fallback.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
+      // Polled until it catches up, and only then used again.
+      await main.expectNewHeightCalls(1)
       t.expect(indexer->waitLogs).toEqual([fallbackAhead])
     },
   )
@@ -235,6 +237,8 @@ describe("Stall check on a live height stream", () => {
       main.resolveGetHeightOrThrow(101)
       fallback.resolveGetHeightOrThrow(103)
       await fallback.expectItemsQueries([{fromBlock: 102, reply: LeavePending}])
+      // Polled until it catches up, and only then used again.
+      await main.expectNewHeightCalls(1)
       t.expect(indexer->waitLogs).toEqual([fallbackAhead])
     },
   )

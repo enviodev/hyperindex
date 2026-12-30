@@ -40,7 +40,6 @@ let chainYaml = (chainId, ~maxReorgDepth) =>
 // One chain, and the default cross-chain entities that make its checkpoint
 // sequence a shared one.
 let singleChainScenario = Scenario.make(
-  ~supervised=false,
   ~schema,
   ~handlers,
   ~configYaml=`
@@ -57,7 +56,6 @@ chains:${chainYaml(100, ~maxReorgDepth=0)}
 // No cross-chain entity, so each chain counts its own checkpoints and only the
 // chain that can be rolled back keeps any.
 let perChainScenario = Scenario.make(
-  ~supervised=false,
   ~schema,
   ~handlers,
   ~configYaml=`
@@ -75,7 +73,6 @@ chains:${chainYaml(100, ~maxReorgDepth=199)}${chainYaml(1337, ~maxReorgDepth=0)}
 // A reorg depth, but no rollback to use it: a run resumed within that depth of
 // the head starts in the reorg threshold, which is all it would take otherwise.
 let noRollbackScenario = Scenario.make(
-  ~supervised=false,
   ~schema,
   ~handlers,
   ~configYaml=`

@@ -2,7 +2,7 @@
 //! transactions they run in.
 
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -32,6 +32,7 @@ use super::select;
 use super::write::{self, Render, Source, UnnestArray};
 use crate::entity_filter::Condition;
 use crate::js_number::count_to_js;
+use crate::running_batch::RunningBatch;
 use crate::storage::changes::ChangeSet;
 use crate::storage::columnar::{Arena, Column, ColumnKind};
 use crate::storage::effect_cache::{CacheFile, EffectCache, StoredCache};
@@ -329,6 +330,25 @@ pub(crate) struct Storage {
     deliveries: Table,
     /// An effect's cache is written and read before anything else names it.
     caches: Mutex<HashMap<String, Arc<Table>>>,
+    /// The effect caches the schema holds, by table name: those a run resumed,
+    /// and those it has written since.
+    stored_caches: Mutex<HashSet<String>>,
+    /// Held while they are saved. A save after they ended would read as a kill
+    /// to the next start.
+    have_running_batches_ended: tokio::sync::Mutex<bool>,
+}
+
+/// The rows to upsert out of an effect cache's: handler threads can make the
+/// same call each, and one statement can't upsert a row twice.
+fn last_of_each_id(rows: &Arena) -> Vec<usize> {
+    let ids = &rows.columns()[0];
+    let mut seen = HashSet::new();
+    let mut last_rows = (0..rows.rows())
+        .rev()
+        .filter(|&row| seen.insert(ids.bytes_at(row)))
+        .collect::<Vec<_>>();
+    last_rows.reverse();
+    last_rows
 }
 
 /// The failure worth reporting out of a transaction's: the first one that is
@@ -412,6 +432,8 @@ impl Storage {
             raw_events: Table::raw_events(),
             deliveries: Table::deliveries(),
             caches: Mutex::new(HashMap::new()),
+            stored_caches: Mutex::new(HashSet::new()),
+            have_running_batches_ended: tokio::sync::Mutex::new(false),
         })
     }
 
@@ -665,7 +687,9 @@ impl Storage {
     /// transaction to lock the parent table, so it is truncated and its own
     /// indexes dropped, which leaves it as good as new for the backfill. Both
     /// come last, so a query over every chain waits on their locks only briefly.
-    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
+    ///
+    /// Returns whether the schema is of an older version, and got what it lacked.
+    pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<bool> {
         let schema = self.schema();
         let chain_ids = inputs
             .iter()
@@ -704,6 +728,16 @@ impl Storage {
                 .map(EffectCache::table_name),
         );
 
+        // Not otherwise: a new column waits for every write another process is in
+        // the middle of.
+        let read_running = internal::read_running_batches(schema);
+        let params = [chain_ids_param(&[])];
+        let is_of_older_version = missing_as_none(self.client.query(&read_running, &params))
+            .await?
+            .is_none();
+        if is_of_older_version {
+            self.add_what_older_versions_lack().await?;
+        }
         let transaction = self.client.begin().await?;
         let outcome = async {
             for delete in &deletes {
@@ -721,7 +755,8 @@ impl Storage {
             anyhow::Ok(())
         }
         .await;
-        finish(transaction, outcome).await
+        finish(transaction, outcome).await?;
+        Ok(is_of_older_version)
     }
 
     /// None for a schema an older envio built, which keeps none.
@@ -833,6 +868,7 @@ impl Storage {
     /// tens of millions of addresses costs every process that reads it whole.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
         let schema = self.schema();
+        let read_running = internal::read_running_batches(schema);
         let (read_addresses, read_checkpoints, read_effects, read_counts, read_boundaries) = (
             internal::read_addresses_of_chains(schema),
             internal::read_reorg_checkpoints(schema),
@@ -848,6 +884,7 @@ impl Storage {
             (effect_rows, _),
             (count_rows, _),
             (boundary_rows, _),
+            running,
             caches,
             (),
         ) = futures_util::try_join!(
@@ -857,9 +894,14 @@ impl Storage {
             self.client.query(&read_effects, &[]),
             self.client.query(&read_counts, &params),
             self.client.query(&read_boundaries, &params),
+            missing_as_none(self.client.query(&read_running, &params)),
             self.effect_caches(|cache| cache.serves(chain_ids)),
             self.indexes.reload(),
         )?;
+        let has_added_what_older_versions_lack = running.is_none();
+        if has_added_what_older_versions_lack {
+            self.add_what_older_versions_lack().await?;
+        }
         let mut addresses = Addresses::default();
         for row in &address_rows {
             addresses.chain_ids.push(cell(row, 0)?);
@@ -907,7 +949,102 @@ impl Storage {
                     .collect::<Result<_>>()?,
                 rollback_boundaries: deliveries(&boundary_rows)?,
             },
+            left_running: running
+                .map(|(rows, _)| rows)
+                .unwrap_or_default()
+                .iter()
+                .map(|row| {
+                    Ok(RunningBatch {
+                        chain_id: cell(row, 0)?,
+                        from_block: cell(row, 1)?,
+                        to_block: cell(row, 2)?,
+                        is_on_its_own: cell(row, 3)?,
+                    })
+                })
+                .collect::<Result<_>>()?,
+            has_added_what_older_versions_lack,
         })
+    }
+
+    /// For a schema an envio before indexing errors created, which its data
+    /// needs no resync for.
+    async fn add_what_older_versions_lack(&self) -> Result<()> {
+        let schema = self.schema();
+        let created = self
+            .client
+            .batch(&format!(
+                "{}\n{}\n{}\n{}",
+                internal::lock_views(schema),
+                self.create_table(&internal::running_batches()),
+                internal::add_indexing_error_block(schema),
+                internal::views(schema)
+            ))
+            .await;
+        match created {
+            // Another process that indexes other chains created it meanwhile,
+            // which `IF NOT EXISTS` doesn't see.
+            Err(error) if matches!(sql_state(&error), Some("42P07" | "23505")) => Ok(()),
+            created => created,
+        }
+    }
+
+    /// Saves what a handler thread runs now, in place of what it ran before on
+    /// `ended_chain_ids`, none of which it runs now.
+    pub(crate) async fn replace_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        running: &[RunningBatch],
+    ) -> Result<()> {
+        let have_ended = self.have_running_batches_ended.lock().await;
+        if *have_ended {
+            return Ok(());
+        }
+        let column = |value: fn(&RunningBatch) -> i64| {
+            array_literal(running.iter().map(|batch| Some(value(batch).to_string())))
+        };
+        self.client
+            .execute(
+                &internal::replace_running_batches(self.schema()),
+                &[
+                    chain_ids_param(ended_chain_ids),
+                    column(|batch| batch.chain_id),
+                    column(|batch| batch.from_block),
+                    column(|batch| batch.to_block),
+                    array_literal(
+                        running
+                            .iter()
+                            .map(|batch| Some(batch.is_on_its_own.to_string())),
+                    ),
+                ],
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// The process ends, and not because of what it ran. A chain with an
+    /// indexing error gets one more start on its block, as whoever starts it
+    /// again may have changed what stopped it.
+    pub(crate) async fn end_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        chain_ids_with_indexing_error: &[i64],
+    ) -> Result<()> {
+        // Handlers still run, so this waits for the save under way.
+        *self.have_running_batches_ended.lock().await = true;
+        let schema = self.schema();
+        self.client
+            .execute(
+                &internal::delete_running_batches(schema),
+                &[chain_ids_param(ended_chain_ids)],
+            )
+            .await?;
+        self.client
+            .execute(
+                &internal::give_running_batches_another_start(schema),
+                &[chain_ids_param(chain_ids_with_indexing_error)],
+            )
+            .await?;
+        Ok(())
     }
 
     /// Registers effects, as (name, mode), and returns each with the id
@@ -1197,6 +1334,9 @@ impl Storage {
     ) -> Result<Vec<StoredCache>> {
         let schema = self.schema();
         let caches = self.effect_cache_names(wanted).await?;
+        self.stored_caches
+            .lock()
+            .extend(caches.iter().map(EffectCache::table_name));
         let counts_sql = caches
             .iter()
             .map(|cache| internal::count_rows(schema, &cache.table_name()))
@@ -1213,6 +1353,11 @@ impl Storage {
                 })
             })
             .collect()
+    }
+
+    /// Whether an effect's outputs can be read from its cache.
+    pub(crate) fn holds_effect_cache(&self, table: &str) -> bool {
+        self.stored_caches.lock().contains(table)
     }
 
     pub(crate) async fn upload_effect_cache(&self, files: &[CacheFile]) -> Result<()> {
@@ -1352,12 +1497,15 @@ impl Storage {
         let caches = async {
             let writes = batch.effect_caches.iter().map(|write| async move {
                 let table = self.effect_cache_table(&write.table);
-                if write.create {
+                if !self.holds_effect_cache(&write.table) {
                     let fail = |error| Failure::new(insert_context(table.name()), error);
                     let create = self.create_table(&table.spec);
                     self.client.batch(&create).await.map_err(fail)?;
                 }
-                self.insert(None, &table, &write.rows).await
+                self.insert_rows(None, &table, &write.rows, &last_of_each_id(&write.rows))
+                    .await?;
+                self.stored_caches.lock().insert(write.table.clone());
+                Ok(())
             });
             settle(join_all(writes).await)
         };
@@ -1627,11 +1775,21 @@ impl Storage {
         rows: &Arena,
     ) -> std::result::Result<(), Failure> {
         let all = (0..rows.rows()).collect::<Vec<_>>();
+        self.insert_rows(transaction, table, rows, &all).await
+    }
+
+    async fn insert_rows(
+        &self,
+        transaction: Option<&Transaction>,
+        table: &Table,
+        rows: &Arena,
+        inserted: &[usize],
+    ) -> std::result::Result<(), Failure> {
         self.run_insert(
             transaction,
             &table.spec,
             table.sources(rows.columns()),
-            &all,
+            inserted,
             StagedRows {
                 table,
                 columns: rows.columns(),
@@ -1867,6 +2025,8 @@ fn meta_params(meta: &ChainMeta) -> Vec<Param> {
         meta.ready_at
             .map_or(Param::Null, |time| Param::Text(time.to_string())),
         Param::Text(meta.is_hyper_sync.to_string()),
+        meta.indexing_error_block
+            .map_or(Param::Null, |block| Param::Text(block.to_string())),
     ]
 }
 

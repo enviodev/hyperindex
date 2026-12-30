@@ -1,16 +1,3 @@
-// The type reflects an cache table in the db
-// It might be present even if the effect is not used in the application.
-// The stored caches are keyed by `tableName` (the full cache address), so a
-// cross-chain and a chain-scoped cache for the same effect are tracked
-// independently.
-type effectCacheRecord = {
-  effectName: string,
-  scope: Internal.chainScope,
-  tableName: string,
-  // Number of rows in the table
-  mutable count: int,
-}
-
 // Carries the already-resolved cache address (`table`) rather than an effect +
 // scope: the scope is contextual (resolved per call from the handler's chain),
 // so the write layer only needs the concrete table it targets.
@@ -18,7 +5,6 @@ type updatedEffectCache = {
   table: Table.table,
   itemSchema: S.t<Internal.effectCacheItem>,
   items: array<Internal.effectCacheItem>,
-  shouldInitialize: bool,
 }
 
 // A call of an effect with mode "durableDeliveryAfterCommit", saved with the
@@ -112,6 +98,9 @@ type storage = {
 }
 
 exception StorageError({message: string, reason: exn})
+
+// A handler of this block saved an entity with a value its field can't take.
+exception EntityRefused({error: exn, chainId: ChainId.t, blockNumber: int})
 
 // The database connection went before the operation got through. Raised only
 // where sending the operation again as it was is safe: a read or an upsert.

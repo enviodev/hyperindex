@@ -246,11 +246,21 @@ describe("Waiting for the first height", () => {
 })
 
 describe("Waiting for a new block during backfill", () => {
-  scenario->Scenario.it(
-    "Polls at the reduced interval while the chain is held back from realtime",
-    ~sources=[{chain: 1337, pollingInterval: 1}],
+  Scenario.make(
+    ~configYaml=configYaml ++ `  - id: 1
+    rpc:
+      url: https://rpc.example.test
+      for: sync
+    start_block: 1
+    contracts:
+      - name: Gravatar
+        address: "0x2B2f78c5BF6D9C12Ee1225D5F374aa91204580c3"
+`,
+    ~schema,
+  )->Scenario.it(
+    "Polls at the reduced interval while another chain is still backfilling",
+    ~sources=[{chain: 1337, pollingInterval: 1}, {chain: 1}],
     ~sourceTiming={reducedPollingInterval: 10_000},
-    ~holdRealtime=true,
     async (~t, ~indexer, ~source) => {
       let sync = source(1337)
       await backfill(~sync)

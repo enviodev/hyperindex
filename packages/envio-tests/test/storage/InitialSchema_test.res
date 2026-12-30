@@ -143,10 +143,10 @@ ORDER BY ty.typname COLLATE "C";`,
             [
               "r Asset(id text NOT NULL, owner_id text NOT NULL, name text, amount numeric NOT NULL, price numeric(10,8) NOT NULL, ratio double precision NOT NULL, count integer NOT NULL, flag boolean NOT NULL, at timestamp with time zone, data text NOT NULL, doc jsonb NOT NULL, kind kind NOT NULL, tags text[] NOT NULL, amounts numeric[] NOT NULL)",
               "r Owner(id text NOT NULL)",
-              "v _meta(chainId integer, ecosystem text, startBlock integer, endBlock integer, progressBlock integer, progressBlockTime timestamp with time zone, bufferBlock integer, firstEventBlock integer, eventsProcessed real, sourceBlock integer, readyAt timestamp with time zone, isReady boolean)",
+              "v _meta(chainId integer, ecosystem text, startBlock integer, endBlock integer, progressBlock integer, progressBlockTime timestamp with time zone, bufferBlock integer, firstEventBlock integer, eventsProcessed real, sourceBlock integer, readyAt timestamp with time zone, isReady boolean, hasIndexingError boolean, indexingErrorBlock integer)",
               "v chain_metadata(block_height integer, chain_id integer, ecosystem text, end_block integer, first_event_block_number integer, is_hyper_sync boolean, latest_fetched_block_number integer, latest_processed_block integer, num_batches_fetched integer, num_events_processed real, start_block integer, timestamp_caught_up_to_head_or_endblock timestamp with time zone)",
               "r envio_addresses(chain_id integer NOT NULL, address bytea NOT NULL, contract_id smallint NOT NULL, registration_block integer NOT NULL)",
-              "r envio_chains(id integer NOT NULL, ecosystem text NOT NULL, start_block integer NOT NULL, end_block integer, max_reorg_depth integer NOT NULL, buffer_block integer NOT NULL, source_block integer NOT NULL, first_event_block integer, ready_at timestamp with time zone, events_processed bigint NOT NULL, _is_hyper_sync boolean NOT NULL, progress_block integer NOT NULL, progress_block_time timestamp with time zone, checkpoint_id bigint NOT NULL)",
+              "r envio_chains(id integer NOT NULL, ecosystem text NOT NULL, start_block integer NOT NULL, end_block integer, max_reorg_depth integer NOT NULL, buffer_block integer NOT NULL, source_block integer NOT NULL, first_event_block integer, ready_at timestamp with time zone, events_processed bigint NOT NULL, _is_hyper_sync boolean NOT NULL, progress_block integer NOT NULL, progress_block_time timestamp with time zone, checkpoint_id bigint NOT NULL, indexing_error_block integer)",
               "r envio_checkpoints(chain_id integer NOT NULL, id bigint NOT NULL, block_number integer NOT NULL, block_hash text, events_processed integer NOT NULL)",
               "r envio_contracts(id smallint NOT NULL, name text NOT NULL)",
               "r envio_deliveries(chain_id integer NOT NULL, checkpoint_id bigint NOT NULL, delivery_index_in_checkpoint integer NOT NULL, effect_id integer NOT NULL, is_rollback_boundary boolean NOT NULL, input text NOT NULL, status envio_delivery_status DEFAULT 'pending'::envio_delivery_status, attempt_count integer DEFAULT 0, first_attempted_at timestamp with time zone, last_attempted_at timestamp with time zone, finished_at timestamp with time zone, last_error text)",
@@ -154,6 +154,7 @@ ORDER BY ty.typname COLLATE "C";`,
               "r envio_history_Asset(id text NOT NULL, owner_id text, name text, amount numeric, price numeric(10,8), ratio double precision, count integer, flag boolean, at timestamp with time zone, data text, doc jsonb, kind kind, tags text[], amounts numeric[], envio_checkpoint_id bigint NOT NULL, envio_change envio_history_change NOT NULL)",
               "r envio_history_Owner(id text NOT NULL, envio_checkpoint_id bigint NOT NULL, envio_change envio_history_change NOT NULL)",
               "r envio_info(id integer NOT NULL DEFAULT 1, config text NOT NULL, instance text NOT NULL)",
+              "r envio_running_batches(chain_id integer NOT NULL, from_block integer NOT NULL, to_block integer NOT NULL, is_on_its_own boolean NOT NULL)",
               "r raw_events(chain_id integer NOT NULL, event_id bigint NOT NULL, event_name text NOT NULL, contract_name text NOT NULL, block_number integer NOT NULL, log_index integer NOT NULL, src_address text NOT NULL, block_hash text NOT NULL, block_timestamp integer NOT NULL, block_fields jsonb NOT NULL, transaction_fields jsonb NOT NULL, params jsonb NOT NULL, serial bigint NOT NULL DEFAULT nextval('raw_events_serial_seq'::regclass))",
             ],
             [
@@ -168,6 +169,7 @@ ORDER BY ty.typname COLLATE "C";`,
               "envio_history_Asset(id, envio_checkpoint_id)",
               "envio_history_Owner(id, envio_checkpoint_id)",
               "envio_info(id)",
+              "envio_running_batches(chain_id)",
               "raw_events(serial)",
             ],
             [
@@ -181,8 +183,8 @@ ORDER BY ty.typname COLLATE "C";`,
             // resync, so a grant on the schema itself would not outlive it.
             [{usage: false, create: false}],
             %raw(`[
-          {"row": {"chainId": 1, "ecosystem": "evm", "startBlock": 100, "endBlock": 200, "progressBlock": -1, "progressBlockTime": null, "bufferBlock": -1, "firstEventBlock": null, "eventsProcessed": 0, "sourceBlock": 0, "readyAt": null, "isReady": false}},
-          {"row": {"chainId": 137, "ecosystem": "evm", "startBlock": 0, "endBlock": null, "progressBlock": -1, "progressBlockTime": null, "bufferBlock": -1, "firstEventBlock": null, "eventsProcessed": 0, "sourceBlock": 0, "readyAt": null, "isReady": false}}
+          {"row": {"chainId": 1, "ecosystem": "evm", "startBlock": 100, "endBlock": 200, "progressBlock": -1, "progressBlockTime": null, "bufferBlock": -1, "firstEventBlock": null, "eventsProcessed": 0, "sourceBlock": 0, "readyAt": null, "isReady": false, "hasIndexingError": false, "indexingErrorBlock": null}},
+          {"row": {"chainId": 137, "ecosystem": "evm", "startBlock": 0, "endBlock": null, "progressBlock": -1, "progressBlockTime": null, "bufferBlock": -1, "firstEventBlock": null, "eventsProcessed": 0, "sourceBlock": 0, "readyAt": null, "isReady": false, "hasIndexingError": false, "indexingErrorBlock": null}}
         ]`),
             %raw(`[
           {"row": {"block_height": 0, "chain_id": 1, "ecosystem": "evm", "end_block": 200, "first_event_block_number": null, "is_hyper_sync": false, "latest_fetched_block_number": -1, "latest_processed_block": -1, "num_batches_fetched": 0, "num_events_processed": 0, "start_block": 100, "timestamp_caught_up_to_head_or_endblock": null}},

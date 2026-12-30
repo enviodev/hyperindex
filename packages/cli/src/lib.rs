@@ -6,6 +6,7 @@
     )
 )]
 
+mod addon_runtime;
 mod address_store;
 #[cfg(test)]
 mod allocation_counter;
@@ -25,6 +26,7 @@ mod fetching;
 )]
 mod indexer;
 mod js_thread;
+mod task_thread;
 pub(crate) use cli_args::clap_definitions;
 pub(crate) use cli_args::init_config;
 mod codegen;
@@ -34,6 +36,7 @@ mod constants;
 mod docker_env;
 mod engine;
 mod executor;
+mod heap_guard;
 mod hex;
 mod hypersync_http;
 mod js_number;
@@ -57,8 +60,10 @@ mod napi;
     )
 )]
 mod process_end;
+mod process_resources;
 mod project_paths;
 mod registration_start_block;
+mod running_batch;
 mod scripts;
 mod service_health;
 mod sources;

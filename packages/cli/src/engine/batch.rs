@@ -104,62 +104,6 @@ pub(crate) struct ChainBeforeBatch {
     /// Whether the chain's writes keep history, as the batch begins: entering
     /// the reorg threshold after this batch leaves its decision as it was.
     pub(crate) should_save_history: bool,
-    /// Items built ahead for this batch, taken when they answer its build.
-    pub(crate) prebuilt: Option<Prebuilt>,
-}
-
-/// Items built ahead from `from_block` for `target_items`, reading no further
-/// than `max_block`.
-pub(crate) struct Prebuilt {
-    pub(crate) from_block: i64,
-    pub(crate) max_block: i64,
-    pub(crate) target_items: u32,
-    pub(crate) items: tokio::sync::oneshot::Receiver<Result<HeldItems>>,
-}
-
-/// Builds a prebuilt's items: what it is waiting on.
-pub(crate) struct Prebuild {
-    buffer: ChainBuffer,
-    from_block: i64,
-    max_block: i64,
-    target_items: u32,
-    items: tokio::sync::oneshot::Sender<Result<HeldItems>>,
-}
-
-impl Prebuild {
-    /// The items to wait for, and the build that sends them.
-    pub(crate) fn start(
-        buffer: ChainBuffer,
-        from_block: i64,
-        max_block: i64,
-        target_items: u32,
-    ) -> (Prebuilt, Prebuild) {
-        let (sender, receiver) = tokio::sync::oneshot::channel();
-        (
-            Prebuilt {
-                from_block,
-                max_block,
-                target_items,
-                items: receiver,
-            },
-            Prebuild {
-                buffer,
-                from_block,
-                max_block,
-                target_items,
-                items: sender,
-            },
-        )
-    }
-
-    pub(crate) async fn run(self) {
-        let built = self
-            .buffer
-            .build_handlers(self.from_block, self.max_block, self.target_items)
-            .await;
-        // The batch it was for may have gone without it.
-        let _ = self.items.send(built);
-    }
 }
 
 /// Where a batch leaves a chain it moved.
@@ -191,7 +135,8 @@ pub(crate) struct Batch {
     pub(crate) chains: Vec<ChainItems>,
     pub(crate) progressed_chains: Vec<ChainAfterBatch>,
     pub(crate) checkpoints: Checkpoints,
-    /// Every chain's id with whether its writes keep history, by chain id.
+    /// The id of each chain it was built from with whether its writes keep
+    /// history, by chain id.
     pub(crate) history: Vec<(u64, bool)>,
 }
 
@@ -271,27 +216,10 @@ pub(crate) fn sort_for_batch(chains: &[ChainOrderInput], target_items: u32) -> V
     order
 }
 
-async fn build_items(chain: &mut ChainBeforeBatch, target_items: u32) -> Result<HeldItems> {
-    let from_block = chain.progress_block_number + 1;
-    let max_block = chain.buffer_block_number;
-    if let Some(prebuilt) = chain.prebuilt.take()
-        && prebuilt.from_block == from_block
-        && prebuilt.max_block <= max_block
-        && prebuilt.target_items == target_items
-        && let Ok(built) = prebuilt.items.await
-    {
-        return built;
-    }
-    chain
-        .buffer
-        .build_handlers(from_block, max_block, target_items)
-        .await
-}
-
 /// Builds a batch from `chains`, by chain id. Within a chain, checkpoints
 /// ascend with block order.
 pub(crate) async fn make(
-    mut chains: Vec<ChainBeforeBatch>,
+    chains: Vec<ChainBeforeBatch>,
     target_items: u32,
     is_realtime: bool,
 ) -> Result<Batch> {
@@ -313,7 +241,7 @@ pub(crate) async fn make(
         if total_batch_size >= target_items {
             break;
         }
-        let chain = &mut chains[index];
+        let chain = &chains[index];
         let chain_id = chain.chain_id;
         let from_block = chain.progress_block_number + 1;
         let max_block = chain.buffer_block_number;
@@ -329,7 +257,10 @@ pub(crate) async fn make(
             (None, max_block)
         } else {
             let started = Instant::now();
-            let items = build_items(chain, target_items - total_batch_size).await?;
+            let items = chain
+                .buffer
+                .build_handlers(from_block, max_block, target_items - total_batch_size)
+                .await?;
             let last_block = items.last_block().unwrap_or(max_block);
             (Some((items, started.elapsed().as_secs_f64())), last_block)
         };

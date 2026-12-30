@@ -217,7 +217,7 @@ fn spawn_writer(sinks: Vec<Sink>) -> io::Result<mpsc::SyncSender<Message>> {
 struct Stream {
     /// The process's own descriptor, which the stream must never close.
     file: ManuallyDrop<File>,
-    /// Workers share their supervisor's pipe, and only a write of at most
+    /// Processes can share a pipe, and only a write of at most
     /// `PIPE_BUF` bytes reaches it whole, so a batch is cut into such writes at
     /// line ends.
     is_pipe: bool,
@@ -296,11 +296,6 @@ fn stdout() -> &'static Stream {
     STDOUT.get_or_init(|| Stream::new(libc::STDOUT_FILENO))
 }
 
-fn stderr() -> &'static Stream {
-    static STDERR: OnceLock<Stream> = OnceLock::new();
-    STDERR.get_or_init(|| Stream::new(libc::STDERR_FILENO))
-}
-
 /// Above the display while one is running, which a direct write would land in
 /// the middle of, and to stdout otherwise.
 fn write_to_stdout_or_above_display(bytes: &[u8]) -> io::Result<()> {
@@ -310,20 +305,7 @@ fn write_to_stdout_or_above_display(bytes: &[u8]) -> io::Result<()> {
     stdout().write_all(bytes)
 }
 
-/// A line already written by a worker's logger, passed on as it is.
-pub(crate) fn write_stdout_line(line: &str) {
-    let _ = write_to_stdout_or_above_display(format!("{line}\n").as_bytes());
-}
-
-pub(crate) fn write_stderr_line(line: &str) {
-    let line = format!("{line}\n");
-    if !crate::tui::print_above_stderr(line.as_bytes()) {
-        let _ = stderr().write_all(line.as_bytes());
-    }
-}
-
-/// `NO_COLOR` wins over `FORCE_COLOR`, which the supervisor sets for workers
-/// whose output it pipes to a terminal. CI log viewers render colour, so CI
+/// `NO_COLOR` wins over `FORCE_COLOR`. CI log viewers render colour, so CI
 /// output is coloured though it isn't a terminal.
 fn supports_color(
     force_color: Option<&str>,

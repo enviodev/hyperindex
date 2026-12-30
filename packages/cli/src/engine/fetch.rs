@@ -9,38 +9,45 @@ use crate::fetching::source_manager::BlockRangeFetchResponse;
 use crate::fetching::tick::{TickChain, plan_tick};
 
 impl IndexerState {
-    /// A fetch tick, unless the run stopped or a reorg is resolving: a query
-    /// planned then is never sent, and the rollback would find it in flight.
+    /// A fetch tick, unless the run stopped. A paused chain is left out, and
+    /// one a reorg takes back: a query planned for it is never sent, and the
+    /// rollback would find it in flight.
     pub(super) fn plan_fetch(&mut self, lent: &Lent) {
-        if self.stopped || self.reorg.is_resolving() {
+        if self.stopped {
             return;
         }
         let is_realtime = self.is_realtime();
+        let target_buffer_size = self.target_buffer_size(lent);
+        let is_planned: Vec<bool> = (0..self.chains.len())
+            .map(|chain_index| !self.is_paused(chain_index))
+            .collect();
+        let planned_indexes: Vec<usize> = (0..self.chains.len())
+            .filter(|&chain_index| is_planned[chain_index])
+            .collect();
         let planned = {
             let mut tick_chains: Vec<TickChain> = lent
                 .chains
                 .iter()
                 .zip(&mut self.chains)
-                .map(|(chain, chain_state)| TickChain {
+                .zip(is_planned)
+                .filter(|(_, is_planned)| *is_planned)
+                .map(|((chain, chain_state), _)| TickChain {
                     chain,
                     facts: chain_state.processing_facts(),
                     fetch_state: &mut chain_state.fetch,
                 })
                 .collect();
-            plan_tick(
-                &mut tick_chains,
-                lent.settings.target_buffer_size,
-                is_realtime,
-            )
+            plan_tick(&mut tick_chains, target_buffer_size, is_realtime)
         };
         match planned {
             Err(message) => self.fail(lent, Failure::new(message, None)),
             Ok(actions) => {
-                for (chain_index, action) in actions {
+                for (planned_index, action) in actions {
+                    let chain_index = planned_indexes[planned_index];
                     self.tasks.push(Task::Fetch {
                         chain_index,
                         action,
-                        fetch_epoch: self.fetch_epoch,
+                        fetch_epoch: self.chains[chain_index].fetch_epoch,
                     });
                 }
             }
@@ -54,7 +61,7 @@ impl IndexerState {
         known_height: i64,
         fetch_epoch: u64,
     ) {
-        if self.is_fetch_stale(fetch_epoch) {
+        if self.is_fetch_stale(chain_index, fetch_epoch) {
             return;
         }
         let applied = query::apply_new_height(
@@ -67,7 +74,7 @@ impl IndexerState {
             return;
         }
         self.plan_fetch(lent);
-        self.kick_processing(lent);
+        self.kick_handler_thread(lent, self.handler_thread_of(chain_index));
     }
 
     pub(super) fn apply_query_response(
@@ -78,7 +85,7 @@ impl IndexerState {
         response: &BlockRangeFetchResponse,
         fetch_epoch: u64,
     ) {
-        if self.is_fetch_stale(fetch_epoch) {
+        if self.is_fetch_stale(chain_index, fetch_epoch) {
             return;
         }
         let chain = &lent.chains[chain_index];
@@ -110,7 +117,7 @@ impl IndexerState {
                 if has_registering_blocks {
                     self.start_contract_register(chain_index);
                 }
-                self.kick_processing(lent);
+                self.kick_handler_thread(lent, self.handler_thread_of(chain_index));
             }
         }
     }

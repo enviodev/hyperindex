@@ -418,7 +418,7 @@ type t = {
   attachIndexer: (
     ~waitUntilIdle: unit => promise<unit>,
     ~progressBlock: unit => promise<option<int>>,
-    ~isRegisteringContracts: unit => bool,
+    ~isIndexerMoving: unit => bool,
   ) => unit,
   // Waits for the queries the indexer is sending to settle, those a running
   // contractRegister adds included, then empty-responds every pending query, up
@@ -450,7 +450,14 @@ type t = {
   // then answers it from the source's chain. A lookup of other blocks, or more
   // than one pending, fails at once naming what was asked. A rollback looks up
   // every block of the reorg window it read below the reorged one.
-  expectBlockHashLookup: (expectedBlockHashLookup, ~within: float=?) => promise<unit>,
+  // `beforeReply` runs while the rollback still waits for the answer: the only
+  // time to drain the queries from before it, since those it sends after may
+  // arrive at once.
+  expectBlockHashLookup: (
+    expectedBlockHashLookup,
+    ~beforeReply: unit => promise<unit>=?,
+    ~within: float=?,
+  ) => promise<unit>,
   // What the source has been asked and not answered, for a failure report.
   describeState: unit => string,
   // Throws if a height answer given before its call arrived is still waiting
@@ -712,6 +719,8 @@ let make = (
   ~label=?,
   // Hears what the source is asked and told, for the virtual clock's timeline.
   ~note: string => unit=_ => (),
+  // Called with every answer, so the ones given together arrive together.
+  ~holdIndexerThisTurn: unit => unit=() => (),
   ~virtualTime=false,
 ) => {
   let implement = (method: method, fn) => {
@@ -810,7 +819,7 @@ let make = (
   let quietMicrotasks = 20
   let arrivalGeneration = ref(0)
   let settling = ref(false)
-  let isRegisteringContracts = ref(() => false)
+  let isIndexerMoving = ref(() => false)
   let notifyArrival = () => {
     arrivalGeneration := arrivalGeneration.contents + 1
     if !settling.contents {
@@ -821,10 +830,9 @@ let make = (
             settle(~generation=arrivalGeneration.contents, ~quiet=0)
           } else if quiet < quietMicrotasks {
             settle(~generation, ~quiet=quiet + 1)
-          } else if isRegisteringContracts.contents() {
-            // Real time: a contractRegister run builds off the JS thread and
-            // runs handlers off the clock; the queries its registrations add
-            // belong to this burst.
+          } else if isIndexerMoving.contents() {
+            // The indexer moves on threads of its own, and what it asks for
+            // next belongs to this burst.
             let _ = setTimeout(() => settle(~generation=arrivalGeneration.contents, ~quiet=0), 1)
           } else {
             settling := false
@@ -856,9 +864,11 @@ let make = (
       })
       ->ignore
     })
-  // A burst still landing would have its first call taken for all of it.
+  // A burst still landing would have its first call taken for all of it, and an
+  // indexer still moving may have one on its way.
   let awaitSettled = async (~deadline) =>
-    if settling.contents {
+    if settling.contents || isIndexerMoving.contents() {
+      notifyArrival()
       let _ = await nextArrival(~deadline)
     }
 
@@ -1334,13 +1344,17 @@ let make = (
   let native = (~clock: Clock.t) => {
     let nativeRef: ref<option<Core.scriptedSource>> = ref(None)
     let native = () => nativeRef.contents->Option.getUnsafe
+    let answering = () => {
+      holdIndexerThisTurn()
+      native()
+    }
     let unsubscribe = ref(None)
     // Only what a call's promise threw is the call's failure. An answer can
     // throw too, for a delivery it ran that threw, and that stays an unhandled
     // rejection rather than a failure of a call already answered.
     let answerWhenSettled = (promise, ~call, answer) =>
       promise
-      ->Native.thenOrCatch(answer, exn => native()->Native.threw(call, exn->Native.message))
+      ->Native.thenOrCatch(answer, exn => answering()->Native.threw(call, exn->Native.message))
       ->ignore
     let closeStream = () =>
       switch unsubscribe.contents {
@@ -1356,11 +1370,11 @@ let make = (
         | promise =>
           promise->answerWhenSettled(~call, ({result, requestStats}) =>
             switch result {
-            | Ok(height) => native()->Native.answerHeight(call, height, requestStats)
-            | Error(failure) => native()->Native.fail(call, failure, requestStats)
+            | Ok(height) => answering()->Native.answerHeight(call, height, requestStats)
+            | Error(failure) => answering()->Native.fail(call, failure, requestStats)
             }
           )
-        | exception exn => native()->Native.threw(call, exn->Native.message)
+        | exception exn => answering()->Native.threw(call, exn->Native.message)
         }
       | GetItems({call, query}) =>
         switch getItems(~native=Some(native()), ~call, query) {
@@ -1368,43 +1382,43 @@ let make = (
           promise->answerWhenSettled(~call, ({result, requestStats}) =>
             switch result {
             | Ok({latestFetchedBlockNumber, knownHeight}) =>
-              native()->Native.answerItems(
+              answering()->Native.answerItems(
                 call,
                 latestFetchedBlockNumber,
                 knownHeight->Null.fromOption,
                 requestStats,
               )
-            | Error(failure) => native()->Native.fail(call, failure, requestStats)
+            | Error(failure) => answering()->Native.fail(call, failure, requestStats)
             }
           )
-        | exception exn => native()->Native.threw(call, exn->Native.message)
+        | exception exn => answering()->Native.threw(call, exn->Native.message)
         }
       | GetBlockHashes({call, blockNumbers}) =>
         if canReadBlockHashes {
           getBlockHashes(blockNumbers)->answerWhenSettled(~call, ({result, requestStats}) =>
             switch result {
-            | Ok(blocks) => native()->Native.answerBlockHashes(call, blocks, requestStats)
-            | Error(failure) => native()->Native.fail(call, failure, requestStats)
+            | Ok(blocks) => answering()->Native.answerBlockHashes(call, blocks, requestStats)
+            | Error(failure) => answering()->Native.fail(call, failure, requestStats)
             }
           )
         } else {
-          native()->Native.threw(call, "The source can't read block hashes")
+          answering()->Native.threw(call, "The source can't read block hashes")
         }
       | SetStream({enabled: true}) =>
         closeStream()
         if canStream {
           switch subscribeHeights(
-            ~onHeight=height => native()->Native.pushHeight(height),
+            ~onHeight=height => answering()->Native.pushHeight(height),
             ~onStatus=status =>
               switch status {
-              | Live => native()->Native.pushLive
+              | Live => answering()->Native.pushLive
               | Down({reason, ?detail}) =>
-                native()->Native.pushDown(reason->Source.downReasonLabel, detail)
+                answering()->Native.pushDown(reason->Source.downReasonLabel, detail)
               },
           ) {
           | stop => unsubscribe := Some(stop)
           | exception exn =>
-            native()->Native.pushDown(
+            answering()->Native.pushDown(
               Source.TransportError->Source.downReasonLabel,
               Some(exn->Native.message),
             )
@@ -1462,11 +1476,11 @@ let make = (
     attachIndexer: (
       ~waitUntilIdle as wait,
       ~progressBlock as progress,
-      ~isRegisteringContracts as registering,
+      ~isIndexerMoving as moving,
     ) => {
       waitUntilIdle := wait
       progressBlock := progress
-      isRegisteringContracts := registering
+      isIndexerMoving := moving
     },
     drainPendingItemsQueries: async (~latestFetchedBlockNumber=?) => {
       await settleArrivals()
@@ -1510,7 +1524,7 @@ let make = (
       ledger
       ->Ledger.settleAllBlockHashLookups("throwGetBlockHashes")
       ->settleBlockHashLookups(caller => caller["reject"](JsError.make(message))),
-    expectBlockHashLookup: async ({fromBlock, toBlock}, ~within=2000.) => {
+    expectBlockHashLookup: async ({fromBlock, toBlock}, ~beforeReply=?, ~within=2000.) => {
       let blockNumbers = Array.fromInitializer(~length=toBlock - fromBlock + 1, i => fromBlock + i)
       let deadline = Date.now() +. within
       let rec awaitLookup = async () => {
@@ -1529,6 +1543,10 @@ let make = (
         }
       }
       let id = await awaitLookup()
+      switch beforeReply {
+      | Some(beforeReply) => await beforeReply()
+      | None => ()
+      }
       [id]->settleBlockHashLookups(answerFromChain)
     },
     validateAnswersClaimed: () => {

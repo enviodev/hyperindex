@@ -157,18 +157,18 @@ impl Engine {
         });
     }
 
-    pub(super) fn tell_committed(&self, committed: CommittedBatch) {
-        self.host.tell(HostRequest::Committed {
-            frontier: frontier_to_js(&committed.committed),
-            written_blocks: committed
+    pub(super) fn tell_committed(&self, batch: CommittedBatch) {
+        self.host(batch.thread_index).tell(HostRequest::Committed {
+            frontier: frontier_to_js(&batch.committed),
+            written_blocks: batch
                 .written_blocks
-                .iter()
-                .map(|(&chain_id, &block_number)| ChainBlock {
+                .into_iter()
+                .map(|(chain_id, block_number)| ChainBlock {
                     chain_id: u64_to_js(chain_id),
                     block_number,
                 })
                 .collect(),
-            rollback_bounds: committed.rollback_bounds.as_ref().map(frontier_to_js),
+            rollback_bounds: batch.rollback_bounds.as_ref().map(frontier_to_js),
         });
     }
 
@@ -593,6 +593,7 @@ fn chain_meta_to_storage(meta: &commits::ChainMeta) -> Result<types::ChainMeta> 
         buffer_block: stored_block(meta.buffer_block)?,
         ready_at: meta.ready_at,
         is_hyper_sync: meta.is_hyper_sync,
+        indexing_error_block: meta.indexing_error_block.map(stored_block).transpose()?,
     })
 }
 
@@ -705,7 +706,6 @@ fn to_storage_batch(
             }
             StagedTable::EffectCache { table } => batch.effect_caches.push(EffectCacheWrite {
                 table,
-                create: part.creates,
                 rows: part.rows,
             }),
         }

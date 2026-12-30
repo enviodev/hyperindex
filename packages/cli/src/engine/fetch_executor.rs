@@ -7,7 +7,7 @@ use super::Engine;
 use super::tasks::{Failure, Outcome};
 use crate::fetching::fetch_state::Query;
 use crate::fetching::query;
-use crate::fetching::source_manager::Fatal;
+use crate::fetching::source_manager::{Fatal, WaitedBy};
 use crate::fetching::tick::Action;
 
 impl Engine {
@@ -24,7 +24,7 @@ impl Engine {
         let (is_realtime, known_height, reorgable_from) = {
             let state = self.state();
             // A reorg or a stop since this was planned moved the epoch on.
-            if state.is_fetch_stale(fetch_epoch) {
+            if state.is_fetch_stale(chain_index, fetch_epoch) {
                 return;
             }
             let chain_state = &state.chains[chain_index];
@@ -40,9 +40,20 @@ impl Engine {
             )
         };
         match action {
-            Action::WaitingForNewBlock => {
+            Action::WaitingForNewBlock {
+                known_height: planned_at,
+            } => {
+                // The block it would wait for is already here, and planning
+                // went on from there.
+                if known_height > planned_at {
+                    return;
+                }
+                let waited_by = WaitedBy {
+                    fetch_epoch,
+                    is_realtime,
+                };
                 if let Some(known_height) =
-                    query::wait_for_new_block(chain, known_height, fetch_epoch, is_realtime).await
+                    query::wait_for_new_block(chain, known_height, waited_by).await
                 {
                     self.drive(Outcome::NewHeight {
                         chain_index,
@@ -86,7 +97,7 @@ impl Engine {
             reorgable_from,
             is_realtime,
             || self.state().chains[chain_index].fetch.is_head_fetching,
-            || self.state().is_fetch_stale(fetch_epoch),
+            || self.state().is_fetch_stale(chain_index, fetch_epoch),
         )
         .await;
         match result {

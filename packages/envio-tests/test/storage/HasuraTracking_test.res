@@ -56,7 +56,7 @@ type Token @storage(clickhouse: true) {
 `
 
 let scenarioTrackedBy = (~enabled=true, hasura: MockHasura.t) => {
-  let scenario = Scenario.make(~supervised=false, ~configYaml, ~schema)
+  let scenario = Scenario.make(~configYaml, ~schema)
   {
     ...scenario,
     config: scenario.config->Config.Testing.withHasura({

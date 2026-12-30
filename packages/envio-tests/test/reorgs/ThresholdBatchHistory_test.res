@@ -85,7 +85,11 @@ describe("A batch keeps the history decision it was created with", () => {
     ~interceptStorage=call =>
       switch call {
       | {operation: "writeBatch", phase: #start} =>
-        writes->Array.push(call->showWrite)->ignore
+        // A write of progress alone has no rows to decide about.
+        switch call->showWrite {
+        | "/" => ()
+        | write => writes->Array.push(write)->ignore
+        }
         switch stallWriteBatch.contents {
         | Some(gate) => gate
         | None => Promise.resolve()

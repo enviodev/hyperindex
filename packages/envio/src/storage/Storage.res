@@ -6,27 +6,6 @@ let storeName = (store: StorageClient.store) =>
 
 let postgresName = Postgres->storeName
 
-let effectCacheRecordsOf = (stored: array<StorageClient.storedEffectCache>) => {
-  let cache = Dict.make()
-  stored->Array.forEach(({effectName, ?chainId, tableName, rows}) =>
-    cache->Dict.set(
-      tableName,
-      (
-        {
-          effectName,
-          scope: switch chainId {
-          | Some(chainId) => Chain(chainId)
-          | None => CrossChain
-          },
-          tableName,
-          count: rows,
-        }: Persistence.effectCacheRecord
-      ),
-    )
-  )
-  cache
-}
-
 // Right at the project root.
 let defaultCacheDir = () => NodeJs.Path.resolve([".envio", "cache"])
 
@@ -101,10 +80,23 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
     )
   )
 
+// A value a store can't take is reported as the store's own refusal: the
+// store of record's, for an entity it keeps.
+let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.StorageError({
+  message: entityConfig.storage.postgres
+    ? `Failed to insert items into table "${entityConfig.table.tableName}"`
+    : `Failed to convert items for ClickHouse table "${EntityHistory.historyTableName(
+          ~entityName=entityConfig.name,
+          ~entityIndex=entityConfig.index,
+        )}"`,
+  reason: exn->Utils.prettifyExn,
+})
+
 // Every change a group made, in order: what a set wrote, or the id a delete
 // removed. Each store reads what it keeps off the same rows.
 let stageChangesOrThrow = (
   arena,
+  ~entityConfig,
   ~writers,
   ~scope,
   ~changes: array<Change.t<Internal.entity>>,
@@ -117,7 +109,7 @@ let stageChangesOrThrow = (
     stage =>
       changes->Array.forEachWithIndex((change, row) => {
         let entityId = change->Change.getEntityId->(Utils.magic: EntityId.t => unknown)
-        switch change {
+        try switch change {
         | Set({entity}) =>
           let values = entity->(Utils.magic: Internal.entity => dict<unknown>)
           writers->Array.forEachWithIndex(
@@ -138,6 +130,17 @@ let stageChangesOrThrow = (
                 stage->Staging.writeDeletedValue(~column, ~row, %raw(`undefined`))
               },
           )
+        } catch {
+        | exn =>
+          let error = entityConfig->changesErrorOf(exn)
+          switch change->Change.getBlock {
+          | Block(blockNumber) =>
+            throw(
+              Persistence.EntityRefused({error, chainId: change->Change.getChainId, blockNumber}),
+            )
+          // Its rows are those storage had.
+          | RollbackDiff | LoadedFromDb => throw(error)
+          }
         }
         stage->Staging.writeValue(
           ~column=fields,
@@ -358,18 +361,6 @@ let makeStager = (client: StorageClient.t): stager => {
     ->StorageClient.arena((~rows) => client->StorageClient.beginRows(~table, ~rows))
     ->stageRowsOrThrow(~writers, items)
 
-  // A value a store can't take is reported as the store's own refusal: the
-  // store of record's, for an entity it keeps.
-  let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.StorageError({
-    message: entityConfig.storage.postgres
-      ? `Failed to insert items into table "${entityConfig.table.tableName}"`
-      : `Failed to convert items for ClickHouse table "${EntityHistory.historyTableName(
-            ~entityName=entityConfig.name,
-            ~entityIndex=entityConfig.index,
-          )}"`,
-    reason: exn->Utils.prettifyExn,
-  })
-
   (
     ~batch: Batch.t,
     ~rawEvents: array<Internal.rawEvent>,
@@ -445,12 +436,14 @@ let makeStager = (client: StorageClient.t): stager => {
             client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
           )
           ->stageChangesOrThrow(
+            ~entityConfig,
             ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
             ~scope,
             ~changes,
             ~batch,
           )
           ->staged catch {
+          | (Persistence.EntityRefused(_) | Persistence.StorageError(_)) as exn => throw(exn)
           | exn => throw(changesErrorOf(entityConfig, exn))
           }
           let seconds = started->Performance.secondsSince
@@ -476,10 +469,8 @@ let makeStager = (client: StorageClient.t): stager => {
         table,
         itemSchema,
         items,
-        shouldInitialize,
       }): Runtime.stagedEffectCache => {
         table: table.tableName,
-        create: shouldInitialize,
         handle: try stageRows(
           ~table=EffectCache,
           ~writers=effectCacheWriters,

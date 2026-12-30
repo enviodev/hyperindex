@@ -9,10 +9,12 @@ use napi::bindgen_prelude::{FnArgs, Function, JsObjectValue, Object, Unknown};
 use napi_derive::napi;
 use std::cell::RefCell;
 
+use crate::js_thread::{KeptFunction, unless_ending};
+
 /// The signals whose default action ends the process without an `exit`
 /// event.
 #[derive(Clone, Copy)]
-pub(crate) enum EndingSignal {
+enum EndingSignal {
     Hangup,
     Interrupt,
     Terminate,
@@ -58,8 +60,8 @@ thread_local! {
 /// that follows finishes.
 #[napi]
 pub(crate) fn finish_on_process_end(env: Env, finish: Function<(), ()>) -> napi::Result<()> {
-    let finish = finish.create_ref()?;
-    finish_with(env, move |env| finish.borrow_back(&env)?.call(()))
+    let finish = KeptFunction::new(env, &finish)?;
+    finish_with(env, move |env| finish.call(env, ()))
 }
 
 /// `finish_on_process_end` for what Rust finishes.
@@ -91,28 +93,6 @@ pub(crate) fn finish_with(
     Ok(())
 }
 
-/// Calls `on_signal` whenever the process gets one of `signals`, which then no
-/// longer ends it: the process ends when the caller decides, and finishes on
-/// the `exit` that follows.
-pub(crate) fn handle_signals(
-    env: Env,
-    signals: &[EndingSignal],
-    on_signal: impl Fn() + Send + Sync + 'static,
-) -> napi::Result<()> {
-    let on_signal = std::sync::Arc::new(on_signal);
-    let process = process(&env)?;
-    let on: Subscribe = process.get_named_property("on")?;
-    for signal in signals {
-        let on_signal = on_signal.clone();
-        let listener = env.create_function_from_closure::<(), (), _>("onSignal", move |_| {
-            on_signal();
-            Ok(())
-        })?;
-        on.apply(process, (signal.name().to_string(), listener).into())?;
-    }
-    Ok(())
-}
-
 fn process(env: &Env) -> napi::Result<Object<'_>> {
     env.get_global()?.get_named_property("process")
 }
@@ -125,7 +105,7 @@ fn finish_all(env: Env) -> napi::Result<()> {
         .with_borrow_mut(|finishers| finishers.as_mut().map(std::mem::take).unwrap_or_default());
     finishers
         .into_iter()
-        .map(|finish| finish(env))
+        .map(|finish| unless_ending(env, finish(env)))
         .fold(Ok(()), Result::and)
 }
 

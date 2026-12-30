@@ -1,0 +1,10 @@
+type HandledBlock {
+  id: ID!
+  process: Int!
+  thread: Int!
+}
+
+type BlockCount {
+  id: ID!
+  blocks: Int!
+}

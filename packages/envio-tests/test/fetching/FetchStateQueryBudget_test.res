@@ -278,14 +278,56 @@ describe("FetchState query budget over the indexer loop", () => {
         // Partition "1"'s empty response gives it a zero density, so it probes
         // with half the fresh budget and, starting lowest, is funded first;
         // partition "0"'s 10800 in flight are charged next, leaving room for
-        // two more chunks and an overshoot.
+        // two more chunks and an overshoot. The batch that takes progress to
+        // block 5 ticks once more, with a slice of its own.
         "probeThenChunks": [
           probe(~partitionId="1", ~fromBlock=6, ~reservedItems=5000),
           chunk(~partitionId="0", ~fromBlock=129, ~toBlock=146),
           chunk(~partitionId="0", ~fromBlock=147, ~toBlock=164),
           chunk(~partitionId="0", ~fromBlock=165, ~toBlock=182),
+          chunk(~partitionId="0", ~fromBlock=183, ~toBlock=200),
+          chunk(~partitionId="0", ~fromBlock=201, ~toBlock=218),
+          chunk(~partitionId="0", ~fromBlock=219, ~toBlock=236),
         ],
       })
+    },
+  )
+
+  // The chain's density used to become 0 rather than unknown, and the first
+  // partition to ask then reserved about half the pool.
+  scenario->Scenario.it(
+    "probes from the cold slice again past a long stretch without events",
+    ~sources,
+    ~maxAddrInPartition=1,
+    ~targetBufferSize=100_000,
+    async (~t, ~indexer, ~source) => {
+      let mock = source(1)
+      mock.resolveGetHeightOrThrow(1_000_000)
+      let answerBoth = async (~fromBlock, ~toBlock, ~items=[]) => {
+        await mock.expectItemsQueries(
+          ["0", "1"]->Array.map(
+            partitionId => {
+              ScriptedSource.partitionId,
+              fromBlock,
+              reply: Respond({
+                items: partitionId === "0" ? items : [],
+                latestFetchedBlockNumber: toBlock,
+              }),
+            },
+          ),
+        )
+        await indexer.waitUntilIdle()
+      }
+      await answerBoth(~fromBlock=1, ~toBlock=1000, ~items=itemsAt(~blockNumber=10, ~count=1))
+      await answerBoth(~fromBlock=1001, ~toBlock=2000)
+      await mock.respondUpTo(700_000)
+      await indexer.waitUntilIdle()
+      t.expect(
+        mock
+        ->takeNewQueries(~indexer, ~seen=[])
+        ->Array.filter(query => query.partitionId === "1")
+        ->Array.map(query => (query.fromBlock, query.reservedItems)),
+      ).toEqual([(700_001, Some(4_691))])
     },
   )
 
@@ -293,11 +335,14 @@ describe("FetchState query budget over the indexer loop", () => {
     "frees an answered chunk's reservation while it waits behind an earlier chunk",
     ~sources=[{chain: 1}, {chain: 2}],
     ~targetBufferSize=20_000,
+    // Chain 2's items stay in the pool while chain 1 holds the one thread.
+    ~onTwoHandlerThreads=false,
     async (~t, ~indexer, ~source) => {
       let filling = source(1)
       let waiting = source(2)
       let fillingSeen = []
       let waitingSeen = []
+      let holdProcessing = ScriptedSource.Gate.make()
       filling.resolveGetHeightOrThrow(100_000)
       waiting.resolveGetHeightOrThrow(100_000)
       await waiting.expectItemsQueries([{fromBlock: 1, reply: LeavePending}])
@@ -314,19 +359,31 @@ describe("FetchState query budget over the indexer loop", () => {
         {
           fromBlock: 11,
           reply: Respond({
-            items: itemsAt(~blockNumber=15, ~count=1000),
+            items: itemsAt(~blockNumber=15, ~count=1000)->Array.mapWithIndex(
+              (item, index) => index === 0 ? {...item, handler: _ => holdProcessing.wait()} : item,
+            ),
             latestFetchedBlockNumber: 20,
           }),
         },
       ])
-      await indexer.waitUntilIdle()
+      await Scenario.waitUntil(
+        () => holdProcessing.entered.contents > 0,
+        ~message="chain 1 to hold processing",
+      )
+      await indexer.advanceTime(0)
       let filled = filling->takeNewQueries(~indexer, ~seen=fillingSeen)
       // Behind chain 1, so the cross-chain alignment never clamps it: only the
       // pool holds it back.
       await waiting.expectItemsQueries([
-        {fromBlock: 1, reply: Respond({items: [], latestFetchedBlockNumber: 5})},
+        {
+          fromBlock: 1,
+          reply: Respond({
+            items: itemsAt(~blockNumber=5, ~count=2000),
+            latestFetchedBlockNumber: 5,
+          }),
+        },
       ])
-      await indexer.waitUntilIdle()
+      await indexer.advanceTime(0)
       let startedWhilePoolFull =
         waiting->ScriptedSource.takeNewPendingItemsQueries(~seen=waitingSeen)
       // Two chunks answer ahead of the one at 21: they wait behind it, owe
@@ -336,7 +393,7 @@ describe("FetchState query budget over the indexer loop", () => {
         {fromBlock: 57, reply: Respond({items: [], latestFetchedBlockNumber: 74})},
         {reply: LeavePending},
       ])
-      await indexer.waitUntilIdle()
+      await indexer.advanceTime(0)
       t.expect((
         filled->Array.map(query => (query.fromBlock, query.toBlock)),
         startedWhilePoolFull,
@@ -344,9 +401,9 @@ describe("FetchState query budget over the indexer loop", () => {
         ->ScriptedSource.takeNewPendingItemsQueries(~seen=waitingSeen)
         ->Array.map(query => (query.fromBlock, query.toBlock)),
       )).toEqual((
-        // 18-block chunks of 1800 items and one trimmed to 1600: with chain
-        // 2's 2000-item probe, 19600 of the 20000 pool, leaving less than the
-        // 10% a tick needs to admit anything.
+        // 18-block chunks of 1800 items and one trimmed to the 800 left: with
+        // the 1000 items being processed and chain 2's 2000-item probe, all of
+        // the 20000 pool. The probe comes back as 2000 items, freeing none.
         [
           (21, ScriptedSource.Bounded(38)),
           (39, Bounded(56)),
@@ -356,9 +413,8 @@ describe("FetchState query budget over the indexer loop", () => {
           (111, Bounded(128)),
           (129, Bounded(146)),
           (147, Bounded(164)),
-          (165, Bounded(180)),
-          (181, Bounded(198)),
-          (199, Bounded(216)),
+          (165, Bounded(182)),
+          (183, Bounded(190)),
         ],
         [],
         [(6, ScriptedSource.Unbounded)],
@@ -549,16 +605,22 @@ describe("FetchState query budget over the indexer loop", () => {
         partitionId: "1",
         reply: Respond({items: [], latestFetchedBlockNumber: 10}),
       }
-      await mock.expectItemsQueries(denseFirst ? [dense, empty] : [empty, dense])
-      await indexer.getBatchWritePromise()
+      let (first, second) = denseFirst ? ((dense, "0"), (empty, "1")) : ((empty, "1"), (dense, "0"))
+      await mock.expectItemsQueries([
+        first->Pair.first,
+        {partitionId: second->Pair.second, fromBlock: 1, reply: LeavePending},
+      ])
+      await mock.expectItemsQueries([
+        {partitionId: first->Pair.second, fromBlock: 11, reply: LeavePending},
+        second->Pair.first,
+      ])
       await mock.expectItemsQueries([
         {partitionId: "0", fromBlock: 11, reply: LeavePending},
         {partitionId: "1", fromBlock: 11, reply: LeavePending},
       ])
-      let (first, second) = denseFirst ? ("0", "1") : ("1", "0")
       t.expect(mock->takeNewQueries(~indexer, ~seen=[])).toEqual([
-        probe(~partitionId=first, ~fromBlock=11, ~reservedItems=10_000),
-        probe(~partitionId=second, ~fromBlock=11, ~reservedItems=89_000),
+        probe(~partitionId=first->Pair.second, ~fromBlock=11, ~reservedItems=10_000),
+        probe(~partitionId=second->Pair.second, ~fromBlock=11, ~reservedItems=89_000),
       ])
     }
 

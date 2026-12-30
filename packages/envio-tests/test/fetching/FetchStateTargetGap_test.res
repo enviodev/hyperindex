@@ -61,7 +61,6 @@ describe("FetchState target containment over the indexer loop", () => {
     ~sources=[{chain: 1}, {chain: 2}],
     ~targetBufferSize=100_000,
     // The steps below stage the two chains' progress against each other.
-    ~supervised=false,
     async (~t, ~indexer as _, ~source) => {
       let leader = source(1)
       let anchor = source(2)

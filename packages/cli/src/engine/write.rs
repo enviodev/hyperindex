@@ -95,9 +95,10 @@ pub(crate) struct PruneRun {
     pub(crate) safe_checkpoints: Frontier,
 }
 
-/// What JavaScript is told of a committed batch, which drops what it kept for
-/// it.
+/// What a handler thread is told of a committed write, of its own chains: it
+/// drops what it kept for it.
 pub(crate) struct CommittedBatch {
+    pub(crate) thread_index: usize,
     pub(crate) committed: Frontier,
     pub(crate) written_blocks: std::collections::BTreeMap<u64, i64>,
     pub(crate) rollback_bounds: Option<Frontier>,
@@ -114,6 +115,23 @@ pub(crate) enum Writer {
 impl Writer {
     pub(crate) fn is_idle(&self) -> bool {
         matches!(self, Writer::Idle)
+    }
+
+    pub(crate) fn is_pruning(&self) -> bool {
+        matches!(self, Writer::Writing(writing) if writing.prunes_running > 0)
+    }
+
+    /// Done writing, with the prune after it still running.
+    #[cfg(test)]
+    pub(super) fn pruning_after_write() -> Writer {
+        Writer::Writing(Box::new(Writing {
+            kind: CommitKind::ChainMeta,
+            attempt: Attempt::WaitingForPrunesAfterWrite,
+            lost: 0,
+            first_lost_at_ms: None,
+            may_have_landed: false,
+            prunes_running: 1,
+        }))
     }
 }
 
@@ -326,6 +344,7 @@ impl IndexerState {
         if let Writer::Writing(writing) = &mut self.commits.writer {
             writing.prunes_running -= 1;
             self.finish_write(lent);
+            self.advance_rollbacks(lent);
         }
     }
 
@@ -406,9 +425,7 @@ impl IndexerState {
             return;
         }
         self.write_next(lent);
-        if self.commits_idle() {
-            self.advance_rollback(lent);
-        }
+        self.advance_rollbacks(lent);
         self.commits_moved(lent);
     }
 
@@ -446,11 +463,12 @@ impl IndexerState {
                         .or_default()
                         .record(seconds + staging_seconds);
                 }
-                self.tasks.push(Task::TellCommitted(CommittedBatch {
-                    committed,
-                    written_blocks,
-                    rollback_bounds: rollback_floors.map(|floors| floors.checkpoints),
-                }));
+                self.tell_handler_threads_committed(
+                    lent,
+                    &committed,
+                    &written_blocks,
+                    rollback_floors.map(|floors| floors.checkpoints).as_ref(),
+                );
                 // Entities starved of the prune beside the write, eg written
                 // in every batch, are pruned here with no other write running.
                 let CommitKind::Batch {
@@ -484,9 +502,12 @@ impl IndexerState {
 
     /// Queues the prune, if it has anything to prune: how many started.
     /// Recorded when it starts, so a failing prune retries on the same
-    /// interval instead of on every write.
-    fn start_prune(&mut self, lent: &Lent, run: PruneRun) -> u32 {
-        if run.entities.is_empty() && !run.checkpoints {
+    /// interval instead of on every write. None starts beside a rollback,
+    /// which reads the history it deletes from: the next write picks it again.
+    pub(super) fn start_prune(&mut self, lent: &Lent, run: PruneRun) -> u32 {
+        let is_rollback_reading = (0..self.handler_threads.len())
+            .any(|thread_index| self.is_held_by_rollback(thread_index));
+        if is_rollback_reading || (run.entities.is_empty() && !run.checkpoints) {
             return 0;
         }
         if run.checkpoints {

@@ -9,6 +9,11 @@ resolver = "2"
 lto = "fat"
 codegen-units = 1
 
+# Its assertion turns the answer of a thread that has ended into a panic, and
+# then calls into the memory that thread freed.
+[profile.dev.package.napi]
+debug-assertions = false
+
 # The addon CI tests: release without the cross-crate optimisation, which
 # rebuilds in about a minute and a half instead of four. Releases keep it.
 [profile.ci]

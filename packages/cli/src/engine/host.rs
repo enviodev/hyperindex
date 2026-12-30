@@ -1,5 +1,6 @@
-//! The one way processing reaches JavaScript: a request it answers, or a
-//! message it only takes note of, each through one `dispatch` function.
+//! The one way processing reaches a JavaScript thread that runs handlers: a
+//! request it answers, or a message it only takes note of, each through that
+//! thread's one `dispatch` function.
 //! JavaScript runs handlers, stages the rows they change, reads storage and
 //! keeps the in-memory store; Rust decides what is written, and when.
 
@@ -12,11 +13,14 @@ use napi::bindgen_prelude::BigInt;
 use napi_derive::napi;
 use tokio::sync::{oneshot, watch};
 
+use super::process::{CutOffBy, ThrownAt};
+use super::{TaskError, TaskResult};
 use crate::address_store::AddressRegistration;
 use crate::chain_buffer::deliver::BuiltItems;
 use crate::clock::Clock;
 use crate::indexer::metrics::{HostCounters, RuntimeSample};
 use crate::indexer::storage::FrontierInput;
+use crate::js_number::chain_id_from_js;
 use crate::js_thread::{JsCallback, JsThread};
 
 /// What the loops are doing now, for a caller waiting on them to settle.
@@ -87,8 +91,6 @@ pub struct StagedChanges {
 #[napi(object, object_to_js = false)]
 pub struct StagedEffectCache {
     pub table: String,
-    /// The first write to a cache creates its table.
-    pub create: bool,
     pub handle: u32,
 }
 
@@ -150,10 +152,20 @@ pub enum HostRequest {
         written_blocks: Vec<ChainBlock>,
         rollback_bounds: Option<FrontierInput>,
     },
-    /// Exit: every chain is processed to its end block and written.
+    /// Another handler thread runs the chain from now on, and everything it
+    /// changed is written: forget its entities.
+    ForgetChain { chain_id: i64 },
+    /// Load the handlers on another thread and hand it over
+    /// (`attachHandlerThread`), or say it can't be (`refuseHandlerThread`).
+    /// Only the main thread is asked.
+    StartHandlerThread { thread_index: u32 },
+    /// The main thread's: the run is over, so end the process. A handler
+    /// thread's: other threads run its chains from now on, so end it.
     Exit,
-    /// A run holding its realtime transitions has got as far as it can.
-    ArrivedAtHead,
+    /// Every chain is processed to its end block and written: send the
+    /// deliveries still waiting, and write the lines logged so far, as the
+    /// process ends after. Answered `Done`.
+    FinishBeforeExit { request: u32 },
     /// Report what only JavaScript counts, for a scrape. Answered
     /// `Metrics`, with a runtime sample when `runtime`: taking one resets the
     /// event loop histogram, so only a runtime scrape asks for it.
@@ -176,8 +188,22 @@ pub enum HostRequest {
 )]
 pub enum HostAnswer {
     Done,
+    /// A handler threw, which JavaScript has logged. The thread runs no more
+    /// handlers, and answers no other request for them: what the failed run
+    /// changed in memory is not to be read.
+    HandlerThrew {
+        chain_id: i64,
+        block_number: i64,
+    },
+    /// As `HandlerThrew`, for `onRollback`.
+    RollbackHandlerThrew {
+        chain_id: i64,
+    },
     BatchDone {
         staged: StagedBatch,
+        /// The part of the thread's heap limit its last full garbage
+        /// collection left in use.
+        heap_use: f64,
     },
     Registrations {
         registrations: Vec<AddressRegistration>,
@@ -197,6 +223,9 @@ struct Pending {
     next_request: u32,
     waiting: HashMap<u32, oneshot::Sender<HostAnswer>>,
     stopped: bool,
+    /// What JavaScript had counted when it was last asked. A thread that ends
+    /// before the run is asked as it does.
+    last_counters: HostCounters,
 }
 
 pub(crate) struct Host {
@@ -206,6 +235,23 @@ pub(crate) struct Host {
     pending: Mutex<Pending>,
     /// Whether `stop` has run, for whatever waits on it.
     stopped: watch::Sender<bool>,
+    /// How many requests wait for an answer.
+    waiting_count: watch::Sender<usize>,
+    /// Why it runs no more handlers.
+    cut_off_by: watch::Sender<Option<CutOffBy>>,
+}
+
+/// Until it is answered, or nothing waits for its answer any more: the thread
+/// isn't to stay for one that was cut off.
+struct WaitingRequest<'a> {
+    host: &'a Host,
+    id: u32,
+}
+
+impl Drop for WaitingRequest<'_> {
+    fn drop(&mut self) {
+        self.host.take_waiting(self.id);
+    }
 }
 
 impl Host {
@@ -220,6 +266,8 @@ impl Host {
             dispatch,
             pending: Mutex::default(),
             stopped: watch::channel(false).0,
+            waiting_count: watch::channel(0).0,
+            cut_off_by: watch::channel(None).0,
         }
     }
 
@@ -247,7 +295,7 @@ impl Host {
         request: impl FnOnce(u32) -> HostRequest,
     ) -> Result<HostAnswer, Stopped> {
         let (sender, receiver) = oneshot::channel();
-        let request = {
+        let (waiting, request) = {
             let mut pending = self.pending.lock();
             if pending.stopped {
                 return Err(Stopped);
@@ -255,18 +303,112 @@ impl Host {
             let id = pending.next_request;
             pending.next_request = pending.next_request.wrapping_add(1);
             pending.waiting.insert(id, sender);
-            request(id)
+            self.waiting_count.send_replace(pending.waiting.len());
+            (WaitingRequest { host: self, id }, request(id))
         };
         self.tell(request);
-        receiver.await.map_err(|_| Stopped)
+        let answer = receiver.await.map_err(|_| Stopped);
+        drop(waiting);
+        answer
+    }
+
+    /// Asks for what only runs with the thread's handlers and the entities it
+    /// keeps. A thread that ran out of memory, or whose handler threw, runs none
+    /// from then on.
+    pub(crate) async fn ask_handlers(
+        &self,
+        request: impl FnOnce(u32) -> HostRequest,
+    ) -> TaskResult<HostAnswer> {
+        unless_cut_off(&self.cut_off_by, self.ask(request)).await
     }
 
     /// An answer to a request nothing waits for any more is dropped.
-    pub(crate) fn answer(&self, request: u32, answer: HostAnswer) {
-        let sender = self.pending.lock().waiting.remove(&request);
-        if let Some(sender) = sender {
+    pub(crate) fn answer(&self, request: u32, answer: HostAnswer) -> napi::Result<()> {
+        // Before the answer, so whatever waits for the handlers ends for the one
+        // reason.
+        let thrown = match answer {
+            HostAnswer::HandlerThrew {
+                chain_id,
+                block_number,
+            } => Some(CutOffBy::HandlerThatThrew(ThrownAt {
+                chain_id: chain_id_from_js(chain_id)?,
+                block_number,
+            })),
+            HostAnswer::RollbackHandlerThrew { chain_id } => {
+                Some(CutOffBy::RollbackHandlerThatThrew {
+                    chain_id: chain_id_from_js(chain_id)?,
+                })
+            }
+            HostAnswer::Done
+            | HostAnswer::BatchDone { .. }
+            | HostAnswer::Registrations { .. }
+            | HostAnswer::Metrics { .. } => None,
+        };
+        if thrown.is_some() {
+            self.cut_off_by.send_replace(thrown);
+        }
+        if let Some(sender) = self.take_waiting(request) {
             let _ = sender.send(answer);
         }
+        Ok(())
+    }
+
+    fn take_waiting(&self, request: u32) -> Option<oneshot::Sender<HostAnswer>> {
+        let mut pending = self.pending.lock();
+        let sender = pending.waiting.remove(&request);
+        self.waiting_count.send_replace(pending.waiting.len());
+        sender
+    }
+
+    /// Ends its thread before the run ends, once it has answered everything
+    /// asked of it. What it counted stays readable.
+    pub(crate) async fn end(&self) {
+        // Err is the host dropped, which ends the thread as well.
+        let _ = self
+            .waiting_count
+            .subscribe()
+            .wait_for(|count| *count == 0)
+            .await;
+        let Ok(HostAnswer::Metrics { counters, .. }) = self
+            .ask(|request| HostRequest::ReportMetrics {
+                request,
+                runtime: false,
+            })
+            .await
+        else {
+            return;
+        };
+        self.keep_counters(&counters);
+        self.tell(HostRequest::Exit);
+        self.stop();
+    }
+
+    pub(crate) fn keep_counters(&self, counters: &HostCounters) {
+        self.pending.lock().last_counters.clone_from(counters);
+    }
+
+    /// What a thread that ended counted. Nothing it was doing goes on.
+    pub(crate) fn last_counters(&self) -> HostCounters {
+        let mut counters = self.pending.lock().last_counters.clone();
+        for effect in &mut counters.effects {
+            effect.active_calls_count = 0.;
+            effect.queue_count = 0.;
+        }
+        counters
+    }
+
+    /// Its handlers answer nothing from here on.
+    pub(crate) fn run_out_of_memory(&self) {
+        self.cut_off_by.send_replace(Some(CutOffBy::OutOfMemory));
+    }
+
+    pub(crate) fn has_been_cut_off(&self) -> bool {
+        self.cut_off_by.borrow().is_some()
+    }
+
+    /// Whether it is asked nothing more.
+    pub(crate) fn has_stopped(&self) -> bool {
+        self.pending.lock().stopped
     }
 
     /// Drops every waiting request, and releases `dispatch` once what was
@@ -281,5 +423,45 @@ impl Host {
         self.stopped.send_replace(true);
         self.dispatch
             .release(&self.js_thread, self.clock.busy(), false);
+    }
+}
+
+/// What the handlers answer, unless they are cut off before it is read. A thread
+/// that is says so first and answers right after, so both can come between a look
+/// at the one and a look at the other.
+async fn unless_cut_off<T>(
+    cut_off_by: &watch::Sender<Option<CutOffBy>>,
+    answer: impl Future<Output = Result<T, Stopped>>,
+) -> TaskResult<T> {
+    let mut is_cut_off = cut_off_by.subscribe();
+    let answer = tokio::select! {
+        // Asks nothing of a thread already cut off.
+        biased;
+        _ = is_cut_off.wait_for(Option::is_some) => Err(Stopped),
+        answer = answer => answer,
+    };
+    let by = *cut_off_by.borrow();
+    match by {
+        Some(by) => Err(TaskError::HandlersCutOff(by)),
+        None => answer.map_err(TaskError::from),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_answer_that_comes_with_the_cut_off_is_dropped() {
+        let cut_off_by = watch::channel(None).0;
+        let answer = async {
+            cut_off_by.send_replace(Some(CutOffBy::OutOfMemory));
+            Ok(())
+        };
+        let result = unless_cut_off(&cut_off_by, answer).await;
+        assert!(matches!(
+            result,
+            Err(TaskError::HandlersCutOff(CutOffBy::OutOfMemory))
+        ));
     }
 }

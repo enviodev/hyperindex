@@ -66,12 +66,11 @@ type GlobalCounter @crossChain {
 }
 `
 
-let scenario = Scenario.make(~supervised=false, ~schema, ~configYaml=makeConfigYaml())
+let scenario = Scenario.make(~schema, ~configYaml=makeConfigYaml())
 
 // The two chains need a reorg threshold to roll back within, so this variant
 // sets one. `max_reorg_depth` is per chain, so it goes in the chain blocks.
 let rollbackScenario = Scenario.make(
-  ~supervised=false,
   ~schema,
   ~configYaml=makeConfigYaml(~rollback="\nrollback_on_reorg: true")->String.replaceAll(
     "    start_block: 1\n",
@@ -82,7 +81,6 @@ let rollbackScenario = Scenario.make(
 // The entity object and the getWhere filter key the chain by `chainId` while
 // the column is `chain_id`.
 let snakeCaseScenario = Scenario.make(
-  ~supervised=false,
   ~schema,
   ~configYaml=makeConfigYaml(
     ~storage=`storage:
@@ -133,10 +131,10 @@ describe("Per-chain entities against Postgres", () => {
       source1.resolveGetHeightOrThrow(300)
       source137.resolveGetHeightOrThrow(300)
 
-      let _ = await Promise.all2((
-        source1.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(1n)]})}]),
-        source137.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(10n)]})}]),
-      ))
+      // Chain 137 answers last, so the row both write ends up with its value.
+      await source1.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(1n)]})}])
+      await indexer.getBatchWritePromise()
+      await source137.expectItemsQueries([{fromBlock: 1, reply: Respond({items: [bump(10n)]})}])
       await indexer.getBatchWritePromise()
       let _ = await Promise.all2((source1.respondUpTo(300), source137.respondUpTo(300)))
       await indexer.waitUntilIdle()

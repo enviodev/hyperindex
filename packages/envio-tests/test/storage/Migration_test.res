@@ -353,7 +353,6 @@ describe("Changing which stores keep the data", () => {
   paired->Scenario.it(
     "Refuses a Postgres whose ClickHouse lost what it was indexed alongside",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let refusal = await refusalAfterLosing(
         ~indexer,
@@ -372,32 +371,31 @@ Pick one:
   )
 
   // As when ENVIO_PG_SCHEMA names another schema, or the schema was dropped.
-  paired->Scenario.it(
-    "Refuses a ClickHouse whose Postgres is gone",
-    ~sources=[{chain: 1}],
-    ~supervised=false,
-    async (~t, ~indexer, ~source) => {
-      let refusal = await refusalAfterLosing(
-        ~indexer,
-        ~source=source(1),
-        () =>
-          indexer.usePostgresSql(
-            async sql => {
-              let _ = await sql->Sql.queryForTests(`DROP SCHEMA "${indexer.pgSchema}" CASCADE;`)
-            },
-          ),
-      )
+  paired->Scenario.it("Refuses a ClickHouse whose Postgres is gone", ~sources=[{chain: 1}], async (
+    ~t,
+    ~indexer,
+    ~source,
+  ) => {
+    let refusal = await refusalAfterLosing(
+      ~indexer,
+      ~source=source(1),
+      () =>
+        indexer.usePostgresSql(
+          async sql => {
+            let _ = await sql->Sql.queryForTests(`DROP SCHEMA "${indexer.pgSchema}" CASCADE;`)
+          },
+        ),
+    )
 
-      t.expect(refusal).toEqual(
-        Some(`ClickHouse holds indexed data that Postgres has none of: ENVIO_PG_SCHEMA names another schema than the one it was indexed alongside, or that schema was dropped.
+    t.expect(refusal).toEqual(
+      Some(`ClickHouse holds indexed data that Postgres has none of: ENVIO_PG_SCHEMA names another schema than the one it was indexed alongside, or that schema was dropped.
 
 Pick one:
   1. Point ENVIO_PG_SCHEMA at the schema it was indexed alongside  # resume indexing where it left off
   2. envio dev --restart                                           # delete what ClickHouse holds, whichever indexer wrote it, and start over
   3. Point ENVIO_CLICKHOUSE_DATABASE at a new database             # keep the existing data and index from scratch`),
-      )
-    },
-  )
+    )
+  })
 })
 
 let storageLines = switch IndexerRunner.selectedBackend {
@@ -410,7 +408,6 @@ describe("What a refused restart tells the operator", () => {
   deployed->Scenario.it(
     "Names every change and the ways forward, and logs nothing else about it",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -468,7 +465,6 @@ ${storageLines}
   deployed->Scenario.it(
     "Offers to add a new chain under its own process when that is the only change",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -507,7 +503,6 @@ ${storageLines}
   deployed->Scenario.it(
     "Offers a process per chain when several new chains are the only change",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -569,7 +564,6 @@ ${storageLines}
     deployment(~chains=[chain(1), chain(137)])->Scenario.it(
       name,
       ~sources=[{chain: 1}, {chain: 137}],
-      ~supervised=false,
       async (~t, ~indexer, ~source) => {
         let _ = await [1, 137]
         ->Array.map(
@@ -616,7 +610,6 @@ ${storageLines}
   deployed->Scenario.it(
     "Doesn't offer to add a new chain when another change rides along with it",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -659,7 +652,6 @@ ${storageLines}
   paired->Scenario.it(
     "Doesn't offer to add a new chain to storage whose ClickHouse diverged",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -702,7 +694,6 @@ Pick one:
   deployed->Scenario.it(
     "Repeats the flags that found the project in every command it prints",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -758,7 +749,6 @@ describe("Checking a chain's config addresses where it resumes", () => {
   deployed->Scenario.it(
     "Adds a new chain beside a changed address, and refuses the address once its chain resumes",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)
@@ -798,7 +788,6 @@ describe("Checking a chain's config addresses where it resumes", () => {
   paired->Scenario.it(
     "Trims nothing from ClickHouse for a resume it refuses",
     ~sources=[{chain: 1}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let source = source(1)
       source.resolveGetHeightOrThrow(100)

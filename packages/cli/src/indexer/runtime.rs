@@ -7,9 +7,10 @@ use std::sync::Arc;
 use napi::Env;
 use napi::bindgen_prelude::{BigInt, Function};
 use napi_derive::napi;
+use serde_json::json;
 
 use super::config::{Chain as ConfigChain, HostContract, StartupConfig};
-use super::metrics::HostReport;
+use super::handler_threads::{StartingThreads, chains_with_handlers};
 use super::readings::{Indexing, wall_clock_ms};
 use super::{ChainStartingRows, ConfigChains, Indexer, IndexerChains, StartingRows};
 use crate::address_store::{AddressStore, AddressStoreContract};
@@ -31,7 +32,8 @@ use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
-use crate::logger::Logger;
+use crate::logger::{Level, Logger};
+use crate::process_resources::ProcessResources;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
     self, DeclaredContract, DeclaredEvent, SimulateChain, SimulateSource,
@@ -41,7 +43,7 @@ use crate::sources::testing::scripted_source::{
     ScriptedChain, ScriptedSource, scripted_sources_by_chain,
 };
 use crate::storage::stores::Stores;
-use crate::storage::types::{ResumedChain, Sequence as StoredSequence};
+use crate::storage::types::ResumedChain;
 
 /// A chain to run. Its handlers are the compiled registrations'; where it
 /// starts is the indexer's already.
@@ -106,8 +108,6 @@ struct StartConfig {
     target_buffer_size: f64,
     batch_size: u32,
     exit_after_first_event_block: bool,
-    /// Set on a process driving part of a split run.
-    hold_realtime: bool,
     keep_process_alive: bool,
     should_rollback_on_reorg: bool,
     max_addr_in_partition: u32,
@@ -142,7 +142,6 @@ impl StartConfig {
                 config.startup.batch_size
             },
             exit_after_first_event_block,
-            hold_realtime: settings.hold_realtime,
             keep_process_alive: settings.command.keeps_running_when_done(),
             should_rollback_on_reorg: config.startup.should_rollback_on_reorg
                 && !chains.is_test_indexer,
@@ -158,13 +157,14 @@ impl Indexer {
     /// Builds every chain from where it starts and starts fetching and
     /// processing. A chain fetches from the sources config.yaml names, or
     /// from a test's `scriptedSources` for it, in their place. Everything the
-    /// loops ask goes to `dispatch`.
+    /// loops ask of this thread goes to `dispatch`. With `registrations` it
+    /// runs handlers itself, and without them the threads attached before do.
     #[napi]
     pub fn start(
         &self,
         env: Env,
         source_timing: Option<SourceTiming>,
-        registrations: &CompiledRegistrations,
+        registrations: Option<&CompiledRegistrations>,
         chains: Vec<StartChain>,
         scripted_sources: Vec<&ScriptedSource>,
         logger: &Logger,
@@ -183,12 +183,33 @@ impl Indexer {
         let config = StartConfig::of(&indexing.chains, &chains);
         let source_timing = timing(source_timing);
         let clock = clock.clock();
-        let js_thread = JsThread::of(env)?;
-        let host = Host::new(
-            js_thread.clone(),
+        let main_host = Arc::new(Host::new(
+            JsThread::of(env)?,
             clock.clone(),
-            JsCallback::new(dispatch.create_ref()?),
-        );
+            JsCallback::new(env, &dispatch)?,
+        ));
+        let runs_handlers = registrations.is_some();
+        let StartingThreads {
+            hosts: other_hosts,
+            registrations,
+            max_handler_threads,
+            can_move_chains,
+            memory_limit_bytes,
+            max_heap_growth,
+            why_one_thread,
+        } = self.handler_threads.lock().take_starting(registrations)?;
+        let hosts: Vec<Arc<Host>> = runs_handlers
+            .then(|| main_host.clone())
+            .into_iter()
+            .chain(other_hosts)
+            .collect();
+        let mut chains = chains_with_handlers(chains, &registrations)?;
+        // Config order: what a scrape and the display list them in.
+        chains.sort_by_key(|(chain, _)| {
+            progress
+                .iter()
+                .position(|progress| progress.id == chain.chain_id)
+        });
         // A resumed run starts in the reorg threshold once any chain's stored
         // progress is past its safe block.
         let is_in_reorg_threshold = progress.iter().any(|chain| {
@@ -202,7 +223,7 @@ impl Indexer {
         let mut scripted_sources_by_chain = scripted_sources_by_chain(&scripted_sources);
         let mut rows = indexing.starting_rows();
         let mut built = Vec::with_capacity(chains.len());
-        for chain in chains {
+        for (chain, handlers) in chains {
             let chain_progress = progress
                 .iter()
                 .find(|progress| progress.id == chain.chain_id)
@@ -223,7 +244,6 @@ impl Indexer {
                     startup.chain_sources(chain.chain_id, max_addresses_per_request),
                 ),
             };
-            let handlers = registrations.chain_handlers(chain.chain_id)?;
             built.push(build_chain(
                 chain,
                 handlers,
@@ -255,10 +275,7 @@ impl Indexer {
                 ));
             }
         };
-        let sequence = match stores.schema().sequence {
-            StoredSequence::PerChain => Sequence::PerChain,
-            StoredSequence::SharedAcrossChains => Sequence::SharedAcrossChains,
-        };
+        let sequence = Sequence::from(stores.schema().sequence);
         let committed = progress
             .iter()
             .map(|chain| {
@@ -277,12 +294,17 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
+                max_handler_threads: max_handler_threads.max(hosts.len()),
+                can_move_chains,
+                max_heap_growth,
+                saves_running_batches: memory_limit_bytes > 0.,
             },
-            hold_realtime: config.hold_realtime,
             logger: logger.bind(Vec::new()),
             clock: clock.clone(),
-            js_thread,
-            host,
+            resources: ProcessResources::new(memory_limit_bytes),
+            left_running: indexing.chains.left_running.clone(),
+            main_host,
+            hosts,
             commit: CommitSettings {
                 stores,
                 staging: self.staging.clone(),
@@ -290,15 +312,36 @@ impl Indexer {
                     save_full_history: host_config.should_save_full_history,
                     sequence,
                 },
-                in_memory_objects_target: host_config.in_memory_objects_target as usize,
+                in_memory_objects_target: startup.settings.in_memory_objects_target as usize,
                 chain_meta_interval_ms: u64::from(
-                    host_config.throttle.chain_metadata_interval_millis,
+                    startup.settings.throttle.chain_metadata_interval_millis,
                 ),
-                prune_interval_ms: f64::from(host_config.throttle.prune_stale_data_interval_millis),
+                prune_interval_ms: f64::from(
+                    startup.settings.throttle.prune_stale_data_interval_millis,
+                ),
                 storage_hook: self.storage_hook.lock().clone(),
             },
             checkpoint_ids: CheckpointIds::new(sequence, committed),
-        });
+        })
+        .map_err(|error| {
+            napi::Error::from_reason(format!("Failed to start a thread for the indexer: {error}. Raise the limit on threads or processes, or free some memory, and start it again."))
+        })?;
+        // Runs before the hook napi stops the tokio runtime in: hooks run last
+        // added first.
+        env.add_env_cleanup_hook(Arc::downgrade(&engine), |engine| {
+            if let Some(engine) = engine.upgrade() {
+                engine.abandon_tasks();
+            }
+        })?;
+        // A kill, or running out of memory with the main thread, ends the
+        // process without it.
+        let ending = Arc::downgrade(&engine);
+        crate::process_end::finish_with(env, move |_| {
+            if let Some(engine) = ending.upgrade() {
+                engine.end_running_batches();
+            }
+            Ok(())
+        })?;
         if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
@@ -309,8 +352,20 @@ impl Indexer {
             clock: run_clock,
             rollback_enabled: config.should_rollback_on_reorg,
             max_batch_size: config.batch_size,
+            memory_limit_bytes,
             target_buffer_size: config.target_buffer_size,
         });
+        // A caught-up run keeps to one thread anyway.
+        if let Some(why) = why_one_thread.filter(|_| !self.is_realtime()) {
+            logger.bind(Vec::new()).log(Level::INFO, &why, &json!({}));
+        }
+        if memory_limit_bytes > 0. && crate::heap_guard::is_node_unsupported() {
+            logger.bind(Vec::new()).log(
+                Level::WARN,
+                "This version of Node.js doesn't let the indexer go on after its handlers run out of memory: the process ends then. Use the latest Node.js 22 or 24.",
+                &json!({}),
+            );
+        }
         engine.start();
         // Once the run's readings have started: the display draws its first
         // frame from them at once.
@@ -335,7 +390,9 @@ impl Indexer {
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.engine()?.host.answer(request, answer);
+        self.engine()?
+            .host(self.thread_index)
+            .answer(request, answer)?;
         run_woken(env)
     }
 
@@ -357,10 +414,10 @@ impl Indexer {
         run_woken(env)
     }
 
-    /// The supervisor's go-ahead: every chain of the run reached the head.
-    pub(crate) fn release_realtime(&self, env: Env) -> napi::Result<()> {
-        self.engine()?.release_realtime();
-        run_woken(env)
+    /// None finished for an indexer that never started.
+    pub(crate) fn rollback_count(&self) -> u32 {
+        self.engine_if_started()
+            .map_or(0, |engine| engine.state().counters.rollback_count)
     }
 
     /// Before the start, whether every chain had reached its head or end
@@ -369,11 +426,18 @@ impl Indexer {
     pub fn is_realtime(&self) -> bool {
         match self.engine_if_started() {
             Some(engine) => engine.is_realtime(),
-            None => self.config_chains().is_ok_and(|chains| {
-                !chains.progress.is_empty()
-                    && chains.progress.iter().all(|chain| chain.ready_at.is_some())
+            None => self.indexing().is_ok_and(|indexing| {
+                let progress = &indexing.chains.progress;
+                !progress.is_empty() && progress.iter().all(|chain| chain.ready_at.is_some())
             }),
         }
+    }
+
+    /// Changes this thread may keep in memory before it drops those written.
+    #[napi]
+    pub fn in_memory_objects_target(&self) -> napi::Result<f64> {
+        #[expect(clippy::cast_precision_loss, reason = "a count of rows in memory")]
+        Ok(self.engine()?.in_memory_objects_per_thread() as f64)
     }
 
     #[napi]
@@ -386,18 +450,10 @@ impl Indexer {
     pub fn activity(&self) -> napi::Result<RuntimeActivity> {
         Ok(self.engine()?.activity())
     }
-
-    /// What a split run's worker reports to its supervisor: its snapshot
-    /// with JavaScript's counters and runtime, `host`, as an opaque string.
-    pub(crate) fn metrics_snapshot(&self, host: HostReport) -> napi::Result<String> {
-        self.readings
-            .worker_report(host)
-            .map_err(napi::Error::from_reason)
-    }
 }
 
 impl Indexer {
-    fn engine(&self) -> napi::Result<&Arc<Engine>> {
+    pub(super) fn engine(&self) -> napi::Result<&Arc<Engine>> {
         self.indexing()?
             .engine
             .get()
@@ -405,10 +461,10 @@ impl Indexer {
     }
 
     /// None before the indexer starts, and for one that runs no chain.
-    fn engine_if_started(&self) -> Option<&Arc<Engine>> {
+    pub(super) fn engine_if_started(&self) -> Option<&Arc<Engine>> {
         match &self.chains {
             IndexerChains::Indexing(indexing) => indexing.engine.get(),
-            IndexerChains::None | IndexerChains::Supervising(_) => None,
+            IndexerChains::None => None,
         }
     }
 }

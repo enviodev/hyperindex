@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../../envio/evm.schema.json
+name: handler_threads_greedy
+description: One chain, in batches larger than its handlers have memory for
+disable_default_cross_chain: true
+full_batch_size: 40
+chains:
+  - id: 1
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 40

@@ -154,8 +154,16 @@ type request =
   // A write committed: where it left each chain's checkpoints and blocks, and
   // the bounds of the rollback it carried.
   | Committed({frontier: frontier, writtenBlocks: array<chainBlock>, rollbackBounds?: frontier})
+  // Another handler thread runs the chain from now on, and everything this one
+  // changed of it is written: its entities are to be read from storage again.
+  | ForgetChain({chainId: ChainId.t})
+  // Load the handlers on another thread, which hands itself over with
+  // `attachHandlerThread`, or say it can't be with `refuseHandlerThread`.
+  | StartHandlerThread({threadIndex: int})
+  // Everything is processed and written: send the deliveries still waiting, and
+  // write the lines logged so far. Answered `Done`.
+  | FinishBeforeExit({request: int})
   | Exit({})
-  | ArrivedAtHead({})
   // Report what only JavaScript counts, for a scrape. Answered `Metrics`,
   // with a runtime sample when `runtime`: taking one resets the event loop
   // histogram, so only a runtime scrape asks for it.
@@ -165,7 +173,7 @@ type request =
 // --- What ReScript answers. ---
 
 type stagedChanges = {entity: int, chainId?: ChainId.t, handle: int}
-type stagedEffectCache = {table: string, create: bool, handle: int}
+type stagedEffectCache = {table: string, handle: int}
 
 // What a batch's handlers left to write, staged for the runtime to commit.
 type staged = {
@@ -183,7 +191,11 @@ type staged = {
 @tag("kind")
 type answer =
   | Done(unit)
-  | BatchDone({staged: staged})
+  // A handler threw, which is logged. This thread runs no more
+  // handlers, and answers no other request for them.
+  | HandlerThrew({chainId: ChainId.t, blockNumber: int})
+  | RollbackHandlerThrew({chainId: ChainId.t})
+  | BatchDone({staged: staged, heapUse: float})
   | Registrations({registrations: array<AddressStore.registration>})
   | Metrics({counters: HostCounters.t, runtime?: NodeRuntime.sample})
 
@@ -193,7 +205,7 @@ type answer =
 external startNative: (
   t,
   nativeTiming,
-  Core.compiledRegistrations,
+  Nullable.t<Core.compiledRegistrations>,
   array<startChain>,
   array<Core.scriptedSource>,
   Logger.native,
@@ -202,21 +214,22 @@ external startNative: (
 ) => unit = "start"
 
 // Builds every chain and starts fetching and processing, with what the
-// indexer's config says. A chain a test's `scriptedSources` serve fetches
-// from them instead of config.yaml's.
+// indexer's config says. With `registrations` this thread runs handlers, and
+// without them the ones that attached before do. A chain a test's
+// `scriptedSources` serve fetches from them instead of config.yaml's.
 let start = (
   indexer: t,
-  ~sourceTiming,
-  ~registrations: Core.compiledRegistrations,
+  ~sourceTiming: nativeTiming={},
+  ~registrations: option<Core.compiledRegistrations>=?,
   ~chains,
-  ~scriptedSources: array<Core.scriptedSource>,
+  ~scriptedSources: array<Core.scriptedSource>=[],
   ~logger: Logger.t,
   ~clock: Clock.t,
   ~dispatch,
 ) =>
   indexer->startNative(
     sourceTiming,
-    registrations,
+    registrations->Nullable.fromOption,
     chains,
     scriptedSources,
     logger.output.native,
@@ -225,6 +238,32 @@ let start = (
   )
 
 @send external answer: (t, int, answer) => unit = "answer"
+// Hands this thread, ready to run handlers, to the run the main one starts.
+@send
+external attachHandlerThread: (
+  t,
+  Core.compiledRegistrations,
+  request => unit,
+  Clock.native,
+) => unit = "attachHandlerThread"
+
+type rateLimitSlots = {granted: int, windowEndsInMs: float}
+// Takes up to `wanted` calls from the current window of the rate limit named
+// `limit`, which every handler thread takes from.
+@send
+external takeRateLimitSlots: (
+  t,
+  Clock.native,
+  ~limit: string,
+  ~callsPerDuration: int,
+  ~durationMs: int,
+  ~wanted: int,
+) => rateLimitSlots = "takeRateLimitSlots"
+
+// Whether an effect's outputs can be read from the cache table: any handler
+// thread may have written the first since the start.
+@send external holdsEffectCache: (t, string) => bool = "holdsEffectCache"
+
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

@@ -21,6 +21,8 @@ module Native = {
   @send external activity: t => int = "activity"
   @send external busy: t => int = "busy"
   @send external networkCalls: t => int = "networkCalls"
+  @send external hold: t => unit = "hold"
+  @send external release: t => unit = "release"
   @send external asClock: t => Clock.native = "asClock"
 }
 
@@ -33,6 +35,7 @@ type t = {
   // Every timer armed, cleared or run and every note, so a caller can tell a
   // run that is still doing things from one that has gone quiet.
   mutable events: int,
+  mutable isHeldThisTurn: bool,
 }
 
 let seedFromEnv = () =>
@@ -52,6 +55,7 @@ let make = () => {
   turns: Map.make(),
   nextTurn: 0,
   events: 0,
+  isHeldThisTurn: false,
 }
 
 let toClock = (clock: t): Clock.t => {
@@ -105,6 +109,18 @@ let busyCount = (clock: t) => clock.native->Native.busy
 let isBusy = (clock: t) => clock->busyCount > 0
 // Source requests out on the network, which no busy count can show.
 let networkCalls = (clock: t) => clock.native->Native.networkCalls
+
+// Keeps the engine from moving until this turn of the event loop ends, so what
+// a test does in one turn, like answering several queries, reaches it together.
+let holdThisTurn = (clock: t) =>
+  if !clock.isHeldThisTurn {
+    clock.isHeldThisTurn = true
+    clock.native->Native.hold
+    NodeJs.setImmediate(() => {
+      clock.isHeldThisTurn = false
+      clock.native->Native.release
+    })
+  }
 
 // Puts something the test did on the timeline, between the timers around it.
 let note = (clock: t, event) => {

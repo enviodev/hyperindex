@@ -38,7 +38,7 @@ indexer.onEvent({ contract: "Token", event: "Transfer" }, async ({ event, contex
 });
 `
 
-let scenario = Scenario.make(~supervised=false, ~schema, ~configYaml, ~handlers)
+let scenario = Scenario.make(~schema, ~configYaml, ~handlers)
 
 external toUnknown: bigint => unknown = "%identity"
 

@@ -14,6 +14,8 @@ use crate::storage::types::{
 
 pub(crate) const CONTRACTS: &str = "envio_contracts";
 pub(crate) const ADDRESSES: &str = "envio_addresses";
+const INDEXING_ERROR_BLOCK: &str = "indexing_error_block";
+const RUNNING_BATCHES: &str = "envio_running_batches";
 pub(crate) const META_VIEW: &str = "_meta";
 pub(crate) const CHAIN_METADATA_VIEW: &str = "chain_metadata";
 
@@ -86,6 +88,9 @@ pub(crate) fn tables(sequence: Sequence) -> Vec<TableSpec> {
                 // current state through every id ever handed out, so a resume
                 // has to continue the sequence where no row backs it.
                 column("checkpoint_id", FieldType::UInt64),
+                // The block the chain stopped at, as its handlers fail on it.
+                // Last, as `add_indexing_error_block` adds it.
+                nullable(INDEXING_ERROR_BLOCK, FieldType::Int32),
             ],
         ),
         // A singleton, which the fixed default and the key on it make sure of.
@@ -153,7 +158,56 @@ pub(crate) fn tables(sequence: Sequence) -> Vec<TableSpec> {
                 column("mode", effect_mode_type()),
             ],
         ),
+        running_batches(),
     ]
+}
+
+/// A chain's `RunningBatch`.
+pub(crate) fn running_batches() -> TableSpec {
+    table(
+        RUNNING_BATCHES,
+        vec![
+            key("chain_id", FieldType::ChainId),
+            column("from_block", FieldType::Int32),
+            column("to_block", FieldType::Int32),
+            column("is_on_its_own", FieldType::Boolean),
+        ],
+    )
+}
+
+pub(crate) fn read_running_batches(pg_schema: &str) -> String {
+    format!(
+        "SELECT \"chain_id\"::int8, \"from_block\"::int8, \"to_block\"::int8, \
+         \"is_on_its_own\" FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
+         WHERE \"chain_id\" = ANY($1::int8[]);"
+    )
+}
+
+/// Replaces what a handler thread ran before with what it runs now. The two
+/// name different chains, as one statement can't change a row twice.
+pub(crate) fn replace_running_batches(pg_schema: &str) -> String {
+    format!(
+        "WITH envio_ended AS (DELETE FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" WHERE \
+         \"chain_id\" = ANY($1::int8[]))\nINSERT INTO \"{pg_schema}\".\"{RUNNING_BATCHES}\" \
+         (\"chain_id\", \"from_block\", \"to_block\", \"is_on_its_own\")\n\
+         SELECT * FROM unnest($2::int8[], $3::int4[], $4::int4[], $5::bool[])\n\
+         ON CONFLICT(\"chain_id\") DO UPDATE SET \"from_block\" = EXCLUDED.\"from_block\", \
+         \"to_block\" = EXCLUDED.\"to_block\", \
+         \"is_on_its_own\" = EXCLUDED.\"is_on_its_own\";"
+    )
+}
+
+pub(crate) fn delete_running_batches(pg_schema: &str) -> String {
+    format!(
+        "DELETE FROM \"{pg_schema}\".\"{RUNNING_BATCHES}\" WHERE \"chain_id\" = ANY($1::int8[]);"
+    )
+}
+
+pub(crate) fn give_running_batches_another_start(pg_schema: &str) -> String {
+    format!(
+        "UPDATE \"{pg_schema}\".\"{RUNNING_BATCHES}\" SET \"is_on_its_own\" = false WHERE \
+         \"chain_id\" = ANY($1::int8[]);"
+    )
 }
 
 /// The CREATE TYPE statements the internal tables need before they are
@@ -402,9 +456,27 @@ pub(crate) fn insert_chains(pg_schema: &str, chains: &[ChainConfig]) -> Option<S
     ))
 }
 
+pub(crate) fn add_indexing_error_block(pg_schema: &str) -> String {
+    format!(
+        "ALTER TABLE \"{pg_schema}\".\"{CHAINS}\" ADD COLUMN IF NOT EXISTS \"{INDEXING_ERROR_BLOCK}\" \
+         INTEGER;"
+    )
+}
+
+/// Before their table is locked to add a column: who reads a view locks it
+/// first, and would wait for this while this waits for them.
+pub(crate) fn lock_views(pg_schema: &str) -> String {
+    format!(
+        "LOCK TABLE \"{pg_schema}\".\"{META_VIEW}\", \"{pg_schema}\".\"{CHAIN_METADATA_VIEW}\" \
+         IN ACCESS EXCLUSIVE MODE;"
+    )
+}
+
+/// Replaced on a schema of an older version, which only takes new columns after
+/// those it has.
 pub(crate) fn views(pg_schema: &str) -> String {
     format!(
-        "CREATE VIEW \"{pg_schema}\".\"{META_VIEW}\" AS \n\
+        "CREATE OR REPLACE VIEW \"{pg_schema}\".\"{META_VIEW}\" AS \n\
          SELECT \n  \
          \"id\" AS \"chainId\",\n  \
          \"ecosystem\" AS \"ecosystem\",\n  \
@@ -417,10 +489,12 @@ pub(crate) fn views(pg_schema: &str) -> String {
          \"events_processed\"::float4 AS \"eventsProcessed\",\n  \
          \"source_block\" AS \"sourceBlock\",\n  \
          \"ready_at\" AS \"readyAt\",\n  \
-         (\"ready_at\" IS NOT NULL) AS \"isReady\"\n\
+         (\"ready_at\" IS NOT NULL) AS \"isReady\",\n  \
+         (\"{INDEXING_ERROR_BLOCK}\" IS NOT NULL) AS \"hasIndexingError\",\n  \
+         \"{INDEXING_ERROR_BLOCK}\" AS \"indexingErrorBlock\"\n\
          FROM \"{pg_schema}\".\"{CHAINS}\"\n\
          ORDER BY \"id\";\n\
-         CREATE VIEW \"{pg_schema}\".\"{CHAIN_METADATA_VIEW}\" AS \n\
+         CREATE OR REPLACE VIEW \"{pg_schema}\".\"{CHAIN_METADATA_VIEW}\" AS \n\
          SELECT \n  \
          \"source_block\" AS \"block_height\",\n  \
          \"id\" AS \"chain_id\",\n  \
@@ -535,7 +609,7 @@ pub(crate) fn set_meta(pg_schema: &str) -> String {
         "UPDATE \"{pg_schema}\".\"{CHAINS}\"\nSET \"buffer_block\" = $2,\n    \
          \"first_event_block\" = $3,\n    \
          \"ready_at\" = COALESCE(to_timestamp($4::float8 / 1000), \"ready_at\"),\n    \
-         \"_is_hyper_sync\" = $5\nWHERE \"id\" = $1;"
+         \"_is_hyper_sync\" = $5,\n    \"{INDEXING_ERROR_BLOCK}\" = $6\nWHERE \"id\" = $1;"
     )
 }
 
@@ -745,7 +819,7 @@ mod tests {
                  INTEGER, \"ready_at\" TIMESTAMP WITH TIME ZONE NULL, \"events_processed\" BIGINT \
                  NOT NULL, \"_is_hyper_sync\" BOOLEAN NOT NULL, \"progress_block\" INTEGER NOT \
                  NULL, \"progress_block_time\" TIMESTAMP WITH TIME ZONE NULL, \"checkpoint_id\" \
-                 BIGINT NOT NULL, PRIMARY KEY(\"id\"));"
+                 BIGINT NOT NULL, \"indexing_error_block\" INTEGER, PRIMARY KEY(\"id\"));"
                     .to_string(),
                 "CREATE TABLE IF NOT EXISTS \"test_schema\".\"envio_addresses\"(\"chain_id\" \
                  INTEGER NOT NULL, \"address\" BYTEA NOT NULL, \"contract_id\" SMALLINT NOT NULL, \

@@ -9,7 +9,6 @@ use tokio::sync::oneshot;
 
 use super::Indexer;
 use super::config::RunConfigHandle;
-use super::supervisor::Entry;
 use crate::logger::Logger;
 
 /// A function of the host's, called from any thread. Weak: a pending call
@@ -91,12 +90,6 @@ impl Host {
             .map_err(|error| host_call_failed("startIndexer", &error))
     }
 
-    /// How this process was started, which a split run's workers start the
-    /// same way.
-    pub(crate) async fn entry(&self) -> napi::Result<Entry> {
-        self.on_js_thread(entry_of).await?
-    }
-
     /// Runs `job` on the JavaScript thread, for what needs its `Env`.
     pub(crate) async fn on_js_thread<Output: Send + 'static>(
         &self,
@@ -118,23 +111,6 @@ impl Host {
             napi::Error::from_reason("The JavaScript thread dropped work it was handed.")
         })
     }
-}
-
-/// How this process was started: Node, its own flags and the entry script.
-fn entry_of(env: Env) -> napi::Result<Entry> {
-    let process: Object = env.get_global()?.get_named_property("process")?;
-    let exec_path: String = process.get_named_property("execPath")?;
-    let mut args: Vec<String> = process.get_named_property("execArgv")?;
-    let argv: Vec<String> = process.get_named_property("argv")?;
-    let script = argv
-        .get(1)
-        .cloned()
-        .ok_or_else(|| napi::Error::from_reason("The process was started without a script."))?;
-    args.push(script);
-    Ok(Entry {
-        program: exec_path.into(),
-        args,
-    })
 }
 
 fn function<Args: napi::bindgen_prelude::JsValuesTupleIntoVec + 'static, Return>(

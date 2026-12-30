@@ -85,4 +85,7 @@ pub(crate) struct Resumed {
     /// The effects every run registered, and what their deliveries start
     /// from on these chains.
     pub effects: types::ResumedEffects,
+    pub left_running: Vec<crate::running_batch::RunningBatch>,
+    /// To a schema an envio of before created, which Hasura is to read again.
+    pub has_added_what_older_versions_lack: bool,
 }

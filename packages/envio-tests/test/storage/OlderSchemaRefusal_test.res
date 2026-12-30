@@ -87,3 +87,66 @@ describe("Restarting onto a schema an older envio wrote", () => {
       ),
   )
 })
+
+let hasura = await MockHasura.start()
+let scenarioInHasura = {
+  ...scenario,
+  config: scenario.config->Config.Testing.withHasura({
+    enabled: true,
+    graphqlEndpoint: hasura.endpoint,
+    role: "admin",
+    secret: "testing",
+    responseLimit: 50,
+    aggregateEntities: [],
+  }),
+}
+
+// What says at which block a chain stopped came later, and needs no resync.
+describe("Restarting onto a schema an envio before indexing errors wrote", () => {
+  Async.afterAll(() => hasura.close())
+
+  scenarioInHasura->Scenario.it(
+    "goes on, adds what is missing, and has Hasura read it again",
+    ~unsupported=[
+      {
+        backend: #clickhouse,
+        reason: "drops the column with Postgres SQL, which a run keeping no entity in Postgres skips",
+      },
+    ],
+    ~sources=[{chain: 1}],
+    async (~t, ~indexer, ~source as _) => {
+      let pgSchema = indexer.pgSchema
+      await indexer.usePostgresSql(
+        async sql => {
+          for idx in 0 to 2 {
+            let _ = await sql->Sql.queryForTests(
+              [
+                `DROP TABLE "${pgSchema}"."envio_running_batches";`,
+                `ALTER TABLE "${pgSchema}"."envio_chains" DROP COLUMN "indexing_error_block" CASCADE;`,
+                `CREATE VIEW "${pgSchema}"."_meta" AS SELECT "id" AS "chainId", "ecosystem" AS "ecosystem", "start_block" AS "startBlock", "end_block" AS "endBlock", "progress_block" AS "progressBlock", "progress_block_time" AS "progressBlockTime", "buffer_block" AS "bufferBlock", "first_event_block" AS "firstEventBlock", "events_processed"::float4 AS "eventsProcessed", "source_block" AS "sourceBlock", "ready_at" AS "readyAt", ("ready_at" IS NOT NULL) AS "isReady" FROM "${pgSchema}"."envio_chains" ORDER BY "id";`,
+              ]->Array.getUnsafe(idx),
+            )
+          }
+        },
+      )
+
+      let requestCount = hasura.requests->Array.length
+
+      let restarted = await indexer.restart()
+
+      t.expect(
+        hasura.requests->Array.slice(~start=requestCount)->Array.map(request => request.body),
+      ).toEqual([%raw(`{"type": "reload_metadata", "args": {"reload_sources": ["default"]}}`)])
+      await restarted.usePostgresSql(
+        async sql => {
+          let meta: array<JSON.t> = await sql->Sql.queryForTests(
+            `SELECT "chainId", "hasIndexingError", "indexingErrorBlock" FROM "${pgSchema}"."_meta";`,
+          )
+          t.expect(meta).toEqual(
+            %raw(`[{"chainId": 1, "hasIndexingError": false, "indexingErrorBlock": null}]`),
+          )
+        },
+      )
+    },
+  )
+})

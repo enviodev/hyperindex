@@ -9,9 +9,11 @@ use serde_json::json;
 
 use super::commit_executor::{frontier_to_js, frontier_to_storage, storage_sequence};
 use super::host::{ChainBlock, HostAnswer, HostRequest, ProgressedChain};
-use super::rollback::{LoadRollback, ProgressDiff, RollbackRead, RollbackReadDone};
+use super::rollback::{
+    LoadRollback, ProgressDiff, RollbackLoadedFor, RollbackRead, RollbackReadDone,
+};
 use super::tasks::{Failure, Outcome};
-use super::{Engine, TaskResult};
+use super::{Engine, TaskError, TaskResult};
 use crate::js_number::{chain_id_from_js, u64_to_js};
 use crate::storage::types::Bounds;
 
@@ -63,17 +65,21 @@ impl Engine {
             .find_latest_block_with_matching_hash(&page, scanned))
     }
 
-    pub(super) fn tell_rollback_started(&self, reorg_chain_id: u64) {
-        self.host.tell(HostRequest::RollbackStarted {
+    pub(super) fn tell_rollback_started(&self, thread_index: usize, reorg_chain_id: u64) {
+        self.host(thread_index).tell(HostRequest::RollbackStarted {
             reorg_chain_id: u64_to_js(reorg_chain_id),
         });
     }
 
     pub(super) fn read_rollback(self: &Arc<Self>, read: RollbackRead) {
         let engine = self.clone();
+        let chain_index = read.chain_index;
         self.launch(async move {
             let done = engine.read_rollback_from_storage(read).await;
-            engine.report_rollback(done, |done| Outcome::RollbackRead(Box::new(done)));
+            engine.report_rollback(done, |done| Outcome::RollbackRead {
+                chain_index,
+                done: Box::new(done),
+            });
         });
     }
 
@@ -128,10 +134,26 @@ impl Engine {
 
     pub(super) fn load_rollback(self: &Arc<Self>, load: LoadRollback) {
         let engine = self.clone();
+        let (thread_index, loaded_for) = (load.thread_index, load.loaded_for);
         self.launch(async move {
-            let loaded = engine.ask_to_load_rollback(load).await;
-            let cancelled_at = engine.clock.wall_ms();
-            engine.report_rollback(loaded, |()| Outcome::RollbackLoaded { cancelled_at });
+            let loaded = match engine.ask_to_load_rollback(load).await {
+                // Loaded again on the thread that takes the chains over. Told
+                // first, or the end of the rollback would hand this thread its
+                // next batch.
+                Err(TaskError::HandlersCutOff(by)) => {
+                    engine.drive(Outcome::HandlerThreadCutOff { thread_index, by });
+                    Ok(())
+                }
+                loaded => loaded,
+            };
+            engine.report_rollback(loaded, |()| match loaded_for {
+                RollbackLoadedFor::ReorgOf { chain_index } => {
+                    Outcome::RollbackLoaded { chain_index }
+                }
+                RollbackLoadedFor::ThreadThatTakesItOver => {
+                    Outcome::RollbackRepeated { thread_index }
+                }
+            });
         });
     }
 
@@ -158,8 +180,8 @@ impl Engine {
             })
             .collect();
         let HostAnswer::Done = self
-            .host
-            .ask(|request| HostRequest::LoadRollback {
+            .host(load.thread_index)
+            .ask_handlers(|request| HostRequest::LoadRollback {
                 request,
                 bounds: frontier_to_js(&load.bounds),
                 progressed_chains,

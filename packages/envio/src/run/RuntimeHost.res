@@ -33,10 +33,15 @@ let runBatch = async (state: HostState.t, ~handlerRuntime, ~batch: Runtime.batch
   let result = await EventProcessing.processEventBatch(~batch, ~runtime=handlerRuntime)
   state->HostState.setRunningHandlers(false)
   switch result {
-  | Error(errHandler) =>
-    state->HostState.errorExit(errHandler)
+  | Error(HandlerThrew({error, chainId, blockNumber})) =>
+    state->HostState.handlerThrew(error, ~answer=HandlerThrew({chainId, blockNumber}))
+  | Error(RollbackHandlerThrew({error, chainId})) =>
+    state->HostState.handlerThrew(error, ~answer=RollbackHandlerThrew({chainId: chainId}))
+  | Error(Unrecoverable(error)) =>
+    state->HostState.errorExit(error)
     None
-  | Ok(staged) => Some(Runtime.BatchDone({staged: staged}))
+  | Ok(None) => None
+  | Ok(Some(staged)) => Some(Runtime.BatchDone({staged, heapUse: NodeRuntime.heapUse()}))
   }
 }
 
@@ -48,15 +53,10 @@ let runContractRegister = async (
 ) => {
   let chain = state->HostState.getChain(~chainId)
   let items = items->StoredItems.read(~context=chain.itemContext)
-  switch await ContractRegistration.runOrThrow(
-    items,
-    ~runtime=handlerRuntime,
-    ~chainLogger=chain.logger,
-  ) {
-  | registrations => Some(Runtime.Registrations({registrations: registrations}))
-  | exception exn =>
-    state->HostState.errorExit(exn->ErrorHandling.make(~logger=chain.logger))
-    None
+  switch await ContractRegistration.run(items, ~runtime=handlerRuntime, ~chainLogger=chain.logger) {
+  | Ok(registrations) => Some(Runtime.Registrations({registrations: registrations}))
+  | Error({error, item}) =>
+    state->HostState.handlerThrew(error, ~answer=HostState.handlerThrewOn(item))
   }
 }
 
@@ -80,11 +80,12 @@ let loadRollback = async (
     ~params={"deleted": diff["deletedEntities"], "upserted": diff["setEntities"]},
   )
   state->HostState.recordRollbackForHandlers(
+    ~rolledBackChainIds=bounds.chainIds,
     ~progressBeforeRollback,
     ~progressedChains,
     ~changedEntityIds=diff["changedEntityIds"],
   )
-  state->DeliveryLoop.rollbackArmed
+  state->DeliveryLoop.rollbackLoaded(~chainIds=bounds.chainIds)
   Runtime.Done()
 }
 
@@ -101,7 +102,10 @@ let onCommitted = (
       ...writtenBlocks
       ->Array.map(({chainId, blockNumber}) => (chainId, blockNumber))
       ->WrittenBlocks.fromEntries,
-      isRollbackDiffWritten: rollbackBounds->Option.isSome,
+      rollbackDiffWrittenFor: switch rollbackBounds {
+      | Some({chainIds}) => chainIds
+      | None => []
+      },
     },
   )
   state->DeliveryLoop.onWriteCommitted(
@@ -117,7 +121,7 @@ let onCommitted = (
 // Deliveries are still being sent when the run is over, and every one is sent
 // or given up before the exit: a pending one would otherwise wait for a run
 // that may never come.
-let exitOnceDelivered = async (state: HostState.t) => {
+let finishDeliveries = async (state: HostState.t) => {
   if !(state->HostState.isStopped || state->HostState.deliveries->DeliveryLoop.isDrained) {
     state
     ->HostState.logger
@@ -126,8 +130,30 @@ let exitOnceDelivered = async (state: HostState.t) => {
     )
   }
   await state->DeliveryLoop.whenDrained
-  if !(state->HostState.isStopped) {
-    (state->HostState.onExit)()
+}
+
+// The failure the run stopped on.
+let failureOf = (~message, ~cause, ~refusedWhile, ~logger) => {
+  let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
+  switch refusedWhile {
+  | Some(context) =>
+    Persistence.StorageError({message: context, reason: error->JsExn.anyToExnInternal})
+  | None => error
+  }->ErrorHandling.make(~logger, ~msg=message)
+}
+
+// Rust hands a batch over while the one before it still runs, so the next one
+// starts without waiting for Rust. They run one at a time, with a turn of the
+// event loop in between for the timers and I/O of user code.
+let makeBatchQueue = () => {
+  let previous = ref(Promise.resolve())
+  (run: unit => promise<option<Runtime.answer>>) => {
+    let ran = previous.contents->Promise.then(run)
+    previous :=
+      ran
+      ->Promise.catch(_ => Promise.resolve(None))
+      ->Promise.then(_ => Promise.make((resolve, _) => NodeJs.setImmediate(() => resolve())))
+    ran
   }
 }
 
@@ -157,12 +183,21 @@ let start = (state: HostState.t) => {
     })
     ->Promise.ignore
 
+  let inBatchOrder = makeBatchQueue()
+
   // A throw here would otherwise land in the Rust turn that delivered the
   // request, with nothing to report it.
   state->HostState.bindDispatch((request: Runtime.request) =>
     try switch request {
     | RunBatch({request, batch}) =>
-      answerWith(request, () => runBatch(state, ~handlerRuntime, ~batch))
+      answerWith(request, () =>
+        inBatchOrder(
+          async () =>
+            state->HostState.isStopped || state->HostState.hasHandlerThrown
+              ? None
+              : await runBatch(state, ~handlerRuntime, ~batch),
+        )
+      )
     | RunContractRegister({request, chainId, items}) =>
       answerWith(request, () => runContractRegister(state, ~handlerRuntime, ~chainId, ~items))
     | RollbackStarted({reorgChainId}) => state->DeliveryLoop.pause(~reorgChainId)
@@ -184,6 +219,7 @@ let start = (state: HostState.t) => {
       ))
     | Committed({frontier, writtenBlocks, ?rollbackBounds}) =>
       state->onCommitted(~frontier, ~writtenBlocks, ~rollbackBounds)
+    | ForgetChain({chainId}) => state->HostState.forgetChain(~chainId)
     | ReportMetrics({request, runtime}) =>
       state
       ->HostState.runtime
@@ -194,28 +230,25 @@ let start = (state: HostState.t) => {
           runtime: ?(runtime ? Some(NodeRuntime.sample()) : None),
         }),
       )
-    // Everything is processed and written.
-    | Exit(_) =>
-      state
-      ->exitOnceDelivered
-      ->Promise.catch(exn => {
-        failUnexpectedly(exn)
-        Promise.resolve()
+    | FinishBeforeExit({request}) =>
+      answerWith(request, async () => {
+        await state->finishDeliveries
+        state->HostState.logger->Logger.flush
+        Some(Runtime.Done())
       })
-      ->Promise.ignore
-    | ArrivedAtHead(_) =>
-      switch state->HostState.onArrivedAtHead {
-      | Some(onArrivedAtHead) => onArrivedAtHead()
-      | None => ()
+    | Exit(_) =>
+      if !(state->HostState.isStopped) {
+        (state->HostState.onExit)()
       }
+    // Only a main thread that runs no handlers itself starts others.
+    | StartHandlerThread(_) =>
+      runtime->Indexer.refuseHandlerThread(
+        ~reason="only the main thread starts others.",
+        ~logger=(state->HostState.logger).output.native,
+      )
     | Failed({message, ?cause, ?refusedWhile}) =>
-      let error = JsError.make(cause->Option.getOr(message))->(Utils.magic: JsError.t => exn)
       state->HostState.errorExit(
-        switch refusedWhile {
-        | Some(context) =>
-          Persistence.StorageError({message: context, reason: error->JsExn.anyToExnInternal})
-        | None => error
-        }->ErrorHandling.make(~logger=state->HostState.logger, ~msg=message),
+        failureOf(~message, ~cause, ~refusedWhile, ~logger=state->HostState.logger),
       )
     } catch {
     | exn => failUnexpectedly(exn)

@@ -19,7 +19,6 @@ chains:
 `
 
 let noIndexes = Scenario.make(
-  ~supervised=false,
   ~configYaml,
   ~schema=`
 type Tally {
@@ -29,7 +28,6 @@ type Tally {
 )
 
 let indexed = Scenario.make(
-  ~supervised=false,
   ~configYaml,
   ~schema=`
 type Token {

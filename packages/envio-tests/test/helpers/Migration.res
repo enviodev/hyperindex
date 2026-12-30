@@ -41,7 +41,6 @@ let it = (
   deployed->Scenario.it(
     name,
     ~sources=deployedChains->Array.map((chain): Scenario.sourceMock => {chain: chain}),
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       let _ = await deployedChains
       ->Array.map(async chain => {

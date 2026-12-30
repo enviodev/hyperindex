@@ -58,7 +58,6 @@ type addresses = {
 type storedEffectCache = {
   effectName: string,
   chainId?: ChainId.t,
-  tableName: string,
   rows: int,
 }
 

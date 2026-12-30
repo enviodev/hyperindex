@@ -5,7 +5,6 @@ open Vitest
 // starts when the chain enters the reorg threshold, not once the indexer is
 // realtime: catching up the last max_reorg_depth blocks happens in between.
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: reorgable-range
 chains:
@@ -68,7 +67,6 @@ describe("Reorgable range", () => {
 // up to one block below them: the same 200 blocks behind the head the source
 // checks for a lagging node, so the backfill ends exactly where both begin.
 let defaultDepthScenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: reorgable-range-default-depth
 chains:

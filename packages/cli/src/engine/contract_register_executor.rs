@@ -10,18 +10,11 @@ use super::tasks::Outcome;
 use super::{Engine, TaskResult};
 use crate::js_number::u64_to_js;
 
-/// Items one contractRegister run builds at most; a run ends at the first
-/// block boundary past it.
-const CONTRACT_REGISTER_TARGET_ITEMS: u32 = 5_000;
-
 impl Engine {
     pub(super) fn run_contract_register(self: &Arc<Self>, run: ContractRegisterRun) {
         let engine = self.clone();
         self.launch(async move {
-            let result = match engine.ask_to_register(&run).await {
-                Ok(registered) => Ok(registered),
-                Err(error) => Err(error.into_cause()),
-            };
+            let result = engine.ask_to_register(&run).await;
             engine.drive(Outcome::ContractRegisterRan(Box::new(
                 ContractRegisterRan { run, result },
             )));
@@ -32,13 +25,13 @@ impl Engine {
         let chain = &self.chains[run.chain_index];
         let built = chain
             .chain_buffer
-            .build_contract_registers(&run.block_numbers, CONTRACT_REGISTER_TARGET_ITEMS)
+            .build_contract_registers(&run.block_numbers, run.target_items)
             .await?;
         let last_block = built.last_block();
         let items = built.meta.len();
         let HostAnswer::Registrations { registrations } = self
-            .host
-            .ask(|request| HostRequest::RunContractRegister {
+            .host(run.thread_index)
+            .ask_handlers(|request| HostRequest::RunContractRegister {
                 request,
                 chain_id: u64_to_js(chain.config.chain_id),
                 items: built.hand_over(),

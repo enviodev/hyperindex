@@ -54,7 +54,7 @@ describe("Event loop turns between batches", () => {
           }),
         },
       ])
-      await indexer.getBatchWritePromise()
+      await indexer.waitUntilIdle()
 
       t.expect(callbacksSeen).toEqual([0, 1, 2, 3])
     },

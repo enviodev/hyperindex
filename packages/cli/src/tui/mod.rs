@@ -406,74 +406,33 @@ pub(crate) fn draw_until_exit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::indexer::config::tests::startup_of;
-    use crate::indexer::metrics::{ChainMetrics, Snapshot, WorkerReport};
-    use crate::indexer::runtime::ChainProgress;
+    use crate::indexer::metrics::{ChainMetrics, Snapshot};
     use testing::Emulator;
 
-    /// A worker's report of chain 1, with `events` events processed.
-    fn worker_report(events: f64) -> WorkerReport {
-        WorkerReport {
-            snapshot: Snapshot {
-                chains: vec![ChainMetrics {
-                    chain_id: 1,
-                    start_block: 100,
-                    first_event_block_number: Some(100),
-                    progress_block_number: 500,
-                    buffer_block_number: 500,
-                    source_block_number: 1_000,
-                    num_events_processed: events,
-                    ..ChainMetrics::default()
-                }],
-                ..Snapshot::default()
-            },
-            runtime: Default::default(),
+    /// Chain 1 with `events` events processed.
+    fn run_at(events: f64) -> Snapshot {
+        Snapshot {
+            chains: vec![ChainMetrics {
+                chain_id: 1,
+                start_block: 100,
+                first_event_block_number: Some(100),
+                progress_block_number: 500,
+                buffer_block_number: 500,
+                source_block_number: 1_000,
+                num_events_processed: events,
+                ..ChainMetrics::default()
+            }],
+            ..Snapshot::default()
         }
     }
 
     // The display reads the run every half second, and the frame it stops on
-    // stays on the user's screen: a worker that reports and exits just before
-    // the run ends must still be in it.
+    // stays on the user's screen: what was processed just before the run
+    // ends must still be in it.
     #[test]
     fn stops_on_a_frame_with_the_runs_latest_readings() {
         let readings = Readings::new();
-        readings.start_supervising(
-            &startup_of(
-                r#"
-name: indexer
-contracts:
-  - name: Gravatar
-    events:
-      - event: NewGravatar()
-chains:
-  - id: 1
-    start_block: 100
-    rpc:
-      url: http://localhost:8545
-      for: sync
-    contracts:
-      - name: Gravatar
-"#,
-            ),
-            &[ChainProgress {
-                id: 1,
-                start_block: 100,
-                end_block: None,
-                max_reorg_depth: 200,
-                progress_block_number: -1,
-                progress_block_time: None,
-                num_events_processed: 0.,
-                first_event_block_number: None,
-                ready_at: None,
-                source_block_number: 0,
-                checkpoint_id: napi::bindgen_prelude::BigInt::from(0u64),
-            }],
-            Arc::new(crate::clock::SystemClock::new()),
-            100.,
-        );
-        readings
-            .add_worker_report("1".to_string(), worker_report(2.))
-            .unwrap();
+        readings.show(run_at(2.));
         let size = Size {
             width: 100,
             height: 30,
@@ -495,9 +454,7 @@ chains:
         while emulator.written() == 0 {
             thread::yield_now();
         }
-        readings
-            .add_worker_report("1".to_string(), worker_report(3.))
-            .unwrap();
+        readings.show(run_at(3.));
         let (ack, done) = mpsc::channel();
         commands.send(Command::Stop(ack)).unwrap();
         done.recv().unwrap();

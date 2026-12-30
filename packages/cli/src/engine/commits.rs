@@ -2,8 +2,8 @@
 //! commit queue. Pure: the executor (`commit_executor`) takes what
 //! `next_commit` hands out to storage and reports back through `on_outcome`.
 //!
-//! One commit is in flight at a time. Adjacent batches whose history policy is
-//! equal merge into one write, each staged table's rows appended in order, so
+//! One commit is in flight at a time. Adjacent batches whose history policies
+//! agree merge into one write, each staged table's rows appended in order, so
 //! a merged write lands exactly what writing them one after the other would.
 //! Checkpoint ids are handed out when a batch is built, the rollback diff's
 //! first, so a batch retried after a lost connection carries the same ones.
@@ -107,6 +107,23 @@ impl CheckpointIds {
         (diff, ids)
     }
 
+    /// Takes back ids handed out to a batch that never finished, and to those
+    /// after it.
+    pub(crate) fn take_back(&mut self, ids: impl IntoIterator<Item = (u64, i64)>) {
+        for (chain_id, id) in ids {
+            for (&allocated_to, allocated) in &mut self.allocated {
+                if self.sequence == Sequence::SharedAcrossChains || allocated_to == chain_id {
+                    *allocated = (*allocated).min(id - 1);
+                }
+            }
+        }
+    }
+
+    /// Whether a batch of the chain is built and not written yet.
+    pub(crate) fn has_unwritten(&self, chain_id: u64) -> bool {
+        self.sequence.position(&self.allocated, chain_id) != self.committed_position(chain_id)
+    }
+
     /// Where storage stands for the chain, as a prune or a rollback with no
     /// stored target reads it.
     pub(crate) fn committed_position(&self, chain_id: u64) -> i64 {
@@ -151,6 +168,7 @@ pub(crate) struct ChainMeta {
     /// Milliseconds since the epoch.
     pub(crate) ready_at: Option<f64>,
     pub(crate) is_hyper_sync: bool,
+    pub(crate) indexing_error_block: Option<i64>,
 }
 
 /// An address a batch registered.
@@ -208,6 +226,16 @@ impl RollbackFloors {
         }
     }
 
+    /// The floors of the chains asked for.
+    pub(crate) fn of_chains(&self, chain_ids: &[u64]) -> RollbackFloors {
+        let mut own = self.clone();
+        own.checkpoints
+            .retain(|chain_id, _| chain_ids.contains(chain_id));
+        own.fork_blocks
+            .retain(|chain_id, _| chain_ids.contains(chain_id));
+        own
+    }
+
     /// Keeps the deeper of the two floors for every chain.
     pub(crate) fn merge(&mut self, later: &RollbackFloors) {
         merge_min(&mut self.checkpoints, &later.checkpoints);
@@ -226,6 +254,9 @@ pub(crate) struct PendingRollback {
     /// Where the rollback left each chain it moved. A later rollback's row
     /// for a chain wins, being the later reading of the same chain state.
     pub(crate) progress: Vec<ChainProgress>,
+    /// The progress block of each chain it moved before the first of these
+    /// rollbacks.
+    pub(crate) blocks_before: Vec<(u64, i64)>,
     /// Every registration the rollbacks dropped: the address store reports
     /// each once, so a merge keeps the earlier ones.
     pub(crate) removed_addresses: Vec<AddressKey>,
@@ -237,11 +268,60 @@ pub(crate) struct PendingRollback {
     /// What it took from each chain's events counter, which a rollback redone
     /// before it is written gives back first.
     pub(crate) events_processed_diff: BTreeMap<u64, f64>,
+    /// How many threads in a row ran out of memory as they loaded it again.
+    pub(crate) repeats_out_of_memory: u32,
 }
 
 impl PendingRollback {
-    /// `self` is the pending one, `later` the rollback that supersedes it.
+    #[cfg(test)]
+    pub(super) fn progress_of(&self, chain_id: u64) -> Option<i64> {
+        self.progress
+            .iter()
+            .find(|progress| progress.chain_id == chain_id)
+            .map(|progress| progress.progress_block)
+    }
+
+    /// Takes out what it says of these chains. None if that is nothing.
+    pub(crate) fn split_off(&mut self, chain_ids: &[u64]) -> Option<PendingRollback> {
+        let is_own = |chain_id: u64| chain_ids.contains(&chain_id);
+        let floors = self.floors.of_chains(chain_ids);
+        if floors.checkpoints.is_empty() {
+            return None;
+        }
+        self.floors.checkpoints.retain(|&id, _| !is_own(id));
+        self.floors.fork_blocks.retain(|&id, _| !is_own(id));
+        Some(PendingRollback {
+            floors,
+            progress: self
+                .progress
+                .extract_if(.., |progress| is_own(progress.chain_id))
+                .collect(),
+            blocks_before: self
+                .blocks_before
+                .extract_if(.., |&mut (chain_id, _)| is_own(chain_id))
+                .collect(),
+            removed_addresses: self
+                .removed_addresses
+                .extract_if(.., |address| is_own(address.chain_id))
+                .collect(),
+            diff_blocks: self
+                .diff_blocks
+                .extract_if(.., |&mut (chain_id, _)| is_own(chain_id))
+                .collect(),
+            cancelled_at: self.cancelled_at,
+            events_processed_diff: self
+                .events_processed_diff
+                .extract_if(.., |&chain_id, _| is_own(chain_id))
+                .collect(),
+            repeats_out_of_memory: 0,
+        })
+    }
+
+    /// `self` is the pending one. `later` supersedes it for the chains it
+    /// takes back, and was read against its floors for them; what `self` says
+    /// of other chains stays.
     pub(crate) fn merge(&mut self, later: PendingRollback) {
+        self.repeats_out_of_memory = self.repeats_out_of_memory.max(later.repeats_out_of_memory);
         self.floors.merge(&later.floors);
         for progress in later.progress {
             match self
@@ -253,11 +333,25 @@ impl PendingRollback {
                 None => self.progress.push(progress),
             }
         }
+        for (chain_id, block_number) in later.blocks_before {
+            if !self
+                .blocks_before
+                .iter()
+                .any(|&(pending, _)| pending == chain_id)
+            {
+                self.blocks_before.push((chain_id, block_number));
+            }
+        }
         self.removed_addresses.extend(later.removed_addresses);
-        self.diff_blocks = later.diff_blocks;
+        let later_chains = &later.floors.checkpoints;
+        self.diff_blocks
+            .retain(|(chain_id, _)| !later_chains.contains_key(chain_id));
+        self.diff_blocks.extend(later.diff_blocks);
+        self.events_processed_diff
+            .retain(|chain_id, _| !later_chains.contains_key(chain_id));
+        self.events_processed_diff
+            .extend(later.events_processed_diff);
         self.cancelled_at = later.cancelled_at;
-        // Read from storage against the merged floors: it covers this one.
-        self.events_processed_diff = later.events_processed_diff;
     }
 }
 
@@ -288,8 +382,6 @@ pub(crate) enum StagedTable {
 #[derive(Debug)]
 pub(crate) struct StagedPart<S> {
     pub(crate) table: StagedTable,
-    /// The write that creates an effect cache's table. False for any other.
-    pub(crate) creates: bool,
     pub(crate) rows: S,
 }
 
@@ -299,8 +391,8 @@ pub(crate) struct BatchCommit<S> {
     pub(crate) checkpoints: Vec<Checkpoint>,
     pub(crate) diff_checkpoints: Vec<DiffCheckpoint>,
     pub(crate) staged: Vec<StagedPart<S>>,
-    /// Whether each chain's rows keep history, as the history policy decided
-    /// it: batches merge only while it is the same.
+    /// Whether the rows of each chain of its thread keep history, as the
+    /// history policy decided it: batches merge only while they agree.
     pub(crate) history: BTreeMap<u64, bool>,
     /// Where the batch leaves each chain it moved. A merge keeps the last.
     pub(crate) progress: Vec<ChainProgress>,
@@ -339,10 +431,15 @@ impl<S: Staged> BatchCommit<S> {
             + self.items
     }
 
-    /// Whether `later` can join this write: the same history, and no rollback
-    /// of its own, which only ever comes first.
+    /// Whether `later` can join this write: no chain of both changed whether
+    /// it keeps history, and it has no rollback of its own, which only ever
+    /// comes first.
     fn takes(&self, later: &BatchCommit<S>) -> bool {
-        self.history == later.history && later.rollback.is_none()
+        later.rollback.is_none()
+            && later
+                .history
+                .iter()
+                .all(|(chain_id, keeps)| self.history.get(chain_id).is_none_or(|own| own == keeps))
     }
 
     /// `later`'s write after this one's, in one.
@@ -355,7 +452,6 @@ impl<S: Staged> BatchCommit<S> {
                 .find(|staged| staged.table == part.table)
             {
                 Some(staged) => {
-                    staged.creates |= part.creates;
                     staged.rows.append(part.rows)?;
                 }
                 None => self.staged.push(part),
@@ -372,6 +468,7 @@ impl<S: Staged> BatchCommit<S> {
             }
         }
         self.addresses.extend(later.addresses);
+        self.history.extend(later.history);
         self.items += later.items;
         Ok(())
     }
@@ -753,7 +850,6 @@ mod tests {
                             Some(part) => part.rows.0.push(label),
                             None => parts.push(StagedPart {
                                 table,
-                                creates: false,
                                 rows: Rows(vec![label]),
                             }),
                         }
@@ -899,10 +995,12 @@ mod tests {
                     let rollback = PendingRollback {
                         floors: RollbackFloors::new(self.ids.sequence, &CHAINS, 1, floor, floor),
                         progress: Vec::new(),
+                        blocks_before: Vec::new(),
                         removed_addresses: Vec::new(),
                         diff_blocks: vec![(1, floor)],
                         cancelled_at: 0.,
                         events_processed_diff: BTreeMap::new(),
+                        repeats_out_of_memory: 0,
                     };
                     match &mut self.pending {
                         Some(pending) => pending.merge(rollback),
@@ -919,6 +1017,7 @@ mod tests {
                         buffer_block: i64::from(self.next_label),
                         ready_at: None,
                         is_hyper_sync: false,
+                        indexing_error_block: None,
                     }]);
                     self.next_label += 1;
                     self.queue.enqueue(Commit::ChainMeta(Vec::new()));
@@ -985,6 +1084,7 @@ mod tests {
             buffer_block,
             ready_at: None,
             is_hyper_sync: false,
+            indexing_error_block: None,
         };
         let mut model = Model::new(Sequence::PerChain);
         let mut written = Vec::new();
@@ -1090,6 +1190,7 @@ mod tests {
                 source_block: 300,
                 events_processed: 5.,
             }],
+            blocks_before: Vec::new(),
             removed_addresses: vec![AddressKey {
                 chain_id: 1,
                 address: vec![1],
@@ -1098,6 +1199,7 @@ mod tests {
             diff_blocks: vec![(1, 100), (137, 50)],
             cancelled_at: 1.,
             events_processed_diff: BTreeMap::from([(1, 5.)]),
+            repeats_out_of_memory: 0,
         };
         pending.merge(PendingRollback {
             floors: RollbackFloors::new(Sequence::SharedAcrossChains, &CHAINS, 137, 7, 40),
@@ -1108,6 +1210,7 @@ mod tests {
                 source_block: 60,
                 events_processed: 2.,
             }],
+            blocks_before: Vec::new(),
             removed_addresses: vec![AddressKey {
                 chain_id: 137,
                 address: vec![2],
@@ -1116,6 +1219,7 @@ mod tests {
             diff_blocks: vec![(1, 100), (137, 40)],
             cancelled_at: 2.,
             events_processed_diff: BTreeMap::from([(1, 5.), (137, 2.)]),
+            repeats_out_of_memory: 0,
         });
         assert_eq!(
             (

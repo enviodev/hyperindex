@@ -1751,7 +1751,11 @@ impl FetchState {
             self.start_block - 1
         };
         match self.latest_fetched_and_registered_block() {
-            Some(block) => head_cap.min(block),
+            // A query may bring blocks past the end block, which run no handlers.
+            Some(block) => self
+                .end_block
+                .into_iter()
+                .fold(head_cap.min(block), i64::min),
             None => head_cap.min(self.fetch_ceiling()).max(self.start_block - 1),
         }
     }
@@ -2081,10 +2085,14 @@ impl FetchState {
         self.contract_register_run.is_some()
     }
 
-    /// Starts a contractRegister run, returning the backlog it reads.
-    pub(crate) fn begin_contract_register_run(&mut self) -> Vec<i64> {
+    /// Starts a contractRegister run, returning the part of the backlog it reads.
+    pub(crate) fn begin_contract_register_run(&mut self, up_to_block: i64) -> Vec<i64> {
         self.contract_register_run = Some(HashSet::new());
-        self.contract_register_backlog.clone()
+        self.contract_register_backlog
+            .iter()
+            .copied()
+            .filter(|&block_number| block_number <= up_to_block)
+            .collect()
     }
 
     /// Ends the run, returning the blocks a response re-added to the backlog

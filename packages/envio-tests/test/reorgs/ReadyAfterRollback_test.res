@@ -4,7 +4,6 @@ open Vitest
 // under it is resolving. It catches nothing up: the rollback rewinds it, so the
 // indexer is ready only once the rolled back blocks are indexed again.
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: ready-after-rollback
 rollback_on_reorg: true

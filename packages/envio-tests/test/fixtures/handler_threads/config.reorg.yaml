@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../../../envio/evm.schema.json
+name: handler_threads_reorg
+description: Two chains with an event in every block, so a replaced one is noticed
+disable_default_cross_chain: true
+contracts:
+  - name: Factory
+    events:
+      - event: Created(address token)
+chains:
+  - id: 1
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}/1
+      for: sync
+    start_block: 9801
+    contracts:
+      - name: Factory
+        address: "0x00000000000000000000000000000000000000fa"
+  - id: 137
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}/137
+      for: sync
+    start_block: 9801
+    contracts:
+      - name: Factory
+        address: "0x00000000000000000000000000000000000000fa"

@@ -17,10 +17,11 @@ use super::rows::ResultSet;
 use super::schema::{Entity, Schema};
 use super::types::{
     Bounds, ChainMeta, DeliveryKey, DeliveryOutcomes, EffectMode, Frontier, ProgressDiff,
-    ResumedChain, StoredConfig, StoredDelivery,
+    StoredConfig, StoredDelivery,
 };
 use super::{AddChain, Holding, Initialize, Resume, Resumed, Store};
 use crate::entity_filter::Condition;
+use crate::running_batch::RunningBatch;
 use crate::storage::clickhouse;
 use crate::storage::postgres;
 use crate::storage::postgres::indexes::{Coverage, Purpose};
@@ -151,7 +152,17 @@ impl Storage {
     /// the chains' frontier is back at 0, so it trims all their rows, and does
     /// so on the next start should this one die in between.
     pub(crate) async fn reset_chains(&self, inputs: &[AddChain]) -> Result<()> {
-        self.postgres.reset_chains(inputs).await
+        let has_added = self.postgres.reset_chains(inputs).await?;
+        self.show_added_columns(has_added).await;
+        Ok(())
+    }
+
+    /// Hasura reads a table's columns once, so it misses those a schema of an
+    /// older version got since.
+    async fn show_added_columns(&self, has_added: bool) {
+        if has_added && let Some(hasura) = &self.hasura {
+            hasura.reload().await;
+        }
     }
 
     pub(crate) async fn read_stored_config(&self) -> Result<StoredConfig> {
@@ -181,10 +192,34 @@ impl Storage {
         self.postgres.rollback_progress_diff(bounds).await
     }
 
-    /// What the chains resume from. Only reads, so a resume refused on what it
-    /// finds leaves every store as it was.
+    /// What the chains resume from. Only reads, but for a table an older envio
+    /// didn't create, so a resume refused on what it finds leaves what every
+    /// store holds as it was.
     pub(crate) async fn resume(&self, chain_ids: &[i64]) -> Result<Resumed> {
-        self.postgres.resume(chain_ids).await
+        let resumed = self.postgres.resume(chain_ids).await?;
+        self.show_added_columns(resumed.has_added_what_older_versions_lack)
+            .await;
+        Ok(resumed)
+    }
+
+    pub(crate) async fn replace_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        running: &[RunningBatch],
+    ) -> Result<()> {
+        self.postgres
+            .replace_running_batches(ended_chain_ids, running)
+            .await
+    }
+
+    pub(crate) async fn end_running_batches(
+        &self,
+        ended_chain_ids: &[i64],
+        chain_ids_with_indexing_error: &[i64],
+    ) -> Result<()> {
+        self.postgres
+            .end_running_batches(ended_chain_ids, chain_ids_with_indexing_error)
+            .await
     }
 
     /// Takes ClickHouse back to `committed`, the frontier the resume read for
@@ -219,11 +254,6 @@ impl Storage {
             );
         }
         clickhouse.resume(&Resume { committed }).await
-    }
-
-    /// Postgres holds the chains' progress of record.
-    pub(crate) async fn read_chain_progress(&self, chain_ids: &[i64]) -> Result<Vec<ResumedChain>> {
-        self.postgres.read_chain_progress(chain_ids).await
     }
 
     /// Postgres holds the frontier of record; ClickHouse follows it.

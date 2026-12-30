@@ -3,6 +3,7 @@ type t
 @send external exit: (t, unit) => unit = "exit"
 type exitCode = | @as(0) Success | @as(1) Failure
 @send external exitWithCode: (t, exitCode) => unit = "exit"
+@send external exitWithRawCode: (t, int) => 'never = "exit"
 // Use @val to access the global `process` object for EventEmitter methods like `on`.
 // The @module binding above compiles to `import * as Process from "process"` (a namespace import),
 // which exposes named exports (exit, cwd) but not EventEmitter prototype methods (on, off, emit).
@@ -98,6 +99,12 @@ module V8 = {
   }
   @module("v8")
   external getHeapSpaceStatistics: unit => array<heapSpaceStatistics> = "getHeapSpaceStatistics"
+
+  type heapStatistics = {
+    @as("used_heap_size") usedHeapSize: float,
+    @as("heap_size_limit") heapSizeLimit: float,
+  }
+  @module("v8") external getHeapStatistics: unit => heapStatistics = "getHeapStatistics"
 }
 
 module PerfHooks = {

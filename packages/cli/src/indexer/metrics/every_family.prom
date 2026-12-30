@@ -34,6 +34,10 @@ envio_processing_stalled_on_storage_write_seconds 1.33
 # TYPE envio_progress_ready gauge
 envio_progress_ready{chainId="1"} 1
 
+# HELP envio_indexing_error Whether the chain stopped at a block its handlers fail on: one throws, or needs more memory than there is. The block is tried again until it passes. The log names the block and what to do. Alert on it: the process stays up, and the other chains go on.
+# TYPE envio_indexing_error gauge
+envio_indexing_error{chainId="1"} 0
+
 # HELP hyperindex_synced_to_head All chains fully synced
 # TYPE hyperindex_synced_to_head gauge
 hyperindex_synced_to_head 1

@@ -104,6 +104,15 @@ impl Default for Timing {
     }
 }
 
+/// The fetch state a wait for a new block belongs to, later ones greater. A
+/// rollback moves the epoch on, and realtime watches other sources and polls
+/// them more often: either takes the wait over.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+pub(crate) struct WaitedBy {
+    pub(crate) fetch_epoch: u64,
+    pub(crate) is_realtime: bool,
+}
+
 struct Inner {
     states: Vec<SourceState>,
     status_start: f64,
@@ -118,7 +127,7 @@ struct Inner {
     /// wait answered by another source leaves it alone, so "Switching
     /// data-source" is said when queries actually move.
     queried_source: usize,
-    waiting_for_new_block_state_id: Option<u64>,
+    waited_for_new_block_by: Option<WaitedBy>,
     /// Dedupes the "waiting for new blocks" trace so it fires once per
     /// contiguous wait period instead of on every epoch that re-enters the
     /// wait before any new block is found. Reset when blocks are found.
@@ -450,7 +459,7 @@ impl SourceManager {
                 querying_seconds: 0.,
                 active_source: initial_active_source,
                 queried_source: initial_active_source,
-                waiting_for_new_block_state_id: None,
+                waited_for_new_block_by: None,
                 waiting_logged: false,
                 fetching_partitions_count: 0,
                 disable_reason: None,
@@ -688,34 +697,33 @@ impl SourceManager {
         inner.status = new_status;
     }
 
-    /// Waits for a block above `known_height` on behalf of fetch state
-    /// `state_id`, polling less often while backfilling. `None` when a wait for
-    /// this state or a later one is already out, or a later state took the wait
-    /// over before it was answered.
+    /// Waits for a block above `known_height` on behalf of `waited_by`, polling
+    /// less often while backfilling. `None` when a wait for it or a later one
+    /// is already out, or a later one took the wait over before it was
+    /// answered.
     pub(crate) async fn wait_for_new_block_of_state(
         &self,
         known_height: u64,
-        state_id: u64,
-        is_realtime: bool,
+        waited_by: WaitedBy,
     ) -> Option<u64> {
+        let is_realtime = waited_by.is_realtime;
         let reduced_polling = !is_realtime && known_height > 0;
         {
             let mut inner = self.inner();
-            if matches!(inner.waiting_for_new_block_state_id, Some(waiting) if waiting >= state_id)
-            {
+            if matches!(inner.waited_for_new_block_by, Some(waiting) if waiting >= waited_by) {
                 return None;
             }
             // Also the case of the prev state before a rollback.
             self.track_new_status(&mut inner, Status::WaitingForNewBlock);
-            inner.waiting_for_new_block_state_id = Some(state_id);
+            inner.waited_for_new_block_by = Some(waited_by);
         }
         let known_height = self
             .wait_for_new_block(known_height, is_realtime, reduced_polling)
             .await;
         let mut inner = self.inner();
-        if inner.waiting_for_new_block_state_id == Some(state_id) {
+        if inner.waited_for_new_block_by == Some(waited_by) {
             self.track_new_status(&mut inner, Status::Idle);
-            inner.waiting_for_new_block_state_id = None;
+            inner.waited_for_new_block_by = None;
             Some(known_height)
         } else {
             // Don't reset it if we are waiting for another state.

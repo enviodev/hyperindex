@@ -18,7 +18,6 @@ ${endBlock->Option.mapOr("", endBlock =>
       - name: Token
         address: "0x0000000000000000000000000000000000000001"`
   Scenario.make(
-    ~supervised=false,
     ~configYaml=`
 name: ${name}
 rollback_on_reorg: false

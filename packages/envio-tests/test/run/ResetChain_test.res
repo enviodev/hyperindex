@@ -199,7 +199,6 @@ describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "deletes everything the chain stored and nothing of the other chain",
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
 
@@ -249,7 +248,6 @@ describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "indexes the chain again from its start block while the other chain's process keeps indexing",
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
 
@@ -303,7 +301,6 @@ describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "doesn't wait for a write another chain's process is in the middle of",
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
       let {pgSchema} = indexer
@@ -336,7 +333,6 @@ describe("envio start --chain --restart", () => {
     "drops the chain's indexes and builds them again once it has caught up",
     ~unsupported=[{backend: #clickhouse, reason: "asserts against a Postgres entity table"}],
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
       let before = await indexer->tokenIndexes
@@ -373,7 +369,6 @@ describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "loads the chain's saved effect cache again and leaves the caches chains share",
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
       await indexer.dumpEffectCache()
@@ -431,7 +426,6 @@ describe("envio start --chain --restart", () => {
   scenario->Scenario.it(
     "deletes nothing when it fails part way",
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
       let {pgSchema} = indexer
@@ -459,7 +453,6 @@ describe("envio start --chain --restart", () => {
     "deletes the chain's ClickHouse rows, on the next start when the reset died before it could",
     ~unsupported=[{backend: #postgres, reason: "asserts against a ClickHouse server"}],
     ~sources=[{chain: 1}, {chain: 137}],
-    ~supervised=false,
     async (~t, ~indexer, ~source) => {
       await indexer->indexBothChains(~source)
       let rowsByChain = async () => {

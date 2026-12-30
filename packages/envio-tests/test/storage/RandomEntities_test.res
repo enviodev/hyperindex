@@ -368,11 +368,7 @@ describe("Entities a handler sets", () => {
             }
           })
 
-          let scenario = Scenario.make(
-            ~supervised=false,
-            ~schema=schemaOf(case),
-            ~configYaml=configYamlOf(case),
-          )
+          let scenario = Scenario.make(~schema=schemaOf(case), ~configYaml=configYamlOf(case))
           await scenario->Scenario.run(~sources=[{chain: 1}], async (~indexer, ~source) => {
             let source = source(1)
             source.resolveGetHeightOrThrow(100)

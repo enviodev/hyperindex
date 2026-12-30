@@ -31,7 +31,6 @@ let hasNullableList = IndexerRunner.selectedBackend === #postgres
 // Enum members are declared out of alphabetical order on purpose: Postgres
 // orders an enum by declaration, and the matcher has to follow.
 let scenario = Scenario.make(
-  ~supervised=false,
   ~schema=`
 enum Kind {
   ZETA

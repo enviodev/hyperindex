@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../../../envio/evm.schema.json
+name: handler_threads_greedy_cross_chain
+description: Two chains whose handlers may read what the other one wrote
+full_batch_size: 40
+chains:
+  - id: 1
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 40
+  - id: 137
+    rpc:
+      url: ${ENVIO_TEST_RPC_URL}
+      for: sync
+    start_block: 1
+    end_block: 40

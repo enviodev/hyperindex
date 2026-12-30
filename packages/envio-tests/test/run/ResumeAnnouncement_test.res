@@ -1,7 +1,6 @@
 open Vitest
 
 let scenario = Scenario.make(
-  ~supervised=false,
   ~configYaml=`
 name: resume-announcement
 chains:
@@ -32,43 +31,18 @@ let resumeLines = (indexer: IndexerRunner.t) =>
   )
 
 describe("Announcing a resume", () => {
-  // A supervisor resumes no chain: each worker resumes and announces its own,
-  // which is the process a refusal would come from.
   scenario->Scenario.it(
-    "is the resuming process's to announce, not its supervisor's",
+    "says once that it found the storage and resumes from it",
     ~sources=[{chain: 1337}],
     async (~t, ~indexer, ~source) => {
       source(1337).setAutoHeight(100)
       let beforeResuming = indexer->resumeLines
       let resumed = await indexer.restart()
-      let supervisorLogger = Logger.makeInMemory()
-      let supervisor = await IndexerForTests.make(
-        ~storage={pgSchema: resumed.pgSchema},
-        ~config=resumed.config,
-        ~purpose=Supervise,
-        ~reset=false,
-        ~logger=supervisorLogger,
-      )
-      await supervisor->StorageClient.close
 
-      t.expect((
-        resumed->resumeLines->Array.slice(~start=beforeResuming->Array.length),
-        supervisorLogger
-        ->Logger.inMemoryLines
-        ->Array.filterMap(
-          line =>
-            switch line->Dict.get("msg") {
-            | Some(String(msg)) if msg->String.toLowerCase->String.includes("resum") => Some(msg)
-            | _ => None
-            },
-        ),
-      )).toEqual((
-        [
-          "Found existing indexer storage.",
-          "Successfully resumed indexing state! Continuing from the last checkpoint.",
-        ],
-        [],
-      ))
+      t.expect(resumed->resumeLines->Array.slice(~start=beforeResuming->Array.length)).toEqual([
+        "Found existing indexer storage.",
+        "Successfully resumed indexing state! Continuing from the last checkpoint.",
+      ])
     },
   )
 })

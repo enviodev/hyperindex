@@ -16,7 +16,10 @@ const ALIGNMENT_MARGIN: f64 = 0.2;
 /// What a fetch tick decided a chain does. A chain with nothing to query gets
 /// no action.
 pub(crate) enum Action {
-    WaitingForNewBlock,
+    /// For a block above `known_height`.
+    WaitingForNewBlock {
+        known_height: i64,
+    },
     Ready(Vec<Query>),
 }
 
@@ -28,6 +31,12 @@ pub(crate) struct TickChain<'a> {
     pub(crate) facts: ProcessingFacts,
 }
 
+fn waiting_for_new_block(fetch_state: &FetchState) -> Action {
+    Action::WaitingForNewBlock {
+        known_height: fetch_state.known_height,
+    }
+}
+
 /// Action for a chain that was handed budget but emitted no query. A chain is
 /// genuinely idle, and correctly left undispatched, when it is caught up to
 /// its head/end block, still draining in-flight queries, or holding ready
@@ -36,7 +45,7 @@ pub(crate) struct TickChain<'a> {
 fn idle_or_wait_action(fetch_state: &FetchState, view: &TickView) -> Option<Action> {
     let is_idle =
         fetch_state.is_fetching_at_head() || view.pending_budget > 0. || view.ready_count > 0;
-    (!is_idle).then_some(Action::WaitingForNewBlock)
+    (!is_idle).then_some(waiting_for_new_block(fetch_state))
 }
 
 /// A fetch tick across the whole indexer from one shared pool of about
@@ -110,7 +119,7 @@ pub(crate) fn plan_tick(
         actions[index] = if view.known_height == 0 {
             // No height yet: there's nothing to size a query against, only
             // height tracking to start.
-            Some(Action::WaitingForNewBlock)
+            Some(waiting_for_new_block(fetch_state))
         } else if remaining < minimum_admission_budget {
             // More than 90% of the target pool is ready or reserved: a batch
             // completion or a landing response schedules the next tick.
@@ -137,7 +146,7 @@ pub(crate) fn plan_tick(
                 max_target_block,
                 view.effective_density,
             ) {
-                NextQuery::WaitingForNewBlock => Some(Action::WaitingForNewBlock),
+                NextQuery::WaitingForNewBlock => Some(waiting_for_new_block(fetch_state)),
                 // A chain below its head can emit no query when its budget went
                 // to more-behind chains or the alignment clamped its range to
                 // nothing: keep it polling for new blocks.

@@ -149,7 +149,13 @@ let columns = writers->StagedRows.columnsOf->Array.concat(Storage.changeColumns)
 
 describe("Change staging", () => {
   let stage = (arena, ~changes) =>
-    arena->Storage.stageChangesOrThrow(~writers, ~scope=Chain(chainId), ~changes, ~batch)
+    arena->Storage.stageChangesOrThrow(
+      ~entityConfig,
+      ~writers,
+      ~scope=Chain(chainId),
+      ~changes,
+      ~batch,
+    )
 
   it("writes every field of every change in the encoding its layout declares", t => {
     let (mock, arena) = MockArena.make(~columns)

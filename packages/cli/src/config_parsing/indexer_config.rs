@@ -52,7 +52,7 @@ use super::svm_catalog::{ResolvedInstruction, instruction_catalog, warn_about_un
 use super::svm_idl::{self, ProgramIdl};
 
 type NetworkIdKey = u64;
-// Keeps config.yaml order: the run splits chains across workers in that order.
+// Keeps config.yaml order, which metrics and the terminal UI list chains in.
 type ChainMap = IndexMap<NetworkIdKey, Chain>;
 type ContractMap = BTreeMap<ContractName, Contract>;
 
