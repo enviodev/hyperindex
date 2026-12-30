@@ -552,30 +552,43 @@ jobs:
     permissions: {}
 
     steps:
-      - name: Fail if any job failed
-        id: failed-jobs
-        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          names="$(jq -r '[to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | .key] | join(", ")' <<< "$NEEDS")"
-          echo "names=$names" >> "$GITHUB_OUTPUT"
-          echo "::error::Failed or cancelled: $names"
-          exit 1
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
 
-      # Sent from here, not from each job, so a commit is announced once however
-      # many jobs fail. A re-run is the same commit, so it stays silent.
-      - name: Notify Discord that main is failing
-        uses: rjstone/discord-webhook-notify@132f73d6641aefdf9e0a1612c8a0ff237b9590d2 # v2.3.1
-        if: failure() && github.event_name == 'push' && github.run_attempt == 1
-        with:
-          severity: error
-          description: |
-            - **Repository:** [${{ github.repository }}](${{ github.server_url }}/${{ github.repository }})
-            - **Workflow:** [${{ github.workflow }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - **Event:** ${{ github.event_name }}
-            - **Branch:** ${{ github.ref_name }}
-            - **Commit:** [`${{ github.sha }}`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})
-            - **Triggering Actor:** ${{ github.triggering_actor }}
-          details: "Failed on main: ${{ steps.failed-jobs.outputs.names }}"
-          webhookUrl: ${{ secrets.DISCORD_WEBHOOK }}
+  # One message per commit, however many jobs fail. A re-run is the same commit,
+  # so it stays silent. Names come from the API because `needs` has no matrix legs.
+  notify-main-failing:
+    name: Notify Discord that main is failing
+    if: failure() && github.event_name == 'push' && github.run_attempt == 1
+    needs: merge-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+
+    steps:
+      - name: Send message
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" |
+            jq --slurpfile event "$GITHUB_EVENT_PATH" '
+              $event[0].head_commit as $commit
+              | [ .jobs[]
+                  | select(.conclusion | IN("failure", "cancelled", "timed_out"))
+                  | select(.name != "Merge gate")
+                  | ([.steps[] | select(.conclusion == "failure").name][0] // .conclusion) as $reason
+                  | "- [\(.name)](\(.html_url)): \($reason)"
+                ] as $failedJobs
+              | {
+                  username: "GitHub Actions",
+                  embeds: [{
+                    title: "main is failing: \($commit.message | split("\n")[0])"[:256],
+                    url: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)/actions/runs/\(env.GITHUB_RUN_ID)",
+                    color: 15548997,
+                    description: ($failedJobs + ["", "[\($commit.id[:7])](\($commit.url)) by \($commit.author.name)"] | join("\n"))
+                  }]
+                }' |
+            curl --silent --show-error --fail-with-body --retry 3 --json @- "$DISCORD_WEBHOOK_URL"
