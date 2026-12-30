@@ -17,8 +17,8 @@ const REACH = { most: 13, least: 0.4 };
 /** Metres ahead between which the wagon goes a little slower: any nearer, and on an upright telephone it is beside the picture. Whoever looks at it stops anyway. */
 const SLOWS = { from: 10, to: 5 };
 const PACE = 0.7;
-/** Beside the track, where a claimed hall has nothing else. On the left a phone sees it for longest. */
-const X = -1.7;
+/** Beside the track, where a claimed hall has nothing else. On the left a phone sees it for longest. Metres into the hall, and from the middle of the line. */
+export const LIES = { side: -1, into: HALL_LENGTH / 2, x: 1.7 } as const;
 /** A toy of twenty centimetres is only a dot from the wagon, and what stands on the desk hides whatever is low. */
 const LARGER = 3.4;
 
@@ -81,7 +81,7 @@ export class LyingToy {
   }
   private constructor(ride: Ride, toy: Toy, { hall, on }: Toy["at"], model: ToyModel, stand: THREE.Group) {
     [this.ride, this.toy, this.model, this.stand, this.brake] = [ride, toy, model, stand, `near the ${toy.id}`];
-    const at = new THREE.Vector3(X, 0, -(hall + 0.5) * HALL_LENGTH);
+    const at = new THREE.Vector3(LIES.side * LIES.x, 0, -hall * HALL_LENGTH - LIES.into);
     // To whoever comes.
     const turn = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.35, 0));
     stand.position.copy(at);
