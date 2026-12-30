@@ -273,6 +273,39 @@ describe("TypeScript handler type check", () => {
     }
   );
 
+  // https://github.com/enviodev/hyperindex/issues/1952
+  // TypeScript 6 made `strict` the default, so only an older one needs it set.
+  it.each([
+    { typescript: "typescript-7", options: '"strict": false', isRefused: true },
+    { typescript: "typescript-7", options: '"strict": true, "strictNullChecks": false', isRefused: true },
+    { typescript: "typescript-7", options: '"strict": false, "strictNullChecks": true', isRefused: false },
+    { typescript: "typescript-5", options: "", isRefused: true },
+    { typescript: "typescript-7", options: "", isRefused: false },
+  ])(
+    "needs strictNullChecks on: $typescript with {$options}, refused: $isRefused",
+    async ({ typescript, options, isRefused }) => {
+      const base = fixtureTsconfig.replace('"strict": true,', options && `${options},`);
+
+      expect(
+        await startTypeCheckProject({
+          typescript,
+          tsconfig: '{ "extends": "./tsconfig.base.json" }',
+          files: { "tsconfig.base.json": base },
+        })
+      ).toEqual({
+        exitCode: 1,
+        typeErrors: isRefused
+          ? expect.stringContaining(
+              "error TS2339: Property 'onEvent' does not exist on type '\"Set strictNullChecks to true in the compilerOptions of tsconfig.json. Without it, TypeScript doesn't report a handler that uses an entity it never checked exists.\"'."
+            )
+          : typeErrors(typescript),
+        warning: null,
+        loadedHandlers: false,
+        written: [],
+      });
+    }
+  );
+
   it.each(["typescript-5", "typescript", "typescript-7"])(
     "checks a composite project with %s without writing its build info",
     async (typescript) => {

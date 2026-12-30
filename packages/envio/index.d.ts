@@ -2824,9 +2824,16 @@ export type Enum<TName extends EnumName> = EnumsT[TName];
 
 // ============== Runtime values ==============
 
+/** `T`, or without `strictNullChecks` a message that fails every use of it,
+ * in the editor and in the type check on start. Only there does `undefined`
+ * extend another type. */
+type RequireStrictNullChecks<T> = undefined extends string
+  ? "Set strictNullChecks to true in the compilerOptions of tsconfig.json. Without it, TypeScript doesn't report a handler that uses an entity it never checked exists."
+  : T;
+
 /** The indexer instance. Register handlers with `indexer.onEvent`,
  *  `indexer.contractRegister`, `indexer.onBlock`, etc. */
-export const indexer: Indexer;
+export const indexer: RequireStrictNullChecks<Indexer>;
 
 /** Construct a {@link TestIndexer} for use in unit tests. */
 export const createTestIndexer: () => TestIndexer;
