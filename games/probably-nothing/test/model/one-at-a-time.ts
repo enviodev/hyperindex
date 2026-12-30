@@ -6,6 +6,8 @@ import type { World } from "./world.ts";
 export interface Watched {
   place: OneAtATime["place"];
   begun: readonly Begun[];
+  /** Seconds at which a hand took hold of something. */
+  touches: readonly number[];
   lines: readonly Pick<SaidLine, "kind" | "text" | "from" | "seconds" | "stoppedAt">[];
 }
 /** Seconds that they ask for. */
@@ -18,7 +20,7 @@ export async function rideWithGreedy(world: World, playing: Recorder, each?: Rec
   const kinds = Object.keys(KINDS) as Kind[];
   let [picture, startsAt] = [0, 0];
   let attention!: OneAtATime;
-  const { lines, isOver } = await recordRide(world, {
+  const { lines, touched, isOver } = await recordRide(world, {
     ...playing,
     put(_, ride) {
       attention = ride.attention;
@@ -28,7 +30,7 @@ export async function rideWithGreedy(world: World, playing: Recorder, each?: Rec
         picture++;
         for (const at of kinds.keys()) {
           const kind = kinds[(at + picture) % kinds.length]!;
-          attention.asks({ kind, seconds: LASTS.least + (((picture * 7 + at) % 10) / 10) * (LASTS.most - LASTS.least), ...(kind === "story-once" && { id: `story-once ${ride.hallIndex}` }) });
+          attention.asks({ kind, id: `${kind} ${ride.hallIndex}`, seconds: LASTS.least + (((picture * 7 + at) % 10) / 10) * (LASTS.most - LASTS.least) });
         }
       };
     },
@@ -38,17 +40,23 @@ export async function rideWithGreedy(world: World, playing: Recorder, each?: Rec
     },
   });
   const { begun, refused, place } = attention;
-  return { place, begun: begun.map((one) => ({ ...one, second: one.second + startsAt, ends: one.ends + startsAt })), lines, refused, isOver };
+  return { place, begun: begun.map((one) => ({ ...one, second: one.second + startsAt, ends: one.ends + startsAt })), touches: touched.map(({ second }) => second), lines, refused, isOver };
 }
 
 /** Everything that began when it shouldn't have. A remark is about what the player has just done, and may come at any time. */
-export function outOfTurn({ place, begun, lines }: Watched): string[] {
+export function outOfTurn({ place, begun, touches, lines }: Watched): string[] {
   const rest = REST[place];
   const faults: string[] = [];
-  for (const [i, { id, second, ends }] of begun.entries()) {
+  for (const [i, { id, kind: what, second, ends }] of begun.entries()) {
     const before = begun[i - 1];
     if (before && second < before.ends - SLACK) faults.push(`${id} begins while ${before.id} is still on, at ${second.toFixed(1)} s`);
     else if (before && second - before.ends < rest - SLACK) faults.push(`${id} begins ${(second - before.ends).toFixed(1)} s after ${before.id}, at ${second.toFixed(1)} s`);
+    // The picture of the story has no time to lose, and only has to let the hand finish.
+    const calm = what === "story-once" ? 0 : rest;
+    for (const touch of touches) {
+      if (second < touch - SLACK && ends > touch + SLACK) faults.push(`${id} goes on after a hand took something, at ${touch.toFixed(1)} s`);
+      else if (second > touch - SLACK && second - touch < calm - SLACK) faults.push(`${id} begins ${(second - touch).toFixed(1)} s after a hand took something, at ${second.toFixed(1)} s`);
+    }
     for (const { kind, text, from, seconds, stoppedAt } of lines) {
       const saidUntil = Math.min(from + seconds, stoppedAt ?? Infinity);
       if (kind === "remark" || ends <= from - BEFORE_STORY + SLACK || second >= saidUntil + AFTER_WORDS.story - SLACK) continue;

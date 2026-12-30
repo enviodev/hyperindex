@@ -11,15 +11,15 @@ const FAR_TOOT = 1.5;
 export class Whistle {
   private readonly ride: Ride;
   private readonly answers: Answers;
-  /** On some rides somebody toots before the driver does: whether they still may. */
-  private mayComeFirst: boolean;
+  /** On some rides somebody toots before the driver does, once. */
+  private readonly isEarly: boolean;
 
   /** `piece` is null where nobody is about to answer. */
   constructor(ride: Ride, look: string, piece: SetPiece | null) {
     const way = piece && answerOf(look, piece);
     this.ride = ride;
     this.answers = new Answers(way, () => ride.services.audio.toot(0.6, 1));
-    this.mayComeFirst = way === "early";
+    this.isEarly = way === "early";
   }
   blow(): void {
     const { ride } = this;
@@ -35,13 +35,6 @@ export class Whistle {
   update(dt: number): void {
     const { ride } = this;
     const isBusy = ride.services.talk.busy || ride.quests.current !== null || ride.arrived;
-    this.answers.update(dt, { isBusy, isAboutToPull: !isBusy && this.comesFirst() });
-  }
-  /** A hand is on its way to the whistle, and nothing else goes on. */
-  private comesFirst(): boolean {
-    const { ride } = this;
-    if (!this.mayComeFirst || ride.hands.hovered?.id !== "whistle" || !ride.attention.asks({ kind: "far-toot", seconds: FAR_TOOT, isOnce: true })) return false;
-    this.mayComeFirst = false;
-    return true;
+    this.answers.update(dt, { isBusy, isAboutToPull: this.isEarly && !isBusy && ride.hands.hovered?.id === "whistle" && ride.attention.asks({ kind: "far-toot", id: "far-toot", seconds: FAR_TOOT, isOnce: true }) });
   }
 }

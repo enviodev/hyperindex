@@ -14,7 +14,7 @@ function hall(seconds: number, wants: readonly Asking[], { place = "ride", now =
   }
   return { began: referee.begun.map(({ id, second, ends }) => `${id} ${second.toFixed(1)} to ${ends.toFixed(1)}`), refused: referee.refused };
 }
-const wish = (kind: Kind, more: Partial<Asking> = {}): Asking => ({ kind, seconds: 1, ...more });
+const wish = (kind: Kind, more: { id?: string; seconds?: number } = {}): Asking => ({ kind, id: kind, seconds: 1, ...more });
 
 test("whoever asks all the time still leaves six seconds between any two, and no kind comes twice in a row while others want to", () => {
   expect(hall(28, [wish("bird"), wish("wire")], { now: (second) => ({ hall: Math.floor(second / 14) }) })).toEqual({
@@ -57,6 +57,18 @@ test("a picture of the story that comes only once has its hall for itself until 
       "story-once": { "somebody speaks": 1, "it has been": 1 },
     },
   });
+});
+
+test("even what comes only once leaves a rest after the one before, and waits until the player is done", () => {
+  const scenes = ["the lamp goes on", "the bell stops"].map((id) => wish("story-once", { id }));
+  expect(hall(10, scenes, { does: (second, referee) => void (second === 6.5 && referee.answers(2)) }).began).toEqual(["the lamp goes on 0.0 to 1.0", "the bell stops 8.5 to 9.5"]);
+});
+
+test("the hall is free again when the picture of the story gives up", () => {
+  const scene = wish("story-once", { id: "the lamp goes on" });
+  // It only asks while somebody holds something.
+  const does = (second: number, referee: OneAtATime) => void (second < 2 && referee.asks(scene));
+  expect(hall(5, [wish("bird")], { does, now: (second) => ({ eyesOn: second < 2 ? "something else" : null }) }).began).toEqual(["bird 3.0 to 4.0"]);
 });
 
 test("three in a hall are enough, unless somebody stands there for a while", () => {

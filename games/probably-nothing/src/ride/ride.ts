@@ -296,13 +296,13 @@ export class Ride implements Place {
     ride.looseToys = looseToys;
     if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToys, ride.dressingUp, ride.sights] = await Promise.all([tale ? [] : loadTemptations(look, ride), loadRooms(look, ride), tale ? null : loadLittleThing(look, ride), LyingToy.loadAll(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride, tale)]);
     if (tale) ride.goesAlong = await tale.goesAlong(ride);
-    // Somebody who follows an envelope, looks a contract up or goes out for a day has another line before them.
-    if (!trip && !tale && look !== "dyor") ride.extras = await loadExtras(ride, look);
     ride.ducks = new TouchedDucks({
       scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
       get z() { return ride.z; },
       answer: (line) => talk.answer(line),
     });
+    // Somebody who follows an envelope, looks a contract up or goes out for a day has another line before them.
+    if (!trip && !tale && look !== "dyor") ride.extras = await loadExtras(ride, look);
     await ride.life.ready();
     // Everything the ride will ever show is in the scene by now, so that nothing has to be made ready on the way.
     scene.add(services.cueCard.group);
@@ -705,7 +705,9 @@ export class Ride implements Place {
     this.touches = hands.touches;
     const isTakenUp = this.hasHandsFull || this.isStuck || this.fast || hands.held !== null || hands.leaningTo !== null;
     const eyesOn = isTakenUp ? "something else" : this.temptations.some(({ isNear }) => isNear) ? "stir" : null;
-    attention.update(dt, { hall: this.hallIndex, isStanding: this.speed === 0, says: teller.says, untilStory: () => teller.untilStory, eyesOn });
+    // Everybody who asks in this picture wants to know the same.
+    let untilStory: number | null = null;
+    attention.update(dt, { hall: this.hallIndex, isStanding: this.speed === 0, says: teller.says, untilStory: () => (untilStory ??= teller.untilStory), eyesOn });
   }
 
   /** Right after each picture. */

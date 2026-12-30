@@ -40,7 +40,7 @@ export const BEFORE_STORY = 1.5;
 const ALONE_FOR = 12;
 /** How many there are in one hall, and how many seconds of standing there give one more. */
 const IN_A_HALL = { most: 3, oneMoreAfter: 20 };
-/** Seconds without asking after which somebody has given up, and what is refused then is another time. */
+/** Seconds without asking after which somebody has given up: nothing is kept for them, and what is refused then is another time. */
 const GIVES_UP = 1;
 
 /** Why something may not begin. */
@@ -59,16 +59,17 @@ export interface Now {
   /** What has the hands and the eyes for itself: work to do, something held, a fall or a wagon in a hurry. Or a kind, if something of it is right there, and then only that may move. */
   eyesOn: Kind | "something else" | null;
 }
-export interface Asking {
-  kind: Kind;
+export type Asking = {
   /** How long it takes. */
   seconds: number;
+  side?: -1 | 1;
+} & ({ kind: Exclude<Kind, "story-once">; id?: string; isOnce?: false } | {
+  kind: Kind;
+  /** Whether something that comes only once has been is known by this, so it has one of its own. */
+  id: string;
   /** It never comes again, so it needn't wait for the others to have had their turn. */
   isOnce?: boolean;
-  /** Which one it is, if there are more of its kind. */
-  id?: string;
-  side?: -1 | 1;
-}
+});
 /** Something that was let begin. */
 export interface Begun {
   id: string;
@@ -97,7 +98,8 @@ export class OneAtATime {
   /** When the last thing that the player did is over. */
   private answeredUntil = -Infinity;
   private readonly asked = new Map<Kind, { at: number; because: Refusal | null }>();
-  private keptFor: { id: string; hall: number } | null = null;
+  /** Whichever picture of the story asks for this hall. */
+  private keptFor: { id: string; hall: number; at: number } | null = null;
   private stoodFor = 0;
 
   constructor(place: keyof typeof REST = "ride") {
@@ -109,7 +111,7 @@ export class OneAtATime {
     this.stoodFor = now.isStanding && now.hall === this.now.hall ? this.stoodFor + dt : 0;
     this.now = now;
     if (now.says) this.spoke = { of: now.says, at: this.second };
-    if (this.keptFor?.hall !== now.hall) this.keptFor = null;
+    if (this.keptFor && (this.keptFor.hall !== now.hall || this.second - this.keptFor.at > GIVES_UP)) this.keptFor = null;
   }
   /** What is on now. Null: nothing that wasn't asked for. */
   get running(): Begun | null {
@@ -124,7 +126,7 @@ export class OneAtATime {
     const before = this.asked.get(kind);
     this.asked.set(kind, { at: second, because });
     if (because) {
-      if (kind === "story-once" && because !== "it has been") this.keptFor ??= { id, hall };
+      if (kind === "story-once" && because !== "it has been" && (this.keptFor ?? asking).id === id) this.keptFor = { id, hall, at: second };
       const isNew = before?.because !== because || second - before.at > GIVES_UP;
       const reasons = (this.refused[kind] ??= {});
       if (isNew) reasons[because] = (reasons[because] ?? 0) + 1;
