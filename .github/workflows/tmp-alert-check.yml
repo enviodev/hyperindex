@@ -1,0 +1,104 @@
+name: Temporary alert check
+'on':
+  push:
+    branches:
+    - claude/stoic-sagan-gezgo7
+permissions:
+  contents: read
+jobs:
+  ok:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+    - name: Work
+      run: 'true'
+  matrix-leg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    strategy:
+      fail-fast: false
+      matrix:
+        leg:
+        - 1
+        - 2
+    steps:
+    - name: Work
+      run: test "$LEG" != 2
+    env:
+      LEG: ${{ matrix.leg }}
+  soft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    steps:
+    - name: Work
+      run: exit 1
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+    - name: Work
+      run: sleep 300
+  merge-gate:
+    name: Merge gate
+    if: always()
+    needs:
+    - ok
+    - matrix-leg
+    - soft
+    - slow
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+    - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      run: exit 1
+  notify-main-failing:
+    name: Notify Discord that main is failing
+    if: failure() && github.event_name == 'push' && github.run_attempt == 1
+    needs: merge-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    steps:
+    - name: Fake Discord
+      run: "cat > srv.py <<'P'\nimport http.server\nclass H(http.server.BaseHTTPRequestHandler):\n  def do_POST(s):\n    open('got.txt','ab').write(s.rfile.read(int(s.headers['Content-Length']))+b'\\n===\\n');s.send_response(204);s.end_headers()\nhttp.server.HTTPServer(('127.0.0.1',8099),H).serve_forever()\nP\nnohup python3 srv.py > srv.log 2>&1 &\nsleep 2"
+    - name: Send message
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DISCORD_WEBHOOK_URL: http://127.0.0.1:8099/hook
+      run: "gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100\" |\n  jq --slurpfile event \"$GITHUB_EVENT_PATH\" '\n    $event[0].head_commit as $commit\n    | [ .jobs[]\n        | select(.conclusion | IN(\"failure\", \"cancelled\", \"timed_out\"))\n        | select(.name != \"Merge gate\")\n        | ([.steps[] | select(.conclusion == \"failure\").name][0] // .conclusion) as $reason\n        | \"- [\\(.name)](\\(.html_url)): \\($reason)\"\n      ] as $failedJobs\n    | {\n        username: \"GitHub Actions\",\n        embeds: [{\n          title: \"main is failing: \\($commit.message | split(\"\\n\")[0])\"[:256],\n          url: \"\\(env.GITHUB_SERVER_URL)/\\(env.GITHUB_REPOSITORY)/actions/runs/\\(env.GITHUB_RUN_ID)\",\n          color: 15548997,\n          description: ($failedJobs + [\"\", \"[\\($commit.id[:7])](\\($commit.url)) by \\($commit.author.name)\"] | join(\"\\n\"))\n        }]\n      }' |\n  curl --silent --show-error --fail-with-body --retry 3 --json @- \"$DISCORD_WEBHOOK_URL\"\n"
+    - name: Show
+      run: cat got.txt
+  green-gate:
+    name: Green gate
+    if: always()
+    needs:
+    - ok
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+    - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+      run: exit 1
+  notify-green:
+    name: Notify after green gate
+    if: failure() && github.event_name == 'push' && github.run_attempt == 1
+    needs: green-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: read
+    steps:
+    - name: Fake Discord
+      run: "cat > srv.py <<'P'\nimport http.server\nclass H(http.server.BaseHTTPRequestHandler):\n  def do_POST(s):\n    open('got.txt','ab').write(s.rfile.read(int(s.headers['Content-Length']))+b'\\n===\\n');s.send_response(204);s.end_headers()\nhttp.server.HTTPServer(('127.0.0.1',8099),H).serve_forever()\nP\nnohup python3 srv.py > srv.log 2>&1 &\nsleep 2"
+    - name: Send message
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        DISCORD_WEBHOOK_URL: http://127.0.0.1:8099/hook
+      run: "gh api \"repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100\" |\n  jq --slurpfile event \"$GITHUB_EVENT_PATH\" '\n    $event[0].head_commit as $commit\n    | [ .jobs[]\n        | select(.conclusion | IN(\"failure\", \"cancelled\", \"timed_out\"))\n        | select(.name != \"Merge gate\")\n        | ([.steps[] | select(.conclusion == \"failure\").name][0] // .conclusion) as $reason\n        | \"- [\\(.name)](\\(.html_url)): \\($reason)\"\n      ] as $failedJobs\n    | {\n        username: \"GitHub Actions\",\n        embeds: [{\n          title: \"main is failing: \\($commit.message | split(\"\\n\")[0])\"[:256],\n          url: \"\\(env.GITHUB_SERVER_URL)/\\(env.GITHUB_REPOSITORY)/actions/runs/\\(env.GITHUB_RUN_ID)\",\n          color: 15548997,\n          description: ($failedJobs + [\"\", \"[\\($commit.id[:7])](\\($commit.url)) by \\($commit.author.name)\"] | join(\"\\n\"))\n        }]\n      }' |\n  curl --silent --show-error --fail-with-body --retry 3 --json @- \"$DISCORD_WEBHOOK_URL\"\n"
+    - name: Show
+      run: cat got.txt
