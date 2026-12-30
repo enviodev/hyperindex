@@ -14,11 +14,11 @@ envio_process_metric_time_seconds 1700000123.456
 # TYPE envio_process_elapsed_seconds gauge
 envio_process_elapsed_seconds 123.456
 
-# HELP envio_preload_seconds Cumulative time spent on preloading entities during batch processing.
+# HELP envio_preload_seconds Cumulative time batches had nothing to do but wait for storage or effects.
 # TYPE envio_preload_seconds counter
 envio_preload_seconds 12.346
 
-# HELP envio_processing_seconds Cumulative time spent executing event handlers during batch processing.
+# HELP envio_processing_seconds Cumulative time batches spent on running event handlers, those started before their event's turn included, and on what the handlers changed.
 # TYPE envio_processing_seconds counter
 envio_processing_seconds 7.891
 
@@ -38,23 +38,23 @@ envio_progress_ready{chainId="1"} 1
 # TYPE hyperindex_synced_to_head gauge
 hyperindex_synced_to_head 1
 
-# HELP envio_processing_handler_seconds Cumulative time spent inside individual event handler executions.
+# HELP envio_processing_handler_seconds Cumulative time spent running the event's handlers in event order. An event kept from a run started before its turn adds its time to envio_preload_handler_seconds instead.
 # TYPE envio_processing_handler_seconds counter
 envio_processing_handler_seconds{contract="ERC20",event="Transfer"} 3.142
 
-# HELP envio_processing_handler_total Total number of individual event handler executions.
+# HELP envio_processing_handler_total Total number of events handled, each once however often its handler ran.
 # TYPE envio_processing_handler_total counter
 envio_processing_handler_total{contract="ERC20",event="Transfer"} 1000
 
-# HELP envio_preload_handler_seconds Wall-clock time spent inside individual preload handler executions.
+# HELP envio_preload_handler_seconds Wall-clock time with a handler run open that started before its event's turn.
 # TYPE envio_preload_handler_seconds counter
 envio_preload_handler_seconds{contract="ERC20",event="Transfer"} 2.5
 
-# HELP envio_preload_handler_total Total number of individual preload handler executions.
+# HELP envio_preload_handler_total Total number of handler runs started before their event's turn.
 # TYPE envio_preload_handler_total counter
 envio_preload_handler_total{contract="ERC20",event="Transfer"} 1000
 
-# HELP envio_preload_handler_seconds_total Cumulative time spent inside individual preload handler executions. Can exceed wall-clock time due to parallel execution.
+# HELP envio_preload_handler_seconds_total Cumulative time spent inside handler runs started before their event's turn. Can exceed wall-clock time, as they run together.
 # TYPE envio_preload_handler_seconds_total counter
 envio_preload_handler_seconds_total{contract="ERC20",event="Transfer"} 6.5
 

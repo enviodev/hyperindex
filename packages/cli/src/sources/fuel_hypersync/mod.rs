@@ -313,7 +313,7 @@ fn build_page(
             push_block(&mut rows, block.height, Some(block.id), Some(block.time));
         }
     }
-    page.add_blocks(rows.finish());
+    page.add_blocks(rows);
     heights.sort_unstable();
 
     let mut missing: Vec<String> = Vec::new();

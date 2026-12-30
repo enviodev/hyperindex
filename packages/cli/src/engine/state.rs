@@ -3,17 +3,22 @@
 //! work drop, and each chain's fetch and processing state. Fetching keeps
 //! none: it plans, executes and applies on what the engine lends it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use super::batch::{Batch, Prebuilt};
 use super::checkpoints::SafeCheckpointTracking;
 use super::commits::{CheckpointIds, Commit, CommitQueue, PendingRollback, StagedPart};
+use super::entities::{EntityRows, Table};
+use super::entity_rows::StagedChanges;
 use super::host::RuntimeActivity;
 use super::process::Processing;
 use super::prune::PruneSchedule;
 use super::rollback::RolledBack;
+use super::row_loader::RowLoader;
+use super::run_planner::{BatchBlocks, FoundRow, PlannerInput, RowHashers, RowsStored, RunPlanner};
 use super::tasks::{Lent, Tasks};
 use super::write::Writer;
+use crate::entity_filter::Condition;
 use crate::fetching::chain::{Chain, FetchCounters, ProcessingFacts};
 use crate::fetching::fetch_state::FetchState;
 use crate::storage::columnar::Arena;
@@ -36,8 +41,8 @@ pub(crate) enum Phase {
     Realtime,
 }
 
-/// A reorg being resolved: from its detection until JavaScript has loaded
-/// what its rollback restores, fetching plans nothing and processing runs no
+/// A reorg being resolved: from its detection until the rows its rollback
+/// restores are loaded, fetching plans nothing and processing runs no
 /// batch. `rollback.rs` moves it on.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Reorg {
@@ -64,8 +69,9 @@ pub(crate) enum Reorg {
         target_block_number: i64,
         started_ms: f64,
     },
-    /// The chains are rewound; JavaScript loads what the rollback restores.
-    LoadingRollbackInJavaScript {
+    /// The chains are rewound; the rows the rollback restores are read into
+    /// Rust, and JavaScript drops what it held of them.
+    LoadingRestoredRows {
         started_ms: f64,
         rolled_back: Box<RolledBack>,
     },
@@ -270,7 +276,9 @@ pub(crate) struct ChainState {
     pub(crate) ready_at: Option<f64>,
     /// Being finished stays true for the rest of the run, and is said once.
     pub(crate) reported_finished: bool,
-    pub(crate) prebuilt: Option<Prebuilt>,
+    /// Items built ahead for the chain's next batches, each after the one
+    /// before.
+    pub(crate) prebuilt: VecDeque<Prebuilt>,
     pub(crate) counters: ChainCounters,
 }
 
@@ -296,7 +304,7 @@ impl ChainState {
             is_progress_at_head: false,
             ready_at: start.ready_at,
             reported_finished: false,
-            prebuilt: None,
+            prebuilt: VecDeque::new(),
             counters: ChainCounters::default(),
         }
     }
@@ -309,6 +317,27 @@ impl ChainState {
             is_in_reorg_threshold: self.is_in_reorg_threshold,
         }
     }
+}
+
+/// What planning the runs of handlers needs.
+#[derive(Default)]
+pub(super) struct Planning {
+    /// None before the first input, and while a task works through `inputs` with it.
+    pub(super) planner: Option<Box<RunPlanner>>,
+    pub(super) is_working: bool,
+    /// When the planner goes on next even if there is no input.
+    pub(super) wakes_at_ms: Option<u64>,
+    pub(super) inputs: Vec<PlannerInput>,
+    /// The rows that events of the running batch left, or of the last one if none runs. `entities`
+    /// has them once the next batch starts.
+    pub(super) rows_stored: RowsStored,
+    /// The rows JavaScript got from `find_row` since its last hand-over.
+    pub(super) rows_found: VecDeque<FoundRow>,
+    pub(super) hashers: RowHashers,
+    /// The blocks of the running batch.
+    pub(super) blocks: BatchBlocks,
+    /// The rows the batch changed, from when its events are stored until its write is made.
+    pub(super) batch: Vec<StagedRows>,
 }
 
 pub(crate) struct IndexerState {
@@ -341,6 +370,15 @@ pub(crate) struct IndexerState {
     pub(crate) counters: RunCounters,
     /// Same order as `Engine.chains`: by chain id.
     pub(crate) chains: Vec<ChainState>,
+    /// The entity rows handlers read, kept between batches.
+    pub(crate) entities: EntityRows<StagedChanges>,
+    /// The rows runs ahead of the front ask for.
+    pub(super) row_loader: RowLoader,
+    /// For each table, the conditions of a read by ids, without any id.
+    pub(super) row_templates: BTreeMap<Table, Vec<Condition>>,
+    pub(super) planning: Planning,
+    /// Numbers the chunks of items handed to JavaScript ahead of their batch.
+    pub(super) next_chunk: u32,
     /// Queued by `handle`, handed out by `poll_task`.
     pub(super) tasks: Tasks,
 }
@@ -353,6 +391,8 @@ impl IndexerState {
         chains: Vec<ChainState>,
         hold_realtime: bool,
         checkpoint_ids: CheckpointIds,
+        entities: EntityRows<StagedChanges>,
+        connections: usize,
     ) -> IndexerState {
         let is_realtime = !chains.is_empty() && chains.iter().all(ChainState::is_ready);
         IndexerState {
@@ -374,6 +414,11 @@ impl IndexerState {
             has_exited: false,
             counters: RunCounters::default(),
             chains,
+            entities,
+            row_loader: RowLoader::new(connections),
+            row_templates: BTreeMap::new(),
+            planning: Planning::default(),
+            next_chunk: 0,
             tasks: Tasks::default(),
         }
     }

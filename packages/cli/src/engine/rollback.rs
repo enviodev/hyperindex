@@ -1,7 +1,7 @@
 //! Rolling back on a reorg, decided with no I/O: find how deep it goes, wait
 //! for the batch in flight, drain the writes owed, read where storage lands,
-//! rewind every chain, then hand JavaScript what it restores. Its executor is
-//! `rollback_executor.rs`.
+//! rewind every chain, then load the rows it restores and tell JavaScript which
+//! changed. Its executor is `rollback_executor.rs`.
 
 use std::collections::BTreeMap;
 
@@ -15,8 +15,8 @@ use super::state::{IndexerState, Reorg};
 use super::tasks::{Failure, Lent, Task};
 use crate::logger::Level;
 
-/// What a rollback has rewound, kept until JavaScript has loaded what it
-/// restores: then it becomes the pending rollback the next write carries.
+/// What a rollback has rewound, kept until the rows it restores are loaded and
+/// JavaScript has dropped what it held of them: then it becomes the pending rollback the next write carries.
 #[derive(Debug, PartialEq)]
 pub(crate) struct RolledBack {
     floors: RollbackFloors,
@@ -74,8 +74,9 @@ pub(crate) struct RollbackReadDone {
     pub(crate) progress_diffs: Vec<ProgressDiff>,
 }
 
-/// What JavaScript reloads: the rows below `bounds`, and every chain's
-/// progress after the rollback.
+/// What is loaded once the chains are rewound: the rows as they were at
+/// `bounds`, kept in Rust, and for JavaScript every chain's progress after the
+/// rollback.
 pub(crate) struct LoadRollback {
     pub(crate) bounds: Frontier,
     /// The chains whose committed progress moved, where it stands now.
@@ -240,6 +241,8 @@ impl IndexerState {
         let mut removed_addresses = Vec::new();
         for (chain, chain_state) in lent.chains.iter().zip(&mut self.chains) {
             let chain_id = chain.config.chain_id;
+            // JavaScript drops every chunk it was handed.
+            chain_state.prebuilt.clear();
             let from_block = chain_state.committed_progress_block_number;
             let diff = progress_diffs.iter().find(|diff| diff.chain_id == chain_id);
             let fork_block = floors.fork_blocks.get(&chain_id).copied();
@@ -310,7 +313,7 @@ impl IndexerState {
             committed_blocks,
             blocks_before,
         }));
-        self.reorg = Reorg::LoadingRollbackInJavaScript {
+        self.reorg = Reorg::LoadingRestoredRows {
             started_ms,
             rolled_back: Box::new(RolledBack {
                 floors,
@@ -322,10 +325,10 @@ impl IndexerState {
         };
     }
 
-    /// JavaScript loaded what the rollback restores: fetching and processing
-    /// resume, and the next batch's write carries the rollback.
+    /// The rows the rollback restores are loaded and JavaScript knows which
+    /// changed: fetching and processing resume, and the next batch's write carries the rollback.
     pub(super) fn end_rollback(&mut self, lent: &Lent, cancelled_at: f64) {
-        let Reorg::LoadingRollbackInJavaScript {
+        let Reorg::LoadingRestoredRows {
             started_ms,
             rolled_back,
         } = std::mem::replace(&mut self.reorg, Reorg::None)

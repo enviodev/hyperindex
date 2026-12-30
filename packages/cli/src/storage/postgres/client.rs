@@ -367,6 +367,10 @@ impl PgClient {
         Ok(Self { pool })
     }
 
+    pub(crate) fn connections(&self) -> usize {
+        self.pool.status().max_size
+    }
+
     async fn client(&self) -> Result<deadpool_postgres::Object> {
         // Built from the error rather than its text: a connection that would
         // not open says why in its source chain (a name that does not

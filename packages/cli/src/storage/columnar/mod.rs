@@ -137,6 +137,7 @@ fn arena_offset(position: usize) -> u32 {
     position as u32
 }
 
+#[derive(Clone)]
 enum Storage {
     /// One 8-byte slot per row. `f64`, `u64` and `i64` all live here as raw
     /// bits, which is exactly what the matching JS typed array writes.
@@ -158,6 +159,7 @@ enum Storage {
     },
 }
 
+#[derive(Clone)]
 pub(crate) struct Column {
     kind: ColumnKind,
     storage: Storage,
@@ -172,6 +174,35 @@ pub(crate) struct Column {
 }
 
 impl Column {
+    /// A copy without the room past the last row's bytes.
+    fn copy_filled(&self) -> Self {
+        let storage = match &self.storage {
+            Storage::Variable { data, ends } => Storage::Variable {
+                data: data[..ends.last().map_or(0, |&end| end as usize)].to_vec(),
+                ends: ends.clone(),
+            },
+            Storage::Fixed(_) | Storage::List { .. } => self.storage.clone(),
+        };
+        Self {
+            kind: self.kind,
+            storage,
+            nulls: self.nulls.clone(),
+            any_null: self.any_null,
+        }
+    }
+
+    fn bytes(&self) -> usize {
+        size_of::<Column>()
+            + self.nulls.len()
+            + match &self.storage {
+                Storage::Fixed(slots) => size_of_val(slots.as_slice()),
+                Storage::Variable { data, ends } => data.len() + size_of_val(ends.as_slice()),
+                Storage::List { elements, row_ends } => {
+                    elements.bytes() + size_of_val(row_ends.as_slice())
+                }
+            }
+    }
+
     fn new(kind: ColumnKind, rows: usize) -> Self {
         Self::reserving(kind, rows, VARIABLE_GUESS_PER_ROW)
     }
@@ -213,7 +244,6 @@ impl Column {
     }
 
     /// The elements of a list column, and where each row's run of them stops.
-    #[cfg(test)]
     pub(crate) fn list(&self) -> Result<(&Column, &[u32])> {
         match &self.storage {
             Storage::List { elements, row_ends } => Ok((elements, row_ends)),
@@ -429,6 +459,24 @@ impl Arena {
                 .collect(),
             phase: Phase::Filling,
         })
+    }
+
+    /// A copy of a sealed arena. All of it is Rust's own memory, with nothing
+    /// lent out, so the copy is sealed as well.
+    pub(crate) fn copy_sealed(&self) -> Result<Arena> {
+        if !self.is_sealed() {
+            bail!("only a sealed batch can be copied");
+        }
+        Ok(Arena {
+            rows: self.rows,
+            columns: self.columns.iter().map(Column::copy_filled).collect(),
+            phase: Phase::Sealed,
+        })
+    }
+
+    /// The memory its columns take.
+    pub(crate) fn bytes(&self) -> usize {
+        self.columns.iter().map(Column::bytes).sum()
     }
 
     /// What a row of each column took, once the batch is sealed.
@@ -681,6 +729,22 @@ impl Arena {
 /// On the way in it is JavaScript that writes these same bytes, through the
 /// lent views.
 impl Column {
+    /// The rows of `sources`' columns at `column`, each by its place there.
+    fn gathered(sources: &[(&Arena, usize)], column: usize, kind: ColumnKind) -> Self {
+        let mut gathered = Self::reserving(kind, sources.len(), 0);
+        for (row, &(source, place)) in sources.iter().enumerate() {
+            let from = &source.columns[column];
+            if from.is_null(place) {
+                gathered.write_null(row);
+            } else if kind.is_variable() {
+                gathered.write_bytes(row, from.bytes_at(place));
+            } else {
+                gathered.write_word(row, from.words()[place]);
+            }
+        }
+        gathered
+    }
+
     fn write_word(&mut self, row: usize, bits: u64) {
         match &mut self.storage {
             Storage::Fixed(words) => words[row] = bits,
@@ -726,6 +790,29 @@ impl Column {
 }
 
 impl Arena {
+    /// The rows out of sealed batches of one layout, each by its place there, as one batch
+    /// to be sealed once `fill` changed what differs.
+    pub(crate) fn gathered(
+        rows: &[(&Arena, usize)],
+        names: &[String],
+        fill: impl FnOnce(&mut Arena),
+    ) -> Result<Arena> {
+        let (first, _) = rows.first().context("a batch needs at least one row")?;
+        let mut arena = Arena {
+            rows: rows.len(),
+            columns: first
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(column, of)| Column::gathered(rows, column, of.kind))
+                .collect(),
+            phase: Phase::Detached,
+        };
+        fill(&mut arena);
+        arena.seal(names)?;
+        Ok(arena)
+    }
+
     pub(crate) fn set_f64(&mut self, column: usize, row: usize, value: f64) {
         self.columns[column].write_word(row, value.to_bits());
     }
@@ -772,7 +859,6 @@ impl Arena {
         self.columns[column].write_word(row, value);
     }
 
-    #[cfg(test)]
     pub(crate) fn set_i64(&mut self, column: usize, row: usize, value: i64) {
         self.columns[column].write_word(row, value.cast_unsigned());
     }

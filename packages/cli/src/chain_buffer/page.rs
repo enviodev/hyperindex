@@ -11,7 +11,7 @@ use super::Ecosystem;
 use super::decoded::DecodedEvents;
 use super::merge::{HashMismatch, first_hash_mismatch};
 use super::tables::svm::push_skipped_slot;
-use super::tables::table::{Chunk, Table, block_of_key, make_key};
+use super::tables::table::{Chunk, ChunkBuilder, Table, block_of_key, make_key};
 
 pub(crate) struct PageData {
     pub(crate) ecosystem: Ecosystem,
@@ -39,13 +39,13 @@ impl PageData {
         }
     }
 
-    /// A page of observed blocks. One block at a time, so two observations of
-    /// one block with two hashes read as the page's own conflict.
+    /// A page of observed blocks.
     pub(crate) fn of_observed_blocks(
         ecosystem: Ecosystem,
         blocks: &[ObservedBlock],
     ) -> napi::Result<Self> {
         let mut data = PageData::new(ecosystem);
+        let mut builder = data.blocks.builder();
         for block in blocks {
             let number = u64::try_from(block.block_number)
                 .map_err(|_| napi::Error::from_reason("block number can't be negative"))?;
@@ -60,10 +60,9 @@ impl PageData {
                 .map(u64::try_from)
                 .transpose()
                 .map_err(|_| napi::Error::from_reason("block timestamp can't be negative"))?;
-            let mut builder = data.blocks.builder();
             ecosystem.push_observed_block(&mut builder, number, hash.as_deref(), timestamp);
-            data.add_blocks(builder.finish());
         }
+        data.add_blocks(builder);
         Ok(data)
     }
 
@@ -76,8 +75,33 @@ impl PageData {
     }
 
     /// Adds blocks, recording a block this response now holds two hashes
-    /// for.
-    pub(crate) fn add_blocks(&mut self, chunk: Chunk) {
+    /// for. Takes the rows before they are folded to one per block, which
+    /// keeps a single hash of those `rows` themselves hold two for.
+    pub(crate) fn add_blocks(&mut self, rows: ChunkBuilder) {
+        let ecosystem = self.ecosystem;
+        let column = ecosystem.hash_column();
+        let mut conflict = None;
+        let chunk = rows.finish_with(|of_one_block| {
+            if conflict.is_some() {
+                return;
+            }
+            let mut hashes = of_one_block
+                .iter()
+                .filter_map(|(chunk, row)| Some((chunk.key(*row), chunk.bytes_at(column, *row)?)));
+            let Some((key, first)) = hashes.next() else {
+                return;
+            };
+            conflict = hashes
+                .find(|(_, hash)| *hash != first)
+                .map(|(_, other)| HashMismatch {
+                    block_number: u64_to_js(block_of_key(key)),
+                    stored_hash: Some(ecosystem.hash_text(first)),
+                    received_hash: Some(ecosystem.hash_text(other)),
+                });
+        });
+        if let Some(conflict) = conflict {
+            self.record_conflict(conflict);
+        }
         let mut incoming = Table::new((**self.blocks.schema()).clone());
         incoming.merge(chunk);
         self.add_block_table(incoming);

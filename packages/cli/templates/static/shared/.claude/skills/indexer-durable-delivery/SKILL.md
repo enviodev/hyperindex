@@ -12,12 +12,12 @@ metadata:
 
 # Sending messages from an indexer (durable delivery)
 
-To notify another system about indexed data, use an effect with `mode: "durableDeliveryAfterCommit"`. Envio saves each message in the same transaction as the block's data and sends it once that data is committed. A plain `fetch` in a handler would run twice (preload) and could announce a block that a reorg later removes.
+To notify another system about indexed data, use an effect with `mode: "durableDeliveryAfterCommit"`. Envio saves each message in the same transaction as the block's data and sends it once that data is committed. A plain `fetch` in a handler can run twice for one event and could announce a block that a reorg later removes.
 
 What you can rely on:
 
 - **Nothing is lost.** A failed send is retried with backoff, and a restart sends whatever is still pending.
-- **Nothing is sent early.** The function runs only after the block's data is committed, never in the preload pass.
+- **Nothing is sent early.** The function runs only after the block's data is committed, never for a run Envio discards.
 - **Reorg-aware.** A message of a block that a reorg removes is not sent if it hasn't gone out yet, and `indexer.onRollback` can tell the receiver about the reorg (see below).
 - **Indexing never waits.** Messages go out alongside indexing. At the end block, the indexer exits once everything is sent.
 - **At least once.** Give each message an id so the receiver can skip a repeat, for example after a restart mid-send.

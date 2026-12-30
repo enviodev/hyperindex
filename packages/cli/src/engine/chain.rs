@@ -5,7 +5,7 @@
 use anyhow::Result;
 use serde_json::json;
 
-use super::batch::{Batch, ChainBeforeBatch, ScannedHashes};
+use super::batch::{Batch, ChainBeforeBatch, ChainOrderInput, Prebuilt, ScannedHashes};
 use super::checkpoints::WrittenOnChain;
 use super::state::ChainState;
 use crate::fetching::chain::Chain;
@@ -145,6 +145,23 @@ impl ChainState {
             .get_progress_percentage(&chain.chain_buffer, self.processing_block_number)
     }
 
+    /// The chain as a batch takes it once those of the items built ahead ran.
+    pub(crate) fn after_prebuilt<'a>(&self, chain: &'a Chain) -> ChainOrderInput<'a> {
+        let progress_block_number = self
+            .prebuilt
+            .back()
+            .and_then(Prebuilt::built)
+            .map_or(self.processing_block_number, |built| built.last_block);
+        ChainOrderInput {
+            buffer: &chain.chain_buffer,
+            buffer_block_number: self.fetch.buffer_block_number(),
+            progress_percentage: self
+                .fetch
+                .get_progress_percentage(&chain.chain_buffer, progress_block_number),
+            progress_block_number,
+        }
+    }
+
     /// Whether the chain's writes need history: only what a rollback could
     /// still reach.
     pub(crate) fn should_save_history(&self, chain: &Chain) -> bool {
@@ -263,7 +280,7 @@ impl ChainState {
             total_events_processed: self.num_events_processed,
             block_lag: chain.config.block_lag,
             should_save_history: self.should_save_history(chain),
-            prebuilt: self.prebuilt.take(),
+            prebuilt: std::mem::take(&mut self.prebuilt),
         }
     }
 
@@ -271,6 +288,14 @@ impl ChainState {
     pub(crate) fn advance_after_batch(&mut self, chain: &Chain, batch: &Batch) {
         if let Some(after) = batch.progressed(chain.config.chain_id) {
             self.processing_block_number = after.progress_block_number;
+        }
+        let progress = self.processing_block_number;
+        if self
+            .prebuilt
+            .front()
+            .is_some_and(|prebuilt| !prebuilt.starts_after(progress))
+        {
+            self.prebuilt.clear();
         }
     }
 
@@ -362,7 +387,6 @@ impl ChainState {
         chain: &Chain,
         target_block_number: i64,
     ) -> Result<Vec<RolledBackAddress>> {
-        self.prebuilt = None;
         let refetch_after = self.not_before_start(target_block_number);
         let rolled_back = self
             .fetch

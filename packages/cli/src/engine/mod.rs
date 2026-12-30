@@ -20,6 +20,7 @@ pub(crate) mod batch;
 pub(crate) mod chain;
 pub(crate) mod checkpoints;
 pub(crate) mod commits;
+pub(crate) mod entities;
 pub(crate) mod history;
 pub(crate) mod host;
 pub(crate) mod state;
@@ -29,6 +30,9 @@ mod chain_meta;
 mod commit_executor;
 mod contract_register;
 mod contract_register_executor;
+mod entity_reads;
+mod entity_rows;
+mod event_runs;
 mod fetch;
 mod fetch_executor;
 mod phases;
@@ -36,6 +40,11 @@ mod process;
 mod prune;
 mod rollback;
 mod rollback_executor;
+mod row_loader;
+mod run_effects;
+mod run_filters;
+mod run_planner;
+mod run_planner_executor;
 #[cfg(test)]
 mod simulation;
 mod tasks;
@@ -50,6 +59,8 @@ use futures_util::FutureExt;
 
 pub(crate) use self::commit_executor::{CommitSettings, StorageHook};
 use self::commits::CheckpointIds;
+use self::entities::EntityRows;
+use self::entities::filter::Shape;
 use self::host::{Host, HostRequest, RuntimeActivity, Stopped};
 use self::prune::PrunableEntity;
 use self::state::{ChainState, IndexerState};
@@ -58,6 +69,7 @@ use crate::clock::{self, Clock};
 use crate::fetching::chain::Chain;
 use crate::js_thread::JsThread;
 use crate::logger::BoundLogger;
+use crate::storage::schema::Entity;
 
 const UNEXPECTED_ERROR_MESSAGE: &str = "Indexer has failed with an unexpected error";
 
@@ -100,7 +112,18 @@ pub(crate) struct ProcessingSettings {
     pub(crate) exit_after_first_event_block: bool,
     /// Indexer-wide fetch buffer pool (item count), shared across all chains.
     pub(crate) target_buffer_size: f64,
+    /// Whether JavaScript is handed the items of batches to come.
+    pub(crate) hands_items_ahead: bool,
 }
+
+/// How many batches are handed to JavaScript ahead of the running one at least. Their handlers find
+/// out what they need while the front waits.
+const LEAST_BATCHES_AHEAD: u32 = 3;
+
+/// What an object of the in-memory objects target is taken to weigh, for the
+/// entity rows, which are kept by the memory they take: most are far lighter
+/// and so many more of them fit.
+const IN_MEMORY_OBJECT_BYTES: usize = 5_000;
 
 pub(crate) struct Engine {
     state: Mutex<IndexerState>,
@@ -112,6 +135,8 @@ pub(crate) struct Engine {
     clock: Arc<dyn Clock>,
     js_thread: Arc<JsThread>,
     commit: CommitSettings,
+    /// Every entity with how its fields compare, by index.
+    entities: Vec<(Arc<Entity>, Shape)>,
     /// The schema's entities, by index, as pruning picks them.
     prunable_entities: Vec<PrunableEntity>,
 }
@@ -161,7 +186,7 @@ pub(crate) struct EngineParts {
 }
 
 impl Engine {
-    pub(crate) fn new(parts: EngineParts) -> Arc<Engine> {
+    pub(crate) fn new(parts: EngineParts) -> anyhow::Result<Arc<Engine>> {
         let EngineParts {
             mut chains,
             config,
@@ -175,7 +200,25 @@ impl Engine {
         } = parts;
         chains.sort_by_key(|(chain, _)| chain.config.chain_id);
         let (chains, chain_states): (Vec<Chain>, Vec<ChainState>) = chains.into_iter().unzip();
-        let mut state = IndexerState::new(chain_states, hold_realtime, checkpoint_ids);
+        let shaped_entities = entity_reads::shaped_entities(commit.stores.schema())?;
+        let entities = EntityRows::new(
+            commit
+                .in_memory_objects_target
+                .saturating_mul(IN_MEMORY_OBJECT_BYTES),
+            matches!(commit.stores, crate::storage::stores::Stores::Memory(_)),
+            // No chain committed a checkpoint: no batch wrote to storage.
+            checkpoint_ids
+                .committed
+                .values()
+                .all(|&checkpoint_id| checkpoint_id == 0),
+        );
+        let mut state = IndexerState::new(
+            chain_states,
+            hold_realtime,
+            checkpoint_ids,
+            entities,
+            commit.stores.connections(),
+        );
         if state.is_realtime() {
             for chain in &chains {
                 chain.source_manager.start_in_realtime();
@@ -189,7 +232,7 @@ impl Engine {
                 postgres: entity.postgres,
             })
             .collect();
-        Arc::new(Engine {
+        Ok(Arc::new(Engine {
             state: Mutex::new(state),
             chains,
             host,
@@ -198,8 +241,9 @@ impl Engine {
             clock,
             js_thread,
             commit,
+            entities: shaped_entities,
             prunable_entities,
-        })
+        }))
     }
 
     /// The run's state. Taken only at entry points: the lock is not
@@ -218,6 +262,12 @@ impl Engine {
             );
         }
         is_running
+    }
+
+    /// Runs the task off the JavaScript thread, which goes on running handlers.
+    fn spawn_beside_handlers(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) {
+        let task = failing_on_panic(Arc::downgrade(self), Box::pin(task));
+        self.clock.spawn(task);
     }
 
     /// Runs a task and hands back its outcome, or `if_stopped` when the run

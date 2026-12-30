@@ -34,12 +34,12 @@ let runOrThrow = async (items: array<Internal.item>, ~runtime, ~chainLogger) => 
     let scope = RunScope.ContractRegister(run)
     switch await RunScope.enter(scope, invokeContractRegister, runtime, item) {
     | exception exn =>
-      scope->RunScope.resolve
+      run.isResolved = true
       exn->ErrorHandling.mkLogAndRaise(
         ~msg="Event contractRegister failed, please fix the error to keep the indexer running smoothly",
         ~logger=run->RunScope.contractRegisterLogger,
       )
-    | () => scope->RunScope.resolve
+    | () => run.isResolved = true
     }
   })
   ->Promise.all

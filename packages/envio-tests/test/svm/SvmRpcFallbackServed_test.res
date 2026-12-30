@@ -3,8 +3,8 @@ open Vitest
 // Solana chains whose HyperSync is unreachable, with an RPC fallback served by
 // a local JSON-RPC server. Nothing listens on the HyperSync port, so every row
 // comes from the RPC's `getBlock`.
-let hyperSyncPort = 18811
-let rpcPort = 18812
+let hyperSyncPort = 18775
+let rpcPort = 18776
 
 let program = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
 let vote = "Vote111111111111111111111111111111111111111"

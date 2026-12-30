@@ -157,11 +157,12 @@ let waitUntil = (predicate, ~message, ~timeoutMs=?) =>
 // once the first is known, for a run whose sources answer over real I/O.
 let firstKnownHeights = async (indexer: IndexerRunner.t) => {
   let knownHeights = ref([])
-  // The height is read over real I/O.
+  // The height is read over real I/O, some of it from a live server: long enough for the
+  // indexer to ask again after a request that got no answer.
   await waitUntilAsync(async () => {
     knownHeights := (await indexer.metric("envio_source_known_height"))
     knownHeights.contents->Utils.Array.notEmpty
-  }, ~message="a source to report its known height")
+  }, ~message="a source to report its known height", ~timeoutMs=20_000.)
   knownHeights.contents
 }
 
@@ -327,22 +328,30 @@ let run = async (
   // already cached.
   let logger = Logger.makeInMemory()
   let registration = HandlerRegister.makeRegistration(~config, ~logger)
+  let handlersFile =
+    scenario.handlers->Option.map(source =>
+      UserModule.write(~kind="handlers", ~site=scenario.site, ~source)
+    )
+  let readsIsPreload =
+    (
+      await HandlerLoader.findIsPreloadIn(handlersFile->Option.mapOr([], file => [file]))
+    )->Option.isSome
   let imported = ref(false)
 
   await IndexerRunner.run(
     ~config,
     ~logger,
+    // Awaits nothing past the first pass: siblings start at once, and the registration
+    // they make active is one for the process.
     ~resolveRegistrations=(~config) =>
       registration->HandlerRegister.useRegistration(async () => {
-        switch (scenario.handlers, imported.contents) {
-        | (Some(source), false) =>
+        switch (handlersFile, imported.contents) {
+        | (Some(file), false) =>
           imported := true
-          await UserModule.importModule(
-            UserModule.write(~kind="handlers", ~site=scenario.site, ~source),
-          )
+          await UserModule.importModule(file)
         | _ => ()
         }
-        HandlerRegister.finishRegistration(~config)
+        HandlerRegister.finishRegistration(~config, ~readsIsPreload)
       }),
     ~resolveEffects=() => registration->HandlerRegister.effectsOf,
     ~sourceTiming?,
@@ -523,6 +532,14 @@ let failThroughBackoff = async (
   }
   early
 }
+
+// Until every chain has stored what there is up to the block.
+let waitForProgress = (indexer: IndexerRunner.t, ~block, ~timeoutMs=20_000.) =>
+  waitUntilAsync(
+    async () => (await indexer.queryChains())->Array.every(chain => chain.progressBlock === block),
+    ~message=`block ${block->Int.toString} to be stored`,
+    ~timeoutMs,
+  )
 
 let resolveInitialHeight = async (~source: ScriptedSource.t, ~head) => {
   await source.waitForHeightCall()

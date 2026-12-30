@@ -15,7 +15,7 @@ describe("EffectState rollback", () => {
     let table = self->EffectState.getTable(~effect, ~scope=CrossChain)
 
     // Survivors: monotonic metric counters and the consumed rate-limit budget.
-    table.stats->EffectState.queueEnqueued(~count=4)
+    table.stats->EffectState.queueChanged(~by=4)
     table.stats->EffectState.recordRetriedFailure->ignore
     table.stats->EffectState.recordTimeout
     table->EffectState.recordInvalidation
@@ -23,34 +23,23 @@ describe("EffectState rollback", () => {
     (table.rateLimitState->Option.getOrThrow).availableCalls = 2
 
     // Cache-derived fields, all expected to reset.
-    table.idsToStore = ["a"]
-    table.changesCount = 5.
-    table.dict->Dict.set(
+    table.itemsToStore->Map.set(
       "a",
-      {
-        output: "out"->(Utils.magic: string => Internal.effectOutput),
-        chainId: 1->ChainId.fromInt,
-        block: Block(0),
-      },
+      {id: "a", output: "out"->(Utils.magic: string => Internal.effectOutput)},
     )
-
     self->EffectState.resetForRollback
 
     let sameTable = self->EffectState.getTable(~effect, ~scope=CrossChain)
     t.expect((
       sameTable === table,
-      sameTable.idsToStore,
-      sameTable.changesCount,
+      sameTable.itemsToStore->Map.size,
       sameTable.invalidationsCount,
-      sameTable.dict->Dict.keysToArray,
       (sameTable.rateLimitState->Option.getOrThrow).availableCalls,
       self->EffectState.toMetrics,
     )).toEqual((
       true,
-      [],
-      0.,
       0,
-      [],
+      0,
       2,
       [
         {

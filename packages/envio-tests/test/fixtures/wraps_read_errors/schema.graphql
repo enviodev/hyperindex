@@ -1,0 +1,9 @@
+type Pool {
+  id: ID!
+  swaps: Int!
+}
+
+type Token {
+  id: ID!
+  swaps: Int!
+}

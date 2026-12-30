@@ -54,17 +54,7 @@ let throwConnectionLostOr = (exn, ~otherwise) =>
     ? throw(Persistence.ConnectionLost(exn->Utils.exnMessage->Option.getOr("")))
     : otherwise(exn)
 
-// The chain a rollback row belongs to, read from the chain-id column both
-// rollback queries select. None for a cross-chain entity, which has no column.
-let rollbackChainIdSchema: Table.table => option<S.t<ChainId.t>> = Utils.WeakMap.memoize(table =>
-  table
-  ->Table.getChainIdField
-  ->Option.map(field => S.object(s => s.field(field->Table.getPgDbFieldName, ChainId.schema)))
-)
-
-// Both rollback queries must yield ids in the entity's own representation, or
-// the two halves of the diff would disagree (Postgres hands back a NUMERIC id
-// as a string, not a bigint).
+// A rollback's ids in the entity's own representation.
 let rollbackRemovedIdSchema: Table.table => S.t<EntityId.t> = Utils.WeakMap.memoize(table =>
   S.object(s => s.field(Table.idFieldName, table->Table.getIdSchema))
 )
@@ -101,62 +91,61 @@ let stageRowsOrThrow = (arena, ~writers, items: array<dict<unknown>>) =>
     )
   )
 
-// Every change a group made, in order: what a set wrote, or the id a delete
-// removed. Each store reads what it keeps off the same rows.
+// What a set wrote, or the id a delete removed.
+let stageRow = (stage, ~writers, ~row, ~entityId: unknown, entity: Null.t<Internal.entity>) => {
+  switch entity->Null.toOption {
+  | Some(entity) =>
+    let values = entity->(Utils.magic: Internal.entity => dict<unknown>)
+    writers->Array.forEachWithIndex(({field}: StagedRows.writer, column) =>
+      stage->StagedRows.writeField(
+        ~writers,
+        ~column,
+        ~row,
+        field.name === Table.idFieldName ? entityId : values->Dict.getUnsafe(field.name),
+      )
+    )
+  | None =>
+    writers->Array.forEachWithIndex(({field}: StagedRows.writer, column) =>
+      if field.name === Table.idFieldName {
+        stage->StagedRows.writeField(~writers, ~column, ~row, entityId)
+      } else {
+        stage->Staging.writeDeletedValue(~column, ~row, %raw(`undefined`))
+      }
+    )
+  }
+  stage->Staging.writeValue(
+    ~column=writers->Array.length + 1,
+    ~row,
+    (entity === Null.null ? 1. : 0.)->(Utils.magic: float => unknown),
+  )
+}
+
+// Every change a group made, in order. Each store reads what it keeps off the same rows.
 let stageChangesOrThrow = (
   arena,
   ~writers,
-  ~scope,
   ~changes: array<Change.t<Internal.entity>>,
-  ~batch: Batch.t,
+  ~checkpointIdOf: Change.t<Internal.entity> => Internal.checkpointId,
 ) => {
-  let fields = writers->Array.length
+  let checkpointColumn = writers->Array.length
   arena->stageOrThrow(
     ~columns=writers->StagedRows.columnsOf->Array.concat(changeColumns),
     ~rows=changes->Array.length,
     stage =>
       changes->Array.forEachWithIndex((change, row) => {
-        let entityId = change->Change.getEntityId->(Utils.magic: EntityId.t => unknown)
-        switch change {
-        | Set({entity}) =>
-          let values = entity->(Utils.magic: Internal.entity => dict<unknown>)
-          writers->Array.forEachWithIndex(
-            ({field}: StagedRows.writer, column) =>
-              stage->StagedRows.writeField(
-                ~writers,
-                ~column,
-                ~row,
-                field.name === Table.idFieldName ? entityId : values->Dict.getUnsafe(field.name),
-              ),
-          )
-        | Delete(_) =>
-          writers->Array.forEachWithIndex(
-            ({field}: StagedRows.writer, column) =>
-              if field.name === Table.idFieldName {
-                stage->StagedRows.writeField(~writers, ~column, ~row, entityId)
-              } else {
-                stage->Staging.writeDeletedValue(~column, ~row, %raw(`undefined`))
-              },
-          )
-        }
-        stage->Staging.writeValue(
-          ~column=fields,
+        stage->stageRow(
+          ~writers,
           ~row,
-          batch
-          ->Batch.checkpointIdOf(
-            ~scope,
-            ~chainId=change->Change.getChainId,
-            ~block=change->Change.getBlock,
-          )
-          ->(Utils.magic: bigint => unknown),
+          ~entityId=change->Change.getEntityId->(Utils.magic: EntityId.t => unknown),
+          switch change {
+          | Set({entity}) => entity->Null.make
+          | Delete(_) => Null.null
+          },
         )
         stage->Staging.writeValue(
-          ~column=fields + 1,
+          ~column=checkpointColumn,
           ~row,
-          switch change {
-          | Set(_) => 0.
-          | Delete(_) => 1.
-          }->(Utils.magic: float => unknown),
+          change->checkpointIdOf->(Utils.magic: bigint => unknown),
         )
       }),
   )
@@ -170,18 +159,9 @@ let make = (
   let cacheDirPath = cacheDir->Option.getOr(defaultCacheDir())
 
   let layouts = client->StorageClient.layouts
-  let entityIndexByName = Dict.make()
-  layouts.entities->Array.forEachWithIndex((layout, index) =>
-    entityIndexByName->Dict.set(layout.name, index)
-  )
-
-  let loadOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
+  let loadEffectCacheOrThrow = async (~filter: EntityFilter.t, ~table: Table.table) => {
     let conditions = LoadFilter.make(~filter, ~table, ~column=field => field.pgDbFieldName)
-    let loading = switch entityIndexByName->Utils.Dict.dangerouslyGetNonOption(table.tableName) {
-    | Some(entity) => client->StorageClient.loadWhere(~entity, ~conditions)
-    | None => client->StorageClient.loadEffectCache(~table=table.tableName, ~conditions)
-    }
-    switch await loading {
+    switch await client->StorageClient.loadEffectCache(~table=table.tableName, ~conditions) {
     | exception exn =>
       exn->throwConnectionLostOr(~otherwise=exn =>
         throw(
@@ -204,74 +184,10 @@ let make = (
     }
   }
 
-  // The physical columns a filter reads, deduped and in first-seen order.
-  // Unknown field names are left to `loadOrThrow`, which reports them properly.
-  let filterColumns = (~table: Table.table, ~filters: array<EntityFilter.t>) => {
-    let queryFields = table->Table.queryFields
-    let columns = []
-    let seen = Utils.Set.make()
-    filters->Array.forEach(filter =>
-      filter
-      ->EntityFilter.entries
-      ->Utils.Dict.forEachWithKey((_, fieldName) =>
-        switch queryFields->Utils.Dict.dangerouslyGetNonOption(fieldName) {
-        | Some({pgDbFieldName}) =>
-          if !(seen->Utils.Set.has(pgDbFieldName)) {
-            seen->Utils.Set.add(pgDbFieldName)->ignore
-            columns->Array.push(pgDbFieldName)->ignore
-          }
-        | None => ()
-        }
-      )
-    )
-    columns
-  }
-
-  let ensureQueryIndexes = async (
-    ~entityConfig: Internal.entityConfig,
-    ~scope: Internal.chainScope,
-    ~filters: array<EntityFilter.t>,
-  ) =>
-    switch client->StorageClient.ensureQueryIndexes(
-      ~entity=entityConfig.index,
-      ~chainId=scope->Internal.chainScopeChainId->Null.fromOption,
-      ~columns=filterColumns(~table=entityConfig.table, ~filters),
-    ) {
-    | Value(building) => await building
-    | Null => ()
-    }
-
   let dumpEffectCache = () =>
     client->StorageClient.dumpEffectCache(cacheDirPath->NodeJs.Path.toString)
 
   let reset = () => client->StorageClient.reset
-
-  let getRollbackData = async (~entityConfig: Internal.entityConfig, ~bounds) => {
-    let {removed, restored} = await client->StorageClient.rollbackData(entityConfig.index, bounds)
-    let removedIdRows = try client->StorageClient.read(removed) catch {
-    | exn =>
-      client->StorageClient.releaseResult(restored.handle, [])
-      throw(exn)
-    }
-    let rollbackRows = client->StorageClient.read(restored)
-
-    let chainIdSchema = rollbackChainIdSchema(entityConfig.table)
-    let scopeOf = row =>
-      switch chainIdSchema {
-      | None => Internal.CrossChain
-      | Some(schema) => Internal.Chain(row->S.parseOrThrow(schema))
-      }
-    (
-      removedIdRows->Array.map((row): Persistence.rollbackRemoval => {
-        entityId: row->S.parseOrThrow(rollbackRemovedIdSchema(entityConfig.table)),
-        scope: scopeOf(row),
-      }),
-      rollbackRows
-      ->(Utils.magic: array<dict<unknown>> => array<unknown>)
-      ->S.parseOrThrow(entityConfig.table->Table.pgRowsSchema)
-      ->(Utils.magic: array<unknown> => array<Internal.entity>),
-    )
-  }
 
   let registerEffects = async (~effects) =>
     switch await client->StorageClient.registerEffects(effects) {
@@ -321,11 +237,9 @@ let make = (
         postgresName,
         storeName,
       ),
-    loadOrThrow,
-    ensureQueryIndexes,
+    loadEffectCacheOrThrow,
     dumpEffectCache,
     reset,
-    getRollbackData,
     registerEffects,
     readPendingDeliveries,
     countPendingDeliveries,
@@ -334,21 +248,28 @@ let make = (
   }
 }
 
+// A value a store can't take is reported as the store's own refusal: the
+// store of record's, for an entity it keeps.
+let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.StorageError({
+  message: entityConfig.storage.postgres
+    ? `Failed to insert items into table "${entityConfig.table.tableName}"`
+    : `Failed to convert items for ClickHouse table "${EntityHistory.historyTableName(
+          ~entityName=entityConfig.name,
+          ~entityIndex=entityConfig.index,
+        )}"`,
+  reason: exn->Utils.prettifyExn,
+})
+
 type stager = (
-  ~batch: Batch.t,
   ~rawEvents: array<Internal.rawEvent>,
-  ~updatedEntities: array<Persistence.updatedEntity>,
   ~deliveries: array<Persistence.delivery>,
   ~effectCaches: array<Persistence.updatedEffectCache>,
 ) => Runtime.staged
 
-// What a batch's handlers left to write, staged into the arenas the runtime
-// commits from. The rows of each store are timed apart, so each store's
-// write is charged for staging what it keeps: an entity both keep is staged
-// once for the two.
+// What a batch's handlers left to write but for entity rows, staged into the arenas the
+// runtime commits from.
 let makeStager = (client: StorageClient.t): stager => {
   let layouts = client->StorageClient.layouts
-  let entityWriters = layouts.entities->Array.map(layout => layout.fields->StagedRows.writersOf)
   let rawEventWriters = layouts.rawEvents->StagedRows.writersOf
   let effectCacheWriters = layouts.effectCache->StagedRows.writersOf
   let deliveryWriters = layouts.deliveries->StagedRows.writersOf
@@ -358,22 +279,8 @@ let makeStager = (client: StorageClient.t): stager => {
     ->StorageClient.arena((~rows) => client->StorageClient.beginRows(~table, ~rows))
     ->stageRowsOrThrow(~writers, items)
 
-  // A value a store can't take is reported as the store's own refusal: the
-  // store of record's, for an entity it keeps.
-  let changesErrorOf = (entityConfig: Internal.entityConfig, exn) => Persistence.StorageError({
-    message: entityConfig.storage.postgres
-      ? `Failed to insert items into table "${entityConfig.table.tableName}"`
-      : `Failed to convert items for ClickHouse table "${EntityHistory.historyTableName(
-            ~entityName=entityConfig.name,
-            ~entityIndex=entityConfig.index,
-          )}"`,
-    reason: exn->Utils.prettifyExn,
-  })
-
   (
-    ~batch: Batch.t,
     ~rawEvents: array<Internal.rawEvent>,
-    ~updatedEntities: array<Persistence.updatedEntity>,
     ~deliveries: array<Persistence.delivery>,
     ~effectCaches: array<Persistence.updatedEffectCache>,
   ): Runtime.staged => {
@@ -383,8 +290,6 @@ let makeStager = (client: StorageClient.t): stager => {
       handle
     }
     let stagingStarted = Performance.now()
-    let clickHouseStagingSeconds = ref(0.)
-    let clickHouseOnlyStagingSeconds = ref(0.)
     try {
       let rawEvents = switch rawEvents {
       | [] => None
@@ -435,42 +340,6 @@ let makeStager = (client: StorageClient.t): stager => {
           )
         }
       }
-      let changes = updatedEntities->Array.filterMap(({entityConfig, scope, changes}) =>
-        switch changes {
-        | [] => None
-        | changes =>
-          let started = Performance.now()
-          let handle = try client
-          ->StorageClient.arena((~rows) =>
-            client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
-          )
-          ->stageChangesOrThrow(
-            ~writers=entityWriters->Array.getUnsafe(entityConfig.index),
-            ~scope,
-            ~changes,
-            ~batch,
-          )
-          ->staged catch {
-          | exn => throw(changesErrorOf(entityConfig, exn))
-          }
-          let seconds = started->Performance.secondsSince
-          if entityConfig.storage.clickhouse {
-            clickHouseStagingSeconds := clickHouseStagingSeconds.contents +. seconds
-          }
-          if !entityConfig.storage.postgres {
-            clickHouseOnlyStagingSeconds := clickHouseOnlyStagingSeconds.contents +. seconds
-          }
-          Some(
-            (
-              {
-                entity: entityConfig.index,
-                chainId: ?(scope->Internal.chainScopeChainId),
-                handle,
-              }: Runtime.stagedChanges
-            ),
-          )
-        }
-      )
       // Never rolled back, so written outside the batch's commit.
       let effectCaches = effectCaches->Array.map(({
         table,
@@ -508,11 +377,8 @@ let makeStager = (client: StorageClient.t): stager => {
       {
         ?rawEvents,
         ?deliveries,
-        changes,
         effectCaches,
-        postgresStagingSeconds: stagingStarted->Performance.secondsSince -.
-          clickHouseOnlyStagingSeconds.contents,
-        clickhouseStagingSeconds: clickHouseStagingSeconds.contents,
+        stagingSeconds: stagingStarted->Performance.secondsSince,
       }
     } catch {
     | exn =>
@@ -521,3 +387,44 @@ let makeStager = (client: StorageClient.t): stager => {
     }
   }
 }
+
+// Hands a run whose store is memory the rows it holds already: the test
+// indexer's entities from before the run started. Before its first batch.
+let seedEntitiesOrThrow = (
+  client: StorageClient.t,
+  ~entityConfig: Internal.entityConfig,
+  ~scope: Internal.chainScope,
+  ~entities: array<Internal.entity>,
+) =>
+  if entities->Utils.Array.notEmpty {
+    let layouts = client->StorageClient.layouts
+    let handle =
+      client
+      ->StorageClient.arena((~rows) =>
+        client->StorageClient.beginChanges(~entity=entityConfig.index, ~rows)
+      )
+      ->stageChangesOrThrow(
+        ~writers=(
+          layouts.entities->Array.getUnsafe(entityConfig.index)
+        ).fields->StagedRows.writersOf,
+        ~changes=entities->Array.map((entity): Change.t<Internal.entity> => Set({
+          entityId: entity.id->EntityId.unsafeOfString,
+          entity,
+          chainId: Change.noChainId,
+          block: LoadedFromDb,
+        })),
+        ~checkpointIdOf=_ => 0n,
+      )
+    client->StorageClient.seedEntities(
+      entityConfig.index,
+      scope->Internal.chainScopeChainId->Null.fromOption,
+      handle,
+    )
+  }
+
+// The ids a rollback changed, in each entity's own representation: Postgres
+// hands back a NUMERIC id as a string, not a bigint.
+let rolledBackIds = (client: StorageClient.t, ~table: Table.table, ids) =>
+  client
+  ->StorageClient.read(ids)
+  ->Array.map(row => row->S.parseOrThrow(rollbackRemovedIdSchema(table)))

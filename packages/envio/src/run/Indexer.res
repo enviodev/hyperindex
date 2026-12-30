@@ -31,7 +31,7 @@ external storedEffectCaches: t => array<StorageClient.storedEffectCache> = "stor
 @send
 external contractAddresses: (t, ChainId.t, string) => array<Address.t> = "contractAddresses"
 
-// The test indexer's: its entities stay in JavaScript's memory, and its chains
+// The test indexer's: it has no database, and its chains
 // start where the run's block range puts them, from `addresses`.
 let inMemory = (~config: Config.t, ~chains, ~addresses) =>
   Core.getAddon().indexer->inMemoryNative(config.native, chains, addresses)

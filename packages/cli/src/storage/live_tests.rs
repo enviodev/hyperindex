@@ -11,6 +11,7 @@ use super::batch::EffectCacheWrite;
 use super::schema::{ClickHouseOptions, Entity, Schema};
 use super::types::{Addresses, ChainConfig, Checkpoints, Frontier, Progress, ResumedChain};
 use super::{Batch, Holding, Initialize, Storage};
+use crate::entity_filter::{Condition, Operator, ValueKind};
 use crate::storage::clickhouse;
 use crate::storage::columnar::{Arena, ColumnKind};
 use crate::storage::postgres;
@@ -823,4 +824,172 @@ async fn stored_accounts(live: &Live) -> StoredRows {
         rows(&storage.clickhouse_rows(account).await.unwrap()),
         rows(&storage.clickhouse_history(account).await.unwrap()),
     )
+}
+
+/// Reads a table by a field and by id on one connection, more often than Postgres
+/// waits before it keeps a plan, while the table has next to no rows and once it has
+/// grown, with nothing analyzing it.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_read_by_a_field_finds_an_index_once_the_table_has_grown() {
+    const READS: usize = 8;
+    const OWNERS: usize = 300;
+    // As long as an address.
+    const OWNER: &str = "0x00000000000000000000000000000000000";
+    let client = postgres::live_tests::pinned_client();
+    let name = format!("envio_read_plans_{}", std::process::id());
+    let position = Entity {
+        name: "Position".to_string(),
+        clickhouse: None,
+        ..clickhouse::live_tests::account_input()
+    };
+    let schema = clickhouse::live_tests::schema_of(vec![position]);
+    let position = schema.entities[0].clone();
+    let storage = postgres_only(&client, &name, schema);
+    client
+        .batch(&format!(
+            r#"DROP SCHEMA IF EXISTS "{name}" CASCADE;
+               CREATE SCHEMA "{name}";
+               CREATE TABLE "{name}"."Position" (
+                   "id" text, "owner" text, "amount" numeric, "chain_id" int4,
+                   PRIMARY KEY ("id", "chain_id")
+               ) PARTITION BY LIST ("chain_id");
+               CREATE TABLE "{name}"."Position$1" PARTITION OF "{name}"."Position"
+                   FOR VALUES IN (1) WITH (autovacuum_enabled = false);
+               CREATE INDEX ON "{name}"."Position" ("owner");"#
+        ))
+        .await
+        .unwrap();
+    let read = async |column: &str, values: usize, prefix: &str| {
+        let condition = |column: &str, operator, values, is_chain_id| Condition {
+            column: column.to_string(),
+            operator,
+            values,
+            kind: ValueKind::Text,
+            is_list: false,
+            enum_name: None,
+            is_chain_id,
+        };
+        let values = (0..values)
+            .map(|value| vec![Some(format!("{prefix}{value}"))])
+            .collect();
+        let conditions = vec![
+            condition("chain_id", Operator::Eq, vec![vec![Some("1".into())]], true),
+            condition(column, Operator::In, values, false),
+        ];
+        let found = storage.load_where(&position, conditions).await;
+        found.unwrap().arena.rows()
+    };
+    let mut found = Vec::new();
+    for (from, to) in [(0, 100), (100, 20_000), (20_000, 21_000)] {
+        client
+            .batch(&format!(
+                r#"INSERT INTO "{name}"."Position"
+                   SELECT 'id' || n, '{OWNER}' || n, 1, 1 FROM generate_series({from}, {to} - 1) n"#
+            ))
+            .await
+            .unwrap();
+        let table = storage.postgres.entity_table(position.index).unwrap();
+        table.count_written(to - from);
+        for _ in 0..READS {
+            // Few owners at a time while there is next to nothing stored.
+            let owners = if to == 100 { 3 } else { OWNERS };
+            found.push((
+                read("owner", owners, OWNER).await,
+                read("id", OWNERS, "id").await,
+            ));
+        }
+    }
+    // Each statement the connection has, the last prepared last.
+    let (rows, _) = client
+        .query(
+            r#"SELECT name, statement LIKE '%"owner" = ANY%'
+               FROM pg_prepared_statements WHERE statement LIKE 'SELECT * FROM %"Position"%'
+               ORDER BY prepare_time"#,
+            &[],
+        )
+        .await
+        .unwrap();
+    let (by_owner, by_id): (Vec<_>, Vec<_>) = rows
+        .iter()
+        .map(|row| (row.get::<_, String>(0), row.get::<_, bool>(1)))
+        .partition(|&(_, is_by_owner)| is_by_owner);
+    let last = by_owner.last().unwrap();
+    let (rows, _) = client
+        .query(
+            &format!(r#"EXPLAIN EXECUTE "{}" ('{{owner1,owner2}}')"#, last.0),
+            &[],
+        )
+        .await
+        .unwrap();
+    let plan: String = rows
+        .iter()
+        .map(|row| row.get::<_, String>(0) + "\n")
+        .collect();
+    client
+        .batch(&format!(r#"DROP SCHEMA "{name}" CASCADE"#))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        (
+            found,
+            by_owner.len(),
+            by_id.len(),
+            // Made for whatever values, and still by the index.
+            plan.contains("owner_idx") && plan.contains("ANY ($1)"),
+        ),
+        (
+            [vec![(3, 100); READS], vec![(OWNERS, OWNERS); 2 * READS]].concat(),
+            // Another once it has grown, and none for the thousand rows after that.
+            2,
+            1,
+            true
+        ),
+        "{plan}"
+    );
+}
+
+/// A run that resumes knows which tables have grown already.
+#[tokio::test]
+#[ignore = "needs a Postgres server"]
+async fn a_resume_takes_the_size_each_table_has() {
+    let client = postgres::live_tests::client();
+    let name = format!("envio_resumed_sizes_{}", std::process::id());
+    let entity = |name: &str| Entity {
+        name: name.to_string(),
+        history_table: format!("envio_history_{name}"),
+        clickhouse: None,
+        postgres: true,
+        ..clickhouse::live_tests::account_input()
+    };
+    let schema = clickhouse::live_tests::schema_of(vec![entity("Grown"), entity("Empty")]);
+    let started = postgres_only(&client, &name, schema.clone());
+    started
+        .initialize(clickhouse::live_tests::initialize_input())
+        .await
+        .unwrap();
+    client
+        .batch(&format!(
+            r#"INSERT INTO "{name}"."Grown" ("id", "owner", "balance")
+               SELECT n::text, 'owner', n FROM generate_series(1, 20000) n"#
+        ))
+        .await
+        .unwrap();
+    let resumed = postgres_only(&client, &name, schema);
+    resumed.resume(&[1]).await.unwrap();
+    let has_grown = |storage: &Storage| {
+        [0, 1].map(|index| {
+            let table = storage.postgres.entity_table(index).unwrap();
+            table.size_note().is_some()
+        })
+    };
+    client
+        .batch(&format!(r#"DROP SCHEMA "{name}" CASCADE"#))
+        .await
+        .unwrap();
+    assert_eq!(
+        (has_grown(&started), has_grown(&resumed)),
+        ([false, false], [true, false])
+    );
 }

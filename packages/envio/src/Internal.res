@@ -578,21 +578,6 @@ type effectOutput
 type effectContext = private {mutable cache: bool}
 // What the effect's function is called with.
 type effectHandlerArgs = {input: effectInput, context: effectContext}
-type effectArgs = {
-  input: effectInput,
-  // A fresh context for each attempt, so a timed-out attempt that is still
-  // running can't change the context of the attempt after it.
-  makeContext: unit => effectContext,
-  cacheKey: string,
-  // What the calling handler's changes belong to (its block, or an onRollback's
-  // diff); stamped on the in-memory cache entry so it's evicted once written.
-  chainId: ChainId.t,
-  block: ChangeBlock.t,
-  // Whether a handler's preload run asked for this call. A call is shared by
-  // the runs that ask for the same input, and the first decides: a preload
-  // call makes one attempt, a handler run's call retries.
-  isPreload: bool,
-}
 type effectCacheItem = {id: string, output: effectOutput}
 type effectCacheStorageMeta = {
   itemSchema: S.t<effectCacheItem>,
@@ -644,6 +629,16 @@ type chainScope =
   | @as("crossChain") CrossChain
   | Chain(ChainId.t)
 
+// The scope the entity's rows live in for a handler of the chain.
+let entityScope = (entityConfig: entityConfig, ~chainId): chainScope =>
+  entityConfig.crossChain ? CrossChain : Chain(chainId)
+
+let scopeSuffix = (scope: chainScope) =>
+  switch scope {
+  | CrossChain => ""
+  | Chain(chainId) => `.${chainId->ChainId.toString}`
+  }
+
 let chainScopeToString = scope =>
   switch scope {
   | CrossChain => "crossChain"
@@ -656,8 +651,14 @@ let chainScopeChainId = scope =>
   | Chain(chainId) => Some(chainId)
   }
 
+let chainScopeOf = chainId =>
+  switch chainId {
+  | None => CrossChain
+  | Some(chainId) => Chain(chainId)
+  }
+
 // A copy of the entity carrying the chain-id column a per-chain entity's row
-// needs. Never mutates the handler's object, which stays in the in-memory table.
+// needs. Never mutates the handler's object, which other runs may read.
 let stampChainId = (entity: entity, ~fieldName, ~chainId: ChainId.t): entity =>
   Utils.Dict.merge(
     entity->(Utils.magic: entity => dict<unknown>),

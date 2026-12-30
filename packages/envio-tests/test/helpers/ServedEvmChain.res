@@ -483,3 +483,41 @@ let readRouted = async (indexer: IndexerRunner.t) => {
   let rows: array<routedRow> = await indexer.query("Routed")
   rows->Array.map(row => row.id)->sorted
 }
+
+@module("viem") external toEventSelector: string => string = "toEventSelector"
+
+// One `event` with a number for a param in block 1, and `count` of another from block 2 on, whose
+// params count up from `firstValue`.
+let logsAfterSeed = (~address, ~seed, ~event, ~count, ~perBlock, ~firstValue=0): array<log> => {
+  let log = (~blockNumber, ~logIndex, ~event, ~value): log => {
+    blockNumber,
+    logIndex,
+    address,
+    topics: [toEventSelector(`event ${event}(uint256)`)],
+    data: value->BigInt.fromInt->uintTopic,
+  }
+  [
+    log(~blockNumber=1, ~logIndex=0, ~event="Seed", ~value=seed),
+    ...Array.fromInitializer(~length=count, index =>
+      log(
+        ~blockNumber=2 + index / perBlock,
+        ~logIndex=mod(index, perBlock),
+        ~event,
+        ~value=firstValue + index,
+      )
+    ),
+  ]
+}
+
+type growing = {mutable logs: array<log>, mutable height: int}
+
+// The logs and height an RPC server answers with while the suite runs, for a test to change.
+let growDuringSuite = (~port) => {
+  let chain = {logs: [], height: 1}
+  let _ = RpcE2eChain.serveDuringSuite(() =>
+    MockRpcServer.makeWithParams(~port, ~getResult=(~method, ~params) =>
+      rpcResult(~logs=chain.logs, ~height=chain.height, ~method, ~params)
+    )
+  )
+  chain
+}

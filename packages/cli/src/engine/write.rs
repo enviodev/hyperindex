@@ -17,19 +17,19 @@ use crate::logger::Level;
 
 const WRITE_FAILED_MESSAGE: &str = "Failed writing batch to the database";
 
-const LOST_CONNECTION_MESSAGE: &str =
+pub(super) const LOST_CONNECTION_MESSAGE: &str =
     "Lost the connection to the database. Retrying until it answers.";
 
 /// Long enough for a restart, a failover or a pooler blip. Past it the outage
 /// is for an operator to look at, and a process that exits is what a
 /// supervisor and its alerting notice.
-const RETRY_DEADLINE_MS: f64 = 60_000.;
+pub(super) const RETRY_DEADLINE_MS: f64 = 60_000.;
 
-const UNREACHABLE_MESSAGE: &str = "The database has been unreachable for 60 seconds. The \"Lost the connection to the database\" warnings above show the error behind it. Check that Postgres is running and that ENVIO_PG_HOST and ENVIO_PG_PORT point at it. Once the issue is resolved and the indexer is restarted, it resumes from the last block it saved.";
+pub(super) const UNREACHABLE_MESSAGE: &str = "The database has been unreachable for 60 seconds. The \"Lost the connection to the database\" warnings above show the error behind it. Check that Postgres is running and that ENVIO_PG_HOST and ENVIO_PG_PORT point at it. Once the issue is resolved and the indexer is restarted, it resumes from the last block it saved.";
 
 /// The exponent stops growing once the cap is reached, so an outage of any
 /// length never overflows the delay.
-fn retry_delay_ms(attempt: u32) -> u64 {
+pub(super) fn retry_delay_ms(attempt: u32) -> u64 {
     (500u64 << attempt.min(4)).min(5_000)
 }
 
@@ -425,6 +425,7 @@ impl IndexerState {
                 written_blocks,
                 rollback_floors,
             }) => {
+                self.entities.commit(&committed);
                 let mut written_by_chain = vec![WrittenOnChain::default(); self.chains.len()];
                 for checkpoint in &checkpoints {
                     if let Some(chain_index) = lent.chain_index(checkpoint.chain_id) {

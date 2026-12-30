@@ -109,9 +109,18 @@ type progressedChain = {
   totalEventsProcessed: float,
 }
 
-type chainItems = {chainId: ChainId.t, items: ChainBuffer.builtItems}
+@tag("kind")
+type chainItems =
+  | Built({chainId: ChainId.t, items: ChainBuffer.builtItems})
+  // Handed over ahead of the batch, as the chunk of `HandOverAhead`.
+  | InChunk({chainId: ChainId.t, chunk: int})
 
 type diffCheckpoint = {chainId: ChainId.t, checkpointId: Internal.checkpointId}
+
+type readTime = {startedMs: float, seconds: float}
+
+type refusal = {message: string, reason: string}
+type refusedLookup = {number: int, refusal: refusal}
 
 // A batch to run: its items by chain in the order they run, and the blocks
 // they cover as columns, with the checkpoint each block's rows are staged at.
@@ -125,6 +134,8 @@ type batch = {
   // Set when the batch carries a rollback: the checkpoints its restored rows
   // are staged at, ahead of the batch's own.
   diffCheckpoints: array<diffCheckpoint>,
+  // The chains whose rows keep history in this batch.
+  historyChainIds: array<ChainId.t>,
   // Every chain is ready: what `context.chain` says.
   isRealtime: bool,
 }
@@ -134,19 +145,100 @@ type chainBlock = {chainId: ChainId.t, blockNumber: int}
 // A checkpoint id per chain, as two arrays read side by side.
 type frontier = StorageClient.frontier
 
+// The rows of an entity within one chain scope a rollback changed: their ids,
+// with the chain column of a per-chain entity.
+type rolledBackRows = {entity: int, chainId?: ChainId.t, ids: StorageClient.queryResult}
+
+// `EveryRunCounts` in Rust.
+type goInOrder = {position: float, goesBack: bool, wrongRows: Uint32Array.t}
+
+// `FiltersToRuns` in Rust.
+type filtersToRuns = {
+  runEnds: Uint32Array.t,
+  numbers: Uint32Array.t,
+  rowEnds: Uint32Array.t,
+  rows: Uint32Array.t,
+  introducedNumbers: Uint32Array.t,
+  introducedTables: Uint32Array.t,
+  introducedTexts: array<string>,
+}
+
+// `EffectsToDo` in Rust.
+type retriedCall = {call: int, failures: int, failingForMs: float, waitMs: int}
+type waitingForLimit = {effect: int, calls: int, waitedMs: float}
+
+type effectsToDo = {
+  reads: Uint32Array.t,
+  calls: Uint32Array.t,
+  timedOut: Uint32Array.t,
+  retried: array<retriedCall>,
+  failedForCallers: Uint32Array.t,
+  failedForFront: Uint32Array.t,
+  failedForStored: Uint32Array.t,
+  toStore: Uint32Array.t,
+  toLetGoOf: Uint32Array.t,
+  waitingForLimits: array<waitingForLimit>,
+}
+
+// `HostRequest::RunHandlers` in Rust, which tells what each field is.
+type runHandlers = {
+  epoch: int,
+  answers: int,
+  numbers: Uint32Array.t,
+  introducedNumbers: Uint32Array.t,
+  introducedTables: Uint32Array.t,
+  introducedIds: array<unknown>,
+  positions: Uint32Array.t,
+  rowEnds: Uint32Array.t,
+  rowNumbers: Uint32Array.t,
+  rows: array<Null.t<array<unknown>>>,
+  filters: filtersToRuns,
+  effects?: effectsToDo,
+  handOvers: int,
+  firstPosition: float,
+  onOwnRows?: float,
+  awaitsAnswers: bool,
+  forgetsRows: bool,
+  mayStartUntil: float,
+  eventsPerProbe: float,
+  goInOrder?: goInOrder,
+  front: float,
+  isFrontWaiting: bool,
+  hasFailed: bool,
+  refusal?: refusal,
+  refusedLookups: array<refusedLookup>,
+}
+
 // `HostRequest`. One with `request` waits for `answer` with it.
 @tag("kind")
 type request =
   | RunBatch({request: int, batch: batch})
+  // The items of a batch of the chain to come, once those of the chunk `follows`
+  // ran, or next: a batch that runs them names them by `chunk`. What was handed
+  // over after `follows` before is not to run. Not answered.
+  | HandOverAhead({chunk: int, follows?: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
+  // Run the handlers of these events, in this order. What the runs did is handed over.
+  | RunHandlers({})
+  // Storage was read for runs of handlers, by so many ids or values of filters.
+  | StorageRead({
+      entity: int,
+      operation: string,
+      time: readTime,
+      queries: int,
+      values: int,
+      rows: int,
+    })
   | RunContractRegister({request: int, chainId: ChainId.t, items: ChainBuffer.builtItems})
   // A reorg on `reorgChainId` is being rolled back: nothing more of the chains
   // it may take back is sent until its write commits.
   | RollbackStarted({reorgChainId: ChainId.t})
-  // Reset the in-memory store and load what the rollback restores, from above
-  // `bounds`. Answered `Done`.
+  // A rollback to `bounds` is loaded in Rust: what the batch's handlers held
+  // of the rolled-back state goes, and `changed` names every entity row it
+  // changed. Answered `Done`.
   | LoadRollback({
       request: int,
       bounds: frontier,
+      changed: array<rolledBackRows>,
       progressedChains: array<progressedChain>,
       committedProgress: array<chainBlock>,
       progressBeforeRollback: array<chainBlock>,
@@ -164,19 +256,19 @@ type request =
 
 // --- What ReScript answers. ---
 
-type stagedChanges = {entity: int, chainId?: ChainId.t, handle: int}
 type stagedEffectCache = {table: string, create: bool, handle: int}
 
 // What a batch's handlers left to write, staged for the runtime to commit.
 type staged = {
   rawEvents?: int,
   deliveries?: int,
-  changes: array<stagedChanges>,
   effectCaches: array<stagedEffectCache>,
-  // How long staging took for each store, charged to its write.
-  postgresStagingSeconds: float,
-  clickhouseStagingSeconds: float,
+  // Charged to the write.
+  stagingSeconds: float,
 }
+
+// Of a `RunHandlers`: its fields beside its `kind`.
+external runHandlersOf: request => runHandlers = "%identity"
 
 // `HostAnswer`. `Done(unit)` keeps Done an object, as napi reads every answer
 // by its `kind`.
@@ -224,7 +316,58 @@ let start = (
     dispatch,
   )
 
+type rowTable = {entity: int, chainId?: ChainId.t, conditions: array<LoadCondition.t>}
+type addedEvents = {chainId: ChainId.t, blockNumbers: Uint32Array.t}
+type writtenRows = {entity: int, handle: int}
+
+// `FilterKind` in Rust.
+type filterKind = {conditions: array<LoadCondition.t>, operation: string}
+
+// An effect within one chain scope, as its calls name it from here on.
+type effectRateLimit = {calls: int, perMs: int}
+type effectToCall = {
+  timeoutMs?: int,
+  // None without a mode.
+  backoff?: Internal.effectBackoff,
+  rateLimit?: effectRateLimit,
+  hasStoredOutputs: bool,
+}
+
+// All that runs did since the last time: see `HandedOver`.
+type handedOver = {
+  epoch: int,
+  startsOverAt?: float,
+  isRolledBack: bool,
+  addedEvents: array<addedEvents>,
+  batchEnd?: float,
+  addedTables: array<rowTable>,
+  namedTables: Uint32Array.t,
+  namedIds: string,
+  namedFilters: Uint32Array.t,
+  filterValues: string,
+  addedKinds: array<filterKind>,
+  firstPosition: float,
+  log: Uint32Array.t,
+  written: array<writtenRows>,
+  addedEffects: array<effectToCall>,
+  firstAddedCall: int,
+  addedCalls: Uint32Array.t,
+  awaitedOutputs: Uint32Array.t,
+  callsOver: Uint32Array.t,
+  outputsLetGoOf: Uint32Array.t,
+}
+@send external handOver: (t, handedOver) => unit = "handOver"
+
 @send external answer: (t, int, answer) => unit = "answer"
+// The values of the row memory has by id, in field order: undefined where only
+// storage can say, null where there is no row.
+@send
+external findRow: (
+  t,
+  ~entity: int,
+  ~chainId: option<ChainId.t>,
+  ~id: string,
+) => Nullable.t<array<unknown>> = "findRow"
 // Stops every loop for good, dropping what waits for an answer.
 @send external stop: t => unit = "stop"
 @send external isRealtime: t => bool = "isRealtime"

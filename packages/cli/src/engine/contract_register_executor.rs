@@ -30,11 +30,11 @@ impl Engine {
 
     async fn ask_to_register(&self, run: &ContractRegisterRun) -> TaskResult<Registered> {
         let chain = &self.chains[run.chain_index];
-        let built = chain
+        let mut built = chain
             .chain_buffer
             .build_contract_registers(&run.block_numbers, CONTRACT_REGISTER_TARGET_ITEMS)
             .await?;
-        let last_block = built.last_block();
+        let last_block = built.last_block;
         let items = built.meta.len();
         let HostAnswer::Registrations { registrations } = self
             .host

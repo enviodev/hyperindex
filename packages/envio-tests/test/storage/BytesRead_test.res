@@ -1,8 +1,7 @@
 open Vitest
 
-// Bytes a handler loads are copied out of the memory the read was decoded in,
-// once for the whole column, so each value holds on to the bytes its result
-// carried rather than everything that read had room for.
+// Bytes a handler loads are copied out of the memory the read was decoded in, so
+// each value holds on to its own rather than everything that read had room for.
 
 let scenario = Scenario.make(
   ~supervised=false,
@@ -45,7 +44,7 @@ let inHandler = (~block, run: handlerContext => promise<unit>): ScriptedSource.i
 }
 
 describe("Bytes read back into a handler", () => {
-  scenario->Scenario.it("keep only the bytes their result held", ~sources=[{chain: 1}], async (
+  scenario->Scenario.it("keep only their own bytes", ~sources=[{chain: 1}], async (
     ~t,
     ~indexer,
     ~source,
@@ -100,6 +99,6 @@ describe("Bytes read back into a handler", () => {
     ])
     await restarted.getBatchWritePromise()
 
-    t.expect(read.contents).toEqual([("222,173", 4), ("190,239", 4)])
+    t.expect(read.contents).toEqual([("222,173", 2), ("190,239", 2)])
   })
 })

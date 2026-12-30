@@ -231,6 +231,15 @@ type rec t = {
   releaseRealtime: unit => unit,
 }
 
+// What handlers logged with `context.log.info` or the console, in order.
+let handlerMessages = (indexer: t) =>
+  indexer.allLogsAsJson()->Array.filterMap(line =>
+    switch (line->Dict.get("level"), line->Dict.get("msg")) {
+    | (Some(String("uinfo")), Some(String(message))) => Some(message)
+    | _ => None
+    }
+  )
+
 // How long `advanceTime` waits on a database call or a source's request before
 // counting it as held by the test, as a row lock or a server it keeps from
 // answering holds it.
@@ -414,7 +423,8 @@ let run = async (
   let pgSchema = TestPgSchema.make()
   // Handler files log through `console` as they load and run, so the run's
   // capture holds those lines too.
-  let restoreConsole = logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor)
+  let restoreConsole =
+    logger->Logger.routeConsole(~loggerFor=RunScope.loggerFor, ~print=RunScope.print)
   let cacheDir = NodeJs.Path.resolve([tmpdir(), `envio-cache-${pgSchema}`])
   let clients = []
   let testClients = []
@@ -699,7 +709,11 @@ let run = async (
 
     let queryEntity = async (entityConfig: Internal.entityConfig) =>
       switch entityConfig.storage {
-      | {postgres: false} => parseRows(entityConfig, await clickHouseRows(entityConfig))
+      | {postgres: false} =>
+        // Progress is in Postgres, so a test that saw it move reads what
+        // ClickHouse publishes later in the same write.
+        await waitForCommits(~timeoutMillis=5000.)
+        parseRows(entityConfig, await clickHouseRows(entityConfig))
       | {clickhouse: false} => parseRows(entityConfig, await postgresRows(entityConfig))
       | _ => await postgresRowsClickHouseAgreesWith(entityConfig, ~rounds=100)
       }

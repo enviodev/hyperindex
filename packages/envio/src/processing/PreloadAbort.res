@@ -1,11 +1,12 @@
-// Ends a handler's preload run early. One instance is thrown for every abort and
-// recognised by identity, as React does with its SuspenseException, so it is not
-// exported: user code is not meant to test for it. Not frozen: test runners and
-// stack-trace tools assign properties to the errors they handle.
+// The error that ends a run of a handler that asked for something that isn't at hand, or whose
+// effect failed early. Its event runs again. One instance is thrown for every abort and recognised
+// by identity, as React does with its SuspenseException. It is not exported, because user code is
+// not meant to test for it, and not frozen, because test runners and stack-trace tools assign
+// properties to the errors they handle.
 %%raw(`
 class EnvioPreloadAbort extends Error {
   constructor() {
-    super("Not a real error. Envio aborted this handler's preload run, and the handler still runs normally afterwards. Do not rely on catching this: \`context\` no longer works in the aborted run.");
+    super("Not a real error. Envio aborted a run of this handler it had started early, and the handler still runs normally afterwards. Do not rely on catching this: \`context\` no longer works in the aborted run.");
     this.name = "EnvioPreloadAbort";
     // Every frame would be inside Envio.
     this.stack = this.name + ": " + this.message;

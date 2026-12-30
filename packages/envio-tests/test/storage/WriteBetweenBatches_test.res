@@ -30,7 +30,7 @@ describe("Event loop turns between batches", () => {
   scenario->Scenario.it(
     "Runs the event loop's callbacks between two batches",
     ~sources=[{chain: 1}],
-    async (~t, ~indexer, ~source) => {
+    async (~t, ~indexer as _, ~source) => {
       let mock = source(1)
       // Each handler schedules a callback for the event loop's next turn and
       // records how many of those the batches before it let run.
@@ -54,7 +54,11 @@ describe("Event loop turns between batches", () => {
           }),
         },
       ])
-      await indexer.getBatchWritePromise()
+      // The first write may be over before the last batch ran.
+      await Scenario.waitUntil(
+        () => callbacksSeen->Array.length === 4,
+        ~message="all four batches to run",
+      )
 
       t.expect(callbacksSeen).toEqual([0, 1, 2, 3])
     },

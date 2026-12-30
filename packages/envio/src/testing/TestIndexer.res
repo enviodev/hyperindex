@@ -26,11 +26,16 @@ type testIndexerState = {
   // order, until the checkpoint is written.
   mutable effectCallsByCheckpoint: dict<dict<array<HostState.effectCall>>>,
   // What each batch staged, applied to `entities` once its write commits.
-  mutable stagedBatches: array<(Batch.t, array<Persistence.updatedEntity>)>,
+  mutable stagedBatches: array<(Batch.t, array<BatchChanges.changedRows>)>,
   // Addresses storage committed for a batch whose commit JavaScript hasn't
   // applied yet: a later write can land before the earlier one's
   // `Committed` is handled.
   mutable unappliedAddresses: array<AddressRows.row>,
+}
+
+module Testing = {
+  // Envio's own tests of how handlers run have them run as in an indexer.
+  let abortsRuns = ref(false)
 }
 
 let checkpointKey = (~chainId, ~blockNumber) =>
@@ -75,39 +80,10 @@ let readChainId = (entity: Internal.entity, ~field: Table.field): option<ChainId
   ->(Utils.magic: Internal.entity => dict<ChainId.t>)
   ->Utils.Dict.dangerouslyGetNonOption(field.fieldName)
 
-let handleLoad = (state: testIndexerState, ~tableName: string, ~filter: EntityFilter.t): array<
-  Internal.entity,
-> => {
-  // Loads for non-entity tables (e.g. effect caches `envio_effect_<name>`) reach
-  // here too. TestIndexer never persists those, so there's nothing to return:
-  // an empty result makes the effect recompute instead of crashing on a missing
-  // entityConfig.
-  switch state.entityConfigs->Dict.get(tableName) {
-  | None => []
-  | Some(entityConfig) =>
-    let entityDict = state.entities->Dict.get(tableName)->Option.getOr(Dict.make())
-    // The store holds decoded entities and the filter carries decoded values,
-    // so compare directly (same approach as InMemoryTable), no JSON round-trip.
-    let matcher = filter->EntityFilter.makeMatcher(~table=entityConfig.table)
-    let matched = entityDict->Dict.valuesToArray->Array.filter(matcher)
-    // The chain is already fixed by the scope the load ran for, so the loaded
-    // entity is handed back in the shape the handlers see.
-    switch entityConfig.table->Table.getChainIdField {
-    | None => matched
-    | Some(field) =>
-      matched->Array.map(entity => {
-        let copy = entity->(Utils.magic: Internal.entity => dict<unknown>)->Utils.Dict.shallowCopy
-        copy->Utils.Dict.deleteInPlace(field.fieldName)
-        copy->(Utils.magic: dict<unknown> => Internal.entity)
-      })
-    }
-  }
-}
-
 let handleWriteBatch = (
   state: testIndexerState,
   ~config: Config.t,
-  ~updatedEntities: array<Persistence.updatedEntity>,
+  ~changedRows: array<BatchChanges.changedRows>,
   ~registeredRows as rows: array<AddressRows.row>,
   ~checkpointChainIds: array<ChainId.t>,
   ~checkpointBlockNumbers: array<int>,
@@ -133,7 +109,7 @@ let handleWriteBatch = (
     )
   })
 
-  updatedEntities->Array.forEach(({entityConfig, scope, changes}: Persistence.updatedEntity) => {
+  changedRows->Array.forEach(({entityConfig, scope, changes}: BatchChanges.changedRows) => {
     let entityName = entityConfig.name
     // The scope is what makes a per-chain row identifiable, so it's stamped
     // onto the stored entity the same way the Postgres write path does.
@@ -272,6 +248,61 @@ let handleWriteBatch = (
   }
 }
 
+// Hands a run every entity the test indexer holds, each in its chain's scope.
+let seedEntities = (state: testIndexerState, ~indexer: Indexer.t) =>
+  state.entityConfigs->Dict.forEach((entityConfig: Internal.entityConfig) => {
+    let entityDict = state.entities->Dict.get(entityConfig.name)->Option.getOr(Dict.make())
+    let byScope = Dict.make()
+    entityDict
+    ->Dict.valuesToArray
+    ->Array.forEach(entity => {
+      let scope = switch entityConfig.table->Table.getChainIdField {
+      | Some(field) =>
+        switch entity->readChainId(~field) {
+        | Some(chainId) => Internal.Chain(chainId)
+        | None =>
+          JsError.throwWithMessage(
+            `Internal error: the per-chain entity "${entityConfig.name}" with id "${entity.id}" is stored with no chain.`,
+          )
+        }
+      | None => CrossChain
+      }
+      let scopeKey = switch scope {
+      | CrossChain => ""
+      | Chain(chainId) => chainId->ChainId.toString
+      }
+      switch byScope->Dict.get(scopeKey) {
+      | Some((_, entities)) => entities->Array.push(entity)->ignore
+      | None => byScope->Dict.set(scopeKey, (scope, [entity]))
+      }
+    })
+    byScope->Dict.forEach(((scope, entities)) =>
+      try indexer->Storage.seedEntitiesOrThrow(~entityConfig, ~scope, ~entities) catch {
+      | exn =>
+        // Which one is refused isn't told, so each is tried alone.
+        entities->Array.forEach(
+          entity =>
+            try indexer->Storage.seedEntitiesOrThrow(
+              ~entityConfig,
+              ~scope,
+              ~entities=[entity],
+            ) catch {
+            | exn =>
+              JsError.throwWithMessage(
+                `indexer.${entityConfig.name}.set() was given the entity "${entity.id}", which can't be stored: ${exn
+                  ->Utils.prettifyExn
+                  ->Utils.exnMessage
+                  ->Option.getOr(
+                    "unknown reason",
+                  )} Set every field schema.graphql requires, each to a value of its type.`,
+              )
+            },
+        )
+        throw(exn)
+      }
+    )
+  })
+
 // Applies the batches the write left committed, with the addresses they
 // registered.
 let applyCommitted = (state: testIndexerState, ~config, ~indexer: Indexer.t, ~frontier) => {
@@ -312,7 +343,7 @@ let applyCommitted = (state: testIndexerState, ~config, ~indexer: Indexer.t, ~fr
   state.unappliedAddresses = rows->Array.filter(row => !isApplied(row))
   state->handleWriteBatch(
     ~config,
-    ~updatedEntities=committed->Array.flatMap(((_, updated)) => updated),
+    ~changedRows=committed->Array.flatMap(((_, changedRows)) => changedRows),
     ~registeredRows=rows->Array.filter(isApplied),
     ~checkpointChainIds=committed->Array.flatMap(((batch, _)) => batch.checkpointChainIds),
     ~checkpointBlockNumbers=committed->Array.flatMap(((batch, _)) => batch.checkpointBlockNumbers),
@@ -442,7 +473,7 @@ let parseBlockRange = (
 // The store owns its entities. Copy on the boundary with user code, both when
 // handing one out (get/getAll/getOrThrow) and when taking one in (set), so a
 // user mutating a returned entity, or an object they passed to `set`, can't
-// corrupt the in-memory store. The copy is shallow (matching InMemoryTable):
+// corrupt the in-memory store. The copy is shallow (one level deep):
 // scalar fields (string/bigint/BigDecimal) are immutable, but array-valued
 // fields still share the backing array, so in-place mutation of those leaks.
 let copyEntity = (entity: Internal.entity): Internal.entity =>
@@ -597,24 +628,16 @@ type entityOperations = {
   set: Internal.entity => unit,
 }
 
-// Adapt the real storage interface to the in-memory entity store. In-process
-// there's no worker boundary, so entities are stored and loaded decoded, no
-// JSON serialization round-trip.
-let makeInMemoryStorage = (~state: testIndexerState): Persistence.storage => {
+// The storage interface for a run that stores nothing: the run's rows are in
+// Rust, seeded from what the test indexer holds.
+let inMemoryStorage: Persistence.storage = {
   name: "test-inmemory",
   entityStoreName: _ => "test-inmemory",
-  loadOrThrow: async (~filter, ~table: Table.table) =>
-    state
-    ->handleLoad(~tableName=table.tableName, ~filter)
-    ->(Utils.magic: array<Internal.entity> => array<unknown>),
-  // The in-memory storage has no indexes to build, and it's always ready.
-  ensureQueryIndexes: async (~entityConfig as _, ~scope as _, ~filters as _) => (),
+  // The test indexer keeps no effect cache: an empty result makes the effect
+  // recompute.
+  loadEffectCacheOrThrow: async (~filter as _, ~table as _) => [],
   dumpEffectCache: async () => (),
   reset: async () => (),
-  getRollbackData: async (~entityConfig as _, ~bounds as _) =>
-    JsError.throwWithMessage(
-      "TestIndexer: Rollback is not supported. The runner forces rollbackOnReorg off, so this should be unreachable.",
-    ),
   registerEffects: async (~effects as _) =>
     JsError.throwWithMessage(
       "TestIndexer: deliveries are never sent. The runner turns them off, so this should be unreachable.",
@@ -697,10 +720,7 @@ let createTestIndexer = (): t<'processConfig> => {
     unappliedAddresses: [],
   }
 
-  // Per-instance in-memory storage over `state.entities`. Separate indexers
-  // get separate storages, so independent indexers run in parallel without
-  // shared mutable state.
-  let storage = makeInMemoryStorage(~state)
+  let storage = inMemoryStorage
 
   // Build entity operations for each user entity
   let entityOpsDict: dict<entityOperations> = Dict.make()
@@ -891,13 +911,17 @@ let createTestIndexer = (): t<'processConfig> => {
                 ~processChainConfig,
                 ~addresses=state.addresses->AddressRows.Table.rows,
               )
+              let batchChanges = BatchChanges.make()
               let hostState = HostState.makeFromDbState(
                 ~config,
                 ~logger,
                 ~storage,
                 ~indexer,
-                ~onStaged=(~batch, ~updatedEntities) =>
-                  state.stagedBatches->Array.push((batch, updatedEntities))->ignore,
+                ~onRowStored=stored => batchChanges->BatchChanges.record(stored),
+                ~onStaged=batch =>
+                  state.stagedBatches
+                  ->Array.push((batch, batchChanges->BatchChanges.take))
+                  ->ignore,
                 // A write that lands after this run stopped belongs to its
                 // indexer alone: the next run has reset what it would apply to.
                 ~onCommitted=frontier =>
@@ -907,6 +931,7 @@ let createTestIndexer = (): t<'processConfig> => {
                   },
                 ~registrations,
                 ~simulateByChainId,
+                ~abortsRuns=Testing.abortsRuns.contents,
                 ~effectRetries=false,
                 ~effectCallRecorder=state->recordEffectCall,
                 ~runsDeliveries=false,
@@ -928,6 +953,10 @@ let createTestIndexer = (): t<'processConfig> => {
               )
               hostStateRef := Some(hostState)
               hostState->RuntimeHost.start
+              // The run reads entities from Rust, which holds none yet: the
+              // ones earlier runs and the test set are handed over before its
+              // first batch.
+              state->seedEntities(~indexer)
             })
             await cleanup()
           } catch {

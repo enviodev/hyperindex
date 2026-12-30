@@ -584,12 +584,15 @@ impl Simulation {
                 keep_process_alive: false,
                 exit_after_first_event_block: false,
                 target_buffer_size: 100.,
+                hands_items_ahead: true,
             },
             blockchains: setup.heights.iter().copied().map(Blockchain::new).collect(),
             state: IndexerState::new(
                 chain_states,
                 false,
                 CheckpointIds::new(sequence, Frontier::new()),
+                super::entities::EntityRows::new(0, false, false),
+                1,
             ),
             storage,
             writing: None,
@@ -758,7 +761,8 @@ impl Simulation {
                 Outstanding::RunBatch(run)
             }
             Task::Prebuild(prebuild) => {
-                self.runtime.block_on(prebuild.run());
+                self.runtime.block_on(prebuild.run(|_, _| false));
+                self.tell(Outcome::ItemsAheadWanted);
                 return;
             }
             Task::TellExit => {
@@ -987,8 +991,7 @@ impl Simulation {
                     .block_on(batch::make(chains, self.settings.batch_size, is_realtime))
                     .map_err(|error| Some(format!("{error:#}"))),
             ),
-            Outstanding::RunBatch(mut run) => {
-                drop(run.take_items());
+            Outstanding::RunBatch(run) => {
                 let history_policy = self.history_policy();
                 Outcome::BatchRan(Ok(Box::new(run.ran(
                     Vec::new(),

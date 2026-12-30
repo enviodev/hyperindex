@@ -537,6 +537,12 @@ impl ChunkBuilder {
     /// Sorts by key and tiebreak and folds rows of the same key together:
     /// the first keeps its cells, and fills the ones it lacks from the rest.
     pub(crate) fn finish(self) -> Chunk {
+        self.finish_with(|_| {})
+    }
+
+    /// `finish`, showing `see_folded` every group of rows folded into one, by
+    /// ascending key: the chunk itself no longer tells what differed.
+    pub(crate) fn finish_with(self, mut see_folded: impl FnMut(&[(&Chunk, usize)])) -> Chunk {
         let raw = Chunk {
             keys: self.keys,
             tiebreaks: self.tiebreaks,
@@ -558,6 +564,9 @@ impl ChunkBuilder {
             }
             let rows: Vec<(&Chunk, usize)> =
                 order[index..end].iter().map(|&row| (&raw, row)).collect();
+            if rows.len() > 1 {
+                see_folded(&rows);
+            }
             out.push_folded(&rows);
             index = end;
         }

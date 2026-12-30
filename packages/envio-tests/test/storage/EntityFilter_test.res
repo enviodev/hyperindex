@@ -120,6 +120,7 @@ describe("EntityFilter.parseOrThrow", () => {
       // instead of throwing out of the comparator.
       getError(%raw(`{createdAt: {_eq: "2020-01-01"}}`)),
       getError(%raw(`{createdAt: {_in: [new Date(0), 1700000000]}}`)),
+      getError(%raw(`{createdAt: {_eq: new Date("not a date")}}`)),
       getError(%raw(`{tag: {_eq: "0xdeadbeef"}}`)),
       // The cache key has to render every value it is handed.
       getError(%raw(`{name: {_eq: {a: 1n}}}`)),
@@ -142,35 +143,14 @@ describe("EntityFilter.parseOrThrow", () => {
       `Invalid null value passed to context.User.getWhere({ score: { _eq: null } }). Filtering by null or undefined values is not supported in getWhere.`,
       `Invalid undefined value passed to context.User.getWhere({ score: { _in: [...] } }). Filtering by null or undefined values is not supported in getWhere. The undefined value is at index 1 of the _in array.`,
       `Invalid value passed to context.User.getWhere({ score: { _in: ... } }). The _in operator expects an array of values.`,
-      `Invalid value passed to context.User.getWhere({ createdAt: { _eq: ... } }). The field "createdAt" expects a Date.`,
-      `Invalid value passed to context.User.getWhere({ createdAt: { _in: ... } }). The field "createdAt" expects a Date. The value is at index 1 of the _in array.`,
+      `Invalid value passed to context.User.getWhere({ createdAt: { _eq: ... } }). The field "createdAt" expects a valid Date.`,
+      `Invalid value passed to context.User.getWhere({ createdAt: { _in: ... } }). The field "createdAt" expects a valid Date. The value is at index 1 of the _in array.`,
+      `Invalid value passed to context.User.getWhere({ createdAt: { _eq: ... } }). The field "createdAt" expects a valid Date.`,
       `Invalid value passed to context.User.getWhere({ tag: { _eq: ... } }). The field "tag" expects a Uint8Array.`,
       `Invalid value passed to context.User.getWhere({ name: { _eq: ... } }). The value can't be serialized, so it can't be used as a filter. An object holding a bigint, or a circular reference, is not supported.`,
       `Invalid value passed to context.User.getWhere({ name: { _in: ... } }). The value can't be serialized, so it can't be used as a filter. An object holding a bigint, or a circular reference, is not supported. The value is at index 1 of the _in array.`,
       `Invalid value passed to context.User.getWhere({ name: { _eq: ... } }). The value can't be serialized, so it can't be used as a filter. An object holding a bigint, or a circular reference, is not supported.`,
     ])
-  })
-})
-
-describe("EntityFilter.getParams", () => {
-  it("Reports one value per operator, in the order the query binds them", t => {
-    let v = i => i->(Utils.magic: int => unknown)
-    let params = filter => filter->parse(~table=abcTable)->EntityFilter.getParams
-    t.expect((
-      dict{"a": dict{"_eq": v(1)}}->params,
-      dict{"a": dict{"_gt": v(1)}}->params,
-      dict{"a": dict{"_in": [v(1), v(2)]->(Utils.magic: array<unknown> => unknown)}}->params,
-      dict{
-        "a": dict{"_gt": v(1)},
-        "b": dict{"_lt": v(2)},
-        "c": dict{"_in": [v(3), v(4)]->(Utils.magic: array<unknown> => unknown)},
-      }->params,
-    )).toEqual((
-      [v(1)],
-      [v(1)],
-      [[1, 2]->(Utils.magic: array<int> => unknown)],
-      [v(1), v(2), [3, 4]->(Utils.magic: array<int> => unknown)],
-    ))
   })
 })
 

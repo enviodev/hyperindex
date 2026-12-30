@@ -20,7 +20,7 @@ use crate::engine::chain::{is_progress_in_reorg_threshold, log_notice};
 use crate::engine::checkpoints::SafeCheckpointTracking;
 use crate::engine::commits::{CheckpointIds, Sequence};
 use crate::engine::history::HistoryPolicy;
-use crate::engine::host::{Host, HostAnswer, HostRequest, RuntimeActivity};
+use crate::engine::host::{HandedOver, Host, HostAnswer, HostRequest, RuntimeActivity};
 use crate::engine::state::{ChainStart, ChainState};
 use crate::engine::{CommitSettings, Engine, EngineParts, ProcessingSettings};
 use crate::fetching::chain::Chain;
@@ -31,6 +31,7 @@ use crate::fetching::source_manager_js::{SourceTiming, timing};
 use crate::indexer::registration::{ChainInputs, CompiledRegistrations, RegistrationNames};
 use crate::js_number::{chain_id_from_js, checkpoint_id_from_js, u64_to_js};
 use crate::js_thread::{JsCallback, JsThread, run_woken};
+use crate::js_value::JsTape;
 use crate::logger::Logger;
 use crate::sources::data_source::DataSource;
 use crate::sources::simulate::{
@@ -40,6 +41,7 @@ use crate::sources::source::{ChainSourcesConfig, make_chain_sources};
 use crate::sources::testing::scripted_source::{
     ScriptedChain, ScriptedSource, scripted_sources_by_chain,
 };
+use crate::storage::postgres::error::to_napi;
 use crate::storage::stores::Stores;
 use crate::storage::types::{ResumedChain, Sequence as StoredSequence};
 
@@ -277,6 +279,9 @@ impl Indexer {
                 keep_process_alive,
                 exit_after_first_event_block: config.exit_after_first_event_block,
                 target_buffer_size: config.target_buffer_size,
+                // JavaScript is handed none of a store that is memory: every row
+                // is at hand there, and running ahead gains nothing.
+                hands_items_ahead: matches!(&stores, Stores::Database(_)),
             },
             hold_realtime: config.hold_realtime,
             logger: logger.bind(Vec::new()),
@@ -298,7 +303,8 @@ impl Indexer {
                 storage_hook: self.storage_hook.lock().clone(),
             },
             checkpoint_ids: CheckpointIds::new(sequence, committed),
-        });
+        })
+        .map_err(to_napi)?;
         if indexing.engine.set(engine.clone()).is_err() {
             return Err(napi::Error::from_reason("The indexer has already started."));
         }
@@ -331,11 +337,46 @@ impl Indexer {
             })
     }
 
+    /// Hands the run the rows its memory store holds already, staged as a
+    /// change set: the test indexer's entities from before it started. Before
+    /// the first batch runs.
+    #[napi]
+    pub fn seed_entities(
+        &self,
+        entity: u32,
+        chain_id: Option<i64>,
+        handle: u32,
+    ) -> napi::Result<()> {
+        let staged = self.staging.take(handle)?;
+        let chain_id = chain_id.map(chain_id_from_js).transpose()?;
+        self.engine()?
+            .seed_entities(entity, chain_id, &staged)
+            .map_err(to_napi)
+    }
+
+    /// The row by id where memory knows it: undefined where only storage can
+    /// say, null where there is none, its values in field order otherwise.
+    #[napi(ts_return_type = "undefined | null | unknown[]")]
+    pub fn find_row(&self, entity: u32, chain_id: Option<i64>, id: String) -> napi::Result<JsTape> {
+        let chain_id = chain_id.map(chain_id_from_js).transpose()?;
+        self.engine()?
+            .find_row(entity, chain_id, &id)
+            .map_err(to_napi)
+    }
+
+    /// Hands over what runs of handlers did since the last time, for Rust to plan the next.
+    /// They come as `RunHandlers`.
+    #[napi]
+    pub fn hand_over(&self, handed: HandedOver) -> napi::Result<()> {
+        self.engine()?.hand_over(handed).map_err(to_napi)
+    }
+
     /// Answers the request `request` names. An error JavaScript ran into
     /// goes to its own error exit instead, which stops the runtime.
     #[napi]
     pub fn answer(&self, request: u32, answer: HostAnswer, env: Env) -> napi::Result<()> {
-        self.engine()?.host.answer(request, answer);
+        let engine = self.engine()?;
+        engine.host.answer(request, answer);
         run_woken(env)
     }
 
