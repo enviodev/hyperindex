@@ -7,7 +7,7 @@ import { OTHER_DAYS, drawOtherDays } from "../src/ride/when.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import { HallPlan } from "../src/world/hall-plan.ts";
 import { glyphIndex } from "../src/world/prints.ts";
-import { LOOKS } from "../src/ride/ride.ts";
+import { LOOKS } from "../src/ride/looks-of-rides.ts";
 import { STYLES } from "../src/world/looks.ts";
 import { startsAnotherYear, yearOf } from "../src/world/year.ts";
 import { YearCounter } from "../src/ride/year-counter.ts";

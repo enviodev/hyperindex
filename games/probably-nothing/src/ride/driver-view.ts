@@ -1,0 +1,202 @@
+import * as THREE from "three";
+import { standBefore } from "../cabin/console.ts";
+import { Closer } from "../engine/closer.ts";
+import { Finger } from "../engine/finger.ts";
+import { AHEAD, type Look, OUTSIDE_AT } from "../engine/gaze.ts";
+import { approach, clamp, smoothstep } from "../engine/math.ts";
+import type { Kept } from "../engine/raytrace-focus.ts";
+import { turnsFor } from "../engine/turns-for.ts";
+import type { Readable } from "../play/hands.ts";
+import { TUBE } from "../world/cart.ts";
+import { line } from "../world/line.ts";
+import { USUAL_RADIUS } from "./looked-at.ts";
+import type { Ride } from "./ride.ts";
+import { Head, type Looking } from "./steering.ts";
+
+/** Degrees from top to bottom of what is seen. Upright screens would lose the walls. `atWork` is while the wagon stands for a job. */
+const VIEW = { wide: 62, atWork: 56, upright: 78, fast: 72, console: 40, leaningIn: { most: 34, least: 14, room: 1.35 }, leaningOut: 44 };
+/** The head turns less while there is work to do, so that whoever reaches for one end of the tray still sees the other. */
+const AT_WORK = { turn: 0.45, turnNarrow: 0.12 };
+/** Metres to the furthest scene that is kept sharp whatever the pointer is on. */
+const SCENE_WITHIN = 14;
+/** What the wagon tells its driver is within this many metres of its screen, and a slip within this of its middle. */
+const WAGON_RADIUS = 0.75;
+const SLIP_RADIUS = 0.3;
+/** Radians. Whoever has turned the head this far doesn't want it led anywhere. */
+const TURNED = 0.12;
+/** Radians below the way ahead that the driver looks, to see the wagon as well. */
+const LOOKS_DOWN = 0.09;
+/** How closely the picture follows the finger that drags it. */
+const DRAGGED = 30;
+/** Metres to the furthest thing that the wagon goes up to. */
+const COMES_FROM = 16;
+
+/** The eyes of whoever drives: where they look, how near, and what they see sharply. */
+export class DriverView {
+  /** How far the driver has turned round. */
+  readonly head = new Head();
+  /** What a finger with nothing in it does. */
+  readonly touch = new Finger();
+  /** Where the picture looks now. */
+  readonly look = { yaw: 0, pitch: 0 };
+  /** 0 to 1: how far the driver leans in to the settings on the wagon's screen. */
+  lean = 0;
+  private readonly ride: Ride;
+  /** Radians that the head is turned towards the pointer, on top of that. */
+  private turnedBy = 0;
+  /** A finger has turned the head where there is something to do, and it isn't turned back. */
+  private looksAbout = false;
+  /** What the view was led to when a finger turned it away. */
+  private turnedFrom: THREE.Vector3 | null = null;
+  private readonly closer = new Closer();
+  private fov = VIEW.wide;
+  private wasLeaning = false;
+
+  constructor(ride: Ride) {
+    this.ride = ride;
+  }
+  /** Radians from the middle of the picture to its side, and to its top. */
+  get half(): { x: number; y: number } {
+    const { fov, aspect } = this.ride.camera;
+    const up = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+    return { x: Math.atan(up * aspect), y: Math.atan(up) };
+  }
+  /** What the driver looks at by themselves, whatever the view is led to. */
+  get looking(): Looking {
+    const { head, ride: { hands, byLamp, z, services: { input } } } = this;
+    const across = input.byTouch ? 0 : Math.atan(input.finger.x * Math.tan(this.half.x));
+    const turned = head.yaw + this.turnedBy - across;
+    const angle = Math.abs(Math.atan2(Math.sin(turned), Math.cos(turned)));
+    const at = hands.leaningTo?.at ?? (input.byTouch ? null : (hands.readableUnderPointer?.at ?? byLamp.aimedAt.thing));
+    const thing = at && Math.abs(z - at.z) < COMES_FROM ? at : null;
+    const isAtRest = input.byTouch ? this.touch.does === "stays" : !input.isHere;
+    return { angle, thing, isAtRest: isAtRest || hands.held !== null };
+  }
+  /** Something wants all of the eyes. */
+  private get isLed(): boolean {
+    return this.isKeptAhead || (this.ride.isStanding && !this.looksAbout);
+  }
+  /** Nobody can look anywhere else now. */
+  private get isKeptAhead(): boolean {
+    const { isStuck, isHolding, isPaused, headroom } = this.ride;
+    return isStuck || isHolding || isPaused || headroom > 0;
+  }
+  /** There is something in the hand: then a finger is what a mouse is. */
+  get isFingerBusy(): boolean {
+    const { hands } = this.ride;
+    return this.isKeptAhead || hands.held !== null || hands.claimed !== null;
+  }
+  /** The light belongs where the pointer is, and not in the middle of what somebody looks at. */
+  get isFingerMeant(): boolean {
+    return !this.ride.services.input.byTouch || this.isFingerBusy || this.touch.does === "stays";
+  }
+
+  // ---- Where they look ----
+
+  /** At once: between two pictures, for whoever wants nothing to move. */
+  cutTo(point: THREE.Vector3): void {
+    const { ride } = this;
+    ride.glanceAt = point;
+    const to = point.clone().sub(ride.camera.position);
+    this.look.yaw = Math.atan2(-to.x, -to.z);
+    this.look.pitch = Math.atan2(to.y, Math.hypot(to.x, to.z));
+    this.fov = ride.isNarrow ? VIEW.upright : VIEW.wide;
+  }
+  /** So narrow a view that what somebody leans in to fills the picture. */
+  viewOf({ at, radius }: Readable): number {
+    const { most, least, room } = VIEW.leaningIn;
+    const { camera } = this.ride;
+    return clamp(THREE.MathUtils.radToDeg(2 * Math.atan((radius * room) / Math.min(1, camera.aspect) / at.distanceTo(camera.position))), least, most);
+  }
+  update(dt: number): void {
+    const { ride, head, touch, look } = this;
+    const { camera, hands, headroom, isNarrow, rolling: { atWork }, services: { input, gfx } } = ride;
+    const still = gfx.reducedMotion ? 0.4 : 1;
+    // What is to be pressed stays where it is while the hand goes there.
+    const follows = ride.isHolding ? 0.12 : 1;
+    const { leaningTo } = hands;
+    // A finger that has nothing in it drags the picture round. Otherwise it is where the driver looks, as a mouse is.
+    const isDragging = touch.does === "slides" && !leaningTo;
+    this.looksAbout = ride.isStanding && (this.looksAbout || isDragging);
+    head.update(dt, { pointer: input.finger, isDragging, isByMouse: !input.byTouch && input.isHere && !hands.held, isOnThing: Boolean(hands.hovered || hands.readableUnderPointer), half: this.half, isLed: this.isLed, looks: { yaw: look.yaw, pitch: look.pitch + LOOKS_DOWN }, isRolling: !input.byTouch || ride.speed !== 0 });
+    const isFollowed = !input.byTouch || this.isKeptAhead || hands.held !== null;
+    this.turnedBy = !isFollowed ? 0 : -turnsFor(input.finger.x) * follows * (0.42 + headroom * 0.55) * (1 + ((isNarrow ? AT_WORK.turnNarrow : AT_WORK.turn) - 1) * atWork);
+    let yaw = head.yaw + this.turnedBy;
+    let pitch = head.pitch + (isFollowed ? turnsFor(input.finger.y) * follows * 0.2 : 0) - LOOKS_DOWN;
+    // The view is only led as long as nobody turns it.
+    if (isDragging || ride.glanceAt === null) this.turnedFrom = ride.glanceAt;
+    const outcome = isNarrow && !head.isDragged ? ride.quests.current?.step.showsAt?.() : null;
+    const lookAt = leaningTo?.at ?? outcome ?? (head.isDragged || (input.byTouch && (ride.glanceAt === this.turnedFrom || Math.abs(head.yaw) > TURNED)) ? null : ride.glanceAt);
+    if (lookAt) {
+      const to = lookAt.clone().sub(camera.position);
+      yaw = Math.atan2(-to.x, -to.z) + yaw * 0.12;
+      pitch = Math.atan2(to.y, Math.hypot(to.x, to.z)) + pitch * 0.12;
+    }
+    // A finger comes down out of nowhere, and what it is on mustn't jump from under it.
+    const isCut = gfx.reducedMotion && this.wasLeaning !== (leaningTo !== null);
+    this.wasLeaning = leaningTo !== null;
+    const rate = isCut ? 1000 : head.isDragged ? DRAGGED : leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
+    // The short way round.
+    look.yaw = approach(look.yaw, look.yaw + Math.atan2(Math.sin(yaw - look.yaw), Math.cos(yaw - look.yaw)), rate, dt);
+    look.pitch = approach(look.pitch, pitch, rate, dt);
+    const { eye, body } = ride.cart;
+    camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + ride.z);
+    camera.rotation.set(look.pitch + body.rotation.x * still, look.yaw, body.rotation.z * still, "YXZ");
+    const ordinary = isNarrow ? VIEW.upright : ride.isStanding ? VIEW.atWork : VIEW.wide;
+    const wanted = leaningTo ? (leaningTo.isOutside ? VIEW.leaningOut : this.viewOf(leaningTo)) : ride.fast && still === 1 ? Math.max(ordinary, VIEW.fast) : ordinary;
+    this.fov = isCut ? wanted : approach(this.fov, wanted, 4, dt);
+    camera.fov = this.fov;
+    this.lean = approach(this.lean, ride.isPaused ? 1 : 0, 5, dt);
+    if (this.lean > 0.002) {
+      camera.fov += (VIEW.console - camera.fov) * this.lean;
+      const before = standBefore(ride.cart.screen.mesh, TUBE, camera, camera.fov);
+      camera.position.lerp(before.position, this.lean);
+      camera.quaternion.slerp(before.quaternion, this.lean);
+    }
+    camera.aspect = gfx.camera.aspect;
+    this.closer.update(dt, {
+      pointer: input.finger, aspect: camera.aspect, under: hands.frameUnderPointer, find: () => null, isCut: gfx.reducedMotion,
+      isFree: ride.isStanding && !leaningTo && !hands.held && !ride.isPaused && !input.byTouch && !input.held.has("press"),
+      isHeld: touch.does === "stays" && !leaningTo, words: ride.byLamp.wordsHeldOn(),
+    });
+    this.closer.apply(camera);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld();
+  }
+
+  // ---- What they see sharply ----
+
+  isInPicture(at: THREE.Vector3): boolean {
+    const { x, y, z } = line.toWorld(at, new THREE.Vector3()).project(this.ride.services.gfx.camera);
+    // Behind the eye it is further off than the end of the view.
+    return Math.abs(x) < 1 && Math.abs(y) < 1 && z < 1;
+  }
+  /** What the eye is on instead of what the pointer is on. */
+  private get seen(): Look | null {
+    const { temptations, hands: { leaningTo }, services: { gfx } } = this.ride;
+    // An ending turns the head by itself, and whatever the pointer comes past then isn't looked at.
+    if (temptations.some(({ isFalling }) => isFalling)) return { as: "led", distance: AHEAD };
+    if (!leaningTo) return null;
+    return leaningTo.isOutside ? { as: "outside", distance: OUTSIDE_AT } : { as: "held", distance: Math.max(0.3, line.toWorld(leaningTo.at).distanceTo(gfx.camera.position)) };
+  }
+  /** What stays sharp while the eye is on something else, what matters most first: what somebody touches, reads or hears about, and the scene that they have come to. The wagon gives way only to the world outside. */
+  private *kept(): Generator<Kept> {
+    const { hands, sights, z, speaksOf, cart, quests, slip, services: { gfx } } = this.ride;
+    const inHand = hands.held ?? hands.hovered;
+    if (inHand) yield { at: hands.pointOf(inHand), radius: inHand.radius * 1.5, share: 1 };
+    const scene = sights.map((sight) => ({ at: sight.pointIn(sight.hall)!, radius: sight.radius })).filter(({ at }) => at.z < z && at.z > z - SCENE_WITHIN).sort((one, other) => other.at.z - one.at.z)[0];
+    if (scene) yield { at: scene.at, radius: scene.radius * 2, share: 1 };
+    if (speaksOf) yield { at: speaksOf, radius: USUAL_RADIUS * 1.5, share: 1 };
+    yield { at: cart.screen.mesh.getWorldPosition(new THREE.Vector3()), radius: WAGON_RADIUS, share: 1 - smoothstep(0.35, 0.9, gfx.outside) };
+    const paper = quests.current && slip.at;
+    if (paper) yield { at: paper, radius: SLIP_RADIUS, share: 1 };
+    for (const grip of hands.breathing) yield { at: hands.pointOf(grip), radius: grip.radius * 1.2, share: 1 };
+  }
+  /** Tells the picture what to draw sharply. */
+  focus(): void {
+    const { hands, services: { gfx } } = this.ride;
+    gfx.looksAt = this.seen;
+    gfx.kept = [...this.kept()].map((kept) => ({ ...kept, at: line.toWorld(kept.at) }));
+    gfx.renderer.domElement.style.cursor = hands.hovered || hands.readableUnderPointer ? "pointer" : "";
+  }
+}

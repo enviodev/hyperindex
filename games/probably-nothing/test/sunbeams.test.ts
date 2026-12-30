@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { LevelData } from "../shared/types.ts";
 import { Random } from "../src/engine/math.ts";
-import { LOOKS } from "../src/ride/ride.ts";
+import { LOOKS } from "../src/ride/looks-of-rides.ts";
 import { sightSides, sightSpots } from "../src/ride/sights/index.ts";
 import { HOURS, lightWay, PASSAGES, sunnySide } from "../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
