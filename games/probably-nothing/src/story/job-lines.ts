@@ -20,6 +20,7 @@ export const JOB_LINES = {
     evidence: 1,
   },
   "dao-bell": {
+    // "an attacker used a flaw in The DAO's code" https://www.sec.gov/files/litigation/investreport/34-81207.pdf (read 30 December 2026)
     why: "The club's machine pays first, and writes it down later.",
     slip: { what: "Try the same trick. Drop the ball in." },
     evidence: 2,
@@ -36,7 +37,7 @@ export const JOB_LINES = {
     evidence: 4,
   },
   "jpegs-stamp": {
-    why: "People paid a fortune for a picture. But can't anybody copy it?",
+    why: "But can't anybody copy a picture?",
     slip: { what: "Press the stamp on three things." },
     evidence: 5,
   },
@@ -58,7 +59,7 @@ export const JOB_LINES = {
     said: ["gm9", "Nobody was waiting. It says please wait all the same."],
   },
   "letters-bead": {
-    why: "This letter is sealed. Will anybody find out whose it is?",
+    why: "Will anybody find out whose letter this is?",
     slip: { what: "Push the letter along the wire." },
     evidence: 10,
   },

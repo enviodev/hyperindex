@@ -19,16 +19,25 @@ export interface Noticed {
   wrongs: number;
   /** The last wrong answer, and what the question was about. */
   wrong: { about: string; said: string } | null;
+  /** What their hands did: ducks they pressed, toys they threw, how many of those hit a duck, and how often they tooted. */
+  hands: { squeaks: number; throws: number; hits: number; toots: number };
+  /** The label of what they looked at longest, once somebody has sold it. */
+  sold: string | null;
 }
-export const nothingNoticed = (isWhole: boolean): Noticed => ({ isWhole, first: [], read: 0, longest: null, passed: 0, wrongs: 0, wrong: null });
+export const nothingNoticed = (isWhole: boolean): Noticed => ({ isWhole, first: [], read: 0, longest: null, passed: 0, wrongs: 0, wrong: null, hands: { squeaks: 0, throws: 0, hits: 0, toots: 0 }, sold: null });
+/** As it may be in a save from before anybody counted what hands do. */
+type KeptNoticed = Omit<Noticed, "hands" | "sold"> & Partial<Pick<Noticed, "hands" | "sold">>;
 
+const { hands: NO_HANDS } = nothingNoticed(false);
 const isText = (value: unknown): boolean => typeof value === "string" && value.length < 200;
 const isCount = (value: unknown): boolean => Number.isFinite(value) && (value as number) >= 0;
 /** A save can be written by anybody with a text editor. */
-export function isNoticed(value: unknown): value is Noticed {
-  const { isWhole, first, read, longest, passed, wrongs, wrong } = (value ?? {}) as Partial<Noticed>;
-  return typeof isWhole === "boolean" && Array.isArray(first) && first.every(isText) && [read, passed, wrongs].every(isCount) && (longest === null || (isText(longest?.label) && isCount(longest?.seconds))) && (wrong === null || (isText(wrong?.about) && isText(wrong?.said)));
+export function isNoticed(value: unknown): value is KeptNoticed {
+  const { isWhole, first, read, longest, passed, wrongs, wrong, hands = NO_HANDS, sold = null } = (value ?? {}) as Partial<Noticed>;
+  return typeof isWhole === "boolean" && Array.isArray(first) && first.every(isText) && [read, passed, wrongs].every(isCount) && (longest === null || (isText(longest?.label) && isCount(longest?.seconds))) && (wrong === null || (isText(wrong?.about) && isText(wrong?.said))) && [hands?.squeaks, hands?.throws, hands?.hits, hands?.toots].every(isCount) && (sold === null || isText(sold));
 }
+/** With what an older save hasn't got yet. */
+export const wholeNoticed = (kept: KeptNoticed): Noticed => ({ ...nothingNoticed(kept.isWhole), ...kept });
 
 const FIRSTS = 3;
 /** The lamp is on a thing in full from here. */

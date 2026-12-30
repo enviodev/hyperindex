@@ -1,11 +1,20 @@
 import { type CardId, CARDS } from "./collapse/cards.ts";
 import type { WayBack } from "./collapse/forks.ts";
-import { isNoticed, type Noticed } from "./story/helpline-has-read-you.ts";
+import type { OptionId } from "./envelope/journey.ts";
+import { isNoticed, type Noticed, wholeNoticed } from "./story/helpline-has-read-you.ts";
+import type { Caller } from "./story/script.ts";
 import { SETTING_LOOKS_RIGHT, type Settings, USUAL } from "./settings.ts";
 import { forgetEverything, isRide, isRideOfStory, SAVE_KEY as KEY } from "./together/last-time.ts";
+import type { RideId } from "./together/rides.ts";
 import { GOES } from "./together/todays-question.ts";
 import type { MaskId } from "./toys/masks.ts";
 import { MASK_IDS, WHERE } from "./toys/where.ts";
+
+/** One toot of a rhythm: seconds since its first one. */
+export interface Toot {
+  at: number;
+  isLong: boolean;
+}
 
 export interface SaveData extends Settings {
   /** Chapters ridden to the end, in order. */
@@ -50,6 +59,22 @@ export interface SaveData extends Settings {
   /** Seconds on the rails so far, and at which of them each line was last said. */
   played: number;
   told: Record<string, number>;
+  /** The ride whose piece they put into the last empty box, or null for whoever let GM-9 do it. */
+  put: Exclude<RideId, "morning"> | null;
+  /** What they said when they were asked whether it was nothing, or null for whoever didn't say. */
+  verdict: "nothing" | "something" | null;
+  /** Whom they put through to the Helpline. Null counts as the envelope. */
+  helps: Caller | null;
+  /** The loose toy that they threw last, by its number, and how many times on end it was that one. */
+  thrown: { toy: number; times: number } | null;
+  /** What they tooted most. */
+  rhythm: Toot[] | null;
+  /** The page of the notebook that they kept from the envelope's own story: what they chose, and the share of its way at which the yam broke. */
+  envelopePage: { choices: OptionId[]; brokeAt: number } | null;
+  /** The lines that the wooden machine read back to them, by their ids, or that they tore it up. */
+  readBack: { lines: string[] } | "torn" | null;
+  /** The row of boxes that came with a friend's link, as it was written there. */
+  passedOn: string | null;
 }
 
 const EMPTY: SaveData = {
@@ -58,10 +83,11 @@ const EMPTY: SaveData = {
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false,
   catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, onTheWay: null, boxes: [], box: null, noticed: null, toys: [], worn: null, played: 0, told: {},
+  put: null, verdict: null, helps: null, thrown: null, rhythm: null, envelopePage: null, readBack: null, passedOn: null,
 };
 
 /** Said once, however often somebody starts again. "first-card" is in older saves. */
-const ONCE_EVER = ["first-card", "back-up", "on-the-string", "stayed-up"];
+const ONCE_EVER = ["first-card", "back-up", "on-the-string", "stayed-up", "after-envelope", "after-notebook", "after-days"];
 
 const isCard = (value: unknown): value is CardId => CARDS.some(({ id }) => id === value);
 const isWayBack = (value: unknown): value is WayBack => {
@@ -69,15 +95,48 @@ const isWayBack = (value: unknown): value is WayBack => {
   if (to === "room") return beside === null || beside === "tin" || beside === "rubber";
   return to === "wall" || (to === "ride" && isRide(ride) && Number.isInteger(hall) && (hall as number) >= 0);
 };
+/** Loose toys and times that there are, toots in a rhythm and seconds from its first to its last, choices in the envelope's story, and lines that the machine reads back. */
+const MOST = { toys: 14, times: 4, toots: 6, seconds: 30, choices: 12, lines: 4 } as const;
+const CALLERS: readonly unknown[] = ["jar", "ticket", "envelope"] satisfies Caller[];
+const OPTIONS: readonly unknown[] = ["fast", "wait", "kitten", "yam", "shop", "keep", "fetch", "leave", "coupons", "helpline", "lend", "sorry", "take", "let-him"] satisfies OptionId[];
+/** A version, what came before the first box, and at most 24 boxes of four letters each. */
+const ROW_OF_BOXES = /^1[\w-]{3}(?:[\w-]{4}){1,24}$/;
+const isIn = (value: unknown, from: number, to: number): value is number => typeof value === "number" && value >= from && value <= to;
+const isWholeIn = (value: unknown, from: number, to: number): boolean => Number.isInteger(value) && isIn(value, from, to);
+const isThrown = (value: unknown): boolean => {
+  const { toy, times } = (value ?? {}) as Record<string, unknown>;
+  return isWholeIn(toy, 0, MOST.toys - 1) && isWholeIn(times, 1, MOST.times);
+};
+const isRhythm = (value: unknown): boolean => {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MOST.toots) return false;
+  const toots = value.map((toot) => (toot ?? {}) as Partial<Toot>);
+  return toots[0]!.at === 0 && toots.every(({ at, isLong }, i) => typeof isLong === "boolean" && isIn(at, 0, MOST.seconds) && (i === 0 || at > toots[i - 1]!.at!));
+};
+const isEnvelopePage = (value: unknown): boolean => {
+  const { choices, brokeAt } = (value ?? {}) as Record<string, unknown>;
+  return Array.isArray(choices) && choices.length <= MOST.choices && choices.every((choice) => OPTIONS.includes(choice)) && isIn(brokeAt, 0, 1);
+};
+const isReadBack = (value: unknown): boolean => {
+  const { lines } = (value ?? {}) as Record<string, unknown>;
+  return value === "torn" || (Array.isArray(lines) && lines.length <= MOST.lines && lines.every((id) => isText(id) && id.length < 40));
+};
 /** What a field has to look like, where it is more than being of the same kind as in an empty save. */
 const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } = {
   ...SETTING_LOOKS_RIGHT,
   box: (value) => value === null || isBox(value),
   noticed: (value) => value === null || isNoticed(value),
-  told: (value) => typeof value === "object" && value !== null && Object.values(value).every((at) => typeof at === "number"),
+  told: (value) => typeof value === "object" && value !== null && !Array.isArray(value) && Object.values(value).every((at) => typeof at === "number"),
   worn: (value) => value === null || (MASK_IDS as readonly unknown[]).includes(value),
   onTheWay: (value) => value === null || (isWayBack(value) && value.to === "ride"),
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
+  put: (value) => value === null || isRideOfStory(value),
+  verdict: (value) => value === null || value === "nothing" || value === "something",
+  helps: (value) => value === null || CALLERS.includes(value),
+  thrown: (value) => value === null || isThrown(value),
+  rhythm: (value) => value === null || isRhythm(value),
+  envelopePage: (value) => value === null || isEnvelopePage(value),
+  readBack: (value) => value === null || isReadBack(value),
+  passedOn: (value) => value === null || (isText(value) && ROW_OF_BOXES.test(value)),
 };
 const isBox = (value: unknown): boolean => {
   const { day, tries } = (value ?? {}) as Record<string, unknown>;
@@ -101,8 +160,9 @@ function understood(stored: Stored): SaveData {
   const fields = (Object.keys(EMPTY) as (keyof SaveData)[]).map((field) => {
     const [empty, value] = [EMPTY[field], stored[field]];
     if (Array.isArray(empty)) return [field, Array.isArray(value) ? [...new Set(value.filter(ENTRY_LOOKS_RIGHT[field] ?? isText))] : []];
-    const isRight = LOOKS_RIGHT[field] ?? ((given: unknown) => typeof given === typeof empty && !Number.isNaN(given));
-    return [field, value !== undefined && isRight(value) ? value : empty];
+    const isRight = LOOKS_RIGHT[field] ?? ((given: unknown) => typeof given === typeof empty && (typeof given !== "number" || isIn(given, 0, Number.MAX_VALUE)));
+    if (value === undefined || !isRight(value)) return [field, empty];
+    return [field, field === "noticed" && isNoticed(value) ? wholeNoticed(value) : value];
   });
   return structuredClone(Object.fromEntries(fields)) as SaveData;
 }
@@ -137,7 +197,7 @@ export class Save {
     const next: Stored = { ...stored };
     for (const field of Object.keys(EMPTY) as (keyof SaveData)[]) {
       const [mine, before] = [data[field], known[field]];
-      if (Array.isArray(mine) && isThere) {
+      if (Array.isArray(EMPTY[field]) && isThere) {
         const [now, then] = [mine as string[], before as string[]];
         // Also what this version has never heard of stays.
         const kept = (Array.isArray(stored[field]) ? (stored[field] as string[]) : []).filter((entry) => now.includes(entry) || !then.includes(entry));
@@ -153,9 +213,9 @@ export class Save {
     Object.assign(data, understood(next));
     this.known = structuredClone(data);
   }
-  /** From the beginning, for somebody who has been here: their cards, their score, their shelf and their settings stay. */
+  /** From the beginning, for somebody who has been here: their cards, their score, their shelf, the page they kept, what a friend passed on and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null });
+    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null, put: null, verdict: null, helps: null, thrown: null, rhythm: null, readBack: null });
     this.write();
   }
   /** The browser keeps nothing of them any more. Until the page begins again the game goes on, and mustn't put it back. */
