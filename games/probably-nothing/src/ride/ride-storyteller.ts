@@ -16,6 +16,8 @@ import { type Entry, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
 const [TOLD_FROM, TOLD_UNTIL] = [13, 2.5];
 /** Metres before it from which it is told of even if it isn't in the picture yet: somebody may be looking elsewhere. */
 const TOLD_UNSEEN_FROM = 3;
+/** Metres back from which somebody wants to be told once more. Less is only the wagon, which goes up to whatever is looked at. */
+const WENT_BACK = 3;
 /** Metres before a job from which its tray comes down, and somebody may say what is on it. */
 const WORK_COMES_FROM = 13;
 /** Metres that a thing beside the line is out of an upright picture sooner than out of a wide one. */
@@ -29,6 +31,8 @@ const RUSHES_BY = { from: 12, to: 4 };
 /** Radians beside the way ahead at which something is as far to the side as he looks. */
 const BESIDE = 0.35;
 
+const sceneId = ({ about, hall }: Pick<RideLines, "about" | "hall">) => `${hall} ${about}`;
+
 /** GM-9 in the wagon: when he tells of what is beside the line, and what he does meanwhile. */
 export class RideStoryteller {
   /** Decides what is said on the way. */
@@ -38,6 +42,8 @@ export class RideStoryteller {
   /** What is told of by itself, once the wagon is there. */
   private readonly story: readonly Entry[];
   private readonly said = new Set<Line>();
+  /** The scenes that were told since the wagon came to them, and how far on it has been since. Whoever goes back is told once more. */
+  private readonly toldHere = new Map<string, number>();
   /** Where something was last said. */
   private saidAt = 0;
   private hasSaidGoodbye = false;
@@ -50,6 +56,8 @@ export class RideStoryteller {
       told: save,
       say: (said, isAboutThing) => {
         this.said.add(said[0]!);
+        const scene = this.story.find(({ kind, lines }) => kind === "scene" && lines === said);
+        if (scene) this.toldHere.set(sceneId(scene), ride.z);
         if (isAboutThing) talk.sayOfThing(said);
         else void talk.say(said);
       },
@@ -124,9 +132,15 @@ export class RideStoryteller {
     }
     // It stays where it is, so whoever comes back to its stop finds it again.
     const { at, stop } = this.sceneAt(about, hall);
-    if (stop && stop.z < this.waitsAt) return { is: "ahead" };
+    const id = sceneId({ about, hall });
+    const furthest = Math.min(z, this.toldHere.get(id) ?? -Infinity);
+    if (this.toldHere.has(id)) this.toldHere.set(id, furthest);
+    // Whoever only looks away hasn't gone, or they would be told the same again as soon as they look.
+    if (z - furthest < WENT_BACK) return { is: "stop", at };
     const from = at && view.isInPicture(at) ? TOLD_FROM : TOLD_UNSEEN_FROM;
-    return at && stop && !fast && stop.z - z > -from && stop.z - z < TOLD_UNTIL ? { is: "stop", at } : { is: "ahead" };
+    if (at && stop && !fast && stop.z >= this.waitsAt && stop.z - z > -from && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
+    this.toldHere.delete(id);
+    return { is: "ahead" };
   }
   /**
    * The speed carries the story. Somebody speaks of a thing that is still there to be looked at: the wagon mustn't run away
@@ -157,20 +171,16 @@ export class RideStoryteller {
   }
   /** Every place ahead, or here, from which somebody may begin to speak: a scene or a hall that is told of, the job, the mirror and the end of the line. */
   private *speaksFrom(): Generator<number> {
-    const { told, story, said, ride: { z, speed, hallIndex, quests, stopAt, dressingUp, end } } = this;
+    const { story, said, toldHere, ride: { z, speed, hallIndex, quests, stopAt, dressingUp, end } } = this;
     // Going back, everything that has been told is ahead again.
     if (speed < 0) yield z;
-    const untold = new Set(told.untoldScenes.map(({ lines }) => lines));
     for (const { lines, about, hall, kind } of story) {
       if (kind !== "scene") {
         if (!said.has(lines[0]!) && hallIndex <= hall + 1) yield -hall * HALL_LENGTH;
         continue;
       }
       const { stop } = this.sceneAt(about as SceneAbout, hall);
-      if (!stop) continue;
-      const isAhead = z > stop.z + TOLD_FROM;
-      // Whoever comes to it once more is told of it once more.
-      if (isAhead || (untold.has(lines) && stop.z - z < TOLD_UNTIL)) yield stop.z + TOLD_FROM;
+      if (stop && stop.z - z < TOLD_UNTIL && !toldHere.has(sceneId({ about, hall }))) yield stop.z + TOLD_FROM;
     }
     if (quests.current?.job.stopAt === null) yield z;
     yield (stopAt ?? -Infinity) + WORK_COMES_FROM;
