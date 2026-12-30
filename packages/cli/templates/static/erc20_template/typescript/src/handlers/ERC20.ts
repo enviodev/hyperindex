@@ -5,8 +5,11 @@ indexer.onEvent(
   async ({ event, context }) => {
     const { owner, spender, value } = event.params;
 
-    // An account can approve a spender before it ever holds the token.
-    await context.Account.getOrCreate({ id: owner, balance: 0n });
+    // Either account can be in an approval before it ever holds the token.
+    await Promise.all([
+      context.Account.getOrCreate({ id: owner, balance: 0n }),
+      context.Account.getOrCreate({ id: spender, balance: 0n }),
+    ]);
 
     // A new approval replaces the amount of the previous one.
     context.Approval.set({

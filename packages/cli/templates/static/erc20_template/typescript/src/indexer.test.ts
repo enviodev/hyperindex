@@ -147,7 +147,7 @@ describe("Transfers", () => {
 });
 
 describe("Approvals", () => {
-  it("An approval creates its owner's account, and a later one replaces the amount", async (t) => {
+  it("An approval creates both accounts, and a later one replaces the amount", async (t) => {
     const indexer = createTestIndexer();
     const owner = Addresses.mockAddresses[0]!;
     const spender = Addresses.mockAddresses[1]!;
@@ -160,7 +160,10 @@ describe("Approvals", () => {
       accounts: await indexer.Account.getAll(),
       approvals: await indexer.Approval.getAll(),
     }).toEqual({
-      accounts: [{ id: owner, balance: 0n, chainId: 1 }],
+      accounts: [
+        { id: owner, balance: 0n, chainId: 1 },
+        { id: spender, balance: 0n, chainId: 1 },
+      ],
       approvals: [
         { id: `${owner}-${spender}`, amount: 2n, owner_id: owner, spender_id: spender, chainId: 1 },
       ],
