@@ -13,44 +13,54 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
     draw.ball(116, 176, 88, "orange").ball(116, 176, 66, "yellow").shape([[116, 126], [130, 160], [166, 162], [138, 184], [148, 220], [116, 200], [84, 220], [94, 184], [66, 162], [102, 160]], "white");
     draw.ball(224, 98, 48, "yellow", 0.76).write("HA!", 224, 116, 48, "red", -0.08).line([[186, 122], [166, 150]], "black", 7);
   },
+  // A potato, all in favour.
   dao: (draw) => {
-    draw.shape([[206, 152], [276, 92], [276, 214]], "orange").ball(130, 152, 98, "sky", 0.72);
-    for (const [i, color] of (["red", "orange", "yellow", "green", "blue", "purple", "pink"] as const).entries()) draw.line([[66 + i * 21, 152 - Math.sqrt(1 - ((i - 2.7) / 4.5) ** 2) * 58], [66 + i * 21, 152 + Math.sqrt(1 - ((i - 2.7) / 4.5) ** 2) * 58]], color, 14);
-    draw.dot(62, 134, 9).line([[36, 170], [54, 180], [70, 172]], "black", 6).shape([[112, 84], [150, 36], [170, 90]], "red");
+    draw.line([[196, 142], [236, 104], [232, 52]], "brown", 18).ball(232, 44, 17, "tan").ball(138, 176, 92, "tan", 0.86, "brown").face(138, 172, 92, 0.6);
+    draw.dot(80, 206, 5, "brown").dot(194, 214, 5, "brown").dot(108, 118, 5, "brown").line([[112, 252], [108, 274]], "brown", 12).line([[166, 252], [170, 274]], "brown", 12);
   },
   // As long as its number, and with a face wherever you look.
   kitties: (draw) => {
     draw.box(70, 128, 160, 76, "orange").line([[92, 206], [92, 244]], "black", 11).line([[130, 206], [130, 244]], "black", 11).line([[170, 206], [170, 244]], "black", 11).line([[208, 206], [208, 244]], "black", 11);
-    draw.cat(66, 132, 46, "orange").cat(234, 132, 46, "orange").write("88688", 150, 182, 44, "black");
+    draw.cat(72, 132, 44, "orange").cat(228, 132, 44, "orange").write("88688", 150, 182, 44, "black");
   },
+  // Between two carrots, and larger than they are.
   defi: (draw) => {
-    draw.shape([[60, 128], [28, 92], [116, 96], [130, 128]], "tan").shape([[240, 128], [272, 92], [184, 96], [170, 128]], "tan").box(60, 128, 180, 128, "tan").write("hello", 150, 212, 74, "blue", -0.05);
+    draw.ball(76, 112, 42, "grey", 1.25).ball(224, 112, 42, "grey", 1.25).ball(150, 116, 66, "grey", 0.98).line([[150, 130], [152, 164], [172, 180], [190, 168]], "grey", 26).dot(126, 100, 8).dot(174, 100, 8);
+    draw.shape([[52, 188], [98, 188], [76, 128]], "orange").line([[76, 128], [66, 102]], "green", 8).line([[76, 128], [88, 104]], "green", 8);
+    draw.box(34, 186, 232, 84, "tan", "brown").line([[36, 228], [264, 228]], "brown", 7);
   },
   jpegs: (draw) => {
     // The coin that goes out in front comes back to the same duck.
     draw.duck(164, 150, 74).ball(48, 222, 26, "yellow", 1, "orange").ball(252, 222, 26, "yellow", 1, "orange");
-    draw.line([[60, 256], [150, 284], [234, 260]], "red", 9).line([[234, 260], [210, 254]], "red", 9).line([[234, 260], [218, 280]], "red", 9);
+    draw.line([[60, 252], [150, 274], [234, 254]], "red", 9).line([[234, 254], [210, 248]], "red", 9).line([[234, 254], [218, 272]], "red", 9);
   },
   peg: (draw) => {
-    draw.line([[150, 60], [150, 268]], "brown", 18).shape([[44, 62], [214, 62], [256, 94], [214, 126], [44, 126]], "yellow").write("DUBAI", 134, 114, 56, "red");
-    draw.shape([[238, 146], [86, 146], [44, 176], [86, 206], [238, 206]], "sky").write("U.S.A.", 160, 194, 50, "blue").write("?", 270, 60, 70, "red", 0.2);
+    draw.shape([[28, 218], [44, 162], [96, 126], [150, 114], [204, 126], [256, 162], [272, 218], [232, 200], [190, 186], [150, 182], [110, 186], [68, 200]], "orange", "brown");
+    for (const [top, foot] of [[96, 82], [130, 124], [170, 176], [204, 218]] as const) draw.line([[top, 130], [foot, 188]], "brown", 7);
+    for (const x of [96, 150, 204]) draw.line([[x, 98], [x - 12, 78], [x + 10, 56], [x, 34]], "grey", 8);
   },
+  // Its foot is in the snow.
   merge: (draw) => {
-    // The name on its door.
-    draw.box(20, 84, 260, 140, "tan", "brown").dot(42, 106, 7, "grey").dot(258, 106, 7, "grey").dot(42, 202, 7, "grey").dot(258, 202, 7, "grey").write("we", 150, 138, 56, "blue").write("survived", 150, 198, 68, "red", -0.03);
+    draw.line([[150, 116], [150, 238]], "brown", 14);
+    for (const [i, color] of (["red", "white", "red", "white", "red"] as const).entries()) draw.shape([[150, 34], [36 + i * 45.6, 126], [81.6 + i * 45.6, 126]], color, "red", 6);
+    draw.ball(150, 32, 11, "yellow", 1, "orange").shape([[40, 268], [70, 238], [110, 222], [150, 214], [194, 224], [232, 240], [260, 268]], "white", "sky").ball(236, 190, 24, "yellow", 1, "orange");
+    for (const [x, y] of [[62, 170], [98, 194], [196, 160], [52, 214]] as const) draw.line([[x - 9, y], [x + 9, y]], "sky", 5).line([[x, y - 9], [x, y + 9]], "sky", 5);
   },
+  // Full up to its lid.
   halt: (draw) => {
-    draw.box(30, 84, 240, 150, "white", "brown").write("SP LING", 150, 160, 62, "blue").line([[112, 170], [106, 192]], "red", 6).line([[106, 192], [122, 184]], "red", 6);
-    draw.write("oops", 160, 218, 48, "red", -0.05).line([[60, 60], [104, 108]], "yellow", 18).line([[104, 108], [114, 118]], "black", 9);
+    draw.shape([[66, 96], [234, 96], [248, 140], [244, 268], [56, 268], [52, 140]], "sky").box(74, 54, 152, 42, "red").ball(150, 38, 15, "red");
+    for (const [i, [x, y]] of ([[88, 232], [130, 236], [172, 232], [212, 236], [90, 190], [132, 194], [174, 190], [212, 194], [90, 148], [132, 152], [174, 148], [212, 152]] as const).entries()) draw.ball(x, y, 21, i % 3 ? "tan" : "orange", 1, "brown").dot(x - 5, y - 4, 4, "brown").dot(x + 7, y + 5, 4, "brown");
   },
+  // The hat is nearly as large as the bank.
   weekend: (draw) => {
-    draw.box(26, 194, 248, 66, "grey");
-    for (let i = 0; i < 18; i++) draw.line([[42 + (i % 9) * 26, 214 + Math.floor(i / 9) * 26], [54 + (i % 9) * 26, 214 + Math.floor(i / 9) * 26]], "white", 14);
-    draw.shape([[92, 206], [104, 124], [196, 124], [208, 206]], "tan").cat(150, 100, 52, "tan").line([[206, 196], [252, 178], [250, 128]], "brown", 14);
+    draw.shape([[52, 166], [150, 122], [248, 166]], "yellow").box(62, 166, 176, 78, "white", "brown").box(44, 244, 212, 26, "grey");
+    for (const x of [88, 129, 171, 212]) draw.line([[x, 176], [x, 236]], "brown", 13);
+    draw.shape([[100, 126], [200, 126], [150, 34]], "pink", "red").line([[116, 98], [182, 96]], "blue", 10).line([[132, 68], [166, 66]], "blue", 10).ball(150, 32, 15, "yellow", 1, "orange");
   },
+  // Its flap is up, and there is only the heart on that.
   letters: (draw) => {
-    draw.box(34, 92, 232, 150, "yellow").line([[34, 92], [150, 182], [266, 92]], "black", 7);
-    for (const [i, x] of [82, 150, 218].entries()) draw.ball(x, 78 + (i % 2) * 10, 34, "red").write("10", x, 94 + (i % 2) * 10, 44, "white");
+    draw.shape([[36, 134], [150, 30], [264, 134]], "yellow").shape([[150, 114], [122, 86], [126, 68], [140, 66], [150, 78], [160, 66], [174, 68], [178, 86]], "red", "red", 6);
+    draw.box(36, 134, 228, 132, "yellow").line([[38, 264], [128, 192]], "black", 6).line([[262, 264], [172, 192]], "black", 6).line([[38, 136], [150, 214], [262, 136]], "black", 7);
   },
   // Far more stamp than parcel.
   head: (draw) => {
@@ -60,11 +70,12 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
   locks: (draw) => {
     draw.line([[198, 194], [264, 262]], "brown", 26).ball(130, 128, 96, "sky", 1, "black").ball(130, 128, 78, "white", 1, "grey").dot(130, 130, 7, "orange").write("hi", 158, 118, 32, "black", 0.1);
   },
+  // Its eyes are shut, and it has its nightcap on.
   morning: (draw) => {
-    const star = (x: number, y: number, size: number) => draw.shape(Array.from({ length: 10 }, (_, i) => [x + Math.sin((i * Math.PI) / 5) * size * (i % 2 ? 0.46 : 1), y - Math.cos((i * Math.PI) / 5) * size * (i % 2 ? 0.46 : 1)] as const), "yellow", "orange", 7);
-    draw.box(72, 124, 156, 126, "red").line([[72, 164], [228, 164]], "yellow", 16);
-    star(58, 90, 44);
-    star(242, 90, 44);
+    draw.line([[98, 246], [76, 274]], "brown", 14).line([[186, 246], [208, 274]], "brown", 14).ball(142, 176, 84, "red").ball(142, 176, 64, "white", 1, "red");
+    draw.line([[104, 170], [116, 178], [128, 170]], "black", 7).line([[156, 170], [168, 178], [180, 170]], "black", 7).ball(142, 206, 9, "pink");
+    draw.shape([[76, 116], [150, 34], [234, 64], [252, 116], [206, 98], [212, 118]], "blue").line([[72, 118], [214, 120]], "white", 20).line([[72, 128], [214, 130]], "blue", 4).ball(254, 132, 18, "white", 1, "blue");
+    draw.write("z", 240, 200, 44, "blue").write("Z", 262, 240, 30, "blue");
   },
 };
 

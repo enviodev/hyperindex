@@ -15,40 +15,40 @@ export const ODD_LINES: Record<RideId, OddWords> = {
     said: ["gm9", "They could write one line that stays for ever. They wrote that."],
   },
   dao: {
-    riddle: "One box was signed by a fish. In Chinese.",
-    said: ["gm9", "It says \"seven-coloured fish\". I can't see a fish."],
+    riddle: "One member of the club is a potato.",
+    said: ["gm9", "That's a potato. He never misses a meeting."],
   },
   kitties: {
     riddle: "One kitten has a number that's the same from both ends.",
     said: ["gm9", "It's the same from both ends. Which end do you feed?"],
   },
   defi: {
-    riddle: "One of the boxes says hello.",
-    said: ["gm9", "It says hello. Hello, box."],
+    riddle: "One of the vegetables is an elephant.",
+    said: ["gm9", "That's no vegetable. I'm nearly sure."],
   },
   jpegs: {
     riddle: "Somebody here sent money to themselves.",
     said: ["gm9", "They sent money to themselves. I hope they said thank you."],
   },
   peg: {
-    riddle: "One box says that Dubai is in America.",
-    said: ["gm9", "It says Dubai is in America. Somebody dropped the map."],
+    riddle: "Somebody left something to eat for whoever can't sleep.",
+    said: ["gm9", "Somebody thought of whoever can't sleep. That's nice."],
   },
   merge: {
-    riddle: "Somebody bought the name \"we survived\". Find it.",
-    said: ["gm9", "They bought it two minutes after the big switch. I think they'd held their breath."],
+    riddle: "It's cold in here. One thing thinks it's summer.",
+    said: ["gm9", "Somebody has brought a sunshade to the snow. I like them."],
   },
   halt: {
-    riddle: "Somebody signs their boxes. Two letters are missing.",
-    said: ["gm9", "The name was too long for the label. So they left two letters out."],
+    riddle: "One thing in this shop is still all there.",
+    said: ["gm9", "Every cookie is there. They should have sold cookies."],
   },
   weekend: {
-    riddle: "One box looks as if a cat signed it.",
-    said: ["gm9", "I think a cat walked over the keys."],
+    riddle: "One of them came to the bank for a party.",
+    said: ["gm9", "The bank broke on somebody's birthday. Happy birthday."],
   },
   letters: {
-    riddle: "One envelope says ten, ten, ten.",
-    said: ["gm9", "Ten, ten, ten! That's pure luck."],
+    riddle: "One envelope has nothing in it.",
+    said: ["gm9", "It's empty. That's still the nicest letter in here."],
   },
   head: {
     riddle: "Somebody sent less than a tenth of a cent. Find it.",
@@ -59,8 +59,8 @@ export const ODD_LINES: Record<RideId, OddWords> = {
     said: ["gm9", "You can't send less than that. Somebody was only trying."],
   },
   morning: {
-    riddle: "One tag has stars on both sides.",
-    said: ["gm9", "Stars on both sides! Somebody was proud of that box."],
+    riddle: "One thing at breakfast is still asleep.",
+    said: ["gm9", "Let it sleep. It was always too early."],
   },
 };
 /** Over the riddle. */
