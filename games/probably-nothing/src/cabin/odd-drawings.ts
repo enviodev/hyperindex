@@ -13,9 +13,9 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
     draw.ball(116, 176, 88, "orange").ball(116, 176, 66, "yellow").shape([[116, 126], [130, 160], [166, 162], [138, 184], [148, 220], [116, 200], [84, 220], [94, 184], [66, 162], [102, 160]], "white");
     draw.ball(224, 98, 48, "yellow", 0.76).write("HA!", 224, 116, 48, "red", -0.08).line([[186, 122], [166, 150]], "black", 7);
   },
-  // A potato, all in favour.
+  // A potato, all in favour, with the number of its membership on.
   dao: (draw) => {
-    draw.line([[196, 142], [236, 104], [232, 52]], "brown", 18).ball(232, 44, 17, "tan").ball(138, 176, 92, "tan", 0.86, "brown").face(138, 172, 92, 0.6);
+    draw.line([[196, 142], [236, 104], [232, 52]], "brown", 18).ball(232, 44, 17, "tan").ball(138, 176, 92, "tan", 0.86, "brown").box(98, 142, 80, 58, "white", "red").write("12", 138, 187, 46);
     draw.dot(80, 206, 5, "brown").dot(194, 214, 5, "brown").dot(108, 118, 5, "brown").line([[112, 252], [108, 274]], "brown", 12).line([[166, 252], [170, 274]], "brown", 12);
   },
   // As long as its number, and with a face wherever you look.
@@ -70,10 +70,11 @@ const DRAWINGS: Record<RideId, (draw: Crayon) => void> = {
   locks: (draw) => {
     draw.line([[198, 194], [264, 262]], "brown", 26).ball(130, 128, 96, "sky", 1, "black").ball(130, 128, 78, "white", 1, "grey").dot(130, 130, 7, "orange").write("hi", 158, 118, 32, "black", 0.1);
   },
-  // Its eyes are shut, and it has its nightcap on.
+  // It has its nightcap on, and stopped at seven.
   morning: (draw) => {
     draw.line([[98, 246], [76, 274]], "brown", 14).line([[186, 246], [208, 274]], "brown", 14).ball(142, 176, 84, "red").ball(142, 176, 64, "white", 1, "red");
-    draw.line([[104, 170], [116, 178], [128, 170]], "black", 7).line([[156, 170], [168, 178], [180, 170]], "black", 7).ball(142, 206, 9, "pink");
+    for (const [x, y] of [[196, 180], [142, 230], [88, 180]] as const) draw.dot(x, y, 4);
+    draw.line([[142, 180], [142, 144]], "black", 7).line([[142, 180], [126, 206]], "black", 9).dot(142, 180, 6, "red");
     draw.shape([[76, 116], [150, 34], [234, 64], [252, 116], [206, 98], [212, 118]], "blue").line([[72, 118], [214, 120]], "white", 20).line([[72, 128], [214, 130]], "blue", 4).ball(254, 132, 18, "white", 1, "blue");
     draw.write("z", 240, 200, 44, "blue").write("Z", 262, 240, 30, "blue");
   },
