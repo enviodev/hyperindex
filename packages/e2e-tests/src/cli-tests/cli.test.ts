@@ -234,7 +234,7 @@ describe("TypeScript handler type check", () => {
     return {
       exitCode: result.exitCode,
       // A log message ends where the logger resets its color.
-      typeErrors: output.match(/The handler type check (?:found errors|needs)[^\x1b]*/)?.[0] ?? null,
+      typeErrors: output.match(/The handler type check found errors[^\x1b]*/)?.[0] ?? null,
       warning: output.match(/Skipped the handler type check[^\x1b]*/)?.[0] ?? null,
       loadedHandlers: output.includes("handler loaded"),
       written,
@@ -298,7 +298,9 @@ describe("TypeScript handler type check", () => {
       ).toEqual({
         exitCode: 1,
         typeErrors: isRefused
-          ? 'The handler type check needs strictNullChecks, which is off in tsconfig.json. Without it, TypeScript doesn\'t report a handler that uses an entity it never checked exists. Set "strictNullChecks": true in compilerOptions, then fix the errors TypeScript finds.'
+          ? expect.stringContaining(
+              "error TS2339: Property 'onEvent' does not exist on type '\"Set strictNullChecks to true in the compilerOptions of tsconfig.json. Without it, TypeScript doesn't report a handler that uses an entity it never checked exists.\"'."
+            )
           : typeErrors(typescript),
         warning: null,
         loadedHandlers: false,
