@@ -527,6 +527,104 @@ jobs:
         env:
           ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
 
+  # Compares the build with main's: which rows it stores, and how much work it does for them. See
+  # packages/benchmarks/README.md. Only for pull requests: on main there is no label to accept more
+  # work with, and what was merged is what the next ones are compared with.
+  benchmarks:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    needs: build-envio-package
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The build of main is an artifact of another run.
+      actions: read
+      pull-requests: read
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: testing
+          POSTGRES_DB: envio-dev
+          POSTGRES_USER: postgres
+        options: >-
+          --health-cmd "pg_isready -U postgres -d envio-dev"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5433:5432
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          allow-unsafe-pr-checkout: true
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-envio-artifacts
+
+      # Every push to main uploads a build, kept for 90 days. The one the branch started from shows
+      # what the branch itself changed. If that is gone or not there yet, the latest one has to do.
+      # Whether other jobs of that run failed makes no difference.
+      - name: Download a build of main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          repository="repos/$GITHUB_REPOSITORY"
+          runs="$repository/actions/workflows/build_and_verify.yml/runs?branch=main&event=push"
+          start=$(gh api "$repository/compare/main...$HEAD_SHA" --jq '.merge_base_commit.sha')
+          candidates="$(gh api "$runs&head_sha=$start" --jq '.workflow_runs[].id') $(gh api "$runs&per_page=30" --jq '.workflow_runs[].id')"
+          for run_id in $candidates; do
+            packages=$(gh api "$repository/actions/runs/$run_id/artifacts?per_page=100" --jq '[.artifacts[] | select(.expired | not) | .name | select(. == "npm-pkg-envio" or . == "npm-pkg-envio-linux-x64")] | unique | length')
+            if [ "$packages" = 2 ]; then
+              for package in envio envio-linux-x64; do
+                gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "npm-pkg-$package" --dir ".envio-baseline/$package"
+              done
+              echo "Comparing with the build of run $run_id."
+              exit 0
+            fi
+          done
+          echo "::error::None of the last 30 runs on main has a build. Run Build & Verify on main, then this job again."
+          exit 1
+
+      - name: Install what both builds depend on
+        run: |
+          for build in .envio-baseline .envio-artifacts; do
+            (cd "$build/envio" && pnpm install --prod --no-optional --ignore-workspace)
+          done
+
+      # The key changes with the block ranges and checksums, which are in cases.ts.
+      - name: Cache recorded logs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/benchmarks/.recorded-logs
+          key: benchmark-logs-${{ hashFiles('packages/benchmarks/src/cases.ts') }}
+
+      - name: Fetch recorded logs
+        working-directory: packages/benchmarks
+        run: pnpm fetch-recorded-logs
+        env:
+          ENVIO_API_TOKEN: ${{ secrets.ENVIO_API_TOKEN }}
+
+      - name: Test the comparison
+        working-directory: packages/benchmarks
+        run: pnpm test
+
+      # The label is read here and not from the event, which stays as it was when a job runs again.
+      - name: Compare with main
+        working-directory: packages/benchmarks
+        run: |
+          accept=()
+          if gh api "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST" --jq '.labels[].name' | grep -qx benchmark-change-accepted; then
+            accept=(--accept-more-work)
+          fi
+          pnpm compare --baseline ../../.envio-baseline --candidate ../../.envio-artifacts --report-to "$GITHUB_STEP_SUMMARY" "${accept[@]}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL_REQUEST: ${{ github.event.pull_request.number }}
+
   # ── Merge gate ──────────────────────────────────────────────────────
 
   # The one check the branch rules require, so a renamed job or a new matrix
@@ -547,6 +645,7 @@ jobs:
       - envio-tests
       - scenarios-test
       - e2e-test
+      - benchmarks
     runs-on: ubuntu-latest
     timeout-minutes: 1
     permissions: {}

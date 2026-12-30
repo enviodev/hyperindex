@@ -1,5 +1,6 @@
 target
 .envio-artifacts
+.envio-baseline
 .DS_Store
 .env
 # vim files

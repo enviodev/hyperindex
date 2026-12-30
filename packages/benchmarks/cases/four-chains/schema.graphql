@@ -1,0 +1,18 @@
+type Global {
+  id: ID!
+  transfers: Int!
+  volume: BigInt!
+}
+
+type HourlyStats {
+  id: ID!
+  hour: Int!
+  transfers: Int!
+  volume: BigInt!
+}
+
+type Account {
+  id: ID!
+  sent: BigInt!
+  transfers: Int!
+}

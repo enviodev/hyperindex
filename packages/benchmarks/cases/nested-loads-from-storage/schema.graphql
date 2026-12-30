@@ -1,0 +1,9 @@
+type Account {
+  id: ID!
+  count: Int!
+  sum: BigInt!
+}
+type Entry {
+  id: ID!
+  sum: BigInt!
+}

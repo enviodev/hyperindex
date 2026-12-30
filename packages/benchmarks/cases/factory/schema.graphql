@@ -1,0 +1,7 @@
+type Pool {
+  id: ID!
+  token0: String!
+  token1: String!
+  swaps: Int!
+  volume0: BigInt!
+}

@@ -1,0 +1,23 @@
+name: factory
+disable_default_cross_chain: true
+strict_hex_type: true
+contracts:
+  - name: Factory
+    events:
+      - event: "PoolCreated(address indexed token0, address indexed token1, uint24 indexed fee, int24 tickSpacing, address pool)"
+  - name: Pool
+    events:
+      - event: "Swap(address indexed sender, address indexed recipient, int256 amount0, int256 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick)"
+chains:
+  - id: 1
+    rpc:
+      - url: ${ENVIO_BENCHMARK_RPC_URL}/1
+        for: sync
+        initial_block_interval: 100
+        interval_ceiling: 100
+    start_block: 0
+    end_block: ${ENVIO_BENCHMARK_END_BLOCK_1}
+    contracts:
+      - name: Factory
+        address: "0x1F98431c8aD98523631AE4a59f267346ea31F984"
+      - name: Pool
