@@ -135,7 +135,8 @@ export async function hear(Audio: Audio, seconds: number, play: (audio: GameAudi
     paper.tell(real, seconds);
   }
   const heard = await context.startRendering();
-  return [heard.getChannelData(0), heard.getChannelData(1)];
+  // Copies: the library gives the memory of a buffer to the next one as soon as nobody holds it, also while its samples are still read.
+  return [heard.getChannelData(0).slice(), heard.getChannelData(1).slice()];
 }
 
 const decibels = (amplitude: number) => 20 * Math.log10(Math.max(amplitude, 1e-12));
@@ -229,9 +230,12 @@ export class PaperSetting {
       if (way === "straight") real.linearRampToValueAtTime(value, at);
       if (way === "bent") real.exponentialRampToValueAtTime(value, at);
       if (way !== "nears") continue;
-      const end = Math.min(this.orders[i + 1]?.at ?? until, at + pace * 12);
+      const arrives = at + pace * 12;
+      const end = Math.min(this.orders[i + 1]?.at ?? until, arrives);
       real.setValueAtTime(this.valueAt(at), at);
       for (let second = at + pace / 8; second < end; second += pace / 8) real.linearRampToValueAtTime(this.valueAt(second), second);
+      // Left a hair beside the value, the library goes on with noise at full scale.
+      if (end === arrives) real.setValueAtTime(value, arrives);
     }
   }
   valueAt(second: number): number {

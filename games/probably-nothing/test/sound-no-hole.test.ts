@@ -155,6 +155,19 @@ test.skipIf(whyNothingIsHeard)("the tune gives way in what comes out of the spea
   expect(faults).toEqual([]);
 }, 60_000);
 
+test.skipIf(whyNothingIsHeard)("long after a voice the song is as loud as it was before", async () => {
+  const [speaks, seconds] = [8, 28];
+  const heard = await hear(GameAudio, seconds, (audio, at) => {
+    audio.setVolume(1, 1, 1);
+    audio.setHash(HASH);
+    audio.play("bright");
+    at(speaks, () => audio.speak(audio.context.createBuffer(1, 2 * RATE, RATE), 0, SPEAKS, "radio", 0));
+  });
+  // The duck has let go of the music five seconds after the last word.
+  const louder = peakOf(heard, speaks + SPEAKS + 4, seconds) - peakOf(heard, 0, speaks);
+  expect(Math.abs(louder)).toBeLessThan(3);
+}, 60_000);
+
 test("every note belongs to the chord of its own bar, and so does the note of a lamp", () => {
   const wrong: string[] = [];
   let notes = 0;

@@ -72,8 +72,7 @@ async function rendered(score: Score, drive: Drive): Promise<Float32Array[]> {
     }
   }
   const heard = await context.startRendering();
-  held.push(heard);
-  return [heard.getChannelData(0), heard.getChannelData(1)];
+  return [heard.getChannelData(0).slice(), heard.getChannelData(1).slice()];
 }
 /** How much of each goes into the hall. */
 const ECHOES = { pad: 0.25, bowed: 0.5, bass: 0.05, felt: 0.4, plucked: 0.22, woodenBar: 0.22, tine: 0.45 } as const;
@@ -91,21 +90,6 @@ function echo(context: OfflineAudioContext): AudioBuffer {
     }
   }
   return buffer;
-}
-
-/** The library gives the memory of a buffer to the next one as soon as nobody holds it, also while its samples are still read. */
-const held: AudioBuffer[] = [];
-class HeldAudio extends GameAudio {
-  constructor(context: AudioContext) {
-    super(context);
-    const rendering = context as unknown as OfflineAudioContext;
-    const start = rendering.startRendering.bind(rendering);
-    rendering.startRendering = async () => {
-      const buffer = await start();
-      held.push(buffer);
-      return buffer;
-    };
-  }
 }
 
 function wav(channels: readonly Float32Array[]): Buffer {
@@ -142,14 +126,12 @@ for (const id of Object.keys(MINUTES) as RideId[]) {
   const drive: Drive = { halls: halls.map((starts, i) => ({ starts, seed: level.blocks[i]!.hash })), scenes: SIGHTS[id].sights.map(({ hall }) => hall), lines, stands: [], seconds: SECONDS };
   const reel = (await reader.decodeAudioData(readFileSync(`public/audio/${id}.mp3`).buffer as ArrayBuffer)) as unknown as AudioBuffer;
   // GM-9, and with `--today` the song under him.
-  const game = await hear(HeldAudio, SECONDS, (audio, at) => {
+  const game = await hear(GameAudio, SECONDS, (audio, at) => {
     audio.setVolume(isToday ? USUAL.music : 0, 0, USUAL.voices);
     for (const { starts, seed } of drive.halls) at(starts, () => audio.setHash(seed));
     if (isToday) at(0, () => audio.play(song));
     // The voice begins a moment after it is asked for.
     for (const { from, line, cue } of lines) at(from - 0.04, () => audio.speak(reel, ...cue, CAST[line[0]].device, 0.3));
-    // The library ends with noise if nothing happens for long after the music has been turned up again: a word that nobody hears, when all has faded.
-    at(SECONDS - 0.1, () => audio.speak(audio.context.createBuffer(1, RATE, RATE), 0, 0.05, "radio", 0));
   });
   const band = isToday ? null : await rendered(SCORES[id], drive);
   const path = join(directory, `${isToday ? "today" : "new"}-${id}.wav`);
