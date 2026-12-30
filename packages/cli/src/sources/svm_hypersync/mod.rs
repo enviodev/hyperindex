@@ -4,6 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 
 pub(crate) mod config;
+mod layout2;
 mod transaction_counts;
 mod transport;
 
@@ -49,7 +50,7 @@ impl SvmHyperSyncClient {
         query: &SolanaQuery,
     ) -> Result<simple::SolanaResponse, ClientError> {
         let response = self.run(query).await?;
-        Ok(decode_rows(&response)?)
+        Ok(decode_rows(response)?)
     }
 
     /// Run a `transaction_counts::query`, tallying its transaction rows
@@ -58,7 +59,12 @@ impl SvmHyperSyncClient {
         let response = self.run(query).await?;
         let mut blocks = Vec::new();
         for batch in response.table("blocks") {
-            blocks.extend(from_arrow::blocks_from_arrow(batch).context("decode blocks")?);
+            blocks.extend(
+                response
+                    .layout
+                    .reader(from_arrow::blocks_from_arrow, layout2::blocks)(batch)
+                .context("decode blocks")?,
+            );
         }
         let mut counts: HashMap<u64, SvmTransactionCounts> = HashMap::new();
         for batch in response.table("transactions") {
@@ -82,37 +88,52 @@ impl SvmHyperSyncClient {
     }
 }
 
-/// The response's tables as the client's row types, batch by batch.
-fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
+/// The response's tables as the client's row types, batch by batch. Each batch
+/// is dropped once its rows are made.
+fn decode_rows(response: SvmResponse) -> Result<simple::SolanaResponse> {
     let mut rows = simple::SolanaResponse {
         next_slot: response.next_slot,
-        rollback_guard: response.rollback_guard.clone(),
+        rollback_guard: response.rollback_guard,
         response_bytes: response.response_bytes,
         ..Default::default()
     };
-    for (table, batches) in &response.tables {
-        for batch in batches.iter().filter(|batch| batch.num_rows() > 0) {
+    let layout = response.layout;
+    for (table, batches) in response.tables {
+        for batch in batches.into_iter().filter(|batch| batch.num_rows() > 0) {
+            let batch = &batch;
             match table.as_str() {
-                "blocks" => rows
-                    .blocks
-                    .extend(from_arrow::blocks_from_arrow(batch).context("decode blocks")?),
+                "blocks" => rows.blocks.extend(
+                    layout.reader(from_arrow::blocks_from_arrow, layout2::blocks)(batch)
+                        .context("decode blocks")?,
+                ),
                 "transactions" => rows.transactions.extend(
-                    from_arrow::transactions_from_arrow(batch).context("decode transactions")?,
+                    layout.reader(from_arrow::transactions_from_arrow, layout2::transactions)(
+                        batch,
+                    )
+                    .context("decode transactions")?,
                 ),
                 "instruction_calls" => rows.instruction_calls.extend(
-                    from_arrow::instruction_calls_from_arrow(batch)
-                        .context("decode instruction_calls")?,
+                    layout.reader(
+                        from_arrow::instruction_calls_from_arrow,
+                        layout2::instruction_calls,
+                    )(batch)
+                    .context("decode instruction_calls")?,
                 ),
-                "logs" => rows
-                    .logs
-                    .extend(from_arrow::logs_from_arrow(batch).context("decode logs")?),
+                "logs" => rows.logs.extend(
+                    layout.reader(from_arrow::logs_from_arrow, layout2::logs)(batch)
+                        .context("decode logs")?,
+                ),
                 "account_activity" => rows.account_activity.extend(
-                    from_arrow::account_activity_from_arrow(batch)
-                        .context("decode account_activity")?,
+                    layout.reader(
+                        from_arrow::account_activity_from_arrow,
+                        layout2::account_activity,
+                    )(batch)
+                    .context("decode account_activity")?,
                 ),
-                "rewards" => rows
-                    .rewards
-                    .extend(from_arrow::rewards_from_arrow(batch).context("decode rewards")?),
+                "rewards" => rows.rewards.extend(
+                    layout.reader(from_arrow::rewards_from_arrow, layout2::rewards)(batch)
+                        .context("decode rewards")?,
+                ),
                 _ => {}
             }
         }
