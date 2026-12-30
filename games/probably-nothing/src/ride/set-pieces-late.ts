@@ -244,7 +244,7 @@ export class Withdrawals implements SetPiece {
     this.spacing = clamp(1.7 / Math.max(1, this.strokes), 0.13, 0.6);
     if (hall.index === 5) {
       ride.services.audio.gateMusic(0, 0.6);
-      ride.services.audio.setWind(0.02);
+      ride.services.audio.setWind(0.025);
     }
     for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 6 ? 1 : 0); i++) {
       const z = ride.z - 38 - i * 1.6;

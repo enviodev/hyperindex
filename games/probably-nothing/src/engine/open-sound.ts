@@ -1,3 +1,17 @@
+/** Those where everything has been turned down. They stand still, and nothing but turning something up wakes them. */
+const turnedDown = new WeakSet<BaseAudioContext>();
+/** Whoever turns everything down has a machine that works out nothing for it. `isDown` false has to come out of a press. */
+export function turnDown(context: AudioContext, isDown: boolean): void {
+  if (isDown) {
+    turnedDown.add(context);
+    void context.suspend();
+  } else if (turnedDown.delete(context)) void context.resume();
+}
+/** For every press: a browser may have kept it quiet until then. */
+export function wake(context: AudioContext): void {
+  if (!turnedDown.has(context)) void context.resume();
+}
+
 /** Has to be called inside of a press, or the browser keeps it quiet. One that can't make sounds gets something that takes every order and makes none, so the game is played without. */
 export function openSound(): AudioContext {
   let context: AudioContext;
@@ -14,7 +28,7 @@ export function openSound(): AudioContext {
     if (document.hidden) {
       wasRunning = context.state === "running";
       if (wasRunning) void context.suspend();
-    } else if (wasRunning) void context.resume();
+    } else if (wasRunning) wake(context);
   });
   void context.resume();
   return context;

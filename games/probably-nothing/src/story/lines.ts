@@ -10,7 +10,7 @@ import { DUCK_WORDS } from "./duck-words.ts";
 import { BUN_IS_BACK, FIRST_EVIDENCE, FIRST_TIMES, JOB_LINES, type JobWords, YOU_HAVE_MET } from "./job-lines.ts";
 import { ODD_LINES } from "./odd-lines.ts";
 import { PAGES } from "./pages.ts";
-import { BARKS, BIG_COMPUTER, DOOR, ENVELOPES, FIRST_CALL, LOCKED, LOOK, MORNING, DARK_ROOM, NO_OLD_LOCKS, READ_YOU, STORY, UNANSWERED, WAKE, type Line } from "./script.ts";
+import { BARKS, BEHIND_THE_BARS, BIG_COMPUTER, DOOR, ENVELOPES, FIRST_CALL, LOCKED, LOOK, MORNING, DARK_ROOM, NO_OLD_LOCKS, READ_YOU, STORY, SWITCHBOARD, UNANSWERED, VERDICT, WAKE, WE_HAVE_LOOKED, WHO_CALLED, type Line } from "./script.ts";
 
 export { fill, formatAnswer };
 
@@ -30,7 +30,8 @@ export interface Recording {
   text: string;
 }
 
-const linesIn = (value: unknown): Line[] => {
+/** Every line in a part of the script, however deep. */
+export const linesIn = (value: unknown): Line[] => {
   if (!Array.isArray(value)) return typeof value === "object" && value !== null ? Object.values(value).flatMap(linesIn) : [];
   if (value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string") return [value as unknown as Line];
   return value.flatMap(linesIn);
@@ -84,11 +85,11 @@ export function everyRecording(answers: Answers): Recording[] {
   for (const line of Object.values(DUCK_WORDS)) add("cabin", line);
   add("cabin", FIRST_EVIDENCE);
   for (const line of linesIn(DOOR)) add("head", line);
-  for (const line of BIG_COMPUTER) add("letters", line);
-  for (const line of NO_OLD_LOCKS) add("locks", line);
+  for (const line of linesIn([BIG_COMPUTER, BEHIND_THE_BARS, WE_HAVE_LOOKED])) add("letters", line);
+  for (const line of linesIn([NO_OLD_LOCKS, SWITCHBOARD.calling, SWITCHBOARD.answered])) add("locks", line);
   for (const line of linesIn([DARK_ROOM, READ_YOU])) add("zero", line);
   for (const line of linesIn([FELL, BACK_UP, ON_THE_STRING, Object.values(TEMPTED)])) add("collapse", line);
-  for (const line of linesIn(MORNING)) add("morning", line);
+  for (const line of linesIn([MORNING, WHO_CALLED, VERDICT])) add("morning", line);
   return [...found.values()];
 }
 

@@ -14,6 +14,15 @@ export type LittleHost = Pick<Ride, "scene" | "brakes" | "fast" | "z"> & {
   readonly services: { readonly audio: Pick<Ride["services"]["audio"], "boing" | "squeak" | "pop" | "meow" | "tock">; readonly gfx: { readonly reducedMotion: boolean } };
 };
 
+/** On which side of which hall one stands, and how many metres from the middle of the line. */
+export interface LittlePlace {
+  hall: number;
+  side: -1 | 1;
+  x: number;
+}
+/** Metres that each of them stands into its hall. */
+export const LITTLE_INTO = HALL_LENGTH * 0.6;
+
 const IN_SIGHT = 45;
 const BEHIND = 26;
 /** Metres ahead between which the wagon goes a little slower, so that a finger gets there while it is in the picture. */
@@ -35,10 +44,10 @@ abstract class LittleThing {
   private readonly grip;
   private readonly brake: string;
 
-  constructor(ride: LittleHost, { hall, side, x = 1.5, touched, radius }: { hall: number; side: -1 | 1; x?: number; touched: THREE.Object3D; radius: number }) {
+  constructor(ride: LittleHost, { hall, side, x }: LittlePlace, { touched, radius }: { touched: THREE.Object3D; radius: number }) {
     this.ride = ride;
     this.brake = `little thing ${hall}`;
-    this.group.position.set(side * x, 0, -(hall + 0.6) * HALL_LENGTH);
+    this.group.position.set(side * x, 0, -hall * HALL_LENGTH - LITTLE_INTO);
     this.group.rotation.y = -side * 0.45;
     this.group.visible = false;
     ride.scene.add(this.group);
@@ -101,7 +110,7 @@ class SleepingChick extends LittleThing {
   }
   private constructor(ride: LittleHost, pile: THREE.Group, body: THREE.Group, eyes: SleepingChick["eyes"]) {
     const chick = new THREE.Group().add(body, eyes.open, eyes.shut);
-    super(ride, { hall: PLACES.genesis, side: 1, touched: chick, radius: 0.3 });
+    super(ride, PLACES.genesis, { touched: chick, radius: 0.3 });
     [this.chick, this.eyes] = [chick, eyes];
     chick.position.y = 0.4;
     markMoving(chick);
@@ -139,7 +148,7 @@ class SmallerBox extends LittleThing {
   }
   private constructor(ride: LittleHost, boxes: THREE.Group, cat: THREE.Group) {
     const sitter = new THREE.Group().add(cat);
-    super(ride, { hall: PLACES.kitties, side: -1, x: 1.9, touched: sitter, radius: 0.4 });
+    super(ride, PLACES.kitties, { touched: sitter, radius: 0.4 });
     this.group.scale.setScalar(1.35);
     cat.scale.setScalar(2);
     this.cat = sitter;
@@ -177,7 +186,7 @@ class HamsterWave extends LittleThing {
     return new HamsterWave(ride, hamsters);
   }
   private constructor(ride: LittleHost, hamsters: HamsterWave["hamsters"]) {
-    super(ride, { hall: PLACES.merge, side: -1, x: 1.45, touched: hamsters[0]!.body, radius: 0.3 });
+    super(ride, PLACES.merge, { touched: hamsters[0]!.body, radius: 0.3 });
     this.hamsters = hamsters;
     // In a line along the track, so that it runs ahead of the wagon.
     this.group.rotation.y = 0;
@@ -223,7 +232,7 @@ class ProudFrogs extends LittleThing {
     return new ProudFrogs(ride, log, frogs);
   }
   private constructor(ride: LittleHost, log: THREE.Group, frogs: THREE.Group[]) {
-    super(ride, { hall: PLACES.head, side: 1, x: 1.8, touched: frogs[0]!, radius: 0.28 });
+    super(ride, PLACES.head, { touched: frogs[0]!, radius: 0.28 });
     this.frogs = frogs;
     this.group.add(log, ...frogs);
     for (const [i, frog] of frogs.entries()) {
@@ -260,10 +269,16 @@ class ProudFrogs extends LittleThing {
 }
 
 /** One in a ride, in a hall that nobody else needs. The quiet rides have none. */
-const PLACES = { genesis: 0, kitties: 0, merge: 0, head: 0 } as const;
+const PLACES = {
+  genesis: { hall: 0, side: 1, x: 1.5 },
+  kitties: { hall: 0, side: -1, x: 1.9 },
+  merge: { hall: 0, side: -1, x: 1.45 },
+  head: { hall: 0, side: 1, x: 1.8 },
+} as const satisfies Record<string, LittlePlace>;
 const LOADS: Record<keyof typeof PLACES, (ride: LittleHost) => Promise<LittleThing>> = { genesis: SleepingChick.load, kitties: SmallerBox.load, merge: HamsterWave.load, head: ProudFrogs.load };
 const has = (look: string): look is keyof typeof PLACES => look in PLACES;
 
-export const littleHall = (look: string): number | null => (has(look) ? PLACES[look] : null);
+export const littlePlace = (look: string): LittlePlace | null => (has(look) ? PLACES[look] : null);
+export const littleHall = (look: string): number | null => littlePlace(look)?.hall ?? null;
 export const loadLittleThing = async (look: string, ride: LittleHost): Promise<LittleThing | null> => (has(look) ? LOADS[look](ride) : null);
 export type { LittleThing };

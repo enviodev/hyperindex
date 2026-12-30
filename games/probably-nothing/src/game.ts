@@ -133,7 +133,7 @@ export class Game {
     this.curtain = new Curtain();
     this.curtain.onLanded = () => services.audio.thump();
     const { audio, gfx, talk, save, cueCard } = services;
-    const wake = () => void audio.context.resume();
+    const wake = () => audio.wake();
     // Safari lets a finger make sound only when it is lifted.
     for (const kind of ["pointerdown", "pointerup", "keydown"]) addEventListener(kind, wake);
     gfx.onGone = () => this.pictureIsGone();
@@ -198,7 +198,7 @@ export class Game {
       input.endFrame();
     }
     this.keepWay();
-    if (audio.context.state === "running") audio.update();
+    audio.update();
   }
 
   /** Whoever closes the page on a ride goes on from about there. */
@@ -220,8 +220,9 @@ export class Game {
 
   /** From one place to another, behind a curtain that stays down until the new one has been drawn. */
   private async goTo<T extends Place>(load: () => Promise<T>): Promise<T> {
-    const { gfx, talk } = this.services;
+    const { gfx, talk, audio } = this.services;
     talk.hush();
+    audio.isLoading = true;
     if (!this.curtain.covers) await this.curtain.close();
     const { place: before } = this;
     // First, so that one that can't be cleared away isn't in the way for ever.
@@ -245,6 +246,7 @@ export class Game {
     // The first picture may still be missing what is only made when it is needed.
     this.unseen = 2;
     await new Promise<void>((done) => (this.onSeen = done));
+    audio.isLoading = false;
     this.sayOnCloth(null);
     if (this.desktop) await this.comeFrom(this.desktop, place);
     else void this.curtain.open();
@@ -456,6 +458,8 @@ export class Game {
       this.arrival = desktop.fade();
     }
     this.begin();
+    // The card is all that there is to see.
+    audio.isLoading = false;
     const chosen = await page.open();
     if (chosen === "again") {
       this.startAgain();
@@ -947,6 +951,8 @@ function lastRidden({ completed, finished, byHand }: SaveData): Ridden | null {
 /** Never finishes, unless there is nothing to play. Then it says why. */
 export async function boot({ sound, theme, ...wayIn }: WayIn): Promise<string> {
   const canvas = document.querySelector<HTMLCanvasElement>("#game")!;
+  // Asked for beside the typefaces: a static page may be slow to say that there is no server.
+  const connecting = Backend.connect();
   // Lettering is drawn into textures, so the typefaces have to be here first. If they can't be, others do.
   await Promise.race([Promise.all([`600 40px ${FONTS.sign}`, `500 40px ${FONTS.sign}`, `700 40px ${FONTS.typed}`, `400 40px ${FONTS.typed}`, `500 40px ${FONTS.screen}`, `600 40px ${FONTS.screen}`, `400 40px ${FONTS.hand}`].map((font) => document.fonts.load(font))), wait(3)]).catch(() => {});
   wayIn.desktop?.reached("typefaces");
@@ -958,7 +964,7 @@ export async function boot({ sound, theme, ...wayIn }: WayIn): Promise<string> {
     return "This browser can't show 3D. Try another browser.";
   }
   const save = new Save();
-  const audio = new GameAudio(sound, theme);
+  const audio = new GameAudio(sound, { theme, isLoading: true });
   const voices = new Voices(audio);
   const environment = new THREE.PMREMGenerator(gfx.renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   if (wayIn.isFromTheStart) save.startAgain();
@@ -966,7 +972,7 @@ export async function boot({ sound, theme, ...wayIn }: WayIn): Promise<string> {
   applySettings({ gfx, audio, cueCard, save }, save.data);
   const quality = query.get("quality");
   if (quality === "low" || quality === "medium" || quality === "high") gfx.choose(quality);
-  const backend = await Backend.connect();
+  const backend = await connecting;
   // Or a phone takes a finger that stays for one that selects text, and shows its magnifier.
   canvas.addEventListener("touchstart", (event) => event.preventDefault(), { passive: false });
   const game = new Game({ gfx, input: new Input(canvas), audio, cueCard, voices, talk: new Talk(voices), backend, together: new Together({ ridden: lastRidden(save.data) }), save, environment }, wayIn);
