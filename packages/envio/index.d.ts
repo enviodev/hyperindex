@@ -1794,6 +1794,20 @@ type SvmSlotOnlyFieldsCheck<Fields> = [
       }
   : unknown;
 
+/** `unknown` (a no-op intersection) unless `fields.instruction` lists `args` for
+ * an instruction with no args layout in config.yaml, whose `args` codegen types
+ * as `never`. Registering such a handler throws. `Fields` is checked first, so a
+ * selection without `args` resolves for a generic program or instruction. */
+type SvmArgsLayoutCheck<Fields, ProgInstr> = "args" extends ListedFields<Fields, "instruction">
+  ? ProgInstr extends { readonly args: infer Args }
+    ? [Args] extends [never]
+      ? {
+          readonly __noArgsLayout: "This instruction has no `args` layout in config.yaml, so there is nothing to decode. Remove 'args' from fields.instruction, or give the instruction an `args` layout (`args: []` if it takes none).";
+        }
+      : unknown
+    : unknown
+  : unknown;
+
 type SvmActivityListed<Fields> =ListedFields<Fields, "accountActivity">;
 type SvmActivityHas<Fields, Name extends string> = [SvmActivityListed<Fields>] extends [never]
   ? false
@@ -2016,7 +2030,10 @@ export type SvmOnInstructionOptions<
   /** Instruction name from the program's IDL, or from
    * `chains[].programs[].instructions[].name` when the layout is inline. */
   readonly instruction: I;
-  readonly fields?: Fields & SvmFieldsLiteralCheck<Fields> & SvmSlotOnlyFieldsCheck<Fields>;
+  readonly fields?: Fields &
+    SvmFieldsLiteralCheck<Fields> &
+    SvmSlotOnlyFieldsCheck<Fields> &
+    SvmArgsLayoutCheck<Fields, SvmConfiguredInstruction<P, I>>;
   readonly where?: SvmOnInstructionWhere<SvmAccountsOf<P, I>>;
 };
 
