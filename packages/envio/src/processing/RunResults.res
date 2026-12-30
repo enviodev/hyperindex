@@ -77,38 +77,12 @@ let awaitingRuns = (loop: t) => {
   loop.awaiting
 }
 
-// Later preload runs go by what this one wrote so far.
-let noteRowsPreloadLeaves = (loop: t, {writes, event: {position}}: run) =>
-  writes
-  ->Null.toOption
-  ->Option.forEach(writes =>
-    writes->Map.forEachWithKey((row, cell) =>
-      switch loop.rowsPreloadsLeft->Map.get(cell) {
-      | Some((_, leftAt)) if leftAt > position => ()
-      | _ => loop.rowsPreloadsLeft->Map.set(cell, (row, position))
-      }
-    )
-  )
-
-// What an earlier preload run left of the row, for another preload run. None once the event that did
-// was handled, because then the row at hand is right.
-let rowPreloadLeft = (loop: t, {kind, event: {position}}: run, cell) =>
-  switch loop.rowsPreloadsLeft->Map.get(cell) {
-  | Some((row, leftAt))
-    if kind === Preload && leftAt < position && leftAt >= loop.nextEventInOrder =>
-    Some(row)
-  | _ => None
-  }
-
 // The run did all it can without an answer. It is aborted if it asked for something that isn't at
 // hand.
 let endBurst = (loop: t, run: run) => {
   run.isEndOfBurstWatched = false
   switch run.status {
   | Running if run.kind === Preload || run.kind === OnceInOrder =>
-    if run.kind === Preload {
-      loop->noteRowsPreloadLeaves(run)
-    }
     if run.hasReadTooMuch {
       run.status = Aborted
       loop->recordSeconds(run)
