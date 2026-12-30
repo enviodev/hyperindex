@@ -8,8 +8,8 @@ use crate::address_store::test_support::{evm_store, set_of};
 use crate::address_store::{AddressSet, AddressStore};
 use crate::chain_buffer::ChainBuffer;
 use crate::ecosystems::evm::fields::{BlockField, TransactionField};
+use crate::ecosystems::evm::log_filter::test_support::topic0;
 use crate::ecosystems::evm::registration::{OnEventRegistrationInput, ParamMeta};
-use crate::ecosystems::evm::topic_filter::TopicFilterInput;
 use crate::sources::failure::SourceFailure;
 use crate::sources::source::{ItemsQuery, Source};
 use crate::sources::testing::chain_sources::{
@@ -71,12 +71,8 @@ fn registration(
             param(params[1].0, "address", params[1].1),
             param(params[2].0, "uint256", params[2].1),
         ],
-        topic_filters: vec![TopicFilterInput {
-            topic0: Some(vec![sighash.to_string()]),
-            topic1: Some(vec![]),
-            topic2: Some(vec![]),
-            topic3: Some(vec![]),
-        }],
+        joined_filter: Default::default(),
+        log_filters: [topic0(sighash)].into(),
         block_fields,
         transaction_fields,
     }

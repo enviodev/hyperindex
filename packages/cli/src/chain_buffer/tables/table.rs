@@ -4,10 +4,12 @@
 //! replaces it in the table.
 
 use std::cmp::Ordering;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-/// Position bits of a key: the block number sits above them. An EVM log index
+use crate::ecosystems::word_filter::ValueFilter;
+
+/// Position bits of a key: the block number sits above them. A transaction index
 /// is a u32, and a block number fits the 32 bits left above it.
 pub(crate) const POSITION_BITS: u32 = 32;
 pub(crate) const MAX_POSITION: u64 = (1 << POSITION_BITS) - 1;
@@ -53,6 +55,9 @@ pub(crate) enum ColumnKind {
     U32,
     U64,
     Fixed(usize),
+    /// Fixed-width values that few rows differ in: a chunk holds each distinct
+    /// one once.
+    Repeated(usize),
     Var,
 }
 
@@ -64,6 +69,10 @@ pub(crate) struct Schema {
     /// Rows carry a mask of the fields fetched for them, one bit per column,
     /// and merging the same key fills the columns the stored row lacks.
     pub(crate) has_fetched: bool,
+    /// Whether every row comes with all its cells. Then a second row of a key
+    /// never fills in the first: it is the same row again, or a different one
+    /// that is dropped.
+    pub(crate) rows_are_whole: bool,
 }
 
 /// Set bit: the cell holds a value.
@@ -100,7 +109,49 @@ enum Values {
     U32(Vec<u32>),
     U64(Vec<u64>),
     Fixed { width: usize, bytes: Vec<u8> },
+    Repeated(Repeated),
     Var { ends: Vec<u32>, bytes: Vec<u8> },
+}
+
+/// Fixed-width cells as positions among the column's distinct values.
+#[derive(Clone, Debug)]
+struct Repeated {
+    width: usize,
+    cells: Vec<u32>,
+    distinct: Vec<u8>,
+    /// Where each distinct value is. Kept only while rows are added.
+    positions: HashMap<Box<[u8]>, u32>,
+}
+
+impl Repeated {
+    fn value(&self, position: u32) -> &[u8] {
+        let start = position as usize * self.width;
+        &self.distinct[start..start + self.width]
+    }
+
+    /// The position of `value`, adding it when it's new. Neighbouring rows
+    /// mostly hold the same value, so `previous` is tried first.
+    fn position_of(&mut self, value: &[u8], previous: Option<u32>) -> u32 {
+        assert_eq!(
+            value.len(),
+            self.width,
+            "a fixed-width cell takes exactly its width"
+        );
+        if let Some(previous) = previous
+            && !self.distinct.is_empty()
+            && self.value(previous) == value
+        {
+            return previous;
+        }
+        if let Some(position) = self.positions.get(value) {
+            return *position;
+        }
+        let position = u32::try_from(self.positions.len())
+            .expect("a chunk holds fewer rows than a u32 counts");
+        self.distinct.extend_from_slice(value);
+        self.positions.insert(value.into(), position);
+        position
+    }
 }
 
 /// Where the cell just written to a var column's `bytes` ends.
@@ -127,6 +178,9 @@ impl ColumnData {
             Values::U32(values) => values.capacity() * 4,
             Values::U64(values) => values.capacity() * 8,
             Values::Fixed { bytes, .. } => bytes.capacity(),
+            Values::Repeated(repeated) => {
+                repeated.cells.capacity() * 4 + repeated.distinct.capacity()
+            }
             Values::Var { ends, bytes } => ends.capacity() * 4 + bytes.capacity(),
         };
         values + self.presence.words.capacity() * 8
@@ -140,6 +194,12 @@ impl ColumnData {
                 width,
                 bytes: Vec::new(),
             },
+            ColumnKind::Repeated(width) => Values::Repeated(Repeated {
+                width,
+                cells: Vec::new(),
+                distinct: Vec::new(),
+                positions: HashMap::new(),
+            }),
             ColumnKind::Var => Values::Var {
                 ends: Vec::new(),
                 bytes: Vec::new(),
@@ -156,6 +216,7 @@ impl ColumnData {
             Values::U32(values) => values.is_empty(),
             Values::U64(values) => values.is_empty(),
             Values::Fixed { bytes, .. } => bytes.is_empty(),
+            Values::Repeated(repeated) => repeated.cells.is_empty(),
             Values::Var { ends, .. } => ends.is_empty(),
         }
     }
@@ -168,6 +229,7 @@ impl ColumnData {
             Values::U32(values) => values.resize(rows, 0),
             Values::U64(values) => values.resize(rows, 0),
             Values::Fixed { width, bytes } => bytes.resize(rows * *width, 0),
+            Values::Repeated(repeated) => repeated.cells.resize(rows, 0),
             Values::Var { ends, .. } => ends.resize(rows, 0),
         }
     }
@@ -180,6 +242,7 @@ impl ColumnData {
             Values::U32(values) => values.push(0),
             Values::U64(values) => values.push(0),
             Values::Fixed { width, bytes } => bytes.resize(bytes.len() + *width, 0),
+            Values::Repeated(repeated) => repeated.cells.push(0),
             Values::Var { ends, bytes } => ends.push(var_end(bytes)),
         }
         self.presence.set(row, false);
@@ -192,7 +255,18 @@ impl ColumnData {
         match &self.values {
             Values::U32(values) => Some(values[row] as u64),
             Values::U64(values) => Some(values[row]),
-            Values::Fixed { .. } | Values::Var { .. } => unreachable!("not a number column"),
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
+                unreachable!("not a number column")
+            }
+        }
+    }
+
+    fn differs_from(&self, row: usize, other: &ColumnData, other_row: usize) -> bool {
+        match &self.values {
+            Values::U32(_) | Values::U64(_) => self.u64_at(row) != other.u64_at(other_row),
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
+                self.bytes_at(row) != other.bytes_at(other_row)
+            }
         }
     }
 
@@ -202,7 +276,7 @@ impl ColumnData {
         }
         match &self.values {
             Values::U32(values) => Some(values[row]),
-            Values::U64(_) | Values::Fixed { .. } | Values::Var { .. } => {
+            Values::U64(_) | Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
                 unreachable!("not a u32 column")
             }
         }
@@ -214,6 +288,7 @@ impl ColumnData {
         }
         match &self.values {
             Values::Fixed { width, bytes } => Some(&bytes[row * width..(row + 1) * width]),
+            Values::Repeated(repeated) => Some(repeated.value(repeated.cells[row])),
             Values::Var { ends, bytes } => {
                 let start = if row == 0 { 0 } else { ends[row - 1] as usize };
                 Some(&bytes[start..ends[row] as usize])
@@ -243,6 +318,11 @@ impl ColumnData {
                 debug_assert_eq!(width, from_width);
                 bytes.extend_from_slice(&from[row * *width..(row + 1) * *width]);
             }
+            (Values::Repeated(repeated), Values::Repeated(from)) => {
+                let position = repeated
+                    .position_of(from.value(from.cells[row]), repeated.cells.last().copied());
+                repeated.cells.push(position);
+            }
             (Values::Var { ends, bytes }, Values::Var { .. }) => {
                 if let Some(cell) = other.bytes_at(row) {
                     bytes.extend_from_slice(cell);
@@ -259,6 +339,11 @@ impl ColumnData {
             Values::U32(values) => values.shrink_to_fit(),
             Values::U64(values) => values.shrink_to_fit(),
             Values::Fixed { bytes, .. } => bytes.shrink_to_fit(),
+            Values::Repeated(repeated) => {
+                repeated.cells.shrink_to_fit();
+                repeated.distinct.shrink_to_fit();
+                repeated.positions = HashMap::new();
+            }
             Values::Var { ends, bytes } => {
                 ends.shrink_to_fit();
                 bytes.shrink_to_fit();
@@ -275,7 +360,12 @@ pub(crate) struct Chunk {
     tiebreaks: Vec<u64>,
     fetched: Vec<u64>,
     columns: Vec<ColumnData>,
+    /// Where rows are whole, the first key that held two different ones.
+    first_dropped: Option<SortKey>,
 }
+
+/// A row's key and tiebreak.
+pub(crate) type SortKey = (u64, u64);
 
 impl Chunk {
     pub(crate) fn len(&self) -> usize {
@@ -316,8 +406,25 @@ impl Chunk {
                 .sum::<usize>()
     }
 
-    fn sort_key(&self, row: usize) -> (u64, u64) {
+    fn sort_key(&self, row: usize) -> SortKey {
         (self.key(row), self.tiebreak(row))
+    }
+
+    fn differs_from(&self, row: usize, other: &Chunk, other_row: usize) -> bool {
+        self.columns
+            .iter()
+            .zip(&other.columns)
+            .any(|(column, other)| column.differs_from(row, other, other_row))
+    }
+
+    fn shrunk(mut self) -> Chunk {
+        self.keys.shrink_to_fit();
+        self.tiebreaks.shrink_to_fit();
+        self.fetched.shrink_to_fit();
+        for column in &mut self.columns {
+            column.shrink_to_fit();
+        }
+        self
     }
 }
 
@@ -380,7 +487,9 @@ impl ChunkBuilder {
                 values[row] = u32::try_from(value).expect("value fits a u32 column");
             }
             Values::U64(values) => values[row] = value,
-            Values::Fixed { .. } | Values::Var { .. } => unreachable!("not a number column"),
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => {
+                unreachable!("not a number column")
+            }
         }
         data.presence.set(row, true);
     }
@@ -397,6 +506,10 @@ impl ChunkBuilder {
                     "a fixed-width cell takes exactly its width"
                 );
                 bytes[row * *width..(row + 1) * *width].copy_from_slice(value);
+            }
+            Values::Repeated(repeated) => {
+                let previous = row.checked_sub(1).map(|previous| repeated.cells[previous]);
+                repeated.cells[row] = repeated.position_of(value, previous);
             }
             Values::Var { ends, bytes } => {
                 let start = if row == 0 { 0 } else { ends[row - 1] as usize };
@@ -424,27 +537,16 @@ impl ChunkBuilder {
     /// Sorts by key and tiebreak and folds rows of the same key together:
     /// the first keeps its cells, and fills the ones it lacks from the rest.
     pub(crate) fn finish(self) -> Chunk {
-        let sorted = (1..self.keys.len()).all(|row| {
-            let sort_key = |row: usize| (self.keys[row], self.tiebreaks.get(row).copied());
-            sort_key(row - 1) < sort_key(row)
-        });
-        let raw = OutChunk {
+        let raw = Chunk {
             keys: self.keys,
             tiebreaks: self.tiebreaks,
             fetched: self.fetched,
             columns: self.columns,
-            has_tiebreak: self.schema.has_tiebreak,
-            has_fetched: self.schema.has_fetched,
+            first_dropped: None,
         };
-        if sorted {
-            return raw.finish();
+        if (1..raw.len()).all(|row| raw.sort_key(row - 1) < raw.sort_key(row)) {
+            return raw.shrunk();
         }
-        let raw = Chunk {
-            keys: raw.keys,
-            tiebreaks: raw.tiebreaks,
-            fetched: raw.fetched,
-            columns: raw.columns,
-        };
         let mut order: Vec<usize> = (0..raw.len()).collect();
         order.sort_by_key(|&row| raw.sort_key(row));
         let mut out = OutChunk::new(&self.schema, raw.len());
@@ -459,33 +561,35 @@ impl ChunkBuilder {
             out.push_folded(&rows);
             index = end;
         }
-        out.finish()
+        out.chunk.shrunk()
     }
 }
 
 /// A chunk being assembled from rows of other chunks.
 struct OutChunk {
-    keys: Vec<u64>,
-    tiebreaks: Vec<u64>,
-    fetched: Vec<u64>,
-    columns: Vec<ColumnData>,
+    chunk: Chunk,
     has_tiebreak: bool,
     has_fetched: bool,
+    rows_are_whole: bool,
 }
 
 impl OutChunk {
     fn new(schema: &Schema, capacity: usize) -> Self {
         OutChunk {
-            keys: Vec::with_capacity(capacity),
-            tiebreaks: Vec::new(),
-            fetched: Vec::new(),
-            columns: schema
-                .columns
-                .iter()
-                .map(|kind| ColumnData::new(*kind))
-                .collect(),
+            chunk: Chunk {
+                keys: Vec::with_capacity(capacity),
+                tiebreaks: Vec::new(),
+                fetched: Vec::new(),
+                columns: schema
+                    .columns
+                    .iter()
+                    .map(|kind| ColumnData::new(*kind))
+                    .collect(),
+                first_dropped: None,
+            },
             has_tiebreak: schema.has_tiebreak,
             has_fetched: schema.has_fetched,
+            rows_are_whole: schema.rows_are_whole,
         }
     }
 
@@ -494,42 +598,38 @@ impl OutChunk {
     }
 
     /// Pushes one row from several rows of the same key: the first one's
-    /// cells, filled in from the others where it has none.
-    fn push_folded(&mut self, rows: &[(&Chunk, usize)]) {
-        let to = self.keys.len();
+    /// cells, filled in from the others where it has none unless rows are whole.
+    fn push_folded(&mut self, mut rows: &[(&Chunk, usize)]) {
+        let out = &mut self.chunk;
+        let to = out.len();
         let (first, first_row) = rows[0];
-        self.keys.push(first.key(first_row));
+        out.keys.push(first.key(first_row));
         if self.has_tiebreak {
-            self.tiebreaks.push(first.tiebreak(first_row));
+            out.tiebreaks.push(first.tiebreak(first_row));
         }
         if self.has_fetched {
-            self.fetched.push(
+            out.fetched.push(
                 rows.iter()
                     .fold(0, |mask, (chunk, row)| mask | chunk.fetched(*row)),
             );
         }
-        for (column, data) in self.columns.iter_mut().enumerate() {
+        if self.rows_are_whole {
+            if out.first_dropped.is_none()
+                && rows[1..]
+                    .iter()
+                    .any(|(chunk, row)| first.differs_from(first_row, chunk, *row))
+            {
+                out.first_dropped = Some(first.sort_key(first_row));
+            }
+            rows = &rows[..1];
+        }
+        for (column, data) in out.columns.iter_mut().enumerate() {
             let (chunk, row) = rows
                 .iter()
                 .copied()
                 .find(|(chunk, row)| chunk.columns[column].presence.get(*row))
                 .unwrap_or((first, first_row));
             data.push_from(to, &chunk.columns[column], row);
-        }
-    }
-
-    fn finish(mut self) -> Chunk {
-        self.keys.shrink_to_fit();
-        self.tiebreaks.shrink_to_fit();
-        self.fetched.shrink_to_fit();
-        for column in &mut self.columns {
-            column.shrink_to_fit();
-        }
-        Chunk {
-            keys: self.keys,
-            tiebreaks: self.tiebreaks,
-            fetched: self.fetched,
-            columns: self.columns,
         }
     }
 }
@@ -584,7 +684,7 @@ impl Slice {
         for row in self.start..self.end {
             out.push_copy(&self.chunk, row);
         }
-        let chunk = Arc::new(out.finish());
+        let chunk = Arc::new(out.chunk.shrunk());
         let end = chunk.len();
         Slice {
             chunk,
@@ -641,6 +741,21 @@ impl<'a> RowRef<'a> {
     pub(crate) fn bytes_at(&self, column: usize) -> Option<&'a [u8]> {
         self.chunk.bytes_at(column, self.row)
     }
+
+    /// Whether the cell holds a value and `filter` keeps it.
+    pub(crate) fn matches(&self, column: usize, filter: &ValueFilter) -> bool {
+        match &self.chunk.columns[column].values {
+            Values::U32(_) => self
+                .u32_at(column)
+                .is_some_and(|value| filter.matches_u64(u64::from(value))),
+            Values::U64(_) => self
+                .u64_at(column)
+                .is_some_and(|value| filter.matches_u64(value)),
+            Values::Fixed { .. } | Values::Repeated(_) | Values::Var { .. } => self
+                .bytes_at(column)
+                .is_some_and(|bytes| filter.matches_bytes(bytes)),
+        }
+    }
 }
 
 impl PartialEq for Chunk {
@@ -693,6 +808,7 @@ pub(crate) struct Table {
     schema: Arc<Schema>,
     slices: VecDeque<Slice>,
     rows: usize,
+    first_dropped: Option<SortKey>,
 }
 
 impl Table {
@@ -701,7 +817,14 @@ impl Table {
             schema: Arc::new(schema),
             slices: VecDeque::new(),
             rows: 0,
+            first_dropped: None,
         }
+    }
+
+    /// The first key that held two different rows since the last call, where
+    /// rows are whole.
+    pub(crate) fn take_first_dropped(&mut self) -> Option<SortKey> {
+        self.first_dropped.take()
     }
 
     pub(crate) fn schema(&self) -> &Arc<Schema> {
@@ -726,6 +849,7 @@ impl Table {
     /// a key already stored keeps the stored cells, filled in from the
     /// incoming row where the stored one has none.
     pub(crate) fn merge(&mut self, incoming: Chunk) -> usize {
+        self.first_dropped = self.first_dropped.or(incoming.first_dropped);
         self.merge_slice(Slice {
             end: incoming.len(),
             chunk: Arc::new(incoming),
@@ -735,6 +859,7 @@ impl Table {
 
     /// Merges every row of another table in, returning how many were new.
     pub(crate) fn merge_table(&mut self, other: &Table) -> usize {
+        self.first_dropped = self.first_dropped.or(other.first_dropped);
         other
             .slices
             .iter()
@@ -822,7 +947,8 @@ impl Table {
                 }
             }
         }
-        let merged = out.finish();
+        let merged = out.chunk.shrunk();
+        self.first_dropped = self.first_dropped.or(merged.first_dropped);
         replacement.push(Slice {
             end: merged.len(),
             chunk: Arc::new(merged),
@@ -976,6 +1102,7 @@ mod tests {
             columns: vec![ColumnKind::U64, ColumnKind::Var],
             has_tiebreak: false,
             has_fetched,
+            rows_are_whole: false,
         }
     }
 
@@ -1187,6 +1314,7 @@ mod tests {
             columns: vec![ColumnKind::U32],
             has_tiebreak: true,
             has_fetched: false,
+            rows_are_whole: true,
         });
         let mut builder = table.builder();
         for (tiebreak, value) in [(3, 30), (1, 10), (2, 20)] {
@@ -1202,7 +1330,85 @@ mod tests {
             .rows_in_block_range(0, 5)
             .map(|row| (row.tiebreak(), row.u64_at(0).unwrap()))
             .collect();
-        assert_eq!((added, read), (0, vec![(1, 10), (2, 20), (3, 30)]));
+        assert_eq!(
+            (added, read, table.take_first_dropped()),
+            (
+                0,
+                vec![(1, 10), (2, 20), (3, 30)],
+                Some((make_key(1, 0), 2))
+            )
+        );
+    }
+
+    #[test]
+    fn a_whole_row_is_never_filled_in_from_another() {
+        let mut table = Table::new(Schema {
+            columns: vec![ColumnKind::U32, ColumnKind::U32],
+            has_tiebreak: false,
+            has_fetched: false,
+            rows_are_whole: true,
+        });
+        let dropped: Vec<_> = [None, None, Some(7)]
+            .into_iter()
+            .map(|optional| {
+                let mut builder = table.builder();
+                builder.push_row(make_key(1, 0), 0, 0);
+                builder.set_u64(0, 10);
+                if let Some(value) = optional {
+                    builder.set_u64(1, value);
+                }
+                table.merge(builder.finish());
+                table.take_first_dropped()
+            })
+            .collect();
+        let read: Vec<_> = table
+            .rows_in_block_range(0, 5)
+            .map(|row| (row.u64_at(0), row.u64_at(1)))
+            .collect();
+        assert_eq!(
+            (dropped, read),
+            (
+                vec![None, None, Some((make_key(1, 0), 0))],
+                vec![(Some(10), None)]
+            )
+        );
+    }
+
+    #[test]
+    fn a_repeated_column_reads_back_each_rows_value_after_a_merge() {
+        let mut table = Table::new(Schema {
+            columns: vec![ColumnKind::Repeated(2)],
+            has_tiebreak: false,
+            has_fetched: false,
+            rows_are_whole: false,
+        });
+        for rows in [
+            [(5, Some(b"bb")), (1, None), (3, Some(b"aa"))],
+            [(2, Some(b"cc")), (4, Some(b"aa")), (6, None)],
+        ] {
+            let mut builder = table.builder();
+            for (block, value) in rows {
+                builder.push_row(make_key(block, 0), 0, 0);
+                builder.set_optional_bytes(0, value.map(|value| value.as_slice()));
+            }
+            table.merge(builder.finish());
+        }
+        let read: Vec<_> = table
+            .rows_in_block_range(0, LAST_BLOCK)
+            .map(|row| row.bytes_at(0).map(|bytes| bytes.to_vec()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                None,
+                Some(b"cc"),
+                Some(b"aa"),
+                Some(b"aa"),
+                Some(b"bb"),
+                None
+            ]
+            .map(|value| value.map(|value| value.to_vec()))
+        );
     }
 
     #[test]
@@ -1211,6 +1417,7 @@ mod tests {
             columns: vec![ColumnKind::U64, ColumnKind::Fixed(32), ColumnKind::Var],
             has_tiebreak: false,
             has_fetched: false,
+            rows_are_whole: false,
         });
         let mut builder = table.builder();
         for block in 0..1000 {

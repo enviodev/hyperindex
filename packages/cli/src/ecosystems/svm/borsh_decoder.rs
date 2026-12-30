@@ -16,6 +16,7 @@ use hypersync_client_solana::decode::{
 
 use crate::config_parsing::human_config::svm::{ArgDef, ArgType};
 use crate::config_parsing::indexer_config::arg_type_to_field_type;
+use crate::ecosystems::svm::base58;
 use crate::js_value::JsTape;
 
 /// A program's nominal types, shared by every instruction of the program.
@@ -174,9 +175,8 @@ fn write_value(
             tape.str(std::str::from_utf8(input.take(len)?).ok()?);
         }
         SvmFieldType::Pubkey => {
-            let mut base58 = [0u8; 44];
-            let len = bs58::encode(input.take(32)?).onto(&mut base58[..]).ok()?;
-            tape.str(std::str::from_utf8(&base58[..len]).ok()?);
+            let mut buffer = [0; base58::MAX_TEXT_LEN_32];
+            tape.str(base58::write_32(&input.array()?, &mut buffer));
         }
         SvmFieldType::Option(inner) => match input.byte()? {
             0 => tape.null(),

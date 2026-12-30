@@ -20,9 +20,8 @@ use columns::{Entries, Id, KeyIndex};
 ///
 /// EVM and Fuel addresses are hex-decoded (20 and 32 bytes), so a checksummed
 /// spelling and a lowercase one are the same key. SVM pubkeys keep their base58
-/// bytes: that encoding is already canonical and case-sensitive, so decoding
-/// would buy nothing and would cost a decode per routed instruction, where the
-/// raw `programId` string is what the source hands us.
+/// bytes: that encoding is already canonical and case-sensitive, and
+/// `envio_addresses` rows hold it.
 type Key = Box<[u8]>;
 
 /// The fixed key width of an ecosystem, or `None` for SVM, whose base58 keys

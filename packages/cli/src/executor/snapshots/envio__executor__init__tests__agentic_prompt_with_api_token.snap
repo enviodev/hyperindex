@@ -11,11 +11,11 @@ Leave the rest to your favorite agent:
   3. To continue, call:
 
 pnpx envio init contract-import explorer \
-  -n ${indexer-name} \
-  -c ${address} \
-  -b ${chainId} \
+  --name ${indexer-name} \
+  --contract-address ${address} \
+  --blockchain ${chainId} \
   --single-contract \
   --all-events \
-  -d ${directory}
+  --directory ${directory}
 
 Then `cd ${directory}` and run `pnpm test`. Don't hand the project off yet: keep iterating on the indexer with a TDD loop (extend tests, run them, fix handlers) until the user's goal is met.
