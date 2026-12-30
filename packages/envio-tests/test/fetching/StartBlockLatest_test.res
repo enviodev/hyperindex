@@ -347,7 +347,6 @@ ecosystem: svm
 chains:
   - id: solana
     start_slot: latest
-    rpc: https://api.mainnet-beta.solana.com
 `,
       `
 import { indexer } from "envio";

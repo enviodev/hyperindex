@@ -24,6 +24,7 @@ use crate::entity_filter::Condition;
 use crate::storage::clickhouse;
 use crate::storage::postgres;
 use crate::storage::postgres::indexes::{Coverage, Purpose};
+use crate::storage::postgres::schema_indexes::query_indexes;
 
 pub(crate) struct Storage {
     pub schema: Arc<Schema>,
@@ -297,7 +298,7 @@ impl Storage {
         if !entity.postgres {
             return None;
         }
-        let definitions = self.postgres.query_indexes(entity, chain_id, columns);
+        let definitions = query_indexes(entity, chain_id, &columns);
         let indexes = &self.postgres.indexes;
         if indexes.covers_all(&definitions, Coverage::LeadingColumns) {
             return None;

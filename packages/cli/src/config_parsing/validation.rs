@@ -323,13 +323,6 @@ pub(crate) fn validate_deserialized_config_yaml(evm_config: &HumanConfig) -> any
     Ok(())
 }
 
-pub(crate) fn is_valid_solana_pubkey(s: &str) -> bool {
-    let mut decoded = [0_u8; 32];
-    bs58::decode(s)
-        .onto(&mut decoded)
-        .is_ok_and(|decoded_len| decoded_len == decoded.len())
-}
-
 pub(crate) fn validate_svm_discriminator(s: &str) -> anyhow::Result<()> {
     // The prefix is what a handler reads back, so a config that carries it too
     // compares equal to `instruction.discriminator` rather than off by "0x".
@@ -498,7 +491,7 @@ pub(crate) fn validate_deserialized_svm_config_yaml(
                 .collect(),
         };
         for (chain, address) in addresses {
-            if !is_valid_solana_pubkey(address) {
+            if crate::ecosystems::svm::base58::decode_32(address).is_none() {
                 return Err(match chain {
                     Some(chain) => anyhow!(
                         "Program {:?} has an invalid program_id {:?} for chain {:?}: must be a \
@@ -870,32 +863,8 @@ mod tests {
     mod svm {
         use crate::config_parsing::human_config::svm::HumanConfig;
         use crate::config_parsing::validation::{
-            is_valid_solana_pubkey, validate_deserialized_svm_config_yaml,
-            validate_svm_discriminator,
+            validate_deserialized_svm_config_yaml, validate_svm_discriminator,
         };
-
-        const TOKEN_METADATA: &str = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s";
-
-        #[test]
-        fn pubkey_accepts_real_program_ids() {
-            assert!(is_valid_solana_pubkey(TOKEN_METADATA));
-            // System program (32 ones; base58 lower bound).
-            assert!(is_valid_solana_pubkey("11111111111111111111111111111111"));
-        }
-
-        #[test]
-        fn pubkey_rejects_garbage() {
-            assert!(!is_valid_solana_pubkey(""));
-            assert!(!is_valid_solana_pubkey("short"));
-            // Contains '0' which is not in the base58 alphabet.
-            assert!(!is_valid_solana_pubkey(
-                "0mp02000000000000000000000000000000000000000"
-            ));
-            // Too long.
-            assert!(!is_valid_solana_pubkey(&"1".repeat(64)));
-            // Valid base58 syntax and plausible encoded length, but decodes to 33 bytes.
-            assert!(!is_valid_solana_pubkey(&"1".repeat(33)));
-        }
 
         #[test]
         fn discriminator_accepts_any_whole_byte_length() {
@@ -972,7 +941,6 @@ name: x
 ecosystem: svm
 chains:
   - id: solana
-    rpc: https://api.mainnet-beta.solana.com
     start_slot: 0
 "#,
             );

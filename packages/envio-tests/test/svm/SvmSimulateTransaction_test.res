@@ -1,5 +1,6 @@
 let feePayerAddr = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8"
 let blockhash = "So11111111111111111111111111111111111111112"
+let mint = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
 let signature = "5j7s6NiJS3JAkvgkoc18WVAsiSaci2pxB2A6ueCJP4tprA2TFg9wSyTLeYouxPBJEMzJinENTkpA52YStRW5Dia7"
 
 let _ = InternalTestIndexer.fromUserApi(
@@ -17,6 +18,7 @@ type SimTx {
   accountKeys: [String!]!
   recentBlockhash: String!
   version: String!
+  touched: [String!]!
 }
 `,
   ~configYaml=`
@@ -52,6 +54,7 @@ indexer.onInstruction(
         "recentBlockhash",
         "version",
       ],
+      accountActivity: ["address"],
     },
   },
   async ({ instruction, context }) => {
@@ -69,6 +72,7 @@ indexer.onInstruction(
       accountKeys: tx.accountKeys,
       recentBlockhash: tx.recentBlockhash,
       version: tx.version ?? "",
+      touched: tx.accountActivities.map(({ address }) => address),
     });
   },
 );
@@ -80,6 +84,8 @@ import { createTestIndexer } from "envio";
 const feePayerAddr = "${feePayerAddr}";
 const blockhash = "${blockhash}";
 const signature = "${signature}";
+const cosignature = "1".repeat(64);
+const mint = "${mint}";
 
 describe("SVM simulate transaction fields", () => {
   // A top-level \`slot\` is the documented way to place an SVM simulate item; it
@@ -97,7 +103,7 @@ describe("SVM simulate transaction fields", () => {
               slot: 142,
               transaction: {
                 signature,
-                allSignatures: [signature],
+                allSignatures: [signature, cosignature],
                 feePayer: feePayerAddr,
                 success: true,
                 fee: 5000n,
@@ -105,6 +111,7 @@ describe("SVM simulate transaction fields", () => {
                 accountKeys: [feePayerAddr],
                 recentBlockhash: blockhash,
                 version: "legacy",
+                accountActivities: [{ address: blockhash }, { address: mint }],
               },
             },
           ],
@@ -116,7 +123,7 @@ describe("SVM simulate transaction fields", () => {
       id: "tx",
       slot: 142,
       signature,
-      allSignatures: [signature],
+      allSignatures: [signature, cosignature],
       feePayer: feePayerAddr,
       success: true,
       err: undefined,
@@ -125,6 +132,8 @@ describe("SVM simulate transaction fields", () => {
       accountKeys: [feePayerAddr],
       recentBlockhash: blockhash,
       version: "legacy",
+      // Given without their indexes, they stay in the order given.
+      touched: [blockhash, mint],
     });
   });
 
@@ -141,7 +150,16 @@ describe("SVM simulate transaction fields", () => {
         }),
       )
       .rejects.toThrowError(
-        "simulate: item at index 0 on chain 7565164 is at slot 142 but its block is slot 143. Give the slot once.",
+        "chains.7565164.simulate[0].slot: is 142 but block.slot is 143. Give the slot once.",
+      );
+  });
+
+  it("rejects two items at the same instruction path", async (t) => {
+    const swap = { program: "Swapper", instruction: "swap", slot: 142, path: [1] } as const;
+    await t
+      .expect(createTestIndexer().process({ chains: { 7565164: { simulate: [swap, swap] } } }))
+      .rejects.toThrowError(
+        "chains.7565164.simulate[1]: resolves to slot 142, transaction 0, path [1], the same as simulate[0]. Give each item a distinct path (or omit path to take the transaction's next one).",
       );
   });
 

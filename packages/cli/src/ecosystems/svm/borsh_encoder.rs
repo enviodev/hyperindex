@@ -14,6 +14,7 @@ use crate::ecosystems::simulated_value::{
     ValueError, ValueResult, array, at_index, at_key, boolean, bytes, expected, fixed_bytes,
     object, shown, signed, text, unsigned,
 };
+use crate::ecosystems::svm::base58;
 
 impl ArgsSchema {
     /// The bytes after the instruction's data prefix for `args`.
@@ -116,10 +117,7 @@ fn write_value(
         }
         SvmFieldType::Pubkey => {
             let text = text(value)?;
-            let decoded = bs58::decode(text)
-                .into_vec()
-                .ok()
-                .filter(|decoded| decoded.len() == 32)
+            let decoded = base58::decode_32(text)
                 .ok_or_else(|| ValueError::new(format!("{text:?} is not a base58 pubkey")))?;
             out.extend(decoded);
         }
