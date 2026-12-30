@@ -10,15 +10,15 @@ export interface Evening {
   seconds: number;
   /** Who makes it longer, and by how much. */
   longer: string[];
-  /** Spoken since then without having been booked. */
+  /** Spoken since then without having been booked. Words that were cut and booked leave no room for others. */
   unbooked: number;
 }
 export function evening(booked: Readonly<Record<string, Booked>>, spoken: number): Evening {
   const rows = Object.entries(booked).flatMap(([who, { seconds = [] }]) => seconds.map((row) => ({ who, ...row })));
-  const added = rows.reduce((sum, { adds }) => sum + Math.max(0, adds), 0);
+  const sumOf = (some: typeof rows) => some.reduce((sum, { adds }) => sum + adds, 0);
   return {
-    seconds: Math.round(MEASURED.seconds + rows.reduce((sum, { adds }) => sum + adds, 0)),
+    seconds: Math.round(MEASURED.seconds + sumOf(rows)),
     longer: rows.filter(({ adds }) => adds > 0).map(({ who, where, adds, why }) => `${who}, ${where}: ${adds} s, ${why}`),
-    unbooked: Math.max(0, spoken - MEASURED.spoken - added),
+    unbooked: Math.max(0, spoken - MEASURED.spoken - sumOf(rows.filter(({ isWaiting }) => !isWaiting))),
   };
 }

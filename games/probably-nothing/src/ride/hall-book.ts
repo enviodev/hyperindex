@@ -7,8 +7,8 @@ import { TEMPTING_INTO } from "../play/temptations/where.ts";
 import { RIDE_NOTES } from "../story/notes.ts";
 import { ENVELOPES } from "../story/script.ts";
 import { MASK_STOP } from "../toys/where.ts";
-import type { RideId } from "../together/rides.ts";
-import { type DaylightChapter, sunnySide } from "../world/daylight-hours.ts";
+import { type RideId, RIDES } from "../together/rides.ts";
+import { sunnySide } from "../world/daylight-hours.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { type Bay, bayZ, isAmong, SCENE_BAYS, SHELF_X } from "../world/hall-plan.ts";
 import { STYLES } from "../world/looks.ts";
@@ -184,15 +184,15 @@ type Given = Pick<Entry, "owner" | "kind" | "hall" | "side" | "into" | "x"> & Pa
 const entry = (given: Given): Entry => ({ y: [0, 3], needs: "hall", asks: false, isLight: false, isBuilt: true, ...given });
 
 /** The bay that a note gets, or a print, as `Tunnel` gives them out: a scene, a print and the arches of a place come first. */
-function noteBay(look: string, hall: number, given: number | undefined, scenes: readonly Entry[]): Bay | undefined {
-  const { style: id } = LOOKS[look as DaylightChapter];
+function noteBay(look: RideId, hall: number, given: number | undefined, scenes: readonly Entry[]): Bay | undefined {
+  const { style: id } = LOOKS[look];
   const style = STYLES[id];
-  const sunny = sunnySide(look as DaylightChapter);
+  const sunny = sunnySide(look);
   const taken = [...style.keptBays(hall), ...scenes.filter((scene) => scene.hall === hall && scene.side !== 0).flatMap(({ side }) => SCENE_BAYS.map((bay): Bay => ({ side: side as -1 | 1, bay })))];
   return [...(given === undefined ? [] : [[given]]), [2, 3], [4, 1], [0]].flatMap((bays) => ([-sunny, sunny] as (-1 | 1)[]).flatMap((side) => bays.map((bay): Bay => ({ side, bay })))).find((bay) => !isAmong(taken, bay) && !style.clearBays.includes(bay.bay));
 }
 /** Metres from the middle of the line to the wall. */
-const wallOf = (look: string): number => STYLES[LOOKS[look as DaylightChapter].style].wall;
+const wallOf = (look: RideId): number => STYLES[LOOKS[look].style].wall;
 
 export interface BookOptions {
   /** Another story among the same scenes. Nothing on it tempts anybody. */
@@ -200,12 +200,14 @@ export interface BookOptions {
   /** Of the boxes that the ride goes through. The loose toys lie where these say, and are left out without them. */
   hashes?: readonly string[];
 }
-const books = new Map<string, readonly Entry[]>();
+const books = new Map<RideId, readonly Entry[]>();
+const isRide = (look: string): look is RideId => (RIDES as readonly string[]).includes(look);
 /**
  * Everything that has a place on a ride, by hall. It is worked out from the tables that say where things are, so whatever is moved there is moved
- * here. `look` is a chapter's, or "morning". A short line of another day has no book: nothing of this is on it.
+ * here. A short line of another day has none of it, so its book is empty.
  */
 export function bookOf(look: string, { tale, hashes }: BookOptions = {}): readonly Entry[] {
+  if (!isRide(look)) return hashes ? looseIn([], hashes) : [];
   const known = tale ? undefined : books.get(look);
   const book = known ?? withoutToys(look, tale);
   if (!tale) books.set(look, book);
@@ -213,7 +215,7 @@ export function bookOf(look: string, { tale, hashes }: BookOptions = {}): readon
 }
 const inOrder = (entries: Entry[]): Entry[] => entries.sort((one, other) => one.hall - other.hall || one.into[0] - other.into[0]);
 
-function withoutToys(look: string, tale: Tale | undefined): readonly Entry[] {
+function withoutToys(look: RideId, tale: Tale | undefined): readonly Entry[] {
   const scenes = scenesOf(look, tale);
   const book = [...scenes, ...jobsOf(look, tale), ...printsOf(look, scenes)];
   for (const hall of roomHalls(look)) book.push(entry({ owner: "the day of the market", kind: "room", hall, side: 0, into: [0, HALL_LENGTH], x: [-4, 4], y: [0, 5] }));
@@ -238,20 +240,20 @@ function withoutToys(look: string, tale: Tale | undefined): readonly Entry[] {
   }
   const lies = ENVELOPE_AT[look];
   if (lies) book.push(entry({ owner: "Ines's envelope", kind: "envelope", hall: ENVELOPES[look as keyof typeof ENVELOPES]!.hall, side: lies.side, into: around(bayZ(lies.bay), 0.35), x: [SHELF_X - 0.35, SHELF_X + 0.2], y: [1.2, 1.8], needs: "spot" }));
-  for (const { what, begins: _begins, withPrint: _withPrint, ...place } of NEW_THINGS[look as RideId] ?? []) book.push({ owner: what, kind: "newThing", needs: "side", asks: false, isLight: false, isBuilt: false, ...place });
+  for (const { what, begins: _begins, withPrint: _withPrint, ...place } of NEW_THINGS[look]) book.push({ owner: what, kind: "newThing", needs: "side", asks: false, isLight: false, isBuilt: false, ...place });
   return inOrder(book);
 }
 const tempting = (owner: string, hall: number, into: number): Entry => entry({ owner, kind: "temptation", hall, side: 1, into: around(into, TEMPTS.before, TEMPTS_LONGER[owner] ?? TEMPTS.after), x: TEMPTS.x, y: TEMPTS.y });
 
 /** One for each hall that a scene goes through. */
-function scenesOf(look: string, tale: Tale | undefined): Entry[] {
-  return sightSpots(look, tale).flatMap(({ hall: first, halls = 1, side, into = SCENE.into }) => Array.from({ length: halls }, (_, i) => {
+function scenesOf(look: RideId, tale: Tale | undefined): Entry[] {
+  return [...sightSpots(look, tale), ...(tale?.end ? [tale.end.scene] : [])].flatMap(({ hall: first, halls = 1, side, into = SCENE.into }) => Array.from({ length: halls }, (_, i) => {
     const hall = first + i;
     return entry({ owner: "a scene", kind: "scene", hall, side, into: halls > 1 ? [i === 0 ? -0.5 : 0, HALL_LENGTH] : around(into, SCENE.before, SCENE.after), x: [SCENE_FROM[`${look} ${hall} ${nameOf(side)}`] ?? SCENE.x[0], SCENE.x[1]], y: SCENE.y, needs: "side" });
   }));
 }
 /** The tray hangs over the line before the wagon. In the hall before that nothing stands in the last metres. */
-function jobsOf(look: string, tale: Tale | undefined): Entry[] {
+function jobsOf(look: RideId, tale: Tale | undefined): Entry[] {
   return (tale?.jobs ?? jobsFor(look).map((make) => make())).flatMap(({ id, claims: [first, last], stopAt }) => Array.from({ length: last - first + 1 }, (_, i) => {
     const hall = first + i;
     if (stopAt === null) return entry({ owner: id, kind: "job", hall, side: 0, into: [0, HALL_LENGTH], x: [-2, 2] });
@@ -260,9 +262,9 @@ function jobsOf(look: string, tale: Tale | undefined): Entry[] {
     return entry({ owner: id, kind: "job", hall, side: 0, into: [stop, stop + (LONGER[id] ?? TRAY_ENDS)], x: [-TRAY.width / 2 - 0.05, TRAY.width / 2 + 0.05] });
   }));
 }
-function printsOf(look: string, scenes: readonly Entry[]): Entry[] {
+function printsOf(look: RideId, scenes: readonly Entry[]): Entry[] {
   const wall = wallOf(look);
-  const { style } = LOOKS[look as DaylightChapter];
+  const { style } = LOOKS[look];
   const notes = RIDE_NOTES[look as keyof typeof RIDE_NOTES] ?? [];
   const noted = notes.flatMap(({ hall, bay: given, note: { title } }) => {
     const bay = noteBay(look, hall, given, scenes);

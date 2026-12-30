@@ -5,8 +5,8 @@ import type { RideId } from "../../src/together/rides.ts";
  * is nothing is left out. Once the whole game has been measured again, the new numbers go into the tables, and the files that they contain are emptied.
  */
 export interface Booked {
-  /** Of the plain evening: speech, waiting and stops. Less than nothing if it is shorter by them. */
-  seconds?: readonly { where: string; adds: number; why: string }[];
+  /** Of the plain evening: speech, waiting and stops. Less than nothing if it is shorter by them. `isWaiting` where nobody speaks in them: such seconds never stand for words. */
+  seconds?: readonly { where: string; adds: number; why: string; isWaiting?: true }[];
   /** Of the ride, at most, wherever that is. */
   costs?: readonly ({ ride: RideId | "room" } & Partial<Record<Cost, number>>)[];
   /** Pictures that are different from before, on purpose. */

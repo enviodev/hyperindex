@@ -2,9 +2,12 @@
 // to be seen from the seat: the shade that passes the sun, and the pictures in the dust.
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
+import { type ChapterId, CHAPTERS } from "../../shared/chapters.ts";
+import { ENVELOPE_RIDES, EnvelopeStory } from "../../src/envelope/chapters.ts";
 import { bookOf, type Entry, isClaimed, type Kind, NEW_THINGS, type NewThing, type Side } from "../../src/ride/hall-book.ts";
-import type { Ride } from "../../src/ride/ride.ts";
+import { Ride, type Trip } from "../../src/ride/ride.ts";
 import { stopsOf } from "../../src/ride/stops.ts";
+import type { Tale } from "../../src/ride/tale.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
 import { type DaylightChapter, HOURS, lightWay, PASSAGES } from "../../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
@@ -167,6 +170,26 @@ test.for(RIDES)("on %s the book tells the truth", { timeout: 60_000 }, async (id
   ride.dispose();
 });
 
+async function loadRide(id: ChapterId, look: string, options: { tale?: Tale; trip?: Trip }): Promise<Ride> {
+  const { services } = world;
+  return Ride.load(services, CHAPTERS.find((chapter) => chapter.id === id)!, await services.backend.level(id), look, options);
+}
+test("in another story among the same scenes, and on a day of its own, the book claims what the ride does", { timeout: 60_000 }, async () => {
+  const story = new EnvelopeStory();
+  const wrong: string[] = [];
+  const compare = (what: string, ride: Ride, book: readonly Entry[]) => {
+    for (const hall of ride.tunnel.halls.keys()) for (const side of SIDES) if (isClaimed(book, hall, side) !== ride.isClaimed(hall, side)) wrong.push(`${what} ${hall} ${side}`);
+    ride.dispose();
+  };
+  for (const id of ENVELOPE_RIDES) {
+    const tale = story.chapter(id);
+    compare(id, await loadRide(id, id, { tale }), bookOf(id, { tale }));
+  }
+  const ending: Trip["ending"] = { stopShort: 5, start() {}, update() {}, arrive: async () => {} };
+  compare("a day", await loadRide("peg", "day", { trip: { look: "peg", sun: "peg", lines: [], notes: [], way: [], ending, teaches: false } }), bookOf("day"));
+  expect(wrong).toEqual([]);
+});
+
 // ---- What is planned, from the seat ----
 
 const THIRD_SCREEN = { width: 844, height: 390, isTouched: true };
@@ -221,9 +244,12 @@ test("the shade that passes the sun is in the first hall where one can see it al
   const inJpegs = (await looksAt("jpegs", 4, SCREENS.computer)).flatMap(canBegin);
   const inDefi: Record<string, boolean> = {};
   for (const [name, size] of Object.entries(SHADE_SCREENS)) {
-    const holes = (await looksAt("defi", shade.hall, size)).map(canBegin);
     // All the way through its window one hole or the other has it.
-    inDefi[name] = holes.some((begins) => begins.some((at) => at <= shade.begins[0]) && begins.some((at) => at >= shade.begins[1]));
+    inDefi[name] = (await looksAt("defi", shade.hall, size)).some((looks) => {
+      const begins = canBegin(looks);
+      const inWindow = looks.map(({ wagon }) => wagon).filter((at) => at >= shade.begins[0] && at <= shade.begins[1]);
+      return inWindow.length > 0 && inWindow.every((at) => begins.includes(at)) && begins.at(-1)! >= shade.begins[1];
+    });
   }
   expect({ inJpegs, inDefi }).toEqual({ inJpegs: [], inDefi: { computer: true, phone: true, "on its side": true } });
 }, 600_000);

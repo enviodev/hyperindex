@@ -20,7 +20,7 @@ test("the evening is as long as it may be, and nobody makes it longer without sa
   // Its own line, so that whoever is over it reads who added what.
   expect(seconds, `Too long. Who made it longer:\n${longer.join("\n")}`).toBeLessThanOrEqual(MOST_SECONDS);
   // A recording is a few tenths longer or shorter than its letters say.
-  expect(unbooked, "Seconds of speech that are in no file of test/shared/booked").toBeLessThan(1);
+  expect(unbooked, "Seconds of speech that are in no file of test/shared/booked. If what was cut there was waiting and not words, its row says isWaiting: true").toBeLessThan(1);
 });
 
 test("the book knows when everything in the last two rooms is heard", () => {
@@ -198,6 +198,8 @@ test("the book sees what is wrong, and leaves alone what is not", () => {
   /** The plot, with one more line said at the end of the first ride. */
   const withLine = ([who, text]: Line): PlotLine[] => lines.toSpliced(lines.findIndex(({ ride }) => ride === "dao"), 0, { place: "ride", ride: "genesis", hall: 7, who, text, seconds: 3, isAside: false });
   const over = (adds: number) => evening({ somebody: { seconds: [{ where: "peg", adds, why: "a song" }] } }, spokenIn(lines)).seconds > MOST_SECONDS;
+  /** Somebody has cut nine seconds, and somebody else says three more without booking them. */
+  const behindACut = (cut: { isWaiting?: true }, spoken: number) => Math.round(evening({ somebody: { seconds: [{ where: "peg", adds: -9, why: "shorter", ...cut }] } }, MEASURED.spoken + spoken).unbooked);
   const more = <T>(rule: (all: readonly PlotLine[]) => T, text: string, count: (found: T) => number): number => count(rule(withLine(["gm9", text]))) - count(rule(lines));
   const metTooSoon = ({ neverMet, tooSoon, strangers }: ReturnType<typeof spokenOfTooSoon>) => neverMet.length + tooSoon.length + strangers.length;
   const meant = ({ nobodySays, nobodyThere }: ReturnType<typeof whoIsMeant>) => nobodySays.length + nobodyThere.length;
@@ -205,13 +207,14 @@ test("the book sees what is wrong, and leaves alone what is not", () => {
     aMinuteMore: over(60), aSecondMore: over(1.2), almostNothing: over(0.3), aMinuteLess: over(-60),
     // A line of three seconds that is in no file, and one that is.
     unbooked: evening({}, MEASURED.spoken + 3).unbooked, booked: evening({ somebody: { seconds: [{ where: "peg", adds: 3, why: "a song" }] } }, MEASURED.spoken + 3).unbooked,
+    behindShorterWords: behindACut({}, -9 + 3), behindLessWaiting: behindACut({ isWaiting: true }, 3), onlyLessWaiting: behindACut({ isWaiting: true }, 0),
     fourAgain: more(saidTwice, "Somebody makes new money again.", (runs) => runs.length), threeAgain: more(saidTwice, "Somebody makes new coins.", (runs) => runs.length),
     lemons: more(spokenOfTooSoon, "Look at the lemons.", metTooSoon), dragon: more(spokenOfTooSoon, "Look at the dragon, says Bob.", metTooSoon), box: more(spokenOfTooSoon, "Look at the box.", metTooSoon),
     he: more(whoIsMeant, "He never asked.", meant), she: more(whoIsMeant, "She sings.", meant),
     noReceipt: withoutAHabit(lines.filter(({ text }) => !text.includes("receipt")), OLD_TAG_OF_MERGE),
     noTag: withoutAHabit(lines, ""),
   }).toEqual({
-    aMinuteMore: true, aSecondMore: true, almostNothing: false, aMinuteLess: false, unbooked: 3, booked: 0, fourAgain: 1, threeAgain: 0,
+    aMinuteMore: true, aSecondMore: true, almostNothing: false, aMinuteLess: false, unbooked: 3, booked: 0, behindShorterWords: 3, behindLessWaiting: 3, onlyLessWaiting: 0, fourAgain: 1, threeAgain: 0,
     lemons: 1, dragon: 2, box: 0, he: 1, she: 1, noReceipt: ["head"], noTag: ["merge"],
   });
 });
