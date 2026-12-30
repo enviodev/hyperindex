@@ -20,7 +20,9 @@ use super::source::{BlockHashesAnswer, ItemsAnswer, ItemsQuery, SourceFor};
 use crate::address_store::AddressSet;
 use crate::chain_buffer::page::{Page, PageData};
 use crate::chain_buffer::selection::fuel::RegistrationKind;
-use crate::chain_buffer::simulate_evm::{push_simulated_block, push_simulated_transaction};
+use crate::chain_buffer::simulate_evm::{
+    check_simulated_field, push_simulated_block, push_simulated_transaction,
+};
 use crate::chain_buffer::tables::evm::{LogRow, LogView, push_log_row};
 use crate::chain_buffer::tables::fuel::{ReceiptInput, ReceiptView, push_receipt};
 use crate::chain_buffer::tables::svm::SvmTransactionCounts;
@@ -36,6 +38,7 @@ use crate::ecosystems::evm::log_filter::LogContent;
 use crate::ecosystems::simulated_value::{
     self as value, PlaceholderAddresses, ValueError, ValueResult, at_index, at_key,
 };
+use crate::ecosystems::svm::base58::Pubkey;
 
 /// A registration as `simulate` items name it.
 #[derive(Clone)]
@@ -219,8 +222,8 @@ enum EventRow {
         slot: u64,
         transaction_index: u32,
         path: Vec<u32>,
-        program_id: String,
-        accounts: Vec<String>,
+        program_id: Pubkey,
+        accounts: Vec<Pubkey>,
         data: Vec<u8>,
         is_inner: bool,
         logs: Option<Vec<(String, String)>>,
@@ -257,7 +260,9 @@ impl EventRow {
             EventRow::Fuel {
                 root_contract_id, ..
             } => crate::hex::to_hex(root_contract_id),
-            EventRow::Svm { program_id, .. } => program_id.clone(),
+            EventRow::Svm { program_id, .. } => {
+                crate::ecosystems::svm::base58::encode_32(program_id)
+            }
         }
     }
 
@@ -411,7 +416,7 @@ fn matched_registrations(shared: &Shared, row: &EventRow) -> anyhow::Result<Vec<
                 transaction_index: *transaction_index,
                 path: 0,
                 program_id,
-                accounts: accounts.clone(),
+                accounts,
                 data,
                 is_inner: *is_inner,
                 logs: None,
@@ -487,7 +492,15 @@ fn evm_block_defaults(number: u64) -> [(&'static str, Value); 6] {
 fn rpc_object(fields: &Map<String, Value>, is_block: bool) -> ValueResult<Map<String, Value>> {
     let mut object = Map::new();
     for (key, value) in fields {
-        if let Some(value) = at_key(key, || rpc_value(key, value, is_block))? {
+        let value = at_key(key, || {
+            let value = rpc_value(key, value, is_block)?;
+            if let Some(value) = &value {
+                check_simulated_field(key, value, is_block)
+                    .map_err(|error| ValueError::new(error.root_cause().to_string()))?;
+            }
+            Ok(value)
+        })?;
+        if let Some(value) = value {
             object.insert(key.clone(), value);
         }
     }
@@ -654,9 +667,10 @@ impl<'a> Reader<'a> {
             .read_block(block)
             .map_err(|error| item_error(chain_id, index, error))?;
         if !self.own_blocks.insert(number) {
-            return Err(simulate_error(format!(
-                "item at index {index} on chain {chain_id} is a second block {number}. Give each block's fields in one item."
-            )));
+            let error = ValueError::new(format!(
+                "another item is already block {number}. Give each block's fields in one item."
+            ));
+            return Err(item_error(chain_id, index, error.at_key("block")));
         }
         Ok(())
     }
@@ -667,11 +681,13 @@ impl<'a> Reader<'a> {
     /// being room left to auto-increment.
     fn transaction_index(
         fields: &Map<String, Value>,
-        next_free: impl FnOnce() -> Result<u32, String>,
-    ) -> Result<u32, String> {
+        next_free: impl FnOnce() -> ValueResult<u32>,
+    ) -> ValueResult<u32> {
         for key in fields.keys() {
             if !EvmTxField::VARIANTS.iter().any(|field| field.name() == key) {
-                return Err(format!("unknown transaction field \"{key}\""));
+                return Err(
+                    ValueError::new(format!("unknown transaction field \"{key}\"")).at_key(key),
+                );
             }
         }
         match fields.get("transactionIndex") {
@@ -680,7 +696,8 @@ impl<'a> Reader<'a> {
                 .as_u64()
                 .and_then(|index| u32::try_from(index).ok())
                 .ok_or_else(|| {
-                    format!("transactionIndex must be a non-negative integer, got {index}")
+                    ValueError::new(format!("expected a non-negative integer, got {index}"))
+                        .at_key("transactionIndex")
                 }),
         }
     }
@@ -690,19 +707,18 @@ impl<'a> Reader<'a> {
         fields: &Map<String, Value>,
         block: u64,
         transaction_index: u32,
-    ) -> Result<(), String> {
+    ) -> ValueResult<()> {
         let mut fields = fields.clone();
         for key in ["from", "to"] {
             if let Some(given) = fields
                 .get_mut(key)
                 .filter(|given| given.as_str().is_some_and(|text| !text.is_empty()))
             {
-                let address = at_key(key, || self.placeholders.address(given, 20))
-                    .map_err(|error| error.describe("transaction"))?;
+                let address = at_key(key, || self.placeholders.address(given, 20))?;
                 *given = Value::String(format!("0x{}", faster_hex::hex_string(&address)));
             }
         }
-        let incoming = rpc_object(&fields, false).map_err(|error| error.describe("transaction"))?;
+        let incoming = rpc_object(&fields, false)?;
         let held = self
             .evm_transactions
             .entry(block)
@@ -716,9 +732,10 @@ impl<'a> Reader<'a> {
                 }
                 Some(kept) if is_same_rpc_value(kept, &value) => {}
                 Some(_) => {
-                    return Err(format!(
+                    return Err(ValueError::new(format!(
                         "block {block} already has a transaction at index {transaction_index} with another \"{key}\""
-                    ));
+                    ))
+                    .at_key(&key));
                 }
             }
         }
@@ -727,9 +744,8 @@ impl<'a> Reader<'a> {
 
     fn read_transaction(&mut self, index: usize, item: &Map<String, Value>) -> Result<(), String> {
         let chain_id = self.chain.chain_id;
-        let fail = |message: String| {
-            format!("simulate: transaction at index {index} on chain {chain_id}: {message}")
-        };
+        let in_transaction =
+            |error: ValueError| item_error(chain_id, index, error.at_key("transaction"));
         let block =
             optional_object(item, "block").map_err(|error| item_error(chain_id, index, error))?;
         let block = self
@@ -746,24 +762,24 @@ impl<'a> Reader<'a> {
                 .and_then(|transactions| transactions.keys().next_back())
             {
                 Some(highest) => highest.checked_add(1).ok_or_else(|| {
-                    format!(
+                    ValueError::new(format!(
                         "block {block} already holds a transaction at index {highest}, the highest a transactionIndex can take. Give this transaction an explicit transactionIndex."
-                    )
+                    ))
                 }),
                 None => Ok(0),
             }
         })
-        .map_err(fail)?;
+        .map_err(in_transaction)?;
         if !self
             .simulated_transactions
             .insert((block, transaction_index))
         {
-            return Err(fail(format!(
+            return Err(in_transaction(ValueError::new(format!(
                 "block {block} already has a transaction at index {transaction_index}. Give each one a distinct transactionIndex (or omit it to take the next free one)."
-            )));
+            ))));
         }
         self.add_transaction_fields(&fields, block, transaction_index)
-            .map_err(fail)?;
+            .map_err(in_transaction)?;
         self.delivery.insert(
             DeliveryKey::Transaction {
                 block,
@@ -856,13 +872,13 @@ impl<'a> Reader<'a> {
         let registration = registrations[0].index;
         let (row, position) = match ecosystem {
             Ecosystem::Evm => {
-                let fail = |message: String| {
-                    format!("simulate: event at index {index} on chain {chain_id}: {message}")
-                };
                 let fields = transaction.cloned().unwrap_or_default();
-                let transaction_index = Self::transaction_index(&fields, || Ok(0)).map_err(fail)?;
-                self.add_transaction_fields(&fields, block, transaction_index)
-                    .map_err(fail)?;
+                let transaction_index = at_key("transaction", || {
+                    let transaction_index = Self::transaction_index(&fields, || Ok(0))?;
+                    self.add_transaction_fields(&fields, block, transaction_index)?;
+                    Ok(transaction_index)
+                })
+                .map_err(in_item)?;
                 let evm = self.shared.evm().map_err(|error| format!("{error:#}"))?;
                 let input = evm
                     .inputs
@@ -976,9 +992,9 @@ impl<'a> Reader<'a> {
         };
         let key = DeliveryKey::Event { block, position };
         if let Some(first) = self.delivery.get(&key) {
-            return Err(simulate_error(format!(
-                "items at index {first} and {index} on chain {chain_id} both resolve to block {block}, logIndex {log_index}. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
-            )));
+            return Err(in_item(ValueError::new(format!(
+                "resolves to block {block}, logIndex {log_index}, the same as simulate[{first}]. Give each item a distinct logIndex (or omit logIndex so they auto-increment)."
+            ))));
         }
         self.delivery.insert(key, index);
         self.events.push(row);
@@ -1028,9 +1044,10 @@ impl<'a> Reader<'a> {
         };
         let slot = slot.or(block_slot).unwrap_or(self.current_block);
         if let Some(block_slot) = block_slot.filter(|block_slot| *block_slot != slot) {
-            return Err(simulate_error(format!(
-                "item at index {index} on chain {chain_id} is at slot {slot} but its block is slot {block_slot}. Give the slot once."
-            )));
+            let error = ValueError::new(format!(
+                "is {slot} but block.slot is {block_slot}. Give the slot once."
+            ));
+            return Err(in_item(error.at_key("slot")));
         }
         self.land_on(slot);
         let mut block = block.cloned().unwrap_or_default();
@@ -1083,31 +1100,29 @@ impl<'a> Reader<'a> {
             }
         };
         if let Some(first) = paths.get(&path) {
-            return Err(format!(
-                "simulate: items at index {first} and {index} on chain {chain_id} both resolve to slot {slot}, transaction {transaction_index}, path {path:?}. Give each item a distinct path (or omit path to take the transaction's next one)."
-            ));
+            return Err(in_item(ValueError::new(format!(
+                "resolves to slot {slot}, transaction {transaction_index}, path {path:?}, the same as simulate[{first}]. Give each item a distinct path (or omit path to take the transaction's next one)."
+            ))));
         }
         paths.insert(path.clone(), index);
 
         let program_id = match field("programId") {
-            Some(given) => {
-                at_key("programId", || value::text(given).map(str::to_string)).map_err(in_item)?
-            }
-            None => config.program_id.clone(),
+            Some(given) => at_key("programId", || pubkey(given)).map_err(in_item)?,
+            None => config
+                .program_key
+                .ok_or_else(|| format!("program {program} is not on the chain"))?,
         };
         // `accountArguments` is the list the call carries, so it stands as
         // written. Named accounts go back onto their declared slots, a slot
         // the item leaves out carrying the program id: chain's own stand-in
         // for an absent account.
-        let accounts: Vec<String> = match (field("accountArguments"), field("accounts")) {
+        let accounts: Vec<Pubkey> = match (field("accountArguments"), field("accounts")) {
             (Some(given), _) => at_key("accountArguments", || {
                 value::array(given)?
                     .iter()
                     .enumerate()
-                    .map(|(position, account)| {
-                        at_index(position, || value::text(account).map(str::to_string))
-                    })
-                    .collect::<ValueResult<Vec<String>>>()
+                    .map(|(position, account)| at_index(position, || pubkey(account)))
+                    .collect::<ValueResult<Vec<_>>>()
             })
             .map_err(in_item)?,
             (None, Some(named)) => {
@@ -1117,21 +1132,21 @@ impl<'a> Reader<'a> {
                     .iter()
                     .map(|slot| {
                         let Some(name) = slot else {
-                            return Ok(program_id.clone());
+                            return Ok(program_id);
                         };
                         match named.get(name).filter(|value| !value.is_null()) {
-                            None => Ok(program_id.clone()),
+                            None => Ok(program_id),
                             Some(account) => at_key("accounts", || {
                                 at_key(name, || {
                                     let address = value::object(account)?
                                         .get("address")
                                         .unwrap_or(&Value::Null);
-                                    at_key("address", || value::text(address).map(str::to_string))
+                                    at_key("address", || pubkey(address))
                                 })
                             }),
                         }
                     })
-                    .collect::<ValueResult<Vec<String>>>()
+                    .collect::<ValueResult<Vec<_>>>()
                     .map_err(in_item)?
             }
             (None, None) => Vec::new(),
@@ -1270,8 +1285,7 @@ impl<'a> Reader<'a> {
             Ecosystem::Svm => {
                 for (transaction, activities) in self.svm_transactions.values() {
                     let touched: Vec<&simple::AccountActivity> = activities.iter().collect();
-                    svm::push_transaction(&mut transaction_rows, transaction, Some(&touched))
-                        .map_err(fail)?;
+                    svm::push_transaction(&mut transaction_rows, transaction, Some(&touched));
                 }
                 for (slot, given) in &self.blocks {
                     let (block, counts) = svm_block(*slot, given).map_err(block_error)?;
@@ -1400,18 +1414,21 @@ fn svm_block(
     ))
 }
 
-fn base58<T: std::str::FromStr>(text: &str) -> ValueResult<T>
-where
-    T::Err: std::fmt::Display,
-{
-    text.parse::<T>()
-        .map_err(|error| ValueError::new(format!("{text:?} is not valid base58: {error}")))
+/// An address, a hash or a signature a test wrote.
+fn base58<T: std::str::FromStr>(text: &str) -> ValueResult<T> {
+    text.parse().map_err(|_| {
+        ValueError::new(format!(
+            "expected base58 text of {} bytes, got {text:?}",
+            size_of::<T>()
+        ))
+    })
 }
 
-fn keyed_field<T: std::str::FromStr>(given: Option<&Value>, key: &str) -> ValueResult<Option<T>>
-where
-    T::Err: std::fmt::Display,
-{
+fn pubkey(given: &Value) -> ValueResult<Pubkey> {
+    base58::<simple::Address>(value::text(given)?).map(|address| address.0)
+}
+
+fn keyed_field<T: std::str::FromStr>(given: Option<&Value>, key: &str) -> ValueResult<Option<T>> {
     given
         .map(|given| at_key(key, || base58(value::text(given)?)))
         .transpose()
@@ -1420,10 +1437,7 @@ where
 fn keyed_list_field<T: std::str::FromStr>(
     given: Option<&Value>,
     key: &str,
-) -> ValueResult<Option<Vec<T>>>
-where
-    T::Err: std::fmt::Display,
-{
+) -> ValueResult<Option<Vec<T>>> {
     given
         .map(|given| {
             at_key(key, || {
@@ -1905,7 +1919,7 @@ mod tests {
         // The regression: an explicit index must not depend on there being room
         // left to auto-increment, so a `next_free` that errors is never reached.
         assert_eq!(
-            Reader::transaction_index(&fields, || Err("next_free consulted".to_string())),
+            Reader::transaction_index(&fields, || Err(ValueError::new("next_free consulted"))),
             Ok(7)
         );
     }
