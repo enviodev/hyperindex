@@ -145,7 +145,9 @@ let isStrictNullChecksOff = async (~tsc, ~cwd, ~tsconfig) => {
     // `strict` is on by default since TypeScript 6.
     | _ =>
       let {output} = await runTsc(~tsc, ~cwd, ["--version"])
-      switch /^Version (\d+)\./->RegExp.exec(output)->Option.map(RegExp.Result.matches) {
+      switch /^Version (\d+)\./
+      ->RegExp.exec(output)
+      ->Option.map(RegExp.Result.matches) {
       | Some([Some(major)]) => major->Int.fromString->Option.mapOr(false, major => major < 6)
       | _ => false
       }
