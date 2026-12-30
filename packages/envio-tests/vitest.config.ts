@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 // CI downloads the prebuilt addon there (see .pnpmfile.cjs); locally
@@ -10,6 +11,15 @@ const artifactAddon = path.join(repoRoot, ".envio-artifacts", "envio-linux-x64",
 const devAddon = fs.existsSync(artifactAddon)
   ? artifactAddon
   : path.join(repoRoot, "target", "debug", "envio.node");
+
+// Vitest starts the largest files first, for a slow one not to be left alone at the end. These take
+// minutes and are tiny: what they run is in `RandomHandlerRuns`.
+class RandomHandlerRunsFirst extends BaseSequencer {
+  override async sort(files: TestSpecification[]) {
+    const isFirst = ({ moduleId }: TestSpecification) => Number(moduleId.includes("HandlerRunsFuzz"));
+    return (await super.sort(files)).sort((a, b) => isFirst(b) - isFirst(a));
+  }
+}
 
 export default defineConfig({
   test: {
@@ -20,6 +30,7 @@ export default defineConfig({
     // the handler registration a scenario activates is process-global.
     sequence: {
       concurrent: false,
+      sequencer: RandomHandlerRunsFirst,
     },
     pool: "forks",
     testTimeout: 30_000,
