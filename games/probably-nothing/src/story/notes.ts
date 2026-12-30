@@ -28,9 +28,9 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
     note(18, "blue", "VERIFIED", "Anybody can read how this machine works. It can still be a bad machine."),
   ],
   genesis: [
+    note(2, "green", "MINER", "Makes new coins on a hot computer. They don't dig. They just like the word."),
     note(3, "pink", "TRANSACTION", "One thing somebody did. Like: I gave Sam two dollars."),
     note(5, "yellow", "BLOCKCHAIN", "A notebook. Each box is one page, and tied to the one before."),
-    note(6, "green", "MINER", "Makes the next box and gets paid for it. They don't dig. They just like the word."),
   ],
   dao: [
     note(3, "blue", "DAO", "A club that runs on votes and a machine. No boss."),
@@ -51,22 +51,22 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   peg: [note(5, "yellow", "STABLECOIN", "A coin that promises to be worth one dollar. Ask what's behind it.")],
   merge: [
     note(5, "green", "PROOF OF STAKE", "Before: burn electricity to make a box. Now: leave a deposit, and take turns."),
-    note(6, "blue", "THE MERGE", "The day they stopped guessing. It saved nearly all the electricity. There was no cake."),
+    note(6, "blue", "THE MERGE", "The day they stopped guessing. It saved nearly all the electricity. There was no cake.", 4),
   ],
-  halt: [note(7, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.")],
+  halt: [note(7, "pink", "CUSTODY", "Somebody else looks after your things. All you have is a string.", 1)],
   weekend: [
-    note(3, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank."),
+    note(3, "yellow", "USDC", "A digital dollar. A company keeps real money for each one. Some was in THAT bank.", 1),
     note(4, "pink", "RESERVES", "The real dollars behind the digital one. Some are in this bank."),
     note(6, "green", "OPEN", "The notebook never shuts. Not on Saturday. Not at CHRISTMAS."),
   ],
   letters: [
-    note(1, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why."),
-    note(6, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them."),
-    note(7, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet."),
+    note(1, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why.", 1),
+    note(6, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them.", 1),
+    note(7, "pink", "QUANTUM COMPUTER", "A very cold computer that could open old locks. As far as we know, nobody has a big one yet.", 3),
   ],
   head: [
     note(8, "yellow", "INDEXER", "It reads the whole notebook once and remembers."),
-    note(10, "pink", "SECRET WORDS", "Twelve words that open everything. Never tell ANYBODY. Even if they say please."),
+    note(10, "pink", "SECRET WORDS", "Twelve words that open everything. Never tell ANYBODY. Even if they say please.", 4),
   ],
   locks: [
     note(2, "yellow", "SMART ACCOUNT", "Like a little robot. You can teach it a new lock."),
