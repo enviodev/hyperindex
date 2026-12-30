@@ -674,6 +674,37 @@ chains:
     )
   })
 
+  // https://github.com/enviodev/hyperindex/issues/1954
+  it("names the forc version a Fuel ABI in the format before 0.63 has to be rebuilt with", t => {
+    expectParseError(
+      t,
+      ~files=dict{
+        "abis/legacy-abi.json": `{
+  "types": [{ "typeId": 0, "type": "u64", "components": null, "typeParameters": null }],
+  "functions": [],
+  "loggedTypes": [{ "logId": 0, "loggedType": { "name": "", "type": 0, "typeArguments": null } }],
+  "messagesTypes": [],
+  "configurables": []
+}`,
+      },
+      `
+name: fuel-legacy-abi
+ecosystem: fuel
+chains:
+  - id: 0
+    start_block: 0
+    contracts:
+      - name: Greeter
+        address: 0xb9bc445e5696c966dcf7e5d1237bd03c04e3ba6929bdaedfeebc7aae784c3a0b
+        abi_file_path: abis/legacy-abi.json
+        events:
+          - name: U64Log
+            logId: "0"
+`,
+      `Failed parsing abi types for events in contract Greeter on network 0: Failed to parse ABI: Can't read the Fuel ABI file at "abis/legacy-abi.json". Envio reads the ABI format forc writes since version 0.63.0: rebuild the program with that version or newer, and use the ABI file it writes. The first problem in this one: invalid type: integer \`0\`, expected a string at line 4 column 30`,
+    )
+  })
+
   it("rejects an address listed twice for one Fuel contract", t => {
     expectParseError(
       t,

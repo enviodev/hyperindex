@@ -304,7 +304,7 @@ describe("onTransaction under simulate", () => {
         }),
       )
       .rejects.toThrow(
-        "simulate: transaction at index 0 on chain 1: transactionIndex must be a non-negative integer, got -1",
+        "chains.1.simulate[0].transaction.transactionIndex: expected a non-negative integer, got -1",
       );
   });
 
@@ -404,7 +404,7 @@ describe("onTransaction under simulate", () => {
         }),
       )
       .rejects.toThrow(
-        'simulate: event at index 1 on chain 1: block 0 already has a transaction at index 0 with another "from"',
+        'chains.1.simulate[1].transaction.from: block 0 already has a transaction at index 0 with another "from"',
       );
   });
 
@@ -418,7 +418,7 @@ describe("onTransaction under simulate", () => {
           },
         }),
       )
-      .rejects.toThrow('simulate: transaction at index 0 on chain 1: unknown transaction field "form"');
+      .rejects.toThrow('chains.1.simulate[0].transaction.form: unknown transaction field "form"');
   });
 });
 `,

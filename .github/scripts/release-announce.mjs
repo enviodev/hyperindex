@@ -120,7 +120,7 @@ const telegramRenderer = {
 
 const discordMaxDescriptionLength = 4000;
 
-const truncateDiscordDescription = (description, url) => {
+export const truncateDiscordDescription = (description, url) => {
   if (description.length <= discordMaxDescriptionLength) return description;
   const more = `\n([…](${url}))`;
   const cut = description.slice(0, discordMaxDescriptionLength - more.length);
@@ -189,7 +189,7 @@ export const buildTelegramMessage = (release) => {
   return { text: `${plainHeader}\n\n${plainNotes}\n\n${release.html_url}`, parseMode: undefined };
 };
 
-const postJson = async (url, payload) => {
+export const postJson = async (url, payload) => {
   for (let attempt = 0; attempt <= 3; attempt++) {
     const response = await fetch(url, {
       method: "POST",
@@ -210,7 +210,7 @@ const postJson = async (url, payload) => {
   throw new Error(`${new URL(url).host} kept rate limiting the request`);
 };
 
-const requireEnv = (name) => {
+export const requireEnv = (name) => {
   const value = process.env[name];
   if (!value) throw new Error(`${name} is not set`);
   return value;
