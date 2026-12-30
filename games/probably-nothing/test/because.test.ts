@@ -7,8 +7,9 @@ import { jobsFor } from "../src/play/jobs/index.ts";
 import { JOB_LINES, type JobWords } from "../src/story/job-lines.ts";
 import { RIDE_NOTES } from "../src/story/notes.ts";
 import { PAGES } from "../src/story/pages.ts";
-import { voiceKey } from "../src/story/lines.ts";
-import { BARKS, DARK_ROOM, ENVELOPES, type Line, MORNING, PRETEND, type RideLines, STORY, VERDICT, WAKE } from "../src/story/script.ts";
+import { linesIn, voiceKey } from "../src/story/lines.ts";
+import * as script from "../src/story/script.ts";
+import { BARKS, DARK_ROOM, ENVELOPES, MORNING, PRETEND, type RideLines, STORY, VERDICT, WAKE } from "../src/story/script.ts";
 import { paperOnly } from "./paper-only.ts";
 
 beforeAll(paperOnly);
@@ -80,11 +81,10 @@ test("whatever GM-9 says to what somebody does can come up", () => {
 
 const MOST = { sentences: 2, words: 12, why: 14, so: 18 };
 /** A date, a number, a greeting or a cry, said before the rest. */
-const FIRST_OF_ALL = /^(?:(?:\w+,? ){0,2}\d{4}\. |(?:Friday|Sunday|Monday)\. |Hello! |Behind you! )/;
+const FIRST_OF_ALL = /^(?:\{answer\}\. |(?:\w+,? ){0,2}\d{4}\. |(?:Friday|Sunday|Monday)\. |Hello! |Behind you! )/;
 const wordsIn = (text: string) => text.split(/\s+/).length;
 test("what the story says is short enough to be followed", () => {
-  const spoken = [...RIDES.flatMap((ride) => [...opening(ride), ...ridden(ride).flatMap(({ lines }) => lines.map(([, text]) => text))]), ...Object.values(ENVELOPES).map(({ line }) => line[1]), ...Object.values(DARK_ROOM).filter(Array.isArray).flatMap((lines: Line[]) => lines.map(([, text]) => text)), ...Object.values(MORNING).flat().flatMap((entry) => ("lines" in entry ? [] : [entry[1]]))];
-  const tooLong = spoken.filter((text) => {
+  const tooLong = linesIn(Object.values(script)).map(([, text]) => text).filter((text) => {
     const sentences = text.replace(FIRST_OF_ALL, "").split(/(?<=[.?!])\s+/);
     return sentences.length > MOST.sentences || sentences.some((sentence) => wordsIn(sentence) > MOST.words);
   });

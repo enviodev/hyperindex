@@ -29,7 +29,7 @@ export interface Stop {
 
 /** Metres from the wagon to what it stands for: near enough to be large, and far enough to be clear of the desk. */
 const BEFORE: Record<Exclude<StopKind, "job" | "mirror">, number> = { scene: 4.4, tempting: 3.2, street: 2.8, place: 4 };
-/** Scenes that are only ridden past, slowly enough to be seen: nobody has a word to say about them. */
+/** Scenes that are only ridden past, for nobody has a word to say about them. */
 const RIDDEN_PAST: Partial<Record<string, readonly number[]>> = { kitties: [7] };
 export const isRiddenPast = (look: string, hall: number): boolean => RIDDEN_PAST[look]?.includes(hall) ?? false;
 /** A place that is nearer than this to another stop is seen from there. */

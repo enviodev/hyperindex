@@ -76,6 +76,23 @@ test("a rhythm that was tooted since is kept, though there was none before", () 
   expect(new Save().data.rhythm).toEqual([{ at: 0, isLong: true }, { at: 0.5, isLong: false }]);
 });
 
+/** Each is one step past what may be there. */
+const JUST_WRONG: Record<string, unknown[]> = {
+  put: ["morning", "dyor"], verdict: ["probably"], helps: ["toString", "pigeon"],
+  thrown: [{ toy: 14, times: 1 }, { toy: -1, times: 1 }, { toy: 0, times: 0 }, { toy: 0, times: 5 }, { toy: 0.5, times: 1 }],
+  rhythm: [[], [{ at: 0.1, isLong: true }], [{ at: 0, isLong: 1 }], [{ at: 0, isLong: true }, { at: 0, isLong: true }], [{ at: 0, isLong: true }, { at: 30.1, isLong: true }], Array.from({ length: 7 }, (_, at) => ({ at, isLong: false }))],
+  envelopePage: [{ choices: ["fly"], brokeAt: 0 }, { choices: [], brokeAt: 1.1 }, { choices: Array(13).fill("wait"), brokeAt: 0 }],
+  readBack: ["kept", { lines: Array(5).fill("sock") }, { lines: ["x".repeat(40)] }],
+  passedOn: ["", "1AAA", "2AAAbQx9", "1AAAbQx", "1AAAbQx!", `1AAA${"bQx9".repeat(25)}`],
+};
+test("what is one step past what may be there is as if nothing were there", () => {
+  const read = Object.entries(JUST_WRONG).flatMap(([field, values]) => values.map((value) => {
+    drawerWith({ [field]: value });
+    return [field, value, new Save().data[field as never]];
+  }));
+  expect(read.filter(([, , data]) => data !== null)).toEqual([]);
+});
+
 const isOneOf = (...values: unknown[]) => (value: unknown) => values.includes(value);
 const isNumberIn = (from: number, to: number) => (value: unknown) => typeof value === "number" && value >= from && value <= to;
 const hasOnly = (looks: Record<string, (value: unknown) => boolean>) => (value: unknown) => typeof value === "object" && value !== null && Object.entries(looks).every(([key, isRight]) => isRight((value as Record<string, unknown>)[key]));

@@ -30,7 +30,8 @@ export interface Recording {
   text: string;
 }
 
-const linesIn = (value: unknown): Line[] => {
+/** Every line in a part of the script, however deep. */
+export const linesIn = (value: unknown): Line[] => {
   if (!Array.isArray(value)) return typeof value === "object" && value !== null ? Object.values(value).flatMap(linesIn) : [];
   if (value.length === 2 && typeof value[0] === "string" && typeof value[1] === "string") return [value as unknown as Line];
   return value.flatMap(linesIn);

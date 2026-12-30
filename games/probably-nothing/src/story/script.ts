@@ -119,7 +119,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     wrong: {
       "0.1": ["gm9", "{answer}. That's people joining the club. We want to know if they voted, so count the votes."],
       "0.2": ["gm9", "{answer}. That's people lending out their coins. We want to know if they voted, so count the votes."],
-      "1.0": ["gm9", "{answer}. That isn't the club. Nobody votes in there. Try the club."],
+      "1.0": ["gm9", "{answer}. That isn't the club, and nobody votes in there. Try the club."],
       measure: ["gm9", "{answer} people voted, and some voted twice. Count every vote."],
     },
     right: [["gm9", "{answer} votes, so they really did! The door's open: let's see how it went."]],
@@ -375,7 +375,8 @@ export const MORNING: { room: Line[]; call: Line[]; way: Line[]; ride: RideLines
     { hall: 1, about: "scene", lines: [["gm9", "We rode past one thing: 2019. Somebody sends a stranger a little money, to pass on."]] },
     // "In total, 278 unique participants from 56 countries have sent the Torch" https://bitcoinmagazine.com/articles/vidi-vici-satoshi-lightning-torch-has-reached-its-final-destination/ (read 30 December 2026)
     { hall: 3, about: "scene", lines: [["gm9", "Nobody had to do it. 278 people passed it on, in 56 countries."]] },
-    { hall: 4, about: "scene", lines: [["gm9", "In the end, the money bought food for people who needed it."]] },
+    // "transmute its altruistic embers into food, necessities and medicine for Venezuelans in need" https://bitcoinmagazine.com/articles/vidi-vici-satoshi-lightning-torch-has-reached-its-final-destination/ (read 30 December 2026)
+    { hall: 4, about: "scene", lines: [["gm9", "In the end, the money was given to feed people in need."]] },
     { hall: 6, about: [-2.9, 1.85, 6.45], lines: [["gm9", "Grandad wrote: nice idea, won't work. We've just ridden through it."]] },
   ],
   whistle: [["gm9", "It's asking you. Pull the whistle."]],
@@ -416,15 +417,15 @@ export const LOOK: Record<string, { from: number; line: Line }[]> = {
     { from: 0, line: ["gm9", "That's my piggy bank. It's having a rest."] },
     { from: PIG_IS_MENDED, line: ["gm9", "New words. Don't ask me, I won't say."] },
   ],
-  stove: [{ from: 0, line: ["gm9", "That's the stove. It used to be a computer. It got too hot."] }],
+  stove: [{ from: 0, line: ["gm9", "That's the stove. It used to be a computer, and it got too hot."] }],
   coats: [{ from: 0, line: ["gm9", "Those coats aren't ours. Leave them, please."] }],
   tin: [{ from: 0, line: ["gm9", "Don't move the tin. It holds everything up."] }],
   board: [{ from: 0, line: ["gm9", "That says how many days there was no robbery. We rub it out so often, there's a hole in it."] }],
   window: [{ from: 0, line: ["gm9", "It's sunny. It's always four o'clock."] }],
   wire: [{ from: 2, line: ["gm9", "The telephone wire goes down. Why does it go down?"] }],
   clock: [{ from: 0, line: ["gm9", "That clock always says ten past ten. It's right twice a day."] }],
-  shelf: [{ from: 0, line: ["gm9", "Was it nothing? Do a job on a ride, and a piece of it goes here, as evidence."] }],
-  plug: [{ from: 0, line: ["gm9", "TAPE plays a recording. TODAY is live. They're both true."] }],
+  shelf: [{ from: 0, line: ["gm9", "Was it nothing? Do a job on a ride, and a piece goes here."] }],
+  plug: [{ from: 0, line: ["gm9", "TAPE plays a recording, and TODAY is live. They're both true."] }],
   poster: [{ from: 0, line: ["gm9", "That poster says: turn it off. I don't like that poster."] }],
 };
 
@@ -433,5 +434,5 @@ export const BARKS = {
   approval: [["gm9", "Somebody told a machine: take as much as you like. That's never a good idea."]],
   approvalAgain: [["gm9", "This paper says: take everything. Read before you sign."]],
   tug: [["gm9", "You can't take that. You can only look."]],
-  gap: [["gm9", "There's a gap in that wall. I can see trees. It's probably nothing."]],
+  gap: [["gm9", "There's a gap in that wall, and trees behind it. It's probably nothing."]],
 } satisfies Record<string, Line[]>;

@@ -4,20 +4,19 @@ import { expect, test } from "vitest";
 import { CARDS } from "../src/collapse/cards.ts";
 import { JOB_LINES, type JobWords } from "../src/story/job-lines.ts";
 import { PAGES } from "../src/story/pages.ts";
-import { DARK_ROOM, DOOR, ENVELOPES, FIRST_CALL, MORNING, NO_OLD_LOCKS, STORY, WAKE, type Line } from "../src/story/script.ts";
+import { linesIn } from "../src/story/lines.ts";
+import * as script from "../src/story/script.ts";
 
-const linesOf = (value: unknown): string[] => (!Array.isArray(value) ? (typeof value === "object" && value !== null ? Object.values(value).flatMap(linesOf) : []) : value.length === 2 && ["gm9", "helpline"].includes(value[0]) ? [(value as unknown as Line)[1]] : value.flatMap(linesOf));
-const { nudges: _, ...darkRoom } = DARK_ROOM;
 /** Each text, and the file that it is written in. */
 const SAID: Record<string, readonly string[]> = {
-  "src/story/script.ts": linesOf([WAKE, FIRST_CALL, STORY, ENVELOPES, darkRoom, DOOR, NO_OLD_LOCKS, MORNING]),
+  "src/story/script.ts": linesIn(Object.values(script)).map(([, text]) => text),
   "src/story/job-lines.ts": Object.values<JobWords>(JOB_LINES).flatMap(({ why, said }) => [why, ...(said ? [said[1]] : [])]),
   "src/story/pages.ts": Object.values(PAGES).flatMap(({ so, fact }) => [so, fact]),
   "src/collapse/cards.ts": CARDS.map(({ really }) => really),
 };
 const IS_CLAIM = /\d|\b(?:eleven|thirteen|(?:four|fif|six|seven|eigh|nine)teen|twenty|(?:thir|for|fif|six|seven|eigh|nine)ty|hundreds?|thousands?|millions?|billions?|a (?:half|third|quarter) of|ever|most|dearest|first|nobody has built)\b/i;
 /** These sound like one, and say nothing about the world. */
-const NO_CLAIMS = [/^Hello! I'm GM-9\./, /^\{answer\}/, /^Shall I go first\?$/, /^It has paid twice\./, /^The very first/];
+const NO_CLAIMS = [/^Hello! I'm GM-9\./, /^\{answer\}/, /^Shall I go first\?$/, /^It has paid twice\./, /^It.s locked\./, /^These are the first things you ever lit\./];
 /** Where it is written, or the boxes and the recording that it was counted in. */
 const SOURCE = /"[^"]{12,}" https:\/\/\S+ \(read \d{1,2} [A-Z][a-z]+ 20\d\d\)/;
 const COUNTED = /\b\d{1,3}(?:,\d{3})+\b/;

@@ -97,8 +97,9 @@ const isWayBack = (value: unknown): value is WayBack => {
 };
 /** Loose toys and times that there are, toots in a rhythm and seconds from its first to its last, choices in the envelope's story, and lines that the machine reads back. */
 const MOST = { toys: 14, times: 4, toots: 6, seconds: 30, choices: 12, lines: 4 } as const;
-const CALLERS: readonly unknown[] = ["jar", "ticket", "envelope"] satisfies Caller[];
-const OPTIONS: readonly unknown[] = ["fast", "wait", "kitten", "yam", "shop", "keep", "fetch", "leave", "coupons", "helpline", "lend", "sorry", "take", "let-him"] satisfies OptionId[];
+const CALLERS: Record<Caller, true> = { jar: true, ticket: true, envelope: true };
+const OPTIONS: Record<OptionId, true> = { fast: true, wait: true, kitten: true, yam: true, shop: true, keep: true, fetch: true, leave: true, coupons: true, helpline: true, lend: true, sorry: true, take: true, "let-him": true };
+const isOneOf = (known: object, value: unknown): boolean => typeof value === "string" && Object.hasOwn(known, value);
 /** A version, what came before the first box, and at most 24 boxes of four letters each. */
 const ROW_OF_BOXES = /^1[\w-]{3}(?:[\w-]{4}){1,24}$/;
 const isIn = (value: unknown, from: number, to: number): value is number => typeof value === "number" && value >= from && value <= to;
@@ -114,7 +115,7 @@ const isRhythm = (value: unknown): boolean => {
 };
 const isEnvelopePage = (value: unknown): boolean => {
   const { choices, brokeAt } = (value ?? {}) as Record<string, unknown>;
-  return Array.isArray(choices) && choices.length <= MOST.choices && choices.every((choice) => OPTIONS.includes(choice)) && isIn(brokeAt, 0, 1);
+  return Array.isArray(choices) && choices.length <= MOST.choices && choices.every((choice) => isOneOf(OPTIONS, choice)) && isIn(brokeAt, 0, 1);
 };
 const isReadBack = (value: unknown): boolean => {
   const { lines } = (value ?? {}) as Record<string, unknown>;
@@ -131,7 +132,7 @@ const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } =
   showing: (value) => value === null || (isCard((value as SaveData["showing"])!.card) && isWayBack((value as SaveData["showing"])!.back)),
   put: (value) => value === null || isRideOfStory(value),
   verdict: (value) => value === null || value === "nothing" || value === "something",
-  helps: (value) => value === null || CALLERS.includes(value),
+  helps: (value) => value === null || isOneOf(CALLERS, value),
   thrown: (value) => value === null || isThrown(value),
   rhythm: (value) => value === null || isRhythm(value),
   envelopePage: (value) => value === null || isEnvelopePage(value),
