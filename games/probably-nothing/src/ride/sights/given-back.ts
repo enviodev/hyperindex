@@ -46,7 +46,7 @@ export const forSafekeeping = scene({
     const away = smoothstep(4.4, 5, part);
     const rescuer: Person = { x: -0.39 + walks * 0.34 - away * 0.34, y: goes * 0.05, z: 0.85 - walks * 0.15 + away * 0.15, size: 1.3, turn: 2.2 - away * 0.4, lean: part < WALKS.there ? Math.sin(part * 8) * 0.06 : 0, arms: [{ out: 0.1, fore: 1 + tips * 0.5 }, { out: 0.1, fore: 1 + tips * 0.5 }], color: DUCKS.dog };
     stage.person(rescuer);
-    stage.pin(bucket, rescuer, [0, 0.4 + tips * 0.12, 0.34], { tilt: tips * 0.9 });
+    stage.pin(bucket, rescuer, [0, 0.36 + tips * 0.2, 0.58], { tilt: tips * 0.9 });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, WALKS.tips, WALKS.every)) audio.plate();
@@ -62,17 +62,17 @@ export const givenBack = scene({
     return { box, plate, one };
   },
   pose(stage, { box, plate, one }, time) {
-    lay(box, [0.16, 0, -0.45], { turn: -0.1 });
+    lay(box, [0.12, 0, -0.62], { turn: -0.1 });
     const part = time % GIVES.every;
     const gives = smoothstep(0.2, GIVES.out, part) * (1 - smoothstep(1.9, 2.5, part));
-    stage.person({ x: 0.52, z: 0.12, size: 1.25, turn: -0.65, tilt: gives * 0.08, nods: 0.15, arms: [{ out: 0.1, fore: 0.4 + gives * 1 }, { out: 0.1, fore: 0.4 }], color: DUCKS.dog });
+    stage.person({ x: 0.44, z: 0.2, size: 1.25, turn: -0.65, tilt: gives * 0.08, nods: 0.15, arms: [{ out: 0.1, fore: 0.4 + gives * 1 }, { out: 0.1, fore: 0.4 }], color: DUCKS.dog });
     const glad = Math.abs(Math.sin(clamp(part - GIVES.there, 0, 1.2) * Math.PI * 2.5)) * 0.06;
     const they: Person = { x: -0.48, y: glad, z: 0.62, size: 1.08, turn: 1.75, nods: -0.15, arms: [{ out: -0.1, fore: 1.25 }, { out: -0.1, fore: 1.25 }], color: DUCKS.hodler };
     stage.person(they);
-    stage.pin(plate, they, [0, 0.46, 0.33]);
+    stage.pin(plate, they, [0, 0.4, 0.47]);
     const flies = smoothstep(GIVES.out, GIVES.there, part);
     one.visible = part > 0.3;
-    lay(one, [0.32 - flies * 0.46, 0.62 + Math.sin(flies * Math.PI) * 0.22 - flies * 0.03, 0.5 + flies * 0.06], { turn: 0.3, tilt: -flies * 1.5 }, 0.9 * smoothstep(0.3, 0.5, part) * (1 - smoothstep(3.3, 3.6, part)));
+    lay(one, [0.26 - flies * 0.36, 0.62 + Math.sin(flies * Math.PI) * 0.22 - flies * 0.06, 0.62], { turn: 0.3, tilt: -flies * 1.5 }, 0.9 * smoothstep(0.3, 0.5, part) * (1 - smoothstep(3.3, 3.6, part)));
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, GIVES.there, GIVES.every)) audio.pop(1.6, 0.45);

@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { type Person, springs } from "../rooms/people.ts";
+import { HEAD, NECK } from "../../life/bodies.ts";
 import { loadToyModel } from "../../world/toys.ts";
-import { board, Label, put, Workbench } from "../../world/workshop.ts";
+import { board, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
 import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
@@ -13,18 +14,27 @@ import { comesRound } from "./sight.ts";
 const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 const heap = (bench: Workbench, x: number, y: number, z: number, radius: number, [wide, high, deep]: At = [1, 0.5, 1]) => bench.add("felt", ball(radius, x, y, z, [wide, high, deep], 16), "#f8fbff");
 
+/** As thick as a finger at its edge, and as a hand on top. Its origin is where a head sits on its body. */
+export function snowOnAHead(): Promise<THREE.Group> {
+  const steps = 7;
+  const outline = Array.from({ length: steps * 2 + 1 }, (_, i) => {
+    const out = Math.min(i, steps * 2 - i) / steps;
+    const far = HEAD.radius * (i < steps ? 0.95 : 1.02 + 0.2 * Math.sqrt(1 - out ** 2));
+    return new THREE.Vector2(Math.sin(out * 0.75) * far, Math.cos(out * 0.75) * far);
+  });
+  return new Workbench("snow on a head").add("felt", plain(new THREE.LatheGeometry(outline, 18).translate(0, HEAD.y, 0)), "#f8fbff").glue();
+}
 const FLAKES = { count: 24, falls: 3.4, high: 2.8 };
 /** February 2014: snow, a shut door, and somebody who has come a long way to ask. */
 export const suitcaseInTheSnow = scene({
   still: 1.2,
   make: async () => {
     const snow = new Workbench("snow before a shut shop");
-    for (const [x, z, radius] of [[-0.8, 0.35, 0.36], [0.78, 0.42, 0.42], [0.2, 0.34, 0.3], [-0.35, 0.5, 0.2]] as const) heap(snow, x, 0.05, z, radius);
+    for (const [x, z, radius] of [[-0.65, 0.35, 0.3], [0.5, 0.42, 0.36], [0.2, 0.34, 0.3], [-0.35, 0.5, 0.2]] as const) heap(snow, x, 0.05, z, radius);
     // On the awning, and hanging over its edge.
     for (let i = 0; i < 6; i++) heap(snow, -0.75 + i * 0.3, 2.03 - (i % 2) * 0.02, 0.36, 0.2, [1.1, 0.42, 1.25]);
     heap(snow, 0, 0.97, 0.36, 0.25, [2, 0.2, 0.6]);
-    const cap = heap(new Workbench("snow on a head"), 0, 0.4, 0, 0.17, [1.15, 0.5, 1.1]);
-    const [shop, shut, drifts, luggage, onHead, flake] = await Promise.all([counter({ wall: "#8f9bbd", trim: "#6d7aa6" }), shutter("#c4cbe0"), snow.glue(), suitcase("#ee8a7a"), cap.glue(), new Workbench("snowflake").add("felt", ball(0.042, 0, 0, 0, [1, 1, 1], 8), "#ffffff").glue()]);
+    const [shop, shut, drifts, luggage, onHead, flake] = await Promise.all([counter({ wall: "#8f9bbd", trim: "#6d7aa6" }), shutter("#c4cbe0"), snow.glue(), suitcase("#ee8a7a"), snowOnAHead(), new Workbench("snowflake").add("felt", ball(0.042, 0, 0, 0, [1, 1, 1], 8), "#ffffff").glue()]);
     shut.position.set(0, HATCH.hole.bottom + HATCH.hole.high, 0.2);
     shop.add(shut, drifts);
     const { geometry, material } = flake.children[0] as THREE.Mesh;
@@ -34,12 +44,12 @@ export const suitcaseInTheSnow = scene({
   },
   pose: (stage, { shop, luggage, onHead, flakes }, time) => {
     const { side } = stage;
-    lay(shop, [side * 0.12, 0, -0.75]);
+    lay(shop, [0, 0, -0.75]);
     const cold = Math.sin(time * 27) * 0.012;
     const asker: Person = { x: -side * 0.18, z: 0.38, size: 1.3, turn: -side * 0.12, lean: cold, color: DUCKS.coldStorage, looks: -side * 0.2, nods: 0.1, arms: [{ fore: 0.1, out: 0.1 }, { fore: 0.1, out: 0.1 }] };
     stage.person(asker);
-    lay(luggage, [-side * 0.72, 0.04, 0.62], { turn: side * 0.25 });
-    stage.pin(onHead, asker, [0, 0.52, 0], { size: 1.05 });
+    lay(luggage, [side * 0.62, 0.04, 0.66], { turn: -side * 0.25 });
+    stage.pin(onHead, asker, [0, NECK, 0], { tilt: 0.1 });
     const at = new THREE.Matrix4();
     for (let i = 0; i < FLAKES.count; i++) {
       const part = (time / FLAKES.falls + i * 0.618) % 1;
@@ -71,6 +81,7 @@ const MINDS = 5.4;
 export const duckForATicket = scene({
   still: 4,
   looksAt: 1.3,
+  touches: { shop: "the keeper stands in the hatch" },
   make: async () => {
     const [shop, bird] = await Promise.all([counter({ wall: "#ffd66e", trim: "#e2604e", sign: "WE MIND YOUR DUCK" }), duck(DUCK_SIZE)]);
     return { shop, bird, paper: ticket(false) };
@@ -80,13 +91,13 @@ export const duckForATicket = scene({
     lay(shop, [0, 0, -0.62]);
     const part = time % MINDS;
     const over = smoothstep(1.1, 1.9, part), away = smoothstep(2.1, 2.5, part), comes = smoothstep(2.5, 3.2, part), again = smoothstep(MINDS - 0.35, MINDS, part);
-    const keeper: Person = { x: -side * 0.12, y: 0.72, z: -0.44, size: 0.95, turn: side * 0.1, tilt: 0.1 * over * (1 - away), looks: side * 0.45 * (1 - away * 0.4), nods: 0.12, color: DUCKS.bull, arms: [{ fore: 0.9 + over * 0.4 }, { fore: 0.9 + comes * 0.4 }] };
+    const keeper: Person = { x: -side * 0.26, y: 0.7, z: -0.58, size: 0.95, turn: side * 0.1, tilt: 0.1 * over * (1 - away), looks: side * 0.45 * (1 - away * 0.4), nods: 0.12, color: DUCKS.bull, arms: [{ fore: 0.9 + over * 0.4 }, { fore: 0.9 + comes * 0.4 }] };
     const hands = 1.25 - over * 0.25;
     const guest: Person = { x: side * 0.7, z: 0.24, size: 1.25, turn: -side * 1.9, tilt: 0.07 * over * (1 - comes), looks: side * 0.45 * comes, nods: 0.16 * comes, color: DUCKS.whale, arms: [{ fore: hands, out: -0.1 }, { fore: hands, out: -0.1 }] };
     for (const person of [keeper, guest]) stage.person(person);
-    const [held, shelf]: [At, At] = [[side * 0.4, 0.78, 0.1], [side * 0.02, SHELF, -0.27]];
-    lay(bird, between(between(held, shelf, over, 0.16), [-side * 0.38, SHELF, -0.46], away), { turn: -side * (0.9 - over * 0.8) }, 1 - again);
-    lay(paper, between([side * 0.02, SHELF + 0.2, -0.3], [side * 0.32, 0.98, 0.3], comes, 0.22), { turn: -side * 0.1, lean: -side * 0.12 }, comes > 0 ? 1.15 * (1 - again) : 0);
+    const [held, shelf]: [At, At] = [[side * 0.34, 0.86, -0.02], [side * 0.3, SHELF, -0.24]];
+    lay(bird, between(between(held, shelf, over, 0.16), [side * 0.34, SHELF, -0.33], away), { turn: -side * (0.9 - over * 0.8) }, 1 - again);
+    lay(paper, between([-side * 0.12, SHELF + 0.2, -0.12], [side * 0.18, 1, 0.34], comes, 0.22), { turn: -side * 0.1, lean: -side * 0.12 }, comes > 0 ? 1.15 * (1 - again) : 0);
   },
   sounds: (audio, before, time) => {
     if (comesRound(before, time, 1.9, MINDS)) audio.squeak();
@@ -136,38 +147,54 @@ export const theHatchShuts = scene({
   },
 });
 
-const RETURNS = 5;
-/** The same one, years later, and the same ticket, worn soft. Somebody else minds the shop now, and gives the duck back. Behind them somebody still waits. */
-export const theDuckComesBack = scene({
-  still: 3.6,
+const ASKS = 8.8;
+/** More than nothing, and not a duck. */
+function threeCoins(): Promise<THREE.Group> {
+  const bench = new Workbench("the price of a duck");
+  for (let i = 0; i < 3; i++) bench.add("gloss", put(turned(0.09, 0.09, 0.03, 20, 0.008), (i - 1) * 0.012, 0.015 + i * 0.031, 0), i === 1 ? "#ffdc74" : "#ffc83d");
+  return bench.glue();
+}
+/** The same one, years later, and the same ticket, worn soft. Somebody else minds the shop now, and gives back what a duck cost on the day the shop shut. The duck stays on the shelf. Behind them somebody still waits. */
+export const thePriceOfADuck = scene({
+  still: 4.6,
   looksAt: 1.2,
+  touches: { shop: "the clerk stands in the hatch" },
   make: async () => {
-    const seat = new Workbench("box to sit on").add("wood", put(board(0.5, 0.3, 0.42, 0.03), 0, 0.15, 0));
-    const [shop, bird, box] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), duck(DUCK_SIZE), seat.glue()]);
-    return { shop, bird, box, worn: ticket(true), waiting: ticket(true) };
+    const seat = new Workbench("box to sit on").add("wood", put(board(0.44, 0.16, 0.38, 0.03), 0, 0.08, 0));
+    const [shop, bird, box, price] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), duck(DUCK_SIZE), seat.glue(), threeCoins()]);
+    return { shop, bird, box, price, worn: ticket(true), waiting: ticket(true) };
   },
-  pose: (stage, { shop, bird, box, worn, waiting }, time) => {
+  pose: (stage, { shop, bird, box, price, worn, waiting }, time) => {
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
-    const part = time % RETURNS;
-    const gives = smoothstep(0.3, 0.9, part), reaches = smoothstep(1.3, 2.3, part), taken = smoothstep(2.3, 2.8, part), again = smoothstep(RETURNS - 0.4, RETURNS, part);
-    const glad = taken * (1 - again);
-    const guest: Person = { x: -side * 0.2, z: 0.62, size: 1.25, turn: -side * (0.15 + glad * 0.2) + side * 2.3 * (1 - taken) * (1 - again), lean: glad * Math.sin(time * 5) * 0.05, nods: 0.2 * glad, color: DUCKS.whale, arms: [{ fore: 1.15, out: -glad * 0.45 }, { fore: 1.15, out: -glad * 0.45 }] };
+    lay(bird, [-side * 0.36, SHELF, -0.33], { turn: side * 0.1 });
+    const part = time % ASKS;
+    const gives = smoothstep(0.3, 0.9, part), reaches = smoothstep(1.3, 2.3, part), taken = smoothstep(2.3, 2.9, part), turns = smoothstep(2.9, 4.4, part), again = smoothstep(ASKS - 1.55, ASKS - 0.05, part);
+    // Beside the hatch, so that whoever rides by sees what is handed over. Then away from it with what there is, and back for the next time.
+    const away = turns * (1 - again);
+    const guest: Person = { x: side * 0.5, z: 0.5, size: 1.25, turn: -side * (2.1 - away * 1.9), nods: 0.05 + away * 0.3, color: DUCKS.whale, arms: [{ fore: 1.3, out: -away * 0.3 }, { fore: 1.3, out: -away * 0.3 }] };
     stage.person(guest);
-    const from: At = [side * 0.12, SHELF, -0.34];
-    const palm = between(from, [side * 0.05, 1.02, -0.06], reaches);
-    const hands = { fore: 0.9 + reaches * (1 - glad) * 0.6, out: 0.05 };
-    stage.person({ x: side * 0.12, y: 0.68, z: -0.5, size: 1, tilt: reaches * (1 - glad) * 0.14, nods: 0.12, color: DUCKS.moon, arms: [hands, hands] });
-    const hug = new THREE.Object3D();
-    stage.pin(hug, guest, [0, 0.3, 0.34]);
-    lay(bird, between([palm[0], palm[1] + 0.02, palm[2]], hug.position.toArray(), taken), { turn: guest.turn! * taken }, reaches * (1 - again));
-    lay(worn, between([-side * 0.1, 0.95, 0.2], [side * 0.1, SHELF + 0.1, -0.4], gives), { tilt: -0.5, lean: 0.12 }, 1 - smoothstep(0.85, 1, gives) + again);
-    const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, looks: -side * 0.5 * glad, nods: 0.22 * (1 - glad), color: DUCKS.shill, arms: [{ fore: 0.9, out: -0.25 }, { fore: 0.9, out: -0.25 }] };
-    lay(box, [side * 0.72, 0, 0.36], { turn: -side * 0.5 });
+    const hands = { fore: 0.9 + reaches * (1 - taken) * 0.6, out: 0.05 };
+    const clerk: Person = { x: side * 0.16, y: 0.68, z: -0.54, size: 1, tilt: reaches * (1 - taken) * 0.14, nods: 0.12, color: DUCKS.moon, arms: [hands, hands] };
+    stage.person(clerk);
+    const [given, kept] = [new THREE.Object3D(), new THREE.Object3D()];
+    // Two places, and nothing to see.
+    given.visible = kept.visible = false;
+    // From the wing of the one into the wing of the other, on the side of the line, where nobody is in front of it.
+    const wing = side > 0 ? 0 : 1;
+    stage.hold(given, clerk, wing, {}, [0, 0, 0.1]);
+    stage.hold(kept, guest, wing, {}, [side * 0.02, 0, 0.1]);
+    const lies: At = [given.position.x, SHELF, given.position.z];
+    lay(price, between(between(lies, given.position.toArray(), reaches), kept.position.toArray(), taken, 0.12), {}, smoothstep(0.9, 1.3, part) * (1 - smoothstep(ASKS - 2.1, ASKS - 1.6, part)));
+    // It stays where the clerk has put it down.
+    lay(worn, between([side * 0.12, 1.08, 0.12], [side * 0.24, HATCH.hole.bottom + 0.05, -0.08], gives), { tilt: -0.5 - gives * (Math.PI / 2 - 0.85), lean: 0.12 }, smoothstep(0, 0.25, part) * (1 - again));
+    const sitter: Person = { x: -side * 0.3, y: 0.15, z: 0.98, size: 0.8, turn: -side * 0.1, nods: 0.22, color: DUCKS.shill, arms: [{ fore: 1.1, out: -0.15 }, { fore: 1.1, out: -0.15 }] };
+    lay(box, [-side * 0.3, 0, 0.95], { turn: -side * 0.1 });
     stage.person(sitter);
-    stage.pin(waiting, sitter, [0, 0.31, 0.29], { tilt: -0.35, size: 0.8 });
+    // On the chest, under the bill, where whoever rides by can read it.
+    stage.pin(waiting, sitter, [0, 0.24, 0.41], { tilt: -0.12, size: 0.8 });
   },
   sounds: (audio, before, time) => {
-    if (comesRound(before, time, 2.6, RETURNS)) audio.squeak();
+    if (comesRound(before, time, 2.8, ASKS)) audio.tock(1, 0.4);
   },
 });

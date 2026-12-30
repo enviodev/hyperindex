@@ -10,7 +10,7 @@ import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
 import { HallPaint } from "./hall-paint.ts";
-import { type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
+import { type BuiltIn, type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
 import { scrapWithPictures } from "./workshop.ts";
 import { isJokeThing, JOKE_THINGS } from "./joke-things.ts";
 import { JOKE_TOYS, type JokeToy } from "./joke-toys.ts";
@@ -134,6 +134,7 @@ export class Tunnel {
   /** What it was built for when it was last drawn. Somebody may have asked for its holes since, and had it built again. */
   private readonly drawnFor = new Map<Hall, string>();
   private readonly pins = new Map<Hall, Pinned[]>();
+  private readonly builtIn = new Map<Hall, (BuiltIn & { side: -1 | 1 })[]>();
   private readonly crowds = new Map<PartId | Thing, Crowd>();
   /** What is drawn of a part from where nobody can tell the difference. */
   private readonly farCrowds = new Map<PartId | Thing, Crowd>();
@@ -335,13 +336,20 @@ export class Tunnel {
   walk(halls: readonly number[]): void {
     for (const index of halls) this.halls[index]!.walked = true;
   }
+  /** Opens the wall for the front of something that is built into it: see `HallPlan.buildIn`. */
+  async buildIn(index: number, side: -1 | 1, place: BuiltIn): Promise<void> {
+    await this.load("board");
+    const hall = this.halls[index]!;
+    this.builtIn.set(hall, [...(this.builtIn.get(hall) ?? []), { ...place, side }]);
+    this.changed = true;
+  }
   /** Where notes stand beside the line in a hall. */
   notesIn(hall: number): Bay[] {
     return (this.pins.get(this.halls[hall]!) ?? []).map(({ bay }) => bay);
   }
 
   private keyOf(hall: Hall): string {
-    return `${hall.open} ${hall.claimed} ${hall.walked} ${this.pins.get(hall)?.length ?? 0}`;
+    return `${hall.open} ${hall.claimed} ${hall.walked} ${this.pins.get(hall)?.length ?? 0} ${this.builtIn.get(hall)?.length ?? 0}`;
   }
   private build(hall: Hall): HallPlan {
     const pinned = this.pins.get(hall) ?? [];
@@ -353,6 +361,7 @@ export class Tunnel {
     const index = hall === this.entrance ? BUILT_LIKE : hall.index;
     const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: hall === this.entrance ? 0 : clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay, data, position }) => (tagOf(data) ? bay : { ...bay, free: position.y > SHELF_TOPS[2] ? 1 : 2 })), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
     style.build(plan);
+    for (const { side, ...place } of this.builtIn.get(hall) ?? []) plan.buildIn(place, side, style.bounce.walls, (part) => this.boxOf(part));
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     if (hall === this.entrance) plan.move(HALL_LENGTH * (BUILT_LIKE + 1));
     this.built.set(hall, { plan, key });
@@ -377,17 +386,21 @@ export class Tunnel {
   hallAt(z: number): Hall | undefined {
     return this.halls[clamp(Math.floor(-z / HALL_LENGTH), 0, this.halls.length - 1)];
   }
+  private boxOf(kind: PartId | Thing): THREE.Box3 | null {
+    const geometry = this.crowds.get(kind)?.meshes[0]?.geometry;
+    if (!geometry) return null;
+    if (!geometry.boundingBox) geometry.computeBoundingBox();
+    return geometry.boundingBox;
+  }
   /** The shelves of a hall and what is on them, its arch, and whatever large stands about in it. */
   solidsIn(hall: Hall, onKnock: (record: ThingRecord) => void): Solid[] {
     const box = (kind: PartId | Thing, matrix: THREE.Matrix4): Solid[] => {
-      const geometry = this.crowds.get(kind)?.meshes[0]?.geometry;
-      if (!geometry) return [];
-      geometry.boundingBox ?? geometry.computeBoundingBox();
+      const boundingBox = this.boxOf(kind);
+      if (!boundingBox) return [];
       const [at, turn, size] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3()];
       matrix.decompose(at, turn, size);
-      const { boundingBox } = geometry;
-      const half = boundingBox!.getSize(new THREE.Vector3()).multiply(size).multiplyScalar(0.5);
-      return [{ half, at: boundingBox!.getCenter(new THREE.Vector3()).applyMatrix4(matrix), turn }];
+      const half = boundingBox.getSize(new THREE.Vector3()).multiply(size).multiplyScalar(0.5);
+      return [{ half, at: boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(matrix), turn }];
     };
     const { placed } = this.build(hall);
     const isRound = placed.some(({ part }) => part === "plushArch");

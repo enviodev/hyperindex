@@ -321,19 +321,19 @@ export const CHIN_AT = 38.6;
 const HOLLOWS = ([[-0.95, 2.72, 2.55], [0.95, 2.72, 2.55]] as const).map((at) => egg(at, [1.08, 0.46, 1.5]));
 /** Its head has broken off like an old trunk. One branch is left of what grew there, and stumps. */
 const SNAGS = [
-  [[-0.7, 4.5, -0.4], [-1.9, 7.9, -0.8], 0.95, 0.38],
-  [[-1.35, 6.2, -0.6], [-0.2, 8, -0.9], 0.5, 0.22],
-  [[-1.6, 6.9, -0.7], [-3, 7.7, -0.9], 0.36, 0.16],
-  [[0.6, 4.7, -0.4], [1, 6, -0.8], 0.9, 0.5],
-  [[1.4, 4.2, -0.6], [2.2, 5.3, -1], 0.75, 0.4],
+  [[-0.7, 4.5, -0.4], [-1.9, 7.9, -0.8], 0.52, 0.24],
+  [[-1.35, 6.2, -0.6], [-0.75, 7.9, -0.9], 0.3, 0.16],
+  [[-1.6, 6.9, -0.7], [-2.75, 7.9, -0.9], 0.36, 0.16],
+  [[0.6, 4.7, -0.4], [0.8, 5.5, -0.8], 0.5, 0.3],
+  [[1.4, 4.2, -0.6], [1.9, 4.9, -1], 0.42, 0.26],
 ] as const;
 /** A brow, a shade under it, and a jaw like the foot of a cliff: no eyes, no nose and no mouth. Everything it is hangs forward, for it is always looking down. */
 const SKULL = {
   bones: [
     { melts: 0, distance: egg([0, 3.5, -0.5], [2.2, 2, 2.7]) },
     { melts: 0.8, distance: egg([0, 1.95, 0.75], [1.95, 1.9, 1.75]) },
-    { melts: 0.5, distance: egg([-1.4, 1.75, 1.15], [0.85, 0.75, 0.95]) },
-    { melts: 0.5, distance: egg([1.4, 1.75, 1.15], [0.85, 0.75, 0.95]) },
+    { melts: 0.5, distance: egg([-1.6, 1.75, 1.15], [0.95, 0.75, 0.95]) },
+    { melts: 0.5, distance: egg([1.6, 1.75, 1.15], [0.95, 0.75, 0.95]) },
   ],
   over: [
     { melts: 0.8, distance: limb([-2.05, 3.55, 0.9], [-0.2, 3.3, 2.5], 0.6, 0.72) },
@@ -359,8 +359,8 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
     { joint: "body", melts: 0, distance: limb([0, -5, -1.7], [0, -11.5, -1.9], 4.1, 3.6) },
     ...both(1.2, (side) => limb([side * 2.4, -3.8, -1.9], [side * 2.2, -10.5, -1.9], 2.6, 2.1)),
     { joint: "body", melts: 1.5, distance: limb([0, -11.5, -1.9], [0, -18, -1.6], 3.6, 3.4) },
-    { joint: "body", melts: 1.2, distance: limb([0, -1.6, -1.6], [0, 1.9, -0.8], 2, 1.5) },
-    ...both(1.4, (side) => limb([side * 0.9, 1, -2.1], [side * 5.2, -1.1, -1.7], 1.35, 1.75)),
+    { joint: "body", melts: 1.2, distance: limb([0, -1.6, -1.6], [0, 2.2, -0.7], 1.5, 1.5) },
+    ...both(1.4, (side) => limb([side, -0.5, -2.1], [side * 5.2, -1.6, -1.7], 1.2, 1.75)),
     ...both(1.1, (side) => egg([side * 5.9, -1.9, -1.5], [1.9, 2.1, 1.9])),
     ...both(1, (side) => limb([side * 6.6, -3, -1.4], [side * 8, -15.5, -1.1], 1.8, 1.25)),
     ...both(0.7, (side) => limb([side * 8, -15.5, -1.1], [side * 7.6, -28, 0.6], 1.5, 1.15)),
@@ -380,7 +380,7 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
   const shapes = [
     joined([
       skinOf({ parts: body, hangsFrom, folds: 1, mesh: [[[-9.8, 0.76], [9.8, 0.76]], [[-39.4, 1.2], [-8, 1.1], [-4, 0.6], [3.9, 0.5]], [[-6, 0.7], [4.2, 0.7]]], colorAt: mossy }, joints),
-      littleTree([5.2, 0.6, -1.5], 1.5, 0, 2),
+      littleTree([6.4, -0.2, -1.5], 1.5, 0, 2),
       // What hangs from its arms and its sides, so that nobody takes it for a man, however far off it stands.
       ...Array.from({ length: 72 }, (_, i) => {
         const [side, down, more] = [i % 2 ? 1 : -1, (i * 0.618034) % 1, (i * 0.7549) % 1];
@@ -389,11 +389,11 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
       }),
       ...Array.from({ length: 34 }, (_, i) => {
         const [side, along] = [i % 2 ? 1 : -1, ((i * 0.618034) % 1)];
-        return strand([side * (2.4 + along * 4.8), 0.9 - along * 1.5, -1.9 + ((i * 0.37) % 1) * 1.7], [side * (0.2 + 0.7 * along), -1.6 - ((i * 0.73) % 1) * 2.8, 0.35], 0.3, 0);
+        return strand([side * (2.4 + along * 4.8), -0.1 - along, -1.9 + ((i * 0.37) % 1) * 1.7], [side * (0.2 + 0.7 * along), -1.6 - ((i * 0.73) % 1) * 2.8, 0.35], 0.3, 0);
       }),
     ]),
     joined([
-      skinOf({ parts: skull, hangsFrom, folds: 1, mesh: [[[-3.6, 0.32], [3.2, 0.32]], [[-0.5, 0.3], [4.6, 0.32], [8.6, 0.36]], [[-3.7, 0.46], [0, 0.33], [3.9, 0.27]]], colorAt: shaded }, joints),
+      skinOf({ parts: skull, hangsFrom, folds: 1, mesh: [[[-3.6, 0.32], [3.2, 0.32]], [[-1.1, 0.3], [4.6, 0.32], [8.6, 0.36]], [[-3.7, 0.46], [0, 0.33], [3.9, 0.27]]], colorAt: shaded }, joints),
       // Moss only down its back: its jaw and its neck have to stand against the light.
       ...Array.from({ length: 36 }, (_, i) => {
         const [around, up] = [(i * 0.618034) % 1, 0.04 + 0.9 * ((i * 0.381966 + 0.2) % 1)];
@@ -417,7 +417,7 @@ async function figure(): Promise<PosedModel<GiantPoses["figure"]>> {
   object.add(neck);
   const carries = new THREE.Group();
   neck.add(carries);
-  return new PosedModel({ object, carries, joints: { head: neck }, poses: { over: { head: { tilt: 0.52, lean: 0.07, turn: -0.12, by: [0, -0.3, 0.5] } }, low: { head: { tilt: 0.5, by: [0, -0.5, 0.4] } }, stoops: { head: { tilt: 0.4, lean: 0.05, turn: 0.1, by: [0, -2.7, 1.4] } } } });
+  return new PosedModel({ object, carries, joints: { head: neck }, poses: { over: { head: { tilt: 0.3, lean: 0.12, turn: -0.12, by: [0, 1.3, 0.5] } }, low: { head: { tilt: 0.3, lean: 0.08, by: [0, 1.33, 0.5] } }, stoops: { head: { tilt: 0.4, lean: 0.05, turn: 0.1, by: [0, -2.7, 1.4] } } } });
 }
 
 /** All there is of it. */

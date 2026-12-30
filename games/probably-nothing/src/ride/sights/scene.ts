@@ -4,7 +4,9 @@ import { posed } from "../../life/bodies.ts";
 import { DUCK_COLORS, type DuckId } from "../../life/ducks.ts";
 import { scrapGlows } from "./glow.ts";
 import type { Person } from "../rooms/people.ts";
+import type { SpotInTheWall } from "./list.ts";
 import { Sight, type SightHost, type Spot } from "./sight.ts";
+import type { Tunnel } from "../../world/tunnel.ts";
 
 /** For a metre: where an arm hangs from, and how long it is. */
 const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
@@ -84,6 +86,8 @@ interface Plan<Parts extends Record<string, THREE.Object3D>> {
   looksAt?: number;
   /** How large all of it is drawn: a hall is wide, and whoever rolls by has a glance. */
   size?: number;
+  /** What is inside of a duck because it belongs there, and why. Nothing else may be: a test looks. */
+  touches?: Partial<Record<keyof Parts, string>>;
   /** Everything but the people, once for each time it is ridden past. */
   make(side: -1 | 1): Promise<Parts>;
   /** Where everything is at a moment. The same moment is always the same picture. */
@@ -117,7 +121,11 @@ class Scene<Parts extends Record<string, THREE.Object3D>> extends Sight {
   }
 }
 /** A moment of the story: what is in it, and how it moves. */
-export const scene = <Parts extends Record<string, THREE.Object3D>>(plan: Plan<Parts>) => async (host: SightHost, spot: Spot): Promise<Sight> => new Scene(host, spot, plan, await plan.make(spot.side));
+export const scene = <Parts extends Record<string, THREE.Object3D>>(plan: Plan<Parts>) => async (host: SightHost, { builtIn, ...spot }: SpotInTheWall): Promise<Sight> => {
+  const tunnel = host.tunnel as Partial<Pick<Tunnel, "buildIn">>;
+  const [parts] = await Promise.all([plan.make(spot.side), builtIn ? tunnel.buildIn?.(spot.hall, spot.side, builtIn) : null]);
+  return new Scene(host, spot, plan, parts);
+};
 
 /** Puts something somewhere. */
 export function lay(object: THREE.Object3D, [x, y, z]: At, { tilt = 0, turn = 0, lean = 0 }: Pose = {}, size = 1): void {
