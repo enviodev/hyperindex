@@ -12,7 +12,7 @@
 //! `hypersync-client-solana` reads only the text columns up to 0.3 and only these
 //! from 0.4, so while servers may send either, these are read here.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use arrow::array::{Array, ArrowPrimitiveType, AsArray, RecordBatch};
@@ -28,24 +28,56 @@ const MAX_DECOMPRESSED_BYTES: u64 = 1 << 30;
 
 const LEGACY_VERSION: u8 = 255;
 
-pub(super) fn decompress(body: &[u8]) -> Result<Buffer> {
-    decompress_up_to(body, MAX_DECOMPRESSED_BYTES)
+/// Unzips a response piece by piece, so that it is never held whole.
+pub(super) struct Unzip<'a> {
+    unzipped: BufReader<zstd::stream::read::Decoder<'a, &'a [u8]>>,
+    /// Bytes that may still be read before the response counts as broken.
+    left: u64,
+    limit: u64,
 }
 
-fn decompress_up_to(body: &[u8], limit: u64) -> Result<Buffer> {
-    let too_large = || anyhow!("response decompresses to more than {limit} bytes");
-    let announced = zstd::zstd_safe::get_frame_content_size(body)
-        .map_err(|_| anyhow!("response is not zstd"))?
-        .unwrap_or(0);
-    ensure!(announced <= limit, too_large());
-    let mut out = Vec::with_capacity(usize::try_from(announced)?);
-    zstd::stream::read::Decoder::with_buffer(body)
-        .context("open zstd frame")?
-        .take(limit + 1)
-        .read_to_end(&mut out)
-        .context("decompress response")?;
-    ensure!(out.len() as u64 <= limit, too_large());
-    Ok(Buffer::from_vec(out))
+impl<'a> Unzip<'a> {
+    pub(super) fn open(body: &'a [u8]) -> Result<Self> {
+        Self::up_to(body, MAX_DECOMPRESSED_BYTES)
+    }
+
+    fn up_to(body: &'a [u8], limit: u64) -> Result<Self> {
+        let announced = zstd::zstd_safe::get_frame_content_size(body)
+            .map_err(|_| anyhow!("response is not zstd"))?;
+        ensure!(announced.unwrap_or(0) <= limit, too_large(limit));
+        let unzipped = zstd::stream::read::Decoder::with_buffer(body).context("open zstd frame")?;
+        Ok(Self {
+            unzipped: BufReader::new(unzipped),
+            left: limit,
+            limit,
+        })
+    }
+
+    /// Whether everything was read. An error if the zstd frame was cut short.
+    pub(super) fn at_end(&mut self) -> Result<bool> {
+        let next = self.unzipped.fill_buf().context("decompress response")?;
+        Ok(next.is_empty())
+    }
+
+    pub(super) fn take(&mut self, length: usize, what: &str) -> Result<Buffer> {
+        self.left = self
+            .left
+            .checked_sub(length as u64)
+            .ok_or_else(|| too_large(self.limit))
+            .with_context(|| format!("read {what}"))?;
+        let mut out = Vec::with_capacity(length);
+        self.unzipped
+            .by_ref()
+            .take(length as u64)
+            .read_to_end(&mut out)
+            .context("decompress response")?;
+        ensure!(out.len() == length, "truncated {what}");
+        Ok(Buffer::from_vec(out))
+    }
+}
+
+fn too_large(limit: u64) -> anyhow::Error {
+    anyhow!("response decompresses to more than {limit} bytes")
 }
 
 /// The batches of an Arrow IPC stream, laid over `stream` without copying.
@@ -60,97 +92,110 @@ pub(super) fn read_ipc_stream(stream: &Buffer) -> Result<Vec<RecordBatch>> {
     Ok(batches)
 }
 
-type Column<T> = Result<Vec<Option<T>>>;
+/// A column's values, read one by one as the rows are filled.
+macro_rules! column {
+    ($t:ty) => { Result<impl Iterator<Item = Result<Option<$t>>>> };
+}
 
-fn numbers<T: ArrowPrimitiveType>(column: &dyn Array) -> Column<T::Native> {
+fn numbers<T: ArrowPrimitiveType>(column: &dyn Array) -> column!(T::Native) {
     let column = column.as_primitive_opt::<T>().context("wrong type")?;
-    Ok(column.iter().collect())
+    Ok(column.iter().map(Ok))
 }
 
-fn booleans(column: &dyn Array) -> Column<bool> {
-    Ok(column
-        .as_boolean_opt()
-        .context("wrong type")?
-        .iter()
-        .collect())
+fn booleans(column: &dyn Array) -> column!(bool) {
+    let column = column.as_boolean_opt().context("wrong type")?;
+    Ok(column.iter().map(Ok))
 }
 
-fn text(column: &dyn Array) -> Column<String> {
+fn text(column: &dyn Array) -> column!(String) {
     let column = column.as_string_opt::<i32>().context("wrong type")?;
-    Ok(column.iter().map(|v| v.map(str::to_owned)).collect())
+    Ok(column.iter().map(|v| Ok(v.map(str::to_owned))))
 }
 
-fn data(column: &dyn Array) -> Column<Vec<u8>> {
+fn data(column: &dyn Array) -> column!(Vec<u8>) {
     let column = column.as_binary_opt::<i32>().context("wrong type")?;
-    Ok(column.iter().map(|v| v.map(<[u8]>::to_vec)).collect())
+    Ok(column.iter().map(|v| Ok(v.map(<[u8]>::to_vec))))
 }
 
-fn prefixes(column: &dyn Array) -> Column<Vec<u8>> {
+fn prefixes(column: &dyn Array) -> column!(Vec<u8>) {
     let column = column.as_fixed_size_binary_opt().context("wrong type")?;
-    Ok(column.iter().map(|v| v.map(<[u8]>::to_vec)).collect())
+    Ok(column.iter().map(|v| Ok(v.map(<[u8]>::to_vec))))
 }
 
-fn ids<T: From<[u8; N]>, const N: usize>(column: &dyn Array) -> Column<T> {
+fn ids<T: From<[u8; N]>, const N: usize>(column: &dyn Array) -> column!(T) {
     let column = column.as_fixed_size_binary_opt().context("wrong type")?;
-    column
+    Ok(column
         .iter()
-        .map(|v| v.map(|v| Ok(T::from(<[u8; N]>::try_from(v)?))).transpose())
-        .collect()
+        .map(|v| v.map(|v| Ok(T::from(<[u8; N]>::try_from(v)?))).transpose()))
 }
 
-/// Lists whose entries `read` decodes. A null entry is an error: positions in
-/// these lists have a meaning.
-fn lists<T>(column: &dyn Array, read: impl Fn(&dyn Array) -> Column<T>) -> Column<Vec<T>> {
-    column
-        .as_list_opt::<i32>()
-        .context("wrong type")?
-        .iter()
-        .map(|entries| {
-            entries
-                .map(|entries| {
-                    read(&entries)?
-                        .into_iter()
-                        .collect::<Option<Vec<T>>>()
-                        .context("null entry in a list")
-                })
-                .transpose()
-        })
-        .collect()
+/// Lists whose entries `read` decodes, given the entries of all rows. A null
+/// entry is an error: positions in these lists have a meaning.
+fn lists<'a, T, Entries>(
+    column: &'a dyn Array,
+    read: impl Fn(&'a dyn Array) -> Result<Entries>,
+) -> column!(Vec<T>)
+where
+    Entries: Iterator<Item = Result<Option<T>>>,
+{
+    let column = column.as_list_opt::<i32>().context("wrong type")?;
+    let offsets = column.value_offsets();
+    let mut entries = read(column.values())?;
+    let mut position = 0;
+    Ok(offsets
+        .array_windows()
+        .enumerate()
+        .map(move |(row, [start, end])| {
+            if column.is_null(row) {
+                return Ok(None);
+            }
+            let (start, end) = (usize::try_from(*start)?, usize::try_from(*end)?);
+            // Entries of null rows, or from before a sliced column's first row.
+            if start > position {
+                entries.nth(start - position - 1);
+            }
+            position = end;
+            let mut list = Vec::with_capacity(end - start);
+            for entry in entries.by_ref().take(end - start) {
+                list.push(entry?.context("null entry in a list")?);
+            }
+            Ok(Some(list))
+        }))
 }
 
-fn id_lists<T: From<[u8; N]>, const N: usize>(column: &dyn Array) -> Column<Vec<T>> {
+fn id_lists<T: From<[u8; N]>, const N: usize>(column: &dyn Array) -> column!(Vec<T>) {
     lists(column, ids::<T, N>)
 }
 
-fn index_lists(column: &dyn Array) -> Column<Vec<u32>> {
+fn index_lists(column: &dyn Array) -> column!(Vec<u32>) {
     lists(column, numbers::<UInt32Type>)
 }
 
-fn instruction_addresses(column: &dyn Array) -> Column<Vec<u32>> {
+fn instruction_addresses(column: &dyn Array) -> column!(Vec<u32>) {
     let column = column.as_fixed_size_binary_opt().context("wrong type")?;
     let unpack = |packed: &[u8]| {
-        packed
-            .as_chunks()
-            .0
-            .iter()
-            .map(|place| u32::from(u16::from_le_bytes(*place)))
-            .take_while(|place| *place != 0)
-            .map(|place| place - 1)
-            .collect()
+        let places = packed.as_chunks().0.iter();
+        let places = places.map(|place| u32::from(u16::from_le_bytes(*place)));
+        let mut path = Vec::with_capacity(places.len());
+        path.extend(
+            places
+                .take_while(|place| *place != 0)
+                .map(|place| place - 1),
+        );
+        path
     };
-    Ok(column.iter().map(|v| v.map(unpack)).collect())
+    Ok(column.iter().map(move |v| Ok(v.map(unpack))))
 }
 
-fn versions(column: &dyn Array) -> Column<String> {
+fn versions(column: &dyn Array) -> column!(String) {
     let name = |code| match code {
         LEGACY_VERSION => "legacy".to_owned(),
         number => number.to_string(),
     };
-    let codes = numbers::<UInt8Type>(column)?;
-    Ok(codes.into_iter().map(|code| code.map(name)).collect())
+    Ok(numbers::<UInt8Type>(column)?.map(move |code| Ok(code?.map(name))))
 }
 
-fn token_states(column: &dyn Array) -> Column<TokenState> {
+fn token_states(column: &dyn Array) -> column!(TokenState) {
     let state = |code| {
         Ok(match code {
             0 => TokenState::NotAToken,
@@ -160,17 +205,13 @@ fn token_states(column: &dyn Array) -> Column<TokenState> {
             other => return Err(anyhow!("unknown code {other}")),
         })
     };
-    let codes = numbers::<UInt8Type>(column)?;
-    codes
-        .into_iter()
-        .map(|code| code.map(state).transpose())
-        .collect()
+    Ok(numbers::<UInt8Type>(column)?.map(move |code| code?.map(state).transpose()))
 }
 
 /// Kinds this version doesn't know read as `Other`, as they do from text.
-fn log_kinds(column: &dyn Array) -> Column<LogKind> {
+fn log_kinds(column: &dyn Array) -> column!(LogKind) {
     let column = column.as_string_opt::<i32>().context("wrong type")?;
-    Ok(column.iter().map(|v| v.map(LogKind::from_stored)).collect())
+    Ok(column.iter().map(|v| Ok(v.map(LogKind::from_stored))))
 }
 
 /// Defines a table's reader from the row type's fields, which carry the names
@@ -181,11 +222,13 @@ macro_rules! table_reader {
             let mut rows = vec![<$row>::default(); batch.num_rows()];
             $(
                 if let Some(column) = batch.column_by_name(stringify!($field)) {
-                    let values = $read(column)
-                        .with_context(|| concat!("column ", stringify!($field)))?;
-                    for (row, value) in rows.iter_mut().zip(values) {
-                        row.$field = value;
-                    }
+                    let mut fill = || {
+                        for (row, value) in rows.iter_mut().zip($read(column)?) {
+                            row.$field = value?;
+                        }
+                        anyhow::Ok(())
+                    };
+                    fill().context(concat!("column ", stringify!($field)))?;
                 }
             )*
             Ok(rows)
@@ -298,14 +341,19 @@ mod tests {
     fn decompression_is_limited() {
         let body = zstd::encode_all(&[7u8; 1000][..], 1).unwrap();
         let sized = zstd::bulk::compress(&[7u8; 1000], 1).unwrap();
+        let read = |body: &[u8], limit| Unzip::up_to(body, limit)?.take(1000, "all");
         let results: Vec<_> = [
-            decompress_up_to(&body, 1000),
-            decompress_up_to(&body, 999),
-            decompress_up_to(&sized, 999),
-            decompress_up_to(b"plain", 999),
+            read(&body, 1000),
+            read(&body, 999),
+            read(&sized, 999),
+            read(b"plain", 999),
         ]
         .into_iter()
-        .map(|result| result.map(|b| b.len()).map_err(|e| e.to_string()))
+        .map(|result| {
+            result
+                .map(|b| b.len())
+                .map_err(|e| e.root_cause().to_string())
+        })
         .collect();
         assert_eq!(
             results,

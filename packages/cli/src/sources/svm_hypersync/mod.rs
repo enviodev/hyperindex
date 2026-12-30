@@ -50,7 +50,7 @@ impl SvmHyperSyncClient {
         query: &SolanaQuery,
     ) -> Result<simple::SolanaResponse, ClientError> {
         let response = self.run(query).await?;
-        Ok(decode_rows(&response)?)
+        Ok(decode_rows(response)?)
     }
 
     /// Run a `transaction_counts::query`, tallying its transaction rows
@@ -88,17 +88,19 @@ impl SvmHyperSyncClient {
     }
 }
 
-/// The response's tables as the client's row types, batch by batch.
-fn decode_rows(response: &SvmResponse) -> Result<simple::SolanaResponse> {
+/// The response's tables as the client's row types, batch by batch. Each batch
+/// is dropped once its rows are made.
+fn decode_rows(response: SvmResponse) -> Result<simple::SolanaResponse> {
     let mut rows = simple::SolanaResponse {
         next_slot: response.next_slot,
-        rollback_guard: response.rollback_guard.clone(),
+        rollback_guard: response.rollback_guard,
         response_bytes: response.response_bytes,
         ..Default::default()
     };
     let layout = response.layout;
-    for (table, batches) in &response.tables {
-        for batch in batches.iter().filter(|batch| batch.num_rows() > 0) {
+    for (table, batches) in response.tables {
+        for batch in batches.into_iter().filter(|batch| batch.num_rows() > 0) {
+            let batch = &batch;
             match table.as_str() {
                 "blocks" => rows.blocks.extend(
                     layout.reader(from_arrow::blocks_from_arrow, layout2::blocks)(batch)

@@ -112,45 +112,41 @@ pub(super) async fn query(http: &HttpClient, query: &SolanaQuery) -> Result<Quer
 }
 
 /// Reads the frame's fields in order, each checked to lie inside the body.
-struct Frame<'a> {
-    body: &'a Buffer,
-    position: usize,
+enum Frame<'a> {
+    /// Fields and tables stay where they are in the body.
+    InPlace { body: &'a Buffer, position: usize },
+    /// Every table gets memory of its own, free again once it is dropped.
+    Zipped(layout2::Unzip<'a>),
 }
 
 impl Frame<'_> {
-    fn take(&mut self, length: usize, what: &str) -> Result<std::ops::Range<usize>> {
-        let end = self
-            .position
-            .checked_add(length)
-            .filter(|end| *end <= self.body.len())
-            .with_context(|| format!("truncated {what}"))?;
-        let range = self.position..end;
-        self.position = end;
-        Ok(range)
+    fn take(&mut self, length: usize, what: &str) -> Result<Buffer> {
+        match self {
+            Frame::InPlace { body, position } => {
+                let start = *position;
+                let end = start
+                    .checked_add(length)
+                    .filter(|end| *end <= body.len())
+                    .with_context(|| format!("truncated {what}"))?;
+                *position = end;
+                Ok(body.slice_with_length(start, length))
+            }
+            Frame::Zipped(unzip) => unzip.take(length, what),
+        }
     }
 
     fn u32(&mut self, what: &str) -> Result<usize> {
-        let range = self.take(4, what)?;
-        Ok(u32::from_le_bytes(self.body[range].try_into()?) as usize)
+        let bytes = self.take(4, what)?;
+        Ok(u32::from_le_bytes(bytes.as_slice().try_into()?) as usize)
     }
 
     fn u64(&mut self, what: &str) -> Result<u64> {
-        let range = self.take(8, what)?;
-        Ok(u64::from_le_bytes(self.body[range].try_into()?))
+        let bytes = self.take(8, what)?;
+        Ok(u64::from_le_bytes(bytes.as_slice().try_into()?))
     }
 }
 
 fn decode_body(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
-    let mut response = match layout {
-        Layout::One => decode_frame(body, layout),
-        Layout::Two => decode_frame(&layout2::decompress(body)?, layout),
-    }?;
-    response.response_bytes = body.len();
-    Ok(response)
-}
-
-fn decode_frame(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
-    let mut frame = Frame { body, position: 0 };
     let mut response = SvmResponse {
         layout,
         next_slot: 0,
@@ -158,17 +154,25 @@ fn decode_frame(body: &Buffer, layout: Layout) -> Result<SvmResponse> {
         response_bytes: body.len(),
         tables: Vec::new(),
     };
-    loop {
-        read_bundle(&mut frame, &mut response)?;
-        if layout == Layout::One || frame.position == body.len() {
-            return Ok(response);
+    match layout {
+        Layout::One => read_bundle(&mut Frame::InPlace { body, position: 0 }, &mut response)?,
+        Layout::Two => {
+            let mut frame = Frame::Zipped(layout2::Unzip::open(body)?);
+            loop {
+                read_bundle(&mut frame, &mut response)?;
+                if let Frame::Zipped(unzip) = &mut frame
+                    && unzip.at_end()?
+                {
+                    break;
+                }
+            }
         }
     }
+    Ok(response)
 }
 
 /// Adds the next bundle to what the ones before it hold.
 fn read_bundle(frame: &mut Frame, response: &mut SvmResponse) -> Result<()> {
-    let body = frame.body;
     let next_slot = frame.u64("next slot")?;
     ensure!(
         next_slot >= response.next_slot,
@@ -177,18 +181,17 @@ fn read_bundle(frame: &mut Frame, response: &mut SvmResponse) -> Result<()> {
     );
     response.next_slot = next_slot;
     let guard_length = frame.u32("rollback guard length")?;
-    let guard_range = frame.take(guard_length, "rollback guard")?;
-    if !guard_range.is_empty() {
-        let guard = serde_json::from_slice(&body[guard_range]).context("parse rollback guard")?;
+    let guard = frame.take(guard_length, "rollback guard")?;
+    if !guard.is_empty() {
+        let guard = serde_json::from_slice(&guard).context("parse rollback guard")?;
         response.rollback_guard = Some(guard);
     }
     for _ in 0..frame.u32("table count")? {
         let name_length = frame.u32("table name length")?;
-        let name_range = frame.take(name_length, "table name")?;
-        let name = std::str::from_utf8(&body[name_range]).context("invalid table name")?;
+        let name = frame.take(name_length, "table name")?;
+        let name = std::str::from_utf8(&name).context("invalid table name")?;
         let file_length = usize::try_from(frame.u64("IPC length")?).context("IPC length")?;
-        let file_range = frame.take(file_length, "IPC data")?;
-        let file = body.slice_with_length(file_range.start, file_range.len());
+        let file = frame.take(file_length, "IPC data")?;
         let batches = match response.layout {
             Layout::One => read_ipc_file(&file),
             Layout::Two => layout2::read_ipc_stream(&file),
@@ -290,7 +293,7 @@ mod tests {
     /// An older server answers the same query without the header, in layout 1.
     #[tokio::test]
     async fn both_layouts_read_as_the_same_rows() {
-        let rows = |response: &SvmResponse| {
+        let rows = |response: SvmResponse| {
             let rows = super::super::decode_rows(response).unwrap();
             assert!(!rows.transactions.is_empty() && !rows.account_activity.is_empty());
             (
@@ -310,7 +313,7 @@ mod tests {
             [old.response_bytes, new.response_bytes],
             [LAYOUT_1.len(), LAYOUT_2.len()]
         );
-        assert_eq!(rows(&new), rows(&old));
+        assert_eq!(rows(new), rows(old));
     }
 
     fn blocks(slots: std::ops::Range<u64>) -> RecordBatch {
@@ -327,7 +330,7 @@ mod tests {
             11,
             &[("blocks", &blocks(0..3)), ("logs", &blocks(5..6))],
         ));
-        let response = decode_frame(&body, Layout::One).unwrap();
+        let response = decode_body(&body, Layout::One).unwrap();
         assert_eq!(
             (
                 response.next_slot,
@@ -352,7 +355,7 @@ mod tests {
         .map(|body| {
             format!(
                 "{:#}",
-                decode_frame(&Buffer::from_slice_ref(body), Layout::One)
+                decode_body(&Buffer::from_slice_ref(body), Layout::One)
                     .err()
                     .unwrap()
             )
@@ -373,17 +376,17 @@ mod tests {
     /// tables that `keep` names.
     fn bundle(next_slot: u64, guard: Option<u64>, keep: impl Fn(&str) -> bool) -> Vec<u8> {
         let fixture = Buffer::from_vec(zstd::decode_all(LAYOUT_2).unwrap());
-        let mut frame = Frame {
+        let mut frame = Frame::InPlace {
             body: &fixture,
             position: 12, // after next_slot and a guard length of 0
         };
         let mut tables = Vec::new();
         for _ in 0..frame.u32("table count").unwrap() {
             let name_length = frame.u32("name length").unwrap();
-            let name = fixture[frame.take(name_length, "name").unwrap()].to_vec();
+            let name = frame.take(name_length, "name").unwrap().to_vec();
             let name = String::from_utf8(name).unwrap();
             let length = usize::try_from(frame.u64("IPC length").unwrap()).unwrap();
-            let stream = fixture[frame.take(length, "IPC data").unwrap()].to_vec();
+            let stream = frame.take(length, "IPC data").unwrap().to_vec();
             if keep(&name) {
                 tables.push((name, stream));
             }
@@ -438,7 +441,7 @@ mod tests {
             bundle(30, None, |_| true),
         ];
         let once = super::super::decode_rows(
-            &decode_body(&Buffer::from_slice_ref(LAYOUT_2), Layout::Two).unwrap(),
+            decode_body(&Buffer::from_slice_ref(LAYOUT_2), Layout::Two).unwrap(),
         )
         .unwrap();
         for body in [
@@ -446,11 +449,16 @@ mod tests {
             streamed(&parts).0,
         ] {
             let response = decode_body(&Buffer::from_slice_ref(&body), Layout::Two).unwrap();
-            let rows = super::super::decode_rows(&response).unwrap();
+            // Counting reads a table by name, which must find every bundle's rows.
+            let mut names: Vec<_> = response.tables.iter().map(|(name, _)| name).collect();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), response.tables.len());
+            let rows = super::super::decode_rows(response).unwrap();
             assert_eq!(
                 (
-                    (response.next_slot, response.response_bytes),
-                    response.rollback_guard.map(|guard| guard.slot_number),
+                    (rows.next_slot, rows.response_bytes),
+                    rows.rollback_guard.map(|guard| guard.slot_number),
                     (rows.blocks, rows.transactions, rows.instruction_calls),
                     (rows.logs, rows.account_activity, rows.rewards),
                 ),
@@ -469,11 +477,6 @@ mod tests {
                     ),
                 )
             );
-            // Counting reads a table by name, which must find every bundle's rows.
-            let mut names: Vec<_> = response.tables.iter().map(|(name, _)| name).collect();
-            names.sort();
-            names.dedup();
-            assert_eq!(names.len(), response.tables.len());
         }
     }
 
