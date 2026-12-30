@@ -1004,7 +1004,7 @@ impl SourceManager {
         }
         if !working_primary.is_empty() {
             working_primary
-        } else if !working_secondary.is_empty() && (is_realtime || all_primary.is_empty()) {
+        } else if !working_secondary.is_empty() && is_realtime {
             working_secondary
         } else {
             // Nothing is working: the last resort, the source that failed
