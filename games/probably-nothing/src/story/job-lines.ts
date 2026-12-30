@@ -63,7 +63,7 @@ export const JOB_LINES = {
     evidence: 10,
   },
   "halt-duck": {
-    why: "Here the ducks are people's coins. One is yours. You want it back.",
+    why: "One of these ducks is your coin, but the shop has shut.",
     slip: { what: "Pull the duck's string." },
   },
   "weekend-dollar": {
