@@ -261,7 +261,7 @@ void main() {
   // As if it landed there: paper is as bright in it as the air beside it, and ink stays dark.
   if (isWrittenOn(texelFetch(tDrawnSurface, pixel, 0))) seen *= paint;
   // And whatever stands near keeps its colour in it, or a duck in the sun would be a ghost. Lamps, screens and the wood have no paint.
-  else if (brightest > 0.002) seen *= mix(vec3(1.0), 0.5 * paint / brightest, 0.9 * smoothstep(16.0, 10.0, drawnMetres(gl_FragCoord.xy / vec2(textureSize(tDrawnDepth, 0)))));
+  else if (brightest > 0.002) seen *= mix(vec3(1.0), 0.62 * paint / brightest, 0.85 * smoothstep(14.0, 9.0, drawnMetres(gl_FragCoord.xy / vec2(textureSize(tDrawnDepth, 0)))));
   gl_FragColor = vec4(seen, 1.0);
 }
 `;
