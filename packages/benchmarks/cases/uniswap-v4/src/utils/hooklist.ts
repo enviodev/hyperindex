@@ -3,7 +3,7 @@ import hooklist from "../../hooklist.json";
 // Uniswap v4 encodes a hook's permissions in the low 14 bits of its address
 // (Hooks.sol: the deployer mines a CREATE2 salt until the address carries the
 // right bits). That makes every flag below derivable from the address alone,
-// for any hook the indexer ever sees — listed in hooklist.json or not.
+// for any hook the indexer ever sees, listed in hooklist.json or not.
 //
 // Bit 13 is the first flag, bit 0 the last.
 export const HOOK_FLAG_NAMES = [
