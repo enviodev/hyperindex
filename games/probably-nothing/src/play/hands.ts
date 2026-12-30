@@ -216,6 +216,8 @@ export class Hands {
   reach = REACH;
   /** Seconds since a thing was grabbed, came near a socket or moved along its path. */
   untouchedFor = 0;
+  /** The same since they took hold of something that was asked for, whatever else they touched. */
+  missedFor = 0;
   /** How many times something has been grabbed or pressed. */
   touches = 0;
   onCatchRadius: ((radius: number) => void) | null = null;
@@ -416,6 +418,7 @@ export class Hands {
     const { input } = this;
     this.time += dt;
     this.untouchedFor += dt;
+    this.missedFor += dt;
     for (const [grip, state] of this.states) this.takeOff(grip, state);
 
     const isDown = input.held.has("press");
@@ -597,6 +600,7 @@ export class Hands {
     this.claimed = null;
     this.touches++;
     this.untouchedFor = 0;
+    if (this.breathing.includes(grip)) this.missedFor = 0;
     if (grip.verb === "press") return this.press(grip);
     const state = this.states.get(grip)!;
     this.held = grip;

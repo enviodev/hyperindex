@@ -75,6 +75,8 @@ const WIGGLE_AT = 12;
 const HINT_AT = 22;
 const HELP_AT = 30;
 const HELP_EVERY = 2;
+/** Whoever touches everything but the right thing is as stuck as somebody who touches nothing, only a little later. */
+const LOOKS_ROUND = 15;
 /** A slip waits this long for whoever is still talking. */
 const PATIENCE = 1.5;
 /** Seconds that the edge of a thing shows where it goes, as its turn comes. */
@@ -285,7 +287,7 @@ export class Quests {
       this.hasShownPlace = true;
       hands.showPlace(act, SHOWS_PLACE);
     }
-    const help = helpFor(this.idle, act.do);
+    const help = helpFor(Math.max(this.idle, Math.min(this.slipAge, hands.missedFor) - LOOKS_ROUND), act.do);
     if (help !== "help") this.helpIn = 0;
     if (help === "nothing" || hands.held) return;
     this.wiggleIn -= dt;

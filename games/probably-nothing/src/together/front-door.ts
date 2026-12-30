@@ -92,12 +92,6 @@ const leafOf = (day: string) => {
  */
 export async function frontDoor(load: () => Promise<GameModule>): Promise<void> {
   setStill(settingsHere().isStill);
-  // `scripts/play-jobs.ts` has nobody to press a button.
-  if (new URLSearchParams(location.search).has("skip")) {
-    const sound = openSound();
-    document.querySelector("#caption")!.textContent = await (await load()).boot({ desktop: null, sound, theme: new Theme(sound), isBack: true, isFromTheStart: false, onFirstFrame: leaveCardPage });
-    return;
-  }
   const before = lastTime();
   const entrance = entranceFrom(location, before?.completed ?? []);
   const day = entrance === "day" ? dayFrom(location.search) : null;

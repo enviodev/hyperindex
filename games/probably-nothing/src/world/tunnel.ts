@@ -179,6 +179,7 @@ export class Tunnel {
     this.stringColor.multiplyScalar(1 / style.strings.colors.length);
     this.tags = new Cards({ pixels: [340, 112], size: [TAG.width, TAG.height], columns: 6, rows: 13 }, (context, record, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawTag(context, record, width, height)));
     this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, (context, hall, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawDate(context, hall, width, height)));
+    [this.tags.crowd.group.name, this.dates.crowd.group.name] = ["tags", "dates"];
     this.group.add(this.tags.crowd.group, this.dates.crowd.group);
     for (const [index, data] of blocks.entries()) this.addHall(data, index);
     this.entrance = { ...this.newHall(blocks[0]!, -1), claimed: true };
@@ -205,12 +206,14 @@ export class Tunnel {
         for (const mesh of crowd.meshes) mesh.receiveShadow = true;
         if (this.disposed) return crowd.dispose();
         this.crowds.set(kind, crowd);
+        crowd.group.name = nameOf(kind);
         this.group.add(crowd.group);
         const [{ geometry, material }] = loaded.parts as [(typeof loaded.parts)[number]];
         const plain = plainBlock(geometry);
         if (plain) {
           const farCrowd = new Crowd({ parts: [{ geometry: plain, material }] }, 32, loaded.shadow, loaded.extra);
           this.farCrowds.set(kind, farCrowd);
+          farCrowd.group.name = `${nameOf(kind)}, far off`;
           this.group.add(farCrowd.group);
         }
         this.changed = true;
@@ -227,7 +230,10 @@ export class Tunnel {
     litByHalls(material);
     this.frames.set("frame", new Crowd(frame, 32));
     this.frames.set("picture", new Crowd({ parts: [{ geometry, material: fromAtlas(material) }] }, 32, false, 4));
-    for (const crowd of this.frames.values()) this.group.add(crowd.group);
+    for (const [name, crowd] of this.frames) {
+      crowd.group.name = name;
+      this.group.add(crowd.group);
+    }
   }
 
   private newHall(data: LevelBlock, index: number): Hall {
@@ -573,6 +579,8 @@ const bulbAt = new THREE.Vector3();
 const noteMatrix = new THREE.Matrix4();
 const lampMatrix = new THREE.Matrix4();
 
+/** What a crowd of them is called, for whoever wants to know what is seen. */
+const nameOf = (kind: PartId | Thing): string => (typeof kind === "string" ? kind : String(Object.values(kind.shape)[0]));
 const jokes = new Map<JokeToy, THREE.BufferGeometry>();
 function loadThing({ shape }: Thing): Promise<LoadedPart> {
   if ("part" in shape) return loadPart(shape.part);

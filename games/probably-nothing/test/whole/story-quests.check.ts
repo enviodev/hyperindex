@@ -11,7 +11,7 @@ const QUESTS = RIDES.flatMap((ride) => jobsFor(ride).map((make) => {
   return { id, ride, hall: claims[1] };
 }));
 const { ride: BELL_RIDE, hall: BELL_HALL } = QUESTS.find(({ id }) => id === "dao-bell")!;
-/** Seconds in which the duck has done it for somebody who touches nothing, as in scripts/play-jobs.ts. */
+/** Seconds in which the duck has done it for somebody who touches nothing. */
 const LONGEST_HELP = 130;
 
 async function atQuest(game: WholeGame, id: string): Promise<{ player: Player; lit: Thing }> {

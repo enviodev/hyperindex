@@ -279,7 +279,15 @@ Whatever can be done between two rides is a thing to touch:
 - The light, the sharp part of the picture and what glows are exactly where the pointer is, never where the game thinks somebody should look. `engine/drawn-distances.ts` knows how far away that is, from the picture itself. `pnpm test:whole looks-light` holds a ray against it all over the picture.
 - The sun does the lighting. `world/daylight.ts` lets it in through the holes a hall has (`world/looks.ts` cuts them, and `world/sunbeams.ts` says which halls have to have one that throws a beam across the line), as shafts with dust in them and patches on what they hit, and `world/splash-lights.ts` passes some of that on to the room. Lamps are small and close.
 - The player is always indoors, until something enormous takes the roof off. A hall may have holes, never an open roof or a missing wall.
-- `pnpm play:jobs [ride]` plays the job of a ride in a browser: done well, not at all, badly, and left halfway.
+
+## Worked out, not looked at
+
+`pnpm test:model [part of a file's name]` has whole places in plain code: the real levels, models and handlers, with no browser and no graphics card. A ride with its job is played in about three seconds. A check is `test/model/<name>.check.ts`.
+
+- `openWorld` in `test/model/world.ts` gives a page, a clock that only `step` moves on, `ride("defi")`, and a list of every line that was spoken and every sound that was asked for. One file is one page.
+- `play` in `test/model/play.ts` plays a ride as somebody who does what is asked, only looks, hurries on, touches the wrong thing, or presses anywhere. `each` is told after every picture.
+- `new Picture(ride.scene, camera)` in `test/model/eye.ts` works out what is seen at each pixel, how much of the picture a thing takes, whether a spot is hidden, and how large every word on a canvas looks and what covers it. It knows no light. What is see-through isn't in it.
+- Whatever can be said in numbers is checked here first, over every ride and every moment. A browser is for what only it has: shaders, real pages, real sound.
 
 ## Does all of it work together
 

@@ -21,5 +21,6 @@ The guide for whoever changes this game, people and agents. What it is and how t
 ## Check it
 
 - `pnpm test`, or one file: `pnpm vitest run test/<name>.test.ts`. `npx tsc --noEmit` for the types.
+- `pnpm test:model` plays every ride in plain code, and works out what is seen without a browser. Prove a change there before you reach for a picture.
 - `pnpm test:whole` plays the built game in a browser.
 - A changed line needs its voice again, and a changed card its picture: "Record it again" in `README.md`.
