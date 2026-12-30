@@ -2,8 +2,9 @@ open Vitest
 
 // An event ahead of its turn reads by what a row held before an earlier event changed it. Storage may
 // refuse such a value, along with whatever else the same query reads.
-let scenario = (~name, ~handler) =>
+let scenario = (~name, ~handler, ~unsupported=[]) =>
   Scenario.make(
+    ~unsupported,
     ~configYaml=`
 name: ${name}
 contracts:
@@ -98,7 +99,10 @@ let handleTwo = async (~indexer: IndexerRunner.t, ~source) => {
 }
 
 type found = {id: string, count: int}
-let foundIn = async (indexer: IndexerRunner.t): array<found> => await indexer.query("Found")
+let foundIn = async (indexer: IndexerRunner.t) => {
+  let found: array<found> = await indexer.query("Found")
+  found->Array.toSorted((x, y) => String.compare(x.id, y.id))
+}
 
 describe("What an event ahead of its turn reads by a value storage refuses", () => {
   // The gate opens once.
@@ -155,6 +159,12 @@ describe("A read storage refuses at the turn of its event", () => {
   ]->Array.forEach(((name, read, described)) =>
     scenario(
       ~name="refused-reads-at-turn",
+      ~unsupported=[
+        {
+          backend: #clickhouse,
+          reason: "ClickHouse finds no row by such a value, and refuses nothing",
+        },
+      ],
       ~handler=`
   await Promise.all([context.Numbered.get(2), context.Seat.getWhere({ rowNumber: { _gt: 1 } })]);
   if (block === 102) await context.${read};`,

@@ -5,6 +5,7 @@ let proxyPort = 18978
 let proxy = PostgresOutage.serveDuringSuite(~port=proxyPort)
 
 let scenario = Scenario.make(
+  ~unsupported=[{backend: #clickhouse, reason: "The reads held up here are those from Postgres"}],
   ~configYaml=`
 name: range-filter-reads
 contracts:
