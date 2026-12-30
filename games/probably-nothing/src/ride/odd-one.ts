@@ -24,33 +24,41 @@ const SECONDS = { out: 0.7, show: 2.2, home: 0.8 };
 const FOUND = { seconds: 0.4, reach: 10 };
 /** How often it does what it does, at most, while it waits for GM-9 to get to it. */
 const SHOWS = 3;
-interface Pose { x?: number; y?: number; turn?: number; roll?: number; wide?: number; tall?: number }
+export interface Pose { x?: number; y?: number; turn?: number; roll?: number; wide?: number; tall?: number }
 const wave = (t: number, times: number): number => Math.sin(t * Math.PI * 2 * times);
 const hop = (t: number, times: number): number => Math.abs(Math.sin(t * Math.PI * times));
 const breath = (t: number): number => Math.sin(t * Math.PI);
 const shrunk = (t: number, least: number): number => 1 - (1 - least) * smoothstep(0.1, 0.35, t) * (1 - smoothstep(0.55, 0.85, t));
+/** There by a third of the time between the two, for another third, and back. */
+const held = (t: number, from: number, to: number): number => smoothstep(from, from + (to - from) / 3, t) * (1 - smoothstep(to - (to - from) / 3, to, t));
+const shake = (t: number, from: number, to: number): number => (t > from && t < to ? wave((t - from) / (to - from), 2) : 0);
 /** What each does once it is out, from 0 to 1. It ends as it began. */
-const TURNS: Record<RideId, (t: number) => Pose> = {
+export const TURNS: Record<RideId, (t: number) => Pose> = {
   // It laughs at its own joke.
   genesis: (t) => ({ y: hop(t, 6) * 0.05, roll: wave(t, 3) * 0.1 }),
-  dao: (t) => ({ x: wave(t, 1) * 0.3, y: wave(t, 2) * 0.04, turn: Math.sin(t * Math.PI * 2 + Math.PI / 2) * 0.5 - 0.5, roll: wave(t, 4) * 0.06 }),
+  // His arm is up. Once, and that's his vote.
+  dao: (t) => ({ y: held(t, 0.15, 0.85) * 0.08 }),
   // The same from both ends.
   kitties: (t) => ({ turn: smoothstep(0.1, 0.45, t) * Math.PI + smoothstep(0.55, 0.9, t) * Math.PI, y: breath(t) * 0.05 }),
-  defi: (t) => ({ roll: wave(t, 3) * 0.22 * breath(t) }),
+  // Somebody looks it over from the side, too.
+  defi: (t) => ({ turn: held(t, 0.05, 0.95) * 0.7 }),
   // Away, right round, and back to where it was.
   jpegs: (t) => ({ x: Math.sin(t * Math.PI * 2) * 0.24, y: (1 - Math.cos(t * Math.PI * 2)) * 0.09, roll: -Math.sin(t * Math.PI * 2) * 0.2 }),
-  peg: (t) => ({ turn: wave(t, 2) * 1.1 * breath(t) }),
-  // A deep breath, and out.
-  merge: (t) => ({ wide: 1 + breath(t) * 0.25 - smoothstep(0.7, 0.85, t) * (1 - smoothstep(0.85, 1, t)) * 0.25, tall: 1 + breath(t) * 0.25, y: breath(t) * 0.05 }),
-  // It comes off its nail.
-  halt: (t) => ({ roll: -0.5 * smoothstep(0.1, 0.2, t) * (1 - smoothstep(0.8, 0.95, t)) + wave(t, 3) * 0.12 * breath(t) }),
-  // Up, round, and sat on.
-  weekend: (t) => ({ y: hop(t, 2) * 0.12 * (1 - t), wide: 1 + smoothstep(0.75, 0.85, t) * (1 - smoothstep(0.85, 1, t)) * 0.3, tall: 1 - smoothstep(0.75, 0.85, t) * (1 - smoothstep(0.85, 1, t)) * 0.3 }),
-  letters: (t) => ({ y: hop(t, 3) * 0.12 }),
+  // Something warm.
+  peg: (t) => ({ wide: 1 + hop(t, 2) * 0.06, tall: 1 + hop(t, 2) * 0.06 }),
+  // It turns after the sun, one way and the other.
+  merge: (t) => ({ turn: wave(t, 1) * 0.5, roll: wave(t, 1) * -0.12 }),
+  // Shaken, to hear that they are all in there. Then once more.
+  halt: (t) => ({ roll: (shake(t, 0.1, 0.4) + shake(t, 0.6, 0.9)) * 0.1 }),
+  // Hip, hip.
+  weekend: (t) => ({ y: hop(t, 2) * 0.1 }),
+  // Emptied out, and nothing comes.
+  letters: (t) => ({ roll: held(t, 0.05, 0.95) * ((100 * Math.PI) / 180) }),
   // Down to hardly any of it, and back.
   head: (t) => ({ wide: shrunk(t, 0.12), tall: shrunk(t, 0.12) }),
   locks: (t) => ({ wide: shrunk(t, 0.04), tall: shrunk(t, 0.04) }),
-  morning: (t) => ({ wide: 1 + hop(t, 3) * 0.14, tall: 1 + hop(t, 3) * 0.14, roll: wave(t, 1) * 0.16 }),
+  // It nods off, and finds itself.
+  morning: (t) => ({ roll: -0.25 * smoothstep(0.05, 0.55, t) * (1 - smoothstep(0.65, 1, t)) }),
 };
 
 interface OddParts {

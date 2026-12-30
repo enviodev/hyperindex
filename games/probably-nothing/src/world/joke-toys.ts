@@ -40,6 +40,21 @@ const lyingCoin = (x: number, y: number, z: number, radius = 0.05) => [pipe(YELL
 const key = (x: number, y: number, z: number, color = GOLD) => [painted(hoop(0.045, 0.014, x, y, z), color), box(color, 0.022, 0.15, 0.018, x, y - 0.115, z), box(color, 0.05, 0.022, 0.018, x + 0.025, y - 0.175, z), box(color, 0.04, 0.02, 0.018, x + 0.02, y - 0.14, z)];
 const cross = (turned: Shape, by: number) => turned.rotateZ(by);
 const glassOf = (tea: string, ...topping: Shape[]) => stitched([pipe(GLASS, 0.075, 0.27, 0, 0.14, 0, 0.1), pipe(tea, 0.08, 0.2, 0, 0.12, 0, 0.099), pipe(WHITE, 0.09, 0.012, 0, 0.23, 0), stick([-0.02, 0.1, 0], [0.09, 0.42, 0], 0.011, RED), ...topping]);
+/** A box with sharp corners, for what is too thin for round ones. */
+const slab = (color: string, width: number, height: number, depth: number, x: number, y: number, z: number) => painted(new THREE.BoxGeometry(width, height, depth).translate(x, y, z), color);
+/** A stick with few sides, for what is thin and comes in numbers. */
+const rod = (from: At, to: At, radius: number, color: string) => {
+  const [a, b] = [new THREE.Vector3(...from), new THREE.Vector3(...to)];
+  const way = b.clone().sub(a);
+  return painted(new THREE.CylinderGeometry(radius, radius, way.length(), 5).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), way.normalize())).translate(...a.add(b).multiplyScalar(0.5).toArray()), color);
+};
+const WOOL = "#f3e3c3";
+/** Its heel is behind the leg, and its toes point to the right. */
+const sock = (color: string, stripe: string, x: number, lean: number) => [
+  cutOut(color, [[-0.035, 0], [0.035, 0], [0.035, -0.12], [0.085, -0.145], [0.095, -0.18], [0.07, -0.2], [-0.02, -0.2], [-0.042, -0.17]], 0.03, -0.015),
+  ...lines(3, (i) => slab(stripe, 0.074, 0.018, 0.034, 0, -0.022 - i * 0.038, 0)), slab(WHITE, 0.02, 0.045, 0.045, 0, 0.004, 0),
+].map((part) => part.rotateZ(lean).translate(x, 0.275, 0.03));
+
 const sheetOn = (y: number, count: number, width: number, z: number) => lines(count, (i) => box("#a8a0a0", width * (i % 3 === 2 ? 0.6 : 1), 0.012, 0.008, i % 3 === 2 ? -width * 0.2 : 0, y - i * 0.04, z));
 
 export const JOKE_TOYS = {
@@ -116,5 +131,39 @@ export const JOKE_TOYS = {
   postParcel: () => stitched([box(CARD, 0.34, 0.26, 0.28, 0, 0.13, 0, 0.015), box("#efdcb4", 0.05, 0.264, 0.286, 0, 0.13, 0, 0.004), box("#efdcb4", 0.344, 0.264, 0.05, 0, 0.13, 0, 0.004), box(WHITE, 0.13, 0.08, 0.01, -0.095, 0.09, 0.142), ...lines(2, (i) => box("#a8a0a0", 0.09 - i * 0.03, 0.01, 0.008, -0.095 - i * 0.012, 0.102 - i * 0.024, 0.148)), box(RED, 0.05, 0.06, 0.01, 0.11, 0.2, 0.142), round(WHITE, 0.014, 0.11, 0.2, 0.147, [1, 1, 0.4])]),
   knitting: () => stitched([ball(0.13, 0, 0.13, 0), ...lines(4, (i) => painted(new THREE.TorusGeometry(0.129, 0.007, 5, 26).rotateX(0.5 + i * 0.22).rotateY(i * 0.3).translate(0, 0.13, 0), WHITE)), stick([-0.19, 0.06, 0.1], [0.12, 0.38, -0.04], 0.01, WOOD), round(RED, 0.02, 0.12, 0.38, -0.04), stick([0.19, 0.06, 0.1], [-0.12, 0.38, -0.04], 0.01, WOOD), round(RED, 0.02, -0.12, 0.38, -0.04)]),
   penguin: () => stitched([painted(ball(0.12, 0, 0.17, 0, [1, 1.35, 0.9]), NAVY), painted(ball(0.09, 0, 0.15, 0.045, [0.95, 1.35, 0.8]), "#fffdf6"), round(NAVY, 0.09, 0, 0.35, 0), ...both((side) => [painted(ball(0.036, side * 0.032, 0.355, 0.06, [1, 1.2, 0.7]), "#fffdf6"), round(HAND_INK, 0.012, side * 0.032, 0.36, 0.085), painted(ball(0.05, side * 0.13, 0.19, 0, [0.35, 1.5, 0.8]).rotateZ(side * 0.08), NAVY), round("#f0a04b", 0.045, side * 0.055, 0.02, 0.05, [1, 0.45, 1.4])]), painted(new THREE.ConeGeometry(0.022, 0.06, 8).rotateX(Math.PI / 2).translate(0, 0.325, 0.11), "#f0a04b")]),
+  // Two socks on a line, and somebody who would like to know whose they are.
+  alpacaSocks: () => stitched([
+    slab(WOOD, 0.44, 0.03, 0.2, 0, 0.015, 0), ...both((side) => [rod([side * 0.2, 0.02, 0.03], [side * 0.2, 0.305, 0.03], 0.012, DARK_WOOD)]), rod([-0.2, 0.285, 0.03], [0.2, 0.285, 0.03], 0.005, HAND_INK), ...sock(RED, WHITE, -0.12, 0.05), ...sock(BLUE, YELLOW, 0.09, -0.06),
+    painted(new THREE.CylinderGeometry(0.036, 0.052, 0.3, 10).translate(0, 0.18, -0.055), WOOL), round(WOOL, 0.056, 0, 0.335, -0.055, [1.05, 1, 1]), round(WHITE, 0.034, 0, 0.32, 0.002, [1, 0.8, 0.9]), round(WOOL, 0.036, 0, 0.387, -0.06, [1.1, 0.7, 1]), round(HAND_INK, 0.011, 0, 0.328, 0.033, [1.4, 0.8, 0.6]),
+    ...both((side) => [painted(new THREE.ConeGeometry(0.018, 0.075, 7).rotateZ(side * -0.3).translate(side * 0.045, 0.4, -0.06), WOOL), round(HAND_INK, 0.01, side * 0.036, 0.353, -0.008)]),
+  ]),
+  // The ball on the point in front is gone: somebody forgot that, too.
+  crown: () => stitched([
+    painted(softBox(0.34, 0.08, 0.28, 0, 0.04, 0, 0.035), "#9a5a9a"), pipe(GOLD, 0.13, 0.09, 0, 0.125, 0, 0.14), pipe(HAND_INK, 0.118, 0.004, 0, 0.171, 0), painted(new THREE.TorusGeometry(0.131, 0.01, 5, 20).rotateX(Math.PI / 2).translate(0, 0.09, 0), YELLOW),
+    ...evenly(5, (turn, i) => {
+      const [x, z] = [Math.sin(turn), Math.cos(turn)];
+      return stitched([painted(new THREE.ConeGeometry(0.052, 0.14, 4).scale(1, 1, 0.4).rotateY(turn).translate(x * 0.13, 0.235, z * 0.13), GOLD), ...(i === 0 ? [] : [round(YELLOW, 0.022, x * 0.13, 0.31, z * 0.13)])]);
+    }),
+    ...[-0.6, 0, 0.6].map((turn, i) => painted(new THREE.OctahedronGeometry(0.02).translate(Math.sin(turn) * 0.142, 0.13, Math.cos(turn) * 0.142), [BLUE, RED, GREEN][i]!)),
+  ]),
+  // Two ways to run out of it. He has.
+  hamsterWheel: () => stitched([
+    slab(WOOD, 0.5, 0.03, 0.24, 0, 0.015, 0), ...both((side) => [painted(new THREE.TorusGeometry(0.15, 0.009, 5, 20).translate(-0.08, 0.2, side * 0.06), SILVER), rod([-0.17, 0.02, side * 0.075], [-0.08, 0.2, side * 0.075], 0.01, RED), rod([0.01, 0.02, side * 0.075], [-0.08, 0.2, side * 0.075], 0.01, RED)]),
+    ...evenly(8, (turn) => rod([-0.08 + Math.cos(turn) * 0.15, 0.2 + Math.sin(turn) * 0.15, -0.06], [-0.08 + Math.cos(turn) * 0.15, 0.2 + Math.sin(turn) * 0.15, 0.06], 0.008, YELLOW)), ...lines(2, (i) => rod([-0.08 + Math.cos(i * Math.PI / 2 + 0.4) * 0.15, 0.2 + Math.sin(i * Math.PI / 2 + 0.4) * 0.15, -0.06], [-0.08 - Math.cos(i * Math.PI / 2 + 0.4) * 0.15, 0.2 - Math.sin(i * Math.PI / 2 + 0.4) * 0.15, -0.06], 0.006, SILVER)), rod([-0.08, 0.2, -0.085], [-0.08, 0.2, 0.085], 0.014, DARK_WOOD),
+    ...both((side) => [painted(new THREE.CylinderGeometry(0.045, 0.045, 0.16, 14).rotateX(Math.PI / 2).translate(0.18, 0.125 + side * 0.048, 0.02), side < 0 ? RED : GREEN), painted(new THREE.CircleGeometry(0.034, 14).translate(0.18, 0.125 + side * 0.048, 0.1015), HAND_INK)]),
+  ]),
+  // Three sheets, and a plant that nobody found.
+  newspaper: () => stitched([
+    slab(WOOD, 0.36, 0.04, 0.15, 0, 0.02, 0), ...lines(3, (i) => slab([WHITE, "#efe6d4", "#e2d8c4"][i]!, 0.3, 0.34 - i * 0.012, 0.012, 0, 0, -i * 0.014).rotateZ([0, 0.04, -0.05][i]!).translate(0, 0.2, 0.01)), slab("#e2d8c4", 0.302, 0.012, 0.045, 0, 0.372, -0.004),
+    slab(HAND_INK, 0.25, 0.034, 0.004, 0, 0.334, 0.018), slab("#a8a0a0", 0.25, 0.006, 0.004, 0, 0.306, 0.018), ...lines(6, (i) => slab("#a8a0a0", i === 5 ? 0.06 : 0.1, 0.009, 0.004, i === 5 ? -0.095 : -0.075, 0.28 - i * 0.034, 0.018)), ...lines(3, (i) => slab("#a8a0a0", 0.12, 0.009, 0.004, 0.065, 0.125 - i * 0.022, 0.018)),
+    slab("#cfe3c0", 0.125, 0.145, 0.004, 0.065, 0.222, 0.018), slab(RED, 0.05, 0.034, 0.006, 0.04, 0.168, 0.022), slab(GREEN, 0.007, 0.065, 0.006, 0.04, 0.215, 0.022), ...[-0.9, 0, 0.9].map((turn) => cutOut(GREEN, [[0, 0], [0.013, 0.026], [0, 0.055], [-0.013, 0.026]], 0.005, 0.021).rotateZ(turn).translate(0.04, 0.228, 0)),
+    painted(new THREE.TorusGeometry(0.019, 0.006, 5, 10, Math.PI * 1.35).rotateZ(-Math.PI * 0.5).translate(0.099, 0.255, 0.023), RED), slab(RED, 0.011, 0.024, 0.006, 0.099, 0.228, 0.022), slab(RED, 0.012, 0.012, 0.006, 0.099, 0.202, 0.022),
+  ]),
+  yellowPad: () => stitched([...[
+    slab(YELLOW, 0.27, 0.36, 0.035, 0, 0.18, 0), slab(DARK_WOOD, 0.272, 0.362, 0.008, 0, 0.18, -0.02), ...lines(8, (i) => slab(BLUE, 0.27, 0.005, 0.004, 0, 0.3 - i * 0.036, 0.018)), slab(RED, 0.005, 0.355, 0.004, -0.095, 0.18, 0.018),
+    ...lines(8, (i) => painted(new THREE.TorusGeometry(0.017, 0.004, 4, 8).rotateY(Math.PI / 2).translate(-0.112 + i * 0.032, 0.36, 0), SILVER)),
+    // Two words in a great hurry.
+    ...[[-0.075, 0.235, 5], [-0.055, 0.13, 7]].flatMap(([x, y, strokes]) => lines(strokes!, (i) => rod([x! + i * 0.022, y! + (i % 2 ? 0.026 : -0.02), 0.021], [x! + (i + 1) * 0.022, y! + (i % 2 ? -0.02 : 0.026), 0.021], 0.005, HAND_INK))),
+  ].map((part) => part.rotateX(-0.2)), rod([0, 0.26, -0.07], [0, 0.012, -0.16], 0.014, NAVY)]),
 } as const satisfies Record<string, () => Shape>;
 export type JokeToy = keyof typeof JOKE_TOYS;
