@@ -55,16 +55,16 @@ export interface Score {
   answersOneIn: number;
   /** Whoever is interrupted in this hall begins again from the first bar, and doesn't go on from there. */
   startsOver?(hall: number): boolean;
-  /** The older songs play on whoever speaks, and are only turned down. */
+  /** The older songs only leave out their tune while somebody speaks. */
   listens: boolean;
-  /** Of the scenes of the ride, counted from 1: the one with which its music changes. */
+  /** Of all the scenes that stand in the ride, counted from 1: the one with which its music changes. */
   turnsAtScene?: number;
   /** By how much all of it has moved. */
   semitones?(now: Now): number;
   harmony(bar: number, now: Now): Harmony;
   ground(bar: number, now: Now, harmony: Harmony): Note[];
   middle(bar: number, now: Now, harmony: Harmony): Note[];
-  tune(now: Now, harmony: Harmony): Note[];
+  tune(bar: number, now: Now, harmony: Harmony): Note[];
 }
 
 export const TUNE_BARS = 8;
@@ -75,15 +75,14 @@ const MAJOR = [0, 2, 4, 5, 7, 9, 11];
 const LYDIAN = [0, 2, 4, 6, 7, 9, 11];
 
 /** Every note that is played in this bar as things are now. */
-export function barOf(score: Score, bar: number, now: Now): Note[] {
-  const harmony = score.harmony(bar, now);
+export function barOf(score: Score, bar: number, now: Now, harmony = score.harmony(bar, now)): Note[] {
   const ground = score.ground(bar, now, harmony);
-  if (!score.listens) return [...ground, ...score.middle(bar, now, harmony), ...score.tune(now, harmony)];
+  if (!score.listens) return now.voice === "speaks" ? ground : [...ground, ...score.tune(bar, now, harmony)];
   if (now.voice === "rests") return ground;
   const middle = score.middle(bar, now, harmony);
   if (now.voice === "speaks") return [...ground, ...middle.filter((_, i) => i % 2 === 0)].map((note) => ({ ...note, volume: note.volume * UNDER_VOICE }));
   if (now.isStanding) return middle;
-  return [...ground, ...middle, ...score.tune(now, harmony)];
+  return [...ground, ...middle, ...score.tune(bar, now, harmony)];
 }
 const UNDER_VOICE = 0.6;
 
@@ -158,7 +157,7 @@ const genesis: Score = {
     ...played("012 . . . . . . .", bar, harmony, { plays: "pad", part: "ground", lowest: -3, octave: 0, volume: 0.02 }),
   ],
   middle: (bar, { seed }, harmony) => played(figureNow(GENESIS_FIGURES, bar, seed), bar, harmony, { plays: "woodenBar", part: "middle", lowest: -3, octave: 0, volume: 0.17, side: -0.25 }),
-  tune({ hall, phrase }) {
+  tune(_bar, { hall, phrase }) {
     if (!phrase || phrase.bar >= TUNE_BARS) return [];
     const all = sung(tuneAt(phrase).melody, phrase.bar, { plays: "tine", octave: 1, volume: 0.36, side: 0.12 });
     if (hall >= KNOWS_IT_ALL_FROM) return all;
@@ -183,9 +182,10 @@ const kitties: Score = {
   harmony: under([5, 1, 3, 4]),
   ground: (bar, _now, harmony) => played(bar % 2 ? "0 . . . 2 . 1 ." : "0 . . . 2 . . .", bar, harmony, { plays: "plucked", part: "ground", lowest: -3, octave: -1, volume: 0.34, isShort: true }),
   middle: (bar, { seed }, harmony) => played(figureNow(KITTIES_FIGURES, bar, seed), bar, harmony, { plays: "plucked", part: "middle", lowest: -2, octave: 0, volume: 0.14, side: 0.2, isShort: true }),
-  tune({ sinceTurn, phrase }, { chord }) {
+  tune(_bar, { sinceTurn, phrase }, { chord }) {
     if (!phrase) return [];
-    if (sinceTurn >= 0) {
+    // One hall before the wagon is there the second window can be seen.
+    if (sinceTurn >= -1) {
       if (phrase.bar >= TUNE_BARS) return [];
       const [left, , right] = QUEUE;
       const first = sung(tuneAt(phrase).melody, phrase.bar, { ...left, plays: "plucked" });
@@ -216,7 +216,7 @@ const chordBelow = (degree: number, chord: number) => {
 
 /** One musical box in an empty room, and a bow that holds each note for it. When everybody wants their dollar back, all of it sinks. */
 const peg: Score = {
-  key: "A minor", bpm: 60, eighths: 8, root: 57, scale: MINOR, lead: "tine", twist: "all of it sinks by a semitone in each hall", answersOneIn: Infinity, listens: true, turnsAtScene: 2,
+  key: "A minor", bpm: 60, eighths: 8, root: 57, scale: MINOR, lead: "tine", twist: "all of it sinks by a semitone in each hall", answersOneIn: Infinity, listens: true, turnsAtScene: 3,
   semitones: ({ sinceTurn }) => -Math.max(0, sinceTurn + 1),
   harmony: under([5, 3, 0, 4], { 1: 6 }),
   ground: (bar, _now, harmony) => [
@@ -224,7 +224,7 @@ const peg: Score = {
     ...played("0 . . . 1 . . .", bar, harmony, { plays: "bass", part: "ground", lowest: -3, octave: 0, volume: 0.15 }),
   ],
   middle: (bar, { seed }, harmony) => played(figureNow(PEG_FIGURES, bar, seed), bar, harmony, { plays: "felt", part: "middle", lowest: -1, octave: 0, volume: 0.07, side: -0.2 }),
-  tune({ phrase }) {
+  tune(_bar, { phrase }) {
     if (!phrase || phrase.bar >= TUNE_BARS) return [];
     const { melody } = tuneAt(phrase);
     return [...sung(melody, phrase.bar, { plays: "tine", octave: 1, volume: 0.27, side: 0.15 }), ...sung(melody, phrase.bar, { plays: "bowed", octave: 0, volume: 0.1, side: 0.15 }).filter(({ eighths }) => eighths > 1)];
@@ -253,27 +253,25 @@ interface SongOfToday {
 }
 /** The tune is the hash of the box: it goes round every two bars, for as long as one is in there. */
 function songOfToday({ key, bpm, root, scale, chords, busy }: SongOfToday): Score {
-  const chordAt = (step: number) => chords[Math.floor(step / 16) % chords.length]!;
   return {
     key, bpm, eighths: 8, root, scale, lead: "felt", twist: "none", answersOneIn: Infinity, listens: false,
-    harmony: (bar) => ({ chord: chordAt(bar * 8) }),
+    harmony: (bar) => ({ chord: chords[Math.floor(bar / 2) % chords.length]! }),
     ground: (bar, _now, { chord }) => {
       const string = (at: number, above: number, volume: number): Note => ({ at, late: 0, degree: chord + above, octave: -1, eighths: 8, volume, plays: "bass", part: "ground", side: 0 });
       if (bar % 2) return busy > 3 ? [string(2, 4, 0.12)] : [];
-      return [...[0, 2, 4].map((above): Note => ({ ...string(0, above, 0.05), octave: 0, eighths: 16, plays: "pad" })), string(0, 0, 0.2)];
+      return [...[0, 2, 4].map((above): Note => ({ ...string(0, above, 0.068), octave: 0, eighths: 16, plays: "pad" })), string(0, 0, 0.2)];
     },
-    middle: (bar, { seed }) => {
+    middle: () => [],
+    tune: (bar, { seed }, { chord }) => {
       const hex = seed.replace(/^0x/, "");
       return Array.from({ length: 8 }, (_, at): Note[] => {
         const step = bar * 8 + at;
         const digit = parseInt(hex[((step % 16) * 3 + 7) % hex.length] ?? "0", 16);
         if ((digit + step * 3) % 8 >= busy) return [];
-        // The last one before a new chord has that chord already.
-        const degree = chordAt(step + 1) + [0, 2, 4, 6, 7, 9, 11, 14][digit % 8]!;
-        return [{ at, late: digit * 0.0015, degree, octave: 1, eighths: 1, volume: 0.06 + (isOnBeat(at) ? 0.03 : 0), plays: "felt", part: "middle", side: 0 }];
+        const degree = chord + [0, 2, 4, 6, 7, 9, 11, 14][digit % 8]!;
+        return [{ at, late: digit * 0.0015, degree, octave: 1, eighths: 1, volume: 0.078 + (isOnBeat(at) ? 0.039 : 0), plays: "felt", part: "tune", side: 0 }];
       }).flat();
     },
-    tune: () => [],
   };
 }
 export const SONGS_OF_TODAY = {
@@ -305,136 +303,167 @@ export interface Sounding extends Note {
   seconds: number;
   midi: number;
 }
-/** These parts are silent from there on, with what still rings and what was handed out for later, until their next note is handed out. */
+/** These parts are silent from there on, with what still rings, until their next note is handed out. */
 export interface Silence {
   parts: "tune" | "all";
   from: number;
 }
+export interface Handed {
+  notes: Sounding[];
+  /** Whatever was handed out before and begins at this second or later isn't played: it is among `notes` again, as things are now. */
+  takesBackFrom: number | null;
+  silence: Silence | null;
+}
 export const WORDS_COME_AFTER = 0.1;
-/** Seconds from the last word: how soon the tune may answer, and how long nobody plays when the band stops. */
-const ANSWERS_AFTER = 0.5;
+/** Seconds from the last word: how soon the tune may be heard, and how long nobody plays when the band stops. */
+const TUNE_RESTS = 0.5;
 const STOPS_FOR = 1.2;
 const HAIR = 1e-6;
 
-/** Plays a score, and listens. The same calls make the same music, so a ride can be played in a test. */
+/** Where the band is before it hands out an eighth. It goes back there when something happens before that eighth is heard. */
+interface Place {
+  readonly barStarts: number;
+  readonly bar: number;
+  readonly step: number;
+  /** As it was when this bar began: a hall, a line or a chord never cuts one in two. */
+  readonly inThisBar: Pick<Hears, "isStanding" | "hall" | "seed"> | null;
+  readonly harmony: Harmony;
+  readonly phrase: Phrase | null;
+  /** Where the tune goes on when there is time for it again. */
+  readonly goesOnAt: Phrase;
+  readonly linesSinceAnswer: number;
+  readonly answersFrom: number | null;
+  /** Everybody has stopped until this bar begins. */
+  readonly isAfterStop: boolean;
+}
+
+/** Plays a score, and listens. The same calls make the same music, however far ahead it is handed out, so a ride can be played in a test. */
 export class Band {
   private readonly score: Score;
   private readonly turnsAt: number;
   private readonly eighth: number;
-  private barStarts: number;
-  private step = 0;
-  private bar = 0;
-  /** As it was when this bar began: a hall or a stop never cuts a bar in two. */
-  private inThisBar: Pick<Hears, "isStanding" | "hall" | "seed"> | null = null;
-  private phrase: Phrase | null = null;
-  /** Where the tune goes on when there is time for it again. */
-  private goesOnAt: Phrase = { half: 0, bar: 0 };
-  private voice: Voice = "free";
+  private place: Place;
+  /** Handed out and not yet heard. */
+  private ahead: Place[] = [];
+  private heard: Hears | null = null;
   private stopsAfterThis = false;
   private hasStopped = false;
-  private isWaiting = false;
-  /** One of the first two lines may be answered already. */
-  private linesSinceAnswer = 1;
-  private answersFrom: number | null = null;
+  private tuneRestsUntil = 0;
 
   /** `scenes` are the halls that have one, in order. */
   constructor(score: Score, { scenes, starts }: { scenes: readonly number[]; starts: number }) {
     this.score = score;
     this.eighth = 30 / score.bpm;
     this.turnsAt = turnOf(score, scenes);
-    this.barStarts = starts;
+    // One of the first two lines may be answered already.
+    this.place = { barStarts: starts, bar: 0, step: 0, inThisBar: null, harmony: { chord: 0 }, phrase: null, goesOnAt: { half: 0, bar: 0 }, linesSinceAnswer: 1, answersFrom: null, isAfterStop: false };
   }
 
-  /** Call every frame. Hands out what begins before `until`, a little ahead of time and each note once. */
-  next(now: number, until: number, hears: Hears): { notes: Sounding[]; silence: Silence | null } {
-    const silence = this.score.listens ? this.listen(now, hears) : null;
+  /** Call every frame. Hands out what begins before `until`. What a page that stood still has missed is left out, and the beat is where it was. */
+  next(now: number, until: number, hears: Hears): Handed {
+    const { heard } = this;
+    this.heard = hears;
+    if (hears.voice === "speaks") this.stopsAfterThis = hears.bandStops ?? false;
+    this.ahead = this.ahead.filter((place) => this.startOf(place) >= now - HAIR);
+    let [takesBackFrom, silence]: [number | null, Silence | null] = [null, null];
+    if (heard && (heard.voice !== hears.voice || heard.isStanding !== hears.isStanding || heard.hall !== hears.hall)) takesBackFrom = this.goBack();
+    const before = heard?.voice ?? "free";
+    if (before !== "speaks" && hears.voice === "speaks") silence = this.giveWay(now);
+    if (before === "speaks" && hears.voice !== "speaks") silence = this.goOnAfterLine(now);
     const notes: Sounding[] = [];
-    // A page that was asleep doesn't play what it has missed.
-    if (this.nextStarts < now - 0.5) this.beginBar(now + 0.05);
-    for (; this.nextStarts < until; this.step++) {
-      if (this.step === this.score.eighths) this.beginBar(this.nextStarts);
-      if (this.step === 0) this.lookRound(hears);
-      this.isWaiting = false;
-      notes.push(...this.playStep());
+    for (; this.startOf(this.place) < until; this.takeStep()) {
+      const { place } = this;
+      if (place.step === 0) this.lookRound(hears);
+      const played = this.playStep();
+      if (this.startOf(place) < now - HAIR) continue;
+      this.ahead.push(place);
+      notes.push(...played);
     }
-    return { notes, silence };
+    return { notes, takesBackFrom, silence };
   }
-  private get nextStarts(): number {
-    return this.barStarts + this.step * this.eighth;
+  private startOf({ barStarts, step }: Place): number {
+    return barStarts + step * this.eighth;
   }
-  private beginBar(starts: number): void {
-    this.barStarts = starts;
-    this.step = 0;
-    this.bar++;
+  private takeStep(): void {
+    const { barStarts, bar, step } = this.place;
+    const { eighths } = this.score;
+    this.place = step + 1 < eighths ? { ...this.place, step: step + 1 } : { ...this.place, barStarts: barStarts + eighths * this.eighth, bar: bar + 1, step: 0, isAfterStop: false };
   }
-  private listen(now: number, { voice, bandStops = false }: Hears): Silence | null {
-    const before = this.voice;
-    this.voice = voice;
-    if (voice === "speaks") {
-      this.stopsAfterThis = bandStops;
-      if (before === "speaks") return null;
-      this.breakOff();
-      this.answersFrom = null;
-      // Whoever speaks into the stop has ended it.
-      if (this.isWaiting) this.barStarts = this.beatFrom(now + HAIR);
-      return { parts: "tune", from: now };
-    }
-    if (before !== "speaks") return null;
-    this.linesSinceAnswer++;
+  /** To the first eighth that nobody has heard. */
+  private goBack(): number | null {
+    const first = this.ahead.shift();
+    if (!first) return null;
+    this.place = first;
+    this.ahead = [];
+    return this.startOf(first);
+  }
+  private giveWay(now: number): Silence {
+    const { place } = this;
+    // Whoever speaks into the stop has ended it.
+    const barStarts = place.isAfterStop && place.step === 0 ? this.beatFrom(now) : place.barStarts;
+    this.place = { ...place, barStarts, phrase: null, goesOnAt: this.whereItGoesOn(), answersFrom: null };
+    return { parts: "tune", from: now };
+  }
+  private goOnAfterLine(now: number): Silence | null {
+    const { score, eighth, place } = this;
+    this.tuneRestsUntil = now + TUNE_RESTS;
+    if (!score.listens) return null;
+    const linesSinceAnswer = place.linesSinceAnswer + 1;
     if (this.stopsAfterThis && !this.hasStopped) {
       this.hasStopped = true;
-      const last = this.nextStarts - this.eighth;
-      const from = last >= now ? last : this.nextStarts;
-      this.beginBar(this.beatFrom(now + STOPS_FOR));
-      this.isWaiting = true;
-      return { parts: "all", from };
+      this.place = { ...place, linesSinceAnswer, barStarts: this.beatFrom(now + STOPS_FOR), bar: place.bar + 1, step: 0, isAfterStop: true };
+      return { parts: "all", from: this.startOf(place) };
     }
-    if (this.linesSinceAnswer >= this.score.answersOneIn) {
-      const half = (this.score.eighths / 2) * this.eighth;
-      this.answersFrom = this.barStarts + Math.ceil((now + ANSWERS_AFTER - this.barStarts) / half - HAIR) * half;
-    }
+    const half = (score.eighths / 2) * eighth;
+    const answersFrom = linesSinceAnswer < score.answersOneIn ? null : place.barStarts + Math.ceil((this.tuneRestsUntil - place.barStarts) / half - HAIR) * half;
+    this.place = { ...place, linesSinceAnswer, answersFrom };
     return null;
   }
-  /** In the middle of a bar. The next time it goes on from the pair of bars that it was in. */
-  private breakOff(): void {
-    if (!this.phrase) return;
-    const { half, bar } = this.phrase;
-    if (this.score.startsOver?.(this.inThisBar!.hall)) this.goesOnAt = { half: 0, bar: 0 };
-    else if (bar < TUNE_BARS) this.goesOnAt = { half, bar: bar - (bar % 2) };
-    else this.goesOnAt = { half: half ? 0 : 1, bar: 0 };
-    this.phrase = null;
+  /** After an interruption: from the pair of bars that it was in. */
+  private whereItGoesOn(): Phrase {
+    const { phrase, goesOnAt, inThisBar } = this.place;
+    if (!phrase) return goesOnAt;
+    if (this.score.startsOver?.(inThisBar!.hall)) return { half: 0, bar: 0 };
+    const { half, bar } = phrase;
+    return bar < TUNE_BARS ? { half, bar: bar - (bar % 2) } : { half: half ? 0 : 1, bar: 0 };
   }
   private beatFrom(earliest: number): number {
     const beat = 2 * this.eighth;
-    return this.barStarts + Math.ceil((earliest - this.barStarts) / beat - HAIR) * beat;
+    return this.place.barStarts + Math.ceil((earliest - this.place.barStarts) / beat - HAIR) * beat;
   }
   /** At the start of a bar: where are we, and is it time for the tune? */
-  private lookRound({ isStanding, hall, seed }: Hears): void {
-    this.inThisBar = { isStanding, hall, seed };
-    if (this.voice !== "free" || this.answersFrom !== null || isStanding) return void (this.phrase = null);
-    this.phrase = this.goesOnAt;
-    const { half, bar } = this.phrase;
-    this.goesOnAt = bar + 1 < PHRASE_BARS ? { half, bar: bar + 1 } : { half: half ? 0 : 1, bar: 0 };
+  private lookRound({ voice, isStanding, hall, seed }: Hears): void {
+    const { place } = this;
+    const phrase = voice !== "free" || place.answersFrom !== null || isStanding ? null : place.goesOnAt;
+    const after = phrase && (phrase.bar + 1 < PHRASE_BARS ? { half: phrase.half, bar: phrase.bar + 1 } : { half: phrase.half ? 0 : 1, bar: 0 } as const);
+    this.place = { ...place, inThisBar: { isStanding, hall, seed }, phrase, goesOnAt: after ?? place.goesOnAt };
+    this.place = { ...this.place, harmony: this.score.harmony(place.bar, this.now) };
+  }
+  private get now(): Now {
+    const { inThisBar, phrase, answersFrom } = this.place;
+    const { isStanding, hall, seed } = inThisBar!;
+    return { hall, sinceTurn: hall - this.turnsAt, isStanding, voice: this.voiceNow(answersFrom), phrase, seed };
+  }
+  private voiceNow(answersFrom: number | null): Voice {
+    const { voice } = this.heard!;
+    if (!this.score.listens) return voice === "speaks" || this.startOf(this.place) < this.tuneRestsUntil ? "speaks" : "free";
+    return answersFrom === null || voice === "speaks" ? voice : "rests";
   }
   private playStep(): Sounding[] {
-    const { score, step, eighth, answersFrom } = this;
-    const { isStanding, hall, seed } = this.inThisBar!;
-    const now: Now = { hall, sinceTurn: hall - this.turnsAt, isStanding, voice: answersFrom === null || this.voice === "speaks" ? this.voice : "rests", phrase: this.phrase, seed };
-    const starts = this.nextStarts;
-    const notes = barOf(score, this.bar, now).filter(({ at }) => at === step);
-    if (answersFrom !== null && starts > answersFrom - HAIR) {
-      const at = Math.round((starts - answersFrom) / eighth);
-      const first: Phrase = { half: 0, bar: 0 };
-      notes.push(...score.tune({ ...now, voice: "free", phrase: first }, { chord: 0 }).filter((note) => note.at === at));
-      this.linesSinceAnswer = 0;
-      if (at === score.eighths - 1) {
-        this.answersFrom = null;
-        // The answer was the first bar, and the tune takes it from there.
-        this.goesOnAt = { ...first, bar: 1 };
-      }
-    }
+    const { score, eighth } = this;
+    const { answersFrom, step, bar } = this.place;
+    const starts = this.startOf(this.place);
+    const answer = answersFrom === null ? -1 : Math.round((starts - answersFrom) / eighth);
+    // The answer brings its chord.
+    if (answer === 0) this.place = { ...this.place, harmony: ANSWER.harmony, linesSinceAnswer: 0 };
+    const { now, place: { harmony } } = this;
+    const notes = barOf(score, bar, now, harmony).filter(({ at }) => at === step);
+    if (answer >= 0) notes.push(...score.tune(bar, { ...now, voice: "free", phrase: ANSWER.phrase }, harmony).filter(({ at }) => at === answer));
+    if (answer === score.eighths - 1) this.place = { ...this.place, answersFrom: null, goesOnAt: ANSWER.goesOnAt };
     return notes.map((note) => ({ ...note, starts: starts + note.late, seconds: note.eighths * eighth, midi: midiOf(score, note, now) }));
   }
 }
+/** The first bar of the tune. Whoever has time for it hears the second one next. */
+const ANSWER = { phrase: { half: 0, bar: 0 }, harmony: { chord: 0 }, goesOnAt: { half: 0, bar: 1 } } as const satisfies { phrase: Phrase; harmony: Harmony; goesOnAt: Phrase };
 /** The hall with which the music of a ride changes. */
 export const turnOf = ({ turnsAtScene }: Score, scenes: readonly number[]): number => (turnsAtScene === undefined ? Infinity : (scenes[turnsAtScene - 1] ?? Infinity));

@@ -2,7 +2,7 @@
 import { expect, test } from "vitest";
 import { type Drive, heardOn } from "../../scripts/band-on-a-ride.ts";
 import { SCORES, type Sounding, turnOf } from "../../src/engine/score.ts";
-import { STORY } from "../../src/story/script.ts";
+import { sightSpots } from "../../src/ride/sights/index.ts";
 import { play, type Player } from "./play.ts";
 import { openWorld } from "./world.ts";
 
@@ -37,7 +37,7 @@ async function driven(id: RideId, player: Player): Promise<Drive> {
     if (last && from - last.to < 0.5) last.to = from + seconds;
     else lines.push({ from, to: from + seconds });
   }
-  return { halls, lines, stands, scenes: STORY[id].ride.filter(({ about }) => about === "scene").map(({ hall }) => hall), seconds: world.second - began };
+  return { halls, lines, stands, scenes: sightSpots(id).map(({ hall }) => hall), seconds: world.second - began };
 }
 
 function wrongWith(lines: Drive["lines"], notes: readonly Pick<Sounding, "part" | "starts">[]): string[] {
@@ -57,9 +57,9 @@ const HEARS_TWIST: Record<RideId, (drive: Drive, notes: readonly Sounding[]) => 
   },
   // Three in the queue, and then two at once.
   kitties: ({ halls, scenes }, notes) => {
-    const turns = halls[turnOf(SCORES.kitties, scenes)]!.starts;
+    const turns = halls[turnOf(SCORES.kitties, scenes) - 1]!.starts;
     const sides = (from: number, to: number) => new Set(notes.filter(({ part, starts }) => part === "tune" && starts >= from && starts < to).map(({ side }) => side)).size;
-    return sides(0, turns) === 3 && sides(turns + 2.2, Infinity) === 2;
+    return sides(0, turns) === 3 && sides(turns + 240 / SCORES.kitties.bpm, Infinity) === 2;
   },
   peg: (_drive, notes) => Math.min(...notes.slice(-8).map(({ midi, degree, octave }) => midi - octave * 12 - SCORES.peg.scale[((degree % 7) + 7) % 7]! - 12 * Math.floor(degree / 7) - SCORES.peg.root)) === -2,
 };

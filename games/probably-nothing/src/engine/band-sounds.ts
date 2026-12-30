@@ -1,6 +1,7 @@
+import { atOnce } from "./in-slices.ts";
 import { Random, smoothstep } from "./math.ts";
 import type { Instrument } from "./score.ts";
-import { tine as musicalBox } from "./toy-sounds.ts";
+import { TOY_SOUNDS } from "./toy-sounds.ts";
 
 /**
  * What the band plays on, worked out as numbers like the small things in toy-sounds.ts. Each is drawn at the pitch that is
@@ -65,7 +66,7 @@ const woodenBar: Draws = (rate, hertz) => {
 };
 /** The same steel tongue that the whistle and the machine have. */
 const tine: Draws = (rate, hertz) => {
-  const drawn = musicalBox(rate);
+  const drawn = atOnce(TOY_SOUNDS.tine.make(rate));
   const faster = hertz / 440;
   const samples = new Float32Array(Math.floor((drawn.length - 1) / faster));
   for (let i = 0; i < samples.length; i++) {

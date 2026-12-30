@@ -1,26 +1,32 @@
 // The music of the rides, read note by note: what it has to be so that nobody is annoyed by it. Whether it is lovely, only somebody who hears it can say.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import * as webAudio from "node-web-audio-api";
 import { expect, test } from "vitest";
 import { CHAPTERS } from "../shared/chapters.ts";
-import { type Drive, heardOn } from "../scripts/band-on-a-ride.ts";
+import { AHEAD, type Drive, heardOn, PICTURE } from "../scripts/band-on-a-ride.ts";
 import { GameAudio, type SongId } from "../src/engine/audio.ts";
 import { BAND_SOUNDS } from "../src/engine/band-sounds.ts";
+import { atOnce } from "../src/engine/in-slices.ts";
+import { Random } from "../src/engine/math.ts";
 import { barOf, isInChord, midiOf, type Note, type Now, PHRASE_BARS, type Score, SCORES, SONGS_OF_TODAY, type Sounding, TUNE_BARS, turnOf } from "../src/engine/score.ts";
 import { drawTheme, musicLevel, THEME_SECONDS } from "../src/engine/theme.ts";
 import { TUNE_OF_THE_ROOM } from "../src/engine/tune.ts";
-import { Random } from "../src/engine/math.ts";
+import { sightSpots } from "../src/ride/sights/index.ts";
+import { kitties } from "../src/ride/sights/in-kitties.ts";
+import { peg } from "../src/ride/sights/in-peg.ts";
+import { oneSmallDoor } from "../src/ride/sights/one-small-door.ts";
+import { secondWindow } from "../src/ride/sights/queue-of-cats.ts";
 import { USUAL } from "../src/settings.ts";
 import { voiceKey } from "../src/story/lines.ts";
 import { STORY } from "../src/story/script.ts";
+import { loudnessOf, onPaper, RATE } from "./heard.ts";
 
 type RideId = keyof typeof SCORES;
 const rides = Object.keys(SCORES) as RideId[];
 const read = <T>(path: string): T => JSON.parse(readFileSync(new URL(`../public/${path}`, import.meta.url), "utf8"));
 const recorded = Object.assign({}, ...Object.values(read<Record<string, object>>("audio/voices.json"))) as Record<string, [start: number, seconds: number]>;
 const seedsOf = (id: string) => read<{ blocks: { hash: string }[] }>(`data/level-${id}.json`).blocks.map(({ hash }) => hash);
-const scenesOf = (id: RideId | (typeof CHAPTERS)[number]["id"]) => STORY[id].ride.filter(({ about }) => about === "scene").map(({ hall }) => hall);
+const scenesOf = (id: string) => sightSpots(id).map(({ hall }) => hall);
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 const hertzOf = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 
@@ -38,7 +44,7 @@ function strengthOf(samples: Float32Array, rate: number, hertz: number, from: nu
 }
 
 test("the tune that is written down is the one that the room plays, and the room still plays it as it did", () => {
-  const { samples, rate } = drawTheme();
+  const { samples, rate } = atOnce(drawTheme());
   const eighth = THEME_SECONDS / TUNE_OF_THE_ROOM.length / 8;
   const window = Math.round(0.1 * rate);
   const [scale, highest] = [[0, 2, 4, 5, 7, 9, 11], 9];
@@ -61,10 +67,9 @@ const inOrder = (struck: Struck[]) => struck.map(([plays, midi, seconds, volume]
 
 /** What the game asks its instruments for today. */
 function asTheGamePlaysIt(song: SongId, hash: string, seconds: number): Struck[] {
-  const context = new webAudio.OfflineAudioContext(2, 100, 44100) as unknown as AudioContext;
-  let now = 0;
-  Object.defineProperties(context, { currentTime: { get: () => now }, state: { get: () => "running" } });
-  const audio = new GameAudio(context);
+  const { context, clock } = onPaper();
+  // Whoever is loading makes no toys, and none are needed here.
+  const audio = new GameAudio(context, { isLoading: true });
   const struck: Struck[] = [];
   Object.assign(audio, {
     piano: (midi: number, at: number, volume: number) => struck.push(["felt", midi, at, volume]),
@@ -73,7 +78,7 @@ function asTheGamePlaysIt(song: SongId, hash: string, seconds: number): Struck[]
   });
   audio.setHash(hash);
   audio.play(song);
-  for (; now < seconds + 0.3; now += 1 / 30) audio.update();
+  for (; clock.now < seconds + 0.3; clock.now += PICTURE) audio.update();
   return inOrder(struck.map(([plays, midi, at, volume]): Struck => [plays, midi, at - 0.3, volume]).filter(([, , at]) => at < seconds - 0.05));
 }
 const HERE: Now = { hall: 0, sinceTurn: -Infinity, isStanding: false, voice: "free", phrase: null, seed: "" };
@@ -86,12 +91,11 @@ function asItIsWritten(score: Score, hash: string, seconds: number): Struck[] {
 }
 
 test("the songs of today are in the new engine, note for note", () => {
-  Object.assign(globalThis, Object.fromEntries(["BiquadFilterNode", "GainNode", "StereoPannerNode", "AudioBufferSourceNode"].map((name) => [name, webAudio[name as keyof typeof webAudio]])));
   const SECONDS = 72;
   const songs = Object.entries(SONGS_OF_TODAY) as [keyof typeof SONGS_OF_TODAY, Score][];
   const written = songs.map(([song, score]) => [song, HASHES.map((hash) => asItIsWritten(score, hash, SECONDS))]);
   const played = songs.map(([song]) => [song, HASHES.map((hash) => asTheGamePlaysIt(song, hash, SECONDS))]);
-  expect({ written, digest: digest(written) }).toEqual({ written: played, digest: "3c22928214bbda1c" });
+  expect({ written, digest: digest(written) }).toEqual({ written: played, digest: "225dd28ef8180ade" });
 });
 
 // ---- The new scores ----
@@ -166,22 +170,20 @@ test("no two rides sound alike: they differ in at least three of key, tempo, met
 });
 
 test("the twist comes with its scene, and is heard", () => {
-  const lineAt = (id: RideId) => STORY[id].ride.find(({ hall }) => hall === turnOf(SCORES[id], scenesOf(id)))?.lines[0]![1];
+  const sceneAt = (id: RideId, { sights }: typeof kitties) => sights.find(({ hall }) => hall === turnOf(SCORES[id], scenesOf(id)))?.load;
   const tuneIn = (id: RideId, hall: number, bar: number) => everyBar(id).filter((entry) => entry.hall === hall && !entry.isStanding)[bar]!.notes.filter(({ part, plays }) => part === "tune" && plays !== "woodenBar");
   expect({
     genesisLearns: Array.from({ length: 8 }, (_, hall) => tuneIn("genesis", hall, 0).length),
-    kittiesQueue: [0, 1, 2].map((bar) => new Set(tuneIn("kitties", 6, bar).map(({ side }) => side)).size),
-    kittiesAtTwoWindows: new Set(tuneIn("kitties", 7, 0).map(({ side }) => side)).size,
+    kittiesQueue: [0, 1, 2].map((bar) => new Set(tuneIn("kitties", 5, bar).map(({ side }) => side)).size),
+    kittiesAtTwoWindows: new Set(tuneIn("kitties", 6, 0).map(({ side }) => side)).size,
     pegSinks: everyBar("peg").filter(({ isStanding }) => !isStanding).filter((_, bar) => bar % (2 * PHRASE_BARS) === 0).map(({ now }) => midiOf(SCORES.peg, { degree: 0, octave: 0 }, now) - SCORES.peg.root + 0),
-    kitties: lineAt("kitties"),
-    peg: lineAt("peg"),
+    isAtItsScene: { kitties: sceneAt("kitties", kitties) === secondWindow, peg: sceneAt("peg", peg) === oneSmallDoor },
   }).toEqual({
     genesisLearns: [1, 2, 3, 4, 5, 5, 5, 5],
     kittiesQueue: [1, 2, 3],
     kittiesAtTwoWindows: 2,
     pegSinks: [0, 0, 0, 0, 0, 0, -1, -2],
-    kitties: "Next time there'll be a second window.",
-    peg: "Everybody wants their dollar back at once. There's only one small door.",
+    isAtItsScene: { kitties: true, peg: true },
   });
 });
 
@@ -209,6 +211,9 @@ const drives = CHAPTERS.flatMap(({ id }) => chances.map((chance) => driveThrough
 const starts = (notes: readonly Sounding[]) => notes.map((note) => note.starts);
 const holesIn = (notes: readonly Sounding[]) => starts(notes).slice(1).map((at, i) => at - starts(notes)[i]!);
 
+/** At most one line in so many is answered. In genesis it is one in two, or hardly anybody would hear the tune being learnt. */
+const ONE_IN: Record<RideId, number> = { genesis: 2, kitties: 3, peg: Infinity };
+
 test("no note of the tune is heard over a voice, hardly one answers, and there is never a hole", () => {
   const results = rides.map((id) => {
     const heard = drives.map((drive) => ({ drive, notes: heardOn(drive, SCORES[id]).notes }));
@@ -217,7 +222,7 @@ test("no note of the tune is heard over a voice, hardly one answers, and there i
     return {
       id,
       overAVoice: heard.flatMap(({ drive, notes }) => drive.lines.flatMap(({ from, to }) => near(notes, { from: from - 0.1, to: to + 0.5 }))).length,
-      tooManyAnswers: heard.filter(({ drive, notes }) => answered(drive, notes) > Math.ceil(drive.lines.length / SCORES[id].answersOneIn)).length,
+      tooManyAnswers: heard.filter(({ drive, notes }) => answered(drive, notes) > Math.ceil(drive.lines.length / ONE_IN[id])).length,
       isEverAnswered: heard.some(({ drive, notes }) => answered(drive, notes) > 0),
       longestHole: Math.max(...heard.flatMap(({ notes }) => holesIn(notes))) <= 4.02,
       hasTune: heard.every(({ notes }) => notes.some(({ part }) => part === "tune")),
@@ -250,7 +255,7 @@ test("when the band stops, nobody plays for a second or so, and all come back on
       const beat = 60 / bpm;
       const to = 12 + (phase / PHASES) * beat;
       const drive: Drive = { halls: [{ starts: 0, seed: seedsOf("genesis")[0]! }], scenes: [], lines: [{ from: 8, to, bandStops: true }], stands: [], seconds: 24 };
-      const { notes, silences } = heardOn(drive, score, 1 / 120);
+      const { notes, silences } = heardOn(drive, score, { picture: 1 / 120 });
       const stop = silences.find(({ parts }) => parts === "all")!.from;
       const before = Math.max(...starts(notes).filter((at) => at < stop));
       const back = Math.min(...starts(notes).filter((at) => at >= stop));
@@ -266,6 +271,59 @@ test("the band stops once in a ride, and whoever speaks into the stop ends it", 
   const drive: Drive = { halls: [{ starts: 0, seed: "0x1234567" }], scenes: [], lines: [{ from: 5, to: 8, bandStops: true }, { from: 8.6, to: 12 }, { from: 20, to: 23, bandStops: true }], stands: [], seconds: 40 };
   const { notes, silences } = heardOn(drive, SCORES.genesis);
   expect({ stops: silences.filter(({ parts }) => parts === "all").length, playsAgainSoon: starts(notes).some((at) => at > 8.5 && at < 8.5 + 60 / SCORES.genesis.bpm + 0.05), longestHole: Math.max(...holesIn(notes)) < 2.6 }).toEqual({ stops: 1, playsAgainSoon: true, longestHole: true });
+});
+
+const inShort = (notes: readonly Sounding[]) => notes.map(({ plays, midi, starts, volume }) => `${plays} ${midi} ${starts.toFixed(3)} ${volume.toFixed(3)}`);
+const allScores: [name: string, score: Score][] = [...Object.entries(SCORES), ...Object.entries(SONGS_OF_TODAY)];
+
+test("however far ahead the notes are handed out, the same are heard", () => {
+  const faults = allScores.flatMap(([name, score]) =>
+    drives.filter((_, i) => i % 13 === 0).flatMap((drive, i) => {
+      const [soon, usual, far] = [0.2, 1.2, 4].map((ahead) => inShort(heardOn(drive, score, { ahead }).notes).join());
+      return soon === usual && usual === far ? [] : [`${name}, drive ${i}`];
+    }),
+  );
+  expect(faults).toEqual([]);
+});
+
+test("a page that stands still while an answer is due only leaves some notes out", () => {
+  const faults = allScores.flatMap(([name, score]) =>
+    Array.from({ length: 16 }, (_, phase) => {
+      const to = 14 + (phase / 16) * (240 / score.bpm);
+      const drive: Drive = { halls: [{ starts: 0, seed: HASHES[0]! }], scenes: [], lines: [{ from: 4, to: 6 }, { from: 10, to }], stands: [], seconds: 60 };
+      const afterwards = (notes: readonly Sounding[]) => inShort(notes.filter(({ starts }) => starts > to + 3.1)).join();
+      const wakesUp = heardOn(drive, score, { standsStill: (second) => second > to + 0.1 && second < to + 3 }).notes;
+      const madeUpFor = wakesUp.filter(({ starts }) => starts > to + 0.1 + AHEAD + PICTURE && starts < to + 2.99);
+      return afterwards(wakesUp) === afterwards(heardOn(drive, score).notes) && madeUpFor.length === 0 ? [] : [`${name} at ${phase}`];
+    }).flat(),
+  );
+  expect(faults).toEqual([]);
+});
+
+test("a chord is never changed under a bar that has begun", () => {
+  const faults = (["genesis", "peg"] as const).flatMap((id) =>
+    drives.filter((_, i) => i % 13 === 0).flatMap((drive) => {
+      // An answer may, for it brings its own.
+      const ground = heardOn({ ...drive, stands: [] }, { ...SCORES[id], answersOneIn: Infinity }).notes.filter(({ part }) => part === "ground");
+      let chord: number[] = [];
+      const stepOf = ({ degree }: Note) => ((degree % 7) + 7) % 7;
+      return ground.flatMap((note) => {
+        if (note.plays === "pad") chord = ground.filter(({ plays, starts }) => plays === "pad" && starts === note.starts).map(stepOf);
+        return note.at > 0 && !chord.includes(stepOf(note)) ? [`${id} at ${note.starts.toFixed(1)}`] : [];
+      });
+    }),
+  );
+  expect(faults).toEqual([]);
+});
+
+test("the songs of today leave out their tune from the first word to half a second after the last, and nothing else changes", () => {
+  const drive: Drive = { halls: [{ starts: 0, seed: HASHES[0]! }], scenes: [], lines: [{ from: 10.4, to: 15.1 }, { from: 30, to: 31 }], stands: [{ from: 12, to: 20 }], seconds: 45 };
+  const faults = Object.entries(SONGS_OF_TODAY).filter(([, score]) => {
+    const undisturbed = heardOn({ ...drive, lines: [] }, score).notes;
+    const wanted = undisturbed.filter(({ part, starts }) => part !== "tune" || !drive.lines.some(({ from, to }) => starts > from - 0.12 && starts < to + 0.53));
+    return inShort(heardOn(drive, score).notes).join() !== inShort(wanted).join();
+  });
+  expect(faults.map(([song]) => song)).toEqual([]);
 });
 
 test("a wagon that stands hears one instrument, and when it goes on so does the tune", () => {
@@ -319,32 +377,17 @@ test("every pitch can be heard on a telephone, whose loudspeaker is silent below
   expect(new Set(low)).toEqual(new Set());
 });
 
-
 // ---- How loud it is ----
 
-const RATE = 48000;
-/** LUFS of a whole stretch, by ITU-R BS.1770 and its numbers for 48 kHz, without the gate: https://www.itu.int/rec/R-REC-BS.1770 */
-function loudnessOf(samples: Float32Array): number {
-  const filtered = ([b0, b1, b2, a1, a2]: readonly [number, number, number, number, number], from: Float32Array) => {
-    let [x1, x2, y1, y2] = [0, 0, 0, 0];
-    return from.map((x) => {
-      const y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
-      [x2, x1, y2, y1] = [x1, x, y1, y];
-      return y;
-    });
-  };
-  const heard = filtered([1, -2, 1, -1.99004745483398, 0.99007225036621], filtered([1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585], samples));
-  return -0.691 + 10 * Math.log10(heard.reduce((sum, sample) => sum + sample ** 2, 0) / heard.length);
-}
 /** In the middle of the room, where both loudspeakers have all of it to the same amount. */
-function mixed(notes: readonly Sounding[], from: number, to: number): Float32Array {
+function loudness(notes: readonly Sounding[], from: number, to: number): number {
   const samples = new Float32Array(Math.round((to - from) * RATE));
   for (const { plays, midi, seconds, starts, volume } of notes) {
     const tone = toneOf(plays, midi, seconds);
     const at = Math.round((starts - from) * RATE);
     for (let i = Math.max(0, -at); i < tone.length && at + i < samples.length; i++) samples[at + i]! += tone[i]! * volume * musicLevel(USUAL.music);
   }
-  return samples;
+  return loudnessOf([samples]).whole;
 }
 const tones = new Map<string, Float32Array>();
 function toneOf(plays: Sounding["plays"], midi: number, seconds: number): Float32Array {
@@ -359,9 +402,8 @@ test("it makes room for a voice, no ride is louder than another, and the tune st
   const loud = rides.map((id) => {
     const { notes } = heardOn(drive(id), SCORES[id]);
     const phrase = (30 / SCORES[id].bpm) * 8 * TUNE_BARS;
-    const of = (part: Note["part"]) => loudnessOf(mixed(notes.filter((note) => note.part === part), 0.1, 0.1 + phrase));
-    return { id, all: loudnessOf(mixed(notes, 0.1, 0.1 + phrase)), tuneOverMiddle: of("tune") - of("middle"), tuneOverGround: of("tune") - of("ground"), underAVoice: loudnessOf(mixed(notes, 44, 60)) };
+    const of = (part: Note["part"]) => loudness(notes.filter((note) => note.part === part), 0.1, 0.1 + phrase);
+    return { id, all: loudness(notes, 0.1, 0.1 + phrase), tuneOverMiddle: of("tune") - of("middle"), tuneOverGround: of("tune") - of("ground"), underAVoice: loudness(notes, 44, 60) };
   });
-  console.log(loud);
   expect(loud.filter(({ all, tuneOverMiddle, tuneOverGround, underAVoice }) => all < -32 || all > -28 || tuneOverMiddle < 3 || tuneOverGround < 1 || underAVoice > -35 || underAVoice < -42)).toEqual([]);
 });
