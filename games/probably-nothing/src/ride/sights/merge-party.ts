@@ -57,7 +57,7 @@ export const heldBreath = scene({
       { ...standing, x: 0.66, z: 0.42, turn: -0.9, looks: -0.55 + glance * 1.3, color: DUCKS.coldStorage, arms: [{ fore: up, out: 0.2 }, { out: 0.15 }] },
     ];
     for (const person of three) stage.person(person);
-    stage.hold(left, three[0]!, 1, { lean: tremble * 4 }, [0.1, tremble, 0]);
+    stage.hold(left, three[0]!, 1, { lean: tremble * 4 }, [0.1, 0.15 + tremble, 0]);
     stage.hold(middle, three[1]!, 0, { lean: -tremble * 4 }, [-0.05, -tremble, 0.05]);
     stage.hold(right, three[2]!, 0, { lean: tremble * 3 }, [-0.05, -0.05 + tremble, 0.1]);
   },

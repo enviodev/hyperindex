@@ -145,7 +145,8 @@ export const sundayRadio = scene({
     // They hold their spoons, and their breath.
     const hears = smoothstep(NEWS.heard, NEWS.heard + 0.25, part) * (1 - smoothstep(4, 4.5, part));
     for (const [spoon, side, color] of [[one, -1, DUCKS.whale], [two, 1, DUCKS.dog]] as const) {
-      const hand = side < 0 ? 1 : 0;
+      // The one that the radio is not in front of.
+      const hand = side < 0 ? 0 : 1;
       const lifts = { out: 0.1, fore: 1.2 + smoothstep(0.2, 0.9, part) * 0.8 * (1 - smoothstep(4, 4.5, part)) };
       const person: Person = { x: side * 0.5 - 0.02, z: -0.28 + sway(time, 3) * 0.004, size: 1.2, turn: -side * 0.45, looks: -side * 0.2, nods: 0.16 - hears * 0.12, tilt: hears * 0.05, arms: hand ? [{ out: 0.1, fore: 0.6 }, lifts] : [lifts, { out: 0.1, fore: 0.6 }], color };
       stage.person(person);

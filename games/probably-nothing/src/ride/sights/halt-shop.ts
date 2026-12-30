@@ -147,8 +147,8 @@ export const theHatchShuts = scene({
   },
 });
 
-const ASKS = 7.4;
-/** Three of them, on their edges as one holds them: more than nothing, and not a duck. */
+const ASKS = 8.8;
+/** More than nothing, and not a duck. */
 function threeCoins(): Promise<THREE.Group> {
   const bench = new Workbench("the price of a duck");
   for (let i = 0; i < 3; i++) bench.add("gloss", put(turned(0.09, 0.09, 0.03, 20, 0.008), (i - 1) * 0.012, 0.015 + i * 0.031, 0), i === 1 ? "#ffdc74" : "#ffc83d");
@@ -160,31 +160,36 @@ export const thePriceOfADuck = scene({
   looksAt: 1.2,
   touches: { shop: "the clerk stands in the hatch" },
   make: async () => {
-    const seat = new Workbench("box to sit on").add("wood", put(board(0.5, 0.3, 0.42, 0.03), 0, 0.15, 0));
+    const seat = new Workbench("box to sit on").add("wood", put(board(0.44, 0.16, 0.38, 0.03), 0, 0.08, 0));
     const [shop, bird, box, price] = await Promise.all([counter({ wall: "#f0dfb8", trim: "#c79a90" }), duck(DUCK_SIZE), seat.glue(), threeCoins()]);
     return { shop, bird, box, price, worn: ticket(true), waiting: ticket(true) };
   },
   pose: (stage, { shop, bird, box, price, worn, waiting }, time) => {
     const { side } = stage;
     lay(shop, [0, 0, -0.62]);
-    lay(bird, [side * 0.36, SHELF, -0.33], { turn: -side * 0.25 });
+    lay(bird, [-side * 0.36, SHELF, -0.33], { turn: side * 0.1 });
     const part = time % ASKS;
     const gives = smoothstep(0.3, 0.9, part), reaches = smoothstep(1.3, 2.3, part), taken = smoothstep(2.3, 2.9, part), turns = smoothstep(2.9, 4.4, part), again = smoothstep(ASKS - 1.55, ASKS - 0.05, part);
-    // At the hatch, then away from it with what there is, and back for the next time.
+    // Beside the hatch, so that whoever rides by sees what is handed over. Then away from it with what there is, and back for the next time.
     const away = turns * (1 - again);
-    const guest: Person = { x: -side * 0.2, z: 0.66, size: 1.25, turn: side * (2.45 - away * 2.65), nods: 0.05 + away * 0.3, color: DUCKS.whale, arms: [{ fore: 1.15, out: -away * 0.14 }, { fore: 1.15, out: -away * 0.14 }] };
+    const guest: Person = { x: side * 0.5, z: 0.5, size: 1.25, turn: -side * (2.1 - away * 1.9), nods: 0.05 + away * 0.3, color: DUCKS.whale, arms: [{ fore: 1.3, out: -away * 0.3 }, { fore: 1.3, out: -away * 0.3 }] };
     stage.person(guest);
-    const from: At = [-side * 0.2, SHELF, -0.1];
-    const palm = between(from, [-side * 0.2, 1, 0.06], reaches);
     const hands = { fore: 0.9 + reaches * (1 - taken) * 0.6, out: 0.05 };
-    stage.person({ x: -side * 0.22, y: 0.68, z: -0.6, size: 1, tilt: reaches * (1 - taken) * 0.1, nods: 0.12, color: DUCKS.moon, arms: [hands, hands] });
-    const chest = new THREE.Object3D();
-    stage.pin(chest, guest, [0, 0.27, 0.47]);
-    lay(price, between(palm, chest.position.toArray(), taken), {}, smoothstep(0.9, 1.3, part) * (1 - smoothstep(ASKS - 2.1, ASKS - 1.6, part)));
+    const clerk: Person = { x: side * 0.16, y: 0.68, z: -0.54, size: 1, tilt: reaches * (1 - taken) * 0.14, nods: 0.12, color: DUCKS.moon, arms: [hands, hands] };
+    stage.person(clerk);
+    const [given, kept] = [new THREE.Object3D(), new THREE.Object3D()];
+    // Two places, and nothing to see.
+    given.visible = kept.visible = false;
+    // From the wing of the one into the wing of the other, on the side of the line, where nobody is in front of it.
+    const wing = side > 0 ? 0 : 1;
+    stage.hold(given, clerk, wing, {}, [0, 0, 0.1]);
+    stage.hold(kept, guest, wing, {}, [side * 0.02, 0, 0.1]);
+    const lies: At = [given.position.x, SHELF, given.position.z];
+    lay(price, between(between(lies, given.position.toArray(), reaches), kept.position.toArray(), taken, 0.12), {}, smoothstep(0.9, 1.3, part) * (1 - smoothstep(ASKS - 2.1, ASKS - 1.6, part)));
     // It stays where the clerk has put it down.
-    lay(worn, between([-side * 0.12, 1.08, 0.12], [side * 0.02, HATCH.hole.bottom + 0.05, -0.1], gives), { tilt: -0.5 - gives * (Math.PI / 2 - 0.85), lean: 0.12 }, smoothstep(0, 0.25, part) * (1 - again));
-    const sitter: Person = { x: side * 0.72, y: 0.28, z: 0.42, size: 1.0, turn: -side * 0.5, nods: 0.22, color: DUCKS.shill, arms: [{ fore: 1.1, out: -0.15 }, { fore: 1.1, out: -0.15 }] };
-    lay(box, [side * 0.72, 0, 0.36], { turn: -side * 0.5 });
+    lay(worn, between([side * 0.12, 1.08, 0.12], [side * 0.24, HATCH.hole.bottom + 0.05, -0.08], gives), { tilt: -0.5 - gives * (Math.PI / 2 - 0.85), lean: 0.12 }, smoothstep(0, 0.25, part) * (1 - again));
+    const sitter: Person = { x: -side * 0.3, y: 0.15, z: 0.98, size: 0.8, turn: -side * 0.1, nods: 0.22, color: DUCKS.shill, arms: [{ fore: 1.1, out: -0.15 }, { fore: 1.1, out: -0.15 }] };
+    lay(box, [-side * 0.3, 0, 0.95], { turn: -side * 0.1 });
     stage.person(sitter);
     // On the chest, under the bill, where whoever rides by can read it.
     stage.pin(waiting, sitter, [0, 0.24, 0.41], { tilt: -0.12, size: 0.8 });

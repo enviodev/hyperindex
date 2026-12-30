@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person } from "../rooms/people.ts";
@@ -109,12 +110,16 @@ export const twoWindows = scene({
       const [w, h] = [WINDOW.wide / 2, WINDOW.high / 2];
       front.holes.push(new THREE.Path().moveTo(x - w, y - h).lineTo(x - w, y + h).lineTo(x + w, y + h).lineTo(x + w, y - h).closePath() as THREE.Path);
       wall.add("gloss", put(board(WINDOW.wide + 0.16, 0.07, 0.2, 0.02), x, y - h - 0.02, 0.06), "#fff6e8").add("gloss", put(board(WINDOW.wide + 0.1, 0.06, 0.09, 0.02), x, y + h, 0.03), "#fff6e8");
-      for (const edge of [-1, 1]) wall.add("gloss", put(board(0.06, WINDOW.high, 0.09, 0.02), x + edge * w, y, 0.03), "#fff6e8").add("felt", put(board(0.11, WINDOW.high - 0.04, 0.05, 0.02), x + edge * (w - 0.055), y, -0.03), side < 0 ? "#f2a9a0" : "#ffd98a");
+      for (const edge of [-1, 1]) wall.add("gloss", put(board(0.06, WINDOW.high, 0.09, 0.02), x + edge * w, y, 0.03), "#fff6e8");
+      // One curtain each, and none where the cup is held up.
+      wall.add("felt", put(board(0.11, WINDOW.high - 0.04, 0.05, 0.02), x + side * (w - 0.055), y, -0.03), side < 0 ? "#f2a9a0" : "#ffd98a");
     }
     wall.add("felt", new THREE.ExtrudeGeometry(front, { depth: 0.1, bevelEnabled: false }).translate(0, 0, -0.1), "#6675ad").add("felt", put(board(2.16, 0.12, 0.3, 0.04), 0, 2.14, 0), "#e2705c");
     const cup = (color: string) => new Workbench(`cup ${color}`).add("gloss", put(turned(0.085, 0.07, 0.15, 18, 0.02), 0, 0, 0), color).add("gloss", cutTorus(0.05, 0.016, Math.PI * 2).translate(0.1, 0, 0), color).glue();
     const [house, left, right] = await Promise.all([wall.glue(), cup("#e2604e"), cup("#ffc62e")]);
-    return { house, left, right, rooms: glowing(new THREE.PlaneGeometry(1.95, 0.9).translate(0, WINDOW.y, -1.12), "#ffcf87") };
+    // From the wagon one looks in at a slant, and a little down, past the end of the wall behind them.
+    const besideThem = new THREE.PlaneGeometry(1, 1.3).rotateY(-Math.PI / 2).translate(0.975, WINDOW.y - 0.2, -0.62);
+    return { house, left, right, rooms: glowing(mergeGeometries([new THREE.PlaneGeometry(1.95, 1.3).translate(0, WINDOW.y - 0.2, -1.12), besideThem]), "#ffcf87") };
   },
   pose(stage, { house, left, right, rooms }, time) {
     lay(house, [0, 0, 0]);

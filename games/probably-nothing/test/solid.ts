@@ -8,6 +8,8 @@ import { MeshBVH } from "three-mesh-bvh";
 const SKIN = { least: 400, apart: 0.03, most: 6000 };
 /** Metres within which two corners are the same corner. */
 const SAME = 1e-4;
+/** How many places of each part an eye looks at, and the metres before one of them at which nothing is in front of it any more. */
+const [LOOKS, NEAR_ENOUGH] = [90, 0.005];
 /** Not along any edge that somebody would draw. */
 const ANY_WAY = new THREE.Vector3(0.4131, 0.8397, 0.3527).normalize();
 
@@ -225,4 +227,20 @@ export function firstHit(solids: readonly Solid[], from: THREE.Vector3, towards:
       if (hit) first = Math.min(first, hit.point.applyMatrix4(piece.matrix).distanceTo(from));
     }
   return first;
+}
+/** Of what an eye would see of something that stood alone, the share that it sees past the others. */
+export function shareSeen(thing: Solid, others: readonly Solid[], eye: THREE.Vector3): number {
+  let [alone, seen] = [0, 0];
+  for (const { skin: { points, even }, matrix } of thing.pieces) {
+    const every = Math.max(1, Math.floor(even / LOOKS)) * 3;
+    for (let i = 0; i < even * 3; i += every) {
+      place.fromArray(points, i).applyMatrix4(matrix).sub(eye);
+      const far = place.length() - NEAR_ENOUGH;
+      const look = place.normalize().clone();
+      if (firstHit([thing], eye, look) < far) continue;
+      alone++;
+      seen += Number(firstHit(others, eye, look) >= far);
+    }
+  }
+  return alone ? seen / alone : 0;
 }
