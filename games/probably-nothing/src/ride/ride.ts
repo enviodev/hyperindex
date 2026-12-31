@@ -35,7 +35,6 @@ import { sunnySide } from "../world/daylight-hours.ts";
 import { Dust } from "../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH, mistOf } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
-import { hasTwoFaces } from "../world/tag-label.ts";
 import { TagSwings } from "../world/tag-swing.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { type Hall, type ThingRecord, Tunnel } from "../world/tunnel.ts";
@@ -561,8 +560,8 @@ export class Ride implements Place {
       this.result.halls++;
       this.charge = Math.min(1, this.charge + CHARGES.hall);
     }
-    // The thing waits for the punchline, if it has one.
-    if (!this.services.gfx.reducedMotion && !hasTwoFaces(record.data)) this.shelves.hop(record);
+    // The thing waits for the punchline, if there will be one.
+    if (!this.services.gfx.reducedMotion && !this.tagSwings.willTurn(record)) this.shelves.hop(record);
     this.setPiece.onRead?.(this, record);
     if (record.data.kind === "envelope") {
       const { line } = ENVELOPES[this.chapter.id]!;

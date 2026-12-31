@@ -112,6 +112,8 @@ export class TagSwings {
   private readonly swings: Swing[] = [];
   /** At home again, for so many seconds. */
   private readonly rested = new Map<ThingRecord, number>();
+  /** As of the last picture. */
+  private onlooker: Onlooker | null = null;
   /** Seconds in which their titles could be read where they hang. */
   private readonly titleSeen = new Map<ThingRecord, number>();
 
@@ -126,8 +128,15 @@ export class TagSwings {
     return this.swings.find(({ goesHome, isHurried }) => !goesHome && !isHurried);
   }
 
+  /** Whether it is still to turn over: it is out, or will be. Whatever is read as it goes by won't. */
+  willTurn(record: ThingRecord): boolean {
+    const { onlooker } = this;
+    if (!hasTwoFaces(record.data) || record.face === 1 || !onlooker || onlooker.isBusy) return false;
+    return this.out === record || this.pixelsOf(record, 0, onlooker) < LETTERS.begins || this.isWorthIt(record, true, onlooker);
+  }
   /** `near` are the records that could be meant. */
   update(dt: number, near: Iterable<ThingRecord>, onlooker: Onlooker): void {
+    this.onlooker = onlooker;
     if (this.tunnel.falls) return;
     for (const [record, seconds] of this.rested) seconds > ACT.rests ? this.rested.delete(record) : this.rested.set(record, seconds + dt);
     for (const swing of [...this.swings]) this.goOn(swing, dt, onlooker);

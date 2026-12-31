@@ -138,7 +138,7 @@ function ride({ seconds, lamp, isBusy = () => false, isStill = false, isListenin
     for (const size of sizes) shares.add(Math.round(size * 100) / 100);
     most = Math.max(most, sizes.filter((size) => size > OUT.size - 0.01).length);
   }
-  return { punchlines, out, most, shares: [...shares], isHome: records.every(({ tag }, i) => tag.equals(homes[i]!)), faces: records.map(({ face }) => face) };
+  return { punchlines, out, most, shares: [...shares], isHome: records.every(({ tag }, i) => tag.equals(homes[i]!)), faces: records.map(({ face }) => face), willTurn: swings.willTurn(records[0]!) };
 }
 test("the tag that the lamp is on comes out, waits, turns over once, and goes home exactly with the punchline up", () => {
   const { punchlines, out, isHome, faces } = ride({ seconds: 12, lamp: (second) => (second < 3 ? 0 : null), at: [[1, 12]] });
@@ -159,6 +159,10 @@ test("for whoever wants less motion it is out or at home and nothing between, an
 });
 test("what is only in the light and not read yet does turn, and what is in the dark doesn't", () => {
   expect([ride({ seconds: 5, lamp: () => 0, isRead: false, at: [[1, 12]] }), ride({ seconds: 5, lamp: () => null, isRead: false, at: [[1, 12]] })].map(({ faces }) => faces)).toEqual([[1], [0]]);
+});
+test("what is read as it goes by isn't waited for, and what is still far away is", () => {
+  const wills = [1.5, 12].map((ahead) => ride({ seconds: 0.05, lamp: () => 0, at: [[1, ahead]] }).willTurn);
+  expect(wills).toEqual([false, true]);
 });
 test("what is in a recording has all of its words on one side, and what somebody has written by hand has a punchline", () => {
   const kinds = [{ kind: "eth" }, { kind: "eth", tag: null }, { kind: "eth", tag: { title: "HODL", under: "He meant HOLD." } }, { kind: "envelope" }] satisfies Pick<Target, "tag" | "kind">[];
