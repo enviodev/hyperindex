@@ -231,7 +231,7 @@ export const JUDGES = define({
     because: "Half of all phones are silent, some people can't hear, and some have no pointer.",
     counts: ({ touched, missed }) => touched.filter(({ owner }) => owner !== null).length + missed.length,
     judge: (recording) => [
-      ...recording.touched.flatMap(({ id, owner, second, sounds, showsAfter }) => (owner !== null && sounds.length > 0 && (showsAfter ?? Infinity) > 1 ? [faultAt(recording, pictureAt(recording, second), `${id} (${sounds.join(", ")})`, showsAfter ?? 99)] : [])),
+      ...recording.touched.flatMap(({ id, owner, second, sounds, showsAfter }) => (owner !== null && sounds.length > 0 && (showsAfter ?? Infinity) > 1 ? [faultAt(recording, pictureAt(recording, second), `${id} (${sounds.toSorted().join(", ")})`, showsAfter ?? 99)] : [])),
       ...recording.missed.map(({ id, second }) => faultAt(recording, pictureAt(recording, second), `${id}, with the keys`, 99)),
     ],
   },

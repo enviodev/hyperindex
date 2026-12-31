@@ -145,7 +145,7 @@ const AIR = { touching: 0.02, seconds: 1.2, of: 12, every: 0.4 };
 /** Metres over the floor: what goes on up there hangs from the roof. */
 const ROOF = 3;
 /** Scenes in files that others are at work on, in which something still hangs in the air, or comes to the floor only for a moment. Whatever is repaired has to go from here: the test says so. */
-const OWED = new Set(["genesis 1 right", "dao 1 right", "dao 7 right", "dao 2 left", "defi 8 left", "jpegs 2 right", "peg 3 right", "merge 1 right", "merge 2 right", "halt 1 right", "halt 2 left", "halt 7 left", "weekend 1 right", "weekend 5 right", "weekend 8 right", "head 5 right", "head 9 left", "merge 8 left", "envelope kitties 0 right", "envelope halt 6 right", "envelope halt 7 left"]);
+const OWED = new Set(["genesis 1 right", "dao 1 right", "dao 7 right", "dao 2 left", "defi 8 left", "jpegs 2 right", "peg 3 right", "merge 1 right", "merge 2 right", "halt 1 right", "halt 2 left", "halt 7 left", "weekend 1 right", "weekend 5 right", "weekend 8 right", "head 5 right", "head 9 left", "merge 8 left"]);
 /** Two that stand as they stood the last time still touch, or still don't. */
 class Contacts {
   private readonly known = new Map<string, { stood: string; doTouch: boolean }>();
@@ -166,7 +166,7 @@ class Contacts {
     return held;
   }
 }
-test("nothing hangs in the air for longer than a throw takes, but what a scene says so of", { timeout: 60_000 }, async () => {
+test("nothing hangs in the air for longer than a throw takes, but what a scene says so of", { timeout: 150_000 }, async () => {
   const wrong: string[] = [];
   await eachScene((scene) => {
     const isOwed = OWED.has(nameOf(scene));

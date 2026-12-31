@@ -1064,7 +1064,7 @@
           }
         },
         "payoff": {
-          "hall 5: whistle (strike, ratchet, clunk, toot)": {
+          "hall 5: whistle (clunk, ratchet, strike, toot)": {
             "times": 1,
             "worst": 99
           }
@@ -2848,7 +2848,7 @@
           }
         },
         "payoff": {
-          "hall 5: toy-0 (railJoint, impact)": {
+          "hall 5: toy-0 (impact, railJoint)": {
             "times": 1,
             "worst": 99
           }

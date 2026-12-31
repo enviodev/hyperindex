@@ -66,18 +66,20 @@
         "phone": {"shares":{"hall":0.533,"scene":0.022,"ducks":0.001,"wagon":0.325,"card":0.116,"things":0.003,"outside":0},"scenes":{}}
       },
       "scene 5": {
-        "computer": {"shares":{"hall":0.741,"scene":0.06,"ducks":0.001,"wagon":0.134,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"right":{"x":0.715,"y":0.523,"high":0.391}}},
+        "computer": {"shares":{"hall":0.74,"scene":0.06,"ducks":0.001,"wagon":0.134,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"right":{"x":0.699,"y":0.535,"high":0.367}}},
         "places": {"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},
-        "colors": {"wall":[[0.87,0.003,0.044],[0.68,0.053,0.107],[0.573,-0.017,-0.09]],"floor":[[0.6,0.116,0.064],[0.525,-0.018,-0.11],[0.754,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.776,0.032,0.119],[0.594,-0.035,-0.103]]},
+        "colors": {"wall":[[0.87,0.003,0.044],[0.68,0.053,0.107],[0.573,-0.017,-0.09]],"floor":[[0.6,0.116,0.064],[0.526,-0.018,-0.11],[0.871,0.004,0.043]],"scene":[[0.993,-0.001,0.012],[0.772,0.032,0.114],[0.594,-0.035,-0.103]]},
         "light": {"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.445,"scene":0.109,"ducks":0.002,"wagon":0.309,"card":0.116,"things":0.005,"outside":0.014},"scenes":{"right":{"x":0.739,"y":0.509,"high":0.262}}}
+        "phone": {"shares":{"hall":0.442,"scene":0.111,"ducks":0.002,"wagon":0.309,"card":0.116,"things":0.006,"outside":0.014},"scenes":{"right":{"x":0.733,"y":0.517,"high":0.247}}},
+        "changed": {"because":["the pencil lies in the tray of its book, it hung in the air"],"first":{"computer":{"shares":{"hall":0.741,"scene":0.06,"ducks":0.001,"wagon":0.134,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"right":{"x":0.715,"y":0.523,"high":0.391}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},"colors":{"wall":[[0.87,0.003,0.044],[0.68,0.053,0.107],[0.573,-0.017,-0.09]],"floor":[[0.6,0.116,0.064],[0.525,-0.018,-0.11],[0.754,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.776,0.032,0.119],[0.594,-0.035,-0.103]]},"light":{"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.445,"scene":0.109,"ducks":0.002,"wagon":0.309,"card":0.116,"things":0.005,"outside":0.014},"scenes":{"right":{"x":0.739,"y":0.509,"high":0.262}}}}}
       },
       "scene 6": {
-        "computer": {"shares":{"hall":0.672,"scene":0.114,"ducks":0.009,"wagon":0.134,"card":0.056,"things":0.01,"outside":0.005},"scenes":{"left":{"x":0.301,"y":0.486,"high":0.464},"right":{"x":0.743,"y":0.504,"high":0.428}}},
+        "computer": {"shares":{"hall":0.678,"scene":0.108,"ducks":0.009,"wagon":0.134,"card":0.056,"things":0.01,"outside":0.005},"scenes":{"left":{"x":0.292,"y":0.535,"high":0.367},"right":{"x":0.701,"y":0.535,"high":0.367}}},
         "places": {"right":{"x":2.07,"y":0,"into":6.4,"turn":-0.25},"left":{"x":-2.15,"y":0,"into":6.4,"turn":0.25}},
-        "colors": {"wall":[[0.868,0.004,0.043],[0.556,-0.016,-0.091],[0.577,0.157,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.776,0.03,0.118],[0.594,-0.035,-0.103]]},
+        "colors": {"wall":[[0.868,0.004,0.043],[0.556,-0.016,-0.09],[0.577,0.156,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.772,0.032,0.113],[0.594,-0.035,-0.103]]},
         "light": {"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.429,"scene":0.094,"ducks":0.023,"wagon":0.309,"card":0.116,"things":0.022,"outside":0.006},"scenes":{"right":{"x":0.741,"y":0.498,"high":0.284}}}
+        "phone": {"shares":{"hall":0.427,"scene":0.096,"ducks":0.023,"wagon":0.309,"card":0.116,"things":0.022,"outside":0.006},"scenes":{"right":{"x":0.735,"y":0.517,"high":0.247}}},
+        "changed": {"because":["pencils and the rubber lie in the trays, they hung over the page"],"first":{"computer":{"shares":{"hall":0.672,"scene":0.114,"ducks":0.009,"wagon":0.134,"card":0.056,"things":0.01,"outside":0.005},"scenes":{"left":{"x":0.301,"y":0.486,"high":0.464},"right":{"x":0.743,"y":0.504,"high":0.428}}},"places":{"right":{"x":2.07,"y":0,"into":6.4,"turn":-0.25},"left":{"x":-2.15,"y":0,"into":6.4,"turn":0.25}},"colors":{"wall":[[0.868,0.004,0.043],[0.556,-0.016,-0.091],[0.577,0.157,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.776,0.03,0.118],[0.594,-0.035,-0.103]]},"light":{"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.429,"scene":0.094,"ducks":0.023,"wagon":0.309,"card":0.116,"things":0.022,"outside":0.006},"scenes":{"right":{"x":0.741,"y":0.498,"high":0.284}}}},"forTheLead":true}
       },
       "scene 7": {
         "computer": {"shares":{"hall":0.664,"scene":0.048,"ducks":0.024,"wagon":0.136,"card":0.056,"things":0.072,"outside":0.001},"scenes":{"right":{"x":0.67,"y":0.5,"high":0.381}}},

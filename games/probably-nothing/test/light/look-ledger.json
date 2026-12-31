@@ -42,7 +42,7 @@
       "scenes": {
         "1, right": { "unlit": 26.5, "lit": 38.3 },
         "2, left": { "unlit": 32, "lit": 41.7 },
-        "3, right": { "unlit": 32.9, "lit": 41.2 },
+        "3, right": { "unlit": 33.5, "lit": 41.9 },
         "6, right": { "unlit": 33.6, "lit": 42.5 }
       }
     },
@@ -88,9 +88,9 @@
       "scenes": {
         "1, right": { "unlit": 30, "lit": 42.2 },
         "2, right": { "unlit": 31, "lit": 41.1 },
-        "5, right": { "unlit": 29.4, "lit": 41.2 },
-        "6, right": { "unlit": 31.9, "lit": 41.6 },
-        "6, left": { "unlit": 31.6, "lit": 41 },
+        "5, right": { "unlit": 30.1, "lit": 42 },
+        "6, right": { "unlit": 32.6, "lit": 42.4 },
+        "6, left": { "unlit": 32.4, "lit": 41.9 },
         "7, right": { "unlit": 23.5, "lit": 30.6 },
         "2, left": { "unlit": 24.6, "lit": 32.5 }
       }
@@ -461,8 +461,8 @@
       "scenes": {
         "1, left": { "unlit": 30.3, "lit": 49.6 },
         "2, right": { "unlit": 36.2, "lit": 50.8 },
-        "6, right": { "unlit": 25.5, "lit": 38.9 },
-        "7, left": { "unlit": 34.8, "lit": 50.7 }
+        "6, right": { "unlit": 25.6, "lit": 38.9 },
+        "7, left": { "unlit": 34.7, "lit": 50.7 }
       }
     },
     "head": {

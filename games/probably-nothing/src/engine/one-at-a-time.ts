@@ -2,6 +2,7 @@
  * Everything that moves or sounds without having been touched, by what it is. Whoever adds something has to say here
  * whether it may also happen where people lost what they had. What only breathes, blinks or sways, by less than 3 cm or
  * 15 degrees and without a sound, isn't in here and never asks.
+ * A duck in a scene that looks up (src/life/liveliness.ts) never asks either: one at a time, by DuckLayer.looking.
  */
 export const KINDS = {
   /** A silent picture of the story that comes only once. It goes before everything else in its hall. */

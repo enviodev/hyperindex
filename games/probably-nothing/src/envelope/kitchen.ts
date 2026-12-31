@@ -23,6 +23,8 @@ const FROM_END = 1.35;
 const OPENS = 1.6;
 const EACH = 1.5;
 const SEEN_FROM = 20;
+/** A drop at the hole in the roof: seconds from one to the next, the share of them in which it gathers there, and how high that is. */
+const DRIPS = { every: 1.7, gathers: 0.55, from: 2.1, down: 1.9 };
 const LAMP = { cold: 4, warm: 11 };
 const COLOR = { ines: DUCKS.crab, lucia: DUCKS.hodler } as const;
 /** So that what she gets for it can be seen to come. */
@@ -103,8 +105,9 @@ export class Kitchen implements Ending {
       const fits = 1 - (1 - dry) ** 2;
       lay(parts.patch, [0.47, 2.29 + (1 - fits) * 0.9, -0.34], { lean: -0.4 }, dry > 0 ? 1 : 0);
       lay(parts.bucket, [0.94, 0, 0.1]);
-      const falls = (time / 1.7) % 1;
-      lay(parts.drop, [0.94, 2.1 - falls * 1.9, 0.1], {}, dry < 0.5 && falls < 0.98 ? 1 : 0);
+      const drips = (time / DRIPS.every) % 1;
+      const falls = Math.max(0, (drips - DRIPS.gathers) / (1 - DRIPS.gathers));
+      lay(parts.drop, [0.94, DRIPS.from - falls ** 2 * DRIPS.down, 0.1], {}, dry < 0.5 ? smoothstep(-0.2, DRIPS.gathers, drips) : 0);
       lay(parts.stool, [-0.36, 0, -0.18]);
       const lucia: Person = { x: -0.36, y: 0.3, z: -0.18, size: 1.5, color: COLOR.lucia, tilt: 0.06 * comes * (1 - glad), nods: 0.26 * comes * (1 - glad), lean: glad * Math.sin(time * 3) * 0.04, looks: -0.35 * warm * (1 - dry) + 0.5 * visit, arms: [{ fore: 0.9, out: -0.1 }, { fore: 0.9, out: -0.1 }] };
       stage.person(lucia);
