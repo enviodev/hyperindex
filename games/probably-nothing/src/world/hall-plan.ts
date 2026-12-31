@@ -15,6 +15,8 @@ export const bayZ = (bay: number) => 1.85 + bay * 2.3;
 export interface Bay {
   side: -1 | 1;
   bay: number;
+  /** Metres behind the middle of it, for the middle of what hangs there: see src/world/what-hangs.ts. */
+  behind?: number;
 }
 export const SHELF_X = 2.72;
 /** The tops of the boards. Records stand on the middle two. */
@@ -93,7 +95,8 @@ interface Finish {
 }
 interface Sticking extends Omit<Pose, "size"> {
   color?: THREE.ColorRepresentation;
-  peeled?: boolean;
+  /** On something that has been put up askew: where that is, as `put` said. Then the place is counted from its middle, and `into` goes away from whoever is coming. */
+  on?: THREE.Matrix4;
 }
 
 const euler = new THREE.Euler();
@@ -142,6 +145,8 @@ export interface HallSite {
   kept: readonly Bay[];
   /** Has something in front of the wall, or belongs to somebody else. */
   taken: readonly Bay[];
+  /** The player has brought this place down once, and it has been mended since: see src/collapse/mended.ts. */
+  isMended?: boolean;
 }
 
 /** A front stands on the floor, and leaves that alone. */
@@ -215,24 +220,27 @@ export class HallPlan {
     for (const opening of this.openings) opening.z += back;
   }
   /** `into` is how far into the hall it is, in metres. */
-  put(part: PartId, x: number, y: number, into: number, { color = "#fff", glyph, isBackBare = false, wear = this.damage * 0.7 + LEAST_WEAR, ...pose }: Pose & Finish = {}): void {
-    this.placed.push({ part, matrix: poseMatrix(x, y, this.start - into, pose), color: new THREE.Color(color), extra: [glyph ? glyphIndex(glyph) + (isBackBare ? 0.25 : 0) : -1, wear] });
+  put(part: PartId, x: number, y: number, into: number, { color = "#fff", glyph, isBackBare = false, wear = this.damage * 0.7 + LEAST_WEAR, ...pose }: Pose & Finish = {}): THREE.Matrix4 {
+    const matrix = poseMatrix(x, y, this.start - into, pose);
+    this.placed.push({ part, matrix, color: new THREE.Color(color), extra: [glyph ? glyphIndex(glyph) + (isBackBare ? 0.25 : 0) : -1, wear] });
+    return matrix;
   }
   /** `height` in metres. It faces whoever is coming, unless it is turned. */
-  stick(decal: Decal, x: number, y: number, into: number, height: number, { color = "#fff", peeled = false, ...pose }: Sticking = {}): void {
+  stick(decal: Decal, x: number, y: number, into: number, height: number, { color = "#fff", on, ...pose }: Sticking = {}): void {
+    const matrix = poseMatrix(x, y, (on ? 0 : this.start) - into, { ...pose, size: [height * decalShape(decal), height, height] });
     this.placed.push({
-      part: peeled ? "peeledSticker" : "sticker",
-      matrix: poseMatrix(x, y, this.start - into, { ...pose, size: [height * decalShape(decal), height, height] }),
+      part: "sticker",
+      matrix: on ? matrix.premultiply(on) : matrix,
       color: new THREE.Color(color),
       extra: decalCell(decal),
       isOnlyInk: isOnlyInk(decal),
     });
   }
-  /** On the face of the wall. `layer` counts up from the wall, for things on top of things. */
   /** How far the wall comes in at this height. */
   leansIn(y: number): number {
     return this.lean * clamp(y / 3.9, 0, 1) ** 1.6;
   }
+  /** On the face of the wall. `layer` counts up from the wall, for things on top of things. */
   stickOnWall(decal: Decal, side: number, y: number, into: number, height: number, { layer = 0, ...pose }: Sticking & { layer?: number } = {}): void {
     this.stick(decal, side * (this.wall - 0.02 - layer * 0.012 - this.leansIn(y + height / 2)), y, into, height, { turn: (-side * Math.PI) / 2, ...pose });
   }
@@ -297,12 +305,12 @@ export class HallPlan {
   }
   private readonly unshown: Bay[];
   private readonly showpieces: Showpiece[] = [];
-  /** The next place that was kept for something to be seen, on the side that it has to be on if it matters. */
-  showpiece(side?: -1 | 1): Showpiece {
+  /** The next place that was kept for something to be seen, on the side that it has to be on if it matters, and as far behind the middle of its bay as it wants. */
+  showpiece(side?: -1 | 1, behind = 0): Showpiece {
     const i = this.unshown.findIndex((bay) => !side || bay.side === side);
     const bay = this.unshown.splice(i, 1)[0];
     if (i < 0 || !bay) throw new Error(`Hall ${this.site.index} has nowhere left to show anything.`);
-    const spot = { side: bay.side, into: bayZ(bay.bay), y: 1.85, height: 1.1 };
+    const spot = { side: bay.side, into: bayZ(bay.bay) + behind, y: 1.85, height: 1.1 };
     this.showpieces.push(spot);
     return spot;
   }
@@ -355,7 +363,7 @@ export class HallPlan {
     });
     if (gone.isEmpty()) return;
     // What was stuck on them.
-    this.placed.splice(0, Infinity, ...kept.filter(({ matrix, isOnlyInk, part }) => !((isOnlyInk || part === "sticker" || part === "peeledSticker") && gone.containsPoint(position.setFromMatrixPosition(matrix).setX(side * position.x + 0.1)))));
+    this.placed.splice(0, Infinity, ...kept.filter(({ matrix, isOnlyInk, part }) => !((isOnlyInk || part === "sticker") && gone.containsPoint(position.setFromMatrixPosition(matrix).setX(side * position.x + 0.1)))));
     const [low, high, x] = [Math.max(0, gone.min.y), gone.max.y, this.wall + deep + BEHIND_A_FRONT];
     const [start, end] = [this.start - gone.max.z, this.start - gone.min.z];
     // Daylight still comes in where it did.

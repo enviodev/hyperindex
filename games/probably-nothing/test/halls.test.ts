@@ -1,19 +1,14 @@
 import { Vector3 } from "three";
 import { describe, expect, test } from "vitest";
-import type { LevelBlock } from "../shared/types.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
-import { bayZ, HallPlan, type HallSite, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
+import { bayZ, type HallPlan, type HallSite, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "../src/world/hall-plan.ts";
 import { SOLD, STYLES, type StyleId } from "../src/world/looks.ts";
 import { decalCell } from "../src/world/prints.ts";
 import { RULER_THICK, SHELF_DEEP, shelfSag, SHELF_THICK } from "../src/world/toys.ts";
+import { planOf } from "./shared/plans.ts";
 
-const block = (number: number): LevelBlock => ({ number, hash: `0x${(number * 7919).toString(16)}`, time: 1438269973, fullness: 0.6, baseFee: 0, graffiti: "", transactions: 9, logs: 9, targets: [] });
-function build(styleId: StyleId, index: number, more: Partial<HallSite> = {}): HallPlan {
-  const style = STYLES[styleId];
-  const plan = new HallPlan({ data: block(46147 + index), index, along: index / 40, open: false, quiet: false, claimed: false, walked: false, sunny: 1, shelved: [{ side: 1, bay: 0 }], kept: style.keptBays(index), taken: [], ...more }, style);
-  style.build(plan);
-  return plan;
-}
+/** With something on one of its shelves. */
+const build = (style: StyleId, index: number, more: Partial<HallSite> = {}): HallPlan => planOf(style, index, { shelved: [{ side: 1, bay: 0 }], ...more });
 const styles = Object.keys(STYLES) as StyleId[];
 
 test("a sign on a shelf stands before the very thing that it is about, and nothing else is next to that", () => {
@@ -79,7 +74,7 @@ describe.each(styles)("%s", (style) => {
     const { keptBays } = STYLES[style];
     const spoiled = Array.from({ length: 40 }, (_, index) => index)
       .filter((index) => keptBays(index).length > 0)
-      .filter((index) => build(style, index).openings.some(({ side, z, y }) => y < 2.6 && keptBays(index).slice(0, 1).some((bay) => bay.side === side && Math.abs(-index * HALL_LENGTH - z - bayZ(bay.bay)) < 0.6)));
+      .filter((index) => build(style, index).openings.some(({ side, z, y }) => y < 2.6 && keptBays(index).slice(0, 1).some(({ side: shownAt, bay, behind = 0 }) => shownAt === side && Math.abs(-index * HALL_LENGTH - z - bayZ(bay) - behind) < 0.6)));
     expect(spoiled).toEqual([]);
   });
   test("has nothing hanging in the air over a board that sags or leans", () => {

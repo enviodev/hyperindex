@@ -104,7 +104,7 @@ class Crayon {
   }
 }
 const INK = "#3d3a44";
-const [RED, BLUE, GREEN, YELLOW, PURPLE] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422", "#6b5bb5"] as const;
+const [RED, BLUE, GREEN, YELLOW] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422"] as const;
 
 /** What there is to understand about money. Each on a sheet 1024 wide and high. */
 const DRAWINGS = {
@@ -119,33 +119,12 @@ const DRAWINGS = {
     c.words("WE ARE HERE", 480, 985, 120, BLUE);
     c.line(INK, [[470, 520], [620, 340], [560, 350], [620, 340], [615, 400]], 13);
   },
-  bank(c: Crayon) {
-    c.line("#7a4b2a", [[210, 780], [210, 420], [800, 420], [800, 780], [210, 780]]);
-    c.line(RED, [[160, 420], [505, 190], [850, 420], [160, 420]]);
-    for (const x of [320, 440, 570, 690]) c.line("#7a4b2a", [[x, 440], [x, 770]]);
-    c.words("BANK", 505, 395, 118, BLUE);
-    c.words("(money is napping)", 510, 930, 110, PURPLE);
-  },
   family(c: Crayon) {
     c.duck(BLUE, 210, 560, 1.15);
     c.duck(RED, 530, 590, 1);
     c.duck(GREEN, 800, 660, 0.7);
     c.fill("#7cb84a", 90, 790, 830, 40);
     c.words("MUM DAD ME", 510, 955, 128, INK);
-  },
-  eth(c: Crayon) {
-    c.line(PURPLE, [[512, 80], [760, 460], [512, 600], [264, 460], [512, 80], [512, 600]], 22);
-    c.line(PURPLE, [[264, 530], [512, 820], [760, 530], [512, 670], [264, 530]], 22);
-    c.fill("#a79be0", 400, 290, 100, 220);
-    c.words("MY KITE", 512, 970, 120, RED);
-  },
-  whale(c: Crayon) {
-    c.line("#3f7fc4", [[150, 560], [200, 400], [420, 320], [650, 380], [780, 520], [880, 400], [930, 480], [870, 560], [930, 640], [780, 610], [560, 720], [300, 720], [150, 560]], 22);
-    c.fill("#7fb1e0", 290, 430, 290, 230);
-    c.circle(INK, 260, 500, 14, 14);
-    c.line("#3f7fc4", [[400, 320], [400, 200], [330, 150]]);
-    c.line("#3f7fc4", [[400, 200], [470, 150]]);
-    c.words("HE ATE IT ALL", 512, 920, 112, RED);
   },
   sun(c: Crayon) {
     c.circle("#f0b429", 512, 512, 190, 26);
@@ -154,31 +133,6 @@ const DRAWINGS = {
       const [x, y] = [Math.cos(i * 0.524), Math.sin(i * 0.524)];
       c.line("#f0912c", [[512 + x * 250, 512 + y * 250], [512 + x * 370, 512 + y * 370]], 22);
     }
-  },
-  monster(c: Crayon) {
-    c.line(PURPLE, [[260, 760], [240, 460], [330, 280], [512, 210], [690, 290], [780, 470], [760, 760], [680, 690], [600, 770], [512, 700], [420, 770], [340, 690], [260, 760]], 24);
-    for (const x of [410, 600]) {
-      c.circle(INK, x, 430, 60, 14);
-      c.circle(INK, x + 14, 440, 14, 18);
-    }
-    c.line(RED, [[380, 570], [440, 620], [512, 630], [590, 615], [640, 565]], 18);
-    c.words("LIVES HERE. IS NICE", 512, 950, 108, GREEN);
-  },
-  robot(c: Crayon) {
-    c.line(INK, [[330, 200], [690, 200], [690, 460], [330, 460], [330, 200]]);
-    c.line(INK, [[270, 500], [750, 500], [750, 800], [270, 800], [270, 500]]);
-    for (const x of [430, 590]) c.circle(BLUE, x, 310, 38);
-    c.line(RED, [[430, 400], [590, 400]]);
-    c.line(INK, [[512, 200], [512, 110]]);
-    c.circle(RED, 512, 90, 22);
-    c.circle(YELLOW, 512, 640, 80);
-  },
-  /** Up, up, up. */
-  chart(c: Crayon) {
-    c.line(INK, [[140, 130], [140, 790], [900, 790]], 16);
-    c.line(GREEN, [[160, 740], [300, 610], [380, 660], [520, 430], [600, 480], [760, 190]], 24);
-    c.line(RED, [[760, 190], [800, 150], [812, 760]], 24);
-    c.words("IT WAS GOING UP", 512, 930, 112, INK);
   },
   piggy(c: Crayon) {
     c.fill("#f5b0b8", 280, 400, 420, 270);
@@ -190,21 +144,6 @@ const DRAWINGS = {
     c.line(INK, [[430, 300], [550, 296]], 18);
     c.circle(YELLOW, 490, 180, 62);
     c.words("NEEDS A PASSWORD", 512, 950, 104, BLUE);
-  },
-  snowman(c: Crayon) {
-    c.circle("#7fb1e0", 512, 610, 190, 20);
-    c.circle("#7fb1e0", 512, 330, 125, 20);
-    for (const x of [470, 554]) c.circle(INK, x, 300, 8, 14);
-    c.line("#ef8b2c", [[512, 340], [620, 362], [512, 372]], 16);
-    c.fill("#8a5a34", 440, 520, 150, 100);
-    c.words("COLD WALLET", 512, 930, 128, BLUE);
-  },
-  umbrella(c: Crayon) {
-    c.fill("#d9574a", 250, 330, 520, 110);
-    c.line(RED, [[190, 450], [270, 290], [512, 190], [750, 290], [830, 450], [190, 450]], 20);
-    c.line(INK, [[512, 190], [512, 720], [570, 770], [620, 710]], 18);
-    c.circle(YELLOW, 850, 140, 62, 20);
-    c.words("GOOD WEATHER ONLY", 512, 900, 100, PURPLE);
   },
   bubble(c: Crayon) {
     c.circle("#7fb1e0", 512, 400, 290, 18);
@@ -219,13 +158,6 @@ const DRAWINGS = {
     c.line(BLUE, [[60, 800], [200, 770], [340, 800], [480, 770], [620, 800], [760, 770], [960, 800]], 18);
     c.words("NEARLY A BRIDGE", 512, 930, 112, INK);
   },
-  ghost(c: Crayon) {
-    c.fill("#f2ecff", 340, 260, 340, 420);
-    c.line(PURPLE, [[300, 760], [300, 380], [400, 210], [620, 210], [720, 380], [720, 760], [650, 690], [580, 760], [512, 690], [440, 760], [370, 690], [300, 760]], 20);
-    for (const x of [430, 590]) c.circle(INK, x, 400, 26, 22);
-    c.words("PRIVATE", 512, 150, 170, PURPLE);
-    c.words("PERSON", 512, 940, 170, PURPLE);
-  },
   cake(c: Crayon) {
     c.fill("#f5d9a8", 260, 480, 500, 230);
     c.line("#c98a5a", [[250, 480], [770, 480], [770, 720], [250, 720], [250, 480]], 20);
@@ -233,19 +165,6 @@ const DRAWINGS = {
     c.line(BLUE, [[512, 470], [512, 340]], 22);
     c.line("#ef8b2c", [[512, 320], [540, 270], [512, 210], [484, 270], [512, 320]], 14);
     c.words("CUT IN 1,000,000", 512, 900, 112, RED);
-  },
-  /** The front of a bank, for a cardboard box to pretend with. */
-  front(c: Crayon) {
-    c.line(INK, [[40, 330], [512, 60], [984, 330], [40, 330]], 20);
-    c.words("VERY REAL SHOP", 512, 300, 92, INK);
-    for (const x of [110, 300, 660, 850]) {
-      c.line(INK, [[x, 350], [x, 930]], 16);
-      c.line(INK, [[x + 70, 350], [x + 70, 930]], 16);
-    }
-    c.line(INK, [[430, 940], [430, 560], [590, 560], [590, 940]], 18);
-    c.circle(YELLOW, 560, 760, 14);
-    c.words("SHUT", 510, 730, 70, RED);
-    c.line(INK, [[20, 950], [1004, 950]], 20);
   },
 } satisfies Record<string, (c: Crayon) => void>;
 export type Drawing = keyof typeof DRAWINGS;
@@ -289,34 +208,19 @@ const PRICES = {
 const NOTICES = {
   guess: ["GUESS", "HARDER", "(to the computer)"],
   comeIn: ["KEEP OUT.", "COME IN.", "(we're voting on it)"],
-  meeting: ["MEETING", "ABOUT MEETINGS", "bring a chair"],
-  manager: ["TALK TO THE", "MANAGER", "(he's a till)"],
-  shut: ["BACK IN", "5 MINUTES", "since Friday"],
-  cash: ["CASH ONLY", "NO CASH", "have a nice day"],
   noRunning: ["NO RUNNING", "ON THE BANK", "walk on it, calmly"],
   smile: ["SMILE!", "YOU'RE ON FILE", "page 61"],
   peeking: ["NO PEEKING", "WE DO THAT", "for you"],
-  itsDead: ["DAYS SINCE", "\"IT'S DEAD\": 0", "new record!"],
   wetPaint: ["WET", "PAINT", "do not lick"],
-  cheese: ["FREE CHEESE", "(IN A TRAP)", "the cheese is free"],
   pressOne: ["PRESS 1", "TO WAIT", "press 2 to wait more"],
-  ownership: ["UNDER NEW", "OWNERSHIP", "yours"],
   knock: ["KNOCK KNOCK", "WHO'S THERE?", "everybody"],
 } satisfies Record<string, [string, string, string]>;
 const PRINTS = {
-  up: ["THIS WAY UP", "(PLEASE)"],
-  fragile: ["CAREFUL:", "CAKE"],
   leverage: ["CONTENTS:", "ONE SOCK"],
   trust: ["DO NOT ASK", "WHAT'S IN IT"],
-  safu: ["FULL OF GOLD", "(EMPTY)"],
   shake: ["DO NOT SHAKE", "THE DUCK"],
   vibes: ["CONTENTS:", "1 KG OF AIR"],
   batteries: ["DUCK", "NOT INCLUDED"],
-  lemons: ["LEMONS.", "PROBABLY"],
-  spring: ["OPEN SLOWLY.", "OR DON'T"],
-  sideways: ["THIS SIDE", "FELL OVER"],
-  heavy: ["VERY HEAVY.", "IT'S DEBT"],
-  boxes: ["BOXES,", "IN BOXES"],
   nobody: ["RETURN TO:", "NOBODY"],
   inside: ["PLEASE OPEN", "FROM INSIDE"],
   pyramid: ["NOT A PYRAMID.", "A BOX"],
@@ -326,8 +230,8 @@ const PRINTS = {
 export const BOOK_TITLES = [
   "GOODNIGHT, LEMON", "THE LITTLE YAM THAT COULD NOT STOP", "ARE YOU MY DUCK?",
   "BEDTIME, ROBOT", "THE DUCK WHO SAID NO", "FORTY PAGES, NO SHOP YET", "TWO HAMSTERS PLAY SHOP", "WHO HAS THE KEYS TO THE BRIDGE?",
-  "WHO DREW ON THE MONEY?", "1,000 GOLD STARS: A MYSTERY", "ONE ALARM CLOCK, FOUR DOORS", "WILL IT RAIN? YES. NO.", "MY FIRST BIG BORING BOOK",
-  "RICH BY THURSDAY", "POOR BY FRIDAY", "HOW TO BE EARLY, TEN YEARS LATE", "WHERE THE YIELD COMES FROM (BLANK)", "THE BANK THAT WAS A TENT", "ALL ABOUT CARPETS, AND WHAT TO PUT UNDER THEM", "COUNTING SHEEP, AND THEIR INTEREST",
+  "WHO DREW ON THE MONEY?", "ONE ALARM CLOCK, FOUR DOORS", "WILL IT RAIN? YES. NO.", "MY FIRST BIG BORING BOOK",
+  "RICH BY THURSDAY", "POOR BY FRIDAY", "HOW TO BE EARLY, TEN YEARS LATE", "WHERE THE YIELD COMES FROM (BLANK)", "THE BANK THAT WAS A TENT", "ALL ABOUT CARPETS, AND WHAT TO PUT UNDER THEM",
 ] as const;
 
 interface CardText {
@@ -337,11 +241,23 @@ interface CardText {
   ink?: string;
   /** How many times somebody has underlined it. */
   underlined?: number;
+  /** Pixels, for the letters of whoever would rather have small ones than squeezed ones. */
+  largest?: number;
+  /** Somebody has put a cup down on it. */
+  hasRing?: boolean;
 }
 const [KRAFT, BRASS, BLUSH, SKY] = ["#e2c08a", "#c9a24e", "#ffdcd8", "#dcecfb"];
-/** Notices somebody has put up. Each belongs in one hall: see `planted` in looks.ts. */
+/** Whoever has seen one of his knows the next: the same paper, the same words under it, and the same cup. */
+const GRANDADS_CARD = { small: "love, Grandad", paper: "#f6eedb", hasRing: true, largest: 93 } as const;
+/** Notices somebody has put up. Each belongs in one hall: see `planted` in looks.ts, and what-hangs.ts. */
 const CARDS = {
-  niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], small: "love, Grandad" },
+  niceIdea: { lines: ["NICE IDEA.", "WON'T WORK."], ...GRANDADS_CARD },
+  inCharge: { lines: ["WHO'S IN", "CHARGE?", "I'LL DO IT."], ...GRANDADS_CARD },
+  realFarm: { lines: ["IS IT A", "REAL FARM?", "I HAVE BOOTS."], ...GRANDADS_CARD, largest: 84 },
+  monkeyToo: { lines: ["I CAN DRAW", "A MONKEY,", "TOO."], ...GRANDADS_CARD },
+  inASock: { lines: ["I KEEP", "MINE IN", "A SOCK."], ...GRANDADS_CARD },
+  myCurtains: { lines: ["I'VE SHUT", "MY CURTAINS.", "YOU TOO?"], ...GRANDADS_CARD },
+  fiveDollars: { lines: ["HOW DO I", "SEND FIVE", "DOLLARS?"], ...GRANDADS_CARD },
   keysMinded: { lines: ["I'LL LOOK AFTER", "YOUR KEYS"], small: "free!", paper: BRASS },
   somebodysUp: { lines: ["SOMEBODY'S UP.", "COME AND SIT."], paper: "#ffd873" },
   fine: { lines: ["EVERYTHING", "IS FINE"], underlined: 1 },
@@ -350,7 +266,7 @@ const CARDS = {
   steady: { lines: ["STANDS STILL"], small: "(nearly)", paper: KRAFT },
   allFine: { lines: ["ALL LOCKS ARE FINE.", "PLEASE CHANGE", "ALL LOCKS."], paper: BLUSH },
   oneInOneOut: { lines: ["ONE IN,", "ONE OUT"], paper: SKY },
-  changedMyMind: { lines: ["FINE.", "IT WORKED."], small: "love, Grandad" },
+  changedMyMind: { lines: ["FINE.", "IT WORKED."], ...GRANDADS_CARD },
   generousPigeon: { lines: ["EVER MET", "A GENEROUS", "PIGEON?"], paper: SKY },
 } satisfies Record<string, CardText>;
 
@@ -367,8 +283,6 @@ const STICKERS = {
   ring: { size: [2, 2], draw: ring },
   paws: { size: [4, 2], draw: paws },
   star: { size: [1, 1], draw: goldStar },
-  arrow: { size: [3, 1], draw: (g) => new Crayon(g, "arrow").line(RED, [[30, 66], [330, 62], [270, 24], [335, 62], [280, 106]], 15) },
-  tally: { size: [3, 1], draw: tally },
 } satisfies Record<string, { size: readonly [number, number]; draw: (g: CanvasRenderingContext2D) => void }>;
 export type PriceSign = keyof typeof PRICES;
 export type Decal = Drawing | keyof typeof PRINTS | keyof typeof CARDS | keyof typeof STICKERS | keyof typeof PRICES | keyof typeof NOTICES | `title${number}`;
@@ -400,6 +314,7 @@ const ALL = new Map<Decal, Print>([
   ...BOOK_TITLES.map((title, i): [Decal, Print] => [`title${i}`, { size: [8, 1], draw: (g) => bookTitle(g, title) }]),
   ...Object.entries(STICKERS).map(([name, sticker]): [Decal, Print] => [name as keyof typeof STICKERS, sticker as Print]),
 ]);
+export const DECALS: readonly Decal[] = [...ALL.keys()];
 /** Each in the first place it fits, in units from the top left. The tallest go first, or the picture would need more room. */
 const places = ((): Map<Decal, readonly [x: number, y: number]> => {
   const taken = Array.from({ length: ROWS }, () => new Array<boolean>(COLUMNS).fill(false));
@@ -420,7 +335,7 @@ export function decalCell(decal: Decal): Cell {
   const [[x, y], { size }] = [places.get(decal)!, ALL.get(decal)!];
   return [x / COLUMNS, 1 - (y + size[1]) / ROWS, size[0] / COLUMNS, size[1] / ROWS];
 }
-const INK_ON_ITS_OWN: ReadonlySet<Decal> = new Set<Decal>(["crack", "scuff", "crumbs", "ring", "paws", "arrow", "tally", ...(Object.keys(DRAWINGS) as Drawing[]), ...(Object.keys(PRINTS) as (keyof typeof PRINTS)[]), ...BOOK_TITLES.map((_, i): Decal => `title${i}`)]);
+const INK_ON_ITS_OWN: ReadonlySet<Decal> = new Set<Decal>(["crack", "scuff", "crumbs", "ring", "paws", ...(Object.keys(DRAWINGS) as Drawing[]), ...(Object.keys(PRINTS) as (keyof typeof PRINTS)[]), ...BOOK_TITLES.map((_, i): Decal => `title${i}`)]);
 /** It has no paper: without what it is on, it would hang in the air. */
 export const isOnlyInk = (decal: Decal): boolean => INK_ON_ITS_OWN.has(decal);
 /** Width over height. */
@@ -465,19 +380,43 @@ function boxPrint(g: CanvasRenderingContext2D, lines: readonly string[]): void {
     g.fillText(line, 256, 92 + i * 66, 330);
   }
 }
-function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", ink = INK, underlined = 0 }: CardText): void {
+/** Where a cup stood on a card: its ring is that share of the one on the track, in the lower left corner. */
+const CUP = { x: 14, y: 246, size: 0.6, shows: 0.35 };
+/** Pixels: a longer line would be squeezed. */
+const CARD_WIDEST = 460;
+/** How high letters are, of the space from line to line. */
+const LETTERS = 0.95;
+function spaceFor({ lines, small, largest = 120 }: CardText): { top: number; bottom: number; pitch: number; size: number } {
+  const [top, bottom] = [24, small ? 300 : 354];
+  const pitch = Math.min(130, (bottom - top) / lines.length);
+  return { top, bottom, pitch, size: Math.min(largest, pitch * LETTERS) };
+}
+/** What a card says, and in which size. Null for whatever is none. */
+export function cardLines(decal: Decal): (CardText & { size: number; widest: number }) | null {
+  const text: CardText | undefined = (CARDS as Partial<Record<Decal, CardText>>)[decal];
+  return text ? { ...text, size: spaceFor(text).size, widest: CARD_WIDEST } : null;
+}
+function card(g: CanvasRenderingContext2D, text: CardText): void {
+  const { lines, small, paper = "#fbf1dc", ink = INK, underlined = 0, hasRing = false } = text;
   sheetOf(g, 512, 384, paper);
-  const [top, bottom] = [30, small ? 292 : 354];
+  if (hasRing) {
+    g.save();
+    g.globalAlpha = CUP.shows;
+    g.translate(CUP.x, CUP.y);
+    g.scale(CUP.size, CUP.size);
+    ring(g);
+    g.restore();
+  }
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.fillStyle = ink;
-  const pitch = Math.min(130, (bottom - top) / lines.length);
+  const { top, bottom, pitch, size } = spaceFor(text);
   const first = (top + bottom - pitch * (lines.length - 1)) / 2;
   let widest = 0;
   for (const [i, line] of lines.entries()) {
-    g.font = `400 ${pitch * 0.92}px ${FONTS.hand}`;
-    g.fillText(line, 256, first + i * pitch, 460);
-    widest = Math.min(460, g.measureText(line).width);
+    g.font = `400 ${size}px ${FONTS.hand}`;
+    g.fillText(line, 256, first + i * pitch, CARD_WIDEST);
+    widest = Math.min(CARD_WIDEST, g.measureText(line).width);
   }
   g.strokeStyle = RED;
   g.lineWidth = 7;
@@ -490,7 +429,7 @@ function card(g: CanvasRenderingContext2D, { lines, small, paper = "#fbf1dc", in
   if (!small) return;
   g.fillStyle = "#5a2a20";
   g.font = `400 56px ${FONTS.hand}`;
-  g.fillText(small, 256, 334, 460);
+  g.fillText(small, 256, 334, CARD_WIDEST);
 }
 function bookTitle(g: CanvasRenderingContext2D, title: string): void {
   g.fillStyle = "#f7e6bd";
@@ -638,11 +577,4 @@ function notice(g: CanvasRenderingContext2D, first: string, second: string, smal
 function sheetOf(g: CanvasRenderingContext2D, width: number, height: number, color: string): void {
   g.fillStyle = color;
   g.fillRect(4, 4, width - 8, height - 8);
-}
-function tally(g: CanvasRenderingContext2D): void {
-  const crayon = new Crayon(g, "tally");
-  for (const x of [40, 210]) {
-    for (let i = 0; i < 4; i++) crayon.line(INK, [[x + i * 30, 24], [x + i * 30 + 4, 104]], 10);
-    crayon.line(INK, [[x - 18, 92], [x + 112, 34]], 10);
-  }
 }
