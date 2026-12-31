@@ -101,8 +101,8 @@ test("a tag that is out hides at most a tenth of the thing it belongs to", () =>
   expect(hidden).toEqual([]);
 });
 
-test("a title rests for 0.8 s at least before its punchline, which is up within 2.5 s", () => {
-  const wrong = GEMS.filter(({ title }) => restFor(title) < 0.8 || ACT.out + Math.max(REST.whileSmall, restFor(title)) + ACT.flip > 2.5).map(({ title }) => title);
+test("a title rests for a second at least before its punchline, which is up within 2.5 s", () => {
+  const wrong = GEMS.filter(({ title }) => restFor(title) < 1 || ACT.out + Math.max(REST.whileSmall, restFor(title)) + ACT.flip > 2.5).map(({ title }) => title);
   expect(wrong).toEqual([]);
 });
 
@@ -118,7 +118,7 @@ test("there is room in the picture of the tags for both sides of all that can be
 // ---- Who comes out, and when ----
 
 /** Tags before a wagon that goes at 2 m/s. `lamp` says which it is on: the number of one, or none. */
-function ride({ seconds, lamp, isBusy = () => false, isStill = false, isListening = false, at = [[1, 13], [-1, 13.2]], isRead = true }: { seconds: number; lamp: (second: number) => number | null; isBusy?: (second: number) => boolean; isStill?: boolean; isListening?: boolean; at?: readonly (readonly [-1 | 1, number])[]; isRead?: boolean }) {
+function ride({ seconds, lamp, isBusy = () => false, isClear = () => true, isStill = false, isListening = false, at = [[1, 13], [-1, 13.2]], isRead = true }: { seconds: number; lamp: (second: number) => number | null; isBusy?: (second: number) => boolean; isClear?: (second: number) => boolean; isStill?: boolean; isListening?: boolean; at?: readonly (readonly [-1 | 1, number])[]; isRead?: boolean }) {
   line.off();
   const records = at.map(([side, ahead]) => ({ bay: { side, bay: 1 }, position: new THREE.Vector3(side * 2.6, 1.4, -ahead), tag: tagBefore(SHELF_FRONT, side, 1.2, -ahead, 0).tag, data: { kind: "eth", label: "", tag: { title: "Old laptop. Free!", under: "Look for coins in it first." } } as unknown as Target, face: 0, read: isRead }) as unknown as ThingRecord);
   const homes = records.map(({ tag }) => tag.clone());
@@ -130,7 +130,7 @@ function ride({ seconds, lamp, isBusy = () => false, isStill = false, isListenin
   for (; second < seconds; second += FRAME) {
     const camera = cameraAt(-2 * second, "computer");
     const on = lamp(second);
-    const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
+    const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, sees: () => isClear(second), lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
     const before = swings.out;
     swings.update(FRAME, records, onlooker);
     if (swings.out && swings.out !== before) out.push({ of: records.indexOf(swings.out), second });
@@ -153,6 +153,10 @@ test("nothing comes out while the hands are full or, unless somebody points at i
   const called = ride({ seconds: 3, lamp: () => 0, isBusy: (second) => second > 1 });
   expect([full.out.length, told.out.length, pointed.out.length, called.isHome]).toEqual([0, 0, 1, true]);
 });
+test("nothing turns over behind a note on its stick: it waits until the eyes can get past", () => {
+  const { out, faces } = ride({ seconds: 5, lamp: () => 0, isClear: (second) => second > 1, at: [[1, 14]] }), never = ride({ seconds: 5, lamp: () => 0, isClear: () => false, at: [[1, 14]] });
+  expect({ waits: out[0]!.second > 0.95 && out[0]!.second < 1.5, faces, never: never.out.length }).toEqual({ waits: true, faces: [1], never: 0 });
+});
 test("for whoever wants less motion it is out or at home and nothing between, and both sides are shown", () => {
   const { shares, punchlines, out, isHome } = ride({ seconds: 12, lamp: (second) => (second < 3 ? 0 : null), isStill: true, at: [[1, 12]] });
   expect({ shares: shares.sort(), waits: punchlines[0]!.second - out[0]!.second >= 0.8, isHome }).toEqual({ shares: [1, OUT.size], waits: true, isHome: true });
@@ -166,5 +170,5 @@ test("what is read as it goes by isn't waited for, and what is still far away is
 });
 test("what is in a recording has all of its words on one side, and what somebody has written by hand has a punchline", () => {
   const kinds = [{ kind: "eth" }, { kind: "eth", tag: null }, { kind: "eth", tag: { title: "HODL", under: "He meant HOLD." } }, { kind: "envelope" }] satisfies Pick<Target, "tag" | "kind">[];
-  expect(kinds.map(hasTwoFaces)).toEqual([false, false, true, true]);
+  expect(kinds.map(hasTwoFaces)).toEqual([false, false, true, false]);
 });

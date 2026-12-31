@@ -383,9 +383,11 @@ export class Ride implements Place {
     this.shelves.onTug = () => this.teller.answer(BARKS.tug, true);
     this.shelves.onTrick = (trick) => soundOfTrick(trick, audio);
     this.tagSwings = new TagSwings(tunnel);
+    const doesItsTrick = (record: ThingRecord) => gfx.reducedMotion || this.shelves.hop(record);
+    this.tagSwings.onMissed = doesItsTrick;
     this.tagSwings.onPunchline = (record) => {
       audio.tock(0, FLIP_IS_HEARD);
-      if (!gfx.reducedMotion) this.shelves.hop(record);
+      doesItsTrick(record);
     };
     this.quests = new Quests({ stage: { hands, talk, brakes: this.brakes, slip: aboard.slip }, wagon: this, jobs, remembers: services.save });
     const { onFinished } = this.quests;
@@ -707,7 +709,7 @@ export class Ride implements Place {
     byLamp.read(dt);
     this.tagSwings.update(dt, byLamp.targets(), {
       camera: this.services.gfx.camera, height: input.size.height, isStill: this.services.gfx.reducedMotion, speed: this.speed, isListening: this.teller.says === "story",
-      isBusy: this.hasHandsFull || this.isStuck || this.fast || this.temptations.some(({ isNear }) => isNear), leansTo: this.hands.leaningTo?.id ?? null, lampFrom: (at) => byLamp.angleTo(at),
+      isBusy: this.hasHandsFull || this.isStuck || this.fast || this.temptations.some(({ isNear }) => isNear), leansTo: this.hands.leaningTo?.id ?? null, lampFrom: (at) => byLamp.angleTo(at), sees: (tag) => byLamp.seesTag(tag),
     });
     const index = this.hallIndex;
     if (index !== this.lastHall) {

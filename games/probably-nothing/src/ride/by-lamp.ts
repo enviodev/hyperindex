@@ -53,6 +53,8 @@ export class ByLamp {
   private readonly ray = new THREE.Raycaster();
   private readonly light = new TrailingLight();
   private readonly plainSight: PlainSight;
+  /** For both ends of a tag. */
+  private readonly endsInSight: readonly PlainSight[];
   /** Somebody aboard has never held it. */
   private readonly teaches: boolean;
   private isLesson = false;
@@ -61,9 +63,11 @@ export class ByLamp {
     this.ride = ride;
     this.teaches = teaches;
     this.plainSight = new PlainSight(ride.scene, [ride.cart.group]);
+    this.endsInSight = [-1, 1].map(() => new PlainSight(ride.scene, [ride.cart.group]));
   }
   update(dt: number): void {
     this.plainSight.update(dt);
+    for (const sight of this.endsInSight) sight.update(dt);
   }
 
   // ---- Where it points ----
@@ -116,6 +120,10 @@ export class ByLamp {
   angleTo(at: THREE.Vector3): number {
     const { origin, direction } = this.ray.ray;
     return line.toWorld(at, new THREE.Vector3()).sub(origin).angleTo(direction);
+  }
+  /** Whether nothing stands between the eyes and a tag. All of it is in line space. It is a lot of work, so nobody asks for more than a few in a second. */
+  seesTag(tag: THREE.Matrix4): boolean {
+    return this.endsInSight.every((sight, end) => sight.sees(this.ride.camera.position, new THREE.Vector3((end - 0.5) * TAG.width * 0.8, 0, 0).applyMatrix4(tag), 0));
   }
   /** Whether somebody looks straight at a thing in line space: not past it, not at what stands before it, and not in a hurry. */
   looksAt(at: THREE.Vector3, radius: number): boolean {

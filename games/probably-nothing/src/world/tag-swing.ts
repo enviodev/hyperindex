@@ -10,15 +10,17 @@ export const OUT = { size: 1.8, clearOf: 1.1, lower: 0.1 };
 /** Seconds of each part of the act. A lamp may be off a tag for `forgives` before that goes home, and it is at home for `rests` before it comes out again. */
 export const ACT = { out: 0.35, flip: 0.32, home: 0.5, forgives: 1.2, rests: 3 };
 /** Seconds that a title waits before the punchline: by its letters, and longer while it is still too far away to be read easily. */
-export const REST = { always: 0.55, letter: 0.03, least: 0.8, most: 1.4, whileSmall: 1.8 };
+export const REST = { always: 0.75, letter: 0.03, least: 1, most: 1.6, whileSmall: 1.8 };
 /** A tag that swings out rocks on its string: radians at first, seconds from one side to the other and back, and until it hangs still. */
 const ROCKS = { by: 0.15, there: 0.7, still: 1.05 };
 /** Radians between the lamp and what it is on, and what is in its light at all. */
 const [ON_IT, IN_ITS_LIGHT] = [8, 15].map(THREE.MathUtils.degToRad) as [number, number];
 /** Heights of letters in the window, in pixels of a page: from which on it is worth swinging out, and from which on they are easily read. */
 const LETTERS = { begins: 7, easy: 11 };
-/** What a calm reader needs for a punchline: seconds to find it, and for each word. Whoever goes on to the next tag still gets `hurried`, and whoever stands where it stays small isn't made to wait for ever. */
-const READS = { finds: 0.5, word: 0.3, hurried: 0.8, atMost: 6 };
+/** What a calm reader needs for a punchline: seconds to find it, and for each word. Whoever goes on to the next tag still gets `hurried`, a tag that nobody points at comes out only if there is `calm` for it, and whoever stands where it stays small isn't made to wait for ever. */
+const READS = { finds: 0.5, word: 0.3, hurried: 1, calm: 1.5, atMost: 6 };
+/** Seconds between two looks at whether something stands before a tag, and for how long the answer to one holds. */
+const LOOKS = { every: 0.2, hold: 0.8 };
 /** Metres of the way before a tag leaves the picture, in which it goes home, and how far ahead anybody asks about that. */
 const LEAVES = { before: 0.4, asked: 12, step: 0.5 };
 
@@ -95,6 +97,8 @@ export interface Onlooker {
   isStill: boolean;
   /** Radians between the lamp and a place in line space. */
   lampFrom(at: THREE.Vector3): number;
+  /** Whether nothing stands before a tag: a note on its stick, or a toy that lies there. That is a lot of work, and is asked seldom. */
+  sees(tag: THREE.Matrix4): boolean;
   /** The tag that somebody leans in to. */
   leansTo: unknown;
   /** Of the wagon, in metres a second. */
@@ -108,10 +112,15 @@ export interface Onlooker {
 export class TagSwings {
   /** The punchline has come up. */
   onPunchline: ((record: ThingRecord) => void) | null = null;
+  /** One that has been read goes home without it: there was no time, or something else to do. */
+  onMissed: ((record: ThingRecord) => void) | null = null;
   private readonly tunnel: Tunnel;
   private readonly swings: Swing[] = [];
   /** At home again, for so many seconds. */
   private readonly rested = new Map<ThingRecord, number>();
+  /** Since something was last looked for before each, and whether there was nothing. */
+  private readonly sights = new Map<ThingRecord, { age: number; isClear: boolean }>();
+  private looked = 0;
   /** As of the last picture. */
   private onlooker: Onlooker | null = null;
   /** Seconds in which their titles could be read where they hang. */
@@ -138,6 +147,8 @@ export class TagSwings {
   update(dt: number, near: Iterable<ThingRecord>, onlooker: Onlooker): void {
     this.onlooker = onlooker;
     if (this.tunnel.falls) return;
+    this.looked += dt;
+    for (const sight of this.sights.values()) sight.age += dt;
     for (const [record, seconds] of this.rested) seconds > ACT.rests ? this.rested.delete(record) : this.rested.set(record, seconds + dt);
     for (const swing of [...this.swings]) this.goOn(swing, dt, onlooker);
     if (onlooker.isBusy) return this.swings.forEach((swing) => this.goHome(swing));
@@ -146,9 +157,9 @@ export class TagSwings {
     for (const record of near) {
       if (!hasTwoFaces(record.data) || this.swings.some((swing) => swing.record === record)) continue;
       const angle = this.angleTo(record, onlooker);
-      if (record.face === 0 && this.pixelsOf(record, 0, onlooker, 1) >= LETTERS.easy && isInPicture(record.tag, onlooker.camera)) this.titleSeen.set(record, this.titleSeenOf(record) + dt);
+      if (record.face === 0 && this.pixelsOf(record, 0, onlooker, 1) >= LETTERS.easy && isInPicture(record.tag, onlooker.camera) && this.isClear(record, onlooker)) this.titleSeen.set(record, this.titleSeenOf(record) + dt);
       const isMeant = angle < ON_IT && record.read;
-      if (this.rested.has(record) || !(isMeant || (record.face === 0 && (record.read || angle < IN_ITS_LIGHT))) || !this.isWorthIt(record, isMeant, onlooker)) continue;
+      if (this.rested.has(record) || !(isMeant || (record.face === 0 && (record.read || angle < IN_ITS_LIGHT))) || !this.isWorthIt(record, isMeant, onlooker) || !this.isClear(record, onlooker)) continue;
       if (isMeant && angle < (meant?.angle ?? Infinity)) meant = { record, angle };
       // The one that will be gone first.
       if (record.face === 0 && record.position.z > (next?.position.z ?? -Infinity)) next = record;
@@ -168,7 +179,9 @@ export class TagSwings {
     if (swing.record.face === 0) swing.flips ??= Math.max(swing.seconds, ACT.out + REST.least);
   }
   private goHome(swing: Swing): void {
-    swing.goesHome ??= { since: 0, from: actAt(swing.seconds, null).out };
+    if (swing.goesHome) return;
+    swing.goesHome = { since: 0, from: actAt(swing.seconds, null).out };
+    if (swing.record.read && swing.record.face === 0 && swing.flips === null) this.onMissed?.(swing.record);
   }
   private goOn(swing: Swing, dt: number, onlooker: Onlooker): void {
     const { record, home } = swing;
@@ -199,16 +212,27 @@ export class TagSwings {
     const { title, under } = tagOf(record.data)!, rested = seconds - (onlooker.isStill ? 0 : ACT.out);
     if (rested >= REST.whileSmall || (rested >= restFor(title) && this.pixelsOf(record, 0, onlooker) >= LETTERS.easy)) return true;
     // It won't be in the picture for long, and its title may have been read before anybody pointed at it.
-    return rested >= 0 && rested + this.titleSeenOf(record) >= REST.least && this.secondsLeft(record.tag, onlooker) < ACT.flip + readsFor(under);
+    const left = this.secondsLeft(record.tag, onlooker) - ACT.flip;
+    return rested >= 0 && rested + this.titleSeenOf(record) >= REST.least && left < readsFor(under) && left >= READS.hurried;
   }
   private isDone(swing: Swing, dt: number, onlooker: Onlooker): boolean {
     const { record } = swing, isLeantTo = onlooker.leansTo === record.tag;
     if (!isLeantTo && !isInPicture(record.tag, onlooker.camera, LEAVES.before)) return true;
     swing.offFor = isLeantTo || this.angleTo(record, onlooker) < ON_IT ? 0 : swing.offFor + dt;
     if (record.face === 0) return false;
-    if (this.pixelsOf(record, 1, onlooker) >= (swing.isHurried ? LETTERS.begins : LETTERS.easy)) swing.readFor += dt;
+    if (this.pixelsOf(record, 1, onlooker) >= (swing.isHurried ? LETTERS.begins : LETTERS.easy) && this.isClear(record, onlooker)) swing.readFor += dt;
     if (swing.isHurried) return swing.readFor >= READS.hurried;
     return swing.offFor > ACT.forgives && (swing.readFor >= readsFor(tagOf(record.data)!.under) || swing.seconds > READS.atMost);
+  }
+  /** With one more look, if it is time for that. */
+  private isClear(record: ThingRecord, { sees, leansTo }: Onlooker): boolean {
+    if (leansTo === record.tag) return true;
+    const known = this.sights.get(record);
+    if ((known && known.age < LOOKS.hold) || this.looked < LOOKS.every) return known?.isClear ?? false;
+    this.looked = 0;
+    const isClear = sees(record.tag);
+    this.sights.set(record, { age: 0, isClear });
+    return isClear;
   }
   private titleSeenOf(record: ThingRecord): number {
     return this.titleSeen.get(record) ?? 0;
@@ -221,7 +245,7 @@ export class TagSwings {
     if (onlooker.leansTo === record.tag) return true;
     if (this.pixelsOf(record, record.face, onlooker) < LETTERS.begins) return false;
     const waits = record.face === 1 ? 0 : Math.max(0, REST.least - this.titleSeenOf(record)) + ACT.flip;
-    return this.secondsLeft(poseOfTag(record.tag, { side: record.bay.side, eye: eyeFrom(onlooker.camera, record.tag), act: ALL_OUT }, wouldBe), onlooker) >= ACT.out + waits + (isMeant ? READS.finds : READS.hurried);
+    return this.secondsLeft(poseOfTag(record.tag, { side: record.bay.side, eye: eyeFrom(onlooker.camera, record.tag), act: ALL_OUT }, wouldBe), onlooker) >= ACT.out + waits + (isMeant ? READS.hurried : Math.min(readsFor(tagOf(record.data)!.under), READS.calm));
   }
   /** For how long all of a tag will still be in the picture, if the wagon goes on like this and nobody turns round. */
   private secondsLeft(tag: THREE.Matrix4, { camera, speed }: Onlooker): number {
