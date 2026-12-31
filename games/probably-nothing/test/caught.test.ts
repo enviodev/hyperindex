@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Keeper, LooseToy } from "../src/play/loose.ts";
 import { Physics } from "../src/play/physics.ts";
 import { AT, CATCH, Caught } from "../src/ride/caught.ts";
+import type { Caught as Answer } from "../src/save.ts";
 import { Gm9, type Move } from "../src/world/gm9.ts";
 import { paperOnly } from "./paper-only.ts";
 
@@ -66,7 +67,7 @@ class Wagon {
         this.fallen.push({ second: this.second, from: toy.object.position.clone(), kick });
       },
     };
-    this.host = { gm9, toys, camera, speed: 0, isInTheMood: true, isStill: wants.lessMotion };
+    this.host = { gm9, toys, camera, speed: 0, isInTheMood: true, isStill: wants.lessMotion, remembers: { data: { caught: {} as Partial<Record<Answer, number>>, played: 0 }, write() {} } };
     this.caught = new Caught(this.host);
   }
   /** It comes from the front, and he does what he does for so many seconds. */
@@ -161,20 +162,48 @@ test("what he has moves without a jump, and with less motion it is at once where
   expect({ flies: usual.flying < 0.15, isSmooth: usual.held < 0.035, stillMoves: still.moves }).toEqual({ flies: true, isSmooth: true, stillMoves: 1 });
 });
 
-test("while he speaks, while something falls and on a ride with no jokes it only bounces off, and does not count", async () => {
+test("while something falls and on a ride with no jokes it only bounces off, and does not count", async () => {
   const wagon = await Wagon.on();
   wagon.host.isInTheMood = false;
   wagon.hit(1).hit(1).hit(1);
-  const [quiet, blinks] = [wagon.caught.times, wagon.story];
+  const answered = () => Object.keys(wagon.host.remembers.data.caught);
+  const [quiet, blinks] = [answered(), wagon.story];
   wagon.host.isInTheMood = true;
   wagon.hit(2, 1.4).hit(2);
-  expect({ quiet, blinks, then: wagon.caught.times }).toEqual({ quiet: 0, blinks: ["nothing, shut", "nothing, open", "nothing, shut", "nothing, open", "nothing, shut", "nothing, open"], then: 1 });
+  expect({ quiet, blinks, then: answered() }).toEqual({ quiet: [], blinks: ["nothing, shut", "nothing, open", "nothing, shut", "nothing, open", "nothing, shut", "nothing, open"], then: ["looks"] });
 });
 
-test("he lets go at once as soon as somebody speaks", async () => {
+test("he does it while he speaks, too, and then his mouth goes on", async () => {
+  const wagon = await Wagon.on();
+  wagon.posing = { move: "explains", isSpeaking: true };
+  const [first, second, third] = [2, 4.5, 1].map((seconds) => {
+    wagon.seen.length = 0;
+    return wagon.hit(seconds).story;
+  });
+  expect({ first, second, third }).toEqual({
+    first: ["nothing, shut", "nothing, half", "nothing, open"],
+    second: ["on his hand, shut", "on his hand, open", "on his hand, half", "nothing, half", "nothing, shut", "nothing, half", "nothing, open"],
+    third: ["on his head, shut", "on his head, open"],
+  });
+});
+
+test("he goes on on the next ride with what he hasn't done yet, does nothing twice within ten minutes, and then what was longest ago", async () => {
+  const caught: Partial<Record<Answer, number>> = {};
+  const done: string[] = [];
+  for (const played of [0, 60, 120, 180, 599, 601, 640, 700]) {
+    const wagon = await Wagon.on();
+    wagon.host.remembers.data = { caught, played };
+    const before = { ...caught };
+    wagon.hit(1);
+    Object.assign(caught, wagon.host.remembers.data.caught);
+    done.push(Object.keys(caught).find((answer) => caught[answer as Answer] !== before[answer as Answer]) ?? "nothing");
+  }
+  expect(done).toEqual(["looks", "drops", "wears", "nothing", "nothing", "looks", "nothing", "drops"]);
+});
+
+test("he lets go at once as soon as something comes down", async () => {
   const wagon = (await Wagon.on()).hit(2).hit(0.8);
   wagon.host.isInTheMood = false;
-  wagon.posing = { move: "listens", isSpeaking: true };
   wagon.goOn(DT * 2);
   const after = [wagon.fallen.length, wagon.toy.keeper];
   wagon.goOn(2);

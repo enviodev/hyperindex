@@ -234,9 +234,9 @@ export class Gm9 {
       goal.leftX -= apart;
       goal.rightX += apart;
     }
-    const catches = posing.isSpeaking || TOO_BUSY.includes(posing.move) ? null : this.catches;
+    const catches = TOO_BUSY.includes(posing.move) ? null : this.catches;
     Object.assign(goal, catches);
-    // What is on his head stays there while he speaks.
+    // What is on his head stays there whatever else he does.
     if (this.catches?.aerial !== undefined) goal.aerial = this.catches.aerial;
     // It is the only thing on him that swings by itself.
     goal.aerial += (goal.turn - now.turn) * 0.8;

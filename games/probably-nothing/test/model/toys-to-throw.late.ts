@@ -1,12 +1,14 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
 import type { Grip } from "../../src/play/hands.ts";
+import { type LooseToy, TOY_RADIUS } from "../../src/play/loose.ts";
 import { HIDES_AT_MOST, hides } from "../../src/ride/caught.ts";
 import { QUIET_RIDES } from "../../src/ride/looks-of-rides.ts";
 import { RIDES } from "../../src/together/rides.ts";
 import { HEAD_TOP } from "../../src/world/gm9.ts";
 import { line } from "../../src/world/line.ts";
 import { Picture } from "./eye.ts";
+import { play } from "./play.ts";
 import { rideOf, throwAtHim } from "./toys-to-throw.ts";
 import { openWorld, PICTURE, SCREENS } from "./world.ts";
 
@@ -104,10 +106,38 @@ test("one that is thrown at him from any side while the wagon goes on gets to hi
   expect(missed).toEqual([]);
 });
 
-test.each(RIDES)("on the ride %s nobody says anything else, or later, because toys are thrown at GM-9 all the way", { timeout: 120_000 }, async (id) => {
+test.each(RIDES)("on the ride %s nobody says anything else, or later, because toys are thrown at GM-9 all the way, and he has answered in all three ways unless it is a quiet one", { timeout: 120_000 }, async (id) => {
   const world = await opening;
   const quiet = await rideOf(world, id, null);
   const thrown = await rideOf(world, id, 1.3);
   const isQuiet = [...QUIET_RIDES, "letters"].includes(id);
-  expect({ seconds: thrown.seconds, lines: thrown.lines, areHits: thrown.hits > 10, answers: isQuiet ? thrown.answers === 0 : thrown.answers <= 3, lost: thrown.lost }).toEqual({ seconds: quiet.seconds, lines: quiet.lines, areHits: true, answers: true, lost: [] });
+  expect({ seconds: thrown.seconds, lines: thrown.lines, areHits: thrown.hits > 10, answers: isQuiet ? thrown.answers === 0 : thrown.answers === 3, lost: thrown.lost }).toEqual({ seconds: quiet.seconds, lines: quiet.lines, areHits: true, answers: true, lost: [] });
+});
+
+/** Pixels on a phone below which a toy is a dot under a finger, and the seconds that somebody needs to see it, to think of it and to tap it. */
+const TAPPED = { pixels: 28, seconds: 2 };
+test("whoever has a phone and only looks has one toy of every ordinary ride before the eyes for long enough to tap it", { timeout: 400_000 }, async () => {
+  const world = await opening;
+  const longest: Record<string, number> = {};
+  for (const id of RIDES.filter((ride) => !QUIET_RIDES.includes(ride))) {
+    world.startAgain({ size: SCREENS.phone });
+    const ride = await world.ride(id);
+    const seconds = new Map<LooseToy, number>();
+    const eye = new THREE.Vector3();
+    await play(world, ride, "only looks", { seconds: 200, each: () => {
+      const { camera } = ride;
+      camera.getWorldPosition(eye);
+      for (const toy of ride.looseToys.toys) {
+        const at = line.toWorld(toy.object.position.clone());
+        const pixels = ((TOY_RADIUS * 1.4) / at.distanceTo(eye) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)))) * SCREENS.phone.height;
+        const { x, y, z } = at.project(camera);
+        if (pixels >= TAPPED.pixels && z < 1 && Math.abs(x) < 1 && Math.abs(y) < 1) seconds.set(toy, (seconds.get(toy) ?? 0) + PICTURE);
+      }
+    } });
+    ride.dispose();
+    longest[id] = Math.max(0, ...seconds.values());
+  }
+  const tooShort = Object.entries(longest).filter(([, seconds]) => seconds < TAPPED.seconds).map(([ride]) => ride);
+  // Head has something to do or a street at each of its stops.
+  expect(tooShort).toEqual(["head"]);
 });

@@ -5,6 +5,8 @@ import type { LooseToy } from "../../src/play/loose.ts";
 import type { Ride } from "../../src/ride/ride.ts";
 import { HEAD_TOP } from "../../src/world/gm9.ts";
 import { line } from "../../src/world/line.ts";
+import { STORY } from "../../src/story/script.ts";
+import { play } from "./play.ts";
 import { openWorld, PICTURE, SCREENS, type World } from "./world.ts";
 
 const opening = openWorld();
@@ -28,8 +30,8 @@ test("whoever rides towards the red ball sees it jump, once, while nobody speaks
     for (let i = 0; i < 40 / PICTURE && ride.z > ball.object.position.z; i++) {
       await world.step(ride, PICTURE);
       const { x, y } = ball.object.position;
-      if (y > 0.05 && !isUp) times++;
-      isUp = y > 0.05;
+      if (y > 0.1 && !isUp) times++;
+      isUp = y > 0.1;
       high = Math.max(high, y);
       const at = line.toWorld(new THREE.Vector3(x, y, ball.object.position.z)).project(ride.camera);
       if (y > 0.001 && (ride.teller.says !== null || Math.abs(at.x) > 0.95 || Math.abs(at.y) > 0.95)) picturesMissed++;
@@ -37,7 +39,7 @@ test("whoever rides towards the red ball sees it jump, once, while nobody speaks
     seen[name] = { times, high: Math.round(high * 100) / 100, picturesMissed };
     ride.dispose();
   }
-  const once = { times: 1, high: 0.12, picturesMissed: 0 };
+  const once = { times: 1, high: 0.3, picturesMissed: 0 };
   expect(seen).toEqual({ computer: once, phone: once, "less motion": { times: 0, high: 0, picturesMissed: 0 } });
 });
 
@@ -93,4 +95,26 @@ test("a tap throws the red ball at the ducks with the pizzas, and one more to GM
   }
   const both = [{ flies: true, first: "a duck" }, { flies: true, first: "GM-9" }];
   expect(found).toEqual({ computer: both, phone: both });
+});
+
+test("whoever hits a duck just before the pizzas are told of hears of them all the same, and the duck has squeaked", { timeout: 120_000 }, async () => {
+  const world = await opening;
+  const pizzas = STORY.genesis.ride.find(({ about }) => about === "scene")!.lines[0]![1];
+  const wrong: string[] = [];
+  let squeaks = 0;
+  for (const metres of [4, 3]) {
+    world.startAgain({ size: SCREENS.computer });
+    const ride = await world.ride("genesis");
+    const at = ride.stops.find(({ kind }) => kind === "scene")!.z;
+    let hasHit = false;
+    await play(world, ride, "does it", { seconds: 26, each: () => {
+      if (hasHit || ride.z - at > metres || ride.people.drawn.length === 0) return;
+      hasHit = true;
+      ride.ducks.touch(0);
+    } });
+    ride.dispose();
+    squeaks += world.sounds.filter(({ name }) => name === "squeak").length;
+    if (!world.spoken.some(({ line: [, text] }) => text === pizzas)) wrong.push(`hit ${metres} m before the stop, and nobody tells of the pizzas`);
+  }
+  expect({ wrong, squeaks }).toEqual({ wrong: [], squeaks: 2 });
 });

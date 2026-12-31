@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { clamp, lerp, smoothstep } from "../engine/math.ts";
 import { Spring } from "../engine/spring.ts";
 import type { Keeper, LooseToy, LooseToys } from "../play/loose.ts";
+import type { Caught as Answer, Save } from "../save.ts";
 import { type Gm9, HEAD_TOP, type Pose } from "../world/gm9.ts";
 
 /** Metres a second from which something has hit him. What is only laid down leans against him. */
@@ -29,6 +30,10 @@ const LETS_GO = 0.3;
 const HAT = { gets: 0.2, looksUp: 0.5, sinks: 0.02, x: -0.012 };
 /** Seconds that he feels for it once it is gone. */
 const PATS = 0.8;
+/** In this order, the first time. */
+const ANSWERS: readonly Answer[] = ["looks", "drops", "wears"];
+/** Seconds on the rails before he does the same again, as long as a remark waits. */
+const AGAIN_AFTER = 600;
 /** The share of the picture that something on his head may hide. */
 export const HIDES_AT_MOST = 0.02;
 
@@ -39,18 +44,18 @@ export interface CaughtHost {
   readonly camera: THREE.PerspectiveCamera;
   /** Metres a second, as `Ride` has it. */
   readonly speed: number;
-  /** Nobody speaks, nothing comes down, and it is no ride on which people lost what they had. */
+  /** Nothing comes down, he hasn't said goodbye, and it is no ride on which people lost what they had. He does it without a sound, so it may be while somebody speaks. */
   readonly isInTheMood: boolean;
   readonly isStill: boolean;
+  /** What he has done about others, on this ride and before it. */
+  readonly remembers: { data: Pick<Save["data"], "caught" | "played">; write(): void };
 }
 
 type Doing = { is: "looking" | "patting"; since: number } | { is: "catching"; toy: LooseToy; since: number; from: THREE.Vector3; hasOpened: boolean };
 
-/** GM-9 and whatever is thrown at him. The first bounces off, the second he drops over the side, and the third he wears. He never says a word about it. */
+/** GM-9 and whatever is thrown at him. The first of the evening bounces off, the second he drops over the side, and the third he wears, on whichever rides that is. After that it is the one that was longest ago. He never says a word about it. */
 export class Caught {
   private readonly host: CaughtHost;
-  /** How many of them he has done something about. */
-  times = 0;
   private doing: Doing | null = null;
   private hat: { toy: LooseToy; since: number; from: THREE.Vector3; sinks: Spring } | null = null;
 
@@ -63,11 +68,23 @@ export class Caught {
     if (speed < COUNTS_FROM) return;
     host.gm9.knock(from);
     if (!toy || !host.isInTheMood || this.doing) return;
-    if (this.times === 0) this.doing = { is: "looking", since: 0 };
-    else if (this.times === 1) this.catch(toy);
-    else if (this.times === 2 && hides(toy, host.gm9, host.camera) <= HIDES_AT_MOST) this.wear(toy);
-    else return;
-    this.times++;
+    const answer = this.next(toy);
+    if (answer === null) return;
+    if (answer === "looks") this.doing = { is: "looking", since: 0 };
+    else if (answer === "drops") this.catch(toy);
+    else this.wear(toy);
+    const { data } = host.remembers;
+    data.caught = { ...data.caught, [answer]: data.played };
+    host.remembers.write();
+  }
+  /** Null: he has done it all only just now, or can't wear that one, and only blinks. */
+  private next(toy: LooseToy): Answer | null {
+    const { host } = this;
+    const { caught, played } = host.remembers.data;
+    const longAgo = (answer: Answer) => played - (caught[answer] ?? -Infinity);
+    const fits = () => this.hat === null && hides(toy, host.gm9, host.camera) <= HIDES_AT_MOST;
+    const [next = null] = ANSWERS.filter((answer) => longAgo(answer) >= AGAIN_AFTER && (answer !== "wears" || fits())).sort((one, other) => (longAgo(one) === longAgo(other) ? 0 : longAgo(other) - longAgo(one)));
+    return next;
   }
 
   private catch(toy: LooseToy): void {
@@ -105,7 +122,7 @@ export class Caught {
   private catching(doing: Extract<Doing, { is: "catching" }>): Partial<Pose> {
     const { toy, from } = doing;
     const { gm9, toys, isStill, isInTheMood, speed } = this.host;
-    // Somebody speaks, or something comes down: then he lets go of it where it is.
+    // Something comes down, or it is time to say goodbye: then he lets go of it where it is.
     if (!isInTheMood && !doing.hasOpened) {
       doing.since = AT.over;
       toys.fall(toy, new THREE.Vector3(LETS_GO, 0, -speed));

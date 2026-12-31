@@ -1,12 +1,13 @@
 // Toys to throw: where they lie, and where they end up.
 import { readFileSync } from "node:fs";
+import * as CANNON from "cannon-es";
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test } from "vitest";
 import { MORNING_HALLS } from "../shared/chapters.ts";
 import type { LevelData } from "../shared/types.ts";
 import { Random } from "../src/engine/math.ts";
 import { type Spot, TOY_RADIUS } from "../src/play/loose.ts";
-import { Physics, type Surroundings, throwTo } from "../src/play/physics.ts";
+import { PairsThatMove, Physics, type Surroundings, throwTo } from "../src/play/physics.ts";
 import { APART, bookOf, gapOf, looseToysOn, SAD } from "../src/ride/hall-book.ts";
 import { QUIET_RIDES } from "../src/ride/looks-of-rides.ts";
 import { stopsOf } from "../src/ride/stops.ts";
@@ -68,7 +69,7 @@ test("the red ball always lies at the same place, whatever the boxes are, and al
   const book = bookOf("genesis");
   const others = hashesOf("dao");
   const [ball, again] = [toysOf("genesis"), looseToysOn("genesis", book, others)].map((spots) => spots.find(({ what }) => what === "the red ball")!);
-  expect({ at: [ball!.hall, ball!.x, ball!.z], isAlwaysThere: [again!.toy, again!.x, again!.z], isSame: toysOf("dao") }).toEqual({ at: [1, expect.closeTo(-1.1), expect.closeTo(-15.5)], isAlwaysThere: [ball!.toy, ball!.x, ball!.z], isSame: toysOf("dao") });
+  expect({ at: [ball!.hall, ball!.x, ball!.z], isAlwaysThere: [again!.toy, again!.x, again!.z], isSame: toysOf("dao") }).toEqual({ at: [1, expect.closeTo(1.1), expect.closeTo(-15.5)], isAlwaysThere: [ball!.toy, ball!.x, ball!.z], isSame: toysOf("dao") });
 });
 
 // ---- In the air ----
@@ -140,4 +141,27 @@ test("downhill a ball rolls out, too", () => {
     physics.update(DT, 0);
   }
   expect({ isQuick: seconds < 6, hasRolled: loose.body.position.z < -22 }).toEqual({ isQuick: true, hasRolled: true });
+});
+
+test("only pairs in which something moves are looked at, and they are found in the same order as if all were", () => {
+  const random = new Random("pairs");
+  const world = new CANNON.World();
+  const shape = new CANNON.Box(new CANNON.Vec3(0.5, 0.5, 0.5));
+  const { DYNAMIC, KINEMATIC, STATIC, SLEEPING } = CANNON.Body;
+  for (let i = 0; i < 120; i++) {
+    const type = i % 9 === 0 ? DYNAMIC : i % 40 === 1 ? KINEMATIC : STATIC;
+    const body = new CANNON.Body({ mass: type === DYNAMIC ? 1 : 0, type, shape, position: new CANNON.Vec3(random.range(-3, 3), random.range(0, 2), random.range(-6, 0)) });
+    if (type === DYNAMIC && i % 2) body.sleepState = SLEEPING;
+    world.addBody(body);
+  }
+  let asked = 0;
+  const pairsOf = (broadphase: CANNON.Broadphase, count = 0) => {
+    const { needBroadphaseCollision } = broadphase;
+    broadphase.needBroadphaseCollision = (one, other) => ((asked += count), needBroadphaseCollision.call(broadphase, one, other));
+    const [ones, others]: [CANNON.Body[], CANNON.Body[]] = [[], []];
+    broadphase.collisionPairs(world, ones, others);
+    return ones.map(({ id }, i) => [id, others[i]!.id]);
+  };
+  const usual = pairsOf(new CANNON.NaiveBroadphase());
+  expect({ pairs: pairsOf(new PairsThatMove(), 1), areThereAny: usual.length > 20, isFew: asked < 120 * 119 / 2 / 4 }).toEqual({ pairs: usual, areThereAny: true, isFew: true });
 });

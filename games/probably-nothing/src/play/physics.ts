@@ -7,6 +7,8 @@ import { line } from "../world/line.ts";
 const GRAVITY = 9.82;
 const STEP = 1 / 60;
 const MOST_STEPS = 3;
+/** Everything else is in the group that things are in by themselves, which is 1. */
+const WAGON_GROUP = 2;
 /** Metres behind the wagon, or below the floor, where nobody will miss it. */
 const GONE_BEHIND = 20;
 const GONE_BELOW = 4;
@@ -77,18 +79,52 @@ const BOUNCE = { away: 0.35, along: 0.8 };
 
 /** How fast something has to leave to be there after so many seconds, as slowed down by the air as everything here. */
 export function throwTo(from: THREE.Vector3, to: THREE.Vector3, seconds: number): THREE.Vector3 {
+  const { goes, falls } = inTheAirFor(seconds);
+  return to.clone().sub(from).addScaledVector(gravityAt(from.z), -falls).divideScalar(goes);
+}
+/** Where something is so many seconds after it was thrown, if nothing is in its way. */
+export function flownTo(from: THREE.Vector3, velocity: THREE.Vector3, seconds: number): THREE.Vector3 {
+  const { goes, falls } = inTheAirFor(seconds);
+  return from.clone().addScaledVector(velocity, goes).addScaledVector(gravityAt(from.z), falls);
+}
+/** How much of its speed and of its weight anything has turned into way by then. */
+function inTheAirFor(seconds: number): { goes: number; falls: number } {
   const slows = -Math.log(1 - DAMPING.inTheAir);
   const goes = (1 - Math.exp(-slows * seconds)) / slows;
-  return to.clone().sub(from).addScaledVector(gravityAt(from.z), -(seconds - goes) / slows).divideScalar(goes);
+  return { goes, falls: (seconds - goes) / slows };
 }
 /** Which way is down at a place on the line. */
 export function gravityAt(z: number, into = new THREE.Vector3()): THREE.Vector3 {
   return into.set(0, -GRAVITY, 0).applyQuaternion(line.at(z).turn.invert());
 }
 
+/**
+ * Finds the same pairs in the same order as the one that cannon-es has, which asks whether two walls may touch, for each two of over a hundred things that stand in the halls. That is most of
+ * what physics takes in a picture in which nothing flies about.
+ */
+export class PairsThatMove extends CANNON.NaiveBroadphase {
+  /** Where they are in the list, from the first on. */
+  private readonly moving: number[] = [];
+  override collisionPairs({ bodies }: CANNON.World, ones: CANNON.Body[], others: CANNON.Body[]): void {
+    const { moving } = this;
+    moving.length = 0;
+    for (let i = 0; i < bodies.length; i++) {
+      const one = bodies[i]!;
+      const isMoving = one.type !== STATIC && one.sleepState !== SLEEPING;
+      const count = isMoving ? i : moving.length;
+      for (let j = 0; j < count; j++) {
+        const other = bodies[isMoving ? j : moving[j]!]!;
+        if (this.needBroadphaseCollision(one, other)) this.intersectionTest(one, other, ones, others);
+      }
+      if (isMoving) moving.push(i);
+    }
+  }
+}
+const { STATIC, SLEEPING } = CANNON.Body;
+
 /** Scenery that falls over. No job ever waits for a body to land somewhere. */
 export class Physics {
-  private readonly world = new CANNON.World({ gravity: new CANNON.Vec3(0, 0, 0), allowSleep: true });
+  private readonly world = new CANNON.World({ gravity: new CANNON.Vec3(0, 0, 0), allowSleep: true, broadphase: new PairsThatMove() });
   private readonly wagon = new CANNON.Body({ type: CANNON.Body.KINEMATIC, shape: new CANNON.Box(new CANNON.Vec3(WAGON.halfWidth, WAGON.height / 2, (WAGON.back - WAGON.front) / 2)) });
   /** Where the wagon was at the end of the last step. */
   private wagonWas = 0;
@@ -116,6 +152,7 @@ export class Physics {
     this.walls = [-1, 1].map((side) => new CANNON.Body({ mass: 0, shape: new CANNON.Box(new CANNON.Vec3(WALL, 4, 400)), position: new CANNON.Vec3(side * (room.halfWidth + WALL), 4, -300) }));
     const { at: [x, y, z], half } = TELEVISION;
     this.wagon.addShape(new CANNON.Box(new CANNON.Vec3(...half)), new CANNON.Vec3(x, y - WAGON.height / 2, z - (WAGON.front + WAGON.back) / 2));
+    this.wagon.collisionFilterGroup = WAGON_GROUP;
     for (const body of [floor, ...this.walls, this.wagon]) this.world.addBody(body);
   }
 
@@ -188,6 +225,10 @@ export class Physics {
       duck.body.position.set(at.x, at.y, at.z);
       duck.body.aabbNeedsUpdate = true;
     }
+  }
+  /** What is on its way to whoever stands on the wagon is not stopped by an edge of the television before them. */
+  passWagon(loose: Loose, does: boolean): void {
+    (loose as Known).body.collisionFilterMask = does ? ~WAGON_GROUP : -1;
   }
   /** What a scene is made of has no body, for it can be anything: so a toy that flies feels ahead for it. */
   private bounceOffScene(body: CANNON.Body): void {

@@ -16,6 +16,9 @@ export interface Toot {
   isLong: boolean;
 }
 
+/** What GM-9 does about a toy that hits him: he looks at whoever threw it, holds it out and drops it over the side, or wears it. */
+export type Caught = "looks" | "drops" | "wears";
+
 export interface SaveData extends Settings {
   /** Chapters ridden to the end, in order. */
   completed: string[];
@@ -67,6 +70,8 @@ export interface SaveData extends Settings {
   helps: Caller | null;
   /** The loose toy that they threw last, by its number, and how many times on end it was that one. */
   thrown: { toy: number; times: number } | null;
+  /** What GM-9 has done about a toy that hit him, and at which second on the rails he did it last. */
+  caught: Partial<Record<Caught, number>>;
   /** What they tooted most. */
   rhythm: Toot[] | null;
   /** The page of the notebook that they kept from the envelope's own story: what they chose, and the share of its way at which the yam broke. */
@@ -83,7 +88,7 @@ const EMPTY: SaveData = {
   read: 0, halls: 0, indexers: 0, eventsIndexed: 0,
   finished: false,
   catchRadius: 0.35, byHand: [], keepsakes: [], cards: [], stamps: [], oddOnes: [], hasAsked: false, showing: null, onTheWay: null, boxes: [], box: null, noticed: null, toys: [], worn: null, played: 0, told: {},
-  put: null, verdict: null, helps: null, thrown: null, rhythm: null, envelopePage: null, readBack: null, passedOn: null,
+  put: null, verdict: null, helps: null, thrown: null, caught: {}, rhythm: null, envelopePage: null, readBack: null, passedOn: null,
 };
 
 /** Said once, however often somebody starts again. "first-card" is in older saves. */
@@ -99,6 +104,7 @@ const isWayBack = (value: unknown): value is WayBack => {
 const MOST = { toys: 14, times: 4, toots: 6, seconds: 30, choices: 12, lines: 4 } as const;
 const CALLERS: Record<Caller, true> = { jar: true, ticket: true, envelope: true };
 const OPTIONS: Record<OptionId, true> = { fast: true, wait: true, kitten: true, yam: true, shop: true, keep: true, fetch: true, leave: true, coupons: true, helpline: true, lend: true, sorry: true, take: true, "let-him": true };
+const CAUGHT: Record<Caught, true> = { looks: true, drops: true, wears: true };
 const isOneOf = (known: object, value: unknown): boolean => typeof value === "string" && Object.hasOwn(known, value);
 /** A version, what came before the first box, and at most 24 boxes of four letters each. */
 const ROW_OF_BOXES = /^1[\w-]{3}(?:[\w-]{4}){1,24}$/;
@@ -134,6 +140,7 @@ const LOOKS_RIGHT: { [Field in keyof SaveData]?: (value: unknown) => boolean } =
   verdict: (value) => value === null || value === "nothing" || value === "something",
   helps: (value) => value === null || isOneOf(CALLERS, value),
   thrown: (value) => value === null || isThrown(value),
+  caught: (value) => typeof value === "object" && value !== null && Object.entries(value).every(([one, at]) => isOneOf(CAUGHT, one) && isIn(at, 0, Number.MAX_VALUE)),
   rhythm: (value) => value === null || isRhythm(value),
   envelopePage: (value) => value === null || isEnvelopePage(value),
   readBack: (value) => value === null || isReadBack(value),
@@ -216,7 +223,7 @@ export class Save {
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf, the page they kept, what a friend passed on and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null, put: null, verdict: null, helps: null, thrown: null, rhythm: null, readBack: null, told: {}, played: 0 });
+    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null, put: null, verdict: null, helps: null, thrown: null, caught: {}, rhythm: null, readBack: null, told: {}, played: 0 });
     this.write();
   }
   /** The browser keeps nothing of them any more. Until the page begins again the game goes on, and mustn't put it back. */

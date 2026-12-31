@@ -108,7 +108,7 @@ const dust = (hall: number, side: -1 | 1, what: string, { x, y, into }: Record<"
 export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
   genesis: [
     plant(0, -1, 7.4, 0.9),
-    { what: "the red ball", hall: 1, side: -1, into: [2.3, 2.7], x: [0.9, 1.3], y: [0, 0.4], needs: "spot", isBuilt: true },
+    { what: "the red ball", hall: 1, side: 1, into: [2.3, 2.7], x: [0.9, 1.3], y: [0, 0.4], needs: "spot", isBuilt: true },
     // Seven tenths of the way from the hole to the floor. Any higher, the scene is in front of it.
     dust(3, 1, "an egg", { x: 0.66, y: 0.78, into: 7.14 }),
     card(6, -1, 2, 3.13),
@@ -129,8 +129,8 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     plant(1, -1, 5.9, 1.4),
     // Over one of them.
     { ...snail(2, -1, 2.1, 3.24), what: "the snail with a plaster" },
-    // It takes 4 s, for on an upright phone the hole is in the picture no longer than that.
-    { what: "something large goes past the sun", hall: 3, side: -1, into: [8.3, 9.6], x: [OUTSIDE, 3.6], y: [1.7, 3.2], needs: "spot", asks: true, isLight: true, begins: [2.3, 2.5] },
+    // It takes 3 s, for on an upright phone the hole is in the picture no longer than that.
+    { what: "something large goes past the sun", hall: 3, side: -1, into: [8.3, 9.6], x: [OUTSIDE, 3.6], y: [1.7, 3.2], needs: "spot", asks: true, isLight: true, begins: [2.35, 2.5] },
   ],
   halt: [card(2, 1, 3, 3.2)],
   weekend: [snail(2, -1, 4.8, 3.13)],

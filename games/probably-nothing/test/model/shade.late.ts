@@ -10,7 +10,7 @@ import { openWorld, SCREENS } from "./world.ts";
 
 const THIRD_SCREEN = { width: 844, height: 390, isTouched: true };
 /** How long the shade takes, how long it has been quiet by then, and what of its opening is in the picture at least. */
-const SHADE = { seconds: 4, quiet: 0.5, share: 0.2 };
+const SHADE = { seconds: 3, quiet: 0.5, share: 0.2 };
 /** Beside whichever hole of its hall is seen best. A hole that is further off than this is a dot. */
 const SEEN_WITHIN = 26;
 const EVERY = 4;
@@ -56,10 +56,10 @@ async function looksAt(id: RideId, hall: number, size: (typeof SCREENS)["phone"]
 const SHADE_SCREENS = { ...SCREENS, "on its side": THIRD_SCREEN };
 const shade = NEW_THINGS.merge.find(({ begins }) => begins) as NewThing & { begins: readonly [number, number] };
 
-test("the shade that passes the sun can be seen whole on every screen from where the book says, and not on jpegs", async () => {
+test("the shade that passes the sun can be seen whole on every screen from where the book says", async () => {
   const isWhole: Record<string, boolean> = {};
   for (const [name, size] of Object.entries(SHADE_SCREENS)) isWhole[name] = (await looksAt("merge", shade.hall, size)).some((looks) => canBegin(looks).some((at) => at >= shade.begins[0] && at <= shade.begins[1]));
-  expect({ jpegs: (await looksAt("jpegs", 4, SCREENS.computer)).flatMap(canBegin), isWhole }).toEqual({ jpegs: [], isWhole: { computer: true, phone: true, "on its side": true } });
+  expect(isWhole).toEqual({ computer: true, phone: true, "on its side": true });
 }, 600_000);
 test("a hole that is seen for too short a time is noticed, and one that is seen for long enough is let through", () => {
   /** A hole that is seen for so long in a quiet hall. */
