@@ -1,10 +1,11 @@
 import * as THREE from "three";
 import type { Grip } from "../../src/play/hands.ts";
 import type { Ride } from "../../src/ride/ride.ts";
+import type { RideId } from "../../src/together/rides.ts";
 import { line as rail } from "../../src/world/line.ts";
 import { Picture } from "./eye.ts";
 import { type Moment, type Recorder, recordRide } from "./recording.ts";
-import { PICTURE, type World } from "./world.ts";
+import { PICTURE, SCREENS, type World } from "./world.ts";
 
 /** Shares of an upright picture while the wagon rolls: at most the wagon, and at least what is nearer than so many metres. */
 export const ROOM = { wagon: 0.27, near: 0.5, metres: 9 };
@@ -103,3 +104,37 @@ export const wrongOnPhone = ({ ride, wagon, near, nods, nodsUnderFinger, cutOff 
   ...(nodsUnderFinger > 0 ? [`${ride}: the view moves under a finger by ${nodsUnderFinger.toFixed(1)} degrees a second`] : []),
   ...cutOff.map((what) => `${ride}: ${what}`),
 ];
+
+/** Degrees that the view may still go in two seconds after a finger has let go of it, on top of what the head comes back towards the way ahead, and how soon that counts. */
+const LEFT_ALONE = { degrees: 2, from: 0.5, until: 2.5 };
+/** Radians that the view has been led to what is told of, by which it is. */
+const IS_LED = 0.1;
+/** On this ride, whether the view stays where a thumb has turned it while something is told of, to either side. */
+export async function keepsWhereTurned(world: World, id: RideId): Promise<Record<string, boolean>> {
+  const went: Record<string, boolean> = {};
+  for (const way of [1, -1]) {
+    world.startAgain({ size: SCREENS.phone, seed: 3 });
+    const ride = await world.ride(id);
+    const { view } = ride as unknown as { view: { look: { yaw: number }; head: { yaw: number }; towardsTold: number } };
+    world.point(0, 0.9, "pointerdown");
+    await world.step(ride, PICTURE);
+    world.point(0, 0.9, "pointerup");
+    for (let waited = 0; waited < 60 && (Math.abs(view.towardsTold) < IS_LED || ride.speed < 0.5); waited += PICTURE) await world.step(ride, PICTURE);
+    const side = Math.sign(view.towardsTold) * way;
+    const isLed = Math.abs(view.towardsTold) >= IS_LED;
+    world.point(-0.45 * side, 0.75, "pointerdown");
+    await world.step(ride, PICTURE);
+    for (let i = 1; i <= 9; i++) {
+      world.point(-0.45 * side + 0.1 * i * side, 0.75);
+      await world.step(ride, PICTURE);
+    }
+    world.point(0.45 * side, 0.75, "pointerup");
+    await world.step(ride, LEFT_ALONE.from);
+    const { look: { yaw }, head: { yaw: turned } } = view;
+    let most = 0;
+    await world.step(ride, LEFT_ALONE.until - LEFT_ALONE.from, () => (most = Math.max(most, Math.abs(view.look.yaw - yaw - (view.head.yaw - turned)))));
+    ride.dispose();
+    went[way === 1 ? "towards it" : "away from it"] = isLed && THREE.MathUtils.radToDeg(most) <= LEFT_ALONE.degrees;
+  }
+  return went;
+}

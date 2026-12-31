@@ -124,8 +124,9 @@ test("whoever has a phone and only looks has one toy of every ordinary ride befo
     const ride = await world.ride(id);
     const seconds = new Map<LooseToy, number>();
     const eye = new THREE.Vector3();
-    await play(world, ride, "only looks", { seconds: 200, each: () => {
-      const { camera } = ride;
+    await play(world, ride, "only looks", { each: () => {
+      // The ride's own camera is on the straight line, and this one is where the line goes.
+      const { camera } = world.services.gfx;
       camera.getWorldPosition(eye);
       for (const toy of ride.looseToys.toys) {
         const at = line.toWorld(toy.object.position.clone());

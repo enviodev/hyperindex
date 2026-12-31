@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import type { CabinEvents, CabinState } from "../../src/cabin/cabin.ts";
 import { DraggedView, Finger } from "../../src/engine/finger.ts";
 import { Random } from "../../src/engine/math.ts";
-import { byPhone, type PhoneRide, wrongOnPhone } from "./phone.ts";
+import { byPhone, keepsWhereTurned, type PhoneRide, wrongOnPhone } from "./phone.ts";
 import { openWorld, PICTURE, SCREENS, type World } from "./world.ts";
 
 const opening = openWorld({ size: SCREENS.phone });
@@ -62,38 +62,8 @@ test("a slide of a thumb turns the view on the train and in every mood of the ro
   expect({ turned, isLightThere: away <= LIGHT.degrees }).toEqual({ turned: { "on the train": true, "an ordinary room": true, "the dark room": true, "the morning": true, "the room when all is over": true }, isLightThere: true });
 });
 
-/** Degrees that the view may still go in two seconds after a finger has let go of it, on top of what the head comes back towards the way ahead, and how soon that counts. */
-const LEFT_ALONE = { degrees: 2, from: 0.5, until: 2.5 };
-/** Radians that the view has been led to what is told of, by which it is. */
-const IS_LED = 0.1;
-test("whoever turns the view while something is told of keeps it where they have turned it, to either side", { timeout: 120_000 }, async () => {
-  const world = await opening;
-  const went: Record<string, boolean> = {};
-  for (const way of [1, -1]) {
-    world.startAgain({ size: SCREENS.phone, seed: 3 });
-    const ride = await world.ride("genesis");
-    const { view } = ride as unknown as { view: { look: { yaw: number }; head: { yaw: number }; towardsTold: number } };
-    world.point(0, 0.9, "pointerdown");
-    await world.step(ride, PICTURE);
-    world.point(0, 0.9, "pointerup");
-    for (let waited = 0; waited < 60 && (Math.abs(view.towardsTold) < IS_LED || ride.speed < 0.5); waited += PICTURE) await world.step(ride, PICTURE);
-    const side = Math.sign(view.towardsTold) * way;
-    const isLed = Math.abs(view.towardsTold) >= IS_LED;
-    world.point(-0.45 * side, 0.75, "pointerdown");
-    await world.step(ride, PICTURE);
-    for (let i = 1; i <= 9; i++) {
-      world.point(-0.45 * side + 0.1 * i * side, 0.75);
-      await world.step(ride, PICTURE);
-    }
-    world.point(0.45 * side, 0.75, "pointerup");
-    await world.step(ride, LEFT_ALONE.from);
-    const { look: { yaw }, head: { yaw: turned } } = view;
-    let most = 0;
-    await world.step(ride, LEFT_ALONE.until - LEFT_ALONE.from, () => (most = Math.max(most, Math.abs(view.look.yaw - yaw - (view.head.yaw - turned)))));
-    ride.dispose();
-    went[way === 1 ? "towards it" : "away from it"] = isLed && MathUtils.radToDeg(most) <= LEFT_ALONE.degrees;
-  }
-  expect(went).toEqual({ "towards it": true, "away from it": true });
+test("whoever turns the view while something is told of keeps it where they have turned it, to either side", async () => {
+  expect(await keepsWhereTurned(await opening, "genesis")).toEqual({ "towards it": true, "away from it": true });
 });
 
 test("whoever moves the light with the keys is told in the room what it is on, too", async () => {
