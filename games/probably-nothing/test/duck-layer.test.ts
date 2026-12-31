@@ -17,7 +17,7 @@ beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 const PICTURE = 1 / 60;
-test("the highest who wants a duck has it, the others are gone within half a second, and breath goes on under all but a fall and the story", () => {
+test("the highest who wants a duck has it, the others are gone within half a second, and breath goes on under all but a fall and the story, which leaves a squeeze alone", () => {
   /** Each mover wants a stretch of its own, so that the sum says who has the duck. */
   const WANTS: Record<Mover, number> = { breath: 1, look: 10, whistle: 100, touch: 1000, fall: 10_000, story: 100_000 };
   const after = (movers: readonly Mover[], then: readonly Mover[]) => {
@@ -34,10 +34,11 @@ test("the highest who wants a duck has it, the others are gone within half a sec
     isTouched: after(["breath", "whistle"], ["breath", "whistle", "touch"]),
     falls: after(["breath", "touch"], ["breath", "touch", "fall"]),
     isTheStory: after(["breath", "fall"], ["breath", "look", "whistle", "touch", "fall", "story"]),
+    isTouchedInTheStory: after(["breath", "story"], ["breath", "story", "touch"]),
     getsItBack: after(["fall", "breath"], ["breath"]),
     nobody: after(["look", "breath"], []),
     anotherDuck: ((layer) => (layer.wants("a duck", "touch", { stretch: 1 }), layer.update(PICTURE), layer.of("another").stretch))(new DuckLayer()),
-  }).toEqual({ alone: 10, looksAndBreathes: 11, isWhistledAt: 101, isTouched: 1001, falls: 10_000, isTheStory: 100_000, getsItBack: 1, nobody: 0, anotherDuck: 0 });
+  }).toEqual({ alone: 10, looksAndBreathes: 11, isWhistledAt: 101, isTouched: 1001, falls: 10_000, isTheStory: 100_000, isTouchedInTheStory: 101_000, getsItBack: 1, nobody: 0, anotherDuck: 0 });
 });
 
 /** All scenes of a ride, with everything that they ask of it. */

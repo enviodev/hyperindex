@@ -34,7 +34,7 @@ export interface Person {
   color: THREE.Color;
   /** Which one of its scene it is, if that isn't told by the order in which they are drawn. */
   place?: number;
-  /** What it does now is what the scene is about, so nothing from outside moves it. */
+  /** What it does now is what the scene is about, so nothing from outside moves it but a finger. */
   isBusy?: boolean;
 }
 /** Somebody in this picture, and how they stand in it. */

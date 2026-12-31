@@ -4,9 +4,9 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HEAD } from "../src/life/ducks.ts";
 import { DuckLayer, NECK_TURNS } from "../src/life/duck-layer.ts";
 import { Liveliness } from "../src/life/liveliness.ts";
-import { RIDES } from "../src/together/rides.ts";
 import { LINES } from "../src/ride/lines.ts";
 import { line } from "../src/world/line.ts";
+import { eachScene } from "./every-scene.ts";
 import { paperOnly } from "./paper-only.ts";
 import { eyesBefore, nameOf, scenesOf, type Shown } from "./scenes-at-moments.ts";
 
@@ -57,30 +57,27 @@ const LOOKS_AWAY: readonly string[] = ["dao 2 left", "defi 8 right", "jpegs 1 le
 test("in every scene that has a duck a face turns to the driver within 20 s, right at them, and never two at once", { timeout: 60_000 }, async () => {
   const [wrong, away] = [new Set<string>(), [] as string[]];
   let held = 0;
-  for (const look of RIDES) {
-    line.lay(LINES[look] ?? []);
-    for (const scene of await scenesOf(look)) {
-      const { people } = scene;
-      let first = Infinity;
-      let hasDucks = false;
-      stand(scene, STANDS, (time) => {
-        hasDucks ||= people.drawn.length > 0;
-        const looking = people.drawn.filter(({ key }) => people.layer.of(key).sees > 0.5);
-        if (looking.length > 1) wrong.add(`${nameOf(scene)}: ${looking.length} at once`);
-        for (const { key, head, toEyes } of looking) {
-          const { sees } = people.layer.of(key);
-          if (Math.abs(sees - 1) > 0.02 || Math.abs(toEyes) > NECK_TURNS.most) continue;
-          first = Math.min(first, time);
-          held++;
-          const degrees = past(head, people.eyes);
-          if (degrees > PAST) wrong.add(`${nameOf(scene)}: ${key} looks past by ${Math.round(degrees)} degrees`);
-        }
-      });
-      if (hasDucks && first === Infinity) away.push(nameOf(scene));
-      else if (hasDucks && first > MEETS_WITHIN) wrong.add(`${nameOf(scene)}: only after ${Math.round(first)} s`);
-      scene.sight.dispose();
-    }
-  }
+  await eachScene((scene, ride) => {
+    line.lay(LINES[ride] ?? []);
+    const { people } = scene;
+    let first = Infinity;
+    let hasDucks = false;
+    stand(scene, STANDS, (time) => {
+      hasDucks ||= people.drawn.length > 0;
+      const looking = people.drawn.filter(({ key }) => people.layer.of(key).sees > 0.5);
+      if (looking.length > 1) wrong.add(`${nameOf(scene)}: ${looking.length} at once`);
+      for (const { key, head, toEyes } of looking) {
+        const { sees } = people.layer.of(key);
+        if (Math.abs(sees - 1) > 0.02 || Math.abs(toEyes) > NECK_TURNS.most) continue;
+        first = Math.min(first, time);
+        held++;
+        const degrees = past(head, people.eyes);
+        if (degrees > PAST) wrong.add(`${nameOf(scene)}: ${key} looks past by ${Math.round(degrees)} degrees`);
+      }
+    });
+    if (hasDucks && first === Infinity) away.push(nameOf(scene));
+    else if (hasDucks && first > MEETS_WITHIN) wrong.add(`${nameOf(scene)}: only after ${Math.round(first)} s`);
+  });
   expect({ wrong: [...wrong], away, areMany: held > 1000 }).toEqual({ wrong: [], away: LOOKS_AWAY, areMany: true });
 });
 
@@ -112,12 +109,10 @@ test("nobody looks up while there is something to be told, when the wagon rushes
 test("a scene is heard as if no duck had moved by itself", { timeout: 60_000 }, async () => {
   const heardOf = async () => {
     const heard: string[] = [];
-    for (const look of RIDES)
-      for (const scene of await scenesOf(look)) {
-        hostOf(scene).services.audio = new Proxy({}, { get: (_, sound) => () => void heard.push(`${nameOf(scene)}: ${String(sound)}`) });
-        stand(scene, 12, () => {});
-        scene.sight.dispose();
-      }
+    await eachScene((scene) => {
+      hostOf(scene).services.audio = new Proxy({}, { get: (_, sound) => () => void heard.push(`${nameOf(scene)}: ${String(sound)}`) });
+      stand(scene, 12, () => {});
+    });
     return heard;
   };
   const usual = await heardOf();
@@ -146,4 +141,19 @@ test("a face that the lamp rests on looks up at once and nods, and where people 
   };
   const never = Infinity;
   expect({ lit: meets(false, 6), dark: meets(false, never).nods, heavy: meets(true, never).nods }).toEqual({ lit: { isSoon: true, nods: 0.1 }, dark: 0, heavy: 0.1 });
+});
+
+test("in all scenes together one duck looks up at a time, and never one that is busy", () => {
+  const layer = new DuckLayer();
+  const scenes = ["one", "other"].map((scene) => ({ alive: new Liveliness(layer, scene), ducks: ["busy", "idle"].map((name) => ({ key: `${scene} ${name}`, head: new THREE.Matrix4(), toEyes: name === "busy" ? 0 : 1, isBusy: name === "busy" })) }));
+  const looked = new Set<string>();
+  let most = 0;
+  for (let picture = 0; picture < 60 * PICTURES; picture++) {
+    for (const { alive, ducks } of scenes) alive.update(1 / PICTURES, { ducks, eyes: new THREE.Vector3(0, 1.7, 5), mayLook: true, isLit: () => false, isHeardWithin: () => false });
+    layer.update(1 / PICTURES);
+    const looking = scenes.flatMap(({ ducks }) => ducks.filter(({ key }) => layer.of(key).sees > 0.1));
+    for (const { key } of looking) looked.add(key);
+    most = Math.max(most, looking.length);
+  }
+  expect({ looked: [...looked].sort(), most }).toEqual({ looked: ["one idle", "other idle"], most: 1 });
 });

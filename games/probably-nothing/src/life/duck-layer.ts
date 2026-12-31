@@ -17,10 +17,12 @@ export interface Extra {
 const AT_REST: Readonly<Extra> = { stretch: 0, looks: 0, nods: 0, tip: 0, topple: 0, toppleAside: 0, sees: 0 };
 const PARTS = Object.keys(AT_REST) as (keyof Extra)[];
 
-/** Who may move a duck, the least first: whoever comes later here takes it from the others. Only breath goes on under all of them but a fall and the story. */
+/** Who may move a duck, the least first: whoever comes later here takes it from the others. */
 const RANKS = ["breath", "look", "whistle", "touch", "fall", "story"] as const;
 export type Mover = (typeof RANKS)[number];
-const rankOf = (mover: Mover): number => RANKS.indexOf(mover);
+/** Breath goes on under all of them but a fall and the story, and a duck that is touched squeaks, so it is seen to give even in the middle of the story. */
+const LETS_GO_ON: Partial<Record<Mover, readonly Mover[]>> = { look: ["breath"], whistle: ["breath"], touch: ["breath"], story: ["touch"] };
+const takesItFrom = (one: Mover, other: Mover): boolean => RANKS.indexOf(one) > RANKS.indexOf(other) && !LETS_GO_ON[one]?.includes(other);
 /** Radians that a neck turns, and up and down. */
 export const NECK_TURNS = { most: 1.6, up: 0.6, down: 0.7 };
 /** How fast one gives way to another. */
@@ -76,7 +78,6 @@ export class DuckLayer {
   }
   /** Nobody who goes before this one wants the duck. */
   private isFree(wishes: ReadonlyMap<Mover, Wish>, mover: Mover): boolean {
-    const above = mover === "breath" ? rankOf("fall") : rankOf(mover) + 1;
-    return [...wishes].every(([other, { isWanted }]) => !isWanted || rankOf(other) < above);
+    return [...wishes].every(([other, { isWanted }]) => !isWanted || !takesItFrom(other, mover));
   }
 }

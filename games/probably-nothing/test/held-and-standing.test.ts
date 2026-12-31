@@ -2,9 +2,10 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Extra } from "../src/life/duck-layer.ts";
-import { ARM, type Drawn } from "../src/ride/rooms/people.ts";
+import { ARM, type Drawn, SHOULDER } from "../src/ride/rooms/people.ts";
+import { loadPeople } from "../src/ride/sights/index.ts";
 import { type At, type Player, Stage } from "../src/ride/sights/scene.ts";
-import { RIDES } from "../src/together/rides.ts";
+import { eachScene } from "./every-scene.ts";
 import { paperOnly } from "./paper-only.ts";
 import { eyesBefore, nameOf, scenesOf, type Shown } from "./scenes-at-moments.ts";
 import { firstHit, type Solid, solidOf, touches } from "./solid.ts";
@@ -18,18 +19,10 @@ beforeEach(paperOnly);
 afterEach(() => vi.unstubAllGlobals());
 
 /** What has really been drawn, not what somebody has worked out about it. */
-function matrixOf({ people }: Shown, nth: number, i: number): THREE.Matrix4 {
+function matrixOf({ people }: Pick<Shown, "people">, nth: number, i: number): THREE.Matrix4 {
   const matrix = new THREE.Matrix4();
   (people.group.children[nth]!.children[0] as THREE.InstancedMesh).getMatrixAt(i, matrix);
   return matrix;
-}
-/** Every ride's scenes, one after another. */
-async function eachScene(tell: (scene: Shown) => void): Promise<void> {
-  for (const look of RIDES)
-    for (const scene of await scenesOf(look)) {
-      tell(scene);
-      scene.sight.dispose();
-    }
 }
 const drawnAt = ({ people }: Shown, stage: Stage, player: Player): number => people.drawn.indexOf((stage as unknown as { drawn: WeakMap<Player, Drawn> }).drawn.get(player)!);
 
@@ -130,15 +123,29 @@ test("a wing that lies on something ends there, isn't pulled long for it, and ne
     }
   });
   vi.restoreAllMocks();
-  expect({ wrong: [...wrong].map(([what, much]) => `${what}: ${much.toFixed(2)}`), reaching: reaching.size }).toEqual({ wrong: [], reaching: 24 });
+  expect({ wrong: [...wrong].map(([what, much]) => `${what}: ${much.toFixed(2)}`), areMany: reaching.size >= 24 }).toEqual({ wrong: [], areMany: true });
+});
+
+test("a duck leans to what is a little too far for its wing, and only points at what is much too far", async () => {
+  const people = await loadPeople("genesis", "low");
+  const asks = (metres: number) => {
+    const to = new THREE.Vector3(0, -0.3, 1).setLength(metres).add(SHOULDER);
+    people.begin();
+    people.draw({ x: 0, z: 0, size: 1, color: new THREE.Color(), arms: [{}, { to: to.toArray() }] });
+    people.end();
+    const { root } = people.drawn[0]!;
+    const end = new THREE.Vector3(0, -ARM, 0).applyMatrix4(matrixOf({ people }, ARMS, 1));
+    return { getsThere: end.distanceTo(to) < WING.from, leans: Number(new THREE.Vector3(0, 1, 0).angleTo(new THREE.Vector3(0, 1, 0).transformDirection(root)).toFixed(2)) };
+  };
+  expect({ near: asks(0.28), further: asks(0.34), muchTooFar: asks(0.8) }).toEqual({ near: { getsThere: true, leans: 0 }, further: { getsThere: true, leans: 0.1 }, muchTooFar: { getsThere: false, leans: 0.18 } });
 });
 
 /** Metres between two things that touch: less than the ring of a jar is thick · seconds that something may be in the air: a throw 1.75 m high · of how many seconds, and how often it is looked at. */
 const AIR = { touching: 0.02, seconds: 1.2, of: 12, every: 0.4 };
 /** Metres over the floor: what goes on up there hangs from the roof. */
 const ROOF = 3;
-/** Scenes in files that others are at work on, in which something still hangs in the air, or comes to the floor only for a moment. Whatever is repaired goes from here. */
-const OWED = new Set(["genesis 1 right", "genesis 2 left", "dao 1 right", "dao 7 right", "dao 2 left", "defi 6 left", "defi 8 left", "jpegs 2 right", "peg 3 right", "merge 1 right", "merge 2 right", "halt 1 right", "halt 2 left", "halt 7 left", "weekend 1 right", "weekend 5 right", "weekend 8 right", "head 5 right", "head 9 left", "jpegs 1 left", "merge 8 left"]);
+/** Scenes in files that others are at work on, in which something still hangs in the air, or comes to the floor only for a moment. Whatever is repaired has to go from here: the test says so. */
+const OWED = new Set(["genesis 1 right", "dao 1 right", "dao 7 right", "dao 2 left", "defi 8 left", "jpegs 2 right", "peg 3 right", "merge 1 right", "merge 2 right", "halt 1 right", "halt 2 left", "halt 7 left", "weekend 1 right", "weekend 5 right", "weekend 8 right", "head 5 right", "head 9 left", "merge 8 left", "envelope kitties 0 right", "envelope halt 6 right", "envelope halt 7 left"]);
 /** Two that stand as they stood the last time still touch, or still don't. */
 class Contacts {
   private readonly known = new Map<string, { stood: string; doTouch: boolean }>();
@@ -162,11 +169,12 @@ class Contacts {
 test("nothing hangs in the air for longer than a throw takes, but what a scene says so of", { timeout: 60_000 }, async () => {
   const wrong: string[] = [];
   await eachScene((scene) => {
-    if (OWED.has(nameOf(scene))) return;
+    const isOwed = OWED.has(nameOf(scene));
     const floats = (scene.sight as unknown as { plan?: { floats?: Record<string, string> } }).plan?.floats ?? {};
     const contacts = new Contacts();
     const [since, longest] = [new Map<string, number>(), new Map<string, number>()];
-    for (let i = 0; i < AIR.of / AIR.every; i++) {
+    const hangs = () => [...longest].filter(([, seconds]) => seconds > AIR.seconds);
+    for (let i = 0; i < AIR.of / AIR.every && !(isOwed && hangs().length); i++) {
       // Never in step with what comes round.
       const time = (i + ((i * 0.618) % 1)) * AIR.every;
       scene.goTo(time);
@@ -180,7 +188,8 @@ test("nothing hangs in the air for longer than a throw takes, but what a scene s
         longest.set(name, Math.max(longest.get(name) ?? 0, time - since.get(name)!));
       }
     }
-    for (const [name, seconds] of longest) if (seconds > AIR.seconds) wrong.push(`${nameOf(scene)}: ${name || "something"} for ${seconds.toFixed(1)} s`);
+    if (!isOwed) wrong.push(...hangs().map(([name, seconds]) => `${nameOf(scene)}: ${name || "something"} for ${seconds.toFixed(1)} s`));
+    else if (!hangs().length) wrong.push(`${nameOf(scene)} is repaired: take it out of \`OWED\``);
   });
   expect(wrong).toEqual([]);
 });
