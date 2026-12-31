@@ -136,7 +136,8 @@ function holdsANote(samples: Float32Array): boolean {
 /** The library is slower the more there is. */
 const TOGETHER = 8;
 test.skipIf(whyNothingIsHeard)("what holds a note and isn't tuned is a thing: the telephone and the horn", async () => {
-  const once = ALL_EFFECTS.filter(({ ends }) => !ends);
+  // A duck sings the note that it is told, for just about as long as counts here: the next test is about that.
+  const once = ALL_EFFECTS.filter(({ name, ends }) => !ends && name !== "quack");
   const each = 1.2;
   const holds: string[] = [];
   for (let first = 0; first < once.length; first += TOGETHER) {
@@ -148,7 +149,7 @@ test.skipIf(whyNothingIsHeard)("what holds a note and isn't tuned is a thing: th
     holds.push(...some.filter((_, i) => holdsANote(left!.subarray(i * each * RATE, (i + 1) * each * RATE))).map(({ name }) => name.replace(/ \d$/, "")));
   }
   // The machine that says no does so in two notes that are over before anybody could sing them.
-  expect([...new Set(holds)].sort()).toEqual([...["toot", "kettle", "fanfare", "plate", "bell", "confirm", "read", "quack"], "horn", "ring"].sort());
+  expect([...new Set(holds)].sort()).toEqual([...["toot", "kettle", "fanfare", "plate", "bell", "confirm", "read"], "horn", "ring"].sort());
 }, 120_000);
 
 test("a duck sings the note that it is told, for as long as a duck can, and nothing in it is shrill", async () => {

@@ -98,7 +98,7 @@ export async function openWorld({ size = SCREENS.computer, save: earlier = {}, s
   let second = 0;
   const [sounds, spoken]: [Sound[], Spoken[]] = [[], []];
   const quiet = new Map<PropertyKey, unknown>();
-  const audio = new Proxy({ context: quietContext(() => second), elsewhere: {}, get areVoicesHeard() { return isHeard; } } as object, {
+  const audio = new Proxy({ context: quietContext(() => second), elsewhere: {}, from: (_: unknown, play: () => void) => play(), note: () => 440, get areVoicesHeard() { return isHeard; } } as object, {
     get(known, name) {
       if (name in known) return Reflect.get(known, name);
       // Whatever waits for it would wait for ever.

@@ -904,7 +904,7 @@ export class GameAudio {
     this.tone("triangle", (620 + Math.random() * 180) * pitch, 340 * pitch, 0.24, 0.28 * volume, 0, this.around);
   }
   scrape(volume = 1): void {
-    this.noiseHit(this.now, 3.2 * volume, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
+    this.noiseHit(this.now, 2.95 * volume, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
   }
   /** A sheet of paper is folded open. */
   unfold(pitch = 1, volume = 1): void {

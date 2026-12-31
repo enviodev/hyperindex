@@ -156,8 +156,8 @@ test("whatever is played in from() is heard from there, all of it, and what come
     } catch {}
     audio.pop();
   });
-  // A lamp of a hall, and what is heard from the far end of the line or from everywhere at once.
-  expect({ placeless, after: sidesOf(after!).length }).toEqual({ placeless: ["coldLamp", "toot 2", "giantStep 1", "giantStep 2", "giantStep 3", "giantStep 4", "giantCreak", "giantBreath", "stomp"], after: 0 });
+  // The wheels are under whoever hears them. And a lamp of a hall, and what is heard from the far end of the line or from everywhere at once.
+  expect({ placeless, after: sidesOf(after!).length }).toEqual({ placeless: ["railJoint", "coldLamp", "toot 2", "giantStep 1", "giantStep 2", "giantStep 3", "giantStep 4", "giantCreak", "giantBreath", "stomp"], after: 0 });
 });
 
 test("a place goes along with its thing, is given back, and without a camera there is none", async () => {

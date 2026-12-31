@@ -79,6 +79,9 @@ class Driver {
       this.depths.push({ at: this.now, depth: this.wagon.cord.depth });
     }
   }
+  get touches(): number {
+    return this.hands.touches;
+  }
   /** The pointer, by how far it has gone down from the ball on the cord: 1 is all the way. */
   finger(down: number, does: "pointermove" | "pointerdown" | "pointerup" = "pointermove"): void {
     const pixels = (0.13 / (2 * Math.tan(THREE.MathUtils.degToRad(31)))) * SIZE.height;
@@ -166,9 +169,11 @@ test("whoever waits for the whistle hears of each pull once, whichever way it is
       LETS_GO[way]!(driver);
       driver.goOn(0.5);
     }
-    return [way, calls];
+    return [way, { calls, touches: driver.touches }];
   });
-  expect(Object.fromEntries(heard)).toEqual({ tap: 3, drag: 3, key: 3 });
+  // What a key does counts as done by hand.
+  const each = { calls: 3, touches: 3 };
+  expect(Object.fromEntries(heard)).toEqual({ tap: each, drag: each, key: each });
 });
 
 test("a cord that is held stays down and sags, a short pull is over at once, and the story is never drowned", () => {

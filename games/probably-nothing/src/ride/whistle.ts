@@ -51,8 +51,11 @@ export class Whistle {
   /** The key pulls the cord as a hand does. Where there is something to do it only counts for those who asked for the whistle, and not for whoever has something in the hand. */
   private pull(dt: number): void {
     const { ride, toot } = this;
-    const { cart: { wagon: { cord } }, services: { input: { held } } } = ride;
-    cord.update(dt, { isFingerDown: held.has("press"), isKeyDown: held.has("whistle") && !ride.isHolding, isSilent: ride.quests.current !== null && !ride.onWhistle });
+    const { cart: { wagon: { cord } }, hands, services: { input } } = ride;
+    const isSilent = ride.quests.current !== null && !ride.onWhistle;
+    // Whoever does what is asked with a key has done it with their own hands.
+    if (input.justPressed("whistle") && !ride.isHolding && !isSilent) hands.touches++;
+    cord.update(dt, { isFingerDown: input.held.has("press"), isKeyDown: input.held.has("whistle") && !ride.isHolding, isSilent });
     if (!toot) return;
     if (cord.isHeld) return toot.bend?.(1 - SAGS * cord.beyond);
     toot.release?.();
