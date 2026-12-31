@@ -1,6 +1,7 @@
 import * as THREE from "three";
-import { clamp, lerp } from "../../engine/math.ts";
+import { clamp, lerp, smoothstep } from "../../engine/math.ts";
 import { HEAD, NECK, posed, Troupe } from "../../life/bodies.ts";
+import { duckSkin } from "../../life/ducks.ts";
 import { DuckLayer, duckKey, type Extra, NECK_TURNS } from "../../life/duck-layer.ts";
 import { keepsItsColors } from "../../world/hall-light.ts";
 import { line } from "../../world/line.ts";
@@ -47,6 +48,8 @@ export interface Drawn {
   /** From where the scene has the head to where it is, for a duck that stands at the origin. */
   moved: THREE.Matrix4;
   size: number;
+  /** Which way the scene has it face, whatever else moves it. */
+  turn: number;
   /** Radians from straight ahead to the driver's eyes, without what the neck can't do. */
   toEyes: number;
   isBusy: boolean;
@@ -101,6 +104,21 @@ function shapeOf({ stretch = 0 }: Person, extra: Readonly<Extra>): THREE.Vector3
   const tall = 1 + stretch + extra.stretch;
   return new THREE.Vector3(1 / Math.sqrt(tall), tall, 1 / Math.sqrt(tall));
 }
+/** Radians over which a wing lets go of what it lay on, and hangs down. From the first of them on one sees what is under a duck. */
+const LETS_GO = { from: 0.3, to: 0.6 };
+/** What the wings of a duck do that is so far from upright. */
+function relaxed(arms: readonly [Arm, Arm], topples: number): readonly [Arm, Arm] {
+  const holds = 1 - smoothstep(LETS_GO.from, LETS_GO.to, topples);
+  if (holds === 1) return arms;
+  return arms.map(({ out = 0, fore = 0, to, reaches = 1 }): Arm => ({ out: out * holds, fore: fore * holds, ...(to && { to, reaches: reaches * holds }) })) as [Arm, Arm];
+}
+const skin = duckSkin(NECK, SHOULDER.toArray());
+/** How high the lowest point of a duck is who stands like that. */
+function lowestOf({ elements: { 1: x, 5: y, 9: z, 13: up } }: THREE.Matrix4): number {
+  let least = Infinity;
+  for (const at of skin) least = Math.min(least, at.x * x + at.y * y + at.z * z);
+  return least + up;
+}
 /** About its base, however flat it is. */
 function turnBody(root: THREE.Matrix4, shape: THREE.Vector3, by: THREE.Quaternion): THREE.Matrix4 {
   return root.scale(new THREE.Vector3(1 / shape.x, 1 / shape.y, 1 / shape.z)).multiply(spare.makeRotationFromQuaternion(by)).scale(shape);
@@ -126,7 +144,7 @@ export class People {
   }
   /** `inTheirOwnColors`: no paint gets on them. */
   static async load({ isPlain, areAllYellow = false, inTheirOwnColors = false, moveTheirArms = false }: { isPlain: boolean; areAllYellow?: boolean; inTheirOwnColors?: boolean; moveTheirArms?: boolean }): Promise<People> {
-    const troupe = await Troupe.load([...(moveTheirArms ? (["bodyNoArms", "arm"] as const) : (["body"] as const)), "head", "contact"], isPlain);
+    const troupe = await Troupe.load([...(moveTheirArms ? (["bodyNoArms", "arm"] as const) : (["body"] as const)), "head", "contact", "underside"], isPlain);
     troupe.areAllYellow = areAllYellow;
     if (inTheirOwnColors) keepColors(troupe.group);
     return new People(troupe);
@@ -157,14 +175,21 @@ export class People {
     const shape = shapeOf(person, extra);
     const root = posed(new THREE.Matrix4(), x, y, z, { tilt, turn, lean, size: shape.clone().multiplyScalar(size).toArray() });
     const topples = Math.hypot(extra.topple, extra.toppleAside);
-    return topples ? turnBody(root, shape, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(extra.topple / topples, 0, -extra.toppleAside / topples), topples)) : root;
+    if (!topples) return root;
+    const stood = lowestOf(root);
+    turnBody(root, shape, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(extra.topple / topples, 0, -extra.toppleAside / topples), topples));
+    // Whatever side she is on, she lies on what she stood on.
+    root.elements[13] += stood - lowestOf(root);
+    return root;
   }
   /** Returns where the head is, for what is put on it. */
   draw(person: Person): THREE.Matrix4 {
-    const { x, y = 0, z, size, looks = 0, nods = 0, arms, color, isBusy = false } = person;
+    const { x, y = 0, z, size, turn = 0, looks = 0, nods = 0, color, isBusy = false } = person;
     const key = this.keyOf(person);
     if (isBusy) this.layer.wants(key, "story", {});
     const extra = this.layer.of(key);
+    const topples = Math.hypot(extra.topple, extra.toppleAside);
+    const arms = person.arms && relaxed(person.arms, topples);
     this.root.copy(this.stands(person));
     const shape = shapeOf(person, extra);
     const bend = arms && leansTo(arms);
@@ -179,8 +204,9 @@ export class People {
     const own = posed(new THREE.Matrix4(), 0, NECK, 0, this.headOf(toEyes, looks, nods, extra));
     this.head.multiplyMatrices(this.root, own);
     this.troupe.add("head", this.head, color);
+    if (topples > LETS_GO.from) this.troupe.add("underside", this.root, color);
     if (y < 0.1) this.troupe.addContact(x, z, 0.78 * size);
-    this.drawn.push({ key, duck, root: this.root.clone(), head: this.head.clone(), moved: own.multiply(posed(spare, 0, NECK, 0, { turn: looks, tilt: nods }).invert()), size, toEyes: toEyes.turn, isBusy, arms: reach });
+    this.drawn.push({ key, duck, root: this.root.clone(), head: this.head.clone(), moved: own.multiply(posed(spare, 0, NECK, 0, { turn: looks, tilt: nods }).invert()), size, turn, toEyes: toEyes.turn, isBusy, arms: reach });
     return this.head;
   }
   /** Round and down to the driver's eyes, as they are seen from there: the line may bend between the two. */

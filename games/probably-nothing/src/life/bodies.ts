@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { movingMaterial } from "../engine/raytrace-surface.ts";
 import { Crowd, type Model } from "../world/assets.ts";
-import { duckArm, duckBody, duckHead, type DuckId, duckWing, duckWith, DUCK_COLORS, HEAD } from "./ducks.ts";
+import { duckArm, duckBody, duckHead, type DuckId, duckUnderside, duckWing, duckWith, DUCK_COLORS, HEAD } from "./ducks.ts";
 import { eggFront, face } from "../world/face.ts";
 import { loadPart, loadToyModel } from "../world/toys.ts";
 import { metreUv } from "../world/toy-shapes.ts";
@@ -15,7 +15,7 @@ import { atRest, pose, type Point, type Pose, type Toy } from "./moves.ts";
 
 /** What isn't somebody, or held by somebody. */
 export type SceneryId = "duck" | "string" | "stall" | "domino" | "marble" | "sheet" | "bigParcel" | "puff" | "flame" | "cap";
-export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "rat" | "elephant" | PropId | SceneryId | "contact";
+export type BodyId = "body" | "bodyNoArms" | "arm" | "head" | "underside" | "rat" | "elephant" | PropId | SceneryId | "contact";
 
 /** Where nobody painted it. */
 export const HEAD_WOOD = "#ffe2bd";
@@ -55,6 +55,7 @@ const SHAPES = {
   bodyNoArms: (bench) => SHAPES.body(bench, false),
   arm: (bench) => void bench.add("gloss", duckArm()),
   head: duckHead,
+  underside: duckUnderside,
   /** What somebody is in charge with, and what is taken from them. Where it is on a head, its place is that of the head. */
   cap: (bench: Workbench, color?: string) => {
     const onHead = (hat: THREE.BufferGeometry) => hat.translate(0, -0.15, 0).scale(HEAD.radius / 0.205, HEAD.radius / 0.205, HEAD.radius / 0.205).translate(0, HEAD.y, 0);
@@ -255,7 +256,7 @@ function load(id: BodyId): Promise<LoadedShape> {
   }
 }
 /** What takes the paint of a duck, and no other colour. */
-const OF_A_DUCK: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "arm", "head"]);
+const OF_A_DUCK: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "arm", "head", "underside"]);
 /** What throws a shadow in the lamp. Each costs another draw. */
 const SHADOWED: ReadonlySet<BodyId> = new Set(["body", "bodyNoArms", "head", "elephant", "rat", "parcel", "domino", "stall"]);
 

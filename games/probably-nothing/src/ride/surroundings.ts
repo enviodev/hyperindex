@@ -1,9 +1,12 @@
 import * as THREE from "three";
+import type { Room } from "../life/tumble.ts";
 import type { Somebody, Surroundings } from "../play/physics.ts";
 import type { ThingRecord } from "../world/tunnel.ts";
 import { COUNTS_FROM } from "./caught.ts";
+import { QUIET_RIDES } from "./looks-of-rides.ts";
 import type { Ride } from "./ride.ts";
 import type { People } from "./rooms/people.ts";
+import { roomToTumble } from "./sights/room-to-tumble.ts";
 
 /** Metres that anybody can throw something. */
 const THROWN_AT_MOST = 14;
@@ -25,6 +28,16 @@ export function sceneBetween(ride: Ride, from: THREE.Vector3, to: THREE.Vector3)
   const [hit] = ride.sights.flatMap((sight) => sight.hitBy(ray) ?? []).sort((one, other) => one.distance - other.distance);
   return hit ? { at: hit.point, normal: hit.face!.normal.clone().transformDirection(hit.object.matrixWorld) } : null;
 }
+/** Radians that a duck rocks at most where people lost what they had. */
+const QUIETLY = 0.15;
+/** What there is room for round a duck now. Whoever is told about stays on her feet, and so does everybody on the rides where nobody laughs at anybody. */
+export function roomOf(ride: Ride, key: string): Room {
+  const { chapterLook, speaksOf } = ride;
+  const isQuiet = QUIET_RIDES.includes(chapterLook);
+  const { rocks, free } = roomToTumble(ride["goesAlong"] ? `envelope ${chapterLook}` : chapterLook, key);
+  const isTold = speaksOf !== null && ride.sights.some((sight) => key.startsWith(`${sight["name"]} `) && sight.pointIn(sight.hall) === speaksOf);
+  return { rocks: isQuiet ? rocks.map((most) => Math.min(most, QUIETLY)) : rocks, free: isQuiet || isTold ? [] : free };
+}
 /** What a thrown toy can hit. */
 export const surroundingsOf = (ride: Ride): Surroundings => ({
   solidsNear: (z) => {
@@ -36,7 +49,7 @@ export const surroundingsOf = (ride: Ride): Surroundings => ({
   },
   scenes: () => ride.sights.map((sight) => sight["group"]),
   ducks: () => ducksNear(ride),
-  onDuck: (id) => ride.ducks.touch(id),
+  onDuck: (id, at, velocity) => ride.ducks.touch(id, { at, velocity, room: roomOf(ride, ride.people.drawn[id]!.key) }),
   aboard: () => ride.cart.wagon.gm9.hitAt.map((place) => ({
     ...place,
     onHit: (loose, speed) => {

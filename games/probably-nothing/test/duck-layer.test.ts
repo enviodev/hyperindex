@@ -104,7 +104,7 @@ async function twoScenes(isStill: boolean): Promise<{ people: People; near: () =
     },
   };
 }
-test("a squeeze stays with the duck that was touched when another scene goes out of sight, and with less motion there is none", async () => {
+test("a squeeze stays with the duck that was touched when another scene goes out of sight, and with less motion it is there, too", async () => {
   const squeezed = async (isStill: boolean) => {
     const { people, near, draw } = await twoScenes(isStill);
     draw(["1 right", "2 left"]);
@@ -116,7 +116,7 @@ test("a squeeze stays with the duck that was touched when another scene goes out
     }
     return seen;
   };
-  expect({ usual: await squeezed(false), still: await squeezed(true) }).toEqual({ usual: [["2 left 0"], ["2 left 0"], ["2 left 0"], ["2 left 0"]], still: [[], [], [], []] });
+  expect({ usual: await squeezed(false), still: await squeezed(true) }).toEqual({ usual: [["2 left 0"], ["2 left 0"], ["2 left 0"], ["2 left 0"]], still: [["2 left 0"], ["2 left 0"], ["2 left 0"], ["2 left 0"]] });
 });
 
 test("for whoever wants less motion no duck moves at all", { timeout: 60_000 }, async () => {

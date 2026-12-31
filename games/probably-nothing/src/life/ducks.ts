@@ -66,12 +66,14 @@ export const duckArm = (): THREE.BufferGeometry => {
 };
 
 /** Something flat on the front of the head, `up` from its middle. */
-const onFace = (radii: Three, x: number, up: number, out: number) => {
+const onFace = (radii: Three, round: readonly [around: number, down: number], x: number, up: number, out: number) => {
   const { radius, y } = HEAD;
   const z = Math.sqrt(Math.max(0, radius * radius - x * x - up * up));
   const facing = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(x, up, z).normalize());
   const share = (radius + out) / radius;
-  return plain(new THREE.SphereGeometry(1, 16, 12).scale(...radii).applyQuaternion(facing).translate(x * share, y + up * share, z * share), 0.4);
+  // The rest of it would be inside the head.
+  const cap = new THREE.SphereGeometry(1, ...round, 0, Math.PI * 2, 0, Math.PI * 0.64).rotateX(Math.PI / 2);
+  return plain(cap.scale(...radii).applyQuaternion(facing).translate(x * share, y + up * share, z * share), 0.4);
 };
 /** Half of a bill: as wide as a hand, a little up at its tip and at its corners. */
 const lip = (wide: number, thick: number, long: number, y: number, z: number) => {
@@ -84,15 +86,37 @@ const lip = (wide: number, thick: number, long: number, y: number, z: number) =>
   shape.computeVertexNormals();
   return plain(shape.translate(0, y, z), 0.4);
 };
+/** Points all over her: her body, her head, her bill, and her wings as they hang down. For a duck a metre tall. */
+export function duckSkin(neck: number, shoulder: Three): readonly THREE.Vector3[] {
+  const { radius, y } = HEAD;
+  const head = [new THREE.SphereGeometry(radius * 1.02, 16, 12).translate(0, y, 0), ...upperAndUnder()].map((shape) => shape.translate(0, neck, 0));
+  const wings = ([-1, 1] as const).flatMap((side) => [duckWing(side), duckArm().translate(side * shoulder[0], shoulder[1], shoulder[2])]);
+  return [duckBody(), ...head, ...wings].flatMap((shape) => {
+    const at = shape.getAttribute("position");
+    return Array.from({ length: at.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(at, i));
+  });
+}
+const upperAndUnder = () => [lip(0.142, 0.042, 0.16, HEAD.y - 0.035, HEAD.radius - 0.045), lip(0.112, 0.03, 0.118, HEAD.y - 0.084, HEAD.radius - 0.055)] as const;
+/** What one sees of a duck who lies on her side: the seam round her flat base, and the stopper in it. */
+export function duckUnderside(bench: Workbench): void {
+  const { outer, wide, stopper, high } = UNDERSIDE;
+  const ring = [[outer - wide, 0], [outer - wide, -high], [outer, -high], [outer, 0]].map(([x, y]) => new THREE.Vector2(x, y));
+  const at = [0, BODY.y - 0.235, -0.03] as const;
+  bench.add("gloss", plain(new THREE.LatheGeometry(ring, 22).translate(...at), 0.4));
+  bench.add("gloss", plain(new THREE.CylinderGeometry(stopper, stopper * 0.9, high * 1.8, 16, 1).translate(at[0], at[1] - high * 0.9, at[2]), 0.4), UNDER_BILL);
+}
+/** Metres. */
+const UNDERSIDE = { outer: 0.11, wide: 0.055, stopper: 0.04, high: 0.004 };
 /** Round, in the colour of its body, with a bill and two eyes that are painted on. */
 export function duckHead(bench: Workbench): void {
   const { radius, y } = HEAD;
   bench.add("gloss", plain(new THREE.SphereGeometry(1, 34, 24).scale(radius * 1.02, radius * 0.97, radius).translate(0, y, 0), 0.5));
   // Two lips. Under the upper one there is shadow, and that is what makes it a bill.
-  bench.add("gloss", lip(0.142, 0.042, 0.16, y - 0.035, radius - 0.045), BILL).add("gloss", lip(0.112, 0.03, 0.118, y - 0.084, radius - 0.055), UNDER_BILL);
+  const [upper, under] = upperAndUnder();
+  bench.add("gloss", upper, BILL).add("gloss", under, UNDER_BILL);
   for (const side of [-1, 1]) {
-    bench.add("gloss", onFace([0.044, 0.056, 0.014], side * 0.118, 0.062, 0), INK);
-    bench.add("gloss", onFace([0.016, 0.018, 0.007], side * 0.118 - 0.013, 0.083, 0.013), WHITE);
+    bench.add("gloss", onFace([0.044, 0.056, 0.014], [16, 5], side * 0.118, 0.062, 0), INK);
+    bench.add("gloss", onFace([0.016, 0.018, 0.007], [10, 4], side * 0.118 - 0.013, 0.083, 0.013), WHITE);
   }
 }
 
