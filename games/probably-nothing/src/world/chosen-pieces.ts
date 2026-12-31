@@ -69,7 +69,11 @@ export interface Cone {
   reach: number;
 }
 const touchesCone = ({ from, way, half, reach }: Cone, x: number, y: number, z: number, radius: number): boolean => {
-  const [dx, dy, dz, most] = [x - from.x, y - from.y, z - from.z, radius + FURTHER];
+  // Asked for every piece of every hall: a list of four would be thrown away each time.
+  const dx = x - from.x;
+  const dy = y - from.y;
+  const dz = z - from.z;
+  const most = radius + FURTHER;
   const square = dx * dx + dy * dy + dz * dz;
   if (square > (reach + most) ** 2) return false;
   if (half + CONE_WIDER >= Math.PI / 2) return true;

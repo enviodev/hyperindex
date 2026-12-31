@@ -185,10 +185,12 @@ export const line = {
   /** Makes everything in a scene follow the line, apart from what is marked `userData.unbent`. Cheap to call again. */
   bend(root: THREE.Object3D): void {
     if (root.userData["unbent"]) return;
-    if (root instanceof THREE.Mesh || root instanceof THREE.Points || root instanceof THREE.Line) {
-      // Asked for everything in the scene, every frame.
+    // Asked for everything in the scene, every frame, and nearly all of it has been bent long ago: only the rest is asked what it is.
+    const { material: paint, castShadow, customDepthMaterial } = root as THREE.Mesh;
+    const isNew = paint !== undefined && (!followed.has(paint as THREE.Material) || (castShadow && !customDepthMaterial));
+    if (isNew && (root instanceof THREE.Mesh || root instanceof THREE.Points || root instanceof THREE.Line)) {
       if (Array.isArray(root.material)) root.material.forEach(follow);
-      else if (!followed.has(root.material)) follow(root.material);
+      else follow(root.material);
       if (root.castShadow && !root.customDepthMaterial) {
         const material = Array.isArray(root.material) ? root.material[0]! : root.material;
         [root.customDepthMaterial, root.customDistanceMaterial] = shadowMaterials(root, material);
