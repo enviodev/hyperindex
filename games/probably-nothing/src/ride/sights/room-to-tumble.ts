@@ -14,7 +14,7 @@ const ROOM: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   jpegs: { "1 right 0": "1222", "2 right 0": "2222", "2 right 1": "5323 0", "7 left 0": "2000", "1 left 0": "2212 0", "7 right 0": "2212", "7 right 1": "3252 017", "7 right 2": "2212" },
   peg: { "1 right 0": "1231", "3 right 0": "1232", "6 left 0": "2000", "7 right 0": "2332", "7 right 1": "4000" },
   merge: { "1 right 0": "4000 7", "2 right 0": "0000", "2 right 1": "5000 0", "6 right 0": "5000 04", "6 right 1": "2300 4", "6 right 2": "5000 067", "8 left 0": "2111", "8 left 1": "5000", "8 left 2": "2211" },
-  halt: { "1 right 0": "3433 0", "2 left 0": "5543", "2 left 1": "2322 012", "7 left 0": "2322 0", "7 left 1": "0002", "7 left 2": "5434" },
+  halt: { "1 right 0": "3433 0", "2 left 0": "5543", "2 left 1": "2322 012", "7 left 0": "2222 0", "7 left 1": "0002", "7 left 2": "5434" },
   weekend: { "1 right 0": "5223 034", "1 right 1": "5000 04567", "5 right 0": "2222 34", "5 right 1": "0000 4", "8 right 0": "3321", "8 right 1": "2000" },
   letters: { "1 left 0": "5101", "2 right 0": "1452", "6 right 0": "2212 067", "6 right 1": "2322" },
   head: { "5 right 0": "3222", "5 right 1": "3222 0567", "9 left 0": "0020", "5 left 0": "2000 3", "9 right 0": "0320 0" },

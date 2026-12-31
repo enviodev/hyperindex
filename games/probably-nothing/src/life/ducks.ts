@@ -72,7 +72,7 @@ const onFace = (radii: Three, round: readonly [around: number, down: number], x:
   const facing = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(x, up, z).normalize());
   const share = (radius + out) / radius;
   // The rest of it would be inside the head.
-  const cap = new THREE.SphereGeometry(1, ...round, 0, Math.PI * 2, 0, Math.PI * 0.64).rotateX(Math.PI / 2);
+  const cap = new THREE.SphereGeometry(1, ...round, 0, Math.PI * 2, 0, Math.PI * 0.62).rotateX(Math.PI / 2);
   return plain(cap.scale(...radii).applyQuaternion(facing).translate(x * share, y + up * share, z * share), 0.4);
 };
 /** Half of a bill: as wide as a hand, a little up at its tip and at its corners. */
@@ -110,14 +110,14 @@ const UNDERSIDE = { outer: 0.11, wide: 0.055, stopper: 0.04, high: 0.004 };
 /** Round, in the colour of its body, with a bill and two eyes that are painted on. */
 export function duckHead(bench: Workbench): void {
   const { radius, y } = HEAD;
-  bench.add("gloss", plain(new THREE.SphereGeometry(1, 34, 24).scale(radius * 1.02, radius * 0.97, radius).translate(0, y, 0), 0.5));
-  // Two lips. Under the upper one there is shadow, and that is what makes it a bill.
-  const [upper, under] = upperAndUnder();
-  bench.add("gloss", upper, BILL).add("gloss", under, UNDER_BILL);
   for (const side of [-1, 1]) {
     bench.add("gloss", onFace([0.044, 0.056, 0.014], [16, 5], side * 0.118, 0.062, 0), INK);
     bench.add("gloss", onFace([0.016, 0.018, 0.007], [10, 4], side * 0.118 - 0.013, 0.083, 0.013), WHITE);
   }
+  bench.add("gloss", plain(new THREE.SphereGeometry(1, 34, 24).scale(radius * 1.02, radius * 0.97, radius).translate(0, y, 0), 0.5));
+  // Two lips. Under the upper one there is shadow, and that is what makes it a bill.
+  const [upper, under] = upperAndUnder();
+  bench.add("gloss", upper, BILL).add("gloss", under, UNDER_BILL);
 }
 
 const known = new Map<number, DuckId>();
