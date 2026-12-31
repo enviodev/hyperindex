@@ -62,7 +62,7 @@ export interface SaveData extends Settings {
   /** Seconds on the rails so far, and at which of them each line was last said. */
   played: number;
   told: Record<string, number>;
-  /** The ride whose piece they put into the last empty box, or null for whoever let GM-9 do it. */
+  /** The ride whose piece they put into the last empty box, or null for whoever has only ever let GM-9 do it. */
   put: Exclude<RideId, "morning"> | null;
   /** What they said when they were asked whether it was nothing, or null for whoever didn't say. */
   verdict: "nothing" | "something" | null;

@@ -3,7 +3,7 @@ import { standBefore } from "../cabin/console.ts";
 import { Closer } from "../engine/closer.ts";
 import { Finger } from "../engine/finger.ts";
 import { AHEAD, type Look, OUTSIDE_AT } from "../engine/gaze.ts";
-import { approach, clamp, smoothstep } from "../engine/math.ts";
+import { approach, clamp, lerp, smoothstep } from "../engine/math.ts";
 import type { Kept } from "../engine/raytrace-focus.ts";
 import { turnsFor } from "../engine/turns-for.ts";
 import type { Readable } from "../play/hands.ts";
@@ -19,6 +19,8 @@ const VIEW = { wide: 62, atWork: 56, upright: 78, console: 40, leaningIn: { most
 const AT_WORK = { turn: 0.45, turnNarrow: 0.12 };
 /** Metres to the furthest scene that is kept sharp whatever the pointer is on. */
 const SCENE_WITHIN = 14;
+/** Of the way to what an ending has them lean in to, in a second. */
+const LEANS_CLOSER = 2.2;
 /** What the wagon tells its driver is within this many metres of its screen, and a slip within this of its middle. */
 const WAGON_RADIUS = 0.75;
 const SLIP_RADIUS = 0.3;
@@ -47,6 +49,10 @@ export class DriverView {
   readonly look = { yaw: 0, pitch: 0 };
   /** 0 to 1: how far the driver leans in to the settings on the wagon's screen. */
   lean = 0;
+  /** Degrees from top to bottom that they see of what an ending has them lean in to. Null: they sit back. */
+  leansTo: number | null = null;
+  /** The same, or what it was last, and 0 to 1: how far they are on the way there. */
+  private readonly leansCloser = { to: 0, by: 0 };
   private readonly ride: Ride;
   /** Radians that the head is turned towards the pointer, on top of that. */
   private turnedBy = 0;
@@ -213,6 +219,10 @@ export class DriverView {
     const wanted = leaningTo ? (leaningTo.isOutside ? VIEW.leaningOut : this.viewOf(leaningTo)) : ordinary;
     this.fov = isCut ? wanted : approach(this.fov, wanted, 4, dt);
     camera.fov = this.fov;
+    const { leansCloser } = this;
+    if (this.leansTo !== null) leansCloser.to = this.leansTo;
+    leansCloser.by = approach(leansCloser.by, this.leansTo === null ? 0 : 1, gfx.reducedMotion ? 1000 : LEANS_CLOSER, dt);
+    if (leansCloser.by > 0.002) camera.fov = lerp(camera.fov, Math.min(camera.fov, leansCloser.to), leansCloser.by);
     this.lean = approach(this.lean, ride.isPaused ? 1 : 0, 5, dt);
     if (this.lean > 0.002) {
       camera.fov += (VIEW.console - camera.fov) * this.lean;

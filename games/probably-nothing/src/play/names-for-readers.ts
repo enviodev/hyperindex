@@ -13,7 +13,7 @@ const NAMES: Readonly<Record<string, string>> = {
   // The jobs.
   square: "a square block", triangle: "a triangular block", round: "a round block", ball: "a marble", given: "a button",
   yam: "a yam", lemon: "a lemon", hammer: "the hammer", bench: "the bench", stamp: "the stamp", coin: "a coin", battery: "a battery",
-  string: "the string", shutter: "the shutter", letter: "a wooden letter", crank: "the crank", lid: "the lid", latch: "a latch", first: "a picture",
+  string: "the string", shutter: "the shutter", letter: "a wooden letter", crank: "the crank", lid: "the lid", latch: "a latch", first: "a thing of yours", "row-box": "a box", "verdict-nothing": "the label it was nothing", "verdict-something": "the label it was something",
   "ines-envelope": "the envelope from Ines", "the-envelope": "the envelope", ask: "a question", envelope: "something the money can do",
   "helpline-plug": "the red plug", "helpline-jar": "the lamp over the jar", "helpline-ticket": "the lamp over the ticket", "helpline-envelope": "the lamp over the envelope",
   // Better left alone.

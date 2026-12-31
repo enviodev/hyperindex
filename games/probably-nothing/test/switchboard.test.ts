@@ -1,7 +1,8 @@
 // At the end of the ride through the night three lamps blink. Whoever is put through to the Helpline is who it tells of in the morning.
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { BLINKS, CALLERS, calling, Switchboard } from "../src/play/machines/switchboard.ts";
+import { CALLERS } from "../src/play/machines/caller-card.ts";
+import { BLINKS, calling, Switchboard } from "../src/play/machines/switchboard.ts";
 import { CURTAIN_SECONDS } from "../src/ride/endings.ts";
 import { type Caller, type Line, SWITCHBOARD, WHO_CALLED } from "../src/story/script.ts";
 import { PAUSE_SECONDS } from "../src/story/talk.ts";

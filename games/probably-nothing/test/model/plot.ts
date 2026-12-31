@@ -7,7 +7,7 @@ import type { Speaker } from "../../src/story/cast.ts";
 import { fill, formatAnswer, voiceKey } from "../../src/story/lines.ts";
 import { BUN_IS_BACK, JOB_LINES, type JobWords, YOU_HAVE_MET } from "../../src/story/job-lines.ts";
 import { type PageId, PAGES } from "../../src/story/pages.ts";
-import { BEHIND_THE_BARS, DARK_ROOM, DOOR, FIRST_CALL, type Line, MORNING, READ_YOU, type RideLines, STORY, SWITCHBOARD, WAKE } from "../../src/story/script.ts";
+import { BEHIND_THE_BARS, DARK_ROOM, DOOR, FIRST_CALL, type Line, MORNING, READ_YOU, type RideLines, STORY, SWITCHBOARD, VERDICT, WAKE } from "../../src/story/script.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
 
 export interface PlotLine {
@@ -52,11 +52,13 @@ function filled(id: ChapterId, line: Line): Line {
 const IN_THE_DARK = ["lights", "wire", "unplugged", "caller", "lesson", "torn", "burnt", "choose", "refused"] as const satisfies readonly (keyof typeof DARK_ROOM)[];
 const IN_THE_MORNING = ["room", "call", "way"] as const satisfies readonly (keyof typeof MORNING)[];
 const IN_THE_DEN = ["itsNothing", "last", "reply", "real", "goodbye"] as const satisfies readonly (keyof typeof MORNING)[];
+/** One of them, by the label that somebody hangs up. */
+const IN_THE_VERDICT = ["nothing", "something"] as const satisfies readonly (keyof typeof VERDICT)[];
 /** What somebody only hears who does something else than what is asked, or nothing at all. */
-const ASIDE: readonly string[] = ["DARK_ROOM.nudges", "DARK_ROOM.typed", "DARK_ROOM.after", "MORNING.whistle", "MORNING.pullsIt", "MORNING.shallI", "MORNING.lampOnBoxes"];
+const ASIDE: readonly string[] = ["DARK_ROOM.nudges", "DARK_ROOM.typed", "DARK_ROOM.after", "MORNING.whistle", "MORNING.pullsIt", "MORNING.shallI", "MORNING.lampOnBoxes", "VERDICT.unsaid"];
 /** Lines of the last two rooms that this book doesn't know. Whoever writes one says here when it is heard, or that it is an aside. */
 export const unplaced = (): string[] =>
-  [...Object.keys(DARK_ROOM).map((key) => `DARK_ROOM.${key}`), ...Object.keys(MORNING).map((key) => `MORNING.${key}`)].filter((key) => !ASIDE.includes(key) && key !== "MORNING.ride" && ![...IN_THE_DARK.map((known) => `DARK_ROOM.${known}`), ...[...IN_THE_MORNING, ...IN_THE_DEN].map((known) => `MORNING.${known}`)].includes(key));
+  [...Object.keys(DARK_ROOM).map((key) => `DARK_ROOM.${key}`), ...Object.keys(MORNING).map((key) => `MORNING.${key}`), ...Object.keys(VERDICT).map((key) => `VERDICT.${key}`)].filter((key) => !ASIDE.includes(key) && key !== "MORNING.ride" && ![...IN_THE_DARK.map((known) => `DARK_ROOM.${known}`), ...[...IN_THE_MORNING, ...IN_THE_DEN].map((known) => `MORNING.${known}`), ...IN_THE_VERDICT.map((known) => `VERDICT.${known}`)].includes(key));
 
 /** A line about a kind of thing is for whoever looks at one. */
 const isAside = ({ about }: RideLines): boolean => typeof about === "string" && about !== "scene" && about !== "lamp";
@@ -98,7 +100,10 @@ export function plot(): PlotLine[] {
     if (ride === "letters") add("end", ride, BEHIND_THE_BARS);
     if (ride === "head") add("end", ride, [...DOOR.shut, ...DOOR.open]);
     if (ride === "locks") add("end", ride, [...SWITCHBOARD.calling, ...SWITCHBOARD.answered]);
-    if (ride === "morning") for (const part of IN_THE_DEN) add("den", ride, MORNING[part]);
+    if (ride === "morning") {
+      for (const part of IN_THE_DEN) add("den", ride, MORNING[part]);
+      add("den", ride, [longest(IN_THE_VERDICT.map((said) => VERDICT[said]))]);
+    }
   }
   return heard;
 }

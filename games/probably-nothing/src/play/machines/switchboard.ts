@@ -1,5 +1,4 @@
 import * as THREE from "three";
-import { Crayon } from "../../cabin/crayon.ts";
 import { approach, smoothstep } from "../../engine/math.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { canvasTexture, FONTS } from "../../engine/text.ts";
@@ -9,18 +8,16 @@ import { readable } from "../../world/toys.ts";
 import { board, cord, PAINT, put, scrapWithPictures, turned as lathe, Workbench } from "../../world/workshop.ts";
 import { withConstant } from "../../world/toy-shapes.ts";
 import type { Grip, Socket } from "../hands.ts";
+import { CALLER_CARD, CALLERS, drawCaller } from "./caller-card.ts";
 import { turned } from "./machine.ts";
 
-/** From left to right, and what stands on each card. */
-export const CALLERS = ["jar", "ticket", "envelope"] as const satisfies readonly Caller[];
-const WORDS: Record<Caller, string> = { jar: "JAR", ticket: "TICKET", envelope: "ENVELOPE" };
 
 /** Metres over the floor. */
 export const BOARD_MIDDLE = 1.46;
 const BOARD = { wide: 1, high: BOARD_MIDDLE, tall: 0.46, thick: 0.04 };
 const FRONT = BOARD.thick / 2;
 const PLACES = { apart: 0.31, lamp: 0.175, socket: 0.085, card: -0.105 };
-const CARD = { wide: 0.25, tall: 0.21, pixels: 1600 };
+const CARD = { wide: 0.25, tall: 0.21 };
 const xOf = (caller: Caller): number => (CALLERS.indexOf(caller) - 1) * PLACES.apart;
 
 /** Seconds: each lamp is on for so long, one after another, and then again. Never two at once. */
@@ -200,40 +197,14 @@ function paperOf(canvas: HTMLCanvasElement): THREE.MeshStandardMaterial {
   litByHalls(paper);
   return readable(paper);
 }
-/** Somebody who can't read finds the picture, and nobody else is in doubt. */
 function drawCards(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
-  const [wide, high] = [Math.round(CARD.wide * CARD.pixels), Math.round(CARD.tall * CARD.pixels)];
+  const { wide, high } = CALLER_CARD;
   [canvas.width, canvas.height] = [wide * CALLERS.length, high];
   const context = canvas.getContext("2d")!;
   for (const [i, caller] of CALLERS.entries()) {
     context.setTransform(1, 0, 0, 1, i * wide, 0);
-    context.fillStyle = "#fbf3df";
-    context.fillRect(0, 0, wide, high);
-    PICTURES[caller](new Crayon(context, 11 + i * 17));
-    // In ink: wax is too pale to be read in the dark.
-    context.font = `400 68px ${FONTS.hand}`;
-    context.textAlign = "center";
-    context.fillStyle = "#38312d";
-    context.globalAlpha = 1;
-    context.fillText(WORDS[caller], wide / 2, high - 16);
+    drawCaller(context, caller);
   }
   return canvas;
 }
-/** 400 wide, with 250 for the picture. */
-const PICTURES: Record<Caller, (draw: Crayon) => void> = {
-  jar: (draw) => {
-    draw.shape([[138, 66], [262, 66], [284, 100], [284, 232], [116, 232], [116, 100]], "sky", "blue");
-    for (const [x, y] of [[152, 204], [200, 206], [248, 204], [176, 168], [226, 166], [200, 132]] as const) draw.ball(x, y, 25, "yellow", 1, "orange");
-    draw.box(130, 30, 140, 36, "red");
-  },
-  ticket: (draw) => {
-    const bite = (x: number, way: number) => [[x, 100], [x + way * 24, 112], [x + way * 32, 134], [x + way * 24, 156], [x, 168]] as const;
-    draw.shape([[50, 50], [350, 50], ...bite(350, -1), [350, 218], [50, 218], ...[...bite(50, 1)].reverse()], "pink", "red");
-    draw.duck(208, 158, 50);
-  },
-  envelope: (draw) => {
-    draw.box(60, 44, 280, 184, "tan", "brown").line([[60, 44], [200, 150], [340, 44]], "brown", 9);
-    draw.box(268, 60, 56, 62, "yellow", "orange");
-  },
-};

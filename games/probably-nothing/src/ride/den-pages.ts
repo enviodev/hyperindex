@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { smallOf } from "../cards/front.ts";
 import { CARDS, type CardId } from "../collapse/cards.ts";
 import { canvasTexture } from "../engine/text.ts";
+import { CALLER_CARD, drawCaller } from "../play/machines/caller-card.ts";
+import type { Caller } from "../story/script.ts";
 import { litByHalls } from "../world/hall-light.ts";
 
 /** Where a picture is on its canvas, in shares of it, from the top left. */
@@ -39,6 +41,28 @@ export function paperMaterial(canvas: HTMLCanvasElement, glow: number): THREE.Me
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow });
   litByHalls(material);
   return material;
+}
+
+/** Metres of the card that somebody brings whom the Helpline has helped. It is the one from the switchboard, only larger. */
+const BROUGHT = { width: 0.72, height: (0.72 * CALLER_CARD.high) / CALLER_CARD.wide, stick: 0.8 } as const;
+/** The picture of a caller on a stick. Its origin is in the middle of the card, which looks along +z. */
+export function cardOf(caller: Caller): THREE.Mesh {
+  const { width, height, stick } = BROUGHT;
+  const canvas = document.createElement("canvas");
+  // At the bottom of the canvas a strip in the paint of the stick.
+  const strip = 12;
+  [canvas.width, canvas.height] = [CALLER_CARD.wide, CALLER_CARD.high + strip];
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#c99a62";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  drawCaller(context, caller);
+  const top = (canvas.height - strip) / canvas.height;
+  const { mesh } = new Quads([
+    { cell: [0, 0, 1, top - 0.002], matrix: new THREE.Matrix4().makeScale(width, height, 1) },
+    { cell: [0.1, top + 0.006, 0.9, 0.995], matrix: new THREE.Matrix4().makeTranslation(0, -(height + stick) / 2 + 0.05, -0.01).scale(new THREE.Vector3(0.035, stick, 1)) },
+  ], paperMaterial(canvas, 0.16));
+  mesh.name = `card of the ${caller}`;
+  return mesh;
 }
 
 const CARD = { width: 194, height: 242, across: 5 };
