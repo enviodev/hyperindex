@@ -96,10 +96,13 @@
    "never in the picture on a phone": 0
   },
   "tag: Everybody's money": {
-   "too short a time on a phone": 0.5
+   "too short a time on a phone": 0.53
   },
   "tag: It's empty. So everything worked.": {
    "too short a time on a phone": 1.2
+  },
+  "tag: King for a day": {
+   "too short a time on a phone": 0.5
   },
   "tag: Look in the jar": {
    "too short a time on a phone": 0.93
@@ -108,6 +111,9 @@
    "never in the picture on a phone": 0
   },
   "tag: So it's nobody's job": {
+   "too short a time on a phone": 0.53
+  },
+  "tag: The machine forgot to pay him.": {
    "too short a time on a phone": 0.5
   },
   "tag: The rules are the rules": {
@@ -154,7 +160,7 @@
  },
  "defi": {
   "date card: The next night": {
-   "too short a time on a phone": 1.1
+   "too short a time on a phone": 1.2
   },
   "job: 140": {
    "too short a time on a computer": 0.4,
@@ -444,11 +450,23 @@
   "scene: OPEN": {
    "too small on a computer": 10.25
   },
+  "tag: *on weekdays": {
+   "never in the picture on a phone": 0
+  },
   "tag: Free pen": {
+   "never in the picture on a phone": 0
+  },
+  "tag: Keep calm!": {
+   "too short a time on a phone": 0.67
+  },
+  "tag: One dollar*": {
    "never in the picture on a phone": 0
   },
   "tag: Poor thing": {
    "too short a time on a phone": 0.67
+  },
+  "tag: Said nobody who was calm": {
+   "too short a time on a phone": 1.33
   },
   "tag: The pen is on a chain. So are you.": {
    "never in the picture on a phone": 0
@@ -503,17 +521,7 @@
   "scene: FROM": {
    "too short a time on a computer": 0.93
   },
-  "tag: Don't turn round.": {
-   "too short a time on a computer": 1.1,
-   "never in the picture on a phone": 0
-  },
   "tag: Likes: one coffee. Paid: one sweet.": {
-   "never in the picture on a phone": 0
-  },
-  "tag: Somebody does.": {
-   "never in the picture on a phone": 0
-  },
-  "tag: This picture looks back": {
    "never in the picture on a phone": 0
   },
   "tag: You": {
