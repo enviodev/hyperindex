@@ -6,12 +6,12 @@ import type { Sign } from "./look-probe.ts";
 import { inkOf } from "./measure.ts";
 
 /** What stood in the brightest beams, and how many halls from the start it comes into view. */
-const IN_A_BEAM = { kitties: { "Next year's plan": 5.1 }, genesis: { "Off to the internet": 1, "Page one": 2.4 }, letters: { "To somebody": 5.3 }, jpegs: { "The whole plan": 5.55 }, merge: { "Did it work?": 6.35 } };
+const IN_A_BEAM = { kitties: { "Next year's plan": 5.1 }, genesis: { "Off to the internet": 1, "Page one": 2.4 }, letters: { "To somebody": 4.4 }, jpegs: { "The whole plan": 5.55 }, merge: { "Did it work?": 6.35 } };
 const LEAST = LOOK_LIMITS.inkInSun;
 /** Halls from one look to the next, and to the last of them. A sign is looked at once its letters are large enough to be read: of smaller ones the picture has no ink left, in the sun or out of it. */
 const [STEP, FURTHEST] = [0.1, 1.2];
 /** Pixels that its largest letters are high by then. */
-const LARGE = 8;
+const LARGE = 12;
 /** Seconds until the curtain is up. */
 const OPENS = 3;
 
