@@ -196,7 +196,8 @@ export class LooseToys {
     if (toy.taps++ % 2 === 1 && this.parts.aims.aboard()) return this.toss(toy);
     const from = this.middleOf(toy);
     const ahead = (at: THREE.Vector3) => (from.z - at.z) / Math.hypot(at.x - from.x, at.z - from.z);
-    const [meant] = this.parts.aims.ducks().filter((at) => at.distanceTo(from) < MEANT.within && ahead(at) > MEANT.cosine).sort((one, other) => ahead(other) - ahead(one));
+    // The nearest, for it would be in the way of the others.
+    const [meant] = this.parts.aims.ducks().filter((at) => at.distanceTo(from) < MEANT.within && ahead(at) > MEANT.cosine).sort((one, other) => one.distanceTo(from) - other.distanceTo(from));
     this.throw(toy, meant ? aimed(from, meant).velocity : new THREE.Vector3(Math.sign(from.x) * HOP.aside, HOP.up, -HOP.on));
   }
   private toss(toy: LooseToy): void {

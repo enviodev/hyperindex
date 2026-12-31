@@ -74,21 +74,23 @@ test("a tap throws the red ball at the ducks with the pizzas, and one more to GM
     const ride = await standBeforeTheBall(world);
     const ball = redBall(ride);
     const { gm9 } = ride.cart.wagon;
-    const answers = new Set<string>();
+    let answers: string[] = [];
     const { touch } = ride.ducks;
-    ride.ducks.touch = (id) => (answers.add("a duck"), touch.call(ride.ducks, id));
+    ride.ducks.touch = (id) => (answers.push("a duck"), touch.call(ride.ducks, id));
     const { knock } = gm9;
-    gm9.knock = (from) => (answers.add("GM-9"), knock.call(gm9, from));
-    ride.looseToys.onThrown.add(({ grip }) => answers.add(grip.id));
-    ball.grip.verb === "carry" && ball.grip.onDrop(null, new THREE.Vector3());
-    await world.step(ride, 0.1);
-    const flies = ball.object.position.y > 0.1;
-    await world.step(ride, 2);
-    ball.grip.verb === "carry" && ball.grip.onDrop(null, new THREE.Vector3());
-    await world.step(ride, 2);
-    found[name] = { flies, answers: [...answers].sort() };
+    gm9.knock = (from) => (answers.push("GM-9"), knock.call(gm9, from));
+    const taps: { flies: boolean; first: string | undefined }[] = [];
+    for (let i = 0; i < 2; i++) {
+      answers = [];
+      ball.grip.verb === "carry" && ball.grip.onDrop(null, new THREE.Vector3());
+      await world.step(ride, 0.1);
+      const flies = ball.object.position.y > 0.1;
+      await world.step(ride, 2);
+      taps.push({ flies, first: answers[0] });
+    }
+    found[name] = taps;
     ride.dispose();
   }
-  const all = { flies: true, answers: ["GM-9", "a duck", "loose-ball"] };
-  expect(found).toEqual({ computer: all, phone: all });
+  const both = [{ flies: true, first: "a duck" }, { flies: true, first: "GM-9" }];
+  expect(found).toEqual({ computer: both, phone: both });
 });
