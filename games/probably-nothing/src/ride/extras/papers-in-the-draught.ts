@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { clamp, Random, smoothstep } from "../../engine/math.ts";
 import { Crowd } from "../../world/assets.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
-import { board, put, scrap, Workbench } from "../../world/workshop.ts";
+import { plain, scrap, Workbench } from "../../world/workshop.ts";
 import type { LoadExtra } from "../extras.ts";
 import { bookOf, isFree } from "../hall-book.ts";
 import { sightHalls } from "../sights/index.ts";
@@ -13,7 +13,7 @@ const RIDES_WITH_GAPS: readonly string[] = ["dao", "defi", "peg", "merge", "halt
 const SHEET = { wide: 0.24, long: 0.33, thick: 0.004 };
 const LIES = { x: [0.9, 0.96], into: [1.5, 11.5], y: 0.1 } as const;
 /** So many lie in a hall, on either side, and one after another feels the wagon come. Each has one of as many stretches of it to itself. */
-const IN_A_HALL = { many: 4, tries: 12 };
+const IN_A_HALL = { many: 3, tries: 12 };
 /** A wagon pushes the air along before it: so many metres ahead a sheet feels it, and all of it at so many metres a second. */
 const DRAUGHT = { ahead: 6, speed: 1.2 };
 /**
@@ -52,7 +52,7 @@ export const load: LoadExtra = async (ride, look) => {
         break;
       }
   }
-  const sheet = await new Workbench("loose sheet of paper").add("paper", put(board(SHEET.wide, SHEET.thick, SHEET.long, 0.001), 0, 0, -SHEET.long / 2), "#fff6e2").glue();
+  const sheet = await new Workbench("loose sheet of paper").add("paper", plain(new THREE.BoxGeometry(SHEET.wide, SHEET.thick, SHEET.long).translate(0, 0, -SHEET.long / 2)), "#fff6e2").glue();
   const crowd = new Crowd({ parts: sheet.children.map((mesh) => mesh as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>) }, papers.length, false);
   crowd.group.userData["extra"] = "papers-in-the-draught";
   ride.scene.add(crowd.group);
