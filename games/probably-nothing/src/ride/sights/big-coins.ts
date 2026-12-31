@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { FONTS } from "../../engine/text.ts";
-import { clamp, lerp, smoothstep } from "../../engine/math.ts";
+import { lerp, smoothstep } from "../../engine/math.ts";
 import type { Arm, Person } from "../rooms/people.ts";
 import { board, Label, put, Workbench } from "../../world/workshop.ts";
 import { coin } from "./coins.ts";
 import { passes } from "./laps.ts";
 import { type At, DUCKS, flies, lay, onPinned, scene } from "./scene.ts";
 import { cutTorus } from "./shapes.ts";
-import { lasts, steps } from "./sight.ts";
+import { along, lasts, steps } from "./sight.ts";
 
 const RACK = { wide: 1.72, shelf: 0.72, high: 1.62 };
 const RADIUS = 0.34;
@@ -21,7 +21,6 @@ const WINGS: readonly [At, At] = [onPinned([-0.225, -0.225, -0.07], HELD, LEANS)
 const NEXT = { from: 4.1, to: 4.35 };
 /** Now and then the tag hangs askew at first. */
 const ASKEW = { by: 0.6, from: 2.95, to: 3.4 };
-const along = (part: number, [from, to]: readonly [number, number]): number => clamp((part - from) / (to - from), 0, 1);
 function nameTag(name: string): THREE.Group {
   const { mesh } = new Label([{ text: name, size: 130, font: FONTS.hand, weight: 400 }], 0.4, 0.2, { background: "#fff6df", ink: "#4a3a6a", border: "#e2604e" }, 0.25);
   mesh.position.y = -0.17;

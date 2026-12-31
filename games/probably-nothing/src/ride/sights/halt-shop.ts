@@ -6,13 +6,12 @@ import { loadToyModel } from "../../world/toys.ts";
 import { board, Label, plain, put, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH, shutter } from "./counter.ts";
 import { passes } from "./laps.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { type At, between, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { lasts } from "./sight.ts";
+import { along, lasts } from "./sight.ts";
 
 // Two shops that looked after things for people. Nobody in here is a real person, and nothing in here is funny about who lost something.
 
-const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 const heap = (bench: Workbench, x: number, y: number, z: number, radius: number, [wide, high, deep]: At = [1, 0.5, 1]) => bench.add("felt", ball(radius, x, y, z, [wide, high, deep], 16), "#f8fbff");
 
 /** As thick as a finger at its edge, and as a hand on top. Its origin is where a head sits on its body. */
@@ -80,7 +79,6 @@ const SHELF = HATCH.hole.bottom + 0.01;
 const MINDS = 5.4;
 /** Seconds from and to: a ticket is taken out, the duck and the ticket are put away, and somebody else's duck is taken out. */
 const [TICKET, MINDED, KEPT, NEXT_DUCK] = [[2.05, 2.5], [4.2, 4.65], [4.3, 4.75], [4.85, 5.3]] as const;
-const along = (part: number, [from, to]: readonly [number, number]): number => clamp((part - from) / (to - from), 0, 1);
 /** Years later, a bright new counter. Somebody hands over a duck, and gets a ticket for it. */
 export const duckForATicket = scene({
   still: 4,

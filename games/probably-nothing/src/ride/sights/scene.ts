@@ -232,6 +232,8 @@ export function lay(object: THREE.Object3D, [x, y, z]: At, { tilt = 0, turn = 0,
   object.rotation.set(tilt, turn, lean, "YXZ");
   object.scale.setScalar(Math.max(size, 0.001));
 }
+/** A place on the way from one to another, `hop` metres higher in the middle of it. */
+export const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 /** On its way from where it is now to another place, `high` metres higher in the middle of it. `share` is how far it has come. */
 export function flies(object: THREE.Object3D, share: number, to: At, pose: Pose | THREE.Quaternion = {}, high = 0): void {
   const { x, y, z } = object.position;

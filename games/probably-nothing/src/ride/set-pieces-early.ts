@@ -189,7 +189,8 @@ function trot(cat: Cat, way: Trot, dt: number): void {
   const step = Math.min(left, way.speed * dt);
   position.x += ((way.to.x - position.x) / left) * step;
   position.z += ((way.to.z - position.z) / left) * step;
-  position.y = floorAt(position.x) + Math.sin((left - step) * TROT.hops * steps) ** 2 * TROT.high;
+  // It begins somewhere in a bound, so that it ends in none, and only gets off the floor as it gets under way.
+  position.y = floorAt(position.x) + Math.sin((left - step) * TROT.hops * steps) ** 2 * TROT.high * Math.min(1, way.speed / TROT.speed);
 }
 /** How wide and how tall a cat is, of its size: small as long as it comes out, and flat before it is off. */
 function shapeOf({ born, trots }: Cat): { wide: number; tall: number } {

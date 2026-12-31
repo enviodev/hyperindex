@@ -8,8 +8,8 @@ import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 60;
-/** Along the floor: metres a second, and more in each second. */
-const MOST = { speed: 2.6, faster: 20 };
+/** Along the floor: metres a second, and more in each second. Up and down it bounds, and steps off the bed of the track. */
+const MOST = { speed: 2.6, faster: 20, bounds: 3 };
 /** Of a cat's height in its first picture, and the share of it that is behind the one it comes from. */
 const NEW = { tall: 0.6, hidden: 0.6 };
 beforeEach(paperOnly);
@@ -64,7 +64,9 @@ test("a new cat comes out from behind another, and none of them ever goes faster
         if (one.tall >= NEW.tall || hidden < NEW.hidden) wrong.add(`one is ${one.tall.toFixed(2)} tall when it comes, and ${hidden.toFixed(2)} of it is hidden`);
         continue;
       }
-      const speed = one.at.clone().sub(last.at).setY(0).divideScalar(DT);
+      const speed = one.at.clone().sub(last.at).divideScalar(DT);
+      if (Math.abs(speed.y) > MOST.bounds) wrong.add(`one goes up or down at ${speed.y.toFixed(1)} m/s`);
+      speed.setY(0);
       going.set(cat, speed);
       if (speed.length() > MOST.speed) wrong.add(`one goes ${speed.length().toFixed(1)} m/s`);
       if (last.tall > 0.99 && speed.length() > 1) off++;

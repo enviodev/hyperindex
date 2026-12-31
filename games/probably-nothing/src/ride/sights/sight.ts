@@ -189,6 +189,8 @@ const LAST_WORDS = 1.8;
 const FACE = new THREE.Vector3(0, HEAD.y, 0);
 /** Whether a moment that comes round every `every` seconds, first at `first`, lies between two others. */
 export const comesRound = (before: number, time: number, first: number, every: number): boolean => time >= first && Math.floor((time - first) / every) > Math.floor((before - first) / every);
+/** 0 to 1 from one second of a lap to another, evenly. */
+export const along = (part: number, [from, to]: readonly [number, number]): number => clamp((part - from) / (to - from), 0, 1);
 /** 0 to 1 from one second of a lap to another, and back within the last seconds of it: whatever a scene has done is undone before it begins again. */
 export const lasts = (part: number, from: number, to: number, every: number, back = 0.7): number => smoothstep(from, to, part) * (1 - smoothstep(every - back, every, part));
 /** Metres that somebody lifts who turns where they stand: two small steps, and not a slide. `share` is how far they have turned. */

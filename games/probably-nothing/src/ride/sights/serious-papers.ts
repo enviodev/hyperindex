@@ -5,7 +5,7 @@ import { board, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Lap, passes } from "./laps.ts";
 import { DUCKS, flies, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { steps } from "./sight.ts";
+import { along, steps } from "./sight.ts";
 
 const EVERY = 6;
 const MOVES = { takes: 0.5, puts: 1.7, turns: 2.3, waters: 2.9, done: 5.2 };
@@ -16,7 +16,6 @@ const putsAt = ({ isFumble }: Pick<Lap, "isFumble">): number => (isFumble ? WRON
 const [CAN, CAN_AWAY, PAPER] = [[2.05, 2.5], [4.7, 5.15], [4.6, 5.2]] as const;
 /** On top of the others, in the cupboard. */
 const SHELF = { y: 1.44, z: 0.08, behind: -0.55 };
-const along = (part: number, [from, to]: readonly [number, number]): number => clamp((part - from) / (to - from), 0, 1);
 /** Papers out of the good old cupboard go into a box of cardboard like everybody's. Whoever sorts them has moved in, with a plant. */
 export const seriousPapers = scene({
   still: 1.1,

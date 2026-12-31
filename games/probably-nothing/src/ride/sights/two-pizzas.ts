@@ -6,8 +6,9 @@ import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
 import { counter, HATCH } from "./counter.ts";
 import { type Lap, passes } from "./laps.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { between, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
+import { along } from "./sight.ts";
 
 /** Seconds: the pizzas come out of the hatch, the coins go in, and somebody is glad. */
 const EVERY = 7;
@@ -24,8 +25,6 @@ const SHELF = HATCH.hole.bottom + 0.01;
 
 /** How much larger than usual the boxes are: on a phone the word on them is read from the hall before. */
 const BOXES = 1.12;
-const along = (part: number, [from, to]: readonly [number, number]): number => clamp((part - from) / (to - from), 0, 1);
-const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 /** A shop that bakes, and a table before it. The cook pushes two pizzas over, and gets ten thousand coins for them. */
 export const twoPizzas = scene({
   still: 4.4,

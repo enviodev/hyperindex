@@ -72,7 +72,8 @@ export const halfTheDogs = scene({
       flies(one, clamp(part / ON_THE_BILL.from, 0, 1), ON_THE_BILL.at, {}, ON_THE_BILL.high);
       flies(one, clamp((part - ON_THE_BILL.until) / (lands - ON_THE_BILL.until), 0, 1), TO, { lean: -1 }, 0.15);
     } else {
-      flies(one, falls, TO, { lean: -1 }, HIGH);
+      // Fast as long as the door is before it, so that one has time to see it come down.
+      flies(one, falls * (1.4 - 0.4 * falls), TO, { lean: -1 }, HIGH);
       lay(one, [one.position.x + rolls * 0.42, one.position.y - rolls ** 1.3 * 0.7, one.position.z + rolls * 0.6], { lean: -rolls * 5 - falls }, 1.35);
     }
     // In between the others, at the foot of the hill.

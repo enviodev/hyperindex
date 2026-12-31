@@ -105,9 +105,12 @@ export abstract class CoinMaker extends Sight {
     const slides = clamp(age / SLOT.seconds + 1, 0, 1);
     const z = SLOT.inside + (SLOT.z - SLOT.inside) * slides + (LANDS.z + (i % 2) * 0.3 - SLOT.z) * flies;
     const down = isFumble ? flies : flies ** 2;
-    made.position.set(this.rolls * (rolled + sways * LEAF.sways), SLOT.y * (1 - down) + RADIUS * down + 0.1 * Math.sin(flies * Math.PI) - (RADIUS - FLAT) * falls * flies, z);
-    made.rotation.set(-(Math.PI / 2) * falls, 0, (-this.rolls * rolled) / RADIUS + sways * 0.5, "YXZ");
-    made.scale.z = isFumble ? LEAF.thin : 1;
+    const [tilt, thin] = [(Math.PI / 2) * falls, isFumble ? LEAF.thin : 1];
+    // So high is its middle when it stands on its edge like that: it rocks on the floor, and not into it.
+    const high = RADIUS * Math.abs(Math.cos(tilt)) + FLAT * thin * Math.sin(tilt);
+    made.position.set(this.rolls * (rolled + sways * LEAF.sways), SLOT.y * (1 - down) + RADIUS * down + 0.1 * Math.sin(flies * Math.PI) - (RADIUS - high) * flies, z);
+    made.rotation.set(-tilt, 0, (-this.rolls * rolled) / RADIUS + sways * 0.5, "YXZ");
+    made.scale.z = thin;
     if (stands > 0) this.leave(made, smoothstep(LEAVES.from + LEAVES.stands, LEAVES.from + LEAVES.stands + LEAVES.seconds, leaves));
   }
   /** On its edge from where it stands now, along a bend. */

@@ -6,14 +6,13 @@ import { coin } from "./coins.ts";
 import { type Glow, glowing, shine } from "./glow.ts";
 import { coinJar } from "./jar.ts";
 import { passes } from "./laps.ts";
-import { type At, DUCKS, flies, lay, scene } from "./scene.ts";
+import { type At, between, DUCKS, flies, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, lasts, steps } from "./sight.ts";
+import { along, comesRound, lasts, steps } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
 
 // The evening on which the neighbours change each other's locks.
 
-const between = (from: At, to: At, share: number, hop = 0): At => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share + Math.sin(share * Math.PI) * hop, from[2] + (to[2] - from[2]) * share];
 /** Its middle is at the origin. */
 export function padlock(color: string): Promise<THREE.Group> {
   return new Workbench(`padlock ${color}`).add("gloss", put(board(0.24, 0.2, 0.1, 0.035), 0, 0, 0), color).add("gloss", cutTorus(0.075, 0.023, Math.PI).translate(0, 0.1, 0), "#c9d3df").add("gloss", ball(0.03, 0, 0.01, 0.05), "#4a3a6a").add("gloss", put(board(0.02, 0.06, 0.012, 0.004), 0, -0.03, 0.052), "#4a3a6a").glue();
@@ -55,9 +54,9 @@ export const makersTiptoeOut = scene({
     const isBack = smoothstep(LEAVING.back, LEAVING.home, part);
     for (const [i, color] of [DUCKS.coldStorage, DUCKS.bull, DUCKS.crab].entries()) {
       const step = Math.abs(Math.sin((time / TIPTOE + i * 0.35) * Math.PI));
-      const along = 1.03 - i * 0.51 + gone * (1 - isBack) * 0.3;
+      const ahead = 1.03 - i * 0.51 + gone * (1 - isBack) * 0.3;
       const looksRound = i === 2 ? Math.sin(smoothstep(0.3, 0.6, gone) * Math.PI) : 0;
-      stage.person({ x: -side * (0.12 - i * 0.42), z: along, size: 0.88, turn: -side * 0.75, tilt: 0.1, stretch: 0.02 + step * 0.08, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
+      stage.person({ x: -side * (0.12 - i * 0.42), z: ahead, size: 0.88, turn: -side * 0.75, tilt: 0.1, stretch: 0.02 + step * 0.08, looks: side * looksRound * 1.2, color, arms: [{ out: 0.75 + step * 0.2, fore: 0.25 }, { out: 0.75 + step * 0.2, fore: 0.25 }] });
     }
   },
   sounds: (audio, before, time) => {
@@ -72,7 +71,6 @@ const holdsOut = (hand: number): Arm => ({ to: [hand * GIVEN.x, GIVEN.y, GIVEN.z
 const PAYS = 4.6;
 /** Seconds from and to: into the box of tools, and the next one out of the jar. */
 const [INTO_THE_BOX, OUT_OF_THE_JAR] = [[2.7, 3.1], [3.85, 4.5]] as const;
-const along = (part: number, [from, to]: readonly [number, number]): number => clamp((part - from) / (to - from), 0, 1);
 /** The jar that belonged to everybody, ten years on. What is left in it pays for locks, and whoever carried it to safety hands it out. */
 export const leftOverCoins = scene({
   still: 1.7,
