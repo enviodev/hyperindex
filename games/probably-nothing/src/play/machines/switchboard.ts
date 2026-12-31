@@ -50,7 +50,7 @@ export class Switchboard {
   /** Somebody has pressed a picture, and the plug may go there by itself. */
   onAsked: ((caller: Caller) => void) | null = null;
   readonly plug: Grip;
-  private readonly lamps: THREE.InstancedMesh;
+  private readonly lamps: THREE.MeshBasicMaterial[] = [];
   private readonly shares = CALLERS.map(() => 0);
   private readonly cord: THREE.Mesh;
   /** Where the end of the plug was when the cord was last drawn. */
@@ -86,22 +86,26 @@ export class Switchboard {
     this.group.name = "the switchboard and all that is on it";
     this.group.add(stand);
     const { high } = BOARD;
-    this.lamps = new THREE.InstancedMesh(new THREE.SphereGeometry(LAMP.radius, 20, 12), new THREE.MeshBasicMaterial(), CALLERS.length);
-    this.lamps.name = "lamps of the switchboard";
-    this.lamps.frustumCulled = false;
-    this.group.add(this.lamps);
+    const bulb = new THREE.SphereGeometry(LAMP.radius, 20, 12);
     const paper = paperOf(drawCards());
     for (const [i, caller] of CALLERS.entries()) {
-      const at = new THREE.Vector3(xOf(caller), high, FRONT);
-      this.lamps.setMatrixAt(i, new THREE.Matrix4().makeTranslation(at.x, high + PLACES.lamp, FRONT + 0.012));
+      // The slip speaks of lamps and the picture is what is chosen, so a press on either is meant for the same one.
+      const column = new THREE.Group();
+      column.position.set(xOf(caller), high, FRONT);
+      const glass = new THREE.MeshBasicMaterial();
+      this.lamps.push(glass);
+      const lamp = new THREE.Mesh(bulb, glass);
+      lamp.name = `lamp ${caller}`;
+      lamp.position.set(0, PLACES.lamp, 0.012);
       const card = new THREE.Mesh(cardShape(i), paper);
       card.name = `card ${caller}`;
       card.receiveShadow = true;
-      card.position.set(at.x, high + PLACES.card, FRONT + 0.004);
-      this.group.add(card);
-      const socket: Socket = { id: caller, on: this.group, at: new THREE.Vector3(at.x, high + PLACES.socket, FRONT + 0.012), turn: turned(0), snapsWithin: 0.07, accepts: () => this.connected === null };
+      card.position.set(0, PLACES.card, 0.004);
+      column.add(lamp, card);
+      this.group.add(column);
+      const socket: Socket = { id: caller, on: this.group, at: new THREE.Vector3(xOf(caller), high + PLACES.socket, FRONT + 0.012), turn: turned(0), accepts: () => this.connected === null };
       this.sockets.push(socket);
-      this.grips.push({ id: `helpline-${caller}`, verb: "press", on: this.group, object: card, radius: 0.13, isWhole: true, enabled: false, onPress: () => this.onAsked?.(caller) });
+      this.grips.push({ id: `helpline-${caller}`, verb: "press", on: this.group, object: column, radius: 0.13, isWhole: true, enabled: false, onPress: () => this.onAsked?.(caller) });
     }
     plug.position.set(HOOK.x, high + HOOK.y, HOOK.z);
     plug.quaternion.copy(turned(Math.PI / 2));
@@ -152,9 +156,7 @@ export class Switchboard {
     this.pullCord();
   }
   private shine(): void {
-    const color = new THREE.Color();
-    for (const [i, share] of this.shares.entries()) this.lamps.setColorAt(i, color.lerpColors(LAMP.out, LAMP.lit, share));
-    this.lamps.instanceColor!.needsUpdate = true;
+    for (const [i, share] of this.shares.entries()) this.lamps[i]!.color.lerpColors(LAMP.out, LAMP.lit, share);
   }
   private endOfPlug(): THREE.Vector3 {
     return this.group.worldToLocal(this.plug.object.localToWorld(new THREE.Vector3(0, 0, CORD.tail)));

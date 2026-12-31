@@ -5,11 +5,11 @@ import type { TargetKind } from "../shared/types.ts";
 import { breathing } from "../src/cabin/dark-breathing.ts";
 import { breakLongWords, List, LIST_IN_VIEW, LIST_LETTER, wallInView } from "../src/cabin/dark-list.ts";
 import { cueCardLayout } from "../src/world/cue-card.ts";
-import { helplineNoticed, isNoticed, nothingNoticed, Noticing, type Noticed, whatHelplineKnows, wrongAnswer } from "../src/story/helpline-has-read-you.ts";
+import { helplineNoticed, isNoticed, nothingNoticed, Noticing, type Noticed, saidToYou, whatHelplineKnows, wrongAnswer } from "../src/story/helpline-has-read-you.ts";
 import type { MaskId } from "../src/toys/masks.ts";
 import { MASK_IDS } from "../src/toys/where.ts";
 import { darkStory } from "../src/story/dark-story.ts";
-import { type Line, READ_YOU, WE_HAVE_LOOKED } from "../src/story/script.ts";
+import { type Line, READ_YOU, STORY, WE_HAVE_LOOKED } from "../src/story/script.ts";
 
 const RIDDEN = ["genesis", "dao", "kitties"];
 const nobody = { noticed: null, read: 0, completed: [], answered: [] };
@@ -146,11 +146,11 @@ const CLAIMS: readonly { says: RegExp; isTrue: (player: { worn: MaskId | null; n
   { says: /\bmany rides\b/, isTrue: ({ completed }) => completed.length > 1 },
   { says: /behind that mask/, isTrue: ({ worn }) => worn !== null && worn !== "me" },
   { says: /didn't even want a mask/, isTrue: ({ worn }) => worn === "me" },
-  { says: /look at nearly everything/, isTrue: ({ noticed }) => noticed !== null && noticed.read >= noticed.passed && noticed.read + noticed.passed >= 20 },
+  { says: /look at nearly everything/, isTrue: ({ noticed }) => noticed !== null && noticed.read / (noticed.read + noticed.passed) >= 3 / 4 && noticed.read + noticed.passed >= 20 },
   { says: /looked at you, too/, isTrue: () => true },
 ];
 test("on the telephone the Helpline only says of somebody what is so, and has something for everybody", () => {
-  const reads = [[0, 0], [0, 40], [19, 21], [20, 20], [40, 0], [12, 0]] as const;
+  const reads = [[0, 0], [0, 40], [20, 20], [29, 11], [30, 10], [40, 0], [12, 0]] as const;
   const kept = [null, ...[true, false].flatMap((isWhole) => reads.map(([read, passed]) => ({ ...nothingNoticed(isWhole), read, passed })))];
   const players = [...MASK_IDS, null].flatMap((worn) => kept.flatMap((noticed) => [8, 9, 10].map((rides) => ({ worn, noticed, completed: Array.from({ length: rides }, (_, i) => `${i}`) }))));
   const said = players.map((player) => ({ player, text: helplineNoticed(player)[1] }));
@@ -163,4 +163,10 @@ test("on the telephone the Helpline only says of somebody what is so, and has so
     // What it reads out in the dark later is news.
     saidAgain: Object.values(READ_YOU).flatMap((lines) => Object.values(lines)).filter(([, text]) => every.some((one) => one.includes(text))).length,
   }).toEqual({ untrue: [], unclaimed: [], neverSaid: [], tooLong: [], saidAgain: 0 });
+});
+
+test("of all the calls only the one before the letters is about whoever picks it up, and the rest of it stays", () => {
+  const rides = Array.from({ length: 9 }, (_, i) => `${i}`);
+  const changed = Object.entries(STORY).flatMap(([id, { call }]) => saidToYou(call, { worn: "me", noticed: null, completed: rides }).flatMap((line, i) => (line === call[i] ? [] : [`${id}: ${line[1]}`])));
+  expect(changed).toEqual(["letters: You've been on nine rides now. You didn't even want a mask."]);
 });

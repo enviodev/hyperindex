@@ -35,10 +35,10 @@ import { DESKTOP } from "./story/desktop-words.ts";
 import { firstCall } from "./story/first-call.ts";
 import { darkStory, PAPER_TORN } from "./story/dark-story.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
-import { helplineNoticed, type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/helpline-has-read-you.ts";
+import { type Noticed, nothingNoticed, Noticing, saidToYou, wrongAnswer } from "./story/helpline-has-read-you.ts";
 import { BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, PICTURE_IS_GONE, STILL_LOADING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
 import { nudge } from "./story/nudge.ts";
-import { LAMP_LESSON, LOCKED, LOOK, MORNING, isAsked, STORY, type Line, type Nudges, UNANSWERED, WE_HAVE_LOOKED, WHO_CALLED } from "./story/script.ts";
+import { LAMP_LESSON, LOCKED, LOOK, MORNING, isAsked, STORY, type Line, type Nudges, UNANSWERED, WHO_CALLED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
@@ -746,7 +746,7 @@ export class Game {
           talk.hush();
           audio.pickUp();
           cabin.isAnswered = true;
-          await say(call.map((line) => (line === WE_HAVE_LOOKED.onNineRides.anybody ? helplineNoticed(save.data) : line)));
+          await say(saidToYou(call, save.data));
           cabin.isAnswered = false;
           audio.clunk(0.4);
         }

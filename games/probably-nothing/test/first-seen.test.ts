@@ -114,3 +114,20 @@ test("whoever breathes behind the steel door stops at once when it opens", async
   await place.run(0.2);
   expect({ isHeard: before > 0.1, isQuiet: place.loudness < before * 0.05 }).toEqual({ isHeard: true, isQuiet: true });
 });
+
+test("whoever goes home before an ending is over hears no more of it there, and nothing waits for them for ever", async () => {
+  const leaves = async (look: string, after: number) => {
+    const { ending, ride, talk, said, run } = await standAt(look);
+    void ending.arrive(ride);
+    await run(after);
+    const before = said.length;
+    talk.hush();
+    ending.dispose?.();
+    ending.update = () => {};
+    await run(10);
+    return { look, after, saidLater: said.slice(before).map(({ text }) => text), waiting: vi.getTimerCount() };
+  };
+  const left: Awaited<ReturnType<typeof leaves>>[] = [];
+  for (const [look, after] of [["letters", 1], ["letters", 3], ["head", 3], ["locks", 0.5], ["locks", 3], ["locks", 12]] as const) left.push(await leaves(look, after));
+  expect(left.filter(({ saidLater, waiting }) => saidLater.length > 0 || waiting > 0)).toEqual([]);
+});

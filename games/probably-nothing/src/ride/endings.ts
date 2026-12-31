@@ -36,6 +36,14 @@ export interface Ending {
 export const CURTAIN_SECONDS = 1.1;
 
 export const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
+/** The waits of an ending that somebody may leave before it is over. From then on none of them ends: nothing more is said about a place in the room. */
+class Waits {
+  private isLeft = false;
+  readonly wait = (seconds: number) => new Promise<void>((done) => setTimeout(() => this.isLeft || done(), seconds * 1000));
+  leave(): void {
+    this.isLeft = true;
+  }
+}
 export const solid = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.castShadow = mesh.receiveShadow = true;
@@ -120,6 +128,7 @@ const CARD_ON_THE_BARS = { wide: 0.96, high: 0.46, x: 0.84, y: 1.62, string: 0.1
 /** A wooden stop before bars, and the dark behind them. Something in there breathes. What it is comes later: nothing here may give it away. */
 class BarsInTheDark implements Ending {
   readonly stopShort = 5.2;
+  private readonly waits = new Waits();
   private readonly materials: Materials;
   private readonly wire: LitWire;
   private readonly card = new THREE.Group();
@@ -170,18 +179,20 @@ class BarsInTheDark implements Ending {
   }
   async arrive({ services: { talk, audio } }: Ride): Promise<void> {
     audio.gateMusic(0.25, 1.5);
-    await wait(ASLEEP.unspoken);
-    while (talk.busy) await wait(0.2);
+    await this.waits.wait(ASLEEP.unspoken);
+    while (talk.busy) await this.waits.wait(0.2);
     await talk.say(BEHIND_THE_BARS);
-    await wait(0.8);
+    await this.waits.wait(0.8);
   }
   dispose(): void {
+    this.waits.leave();
     this.breathing?.dispose();
   }
 }
 /** At the end of the line, and what was behind it. */
 class SteelDoor implements Ending {
   readonly stopShort = 6.6;
+  private readonly waits = new Waits();
   private readonly materials: Materials;
   private readonly door = new THREE.Group();
   private readonly bulb = new THREE.MeshBasicMaterial();
@@ -260,11 +271,12 @@ class SteelDoor implements Ending {
     this.breathing!.hold();
     audio.door(5);
     audio.cryo(0.17);
-    await wait(3.4);
+    await this.waits.wait(3.4);
     await talk.say(DOOR.open);
-    await wait(0.6);
+    await this.waits.wait(0.6);
   }
   dispose(): void {
+    this.waits.leave();
     this.breathing?.dispose();
   }
 }
@@ -286,6 +298,7 @@ const HEART_OF_IT = 2.2;
 /** Where it hangs, with nothing left to open. Somebody calls, and the player puts them through. */
 class DeepGallery implements Ending {
   readonly stopShort = 6.5;
+  private readonly waits = new Waits();
   private readonly machine = new Machine();
   private readonly materials: Materials;
   private readonly wire: LitWire;
@@ -361,25 +374,26 @@ class DeepGallery implements Ending {
   async arrive(ride: Ride): Promise<void> {
     const { board } = this;
     const { hands, services: { talk, audio } } = ride;
-    while (talk.busy) await wait(0.2);
+    while (talk.busy) await this.waits.wait(0.2);
     audio.gateMusic(1, 2);
-    await wait(0.8);
+    await this.waits.wait(0.8);
     void talk.say(SWITCHBOARD.calling, { after: REST_SECONDS }).then(() => (this.isAsked = true));
     // From the first word, for whoever is quick: the plug goes in, and is answered once it has been said what it is for.
-    while (!talk.line && !this.isAsked) await wait(0.1);
+    while (!talk.line && !this.isAsked) await this.waits.wait(0.1);
     board.isOpen = true;
     hands.breathing = [board.plug];
     ride.onLever = () => this.putThrough(ride, NOBODY_CHOSE);
     ride.glanceAt = board.group.localToWorld(new THREE.Vector3(0, BOARD_MIDDLE, 0));
     ride.slip.print({ what: SWITCHBOARD.slip }, [], true);
-    while (this.since === null || !this.isAsked) await wait(0.1);
-    await wait(Math.max(0, PICKS_UP - this.since));
+    while (this.since === null || !this.isAsked) await this.waits.wait(0.1);
+    await this.waits.wait(Math.max(0, PICKS_UP - this.since));
     ride.slip.takeOff(false);
     let isAnswered = false;
     void talk.say(SWITCHBOARD.answered).then(() => (isAnswered = true));
-    while (!isAnswered && !(audio.areVoicesHeard && talk.line === SWITCHBOARD.answered[0] && talk.secondsLeft < LAST_WORD)) await wait(0.1);
+    while (!isAnswered && !(audio.areVoicesHeard && talk.line === SWITCHBOARD.answered[0] && talk.secondsLeft < LAST_WORD)) await this.waits.wait(0.1);
   }
   dispose(): void {
+    this.waits.leave();
     this.board.dispose();
   }
 }

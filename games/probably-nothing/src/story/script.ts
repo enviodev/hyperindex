@@ -72,7 +72,7 @@ export const WE_HAVE_LOOKED = {
     masked: ["helpline", "You've been on nine rides now. We know who's behind that mask."],
     /** They stood before the mirror and stayed as they are. */
     unmasked: ["helpline", "You've been on nine rides now. You didn't even want a mask."],
-    /** They read at least half of at least twenty things. */
+    /** They read at least three quarters of at least twenty things. */
     reader: ["helpline", "You've been on nine rides now. You look at nearly everything."],
     anybody: ["helpline", "You've been on nine rides now. We've looked at you, too."],
   },

@@ -28,10 +28,10 @@ test("one lamp blinks after another, never two at once and never faster than one
 });
 
 const cards = ({ ride }: AtTheEnd): Record<Caller, THREE.Object3D> => Object.fromEntries(CALLERS.map((caller) => [caller, ride.scene.getObjectByName(`card ${caller}`)!])) as Record<Caller, THREE.Object3D>;
-test("on every screen the cards and the plug are all in the picture, within reach, and as wide as a finger", async () => {
+test("on every screen the cards with their lamps and the plug are all in the picture, within reach, and as wide as a finger", async () => {
   const place = await standAt("locks");
   const board = place.ride.scene.getObjectByName("the switchboard and all that is on it")!;
-  const parts = [...Object.values(cards(place)), board.getObjectByName("the plug")!];
+  const parts = [...Object.values(cards(place)).map((card) => card.parent!), board.getObjectByName("the plug")!];
   const seen = Object.fromEntries(Object.entries(SCREENS).map(([name, size]) => {
     const eye = eyeAt(place, size);
     const boxes = parts.map((part) => onScreen(eye, part, size));
@@ -41,7 +41,7 @@ test("on every screen the cards and the plug are all in the picture, within reac
     return [name, { isInside: boxes.every(({ isInside }) => isInside), isWide: boxes.slice(0, 3).every(({ wide, high }) => Math.min(wide, high) >= 40), areApart: second! - first! >= 40, isInReach: Math.max(...metres) < 4.5 }];
   }));
   const fine = { isInside: true, isWide: true, areApart: true, isInReach: true };
-  // Held on its side a phone is low, and so are the cards: there a finger has all of the way to the next one.
+  // Held on its side a phone is low, and each is 37 pixels wide: there a finger has all of the way to the next one.
   expect(seen).toEqual({ computer: fine, phone: fine, "phone on its side": { ...fine, isWide: false } });
 });
 

@@ -153,13 +153,17 @@ export function whatHelplineKnows({ noticed, read, completed, answered }: Player
 const NINE = 9;
 /** Tags that somebody has to have come past before it may say how they look at things. */
 const ENOUGH = 20;
+/** Of those, how many are nearly everything. Whoever tries everything reads more than nine in ten, and whoever only does what is asked less than a third. */
+const NEARLY_ALL = 0.75;
 /** What it says on the telephone after nine rides: that it has been looking, and one thing that is true of whoever is playing. `worn` is a mask, or "me" for whoever would rather have none, or null for whoever hasn't been asked. */
 export function helplineNoticed({ worn, noticed, completed }: Pick<Player, "noticed" | "completed"> & { worn: MaskId | null }): Line {
   const { onNineRides, onManyRides } = WE_HAVE_LOOKED;
   const [read, passed] = [noticed?.read ?? 0, noticed?.passed ?? 0];
-  const reads = read + passed >= ENOUGH && read >= passed ? "reader" : "anybody";
+  const reads = read + passed >= ENOUGH && read >= (read + passed) * NEARLY_ALL ? "reader" : "anybody";
   if (completed.length !== NINE) return onManyRides[reads];
   return onNineRides[worn === "me" ? "unmasked" : worn ? "masked" : reads];
 }
+/** A telephone call as it is for this player: where the Helpline says that it has looked, it says at whom. */
+export const saidToYou = (call: readonly Line[], player: Parameters<typeof helplineNoticed>[0]): Line[] => call.map((line) => (line === WE_HAVE_LOOKED.onNineRides.anybody ? helplineNoticed(player) : line));
 /** The last thing on the paper. It is true: see `Noticed`. */
 export const NEVER_LEFT = ["THIS LIST IS IN YOUR BROWSER.", "IT WAS SENT TO NOBODY."];
