@@ -10,6 +10,7 @@ import { CRUISE } from "./pace.ts";
 import { Screen } from "./screen.ts";
 import { FRAME, OPENING, TUBE } from "./television-size.ts";
 import { toySurface, readable } from "./toys.ts";
+import { BY_ITSELF, WhistleCord } from "./whistle-cord.ts";
 import { board, cord, crumb, cutOut, Label, PAINT, plain, put, roundedShape, scrap, turned, Workbench } from "./workshop.ts";
 
 /** What the front wheels roll on, whichever track it is, and how big they are. */
@@ -233,6 +234,9 @@ export async function television(): Promise<THREE.Group> {
   return bench.glue();
 }
 
+/** Metres that the cord of the whistle can be pulled down. */
+const CORD_GOES = 0.13;
+
 export interface WagonControls {
   onWhistle(): void;
   /** GM-9 has been pressed. */
@@ -257,6 +261,7 @@ export class Wagon {
   readonly charge = new Gauge("LAMP");
   readonly speed = new Gauge("SPEED");
   readonly gm9: Gm9;
+  readonly cord = new WhistleCord();
   private readonly whistleCord: THREE.Object3D;
   private readonly wheelModels: Record<Exclude<WheelState, "off">, THREE.Object3D>;
   private wheelState: WheelState = "fine";
@@ -434,10 +439,15 @@ export class Wagon {
     this.lens.color.copy(color);
   }
 
+  private hangCord(): void {
+    this.whistleCord.position.y = -this.cord.depth * CORD_GOES;
+  }
   /** The whistle, for the driver's hands, and what can be pressed. */
   controls({ onWhistle, onPoke, onTelevision }: WagonControls): Grip[] {
+    const { cord } = this;
+    cord.onPull = onWhistle;
     return [
-      { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, owner: "wagon", verb: "pull", path: (t) => this.anchors.whistle.position.clone().add(new THREE.Vector3(0, -t * 0.13, 0)), springsBack: true, onMove: (t) => (this.whistleCord.position.y = -t * 0.13), onDone: onWhistle },
+      { id: "whistle", on: this.body, object: this.whistleCord, radius: 0.08, enabled: true, owner: "wagon", verb: "pull", path: (t) => this.anchors.whistle.position.clone().add(new THREE.Vector3(0, -t * CORD_GOES, 0)), springsBack: true, byItself: BY_ITSELF, rest: () => cord.rests, onMove: (t) => (cord.pulledTo(t), this.hangCord()), onDone: () => cord.pulledAllTheWay() },
       { id: "gm9", on: this.gm9.group, object: this.gm9.group, radius: 0.13, enabled: false, owner: "wagon", verb: "press", onPress: onPoke },
       { id: "television", on: this.set, object: this.screen.mesh, radius: TUBE.height / 2, enabled: true, owner: "wagon", verb: "press", onPress: onTelevision },
     ];
@@ -455,6 +465,8 @@ export class Wagon {
     body.rotation.z = Math.sin(this.time * 2.1) * 0.0045 * run + limp * 0.007;
     body.rotation.x = Math.sin(this.time * 3.3) * 0.002 * run - limp * 0.003;
     body.position.y = Math.max(0, Math.sin(this.turnedBy * WHEEL.radius * 0.97)) ** 14 * 0.006 * run - limp * 0.006;
+    // A key may be pulling it.
+    this.hangCord();
     this.whistleCord.rotation.set(Math.sin(this.time * 2.7) * 0.05 * run, 0, Math.sin(this.time * 2.1 + 1) * 0.07 * run);
     this.charge.update(dt);
     this.speed.value = clamp(Math.abs(speed) / (CRUISE * 1.25), 0, 1);

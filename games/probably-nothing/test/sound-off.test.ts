@@ -19,7 +19,7 @@ const recording = (audio: GameAudio, seconds: number): AudioBuffer => {
   return buffer;
 };
 /** Neither a sound nor a volume. */
-const NOT_HEARD = ["constructor", "update", "wake", "stop", "setVolume", "gateMusic", "hushMusic", "setRoom", "prepareRooms", "setQuiet", "setHash", "voiceLoudness", "note", "from", "listensFrom", "sits"];
+const NOT_HEARD = ["constructor", "update", "wake", "stop", "setVolume", "gateMusic", "hushMusic", "setRoom", "prepareRooms", "setQuiet", "setHash", "voiceLoudness", "note", "from", "listensFrom", "sits", "wheelIs"];
 const source = readFileSync(new URL("../src/engine/audio.ts", import.meta.url), "utf8");
 const isPrivate = (name: string) => new RegExp(`^  private (async )?${name}\\(`, "m").test(source);
 /** All that others can call, so a new one is in here by itself. Those that can't do with a 1 for everything say what they need. */
@@ -66,6 +66,7 @@ test("whatever makes a sound passes one volume on every way to the speakers, and
     made.set(name, paper.sources.slice(before));
     audio.stop();
     audio.cryo(0);
+    audio.setWheels(0);
   }
   // The tune of the room is worked out first.
   const beforeTheme = paper.sources.length;

@@ -1,4 +1,5 @@
 import type { Device } from "../story/cast.ts";
+import type { WheelState } from "../world/wagon.ts";
 import { Echoes } from "./echoes.ts";
 import { type Ear, type Heard, heardFrom, type Point } from "./from-there.ts";
 import { atOnce, inSlices } from "./in-slices.ts";
@@ -10,6 +11,7 @@ import { type Place, Places, staysFor } from "./places.ts";
 import type { RoomId } from "./room.ts";
 import { musicLevel, Theme } from "./theme.ts";
 import { type MadeOf, TOY_SOUNDS, type ToySound } from "./toy-sounds.ts";
+import { bedOf, type Hit, HowOften, pairAt, wheelsIn } from "./wheels.ts";
 
 interface Song {
   bpm: number;
@@ -44,6 +46,12 @@ const CRYO_BPM = 84;
 const AHEAD = { onTheWay: 1.2, loading: 4 };
 /** Seconds in which notes go that were in already when another song begins: of the tune, and of the ground under it. */
 const TAKEN_BACK_IN = { tune: 0.12, ground: 0.4 };
+/** Seconds from asking for a song to its first note. */
+const BEGINS_IN = 0.3;
+/** Seconds after the last word in which the wheels still hold back: REST_SECONDS in src/story/talk.ts. That quiet belongs to whoever listened. */
+const REST_AFTER_WORDS = 3.5;
+/** Makes a pair of knocks as loud as loudness.ts says. */
+const WHEELS_AT = 0.165;
 /** How loud the song and the rigs go on while somebody speaks. */
 const UNDER_A_VOICE = { song: 0.29, rigs: 0.5 };
 /** What goes on by itself, where people lost what they had: 3 dB less. */
@@ -144,6 +152,17 @@ interface Played {
   at: number;
   volume: number;
 }
+/** What somebody does with a whistle that is blowing. */
+export interface Toot {
+  /** The cord goes up. */
+  release(): void;
+  /** Its pitch, as a share of its own. */
+  bend(share: number): void;
+}
+/** Seconds: a whistle that is let go before the first of them stops then, and is gone after the others. */
+const PIP = { under: 0.2, fades: 0.07 };
+/** Seconds in which a whistle gets to another pitch. */
+const BENDS_IN = 0.06;
 /** Seconds in which a sound goes that is cut off. */
 const CUT_IN = 0.03;
 function endAfter({ source, level, at, volume }: Played, seconds: number, fades: number): void {
@@ -211,6 +230,19 @@ export class GameAudio {
   private lastBrass = 0;
   private hums: AudioBufferSourceNode | null = null;
   private songId: SongId | null = null;
+  /** The quarters of the song, or of the room's own time without one. The wheels take their places on them. */
+  private quarters!: Beat;
+  private beatSeconds!: number;
+  private readonly howOften = new HowOften();
+  private wheelSpeed = 0;
+  private wheel: WheelState = "fine";
+  private bed = bedOf("cabin");
+  /** The beat that the wagon set off on, or null while it stands. */
+  private setsOff: number | null = null;
+  /** What the wheels are still to do. */
+  private toCome: Played[] = [];
+  /** When somebody spoke last. */
+  private lastWord = -Infinity;
   /** The eighths of the song that is playing. */
   private eighths: Beat | null = null;
   private readonly ground: Part;
@@ -275,6 +307,7 @@ export class GameAudio {
     this.wind = gain(0, this.out("world", 0));
     this.cooler = gain(0, this.out("world", 0));
     this.breaths = new Beat(context.currentTime, 60 / CRYO_BPM);
+    this.keepTime(context.currentTime, SONGS.cabin);
     const howl = context.createBiquadFilter();
     howl.type = "bandpass";
     howl.frequency.value = 320;
@@ -414,6 +447,7 @@ export class GameAudio {
   /** Where we are, by how it echoes. */
   setRoom(id: RoomId): void {
     this.rooms.goTo(id);
+    this.bed = bedOf(id);
   }
   /** Works out how these echo before anybody gets there. */
   prepareRooms(...ids: RoomId[]): void {
@@ -481,6 +515,48 @@ export class GameAudio {
     this.glide(this.rumble.gain.gain, clamp(speed / 9, 0, 1.4) * 1.1, 0.3);
     this.glide(this.rumble.filter.frequency, 60 + speed * 11, 0.3);
   }
+  /** How fast the wheels turn. They keep to the beat of the band, and the speed only says how often one hears them. */
+  setWheels(speed: number): void {
+    this.wheelSpeed = speed;
+    if (this.howOften.at(speed, this.now) > 0) return;
+    this.setsOff = null;
+    this.takeWheelsBack();
+  }
+  /** What the left front wheel is now. */
+  wheelIs(wheel: WheelState): void {
+    this.wheel = wheel;
+    this.takeWheelsBack();
+  }
+  /** The wheels go by this from now on. */
+  private keepTime(begins: number, { bpm }: Song): void {
+    this.takeWheelsBack();
+    this.setsOff = null;
+    this.beatSeconds = 60 / bpm;
+    this.quarters = new Beat(begins, this.beatSeconds);
+  }
+  /** Whatever hasn't been heard yet won't be. */
+  private takeWheelsBack(): void {
+    for (const { source, at } of this.toCome) if (at > this.now) source.stop(this.now);
+    this.toCome = [];
+  }
+  /** Goes in one beat ahead: longer than nearly every pause of the page, and short enough to follow the eyes of the driver. */
+  private turnWheels(): void {
+    const { now, quarters, beatSeconds: seconds } = this;
+    const every = this.howOften.at(this.wheelSpeed, now);
+    if (every === 0) return quarters.skipTo(now);
+    this.toCome = this.toCome.filter(({ at }) => at > now);
+    const hasVoice = this.speaking.size > 0 || now - this.lastWord < REST_AFTER_WORDS;
+    for (const { step, at } of quarters.due(now, now + seconds)) {
+      this.setsOff ??= step;
+      this.knock(wheelsIn({ at, seconds, nth: step }, every, { wheel: this.wheel, bed: this.bed, hasVoice, first: this.setsOff }));
+    }
+  }
+  private knock(hits: readonly Hit[]): void {
+    for (const { sound, volume, ...how } of hits) {
+      const played = this.playToy(sound, { ...how, volume: volume * WHEELS_AT, to: this.nowhere.around });
+      if (played) this.toCome.push(played);
+    }
+  }
   setWind(volume: number): void {
     this.glide(this.wind.gain, volume, 1.5);
   }
@@ -505,6 +581,8 @@ export class GameAudio {
 
   play(id: SongId): void {
     if (this.songId === id) return;
+    const begins = this.context.currentTime + (id === "cabin" ? 0 : BEGINS_IN);
+    this.keepTime(begins, SONGS[id]);
     this.songId = id;
     this.goInto(SONGS[id]);
     this.takeSongBack();
@@ -514,13 +592,14 @@ export class GameAudio {
       return;
     }
     this.theme?.fade(3);
-    this.eighths = new Beat(this.context.currentTime + 0.3, 30 / this.song.bpm);
-    for (const part of [this.ground, this.tune]) part.keepTo(new Beat(this.context.currentTime + 0.3, 30 / this.song.bpm));
+    this.eighths = new Beat(begins, 30 / this.song.bpm);
+    for (const part of [this.ground, this.tune]) part.keepTo(new Beat(begins, 30 / this.song.bpm));
     this.update();
   }
   stop(): void {
     this.songId = null;
     this.goInto(SONGS.cabin);
+    this.keepTime(this.now, SONGS.cabin);
     this.takeSongBack();
     this.theme?.fade(1);
   }
@@ -572,6 +651,7 @@ export class GameAudio {
         this.noiseHit(at + 0.3, 0.88, 0.18, "bandpass", 500, this.cooler, 900);
       }
     }
+    this.turnWheels();
     if (!this.eighths) return;
     for (const { step, at } of this.ground.due(currentTime, until)) this.playGround(step, at);
     for (const { step, at } of this.tune.due(currentTime, until)) this.playTune(step, at);
@@ -712,6 +792,7 @@ export class GameAudio {
     this.duck.turn(UNDER_A_VOICE.song, 0.25);
     this.rigsDuck.turn(UNDER_A_VOICE.rigs, 0.25);
     source.onended = () => {
+      this.lastWord = context.currentTime;
       this.speaking.delete(stop);
       this.voices.delete(panner);
       if (this.speaking.size > 0) return;
@@ -770,11 +851,12 @@ export class GameAudio {
   coldLamp(): void {
     this.noiseHit(this.now, 0.35 * AS_IT_IS, 0.03, "highpass", 1800, this.out("world", 0));
   }
-  railJoint(speed: number): void {
-    for (const delay of [0, 0.62 / Math.max(2, speed)]) this.noiseHit(this.now + delay, 1.45, 0.05, "bandpass", 420, this.around, 210, 1);
+  /** Two axles over one joint, whenever it is asked for: for a train that nobody drives. */
+  railJoint(): void {
+    this.knock(pairAt(this.now, 60 / this.song.bpm, 1));
   }
   strike(): void {
-    this.noiseHit(this.now, 0.28 + Math.random() * 0.16, 0.018, "bandpass", 2400 + Math.random() * 900, this.effects, undefined, 3);
+    this.noiseHit(this.now, 0.245 + Math.random() * 0.14, 0.018, "bandpass", 2400 + Math.random() * 900, this.effects, undefined, 3);
   }
   ring(): void {
     for (let i = 0; i < 2; i++) {
@@ -843,9 +925,9 @@ export class GameAudio {
 
   // ---- Toys ----
 
-  /** Null if it isn't made yet. */
+  /** Null if it isn't made yet, or if the browser keeps still. */
   private playToy(name: ToySound, { volume = 1, pitch = 1, at = this.now, below = 0, above = 0, pan = 0, to = this.effects, seconds }: HowPlayed = {}): Played | null {
-    const buffer = this.soundOf(name);
+    const buffer = this.context.state === "running" ? this.soundOf(name) : null;
     if (!buffer) return null;
     const source = this.context.createBufferSource();
     source.buffer = buffer;
@@ -914,11 +996,20 @@ export class GameAudio {
     this.playToy("squeak", { volume: 0.165 * volume, pitch: pitch * (0.95 + Math.random() * 0.1), to: this.around });
   }
   /** The wagon's whistle. `far` is 0 for this one, and 1 for one that answers from the other end of the line. */
-  toot(volume = 1, far = 0): void {
+  toot(volume = 1, far = 0): Toot {
     const below = far ? 5000 - far * 3400 : 0;
     const { rates: { toot: pitch } } = this.tuned;
-    this.playToy("toot", { volume: volume * 0.22 * (1 - far * 0.8), pitch, below });
+    const played = this.playToy("toot", { volume: volume * 0.22 * (1 - far * 0.8), pitch, below });
     if (far) this.playToy("toot", { volume: volume * far * 0.15, pitch, below, at: this.now + far * 0.09, to: this.echoes });
+    return {
+      release: () => {
+        // Whoever holds on for longer hears all of it.
+        if (played && this.now - played.at < PIP.under) endAfter(played, PIP.under + PIP.fades, PIP.fades);
+      },
+      bend: (share) => {
+        if (played) this.glide(played.source.playbackRate, pitch * share, BENDS_IN);
+      },
+    };
   }
   /** A kettle that has been told it's a train: two short, one that is much too high, and then it loses its breath. */
   kettle(volume = 1): void {

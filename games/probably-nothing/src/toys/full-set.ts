@@ -130,7 +130,7 @@ export class FullSet {
       this.wheels += dt;
       if (this.wheels > 0.62) {
         this.wheels = 0;
-        audio.railJoint(4);
+        audio.railJoint();
       }
       return;
     }
