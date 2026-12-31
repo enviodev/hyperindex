@@ -95,10 +95,8 @@ type Pull = Held & PullGrip;
 /** What helping hands can do by themselves. */
 export type Task = { do: "carry"; grip: Grip; to: Socket } | { do: "pull" | "press"; grip: Grip };
 
-/** Things can be lifted from this far, in metres, and pressed, pulled or claimed from further. */
+/** Things can be lifted from this far, in metres, and pressed, pulled, flicked or claimed from further. */
 const REACH = 4.5;
-/** A finger only gives something a push, and needn't have it in the hand. */
-const PUSHES_WITHIN = 7;
 const CLAIM = 10;
 const NEAR_ENOUGH_PIXELS = 48;
 const MOST_THROW = 9;
@@ -419,8 +417,10 @@ export class Hands {
    * a new finger, the wagon rolls on, and on a slow phone that is further than a finger is wide. Returns what it is.
    */
   choose(): Grip | null {
-    const grip = this.input.justPressed("press") ? this.pick() : null;
-    this.chosen = this.input.justPressed("press") ? { grip, readable: this.pickReadable(grip) } : null;
+    const isNew = this.input.justPressed("press");
+    if (isNew) this.isFingerUsed = false;
+    const grip = isNew ? this.pick() : null;
+    this.chosen = isNew ? { grip, readable: this.pickReadable(grip) } : null;
     return grip;
   }
   /** Call it once the camera and the wagon are where they will be drawn. */
@@ -606,8 +606,9 @@ export class Hands {
     }
     return best;
   }
+  /** How far away a plaything can be had. A finger only gives something a push, and needn't have it in the hand. */
   private reachOf(grip: Grip): number {
-    return this.input.byTouch && grip.verb === "carry" && grip.onFlick ? PUSHES_WITHIN : this.reach;
+    return this.input.byTouch && grip.verb === "carry" && grip.onFlick ? CLAIM : this.reach;
   }
   /** Whether the pointer is on the box round a thing, whatever is in the hand. */
   isOnBox({ object }: Grip): boolean {

@@ -3,6 +3,8 @@ import * as THREE from "three";
 import { expect, test } from "vitest";
 import type { LooseToy } from "../../src/play/loose.ts";
 import type { Ride } from "../../src/ride/ride.ts";
+import { HEAD_TOP } from "../../src/world/gm9.ts";
+import { line } from "../../src/world/line.ts";
 import { openWorld, PICTURE, SCREENS, type World } from "./world.ts";
 
 const opening = openWorld();
@@ -15,24 +17,53 @@ async function standBeforeTheBall(world: World, metres = 3.2): Promise<Ride> {
   return ride;
 }
 
-test("whoever stands before the red ball and has heard everything sees it jump, once, and nobody who asked for less motion does", { timeout: 60_000 }, async () => {
+test("whoever rides towards the red ball sees it jump, once, while nobody speaks, on a computer and a phone, and nobody who asked for less motion does", { timeout: 60_000 }, async () => {
   const world = await opening;
-  const jumps: Record<string, number> = {};
-  for (const isStill of [false, true]) {
-    world.startAgain({ size: { ...SCREENS.computer, isStill } });
-    const ride = await standBeforeTheBall(world);
+  const seen: Record<string, unknown> = {};
+  for (const [name, size] of Object.entries({ ...SCREENS, "less motion": { ...SCREENS.computer, isStill: true } })) {
+    world.startAgain({ size });
+    const ride = await world.ride("genesis");
     const ball = redBall(ride);
-    let [times, isUp, high] = [0, false, 0];
-    await world.step(ride, 16, () => {
-      const { y } = ball.object.position;
+    let [times, isUp, high, picturesMissed] = [0, false, 0, 0];
+    for (let i = 0; i < 40 / PICTURE && ride.z > ball.object.position.z; i++) {
+      await world.step(ride, PICTURE);
+      const { x, y } = ball.object.position;
       if (y > 0.05 && !isUp) times++;
       isUp = y > 0.05;
       high = Math.max(high, y);
-    });
-    jumps[isStill ? "less motion" : "usual"] = times + Math.round(high * 100) / 100;
+      const at = line.toWorld(new THREE.Vector3(x, y, ball.object.position.z)).project(ride.camera);
+      if (y > 0.001 && (ride.teller.says !== null || Math.abs(at.x) > 0.95 || Math.abs(at.y) > 0.95)) picturesMissed++;
+    }
+    seen[name] = { times, high: Math.round(high * 100) / 100, picturesMissed };
     ride.dispose();
   }
-  expect(jumps).toEqual({ usual: 1.12, "less motion": 0 });
+  const once = { times: 1, high: 0.12, picturesMissed: 0 };
+  expect(seen).toEqual({ computer: once, phone: once, "less motion": { times: 0, high: 0, picturesMissed: 0 } });
+});
+
+test("what somebody has taken off GM-9's head and was interrupted with falls, and doesn't stay up there", { timeout: 60_000 }, async () => {
+  const world = await opening;
+  world.startAgain({ size: SCREENS.computer });
+  const ride = await world.ride("dao");
+  // Far from where the line begins, which is where his head would be if it were not on the wagon.
+  ride.skipTo(3);
+  await world.step(ride, 1);
+  const { hands, looseToys, cart: { wagon: { gm9 } } } = ride;
+  const [toy] = looseToys.toys as [LooseToy];
+  let isTaken = false;
+  looseToys.give(toy, { isOffered: true, onTaken: () => (isTaken = true) }, gm9.head);
+  toy.object.position.set(0, HEAD_TOP, 0);
+  await world.step(ride, PICTURE);
+  const { x, y } = line.toWorld(hands.pointOf(toy.grip)).project(hands.camera);
+  world.point(x, y);
+  world.point(x, y, "pointerdown");
+  await world.step(ride, 0.5);
+  const held = hands.held === toy.grip;
+  hands.letGo();
+  world.point(0, 0, "pointerup");
+  await world.step(ride, 4);
+  expect({ held, isTaken, isOnHim: toy.object.parent === gm9.head, isOnFloor: toy.object.position.y < 0.4, lies: Math.abs(toy.object.position.x) > 0.68 }).toEqual({ held: true, isTaken: true, isOnHim: false, isOnFloor: true, lies: true });
+  ride.dispose();
 });
 
 test("a tap throws the red ball at the ducks with the pizzas, and one more to GM-9, on a computer and a phone", { timeout: 60_000 }, async () => {

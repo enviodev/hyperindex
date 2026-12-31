@@ -55,8 +55,8 @@ const HELPED = THREE.MathUtils.degToRad(12);
 /** Seconds that it flies, and longer if it would have to be faster than anybody throws. */
 const FLIES_FOR = 0.8;
 const MOST = 9;
-/** It jumps up a bit, once, with a knock when it comes down again: so high, and so many times as it is told. */
-const STIR = { seconds: 0.5, knocksAt: 0.3, high: 0.12 };
+/** It jumps up a bit and bounces once, so high, without a sound: it may do that shortly before somebody speaks. */
+const STIR = { seconds: 0.5, lands: 0.3, high: 0.12 };
 
 /** Where toys lie on a ride. The same boxes, the same toys. */
 export function spotsFor(hashes: readonly string[], { count, isFree, scenes, named }: Floor): Spot[] {
@@ -127,7 +127,7 @@ interface Parts {
   scene: THREE.Scene;
   hands: Hands;
   physics: Physics;
-  audio: Pick<GameAudio, "pop" | "impact">;
+  audio: Pick<GameAudio, "pop">;
   spots: readonly Spot[];
   /** What there is to throw at. */
   aims: {
@@ -197,13 +197,14 @@ export class LooseToys {
     const from = this.middleOf(toy);
     const ahead = (at: THREE.Vector3) => (from.z - at.z) / Math.hypot(at.x - from.x, at.z - from.z);
     const [meant] = this.parts.aims.ducks().filter((at) => at.distanceTo(from) < MEANT.within && ahead(at) > MEANT.cosine).sort((one, other) => ahead(other) - ahead(one));
-    this.throw(toy, meant ? aimed(from, meant) : new THREE.Vector3(Math.sign(from.x) * HOP.aside, HOP.up, -HOP.on));
+    this.throw(toy, meant ? aimed(from, meant).velocity : new THREE.Vector3(Math.sign(from.x) * HOP.aside, HOP.up, -HOP.on));
   }
   private toss(toy: LooseToy): void {
     const to = this.parts.aims.aboard();
     if (!to) return;
-    this.throw(toy, aimed(this.middleOf(toy), to));
-    [toy.fliesFor, toy.isForThem] = [FLIES_FOR, true];
+    const { velocity, seconds } = aimed(this.middleOf(toy), to);
+    this.throw(toy, velocity);
+    [toy.fliesFor, toy.isForThem] = [seconds, true];
   }
   private flick(toy: LooseToy, velocity: THREE.Vector3): void {
     const { ducks, things } = this.parts.aims;
@@ -267,15 +268,14 @@ export class LooseToys {
   private jump(dt: number): void {
     const { stirring } = this;
     if (!stirring) return;
-    const { toy: { object, grip, mass }, since } = stirring;
+    const { toy: { object, grip } } = stirring;
+    const { lands, seconds, high } = STIR;
     if (this.parts.hands.held === grip || stirring.toy.keeper) return void (this.stirring = null);
     if (stirring.toy.loose) this.parts.physics.remove(stirring.toy.loose);
     stirring.toy.loose = null;
     const now = (stirring.since += dt);
-    const lands = STIR.knocksAt;
-    object.position.y = now < lands ? Math.sin((now / lands) * Math.PI) * STIR.high : now < STIR.seconds ? Math.sin(((now - lands) / (STIR.seconds - lands)) * Math.PI) * STIR.high * 0.2 : 0;
-    if (since < lands && now >= lands) this.parts.audio.impact(mass, 1.2, object.userData["madeOf"] as Made["madeOf"], object.position.x / 4);
-    if (now >= STIR.seconds) this.stirring = null;
+    object.position.y = now < lands ? Math.sin((now / lands) * Math.PI) * high : now < seconds ? Math.sin(((now - lands) / (seconds - lands)) * Math.PI) * high * 0.2 : 0;
+    if (now >= seconds) this.stirring = null;
   }
 
   /** Before the physics, and after the hands. */
@@ -300,7 +300,9 @@ export class LooseToys {
         if (toy.leftAt !== null && wagonZ > toy.leftAt + COMES_BACK.metres && spot.z - wagonZ < COMES_BACK.within) this.lieDown(toy);
         if (toy.leftAt === null) object.visible = wagonZ - object.position.z < HALLS_AHEAD * HALL_LENGTH;
         if (toy.fliesFor > 0) this.follow(toy, dt);
-        if (toy.leftAt === null && !toy.loose && this.stirring?.toy !== toy && Math.abs(wagonZ - object.position.z) < AWAKE) {
+        // Somebody had it in the hand and was interrupted, so it has gone back to where they took it from: nobody has it there any more.
+        const isLeftOnThem = object.parent !== this.floor;
+        if (isLeftOnThem || (toy.leftAt === null && !toy.loose && this.stirring?.toy !== toy && Math.abs(wagonZ - object.position.z) < AWAKE)) {
           this.fall(toy);
           if (object.position.y < 0.01) toy.loose!.body.sleep();
         }
@@ -330,10 +332,10 @@ export class LooseToys {
 }
 const UP = new THREE.Vector3(0, 1, 0);
 /** As fast as it has to be to get there, and longer on its way rather than faster than anybody throws. */
-function aimed(from: THREE.Vector3, to: THREE.Vector3): THREE.Vector3 {
-  let velocity = throwTo(from, to, FLIES_FOR);
-  for (let seconds = FLIES_FOR; velocity.length() > MOST && seconds < 1.6; seconds += 0.05) velocity = throwTo(from, to, seconds);
-  return velocity.clampLength(0, MOST);
+function aimed(from: THREE.Vector3, to: THREE.Vector3): { velocity: THREE.Vector3; seconds: number } {
+  let seconds = FLIES_FOR;
+  while (throwTo(from, to, seconds).length() > MOST && seconds < 1.6) seconds += 0.05;
+  return { velocity: throwTo(from, to, seconds).clampLength(0, MOST), seconds };
 }
 
 interface Made {

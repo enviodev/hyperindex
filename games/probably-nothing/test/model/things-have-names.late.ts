@@ -1,13 +1,13 @@
 import { expect, test, vi } from "vitest";
 import type { Grip } from "../../src/play/hands.ts";
-import { waysOf } from "../../src/play/touch-order.ts";
+import { nameOf } from "../../src/play/names-for-readers.ts";
 import { RIDES } from "../../src/together/rides.ts";
 import { beginEvening } from "./evening.ts";
 import { openWorld } from "./world.ts";
 
 const opening = openWorld();
 
-test("everything that can be touched, on every ride and in the first room, can be had by mouse, finger and key, and has a name for whoever has the screen read to them", { timeout: 300_000 }, async () => {
+test("everything that can be touched, on every ride and in the first room, has a name for whoever has the screen read to them", { timeout: 300_000 }, async () => {
   const world = await opening;
   const { Hands } = await import("../../src/play/hands.ts");
   const known = new Set<string>();
@@ -28,6 +28,6 @@ test("everything that can be touched, on every ride and in the first room, can b
   for (let i = 0; i < 3000 && !evening.room; i++) await evening.goOn();
   for (let i = 0; i < 90; i++) await evening.goOn();
   spy.mockRestore();
-  const without = [...known].filter((id) => Object.values(waysOf(id) ?? { none: "" }).some((words) => words.length === 0));
+  const without = [...known].filter((id) => nameOf(id) === null);
   expect({ without, areRidesSeen: onRides > 60, isRoomSeen: known.size > onRides + 5 }).toEqual({ without: [], areRidesSeen: true, isRoomSeen: true });
 });

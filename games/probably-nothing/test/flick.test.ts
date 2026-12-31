@@ -6,7 +6,6 @@ import { DraggedView, Finger } from "../src/engine/finger.ts";
 import type { Input } from "../src/engine/input.ts";
 import { Flick, throwOf } from "../src/play/flick.ts";
 import { type Grip, Hands, type Readable } from "../src/play/hands.ts";
-import { waysOf } from "../src/play/touch-order.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const DT = 1 / 60;
@@ -86,8 +85,10 @@ class Glass {
     if (hands.leaningTo && !before) this.did.push("tap");
     input.pressed = false;
   }
-  stroke({ direction, speed, seconds }: Omit<Stroke, "start" | "size">): this {
+  /** `staysDown`: the next one is there before the game has seen this one leave. */
+  stroke({ direction, speed, seconds }: Omit<Stroke, "start" | "size">, { staysDown = false } = {}): this {
     const { input, size } = this;
+    Object.assign(input.finger, { x: 0, y: 0 });
     input.held.add("press");
     input.pressed = true;
     this.picture();
@@ -96,6 +97,7 @@ class Glass {
       input.finger.y = Math.min(1, Math.max(-1, Math.sin(direction * degrees) * speed * time * 2));
       this.picture();
     }
+    if (staysDown) return this;
     input.held.delete("press");
     for (let i = 0; i < 3; i++) this.picture();
     return this;
@@ -162,6 +164,10 @@ test("a flick is quick and goes up, and whatever it rested before is no part of 
     .toEqual({ tooSlow: "no", down: "no", level: "no", waits: "open", afterARest: 1.5, forward: 8.4 });
 });
 
-test("a grip is known by its name, by the name before its number, and otherwise not at all", () => {
-  expect(["loose-ball", "yam-2", "toy-event-1.0", "toy", "yam-pot", "nobody-knows"].map((id) => waysOf(id)?.nameForReader ?? null)).toEqual(["a painted ball", "a yam", "a wooden piece", "the wooden machine", "the pot of soup", null]);
+test("a finger that comes down in the picture in which the last one left is a new one", () => {
+  const glass = new Glass(SCREENS[1]!, "toy");
+  glass.stroke({ direction: 90, speed: 1.5, seconds: 0.22 }, { staysDown: true });
+  glass.did.length = 0;
+  glass.stroke({ direction: 0, speed: 1.5, seconds: 0.35 });
+  expect({ meanings: glass.meanings, isTurned: glass.turned.some((left) => left !== 0) }).toEqual({ meanings: ["turn"], isTurned: true });
 });

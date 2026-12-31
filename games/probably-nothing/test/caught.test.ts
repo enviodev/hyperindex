@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Keeper, LooseToy } from "../src/play/loose.ts";
+import { Physics } from "../src/play/physics.ts";
 import { AT, CATCH, Caught } from "../src/ride/caught.ts";
 import { Gm9, type Move } from "../src/world/gm9.ts";
 import { paperOnly } from "./paper-only.ts";
@@ -127,6 +128,24 @@ for (const [name, size] of Object.entries({ "wide screen": { width: 1440, height
   });
 }
 
+test("what he drops lies beside the line where it can be picked up again, however fast the wagon goes and however wide the picture is", async () => {
+  const places: string[] = [];
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) for (const speed of [0, 1.5, 3]) {
+    const wagon = await Wagon.on(size);
+    wagon.host.speed = speed;
+    const [{ from, kick }] = wagon.hit(2).hit(4).fallen as [Wagon["fallen"][number]];
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12).translate(0, 0.12, 0));
+    ball.position.copy(from);
+    const physics = new Physics({ floorY: 0, halfWidth: 3.1, limit: 24 });
+    physics.update(DT, 0);
+    const { body } = physics.add(ball, "ball", 0.25, kick);
+    for (let time = DT; time < 6; time += DT) physics.update(DT, -speed * time);
+    const isThere = body.sleepState === 2 && body.position.x > 0.72 && body.position.x < 1.4 && body.position.y < 0.2;
+    if (!isThere) places.push(`${body.position.x.toFixed(2)}, ${body.position.y.toFixed(2)} at ${speed} m/s`);
+  }
+  expect(places).toEqual([]);
+});
+
 test("what he has moves without a jump, and with less motion it is at once where it is going", async () => {
   const jumps = async () => {
     const wagon = (await Wagon.on()).hit(2).hit(4);
@@ -159,7 +178,7 @@ test("he lets go at once as soon as somebody speaks", async () => {
   wagon.goOn(DT * 2);
   const after = [wagon.fallen.length, wagon.toy.keeper];
   wagon.goOn(2);
-  expect({ after, isBusy: wagon.caught.isBusy, eyes: wagon.seen.at(-1)!.lids }).toEqual({ after: [1, null], isBusy: false, eyes: "open" });
+  expect({ after, eyes: wagon.seen.at(-1)!.lids }).toEqual({ after: [1, null], eyes: "open" });
 });
 
 test("whoever takes it off his head sees him feel for it, once", async () => {

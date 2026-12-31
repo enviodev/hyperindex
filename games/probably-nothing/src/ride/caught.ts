@@ -57,9 +57,6 @@ export class Caught {
   constructor(host: CaughtHost) {
     this.host = host;
   }
-  get isBusy(): boolean {
-    return this.doing !== null;
-  }
   /** `from`: 1 is from behind him. */
   hit(toy: LooseToy | undefined, speed: number, from: 1 | -1): void {
     const { host } = this;
