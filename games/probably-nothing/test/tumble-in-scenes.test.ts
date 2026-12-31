@@ -1,14 +1,14 @@
 // Whoever is hit in a scene has room to rock and to lie down, and gets up as the same duck. Where people lost what they had, nobody falls over.
 import * as THREE from "three";
 import { expect, test } from "vitest";
-import { TIPS_FROM, WAYS } from "../src/life/tumble.ts";
+import { fallTo, SECONDS, TIPS_FROM, tumbleAt, WAYS } from "../src/life/tumble.ts";
 import { QUIET_RIDES } from "../src/ride/looks-of-rides.ts";
 import { roomToTumble, saysRoom } from "../src/ride/sights/room-to-tumble.ts";
 import { roomOf, surroundingsOf } from "../src/ride/surroundings.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import { eachScene } from "./every-scene.ts";
 import { openWorld } from "./model/world.ts";
-import { roomIn, wrongWith } from "./room-to-tumble.ts";
+import { roomIn, wrongIf, wrongWith } from "./room-to-tumble.ts";
 import { nameOf, scenesIn } from "./scenes-at-moments.ts";
 
 /** Seconds of a scene, which comes round within twelve. */
@@ -36,6 +36,29 @@ test("no duck that rocks or lies is in anybody or anything, under what she stand
   expect({ wrong, areMany: ducks > 60, fall: fall / ducks > 0.3 }).toEqual({ wrong: [], areMany: true, fall: true });
 });
 
+test("whoever falls goes down and gets up again without being in anything, at thirty moments of it", { timeout: 110_000 }, async () => {
+  const wrong: string[] = [];
+  let falls = 0;
+  await eachScene((scene) => {
+    scene.goTo(0);
+    let second = 0;
+    for (const { key, size } of [...scene.people.drawn]) for (const towards of roomToTumble(scene.look, key).free) {
+      const push = fallTo(towards, size, { ...roomToTumble(scene.look, key), free: [towards] });
+      const bad = new Set<string>();
+      for (let nth = 1; nth < 30; nth++) {
+        second += SECONDS.fall / 30;
+        scene.goTo(second);
+        const i = scene.people.drawn.findIndex((duck) => duck.key === key);
+        const { angle } = tumbleAt(push, (nth * SECONDS.fall) / 30);
+        if (i >= 0 && angle) for (const says of wrongIf(scene, i, second, { towards: angle > 0 ? towards : towards + Math.PI, angle: Math.abs(angle) })) bad.add(`at ${angle.toFixed(2)}, second ${second.toFixed(1)}: ${says}`);
+      }
+      falls++;
+      if (bad.size) wrong.push(`${nameOf(scene)}, ${key} to ${WAYS.indexOf(towards)}: ${[...bad].slice(0, 2).join("; ")}`);
+    }
+  });
+  expect({ wrong, areMany: falls > 40 }).toEqual({ wrong: [], areMany: true });
+});
+
 test("a toy at 8 m/s makes nobody fall where nobody may, at most 0.15 rad there, and elsewhere it does; whoever is told about stays on her feet", { timeout: 110_000 }, async () => {
   const world = await openWorld();
   const most: Record<string, { falls: number; leans: number }> = {};
@@ -49,7 +72,9 @@ test("a toy at 8 m/s makes nobody fall where nobody may, at most 0.15 rad there,
       ride.ducks.update(1 / 60);
       for (const [i, { key, root, size, turn }] of scene.people.drawn.entries()) for (const way of WAYS.slice(0, 2)) {
         const velocity = new THREE.Vector3(Math.sin(turn + way), 0, Math.cos(turn + way)).multiplyScalar(8);
-        onDuck(i, new THREE.Vector3(0, 0.8, 0).applyMatrix4(root), velocity);
+        const at = new THREE.Vector3(0, 0.8, 0).applyMatrix4(root);
+        onDuck(i, at, velocity);
+        onDuck(i, at, velocity);
         let leans = 0;
         for (let time = 0; time < 2.6; time += 1 / 30) {
           ride.ducks.update(1 / 30);

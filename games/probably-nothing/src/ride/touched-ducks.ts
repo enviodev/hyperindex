@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { HEAD, NECK } from "../life/bodies.ts";
 import { duckBody } from "../life/ducks.ts";
-import { fallTo, LANDS_AFTER, nudge, type Push, pushOf, type Room, SECONDS, squashAt, TIPS_FROM, tumbleAt } from "../life/tumble.ts";
+import { fallTo, LANDS_AFTER, nudge, type Push, pushOf, type Room, SECONDS, squashAt, tumbleAt } from "../life/tumble.ts";
 import type { Grip } from "../play/hands.ts";
 import type { Line } from "../story/script.ts";
 import { DUCK_WORDS } from "../story/duck-words.ts";
@@ -99,7 +99,7 @@ export class TouchedDucks {
     fingers.push(0);
     if (fingers.length < FINGER.many || !room.free.length) return nudge(towards, duck.size, FINGER.radians, room);
     fingers.length = 0;
-    return fallTo(towards, duck.size, room.free);
+    return fallTo(towards, duck.size, room);
   }
   /** Call it once everybody has been drawn. */
   update(dt: number): void {
@@ -151,7 +151,8 @@ export class TouchedDucks {
     }
     const { squash, shakes } = tumbleAt(last.push, last.since);
     const far = Math.hypot(x, z);
-    const share = last.push.falls || far <= TIPS_FROM ? 1 : TIPS_FROM / far;
+    // Several toys at once push her no further than there is room for.
+    const share = last.push.falls || far <= last.push.most ? 1 : last.push.most / far;
     layer.wants(duck.key, mover, { stretch: squash, ...(!duck.isBusy && { topple: z * share, toppleAside: x * share, looks: shakes }) });
   }
   dispose(): void {

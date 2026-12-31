@@ -1,7 +1,11 @@
 // A duck that is hit rocks, or lies on her side for a moment, and then she is back where the story has her.
+import * as THREE from "three";
 import { expect, test } from "vitest";
 import { Random } from "../src/engine/math.ts";
+import { DUCKS } from "../src/ride/sights/scene.ts";
 import { pushOf, SECONDS, TIPS_FROM, tumbleAt, WAYS } from "../src/life/tumble.ts";
+import { loadPeople } from "../src/ride/sights/index.ts";
+import { TouchedDucks } from "../src/ride/touched-ducks.ts";
 
 const round = (value: number) => Math.round(value * 1e6) / 1e6 + 0;
 
@@ -38,4 +42,47 @@ test("a ball at 3 m/s on the head of a duck a metre tall makes her rock, at 4 m/
     return [push.falls, Number(push.towards.toFixed(2)), Number(Math.max(...angles).toFixed(1))];
   };
   expect([hit(3, TIPS_FROM, WAYS), hit(4, TIPS_FROM, WAYS), hit(4, TIPS_FROM, [WAYS[4]!, WAYS[2]!]), hit(8, 0.15, [])]).toEqual([[false, 0.3, 0.6], [true, 0, 1.4], [true, 1.57, 1.4], [false, 0.3, 0.1]]);
+});
+
+/** What is done to the second duck of the second scene for three seconds, while another scene goes and a third one comes. */
+async function hitIn(isStill: boolean): Promise<{ who: string[]; hasFallen: boolean; ends: string; squeaks: number; squashed: number; seconds: number }> {
+  const people = await loadPeople("genesis", "low");
+  let squeaks = 0;
+  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill, audio: { squeak: () => void squeaks++ }, answer() {}, hands: { add() {}, remove() {} } });
+  const draw = (scenes: readonly string[]) => {
+    people.begin();
+    for (const [i, scene] of scenes.entries()) {
+      people.enter(scene);
+      for (const x of [-1, 1]) people.draw({ x, z: -i, size: 1, color: DUCKS.hodler });
+    }
+    people.end();
+    ducks.update(1 / 60);
+  };
+  draw(["1 right", "2 left"]);
+  ducks.touch(3, { room: { rocks: [TIPS_FROM], free: WAYS }, at: new THREE.Vector3(1, 0.7, -1), velocity: new THREE.Vector3(8, 0, 0) });
+  const who = new Set<string>();
+  let [leans, squashed, seconds] = [0, 0, 0];
+  const poseOf = (key: string) => people.layer.of(key);
+  for (let picture = 1; picture <= 180; picture++) {
+    draw(picture < 20 ? ["1 right", "2 left"] : picture < 40 ? ["2 left"] : ["2 left", "3 right"]);
+    for (const { key } of people.drawn) {
+      const { topple, toppleAside, stretch } = poseOf(key);
+      const leansBy = Math.hypot(topple, toppleAside);
+      if (leansBy < 1e-6 && Math.abs(stretch) < 1e-6) continue;
+      who.add(key);
+      leans = Math.max(leans, leansBy);
+      squashed = Math.min(squashed, stretch);
+      seconds = picture / 60;
+    }
+  }
+  const { topple, toppleAside, stretch, looks } = poseOf("2 left 1");
+  ducks.dispose();
+  return { who: [...who], hasFallen: leans > TIPS_FROM, ends: [topple, toppleAside, stretch, looks].map((value) => round(value)).join(), squeaks, squashed: Number(squashed.toFixed(2)), seconds: Math.ceil(seconds * 10) / 10 };
+}
+test("whoever falls is the one who was hit, whichever scenes come and go, and with less motion she is squashed once and stays on her feet", async () => {
+  const [usual, still] = [await hitIn(false), await hitIn(true)];
+  expect({ usual: { ...usual, seconds: usual.seconds <= SECONDS.fall + 0.35, squashed: usual.squashed < -0.1 }, still }).toEqual({
+    usual: { who: ["2 left 1"], hasFallen: true, ends: "0,0,0,0", squeaks: 2, squashed: true, seconds: true },
+    still: { who: ["2 left 1"], hasFallen: false, ends: "0,0,0,0", squeaks: 1, squashed: -0.12, seconds: 0.3 },
+  });
 });

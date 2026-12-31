@@ -11,6 +11,8 @@ export interface Push {
   leaves: number;
   /** She lies down that way, and gets up again. */
   falls: boolean;
+  /** Radians that there is room for to and fro there, short of a fall. */
+  most: number;
 }
 /** How a duck stands at a moment, on top of what her scene does with her. */
 export interface Tumble {
@@ -62,18 +64,22 @@ export interface Room {
 export function pushOf({ towards, speed, high, size, room }: { towards: number; speed: number; high: number; size: number; room: Room }): Push {
   const leaves = (PUSHES.each * Math.min(speed, PUSHES.fastest) * clamp(high, 0, 1)) / size;
   const swing = swingOf(leaves, size);
-  return room.free.length && swing > TIPS_FROM ? fallTo(towards, size, room.free) : nudge(towards, size, swing, room);
+  return room.free.length && swing > TIPS_FROM ? fallTo(towards, size, room) : nudge(towards, size, swing, room);
 }
 /** She rocks that far, or as far as there is room. Where there is none she rocks aside of it. */
 export function nudge(towards: number, size: number, radians: number, { rocks }: Room): Push {
   const near = WAYS.toSorted((one, other) => between(one, towards) - between(other, towards)).slice(0, 5);
-  const roomAt = (way: number) => rocks[WAYS.indexOf(way) % rocks.length] ?? 0;
+  const roomAt = (way: number) => roomAlong(way, rocks);
   const way = near.find((one) => roomAt(one) >= Math.min(radians, ASIDE_FOR)) ?? near.reduce((best, one) => (roomAt(one) > roomAt(best) ? one : best));
-  return { towards: way === near[0] ? towards : way, size, leaves: (Math.min(radians, roomAt(way)) * swings(size)) / FIRST_SWING, falls: false };
+  return { towards: way === near[0] ? towards : way, size, leaves: (Math.min(radians, roomAt(way)) * swings(size)) / FIRST_SWING, falls: false, most: roomAt(way) };
 }
 /** Radians of room that are enough. */
 const ASIDE_FOR = 0.15;
-export const fallTo = (towards: number, size: number, free: readonly number[]): Push => ({ towards: nearestTo(towards, free), size, leaves: 0, falls: true });
+const roomAlong = (way: number, rocks: readonly number[]): number => rocks[WAYS.indexOf(way) % rocks.length] ?? 0;
+export function fallTo(towards: number, size: number, { rocks, free }: Room): Push {
+  const way = nearestTo(towards, free);
+  return { towards: way, size, leaves: 0, falls: true, most: roomAlong(way, rocks) };
+}
 const between = (one: number, other: number): number => Math.abs(Math.atan2(Math.sin(one - other), Math.cos(one - other)));
 const nearestTo = (towards: number, free: readonly number[]): number => free.reduce((best, way) => (between(way, towards) < between(best, towards) ? way : best));
 
@@ -81,28 +87,28 @@ const nearestTo = (towards: number, free: readonly number[]): number => free.red
 export function tumbleAt(push: Push, seconds: number): Tumble {
   const { towards: about, size, leaves, falls } = push;
   if (seconds <= 0 || seconds >= (falls ? SECONDS.fall : SECONDS.rock)) return { about, angle: 0, squash: 0, shakes: 0 };
-  if (falls) return { about, ...fallAt(seconds) };
+  if (falls) return { about, ...fallAt(seconds, Math.min(TOO_FAR, push.most)) };
   const w = swings(size);
   const [from, to] = ROCKS.ends;
   const angle = (leaves / w) * Math.exp(-ROCKS.dies * w * seconds) * Math.sin(w * seconds) * (1 - smoothstep(from, to, seconds));
   const t = Math.min(1, seconds / GIVES.for);
   return { about, angle, squash: -GIVES.flat * Math.sin(t * Math.PI * 3) * (1 - t), shakes: 0 };
 }
-function fallAt(seconds: number): Omit<Tumble, "about"> {
+function fallAt(seconds: number, tooFar: number): Omit<Tumble, "about"> {
   const { lies, down, stays, up, shakes } = FALLS;
   const lands = clamp((seconds - down) / LANDS.for, 0, 1);
   const squash = -LANDS.flat * Math.sin(lands * Math.PI);
   if (seconds < down) return { angle: lies * (seconds / down) ** 2, squash, shakes: 0 };
   const rises = (seconds - down - stays) / up;
   if (rises <= 0) return { angle: lies, squash, shakes: 0 };
-  if (rises < 1) return { angle: comesUp(rises), squash, shakes: 0 };
+  if (rises < 1) return { angle: comesUp(rises, tooFar), squash, shakes: 0 };
   const t = clamp((rises - 1) * (up / shakes), 0, 1);
   return { angle: 0, squash, shakes: SHAKES * Math.sin(t * Math.PI * 4) };
 }
 /** From lying to upright, a little too far, and back: her flat base stops most of it. */
-function comesUp(t: number): number {
+function comesUp(t: number, tooFar: number): number {
   const left = Math.cos(t * Math.PI * 2.5) * (1 - t) ** 2;
-  return left > 0 ? FALLS.lies * left : -TOO_FAR * (left / DEEPEST);
+  return left > 0 ? FALLS.lies * left : -tooFar * (left / DEEPEST);
 }
 /** How far that goes below 0 at most. */
 const DEEPEST = Math.min(...Array.from({ length: 1001 }, (_, i) => Math.cos((i / 1000) * Math.PI * 2.5) * (1 - i / 1000) ** 2));
