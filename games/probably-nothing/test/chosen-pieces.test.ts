@@ -2,6 +2,8 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
+import { showEverything } from "../src/engine/gfx.ts";
+import { PlainSight } from "../src/ride/plain-sight.ts";
 import type { Ride } from "../src/ride/ride.ts";
 import type { ChosenPieces, PiecesInSight } from "../src/world/chosen-pieces.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
@@ -22,6 +24,7 @@ interface Inside {
 }
 interface Crowd {
   meshes: ChosenPieces["meshes"];
+  swing: number;
   standing: readonly PackedKind[];
   inLamplight: number;
   inSunlight: number;
@@ -112,18 +115,19 @@ test("every corner of every piece is in the spheres that it is chosen by, wherev
     const ride = await world.ride(id), seen = new Set<PackedKind>(), corner = new THREE.Vector3(), matrix = new THREE.Matrix4();
     for (const { index } of areAll ? ride.tunnel.halls : ride.tunnel.halls.slice(0, 5)) {
       ride.tunnel.update(0, middleOf(index));
-      for (const { standing, meshes } of crowdsOf(ride)) for (const packed of standing) {
+      for (const { standing, meshes, swing } of crowdsOf(ride)) for (const packed of standing) {
         if (seen.has(packed)) continue;
         seen.add(packed);
         for (const { geometry } of meshes) for (let i = 0, corners = cornersOf(geometry); i < packed.count; i++) {
           matrix.fromArray(packed.matrices, i * 16);
           const spheres = packed.spheres!, each = spheres.length / packed.count;
+          // The air moves it, too.
           let furthest = -Infinity;
           for (let at = 0; at < corners.length; at += 3) {
             line.toWorld(corner.fromArray(corners, at).applyMatrix4(matrix), corner);
             let outside = Infinity;
             for (let one = i * each; one < (i + 1) * each; one += 4) outside = Math.min(outside, Math.hypot(corner.x - spheres[one]!, corner.y - spheres[one + 1]!, corner.z - spheres[one + 2]!) - spheres[one + 3]!);
-            furthest = Math.max(furthest, outside);
+            furthest = Math.max(furthest, outside + swing);
           }
           if (furthest > 0) out.push(`${id}, hall ${index}, ${meshes[0]!.parent!.name}: ${furthest.toFixed(4)} m`);
         }
@@ -165,13 +169,20 @@ test("nothing that can be seen is left out, wherever somebody looks, however fas
   expect(missed).toEqual([]);
 }, 200_000);
 
-test("a choice is good for a turn of nearly a degree, and somebody who holds on to it for longer misses something", async () => {
-  const ride = await world.ride("genesis"), z = middleOf(4), missedAt = (degrees: number) => missedByEye(ride, eyeAt(z, { turned: THREE.MathUtils.degToRad(degrees) }));
-  ride.tunnel.update(0, z);
-  look(ride, eyeAt(z));
-  const [still, little, more, far] = [0, 0.7, 9, 60].map((degrees) => missedAt(degrees)) as [number, number, number, number];
+test("a choice is good for a turn of nearly a degree, wherever it was made, and somebody who holds on to it for longer misses something", async () => {
+  const ride = await world.ride("genesis"), missed = { still: 0, little: 0, more: 0, far: 0 };
+  for (const hall of [1, 2, 3, 4, 5]) for (const ahead of [0, 1.2, 2.5, Math.PI]) {
+    const z = middleOf(hall), missedAt = (degrees: number, moved = 0, zoomed = 0) => missedByEye(ride, eyeAt(z + moved, { turned: ahead + THREE.MathUtils.degToRad(degrees), view: 62 + zoomed }));
+    ride.tunnel.update(0, z);
+    look(ride, eyeAt(z, { turned: ahead, view: 62 }));
+    missed.still += missedAt(0);
+    // As far as all three may go together before something else is chosen.
+    for (const way of [-1, 1]) missed.little += missedAt(way * 0.79, way * 0.11, 0.5);
+    missed.more += missedAt(9);
+    missed.far += missedAt(60);
+  }
   ride.dispose();
-  expect({ still, little, more: more > 0, far: far > more }).toEqual({ still: 0, little: 0, more: true, far: true });
+  expect({ ...missed, more: missed.more > 0, far: missed.far > missed.more }).toEqual({ still: 0, little: 0, more: true, far: true });
 }, 60_000);
 
 /** Everything that has been written since the last time that somebody asked, in kilobytes, as three sends it. */
@@ -234,6 +245,33 @@ test("whoever gets a scene ready has all of it, and the next picture is chosen a
   expect({ shown, isLess: chosen.eye < all && chosen.lamps < lit, again }).toEqual({ shown: { eye: all, lamps: lit }, isLess: true, again: chosen });
 }, 60_000);
 
+test("whatever stands far down the line is drawn once, too, while a scene is made ready, and then as much as before", async () => {
+  const ride = await world.ride("genesis"), hidden = () => {
+    let sum = 0;
+    inside(ride).sight.traverse(({ visible }) => void (sum += Number(!visible)));
+    return sum;
+  };
+  look(ride, eyeAt(0));
+  const before = hidden(), putBack = showEverything(ride.scene), meanwhile = hidden();
+  putBack();
+  look(ride, eyeAt(0));
+  const after = hidden();
+  ride.dispose();
+  expect({ before: before > 0, meanwhile, after }).toEqual({ before: true, meanwhile: 0, after: before });
+}, 60_000);
+
+test("a piece and its shadow are of one shader, or every material of the halls would be compiled twice", async () => {
+  const ride = await world.ride("genesis"), hasColors = new Map<THREE.Material, boolean>(), twice = new Set<string>();
+  inside(ride).sight.traverse((node) => {
+    if (!(node instanceof THREE.InstancedMesh)) return;
+    const material = node.material as THREE.Material, has = node.instanceColor !== null;
+    if ((hasColors.get(material) ?? has) !== has) twice.add(node.parent!.name);
+    hasColors.set(material, has);
+  });
+  ride.dispose();
+  expect([...twice]).toEqual([]);
+}, 60_000);
+
 test("whoever knows where the sun gets to has only that throw a shadow, and until then whole halls do", async () => {
   const ride = await world.ride("genesis"), z = middleOf(3), camera = eyeAt(z), sum = () => crowdsOf(ride).reduce((all, { copies }) => all + copies.sun.count, 0);
   const cone = { from: new THREE.Vector3(8, 6, z), way: new THREE.Vector3(-0.8, -0.6, 0), half: 0.3, reach: 40 };
@@ -269,6 +307,63 @@ test("a ray meets what stands in the halls, whether or not it is in the picture,
   const after = places().includes(height);
   ride.dispose();
   expect({ beside, before, after }).toEqual({ beside: { shown: 0, hits: true }, before: false, after: true });
+}, 60_000);
+
+test("while the halls come down every piece is sent to where it has fallen, and once they stand again all are chosen as before", async () => {
+  const ride = await world.ride("genesis"), z = middleOf(3), camera = eyeAt(z), sent = whatIsSent(ride);
+  const placesOf = (which: "eye" | "lamps" | "sun") => crowdsOf(ride).flatMap(({ copies }) => Array.from({ length: copies[which].count }, (_, i) => copies[which].matrices.array[i * 16 + 13]!));
+  const picture = () => {
+    roll(ride, z);
+    look(ride, camera);
+    return { eye: placesOf("eye"), lamps: placesOf("lamps"), sun: placesOf("sun"), isSent: sent() };
+  };
+  picture();
+  const before = picture(), all = crowdsOf(ride).reduce((sum, { standing }) => sum + standing.reduce((many, { count }) => many + count, 0), 0), down = new THREE.Matrix4();
+  const falling = [100, 200].map((deep) => {
+    ride.tunnel.falls = (matrix) => down.makeTranslation(0, -deep, 0).multiply(matrix);
+    const { eye, lamps, sun, isSent } = picture();
+    const ray = new THREE.Raycaster(new THREE.Vector3(0, 1.4, z), new THREE.Vector3(-1, 0, 0));
+    // A matrix is 64 bytes and a colour 12.
+    return { isGone: ray.intersectObject(inside(ride).sight, true).length === 0, isAll: eye.length === all, isDown: [eye, lamps, sun].every((places) => places.length > 0 && places.every((y) => y < 20 - deep)), isSent: isSent * 1024 >= eye.length * 76 + (lamps.length + sun.length) * 64 };
+  });
+  ride.tunnel.falls = null;
+  picture();
+  const after = picture();
+  ride.dispose();
+  const fallen = { isGone: true, isAll: true, isDown: true, isSent: true };
+  expect({ falling, after: { ...after, isSent: 0 } }).toEqual({ falling: [fallen, fallen], after: { ...before, isSent: 0 } });
+}, 60_000);
+
+test("a lamp that is lit and a tag that is read shine in the next picture, though nobody looked round", async () => {
+  const ride = await world.ride("genesis"), z = middleOf(3), camera = eyeAt(z), hall = ride.tunnel.halls[4]!;
+  const redOf = (kind: string) => {
+    const { count, colors } = (inside(ride).crowds.get(kind) as unknown as Crowd).copies.eye;
+    return Array.from({ length: count }, (_, i) => colors!.array[i * 3]!).reduce((sum, red) => sum + red, 0);
+  };
+  const picture = (dt: number) => {
+    roll(ride, z, dt);
+    look(ride, camera);
+    return ["bulb", "lampBulb", "tagBulb"].map(redOf);
+  };
+  const before = picture(0);
+  ride.tunnel.switchOn(hall);
+  for (const record of hall.records) record.read = true;
+  const isBrighter = picture(1.4).map((red, i) => red > before[i]!);
+  ride.dispose();
+  expect(isBrighter).toEqual([true, true, true]);
+}, 60_000);
+
+test("what hides a thing hides it whichever way somebody looks", async () => {
+  const ride = await world.ride("genesis"), z = middleOf(3), eye = new THREE.Vector3(0, 1.6, z), records = ride.tunnel.halls.slice(1, 6).flatMap(({ records }) => records);
+  roll(ride, z);
+  const seenWhen = (turned: number) => {
+    look(ride, eyeAt(z, { turned, view: 40 }));
+    const sight = new PlainSight(ride.scene, [ride.cart.group]);
+    return records.filter(({ position }) => sight.sees(eye, position, 0.2)).length;
+  };
+  const [ahead, back, up] = [seenWhen(0), seenWhen(Math.PI), seenWhen(Math.PI / 2)];
+  ride.dispose();
+  expect({ isHidden: ahead < records.length, back, up }).toEqual({ isHidden: true, back: ahead, up: ahead });
 }, 60_000);
 
 test("halls in which nothing changes leave next to no rubbish behind", async () => {

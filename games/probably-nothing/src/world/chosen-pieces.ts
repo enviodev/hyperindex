@@ -211,12 +211,16 @@ function sendSome(attribute: THREE.BufferAttribute, from: number, to: number): v
 }
 
 /** What the eye gets of one kind. A ray meets all that stand in the halls, whether or not they are in the picture. */
-class ForTheEye extends THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material> {
+export class ForTheEye extends THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material> {
   /** Null: whatever is drawn is all there is. */
   standing: readonly PackedKind[] | null = null;
   /** It reaches everywhere: who asks for one of these once would have to ask again after each choice. */
   override boundingSphere = new THREE.Sphere(new THREE.Vector3(), Infinity);
   override computeBoundingSphere(): void {}
+  /** Whether any are in the halls. What isn't in the picture is only not drawn. */
+  get isThere(): boolean {
+    return this.standing ? this.standing.length > 0 : this.visible;
+  }
   /** The group that they are in never moves, so a matrix that was packed is one of the straight line. */
   override raycast(raycaster: THREE.Raycaster, hits: THREE.Intersection[]): void {
     if (!this.standing) return super.raycast(raycaster, hits);
@@ -295,9 +299,13 @@ export class ChosenPieces {
   /** For so many at most. More make room by themselves, but a picture has to wait for that. */
   makeRoom(eye: number, lamps: number, sun: number): void {
     const { copies } = this;
-    if (copies.eye.makeRoom(eye)) for (const mesh of this.meshes) {
-      [mesh.instanceMatrix, mesh.instanceColor] = [copies.eye.matrices, copies.eye.colors];
-      if (copies.eye.extras) mesh.geometry.setAttribute("aExtra", copies.eye.extras);
+    if (copies.eye.makeRoom(eye)) {
+      for (const mesh of this.meshes) {
+        mesh.instanceMatrix = copies.eye.matrices;
+        if (copies.eye.extras) mesh.geometry.setAttribute("aExtra", copies.eye.extras);
+      }
+      // A shadow has no colour, but what is drawn without one is another shader, for each material that there is.
+      for (const mesh of [...this.meshes, ...this.forLamps, ...this.forSun]) mesh.instanceColor = copies.eye.colors;
     }
     if (this.forLamps.length > 0 && copies.lamps.makeRoom(lamps)) for (const mesh of this.forLamps) mesh.instanceMatrix = copies.lamps.matrices;
     if (this.forSun.length > 0 && copies.sun.makeRoom(sun)) for (const mesh of this.forSun) mesh.instanceMatrix = copies.sun.matrices;

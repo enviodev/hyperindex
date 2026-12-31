@@ -363,21 +363,22 @@ export class Gfx {
 }
 
 /** Makes hidden things and those out of sight count, all but lights: a light more or less, and every shader is another. Returns how to undo it. */
-function showEverything(scene: THREE.Scene): () => void {
+export function showEverything(scene: THREE.Scene): () => void {
   const hidden: THREE.Object3D[] = [];
   const culled: THREE.Object3D[] = [];
   const chosen: ChosenByEye[] = [];
-  const isLamp = (root: THREE.Object3D): boolean => root instanceof THREE.Light || root.children.some(isLamp);
-  scene.traverse((object) => {
-    if (!object.visible && !isLamp(object)) hidden.push(object);
-    if (object.frustumCulled) culled.push(object);
-    if (object instanceof ChosenByEye) chosen.push(object);
-  });
-  for (const object of hidden) object.visible = true;
+  // What stands nowhere near hides itself when it is asked for everything, so that comes before anything is made to show.
+  scene.traverse((object) => void (object instanceof ChosenByEye && chosen.push(object)));
   for (const object of chosen) {
     object.showAll();
     object.autoUpdate = false;
   }
+  const isLamp = (root: THREE.Object3D): boolean => root instanceof THREE.Light || root.children.some(isLamp);
+  scene.traverse((object) => {
+    if (!object.visible && !isLamp(object)) hidden.push(object);
+    if (object.frustumCulled) culled.push(object);
+  });
+  for (const object of hidden) object.visible = true;
   for (const object of culled) object.frustumCulled = false;
   return () => {
     for (const object of hidden) object.visible = false;

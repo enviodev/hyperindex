@@ -33,13 +33,13 @@ test("what is small and near the rails is painted before what is large and behin
 test("a body is closed if each edge is used once each way, and only then it has no back", () => {
   const ball = new THREE.SphereGeometry(1, 8, 6), turned = new THREE.BoxGeometry(), cloth = new THREE.PlaneGeometry();
   turned.index!.setXYZ(0, turned.index!.getX(1), turned.index!.getX(0), turned.index!.getX(2));
-  const material = Object.assign(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), { onBeforeCompile: () => {}, customProgramCacheKey: () => "its own" });
+  const material = Object.assign(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), { onBeforeCompile: () => {}, customProgramCacheKey: () => "its own", defines: { STANDARD: "", HAS_WRITING: "" } });
   const [copy, again, open] = [withoutBack(ball, material), withoutBack(ball, material), withoutBack(cloth, material)];
   expect({
     closed: [ball, new THREE.BoxGeometry(), turned, cloth].map(isClosed),
-    copy: { side: copy.side, shadowSide: copy.shadowSide, key: copy.customProgramCacheKey(), isPatched: copy.onBeforeCompile === material.onBeforeCompile, isKept: copy === again },
+    copy: { side: copy.side, shadowSide: copy.shadowSide, key: copy.customProgramCacheKey(), defines: Object.keys(copy.defines), isPatched: copy.onBeforeCompile === material.onBeforeCompile, isKept: copy === again },
     open: open === material,
-  }).toEqual({ closed: [true, true, false, false], copy: { side: THREE.FrontSide, shadowSide: THREE.DoubleSide, key: "its own", isPatched: true, isKept: true }, open: true });
+  }).toEqual({ closed: [true, true, false, false], copy: { side: THREE.FrontSide, shadowSide: THREE.DoubleSide, key: "its own", defines: ["STANDARD", "HAS_WRITING"], isPatched: true, isKept: true }, open: true });
 });
 
 /** Six times what is in it, with a sign: less than nothing if its triangles look inwards. */

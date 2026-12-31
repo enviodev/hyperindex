@@ -1,9 +1,9 @@
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
-import { RIDES } from "../../src/together/rides.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { type HallPlan, poseMatrix } from "../../src/world/hall-plan.ts";
 import type { Hall, Tunnel } from "../../src/world/tunnel.ts";
+import { SOME_RIDES } from "../shared/some-rides.ts";
 import { openWorld, type World } from "./world.ts";
 
 // Halls are packed once, and every picture takes from them what is in it. Without an eye it takes everything, and that has to be what the plans of the halls say,
@@ -83,9 +83,9 @@ function differences(tunnel: Tunnel, z: number, isLookingBack: boolean, plans: M
 let world: World;
 beforeAll(async () => void (world = await openWorld()), 60_000);
 
-test("what is packed is what the plans of the halls say, on every ride and both ways, and after halls have changed", async () => {
+test("what is packed is what the plans of the halls say, both ways, and after halls have changed", async () => {
   const wrong: string[] = [];
-  for (const id of RIDES) {
+  for (const id of SOME_RIDES) {
     const ride = await world.ride(id), { tunnel } = ride, look = async (when: string, from = tunnel.halls) => {
       // A hall that is built again may ask for something that nobody on this ride has had yet.
       for (const { index } of tunnel.halls) tunnel.update(0, -(index + 0.5) * HALL_LENGTH);

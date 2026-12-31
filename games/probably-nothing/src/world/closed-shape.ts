@@ -31,15 +31,17 @@ const oneSided = new WeakMap<THREE.Material, THREE.Material>();
 /** The material for a shape: nobody ever sees the back of a closed one, so nothing works out how light falls on it. */
 export function withoutBack<T extends THREE.Material>(geometry: THREE.BufferGeometry, material: T): T {
   if (material.side !== THREE.DoubleSide || !isClosed(geometry)) return material;
-  let copy = oneSided.get(material);
-  if (!copy) {
-    copy = material.clone();
-    // Its shadow stays as it is.
-    [copy.side, copy.shadowSide] = [THREE.FrontSide, THREE.DoubleSide];
-    // Three leaves these behind when it copies.
-    copy.onBeforeCompile = material.onBeforeCompile;
-    if (Object.hasOwn(material, "customProgramCacheKey")) copy.customProgramCacheKey = material.customProgramCacheKey;
-    oneSided.set(material, copy);
-  }
-  return copy as T;
+  const known = oneSided.get(material);
+  if (known) return known as T;
+  const copy = material.clone();
+  // Its shadow stays as it is.
+  [copy.side, copy.shadowSide] = [THREE.FrontSide, THREE.DoubleSide];
+  // Three leaves these behind when it copies.
+  copy.defines = { ...material.defines };
+  copy.onBeforeCompile = material.onBeforeCompile;
+  if (Object.hasOwn(material, "customProgramCacheKey")) copy.customProgramCacheKey = material.customProgramCacheKey;
+  // Nobody else knows of it.
+  material.addEventListener("dispose", () => copy.dispose());
+  oneSided.set(material, copy);
+  return copy;
 }
