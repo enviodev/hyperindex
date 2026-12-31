@@ -29,12 +29,12 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "reward", "Chocolate money", "Better than the other kind. You can eat it."),
     gem(0, "approval", "Old laptop. Free!", "Look for coins in it first."),
     gem(1, "eth", "Off to the internet", "Back for dinner"),
-    gem(1, "glasses", "Only for nerds", "Said everybody, in 2010"),
-    gem(1, "magnifier", "Who invented this?", "Good question!"),
+    gem(5, "glasses", "Only for nerds", "Said everybody, in 2010"),
+    gem(0, "magnifier", "Who invented this?", "Good question!"),
     // https://www.coindesk.com/markets/2013/05/31/alpacas-the-unofficial-mascot-of-bitcoin: "among the first products available for Bitcoiners to purchase". The page dates them by a post of 10 February 2011.
     gem(2, "alpacaSocks", "Socks from an alpaca", "You could buy them with the new coins.", { since: "2011-02" }),
     // https://en.wikipedia.org/wiki/Bitcoin_faucet: "It originally gave out five bitcoins per person", in 2010.
-    gem(2, "coinTap", "Five free coins each", "Really. Hold out your hands.", { since: "2010-06" }),
+    gem(4, "coinTap", "Five free coins each", "Really. Hold out your hands.", { since: "2010-06" }),
     gem(3, "deploy", "Page one", "You can't tear it out. We tried."),
     gem(3, "coinBed", "Under the mattress", "Now with electricity"),
     // https://www.vice.com/en/article/the-only-good-bitcoin-advice-is-four-years-old-today-hodl-origin/: "A misspelling of the word 'hold'", in December 2013.
@@ -48,14 +48,14 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "scroll", "The rules", "Nobody has read them. They're long."),
     // https://www.kingoftheether.com/postmortem.html: the machine "attempted to send 42.273 ether", which failed, and "did not realise this and continued". It was sent back by hand later on.
     gem(0, "crown", "King for a day", "The machine forgot to pay him.", { since: "2016-02" }),
-    gem(1, "bigButton", "The machine says yes", "It says yes to everybody."),
+    gem(4, "bigButton", "The machine says yes", "It says yes to everybody."),
     gem(1, "ballotBox", "A vote about voting", "Yes: 2. Asleep: 41."),
-    gem(1, "piggyBank", "Everybody's money", "So it's nobody's job"),
+    gem(0, "piggyBank", "Everybody's money", "So it's nobody's job"),
     gem(2, "gavel", "The rules are the rules", "Even the silly ones."),
     gem(2, "failed", "Mind the hole", "It's only a small one."),
     gem(3, "eth", "Whose suitcase is this?", "He only took what the rules let him.", { after: 2 }),
     // https://en.wikipedia.org/wiki/The_DAO: 3.6 million of the 11.5 million coins in it were taken in June 2016.
-    gem(5, "brokenPot", "Oops", "That was nearly a third of the money.", { since: "2016-06", after: 2 }),
+    gem(4, "brokenPot", "Oops", "That was nearly a third of the money.", { since: "2016-06", after: 2 }),
     gem(5, "swag", "I took it", "The rules said I could.", { after: 2 }),
     gem(5, "emptyJar", "Look in the jar", "It's empty. So everything worked.", { after: 2 }),
     gem(6, "croissant", "All in favour of a snack?", "Passed. Finally, something."),
@@ -103,7 +103,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
   jpegs: [
     gem(0, "mint", "Right click. Save.", "Now it's mine, too. Is it?"),
     gem(0, "alarmClock", "GM", "Good morning! They say it all night."),
-    gem(1, "toyDog", "A coin about a dog", "No, the other dog"),
+    gem(0, "toyDog", "A coin about a dog", "No, the other dog"),
     // https://www.cnbc.com/2021/08/23/people-are-paying-millions-of-dollars-for-digital-pictures-of-rocks.html: "about $1.3 million".
     gem(2, "petRock", "A rock", "A drawing of one cost more than a house.", { since: "2021-08" }),
     gem(2, "floorboard", "The cheapest are down here", "This one only costs a car."),
@@ -117,8 +117,8 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(6, "partyHat", "The whole plan", "One: a party. Two: ask us later."),
     gem(6, "sunshade", "Community coin", "The community is on holiday."),
     gem(6, "penguin", "A penguin", "He looks like he knows something."),
-    gem(7, "alarmClock", "Bought at three at night", "Things look better at three."),
-    gem(7, "paintPot", "\"Hi, it's the artist\"", "It wasn't the artist."),
+    gem(4, "alarmClock", "Bought at three at night", "Things look better at three."),
+    gem(4, "paintPot", "\"Hi, it's the artist\"", "It wasn't the artist."),
   ],
   // Nobody is laughed at here.
   peg: [
@@ -179,13 +179,13 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "swap", "Open on Saturday", "And at Christmas. It has no family."),
     gem(0, "toyBank", "A real bank", "With real carpets"),
     gem(1, "eth", "My money is on holiday", "Back on Monday"),
-    gem(1, "letter", "Keep calm!", "Said nobody who was calm"),
+    gem(0, "letter", "Keep calm!", "Said nobody who was calm"),
     gem(1, "toyTelephone", "Please hold the line", "You are number 4,016."),
-    gem(3, "token", "One dollar*", "*on weekdays", { after: 1 }),
+    gem(2, "token", "One dollar*", "*on weekdays", { after: 1 }),
     gem(2, "elephant", "Too big to fail", "Has anybody measured it?"),
     gem(3, "penOnChain", "Free pen", "The pen is on a chain. So are you."),
     // https://cointelegraph.com/news/usdc-depegged-but-it-s-not-going-to-default: "plunged to a low of $0.88" on that weekend.
-    gem(3, "token", "88 cents", "On Saturday. The real one hadn't noticed.", { since: "2023-03", after: 1 }),
+    gem(4, "token", "88 cents", "On Saturday. The real one hadn't noticed.", { since: "2023-03", after: 1 }),
     gem(4, "openSafe", "Safe as a bank", "They stopped saying that. For a weekend."),
     gem(5, "calendar", "A coin with no weekend", "Poor thing"),
     gem(5, "queuePosts", "Queue here", "It's a very polite panic."),
@@ -197,7 +197,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
   letters: [
     gem(0, "cookieJar", "Accept all cookies", "There are no cookies."),
     gem(0, "bigButton", "I agree", "To what?"),
-    gem(1, "magnifier", "The small print", "Page 1 of 90. Yes, you did sign it."),
+    gem(0, "magnifier", "The small print", "Page 1 of 90. Yes, you did sign it."),
     gem(5, "mug", "You paid for one coffee", "Now they know what you have at home."),
     gem(2, "nft", "This picture looks back", "Don't turn round."),
     gem(2, "torch", "Who reads at this hour?", "Somebody does."),
@@ -205,7 +205,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(4, "deploy", "How to whisper", "Turn to page two. Quietly."),
     gem(4, "windowCurtains", "Nothing to hide?", "Then why the curtains?", { after: 2 }),
     gem(5, "letter", "To somebody", "From somebody. Good."),
-    gem(6, "stamp", "Sealed with wax", "Old trick. Still good."),
+    gem(2, "stamp", "Sealed with wax", "Old trick. Still good."),
     gem(6, "mug", "You", "Likes: one coffee. Paid: one sweet.", { after: 5 }),
   ],
   head: [

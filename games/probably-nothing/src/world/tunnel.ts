@@ -299,18 +299,31 @@ export class Tunnel {
     const cleared = this.clearedIn(index);
     let bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 || this.scenes.has(index) ? 1 : SPARE_BAYS)));
-    if (this.noted.has(index)) bays = bays.filter((bay) => !isAmong(this.noteBays(index).slice(0, 1), bay));
+    const note = this.noted.has(index) ? this.noteBays(index)[0] : undefined;
+    if (note) bays = bays.filter((bay) => !isAmong([note], bay));
     // The arch is in front of the first bay, so nothing that is written goes there as long as there is another one.
     bays.sort((one, other) => Number(one.bay === 0) - Number(other.bay === 0));
     const before = this.halls[index - 1]?.records.filter(({ data }) => tagOf(data)).map(({ bay }) => bay) ?? [];
     const tagged: Bay[] = [];
     for (const target of targets) {
-      // Tags of two neighbours are before each other, and too close together for a finger. So is one at nearly the same place in the hall before.
-      const isClear = (bay: Bay) => [...before, ...tagged].every((other) => other.side !== bay.side || Math.abs(other.bay - bay.bay) > 1);
-      // What is played at one side, and the shops of the street, would stand before it.
-      const isBesideScene = ({ side }: Bay) => this.scenes.get(index)?.includes(side) === true;
-      const isInFront = (bay: Bay) => bay.bay !== 0 && isClear(bay);
-      const place = bays.find((bay) => isInFront(bay) && !isBesideScene(bay)) ?? bays.find((bay) => bay.bay !== 0 && !isBesideScene(bay)) ?? bays.find(isInFront) ?? bays[0]!;
+      const isNextTo = (others: Bay[], bay: Bay) => others.some((other) => other.side === bay.side && Math.abs(other.bay - bay.bay) <= 1);
+      /** What is wrong with a place for a tag, the worst first. The arch stands before the first bay, and what is played at one side, or a shop of the street, before the bays there. */
+      const wrongWith = (bay: Bay): number => {
+        const wrong = [
+          bay.bay === 0,
+          this.scenes.get(index)?.includes(bay.side) === true,
+          // Tags of two neighbours are before each other, and too close together for a finger.
+          isNextTo(tagged, bay),
+          // The note is on a stick beside the line, before whatever comes next.
+          note !== undefined && note.side === bay.side && note.bay === bay.bay - 1,
+          // Whoever has an upright phone looks over at what is played, there and from the hall before, and sees nothing of the other side.
+          bay.bay > 2 && [index, index + 1].some((hall) => this.scenes.get(hall)?.includes(-bay.side as -1 | 1) === true),
+          // Nearly the same place in the hall before is before it, too, but further off.
+          isNextTo(before, bay),
+        ];
+        return wrong.reduce((all, is) => all * 2 + Number(is), 0);
+      };
+      const place = bays.reduce((best, bay) => (wrongWith(bay) < wrongWith(best) ? bay : best));
       const [bay] = bays.splice(tagOf(target) ? bays.indexOf(place) : 0, 1);
       if (tagOf(target)) tagged.push(bay!);
       hall.records.push(this.record(target, hall, bay!, random));

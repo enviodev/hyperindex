@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { paperOf, recordsWords } from "./recording-canvas.ts";
-import { drawnWithoutReason, familyOf, isWorseThan, LIMITS, secondsFor, type Sign, type TextLine, type WordsJudgeId, wrongWithWords } from "./texts.ts";
+import { drawnWithoutReason, familyOf, isWorseThan, type KnownFaults, LIMITS, secondsFor, type Sign, type TextLine, type WordsJudgeId, wrongWithWords } from "./texts.ts";
 
 // On rides they are tried in judges-on-a-ride.late.ts. Everything that is written on whole rides is read in words.late.ts, and `node scripts/list-words.ts` prints it.
 const [FIFTH_OVER, FIFTH_INSIDE] = [1.2, 0.8];
@@ -34,6 +35,14 @@ test("a fault that is known may get smaller or turn into a lesser one, and may n
     same: isWorse("too small", 5), better: isWorse("too small", 7), lesser: isWorse("too short a time", 0.1), aMomentLater: isWorse("too small", 4.6),
     smaller: isWorse("too small", 4), gone: isWorse("never in the picture", 0), onTheOtherScreen: isWorse("too small", 7, "computer"), paler: isWorse("too pale", 2, null), another: isWorse("over its paper", 0, null),
   }).toEqual({ same: false, better: false, lesser: false, aMomentLater: false, smaller: true, gone: true, onTheOtherScreen: true, paler: true, another: true });
+});
+
+/** Texts in texts-known.json that are too small or gone too soon, and those that an upright phone never has in the picture at all. Whoever mends some makes these smaller, and nobody makes them larger. */
+const KNOWN_AT_MOST = { faults: 279, neverOnAPhone: 32 };
+test("what is known to be hard to read only ever gets less", () => {
+  const known = JSON.parse(readFileSync(new URL("./texts-known.json", import.meta.url), "utf8")) as Record<string, Record<string, KnownFaults>>;
+  const faults = Object.values(known).flatMap((texts) => Object.values(texts).flatMap((one) => Object.keys(one)));
+  expect({ faults: faults.length, neverOnAPhone: faults.filter((what) => what === "never in the picture on a phone").length }).toEqual(KNOWN_AT_MOST);
 });
 
 // ---- What a canvas tells ----

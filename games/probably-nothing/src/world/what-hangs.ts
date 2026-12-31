@@ -23,7 +23,7 @@ const [LEFT, RIGHT] = [-1, 1] as const;
  */
 export const HANGS: Partial<Record<StyleId, Hangings>> = {
   nursery: { 3: at(LEFT, 1, "piggy"), 7: at(RIGHT, 2, "guess") },
-  courthouse: { 0: at(LEFT, 2, "comeIn"), 7: at(LEFT, 2, "bubble") },
+  courthouse: { 0: at(RIGHT, 2, "comeIn"), 7: at(LEFT, 2, "bubble") },
   wool: { 6: at(LEFT, 2, "moon", 1) },
   theatre: { 8: at(LEFT, 1, "generousPigeon") },
   towers: { 0: at(LEFT, 2, "family"), 1: at(LEFT, 2, "sun") },
