@@ -31,6 +31,15 @@ const uHallsOn = { value: 0 };
 /** Only a ride with a painted hall in sight pays for looking its paint up. */
 const uPaintOn = { value: 0 };
 const painted = new Set<number>();
+/**
+ * A lamp over the front edge of a little scene that would be missed in the dark, and shines on nothing else. It is no light of three, so there is no
+ * other shader for it, and one that is out costs a dot nothing but the question. `out`, `up` and `before` say where it hangs: metres from the middle of the
+ * line, above the floor and before the scene. `edge` and `full` are the cone, as cosines, and past `until` metres there is nothing of it.
+ */
+export const STAGE = { most: 4, color: "#ffdcae", out: 1.4, up: 2.8, before: 1.5, at: { x: 2, y: 1.2 }, edge: 0.6, full: 0.85, from: 1.6, until: 4.2 } as const;
+const STAGE_AIMS = new THREE.Vector3(STAGE.at.x - STAGE.out, STAGE.at.y - STAGE.up, -STAGE.before).normalize();
+/** Where they are in line space, and how bright in candela. */
+const uStages = { value: Array.from({ length: STAGE.most }, () => new THREE.Vector4()) };
 
 function setLevel(row: number, hall: number, color: THREE.Color, level: number): void {
   const at = (row * SLOTS + (((hall % SLOTS) + SLOTS) % SLOTS)) * 4;
@@ -58,8 +67,13 @@ export const hallLamps = {
     levels.set([color.r, color.g, color.b, amount], (2 * SLOTS + (((hall % SLOTS) + SLOTS) % SLOTS)) * 4);
     texture.needsUpdate = true;
   },
+  /** `which` is one of the few lamps for scenes, `side` and `z` say where the scene is, and `level` is the lamp's, in candela: 0 is out. */
+  setStage(which: number, side: -1 | 1, z: number, level: number): void {
+    uStages.value[which]!.set(side * STAGE.out, STAGE.up, z + STAGE.before, level);
+  },
   clear(): void {
     levels.fill(0);
+    for (const stage of uStages.value) stage.w = 0;
     painted.clear();
     uPaintOn.value = 0;
     texture.needsUpdate = true;
@@ -71,6 +85,13 @@ export const hallLamps = {
 };
 
 const glslColor = (color: string): string => `vec3(${new THREE.Color(color).toArray().map((part) => part.toFixed(5)).join(", ")})`;
+const metres = (value: number): string => value.toFixed(4);
+const STAGE_LIGHT = /* glsl */ `
+uniform vec4 uStages[${STAGE.most}];
+vec3 lightOfStage(vec3 toStage, float side) {
+  float away = length(toStage), facing = dot(toStage, vec3(${metres(-STAGE_AIMS.x)} * side, ${metres(-STAGE_AIMS.y)}, ${metres(-STAGE_AIMS.z)})) / max(away, 0.001);
+  return ${glslColor(STAGE.color)} * smoothstep(${metres(STAGE.until)}, ${metres(STAGE.from)}, away) * smoothstep(${metres(STAGE.edge)}, ${metres(STAGE.full)}, facing) / max(away * away, 0.35);
+}`;
 /**
  * Lights a surface with the lamps of its own hall and the two next to it, worked out from where it
  * is. A mine of a thousand lamps costs the same as three. They throw no shadows: the player's does.
@@ -83,6 +104,7 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
     shader.uniforms["uHallsOn"] = uHallsOn;
     shader.uniforms["uPaintOn"] = uPaintOn;
     shader.uniforms["uAir"] = uAir;
+    shader.uniforms["uStages"] = uStages;
     Object.assign(shader.uniforms, bounceUniforms, lineUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vHallPosition;")
@@ -96,7 +118,7 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
         vHallPosition = (modelMatrix * hallPosition).xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;\nuniform float uPaintOn;\nuniform vec3 uAir;${BOUNCE_DECLARATIONS}`)
+      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;\nuniform float uPaintOn;\nuniform vec3 uAir;${STAGE_LIGHT}${BOUNCE_DECLARATIONS}`)
       .replace(
         "#include <lights_physical_fragment>",
         /* glsl */ `#ifndef KEEPS_ITS_COLORS
@@ -146,6 +168,16 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
             Bounce bounce = hallBounceAt(fromLamp, roomNormal, roomMirrored, 0);
             irradiance += level * bounce.irradiance;
             radiance += level * bounce.radiance;
+          }
+          for (int i = 0; i < ${STAGE.most}; i++) {
+            if (uStages[i].w > 0.0) {
+              vec3 toStage = uStages[i].xyz - vHallPosition;
+              IncidentLight stage;
+              stage.direction = normalize((viewMatrix * vec4(lineTurned(turnHere, normalize(toStage)), 0.0)).xyz);
+              stage.color = uStages[i].w * lightOfStage(toStage, sign(uStages[i].x));
+              stage.visible = true;
+              RE_Direct(stage, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+            }
           }
         }`,
       )
