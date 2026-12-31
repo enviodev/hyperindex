@@ -1,9 +1,10 @@
 import * as THREE from "three";
-import { Random } from "../engine/math.ts";
+import { approach, Random } from "../engine/math.ts";
 import { isStill } from "../settings.ts";
 import type { Cart } from "./cart.ts";
 import { daylightUniforms } from "./daylight.ts";
 import { LIGHT_IN_THE_AIR, NEAR_HOLES } from "./daylight-shaders.ts";
+import { airAt } from "./pace.ts";
 
 /** So many float in the beam of each hole, slide down it with the light, and never leave it. */
 const IN_EACH_BEAM = 260;
@@ -132,6 +133,11 @@ void main() {
 }
 `;
 
+/** How strongly the wagon stirs them at a speed: 1 at its usual pace. */
+export const stirAt = (speed: number): number => 1.4 * airAt(speed);
+/** How fast the air takes that up, and comes to rest again. */
+const STIRRED = 3;
+
 /** Motes that can only be seen where the light is: the player's torch, and whatever comes in through the walls. */
 export class Dust {
   readonly points = new THREE.Group();
@@ -142,7 +148,6 @@ export class Dust {
     ...{ uLampInWorld: { value: new THREE.Vector3() }, uBeamInWorld: { value: new THREE.Vector3(0, 0, -1) }, uPower: { value: 1 }, uHeight: { value: 700 } },
   };
   private readonly layers: THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>[];
-  private speed = 0;
 
   constructor() {
     const random = new Random("motes");
@@ -173,9 +178,8 @@ export class Dust {
     // Without a lamp nobody sees its motes.
     this.layers[1]!.visible = cart !== null;
     if (!cart) return;
-    const moved = dt > 0 ? Math.abs(cart.group.position.z - shared.uCart.value.z) / dt : 0;
-    this.speed += (Math.min(moved, 14) - this.speed) * (1 - Math.exp(-2 * dt));
-    shared.uStir.value = Math.min(1.4, this.speed / 6);
+    const speed = dt > 0 ? (cart.group.position.z - shared.uCart.value.z) / dt : 0;
+    shared.uStir.value = isStill() ? 0 : approach(shared.uStir.value, stirAt(speed), STIRRED, dt);
     shared.uCart.value.set(0, 1, cart.group.position.z);
     shared.uLampInWorld.value.copy(cart.lampInWorld);
     shared.uBeamInWorld.value.copy(cart.beamInWorld);

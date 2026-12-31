@@ -3,19 +3,23 @@ import { clamp } from "../engine/math.ts";
 import { PRAISE } from "../play/quest.ts";
 import { type Line, MORNING, type RideLines, type SceneAbout } from "../story/script.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
+import { CRUISE } from "../world/pace.ts";
 import { mayTakeAll } from "../world/tag-label.ts";
-import { CRUISE, type Orders } from "./driving.ts";
+import type { Orders } from "./driving.ts";
 import { FRIGHTENING_FROM, QUIET_RIDES } from "./looks-of-rides.ts";
 import type { Ride } from "./ride.ts";
-import type { Sight } from "./sights/sight.ts";
 import { type Stop, stopFor } from "./stops.ts";
 import { Storyteller } from "./storyteller.ts";
 import { type Entry, type Sighting, ToldWhenSeen } from "./told-when-seen.ts";
 
-/** Metres before a stop from which its scene is told of, so that the wagon need not dawdle there until all is said, and past it. */
-const [TOLD_FROM, TOLD_UNTIL] = [13, 2.5];
+/** Metres past a stop up to which its scene is still told of. */
+const TOLD_UNTIL = 2.5;
 /** Metres before it from which it is told of even if it isn't in the picture yet: somebody may be looking elsewhere. */
 const TOLD_UNSEEN_FROM = 3;
+/** Metres before a stop from which a head turns to its scene. */
+const TURNS_FROM = 16;
+/** Metres ahead at which what is told of is beside the picture, even for eyes that have turned to it. */
+const BESIDE_PICTURE = 1.6;
 /** Metres back from which somebody wants to be told once more. Less is only the wagon, which goes up to whatever is looked at. */
 const WENT_BACK = 3;
 /** Metres before a job from which its tray comes down, and somebody may say what is on it. */
@@ -26,8 +30,6 @@ const LEFT_UP_FOR = 5;
 const TWICE_WITHIN = 1;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
-/** Metres ahead between which GM-9 glances at a scene that rushes by. */
-const RUSHES_BY = { from: 12, to: 4 };
 /** Radians beside the way ahead at which something is as far to the side as he looks. */
 const BESIDE = 0.35;
 
@@ -95,14 +97,17 @@ export class RideStoryteller {
   get speaksOf(): THREE.Vector3 | null {
     return this.told.speaksOf(this.ride.services.talk.line);
   }
-  /** The next scene within so many metres that nobody has been told of, and what there is to say about it. Nothing is told of what comes after a job or the mirror. */
-  private sceneToCome(within: number): { at: THREE.Vector3; lines: readonly Line[] } | null {
+  /** What is told of, or is about to be: whoever turns to it before the first word misses none of it. */
+  get turnsTo(): THREE.Vector3 | null {
+    return this.speaksOf ?? this.sceneToCome(TURNS_FROM)?.at ?? null;
+  }
+  /** The next scene that nobody has been told of and that it is near enough to tell of, or will be in so many metres, and what there is to say about it. Nothing is told of what comes after a job or the mirror. */
+  private sceneToCome(within = 0): { at: THREE.Vector3; lines: readonly Line[] } | null {
     const { z } = this.ride;
-    const until = Math.max(z - within, this.waitsAt);
     let next: { at: THREE.Vector3; lines: readonly Line[]; z: number } | null = null;
     for (const { about, hall, lines } of this.told.untoldScenes) {
       const { at, stop } = this.sceneAt(about, hall);
-      if (at && stop && stop.z - z < TOLD_UNTIL && stop.z > until && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
+      if (at && stop && stop.z - z < TOLD_UNTIL && stop.z > z - Math.max(within, stop.toldFrom) && stop.z > this.waitsAt && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
     }
     return next;
   }
@@ -121,7 +126,7 @@ export class RideStoryteller {
   }
   /** The story goes first: a scene is told as soon as it has been quiet for long enough. */
   private get isSceneNext(): boolean {
-    return this.sceneToCome(TOLD_FROM) !== null;
+    return this.sceneToCome() !== null;
   }
   /** Where what a line is about is, from here. */
   private find(about: RideLines["about"], hall: number, isAsked: boolean): Sighting {
@@ -142,8 +147,7 @@ export class RideStoryteller {
     if (this.toldHere.has(id)) this.toldHere.set(id, furthest);
     // Whoever only looks away hasn't gone, or they would be told the same again as soon as they look.
     if (z - furthest < WENT_BACK) return { is: "stop", at };
-    const from = at && view.isInPicture(at) ? TOLD_FROM : TOLD_UNSEEN_FROM;
-    if (at && stop && !fast && stop.z >= this.waitsAt && stop.z - z > -from && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
+    if (at && stop && !fast && stop.z >= this.waitsAt && stop.z - z > -(view.isInPicture(at) ? stop.toldFrom : TOLD_UNSEEN_FROM) && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
     this.toldHere.delete(id);
     return { is: "ahead" };
   }
@@ -154,9 +158,9 @@ export class RideStoryteller {
   get tellsOf(): Orders["tellsOf"] {
     const { speaksOf, ride: { z, services: { talk } } } = this;
     const { secondsLeft, secondsUntilRested } = talk;
-    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z, secondsLeft };
-    const next = this.sceneToCome(Math.max(TOLD_FROM, CRUISE * secondsUntilRested));
-    return next && { ahead: z - next.at.z, secondsLeft: secondsUntilRested + talk.secondsFor(next.lines) };
+    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z - BESIDE_PICTURE, secondsLeft };
+    const next = this.sceneToCome(CRUISE * secondsUntilRested);
+    return next && { ahead: z - next.at.z - BESIDE_PICTURE, secondsLeft: secondsUntilRested + talk.secondsFor(next.lines) };
   }
 
   // ---- What he leaves room for ----
@@ -169,9 +173,9 @@ export class RideStoryteller {
   }
   /** Seconds until somebody may speak without being asked, if the wagon goes on as fast as it usually does. Infinity: nobody has anything to say any more. */
   get untilStory(): number {
-    const { z, speed, services: { talk } } = this.ride;
+    const { z, services: { talk } } = this.ride;
     const metres = Math.min(...[...this.speaksFrom()].map((place) => Math.max(0, z - place)));
-    return Math.max(talk.secondsUntilRested, metres / Math.max(CRUISE, Math.abs(speed)));
+    return Math.max(talk.secondsUntilRested, metres / CRUISE);
   }
   /** Every place ahead, or here, from which somebody may begin to speak: a scene or a hall that is told of, the job, the mirror and the end of the line. */
   private *speaksFrom(): Generator<number> {
@@ -184,7 +188,7 @@ export class RideStoryteller {
         continue;
       }
       const { stop } = this.sceneAt(about as SceneAbout, hall);
-      if (stop && stop.z - z < TOLD_UNTIL && !toldHere.has(sceneId({ about, hall }))) yield stop.z + TOLD_FROM;
+      if (stop && stop.z - z < TOLD_UNTIL && !toldHere.has(sceneId({ about, hall }))) yield stop.z + stop.toldFrom;
     }
     if (quests.current?.job.stopAt === null) yield z;
     yield (stopAt ?? -Infinity) + WORK_COMES_FROM;
@@ -194,26 +198,16 @@ export class RideStoryteller {
 
   // ---- What he does ----
 
-  private get rushingBy(): { thing: Sight; at: THREE.Vector3 } | null {
-    const { fast, sights, z } = this.ride;
-    if (!fast) return null;
-    for (const thing of sights) {
-      const at = thing.pointIn(thing.hall)!;
-      if (z - at.z < RUSHES_BY.from && z - at.z > RUSHES_BY.to) return { thing, at };
-    }
-    return null;
-  }
   moveGm9(dt: number): void {
     const { ride, speaksOf } = this;
     const { services: { talk, input }, camera: { position }, chapterLook } = ride;
-    const sees = speaksOf ? { thing: speaksOf, at: speaksOf } : this.rushingBy;
     this.hasSaidGoodbye ||= talk.line !== null && MORNING.goodbye.includes(talk.line);
-    const side = sees && clamp(Math.atan2(sees.at.x - position.x, position.z - sees.at.z) / BESIDE, -1, 1);
+    const side = speaksOf && clamp(Math.atan2(speaksOf.x - position.x, position.z - speaksOf.z) / BESIDE, -1, 1);
     ride.cart.wagon.gm9.update(dt, this.storyteller.update(dt, {
       line: talk.line,
       isBusy: talk.busy,
       isRemark: this.told.isRemark(talk.line),
-      sees: sees && { thing: sees.thing, at: { side: side!, up: 1 - Math.abs(side!) } },
+      sees: speaksOf && { thing: speaksOf, at: { side: side!, up: 1 - Math.abs(side!) } },
       isFrightening: ride.temptations.some(({ isFalling }) => isFalling),
       isApplauding: ride.quests.current?.step.id === PRAISE.id,
       untouchedFor: ride.hands.untouchedFor,

@@ -59,7 +59,7 @@ export class Cats implements SetPiece {
     for (const cat of near) {
       const ahead = ride.z - cat.position.z;
       const eye = cat.position.clone().setY(0.25);
-      const watched = ahead > 0.5 && ahead < 24 && (ride.cart.lights(eye) > 0.05 || (ride.fast && ahead < 9));
+      const watched = ahead > 0.5 && ahead < 24 && ride.cart.lights(eye) > 0.05;
       const isStaring = ahead > 0 && ahead < GIVES_WAY && Math.abs(cat.position.x) < 0.75;
       if (watched || isStaring) {
         cat.watched += dt;

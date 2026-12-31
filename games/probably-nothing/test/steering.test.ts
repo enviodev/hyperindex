@@ -3,7 +3,7 @@ import { beside, Head, type Looking, Steering, type Turn } from "../src/ride/ste
 
 const STEP = 1 / 30;
 const degrees = Math.PI / 180;
-const looking = (angle: number, more: Partial<Looking> = {}): Looking => ({ angle: angle * degrees, thing: null, isAtRest: false, ...more });
+const looking = (angle: number, more: Partial<Looking> = {}): Looking => ({ angle: angle * degrees, thing: null, isOnWords: false, isAtRest: false, ...more });
 /** What the wagon does after somebody has looked there for so long. */
 function after(seconds: number, look: Looking, steering = new Steering()) {
   let wish = steering.update(STEP, look);
@@ -25,7 +25,7 @@ test("the wagon goes on where somebody looks ahead, back where they look behind,
     ahead: { to: "on" },
     aside: { to: "stand" },
     behind: { to: "back" },
-    thing: { to: "thing", z: beside(thing) },
+    thing: { to: "thing", z: thing.z, place: beside(thing) },
     thingInPassing: { to: "on" },
     thingUnderAnEyeThatRests: { to: "on" },
     wagon: { to: "stand" },

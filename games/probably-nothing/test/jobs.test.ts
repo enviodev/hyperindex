@@ -24,6 +24,7 @@ import type { Line } from "../src/story/script.ts";
 import { Talk } from "../src/story/talk.ts";
 import { line } from "../src/world/line.ts";
 import { paperOnly } from "./paper-only.ts";
+import { CRUISE } from "../src/world/pace.ts";
 
 vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), place: () => Promise.resolve(new THREE.Group()) }));
 
@@ -121,7 +122,7 @@ test("on a wagon that rolls through a bend, what is held stays under the pointer
   line.lay([{ halls: 1 }, { halls: 3, turn: 60, climb: 3 }, { halls: 8 }]);
   const bench = new Bench();
   bench.z = -20;
-  bench.speed = 6.4;
+  bench.speed = CRUISE;
   bench.look();
   const object = bench.box(0.6, 1.3, -23);
   bench.carried(object, []);
@@ -129,7 +130,7 @@ test("on a wagon that rolls through a bend, what is held stays under the pointer
   bench.input.press("press");
   const strays: number[] = [];
   const away: number[] = [];
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 250; i++) {
     bench.input.aim.x = Math.sin(i / 15) * 0.4;
     bench.step();
     if (i < 15) continue;

@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import { expect, test } from "vitest";
 import { looksStraightAt } from "../src/ride/looked-at.ts";
+import { CRUISE } from "../src/world/pace.ts";
 
 const eye = new THREE.Vector3(0, 1.6, 0);
 const toward = (degrees: number) => new THREE.Vector3(Math.sin((degrees * Math.PI) / 180), 0, -Math.cos((degrees * Math.PI) / 180));
@@ -22,7 +23,7 @@ test("it is near enough, in front of the lamp and near the middle of the picture
 
 test("whoever only looks ahead at a thing beside the line never gets half a second of it", () => {
   const view = { eye, lamp: toward(0), middle: toward(0), isNarrow: false };
-  const seconds = [2.9, 6.4].map((speed) => {
+  const seconds = [CRUISE, 2 * CRUISE].map((speed) => {
     let seen = 0;
     for (let ahead = 14; ahead > -1; ahead -= speed / 60) if (looksStraightAt(view, new THREE.Vector3(1.75, 1.4, -ahead))) seen += 1 / 60;
     return seen < 0.5;

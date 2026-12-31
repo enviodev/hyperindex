@@ -1,5 +1,5 @@
 import { DraggedView } from "../engine/finger.ts";
-import { approach, clamp } from "../engine/math.ts";
+import { approach, clamp, smoothstep } from "../engine/math.ts";
 
 const degrees = Math.PI / 180;
 /** Radians between the way ahead and what somebody looks at. The two numbers of a pair are for coming in and for leaving, so that nobody sits between them. */
@@ -9,6 +9,8 @@ const BEHIND = { in: 130 * degrees, out: 110 * degrees };
 const MEANT = 11 * degrees;
 /** Seconds that the eye is on a thing before the wagon goes there, and that it is on the way ahead before it goes on: so few that nobody waits, and enough for a head that only turns past it. */
 const TAKES = { thing: 0.4, goingOn: 0.1 };
+/** How fast the wagon notices where the eyes go, before it is sure that they mean it. */
+const NOTICES = 4;
 /** The wagon stands where a thing beside the line is so far to the side, and so many metres before it. */
 const SEEN_FROM = { angle: 40 * degrees, least: 1.6, most: 5 };
 
@@ -17,10 +19,13 @@ export interface Looking {
   /** Radians, 0 straight ahead and more than a right angle for what is behind. */
   angle: number;
   thing: { x: number; z: number } | null;
+  /** A finger has only just come down on something to read, and most likely stays. */
+  isOnWords: boolean;
   /** The mouse is somewhere else, or a finger holds everything still. */
   isAtRest: boolean;
 }
-export type Wish = { to: "on" } | { to: "back" } | { to: "stand" } | { to: "wait" } | { to: "thing"; z: number };
+/** Up to a thing at `z`, best to `place`. Without one it stands as soon as it can, and comes back if the thing is behind it by then. */
+export type Wish = { to: "on" } | { to: "back" } | { to: "stand" } | { to: "wait" } | { to: "thing"; z: number; place: number | null };
 
 /** Where the wagon stands for a thing, in line space. */
 export const beside = ({ x, z }: { x: number; z: number }): number => z + clamp(Math.abs(x) / Math.tan(SEEN_FROM.angle), SEEN_FROM.least, SEEN_FROM.most);
@@ -32,22 +37,43 @@ export class Steering {
   private since = 0;
   private thing: number | null = null;
   private onThingFor = 0;
+  /** The eyes came to it from the front. Whoever turns round to something that is behind them already doesn't want to go there. */
+  private wasAhead = false;
+  /** What they looked at when their eyes left the way ahead. It is still what they mean once the wagon has rolled past it. */
+  private meant: number | null = null;
+  /** 0 to 1: how much of the driver is with something beside the line. The wagon goes slower by that, long before it is told to stand. */
+  attention = 0;
 
-  update(dt: number, { angle, thing, isAtRest }: Looking): Wish {
+  update(dt: number, looking: Looking): Wish {
+    const { angle, thing, isAtRest, isOnWords } = looking;
+    const from = thing ? MEANT : AHEAD.in;
+    this.attention = approach(this.attention, isOnWords ? 1 : isAtRest ? 0 : smoothstep(from, AHEAD.out, angle), NOTICES, dt);
+    const wish = this.wishOf(dt, looking);
+    if (wish.to === "on" || wish.to === "back") this.meant = null;
+    return wish;
+  }
+  private wishOf(dt: number, { angle, thing, isAtRest }: Looking): Wish {
     if (isAtRest) {
       this.since = this.onThingFor = 0;
-      return { to: "stand" };
+      this.meant = thing?.z ?? null;
+      return this.standing;
     }
     const looks = angle < (this.looks === "ahead" ? AHEAD.out : AHEAD.in) ? "ahead" : angle > (this.looks === "behind" ? BEHIND.out : BEHIND.in) ? "behind" : "aside";
     this.since = looks === this.looks ? this.since + dt : 0;
     this.looks = looks;
     const isSame = thing !== null && this.thing === thing.z;
+    if (!isSame) this.wasAhead = angle < Math.PI / 2;
     this.onThingFor = isSame ? this.onThingFor + dt : 0;
     this.thing = thing?.z ?? null;
-    if (thing && looks === "ahead" && angle > MEANT && this.onThingFor > TAKES.thing) return { to: "thing", z: beside(thing) };
-    if (looks === "aside") return { to: "stand" };
+    const isMeant = thing !== null && angle > MEANT && this.onThingFor > TAKES.thing;
+    if (isMeant && this.wasAhead) this.meant = thing.z;
+    if (looks === "aside") return this.standing;
+    if (isMeant && looks === "ahead") return { to: "thing", z: thing.z, place: beside(thing) };
     if (this.since < TAKES.goingOn) return { to: "wait" };
     return { to: looks === "ahead" ? "on" : "back" };
+  }
+  private get standing(): Wish {
+    return this.meant === null ? { to: "stand" } : { to: "thing", z: this.meant, place: null };
   }
 }
 

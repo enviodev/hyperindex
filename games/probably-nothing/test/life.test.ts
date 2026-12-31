@@ -4,6 +4,7 @@ import { KINDS, type Beat, type Kind } from "../src/life/kinds.ts";
 import { decide, Toy, type Doing, type Seen } from "../src/life/moves.ts";
 import { crew, POSTINGS } from "../src/life/postings.ts";
 import type { StyleId } from "../src/world/looks.ts";
+import { CRUISE } from "../src/world/pace.ts";
 
 const DT = 1 / 30;
 const HALLS = 11;
@@ -32,12 +33,12 @@ function nearest(kind: Kind, loop: readonly Beat[], speed: number): number {
 test("nobody is in the way of the wagon, whatever they are doing and however fast it comes", () => {
   const tooNear = (Object.keys(KINDS) as Kind[]).flatMap((kind) => {
     const loops = [KINDS[kind].loop, ...looks.flatMap((look) => POSTINGS[look]!.filter((posting) => posting.kind === kind).flatMap(({ loop }) => (loop ? [loop] : [])))];
-    return loops.flatMap((loop) => [1.5, 6.4, 13].map((speed) => ({ kind, loop, speed, out: nearest(kind, loop, speed) })).filter(({ out }) => out < 1.2));
+    return loops.flatMap((loop) => [1.5, CRUISE, 13].map((speed) => ({ kind, loop, speed, out: nearest(kind, loop, speed) })).filter(({ out }) => out < 1.2));
   });
   expect(tooNear).toEqual([]);
 });
 
-const quiet: Seen = { ahead: 30, speed: 6.4, out: 2, lit: 0, whistled: false, hit: false, calm: 0 };
+const quiet: Seen = { ahead: 30, speed: CRUISE, out: 2, lit: 0, whistled: false, hit: false, calm: 0 };
 test("whatever happens to somebody, they are back at work in four seconds", () => {
   const secondsUntilDuty = (what: Partial<Seen>) => {
     let doing = decide("duty", 0, { ...quiet, ...what });

@@ -14,13 +14,13 @@ import { TEMPTED } from "../src/story/collapse-lines.ts";
 import { daylightUniforms } from "../src/world/daylight.ts";
 import { ForestAllRound } from "../src/world/forest-all-round.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
+import { CRUISE } from "../src/world/pace.ts";
 import { paperOnly } from "./paper-only.ts";
 
 const model = () => ({ parts: [{ geometry: new THREE.BoxGeometry(), material: new THREE.MeshStandardMaterial() }], size: new THREE.Vector3(1, 1, 1) });
 vi.mock("../src/world/assets.ts", async (original) => ({ ...(await original<object>()), loadModel: async () => model() }));
 
 const DT = 1 / 30;
-const CRUISE = 6.4;
 const LINE_SECONDS = 5;
 /** Nothing that falls takes longer. */
 const FALL_SECONDS = 12;
@@ -121,7 +121,7 @@ test.each([["merge", FORKS.twins.hall, "twins"], ["letters", FORKS.doorman.hall,
 
 test.each([["merge", FORKS.twins.hall], ["letters", FORKS.doorman.hall], ["kitties", FORKS.cats.hall], ["defi", FORKS.yams.hall], ["head", FORKS.robot.hall], ["locks", FORKS.snooze.hall]] as const)("whoever leaves it alone rolls past in %s, and whoever has done it once can still go on", async (look, hall) => {
   const [kind, curious] = [await rideOf(look, hall), await rideOf(look, hall)];
-  await kind.roll(16);
+  await kind.roll(22);
   await curious.rollUntil(() => curious.ride.z <= -(hall + 0.1) * HALL_LENGTH);
   await curious.go();
   await curious.roll(LINE_SECONDS + 3);

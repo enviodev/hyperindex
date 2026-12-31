@@ -1,0 +1,111 @@
+import { readFileSync } from "node:fs";
+import { MathUtils } from "three";
+import { expect, test } from "vitest";
+import type { CabinEvents, CabinState } from "../../src/cabin/cabin.ts";
+import { DraggedView, Finger } from "../../src/engine/finger.ts";
+import { Random } from "../../src/engine/math.ts";
+import { byPhone, type PhoneRide, wrongOnPhone } from "./phone.ts";
+import { openWorld, PICTURE, SCREENS, type World } from "./world.ts";
+
+const opening = openWorld({ size: SCREENS.phone });
+const { width, height } = SCREENS.phone;
+/** Pixels that somebody slides, in so many seconds, and the degrees that the picture has to go along with it at least. */
+const SLIDE = { pixels: 100, seconds: 0.3, degrees: 5 };
+/** Seconds after which the light is where a finger stays, and the degrees that nobody sees. */
+const LIGHT = { seconds: 0.15, degrees: 1 };
+
+type Place = Parameters<World["step"]>[0];
+const yawOf = (world: World) => 2 * Math.atan2(world.services.gfx.camera.quaternion.y, world.services.gfx.camera.quaternion.w);
+/** Slides a finger across where nothing is, and tells how far the view has turned. */
+async function slides(world: World, place: Place): Promise<number> {
+  const steps = Math.round(SLIDE.seconds / PICTURE);
+  world.point(0.4, 0.86, "pointerdown");
+  await world.step(place, PICTURE);
+  const before = yawOf(world);
+  for (let i = 1; i <= steps; i++) {
+    world.point(0.4 - ((SLIDE.pixels * 2) / width) * (i / steps), 0.86);
+    await world.step(place, PICTURE);
+  }
+  const turned = MathUtils.radToDeg(Math.abs(yawOf(world) - before));
+  world.point(0.4, 0.86, "pointerup");
+  return turned;
+}
+const roomOf = async ({ services }: World, mood: CabinState["mood"], isOver = false) => {
+  const { Cabin } = await import("../../src/cabin/cabin.ts");
+  const state: CabinState = { completed: [], progress: 0, mood, isOver, kept: new Set(), fresh: null, leadsTo: null, asks: null, pages: [], oddOnes: [], cards: [], tempts: new Set(), hasTodaysBox: false, hasBlanket: false, hasPhoneBook: false, sentFor: null, isAfterTin: false, score: {} as CabinState["score"] };
+  return Cabin.load(services, state, new Proxy({}, { get: () => () => {} }) as CabinEvents);
+};
+
+test("a slide of a thumb turns the view on the train and in every mood of the room, and the light is under a finger that stays", async () => {
+  const world = await opening;
+  const turned: Record<string, boolean> = {};
+  const ride = await world.ride("genesis");
+  ride.skipTo(2);
+  await world.step(ride, 1);
+  turned["on the train"] = (await slides(world, ride)) >= SLIDE.degrees;
+  await world.step(ride, 1);
+  world.point(-0.3, 0.5, "pointerdown");
+  const { byLamp, view } = ride as unknown as { byLamp: { light: { at: { x: number; y: number } } }; view: { touch: { does: string } } };
+  while (view.touch.does !== "stays") await world.step(ride, PICTURE);
+  await world.step(ride, LIGHT.seconds);
+  const { at } = byLamp.light, up = Math.tan(MathUtils.degToRad(world.services.gfx.camera.fov / 2));
+  const away = MathUtils.radToDeg(Math.hypot((at.x - world.services.input.finger.x) * up * (width / height), (at.y - world.services.input.finger.y) * up));
+  world.point(-0.3, 0.5, "pointerup");
+  ride.dispose();
+  for (const [name, mood, isOver] of [["an ordinary room", "ordinary", false], ["the dark room", "dark", false], ["the morning", "morning", false], ["the room when all is over", "ordinary", true]] as const) {
+    world.startAgain({ size: SCREENS.phone });
+    const room = await roomOf(world, mood, isOver);
+    await world.step(room, 1);
+    turned[name] = (await slides(world, room)) >= SLIDE.degrees;
+    room.dispose();
+  }
+  expect({ turned, isLightThere: away <= LIGHT.degrees }).toEqual({ turned: { "on the train": true, "an ordinary room": true, "the dark room": true, "the morning": true, "the room when all is over": true }, isLightThere: true });
+});
+
+test("a finger that stays never selects a word and opens no menu", () => {
+  const css = readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8");
+  const rule = (selector: string) => css.split("\n").find((line) => line.startsWith(selector)) ?? "";
+  let isMenuKept = false;
+  return opening.then(({ canvas }) => {
+    canvas.dispatchEvent(Object.assign(new Event("contextmenu", { cancelable: true }), { preventDefault: () => (isMenuKept = true) }));
+    expect({ words: /user-select: none; -webkit-user-select: none; -webkit-touch-callout: none/.test(rule("html, body")), game: /touch-action: none/.test(rule("#game")), isMenuKept }).toEqual({ words: true, game: true, isMenuKept: true });
+  });
+});
+
+test("one finger never does two things, wherever and however it goes", () => {
+  const random = new Random("strokes");
+  const wrong: string[] = [];
+  for (let stroke = 0; stroke < 5000; stroke++) {
+    const [finger, view] = [new Finger(), new DraggedView()];
+    const [seconds, angle, pixels] = [random.range(0.03, 1.5), random.range(0, Math.PI * 2), random.next() < 0.3 ? random.range(0, 9) : random.range(0, 300)];
+    const did = new Set<string>();
+    let turned = 0;
+    for (let now = 0; now < seconds; now += PICTURE) {
+      const gone = (pixels * now) / seconds;
+      const at = { x: (Math.cos(angle) * gone * 2) / width, y: (Math.sin(angle) * gone * 2) / height };
+      finger.update(PICTURE, at, true, { width, height });
+      did.add(finger.does);
+      const { left, up } = view.update(PICTURE, finger.does === "slides" ? at : null, { x: 0.4, y: 0.7 });
+      turned += Math.abs(left) + Math.abs(up);
+    }
+    did.delete("touches");
+    // It turns the picture if it slides, and holds the light if it stays: never both. What does neither is a tap.
+    if (did.size > 1 || (turned > 0) !== (did.has("slides") && turned > 0) || (did.size === 0 && pixels > 12 && seconds > 0.3)) wrong.push(`${pixels.toFixed()} pixels in ${seconds.toFixed(2)} s: ${[...did].join(" and ")}`);
+  }
+  expect(wrong).toEqual([]);
+});
+
+/** The first halls of a ride are enough to see whether it has all come undone. ./phone.late.ts looks at all of every ride. */
+const AT = { ride: "peg", until: 20 } as const;
+test("an upright picture is mostly of what is near, and a wagon that comes up into it is found", async () => {
+  const world = await opening;
+  const now = await byPhone(world, AT);
+  const sunk = await byPhone(world, { ...AT, put: (_, ride) => void Object.defineProperty((ride as unknown as { view: object }).view, "needsWagon", { get: () => true }) });
+  const isWrong = (change: Partial<PhoneRide>) => wrongOnPhone({ ride: "a ride", wagon: 0.2, near: 0.6, nods: 1, nodsUnderFinger: 0, cutOff: [], ...change }).length > 0;
+  expect({
+    now: wrongOnPhone(now),
+    gross: [wrongOnPhone(sunk).length > 0, isWrong({ wagon: 0.5 }), isWrong({ near: 0.1 }), isWrong({ nods: 30 }), isWrong({ nodsUnderFinger: 3 }), isWrong({ cutOff: ["a ball"] })],
+    justOver: [isWrong({ wagon: 0.27 * 1.2 }), isWrong({ near: 0.5 / 1.2 }), isWrong({ nods: 6 })],
+    harmless: [isWrong({ wagon: 0.27 * 0.8 }), isWrong({ near: 0.5 / 0.8 }), isWrong({ nods: 4 })],
+  }).toEqual({ now: [], gross: [true, true, true, true, true, true], justOver: [true, true, true], harmless: [false, false, false] });
+});

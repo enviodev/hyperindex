@@ -1,21 +1,21 @@
 import { clamp } from "../engine/math.ts";
 import { line } from "../world/line.ts";
+import { CRUISE } from "../world/pace.ts";
 
-/** Metres a second: slow enough to look round on the way, even with a telephone held upright, where a thing beside the line is only seen for a moment. */
-export const CRUISE = 3;
-/** For whoever presses the key again while it rolls. */
-const FAST = 10;
+/** Metres a second for each second, at most, whatever happens: a tram brakes like that, and whoever stands in it needs no strap. */
+export const MOST_ACCELERATION = 1.2;
+/** How much of that comes in a second. A full brake is there after 0.3 s, and nobody feels where it begins or ends. */
+export const MOST_JERK = 4;
+/** Metres a second that are taken off for somebody whose eyes are beside the line, so that it has nearly stopped by the time they know what they look at. */
+const SLOWER_FOR_EYES = 1.8;
 /** Metres a second at most while the driver reaches for something beside the line. */
 const LINGERING = 1.5;
-/**
- * What is spoken of is so many metres ahead when the last word is said: any nearer, and it is beside the picture. The wagon never seems to be stuck because of it.
- * It `eases` into that, in metres a second for each second: a story that begins with a brake is a story that nobody listens to.
- */
-const TOLD = { ahead: 2, slowest: 0.9, fastest: 2.6, eases: 1.2 };
-/** Metres a second, for each second. It sets off at once and very softly, and more with every metre a second that it has. Pulling up for a stop is planned from far enough away, and `stops` is for whoever looks aside. */
-const CHANGES = { starts: { least: 0.4, grows: 1.5, most: 1.6 }, startsFast: 3, pullsUp: 1, pullsUpFast: 2.6, slows: 3, stops: 6 };
-/** So that the last centimetres don't take for ever. */
-const ROLLS_OUT = 0.15;
+/** Metres a second at least while something is told of, so that the wagon never seems to be stuck because of it. */
+const TOLD_AT_LEAST = 0.85;
+/** Metres within which it stands exactly where it was sent. Nobody sees that. */
+const THERE = 0.004;
+/** What is worked out here is a little off by itself. */
+const HAIR = 1 + 1e-4;
 /** What the wagon may turn in a second. More makes people ill. */
 const MOST_TURN = (21 * Math.PI) / 180;
 /** Metres it looks ahead for a bend: enough to have slowed down by the time it is there. */
@@ -24,6 +24,10 @@ const LOOKS_AHEAD = 20;
 export const STANDS_AT = 1;
 /** Metres a second from which a key is pressed again and not just twice. */
 const UNDER_WAY = 0.8;
+/** Seconds that it stands before it goes back for something that it couldn't stop at. */
+const RESTS_BEFORE_TURNING = 0.3;
+/** Metres before a thing at which it stands then: just far enough for that to be in front of the eyes. */
+export const GOES_BACK_TO = 0.5;
 /** Metres before a thing from which a hand gets to it. */
 const ARM = 2.5;
 /** Metres that the mouse wheel can turn ahead of the wagon. */
@@ -33,41 +37,94 @@ export interface Driving {
   z: number;
   /** Less than nothing on the way back. */
   speed: number;
+  /** How the speed changes just now. Nothing while it stands. */
+  acceleration: number;
 }
 export interface Orders {
-  /** Where to stand, in line space. It pulls up there by itself. Null: here, now. */
+  /** Where to stand, in line space. It pulls up there by itself. Null: here, as soon as that is soft. */
   goesTo: number | null;
+  /** Somebody has seen it all. It goes no faster than usual, but nothing that is told holds it back. */
   isFast: boolean;
   isLingering: boolean;
-  /** Somebody speaks of a thing, or is about to: how many metres it is ahead, and how long until everything about it is said. */
+  /** 0 to 1: how much the eyes are on something beside the line. */
+  attention: number;
+  /** Somebody speaks of a thing, or is about to: how many metres it is until that is beside the picture, and how long until everything about it is said. */
   tellsOf: { ahead: number; secondsLeft: number } | null;
   /** Everything that holds the wagon back, each a share of its speed: 0 stops it for as long as that is there. */
   brakes: Iterable<number>;
 }
 
-/** Moves the wagon on by one step. */
-export function drive({ z, speed }: Driving, { goesTo, isFast, isLingering, tellsOf, brakes }: Orders, dt: number): Driving {
-  const way = goesTo === null ? 0 : Math.sign(z - goesTo);
-  const left = goesTo === null ? 0 : Math.abs(z - goesTo);
+/** The speed that it comes to if it lets go of the brake, or of whatever drives it, right now. */
+const settlesAt = (speed: number, acceleration: number): number => speed + (acceleration * Math.abs(acceleration)) / (2 * MOST_JERK);
+/** Metres in which it comes to a stand, going forwards, if it brakes from now on as hard as it may. */
+export function stoppingDistance(speed: number, acceleration: number): number {
+  const excess = settlesAt(speed, acceleration);
+  // It already brakes harder than it need: letting go is enough, and it stands before that is done.
+  if (excess <= 0) {
+    if (speed <= 0) return 0;
+    const seconds = (-acceleration - Math.sqrt(Math.max(0, acceleration ** 2 - 2 * MOST_JERK * speed))) / MOST_JERK;
+    return speed * seconds + (acceleration * seconds ** 2) / 2 + (MOST_JERK * seconds ** 3) / 6;
+  }
+  const hardest = Math.min(MOST_ACCELERATION, Math.sqrt(MOST_JERK * speed + acceleration ** 2 / 2));
+  const sinksFor = (acceleration + hardest) / MOST_JERK;
+  const sinks = speed * sinksFor + (acceleration * sinksFor ** 2) / 2 - (MOST_JERK * sinksFor ** 3) / 6;
+  const [from, until] = [speed + (acceleration ** 2 - hardest ** 2) / (2 * MOST_JERK), hardest ** 2 / (2 * MOST_JERK)];
+  const holds = Math.max(0, (from ** 2 - until ** 2) / (2 * hardest));
+  return sinks + holds + hardest ** 3 / (6 * MOST_JERK ** 2);
+}
+/** Where it comes to a stand if it brakes now. */
+export const restsAt = ({ z, speed, acceleration }: Driving): number => z - Math.sign(speed) * stoppingDistance(Math.abs(speed), acceleration * Math.sign(speed));
+
+/** The largest number between two for which something is still so, and the lower of them if it is for none. */
+function largest(low: number, high: number, isSo: (value: number) => boolean): number {
+  if (isSo(high)) return high;
+  for (let halvings = 0; halvings < 16; halvings++) {
+    const middle = (low + high) / 2;
+    if (isSo(middle)) low = middle;
+    else high = middle;
+  }
+  return low;
+}
+
+/** Moves the wagon on by one step. However it is ordered about, its speed, its acceleration and the change of that stay within what is soft. */
+export function drive(now: Driving, { goesTo, isFast, isLingering, attention, tellsOf, brakes }: Orders, dt: number): Driving {
+  const { z } = now;
+  const left = goesTo === null ? 0 : z - goesTo;
+  const way = Math.sign(now.speed) || Math.sign(left);
+  if (way === 0 || dt <= 0) return now;
+  const [speed, acceleration] = [now.speed * way, now.acceleration * way];
   const share = [...brakes].reduce((all, brake) => all * brake, 1);
-  const isTelling = tellsOf !== null && !isFast && way > 0;
-  let wanted = isFast ? FAST : CRUISE;
-  wanted = Math.min(wanted, MOST_TURN / line.sharpest(z, LOOKS_AHEAD)) * share;
-  if (isLingering) wanted = Math.min(wanted, LINGERING);
-  const told = isTelling ? clamp((tellsOf.ahead - TOLD.ahead) / Math.max(tellsOf.secondsLeft, 0.1), TOLD.slowest, TOLD.fastest) : Infinity;
-  const eases = told < wanted;
-  wanted = Math.min(wanted, told);
-  // The speed from which it just comes to a stand there.
-  const pullingUp = Math.sqrt(2 * (isFast ? CHANGES.pullsUpFast : CHANGES.pullsUp) * left);
-  const isPullingUp = share > 0 && pullingUp < wanted;
-  if (isPullingUp) wanted = Math.max(ROLLS_OUT, pullingUp);
-  const goal = way * wanted;
-  const isStarting = Math.abs(goal) > Math.abs(speed) && goal * speed >= 0;
-  const change = isStarting ? (isFast ? CHANGES.startsFast : Math.min(CHANGES.starts.most, CHANGES.starts.least + Math.abs(speed) * CHANGES.starts.grows)) : way === 0 || share === 0 || goal * speed < 0 ? CHANGES.stops : eases && !isPullingUp ? TOLD.eases : CHANGES.slows;
-  const next = speed + clamp(goal - speed, -change * dt, change * dt);
-  const moved = z - next * dt;
-  const isThere = goesTo !== null && (z - goesTo) * (moved - goesTo) <= 0;
-  return isThere ? { z: goesTo, speed: 0 } : { z: moved, speed: next };
+  // It has gone past the place, or was sent the other way: it stands first.
+  const isOnItsWay = left * way > 0;
+  let wanted = 0;
+  if (isOnItsWay) {
+    wanted = Math.min(CRUISE, MOST_TURN / line.sharpest(z, LOOKS_AHEAD)) * share;
+    if (isLingering) wanted = Math.min(wanted, LINGERING);
+    // On the way back it is what they look at that it goes to.
+    if (!isFast && way > 0) wanted = Math.min(wanted, CRUISE - SLOWER_FOR_EYES * attention);
+    if (tellsOf && !isFast && way > 0) wanted = Math.min(wanted, clamp(tellsOf.ahead / Math.max(tellsOf.secondsLeft, 0.1), TOLD_AT_LEAST, CRUISE));
+  }
+  const after = (jerk: number) => ({ acceleration: acceleration + jerk * dt, speed: speed + acceleration * dt + (jerk * dt ** 2) / 2, metres: speed * dt + (acceleration * dt ** 2) / 2 + (jerk * dt ** 3) / 6 });
+  const settlesUnder = (most: number) => (jerk: number) => {
+    const then = after(jerk);
+    // It never goes over it on the way up, not even for a moment. On the way down it has been over it all the time.
+    return settlesAt(then.speed, then.acceleration) <= most && (acceleration <= 0 || then.speed <= most);
+  };
+  const [least, most] = [Math.max(-MOST_JERK, (-MOST_ACCELERATION - acceleration) / dt), Math.min(MOST_JERK, (MOST_ACCELERATION - acceleration) / dt)];
+  const stands = largest(least, most, settlesUnder(0));
+  let jerk = wanted > 0 ? largest(least, most, settlesUnder(wanted)) : stands;
+  if (isOnItsWay && jerk > stands) jerk = largest(stands, jerk, (one) => {
+    const then = after(one);
+    return then.metres + stoppingDistance(then.speed, then.acceleration) <= left * way;
+  });
+  const next = after(jerk);
+  const isThere = goesTo !== null && Math.abs(left * way - next.metres) <= THERE;
+  // This one step may take the rest of it away, and is no harder than any other.
+  const takesAll = -speed / dt;
+  const isOver = Math.abs(takesAll) <= MOST_JERK * dt * HAIR && Math.abs(takesAll - acceleration) <= (MOST_JERK * dt * HAIR) / 2;
+  // And it never turns round without having stood.
+  if ((isOver || next.speed <= 0) && (isThere || wanted === 0)) return { z: isThere ? goesTo : z - next.metres * way, speed: 0, acceleration: 0 };
+  return { z: z - next.metres * way, speed: next.speed * way, acceleration: next.acceleration * way };
 }
 
 /** The first of these places that is further on than `z`, and the last one that is behind it. Where the wagon stands already is neither. */
@@ -91,24 +148,33 @@ export class Driver {
   isRolled = false;
   /** Nobody goes back further than where the ride began. */
   private readonly start: number;
+  /** Seconds that it still stands before it turns round. */
+  private restsFor = 0;
 
   constructor(start: number) {
     this.start = start;
   }
 
   /** On to the next place. Whoever says it again gets there sooner, and once more is past it to the one after. */
-  go({ z, speed, stops, end }: Way): void {
+  go(way: Way): void {
+    const { z, speed, stops, end } = way;
     const isGoingOn = !this.isRolled && this.goesTo !== null && this.goesTo < z;
     if (isGoingOn && speed < UNDER_WAY) return;
     this.isRolled = false;
     if (isGoingOn && !this.isFast) this.isFast = true;
-    else this.goesTo = nextStop(stops, isGoingOn ? this.goesTo! : z) ?? end;
+    // Whatever it can't stop at any more is behind it already.
+    else this.goesTo = nextStop(stops, isGoingOn ? this.goesTo! : Math.min(z, restsAt(way))) ?? end;
   }
   /** Somebody takes hold of a thing that is too far away to lift: up to it, and not past it. */
-  reachFor(thing: number, { z, stops, end }: Way): void {
-    const place = thing + ARM;
-    if (place < z) this.goTo(place, { z, speed: 0, stops, end });
-    else this.stop();
+  reachFor(thing: number, way: Way): void {
+    this.standFor(thing, thing + ARM, way);
+  }
+  /** Somebody looks at a thing, or has hold of it: it is to be before their eyes when the wagon stands, best from `place`. What is too near to stop at any more goes by, and the wagon comes back for it. */
+  standFor(thing: number, place: number | null, way: Way): void {
+    const rests = restsAt(way);
+    if (place !== null && way.speed >= 0 && rests > place) this.goTo(place, way);
+    else if (rests >= thing + (way.speed < 0 ? GOES_BACK_TO : 0)) this.stop();
+    else this.goTo(thing + GOES_BACK_TO, way);
   }
   /** Up to a place that somebody looks at, on or back, but not past the next one to stand at: what is told there would never be heard. */
   goTo(place: number, { z, stops, end }: Way): void {
@@ -137,6 +203,13 @@ export class Driver {
   /** One step of the wagon. Nothing gets past `barrier`, and it has arrived once it came to a stand there or where it was sent. */
   drive(now: Driving, barrier: number, orders: Omit<Orders, "goesTo" | "isFast">, dt: number): Driving {
     const goesTo = this.goesTo === null ? null : Math.max(this.goesTo, barrier);
+    const hasToTurn = goesTo !== null && (now.z - goesTo) * now.speed < 0;
+    if (hasToTurn) this.restsFor = RESTS_BEFORE_TURNING;
+    else if (goesTo === null) this.restsFor = 0;
+    else if (now.speed === 0 && this.restsFor > 0) {
+      this.restsFor -= dt;
+      return now;
+    }
     const next = drive(now, { ...orders, goesTo, isFast: this.isFast }, dt);
     if (next.speed === 0 && next.z === goesTo && next.z !== now.z) this.stop();
     return next;
