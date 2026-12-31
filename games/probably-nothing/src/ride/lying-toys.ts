@@ -115,7 +115,6 @@ export class LyingToy {
     if (!play) return;
     this.play = null;
     this.isTaken = true;
-    ride.brakes.delete(this.brake);
     play.dispose();
     ride.services.input.releaseAll();
     layDown(this.model.group, this.spot);

@@ -21,7 +21,7 @@ interface DuckHost {
   roomOf?(key: string): Room;
 }
 /** Where a toy came against a duck, and how fast it went. */
-export interface Hit {
+interface HitByToy {
   room: Room;
   at: THREE.Vector3;
   velocity: THREE.Vector3;
@@ -30,6 +30,8 @@ export interface Hit {
 const WITHIN = 9;
 /** Radians that a finger pushes a duck, and how many of them within so many seconds are too many for her. */
 const FINGER = { radians: 0.3, many: 3, within: 1.5 };
+/** Seconds in which a toy that comes off her body and her head, or lands on two of its corners, has still hit her once. */
+const ONE_HIT = 0.12;
 /** Of somebody of whom nobody knows what is round her. */
 const UNKNOWN: Room = { rocks: [0.08], free: [] };
 /** Whoever is what the scene is about only gives. */
@@ -49,10 +51,10 @@ interface Touched {
 const MOVES = 0.02;
 const hasMoved = (to: THREE.Matrix4, from: THREE.Matrix4): boolean => to.elements.some((value, i) => Math.abs(value - from.elements[i]!) > MOVES);
 const pitchOf = ({ size }: Drawn): number => 1.5 / Math.max(0.8, size);
-function thrownAt({ root, size, isBusy }: Drawn, { at, velocity, room }: Hit): Push {
+function thrownAt({ root, size, isBusy }: Drawn, { at, velocity, room }: HitByToy): Push {
   const own = at.clone().applyMatrix4(root.clone().invert());
-  const speed = Math.hypot(velocity.x, velocity.z);
-  return pushOf({ towards: Math.atan2(velocity.x, velocity.z), speed, high: own.y, size, room: isBusy ? BUSY : room });
+  // A tap throws in a bow, so half of how fast it arrives is down.
+  return pushOf({ towards: Math.atan2(velocity.x, velocity.z), speed: velocity.length(), high: own.y, size, room: isBusy ? BUSY : room });
 }
 /** Whoever touches a duck in a scene, or hits it with a toy, hears it squeak, and who it is. */
 export class TouchedDucks {
@@ -79,11 +81,11 @@ export class TouchedDucks {
     return touched;
   }
   /** By a finger, or by a toy that somebody has thrown. `i` counts those in the picture. */
-  touch(i: number, hit?: Hit): void {
+  touch(i: number, hit?: HitByToy): void {
     const { host, inSight } = this;
     const duck = host.people.drawn[i];
     const touched = duck && inSight.get(duck.key);
-    if (!touched) return;
+    if (!touched || (hit && touched.pushes.some(({ since }) => since < ONE_HIT))) return;
     // Whoever lies on the floor is hit there, and gets up as she would have.
     const isDown = touched.pushes.some(({ push }) => push.falls);
     if (!isDown) touched.pushes.push({ push: hit ? thrownAt(duck, hit) : this.fingerOn(duck, touched), since: 0 });

@@ -44,7 +44,7 @@ test("a ball at 3 m/s on the head of a duck a metre tall makes her rock, at 4 m/
   expect([hit(3, TIPS_FROM, WAYS), hit(4, TIPS_FROM, WAYS), hit(4, TIPS_FROM, [WAYS[4]!, WAYS[2]!]), hit(8, 0.15, [])]).toEqual([[false, 0.3, 0.6], [true, 0, 1.4], [true, 1.57, 1.4], [false, 0.3, 0.1]]);
 });
 
-/** What is done to the second duck of the second scene for three seconds, while another scene goes and a third one comes. */
+/** What is done to the second duck of the second scene for three seconds, while another scene goes and a third one comes. She is hit once more while she is down. */
 async function hitIn(isStill: boolean): Promise<{ who: string[]; hasFallen: boolean; ends: string; squeaks: number; squashed: number; seconds: number }> {
   const people = await loadPeople("genesis", "low");
   let squeaks = 0;
@@ -59,11 +59,15 @@ async function hitIn(isStill: boolean): Promise<{ who: string[]; hasFallen: bool
     ducks.update(1 / 60);
   };
   draw(["1 right", "2 left"]);
-  ducks.touch(3, { room: { rocks: [TIPS_FROM], free: WAYS }, at: new THREE.Vector3(1, 0.7, -1), velocity: new THREE.Vector3(8, 0, 0) });
+  const hit = { room: { rocks: [TIPS_FROM], free: WAYS }, at: new THREE.Vector3(1, 0.7, -1), velocity: new THREE.Vector3(8, 0, 0) };
+  ducks.touch(3, hit);
+  // Off her head and off her body, which is one hit.
+  ducks.touch(3, hit);
   const who = new Set<string>();
   let [leans, squashed, seconds] = [0, 0, 0];
   const poseOf = (key: string) => people.layer.of(key);
   for (let picture = 1; picture <= 180; picture++) {
+    if (picture === 30) ducks.touch(1, hit);
     draw(picture < 20 ? ["1 right", "2 left"] : picture < 40 ? ["2 left"] : ["2 left", "3 right"]);
     for (const { key } of people.drawn) {
       const { topple, toppleAside, stretch } = poseOf(key);
@@ -79,10 +83,10 @@ async function hitIn(isStill: boolean): Promise<{ who: string[]; hasFallen: bool
   ducks.dispose();
   return { who: [...who], hasFallen: leans > TIPS_FROM, ends: [topple, toppleAside, stretch, looks].map((value) => round(value)).join(), squeaks, squashed: Number(squashed.toFixed(2)), seconds: Math.ceil(seconds * 10) / 10 };
 }
-test("whoever falls is the one who was hit, whichever scenes come and go, and with less motion she is squashed once and stays on her feet", async () => {
+test("whoever falls is the one who was hit, whichever scenes come and go, and with less motion she is squashed once by each hit and stays on her feet", async () => {
   const [usual, still] = [await hitIn(false), await hitIn(true)];
   expect({ usual: { ...usual, seconds: usual.seconds <= SECONDS.fall + 0.35, squashed: usual.squashed < -0.1 }, still }).toEqual({
-    usual: { who: ["2 left 1"], hasFallen: true, ends: "0,0,0,0", squeaks: 2, squashed: true, seconds: true },
-    still: { who: ["2 left 1"], hasFallen: false, ends: "0,0,0,0", squeaks: 1, squashed: -0.12, seconds: 0.3 },
+    usual: { who: ["2 left 1"], hasFallen: true, ends: "0,0,0,0", squeaks: 3, squashed: true, seconds: true },
+    still: { who: ["2 left 1"], hasFallen: false, ends: "0,0,0,0", squeaks: 2, squashed: -0.12, seconds: 0.8 },
   });
 });

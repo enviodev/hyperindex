@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { type Room, TIPS_FROM, WAYS } from "../src/life/tumble.ts";
-import { ROCKS } from "../src/ride/sights/room-to-tumble.ts";
+import { ROCKS_BY_NUMBER } from "../src/ride/sights/room-to-tumble.ts";
 import type { Shown } from "./scenes-at-moments.ts";
 import { depth, eachPoint, firstHit, type Solid } from "./solid.ts";
 
@@ -81,18 +81,20 @@ const rocksWell = (scene: Shown, i: number, second: number, axis: number, angle:
 const fallsWell = (scene: Shown, i: number, second: number, towards: number): string[] => ON_THE_WAY.flatMap((angle) => wrongIf(scene, i, second, { towards, angle }).map((says) => `falls to ${WAYS.indexOf(towards)}, at ${angle}: ${says}`));
 /** What there is room for at all of these seconds. */
 export function roomIn(scene: Shown, key: string, seconds: readonly number[]): Room {
-  let [rocks, free]: [number[], number[]] = [[0, 1, 2, 3].map(() => ROCKS.length - 1), [...WAYS]];
+  let [rocks, free]: [number[], number[]] = [[0, 1, 2, 3].map(() => ROCKS_BY_NUMBER.length - 1), [...WAYS]];
   for (const second of seconds) {
     scene.goTo(second);
     const i = scene.people.drawn.findIndex((duck) => duck.key === key);
     if (i < 0) continue;
     rocks = rocks.map((most, axis) => {
-      while (rocksWell(scene, i, second, axis, ROCKS[most]!).length) most--;
+      while (rocksWell(scene, i, second, axis, ROCKS_BY_NUMBER[most]!).length) most--;
       return most;
     });
     free = free.filter((towards) => !fallsWell(scene, i, second, towards).length);
   }
-  return { rocks: rocks.map((nth) => ROCKS[nth]!), free };
+  return { rocks: rocks.map((nth) => ROCKS_BY_NUMBER[nth]!), free };
 }
+/** As it is written down in src/ride/sights/room-to-tumble.ts. */
+export const saysRoom = ({ rocks, free }: Room): string => [rocks.map((most) => ROCKS_BY_NUMBER.indexOf(most as (typeof ROCKS_BY_NUMBER)[number])).join(""), free.map((way) => WAYS.indexOf(way)).join("")].join(" ").trim();
 /** What is wrong with the room that somebody has said there is, at a second. */
 export const wrongWith = (scene: Shown, i: number, second: number, { rocks, free }: Room): string[] => [...rocks.flatMap((most, axis) => rocksWell(scene, i, second, axis, most)), ...free.flatMap((towards) => fallsWell(scene, i, second, towards))];

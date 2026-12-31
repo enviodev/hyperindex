@@ -3,12 +3,12 @@ import * as THREE from "three";
 import { expect, test } from "vitest";
 import { fallTo, SECONDS, TIPS_FROM, tumbleAt, WAYS } from "../src/life/tumble.ts";
 import { QUIET_RIDES } from "../src/ride/looks-of-rides.ts";
-import { roomToTumble, saysRoom } from "../src/ride/sights/room-to-tumble.ts";
+import { roomToTumble } from "../src/ride/sights/room-to-tumble.ts";
 import { roomOf, surroundingsOf } from "../src/ride/surroundings.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import { eachScene } from "./every-scene.ts";
 import { openWorld } from "./model/world.ts";
-import { roomIn, wrongIf, wrongWith } from "./room-to-tumble.ts";
+import { roomIn, saysRoom, wrongIf, wrongWith } from "./room-to-tumble.ts";
 import { nameOf, scenesIn } from "./scenes-at-moments.ts";
 
 /** Seconds of a scene, which comes round within twelve. */
@@ -74,6 +74,7 @@ test("a toy at 8 m/s makes nobody fall where nobody may, at most 0.15 rad there,
         const velocity = new THREE.Vector3(Math.sin(turn + way), 0, Math.cos(turn + way)).multiplyScalar(8);
         const at = new THREE.Vector3(0, 0.8, 0).applyMatrix4(root);
         onDuck(i, at, velocity);
+        ride.ducks.update(0.2);
         onDuck(i, at, velocity);
         let leans = 0;
         for (let time = 0; time < 2.6; time += 1 / 30) {

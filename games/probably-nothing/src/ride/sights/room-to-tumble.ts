@@ -4,7 +4,7 @@ import { type Room, TIPS_FROM, WAYS } from "../../life/tumble.ts";
 // Found by trying it out: `test/tumble-in-scenes.test.ts` does that, and says what to write here once a scene has changed.
 
 /** Radians, by the numbers that are used below. */
-export const ROCKS = [0, 0.08, 0.15, 0.3, 0.45, TIPS_FROM] as const;
+export const ROCKS_BY_NUMBER = [0, 0.08, 0.15, 0.3, 0.45, TIPS_FROM] as const;
 /** By ride and by `duckKey`: how far along each of the first four of `WAYS`, and then those of all eight that are free to lie down in. */
 const ROOM: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   genesis: { "1 right 0": "4225", "1 right 1": "5222", "2 left 0": "5000 04" },
@@ -27,6 +27,5 @@ const ROOM: Readonly<Record<string, Readonly<Record<string, string>>>> = {
 const UNKNOWN = "1111";
 export function roomToTumble(look: string, key: string): Room {
   const [rocks, free = ""] = (ROOM[look]?.[key] ?? UNKNOWN).split(" ") as [string, string?];
-  return { rocks: [...rocks].map((nth) => ROCKS[Number(nth)]!), free: [...free].map((nth) => WAYS[Number(nth)]!) };
+  return { rocks: [...rocks].map((nth) => ROCKS_BY_NUMBER[Number(nth)]!), free: [...free].map((nth) => WAYS[Number(nth)]!) };
 }
-export const saysRoom = ({ rocks, free }: Room): string => [rocks.map((most) => ROCKS.indexOf(most as (typeof ROCKS)[number])).join(""), free.map((way) => WAYS.indexOf(way)).join("")].join(" ").trim();

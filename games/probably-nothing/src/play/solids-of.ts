@@ -40,38 +40,51 @@ type Axis = (typeof AXES)[number];
 const known = new WeakMap<THREE.BufferGeometry, readonly SolidPiece[]>();
 /** Worked out once for each shape. */
 export function solidsOf(geometry: THREE.BufferGeometry): readonly SolidPiece[] {
+  const reading = readingOf(geometry);
+  for (;;) {
+    const { done, value } = reading.next();
+    if (done) return value;
+  }
+}
+/** The same a little at a time, for a large shape takes longer than a picture. */
+export function* readingOf(geometry: THREE.BufferGeometry): Reading<readonly SolidPiece[]> {
   let solids = known.get(geometry);
-  if (!solids) known.set(geometry, (solids = read(geometry)));
+  if (!solids) known.set(geometry, (solids = yield* read(geometry)));
   return solids;
 }
-function read(geometry: THREE.BufferGeometry): SolidPiece[] {
+type Reading<Result> = Generator<undefined, Result>;
+function* read(geometry: THREE.BufferGeometry): Reading<SolidPiece[]> {
   const { index } = geometry;
   const from = geometry.getAttribute("position");
   const all = index?.count ?? from.count;
   const pieces = piecesOf(geometry) ?? [{ stuff: undefined, corners: all, turn: new THREE.Quaternion() }];
   const corner = new THREE.Vector3();
   let first = 0;
-  const cut = pieces.map(({ stuff, corners, turn }) => {
+  const cut: { points: Float32Array; turn: THREE.Quaternion; madeOf: MadeOf }[] = [];
+  for (const { stuff, corners, turn } of pieces) {
     const back = turn.clone().invert();
     const points = new Float32Array(corners * 3);
     for (let i = 0; i < corners; i++) corner.fromBufferAttribute(from, index ? index.getX(first + i) : first + i).applyQuaternion(back).toArray(points, i * 3);
     first += corners;
-    return { points, turn, madeOf: (stuff && SOUNDS_LIKE[stuff]) ?? "wood" };
-  });
+    cut.push({ points, turn, madeOf: (stuff && SOUNDS_LIKE[stuff]) ?? "wood" });
+    yield;
+  }
   const small = cut.filter(({ points }) => longestIn(points) <= (cut.length > HEAP.many ? HEAP.ofMany : HEAP.small));
   const isHeap = small.length >= HEAP.from;
-  const alone = (isHeap ? cut.filter((piece) => !small.includes(piece)) : cut).flatMap(({ points, turn, madeOf }) =>
-    solidsIn(points).map(({ half, at, spin, isBall }): SolidPiece => ({ half, at: at.applyQuaternion(turn), turn: spin ? turn.clone().multiply(spin) : turn, madeOf, ...(isBall && { isBall }) })),
-  );
-  return withoutHidden(isHeap ? [...alone, ...heapOf(small)] : alone);
+  const solids: SolidPiece[] = [];
+  for (const { points, turn, madeOf } of isHeap ? cut.filter((piece) => !small.includes(piece)) : cut)
+    for (const { half, at, spin, isBall } of yield* solidsIn(points)) solids.push({ half, at: at.applyQuaternion(turn), turn: spin ? turn.clone().multiply(spin) : turn, madeOf, ...(isBall && { isBall }) });
+  if (isHeap) solids.push(...(yield* heapOf(small)));
+  return withoutHidden(solids);
 }
 const longestIn = (points: Float32Array): number => Math.max(...new THREE.Box3().setFromArray(points).getSize(new THREE.Vector3()).toArray()) / 2;
-function heapOf(pieces: readonly { points: Float32Array; turn: THREE.Quaternion; madeOf: MadeOf }[]): SolidPiece[] {
+function* heapOf(pieces: readonly { points: Float32Array; turn: THREE.Quaternion; madeOf: MadeOf }[]): Reading<SolidPiece[]> {
   const all = new Float32Array(pieces.reduce((sum, { points }) => sum + points.length, 0));
   const corner = new THREE.Vector3();
   let to = 0;
   for (const { points, turn } of pieces) for (let i = 0; i < points.length; i += 3, to += 3) corner.fromArray(points, i).applyQuaternion(turn).toArray(all, to);
-  return cutUp(all, new THREE.Box3().setFromArray(all), HEAP.boxes).map((piece): SolidPiece => ({ ...piece, turn: new THREE.Quaternion(), madeOf: pieces[0]!.madeOf }));
+  const cuts = yield* cutUp(all, new THREE.Box3().setFromArray(all), HEAP.boxes);
+  return cuts.map((piece): SolidPiece => ({ ...piece, turn: new THREE.Quaternion(), madeOf: pieces[0]!.madeOf }));
 }
 /** What is all inside of something larger: an eye in a head, a coin in the wood of a till. */
 function withoutHidden(solids: readonly SolidPiece[]): SolidPiece[] {
@@ -96,7 +109,7 @@ interface Cut {
   isBall?: true;
 }
 /** `points` are the corners of its triangles, turned back to how it was cut. */
-function solidsIn(points: Float32Array): Cut[] {
+function* solidsIn(points: Float32Array): Reading<Cut[]> {
   const box = new THREE.Box3().setFromArray(points);
   if (box.isEmpty()) return [];
   const [half, at] = [box.getSize(new THREE.Vector3()).multiplyScalar(0.5), box.getCenter(new THREE.Vector3())];
@@ -104,9 +117,9 @@ function solidsIn(points: Float32Array): Cut[] {
   if (longest < FELT_FROM) return [];
   const { volume, area, isOpen } = measure(points, at);
   const most = CUTS.find(({ upTo }) => longest <= upTo)!.boxes;
-  if (isOpen) return Math.min(...half.toArray()) < CELLS.least ? [{ half, at }] : cutUp(points, box, most, true);
+  if (isOpen) return Math.min(...half.toArray()) < CELLS.least ? [{ half, at }] : yield* cutUp(points, box, most, true);
   if (volume / (half.x * half.y * half.z * 8) >= IS_A_BOX) return [{ half, at }];
-  return ballIn(points, half, at, volume) ?? roundIn(points, half, at, volume) ?? (isWire(half, volume, area) ? [] : cutUp(points, box, most));
+  return ballIn(points, half, at, volume) ?? roundIn(points, half, at, volume) ?? (isWire(half, volume, area) ? [] : yield* cutUp(points, box, most));
 }
 /** `isOpen`: its skin has a hole, so it has no volume, and what comes out of here is worth nothing. */
 function measure(points: Float32Array, middle: THREE.Vector3): { volume: number; area: number; isOpen: boolean } {
@@ -175,9 +188,16 @@ class Cells {
   private readonly size: THREE.Vector3;
   private readonly from: THREE.Vector3;
   private readonly filled: Uint8Array;
-  private readonly sums: Int32Array;
+  private sums: Int32Array = new Int32Array();
 
-  constructor(points: Float32Array, box: THREE.Box3, isOpen: boolean) {
+  static *of(points: Float32Array, box: THREE.Box3, isOpen: boolean): Reading<Cells> {
+    const cells = new Cells(box);
+    // A skin with a hole in it has no inside, so it is as thick as a cell.
+    if (isOpen || !(yield* cells.fillInside(points))) for (const axis of AXES) yield* cells.fillSkin(points, axis);
+    cells.sums = cells.addUp();
+    return cells;
+  }
+  private constructor(box: THREE.Box3) {
     this.from = box.min;
     const all = box.getSize(new THREE.Vector3());
     const cell = Math.max(CELLS.least, Math.max(...all.toArray()) / CELLS.many);
@@ -185,16 +205,13 @@ class Cells {
     this.size = all.divide(new THREE.Vector3(...this.counts)).max(new THREE.Vector3().setScalar(1e-6));
     const [nx, ny, nz] = this.counts;
     this.filled = new Uint8Array(nx * ny * nz);
-    const thin = AXES.reduce<Axis>((best, axis) => (this.counts[axis] < this.counts[best] ? axis : best), 0);
-    // A skin with a hole in it has no inside, so it is as thick as a cell.
-    if (isOpen || !this.fillInside(points, thin)) for (const axis of AXES) this.fillSkin(points, axis);
-    this.sums = this.addUp();
   }
-  private crossings(points: Float32Array, along: Axis): Map<number, { deep: number; out: number }[]> {
+  private *crossings(points: Float32Array, along: Axis): Reading<Map<number, { deep: number; out: number }[]>> {
     const [u, v] = AXES.filter((axis) => axis !== along) as [Axis, Axis];
     const [from, size] = [this.from.toArray(), this.size.toArray()];
     const all = new Map<number, { deep: number; out: number }[]>();
     for (let i = 0; i < points.length; i += 9) {
+      if (i % AT_ONCE === 0) yield;
       const at = (corner: number, axis: Axis) => (points[i + corner * 3 + axis]! - from[axis]!) / size[axis]!;
       const [au, av, bu, bv, cu, cv] = [at(0, u), at(0, v), at(1, u), at(1, v), at(2, u), at(2, v)];
       const area = (bu - au) * (cv - av) - (bv - av) * (cu - au);
@@ -224,8 +241,9 @@ class Cells {
     return (z * ny + y) * nx + x;
   }
   /** Whether it has an inside. */
-  private fillInside(points: Float32Array, along: Axis): boolean {
-    const crossings = this.crossings(points, along);
+  private *fillInside(points: Float32Array): Reading<boolean> {
+    const along = AXES.reduce<Axis>((best, axis) => (this.counts[axis] < this.counts[best] ? axis : best), 0);
+    const crossings = yield* this.crossings(points, along);
     let open = 0;
     for (const [key, column] of crossings) {
       column.sort((one, other) => one.deep - other.deep);
@@ -241,8 +259,8 @@ class Cells {
     if (!isClosed) this.filled.fill(0);
     return isClosed && crossings.size > 0;
   }
-  private fillSkin(points: Float32Array, along: Axis): void {
-    for (const [key, column] of this.crossings(points, along)) for (const { deep } of column) this.fill(key, along, Math.floor(deep));
+  private *fillSkin(points: Float32Array, along: Axis): Reading<void> {
+    for (const [key, column] of yield* this.crossings(points, along)) for (const { deep } of column) this.fill(key, along, Math.floor(deep));
   }
   private addUp(): Int32Array {
     const [nx, ny, nz] = this.counts;
@@ -255,22 +273,31 @@ class Cells {
     return sums;
   }
   /** How many are filled from one corner up to another. */
-  count([x, y, z]: Corner, [toX, toY, toZ]: Corner): number {
-    const { sums, counts: [nx, ny] } = this;
-    const at = (a: number, b: number, c: number) => sums[(c * (ny + 1) + b) * (nx + 1) + a]!;
-    return at(toX, toY, toZ) - at(x, toY, toZ) - at(toX, y, toZ) - at(toX, toY, z) + at(x, y, toZ) + at(x, toY, z) + at(toX, y, z) - at(x, y, z);
+  private count(from: Readonly<Corner>, to: Readonly<Corner>): number {
+    const { sums, counts } = this;
+    const row = counts[0] + 1;
+    const layer = row * (counts[1] + 1);
+    const [low, high] = [from[2] * layer, to[2] * layer];
+    const [near, far] = [from[1] * row, to[1] * row];
+    const inLayer = (x: number) => sums[high + far + x]! - sums[high + near + x]! - sums[low + far + x]! + sums[low + near + x]!;
+    return inLayer(to[0]) - inLayer(from[0]);
   }
   /** Without the empty rows round it. Null if all of it is empty. */
   tight(from: Corner, to: Corner): Region | null {
     const filled = this.count(from, to);
     if (filled === 0) return null;
-    const [low, high] = [[...from], [...to]] as [Corner, Corner];
+    const [low, high]: [Corner, Corner] = [[from[0], from[1], from[2]], [to[0], to[1], to[2]]];
     for (const axis of AXES) {
-      const slice = (at: number) => this.count(withPlace(low, axis, at), withPlace(high, axis, at + 1));
-      while (slice(low[axis]) === 0) low[axis]++;
-      while (slice(high[axis] - 1) === 0) high[axis]--;
+      let [first, last] = [low[axis], high[axis] - 1];
+      const isEmpty = (at: number) => {
+        [low[axis], high[axis]] = [at, at + 1];
+        return this.count(low, high) === 0;
+      };
+      while (isEmpty(first)) first++;
+      while (isEmpty(last)) last--;
+      [low[axis], high[axis]] = [first, last + 1];
     }
-    return { from: low, to: high, filled, air: AXES.reduce<number>((all, axis) => all * (high[axis] - low[axis]), 1) - filled };
+    return { from: low, to: high, filled, air: (high[0] - low[0]) * (high[1] - low[1]) * (high[2] - low[2]) - filled };
   }
   private cutAt({ from, to }: Region, axis: Axis, at: number): Region[] {
     return [this.tight(from, withPlace(to, axis, at)), this.tight(withPlace(from, axis, at), to)].filter((part) => part !== null);
@@ -298,6 +325,8 @@ class Cells {
     return { half: high.clone().sub(low).multiplyScalar(0.5), at: low.add(high).multiplyScalar(0.5) };
   }
 }
+/** Numbers of so many triangles that are looked at before somebody else may have a turn. */
+const AT_ONCE = 9 * 1000;
 /** Where in a cell a ray goes through it: not in the middle, where the edges of what people make are. */
 const [ASIDE_U, ASIDE_V] = [0.4931, 0.5077];
 type Corner = [number, number, number];
@@ -310,10 +339,15 @@ interface Region {
 const airIn = (regions: readonly Region[]): number => regions.reduce((sum, { air }) => sum + air, 0);
 /** The share of its air that something keeps at most if it is worth cutting there. */
 const GAINS = 0.85;
-const withPlace = (corner: Corner, axis: Axis, at: number): Corner => corner.map((one, i) => (i === axis ? at : one)) as Corner;
+function withPlace(corner: Corner, axis: Axis, at: number): Corner {
+  const other: Corner = [corner[0], corner[1], corner[2]];
+  other[axis] = at;
+  return other;
+}
 /** Cuts what has the most air in it in two, until there is little left, or there are enough of them. */
-function cutUp(points: Float32Array, box: THREE.Box3, most: number, isOpen = false): Cut[] {
-  const cells = new Cells(points, box, isOpen);
+function* cutUp(points: Float32Array, box: THREE.Box3, most: number, isOpen = false): Reading<Cut[]> {
+  const cells = yield* Cells.of(points, box, isOpen);
+  yield;
   const whole = cells.tight([0, 0, 0], [...cells.counts]);
   if (!whole) return [];
   let regions = [whole];
@@ -323,6 +357,7 @@ function cutUp(points: Float32Array, box: THREE.Box3, most: number, isOpen = fal
     const parts = cells.halves(airy);
     if (parts.length < 2) break;
     regions = [...regions.filter((region) => region !== airy), ...parts];
+    yield;
   }
   const share = Math.cbrt(whole.filled / regions.reduce((sum, { air, filled }) => sum + air + filled, 0));
   return regions.map((region) => {

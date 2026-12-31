@@ -2,7 +2,7 @@ import * as CANNON from "cannon-es";
 import * as THREE from "three";
 import type { MadeOf } from "../engine/toy-sounds.ts";
 import { isLabel, piecesOf } from "../world/workshop.ts";
-import { type SolidPiece, solidsOf } from "./solids-of.ts";
+import { readingOf, type SolidPiece, solidsOf } from "./solids-of.ts";
 
 // What toys bounce off and lie on. A body for each thing that moves by itself, which is in the way only while a toy is near it.
 
@@ -11,8 +11,8 @@ const STANDING_GROUP = 4;
 const TOYS_GROUP = 1;
 /** Boxes of one scene. The largest go first. */
 const MOST_BOXES = 160;
-/** Metres: between two steps a toy goes through whatever is thinner. */
-const THINNEST = 0.08;
+/** Half of a millimetre: a box without any thickness has no sides that cannon-es could find. */
+const THINNEST = 0.0005;
 /** Metres a second at which a thing of a scene pushes a toy at most, and the metres from one picture to the next that nothing moves: then its scene has begun again. */
 const PUSHES = 3;
 const JUMPS = 0.5;
@@ -141,22 +141,23 @@ interface Part {
 export class SolidScene {
   readonly group: THREE.Object3D;
   private made: readonly Part[] | null = null;
-  private readonly unread: THREE.Mesh[] = [];
+  private reading: Generator<undefined, void> | null = null;
   constructor(group: THREE.Object3D) {
     this.group = group;
   }
-  /** One shape further, ahead of time: all of them take longer than a picture. Returns whether there was one left. */
+  /** A little further, ahead of time: all of it takes longer than a picture. Returns whether there was anything left to read. */
   readOn(): boolean {
     if (this.made) return false;
-    if (!this.unread.length) this.unread.push(...meshesIn(this.group));
-    const mesh = this.unread.pop();
-    if (mesh) solidsOf(mesh.geometry);
-    if (!this.unread.length) this.made = partsOf(this.group);
+    this.reading ??= readingOfAll(this.group);
+    if (this.reading.next().done) this.made = partsOf(this.group);
     return true;
   }
   get parts(): readonly Part[] {
     return (this.made ??= partsOf(this.group));
   }
+}
+function* readingOfAll(group: THREE.Object3D): Generator<undefined, void> {
+  for (const { geometry } of meshesIn(group)) yield* readingOf(geometry);
 }
 const isStandard = (material: THREE.Material | THREE.Material[]): boolean => !Array.isArray(material) && material instanceof THREE.MeshStandardMaterial;
 export function meshesIn(group: THREE.Object3D): THREE.Mesh[] {
@@ -178,31 +179,18 @@ function partsOf(group: THREE.Object3D): Part[] {
   const least = sizes[MOST_BOXES] ?? 0;
   return all.flatMap(({ object, pieces }) => {
     const large = pieces.filter((piece) => sizeOf(piece) > least);
-    return large.length ? [{ object, moves: new Moves((size) => large.map((piece) => scaled(piece, size, object))) }] : [];
+    return large.length ? [{ object, moves: new Moves((size) => large.map((piece) => scaled(piece, size))) }] : [];
   });
 }
 const isGlass = (material: THREE.Material | THREE.Material[]): boolean => !Array.isArray(material) && material.transparent;
 const sizeOf = ({ half }: SolidPiece): number => half.x * half.y * half.z;
-/** As large as it is drawn, and thick enough to stop a toy: the front of it stays where it is seen. */
-function scaled({ half, at, turn, isBall, madeOf }: SolidPiece, size: THREE.Vector3, object: THREE.Object3D): Piece {
+/** As large as it is drawn. */
+function scaled({ half, at, turn, isBall, madeOf }: SolidPiece, size: THREE.Vector3): Piece {
   const sides = half.clone();
-  const middle = at.clone().multiply(size);
   const axis = new THREE.Vector3();
-  for (const nth of [0, 1, 2]) sides.setComponent(nth, half.getComponent(nth) * axis.set(0, 0, 0).setComponent(nth, 1).applyQuaternion(turn).multiply(size).length());
-  if (isBall) return { half: sides.setScalar((sides.x + sides.y + sides.z) / 3), at: middle, turn, isBall, madeOf };
-  const own = object.getWorldQuaternion(new THREE.Quaternion());
-  const place = object.getWorldPosition(new THREE.Vector3());
-  for (const nth of [0, 1, 2]) {
-    const missing = THINNEST / 2 - sides.getComponent(nth);
-    if (missing <= 0) continue;
-    axis.set(0, 0, 0).setComponent(nth, 1).applyQuaternion(turn);
-    const faces = axis.clone().applyQuaternion(own);
-    // Its back is under it, or away from the line.
-    const isBack = Math.abs(faces.y) > 0.6 ? faces.y < 0 : faces.x * place.x > 0;
-    middle.addScaledVector(axis, isBack ? missing : -missing);
-    sides.setComponent(nth, THINNEST / 2);
-  }
-  return { half: sides, at: middle, turn, madeOf };
+  for (const nth of [0, 1, 2]) sides.setComponent(nth, Math.max(THINNEST, half.getComponent(nth) * axis.set(0, 0, 0).setComponent(nth, 1).applyQuaternion(turn).multiply(size).length()));
+  if (isBall) sides.setScalar((sides.x + sides.y + sides.z) / 3);
+  return { half: sides, at: at.clone().multiply(size), turn, madeOf, ...(isBall && { isBall }) };
 }
 /** Whether something is drawn, with all that it is in. */
 export function isSeen(object: THREE.Object3D | null): boolean {

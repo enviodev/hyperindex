@@ -1,7 +1,8 @@
 import * as THREE from "three";
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { tipping, wheelFor } from "../src/play/damage.ts";
-import { gravityAt, Physics, type Surroundings } from "../src/play/physics.ts";
+import { gravityAt, type Loose, Physics, type Surroundings } from "../src/play/physics.ts";
+import { SolidScene } from "../src/play/standing.ts";
 import { line } from "../src/world/line.ts";
 import { handlesAt } from "../src/world/wagon.ts";
 import { Workbench } from "../src/world/workshop.ts";
@@ -81,10 +82,14 @@ test("on an upright phone the whistle is in the picture at a stop, wherever the 
   expect(furthest.filter((x) => x > 0.95)).toEqual([]);
 });
 
+const blockAt = (x: number, y: number, z: number) => {
+  const block = toy(x, y, z);
+  block.userData["box"] = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3().setScalar(0.2));
+  return block;
+};
 const throwAt = (surroundings: Partial<Surroundings>) => {
   const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => [], scenes: () => [], ducks: () => [], onDuck: () => {}, aboard: () => [], ...surroundings });
-  const object = toy(1, 1, -6);
-  object.userData["box"] = new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(), new THREE.Vector3(0.2, 0.2, 0.2));
+  const object = blockAt(1, 1, -6);
   physics.add(object, "ball", 0.2, new THREE.Vector3(6, 2, 0));
   let furthest = 0;
   for (let i = 0; i < 90; i++) {
@@ -102,6 +107,74 @@ test("a thrown toy bounces off a shelf, off a duck, which hears of it once, and 
   wall.position.copy(at);
   const scene = throwAt({ scenes: () => [new THREE.Group().add(wall)] });
   expect({ nothing: throwAt({}), shelf, duck, scene, knocks, squeaks }).toEqual({ nothing: 2.9, shelf: 1.8, duck: 1.4, scene: 1.8, knocks: 1, squeaks: 1 });
+});
+
+test("a toy that is thrown as hard as anybody can stays on this side of a sheet a millimetre thick", () => {
+  const sheet = new THREE.Mesh(new THREE.BoxGeometry(0.001, 2, 2), new THREE.MeshStandardMaterial());
+  sheet.position.set(2, 1.2, -6);
+  const scene = new THREE.Group().add(sheet);
+  const furthest = Array.from({ length: 12 }, (_, i) => {
+    const physics = new Physics({ floorY: 0, halfWidth: 6, limit: 12 }, { solidsNear: () => [], scenes: () => [scene], ducks: () => [], onDuck: () => {}, aboard: () => [] });
+    const ball = blockAt(1 + i * 0.012, 1, -6);
+    physics.add(ball, i % 2 ? "ball" : "box", 0.2, new THREE.Vector3(9, 1, 0));
+    let x = 0;
+    for (let picture = 0; picture < 60; picture++) {
+      physics.update(1 / 60, 40);
+      x = Math.max(x, ball.position.x);
+    }
+    return x;
+  });
+  expect(Math.max(...furthest)).toBeLessThan(2);
+});
+test("a toy that lies on another one falls once that is taken away", () => {
+  const physics = new Physics({ floorY: 0, halfWidth: 6, limit: 12 });
+  const [low, high] = [0.1, 0.31].map((y) => {
+    const block = blockAt(2, y, -6);
+    return { block, loose: physics.add(block, "box", 0.2) };
+  }) as [{ block: THREE.Object3D; loose: Loose }, { block: THREE.Object3D; loose: Loose }];
+  const after3 = () => {
+    for (let i = 0; i < 180; i++) physics.update(1 / 60, 40);
+    return Math.round(high.block.position.y * 10) / 10;
+  };
+  const before = after3();
+  physics.remove(low.loose);
+  expect([before, after3()]).toEqual([0.3, 0.1]);
+});
+test("what stands about is looked for again when something is thrown, not only when the wagon has gone on", () => {
+  let isThere = true;
+  const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => (isThere ? [{ half: new THREE.Vector3(0.1, 1, 1), at: new THREE.Vector3(2, 1.2, -6), turn: new THREE.Quaternion() }] : []), scenes: () => [], ducks: () => [], onDuck: () => {}, aboard: () => [] });
+  const furthest = () => {
+    const ball = toy(1, 1, -6);
+    physics.add(ball, "ball", 0.2, new THREE.Vector3(6, 2, 0));
+    let x = 0;
+    for (let i = 0; i < 60; i++) {
+      physics.update(1 / 60, 40);
+      x = Math.max(x, ball.position.x);
+    }
+    return x > 2;
+  };
+  const before = furthest();
+  isThere = false;
+  expect([before, furthest()]).toEqual([false, true]);
+});
+test("what the scenes are made of is read a little in each picture, and not all at once", () => {
+  let clock = 0;
+  const now = vi.spyOn(performance, "now").mockImplementation(() => clock++);
+  const readOn = vi.spyOn(SolidScene.prototype, "readOn");
+  const scenes = [0, 1].map((nth) => {
+    const thing = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.2, 60, 60), new THREE.MeshStandardMaterial());
+    thing.position.z = -6 * nth;
+    return new THREE.Group().add(thing);
+  });
+  const physics = new Physics({ floorY: 0, halfWidth: 3, limit: 12 }, { solidsNear: () => [], scenes: () => scenes, ducks: () => [], onDuck: () => {}, aboard: () => [] });
+  const inEach = Array.from({ length: 60 }, () => {
+    readOn.mockClear();
+    physics.update(1 / 60, 0);
+    return readOn.mock.calls.length;
+  });
+  now.mockRestore();
+  readOn.mockRestore();
+  expect({ most: Math.max(...inEach) <= 4, isSpread: inEach.filter((many) => many > 0).length > 8, isOver: inEach.at(-1) }).toEqual({ most: true, isSpread: true, isOver: 0 });
 });
 
 /** A table in a scene, and a ball that has been dropped on it. `moves` says where the table is at a second. */

@@ -92,8 +92,12 @@ const NOTHING_AROUND: Surroundings = { solidsNear: () => [], scenes: () => [], d
 const KNOCKS_FROM = 0.8;
 /** Metres a second: no toy is ever faster. A step is taken in so many parts, up to `parts`, that the fastest goes no further than `way` metres in one: as deep would it be in a thing before anybody knew. */
 const FAST = { most: 9, way: 0.02, parts: 4 };
+/** Milliseconds of a picture that may go into looking at what the scenes are made of. */
+const READS_FOR = 2;
 /** Metres from a toy to the middle of a scene in which something of it may be in its way. */
 const SCENE_WITHIN = 12;
+/** Metres between two toys that lie on each other, at most. */
+const NEXT_TO = 0.02;
 /** Metres that something may move under a toy that sleeps on it. */
 const SLIPS = 0.005;
 /** Metres a second at which something still takes along what lies on it. */
@@ -123,8 +127,8 @@ export function gravityAt(z: number, into = new THREE.Vector3()): THREE.Vector3 
 }
 
 /**
- * Finds the same pairs in the same order as the one that cannon-es has, which asks whether two walls may touch, for each two of over a hundred things that stand in the halls. That is most of
- * what physics takes in a picture in which nothing flies about.
+ * Finds the same pairs in the same order as the one that cannon-es has, which asks whether two walls may touch, for each two of all the
+ * things that a toy is near.
  */
 export class PairsThatMove extends CANNON.NaiveBroadphase {
   /** Where they are in the list, from the first on. */
@@ -199,6 +203,8 @@ export class Physics {
     body.previousPosition.copy(body.position);
     body.previousQuaternion.copy(body.quaternion);
     if (kick) {
+      // What stands about may have fallen since the wagon came by.
+      this.solidsFrom = null;
       body.velocity.set(kick.x, kick.y, kick.z);
       // Whatever is thrown tumbles the way it goes.
       const spin = 0.6 / Math.max(half.y, 0.08);
@@ -271,8 +277,13 @@ export class Physics {
   private readAhead(z: number): void {
     const scenes = this.around.scenes();
     if (this.read === scenes.length) return;
-    const next = scenes.toSorted((one, other) => Math.abs(one.position.z - z) - Math.abs(other.position.z - z));
-    if (!next.some((group) => this.solidScene(group).readOn())) this.read = scenes.length;
+    const next = scenes.toSorted((one, other) => Math.abs(one.position.z - z) - Math.abs(other.position.z - z)).map((group) => this.solidScene(group));
+    const until = performance.now() + READS_FOR;
+    while (performance.now() < until) {
+      if (next.some((scene) => scene.readOn())) continue;
+      this.read = scenes.length;
+      return;
+    }
   }
   /** Whoever sleeps on something that has moved, or that is gone, wakes. */
   private wakeSleepers(): void {
@@ -392,6 +403,8 @@ export class Physics {
     if (index < 0) return;
     this.loose.splice(index, 1);
     this.world.removeBody(loose.body);
+    // Whatever slept on it would hang in the air.
+    for (const { body } of this.loose) if (body.position.distanceTo(loose.body.position) < body.boundingRadius + loose.body.boundingRadius + NEXT_TO) body.wakeUp();
   }
   has(loose: Loose): boolean {
     return this.loose.some(({ body }) => body === loose.body);

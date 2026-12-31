@@ -62,7 +62,7 @@ const aroundOf = ({ group, people }: Shown): Surroundings => ({ solidsNear: () =
 const AWAY = 60;
 
 test("a ball that is dropped on anything level in any scene lies still on it, and never sinks into it", { timeout: 110_000 }, async () => {
-  const drops: { says: string; lies: boolean; isOn: boolean; sinks: number }[] = [];
+  const drops: { says: string; lies: boolean; sinks: number }[] = [];
   await eachScene((scene) => {
     scene.goTo(scene.still);
     for (const face of levelFaces(scene)) {
@@ -75,19 +75,17 @@ test("a ball that is dropped on anything level in any scene lies still on it, an
         if (Math.hypot(x - face.x, z - face.z) < FACE / 3) sinks = Math.max(sinks, face.y + RADIUS - y);
       }
       const { x, y, z } = body.position;
-      drops.push({ says: `${nameOf(scene)}: from ${face.toArray().map((metres) => metres.toFixed(2))} to ${[x, y - RADIUS, z].map((metres) => metres.toFixed(2))}, sank ${sinks.toFixed(3)}, ${body.velocity.length().toFixed(2)} m/s`, lies: body.velocity.length() < 0.05, isOn: Math.abs(y - RADIUS - face.y) < 0.05, sinks });
+      drops.push({ says: `${nameOf(scene)}: from ${face.toArray().map((metres) => metres.toFixed(2))} to ${[x, y - RADIUS, z].map((metres) => metres.toFixed(2))}, sank ${sinks.toFixed(3)}, ${body.velocity.length().toFixed(2)} m/s`, lies: body.velocity.length() < 0.05 && Math.abs(y - RADIUS - face.y) < 0.05, sinks });
     }
   });
-  const share = (all: readonly unknown[]) => all.length / drops.length;
-  if (process.env["TELL"]) await import("node:fs").then(({ writeFileSync }) => writeFileSync(process.env["TELL"]!, [share(drops.filter(({ lies }) => lies)), share(drops.filter(({ isOn }) => isOn)), ...drops.filter(({ lies, isOn, sinks }) => !lies || !isOn || sinks > 0.02).map(({ says }) => says)].join("\n")));
-  expect({ many: drops.length > 60, lie: share(drops.filter(({ lies }) => lies)) >= 0.95, sink: drops.filter(({ sinks }) => sinks > 0.02).map(({ says }) => says) }).toEqual({ many: true, lie: true, sink: [] });
+  const elsewhere = drops.filter(({ lies }) => !lies);
+  expect({ many: drops.length > 60, elsewhere: elsewhere.length <= drops.length * 0.05 ? [] : elsewhere.map(({ says }) => says), sink: drops.filter(({ sinks }) => sinks > 0.02).map(({ says }) => says) }).toEqual({ many: true, elsewhere: [], sink: [] });
 });
 
 /** With twelve toys in the air before each scene. */
 const MOST = { bodies: 90, boxes: 400, pairs: 300 };
 test("there is never more to work out than that, with twelve toys among the things of each scene and its hall", { timeout: 110_000 }, async () => {
   const world = await openWorld();
-  const most = { bodies: 0, boxes: 0, pairs: 0 };
   const too: string[] = [];
   const random = new Random(12);
   for (const look of RIDES as readonly RideId[]) {
@@ -110,13 +108,9 @@ test("there is never more to work out than that, with twelve toys among the thin
         found.bodies = Math.max(found.bodies, bodies.bodies.length);
         found.boxes = Math.max(found.boxes, bodies.bodies.reduce((sum, { shapes }) => sum + shapes.length, 0));
       }
-      for (const what of ["bodies", "boxes", "pairs"] as const) {
-        most[what] = Math.max(most[what], found[what]);
-        if (found[what] > MOST[what]) too.push(`${nameOf(scene)}: ${found[what]} ${what}`);
-      }
+      for (const what of ["bodies", "boxes", "pairs"] as const) if (found[what] > MOST[what]) too.push(`${nameOf(scene)}: ${found[what]} ${what}`);
     }
     ride.dispose();
   }
-  if (process.env["TELL"]) await import("node:fs").then(({ writeFileSync }) => writeFileSync(`${process.env["TELL"]!}.counts`, JSON.stringify([most, too], null, 1)));
   expect(too).toEqual([]);
 });
