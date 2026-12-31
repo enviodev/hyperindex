@@ -57,8 +57,7 @@ test("on a ride on which people lost something the world holds back by 3 dB, and
       return paper.sources.slice(before).reduce((sum, source) => sum + level(source), 0);
     });
     const left = heard[1]! / heard[0]!;
-    // A bell that says yes to what somebody did is a bell, and rings as softly as any.
-    if (name !== "confirm" && name !== "thump" && Math.abs(left - (role === "world" ? 0.71 : 1)) > 0.01) faults.push(`${name}: ${left.toFixed(2)}`);
+    if (Math.abs(left - (role === "world" ? 0.71 : 1)) > 0.01) faults.push(`${name}: ${left.toFixed(2)}`);
   }
   expect(faults).toEqual([]);
 });
@@ -99,7 +98,7 @@ test.skipIf(whyNothingIsHeard)("every song leads as loudly as the others, and go
 
 test.skipIf(whyNothingIsHeard)("the voices of all reels are equally loud", async () => {
   const lines = await said(REELS.flatMap((reel) => linesOf(reel).filter((_, i, { length }) => i === 0 || i === length >> 1)));
-  // All of them are measured in test/model/voices.late.ts.
+  // All of them are measured in test/model/loud-rides.late.ts.
   expect(lines.filter(({ whole }) => isOff(whole, VOICE)).map(({ text, whole }) => `${whole.toFixed(1)} LUFS: ${text}`)).toEqual([]);
 }, 120_000);
 

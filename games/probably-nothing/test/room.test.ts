@@ -1,12 +1,12 @@
 // Each place echoes for as long as what it is made of lets it, and one is enormous.
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { GameAudio, type SongId } from "../src/engine/audio.ts";
 import { atOnce } from "../src/engine/in-slices.ts";
 import { clapIn, DARK_HALL_STEPS, darkHallAt, MADE_FROM, type RoomId, ROOMS } from "../src/engine/room.ts";
 import { LOOKS } from "../src/ride/looks-of-rides.ts";
 import { RideSounds } from "../src/ride/ride-sounds.ts";
 import { STYLES, type StyleId } from "../src/world/looks.ts";
-import { hear, listOfPaths, loudnessOf, onPaper, RATE, whyNothingIsHeard } from "./heard.ts";
+import { hear, listOfPaths, loudnessOf, onPaper, PaperSetting, RATE, whyNothingIsHeard } from "./heard.ts";
 import { KeepsRooms } from "./shared/keeps-rooms.ts";
 
 const ALL = Object.keys(ROOMS) as RoomId[];
@@ -69,6 +69,28 @@ test("GM-9 is easy to understand everywhere: what comes 50 ms late is at least 1
     if (!(clear >= 10)) unclear.push(`${id}: ${clear.toFixed(1)} dB`);
   }
   expect(unclear).toEqual([]);
+});
+
+test("a room that is left before it was all there makes no click, also where a browser won't say what a value is on its way", () => {
+  const paper = onPaper();
+  vi.spyOn(PaperSetting.prototype, "value", "get").mockReturnValue(0);
+  const audio = new GameAudio(paper.context, { isLoading: true });
+  audio.tock();
+  const strength = () => Math.sqrt(listOfPaths(paper.sources.at(-1)!, paper.clock.now).filter(({ nodes }) => nodes.some(({ kind }) => kind === "Convolver")).reduce((sum, { share }) => sum + share ** 2, 0));
+  audio.setRoom("nursery");
+  paper.clock.now = 5;
+  const whole = strength();
+  const rooms: readonly RoomId[] = ["courthouse", "bank", "nursery", "morning"];
+  const heard: number[] = [];
+  for (let picture = 0; picture < 90; picture++) {
+    paper.clock.now = 5 + picture / 60;
+    // Every quarter of a second, and a change takes longer. That costs the echo a little, but never half of its strength.
+    if (picture % 15 === 0 && rooms[picture / 15]) audio.setRoom(rooms[picture / 15]!);
+    heard.push(strength() / whole);
+  }
+  vi.restoreAllMocks();
+  const steps = heard.slice(1).map((now, i) => Math.abs(now - heard[i]!));
+  expect({ isEven: Math.max(...steps) < 0.06, isNeverGone: Math.min(...heard) > 0.7, inTheEnd: heard.at(-1)!.toFixed(2) }, heard.map((one) => one.toFixed(2)).join(" ")).toEqual({ isEven: true, isNeverGone: true, inTheEnd: "1.00" });
 });
 
 /** Everywhere that an evening leads to, one after the other. */

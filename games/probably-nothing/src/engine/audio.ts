@@ -106,10 +106,10 @@ const COMES_OUT_AT: Record<Device, number> = { radio: 0.61, telephone: 0.59, int
 const HIS_LOUDEST = 0.4;
 
 /** How loud the foot of the giant is, and the cups on the shelf that tremble under it, by how near it is. */
-const STEPS = [{ near: 0, foot: 0, cups: 0 }, { near: 0.15, foot: 0.045, cups: 0.24 }, { near: 0.3, foot: 0.087, cups: 0.39 }, { near: 0.55, foot: 0.19, cups: 0.52 }, { near: 0.9, foot: 0.42, cups: 0.62 }, { near: 1, foot: 0.47, cups: 0.68 }] as const;
+const GIANT_STEPS = [{ near: 0, foot: 0, cups: 0 }, { near: 0.15, foot: 0.045, cups: 0.24 }, { near: 0.3, foot: 0.087, cups: 0.39 }, { near: 0.55, foot: 0.19, cups: 0.52 }, { near: 0.9, foot: 0.42, cups: 0.62 }, { near: 1, foot: 0.47, cups: 0.68 }] as const;
 function stepAt(near: number): { foot: number; cups: number } {
-  const next = STEPS.findIndex((step) => step.near >= near);
-  const [from, to] = [STEPS[Math.max(0, next - 1)]!, STEPS.at(next)!];
+  const next = GIANT_STEPS.findIndex((step) => step.near >= near);
+  const [from, to] = [GIANT_STEPS[Math.max(0, next - 1)]!, GIANT_STEPS.at(next)!];
   const t = clamp((near - from.near) / (to.near - from.near || 1), 0, 1);
   return { foot: lerp(from.foot, to.foot, t), cups: lerp(from.cups, to.cups, t) };
 }
@@ -680,11 +680,11 @@ export class GameAudio {
     this.noiseHit(this.now + 0.09, 0.74, 0.05, "bandpass", 900, this.effects, 500, 1);
   }
   /** A teller's bell. */
-  bell(volume = 1): void {
+  bell(volume = 1, to = this.around): void {
     for (const [ratio, share, ring] of [[1, 1, 1.9], [2.76, 0.5, 0.9], [5.4, 0.25, 0.4]] as const) {
       const gain = this.envelope(this.now, 0.057 * volume * share, 0.002, ring);
       this.oscillator("sine", 1568 * ratio, this.now, ring + 0.1).connect(gain);
-      gain.connect(this.around);
+      gain.connect(to);
     }
   }
   brake(): void {
@@ -703,7 +703,7 @@ export class GameAudio {
     for (const delay of [0, 0.17]) this.tone("square", 132, 128, 0.12, 0.18, delay);
   }
   confirm(): void {
-    this.bell(1.2);
+    this.bell(1.2, this.effects);
     this.noiseHit(this.now + 0.05, 0.32, 0.12, "lowpass", 700, this.effects, 130);
   }
   plate(): void {
@@ -761,6 +761,8 @@ export class GameAudio {
   }
   /** Five friends who pop up at once are a crowd, not a bang: each one more in a moment is that much softer. */
   private inCrowd(name: ToySound): number {
+    // Nothing is heard then, and time stands still.
+    if (this.context.state !== "running") return 1;
     const lately = (this.crowds.get(name) ?? []).filter((at) => this.now - at < CROWDED_WITHIN);
     lately.push(this.now);
     this.crowds.set(name, lately);
@@ -776,12 +778,12 @@ export class GameAudio {
     this.playToy("boing", { volume: 0.32 * volume, pitch: pitch * (0.94 + Math.random() * 0.12) });
   }
   /** Small things, all at once and then not. `count` marbles take `seconds` to come to rest. */
-  rattle(count: number, seconds: number, madeOf: MadeOf = "glass"): void {
+  rattle(count: number, seconds: number, madeOf: MadeOf = "glass", to = this.around): void {
     // More than this many a second are heard as one noise anyway.
     const hits = Math.min(count * 3, Math.ceil(seconds * 45), 140);
     for (let i = 0; i < hits; i++) {
       const part = Math.random() ** 1.7;
-      this.playToy(madeOf, { at: this.now + part * seconds, volume: (0.1 + Math.random() * 0.1) * (1 - part * 0.75), pitch: 0.8 + Math.random() * 0.5, pan: Math.random() - 0.5, to: this.around });
+      this.playToy(madeOf, { at: this.now + part * seconds, volume: (0.1 + Math.random() * 0.1) * (1 - part * 0.75), pitch: 0.8 + Math.random() * 0.5, pan: Math.random() - 0.5, to });
     }
   }
   /** Dry wood, turning under a weight. */
@@ -820,7 +822,7 @@ export class GameAudio {
     this.playToy("felt", { volume: 0.37 * volume, pitch: 0.62 });
     this.playToy("box", { volume: 0.28 * volume, pitch: 0.55, at: this.now + 0.006 });
     // Everything on it jumps.
-    this.rattle(6, 0.35, "wood");
+    this.rattle(6, 0.35, "wood", this.effects);
   }
   /** Somebody enormous puts a foot down. */
   stomp(volume = 1, pitch = 1): void {
@@ -865,7 +867,7 @@ export class GameAudio {
   }
   /** Something lands: `mass` in kilograms, `speed` in metres a second. Heavy is low, and hard is bright. */
   impact(mass: number, speed: number, madeOf: MadeOf = "wood", pan = 0): void {
-    const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4) * 1;
+    const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4);
     // A thing that has come to rest goes on touching the floor, and a heap lands as one.
     if (volume < 0.012 || this.now - (this.lastImpact.get(madeOf) ?? -1) < 0.035) return;
     this.lastImpact.set(madeOf, this.now);

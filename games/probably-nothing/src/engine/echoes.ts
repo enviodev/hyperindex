@@ -1,12 +1,14 @@
 import { atOnce, inSlices } from "./in-slices.ts";
+import { clamp } from "./math.ts";
 import { clapIn, type RoomId, ROOMS } from "./room.ts";
 
 /** Seconds in which one room becomes the next, and into how many straight pieces the bend of it is cut. */
 const CHANGES_IN = { seconds: 0.6, pieces: 12 } as const;
 
 interface Chamber {
+  /** When it began to open. The first one was open from the beginning. */
+  opensAt: number;
   door: GainNode;
-  echo: ConvolverNode;
   level: GainNode;
 }
 
@@ -24,7 +26,7 @@ export class Echoes {
   constructor(context: BaseAudioContext, to: AudioNode, room: RoomId) {
     [this.context, this.to, this.room] = [context, to, room];
     this.entrance = context.createGain();
-    this.chamber = this.build(room, 1);
+    this.chamber = this.build(room, -Infinity);
   }
   private keep(id: RoomId, ears: Float32Array<ArrayBuffer>[]): AudioBuffer {
     const { sampleRate } = this.context;
@@ -33,16 +35,16 @@ export class Echoes {
     this.claps.set(id, buffer);
     return buffer;
   }
-  private build(id: RoomId, isOpen: 0 | 1): Chamber {
+  private build(id: RoomId, opensAt: number): Chamber {
     const { context } = this;
     const [door, echo, level] = [context.createGain(), context.createConvolver(), context.createGain()];
     // It has as much strength as it should have already.
     echo.normalize = false;
     echo.buffer = this.claps.get(id) ?? this.keep(id, atOnce(clapIn(id, context.sampleRate)));
-    door.gain.value = isOpen;
+    door.gain.value = opensAt === -Infinity ? 1 : 0;
     level.gain.value = ROOMS[id].level;
     this.entrance.connect(door).connect(echo).connect(level).connect(this.to);
-    return { door, echo, level };
+    return { opensAt, door, level };
   }
 
   /** For a room that comes up on the way, where nothing may hold up the picture. */
@@ -52,11 +54,12 @@ export class Echoes {
   goTo(id: RoomId): void {
     if (id === this.room) return;
     const { currentTime } = this.context;
-    const { door: { gain: shuts } } = this.chamber;
+    const { opensAt, door: { gain: shuts } } = this.chamber;
     const { seconds, pieces } = CHANGES_IN;
-    const wasOpen = shuts.value;
+    // Not every browser says what a value is while it is on its way, so it is worked out.
+    const wasOpen = Math.sin(clamp((currentTime - opensAt) / seconds, 0, 1) * (Math.PI / 2));
     this.leaving.push({ chamber: this.chamber, silentAt: currentTime + seconds + ROOMS[this.room].seconds });
-    [this.room, this.chamber] = [id, this.build(id, 0)];
+    [this.room, this.chamber] = [id, this.build(id, currentTime)];
     const { door: { gain: opens } } = this.chamber;
     shuts.cancelScheduledValues(currentTime);
     shuts.setValueAtTime(wasOpen, currentTime);
