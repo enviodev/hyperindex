@@ -4,7 +4,7 @@ import type { LevelData } from "../shared/types.ts";
 import { Random } from "../src/engine/math.ts";
 import { LOOKS } from "../src/ride/looks-of-rides.ts";
 import { sightSides, sightSpots } from "../src/ride/sights/index.ts";
-import { HOURS, lightWay, PASSAGES, sunnySide } from "../src/world/daylight-hours.ts";
+import { BEATS, between, HOURS, lightWay, momentAt, sunnySide } from "../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { type Bay, BAYS, bayZ, HallPlan, SCENE_BAYS } from "../src/world/hall-plan.ts";
 import { STYLES } from "../src/world/looks.ts";
@@ -30,8 +30,9 @@ const plansOf = (ride: RideId): HallPlan[] => {
   });
 };
 const plans = new Map(RIDES.map((ride) => [ride, plansOf(ride)]));
-/** At the start and at the end of the ride, for the hour moves on. */
-const waysOf = (ride: RideId) => [PASSAGES[ride].from, PASSAGES[ride].to].map((hour) => lightWay(HOURS[hour]));
+/** Where the sun or the moon stands on every beat of a ride, and at three moments on the way from each to the next. */
+const sunsOf = (ride: RideId) => BEATS[ride].flatMap(({ hour }, i, all) => [0, 0.25, 0.5, 0.75].slice(0, i + 1 < all.length ? 4 : 1).map((t) => between(HOURS[hour], HOURS[all[i + 1]?.hour ?? hour], t, momentAt(HOURS[hour]))));
+const waysOf = (ride: RideId) => sunsOf(ride).map((sun) => lightWay(sun));
 const hasBeam = (ride: RideId, { openings }: HallPlan) => waysOf(ride).every((way) => openings.some((hole) => isClearBeam(hole, way)));
 
 describe.each(RIDES)("%s", (ride) => {
@@ -62,7 +63,7 @@ test("no beam that a hall has to have is cut behind a picture or a note", () => 
 });
 
 test("the sun is never ahead, where it would shine into somebody's eyes", () => {
-  const ahead = RIDES.filter((ride) => [PASSAGES[ride].from, PASSAGES[ride].to].some((hour) => Math.abs(HOURS[hour].side) < 45));
+  const ahead = RIDES.filter((ride) => sunsOf(ride).some(({ side }) => Math.abs(side) < 45));
   expect(ahead).toEqual([]);
 });
 

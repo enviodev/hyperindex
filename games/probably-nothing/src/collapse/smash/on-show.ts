@@ -11,7 +11,8 @@ import { place } from "../../world/assets.ts";
 import { Daylight } from "../../world/daylight.ts";
 import { sunnySide } from "../../world/daylight-hours.ts";
 import { Dust } from "../../world/dust.ts";
-import { cornerLight, hallLamps, HALL_LENGTH } from "../../world/hall-light.ts";
+import { LOOKS } from "../../ride/looks-of-rides.ts";
+import { cornerLight, hallLamps, HALL_LENGTH, mistOf } from "../../world/hall-light.ts";
 import { SplashLights } from "../../world/splash-lights.ts";
 import type { StyleId } from "../../world/looks.ts";
 import type { RideId } from "../../together/rides.ts";
@@ -96,7 +97,7 @@ async function stage({ ride, style }: Look) {
   const { blocks } = await (await Backend.connect()).level(ride);
   const [tunnel, cart, daylight] = await Promise.all([Tunnel.load(blocks.slice(0, HALL.blocks), style, sunnySide(ride)), Cart.load(gfx.shadowSize), Daylight.load(gfx, ride)]);
   const scene = new THREE.Scene();
-  scene.fog = new THREE.FogExp2("#2b1a2c", 0.028);
+  scene.fog = mistOf(LOOKS[ride].air, 0.028);
   scene.background = new THREE.Color("#ffd99a");
   scene.environment = new THREE.PMREMGenerator(gfx.renderer).fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.05;

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { DUCK_COLORS } from "../../src/life/ducks.ts";
 import type { Ride } from "../../src/ride/ride.ts";
-import { type DaylightChapter, HOURS, lightWay, PASSAGES } from "../../src/world/daylight-hours.ts";
+import { type Beat, BEATS, type DaylightChapter, HOURS, lightWay } from "../../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { toyMaterial } from "../../src/world/toys.ts";
 import { type Dot, LightOnPaper, lightOf, lstarOf, type Rgb } from "./lens-on-paper.ts";
@@ -46,7 +46,7 @@ function light(ride: Ride, isLit: boolean, z: number): void {
   for (const hall of ride.tunnel.halls) hall.level = isLit ? 1 : 0;
   ride.tunnel.update(0, z);
 }
-function lookOfAnHour(ride: Ride, id: DaylightChapter, along: 0 | 1): LookOfAnHour {
+function lookOfAnHour(ride: Ride, id: DaylightChapter, beat: Beat): LookOfAnHour {
   const { bounce, wall } = ride.tunnel.style, z = -HALL * HALL_LENGTH;
   const eye = new THREE.Vector3(0, EYES, z);
   const dots = (metres: number): Record<"wall" | "floor", Dot> => ({
@@ -54,10 +54,10 @@ function lookOfAnHour(ride: Ride, id: DaylightChapter, along: 0 | 1): LookOfAnHo
     floor: { paint: lightOf(bounce.floor), at: new THREE.Vector3(ON_FLOOR, 0, z - metres), normal: new THREE.Vector3(0, 1, 0), eye },
   });
   light(ride, false, z);
-  ride.daylight.along = along;
-  ride.daylight.update(0, z, ride.camera);
-  const { from, to } = PASSAGES[id];
-  const unlit = LightOnPaper.of(ride, lightWay(HOURS[along === 0 ? from : to]));
+  // A time that has just been set is there at once.
+  ride.daylight.setTime(id);
+  ride.daylight.update(0, -(beat.hall + 0.5) * HALL_LENGTH, ride.camera);
+  const unlit = LightOnPaper.of(ride, lightWay(HOURS[beat.hour]));
   const each = (of: "wall" | "floor") => Object.fromEntries(DISTANCES.map((metres) => [`${metres} m`, kept(unlit.seen(dots(metres)[of]))])) as Record<Distance, Rgb>;
   const near = dots(DISTANCES[0]);
   const told = { wall: each("wall"), floor: each("floor"), floorInSun: kept(unlit.seen(near.floor, { sun: {} })) };
@@ -81,8 +81,8 @@ function brightnessOfScenes(ride: Ride): LookOfARide["scenes"] {
 }
 /** What a ride that has just been loaded looks like. */
 export function lookOfARide(ride: Ride, id: DaylightChapter): LookOfARide {
-  const first = lookOfAnHour(ride, id, 0), last = lookOfAnHour(ride, id, 1);
-  ride.daylight.along = 0;
+  const first = lookOfAnHour(ride, id, BEATS[id][0]), last = lookOfAnHour(ride, id, BEATS[id].at(-1)!);
+  ride.daylight.setTime(id);
   ride.daylight.update(0, 0, ride.camera);
   return { first, last, scenes: brightnessOfScenes(ride) };
 }

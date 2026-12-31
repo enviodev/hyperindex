@@ -9,6 +9,18 @@ const SLOTS = 128;
 /** What keeps the darkest corner of a ride plum, a little cooler than the sun, which looks the warmer for it. It is no more than that, or a hall looks like paper and the sun has nothing left to do. */
 export const cornerLight = (): THREE.HemisphereLight => new THREE.HemisphereLight("#c9c8ff", "#dcaea0", 0.28);
 
+/** Metres from the eye to where the air of a year begins, and to where it is all there. Before that things are what they are, or a hall would be a glass of milk. */
+const MIST = { from: HALL_LENGTH, until: 45 };
+/** What air is made of up to there. */
+const SHADE = "#2b1a2c";
+/** The air of the ride that is on. Wherever the fog has another colour, in the hub and once the wood is let in, it has that colour from the first metre. Nothing is as black as this. */
+const uAir = { value: new THREE.Color(-9, -9, -9) };
+/** The air of a ride, by which it is known from its first hall on: what stands at the end of the tunnel is this colour. */
+export function mistOf(air: string, density: number): THREE.FogExp2 {
+  uAir.value.set(air);
+  return new THREE.FogExp2(air, density);
+}
+
 /** The lamps in the first row, the fairy lights in the second, and in the third the paint of a hall that has one. */
 const ROWS = 3;
 const levels = new Float32Array(SLOTS * 4 * ROWS);
@@ -58,6 +70,7 @@ export const hallLamps = {
   },
 };
 
+const glslColor = (color: string): string => `vec3(${new THREE.Color(color).toArray().map((part) => part.toFixed(5)).join(", ")})`;
 /**
  * Lights a surface with the lamps of its own hall and the two next to it, worked out from where it
  * is. A mine of a thousand lamps costs the same as three. They throw no shadows: the player's does.
@@ -69,6 +82,7 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
     shader.uniforms["uHalls"] = { value: texture };
     shader.uniforms["uHallsOn"] = uHallsOn;
     shader.uniforms["uPaintOn"] = uPaintOn;
+    shader.uniforms["uAir"] = uAir;
     Object.assign(shader.uniforms, bounceUniforms, lineUniforms);
     shader.vertexShader = shader.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vHallPosition;")
@@ -82,7 +96,7 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
         vHallPosition = (modelMatrix * hallPosition).xyz;`,
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;\nuniform float uPaintOn;${BOUNCE_DECLARATIONS}`)
+      .replace("#include <common>", `#include <common>\n${LINE_GLSL}\nvarying vec3 vHallPosition;\nuniform sampler2D uHalls;\nuniform float uHallsOn;\nuniform float uPaintOn;\nuniform vec3 uAir;${BOUNCE_DECLARATIONS}`)
       .replace(
         "#include <lights_physical_fragment>",
         /* glsl */ `#ifndef KEEPS_ITS_COLORS
@@ -134,6 +148,10 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
             radiance += level * bounce.radiance;
           }
         }`,
+      )
+      .replace(
+        "#include <fog_fragment>",
+        THREE.ShaderChunk.fog_fragment.replace(", fogColor,", /* glsl */ `, mix(${glslColor(SHADE)}, fogColor, max(smoothstep(${MIST.from.toFixed(1)}, ${MIST.until.toFixed(1)}, vFogDepth), min(10.0 * distance(fogColor, uAir), 1.0))),`),
       );
   };
   material.customProgramCacheKey = () => "lit-by-halls";

@@ -4,8 +4,9 @@ import type { Gfx, Quality } from "../engine/gfx.ts";
 import { drawnUniforms } from "../engine/raytrace-shaders.ts";
 import { belongsOutside } from "../engine/raytrace-surface.ts";
 import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
-import { between, type DaylightChapter, frozen, type Hour, type HourId, HOURS, lightWay, type Moment, momentAt, momentOf, PASSAGES, VIEWS } from "./daylight-hours.ts";
+import { type Beat, beatIn, BEATS, between, copied, type DaylightChapter, frozen, type Hour, type HourId, HOURS, lampLevel, lightWay, type Moment, momentAt, VIEWS } from "./daylight-hours.ts";
 import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX } from "./daylight-shaders.ts";
+import type { Cone } from "./chosen-pieces.ts";
 import { ForestAllRound } from "./forest-all-round.ts";
 import { ForestForeground } from "./forest-models.ts";
 import { HALL_LENGTH } from "./hall-light.ts";
@@ -77,6 +78,10 @@ const SHADED_AHEAD = 3.5 * HALL_LENGTH;
 const NEAR_WALL = 0.8;
 /** Metres between the places where the line is measured for the shadow. */
 const SHADOW_STEP = 6;
+/** The air between the walls of a hall, and a little more: how far to each side, from where, and up to where. */
+const HALL_AIR = { half: 4.6, low: -0.4, high: 5.2 };
+/** While the wagon goes no further than so many metres, and the sun turns no further than this, the same things stand between the two. */
+const SUN_KEEPS = { moved: HALL_LENGTH / 4, turned: THREE.MathUtils.degToRad(2) };
 /** What the holes let in, for whatever wants to be lit by it. The dust does. */
 export const daylightUniforms = {
   ...lineUniforms,
@@ -186,8 +191,14 @@ const SUN_ON_THINGS = 0.95;
 const ROOMY = 5;
 /** Green gold, which creeps round the edges of a hole and into the halls that the sun doesn't find. */
 const FROM_THE_WOOD = { color: new THREE.Color("#dbe58c"), spill: 0.55, thrown: 9 };
-/** How far the sun shows in what is outside while a cloud goes by. */
+/** What the clouds of an hour take of the sun at most as they drift by, and what one takes that stands before it for a beat. The larger of the two counts. */
+const TAKES = { drift: 0.4, cover: 0.75 };
+/** How far that shows in what is outside. */
 const DIMMED = 0.45;
+/** Seconds that the sun takes to get to its next beat. A cloud is felt before it is noticed. */
+const TURNS = { usual: 6, still: 10 };
+/** Metres that the wagon goes before anybody asks again which holes are near. */
+const HOLES_CHANGE = 0.25;
 /** What a giant takes of it that stands before the sun. The sky is still there on all sides of it. */
 const SHADED = { sun: 0.88, sky: 0.45 };
 /**
@@ -195,7 +206,7 @@ const SHADED = { sun: 0.88, sky: 0.45 };
  * walls, and the sun or the moon that shines in through them, onto the floor, the shelves and the dust.
  */
 export class Daylight {
-  /** 0 at the start of the ride and 1 at its end: how far the hour has got. */
+  /** 0 at the start of the ride and 1 at its end, for the lamp far off that goes dim on the way. */
   along = 0;
   /** Lights nothing by itself: a patch has the shape of its hole, and this only knows what stands in the way. */
   readonly sun = new THREE.DirectionalLight("#fff", 0);
@@ -203,6 +214,11 @@ export class Daylight {
   sunSide: number | null = null;
   /** 0 to 1: how much of the light something enormous stands in. */
   shade = 0;
+  /** Whatever isn't in here throws no shadow in the sun that anybody sees. Null where nobody has said yet, or the sun has no shadows. It moves by steps, so whoever chooses by it seldom has to choose again. */
+  shadedBy: Cone | null = null;
+  private readonly reaches: Cone = { from: new THREE.Vector3(), way: new THREE.Vector3(0, -1, 0), half: Math.PI, reach: 0 };
+  /** Where the wagon was when that was said. */
+  private reachedFrom = NaN;
   private readonly fill = new THREE.HemisphereLight("#fff", "#fff", 0);
   private readonly noise = noiseTexture();
   private readonly shaftUniforms = { ...daylightUniforms, ...drawnUniforms, uNoise: { value: this.noise }, uTime: { value: 0 }, uHaze: { value: 1 }, uNear: { value: 1 }, uEye: { value: new THREE.Vector3() } };
@@ -235,11 +251,21 @@ export class Daylight {
   private asksForDetail = false;
   private openings: readonly Gap[] = [];
   private time: DaylightChapter | HourId = "genesis";
+  /** The hour as it is told, and as it is once clouds and giants have taken what they take. That is never told on, or it would be taken twice. */
+  private readonly clear: Moment = momentAt(HOURS.afternoon);
   private readonly now: Moment = momentAt(HOURS.afternoon);
-  /** What it was like when the time was last set, how far it is from there to now, and how fast it goes. */
-  private before: Hour = HOURS.afternoon;
+  /** Where the light is going, what it was like when it set out, how far it has got, and how much of the way it does in a second. */
+  private beat: Beat = { hall: 0, hour: "afternoon", cover: 0 };
+  private before: Pick<Beat, "cover"> & { hour: Hour } = { hour: HOURS.afternoon, cover: 0 };
   private arrived = 1;
   private arriving = 0;
+  /** Of the cloud that stands before the sun. */
+  private cover = 0;
+  /** Nobody has seen the light of this time yet, so it needn't get there from anywhere. */
+  private isFresh = true;
+  /** The holes that are near enough to matter, the nearest to the cart first, and where the cart was when that was asked. */
+  private visible: Gap[] = [];
+  private soughtAt = NaN;
   private tier: Tier | null = null;
   private lag = 0;
   private lastHeading: number | null = null;
@@ -315,12 +341,19 @@ export class Daylight {
     this.scene?.add(forest.group);
   }
 
-  /** What time it is: a chapter's own, which moves on with `along`, or one that stays. It takes `seconds` to get there. */
+  /** What time it is: a chapter's own, which goes on from hall to hall with its story, or one that stays. It takes `seconds` to get there. */
   setTime(time: DaylightChapter | HourId, seconds = 0): void {
-    this.before = frozen(this.now);
     this.time = time;
-    this.arrived = seconds > 0 ? 0 : 1;
-    this.arriving = seconds > 0 ? 1 / seconds : 0;
+    this.isFresh = seconds === 0;
+    if (seconds > 0) this.setOut(this.beatAt(0), seconds);
+  }
+  private beatAt(z: number): Beat {
+    return isChapter(this.time) ? beatIn(this.time, Math.floor(-z / HALL_LENGTH)) : { hall: 0, hour: this.time, cover: 0 };
+  }
+  private setOut(beat: Beat, seconds: number): void {
+    this.before = { hour: frozen(this.clear), cover: this.cover };
+    this.beat = beat;
+    [this.arrived, this.arriving] = [0, 1 / seconds];
   }
   /**
    * Every hole in the walls. Cheap to call again whenever some of them change. `rooms` are where the line runs through
@@ -328,6 +361,7 @@ export class Daylight {
    */
   setOpenings(openings: readonly Gap[], rooms: readonly THREE.Box3[] = []): void {
     this.openings = openings;
+    this.soughtAt = this.reachedFrom = NaN;
     this.rooms = rooms;
     this.forest?.setHoles(plantable(openings));
   }
@@ -362,16 +396,17 @@ export class Daylight {
       shaftUniforms.uTime.value += dt;
       daylightUniforms.uLeafTime.value += dt;
     }
-    this.tellTime(dt);
+    this.tellTime(dt, z);
     const { now } = this;
     // The clouds take their time, and the sun is out for most of it.
     const time = shaftUniforms.uTime.value;
-    const cloud = this.gfx.reducedMotion ? 0 : now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
-    now.power *= (1 - cloud) * (1 - SHADED.sun * this.shade);
+    const drift = this.gfx.reducedMotion ? 0 : now.clouds * smoothstep(0.1, 0.9, Math.sin(time * 0.23) * 0.7 + Math.sin(time * 0.141 + 2) * 0.5);
+    const taken = Math.max(TAKES.drift * drift, TAKES.cover * this.cover);
+    now.power *= (1 - taken) * (1 - SHADED.sun * this.shade);
     now.skyPower *= 1 - SHADED.sky * this.shade;
     now.fill *= 1 - SHADED.sky * this.shade;
     // What is outside gets darker with it.
-    now.tint.multiplyScalar(1 - DIMMED * cloud);
+    now.tint.multiplyScalar(1 - DIMMED * taken);
     // Whoever looks out looks past the dust.
     const { outside } = this.gfx;
     shaftUniforms.uHaze.value = now.haze * (1 - 0.5 * outside);
@@ -388,17 +423,24 @@ export class Daylight {
     this.turnSun(dt, z);
     this.showOutside(z);
     this.shine(z, camera.position);
-    if (this.tier!.shadow) this.fitShadow(z);
+    if (this.tier!.shadow) {
+      this.fitShadow(z);
+      this.seekShade(z);
+    } else this.shadedBy = null;
     const { map, matrix } = this.sun.shadow;
     this.forest?.update(dt, z, { moment: now, sunWay, ...(this.tier!.shadow && map ? { shadow: { map: map.depthTexture ?? null, matrix } } : {}) });
   }
 
-  private tellTime(dt: number): void {
+  private tellTime(dt: number, z: number): void {
     const { now, viewUniforms: uniforms } = this;
-    if (isChapter(this.time)) momentOf(this.time, clamp(this.along, 0, 1), now);
-    else between(HOURS[this.time], HOURS[this.time], 0, now);
     this.arrived = Math.min(1, this.arrived + this.arriving * dt);
-    if (this.arrived < 1) between(this.before, frozen(now), smoothstep(0, 1, this.arrived), now);
+    const next = this.beatAt(z);
+    if (this.isFresh) [this.beat, this.arrived, this.isFresh] = [next, 1, false];
+    // One that comes too soon waits until the light has got where it was going, however many halls go by.
+    else if (this.arrived === 1 && (next.hour !== this.beat.hour || next.cover !== this.beat.cover)) this.setOut(next, this.gfx.reducedMotion ? TURNS.still : TURNS.usual);
+    const { before, beat } = this, isThere = this.arrived === 1, goal = HOURS[beat.hour], way = smoothstep(0, 1, this.arrived);
+    this.cover = isThere ? beat.cover : lerp(before.cover, beat.cover, way);
+    copied(between(isThere ? goal : before.hour, goal, way, this.clear), now);
 
     const [from, to] = [VIEWS[now.views[0]], VIEWS[now.views[1]]];
     uniforms.uGain.value.lerpColors(from.gain, to.gain, now.mix);
@@ -406,7 +448,7 @@ export class Daylight {
     uniforms.uGlow.value = lerp(from.glow, to.glow, now.mix);
     uniforms.uContrast.value = lerp(from.contrast, to.contrast, now.mix);
     uniforms.uColor.value = lerp(from.color, to.color, now.mix);
-    uniforms.uHouseLamp.value = now.houseLamp * now.lampLevel;
+    uniforms.uHouseLamp.value = now.houseLamp * (isChapter(this.time) ? lampLevel(this.time, clamp(this.along, 0, 1)) : 1);
     airOf(daylightUniforms.uForestAir.value, uniforms.uGain.value, now.tint, uniforms.uContrast.value);
   }
 
@@ -441,18 +483,22 @@ export class Daylight {
     this.outside.visible = this.showsWood && count > 0;
   }
 
+  private seekHoles(z: number): void {
+    this.soughtAt = z;
+    this.visible = this.openings.filter((hole) => hole.z < z + 9 && hole.z > z - AHEAD).sort((a, b) => Math.abs(a.z - z + 5) - Math.abs(b.z - z + 5));
+    // The dust gets the first few: those around the cart, and rather ahead of it than behind.
+    const near = this.visible.filter((gap) => gap.z <= z + 5 && gap.z >= z - 24).slice(0, NEAR_HOLES);
+    for (const [i, gap] of this.lit.entries()) if (gap && !near.includes(gap)) this.lit[i] = null;
+    for (const gap of near) if (!this.lit.includes(gap)) this.lit[this.lit.indexOf(null)] = gap;
+  }
   /** Works out where the light of every hole goes. */
   private shine(z: number, eye: THREE.Vector3): void {
     const { now, shafts, shaftsAroundEye, sunlight } = this;
     const all = [shafts, shaftsAroundEye, sunlight];
     this.sunny.length = this.splashes.length = 0;
     for (const each of all) each.begin();
-    const visible = this.openings.filter((hole) => hole.z < z + 9 && hole.z > z - AHEAD).sort((a, b) => Math.abs(a.z - z + 5) - Math.abs(b.z - z + 5));
-    // The dust gets the first few: those around the cart, and rather ahead of it than behind.
-    const near = visible.filter((gap) => gap.z <= z + 5 && gap.z >= z - 24).slice(0, NEAR_HOLES);
-    for (const [i, gap] of this.lit.entries()) if (gap && !near.includes(gap)) this.lit[i] = null;
-    for (const gap of near) if (!this.lit.includes(gap)) this.lit[this.lit.indexOf(null)] = gap;
-    for (const gap of visible) {
+    if (!(Math.abs(z - this.soughtAt) < HOLES_CHANGE)) this.seekHoles(z);
+    for (const gap of this.visible) {
       const { side, x, y, z: at, width, height } = gap;
       const { hole, size, way, light } = shaft;
       way.copy(sunWay).applyQuaternion(line.at(at, spot).turn.invert());
@@ -523,6 +569,36 @@ export class Daylight {
     this.splashes.push(splash);
   }
 
+  /** Tells the corners of the air between two places on the line, in the world, and how many metres of it are above each. */
+  private eachCorner(start: number, end: number, tell: (corner: THREE.Vector3, above: number) => void): void {
+    for (let at = start; ; at = Math.max(end, at - SHADOW_STEP)) {
+      const room = this.rooms.find((box) => at <= box.max.z + SHADOW_STEP && at >= box.min.z - SHADOW_STEP);
+      const [left, right, high] = room ? [room.min.x - 0.9, room.max.x + 0.9, room.max.y + 0.4] : [-HALL_AIR.half, HALL_AIR.half, HALL_AIR.high];
+      for (const x of [left, right]) for (const y of [HALL_AIR.low, high]) tell(line.toWorld(scratch.set(x, y, at), corner), high - y);
+      if (at === end) break;
+    }
+  }
+  /** Finds the ball round everything that can stand between the sun and the part of the line where its shadows are seen. */
+  private seekShade(z: number): void {
+    const { reaches } = this;
+    this.shadedBy = this.staysInside ? null : reaches;
+    if (Math.abs(z - this.reachedFrom) < SUN_KEEPS.moved && reaches.way.angleTo(sunWay) < SUN_KEEPS.turned) return;
+    this.reachedFrom = z;
+    reaches.way.copy(sunWay);
+    const start = z + SHADED_BEHIND + SUN_KEEPS.moved, end = z - SHADED_AHEAD - SUN_KEEPS.moved;
+    bounds.makeEmpty();
+    // From the floor back to the sun, up to where there is no hall any more.
+    const eachPlace = (tell: (at: THREE.Vector3) => void) => this.eachCorner(start, end, (at, above) => {
+      tell(at);
+      if (above > 0) tell(at.addScaledVector(sunWay, above / Math.min(-0.2, sunWay.y)));
+    });
+    eachPlace((at) => bounds.expandByPoint(at));
+    const middle = bounds.getCenter(reaches.from);
+    let most = 0;
+    eachPlace((at) => void (most = Math.max(most, at.distanceTo(middle))));
+    reaches.reach = most;
+  }
+
   private isShadowDue = false;
   /** One shadow map, long and narrow, over the line around the cart. */
   private fitShadow(z: number): void {
@@ -534,12 +610,7 @@ export class Daylight {
     toLight.lookAt(ORIGIN, sunWay, chord.cross(sunWay).normalize());
     fromLight.copy(toLight).transpose();
     bounds.makeEmpty();
-    for (let at = start; ; at = Math.max(end, at - SHADOW_STEP)) {
-      const room = this.rooms.find((box) => at <= box.max.z + SHADOW_STEP && at >= box.min.z - SHADOW_STEP);
-      const [left, right, high] = room ? [room.min.x - 0.9, room.max.x + 0.9, room.max.y + 0.4] : [-4.6, 4.6, 5.2];
-      for (const x of [left, right]) for (const y of [-0.4, high]) bounds.expandByPoint(line.toWorld(scratch.set(x, y, at), corner).applyMatrix4(fromLight));
-      if (at === end) break;
-    }
+    this.eachCorner(start, end, (at) => bounds.expandByPoint(at.applyMatrix4(fromLight)));
     // It only grows and moves by whole steps, or its edges would crawl.
     const { camera, mapSize } = shadow;
     // Half as often as pictures are drawn, for nothing in the sun moves fast. A picture that isn't drawn leaves it to the next.
@@ -605,7 +676,7 @@ const HAZE = new THREE.Color("#cbd4b2");
 function airOf(into: THREE.Color, gain: THREE.Color, tint: THREE.Color, contrast: number): void {
   for (const part of ["r", "g", "b"] as const) into[part] = (HAZE[part] / 0.18) ** contrast * 0.18 * gain[part] * tint[part];
 }
-const isChapter = (time: DaylightChapter | HourId): time is DaylightChapter => time in PASSAGES;
+const isChapter = (time: DaylightChapter | HourId): time is DaylightChapter => time in BEATS;
 function picture(): { value: THREE.Texture | null } {
   return { value: null };
 }
