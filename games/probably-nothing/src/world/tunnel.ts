@@ -5,12 +5,15 @@ import { ATLAS_SIDE, portraitAtlas } from "../engine/jpeg.ts";
 import { approach, clamp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import type { Solid } from "../play/physics.ts";
-import { Crowd, type Model } from "./assets.ts";
+import type { Model } from "./assets.ts";
 import { setHallBounce } from "./bounce.ts";
 import { Cards } from "./cards.ts";
+import { ChosenPieces, type Cone, PiecesInSight } from "./chosen-pieces.ts";
 import { hallLamps, HALL_LENGTH, LAMP_HEIGHT, litByHalls } from "./hall-light.ts";
 import { HallPaint } from "./hall-paint.ts";
 import { type BuiltIn, type Bay, BAYS, bayZ, HallPlan, isAmong, type Opening, poseMatrix, SCENE_BAYS, SHELF_TOPS, SHELF_X, TAG, tagBefore } from "./hall-plan.ts";
+import { PackedHall, type PackedKind, type Standing } from "./packed-hall.ts";
+import { paintOrder, ranked } from "./paint-order.ts";
 import { scrapWithPictures } from "./workshop.ts";
 import { isJokeThing, JOKE_THINGS } from "./joke-things.ts";
 import { JOKE_TOYS, type JokeToy } from "./joke-toys.ts";
@@ -69,6 +72,8 @@ export interface Hall {
   bright: number;
   /** One colour for everything in it. Tags and dates stay as they are. */
   readonly paint: HallPaint;
+  /** Raised with every change of what stands in it: until then nobody looks again. */
+  version: number;
   /** Its walls are somewhere else: a set piece has built its own. */
   open: boolean;
   /** Something is going to happen here: see `Tunnel.claim`. */
@@ -76,11 +81,30 @@ export interface Hall {
   /** Somebody walks beside the track. */
   walked: boolean;
 }
+/** The pictures in the frames, and the frames, are no parts. */
+type Kind = PartId | Thing | "frame" | "picture";
+interface HallPiece extends Standing<Kind> {
+  piece: Piece;
+  /** Which of its hall: see `PLACES`. */
+  place: number;
+}
 /** What a hall is made of, until something about it changes. */
 interface Built {
   plan: HallPlan;
-  /** What it was built for: `open`, `claimed` and its notes. */
-  key: string;
+  version: number;
+}
+/** The same as numbers, for the graphics card. */
+interface Packed {
+  hall: PackedHall<Kind>;
+  /** In the order in which they are drawn. */
+  pieces: readonly HallPiece[];
+  /** What shines, whose colour is another one in every picture. */
+  shines: { strung: Shining | null; lamp: Shining; tagBulbs: Shining | null; records: readonly ThingRecord[] };
+  version: number;
+}
+interface Shining {
+  pieces: readonly HallPiece[];
+  packed: PackedKind<Kind>;
 }
 interface Pinned {
   bay: Bay;
@@ -96,6 +120,12 @@ const BEHIND = { usual: 2, lookingBack: 7 };
 const IN_LAMPLIGHT = 2;
 /** Halls ahead that the sun gives shadows in: src/world/daylight.ts fits them to three and a half. */
 const IN_SUNLIGHT = 4;
+/** Metres. The most that a gust moves anything that hangs in a hall: see src/life/air.ts. */
+const MOST_SWING = 0.1;
+/** They shine, each time a little differently. */
+const SHINES: ReadonlySet<Kind> = new Set(["bulb", "lampBulb", "tagBulb"]);
+/** After everything that a hall is built of, for they hang before it, and before the wood behind its holes. */
+const CARDS_PAINTED_AT = 0.95;
 /** Metres. The card and the entrance are both turned a little, and what is written at one end of it mustn't end up in the wood. */
 const CLEAR_OF_ENTRANCE = 0.12;
 /** The rest of a hall's bays are for holes, notes and pictures. */
@@ -131,15 +161,18 @@ export class Tunnel {
   private readonly entrance: Hall;
   private door: THREE.Group | null = null;
   private readonly built = new Map<Hall, Built>();
-  /** What it was built for when it was last drawn. Somebody may have asked for its holes since, and had it built again. */
-  private readonly drawnFor = new Map<Hall, string>();
+  private readonly packed = new Map<Hall, Packed>();
+  /** Those that can be seen, from the back to the front. */
+  private readonly visible: Hall[] = [];
   private readonly pins = new Map<Hall, Pinned[]>();
   private readonly builtIn = new Map<Hall, (BuiltIn & { side: -1 | 1 })[]>();
-  private readonly crowds = new Map<PartId | Thing, Crowd>();
+  /** Draws of them what is in the picture. Whatever moves a piece raises the version of its hall, or writes on the `matrix` of a record: a place that is written anywhere else is forgotten as soon as somebody looks round. */
+  private readonly sight = new PiecesInSight();
+  private readonly crowds = new Map<Kind, ChosenPieces>();
   /** What is drawn of a part from where nobody can tell the difference. */
-  private readonly farCrowds = new Map<PartId | Thing, Crowd>();
+  private readonly farCrowds = new Map<Kind, ChosenPieces>();
   private readonly loading = new Map<PartId | Thing, Promise<void>>();
-  private readonly frames = new Map<"frame" | "picture", Crowd>();
+  private readonly frames = new Map<Kind, ChosenPieces>();
   private readonly tags: Cards<ThingRecord>;
   private readonly dates: Cards<Hall>;
   private readonly stringColor = new THREE.Color(0, 0, 0);
@@ -147,6 +180,8 @@ export class Tunnel {
   /** Halls that are kept behind the wagon. */
   private behind = BEHIND.usual;
   private changed = true;
+  /** Whether there is room for all that will ever be drawn, and an order to paint it in. */
+  private isMeasured = false;
   private disposed = false;
   /** What the pictures in the frames are drawn on, made for this line alone. */
   private portraits: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> | null = null;
@@ -181,9 +216,10 @@ export class Tunnel {
     this.tags = new Cards({ pixels: [340, 112], size: [TAG.width, TAG.height], columns: 6, rows: 13 }, (context, record, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawTag(context, record, width, height)));
     this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, (context, hall, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawDate(context, hall, width, height)));
     [this.tags.crowd.group.name, this.dates.crowd.group.name] = ["tags", "dates"];
-    this.group.add(this.tags.crowd.group, this.dates.crowd.group);
+    for (const { crowd } of [this.tags, this.dates]) for (const mesh of crowd.meshes) mesh.renderOrder = CARDS_PAINTED_AT;
+    this.group.add(this.sight, this.tags.crowd.group, this.dates.crowd.group);
     for (const [index, data] of blocks.entries()) this.addHall(data, index);
-    this.entrance = { ...this.newHall(blocks[0]!, -1), claimed: true };
+    this.entrance = Object.assign(this.newHall(blocks[0]!, -1), { claimed: true });
   }
 
   private async loadAll(): Promise<void> {
@@ -203,25 +239,23 @@ export class Tunnel {
     if (!entry) {
       entry = (typeof kind === "string" ? loadPart(kind) : loadThing(kind)).then((made) => {
         const loaded = typeof kind === "string" ? flutter(kind, made) : made;
-        const crowd = new Crowd(loaded, 32, loaded.shadow, loaded.extra);
-        for (const mesh of crowd.meshes) mesh.receiveShadow = true;
-        if (this.disposed) return crowd.dispose();
-        this.crowds.set(kind, crowd);
-        crowd.group.name = nameOf(kind);
-        this.group.add(crowd.group);
         const [{ geometry, material }] = loaded.parts as [(typeof loaded.parts)[number]];
-        const plain = plainBlock(geometry);
-        if (plain) {
-          const farCrowd = new Crowd({ parts: [{ geometry: plain, material }] }, 32, loaded.shadow, loaded.extra);
-          this.farCrowds.set(kind, farCrowd);
-          farCrowd.group.name = `${nameOf(kind)}, far off`;
-          this.group.add(farCrowd.group);
-        }
-        this.changed = true;
+        const how = { ...loaded, swing: loaded !== made || kind === "bulb" ? MOST_SWING : 0 }, plain = plainBlock(geometry);
+        if (this.disposed) return;
+        const crowd = this.include(this.crowds, kind, nameOf(kind), new ChosenPieces(loaded, how));
+        if (plain) crowd.standsFor(this.include(this.farCrowds, kind, `${nameOf(kind)}, far off`, new ChosenPieces({ parts: [{ geometry: plain, material }] }, how)));
       });
       this.loading.set(kind, entry);
     }
     return entry;
+  }
+  private include(among: Map<Kind, ChosenPieces>, kind: Kind, name: string, pieces: ChosenPieces): ChosenPieces {
+    pieces.group.name = name;
+    among.set(kind, pieces);
+    this.sight.include(pieces, SHINES.has(kind));
+    this.changed = true;
+    this.isMeasured = false;
+    return pieces;
   }
   private async loadFrames(): Promise<void> {
     const frame = await loadPart("pictureFrame");
@@ -229,16 +263,22 @@ export class Tunnel {
     this.portraits = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.52), new THREE.MeshStandardMaterial({ map: portraitAtlas(), roughness: 0.85 }));
     const { geometry, material } = this.portraits;
     litByHalls(material);
-    this.frames.set("frame", new Crowd(frame, 32));
-    this.frames.set("picture", new Crowd({ parts: [{ geometry, material: fromAtlas(material) }] }, 32, false, 4));
-    for (const [name, crowd] of this.frames) {
-      crowd.group.name = name;
-      this.group.add(crowd.group);
-    }
+    this.include(this.frames, "frame", "frame", new ChosenPieces(frame));
+    this.include(this.frames, "picture", "picture", new ChosenPieces({ parts: [{ geometry, material: fromAtlas(material) }] }, { shadow: false, takesShadow: false, extra: 4 }));
   }
 
   private newHall(data: LevelBlock, index: number): Hall {
-    return { data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(this.style.lamp), bright: 1, paint: new HallPaint(), open: false, claimed: false, walked: false };
+    let isOpen = false;
+    return {
+      data, index, records: [], readCount: 0, lit: false, powered: true, since: 0, level: 0, goal: 0, color: new THREE.Color(this.style.lamp), bright: 1, paint: new HallPaint(), version: 0, claimed: false, walked: false,
+      get open() {
+        return isOpen;
+      },
+      set open(open) {
+        if (open !== isOpen) this.version++;
+        isOpen = open;
+      },
+    };
   }
   addHall(data: LevelBlock, index = this.halls.length): Hall {
     const random = new Random(`${data.hash}shelves`);
@@ -325,37 +365,42 @@ export class Tunnel {
     mesh.visible = false;
     this.group.add(mesh);
     this.pins.set(place, [...pinned, { bay, mesh }]);
-    this.changed = true;
+    place.version++;
   }
 
   /** Keeps the floor beside the track clear, 1.6 m to either side, from one hall up to and including another. */
   claim(from: number, to = from): void {
-    for (const hall of this.halls.slice(from, to + 1)) hall.claimed = true;
+    for (const hall of this.halls.slice(from, to + 1)) {
+      if (!hall.claimed) hall.version++;
+      hall.claimed = true;
+    }
   }
   /** Keeps the floor of these halls clear, for whoever walks or stands there. */
   walk(halls: readonly number[]): void {
-    for (const index of halls) this.halls[index]!.walked = true;
+    for (const index of halls) {
+      const hall = this.halls[index]!;
+      if (!hall.walked) hall.version++;
+      hall.walked = true;
+    }
   }
   /** Opens the wall for the front of something that is built into it: see `HallPlan.buildIn`. */
   async buildIn(index: number, side: -1 | 1, place: BuiltIn): Promise<void> {
     await this.load("board");
     const hall = this.halls[index]!;
     this.builtIn.set(hall, [...(this.builtIn.get(hall) ?? []), { ...place, side }]);
-    this.changed = true;
+    hall.version++;
   }
   /** Where notes stand beside the line in a hall. */
   notesIn(hall: number): Bay[] {
     return (this.pins.get(this.halls[hall]!) ?? []).map(({ bay }) => bay);
   }
 
-  private keyOf(hall: Hall): string {
-    return `${hall.open} ${hall.claimed} ${hall.walked} ${this.pins.get(hall)?.length ?? 0} ${this.builtIn.get(hall)?.length ?? 0}`;
-  }
   private build(hall: Hall): HallPlan {
-    const pinned = this.pins.get(hall) ?? [];
-    const key = this.keyOf(hall);
     const before = this.built.get(hall);
-    if (before?.key === key) return before.plan;
+    return before?.version === hall.version ? before.plan : this.buildAgain(hall);
+  }
+  private buildAgain(hall: Hall): HallPlan {
+    const pinned = this.pins.get(hall) ?? [];
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
     const index = hall === this.entrance ? BUILT_LIKE : hall.index;
@@ -364,8 +409,47 @@ export class Tunnel {
     for (const { side, ...place } of this.builtIn.get(hall) ?? []) plan.buildIn(place, side, style.bounce.walls, (part) => this.boxOf(part));
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });
     if (hall === this.entrance) plan.move(HALL_LENGTH * (BUILT_LIKE + 1));
-    this.built.set(hall, { plan, key });
+    this.built.set(hall, { plan, version: hall.version });
     return plan;
+  }
+  /** All that stands in a hall, first what it is built of and then its records. */
+  private piecesOf(hall: Hall): HallPiece[] {
+    const { placed } = this.build(hall);
+    return [
+      ...placed.map(({ part, matrix, color, extra, isOnlyInk }, i): HallPiece => ({ kind: part, matrix, color, extra, piece: isOnlyInk ? "ink" : part, place: PLACES.built + i })),
+      ...hall.records.flatMap(({ thing, matrix, color, bay: { side }, position: { x, y, z }, picture }, i): HallPiece[] => {
+        const place = recordAt(i, "thing");
+        if (thing) return [{ kind: thing, matrix, color, extra: NO_PRINT, piece: "thing", place, isLoose: true }];
+        return [
+          { kind: "frame", matrix, color: WHITE, extra: [], piece: "thing", place },
+          { kind: "picture", matrix: poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), color: WHITE, extra: [(picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE], piece: "thing", place: recordAt(i, "picture") },
+        ];
+      }),
+    ];
+  }
+  /** Every hall is packed while the ride is loaded, and after that only one that has changed. */
+  private pack(hall: Hall): Packed {
+    const before = this.packed.get(hall);
+    return before?.version === hall.version ? before : this.packAgain(hall);
+  }
+  private packAgain(hall: Hall): Packed {
+    const records = hall.records.filter(({ data }) => tagOf(data));
+    const shining = (kind: Kind & Piece, matrix: THREE.Matrix4, place: number): HallPiece => ({ kind, matrix, color: new THREE.Color(), extra: [], piece: kind, place });
+    const pieces = [
+      ...this.piecesOf(hall),
+      ...this.build(hall).bulbs.map(({ matrix }, i) => shining("bulb", matrix.clone(), PLACES.bulbs + i)),
+      // The hall's light comes from here, whether or not somebody has bumped into the shade.
+      shining("lampBulb", new THREE.Matrix4().makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), PLACES.lamp),
+      ...records.map((record) => shining("tagBulb", record.bulb, recordAt(hall.records.indexOf(record), "bulb"))),
+    ];
+    const packed = new PackedHall(hall.index, pieces);
+    const shines = (kind: Kind): Shining | null => {
+      const found = packed.kinds.find((one) => one.kind === kind);
+      return found ? { pieces: pieces.filter((piece) => piece.kind === kind), packed: found } : null;
+    };
+    const made: Packed = { hall: packed, pieces, shines: { strung: shines("bulb"), lamp: shines("lampBulb")!, tagBulbs: shines("tagBulb"), records }, version: hall.version };
+    this.packed.set(hall, made);
+    return made;
   }
 
   /** Only where another day begins: the same card on every arch tells nobody anything. */
@@ -461,29 +545,101 @@ export class Tunnel {
       hall.paint.update(dt);
       hall.level = approach(hall.level, hall.goal * (hall.lit ? warmUp(hall.since) : 1), hall.lit ? 22 : 5, dt);
     }
-    if (first !== this.first || this.changed || this.falls || this.visible.some((hall) => this.drawnFor.get(hall) !== this.keyOf(hall))) {
+    if (first !== this.first || this.changed) {
       this.first = first;
-      this.changed = false;
-      this.arrange();
+      this.changed = true;
+      this.visible.length = 0;
+      if (first < 0) this.visible.push(this.entrance);
+      for (let index = Math.max(0, first); index <= first + behind + AHEAD && index < this.halls.length; index++) this.visible.push(this.halls[index]!);
     }
-    this.shine();
+    for (const hall of this.visible) this.changed ||= this.packed.get(hall)?.version !== hall.version;
+    if (!this.isMeasured) this.measure();
+    if (this.falls) {
+      this.shine();
+      this.fall(this.falls);
+    } else {
+      if (this.changed || this.sight.isFalling) this.arrange();
+      for (const hall of this.visible) this.pack(hall).hall.follow(this.hasMoved);
+      this.shine();
+      this.sight.shone();
+    }
+    this.changed = false;
+  }
+  private readonly hasMoved = ({ kind }: PackedKind<Kind>): void => {
+    for (const crowds of [this.crowds, this.farCrowds]) {
+      const crowd = crowds.get(kind);
+      if (crowd) this.sight.moved(crowd);
+    }
+  };
+
+  private isInLamplight(index: number): boolean {
+    const wagon = this.first + this.behind;
+    return index >= wagon - 1 && index <= wagon + IN_LAMPLIGHT;
+  }
+  /** For whoever knows where the sun gets to: only what touches this throws a shadow in it, and with null all halls do that are near enough. Say it as often as you like. */
+  chosenFor(cone: Cone | null): void {
+    this.sight.chosenFor(cone);
+  }
+  /** What each kind is drawn with in a hall. Whatever isn't there yet is asked for. */
+  private crowdOf(kind: Kind, isNear: boolean): ChosenPieces | undefined {
+    const crowd = (!isNear && this.farCrowds.get(kind)) || this.crowds.get(kind) || this.frames.get(kind);
+    if (!crowd && kind !== "frame" && kind !== "picture") void this.load(kind);
+    return crowd;
+  }
+  /** Makes room for the most that can ever be seen of each kind, and says what is painted before what. */
+  private measure(): void {
+    const halls = [this.entrance, ...this.halls].map((hall) => this.pack(hall).hall.kinds);
+    const kinds = [...new Set(halls.flat().map(({ kind }) => kind))];
+    const mostInARow = (counts: readonly number[], many: number) => Math.max(...counts.map((_, from) => counts.slice(from, from + many).reduce((sum, count) => sum + count, 0)));
+    const [seen, lamplit, sunlit] = [BEHIND.lookingBack + AHEAD + 1, IN_LAMPLIGHT + 2, BEHIND.lookingBack + IN_SUNLIGHT + 1];
+    const orders = new Map<Kind, number>();
+    for (const kind of kinds) {
+      const crowd = this.crowdOf(kind, true), far = this.farCrowds.get(kind);
+      if (!crowd) continue;
+      const all = halls.map((packed) => packed.find((one) => one.kind === kind)), counts = all.map((packed) => packed?.count ?? 0);
+      crowd.makeRoom(mostInARow(counts, far ? lamplit : seen), mostInARow(counts, lamplit), mostInARow(counts, far ? lamplit : sunlit));
+      far?.makeRoom(mostInARow(counts, seen), 0, mostInARow(counts, sunlit));
+      orders.set(kind, paintOrder(crowd.meshes[0]!, all.flatMap((packed) => packed ?? [])));
+    }
+    for (const [kind, order] of ranked(orders)) for (const crowds of [this.crowds, this.farCrowds, this.frames]) {
+      const crowd = crowds.get(kind);
+      if (crowd) crowd.paintedAt = order;
+    }
+    this.isMeasured = true;
   }
 
-  private get visible(): Hall[] {
-    const entrance = this.first < 0 ? [this.entrance] : [];
-    return [...entrance, ...this.halls.slice(Math.max(0, this.first), Math.max(0, this.first + this.behind + AHEAD + 1))];
+  /** The halls that the lamp reaches come first, and then those that only the sun does: see `ChosenPieces.add`. */
+  private *inOrder(): Generator<{ hall: Hall; isIn: { lamplight: boolean; sunlight: boolean } }> {
+    for (const lamplight of [true, false]) for (const hall of this.visible) {
+      if (this.isInLamplight(hall.index) === lamplight) yield { hall, isIn: { lamplight, sunlight: lamplight || hall.index <= this.first + this.behind + IN_SUNLIGHT } };
+    }
   }
-
-  /** Puts everything where it belongs. Runs when a hall comes into sight. */
+  /** Says what stands in the halls that can be seen. Runs when one comes into sight. */
   private arrange(): void {
-    const at = this.whereItIs;
-    const halls = this.visible;
-    const shown = new Set(halls);
     const crowds = [...this.crowds.values(), ...this.farCrowds.values(), ...this.frames.values()];
     for (const crowd of crowds) crowd.begin();
-    this.tags.begin(halls.flatMap((hall) => hall.records.filter(({ data }) => tagOf(data))));
+    for (const { hall, isIn } of this.inOrder()) for (const packed of this.pack(hall).hall.kinds) this.crowdOf(packed.kind, isIn.lamplight)?.add(packed, isIn);
+    for (const crowd of crowds) crowd.end();
+    this.sight.changed();
+    this.hangSigns();
+  }
+  /** Every picture, while they come down. */
+  private fall(falls: NonNullable<Tunnel["falls"]>): void {
+    const crowds = [...this.crowds.values(), ...this.farCrowds.values(), ...this.frames.values()];
+    for (const crowd of crowds) crowd.beginFalling();
+    for (const { hall, isIn } of this.inOrder()) for (const { kind, matrix, color, extra, piece, place } of this.pack(hall).pieces) this.crowdOf(kind, isIn.lamplight)?.put(falls(matrix, piece, hall.index * PLACES.each + place), color, extra, isIn);
+    for (const crowd of crowds) crowd.endFalling();
+    this.sight.isFalling = true;
+    this.hangSigns();
+  }
+  /** Tags, dates, notes and the door. There are few of them, and all of those that can be seen are drawn. */
+  private hangSigns(): void {
+    const { visible: halls } = this;
+    const at = (matrix: THREE.Matrix4, piece: Piece, hall: Hall, place: number) => this.falls?.(matrix, piece, hall.index * PLACES.each + place) ?? matrix;
+    const shown = new Set(halls);
+    this.tags.begin(halls.flatMap((hall) => this.pack(hall).shines.records));
     this.dates.begin(halls.filter((hall) => this.hasDate(hall)));
-    this.door!.visible = halls.includes(this.entrance);
+    this.door!.visible = shown.has(this.entrance);
     for (const [hall, pinned] of this.pins)
       for (const [i, { mesh }] of pinned.entries()) {
         mesh.visible = shown.has(hall);
@@ -491,68 +647,38 @@ export class Tunnel {
         mesh.matrixAutoUpdate = false;
         mesh.matrix.copy(at(noteMatrix.compose(mesh.position, mesh.quaternion, mesh.scale), "tag", hall, PLACES.notes + i));
       }
-    const isInLamplight = ({ index }: Hall) => index >= this.first + this.behind - 1 && index <= this.first + this.behind + IN_LAMPLIGHT;
-    const far = halls.filter((hall) => !isInLamplight(hall));
-    const firstInShade = far.find(({ index }) => index > this.first + this.behind + IN_SUNLIGHT);
-    for (const hall of [...halls.filter(isInLamplight), ...far]) {
-      if (hall === far[0]) for (const crowd of crowds) crowd.endOfLamplight();
-      if (hall === firstInShade) for (const crowd of crowds) crowd.endOfSunlight();
-      this.drawnFor.set(hall, this.keyOf(hall));
-      for (const [i, { part, matrix, color, extra, isOnlyInk }] of this.build(hall).placed.entries()) {
-        const crowd = (far.includes(hall) && this.farCrowds.get(part)) || this.crowds.get(part);
-        if (crowd) crowd.add(at(matrix, isOnlyInk ? "ink" : part, hall, PLACES.built + i), color, extra);
-        else void this.load(part);
-      }
-      for (const [i, record] of hall.records.entries()) {
-        if (tagOf(record.data)) this.tags.add(record, at(record.tag, "tag", hall, recordAt(i, "tag")));
-        if (record.thing) {
-          const crowd = this.crowds.get(record.thing);
-          if (crowd) crowd.add(at(record.matrix, "thing", hall, recordAt(i, "thing")), record.color, NO_PRINT);
-          else void this.load(record.thing);
-          continue;
-        }
-        const { side } = record.bay;
-        const { x, y, z } = record.position;
-        this.frames.get("frame")?.add(at(record.matrix, "thing", hall, recordAt(i, "thing")));
-        this.frames.get("picture")?.add(at(poseMatrix(x - side * 0.045, y, z, { turn: (-side * Math.PI) / 2, size: 1.1 }), "thing", hall, recordAt(i, "picture")), undefined, [(record.picture % ATLAS_SIDE) / ATLAS_SIDE, Math.floor(record.picture / ATLAS_SIDE) / ATLAS_SIDE, 1 / ATLAS_SIDE, 1 / ATLAS_SIDE]);
-      }
+    for (const { hall } of this.inOrder()) {
+      for (const record of this.pack(hall).shines.records) this.tags.add(record, at(record.tag, "tag", hall, recordAt(hall.records.indexOf(record), "tag")));
       if (!this.hasDate(hall)) continue;
       const { x, y, z } = this.dateAt(hall.index);
       this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date", hall, PLACES.date));
     }
-    for (const crowd of crowds) crowd.end();
     this.tags.end();
     this.dates.end();
   }
 
-  private readonly whereItIs = (matrix: THREE.Matrix4, piece: Piece, hall: Hall, place: number): THREE.Matrix4 => this.falls?.(matrix, piece, hall.index * PLACES.each + place) ?? matrix;
-
   /** How bright everything that gives light is, every frame. */
   private shine(): void {
-    const at = this.whereItIs;
-    const [bulbs, lamps, tagBulbs] = [this.crowds.get("bulb"), this.crowds.get("lampBulb"), this.crowds.get("tagBulb")];
     const { strings, brightness } = this.style;
-    for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.begin();
     for (const hall of this.visible) {
-      const isCold = hall.color.getHex() === COLD.getHex();
-      const { bulbs: strung, sunshine } = this.built.get(hall)?.plan ?? this.build(hall);
+      const isCold = hall.color.equals(COLD), { paint } = hall;
+      const { strung, lamp, tagBulbs, records } = this.pack(hall).shines, { sunshine, bulbs } = this.build(hall);
       const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : STRINGS_BESIDE_BEAM;
       const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
-      const { paint } = hall;
-      const inPaint = (color: THREE.Color, takes = BULBS_TAKE_PAINT): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);
       hallLamps.setPaint(hall.index, paint.color, paint.amount);
       const level = Math.max(hall.level, paint.lampLevel);
-      hallLamps.set(hall.index, inPaint(hall.color, LIGHT_TAKES_PAINT), level * brightness * LAMPLIGHT);
-      hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
-      for (const [i, bulb] of strung.entries()) {
+      hallLamps.set(hall.index, inPaint(hall.color, paint, LIGHT_TAKES_PAINT), level * brightness * LAMPLIGHT);
+      hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, paint, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
+      for (let i = 0; i < bulbs.length; i++) {
         const flicker = isStill() ? 0.94 : 0.94 + 0.06 * Math.sin(this.time * (1.3 + (i % 5) * 0.4) + i * 2.4);
-        bulbs?.add(at(lampMatrix.copy(bulb.matrix).setPosition(bulbAt.setFromMatrixPosition(bulb.matrix).setY(bulbAt.y + stringLift(bulbAt.z))), "bulb", hall, PLACES.bulbs + i), inPaint(isCold ? COLD : bulb.color).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
+        const { color, matrix } = bulbs[i]!, { elements } = strung!.pieces[i]!.matrix;
+        elements[13] = matrix.elements[13]! + stringLift(matrix.elements[14]!);
+        strung!.packed.matrices[i * 16 + 13] = elements[13]!;
+        glows(strung!, i, inPaint(isCold ? COLD : color, paint, BULBS_TAKE_PAINT).multiplyScalar(0.04 + candela * BULB_GLOW * flicker));
       }
-      // The hall's light comes from here, whether or not somebody has bumped into the shade.
-      lamps?.add(at(lampMatrix.makeTranslation(0, LAMP_HEIGHT - 0.01, -(hall.index + 0.5) * HALL_LENGTH), "lampBulb", hall, PLACES.lamp), inPaint(hall.color).multiplyScalar(0.05 + level * LAMP_GLOW));
-      for (const [i, { data, bulb, read, cold }] of hall.records.entries()) if (tagOf(data)) tagBulbs?.add(at(bulb, "tagBulb", hall, recordAt(i, "bulb")), read ? READ : cold ? TAKEN : UNREAD);
+      glows(lamp, 0, inPaint(hall.color, paint, BULBS_TAKE_PAINT).multiplyScalar(0.05 + level * LAMP_GLOW));
+      for (let i = 0; i < records.length; i++) glows(tagBulbs!, i, records[i]!.read ? READ : records[i]!.cold ? TAKEN : UNREAD);
     }
-    for (const crowd of [bulbs, lamps, tagBulbs]) crowd?.end();
   }
 
   dispose(): void {
@@ -587,10 +713,18 @@ export function archSolids({ half, radius, spring, depth }: Pick<ArchSize, "half
 }
 const NOTE = { x: 1.8, top: 2.4, turn: 0.42 };
 const NO_PRINT = [-1, 0.2] as const;
+const WHITE = new THREE.Color("#fff");
 const glow = new THREE.Color();
-const bulbAt = new THREE.Vector3();
+/** What is left of a colour in a hall that is being painted. */
+const inPaint = (color: THREE.Color, paint: HallPaint, takes: number): THREE.Color => glow.copy(color).lerp(paint.color, paint.amount * takes);
+/** Runs a few hundred times for each picture, and leaves nothing behind. */
+function glows({ pieces, packed: { colors } }: Shining, i: number, color: THREE.Color): void {
+  pieces[i]!.color.copy(color);
+  colors[i * 3] = color.r;
+  colors[i * 3 + 1] = color.g;
+  colors[i * 3 + 2] = color.b;
+}
 const noteMatrix = new THREE.Matrix4();
-const lampMatrix = new THREE.Matrix4();
 
 /** What a crowd of them is called, for whoever wants to know what is seen. */
 const nameOf = (kind: PartId | Thing): string => (typeof kind === "string" ? kind : String(Object.values(kind.shape)[0]));

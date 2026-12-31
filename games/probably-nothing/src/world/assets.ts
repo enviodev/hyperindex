@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { download } from "../engine/download.ts";
+import { withoutBack } from "./closed-shape.ts";
 import { litByHalls } from "./hall-light.ts";
 
 export type ModelId =
@@ -58,7 +59,7 @@ export function loadModel(id: ModelId, only?: (material: string) => boolean): Pr
       box.union(geometry.boundingBox!);
       const material = node.material as THREE.MeshStandardMaterial;
       redraw(material);
-      parts.push({ geometry, material });
+      parts.push({ geometry, material: withoutBack(geometry, material) });
     });
     const middle = box.getCenter(new THREE.Vector3());
     for (const { geometry } of parts) geometry.translate(-middle.x, -box.min.y, -middle.z);
@@ -71,7 +72,7 @@ export function loadModel(id: ModelId, only?: (material: string) => boolean): Pr
 
 /** Real things that stand among the drawings are drawn too: their own colours, in fewer shades, and no scratches. */
 function redraw(material: THREE.MeshStandardMaterial): void {
-  Object.assign(material, { normalMap: null, roughnessMap: null, metalnessMap: null, aoMap: null, metalness: 0, roughness: 0.75, envMapIntensity: 0.5 });
+  Object.assign(material, { normalMap: null, roughnessMap: null, metalnessMap: null, aoMap: null, metalness: 0, roughness: 0.75 });
   if (material.map) material.map.anisotropy = 4;
   litByHalls(material);
   const lightByHalls = material.onBeforeCompile;
@@ -129,10 +130,6 @@ export class Crowd {
   private limit: number;
   private readonly extra: number;
   count = 0;
-  /** Those that were added first, whose shadow in the player's lamp can be seen. */
-  private inLamplight = Infinity;
-  /** The same for its shadow in the sun. */
-  private inSunlight = Infinity;
   constructor(model: Pick<Model, "parts">, limit: number, shadows: boolean | "lamp" = true, extra = 0) {
     this.limit = Math.max(SMALLEST, limit);
     this.extra = extra;
@@ -145,7 +142,7 @@ export class Crowd {
       mesh.castShadow = mesh.receiveShadow = shadows !== false;
       mesh.frustumCulled = false;
       mesh.onBeforeShadow = (_renderer, _object, _camera, light) => {
-        mesh.count = light instanceof THREE.PerspectiveCamera ? Math.min(this.count, this.inLamplight) : shadows === "lamp" ? 0 : Math.min(this.count, this.inSunlight);
+        mesh.count = shadows === "lamp" && !(light instanceof THREE.PerspectiveCamera) ? 0 : this.count;
       };
       mesh.onAfterShadow = () => void (mesh.count = this.count);
       this.group.add(mesh);
@@ -154,15 +151,6 @@ export class Crowd {
   }
   begin(): void {
     this.count = 0;
-    this.inLamplight = this.inSunlight = Infinity;
-  }
-  /** Whatever is added from here on is too far away for the lamp to give it a shadow. */
-  endOfLamplight(): void {
-    this.inLamplight = this.count;
-  }
-  /** And for the sun. */
-  endOfSunlight(): void {
-    this.inSunlight = this.count;
   }
   add(matrix: THREE.Matrix4, color = WHITE, extra?: ArrayLike<number>): void {
     if (this.count >= this.limit) this.grow();

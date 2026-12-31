@@ -5,6 +5,7 @@ import { stuckOnSmoothly } from "../engine/raytrace-surface.ts";
 import { canvasTexture, FONTS } from "../engine/text.ts";
 import { loadModel, type Model, type ModelId } from "./assets.ts";
 import { FAIRY_LIGHTS } from "./bounce-plan.ts";
+import { withoutBack } from "./closed-shape.ts";
 import { drawnSurface, type SurfaceId } from "./drawn-surfaces.ts";
 import { HALL_LENGTH, litByHalls } from "./hall-light.ts";
 import { decalAtlas, GLYPH_SIDE, glyphAtlas } from "./prints.ts";
@@ -47,7 +48,7 @@ export interface Look {
 }
 /** A surface in a colour of its own. Parts that bring an `aOwn` colour keep it: see `painted`. */
 export function toySurface(id: SurfaceId, { color = "#fff", rough = 0.9, fuzz = 0 }: Look = {}): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ map: drawnSurface(id), roughness: rough, color, envMapIntensity: 0.5 });
+  const material = new THREE.MeshStandardMaterial({ map: drawnSurface(id), roughness: rough, color });
   litByHalls(material);
   keepOwnColor(material);
   if (fuzz > 0) {
@@ -59,7 +60,7 @@ export function toySurface(id: SurfaceId, { color = "#fff", rough = 0.9, fuzz = 
 }
 /** Smooth plastic, wax, lacquer or glass, in the colour of the part. */
 export function plastic(roughness: number, metalness = 0): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ roughness, metalness, envMapIntensity: 0.8 });
+  const material = new THREE.MeshStandardMaterial({ roughness, metalness });
   litByHalls(material);
   return keepOwnColor(material);
 }
@@ -92,7 +93,7 @@ vec3 paleEdge(vec3 color, vec3 box, vec3 halfSize, float width) {
  * a letter is printed on all sides but the back: a word of blocks would be read backwards there.
  */
 function paint(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75, envMapIntensity: 0.6 });
+  const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75 });
   litByHalls(material);
   return patch(material, "paint", (shader) => {
     shader.uniforms["uGlyphs"] = { value: glyphAtlas() };
@@ -159,7 +160,7 @@ export function fromAtlas<T extends THREE.Material>(material: T): T {
 }
 async function stuckOn(): Promise<THREE.MeshStandardMaterial> {
   await document.fonts.load(`400 40px ${FONTS.hand}`);
-  const material = new THREE.MeshStandardMaterial({ map: decalAtlas(), alphaTest: 0.4, roughness: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, envMapIntensity: 0.4 });
+  const material = new THREE.MeshStandardMaterial({ map: decalAtlas(), alphaTest: 0.4, roughness: 0.82, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   litByHalls(material);
   return readable(fromAtlas(stuckOnSmoothly(material)));
 }
@@ -185,7 +186,8 @@ const MATERIALS = {
   quilt: () => patchwork(QUILT),
   gloss: () => plastic(0.36),
   matt: () => plastic(0.9),
-  gold: () => plastic(0.3, 0.85),
+  /** Enamel more than metal: there is nothing here for metal to mirror, and it would be the darkest thing in the room. */
+  gold: () => plastic(0.3, 0.35),
   decals: stuckOn,
   /** Gives light and takes none. The instance's colour says how much. */
   glow: () => new THREE.MeshBasicMaterial({ fog: false }),
@@ -794,7 +796,7 @@ export async function loadPart(id: PartId): Promise<LoadedPart> {
   const { shape, material, shadow = false }: PartKind = PARTS[id];
   let geometry = shapes.get(id);
   if (!geometry) shapes.set(id, (geometry = shape()));
-  return { parts: [{ geometry, material: (await toyMaterial(material)) as THREE.MeshStandardMaterial }], shadow, extra: EXTRAS[material] ?? 0 };
+  return { parts: [{ geometry, material: withoutBack(geometry, (await toyMaterial(material)) as THREE.MeshStandardMaterial) }], shadow, extra: EXTRAS[material] ?? 0 };
 }
 const remadeModels = new Map<string, THREE.BufferGeometry>();
 /** One of the models, made of something else. */
@@ -805,7 +807,7 @@ export async function loadToyModel(id: ModelId, material?: MaterialId, only?: (m
   const name = `${id} of ${material}`;
   let geometry = remadeModels.get(name);
   if (!geometry) remadeModels.set(name, (geometry = metreUv(model.parts[0]!.geometry, Math.max(model.size.y, 0.1) * 1.6)));
-  return { parts: [{ geometry, material: made }], shadow: true, extra: 0 };
+  return { parts: [{ geometry, material: withoutBack(geometry, made) }], shadow: true, extra: 0 };
 }
 /** One of something, for a place that has no crowds of it. */
 export async function placePart(id: PartId, color: THREE.ColorRepresentation = "#fff"): Promise<THREE.InstancedMesh> {
@@ -876,7 +878,7 @@ export function stickyNote({ title, text, color }: StickyNote): THREE.Mesh<THREE
   }
   geometry.computeVertexNormals();
   const map = canvasTexture(canvas);
-  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.92, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.12, envMapIntensity: 0.4 });
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.92, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.12 });
   litByHalls(material);
   readable(material);
   const mesh = new THREE.Mesh(geometry, material);
