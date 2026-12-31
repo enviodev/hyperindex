@@ -507,7 +507,8 @@ export class Outside implements Ending {
       if (id !== "giant" && this.isToldEnough) return;
       await this.begins[thing](ride);
     }
-    if (typeof holds === "number") await this.quiet(ride, seconds ?? holds);
+    // Where nothing begins there is nothing to read, and nobody to wait for.
+    if (typeof holds === "number") await (things.length > 0 ? this.quiet(ride, seconds ?? holds) : wait(holds));
     if (rests && !this.isToldEnough) await wait(rests);
   }
   /** What was asked, who answers, and a box that is still empty. */

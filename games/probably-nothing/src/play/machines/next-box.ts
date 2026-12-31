@@ -36,8 +36,9 @@ export function thingsFor(keepsakes: readonly string[], seed: number, put: Story
     return own[seed % own.length] ?? without;
   });
   const others = STORY_RIDES.filter((ride) => !offered.includes(ride));
-  // One more than there are boxes. The first of all stays.
-  return { offered, before: others.slice(0, PLAYERS_BOX) };
+  // One more than there are boxes. The clock has small writing on it, which nobody can read from the wagon.
+  const leftOut = others.includes("head") ? "head" : others.at(-1);
+  return { offered, before: others.filter((ride) => ride !== leftOut) };
 }
 export type Verdict = NonNullable<SaveData["verdict"]>;
 /** What the row needs to know of a player. */
