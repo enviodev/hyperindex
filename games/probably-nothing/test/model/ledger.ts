@@ -10,7 +10,7 @@ export const MORE_FOR_CURIOUS = 90;
 /** Seconds that a place may be longer or shorter than what was written down for it. */
 export const NOT_THE_SAME = 1;
 
-export const GUESTS = ["plain", "curious"] as const;
+export const GUESTS = ["plain", "plainOnPhone", "curious"] as const;
 export type GuestId = (typeof GUESTS)[number];
 /** What an evening was made of, as it is told and compared. */
 export interface Told {
@@ -24,6 +24,8 @@ export interface Told {
 /** Seconds of each place, and why they aren't what they were. */
 export interface Ledger {
   places: Record<GuestId, Record<string, number>>;
+  /** Seconds of it that `plot()` came to, spoken. */
+  spoken: number;
   /** What the curious evening took before anything was added. It stays, or it would grow a little with everybody who writes something down. */
   curiousAtFirst: number;
   changes: Change[];
@@ -50,10 +52,12 @@ export function changed(written: Record<string, number>, now: Record<string, num
 /** The part of what is spent that is over the line, and that somebody has to have saved. */
 const owedBy = ({ adds, seconds }: Pick<Change, "adds" | "seconds">): number => round(Math.max(0, Math.min(adds, seconds - SPENDS_FREELY_UNTIL)));
 /** The ledger with this evening in it. Throws what is wrong with that, if something is. */
-export function enter(ledger: Ledger, now: Ledger["places"], because: string, savedBy?: string): Ledger {
+export function enter(ledger: Ledger, { places: now, spoken }: Pick<Ledger, "places" | "spoken">, because: string, savedBy?: string): Ledger {
   const [before, seconds] = [sumOf(ledger.places.plain), round(sumOf(now.plain))];
   const adds = round(seconds - before);
   if (seconds > MOST_SECONDS) throw new Error(`The evening would take ${seconds} s, and ${MOST_SECONDS} are the most. Nothing was written. Save ${round(seconds - MOST_SECONDS)} s first.`);
+  const onPhone = round(sumOf(now.plainOnPhone));
+  if (onPhone > MOST_SECONDS) throw new Error(`On a phone the evening would take ${onPhone} s, and ${MOST_SECONDS} are the most. Nothing was written. Save ${round(onPhone - MOST_SECONDS)} s there first.`);
   const [curious, most] = [round(sumOf(now.curious)), ledger.curiousAtFirst + MORE_FOR_CURIOUS];
   if (curious > most) throw new Error(`Whoever is curious would take ${curious} s, and ${most} are the most. Nothing was written. Make what is new shorter to play with.`);
   const saving = savedBy === undefined ? undefined : ledger.changes.find((change) => change.because === savedBy && change.adds < 0);
@@ -62,5 +66,5 @@ export function enter(ledger: Ledger, now: Ledger["places"], because: string, sa
   if (owed > 0 && !saving) throw new Error(`This adds ${adds} s, and the evening is over ${SPENDS_FREELY_UNTIL} s. Say who has saved them, with --saved-by "their reason". Nothing was written.`);
   const left = saving && round(-saving.adds - ledger.changes.filter((change) => change.savedBy === savedBy).reduce((sum, change) => sum + owedBy(change), 0));
   if (left !== undefined && owed > left) throw new Error(`This needs ${owed} s, and of those saved because "${savedBy}" ${left} are left. Nothing was written.`);
-  return { ...ledger, places: now, changes: [...ledger.changes, { because, adds, seconds, ...(savedBy !== undefined && { savedBy }) }] };
+  return { ...ledger, places: now, spoken: round(spoken), changes: [...ledger.changes, { because, adds, seconds, ...(savedBy !== undefined && { savedBy }) }] };
 }

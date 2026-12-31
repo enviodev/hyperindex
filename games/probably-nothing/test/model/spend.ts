@@ -1,9 +1,11 @@
 import { beginEvening, FIRST_SCREEN } from "./evening.ts";
 import { curiousGuest, type Guest, plainGuest } from "./guests.ts";
 import type { GuestId, Told } from "./ledger.ts";
-import type { World } from "./world.ts";
+import { SCREENS, type World } from "./world.ts";
 
-const GUEST: Record<GuestId, () => Guest> = { plain: plainGuest, curious: curiousGuest };
+const GUEST: Record<GuestId, () => Guest> = { plain: plainGuest, plainOnPhone: plainGuest, curious: curiousGuest };
+/** What each of them sits before. */
+export const screenOf = (who: GuestId) => (who === "plainOnPhone" ? SCREENS.phone : SCREENS.computer);
 
 /** What the whole game is about. It is the only thing that anybody hears again. */
 const REFRAIN = "gm9: It's probably nothing.";

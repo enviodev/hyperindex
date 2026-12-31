@@ -1,12 +1,12 @@
 import type { Booked } from "../shared/booked.ts";
+import { readLedger, sumOf } from "./ledger.ts";
 
+const { places, spoken } = readLedger();
 /**
- * The evening of somebody who stops for nothing, from START to the last word of the good ending, as `pnpm show:seconds` measured it when the files in
- * test/shared/booked were last emptied. Whatever is booked there comes on top. `spoken` is what `plot()` came to on that day.
+ * The evening of somebody who stops for nothing, from START to the last word of the good ending, as `pnpm show:seconds --because "why"` last wrote it
+ * down. Whatever is booked in test/shared/booked comes on top, so whoever writes the ledger empties the files there that it contains by now.
  */
-export const MEASURED = { seconds: 1215.1, spoken: 565.2, on: "2026-12-30" } as const;
-/** Nobody should have to sit for longer. */
-export const MOST_SECONDS = 1223;
+export const MEASURED = { seconds: sumOf(places.plain), spoken };
 
 export interface Evening {
   /** To the nearest second: the clock of the run that measures it goes by halves. */

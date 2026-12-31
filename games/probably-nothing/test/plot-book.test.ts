@@ -5,7 +5,8 @@ import { HIDDEN_GEMS } from "../src/story/hidden-gems.ts";
 import type { Line } from "../src/story/script.ts";
 import { type RideId, RIDES } from "../src/together/rides.ts";
 import { plot, type PlotLine, spokenIn, unplaced } from "./model/plot.ts";
-import { evening, MEASURED, MOST_SECONDS } from "./model/shared-seconds.ts";
+import { MOST_SECONDS } from "./model/ledger.ts";
+import { evening, MEASURED } from "./model/shared-seconds.ts";
 import { paperOnly } from "./paper-only.ts";
 import { BOOKED } from "./shared/booked.ts";
 
@@ -63,7 +64,7 @@ const INTRODUCED: Record<string, { said: string } | { seen: `${RideId} ${number}
   notebook: { said: "This is a blockchain: a notebook" }, "whole notebook": { said: "This is a blockchain: a notebook" }, boss: { said: "with no bank and no boss" },
   club: { said: "In 2016 a club said" }, jar: { said: "puts its money in one jar" }, rules: { seen: "dao 2" }, ball: { seen: "dao 4" }, trick: { seen: "dao 4" }, robbery: { said: "somebody took almost a third" },
   cat: { said: "cartoon cats" }, envelope: { seen: "kitties 4" },
-  yam: { seen: "defi 5" }, lemons: { seen: "defi 5" }, machine: { said: "A machine sets the price." },
+  yam: { seen: "defi 5" }, lemons: { seen: "defi 5" }, machine: { said: "the notebook has machines" },
   picture: { said: "for a picture" }, stamp: { seen: "jpegs 5" }, game: { said: "in a computer game" },
   "big coin": { seen: "peg 5" }, "neighbour's lamp": { seen: "merge 1" }, battery: { seen: "merge 5" }, lamp: { seen: "merge 5" }, wheels: { said: "Hungry wheels" }, "new way": { said: "They changed how the notebook works" },
   ducks: { seen: "halt 2" }, "new shop": { seen: "halt 2" }, shop: { said: "This shop kept people's coins" }, "duck's string": { seen: "halt 6" },
