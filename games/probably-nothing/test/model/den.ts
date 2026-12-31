@@ -14,8 +14,8 @@ import { SCREENS, type World } from "./world.ts";
 
 // The end of the game from the wagon that stands to the last word, looked at 60 times a second.
 
-/** Seconds from one look to the next. */
-const LOOK = 1 / 60;
+/** Seconds from one look to the next, for whoever has the time. */
+const EACH_LOOK = 1 / 60;
 /** Metres before the den from which it is played. */
 const FROM = 6;
 /** Seconds between two things that begin by themselves. */
@@ -27,6 +27,8 @@ const TURNS_FOR = 3.4;
 const IN_PICTURE = 0.86;
 
 export interface Watched {
+  /** Seconds from one look to the next. */
+  look?: number;
   cards?: number;
   helps?: Caller | null;
   screen?: keyof typeof SCREENS;
@@ -80,7 +82,7 @@ const PLACE: Partial<Record<BeatId, (z: number) => THREE.Vector3>> = {
   verdict: (z) => pointIn(z, ROW.x, 0.8, ROW.z + 0.35), said: (z) => pointIn(z, ROW.x, 0.95, ROW.z + 0.35),
 };
 
-export async function watchDen(world: World, { cards = 0, helps = null, screen = "computer", isStill = false, isByKeys = false, says = "nothing", onlyLooks = false, meddles }: Watched): Promise<Den> {
+export async function watchDen(world: World, { look = EACH_LOOK, cards = 0, helps = null, screen = "computer", isStill = false, isByKeys = false, says = "nothing", onlyLooks = false, meddles }: Watched): Promise<Den> {
   world.startAgain({ size: SCREENS[screen], save: { cards: CARDS.slice(0, cards).map(({ id }) => id), completed: ["genesis"], keepsakes: ["genesis"], helps, read: 0 } });
   world.services.gfx.reducedMotion = isStill;
   const ride = await world.ride("morning");
@@ -96,15 +98,15 @@ export async function watchDen(world: World, { cards = 0, helps = null, screen =
   const began: Den["began"] = [];
   const unseen: Den["unseen"] = {};
   let was = { spoken: 0, sounds: 0, board: false, cards: false, helped: false, tenth: false, camera: new THREE.Quaternion(), places: "" };
-  for (let s = 0; !isOver && s < 300; s += LOOK) {
-    await world.step(ride, LOOK);
+  for (let s = 0; !isOver && s < 300; s += look) {
+    await world.step(ride, look);
     if (start < 0 && ending.isHere) [start, was.spoken, was.sounds] = [world.second, world.spoken.length, world.sounds.length];
     const { beat } = ending;
     const at = world.second - start;
     const isTurn = beat === "ownBox" || beat === "asked" || beat === "verdict";
-    if (beat === "verdict" && says !== null && ending.nextBox.labels[0]!.enabled) sayIt(ride, ending, says, hand, isByKeys);
+    if (beat === "verdict" && says !== null && ending.nextBox.labels[0]!.enabled) sayIt(look, ride, ending, says, hand, isByKeys);
     else if (beat === "verdict" || (onlyLooks && start >= 0)) hand.rest();
-    else passenger(ride, LOOK);
+    else passenger(ride, look);
     if (start < 0) continue;
     if (beats.at(-1)?.id !== beat) beats.push({ id: beat, at });
     const since = at - beats.at(-1)!.at;
@@ -125,18 +127,18 @@ export async function watchDen(world: World, { cards = 0, helps = null, screen =
     const camera = ride.camera.quaternion.clone();
     const isHeard = world.services.talk.busy || world.sounds.slice(was.sounds).some(({ name }) => !["setCart", "ratchet", "outdoors", "setRoom", "strike"].includes(name));
     const places = placesOf(ride);
-    stillFor = isHeard || isTurn || camera.angleTo(was.camera) > THREE.MathUtils.degToRad(1) * LOOK || places !== was.places ? 0 : stillFor + LOOK;
+    stillFor = isHeard || isTurn || camera.angleTo(was.camera) > THREE.MathUtils.degToRad(1) * look || places !== was.places ? 0 : stillFor + look;
     longestStill = Math.max(longestStill, stillFor);
     was = { ...now, spoken: world.spoken.length, sounds: world.sounds.length, camera, places };
     if (beat === "ownBox" && since > TURNS_FOR && slip.isWanted) {
       const { min, max } = new THREE.Box3().setFromObject(slip.sheet);
       const corners = [min, max].map((corner) => line.toWorld(corner).project(world.services.gfx.camera));
-      if (corners.some(({ x, y }) => Math.max(Math.abs(x), Math.abs(y)) > SLIP_IN_PICTURE)) unseen.slip = (unseen.slip ?? 0) + LOOK;
+      if (corners.some(({ x, y }) => Math.max(Math.abs(x), Math.abs(y)) > SLIP_IN_PICTURE)) unseen.slip = (unseen.slip ?? 0) + look;
     }
     const place = PLACE[beat]?.(ride.tunnel.endZ);
     if (place && since > TURNS_FOR) {
       const { x, y } = line.toWorld(place).project(world.services.gfx.camera);
-      if (Math.max(Math.abs(x), Math.abs(y)) > IN_PICTURE) unseen[beat] = (unseen[beat] ?? 0) + LOOK;
+      if (Math.max(Math.abs(x), Math.abs(y)) > IN_PICTURE) unseen[beat] = (unseen[beat] ?? 0) + look;
     }
   }
   // It is told a picture or two after the first word that a beat is another one.
@@ -157,12 +159,12 @@ function placesOf({ scene }: Ride): string {
   }
   return places.join(" ");
 }
-function sayIt(ride: Ride, { nextBox }: EndingSeen, says: Verdict, hand: ReturnType<typeof keysOf>, isByKeys: boolean): void {
+function sayIt(look: number, ride: Ride, { nextBox }: EndingSeen, says: Verdict, hand: ReturnType<typeof keysOf>, isByKeys: boolean): void {
   const grip = nextBox.labels.find(({ id }) => id === `verdict-${says}`)!;
-  if (!isByKeys) return hand.do({ do: "carry", grip, to: nextBox.sockets.find(({ id }) => id === "verdict")! }, LOOK, ride.hands);
+  if (!isByKeys) return hand.do({ do: "carry", grip, to: nextBox.sockets.find(({ id }) => id === "verdict")! }, look, ride.hands);
   // The light goes there, and one key does it.
   if (ride.hands.hovered === grip) return tapKey("KeyE");
-  hand.do({ do: "shine", at: ride.hands.pointOf(grip) }, LOOK, ride.hands);
+  hand.do({ do: "shine", at: ride.hands.pointOf(grip) }, look, ride.hands);
 }
 
 /** What is wrong with it. */
