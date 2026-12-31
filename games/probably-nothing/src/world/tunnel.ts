@@ -739,7 +739,8 @@ export function archSolids({ half, radius, spring, depth }: Pick<ArchSize, "half
   });
   return [...legs, ...stones];
 }
-const NOTE = { x: 1.8, top: 2.4, turn: 0.42 };
+/** So near to the line that a phone held upright has all of it in its narrow picture for as long as it takes to read. */
+export const NOTE = { x: 1.55, top: 2.4, turn: 0.42 };
 const NO_PRINT = [-1, 0.2] as const;
 const WHITE = new THREE.Color("#fff");
 const glow = new THREE.Color();
