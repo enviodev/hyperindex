@@ -18,6 +18,7 @@ import { NamesForReaders } from "../play/names-for-readers.ts";
 import { Physics } from "../play/physics.ts";
 import { type Job, Quests } from "../play/quest.ts";
 import { Shelves } from "../play/shelf.ts";
+import { soundOfTrick } from "../play/tricks.ts";
 import { Slip } from "../play/slip.ts";
 import { loadTemptations } from "../play/temptations/index.ts";
 import type { Temptation } from "../play/temptations/temptation.ts";
@@ -34,6 +35,8 @@ import { sunnySide } from "../world/daylight-hours.ts";
 import { Dust } from "../world/dust.ts";
 import { cornerLight, hallLamps, HALL_LENGTH, mistOf } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
+import { hasTwoFaces } from "../world/tag-label.ts";
+import { TagSwings } from "../world/tag-swing.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { type Hall, type ThingRecord, Tunnel } from "../world/tunnel.ts";
 import { scrapWithPictures } from "../world/workshop.ts";
@@ -79,6 +82,8 @@ const STARTS_AT = 3;
 const CHARGES = { thing: 0.022, hall: 0.09 };
 /** Seconds for which whatever somebody has touched is what there is to look at. */
 const TOUCH_LASTS = 2;
+/** How loud a tag turns over. */
+const FLIP_IS_HEARD = 0.5;
 /** What stirs, how many metres ahead it is then, and how long after the last word. Any nearer, and on an upright phone it is beside the picture. */
 const SHOWS_ITSELF = { id: "the red ball", seconds: 0.75, at: { from: 3, to: 8.5 }, after: AFTER_WORDS.remark };
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
@@ -170,6 +175,8 @@ export class Ride implements Place {
   /** What the wagon has lost, and what stands in for it. */
   readonly damage: Damage;
   readonly shelves: Shelves;
+  /** The tags on what is on them. */
+  readonly tagSwings: TagSwings;
   /** What the driver has on, and the duck with them. */
   readonly maskOn: MaskOn;
   /** The settings, on the cart's own set. */
@@ -373,8 +380,14 @@ export class Ride implements Place {
     scene.add(this.splashes.group);
     this.physics = new Physics({ floorY: 0, halfWidth: tunnel.style.wall, limit: gfx.quality === "low" || input.usesTouch ? 12 : 24 }, surroundingsOf(this));
     this.physics.onImpact = ({ object, body }, speed) => audio.impact(body.mass, speed, object.userData["madeOf"], body.position.x / 4);
-    this.shelves = new Shelves({ scene, tunnel, hands });
+    this.shelves = new Shelves({ scene, tunnel, hands, isQuiet: QUIET_RIDES.includes(look) });
     this.shelves.onTug = () => this.teller.answer(BARKS.tug, true);
+    this.shelves.onTrick = (trick) => soundOfTrick(trick, audio);
+    this.tagSwings = new TagSwings(tunnel);
+    this.tagSwings.onPunchline = (record) => {
+      audio.tock(0, FLIP_IS_HEARD);
+      if (!gfx.reducedMotion) this.shelves.hop(record);
+    };
     this.quests = new Quests({ stage: { hands, talk, brakes: this.brakes, slip: aboard.slip }, wagon: this, jobs, remembers: services.save });
     const { onFinished } = this.quests;
     this.quests.onFinished = (job, byHand) => {
@@ -487,11 +500,6 @@ export class Ride implements Place {
     return this.z - this.tunnel.endZ;
   }
 
-  /** How much of the way is done, 0 to 1. */
-  private get share(): number {
-    return clamp(1 - (this.remaining - this.ending.stopShort) / (this.tunnel.halls.length * HALL_LENGTH), 0, 1);
-  }
-
   pause(): void {
     if (this.isPaused || this.left || this.lyingToys.some(({ isHeld }) => isHeld) || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
     this.dressingUp?.hide(true);
@@ -553,7 +561,8 @@ export class Ride implements Place {
       this.result.halls++;
       this.charge = Math.min(1, this.charge + CHARGES.hall);
     }
-    if (!this.services.gfx.reducedMotion) this.shelves.hop(record);
+    // The thing waits for the punchline, if it has one.
+    if (!this.services.gfx.reducedMotion && !hasTwoFaces(record.data)) this.shelves.hop(record);
     this.setPiece.onRead?.(this, record);
     if (record.data.kind === "envelope") {
       const { line } = ENVELOPES[this.chapter.id]!;
@@ -652,7 +661,6 @@ export class Ride implements Place {
     } else this.play(dt);
     this.teller.moveGm9(dt);
     this.tunnel.update(dt, this.z, Math.abs(this.view.head.yaw) > LOOKS_ROUND);
-    this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
     this.tunnel.chosenFor(this.daylight.shadedBy);
     this.splashes.update(dt, this.daylight, this.services.gfx.camera.position);
@@ -698,6 +706,10 @@ export class Ride implements Place {
     if (!this.isHolding) view.focus();
     byLamp.lightTheJob(dt);
     byLamp.read(dt);
+    this.tagSwings.update(dt, byLamp.targets(), {
+      camera: this.services.gfx.camera, height: input.size.height, isStill: this.services.gfx.reducedMotion, speed: this.speed, isListening: this.teller.says === "story",
+      isBusy: this.hasHandsFull || this.isStuck || this.fast || this.temptations.some(({ isNear }) => isNear), leansTo: this.hands.leaningTo?.id ?? null, lampFrom: (at) => byLamp.angleTo(at),
+    });
     const index = this.hallIndex;
     if (index !== this.lastHall) {
       this.lastHall = index;

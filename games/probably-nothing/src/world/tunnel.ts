@@ -18,7 +18,7 @@ import { scrapWithPictures } from "./workshop.ts";
 import { isJokeThing, JOKE_THINGS } from "./joke-things.ts";
 import { JOKE_TOYS, type JokeToy } from "./joke-toys.ts";
 import { STYLES, type Style, type StyleId, type Thing, THINGS } from "./looks.ts";
-import { tagOf } from "./tag-label.ts";
+import { faceLines, hasTwoFaces, TAG_PICTURE, tagOf } from "./tag-label.ts";
 import { ARCH, type ArchSize, fromAtlas, type LoadedPart, loadPart, loadToyModel, type PartId, SHELF_DEEP, type StickyNote, stickyNote, toyMaterial } from "./toys.ts";
 import { plainBlock } from "./toy-shapes.ts";
 import { isStill } from "../settings.ts";
@@ -39,7 +39,10 @@ export interface ThingRecord {
   color: THREE.Color;
   bay: Bay;
   picture: number;
+  /** Where it is now, and which side of it is to the front: src/world/tag-swing.ts moves it. */
   tag: THREE.Matrix4;
+  /** 1 is the punchline. A tag that has all of its words on one side never turns. */
+  face: 0 | 1;
   bulb: THREE.Matrix4;
   /** 0 to 1, how far the lamp has got with it. */
   progress: number;
@@ -181,6 +184,8 @@ export class Tunnel {
   private readonly loading = new Map<PartId | Thing, Promise<void>>();
   private readonly frames = new Map<Kind, ChosenPieces>();
   private readonly tags: Cards<ThingRecord>;
+  /** How large they are written, on each side, in pixels of the picture of a tag. */
+  private readonly letters = new Map<ThingRecord, { 0?: number; 1?: number }>();
   private readonly dates: Cards<Hall>;
   private readonly stringColor = new THREE.Color(0, 0, 0);
   private first = -99;
@@ -226,7 +231,11 @@ export class Tunnel {
     this.length = blocks.length;
     for (const color of style.strings.colors) this.stringColor.add(new THREE.Color(color));
     this.stringColor.multiplyScalar(1 / style.strings.colors.length);
-    this.tags = new Cards({ pixels: [340, 112], size: [TAG.width, TAG.height], columns: 6, rows: 13 }, (context, record, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawTag(context, record, width, height)));
+    this.tags = new Cards({ pixels: [TAG_PICTURE.width, TAG_PICTURE.height], size: [TAG.width, TAG.height], columns: 6, rows: 13, strings: MOST_STRINGS, edge: TAG_PICTURE.edge }, (context, record, width, height, face) => {
+      if (this.everySign) drawWord(context, this.everySign, width, height);
+      else if (hasTwoFaces(record.data)) this.letters.set(record, { ...this.letters.get(record), [face]: drawFace(context, record, face) });
+      else drawTag(context, record, width, height);
+    }, ({ data }) => (hasTwoFaces(data) ? 2 : 1));
     this.dates = new Cards({ pixels: [512, 224], size: [1.12, 0.49], columns: 2, rows: 6 }, (context, hall, width, height) => (this.everySign ? drawWord(context, this.everySign, width, height) : drawDate(context, hall, width, height)));
     [this.tags.crowd.group.name, this.dates.crowd.group.name] = ["tags", "dates"];
     for (const { crowd } of [this.tags, this.dates]) for (const mesh of crowd.meshes) mesh.renderOrder = CARDS_PAINTED_AT;
@@ -351,7 +360,7 @@ export class Tunnel {
     const { side } = bay;
     const z = -(hall.index * HALL_LENGTH) - bayZ(bay.bay);
     const facing = (-side * Math.PI) / 2;
-    const common = { data, hall: hall.index, bay, picture: random.int(0, ATLAS_SIDE ** 2 - 1), progress: 0, read: false, cold: false };
+    const common = { data, hall: hall.index, bay, picture: random.int(0, ATLAS_SIDE ** 2 - 1), progress: 0, read: false, cold: false, face: 0 as const };
     const tagAt = (front: number, y: number) => tagBefore(front, side, y, z, random.range(-0.06, 0.06));
     if (data.kind === "mint" || data.kind === "nft") {
       const x = side * (this.style.wall - 0.03);
@@ -556,6 +565,15 @@ export class Tunnel {
     hall.goal = 0;
   }
 
+  /** Its tag is somewhere else, or shows another side. `eye` sees it swing on its string: in line space, as if the line went on straight from the tag. Null: it is at home. */
+  showTag(record: ThingRecord, eye: THREE.Vector3 | null): void {
+    this.tags.show(record, record.tag, record.face, eye && stringTo(record, eye));
+  }
+  /** Metres that the letters on one side of a tag are high, as it hangs at home. 0: nobody has been near enough to need them. */
+  lettersOf(record: ThingRecord, face: 0 | 1): number {
+    return ((this.letters.get(record)?.[face] ?? 0) / TAG_PICTURE.height) * TAG.height;
+  }
+
   /** Every sign in sight says this from now on. */
   makeEverySignSay(word: string): void {
     this.everySign = word;
@@ -678,7 +696,7 @@ export class Tunnel {
         mesh.matrix.copy(at(noteMatrix.compose(mesh.position, mesh.quaternion, mesh.scale), "tag", hall, PLACES.notes + i));
       }
     for (const { hall } of this.inOrder()) {
-      for (const record of this.pack(hall).shines.records) this.tags.add(record, at(record.tag, "tag", hall, recordAt(hall.records.indexOf(record), "tag")));
+      for (const record of this.pack(hall).shines.records) this.tags.add(record, at(record.tag, "tag", hall, recordAt(hall.records.indexOf(record), "tag")), record.face);
       if (!this.hasDate(hall)) continue;
       const { x, y, z } = this.dateAt(hall.index);
       this.dates.add(hall, at(poseMatrix(x, y, z, { lean: ((hall.index * 7) % 5) * 0.03 - 0.06, turn: -this.style.dateSide * 0.12 }), "date", hall, PLACES.date));
@@ -757,6 +775,19 @@ function glows({ pieces, packed: { colors } }: Shining, i: number, color: THREE.
 }
 const noteMatrix = new THREE.Matrix4();
 
+/** One tag is out while another goes home. */
+const MOST_STRINGS = 2;
+/** Metres that a string is thick. */
+const STRING = 0.012;
+/** From the bulb to the upper corner of a tag that is on the side of the shelf, flat to whoever looks. */
+function stringTo({ bulb, tag, bay: { side } }: ThingRecord, eye: THREE.Vector3): THREE.Matrix4 {
+  const from = new THREE.Vector3().setFromMatrixPosition(bulb), to = new THREE.Vector3((side * TAG.width) / 2, TAG.height / 2, 0).applyMatrix4(tag);
+  const middle = from.clone().add(to).multiplyScalar(0.5), along = to.sub(from);
+  const front = eye.clone().sub(middle), across = front.clone().cross(along).normalize();
+  front.copy(along).cross(across).normalize();
+  return new THREE.Matrix4().makeBasis(along.divideScalar(TAG.width), across.multiplyScalar(STRING / TAG.height), front).setPosition(middle);
+}
+
 /** What a crowd of them is called, for whoever wants to know what is seen. */
 const nameOf = (kind: PartId | Thing): string => (typeof kind === "string" ? kind : String(Object.values(kind.shape)[0]));
 const jokes = new Map<JokeToy, THREE.BufferGeometry>();
@@ -784,7 +815,26 @@ function drawWord(context: CanvasRenderingContext2D, word: string, width: number
   context.font = `400 ${Math.round(height * 0.8)}px ${FONTS.hand}`;
   context.fillText(word, width / 2, height * 0.54, width * 0.92);
 }
-/** On the shelf: what it says, and a smaller line under that. */
+const TAG_PAPERS = ["#fbf0d6", "#fff3cf"] as const;
+/** One side of a tag that has two: all of it is one piece of writing, as large as it goes. How large that is comes back. */
+function drawFace(context: CanvasRenderingContext2D, { data }: ThingRecord, face: 0 | 1): number {
+  const { width, height, edge } = TAG_PICTURE, { title, under } = tagOf(data)!;
+  context.fillStyle = TAG_PAPERS[face];
+  context.fillRect(0, 0, width, height);
+  context.fillStyle = "#e0604f";
+  context.fillRect(0, 0, width, edge);
+  const { lines, size } = faceLines(face === 0 ? title : under, (text, size) => {
+    context.font = `400 ${size}px ${FONTS.hand}`;
+    return context.measureText(text).width;
+  });
+  context.fillStyle = INK;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.font = `400 ${size}px ${FONTS.hand}`;
+  for (const [i, line] of lines.entries()) context.fillText(line, width / 2, (height + edge) / 2 + (i - (lines.length - 1) / 2) * size, width - edge);
+  return size;
+}
+/** What is in the recording, on one side: what it says, and a smaller line under that. */
 function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width: number, height: number): void {
   context.fillStyle = "#fbf0d6";
   context.fillRect(0, 0, width, height);

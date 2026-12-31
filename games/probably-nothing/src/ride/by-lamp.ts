@@ -112,6 +112,11 @@ export class ByLamp {
     this.reaches = 1 / approach(1 / this.reaches, 1 / along, LAMP_TURNS, dt);
     line.toLine(ray.at(this.reaches, at), z - this.reaches, this.point);
   }
+  /** Radians between where it points and a place in line space. */
+  angleTo(at: THREE.Vector3): number {
+    const { origin, direction } = this.ray.ray;
+    return line.toWorld(at, new THREE.Vector3()).sub(origin).angleTo(direction);
+  }
   /** Whether somebody looks straight at a thing in line space: not past it, not at what stands before it, and not in a hurry. */
   looksAt(at: THREE.Vector3, radius: number): boolean {
     const { ride, ray: { ray: { origin, direction } } } = this;
@@ -183,7 +188,7 @@ export class ByLamp {
     for (let hall = hallIndex; hall <= hallIndex + 1; hall++) {
       if (tunnel.halls[hall]) for (const { side, bay } of tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
     }
-    for (const { tag } of this.targets()) yield { id: tag, at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS };
+    for (const { tag } of this.targets()) yield { id: tag, at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS * tag.getMaxScaleOnAxis() };
     const { gap } = this.aimedAt;
     if (gap && gap.side !== 0 && z - gap.z < LOOKS_OUT_WITHIN) yield { id: gapId(gap), at: new THREE.Vector3(gap.x, gap.y, gap.z), radius: Math.hypot(gap.width, gap.height) / 2, isOutside: true };
   }
@@ -230,8 +235,8 @@ export class ByLamp {
   }
   /** There is only the torch to work by here. */
   get staysDark(): boolean {
-    const { chapterLook, hallIndex } = this.ride;
-    return chapterLook === "locks" || (chapterLook === "letters" && hallIndex === 40);
+    const { chapterLook } = this.ride;
+    return chapterLook === "locks";
   }
   /** Somebody has left a light on where there is work to do. */
   lightTheJob(dt: number): void {
