@@ -54,7 +54,7 @@ export class Whistle {
     const { cart: { wagon: { cord } }, services: { input: { held } } } = ride;
     cord.update(dt, { isFingerDown: held.has("press"), isKeyDown: held.has("whistle") && !ride.isHolding, isSilent: ride.quests.current !== null && !ride.onWhistle });
     if (!toot) return;
-    if (cord.isDown) return toot.bend?.(1 - SAGS * cord.beyond);
+    if (cord.isHeld) return toot.bend?.(1 - SAGS * cord.beyond);
     toot.release?.();
     this.toot = null;
   }

@@ -19,6 +19,7 @@ export class WhistleCord {
   private isArmed = true;
   private sincePull = Infinity;
   private isFingerDown = false;
+  private isInHand = false;
 
   /** How far down it is, from 0 to 1. */
   get depth(): number {
@@ -28,9 +29,9 @@ export class WhistleCord {
   get beyond(): number {
     return Math.max(0, (this.depth - SOUNDS_AT) / (1 - SOUNDS_AT));
   }
-  /** It has been pulled, and hasn't been let up yet. */
-  get isDown(): boolean {
-    return !this.isArmed;
+  /** It has been pulled, and somebody holds on to it. After a tap it is only on its way back. */
+  get isHeld(): boolean {
+    return !this.isArmed && this.isInHand;
   }
   /** Where the hand's part of it goes by itself. */
   get rests(): number {
@@ -47,6 +48,7 @@ export class WhistleCord {
   update(dt: number, { isFingerDown, isKeyDown, isSilent }: { isFingerDown: boolean; isKeyDown: boolean; isSilent: boolean }): void {
     this.sincePull += dt;
     this.isFingerDown = isFingerDown;
+    this.isInHand = isFingerDown || isKeyDown;
     this.isKept &&= isFingerDown;
     const goes = dt / BY_ITSELF;
     this.key = isKeyDown ? Math.min(1, this.key + goes) : Math.max(0, this.key - goes);

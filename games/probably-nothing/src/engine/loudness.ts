@@ -43,6 +43,7 @@ export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   bell: [{ role: "world", target: -28, plays: (audio) => audio.bell() }],
   creak: [{ role: "world", target: -30, plays: (audio) => audio.creak() }],
   squeak: [{ role: "world", target: -27, plays: (audio) => audio.squeak() }],
+  quack: [{ role: "world", target: -27, plays: (audio) => audio.quack(audio.note(4)) }],
   rattle: [{ role: "world", target: -31, plays: (audio) => audio.rattle(12, 0.7, "wood") }],
   door: [{ role: "world", target: -27, plays: (audio) => audio.door(1.2) }],
   brake: [{ role: "world", target: -30, plays: (audio) => audio.brake() }],

@@ -10,7 +10,7 @@ import { turnDown, wake } from "./open-sound.ts";
 import { type Place, Places, staysFor } from "./places.ts";
 import type { RoomId } from "./room.ts";
 import { musicLevel, Theme } from "./theme.ts";
-import { type MadeOf, TOY_SOUNDS, type ToySound } from "./toy-sounds.ts";
+import { DUCKS, type MadeOf, TOY_SOUNDS, type ToySound } from "./toy-sounds.ts";
 import { bedOf, type Hit, HowOften, pairAt, wheelsIn } from "./wheels.ts";
 
 interface Song {
@@ -994,6 +994,12 @@ export class GameAudio {
   /** The duck, or a new wheel: the lower the bigger. */
   squeak(pitch = 1, volume = 1): void {
     this.playToy("squeak", { volume: 0.165 * volume, pitch: pitch * (0.95 + Math.random() * 0.1), to: this.around });
+  }
+  /** A duck that sings, in hertz: `note` knows which ones go with the song. */
+  quack(note: number, volume = 1): void {
+    // The nearer of the two, so that neither is hurried or slowed down much.
+    const [name, own] = note > Math.sqrt(DUCKS.low * DUCKS.high) ? (["highDuck", DUCKS.high] as const) : (["lowDuck", DUCKS.low] as const);
+    this.playToy(name, { volume: 0.145 * volume, pitch: note / own, to: this.around });
   }
   /** The wagon's whistle. `far` is 0 for this one, and 1 for one that answers from the other end of the line. */
   toot(volume = 1, far = 0): Toot {

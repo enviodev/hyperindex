@@ -242,6 +242,30 @@ function* squeak(rate: number): Making {
   return yield* sound.finish(0.75);
 }
 
+/** Hertz of the two ducks that sing. Anything in between is one of them, faster or slower. */
+export const DUCKS = { low: 220, high: 660 } as const;
+/** A duck that has been told which note: it slides up to it, holds it as long as a duck can, and lets go. */
+function* quack(rate: number, hertz: number): Making {
+  const [slides, holds, falls] = [0.04, 0.18, 0.12];
+  const sound = new Sound(rate, slides + holds + falls + 0.02, `quack ${hertz}`);
+  const push = sound.silence();
+  const air = breath(sound, 1800, 1.2);
+  let phase = 0;
+  yield* inPieces(Math.ceil((slides + holds + falls) * rate), (start, end) => {
+    for (let i = start; i < end; i++) {
+      const t = i / rate;
+      phase += (hertz * (0.93 + 0.07 * smoothstep(0, slides, t) - 0.05 * smoothstep(slides + holds, slides + holds + falls, t))) / rate;
+      const swell = smoothstep(0, 0.018, t) * (1 - smoothstep(slides + holds, slides + holds + falls, t));
+      // The reed opens slowly and snaps shut, and is shut for more than half of each turn. That is what makes it a quack.
+      const open = (phase % 1) / 0.42;
+      push[i] = swell * ((open < 1 ? 6.75 * open * open * (1 - open) : 0) - 0.236 + air() * 0.08);
+    }
+  });
+  // It is said through a small beak: a hump at the note itself, one that is a duck's, and hardly anything over 2 kHz.
+  yield* sound.through(push, [[hertz, 0.005, 0.5], [1150, 0.007, 2.2], [1900, 0.006, 0.8]]);
+  return yield* sound.finish(0.75);
+}
+
 /** Paper with something alive in it: a hum behind a comb, that shivers. Four seconds that join up with themselves. */
 function* hum(rate: number): Making {
   const seconds = 4;
@@ -392,6 +416,7 @@ interface SoundRecipe {
 const RECIPES = {
   tock: { make: tock }, pop: { make: pop }, squeak: { make: squeak }, toot: { make: toot },
   ...struck,
+  lowDuck: { make: (rate: number) => quack(rate, DUCKS.low) }, highDuck: { make: (rate: number) => quack(rate, DUCKS.high) },
   boing: { make: boing }, hum: { make: hum }, roll: { make: roll }, stomp: { make: stomp }, creak: { make: creak }, tooth: { make: tooth }, tape: { make: tape }, tear: { make: tear }, tine: { make: tine },
   // There is nothing high in it, and it is long.
   sigh: { make: sigh, rate: AIR_RATE },

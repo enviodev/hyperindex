@@ -6,7 +6,7 @@ import { atOnce } from "../src/engine/in-slices.ts";
 import { TOY_SOUNDS, type ToySound } from "../src/engine/toy-sounds.ts";
 import { goOnPaper, hear, onPaper, type Paper, type PaperNode, RATE, whyNothingIsHeard } from "./heard.ts";
 import { ALL_EFFECTS } from "./shared/how-loud.ts";
-import { partialsOf } from "./shared/partials.ts";
+import { hertzOfBin, partialsOf, spectrumOf } from "./shared/partials.ts";
 
 const SONGS = ["cabin", "bright", "silly", "grand", "grief", "engine", "uneasy", "together"] as const satisfies SongId[];
 /** Cents. Trained ears need about ten to notice in a short note. */
@@ -148,5 +148,29 @@ test.skipIf(whyNothingIsHeard)("what holds a note and isn't tuned is a thing: th
     holds.push(...some.filter((_, i) => holdsANote(left!.subarray(i * each * RATE, (i + 1) * each * RATE))).map(({ name }) => name.replace(/ \d$/, "")));
   }
   // The machine that says no does so in two notes that are over before anybody could sing them.
-  expect([...new Set(holds)].sort()).toEqual([...["toot", "kettle", "fanfare", "plate", "bell", "confirm", "read"], "horn", "ring"].sort());
+  expect([...new Set(holds)].sort()).toEqual([...["toot", "kettle", "fanfare", "plate", "bell", "confirm", "read", "quack"], "horn", "ring"].sort());
 }, 120_000);
+
+test("a duck sings the note that it is told, for as long as a duck can, and nothing in it is shrill", async () => {
+  const { context, sources } = onPaper();
+  const audio = new GameAudio(context);
+  await audio.whenToysSound;
+  const faults: string[] = [];
+  const ducks = { lowDuck: samplesOf("lowDuck"), highDuck: samplesOf("highDuck") };
+  const made = new Map([...(audio as unknown as { made: Map<ToySound, object> }).made].map(([name, buffer]) => [buffer, name]));
+  for (const [name, samples] of Object.entries(ducks)) {
+    const spectrum = spectrumOf(samples, 0.04 * RATE, 0.18 * RATE);
+    // The most there is in an octave.
+    const most = (from: number) => 20 * Math.log10(Math.max(...spectrum.subarray(Math.round(from / hertzOfBin(1, RATE, spectrum.length)), Math.round((from * 2) / hertzOfBin(1, RATE, spectrum.length)))));
+    if (most(2000) - most(4000) < 6 || most(4000) - most(8000) < 6) faults.push(`${name} is shrill`);
+    if (samples.length / RATE > 0.4) faults.push(`${name} takes too long`);
+  }
+  for (let midi = 48; midi <= 84; midi++) {
+    audio.quack(frequency(midi));
+    const source = sources.at(-1)!;
+    const name = made.get(source.buffer!) as keyof typeof ducks;
+    const lowest = partialsOf(ducks[name], RATE, { from: 0.04, seconds: 0.18, reach: 14, least: 100 })[0]!.hertz * source.setting("playbackRate").value;
+    if (Math.abs(1200 * Math.log2(lowest / frequency(midi))) > NEAR_ENOUGH) faults.push(`${midi}: ${lowest.toFixed(0)} Hz instead of ${frequency(midi).toFixed(0)}`);
+  }
+  expect(faults).toEqual([]);
+});
