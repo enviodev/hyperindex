@@ -77,6 +77,8 @@ export async function hear(Audio: Audio, seconds: number, play: (audio: GameAudi
   const context = new native.OfflineAudioContext(2, Math.round(seconds * RATE), RATE);
   const clock = { now: 0 };
   const ends = new Ends();
+  // A browser may be told more than once when a source stops, and goes by the last time. This library throws, so it is told once, at the end.
+  const stops = new Map<(at: number) => void, number>();
   // For the library it is 0 until all of it is worked out in one go. So "now" is said in numbers, and what is over is told here.
   const onThisClock = <Source extends AudioBufferSourceNode | OscillatorNode>(source: Source): Source => {
     const start = source.start.bind(source) as AudioBufferSourceNode["start"];
@@ -88,7 +90,7 @@ export async function hear(Audio: Audio, seconds: number, play: (audio: GameAudi
     };
     source.stop = (at = 0) => {
       ends.plan(source, Math.max(at, clock.now));
-      if (!isLeftOut()) stop(Math.max(at, clock.now));
+      if (!isLeftOut()) stops.set(stop, Math.max(at, clock.now));
     };
     return Object.defineProperty(source, "onended", { value: null, writable: true });
   };
@@ -130,6 +132,7 @@ export async function hear(Audio: Audio, seconds: number, play: (audio: GameAudi
       ...(standsStill && { standsStill }),
     }),
   );
+  for (const [stop, at] of stops) stop(at);
   for (const { paper, real } of settings) {
     for (const name of [...ORDERS, "value"]) Reflect.deleteProperty(real, name);
     paper.tell(real, seconds);

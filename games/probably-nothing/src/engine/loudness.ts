@@ -25,7 +25,7 @@ interface Level {
 
 type Method = { [Name in keyof GameAudio]: GameAudio[Name] extends (...given: never[]) => unknown ? Name : never }[keyof GameAudio];
 /** Voices and songs have their numbers below, and the rest makes no sound of its own. */
-type NoEffect = "speak" | "voiceLoudness" | "play" | "stop" | "musicBox" | "gateMusic" | "hushMusic" | "setHash" | "setVolume" | "setRoom" | "prepareRooms" | "setQuiet" | "update" | "wake";
+type NoEffect = "speak" | "voiceLoudness" | "play" | "stop" | "musicBox" | "gateMusic" | "hushMusic" | "setHash" | "setVolume" | "setRoom" | "prepareRooms" | "setQuiet" | "update" | "wake" | "note" | "from" | "listensFrom" | "sit" | "setWheels" | "wheelIs";
 /** A new effect that isn't in here doesn't compile. */
 export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   // ---- What goes on all the time ----
@@ -36,7 +36,7 @@ export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   cryo: [{ role: "world", target: -40, plays: (audio) => audio.cryo(0.16), ends: (audio) => audio.cryo(0) }],
   hum: [{ role: "world", target: -30, plays: (audio) => audio.hum(1), ends: (audio) => audio.hum(0) }],
   // ---- Under the wagon and beside it ----
-  railJoint: [{ role: "world", target: -33, plays: (audio) => audio.railJoint(3) }],
+  railJoint: [{ role: "world", target: -33, plays: (audio) => audio.railJoint() }],
   coldLamp: [{ role: "world", target: -31, plays: (audio) => audio.coldLamp() }],
   plate: [{ role: "world", target: -28, plays: (audio) => audio.plate() }],
   meow: [{ role: "world", target: -28, plays: (audio) => audio.meow() }],
@@ -60,6 +60,7 @@ export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   pop: [{ role: "hand", target: -26, plays: (audio) => audio.pop() }],
   ratchet: [{ role: "hand", target: -28, plays: (audio) => audio.ratchet(0.5) }],
   impact: [{ role: "hand", target: -28, plays: (audio) => audio.impact(0.2, 4) }],
+  hit: [{ role: "hand", target: -27, plays: (audio) => audio.hit("wood", 0.7, 1) }],
   thump: [{ role: "hand", target: -26, plays: (audio) => audio.thump() }],
   tear: [{ role: "hand", target: -26, plays: (audio) => audio.tear() }],
   tape: [{ role: "hand", target: -27, plays: (audio) => audio.tape() }],
@@ -87,6 +88,8 @@ export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   giantBreath: [{ role: "giant", target: -24, plays: (audio) => audio.giantBreath() }],
   stomp: [{ role: "giant", target: -16, plays: (audio) => audio.stomp() }],
   roll: [{ role: "giant", target: -20, plays: (audio) => audio.roll() }],
+  // ---- Ducks that sing ----
+  quack: [{ role: "world", target: -27, plays: (audio) => audio.quack(audio.note(4)) }],
 };
 
 /**

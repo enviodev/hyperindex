@@ -14,6 +14,7 @@ import { turnsFor } from "../engine/turns-for.ts";
 import { approach, clamp, lerp, Random } from "../engine/math.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { Hands, type Grip, type Socket, type Task } from "../play/hands.ts";
+import { KEEPSAKE_OF } from "../play/made-of.ts";
 import { NamesForReaders } from "../play/names-for-readers.ts";
 import type { Place, Services } from "../services.ts";
 import type { PostcardShelf } from "../together/postcard-shelf.ts";
@@ -438,7 +439,7 @@ export class Cabin implements Place {
     /** Everything that does something shows a warm edge under the pointer, here as on the railway. */
     const touch = (id: ThingId, object: THREE.Object3D, radius: number | (() => number), { isWhole = false, isFree = (): boolean => true } = {}) => {
       const grip: Grip = {
-        id, verb: "press", on: scene, object, isWhole,
+        id, verb: "press", clicks: "key", on: scene, object, isWhole,
         get radius() {
           return typeof radius === "number" ? radius : radius();
         },
@@ -496,7 +497,7 @@ export class Cabin implements Place {
     if (!state.sentFor) touch("tin", furniture.gm9.group, 0.18);
     const tinAt = furniture.tin.position.clone();
     this.biscuits = {
-      id: "biscuits", verb: "pull", on: scene, object: furniture.tin, springsBack: true,
+      id: "biscuits", verb: "pull", madeOf: "brass", on: scene, object: furniture.tin, springsBack: true,
       get radius() {
         return state.sentFor === "tin" ? 0.3 : 0.16;
       },
@@ -529,7 +530,7 @@ export class Cabin implements Place {
       toy.hold(services.gfx.camera, 0);
       const cabin = this;
       const grip: Grip = {
-        id: "toy", verb: "press", on: scene, object: toy.silhouette, radius: 0.3,
+        id: "toy", verb: "press", clicks: "key", on: scene, object: toy.silhouette, radius: 0.3,
         get enabled() {
           return cabin.isAsked;
         },
@@ -551,7 +552,7 @@ export class Cabin implements Place {
       blanket.onLeft = () => this.onBackInRoom?.();
       const isTold = () => this.isTold;
       this.hands.add({
-        id: "days", verb: "press", on: scene, object: blanket.face, radius: 0.6, isWhole: true,
+        id: "days", verb: "press", clicks: "key", on: scene, object: blanket.face, radius: 0.6, isWhole: true,
         get enabled() {
           return isTold();
         },
@@ -563,9 +564,9 @@ export class Cabin implements Place {
     book.rest();
     book.has(state.pages, state.oddOnes, state.mood !== "dark" && !state.sentFor);
     book.onTurn = (id) => id && this.onPage?.(id);
-    if (!state.sentFor) this.hands.add({ id: "book", verb: "press", on: scene, object: book.group, radius: 0.15, get enabled() { return !isReadingList(); }, onPress: () => this.openBook() });
+    if (!state.sentFor) this.hands.add({ id: "book", verb: "press", clicks: "quiet", on: scene, object: book.group, radius: 0.15, get enabled() { return !isReadingList(); }, onPress: () => this.openBook() });
     set(book.rubber, -0.13, DESK, -0.6, 0.6);
-    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, get enabled() { return !isReadingList(); }, mass: 0.1, sockets: [], rubsOn: book.page, onDrop: () => {} });
+    this.hands.add({ id: "rubber", verb: "carry", on: scene, object: book.rubber, radius: 0.05, get enabled() { return !isReadingList(); }, mass: 0.1, madeOf: "rubber", sockets: [], rubsOn: book.page, onDrop: () => {} });
     furniture.torch.rotation.order = "YXZ";
     // End on, so that it isn't in front of the tin.
     set(furniture.torch, -0.88, DESK, -0.6, 0.28);
@@ -596,7 +597,7 @@ export class Cabin implements Place {
       phoneBook.hangIn(scene, new THREE.Vector3(1.66, 1.58, BACK + 0.012));
       const isFree = () => !isReadingList() && !this.ringing;
       this.hands.add({
-        id: "phone-book", verb: "press", on: scene, object: phoneBook.group, radius: 0.13,
+        id: "phone-book", verb: "press", clicks: "quiet", on: scene, object: phoneBook.group, radius: 0.13,
         get enabled() {
           return isFree();
         },
@@ -619,7 +620,7 @@ export class Cabin implements Place {
       const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 24, 18), litMaterial(PAINT.red));
       scene.add(ball);
       this.hands.add({
-        id: "wire-plug", verb: "pull", on: scene, object: ball, radius: 0.07, springsBack: false,
+        id: "wire-plug", verb: "pull", madeOf: "wood", on: scene, object: ball, radius: 0.07, springsBack: false,
         get enabled() {
           return isAsked("wire-plug");
         },
@@ -648,7 +649,7 @@ export class Cabin implements Place {
     for (const [id, surprise, radius] of [["drawer", drawer, 0.14], ["button", button, 0.12], ["fridge", fridge, 0.24], ["calendar", calendar, 0.15]] as const) {
       if (!this.stirs) break;
       this.hands.add({
-        id, verb: "press", on: scene, object: surprise.handle, radius,
+        id, verb: "press", clicks: "quiet", on: scene, object: surprise.handle, radius,
         get enabled() {
           return !isInTheWay() && surprise.isResting;
         },
@@ -714,7 +715,7 @@ export class Cabin implements Place {
     furniture.board.add(writing);
     touch("board", furniture.board, 0.5);
     set(string.group, ...STRING_AT.toArray(), Math.PI / 2);
-    for (const hanging of string.hanging) if (!hanging.isEmpty) this.hands.add({ id: `card-${hanging.id}`, verb: "press", on: scene, object: hanging.object, radius: 0.16, enabled: true, onPress: () => void this.holdCard(hanging) });
+    for (const hanging of string.hanging) if (!hanging.isEmpty) this.hands.add({ id: `card-${hanging.id}`, verb: "press", clicks: "quiet", on: scene, object: hanging.object, radius: 0.16, enabled: true, onPress: () => void this.holdCard(hanging) });
     set(furniture.stool, 1.5, 0, 1.55, -2.4);
     set(furniture.pillow, -0.95, 0, 1.6, 0.7);
 
@@ -737,7 +738,7 @@ export class Cabin implements Place {
       const note: Note = { mesh, home: { position: mesh.position.clone(), turn: mesh.quaternion.clone(), scale }, lifted: 0 };
       this.notes.push(note);
       // Whoever presses there while the telephone rings means the telephone.
-      if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", on: scene, object: mesh, radius: 0.12, get enabled() { return !isReadingList(); }, onPress: () => this.read(note) });
+      if (!state.sentFor) this.hands.add({ id: `note-${id}`, verb: "press", clicks: "quiet", on: scene, object: mesh, radius: 0.12, get enabled() { return !isReadingList(); }, onPress: () => this.read(note) });
     }
 
     // ---- What one comes closer to ----
@@ -984,11 +985,10 @@ export class Cabin implements Place {
     this.scene.add(object);
     const socket: Socket = { id: `shelf-${id}`, on: spot, at: new THREE.Vector3(), accepts: ({ id: held }) => held === `keepsake-${id}` };
     this.sendOff({
-      id: `keepsake-${id}`, verb: "carry", on: this.scene, object, radius: 0.09, enabled: true, mass: 0.2, sockets: [socket],
+      id: `keepsake-${id}`, verb: "carry", on: this.scene, object, radius: 0.09, enabled: true, mass: 0.2, madeOf: KEEPSAKE_OF[id as keyof typeof KEEPSAKE_OF], sockets: [socket],
       onDrop: (landed) => {
         if (!landed) return;
         keep();
-        this.services.audio.clunk(0.5);
         this.onKept?.(id);
       },
     });
@@ -1057,7 +1057,7 @@ export class Cabin implements Place {
   private pressForToday(id: string, object: THREE.Object3D, radius: number): void {
     const isTold = () => this.isTold;
     this.hands.add({
-      id, verb: "press", on: this.scene, object, radius,
+      id, verb: "press", clicks: "key", on: this.scene, object, radius,
       get enabled() {
         return isTold();
       },
@@ -1211,7 +1211,7 @@ export class Cabin implements Place {
     furniture.ceiling.add(duck.group);
     const isFree = () => duck.group.visible && !duck.isBusy && this.dark?.isReading !== true;
     const grip: Grip = {
-      id: "paper-duck", verb: "press", on: scene, object: duck.card, radius: 0.07,
+      id: "paper-duck", verb: "press", clicks: "quiet", on: scene, object: duck.card, radius: 0.07,
       get enabled() {
         return isFree();
       },
@@ -1242,6 +1242,7 @@ export class Cabin implements Place {
     if (isPress) this.tapOn = !sitsBack && (!pressedOn || READS_WITH.has(pressedOn.id)) ? { id: smallestAt(this.framesToRead, input.finger)?.id, at: this.time, ...input.finger } : null;
     this.toyHands.choose();
     this.moveCamera(dt);
+    audio.listensFrom(gfx.camera);
     if (!isPress) this.point();
     const canvas = gfx.renderer.domElement;
     let pointer = "default";
@@ -1360,7 +1361,7 @@ export class Cabin implements Place {
     this.ringIn -= dt;
     if (this.ringing && this.ringIn <= 0) {
       this.ringIn = 3;
-      audio.ring();
+      audio.from(furniture.telephone.group.position, () => audio.ring());
     }
     // It jumps on its hook for as long as it rings, so nobody has to find it by ear.
     const isLoud = this.ringing && this.ringIn > 1.7;

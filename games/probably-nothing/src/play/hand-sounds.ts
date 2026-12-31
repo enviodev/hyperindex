@@ -5,7 +5,7 @@ import type { MadeOf } from "../engine/toy-sounds.ts";
 /** What hands ask of the sounds. */
 export interface HandAudio extends Pick<GameAudio, "key" | "pop" | "boing" | "ratchet"> {
   /** Something made of this is struck. It begins `later` seconds from now, and what is higher than `below` hertz is left out. */
-  hit?(madeOf: MadeOf, volume: number, pitch: number, how?: { later?: number; below?: number }): void;
+  hit(madeOf: MadeOf, volume: number, pitch: number, how?: { later?: number; below?: number }): void;
 }
 /** What a press sounds like: a dial, a key or a page, a button of a toy, or nothing, because the thing itself answers at once. */
 export type Click = "key" | "button" | "quiet";
@@ -41,8 +41,8 @@ const isHeavy = (mass: number) => mass > HEAVY.from;
 /** Somebody has this in the hand now. */
 export function taken(audio: HandAudio, madeOf: MadeOf, mass: number): void {
   const { volume, pitch, below } = STRUCK[madeOf];
-  audio.hit?.(madeOf, TAKEN.volume * volume, TAKEN.pitch * pitch * (isHeavy(mass) ? HEAVY.lower : 1), { below, later: isHeavy(mass) ? HEAVY.after : 0 });
-  audio.hit?.(BRUSH.madeOf, BRUSH.volume, BRUSH.pitch, { later: isHeavy(mass) ? 0 : TAKEN.brushesAfter });
+  audio.hit(madeOf, TAKEN.volume * volume, TAKEN.pitch * pitch * (isHeavy(mass) ? HEAVY.lower : 1), { below, later: isHeavy(mass) ? HEAVY.after : 0 });
+  audio.hit(BRUSH.madeOf, BRUSH.volume, BRUSH.pitch, { later: isHeavy(mass) ? 0 : TAKEN.brushesAfter });
 }
 /** It has come down in its place. */
 export const landed = (audio: HandAudio, madeOf: MadeOf, mass: number): void => comeDown(audio, madeOf, mass, 1);
@@ -50,13 +50,13 @@ export const landed = (audio: HandAudio, madeOf: MadeOf, mass: number): void => 
 export const putBack = (audio: HandAudio, madeOf: MadeOf, mass: number): void => comeDown(audio, madeOf, mass, 0.5);
 function comeDown(audio: HandAudio, madeOf: MadeOf, mass: number, share: number): void {
   const { volume, wood, woodAfter } = LANDED;
-  audio.hit?.(madeOf, volume * STRUCK[madeOf].volume * share, STRUCK[madeOf].pitch * (isHeavy(mass) ? HEAVY.lower : 1));
+  audio.hit(madeOf, volume * STRUCK[madeOf].volume * share, STRUCK[madeOf].pitch * (isHeavy(mass) ? HEAVY.lower : 1));
   // As with everything that falls: heavy is low.
-  audio.hit?.("box", wood * share, clamp((0.2 / mass) ** (1 / 3), 0.5, 1.9), { later: woodAfter });
+  audio.hit("box", wood * share, clamp((0.2 / mass) ** (1 / 3), 0.5, 1.9), { later: woodAfter });
 }
 export function tookHandle(audio: HandAudio, madeOf: MadeOf): void {
   const { volume, pitch, below } = STRUCK[madeOf];
-  audio.hit?.(madeOf, HANDLE.taken * volume, HANDLE.pitch * pitch, { below });
+  audio.hit(madeOf, HANDLE.taken * volume, HANDLE.pitch * pitch, { below });
 }
 /** It has gone all the way, and knocks against whatever holds it. A sheet or a cloth has nothing to knock with. */
 export function handleStopped(audio: HandAudio, madeOf: MadeOf): void {

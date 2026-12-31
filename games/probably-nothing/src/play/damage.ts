@@ -49,7 +49,7 @@ interface Break {
 interface Parts {
   cart: Cart;
   scene: THREE.Scene;
-  sounds: { thump(): void; squeak(): void; pop(): void };
+  sounds: { thump(): void; squeak(): void; pop(): void; wheelIs(state: WheelState): void };
 }
 
 /** The wheel that the wagon loses, and the bun that somebody finds to put in its place. It is watched: nobody has to do anything. */
@@ -92,6 +92,7 @@ export class Damage {
 
   set(state: WheelState): void {
     this.parts.cart.wagon.wheel = state;
+    this.parts.sounds.wheelIs(state);
   }
   /** The wagon lies on its axle. */
   get isBroken(): boolean {

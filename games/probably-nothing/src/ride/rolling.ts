@@ -157,7 +157,7 @@ export class Rolling {
     ride.charge = Math.max(0, ride.charge - Math.max(0, speed) * dt * DRAINS);
     if (isFlat) ride.teller.answer(BARKS["flat"]!, true);
     this.shine(isFlat, isStanding, dt);
-    ride.sounds.rolls(speed, dt);
+    ride.sounds.rolls(speed);
     if (!isPaused && talk.busy && input.justPressed("skip")) talk.skip();
     cart.charge.value = ride.charge;
   }

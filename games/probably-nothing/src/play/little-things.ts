@@ -11,7 +11,7 @@ import { addBody, addEyes, FUR } from "./machines/hamster.ts";
 /** What a little thing needs of a ride. */
 export type LittleHost = Pick<Ride, "scene" | "brakes" | "fast" | "z"> & {
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
-  readonly services: { readonly audio: Pick<Ride["services"]["audio"], "boing" | "squeak" | "pop" | "meow" | "tock">; readonly gfx: { readonly reducedMotion: boolean } };
+  readonly services: { readonly audio: Pick<Ride["services"]["audio"], "boing" | "quack" | "note" | "pop" | "meow" | "tock">; readonly gfx: { readonly reducedMotion: boolean } };
 };
 
 /** On which side of which hall one stands, and how many metres from the middle of the line. */
@@ -202,9 +202,10 @@ class HamsterWave extends LittleThing {
   }
   protected answer(): void {}
   protected show(before: number): void {
+    const { audio } = this.ride.services;
     for (const [i, { body, open, shut }] of this.hamsters.entries()) {
       const age = this.since - i * HamsterWave.later;
-      if (age > 0 && before <= i * HamsterWave.later) this.ride.services.audio.squeak(0.9 + i * 0.12);
+      if (age > 0 && before <= i * HamsterWave.later) audio.quack(audio.note(i, 2));
       const isAwake = age >= 0 && age < 1.6;
       [open.visible, shut.visible] = [isAwake, !isAwake];
       const up = isAwake && !this.isStill ? hill(age / 0.4) * 0.4 + hill((age - 0.45) / 0.3) * 0.18 : 0;
@@ -254,7 +255,7 @@ class ProudFrogs extends LittleThing {
     const gone = hasBegun ? Math.max(0, since - leavesAt) : 0;
     for (const [i, frog] of frogs.entries()) {
       const { at, big } = puffs[i]!;
-      if (hasBegun && before < at + 0.001 && since >= at) audio.squeak(1.2 - i * 0.2);
+      if (hasBegun && before < at + 0.001 && since >= at) audio.quack(audio.note(4 - i * 2, 1));
       const puffed = hasBegun ? smoothstep(at, at + 0.35, since) : 0;
       // The other two think better of it.
       const size = 1 + (big - 1) * (i === 2 ? puffed : puffed * (1 - smoothstep(0.5, 0.9, gone)));

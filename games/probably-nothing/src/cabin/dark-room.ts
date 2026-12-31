@@ -84,9 +84,9 @@ export class DarkRoom {
     list.onRead = () => touch("paper");
     const corner = new THREE.Vector3(BLANKET.right - BLANKET.slants - 0.06, ROD - BLANKET.long - 0.11, BLANKET.z + 0.05);
     const pulls = { on: scene, verb: "pull", radius: 0.07, springsBack: false } as const;
-    hands.add({ ...pulls, id: "blanket", object: pompom, get enabled() { return parts.isAsked("blanket"); }, path: (t) => corner.clone().add(new THREE.Vector3(0.05 * t, -0.24 * t, 0.12 * t)), onDone: () => touch("blanket") });
+    hands.add({ ...pulls, id: "blanket", madeOf: "felt", object: pompom, get enabled() { return parts.isAsked("blanket"); }, path: (t) => corner.clone().add(new THREE.Vector3(0.05 * t, -0.24 * t, 0.12 * t)), onDone: () => touch("blanket") });
     hands.add({
-      ...pulls, on: list.group, id: "tear", object: list.handle,
+      ...pulls, on: list.group, id: "tear", madeOf: "paper", object: list.handle,
       get enabled() {
         return list.handle.visible;
       },
@@ -113,7 +113,7 @@ export class DarkRoom {
   offerMore(lines: string[]): void {
     const { hands, touch } = this.parts;
     if (this.more) hands.remove(this.more);
-    this.more = { id: "next", verb: "pull", on: this.list.group, radius: 0.16, enabled: true, springsBack: false, onDone: () => touch("next"), ...this.list.offer(lines) };
+    this.more = { id: "next", verb: "pull", madeOf: "paper", on: this.list.group, radius: 0.16, enabled: true, springsBack: false, onDone: () => touch("next"), ...this.list.offer(lines) };
     hands.add(this.more);
   }
   tear(): void {

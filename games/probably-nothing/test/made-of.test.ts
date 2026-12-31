@@ -54,7 +54,7 @@ afterEach(() => vi.unstubAllGlobals());
 // ---- Who says what it is made of ----
 
 /** Files whose grips don't say yet what they are made of. Each goes from here with the line that says so. */
-const NOT_YET = ["src/cabin/cabin.ts", "src/play/shelf.ts"];
+const NOT_YET = ["src/play/shelf.ts"];
 
 /** Every object in the code with this verb, as it is written. A type has no id. */
 function gripsIn(code: string, verb: Grip["verb"]): string[] {
@@ -248,8 +248,6 @@ test("whatever is quiet under the finger answers by itself within a tenth of a s
 
 // ---- What it sounds like ----
 
-/** Until `hit` is there, there is nothing to measure. */
-const isMissing = whyNothingIsHeard !== null || !("hit" in GameAudio.prototype);
 /** Pictures that each sound has for itself. */
 const LENGTH = 36;
 const FFT = 2 ** 15;
@@ -306,14 +304,14 @@ function lengthOf(samples: Float32Array): number {
   return (samples.findIndex((sample) => (sum += sample * sample) >= all * 0.9) - from) / RATE;
 }
 
-test.skipIf(isMissing)("any two materials can be told apart in the hand, by half an octave or by their length", async () => {
+test.skipIf(whyNothingIsHeard !== null)("any two materials can be told apart in the hand, by half an octave or by their length", async () => {
   const like: string[] = [];
   const ways = { taken, landed };
   // Only the thing itself: the hand and the place are the same for all of them.
   const alone = (audio: GameAudio & HandAudio, madeOf: MadeOf) => {
     let isStruck = false;
     return { hit: (is: MadeOf, ...how: [number, number]) => {
-      if (is === madeOf && !isStruck) audio.hit!(is, ...how);
+      if (is === madeOf && !isStruck) audio.hit(is, ...how);
       isStruck ||= is === madeOf;
     } } as unknown as HandAudio;
   };
@@ -336,7 +334,7 @@ test.skipIf(isMissing)("any two materials can be told apart in the hand, by half
 
 /** LUFS, as the hand's own sounds are in src/engine/loudness.ts, and as much louder as things may be that are put down. */
 const LOUD = { taken: -31, landed: -26, giveOrTake: 3 };
-test.skipIf(isMissing)("in the hand nothing is much louder than anything else, whatever it is made of", async () => {
+test.skipIf(whyNothingIsHeard !== null)("in the hand nothing is much louder than anything else, whatever it is made of", async () => {
   const plays = Object.entries({ taken, landed }).flatMap(([what, play]) => MATERIALS.map((madeOf) => ({ name: `${what}: ${madeOf}`, plays: (audio: GameAudio) => play(audio as GameAudio & HandAudio, madeOf, 0.2) })));
   const off = Object.entries(await howLoud(GameAudio, plays)).flatMap(([name, { most }]) => {
     const meant = name.startsWith("taken") ? LOUD.taken : LOUD.landed;
@@ -345,7 +343,7 @@ test.skipIf(isMissing)("in the hand nothing is much louder than anything else, w
   expect(off).toEqual([]);
 }, 60_000);
 
-test.skipIf(isMissing)("the first sound is there within 20 ms of the hand, whatever it does and however heavy the thing is", async () => {
+test.skipIf(whyNothingIsHeard !== null)("the first sound is there within 20 ms of the hand, whatever it does and however heavy the thing is", async () => {
   const touches: { name: string; plays: (audio: GameAudio & HandAudio) => void }[] = [
     ...MATERIALS.flatMap((madeOf) => [0.2, 2.6].map((mass) => ({ name: `${madeOf}, ${mass} kg`, plays: (audio: HandAudio) => taken(audio, madeOf, mass) }))),
     ...MATERIALS.map((madeOf) => ({ name: `a handle of ${madeOf}`, plays: (audio: HandAudio) => tookHandle(audio, madeOf) })),
@@ -363,7 +361,7 @@ test.skipIf(isMissing)("the first sound is there within 20 ms of the hand, whate
 
 /** Kilograms of the lightest and the heaviest toy that lies about on a ride, and metres a second. */
 const FALLS = { masses: [0.15, 0.5], speeds: [1, 3, 6] };
-test.skipIf(isMissing)("on a rug a thing falls softly: at least 6 dB less of all that is above 1000 Hz than on boards", async () => {
+test.skipIf(whyNothingIsHeard !== null)("on a rug a thing falls softly: at least 6 dB less of all that is above 1000 Hz than on boards", async () => {
   const falls = (["wood", "felt"] as const).flatMap((madeOf) => FALLS.masses.flatMap((mass) => FALLS.speeds.map((speed) => ({ madeOf, mass, speed }))));
   // TypeScript doesn't know yet that it asks what the thing falls on.
   const samples = await rendered(falls.flatMap(({ madeOf, mass, speed }) => ["wood", "felt"].map((on) => (audio: GameAudio & HandAudio) => (audio.impact as (...given: unknown[]) => void)(mass, speed, madeOf, 0, on))));

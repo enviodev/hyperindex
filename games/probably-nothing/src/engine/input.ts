@@ -4,7 +4,7 @@ import type { Act } from "../play/quest.ts";
 import { line } from "../world/line.ts";
 import { clamp } from "./math.ts";
 
-export type Action = "press" | "go" | "back" | "skip" | "pause";
+export type Action = "press" | "go" | "back" | "skip" | "pause" | "whistle";
 
 const KEYS: Record<string, Action> = {
   Space: "go",
@@ -19,6 +19,8 @@ const AIMS = { up: ["KeyW", "ArrowUp", "KeyR"], down: ["KeyS", "ArrowDown", "Key
 const WHEEL_UNITS = [1, 16, 400];
 /** These also write, so not while something is being typed on. */
 const PRESS_KEYS = ["KeyE", "ShiftLeft"];
+/** Pulls the cord of the whistle for as long as it is down. It writes as well. */
+const WHISTLE_KEY = "KeyT";
 
 /** How far across the picture a pretend hand moves in a second. */
 const HAND_SPEED = 2.6;
@@ -64,12 +66,14 @@ export class Input {
       if (isPress) this.press("press");
       else if (action) this.press(action);
       if (!isTyping && PRESS_KEYS.includes(event.code)) this.press("press");
+      if (!isTyping && event.code === WHISTLE_KEY) this.press("whistle");
       if (["Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.code)) event.preventDefault();
     });
     addEventListener("keyup", (event) => {
       const wasDown = this.keys.delete(event.code);
       const action = KEYS[event.code] ?? DRIVING_KEYS[event.code];
       if (action) this.release(action);
+      if (event.code === WHISTLE_KEY) this.release("whistle");
       if (wasDown && (event.code === "Enter" || PRESS_KEYS.includes(event.code))) this.release("press");
     });
     canvas.addEventListener("wheel", (event) => {

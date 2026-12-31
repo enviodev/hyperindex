@@ -118,6 +118,8 @@ export class Theme {
   private source: AudioBufferSourceNode | null = null;
   /** The last to ask for it, until it is there. */
   private asked: symbol | null = null;
+  /** When a beat of it was or will be, as long as it plays or somebody waits for it. */
+  beatsFrom: number | null = null;
 
   constructor(context: AudioContext) {
     this.level = context.createGain();
@@ -135,7 +137,7 @@ export class Theme {
   async play(seconds = 0.05): Promise<void> {
     if (this.source || this.asked) return;
     const { context } = this.level;
-    const askedAt = context.currentTime;
+    const askedAt = (this.beatsFrom = context.currentTime);
     if (this.buffer) return this.begin(this.buffer, askedAt, seconds);
     const asked = (this.asked = Symbol());
     await this.drawn;
@@ -155,7 +157,7 @@ export class Theme {
     this.source.start(at);
   }
   fade(seconds: number): void {
-    this.asked = null;
+    this.asked = this.beatsFrom = null;
     if (!this.source) return;
     const { context, gain } = this.level;
     gain.cancelScheduledValues(context.currentTime);
