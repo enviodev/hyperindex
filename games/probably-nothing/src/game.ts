@@ -23,6 +23,7 @@ import { CueCard } from "./world/cue-card.ts";
 import { clamp } from "./engine/math.ts";
 import { FONTS } from "./engine/text.ts";
 import { Voices } from "./engine/voices.ts";
+import { CURTAIN_SECONDS } from "./ride/endings.ts";
 import { Ride, type Trip } from "./ride/ride.ts";
 import { sayOnlyOnce } from "./ride/told-when-seen.ts";
 import { Save, type SaveData } from "./save.ts";
@@ -34,10 +35,10 @@ import { DESKTOP } from "./story/desktop-words.ts";
 import { firstCall } from "./story/first-call.ts";
 import { darkStory, PAPER_TORN } from "./story/dark-story.ts";
 import { fill, formatAnswer, wrongLine } from "./story/lines.ts";
-import { type Noticed, nothingNoticed, Noticing, wrongAnswer } from "./story/helpline-has-read-you.ts";
+import { type Noticed, nothingNoticed, Noticing, saidToYou, wrongAnswer } from "./story/helpline-has-read-you.ts";
 import { BACK_UP, FELL, LINE_IS_DOWN, ON_THE_STRING, PICTURE_IS_GONE, STILL_LOADING, TEMPTED, WAYS_BACK } from "./story/collapse-lines.ts";
 import { nudge } from "./story/nudge.ts";
-import { LAMP_LESSON, LOCKED, LOOK, MORNING, isAsked, STORY, type Line, type Nudges, UNANSWERED } from "./story/script.ts";
+import { LAMP_LESSON, LOCKED, LOOK, MORNING, isAsked, STORY, type Line, type Nudges, UNANSWERED, WHO_CALLED } from "./story/script.ts";
 import { Talk } from "./story/talk.ts";
 import { measure } from "./together/measure.ts";
 import type { Visit } from "./together/visit.ts";
@@ -745,7 +746,7 @@ export class Game {
           talk.hush();
           audio.pickUp();
           cabin.isAnswered = true;
-          await say(call);
+          await say(saidToYou(call, save.data));
           cabin.isAnswered = false;
           audio.clunk(0.4);
         }
@@ -874,7 +875,7 @@ export class Game {
     this.noticing = null;
     this.endWay();
     if (typeof result === "string") return { go: "down", card: result, back: backHere() };
-    await this.curtain.close(1.1);
+    await this.curtain.close(CURTAIN_SECONDS);
     if (envelope && !result) leaveEnvelopePage();
     if (!result) return HOME;
     if (envelope) return this.afterEnvelope(envelope);
@@ -914,7 +915,7 @@ export class Game {
     audio.pickUp();
     cabin.isAnswered = true;
     await pause(0.5);
-    await say(MORNING.call);
+    await say(WHO_CALLED[this.services.save.data.helps ?? "envelope"]);
     cabin.isAnswered = false;
     cabin.unlocked = true;
     cabin.suggest("door");
