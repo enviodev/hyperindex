@@ -25,11 +25,11 @@ test("each has the only place that is kept in its hall, out of the way of the ar
   const wrong = RIDES.flatMap((ride) => {
     const { style } = LOOKS[ride];
     const [scenes, plans] = [sightSides(ride), plansOf(ride)];
-    return [HANGS[style], FROM_GRANDAD[style]].flatMap((table) => Object.entries(table ?? {}).flatMap(([number, { print, side, bay }]) => {
+    return [HANGS[style], FROM_GRANDAD[style]].flatMap((table) => Object.entries(table ?? {}).flatMap(([number, { print, side, bay, isSpokenOf }]) => {
       const hall = Number(number);
       const faults = {
         "is not on the ride": hall >= countHalls(ride),
-        "has no place of its own": JSON.stringify(STYLES[style].keptBays(hall).map((kept) => [kept.side, kept.bay])) !== JSON.stringify([[side, bay]]),
+        "has no place of its own": JSON.stringify(STYLES[style].keptBays(hall).map((kept) => [kept.side, kept.bay])) !== JSON.stringify([[side, bay], ...(isSpokenOf ? [[side, bay - 1]] : [])]),
         "is not there": plans[hall] !== undefined && printsIn(plans[hall]).filter((other) => other === print).length !== 1,
         "is behind the arch": bay === 0,
         "is behind a scene": scenes.get(hall)?.includes(side) === true && SCENE_BAYS.includes(bay),

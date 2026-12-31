@@ -847,7 +847,7 @@ function place({ floor, track, planted, hangs, fromGrandad, leaning, events, she
     ...rest,
     keptBays: (hall, isAnotherStory = false) => {
       const hanging = hangs?.[hall] ?? (isAnotherStory ? undefined : fromGrandad?.[hall]);
-      if (hanging) return [hanging];
+      if (hanging) return hanging.isSpokenOf ? [hanging, { side: hanging.side, bay: hanging.bay - 1 }] : [hanging];
       if (!planted?.[hall]) return [];
       const side = hall % 2 ? 1 : -1;
       const bay = rest.clearBays?.includes(2) ? 3 : 2;

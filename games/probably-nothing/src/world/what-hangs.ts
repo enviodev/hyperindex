@@ -6,6 +6,8 @@ import type { Decal } from "./prints.ts";
 export interface Hanging extends Bay {
   print: Decal;
   behind: number;
+  /** Somebody speaks of it while it is still far away, so the bay before it is kept free as well. */
+  isSpokenOf?: true;
 }
 /** By the number of the hall. */
 export type Hangings = Readonly<Record<number, Hanging>>;
@@ -42,5 +44,5 @@ export const FROM_GRANDAD: Partial<Record<StyleId, Hangings>> = {
   cutouts: { 2: at(LEFT, 2, "myCurtains") },
   unfinished: { 0: at(LEFT, 3, "fiveDollars") },
   // GM-9 speaks of it, and looks at 6.45 m: src/story/script.ts.
-  morning: { 6: at(LEFT, 2, "changedMyMind", 0.6) },
+  morning: { 6: { ...at(LEFT, 2, "changedMyMind", 0.6), isSpokenOf: true } },
 };
