@@ -605,9 +605,9 @@
     }
   },
   "paints": {
-    "gold, brass": { "low": [0.66, 0.495, 0.157], "traced": [0.855, 0.668, 0.243] },
-    "gold, coin": { "low": [0.756, 0.581, 0.107], "traced": [0.938, 0.75, 0.178] },
-    "gold, pale": { "low": [0.73, 0.597, 0.304], "traced": [0.908, 0.765, 0.431] },
+    "gold, brass": { "low": [0.662, 0.501, 0.189], "traced": [0.876, 0.693, 0.291] },
+    "gold, coin": { "low": [0.756, 0.583, 0.145], "traced": [0.955, 0.77, 0.231] },
+    "gold, pale": { "low": [0.73, 0.6, 0.323], "traced": [0.925, 0.785, 0.462] },
     "duck, bear": { "low": [0.704, 0.257, 0.201], "traced": [0.96, 0.401, 0.31] },
     "duck, bull": { "low": [0.253, 0.567, 0.284], "traced": [0.395, 0.792, 0.424] },
     "duck, whale": { "low": [0.218, 0.421, 0.67], "traced": [0.343, 0.622, 0.894] },
@@ -907,5 +907,10 @@
       }
     }
   },
-  "changed": []
+  "changed": [
+    {
+      "what": "gold",
+      "because": "gold is a paint out of a toy box and no metal, which had nothing here to mirror"
+    }
+  ]
 }

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { ForTheEye } from "../world/chosen-pieces.ts";
 
 /** Seconds between two looks: it is a lot of work. */
 const EVERY = 0.25;
@@ -36,7 +37,7 @@ export class PlainSight {
     return ray.far <= 0 || !this.isHit(this.scene);
   }
   private isHit(object: THREE.Object3D): boolean {
-    if (!object.visible || this.hidesNothing.has(object)) return false;
+    if (!(object instanceof ForTheEye ? object.isThere : object.visible) || this.hidesNothing.has(object)) return false;
     if (hides(object) && this.hits(object)) return true;
     return object.children.some((child) => this.isHit(child));
   }

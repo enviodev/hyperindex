@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { ChosenByEye } from "./chosen-by-eye.ts";
 import { DrawnDistances } from "./drawn-distances.ts";
 import { Glow } from "./glow.ts";
 import { Gaze, type Look } from "./gaze.ts";
@@ -362,9 +363,16 @@ export class Gfx {
 }
 
 /** Makes hidden things and those out of sight count, all but lights: a light more or less, and every shader is another. Returns how to undo it. */
-function showEverything(scene: THREE.Scene): () => void {
+export function showEverything(scene: THREE.Scene): () => void {
   const hidden: THREE.Object3D[] = [];
   const culled: THREE.Object3D[] = [];
+  const chosen: ChosenByEye[] = [];
+  // What stands nowhere near hides itself when it is asked for everything, so that comes before anything is made to show.
+  scene.traverse((object) => void (object instanceof ChosenByEye && chosen.push(object)));
+  for (const object of chosen) {
+    object.showAll();
+    object.autoUpdate = false;
+  }
   const isLamp = (root: THREE.Object3D): boolean => root instanceof THREE.Light || root.children.some(isLamp);
   scene.traverse((object) => {
     if (!object.visible && !isLamp(object)) hidden.push(object);
@@ -375,5 +383,6 @@ function showEverything(scene: THREE.Scene): () => void {
   return () => {
     for (const object of hidden) object.visible = false;
     for (const object of culled) object.frustumCulled = true;
+    for (const object of chosen) object.autoUpdate = true;
   };
 }

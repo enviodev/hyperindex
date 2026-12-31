@@ -33,7 +33,7 @@ export class Cards<Owner extends object> {
     this.context = canvas.getContext("2d")!;
     this.texture = canvasTexture(canvas);
     this.owners = new Array<Owner | null>(layout.columns * layout.rows).fill(null);
-    const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.88, side: THREE.DoubleSide, envMapIntensity: 0.4 });
+    const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.88, side: THREE.DoubleSide });
     // What is written can be read in a red room, too.
     material.defines = { ...material.defines, KEEPS_ITS_COLORS: "" };
     litByHalls(material);
