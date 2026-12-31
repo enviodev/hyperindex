@@ -66,11 +66,10 @@ export class Machine {
       }
     }
     for (let i = 0; i < 9; i++) wires.push(new THREE.TorusGeometry(0.15 + (i % 2) * 0.03, 0.011, 6, 30).rotateX(Math.PI / 2).translate(0.2, -0.62 - i * 0.032, 0.1));
-    add(plates, gold);
-    add(rods, steel);
+    // One mesh for each metal: every other one would be another draw.
+    add([...plates, new THREE.CylinderGeometry(0.21, 0.19, 0.5, 40).translate(0, -2.42, 0), new THREE.CylinderGeometry(0.06, 0.02, 0.16, 20).translate(0, -2.75, 0)], gold);
+    add([...rods, new THREE.CylinderGeometry(0.16, 0.16, 1.4, 20).translate(0, 0.7, 0), new THREE.CylinderGeometry(0.05, 0.05, 1.4, 12).translate(0.45, 0.7, 0.2), new THREE.CylinderGeometry(0.05, 0.05, 1.4, 12).translate(-0.4, 0.7, -0.3)], steel);
     add(wires, copper);
-    add([new THREE.CylinderGeometry(0.21, 0.19, 0.5, 40).translate(0, -2.42, 0), new THREE.CylinderGeometry(0.06, 0.02, 0.16, 20).translate(0, -2.75, 0)], gold);
-    add([new THREE.CylinderGeometry(0.16, 0.16, 1.4, 20).translate(0, 0.7, 0), new THREE.CylinderGeometry(0.05, 0.05, 1.4, 12).translate(0.45, 0.7, 0.2), new THREE.CylinderGeometry(0.05, 0.05, 1.4, 12).translate(-0.4, 0.7, -0.3)], steel);
     this.glow = new THREE.PointLight(LIGHT.waits, 0, 7, 2);
     this.glow.position.set(0, -1.6, 1.7);
     this.group.add(this.glow);
