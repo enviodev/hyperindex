@@ -3,6 +3,7 @@ import { beforeAll, expect, test } from "vitest";
 import { LENS_SHADER } from "../src/engine/gfx.ts";
 import { COMBINE } from "../src/engine/raytrace-shaders.ts";
 import { lightWay, HOURS } from "../src/world/daylight-hours.ts";
+import { hallLamps } from "../src/world/hall-light.ts";
 import { SUNLIGHT_FRAGMENT } from "../src/world/daylight-shaders.ts";
 import { type Dot, LightOnPaper, lens, lightOf, readShaders, type Rgb, type Shaders } from "./light/lens-on-paper.ts";
 import { litSurface } from "./light/shader-text.ts";
@@ -28,7 +29,8 @@ const PARTS: Record<string, Part> = {
   "a shine": { shader: SURFACE, from: "float shine = specularBRDF.g", to: "* 0.32;", numbers: "3.0 0.5 0.75 0.62 0.4 0.32" },
   "how colour is kept": { shader: SURFACE, from: "vec4 keepDrawn(vec3 color, float nearness) {", numbers: "0.0 4.0 1.0" },
   "paint and shares of light": { shader: SURFACE, from: "float ambientShare = clamp(", to: "ambientShare * 0.49);", numbers: "0.3 0.6 0.1 0.3 0.6 0.1 1e-5 0.0 1.0 1.0 0.6 0.0 1.0 0.49", unfelt: { numbers: "1e-5 0.0 1.0 1.0 0.6 1.0", because: "Limits that nothing here goes past, and the shade that is painted into a texture." } },
-  "lamps of the halls": { shader: SURFACE, from: "if (uHallsOn > 0.5) {", numbers: "0.5 13.0 128.0 0.0 0.0 0.5 13.0 0.001 0.001 0.0 3.05 0.0 0.05 1.0 0.02 0.42 0.0 0.35", unfelt: { numbers: "0.5 13.0 128.0 0.001 0.001 0.35", because: "Whether there are halls and a lamp in this one, and which one it is. Nothing but a lampshade is nearer to a lamp than the last." } },
+  "lamps of the halls": { shader: SURFACE, from: "if (uHallsOn > 0.5) {", numbers: "0.5 13.0 128.0 0.0 0.0 0.5 13.0 0.001 0.001 0.0 3.05 0.0 0.05 1.0 0.02 0.42 0.0 0.35 0.0 0.0", unfelt: { numbers: "0.5 13.0 128.0 0.001 0.001 0.35 0.0", because: "Whether there are halls and a lamp in this one, and which one it is, and whether a scene has one. Nothing but a lampshade is nearer to a lamp than the last but one." } },
+  "lamps over scenes": { shader: SURFACE, from: "vec3 lightOfStage(vec3 toStage, float side) {", numbers: "0.2639 0.7037 0.6597 0.001 1.00000 0.71569 0.42327 4.2000 1.6000 0.6000 0.8500 0.35", unfelt: { numbers: "0.001 0.35", because: "Limits, for whatever touches the lamp." } },
   "what walls pass on": { shader: SURFACE, from: "Bounce hallBounceAt(vec3 fromLamp, vec3 normal, vec3 mirrored, int light) {", numbers: "0.25 3.6000 0.0000 19.5000 7.2000 4.5000 39.0000 0.03571 0.96429 2.0 1.00", unfelt: { numbers: "0.03571 0.96429", because: "The outermost half of a probe, which is behind the wall." } },
   "which way it comes from": { shader: SURFACE, from: "float bounceFacing(vec3 lean, vec3 direction) {", numbers: "0.95 0.5 0.5 0.0001 1.0 2.0 1.0 1.0 1.0 1.0 0.0001", unfelt: { numbers: "0.95 0.0001 0.0001", because: "Limits that nothing here goes past." } },
   "how colour is read back": { shader: COMBINE, from: "vec3 drawnColor(vec3 kept) {", numbers: "1.0 0.002 0.25", unfelt: { numbers: "0.002", because: "Only keeps what is white from being divided by nothing." } },
@@ -85,6 +87,14 @@ function* feel(light: LightOnPaper, shaders: Shaders): Generator<number> {
   // The edge of a patch, bars and leaves, near the hole and further from it.
   for (const aside of [1.5, 1.6, 1.65, 1.75, 1.95, 2.05]) for (const how of [{ aside: [aside, 0] as const }, { aside: [0, aside] as const, behind: 0.3 }, { aside: [aside, 0] as const, behind: -0.2 }]) yield* light.drawn(floor, { sun: how });
   for (const aside of [0, 0.03, 0.05, 0.1, 0.5, 0.57]) for (const behind of [3, 0.2]) yield* light.drawn(floor, { sun: { aside: [aside, 0.7 + aside], bars: 1 + 8 * 2, behind } });
+  // A lamp over a scene: right in it, at the edge of its cone, and further and further off.
+  for (const side of [-1, 1] as const) {
+    hallLamps.setStage(0, side, -17, 5);
+    const found = ([[2, 1.2, -17], [2.6, 1.2, -16], [2.9, 0.3, -16.5], [2.6, 2.5, -16.3], [1.2, 0.2, -17.5], [2.4, 2, -16]] as const).flatMap(([x, y, z]) => light.drawn({ paint: WALL, at: new THREE.Vector3(side * x, y, z), normal: FLOOR_NORMAL, eye: EYE }));
+    // Out again before anybody has had enough and goes no further.
+    hallLamps.setStage(0, side, -17, 0);
+    yield* found;
+  }
   for (const leaves of [0.3, 0.6, 0.72]) yield* light.drawn(floor, { sun: { leaves } });
 }
 let light: (shaders: Shaders) => LightOnPaper;

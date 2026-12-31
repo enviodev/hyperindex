@@ -97,10 +97,10 @@ test("the light of the halls takes twenty reads a dot, and two of them say how t
   expect({ many: materials.length > 40, tooDear }).toEqual({ many: true, tooDear: [] });
 });
 test("whatever is asked of the line again is noticed", () => {
-  // As it was: each direction had the line read for itself, and there are five of them.
+  // As it was: each direction had the line read for itself, and there are nine of them with a lamp over each of four scenes.
   const again = (turn: string) => `lineTurned(${turn},`, turn = "lineTurnAt(vHallPosition.z)";
   const asked = lit((text) => text.replace(/vec4 turnHere = [^;]+;/, "").replaceAll(again("turnBack"), again(`turnedBack(${turn})`)).replaceAll(again("turnHere"), again(turn)));
-  expect([ofHalls(mostReads(lit(), { never: IN_A_HALL })), ofHalls(mostReads(asked, { never: IN_A_HALL }))]).toEqual([{ halls: 20, line: 2 }, { halls: 28, line: 10 }]);
+  expect([ofHalls(mostReads(lit(), { never: IN_A_HALL })), ofHalls(mostReads(asked, { never: IN_A_HALL }))]).toEqual([{ halls: 20, line: 2 }, { halls: 36, line: 18 }]);
 });
 test("light goes the way that the line lies, there and back, on every ride", () => {
   // The game goes round between two places of the table, and a card goes straight: that is less than rounding, or a lamp and its light would part.

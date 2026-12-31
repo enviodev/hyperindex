@@ -53,9 +53,9 @@ class Numbers extends Picture {
 }
 /** What a rough thing mirrors of its surroundings: three has the table for it, and lends it to nobody. */
 const MIRRORED = new Numbers(new THREE.DataTexture(Uint16Array.from(readFileSync(new URL("../../node_modules/three/src/renderers/shaders/DFGLUTData.js", import.meta.url), "utf8").match(/0x[\da-f]{4}/g)!, Number), 16, 16, THREE.RGFormat, THREE.HalfFloatType));
-const valueOf = (value: unknown): Value => (value instanceof THREE.DataTexture || value instanceof THREE.Data3DTexture ? new Numbers(value) : value instanceof THREE.Color ? value.toArray() : value instanceof THREE.Vector2 || value instanceof THREE.Vector3 || value instanceof THREE.Vector4 ? value.toArray() : value instanceof THREE.Texture || value === null ? new PlainPicture(0, 0, 0, 1) : (value as Value));
+const valueOf = (value: unknown): Value => (value instanceof THREE.DataTexture || value instanceof THREE.Data3DTexture ? new Numbers(value) : value instanceof THREE.Color ? value.toArray() : value instanceof THREE.Vector2 || value instanceof THREE.Vector3 || value instanceof THREE.Vector4 ? value.toArray() : value instanceof THREE.Texture || value === null ? new PlainPicture(0, 0, 0, 1) : Array.isArray(value) ? (value.map(valueOf) as Value) : (value as Value));
 /** Uniforms as they stand now. */
-const givenBy = (uniforms: Readonly<Record<string, THREE.IUniform>>): Given => Object.fromEntries(Object.entries(uniforms).map(([name, { value }]) => [name, valueOf(value)]));
+export const givenBy = (uniforms: Readonly<Record<string, THREE.IUniform>>): Given => Object.fromEntries(Object.entries(uniforms).map(([name, { value }]) => [name, valueOf(value)]));
 
 // ---- The lens ----
 

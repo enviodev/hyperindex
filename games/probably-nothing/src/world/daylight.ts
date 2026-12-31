@@ -3,8 +3,8 @@ import { loadTexture } from "./load-texture.ts";
 import type { Gfx, Quality } from "../engine/gfx.ts";
 import { drawnUniforms } from "../engine/raytrace-shaders.ts";
 import { belongsOutside } from "../engine/raytrace-surface.ts";
-import { approach, clamp, lerp, Random, smoothstep } from "../engine/math.ts";
-import { type Beat, beatIn, BEATS, between, copied, type DaylightChapter, frozen, type Hour, type HourId, HOURS, lampLevel, lightWay, type Moment, momentAt, VIEWS } from "./daylight-hours.ts";
+import { approach, lerp, Random, smoothstep } from "../engine/math.ts";
+import { type Beat, beatIn, BEATS, between, copied, type DaylightChapter, frozen, type Hour, type HourId, HOURS, lightWay, type Moment, momentAt, VIEWS } from "./daylight-hours.ts";
 import { NEAR_HOLES, OUTSIDE_FRAGMENT, OUTSIDE_VERTEX, SHAFT_FRAGMENT, SHAFT_VERTEX, SUNLIGHT_FRAGMENT, SUNLIGHT_VERTEX } from "./daylight-shaders.ts";
 import type { Cone } from "./chosen-pieces.ts";
 import { ForestAllRound } from "./forest-all-round.ts";
@@ -206,7 +206,7 @@ const SHADED = { sun: 0.88, sky: 0.45 };
  * walls, and the sun or the moon that shines in through them, onto the floor, the shelves and the dust.
  */
 export class Daylight {
-  /** 0 at the start of the ride and 1 at its end, for the lamp far off that goes dim on the way. */
+  /** Nobody asks for it any more. It goes with the line in src/ride/ride.ts that still sets it. */
   along = 0;
   /** Lights nothing by itself: a patch has the shape of its hole, and this only knows what stands in the way. */
   readonly sun = new THREE.DirectionalLight("#fff", 0);
@@ -448,7 +448,7 @@ export class Daylight {
     uniforms.uGlow.value = lerp(from.glow, to.glow, now.mix);
     uniforms.uContrast.value = lerp(from.contrast, to.contrast, now.mix);
     uniforms.uColor.value = lerp(from.color, to.color, now.mix);
-    uniforms.uHouseLamp.value = now.houseLamp * (isChapter(this.time) ? lampLevel(this.time, clamp(this.along, 0, 1)) : 1);
+    uniforms.uHouseLamp.value = now.houseLamp;
     airOf(daylightUniforms.uForestAir.value, uniforms.uGain.value, now.tint, uniforms.uContrast.value);
   }
 

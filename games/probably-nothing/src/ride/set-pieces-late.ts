@@ -8,6 +8,8 @@ import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { bayZ, type Hall, type ThingRecord } from "../world/tunnel.ts";
+import { NEW_THINGS } from "./hall-book.ts";
+import { HeldBreath, HOLDS_ITS_BREATH } from "./held-breath.ts";
 import type { Ride } from "./ride.ts";
 import { sightSides } from "./sights/index.ts";
 import { otherColor, Visitors } from "./visitors.ts";
@@ -46,10 +48,9 @@ export class Dials implements SetPiece {
       }
     }
     context.fillStyle = "#1d1812";
-    context.font = `600 38px ${FONTS.sign}`;
-    context.fillText("ONE DOLLAR", 0, 96);
-    context.font = `500 39px ${FONTS.sign}`;
-    context.fillText("NOW", 0, 136);
+    // Large, or the wagon is past before anybody has read it.
+    context.font = `600 84px ${FONTS.sign}`;
+    context.fillText("$1 NOW", 0, 140);
     const map = canvasTexture(canvas);
     const face = new THREE.MeshStandardMaterial({ map, roughness: 0.55, emissiveMap: map, emissive: "#ffcf92", emissiveIntensity: 0.34 });
     const red = new THREE.MeshStandardMaterial({ color: "#2a0d08", roughness: 0.5 });
@@ -110,10 +111,10 @@ export class Bank extends Dials {
     const counters = new THREE.InstancedMesh(beam(2.4, 0.07, 0.5, 0, 0.95, 0.2), oak, shut.length * 2);
     counters.castShadow = counters.receiveShadow = true;
     counters.frustumCulled = false;
-    const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 54 }], 560, 260, { background: "#fff2d6", ink: "#4a2a5a", border: "#4a2a5a", wear: 0.2 });
+    const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 62 }], 560, 280, { background: "#fff2d6", ink: "#4a2a5a", border: "#4a2a5a", wear: 0.2 });
     const paper = new THREE.MeshStandardMaterial({ map, roughness: 0.8 });
     litByHalls(paper);
-    const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.335), paper, shut.length * 2);
+    const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 0.75), paper, shut.length * 2);
     notices.frustumCulled = false;
     notices.receiveShadow = true;
     const scenes = sightSides("weekend");
@@ -133,28 +134,35 @@ export class Bank extends Dials {
   }
 }
 
+const LAMPS_NOW = "#fff0d8";
+const AMONG_THE_RIGS = NEW_THINGS.merge.filter(({ isLight }) => !isLight);
 /** September 2022. Rows of the computer from the first ride, and then they may all sleep. */
 export class Rigs implements SetPiece {
-  /** The first block without them, 15,537,394. */
-  private static readonly QUIET = 6;
   private readonly digging: Crowd;
   private readonly asleep: Crowd;
   private off = false;
   private darkFor = 0;
+  /** While everybody waits whether it has worked. The first block without the machines is 15,537,394. */
+  private breath: HeldBreath | null = null;
+  private hasHeld = false;
   constructor(digging: Pick<Model, "parts">, asleep: Pick<Model, "parts">) {
     this.digging = new Crowd(digging, 28);
     this.asleep = new Crowd(asleep, 28);
   }
   start(ride: Ride): void {
     ride.scene.add(this.digging.group, this.asleep.group);
-    for (const hall of ride.tunnel.halls) if (hall.index < Rigs.QUIET) hall.bright = 0.7;
+    for (const hall of ride.tunnel.halls) if (hall.index < HOLDS_ITS_BREATH) hall.bright = 0.7;
     this.arrange(ride);
   }
   enter(ride: Ride, hall: Hall): void {
-    if (hall.index === Rigs.QUIET && !this.off) this.switchOff(ride);
+    if (hall.index >= HOLDS_ITS_BREATH && !this.hasHeld) {
+      this.hasHeld = true;
+      const breath = (this.breath = new HeldBreath({ halls: ride.tunnel.halls.length, isStill: ride.services.gfx.reducedMotion }));
+      ride.tunnel.breath = (index) => breath.at(index);
+    }
     this.arrange(ride);
   }
-  /** The roar goes, and the tune that was under it all the time goes on. */
+  /** The battery is on. The roar goes and all lamps with it, and the tune that was under it all the time goes on. */
   private switchOff(ride: Ride): void {
     this.off = true;
     this.darkFor = LAMPS_BACK_AFTER;
@@ -165,14 +173,25 @@ export class Rigs implements SetPiece {
       ride.tunnel.switchOff(hall);
     }
   }
+  /** Every lamp is on, and it costs next to nothing. */
+  private shineAnew(ride: Ride): void {
+    for (const hall of ride.tunnel.halls) {
+      if (hall.index < HOLDS_ITS_BREATH - 2) continue;
+      hall.bright = 0.9;
+      // One that is on already only turns white, or it would go out and warm up again.
+      if (hall.lit) hall.color.set(LAMPS_NOW);
+      else ride.tunnel.switchOn(hall, LAMPS_NOW);
+    }
+    ride.services.audio.play("bright");
+  }
   private arrange(ride: Ride): void {
     this.digging.begin();
     this.asleep.begin();
     const first = Math.max(0, ride.hallIndex - 1);
     for (let hall = first; hall < Math.min(ride.tunnel.halls.length, first + 7); hall++) {
       for (const side of [-1, 1] as const) {
-        // Where something else happens, there is no room for them.
-        if (ride.isClaimed(hall, side)) continue;
+        // Where something else happens, there is no room for them. What was made to stand between two of them leaves them where they are.
+        if (ride.isClaimed(hall, side) && !AMONG_THE_RIGS.some((one) => one.hall === hall && one.side === side)) continue;
         for (const bay of [1, 3]) {
           const z = -hall * HALL_LENGTH - bayZ(bay);
           (this.off ? this.asleep : this.digging).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35));
@@ -188,21 +207,28 @@ export class Rigs implements SetPiece {
       this.switchOff(ride);
       this.arrange(ride);
     }
+    this.breathe(ride, dt);
     if (!this.off) {
-      audio.setRigs(0.3);
+      audio.setRigs(0.3 * (this.breath?.at(HOLDS_ITS_BREATH) ?? 1));
       if (Math.random() < dt * 5) gfx.addShake(0.05);
       return;
     }
     if (this.darkFor <= 0) return;
     this.darkFor -= dt;
-    if (this.darkFor > 0) return;
-    // Every lamp back on, and it costs next to nothing.
-    for (const hall of ride.tunnel.halls) {
-      if (hall.index < Rigs.QUIET - 2) continue;
-      hall.bright = 0.9;
-      ride.tunnel.switchOn(hall, "#fff0d8");
+    if (this.darkFor <= 0) this.shineAnew(ride);
+  }
+  /** The lamps go down, and nobody is in the dark. If the machines still run, they lie down while nobody could say when. */
+  private breathe(ride: Ride, dt: number): void {
+    const { breath } = this;
+    if (!breath) return;
+    breath.update(dt, { speaks: ride.teller.says === "story", goesOn: ride.fast || ride.hallIndex !== HOLDS_ITS_BREATH });
+    if (breath.isTurned && !this.off) {
+      this.off = true;
+      ride.services.audio.setRigs(0, 1.6);
+      this.arrange(ride);
+      this.shineAnew(ride);
     }
-    audio.play("bright");
+    if (breath.isOver) this.breath = ride.tunnel.breath = null;
   }
   dispose(): void {
     this.digging.dispose();
@@ -210,11 +236,46 @@ export class Rigs implements SetPiece {
   }
 }
 
+/** One of the suitcases that roll away with somebody's money. */
+export interface Suitcase {
+  z: number;
+  speed: number;
+  /** 0 to 1: it is as large as it gets. */
+  size: number;
+}
+const ROLLS = {
+  /** Metres a second, and how much faster or slower one is than another. */
+  speed: 2.6, differs: 0.1,
+  /** Metres to the next one, which slows down behind it. */
+  apart: 0.7,
+  /** Metres from one joint of the floor to the next, how high a suitcase jumps there, and how far it tilts. */
+  joint: 1.3, up: 0.025, tilt: (4 * Math.PI) / 180, jumpsFor: 0.35,
+  /** Seconds in which one comes and goes, and metres behind the wagon at which it does. */
+  comes: 0.5, goesAt: 3,
+} as const;
+/** The first in the list is the first on the way. */
+export function rollOn(suitcases: Suitcase[], dt: number, wagon: number): void {
+  for (const [i, one] of suitcases.entries()) {
+    const before = suitcases[i - 1];
+    one.z += dt * one.speed;
+    if (before) one.z = Math.min(one.z, before.z - ROLLS.apart);
+    one.size = clamp(one.size + (one.z > wagon + ROLLS.goesAt ? -dt : dt) / ROLLS.comes, 0, 1);
+  }
+  while (suitcases[0] && suitcases[0].size === 0 && suitcases[0].z > wagon + ROLLS.goesAt) suitcases.shift();
+}
+/** 0 to 1: how far up it is over a joint of the floor. */
+export function jumpAt(z: number): number {
+  const along = (((z % ROLLS.joint) + ROLLS.joint) % ROLLS.joint) / ROLLS.jumpsFor;
+  return along < 1 ? Math.sin(along * Math.PI) ** 2 : 0;
+}
 const SUITCASES = ["#ee8a7a", "#7fb8dc", "#8fd0bd"].map((color) => new THREE.Color(color));
+const tilt = new THREE.Matrix4();
 /** November 2022. One stroke of the bell for each withdrawal. */
 export class Withdrawals implements SetPiece {
   private readonly suitcases: Crowd;
-  private readonly rolling: { x: number; z: number }[] = [];
+  private readonly rolling: (Suitcase & { color: number })[] = [];
+  private readonly random = new Random("suitcases");
+  private rolled = 0;
   private strokes = 0;
   private nextIn = 0;
   private spacing = 0.3;
@@ -223,18 +284,18 @@ export class Withdrawals implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.suitcases.group);
-    const paperSaying = (first: string, second: string) => {
-      const map = plateTexture([{ text: first, size: 34 }, { text: second, size: 44 }], 256, 160, { background: "#fff6df", ink: "#4a3a6a" });
+    const paperSaying = (lines: readonly string[]) => {
+      const map = plateTexture(lines.map((text) => ({ text, size: 50 })), 256, 200, { background: "#fff6df", ink: "#4a3a6a" });
       const paper = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.25, roughness: 0.85 });
       litByHalls(paper);
       return paper;
     };
-    const shape = new THREE.PlaneGeometry(0.72, 0.45);
-    // Beside an arch. The box with the date is on the other side.
-    for (const [index, first, second] of [[2, "YOUR MONEY IS", "ON ITS WAY"], [5, "IT STOPPED", "FOR LUNCH"]] as const) {
-      const sheet = new THREE.Mesh(shape, paperSaying(first, second));
+    const shape = new THREE.PlaneGeometry(0.84, 0.656);
+    // On an arch, up where it is wide: beside it they were out of an upright picture before anybody had read them. The box with the date is on the other side.
+    for (const [index, ...lines] of [[2, "YOUR MONEY", "IS ON", "ITS WAY"], [5, "STOPPED", "FOR LUNCH"]] as const) {
+      const sheet = new THREE.Mesh(shape, paperSaying(lines));
       sheet.receiveShadow = true;
-      sheet.position.set(-2.5, 1.62 + (index % 2) * 0.12, -index * HALL_LENGTH + 0.36);
+      sheet.position.set(-1.95, 2.8 + (index % 2) * 0.05, -index * HALL_LENGTH + 0.36);
       sheet.rotation.z = (index % 4) * 0.03 - 0.045;
       ride.scene.add(sheet);
     }
@@ -249,7 +310,7 @@ export class Withdrawals implements SetPiece {
     for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 6 ? 1 : 0); i++) {
       const z = ride.z - 38 - i * 1.6;
       // On another day nobody packs.
-      if (!ride.tunnel.halls[Math.floor(-z / HALL_LENGTH)]?.data.drawn) this.rolling.push({ x: 1.51, z });
+      if (!ride.tunnel.halls[Math.floor(-z / HALL_LENGTH)]?.data.drawn) this.rolling.push({ z, size: 0, speed: ROLLS.speed * (1 + (this.random.next() * 2 - 1) * ROLLS.differs), color: this.rolled++ });
     }
   }
   update(ride: Ride, dt: number): void {
@@ -260,11 +321,14 @@ export class Withdrawals implements SetPiece {
       ride.services.audio.bell(0.8);
       ride.life.served();
     }
+    rollOn(this.rolling, dt, ride.z);
+    const isStill = ride.services.gfx.reducedMotion;
     this.suitcases.begin();
-    for (const [i, suitcase] of this.rolling.entries()) {
-      suitcase.z += dt * 2.6;
-      if (suitcase.z > ride.z + 4) continue;
-      this.suitcases.add(at(suitcase.x, 0.02, suitcase.z, Math.PI / 2, 1.1), SUITCASES[i % SUITCASES.length]);
+    for (const { z, size, color } of this.rolling) {
+      if (size === 0) continue;
+      const jump = isStill ? 0 : jumpAt(z);
+      // The model lies across the way, so its own x is the way it goes.
+      this.suitcases.add(at(1.51, 0.02 + jump * ROLLS.up, z, Math.PI / 2, 1.1 * size).multiply(tilt.makeRotationZ(jump * ROLLS.tilt)), SUITCASES[color % SUITCASES.length]);
     }
     this.suitcases.end();
   }

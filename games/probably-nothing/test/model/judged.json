@@ -88,85 +88,58 @@
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 1: a PointLight #e5a171, number 9": {
-            "times": 1,
-            "worst": 1.429
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1935,
-        "no-lurch": 1935,
-        "looks-ahead": 1935,
+        "no-jolt": 1949,
+        "no-lurch": 1949,
+        "looks-ahead": 1949,
         "story-unbroken": 5,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 1935,
+        "always-something": 1949,
         "asked-in-time": 1,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 1: a PointLight #e5a171, number 9": {
-            "times": 1,
-            "worst": 1.429
-          }
-        },
-        "covered": {
-          "hall 5: the scene of hall 6": {
-            "times": 1,
-            "worst": 0.62
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3157,
-        "no-lurch": 3157,
-        "looks-ahead": 3157,
+        "no-jolt": 3142,
+        "no-lurch": 3142,
+        "looks-ahead": 3142,
         "story-unbroken": 5,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3157,
+        "always-something": 3142,
         "asked-in-time": 1,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 1: a PointLight #e5a171, number 9": {
-            "times": 1,
-            "worst": 1.429
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3472,
-        "no-lurch": 3472,
-        "looks-ahead": 3472,
+        "no-jolt": 3306,
+        "no-lurch": 3306,
+        "looks-ahead": 3306,
         "story-unbroken": 5,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3472,
+        "always-something": 3306,
         "asked-in-time": 1,
         "payoff": 35,
-        "less-motion": 3472,
+        "less-motion": 3306,
         "costs": 1
       },
       "known": {}
@@ -826,14 +799,7 @@
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 7: a PointLight #bec6a6, number 8": {
-            "times": 1,
-            "worst": 1.429
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
@@ -851,14 +817,7 @@
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 7: a PointLight #bec6a6, number 8": {
-            "times": 1,
-            "worst": 1.429
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
@@ -875,40 +834,26 @@
         "asked-in-time": 1,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 7: a PointLight #bec6a6, number 8": {
-            "times": 1,
-            "worst": 1.429
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3067,
-        "no-lurch": 3067,
-        "looks-ahead": 3067,
+        "no-jolt": 3361,
+        "no-lurch": 3361,
+        "looks-ahead": 3361,
         "story-unbroken": 3,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 3067,
+        "always-something": 3361,
         "asked-in-time": 1,
-        "payoff": 26,
-        "less-motion": 3067,
+        "payoff": 24,
+        "less-motion": 3361,
         "costs": 1
       },
-      "known": {
-        "calm-light": {
-          "hall 7: a PointLight #bec6a6, number 8": {
-            "times": 1,
-            "worst": 1.429
-          }
-        }
-      }
+      "known": {}
     }
   },
   "head": {
