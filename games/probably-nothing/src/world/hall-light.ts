@@ -97,8 +97,9 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
       .replace(
         "#include <lights_fragment_begin>",
         /* glsl */ `#include <lights_fragment_begin>
-        vec3 roomNormal = straightenDirection(normalize((vec4(geometryNormal, 0.0) * viewMatrix).xyz), vHallPosition.z);
-        vec3 roomMirrored = straightenDirection(normalize((vec4(reflect(-geometryViewDir, geometryNormal), 0.0) * viewMatrix).xyz), vHallPosition.z);
+        vec4 turnHere = lineTurnAt(vHallPosition.z), turnBack = turnedBack(turnHere);
+        vec3 roomNormal = lineTurned(turnBack, normalize((vec4(geometryNormal, 0.0) * viewMatrix).xyz));
+        vec3 roomMirrored = lineTurned(turnBack, normalize((vec4(reflect(-geometryViewDir, geometryNormal), 0.0) * viewMatrix).xyz));
         if (uHubOn > 0.5) {
           Bounce bounce = hubBounceAt(vHallPosition, roomNormal, roomMirrored);
           irradiance += bounce.irradiance;
@@ -124,7 +125,7 @@ export function litByHalls(material: THREE.MeshStandardMaterial): void {
             // The shade keeps it off the ceiling, all but a little. scripts/bake-light.ts has the same one.
             float shade = mix(0.05, 1.0, smoothstep(0.02, 0.42, direction.y));
             IncidentLight lamp;
-            lamp.direction = normalize((viewMatrix * vec4(bendDirection(direction, vHallPosition.z), 0.0)).xyz);
+            lamp.direction = normalize((viewMatrix * vec4(lineTurned(turnHere, direction), 0.0)).xyz);
             lamp.color = level * shade / max(reach * reach, 0.35);
             lamp.visible = true;
             RE_Direct(lamp, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
