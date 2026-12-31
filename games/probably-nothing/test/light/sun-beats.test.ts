@@ -25,8 +25,8 @@ interface Told {
   fastest: number;
 }
 const told = {} as Record<RideId, Told>;
-/** The same for somebody who goes through four halls in the time that one beat takes, and how that ends. */
-let rushed: { fastest: number; isThere: boolean };
+/** The same for somebody who goes through four halls in the time that one beat takes: the heaviest cloud that ever was, and the one that it ends with. */
+let rushed: { fastest: number; heaviest: number; last: number };
 let still: { lasts: number; isCovered: boolean; drifts: boolean };
 
 const zOf = (hall: number): number => -(hall + 0.5) * HALL_LENGTH;
@@ -80,10 +80,14 @@ beforeAll(async () => {
     if (id === "weekend") {
       ride.daylight.setTime(id);
       ride.daylight.update(0, 0, ride.camera);
-      const fastest = fastestOn(ride, 6, (part) => zOf(4 * part));
-      const { cover } = beatIn(id, 4);
-      fastestOn(ride, 12, () => zOf(4));
-      rushed = { fastest, isThere: (ride.daylight as unknown as { cover: number }).cover === cover };
+      const cloud = (): number => (ride.daylight as unknown as { cover: number }).cover;
+      let heaviest = 0;
+      const go = (to: (part: number) => number) => (part: number) => {
+        heaviest = Math.max(heaviest, cloud());
+        return zOf(to(part));
+      };
+      const fastest = Math.max(fastestOn(ride, 6, go((part) => 4 * part)), fastestOn(ride, 12, go(() => 4)));
+      rushed = { fastest, heaviest, last: cloud() };
     }
     ride.dispose();
   }
@@ -110,7 +114,11 @@ test("after a cloud the sun is stronger than under it, and the floor is brighter
   expect(weaker).toEqual([]);
 });
 test("light never jumps, from beat to beat, under clouds that drift, and with four halls in the time of one beat", () => {
-  expect({ jumps: RIDES.filter((id) => told[id].fastest > MOST_A_SECOND), rushed: { ...rushed, fastest: rushed.fastest <= MOST_A_SECOND } }).toEqual({ jumps: [], rushed: { fastest: true, isThere: true } });
+  expect({ jumps: RIDES.filter((id) => told[id].fastest > MOST_A_SECOND), rushed: rushed.fastest > MOST_A_SECOND }).toEqual({ jumps: [], rushed: false });
+});
+test("a beat that comes too soon waits for the one before it to be there", () => {
+  const [heavy, last] = [2, 4].map((hall) => beatIn("weekend", hall).cover);
+  expect({ heaviest: rushed.heaviest, last: rushed.last }).toEqual({ heaviest: heavy, last });
 });
 test("with less motion a cloud takes longer, stays, and nothing drifts", () => {
   expect(still).toEqual({ lasts: expect.closeTo(10, 0), isCovered: true, drifts: false });

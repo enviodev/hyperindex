@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
 import type { Ride } from "../../src/ride/ride.ts";
+import type { Gap } from "../../src/world/daylight.ts";
 import type { ChosenPieces, Cone } from "../../src/world/chosen-pieces.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { line } from "../../src/world/line.ts";
@@ -57,7 +58,28 @@ function missed(ride: Ride, z: number, way: THREE.Vector3): number {
   return many;
 }
 
-const found: Record<string, { missed: number; least: number; saved: number; chosen: number; metres: number }> = {};
+/** Metres round the wagon in which every hole that the sun finds has its light, wherever the wagon was when it was asked which are near. */
+const LIT = { behind: 8.5, ahead: 7 * HALL_LENGTH };
+interface Holes {
+  sunny: readonly Gap[];
+  openings: readonly Gap[];
+  rooms: readonly THREE.Box3[];
+}
+function litHoles({ daylight }: Ride, z: number): string[] {
+  return (daylight as unknown as Holes).sunny.filter((hole) => hole.z < z + LIT.behind && hole.z > z - LIT.ahead).map((hole) => [hole.side, hole.x, hole.y, hole.z].join()).sort();
+}
+/** Whether they are those of somebody who asks for every picture, and none once there are no holes. */
+function forgetsHoles(ride: Ride, z: number): boolean {
+  const { daylight, camera } = ride, { openings: all, rooms } = daylight as unknown as Holes, kept = litHoles(ride, z), after = (openings: readonly Gap[]) => {
+    daylight.setOpenings(openings, rooms);
+    daylight.update(0, z, camera);
+    return litHoles(ride, z).join(";");
+  };
+  const [none, fresh] = [after([]), after(all)];
+  return none !== "" || kept.length === 0 || fresh !== kept.join(";");
+}
+
+const found: Record<string, { forgot: number; missed: number; least: number; saved: number; chosen: number; metres: number }> = {};
 beforeAll(async () => {
   const world = await openWorld({ size: SCREENS.computer });
   for (const id of SOME_RIDES) {
@@ -65,7 +87,7 @@ beforeAll(async () => {
     const ride = await world.ride(id), [driver, camera] = [0, 1].map(() => new THREE.PerspectiveCamera(78, 1.6, 0.03, 900)) as [THREE.PerspectiveCamera, THREE.PerspectiveCamera], way = new THREE.Vector3(), told: Cone[] = [];
     const { sight } = ride.tunnel as unknown as { sight: { update(camera: THREE.Camera): void } };
     const end = ride.tunnel.endZ + 1;
-    let [lost, halls, some, least] = [0, 0, 0, 1];
+    let [forgot, lost, halls, some, least] = [0, 0, 0, 0, 1];
     /** What stands in the sun once somebody has looked: the sun is one picture late. */
     const lookAt = (z: number, region: Cone | null) => {
       ride.tunnel.chosenFor(region);
@@ -87,13 +109,21 @@ beforeAll(async () => {
       lost += missed(ride, z, way.copy(sun.target.position).sub(sun.position).normalize());
       [halls, some, least] = [halls + all, some + chosen, Math.min(least, 1 - chosen / all)];
     }
-    found[id] = { missed: lost, least, saved: 1 - some / halls, chosen: told.length, metres: -end };
+    // And all the way back, with a little step before each look.
+    for (let z = end + 14; z < 0; z += 7.3) {
+      for (const at of [z - 0.2, z]) ride.daylight.update(0, at, ride.camera);
+      forgot += Number(forgetsHoles(ride, z));
+    }
+    found[id] = { forgot, missed: lost, least, saved: 1 - some / halls, chosen: told.length, metres: -end };
     ride.dispose();
   }
 }, 200_000);
 
 test("nothing is left out whose shadow could be seen in the sun", () => {
   expect(Object.values(found).map((each) => each.missed)).toEqual(SOME_RIDES.map(() => 0));
+});
+test("light comes in through every hole that is near, on the way as well, and through none that is gone", () => {
+  expect(Object.values(found).map(({ forgot }) => forgot)).toEqual(SOME_RIDES.map(() => 0));
 });
 test("the sun draws at least a tenth less than whole halls", () => {
   expect(Object.entries(found).filter(([, { saved, least }]) => saved < 0.1 || least < 0)).toEqual([]);

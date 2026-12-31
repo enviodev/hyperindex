@@ -1,10 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
-import type { LevelData } from "../shared/types.ts";
+import type { LevelBlock, LevelData } from "../shared/types.ts";
 import { Random } from "../src/engine/math.ts";
 import { LOOKS } from "../src/ride/looks-of-rides.ts";
 import { sightSides, sightSpots } from "../src/ride/sights/index.ts";
-import { BEATS, between, HOURS, lightWay, momentAt, sunnySide } from "../src/world/daylight-hours.ts";
+import { dressOf, type PackedMonth, unpackDay } from "../src/together/any-day.ts";
+import { BEATS, between, type DaylightChapter, HOURS, lightWay, momentAt, sunnySide } from "../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { type Bay, BAYS, bayZ, HallPlan, SCENE_BAYS } from "../src/world/hall-plan.ts";
 import { STYLES } from "../src/world/looks.ts";
@@ -15,25 +16,27 @@ type RideId = (typeof RIDES)[number];
 /** The halls of a ride as they are built from its recording, with its scenes, its shelves and its pictures. */
 const plansOf = (ride: RideId): HallPlan[] => {
   const { blocks } = JSON.parse(readFileSync(`public/data/level-${ride === "morning" ? "head" : ride}.json`, "utf8")) as LevelData;
-  const shown = ride === "morning" ? blocks.slice(-20) : blocks;
-  const style = STYLES[LOOKS[ride].style], scenes = sightSides(ride);
-  return shown.map((data, index) => {
+  return builtFrom(ride === "morning" ? blocks.slice(-20) : blocks, { look: ride, sun: ride, scenes: sightSides(ride) });
+};
+const builtFrom = (blocks: readonly LevelBlock[], { look, sun, scenes }: { look: DaylightChapter; sun: DaylightChapter; scenes: ReturnType<typeof sightSides> }): HallPlan[] => {
+  const style = STYLES[LOOKS[look].style];
+  return blocks.map((data, index) => {
     const sides = scenes.get(index) ?? [], kept = style.keptBays(index);
     const cleared: Bay[] = [...style.clearBays.flatMap((bay): Bay[] => [{ side: -1, bay }, { side: 1, bay }]), ...sides.flatMap((side) => SCENE_BAYS.map((bay): Bay => ({ side, bay })))];
     const isFree = ({ side, bay }: Bay) => ![...cleared, ...kept].some((other) => other.side === side && other.bay === bay);
     const free = new Random(`${data.hash}shelves`).shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter(isFree));
     const targets = data.targets.slice(0, free.length - 2), isPicture = (i: number) => ["mint", "nft"].includes(targets[i]!.kind);
     const bays = free.slice(0, targets.length);
-    const plan = new HallPlan({ data, index, along: index / shown.length, open: false, quiet: index >= style.quietFrom, claimed: false, walked: sides.length > 0, scenes: sides, sunny: sunnySide(ride), shelved: bays.filter((_, i) => !isPicture(i)), kept, taken: [...bays.filter((_, i) => isPicture(i)), ...cleared] }, style);
+    const plan = new HallPlan({ data, index, along: index / blocks.length, open: false, quiet: index >= style.quietFrom, claimed: false, walked: sides.length > 0, scenes: sides, sunny: sunnySide(sun), shelved: bays.filter((_, i) => !isPicture(i)), kept, taken: [...bays.filter((_, i) => isPicture(i)), ...cleared] }, style);
     style.build(plan);
     return plan;
   });
 };
 const plans = new Map(RIDES.map((ride) => [ride, plansOf(ride)]));
 /** Where the sun or the moon stands on every beat of a ride, and at three moments on the way from each to the next. */
-const sunsOf = (ride: RideId) => BEATS[ride].flatMap(({ hour }, i, all) => [0, 0.25, 0.5, 0.75].slice(0, i + 1 < all.length ? 4 : 1).map((t) => between(HOURS[hour], HOURS[all[i + 1]?.hour ?? hour], t, momentAt(HOURS[hour]))));
-const waysOf = (ride: RideId) => sunsOf(ride).map((sun) => lightWay(sun));
-const hasBeam = (ride: RideId, { openings }: HallPlan) => waysOf(ride).every((way) => openings.some((hole) => isClearBeam(hole, way)));
+const sunsOf = (ride: DaylightChapter) => BEATS[ride].flatMap(({ hour }, i, all) => [0, 0.25, 0.5, 0.75].slice(0, i + 1 < all.length ? 4 : 1).map((t) => between(HOURS[hour], HOURS[all[i + 1]?.hour ?? hour], t, momentAt(HOURS[hour]))));
+const waysOf = (ride: DaylightChapter) => sunsOf(ride).map((sun) => lightWay(sun));
+const hasBeam = (ride: DaylightChapter, { openings }: HallPlan) => waysOf(ride).every((way) => openings.some((hole) => isClearBeam(hole, way)));
 
 describe.each(RIDES)("%s", (ride) => {
   test("has a beam across the line in every hall", () => {
@@ -50,6 +53,16 @@ describe.each(RIDES)("%s", (ride) => {
     });
     expect({ ride, inTheDark: inTheDark.map(({ hall }) => hall) }).toEqual({ ride, inTheDark: [] });
   });
+});
+
+test("a day off the calendar borrows the sun of a ride, and has a beam in every hall on each of its beats", () => {
+  const folder = "public/data/days", seen = new Set<string>();
+  const without = readdirSync(folder).filter((file) => /^\d/.test(file)).flatMap((file) => {
+    const month = JSON.parse(readFileSync(`${folder}/${file}`, "utf8")) as PackedMonth, day = `${file.slice(0, 7)}-${Object.keys(month.days).sort()[0]}`, dress = dressOf(day);
+    seen.add(dress.look);
+    return builtFrom(unpackDay(month, day)!.level.blocks, { ...dress, scenes: new Map() }).filter((plan) => !hasBeam(dress.sun, plan)).map(({ site }) => `${day}, hall ${site.index}`);
+  });
+  expect({ looks: seen.size, without }).toEqual({ looks: 8, without: [] });
 });
 
 /** Those whose walls are blocks, where a beam can be cut anywhere. Elsewhere it has the places that a knitted ring or the side of a box has for it, above whatever hangs there. */
