@@ -249,6 +249,7 @@ export class Ride implements Place {
   static async load(services: Services, chapter: Chapter, source: LevelData, look: string = chapter.id, { trip, tale }: { trip?: Trip | undefined; tale?: Tale | undefined } = {}): Promise<Ride> {
     const sun = (trip?.sun ?? look) as DaylightChapter;
     const { style } = LOOKS[(trip?.look ?? look) as DaylightChapter];
+    services.audio.prepareRooms(style);
     const level = structuredClone(source);
     const odd = trip ? undefined : RIDES.find((ride) => ride === look);
     if (!trip) drawOtherDays(level, look);
@@ -360,7 +361,7 @@ export class Ride implements Place {
     const { audio, talk, gfx, input } = services;
     talk.pan = { radio: 0.3, telephone: -0.3, intercom: 0 };
     gfx.onQuality = (size) => cart.setShadowSize(size);
-    this.sounds.begin(song);
+    this.sounds.begin(song, (trip?.look ?? look) as DaylightChapter);
     Object.assign(input.finger, { x: 0, y: 0.05 });
     line.lay(trip?.way ?? LINES[look] ?? [], { banks: !gfx.reducedMotion });
     line.bendLights(scene);

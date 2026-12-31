@@ -25,7 +25,7 @@ export class RideSounds {
   constructor(audio: GameAudio) {
     this.audio = audio;
   }
-  begin(song: SongId, look: DaylightChapter = "genesis"): void {
+  begin(song: SongId, look: DaylightChapter): void {
     const { audio } = this;
     this.hall = LOOKS[look].style;
     audio.play(song);

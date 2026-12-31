@@ -296,8 +296,10 @@ export class PaperNode {
     this.leadsTo.add(to);
     return to;
   }
-  disconnect(): void {
-    this.leadsTo.clear();
+  /** From one of them, or from all. */
+  disconnect(to?: PaperNode | PaperSetting): void {
+    if (to) this.leadsTo.delete(to);
+    else this.leadsTo.clear();
   }
   start(at = 0, _from = 0, length = Infinity): void {
     this.startsAt = Math.max(at, this.clock.now);

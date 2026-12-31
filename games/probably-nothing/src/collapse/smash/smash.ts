@@ -40,7 +40,7 @@ const HOLE_GOES = 0.12;
 const STILL = { stands: 1.8, fade: 0.5, period: 2.8 };
 
 /** What a volume and a pitch mean to each. */
-const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) => void> = {
+export const PLAYS: Record<SoundId, (audio: GameAudio, volume: number, pitch: number) => void> = {
   giantStep: (audio, volume) => audio.giantStep(volume),
   giantCreak: (audio, volume, pitch) => audio.giantCreak(1.6 / pitch, volume),
   stomp: (audio, volume, pitch) => audio.stomp(volume, pitch),

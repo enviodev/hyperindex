@@ -1,5 +1,7 @@
 // The sounds and the voices of whole rides, worked out from what a player hears on them.
 import { expect, test, vi } from "vitest";
+import { PLAYS } from "../../src/collapse/smash/smash.ts";
+import { SMASHES } from "../../src/collapse/smash/smashes.ts";
 import type { GameAudio } from "../../src/engine/audio.ts";
 import { MUSIC, VOICE } from "../../src/engine/loudness.ts";
 import { USUAL, volumesOf } from "../../src/settings.ts";
@@ -95,6 +97,21 @@ async function wrongWith(timeline: Timeline): Promise<string[]> {
 
 test.each(RIDES)("in the ride %s every word is well above what goes on under it, nothing is cut off, and only a giant makes anybody jump", async (id) => {
   expect(await wrongWith(await timelineOf(id))).toEqual([]);
+});
+
+test("nothing is cut off in any smash", async () => {
+  await opening;
+  turnTo("machine");
+  const peaks: [id: string, peak: number][] = [];
+  for (const [id, { sounds, over }] of Object.entries(SMASHES)) {
+    const heard = await hear(KeepsRooms, over + 2, (audio, at) => {
+      audio.setVolume(...volumesOf(USUAL));
+      audio.setRoom("nursery");
+      for (const { at: second, plays, volume = 1, pitch = 1 } of sounds) at(second, () => PLAYS[plays](audio, volume, pitch));
+    });
+    peaks.push([id, peakOf(heard)]);
+  }
+  expect(peaks.filter(([, peak]) => !(peak > -40 && peak <= LIMITS.peak))).toEqual([]);
 });
 
 test("rigs that drown him and a whistle out of nowhere are found, and a little less of both isn't", async () => {
