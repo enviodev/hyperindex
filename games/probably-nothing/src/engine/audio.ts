@@ -49,7 +49,7 @@ const AHEAD = { onTheWay: 1.2, loading: 4 };
 /** Seconds in which notes go that were in already when another song begins: of the tune, and of the ground under it. */
 const TAKEN_BACK_IN = { tune: 0.12, ground: 0.4 };
 /** How loud the song and the rigs go on while somebody speaks. */
-const UNDER_A_VOICE = { song: 0.32, rigs: 0.5 };
+const UNDER_A_VOICE = { song: 0.29, rigs: 0.5 };
 /** What goes on by itself, where people lost what they had: 3 dB less. */
 const QUIETER = 0.71;
 /** After the limiter, which makes up for what it takes away and a little more. */

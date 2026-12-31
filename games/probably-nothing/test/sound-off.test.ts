@@ -113,7 +113,7 @@ test.skipIf(whyNothingIsHeard)("each way to turn the music down takes off as muc
   const ways = {
     gate: [0.4, await play((audio) => audio.gateMusic(0.4, 0.01))],
     hush: [0.25, await play((audio) => audio.hushMusic(0.25, 0.01))],
-    duck: [0.32, await play((audio) => void audio.speak(audio.context.createBuffer(1, (end + 1) * RATE, RATE), 0, end, "intercom", 0))],
+    duck: [0.29, await play((audio) => void audio.speak(audio.context.createBuffer(1, (end + 1) * RATE, RATE), 0, end, "intercom", 0))],
   } as const;
   const faults = Object.entries(ways).flatMap(([name, [level, heard]]) => {
     const missing = loudnessOf(heard, 1, end).whole - loudnessOf(plain, 1, end).whole - 20 * Math.log10(level);
