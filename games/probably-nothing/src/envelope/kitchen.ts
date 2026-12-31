@@ -3,7 +3,7 @@ import { clamp, smoothstep } from "../engine/math.ts";
 import { FONTS } from "../engine/text.ts";
 import type { Grip } from "../play/hands.ts";
 import { catShape } from "../play/machines/cat-box.ts";
-import { type Ending, endWall, solid, wait } from "../ride/endings.ts";
+import { type Ending, endWall, solid, Waits } from "../ride/endings.ts";
 import type { Ride } from "../ride/ride.ts";
 import type { Person } from "../ride/rooms/people.ts";
 import { type At, DUCKS, lay, scene } from "../ride/sights/scene.ts";
@@ -33,6 +33,7 @@ const ORDER: readonly Thing[] = ["soup", "stove", "roof", "visit"];
 /** At the end of the line stands her mother's kitchen, with a hole in its roof and a cold stove. What is in the envelope decides what happens to them. */
 export class Kitchen implements Ending {
   readonly stopShort = STANDS;
+  private readonly waits = new Waits();
   /** What the player wants next. */
   wants: "again" | "whole" = "again";
   /** It leaves the wagon. */
@@ -143,7 +144,7 @@ export class Kitchen implements Ending {
     const { talk, audio } = ride.services;
     const { journey } = this;
     audio.gateMusic(0.5, 2);
-    while (talk.busy) await wait(0.2);
+    while (talk.busy) await this.waits.wait(0.2);
     journey.arrive();
     this.envelope?.write(journey.inEnvelope);
     this.onHandedOver?.();
@@ -153,17 +154,19 @@ export class Kitchen implements Ending {
     const things = mothersThings(journey);
     for (const _ of things) {
       audio.bell(0.5);
-      await wait(0.9);
+      await this.waits.wait(0.9);
     }
-    while (this.since < OPENS + ORDER.length * EACH * (things.length / ORDER.length) + 0.4) await wait(0.1);
+    do await this.waits.wait(0.1);
+    while (this.since < OPENS + ORDER.length * EACH * (things.length / ORDER.length) + 0.4);
     if (things.length > 2) audio.fanfare();
     await talk.say([SAID.end[things.at(-1) ?? "nothing"], ...(journey.hasKitten ? [SAID.end.kitten] : []), ...(journey.atShop > 0 ? [SAID.end.owed] : [])]);
-    await wait(0.8);
+    await this.waits.wait(0.8);
     void talk.say([SAID.end.notebook]);
     this.notebook = new Notebook(ride, journey);
     this.wants = await this.notebook.chosen;
   }
   dispose(): void {
+    this.waits.leave();
     this.notebook?.dispose();
   }
 }

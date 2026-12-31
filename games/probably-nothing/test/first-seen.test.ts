@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { RecordedRun } from "../shared/recording.ts";
 import type { LevelData } from "../shared/types.ts";
 import { BREATH, breathing } from "../src/cabin/dark-breathing.ts";
+import { Journey } from "../src/envelope/journey.ts";
+import { Kitchen } from "../src/envelope/kitchen.ts";
 import { walkingLight } from "../src/ride/endings.ts";
 import { everyRecording } from "../src/story/lines.ts";
 import { RIDE_NOTES, ROOM_NOTES } from "../src/story/notes.ts";
@@ -116,8 +118,9 @@ test("whoever breathes behind the steel door stops at once when it opens", async
 });
 
 test("whoever goes home before an ending is over hears no more of it there, and nothing waits for them for ever", async () => {
+  const kitchens: Record<string, () => Kitchen> = { kitchen: () => new Kitchen(new Journey()), "kitchen with an empty envelope": () => new Kitchen(Object.assign(new Journey(), { inEnvelope: 0 })) };
   const leaves = async (look: string, after: number) => {
-    const { ending, ride, talk, said, run } = await standAt(look);
+    const { ending, ride, talk, said, run } = await standAt(kitchens[look]?.() ?? look);
     void ending.arrive(ride);
     await run(after);
     const before = said.length;
@@ -128,6 +131,6 @@ test("whoever goes home before an ending is over hears no more of it there, and 
     return { look, after, saidLater: said.slice(before).map(({ text }) => text), waiting: vi.getTimerCount() };
   };
   const left: Awaited<ReturnType<typeof leaves>>[] = [];
-  for (const [look, after] of [["letters", 1], ["letters", 3], ["head", 3], ["locks", 0.5], ["locks", 3], ["locks", 12]] as const) left.push(await leaves(look, after));
+  for (const [look, after] of [["letters", 1], ["letters", 3], ["head", 3], ["locks", 0.5], ["locks", 3], ["locks", 12], ["kitchen", 1], ["kitchen", 2.5], ["kitchen", 4], ["kitchen with an empty envelope", 3]] as const) left.push(await leaves(look, after));
   expect(left.filter(({ saidLater, waiting }) => saidLater.length > 0 || waiting > 0)).toEqual([]);
 });

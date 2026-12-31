@@ -26,10 +26,10 @@ export interface AtTheEnd {
 const nothing: unknown = new Proxy(() => nothing, { get: (_, name) => (name === Symbol.toPrimitive ? () => 1 : name === "then" ? undefined : nothing), set: () => true });
 
 /** The last stop of a ride with nothing else of the ride, and hands that do at once what they are asked. Needs `paperOnly`, and timers that aren't the real ones. */
-export async function standAt(look: string, { isCalm = false, isHeard = true }: { isCalm?: boolean; isHeard?: boolean } = {}): Promise<AtTheEnd> {
+export async function standAt(end: string | Ending, { isCalm = false, isHeard = true }: { isCalm?: boolean; isHeard?: boolean } = {}): Promise<AtTheEnd> {
   document.querySelector = (() => ({ append() {}, childElementCount: 0 })) as never;
   vi.stubGlobal("matchMedia", () => ({ matches: isCalm }));
-  const ending = await loadEnding(look, { found: [] });
+  const ending = typeof end === "string" ? await loadEnding(end, { found: [] }) : end;
   const said: AtTheEnd["said"] = [];
   let second = 0;
   const data: { helps: Caller | null } = { helps: null };
@@ -46,7 +46,7 @@ export async function standAt(look: string, { isCalm = false, isHeard = true }: 
   const audio = new Proxy({ context, elsewhere: {}, areVoicesHeard: isHeard } as object, { get: (known, name) => (name in known ? Reflect.get(known, name) : () => {}) });
   for (const name of ["AudioBufferSourceNode", "BiquadFilterNode", "GainNode", "StereoPannerNode"]) vi.stubGlobal(name, class { constructor() { return node; } });
   const hands = {
-    held: null, breathing: [] as Grip[], add() {}, stir() {}, showPlace() {}, isOnItsWay: () => false,
+    held: null, breathing: [] as Grip[], add() {}, remove() {}, stir() {}, showPlace() {}, isOnItsWay: () => false,
     help: (task: Task) => {
       if (task.do !== "carry" || task.grip.verb !== "carry" || !task.grip.enabled) return;
       task.to.on.attach(task.grip.object);
@@ -56,7 +56,7 @@ export async function standAt(look: string, { isCalm = false, isHeard = true }: 
   };
   const ride = {
     scene: new THREE.Scene(), tunnel: { endZ: END, halls: [] }, z: END + ending.stopShort, arrived: true, remaining: ending.stopShort, hallIndex: 0,
-    hands, spots: [], glanceAt: null, onLever: null, slip: { print() {}, takeOff() {} }, sounds: { willNearDarkHall() {}, nearDarkHall() {} }, cart: nothing,
+    hands, spots: [], borrowedLights: [new THREE.PointLight(), new THREE.PointLight()], glanceAt: null, onLever: null, slip: { print() {}, takeOff() {} }, sounds: { willNearDarkHall() {}, nearDarkHall() {} }, cart: nothing,
     services: { talk, audio, gfx: { reducedMotion: isCalm }, save: { data, write() {} } },
   } as unknown as Ride;
   ending.start(ride);

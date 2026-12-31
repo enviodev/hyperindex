@@ -37,7 +37,7 @@ export const CURTAIN_SECONDS = 1.1;
 
 export const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
 /** The waits of an ending that somebody may leave before it is over. From then on none of them ends: nothing more is said about a place in the room. */
-class Waits {
+export class Waits {
   private isLeft = false;
   readonly wait = (seconds: number) => new Promise<void>((done) => setTimeout(() => this.isLeft || done(), seconds * 1000));
   leave(): void {
