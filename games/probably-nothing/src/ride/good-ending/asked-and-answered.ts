@@ -20,9 +20,12 @@ export class AskedAndAnswered {
   private glow = 0;
   private time = 0;
 
-  /** Done when the last of the friends has a lamp. */
-  async play(ride: Ride, friendsAnswer: () => void): Promise<void> {
-    const { audio, talk } = ride.services;
+  /** Told when somebody has pulled the whistle. */
+  onAnswer: () => void = () => {};
+
+  /** Done when the whistle has been pulled. */
+  async ask(ride: Ride): Promise<void> {
+    const { talk } = ride.services;
     const { hands, slip } = ride;
     const whistle = hands.find("whistle")!;
     slip.print({ what: "DID ANYBODY COME?", isClearOfWhistle: true }, [""], false);
@@ -48,9 +51,12 @@ export class AskedAndAnswered {
     hands.breathing = [];
     talk.hush();
     slip.tick(0);
-    friendsAnswer();
+    this.onAnswer();
     // From now on they answer every time.
-    ride.onWhistle = friendsAnswer;
+    ride.onWhistle = () => this.onAnswer();
+  }
+  /** Done when the last of the friends has a lamp. */
+  async answer({ slip, services: { audio } }: Ride): Promise<void> {
     await wait(ANSWERS.first);
     for (const [i, sound] of SOUNDS.entries()) {
       sound(audio);
@@ -58,7 +64,6 @@ export class AskedAndAnswered {
       await wait(ANSWERS.apart);
     }
     slip.takeOff(true);
-    await wait(0.8);
   }
   /** A small light on the cord, for as long as it is being asked. */
   update(ride: Ride, dt: number): void {

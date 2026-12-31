@@ -20,6 +20,7 @@ import { DenPeople } from "./den-people.ts";
 import { drawPoster, POSTER } from "./den-signs.ts";
 import type { Ending } from "./endings.ts";
 import { AskedAndAnswered } from "./good-ending/asked-and-answered.ts";
+import { type BeatId, type Beginning, DEN_BEATS, type OwnedBy, secondsBetweenCards, type Subject } from "./good-ending/den-beats.ts";
 import { GiantVisit } from "./good-ending/giant-visit.ts";
 import { ASKS_AT } from "./good-ending/visit-film.ts";
 import { Machine } from "./machine.ts";
@@ -64,8 +65,16 @@ const LETS_SOUND_OUT = 0.05;
 const SUN = 1.7;
 /** How far the lid opens, and where the sun stands then, in degrees to the right of straight ahead: behind whoever looks over the wall. */
 const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 4 } as const;
-/** Seconds: how long the board turns up, and has the picture to itself, until the next card is hung up, and with less talk when somebody comes back. */
-const QUIET = { turns: 1.4, board: 6, card: 0.7, visit: 14 } as const;
+/** Seconds: how long the board turns up, and how long somebody who comes back has. */
+const QUIET = { turns: 1.4, visit: 14 } as const;
+/** Where the driver looks for each, in metres of the den. Where nothing is given the view stays as it is, or the film leads it. */
+const LOOKS_AT: Partial<Record<Subject, (isUpright: boolean) => readonly [x: number, y: number, z: number]>> = {
+  stool: (isUpright) => [ROW.x + (isUpright ? -1.3 : -1.2), 1, ROW.z + 0.4],
+  sky: () => [0.3, 2.2, -21],
+  row: () => [ROW.x - 1.2, 1.4, ROW.z],
+  board: () => [BOARD.x, BOARD.y, BOARD.z],
+  cards: () => [-4.6, 2.3, -18.8],
+};
 
 interface Made {
   room: Den;
@@ -98,6 +107,8 @@ export class Outside implements Ending {
   private boardUp = 0;
   private isBoardWanted = false;
   private areCardsWanted = false;
+  /** Which part of the end of the game this is. */
+  beat: BeatId = "arrives";
   private isHere = false;
   /** Somebody has seen it before, and has said GO. */
   private isToldEnough = false;
@@ -204,6 +215,10 @@ export class Outside implements Ending {
     for (const grip of this.nextBox.grips) ride.hands.add(grip);
     this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: () => gfx.reducedMotion });
     scene.add(this.people.group);
+    this.made.asked.onAnswer = () => {
+      this.people!.greet();
+      this.brightGoal = 1;
+    };
     giant.addTo(ride, mouth, this.nextBox);
     giant.onStands = () => {
       // Whoever closes the page now has seen how it ends.
@@ -316,7 +331,7 @@ export class Outside implements Ending {
     const cards = this.cards!;
     if (!this.areCardsWanted || cards.shown === cards.count) return;
     cards.since += dt;
-    if (cards.since < QUIET.card) return;
+    if (cards.since < secondsBetweenCards(cards.count)) return;
     cards.since = 0;
     cards.quads.show(++cards.shown);
     audio.tock(cards.shown, 0.5);
@@ -339,7 +354,7 @@ export class Outside implements Ending {
   }
 
   async arrive(ride: Ride): Promise<void> {
-    const { talk, save, audio } = ride.services;
+    const { talk, save } = ride.services;
     const { giant } = this.made;
     while (talk.busy) await wait(0.2);
     this.isHere = true;
@@ -362,33 +377,63 @@ export class Outside implements Ending {
     this.brightGoal = 1;
     this.people!.lightAll();
     this.nextBox!.fill();
-    audio.gateMusic(0, 1.5);
-    const visit = giant.play(ride);
-    if (this.isToldEnough) void giant.skip(ride);
-    await visit;
-    ride.onLever = null;
-    ride.borrowedLights[0].intensity = 0;
+    await this.play(ride, "giant", ["film"]);
     await this.goodMorning(ride);
+  }
+  /** What begins by itself, and nothing else in the den does: each is done when it is over. */
+  private readonly begins: Record<Beginning, (ride: Ride) => Promise<void> | void> = {
+    whistle: (ride) => this.made.asked.ask(ride),
+    lamps: (ride) => this.made.asked.answer(ride),
+    offer: (ride) => this.offer(ride),
+    so: ({ services: { talk } }) => talk.say([["gm9", PAGES.morning!.so]]),
+    film: (ride) => this.visit(ride),
+    "good morning": ({ services: { talk } }) => talk.say(MORNING.last),
+    cheer: async ({ services: { talk } }) => {
+      this.people!.cheer(0, 1, 2, 3, 4, 5);
+      await talk.say(MORNING.reply);
+    },
+    real: ({ services: { talk } }) => talk.say(MORNING.real),
+    board: () => {
+      this.people!.cheer(...BOARD.friends);
+      this.isBoardWanted = true;
+    },
+    cards: () => void (this.areCardsWanted = true),
+    question: ({ services: { talk } }) => talk.say(MORNING.goodbye),
+  };
+  /** One beat from its first moment to its last. Only what ./good-ending/den-beats.ts gives it can begin in it, one after the other. */
+  private async play<Id extends BeatId>(ride: Ride, id: Id, things: readonly OwnedBy<Id>[], more = 0): Promise<void> {
+    const { looksAt, waits, holds, rests } = DEN_BEATS[id];
+    this.beat = id;
+    const at = LOOKS_AT[looksAt]?.(ride.camera.aspect < 1);
+    if (at) ride.glanceAt = new THREE.Vector3(at[0], at[1], ride.tunnel.endZ + at[2]);
+    if (waits) await wait(waits);
+    for (const thing of things) {
+      if (id !== "giant" && this.isToldEnough) return;
+      await this.begins[thing](ride);
+    }
+    if (typeof holds === "number" && id !== "answered") await (id === "board" || id === "cards" ? this.quiet(ride, holds + more) : wait(holds));
+    if (rests && !this.isToldEnough) await wait(rests);
   }
   /** What was asked, who answers, and a box that is still empty. */
   private async tell(ride: Ride): Promise<void> {
-    await wait(1.2);
-    await this.made.asked.play(ride, () => {
-      this.people!.greet();
-      this.brightGoal = 1;
-    });
-    await wait(0.8);
-    if (!this.isToldEnough) await this.goFirst(ride);
+    await this.play(ride, "arrives", []);
+    await this.play(ride, "asked", ["whistle"]);
+    await this.play(ride, "answered", ["lamps"]);
+    await this.play(ride, "friend", []);
+    if (this.isToldEnough) return;
+    await this.play(ride, "ownBox", ["offer"]);
+    if (this.isToldEnough) return;
+    ride.slip.takeOff(true);
+    await this.play(ride, "so", ["so"]);
   }
   /** Something of the player's goes into the box that is still empty. If they would rather not, GM-9 does it. */
-  private async goFirst(ride: Ride): Promise<void> {
+  private async offer(ride: Ride): Promise<void> {
     const { nextBox } = this;
     const { why, slip: words } = JOB_LINES["morning-box"];
     const { talk } = ride.services;
     const { hands, slip } = ride;
     nextBox!.open();
     hands.breathing = nextBox!.grips;
-    ride.glanceAt = nextBox!.group.localToWorld(new THREE.Vector3(ride.camera.aspect < 1 ? -1.3 : -1.2, 1, 0.4));
     slip.print(words, ["1"], false);
     void talk.say([["gm9", why], ["gm9", words.what]]);
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
@@ -402,38 +447,27 @@ export class Outside implements Ending {
     }
     hands.breathing = [];
     slip.tick(0);
-    await wait(0.8);
-    if (this.isToldEnough) return;
-    slip.takeOff(true);
-    await talk.say([["gm9", PAGES.morning!.so]]);
-    await wait(1);
   }
-  /** It has gone, and the sun is there. The board has the picture to itself for a while, and nobody speaks. */
+  /** It comes, and goes again. */
+  private async visit(ride: Ride): Promise<void> {
+    const { giant } = this.made;
+    ride.services.audio.gateMusic(0, 1.5);
+    const visit = giant.play(ride);
+    if (this.isToldEnough) void giant.skip(ride);
+    await visit;
+    ride.onLever = null;
+    ride.borrowedLights[0].intensity = 0;
+  }
+  /** It has gone, and the sun is there. */
   private async goodMorning(ride: Ride): Promise<void> {
-    const { talk, audio } = ride.services;
-    const at = this.look(ride);
-    audio.gateMusic(1, 4);
-    ride.glanceAt = at(0.3, 2.2, -21);
-    await wait(0.6);
-    await talk.say(MORNING.last);
-    this.people!.cheer(0, 1, 2, 3, 4, 5);
-    await talk.say(MORNING.reply);
-    await wait(0.6);
-    ride.glanceAt = at(ROW.x - 1.2, 1.4, ROW.z);
-    await talk.say(MORNING.real);
-    await wait(0.8);
-    ride.glanceAt = at(BOARD.x, BOARD.y, BOARD.z);
-    this.people!.cheer(...BOARD.friends);
-    this.isBoardWanted = true;
-    await this.quiet(ride, QUIET.board);
-    if (this.cards!.count > 0) {
-      ride.glanceAt = at(-4.6, 2.3, -18.8);
-      this.areCardsWanted = true;
-      await this.quiet(ride, 1.2 + this.cards!.count * QUIET.card);
-    }
-    ride.glanceAt = at(0.3, 2.2, -21);
-    await talk.say(MORNING.goodbye);
-    await wait(0.8);
+    ride.services.audio.gateMusic(1, 4);
+    this.isToldEnough = false;
+    await this.play(ride, "sun", ["good morning", "cheer"]);
+    await this.play(ride, "row", ["real"]);
+    await this.play(ride, "board", ["board"]);
+    const { count } = this.cards!;
+    if (count > 0) await this.play(ride, "cards", ["cards"], count * secondsBetweenCards(count));
+    await this.play(ride, "question", ["question"]);
     ride.glanceAt = null;
   }
   /** For so long, and for as long as somebody reads. */
@@ -442,9 +476,6 @@ export class Outside implements Ending {
       await wait(0.1);
       if (hands.leaningTo || talk.busy) waited = Math.min(waited, seconds - 2);
     }
-  }
-  private look({ tunnel }: Ride): (x: number, y: number, z: number) => THREE.Vector3 {
-    return (x, y, z) => new THREE.Vector3(x, y, tunnel.endZ + z);
   }
   /** After the card everything is as it was left, and nobody large is there. The whistle is answered by one step, far away. */
   private async comeBack(ride: Ride): Promise<void> {
