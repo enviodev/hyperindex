@@ -68,7 +68,7 @@ const PAWS = [[0.8, -0.9], [0.947, -0.71], [1.142, -0.57], [1.275, -0.37], [1.46
 /** For every ending what it has left behind, and where. */
 export const MENDED_IN_ROOM: Readonly<Record<CardId, Mark>> = {
   /** Beside the tin, on the wall that it brought down. */
-  tin: { at: [-1.19, 0.835, LOWER], make: ({ flat }) => flat(0.15, 0.13, (hand, width) => (stickingPlaster(hand, width / 2, 50, 112, 0.62), stickingPlaster(hand, width / 2, 50, 112, -0.7))) },
+  tin: { at: [-1.23, 0.835, LOWER], make: ({ flat }) => flat(0.15, 0.13, (hand, width) => (stickingPlaster(hand, width / 2, 50, 112, 0.62), stickingPlaster(hand, width / 2, 50, 112, -0.7))) },
   /** Rubbed too hard, and the gap between two planks drawn in again, a little beside where it was. */
   rubber: {
     at: [-0.415, 2.13, UPPER],

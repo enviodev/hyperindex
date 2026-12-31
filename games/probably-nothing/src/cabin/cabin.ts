@@ -102,8 +102,8 @@ const SUN_ON_TOY = { from: new THREE.Vector3(-0.95, 0.8, 0.1), to: new THREE.Vec
 const NOTE_HOLD = { distance: 0.62, seconds: 0.35 };
 /** Metres round the telephone that a press picks it up from, and while it rings: as far as the note over it. */
 const PHONE_REACH = { still: 0.2, rings: 0.55 };
-/** For what moves by itself: from that share of half the picture on it is in its outer half, up to these many radians beyond its edge somebody still notices, and so near to where they point they are looking at it. */
-const ASIDE = { from: 0.5, beyond: THREE.MathUtils.degToRad(10), lookedAt: THREE.MathUtils.degToRad(8) };
+/** For what moves by itself: from that share of half the picture on it is in its outer half, so much of it has to be in the picture at all, and so many radians from where they point somebody is looking at it. */
+const ASIDE = { from: 0.5, shown: 0.4, lookedAt: THREE.MathUtils.degToRad(8) };
 /** How far a pointer goes, of half the picture, before it may turn the head away again from what it has just been turned to. */
 const STIRRED = 0.06;
 
@@ -274,7 +274,7 @@ export class Cabin implements Place {
   private readonly daylight: Daylight;
   /** After the head ride, and never again. */
   dark: DarkRoom | null = null;
-  /** On its thread for good, from the first time that it frightened somebody. */
+  /** On its thread for good, from the first time that it frightened somebody, and out of sight in the dark room before that. */
   private paperDuck: PaperDuck | null = null;
   private packedAway: PackedAway | null = null;
   private putStraight: PutStraight | null = null;
@@ -401,7 +401,8 @@ export class Cabin implements Place {
     if (state.isAfterTin) cabin.putStraight = await PutStraight.load({ scene, gm9: furniture.gm9.group, audio, gfx });
     if (state.mood === "dark") await cabin.goDark();
     else if (!state.sentFor) await cabin.layToysAbout();
-    if (!state.sentFor && services.save.data.heard.includes(SHADOW_SEEN)) cabin.hangPaperDuck();
+    const isShadowSeen = services.save.data.heard.includes(SHADOW_SEEN);
+    if (!state.sentFor && (isShadowSeen || state.mood === "dark")) cabin.hangPaperDuck(isShadowSeen);
     return cabin;
   }
 
@@ -1199,15 +1200,16 @@ export class Cabin implements Place {
     this.lookTowards(yaw);
     this.nod = pitch + NODS.rest;
     Object.assign(this.pointedWas, this.services.input.finger);
-    this.hangPaperDuck().play(this.torchFrom(new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")), EYE));
+    this.paperDuck!.play(this.torchFrom(new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, "YXZ")), EYE));
     this.gm9LooksAt("paper-duck");
   }
-  private hangPaperDuck(): PaperDuck {
-    const { scene, hands, services: { audio, gfx } } = this;
-    if (this.paperDuck) return this.paperDuck;
+  /** With the ceiling it goes wherever that goes. */
+  private hangPaperDuck(isShown: boolean): void {
+    const { scene, hands, furniture, services: { audio, gfx } } = this;
     const duck = (this.paperDuck = new PaperDuck(audio, () => gfx.reducedMotion, EYE));
-    scene.add(duck.group);
-    const isFree = () => !duck.isBusy && this.dark?.isReading !== true;
+    duck.group.visible = isShown;
+    furniture.ceiling.add(duck.group);
+    const isFree = () => duck.group.visible && !duck.isBusy && this.dark?.isReading !== true;
     const grip: Grip = {
       id: "paper-duck", verb: "press", on: scene, object: duck.card, radius: 0.07,
       get enabled() {
@@ -1217,7 +1219,6 @@ export class Cabin implements Place {
     };
     hands.add(grip);
     this.grips.set("paper-duck", grip);
-    return duck;
   }
 
   private point(): void {
@@ -1401,23 +1402,24 @@ export class Cabin implements Place {
     const { stirs, hands, putStraight, closer, services: { gfx, input, talk } } = this;
     if (!stirs || gfx.reducedMotion) return;
     const { camera } = gfx;
-    const at = (surprise: Surprise) => new THREE.Box3().setFromObject(surprise.handle).getCenter(new THREE.Vector3()).applyMatrix4(camera.matrixWorldInverse);
-    const up = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-    /** 0 to 1 from the middle to the edge, and as far beyond that as is allowed. */
-    const share = (beside: number, half: number) => {
-      const edge = Math.atan(half);
-      const angle = Math.abs(Math.atan(beside));
-      return angle > edge + ASIDE.beyond ? Infinity : Math.abs(beside) / half;
+    const placeOf = (surprise: Surprise) => new THREE.Box3().setFromObject(surprise.handle);
+    /** From -1 to 1 across the picture and up it. */
+    const inPicture = ({ min, max }: THREE.Box3) => {
+      const corners = [min.x, max.x].flatMap((x) => [min.y, max.y].flatMap((y) => [min.z, max.z].map((z) => new THREE.Vector3(x, y, z).applyMatrix4(camera.matrixWorldInverse))));
+      return corners.some(({ z }) => z > -camera.near) ? null : new THREE.Box3().setFromPoints(corners.map((corner) => corner.applyMatrix4(camera.projectionMatrix)));
     };
     stirs.update(dt, {
       isFree: !this.isTakenUp && !this.fallen && !this.comingOut && !this.ringing && !this.isAnswered && !hands.held && !closer.isClose && (putStraight?.isOver ?? true) && !this.isLookingUp && this.doorGoal === 0,
       says: talk.busy ? "story" : null, isStoryNext: !this.isTold && this.asked === null, touches: hands.touches,
       isAside: (surprise) => {
-        const { x, y, z } = at(surprise);
-        const [across, along] = [share(x / -z, up * camera.aspect), share(y / -z, up)];
-        return z < 0 && Math.max(across, along) >= ASIDE.from && Math.max(across, along) < Infinity;
+        const box = inPicture(placeOf(surprise));
+        if (!box) return false;
+        const isShown = (["x", "y"] as const).every((axis) => Math.min(1, box.max[axis]) - Math.max(-1, box.min[axis]) >= ASIDE.shown * (box.max[axis] - box.min[axis]));
+        const { x, y } = box.getCenter(new THREE.Vector3());
+        // An upright picture is so narrow that all of it is in the corner of an eye.
+        return isShown && (isTall(camera) || Math.max(Math.abs(x), Math.abs(y)) >= ASIDE.from);
       },
-      isLookedAt: (surprise) => (!input.byTouch || input.held.has("press")) && this.ray.ray.direction.angleTo(at(surprise).applyMatrix4(camera.matrixWorld).sub(this.ray.ray.origin)) < ASIDE.lookedAt,
+      isLookedAt: (surprise) => (!input.byTouch || input.held.has("press")) && this.ray.ray.direction.angleTo(placeOf(surprise).getCenter(new THREE.Vector3()).sub(this.ray.ray.origin)) < ASIDE.lookedAt,
     });
   }
   private moveStoryteller(dt: number): void {

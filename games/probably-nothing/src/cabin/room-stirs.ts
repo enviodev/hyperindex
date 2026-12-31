@@ -19,7 +19,7 @@ export interface RoomNow {
   isStoryNext: boolean;
   /** How often the player has touched something. */
   touches: number;
-  /** Whether it would be seen from the corner of an eye. */
+  /** Whether it is in the picture, and would be seen from the corner of an eye. */
   isAside(surprise: Surprise): boolean;
   isLookedAt(surprise: Surprise): boolean;
 }

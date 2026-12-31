@@ -101,7 +101,9 @@ export class PaperDuck {
     const material = new THREE.MeshStandardMaterial({ map: drawn(), roughness: 0.95 });
     litByHalls(material);
     this.card = new THREE.Mesh(geometry, material);
-    this.thread = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0009, 1, 5).translate(0, 0.5, 0), new THREE.MeshStandardMaterial({ color: "#d9cfb4", roughness: 1 }));
+    const string = new THREE.MeshStandardMaterial({ color: "#d9cfb4", roughness: 1 });
+    litByHalls(string);
+    this.thread = new THREE.Mesh(new THREE.CylinderGeometry(0.0009, 0.0009, 1, 5).translate(0, 0.5, 0), string);
     this.thread.position.set(TIED_AT[0] / 100, TIED_AT[1] / 100 - TALL / 2, 0);
     for (const mesh of [this.card, this.thread]) mesh.castShadow = mesh.receiveShadow = true;
     this.card.name = "paper duck";
@@ -115,6 +117,7 @@ export class PaperDuck {
   }
   /** It slips down before a lamp that is over there. */
   play(lamp: THREE.Vector3): void {
+    this.group.visible = true;
     this.faces.lamp = this.towards(lamp);
     this.since = 0;
     this.audio.creak(0.5, 0.35);

@@ -5,6 +5,7 @@ import { COURSE, CROWN, PaperDuck, SHADOW_SEEN, stanceAt } from "../../src/cabin
 import { BACK } from "../../src/cabin/floor-plan.ts";
 import type { Grip, Hands } from "../../src/play/hands.ts";
 import { darkStory } from "../../src/story/dark-story.ts";
+import { shownMeshes } from "../model/eye.ts";
 import { SightLines } from "../model/sight-lines.ts";
 import { openWorld, SCREENS } from "../model/world.ts";
 import { boxOf, goesThrough, meshesOf, pointsOf } from "../shared/in-the-room.ts";
@@ -133,6 +134,22 @@ test("where it stays it is before nothing that is needed, however the head is tu
     room.dispose();
   }
   expect(found).toEqual({ computer: { covered: [], touches: [] }, phone: { covered: [], touches: [] } });
+}, 240_000);
+
+test("it isn't there before its time, and whoever gives the words away sees it go up with the ceiling that it hangs from", async () => {
+  const world = await openWorld();
+  world.startAgain({ size: SCREENS.phone });
+  const room = await realRoom(world, { mood: "dark", progress: 11 });
+  const isThere = () => [...shownMeshes(room.scene, false)].some(({ mesh }) => mesh === insideOf(room).paperDuck.card);
+  const before = isThere();
+  room.takeTorch();
+  room.castShadow();
+  await world.step(room, COURSE.over + 1);
+  const after = isThere();
+  void room.packAway();
+  await world.step(room, 2);
+  expect({ before, after, isLeftInTheAir: isThere() }).toEqual({ before: false, after: true, isLeftInTheAir: false });
+  room.dispose();
 }, 240_000);
 
 test("from then on it hangs in every room: it squeaks when it is touched, and lies under no finger that means something else", async () => {

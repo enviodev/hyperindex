@@ -6,7 +6,7 @@ import { type RoomSurprises, roomSurprises } from "../src/cabin/room-surprises.t
 import { Random } from "../src/engine/math.ts";
 import { SightLines } from "./model/sight-lines.ts";
 import { openWorld, SCREENS } from "./model/world.ts";
-import { named, pointsOf } from "./shared/in-the-room.ts";
+import { boxOf, named, pointsOf } from "./shared/in-the-room.ts";
 import { realRoom } from "./shared/real-room.ts";
 
 afterAll(() => void vi.useRealTimers());
@@ -108,13 +108,16 @@ test("pressed in the middle of a hint, it goes on from where it is", async () =>
   expect(jumps).toEqual([]);
 });
 
-test("in the real room it stirs at the edge of the picture, and whoever looks for what is under a finger finds everything where it belongs", async () => {
+test("in the real room it stirs where it can be seen, 6 to 13 times in five minutes, and whoever looks for what is under a finger finds everything where it belongs", async () => {
   const world = await openWorld();
   const found: Record<string, unknown> = {};
   for (const [screen, size] of Object.entries(SCREENS)) {
     world.startAgain({ size });
     const room = await realRoom(world, { progress: 3 });
     room.isTold = true;
+    // Straight ahead an upright picture has only the drawer in it.
+    if (screen === "phone") room.lookTowards(-0.4);
+    await world.step(room, 2);
     const { hands, furniture: { surprises: { drawer, button, fridge, calendar } } } = room as unknown as { hands: { choose(): unknown }; furniture: { surprises: RoomSurprises } };
     const parts = [drawer.group, named(button.group, "glove-button"), fridge.handle, calendar.group.children[1]!];
     const at = () => parts.map(({ position, rotation }) => [position.z, rotation.x, rotation.y].join());
@@ -126,12 +129,21 @@ test("in the real room it stirs at the edge of the picture, and whoever looks fo
       slipped += moved().length;
       return choose();
     };
-    const stirred = new Set<string>();
-    await world.step(room, 64, () => void moved().forEach((id) => stirred.add(id)));
-    found[screen] = { stirs: stirred.size >= 2, slipped };
+    let before: string[] = [];
+    let [begun, unseen] = [0, 0];
+    await world.step(room, 300, () => {
+      const now = moved();
+      for (const id of now.filter((id) => !before.includes(id))) {
+        begun++;
+        const { x, y } = boxOf(parts[IDS.indexOf(id as (typeof IDS)[number])]!).getCenter(new THREE.Vector3()).project(world.services.gfx.camera);
+        if (Math.max(Math.abs(x), Math.abs(y)) > 1.05) unseen++;
+      }
+      before = now;
+    });
+    found[screen] = { stirs: begun >= 6 && begun <= 13, unseen, slipped };
     room.dispose();
   }
-  expect(found).toEqual({ computer: { stirs: true, slipped: 0 }, phone: { stirs: true, slipped: 0 } });
+  expect(found).toEqual({ computer: { stirs: true, unseen: 0, slipped: 0 }, phone: { stirs: true, unseen: 0, slipped: 0 } });
 }, 240_000);
 
 test("a hint never shows who lives in there", async () => {

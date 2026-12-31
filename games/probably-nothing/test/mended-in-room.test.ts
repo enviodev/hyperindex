@@ -5,6 +5,7 @@ import { afterAll, expect, test, vi } from "vitest";
 import { MENDED_IN_ROOM, mendedInRoom } from "../src/cabin/mended-in-room.ts";
 import type { RoomSurprises } from "../src/cabin/room-surprises.ts";
 import { type CardId, CARDS } from "../src/collapse/cards.ts";
+import { Random } from "../src/engine/math.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { SightLines } from "./model/sight-lines.ts";
 import { openWorld, SCREENS } from "./model/world.ts";
@@ -25,8 +26,10 @@ async function only(card: CardId): Promise<THREE.Group> {
 /** So many places all over it, and which way it faces there. */
 function placesOn(group: THREE.Object3D, many: number): { at: THREE.Vector3; way: THREE.Vector3; isFlat: boolean }[] {
   const meshes = meshesOf(group);
+  const random = new Random("all over it");
   return meshes.flatMap((mesh) => {
-    const sampler = new MeshSurfaceSampler(mesh).build();
+    // Its types don't know that it takes one.
+    const sampler = Object.assign(new MeshSurfaceSampler(mesh), { randomFunction: () => random.next() }).build();
     return Array.from({ length: Math.ceil(many / meshes.length) }, () => {
       const [at, way] = [new THREE.Vector3(), new THREE.Vector3()];
       sampler.sample(at, way);
@@ -63,7 +66,7 @@ test("each can be seen from where the player stands, costs next to nothing, and 
     costs.push({ draws: marks.length, isCheap: marks.reduce((sum, mesh) => sum + trianglesOf(mesh), 0) <= 6000 });
     for (const card of ALL) {
       const group = await only(card);
-      const places = placesOn(group, 64).filter(({ at, way, isFlat }) => isFlat || way.dot(eye.clone().sub(at)) > 0).map(({ at }) => at);
+      const places = placesOn(group, 400).filter(({ at, way, isFlat }) => isFlat || way.dot(eye.clone().sub(at)) > 0).map(({ at }) => at);
       const reached = places.filter((place) => (lines.towards([place]).first(place)?.metres ?? Infinity) > place.distanceTo(eye) - 0.012).length / places.length;
       const points = pointsOf(group);
       const middle = boxOf(group).getCenter(new THREE.Vector3());
@@ -114,7 +117,7 @@ test("none is in the way of anything that can be pressed, read or moved, and the
   const uneven = marks.flatMap(({ card, group }) => {
     // It hangs on a string.
     if (card === "yams") return [];
-    const off = placesOn(group, 24).filter(({ isFlat }) => isFlat).map(({ at, way }) => (caster.set(at, way.clone().negate()), Math.round((caster.intersectObject(room.scene, true).find(({ object }) => object.visible)?.distance ?? Infinity) * 10000) / 10));
+    const off = placesOn(group, 200).filter(({ isFlat }) => isFlat).map(({ at, way }) => (caster.set(at, way.clone().negate()), Math.round((caster.intersectObject(room.scene, true).find(({ object }) => object.visible)?.distance ?? Infinity) * 10000) / 10));
     return off.filter((millimetres) => millimetres < 2 || millimetres > 6).length > off.length * 0.12 ? [`${card}: ${[...new Set(off)].sort()} mm`] : [];
   });
   expect({ near: [...near], uneven }).toEqual({ near: [], uneven: [] });
