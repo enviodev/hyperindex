@@ -196,6 +196,8 @@ export class Tunnel {
   onLit: ((hall: Hall) => void) | null = null;
   /** Moves every piece of the halls, every frame, while they come down. What it gets is where a piece belongs, and is not to be written on. `key` is the same for the same piece every time, and no other piece has it. Nothing puts them up again but another ride. */
   falls: ((matrix: THREE.Matrix4, piece: Piece, key: number) => THREE.Matrix4) | null = null;
+  /** The share of all lamplight that a hall has now, from 0 to 1. Its strings keep more of it than its lamp, so that nobody is ever in the dark. */
+  breath: ((hall: number) => number) | null = null;
   /** What is written on every tag and every date, in place of what they say. */
   private everySign: string | null = null;
 
@@ -692,9 +694,10 @@ export class Tunnel {
       const isCold = hall.color.equals(COLD), { paint } = hall;
       const { strung, lamp, tagBulbs, records } = this.pack(hall).shines, { sunshine, bulbs } = this.build(hall);
       const waiting = !hall.powered ? 0 : sunshine === "blazing" ? strings.waiting : STRINGS_BESIDE_BEAM;
-      const candela = waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1);
+      const breath = this.breath?.(hall.index) ?? 1;
+      const candela = (waiting + (Math.max(strings.lit, waiting) - waiting) * hall.level * (isCold ? 0.4 : 1)) * Math.sqrt(breath);
       hallLamps.setPaint(hall.index, paint.color, paint.amount);
-      const level = Math.max(hall.level, paint.lampLevel);
+      const level = Math.max(hall.level, paint.lampLevel) * breath;
       hallLamps.set(hall.index, inPaint(hall.color, paint, LIGHT_TAKES_PAINT), level * brightness * LAMPLIGHT);
       hallLamps.setFairyLights(hall.index, inPaint(isCold ? COLD : this.stringColor, paint, LIGHT_TAKES_PAINT), candela * LAMPLIGHT);
       for (let i = 0; i < bulbs.length; i++) {
