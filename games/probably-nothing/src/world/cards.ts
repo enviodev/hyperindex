@@ -80,12 +80,12 @@ export class Cards<Owner extends object> {
   }
   /** One of those that hang here has been moved or turned over, and hangs on a string now, or on none. Nothing is drawn or counted again. */
   show(owner: Owner, matrix: THREE.Matrix4, face: Face, string: THREE.Matrix4 | null = null): void {
-    const at = this.numbers.get(owner);
-    if (at === undefined) return;
-    this.write(at, matrix, this.cellOf(this.slotOf(owner, face)));
     const before = this.tied.findIndex((one) => one?.owner === owner), free = before >= 0 ? before : this.tied.indexOf(null);
     if (string && free >= 0) this.tied[free] = { owner, matrix: string };
     else if (before >= 0) this.tied[before] = null;
+    const at = this.numbers.get(owner);
+    if (at === undefined) return;
+    this.write(at, matrix, this.cellOf(this.slotOf(owner, face)));
     let count = this.numbers.size;
     for (const one of this.tied) if (one && this.numbers.has(one.owner)) this.write(count++, one.matrix, this.edgeOf(one.owner));
     this.crowd.count = count;

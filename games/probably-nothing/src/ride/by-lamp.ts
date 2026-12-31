@@ -29,7 +29,7 @@ const LOOKS_OUT_WITHIN = 14;
 const BESIDE_FINGER = 0.1;
 /** Halves of the picture that a finger goes before it is on something else. */
 const SLIDES_OFF = 0.14;
-/** The middle of a note beside the line, and what can be read on a tag. */
+/** The middle of a note beside the line, and how near to the middle of a tag a pointer is on it. */
 const NOTE = { x: 1.8, y: 1.7, radius: 0.65 };
 const TAG_RADIUS = 0.16;
 /** On a short line the first hall may be an empty box, with nothing in it to learn on. */
@@ -196,9 +196,22 @@ export class ByLamp {
     for (let hall = hallIndex; hall <= hallIndex + 1; hall++) {
       if (tunnel.halls[hall]) for (const { side, bay } of tunnel.notesIn(hall)) yield { id: `note ${hall} ${side} ${bay}`, at: new THREE.Vector3(side * NOTE.x, NOTE.y, -hall * HALL_LENGTH - bayZ(bay)), radius: NOTE.radius };
     }
-    for (const { tag } of this.targets()) yield { id: tag, at: new THREE.Vector3().setFromMatrixPosition(tag), radius: TAG_RADIUS * tag.getMaxScaleOnAxis() };
+    for (const { tag } of this.targets()) yield this.readableOf(tag);
     const { gap } = this.aimedAt;
     if (gap && gap.side !== 0 && z - gap.z < LOOKS_OUT_WITHIN) yield { id: gapId(gap), at: new THREE.Vector3(gap.x, gap.y, gap.z), radius: Math.hypot(gap.width, gap.height) / 2, isOutside: true };
+  }
+  /** It swings out under the eyes of whoever leans in to it, and they go with it and want to see all of it. */
+  private readableOf(tag: THREE.Matrix4): Readable {
+    const { hands } = this.ride;
+    return {
+      id: tag,
+      get at() {
+        return new THREE.Vector3().setFromMatrixPosition(tag);
+      },
+      get radius() {
+        return (hands.leaningTo?.id === tag ? TAG.width / 2 : TAG_RADIUS) * tag.getMaxScaleOnAxis();
+      },
+    };
   }
   /** The ride is told of whatever the lamp has been on for long enough. */
   read(dt: number): void {
@@ -243,8 +256,7 @@ export class ByLamp {
   }
   /** There is only the torch to work by here. */
   get staysDark(): boolean {
-    const { chapterLook } = this.ride;
-    return chapterLook === "locks";
+    return this.ride.chapterLook === "locks";
   }
   /** Somebody has left a light on where there is work to do. */
   lightTheJob(dt: number): void {

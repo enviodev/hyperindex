@@ -562,8 +562,7 @@ export class Ride implements Place {
       this.result.halls++;
       this.charge = Math.min(1, this.charge + CHARGES.hall);
     }
-    // The thing waits for the punchline, if there will be one.
-    if (!this.services.gfx.reducedMotion && !this.tagSwings.willTurn(record)) this.shelves.hop(record);
+    if (!this.services.gfx.reducedMotion && !this.tagSwings.letsWait(record)) this.shelves.hop(record);
     this.setPiece.onRead?.(this, record);
     if (record.data.kind === "envelope") {
       const { line } = ENVELOPES[this.chapter.id]!;

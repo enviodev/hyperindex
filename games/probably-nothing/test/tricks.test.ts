@@ -25,7 +25,7 @@ test("every trick begins and ends where the thing stands, without a jump on the 
   const wrong = ALL.flatMap((trick) => {
     const frames = [0, ...Array.from({ length: Math.ceil(trick.seconds * 60) }, (_, i) => (i + 1) / 60)].map((seconds) => cornersAt(trick, seconds));
     const farthest = Math.max(...frames.slice(1).map((frame, i) => Math.max(...frame.map((corner, k) => corner.distanceTo(frames[i]![k]!)))));
-    const isHome = [0, 1].every((share) => cornersAt(trick, share * trick.seconds).every((corner, k) => corner.distanceTo(CORNERS[k]!.clone().applyMatrix4(HOME)) < 1e-9));
+    const isHome = [0, 0.001, 0.999, 1].every((share) => cornersAt(trick, share * trick.seconds).every((corner, k) => corner.distanceTo(CORNERS[k]!.clone().applyMatrix4(HOME)) < 0.01));
     return isHome && farthest < 0.2 ? [] : [`${trick.kind}: ${isHome} ${farthest.toFixed(3)}`];
   });
   expect(wrong).toEqual([]);

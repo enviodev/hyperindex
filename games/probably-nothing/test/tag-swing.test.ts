@@ -126,19 +126,22 @@ function ride({ seconds, lamp, isBusy = () => false, isClear = () => true, isSti
   const punchlines: { of: number; second: number }[] = [], out: { of: number; second: number }[] = [], shares = new Set<number>();
   let second = 0;
   swings.onPunchline = (record) => punchlines.push({ of: records.indexOf(record), second });
-  let most = 0;
+  const missed: { of: number; isInPicture: boolean }[] = [];
+  let most = 0, waits: boolean[] = [];
   for (; second < seconds; second += FRAME) {
     const camera = cameraAt(-2 * second, "computer");
     const on = lamp(second);
     const onlooker: Onlooker = { camera, height: 720, isStill, speed: 2, isListening, isBusy: isBusy(second), leansTo: null, sees: () => isClear(second), lampFrom: (place) => (on !== null && records[on]!.position.z === place.z ? 0 : on !== null && Math.abs(records[on]!.position.x - place.x) < 1.6 ? 0 : 0.6) };
     const before = swings.out;
+    swings.onMissed = (record) => missed.push({ of: records.indexOf(record), isInPicture: isInPicture(record.tag, camera) });
     swings.update(FRAME, records, onlooker);
+    if (second === 0 && isRead) waits = records.map((record) => swings.letsWait(record));
     if (swings.out && swings.out !== before) out.push({ of: records.indexOf(swings.out), second });
     const sizes = records.map(({ tag }) => tag.getMaxScaleOnAxis());
     for (const size of sizes) shares.add(Math.round(size * 100) / 100);
     most = Math.max(most, sizes.filter((size) => size > OUT.size - 0.01).length);
   }
-  return { punchlines, out, most, shares: [...shares], isHome: records.every(({ tag }, i) => tag.equals(homes[i]!)), faces: records.map(({ face }) => face), willTurn: swings.willTurn(records[0]!) };
+  return { punchlines, out, most, shares: [...shares], isHome: records.every(({ tag }, i) => tag.equals(homes[i]!)), faces: records.map(({ face }) => face), missed, waits };
 }
 test("the tag that the lamp is on comes out, waits, turns over once, and goes home exactly with the punchline up", () => {
   const { punchlines, out, isHome, faces } = ride({ seconds: 12, lamp: (second) => (second < 3 ? 0 : null), at: [[1, 12]] });
@@ -165,8 +168,16 @@ test("what is only in the light and not read yet does turn, and what is in the d
   expect([ride({ seconds: 5, lamp: () => 0, isRead: false, at: [[1, 12]] }), ride({ seconds: 5, lamp: () => null, isRead: false, at: [[1, 12]] })].map(({ faces }) => faces)).toEqual([[1], [0]]);
 });
 test("what is read as it goes by isn't waited for, and what is still far away is", () => {
-  const wills = [1.5, 12].map((ahead) => ride({ seconds: 0.05, lamp: () => 0, at: [[1, ahead]] }).willTurn);
-  expect(wills).toEqual([false, true]);
+  const waits = [1.5, 12].map((ahead) => ride({ seconds: 0.05, lamp: () => 0, at: [[1, ahead]] }).waits);
+  expect(waits).toEqual([[false], [true]]);
+});
+test("whatever waits for its punchline is told once that it is up or that it is too late, while it can still be seen", () => {
+  const hidden = ride({ seconds: 12, lamp: () => 0, isClear: () => false, at: [[1, 20]] }), called = ride({ seconds: 12, lamp: () => 0, isBusy: (second) => second > 2, at: [[1, 20]] }), seen = ride({ seconds: 12, lamp: () => 0, at: [[1, 20]] });
+  expect([hidden, called, seen].map(({ waits, punchlines, missed }) => ({ waits, punchlines: punchlines.length, missed }))).toEqual([
+    { waits: [true], punchlines: 0, missed: [{ of: 0, isInPicture: true }] },
+    { waits: [true], punchlines: 0, missed: [{ of: 0, isInPicture: true }] },
+    { waits: [true], punchlines: 1, missed: [] },
+  ]);
 });
 test("what is in a recording has all of its words on one side, and what somebody has written by hand has a punchline", () => {
   const kinds = [{ kind: "eth" }, { kind: "eth", tag: null }, { kind: "eth", tag: { title: "HODL", under: "He meant HOLD." } }, { kind: "envelope" }] satisfies Pick<Target, "tag" | "kind">[];

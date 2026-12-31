@@ -112,7 +112,7 @@ export interface Onlooker {
 export class TagSwings {
   /** The punchline has come up. */
   onPunchline: ((record: ThingRecord) => void) | null = null;
-  /** One that has been read goes home without it: there was no time, or something else to do. */
+  /** Too late for the punchline of one that was to wait for it. All of the tag is still in the picture. */
   onMissed: ((record: ThingRecord) => void) | null = null;
   private readonly tunnel: Tunnel;
   private readonly swings: Swing[] = [];
@@ -125,6 +125,8 @@ export class TagSwings {
   private onlooker: Onlooker | null = null;
   /** Seconds in which their titles could be read where they hang. */
   private readonly titleSeen = new Map<ThingRecord, number>();
+  /** Those whose things wait for a punchline. */
+  private readonly waiting = new Set<ThingRecord>();
 
   constructor(tunnel: Tunnel) {
     this.tunnel = tunnel;
@@ -137,11 +139,17 @@ export class TagSwings {
     return this.swings.find(({ goesHome, isHurried }) => !goesHome && !isHurried);
   }
 
-  /** Whether it is still to turn over: it is out, or will be. Whatever is read as it goes by won't. */
-  willTurn(record: ThingRecord): boolean {
+  /** Something has been read. True: its thing waits, and either `onPunchline` or `onMissed` tells when it is over. */
+  letsWait(record: ThingRecord): boolean {
     const { onlooker } = this;
     if (!hasTwoFaces(record.data) || record.face === 1 || !onlooker || onlooker.isBusy) return false;
-    return this.out === record || this.pixelsOf(record, 0, onlooker) < LETTERS.begins || this.isWorthIt(record, true, onlooker);
+    const waits = this.out === record || this.mayTurn(record, onlooker);
+    if (waits) this.waiting.add(record);
+    return waits;
+  }
+  /** It isn't near enough yet, or there is still time. */
+  private mayTurn(record: ThingRecord, onlooker: Onlooker): boolean {
+    return this.pixelsOf(record, 0, onlooker) < LETTERS.begins || this.isWorthIt(record, true, onlooker);
   }
   /** `near` are the records that could be meant. */
   update(dt: number, near: Iterable<ThingRecord>, onlooker: Onlooker): void {
@@ -151,6 +159,11 @@ export class TagSwings {
     for (const sight of this.sights.values()) sight.age += dt;
     for (const [record, seconds] of this.rested) seconds > ACT.rests ? this.rested.delete(record) : this.rested.set(record, seconds + dt);
     for (const swing of [...this.swings]) this.goOn(swing, dt, onlooker);
+    for (const record of this.waiting) {
+      if (this.swings.some((swing) => swing.record === record && (!swing.goesHome || swing.flips !== null)) || !isInPicture(record.tag, onlooker.camera) || this.mayTurn(record, onlooker)) continue;
+      this.waiting.delete(record);
+      this.onMissed?.(record);
+    }
     if (onlooker.isBusy) return this.swings.forEach((swing) => this.goHome(swing));
     const { isOut } = this;
     let meant: { record: ThingRecord; angle: number } | null = null, next: ThingRecord | null = null;
@@ -181,7 +194,6 @@ export class TagSwings {
   private goHome(swing: Swing): void {
     if (swing.goesHome) return;
     swing.goesHome = { since: 0, from: actAt(swing.seconds, null).out };
-    if (swing.record.read && swing.record.face === 0 && swing.flips === null) this.onMissed?.(swing.record);
   }
   private goOn(swing: Swing, dt: number, onlooker: Onlooker): void {
     const { record, home } = swing;
@@ -201,6 +213,7 @@ export class TagSwings {
     if (swing.goesHome) act.out = swing.goesHome.from * left;
     if (act.over >= 0.5 && record.face === 0) {
       record.face = 1;
+      this.waiting.delete(record);
       this.onPunchline?.(record);
     }
     const eye = eyeFrom(onlooker.camera, home);
