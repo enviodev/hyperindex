@@ -91,6 +91,14 @@ export function countCosts(root: THREE.Object3D): Costs {
     costs.geometries.add(mesh.geometry);
     for (const array of arraysOf(mesh)) arrays.add(array);
   }
+  // What is there only for shadows has none of itself between two of them.
+  root.traverseVisible((node) => {
+    if (!(node instanceof THREE.InstancedMesh && node.count === 0 && node.castShadow)) return;
+    const [torch, sun] = [shadowOf(node, TORCH), shadowOf(node, SUN)];
+    costs.casters += Number(torch + sun > 0);
+    costs.torchTriangles += torch;
+    costs.sunTriangles += sun;
+  });
   for (const { byteLength } of arrays) costs.geometryBytes += byteLength;
   return costs;
 }

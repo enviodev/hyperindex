@@ -238,7 +238,7 @@ const CRUMBS = { each: 0.05, seconds: 1.5 };
 const DUCK = { wide: 0.6, high: 0.44, y: 0.97, unit: 540 };
 
 function clean(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ color: PAPER, emissive: PAPER, emissiveIntensity: 0.8, roughness: 1, envMapIntensity: 0.3, depthFunc: THREE.AlwaysDepth });
+  const material = new THREE.MeshStandardMaterial({ color: PAPER, emissive: PAPER, emissiveIntensity: 0.8, roughness: 1, depthFunc: THREE.AlwaysDepth });
   litByHalls(material);
   return material;
 }

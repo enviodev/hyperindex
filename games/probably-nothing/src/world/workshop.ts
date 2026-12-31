@@ -17,7 +17,7 @@ type Glued = "paint" | Exclude<MaterialId, "paint" | "quilt" | "decals" | "glow"
 /** Painted wood that is paler along its edges. Unlike the blocks of the walls, many boxes share one geometry. */
 let edgedPaint: THREE.MeshStandardMaterial | undefined;
 function makeEdgedPaint(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75, vertexColors: true, envMapIntensity: 0.6 });
+  const material = new THREE.MeshStandardMaterial({ map: drawnSurface("paint"), roughness: 0.75, vertexColors: true });
   litByHalls(material);
   return patch(material, "edged-paint", (shader) => {
     shader.vertexShader = shader.vertexShader
@@ -187,7 +187,7 @@ let glass: THREE.MeshStandardMaterial | undefined;
 /** Jam jars and marble runs. */
 export function glassMaterial(): THREE.MeshStandardMaterial {
   if (glass) return glass;
-  glass = new THREE.MeshStandardMaterial({ color: "#d6efe6", roughness: 0.08, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide, envMapIntensity: 0.9 });
+  glass = new THREE.MeshStandardMaterial({ color: "#d6efe6", roughness: 0.08, transparent: true, opacity: 0.09, depthWrite: false, side: THREE.DoubleSide });
   litByHalls(glass);
   return glass;
 }
@@ -203,7 +203,7 @@ export class Label {
   constructor(lines: TextLine[], width: number, height: number, look: PlateLook, glow = 0.12) {
     [this.width, this.height, this.look] = [width, height, look];
     const map = this.draw(lines);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.85, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.85, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     litByHalls(material);
     readable(material);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);

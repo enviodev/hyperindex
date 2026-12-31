@@ -77,7 +77,7 @@ export class CueCard {
     // Its own materials: those of the workshop bend with the line, and this doesn't.
     const wood = new THREE.MeshStandardMaterial({ color: "#d9a868", roughness: 0.85, emissive: "#d9a868", emissiveIntensity: 0.14 });
     const board = new THREE.MeshStandardMaterial({ color: "#c79a63", roughness: 0.95, emissive: "#c79a63", emissiveIntensity: 0.14 });
-    const paper = (map: THREE.Texture) => readable(new THREE.MeshStandardMaterial({ transparent: true, map, color: "#a8a8a8", roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.42, envMapIntensity: 0.2 }));
+    const paper = (map: THREE.Texture) => readable(new THREE.MeshStandardMaterial({ transparent: true, map, color: "#a8a8a8", roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.42 }));
     const add = (parent: THREE.Object3D, geometry: THREE.BufferGeometry, material: THREE.Material, x: number, y: number, z: number, lean = 0) => {
       const mesh = new THREE.Mesh(geometry, material);
       mesh.position.set(x, y, z);

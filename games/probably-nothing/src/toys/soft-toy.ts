@@ -270,7 +270,7 @@ export class SoftToy {
       map.needsUpdate = true;
     };
     draw();
-    const material = new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, roughness: 0.85, envMapIntensity: 0.4, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const material = new THREE.MeshStandardMaterial({ map, alphaTest: 0.45, roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     litByHalls(material);
     return { material: readable(stuckOnSmoothly(material)), draw };
   }

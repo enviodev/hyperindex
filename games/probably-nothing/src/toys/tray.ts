@@ -129,7 +129,7 @@ export class ToyTray {
       return { toy, model, middle, place, holder, lifted: 0 };
     });
     const map = canvasTexture(holes);
-    const material = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.95, envMapIntensity: 0.3 });
+    const material = new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.95 });
     litByHalls(material);
     this.holes = new THREE.Mesh(new THREE.PlaneGeometry(width, height), material);
     this.holes.position.z = -0.0235;

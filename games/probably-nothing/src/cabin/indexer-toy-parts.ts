@@ -64,7 +64,7 @@ export async function noteMeshes(count: number): Promise<THREE.InstancedMesh[]> 
 const PAPER_SHADE = 0.66;
 export function paperMaterial(canvas: HTMLCanvasElement): THREE.MeshStandardMaterial {
   const map = canvasTexture(canvas);
-  const material = new THREE.MeshStandardMaterial({ map, color: new THREE.Color().setScalar(PAPER_SHADE), roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.07, envMapIntensity: 0.4, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const material = new THREE.MeshStandardMaterial({ map, color: new THREE.Color().setScalar(PAPER_SHADE), roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.07, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
   litByHalls(material);
   return readable(material);
 }

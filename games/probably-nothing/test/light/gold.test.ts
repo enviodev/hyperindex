@@ -80,10 +80,7 @@ test("it doesn't glow by itself, at any hour that there is", () => {
   expect({ hours: ofHours.length, glows: most("lit") >= GLOWS, wouldGlow: most("far") >= GLOWS, isMoreInSun: most("more") > 1.01 }).toEqual({ hours: Object.keys(HOURS).length, glows: false, wouldGlow: true, isMoreInSun: false });
 });
 
-/** Files that still say how much of a picture a material mirrors, although it has none: three puts the number of the scene in its place. Each belongs to somebody who takes it out, and nothing is added. */
-const STILL_SAY_IT: readonly string[] = ["cabin/indexer-toy-parts.ts", "cabin/indexer-toy-wheels.ts", "cabin/power-of-set.ts", "collapse/room-falls.ts", "collapse/smash/the-giant.ts", "collapse/smash/toys.ts", "play/machines/picture-stamp.ts", "play/slip.ts", "ride/den-pages.ts", "ride/machine.ts", "ride/odd-one.ts", "toys/full-set.ts", "toys/soft-toy.ts", "toys/tray.ts", "world/cue-card.ts", "world/wagon.ts", "world/workshop.ts"];
-test("no material sets a number that three throws away", () => {
+test("no material says how much of a picture it mirrors, for it has none and three puts the number of the scene in its place", () => {
   const sources = import.meta.glob<string>("../../src/**/*.ts", { eager: true, query: "?raw", import: "default" });
-  const saying = Object.entries(sources).filter(([, text]) => text.includes("envMapIntensity")).map(([path]) => path.replace("../../src/", "")).sort();
-  expect(saying.filter((path) => !STILL_SAY_IT.includes(path))).toEqual([]);
+  expect(Object.entries(sources).flatMap(([path, text]) => (text.includes("envMapIntensity") ? [path] : []))).toEqual([]);
 });

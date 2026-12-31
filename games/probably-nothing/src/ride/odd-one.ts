@@ -158,7 +158,7 @@ export class OddOne {
 
 function paper(picture: HTMLCanvasElement): THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial> {
   const map = canvasTexture(picture);
-  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, side: THREE.DoubleSide, alphaTest: 0.5, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.34, envMapIntensity: 0.4 });
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, side: THREE.DoubleSide, alphaTest: 0.5, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.34 });
   litByHalls(material);
   readable(material);
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material);

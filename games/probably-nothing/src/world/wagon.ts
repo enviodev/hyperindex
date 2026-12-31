@@ -486,7 +486,7 @@ class PictureCard {
     context.font = `400 92px ${FONTS.hand}`;
     context.fillText(word, 128, 262);
     const map = canvasTexture(canvas);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.32, envMapIntensity: 0.4, side: THREE.DoubleSide });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.32, side: THREE.DoubleSide });
     litByHalls(material);
     readable(material);
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.105, 0.115), material);

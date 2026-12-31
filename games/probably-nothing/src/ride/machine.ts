@@ -3,7 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { isStill } from "../settings.ts";
 
 /** Mostly paint: bare metal shows only what is around it, and that is the dark. */
-const painted = (color: string) => new THREE.MeshStandardMaterial({ color, metalness: 0.25, roughness: 0.35, envMapIntensity: 0.6, emissive: color, emissiveIntensity: 0 });
+const painted = (color: string) => new THREE.MeshStandardMaterial({ color, metalness: 0.25, roughness: 0.35, emissive: color, emissiveIntensity: 0 });
 /** How brightly it shines by itself when it is wide awake. */
 const SHINES = 0.32;
 

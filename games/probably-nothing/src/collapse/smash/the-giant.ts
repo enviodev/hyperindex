@@ -63,7 +63,7 @@ const barks = new Map<keyof typeof STROKES, THREE.MeshStandardMaterial>();
 function bark(strokes: keyof typeof STROKES): THREE.MeshStandardMaterial {
   let material = barks.get(strokes);
   if (material) return material;
-  material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, envMapIntensity: 0.3 });
+  material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 });
   litByHalls(material);
   patch(material, `bark ${strokes}`, (shader) => {
     shader.uniforms["uSunFrom"] = daylightUniforms.uSunFrom;

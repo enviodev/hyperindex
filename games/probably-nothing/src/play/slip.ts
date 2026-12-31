@@ -94,7 +94,7 @@ export class Slip {
     // It remembers the roll it came off: its lower edge curls forward.
     for (let i = 0; i < position.count; i++) position.setZ(i, 0.05 * clamp(0.5 - position.getY(i) / SIZE.height, 0, 1) ** 3);
     geometry.computeVertexNormals();
-    const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.95, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: this.texture, emissiveIntensity: 0.34, envMapIntensity: 0.4 });
+    const material = new THREE.MeshStandardMaterial({ map: this.texture, roughness: 0.95, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: this.texture, emissiveIntensity: 0.34 });
     litByHalls(material);
     readable(material);
     this.sheet = new THREE.Mesh(geometry, material);

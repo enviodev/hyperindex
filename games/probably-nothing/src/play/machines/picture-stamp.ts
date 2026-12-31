@@ -210,7 +210,7 @@ export class PictureStamp extends Machine {
     this.jury = jury;
     this.group.add(easel, jury.group);
     const drawn = (map: THREE.CanvasTexture) => {
-      const material = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.14, envMapIntensity: 0.4, side: THREE.DoubleSide });
+      const material = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.14, side: THREE.DoubleSide });
       litByHalls(material);
       return material;
     };

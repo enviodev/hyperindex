@@ -63,7 +63,7 @@ function printPigeon(): THREE.Texture {
 let pigeonPrint: THREE.MeshStandardMaterial | undefined;
 function printed(): THREE.MeshStandardMaterial {
   if (pigeonPrint) return pigeonPrint;
-  pigeonPrint = new THREE.MeshStandardMaterial({ map: printPigeon(), roughness: 1, envMapIntensity: 0.4 });
+  pigeonPrint = new THREE.MeshStandardMaterial({ map: printPigeon(), roughness: 1 });
   litByHalls(pigeonPrint);
   return pigeonPrint;
 }

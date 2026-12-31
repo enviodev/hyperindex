@@ -470,6 +470,10 @@ export class Tunnel {
   hallAt(z: number): Hall | undefined {
     return this.halls[clamp(Math.floor(-z / HALL_LENGTH), 0, this.halls.length - 1)];
   }
+  /** What a thing on a shelf is made of, one shape for each part. None while it is loading. */
+  shapesOf(thing: Thing): THREE.BufferGeometry[] {
+    return this.crowds.get(thing)?.meshes.map(({ geometry }) => geometry) ?? [];
+  }
   private boxOf(kind: PartId | Thing): THREE.Box3 | null {
     const geometry = this.crowds.get(kind)?.meshes[0]?.geometry;
     if (!geometry) return null;

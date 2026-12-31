@@ -203,7 +203,7 @@ export class FullSet {
     picture.getContext("2d")!.drawImage(canvas, (canvas.width - wide) / 2, (canvas.height - high) / 2, wide, high, x + 9, y + 11, window.width - 20, window.height - 20);
     picture.toBlob((blob) => blob && (this.file = new File([blob], "probably-nothing-everybody.png", { type: "image/png" })), "image/png");
     const map = canvasTexture(picture);
-    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.35, envMapIntensity: 0.2, color: "#c0c0c0" });
+    const material = new THREE.MeshStandardMaterial({ map, roughness: 0.95, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.35, color: "#c0c0c0" });
     litByHalls(material);
     readable(material);
     this.photo = new THREE.Mesh(new THREE.PlaneGeometry(1, height / width), material);

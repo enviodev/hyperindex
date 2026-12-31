@@ -13,7 +13,7 @@ const DOTS = 9000;
 export function powerOfSet(): THREE.Group {
   const group = new THREE.Group();
   const lit = (parameters: THREE.MeshStandardMaterialParameters) => {
-    const material = new THREE.MeshStandardMaterial({ roughness: 0.6, envMapIntensity: 0.4, ...parameters });
+    const material = new THREE.MeshStandardMaterial({ roughness: 0.6, ...parameters });
     litByHalls(material);
     return material;
   };

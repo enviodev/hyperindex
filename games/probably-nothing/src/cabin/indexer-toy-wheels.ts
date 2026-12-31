@@ -59,7 +59,7 @@ function strip(): THREE.CanvasTexture {
 /** The wheel itself stands still. What is painted on it goes round: `aFace` is which of the two strips, and how far along it. */
 function wheelPaint(): THREE.MeshStandardMaterial {
   const map = strip();
-  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.1, envMapIntensity: 0.4 });
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.8, emissive: "#fff", emissiveMap: map, emissiveIntensity: 0.1 });
   litByHalls(material);
   return patch(readable(material), "number-wheel", (shader) => {
     shader.vertexShader = shader.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aFace;").replace("#include <uv_vertex>", "#include <uv_vertex>\nvMapUv += aFace; vEmissiveMapUv += aFace;");

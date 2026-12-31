@@ -36,7 +36,7 @@ export class Quads {
 }
 export function paperMaterial(canvas: HTMLCanvasElement, glow: number): THREE.MeshStandardMaterial {
   const map = canvasTexture(canvas);
-  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow, envMapIntensity: 0.4 });
+  const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow });
   litByHalls(material);
   return material;
 }
