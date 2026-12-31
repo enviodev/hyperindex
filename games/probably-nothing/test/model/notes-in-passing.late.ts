@@ -18,9 +18,10 @@ const isIn = (picture: Picture, { at, width: wide, high, pixels, facing }: SeenL
   const half = (wide / 2) * (high / pixels) * facing;
   return at.x > half - 0.5 && at.x < picture.width - half + 0.5 && at.y > 0 && at.y < picture.height;
 };
+/** A long title stands on two lines, and is found by its first. */
 function isRead(picture: Picture, title: string): boolean {
   const { letterings } = picture;
-  const sheet = letterings.find(({ text }) => text === title)?.mesh;
+  const sheet = letterings.find(({ text }) => title.startsWith(text))?.mesh;
   const words = letterings.filter(({ mesh }) => mesh === sheet);
   const seen = words.reduce((sum, { share }) => sum + share, 0) / words.length;
   return words.length > 0 && Math.max(...words.map(({ high }) => high)) * TIMES >= LARGE && words.every((one) => isIn(picture, one)) && seen >= 1 - COVERED;
