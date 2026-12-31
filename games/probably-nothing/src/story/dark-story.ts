@@ -1,5 +1,6 @@
 import type { Cabin } from "../cabin/cabin.ts";
 import type { DarkRoom } from "../cabin/dark-room.ts";
+import { SHADOW_SEEN } from "../cabin/paper-duck.ts";
 import type { Services } from "../services.ts";
 import { NEVER_LEFT, whatHelplineKnows } from "./helpline-has-read-you.ts";
 import { type Nudges, DARK_ROOM } from "./script.ts";
@@ -44,16 +45,20 @@ export async function darkStory({ services, cabin, room, hasToldTheWords, act, o
     room.breathes(1);
   } else {
     audio.powerDown();
-    await seconds(1.6);
+    await seconds(1);
     await talk.say(DARK_ROOM.lights);
     await act("lamp", nudges.lamp);
     cabin.takeTorch();
     cabin.ringing = true;
+    if (!heard(SHADOW_SEEN)) {
+      remember(SHADOW_SEEN);
+      cabin.castShadow();
+    }
     await talk.say(DARK_ROOM.wire);
     await act("wire", nudges.wire, "wire-plug");
     cabin.ringing = false;
     audio.clunk(1);
-    await seconds(2);
+    await seconds(1.4);
     cabin.ringing = true;
     await talk.say(DARK_ROOM.unplugged);
     await act("phone", nudges.pickUp);
@@ -88,7 +93,12 @@ export async function darkStory({ services, cabin, room, hasToldTheWords, act, o
   audio.clunk(0.6);
   room.breathes(0);
   cabin.console.open("menu");
-  await talk.say(DARK_ROOM.refused);
+  const [toldWhy, ...onwards] = DARK_ROOM.refused;
+  await talk.say([toldWhy!]);
+  cabin.gm9LooksAt("pig");
+  await seconds(1);
+  cabin.gm9LooksAt(null);
+  await talk.say(onwards);
   await act("blanket", nudges.blanket);
   audio.scrape();
   cabin.letSunIn();

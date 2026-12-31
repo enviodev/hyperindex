@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { Hand, INK } from "../desktop/hand.ts";
 import type { GameAudio } from "../engine/audio.ts";
-import { smoothstep } from "../engine/math.ts";
+import { clamp, smoothstep } from "../engine/math.ts";
 import { canvasTexture } from "../engine/text.ts";
 import { litByHalls } from "../world/hall-light.ts";
+import { FRIDGE_STANDS } from "./floor-plan.ts";
 import { board, buttonShape, cord, PAINT, plain, put, turned, Workbench } from "../world/workshop.ts";
 
 // Things in the room that do something small and silly when they are pressed. None of them says a word, and nobody has to touch any of them.
@@ -21,6 +22,11 @@ export abstract class Surprise {
   private readonly isCalm: () => boolean;
   /** Seconds since it was pressed. */
   private since = Infinity;
+  /** What it does by itself, so that somebody wonders what is in there. Never enough for it to be seen. */
+  abstract readonly hints: { readonly seconds: number; readonly cues: readonly (readonly [at: number, sound: () => void])[] };
+  private hinted = 0;
+  /** How far the hint has moved it, and how far that was when it was pressed: from there its act begins. */
+  protected stirred = 0;
 
   constructor(sounds: Sounds, isCalm: () => boolean) {
     this.sounds = sounds;
@@ -31,6 +37,9 @@ export abstract class Surprise {
   }
   press(): void {
     if (!this.isResting) return;
+    const { stirred } = this;
+    this.settle();
+    this.stirred = stirred;
     this.begin();
     this.since = 0;
     this.pose();
@@ -41,7 +50,24 @@ export abstract class Surprise {
     this.since = Math.min(this.seconds, before + dt);
     for (const [at, sound] of this.cues) if (before < at && this.since >= at) sound();
     this.pose();
-    if (this.isResting) this.end();
+    if (this.isResting) {
+      this.stirred = 0;
+      this.end();
+    }
+  }
+  /** A share of its hint, from 0 to 1. At both ends it is as if nothing had been. */
+  hint(share: number): void {
+    if (!this.isResting) return;
+    const { seconds, cues } = this.hints;
+    const [before, now] = [this.hinted * seconds, share * seconds];
+    for (const [at, sound] of cues) if (before < at && now >= at) sound();
+    this.hinted = share >= 1 ? 0 : share;
+    this.stirred = this.stirAt(this.hinted * seconds);
+    this.show(this.stirred);
+  }
+  /** As it stands when nothing moves it, for as long as somebody looks for what is under a finger: nothing slips away from under one. The next share of the hint goes on from where it was. */
+  settle(): void {
+    if (this.isResting && this.stirred !== 0) this.show(0);
   }
   /** 0 before the one moment and 1 after the other. Whoever wants less movement sees only how it ends. */
   protected part(from: number, to: number): number {
@@ -58,7 +84,12 @@ export abstract class Surprise {
   protected begin(): void {}
   protected end(): void {}
   protected abstract pose(): void;
+  /** How far a hint has moved it by then, and what that looks like. */
+  protected abstract stirAt(seconds: number): number;
+  protected abstract show(stirred: number): void;
 }
+/** Up and down again between those moments, and nothing before and after. */
+const push = (from: number, to: number, seconds: number): number => Math.sin(clamp((seconds - from) / (to - from), 0, 1) * Math.PI);
 
 /** Two black eyes a little apart, or two that are shut. They look along z. */
 async function eyes(apart: number, size: number): Promise<{ group: THREE.Group; open: THREE.Group; shut: THREE.Group }> {
@@ -78,6 +109,8 @@ export class SockDrawer extends Surprise {
   readonly handle: THREE.Object3D;
   protected readonly seconds = 4.2;
   protected readonly cues = [[0.01, () => this.sounds.creak(0.4)], [1.7, () => this.sounds.squeak(0.8, 0.5)], [3.5, () => this.sounds.creak(0.3)], [4.1, () => this.sounds.clunk(0.4)]] as const;
+  /** By a finger's width, and back. */
+  readonly hints = { seconds: 1.15, cues: [[0.01, () => this.sounds.creak(0.4, 0.4)]] } as const;
   private readonly blanket: THREE.Group;
   private readonly mouse: THREE.Group;
   private readonly look: { open: THREE.Group; shut: THREE.Group };
@@ -109,9 +142,15 @@ export class SockDrawer extends Surprise {
     this.group.add(drawer, pillow, this.mouse, blanket);
     this.pose();
   }
+  protected stirAt(seconds: number): number {
+    return 0.03 * (smoothstep(0, 0.4, seconds) - smoothstep(0.9, 1.15, seconds));
+  }
+  protected show(stirred: number): void {
+    this.group.position.z = this.shutAt + stirred;
+  }
   protected pose(): void {
     const isOut = this.part(0, 0.5) - this.part(3.5, 4.1);
-    this.group.position.z = this.shutAt + 0.26 * isOut;
+    this.show(Math.max(0.26 * isOut, this.isBetween(0, 0.5) ? this.stirred : 0));
     const isAwake = this.isBetween(1, 2.9);
     this.look.open.visible = isAwake;
     this.look.shut.visible = !isAwake;
@@ -132,6 +171,8 @@ export class GloveButton extends Surprise {
   readonly handle: THREE.Object3D;
   /** 0 is the first act. */
   private act = 2;
+  /** Somebody tries it from inside, twice. */
+  readonly hints = { seconds: 0.4, cues: [[0.1, () => this.sounds.tock(-2, 0.4)], [0.3, () => this.sounds.tock(-2, 0.3)]] } as const;
   private readonly button: THREE.Group;
   private readonly gloves: readonly THREE.Group[];
   private readonly cap: THREE.Group;
@@ -177,9 +218,15 @@ export class GloveButton extends Surprise {
     this.cap.visible = this.act === 2;
     this.sounds.clunk(0.5);
   }
+  protected stirAt(seconds: number): number {
+    return 0.008 * (push(0, 0.2, seconds) + push(0.2, 0.4, seconds));
+  }
+  protected show(stirred: number): void {
+    this.button.position.z = 0.11 - stirred;
+  }
   protected pose(): void {
     const { act } = this;
-    this.button.position.z = 0.11 - 0.018 * (this.part(0, 0.06) - this.part(0.12, 0.25));
+    this.show(Math.max(0.018 * (this.part(0, 0.06) - this.part(0.12, 0.25)), this.isBetween(0, 0.06) ? this.stirred : 0));
     const isUp = this.part(0.2, 0.5) - this.part(this.seconds - 0.4, this.seconds);
     for (const [i, glove] of this.gloves.entries()) {
       const side = i ? 1 : -1;
@@ -202,6 +249,8 @@ export class ColdFridge extends Surprise {
   readonly handle: THREE.Object3D;
   protected readonly seconds = 4;
   protected readonly cues = [[0.01, () => this.sounds.creak(0.4)], [1.3, () => this.sounds.pop(1.4, 0.4)], [1.9, () => this.sounds.pop(1.4, 0.4)], [3.5, () => this.sounds.thump(0.4)]] as const;
+  /** Pushed from inside, twice, and not hard enough. */
+  readonly hints = { seconds: 0.6, cues: [[0.3, () => this.sounds.thump(0.12)], [0.6, () => this.sounds.thump(0.12)]] } as const;
   private readonly door = new THREE.Group();
   private readonly lolly: THREE.Group;
   private readonly wing: THREE.Group;
@@ -244,9 +293,15 @@ export class ColdFridge extends Surprise {
     this.handle = this.door;
     this.pose();
   }
+  protected stirAt(seconds: number): number {
+    return THREE.MathUtils.degToRad(2) * (push(0, 0.3, seconds) + push(0.3, 0.6, seconds));
+  }
+  protected show(stirred: number): void {
+    this.door.rotation.y = stirred;
+  }
   protected pose(): void {
     const isOpen = this.part(0, 0.6) - this.part(3, 3.5);
-    this.door.rotation.y = 1.75 * isOpen;
+    this.show(Math.max(1.75 * isOpen, this.isBetween(0, 0.6) ? this.stirred : 0));
     this.inside.visible = isOpen > 0;
     const lick = this.wag(1.1, 2.3, 2);
     this.lolly.position.set(-0.1, 0.12 + Math.max(0, lick) * 0.035, 0.125);
@@ -260,18 +315,23 @@ export class ColdFridge extends Surprise {
     this.inside.rotation.y = 0.2 * reach;
   }
 }
-const FRIDGE = { wide: 0.46, high: 0.76, deep: 0.4, thick: 0.045 };
+const FRIDGE = { wide: 0.46, high: FRIDGE_STANDS.high, deep: 0.4, thick: 0.045 };
 
 /** One of these is under every other, up to the tenth. */
 const DAY = "TODAY";
 const DUCK_ON = 10;
 const LEAF = { width: 0.24, height: 0.27 };
+const LEAF_AT = { y: -0.022, z: 0.0325 };
+/** Where the middle of a leaf goes that is lifted from below by so many radians: its upper edge stays where it is glued. */
+const hangsLower = (angle: number) => ({ y: (LEAF.height / 2) * (1 - Math.cos(angle)), z: (LEAF.height / 2) * Math.sin(angle) });
 
 /** A calendar with a leaf for every day. They are all the same one. */
 export class TearOffCalendar extends Surprise {
   readonly handle: THREE.Object3D;
   protected readonly seconds = 1.6;
   protected readonly cues = [[0.01, () => this.sounds.tear(0.7)]] as const;
+  /** There is a draught, and nobody hears it. */
+  readonly hints = { seconds: 0.7, cues: [] } as const;
   /** Leaves torn off so far. */
   private torn = 0;
   private readonly falling: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
@@ -293,7 +353,6 @@ export class TearOffCalendar extends Surprise {
     };
     this.next = leaf();
     this.falling = leaf();
-    this.next.position.set(0, -0.022, 0.0325);
     this.group.add(pad, this.next, this.falling);
     this.pose();
   }
@@ -309,11 +368,21 @@ export class TearOffCalendar extends Surprise {
     this.torn++;
     this.next.material.map = this.picture;
   }
+  protected stirAt(seconds: number): number {
+    return THREE.MathUtils.degToRad(15) * push(0, 0.7, seconds);
+  }
+  protected show(stirred: number): void {
+    this.next.position.set(0, LEAF_AT.y + hangsLower(stirred).y, LEAF_AT.z + hangsLower(stirred).z);
+    this.next.rotation.x = -stirred;
+  }
   protected pose(): void {
+    this.show(0);
+    // As it hung when somebody took it.
+    const curled = this.stirred * (1 - this.part(0, 0.3));
     const fallen = this.part(0, 1.6);
     this.falling.visible = !this.isResting && fallen < 1;
-    this.falling.position.set(this.wag(0.1, 1.6, 1.5) * 0.07, -0.022 - fallen * 1.35, 0.036 + 0.22 * Math.min(1, fallen * 4));
-    this.falling.rotation.set(-0.9 * fallen, 0, this.wag(0.1, 1.6, 1.5) * 0.35);
+    this.falling.position.set(this.wag(0.1, 1.6, 1.5) * 0.07, LEAF_AT.y + hangsLower(curled).y - fallen * 1.35, LEAF_AT.z + 0.0035 + hangsLower(curled).z + 0.22 * Math.min(1, fallen * 4));
+    this.falling.rotation.set(-0.9 * fallen - curled, 0, this.wag(0.1, 1.6, 1.5) * 0.35);
   }
   dispose(): void {
     this.pictures.day.dispose();
