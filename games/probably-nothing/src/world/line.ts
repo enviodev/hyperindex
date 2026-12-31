@@ -216,9 +216,12 @@ vec3 bendPoint(vec3 p) {
   float past = p.z - clamp(p.z, ${(BEFORE - (SAMPLES - 2) * STEP).toFixed(1)}, ${BEFORE.toFixed(1)});
   return lineSample(p.z, 0).xyz + lineTurned(normalize(lineSample(p.z, 1)), vec3(p.xy, past));
 }
-vec3 bendDirection(vec3 d, float z) { return uLineOn < 0.5 ? d : lineTurned(normalize(lineSample(z, 1)), d); }
+/** How the line lies at a place, for lineTurned. It is two reads of a texture, so whoever has several directions there asks once. */
+vec4 lineTurnAt(float z) { return uLineOn < 0.5 ? vec4(0.0, 0.0, 0.0, 1.0) : normalize(lineSample(z, 1)); }
+vec4 turnedBack(vec4 q) { return q * vec4(-1.0, -1.0, -1.0, 1.0); }
+vec3 bendDirection(vec3 d, float z) { return lineTurned(lineTurnAt(z), d); }
 /** And back. */
-vec3 straightenDirection(vec3 d, float z) { return uLineOn < 0.5 ? d : lineTurned(normalize(lineSample(z, 1)) * vec4(-1.0, -1.0, -1.0, 1.0), d); }
+vec3 straightenDirection(vec3 d, float z) { return lineTurned(turnedBack(lineTurnAt(z)), d); }
 #endif
 `;
 export const lineUniforms = uniforms;

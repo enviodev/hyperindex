@@ -80,32 +80,44 @@ export function lightWay({ side, height }: Pick<Numbers, "side" | "height">, int
 }
 export type HourId = keyof typeof HOURS;
 
-interface Passage {
-  from: HourId;
-  to: HourId;
-  /** The lamps go dim here, as a share of the way, and come back. */
-  dip?: { at: number; for: number; to: number };
+/** What the sun does from a hall on, to go with the story there. */
+export interface Beat {
+  hall: number;
+  hour: HourId;
+  /** 0 to 1: a cloud that stands before the sun until the next beat. */
+  cover: number;
 }
-/** The sun comes in nearly everywhere, and twice it is the moon. A lamp in a window far off between the trees says how late it is. */
-export const PASSAGES: Record<ChapterId | "morning", Passage> = {
-  genesis: { from: "afternoon", to: "afternoon" },
-  dao: { from: "halfInCloud", to: "halfInCloud" },
-  kitties: { from: "lateGold", to: "lateGold" },
-  defi: { from: "lateGold", to: "longShadows" },
-  jpegs: { from: "longShadows", to: "farTooRed" },
-  peg: { from: "lastRed", to: "lastRed" },
-  merge: { from: "sunrise", to: "sunrise", dip: { at: 0.36, for: 0.09, to: 0.2 } },
-  halt: { from: "breaksThrough", to: "breaksThrough" },
-  weekend: { from: "greyEarlySun", to: "greyEarlySun" },
-  letters: { from: "coldMoon", to: "coldMoon" },
-  head: { from: "windyNight", to: "windyNight" },
-  locks: { from: "beforeSunrise", to: "beforeSunrise" },
-  morning: { from: "sunrise", to: "morning" },
-  dyor: { from: "afternoon", to: "lateGold" },
+const beat = (hall: number, hour: HourId, cover = 0): Beat => ({ hall, hour, cover });
+/** The sun comes in nearly everywhere, and on two rides it is the moon. Clouds come where money goes, and leave with it. A lamp in a window far off between the trees says how late it is. */
+export const BEATS: Record<ChapterId | "morning", readonly [Beat, ...Beat[]]> = {
+  genesis: [beat(0, "afternoon"), beat(5, "afternoon", 0.5), beat(7, "lateGold")],
+  dao: [beat(0, "halfInCloud"), beat(2, "halfInCloud", 0.6), beat(4, "halfInCloud", 0.3), beat(7, "lateGold")],
+  kitties: [beat(0, "lateGold"), beat(7, "longShadows")],
+  defi: [beat(0, "lateGold"), beat(4, "longShadows"), beat(8, "longShadows", 0.3)],
+  jpegs: [beat(0, "longShadows"), beat(4, "longShadows", 0.3), beat(7, "farTooRed")],
+  peg: [beat(0, "lastRed"), beat(3, "lastRed", 0.3), beat(6, "lastRed", 0.6), beat(7, "longShadows")],
+  merge: [beat(0, "sunrise"), beat(7, "morning")],
+  halt: [beat(0, "breaksThrough"), beat(4, "breaksThrough", 0.6), beat(6, "breaksThrough", 0.3), beat(7, "longShadows")],
+  weekend: [beat(0, "greyEarlySun", 0.2), beat(1, "greyEarlySun", 0.6), beat(3, "greyEarlySun", 0.3), beat(8, "sunrise")],
+  letters: [beat(0, "coldMoon"), beat(6, "windyNight", 0.3), beat(7, "coldMoon")],
+  head: [beat(0, "windyNight"), beat(9, "coldMoon")],
+  locks: [beat(0, "beforeSunrise"), beat(7, "sunrise")],
+  morning: [beat(0, "sunrise"), beat(6, "morning")],
+  // A day off the calendar has eight halls, and so has nearly everything that somebody looks up.
+  dyor: [beat(0, "afternoon"), beat(7, "lateGold")],
 };
-export type DaylightChapter = keyof typeof PASSAGES;
+export type DaylightChapter = keyof typeof BEATS;
+/** The one that a hall is in. */
+export const beatIn = (chapter: DaylightChapter, hall: number): Beat => BEATS[chapter].findLast((each) => each.hall <= hall) ?? BEATS[chapter][0];
 /** The wall that the sun is behind: 1 is on the right. It stays behind it for a whole ride. */
-export const sunnySide = (chapter: DaylightChapter): -1 | 1 => (HOURS[PASSAGES[chapter].from].side > 0 ? 1 : -1);
+export const sunnySide = (chapter: DaylightChapter): -1 | 1 => (HOURS[BEATS[chapter][0].hour].side > 0 ? 1 : -1);
+
+/** Here the lamp far off goes dim, as a share of the way, and comes back. */
+const DIPS: Partial<Record<DaylightChapter, { at: number; for: number; to: number }>> = { merge: { at: 0.36, for: 0.09, to: 0.2 } };
+export function lampLevel(chapter: DaylightChapter, along: number): number {
+  const dip = DIPS[chapter];
+  return dip ? lerp(dip.to, 1, smoothstep(0.25, 1, Math.abs(along - dip.at) / dip.for)) : 1;
+}
 
 const NUMBERS = ["houseLamp", "power", "side", "height", "clouds", "skyPower", "haze", "fill"] as const satisfies readonly (keyof Numbers)[];
 const COLORS = ["tint", "sun", "sky"] as const satisfies readonly (keyof Colors)[];
@@ -113,33 +125,31 @@ const COLORS = ["tint", "sun", "sky"] as const satisfies readonly (keyof Colors)
 export interface Moment extends Numbers, Colors {
   views: [ViewId, ViewId];
   mix: number;
-  /** What a passage does to all of its lamps. */
-  lampLevel: number;
 }
 export function momentAt(hour: Hour): Moment {
   const { view, ...rest } = hour;
-  const moment: Moment = { ...rest, views: [view, view], mix: 0, lampLevel: 1 };
+  const moment: Moment = { ...rest, views: [view, view], mix: 0 };
   for (const name of COLORS) moment[name] = hour[name].clone();
   return moment;
 }
 export function between(from: Hour, to: Hour, t: number, into: Moment): Moment {
   for (const name of NUMBERS) into[name] = lerp(from[name], to[name], t);
   for (const name of COLORS) into[name].lerpColors(from[name], to[name], t);
-  into.views = [from.view, to.view];
+  [into.views[0], into.views[1]] = [from.view, to.view];
   into.mix = from.view === to.view ? 0 : t;
-  into.lampLevel = 1;
   return into;
 }
-/** `along` is 0 at the start of a chapter's ride and 1 at its end. */
-export function momentOf(chapter: DaylightChapter, along: number, into: Moment): Moment {
-  const { from, to, dip } = PASSAGES[chapter];
-  between(HOURS[from], HOURS[to], smoothstep(0, 1, along), into);
-  if (dip) into.lampLevel = lerp(dip.to, 1, smoothstep(0.25, 1, Math.abs(along - dip.at) / dip.for));
+/** Makes `into` the same moment. */
+export function copied({ views, mix, ...from }: Moment, into: Moment): Moment {
+  for (const name of NUMBERS) into[name] = from[name];
+  for (const name of COLORS) into[name].copy(from[name]);
+  [into.views[0], into.views[1]] = views;
+  into.mix = mix;
   return into;
 }
 /** What a moment looks like if it stays as it is. Of two views it keeps the one that there is more of. */
 export function frozen(moment: Moment): Hour {
-  const { views, mix, lampLevel: _, ...rest } = moment;
+  const { views, mix, ...rest } = moment;
   const hour: Hour = { ...rest, view: views[mix < 0.5 ? 0 : 1] };
   for (const name of COLORS) hour[name] = moment[name].clone();
   return hour;

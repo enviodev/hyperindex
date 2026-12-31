@@ -175,7 +175,8 @@ function holds(condition: string, macros: Map<string, Macro>): boolean {
   if (!/^[\d\s.()<>=!&|+*/-]*$/.test(plain)) throw new Error(`"#if ${condition}" is more than can be worked out here.`);
   return Boolean(new Function(`return ${plain};`)());
 }
-function preprocessed(source: string, defines: Readonly<Record<string, string | number>>): string {
+/** Every `#define` and `#if` is done. */
+export function preprocessed(source: string, defines: Readonly<Record<string, string | number>>): string {
   const macros = new Map<string, Macro>(Object.entries(defines).map(([name, value]) => [name, { params: null, body: String(value) }]));
   const ifs: { isOn: boolean; wasOn: boolean }[] = [];
   const isOn = () => ifs.every((one) => one.isOn);

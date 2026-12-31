@@ -16,7 +16,7 @@ change("lights_physical_pars_fragment", "float dotNL = saturate( dot( geometryNo
 // A shine is a spot with an edge, and only on what is glossy.
 change("lights_physical_pars_fragment", "reflectedLight.directSpecular += irradiance * specularBRDF * material.multiScatteringCompensation;", `float shine = specularBRDF.g * 3.0;
 	reflectedLight.directSpecular += irradiance * smoothstep( 0.5, 0.75, shine ) * smoothstep( 0.62, 0.4, material.roughness ) * 0.32;`);
-for (const kind of ["getPointShadow", "getShadow"]) change("lights_fragment_begin", `? ${kind}(`, `? cartoonShadow( ${kind}(`);
+for (const kind of ["getPointShadow", "getShadow", "getSunShadow"]) change("lights_fragment_begin", `? ${kind}(`, `? cartoonShadow( ${kind}(`);
 change("lights_fragment_begin", " ) : 1.0;", " ) ) : 1.0;");
 change("lights_pars_begin", "uniform vec3 ambientLightColor;", "uniform vec3 ambientLightColor;\nfloat cartoonShadow( float seen ) { return smoothstep( 0.3, 0.7, seen ); }");
 
@@ -36,8 +36,12 @@ vec3 sunlitPaint( vec3 paint ) {
 }
 `;
 change("lights_pars_begin", "uniform vec3 ambientLightColor;", `uniform vec3 ambientLightColor;${SUNLIT_PAINT}`);
-// The sun of a ride has shadows and no light: daylight.ts lays that over the picture, in the shape of the holes. Nobody should pay for looking those shadows up.
-change("lights_pars_begin", "light.direction = directionalLight.direction;\n\t\tlight.visible = true;", "light.direction = directionalLight.direction;\n\t\tlight.visible = light.color != vec3( 0.0 );");
+// A lamp that is out stays in its scene, or lighting it would make another shader of everything. The sun of a ride is one too: it has shadows and no light, which
+// daylight.ts lays over the picture in the shape of the holes. A dot asks each of them whether it is out, and pays for no more. It asks the lamp, and not the
+// light that arrives, for all dots have to have the same answer: the steps of light above compare a dot with the one beside it.
+for (const kind of ["Point", "Spot", "Sun", "Directional"]) change("lights_fragment_begin", `get${kind}LightInfo(`, `if ( ${kind.toLowerCase()}Light.color != vec3( 0.0 ) ) {\n\t\tget${kind}LightInfo(`);
+const LIGHTS_A_DOT = "RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );";
+change("lights_fragment_begin", LIGHTS_A_DOT, `${LIGHTS_A_DOT}\n\t\t}`);
 // The sun is the only directional light there is.
 change("lights_fragment_begin", "#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )", `#if ( NUM_DIR_LIGHTS > 0 ) && defined( STANDARD )
 	vec3 paintInShade = material.diffuseContribution;

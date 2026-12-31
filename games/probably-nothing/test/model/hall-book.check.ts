@@ -6,7 +6,7 @@ import { bookOf, type Entry, isClaimed, type Kind, NEW_THINGS, type NewThing } f
 import type { Ride } from "../../src/ride/ride.ts";
 import { stopsOf } from "../../src/ride/stops.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
-import { type DaylightChapter, HOURS, lightWay, PASSAGES } from "../../src/world/daylight-hours.ts";
+import { beatIn, type DaylightChapter, HOURS, lightWay } from "../../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import type { Opening } from "../../src/world/hall-plan.ts";
 import { line } from "../../src/world/line.ts";
@@ -190,7 +190,7 @@ test.for(pictures)("$thing.what of $id is whole on an upright phone for as long 
   const here = await openWorld({ size: SCREENS.phone });
   const ride = await here.ride(id);
   const middle = new THREE.Vector3(thing.side * (thing.x[0] + thing.x[1]) / 2, (thing.y[0] + thing.y[1]) / 2, -thing.hall * HALL_LENGTH - (thing.into[0] + thing.into[1]) / 2);
-  const way = lightWay(HOURS[PASSAGES[id as DaylightChapter].from]);
+  const way = lightWay(HOURS[beatIn(id as DaylightChapter, thing.hall).hour]);
   /** Metres from its middle to the middle of the nearest beam. */
   const besideTheBeam = Math.min(...ride.tunnel.openings.filter(({ hall }) => hall === thing.hall).map((hole) => new THREE.Line3(new THREE.Vector3(hole.x, hole.y, hole.z), landingOf(hole, way).at).closestPointToPoint(middle, true, new THREE.Vector3()).distanceTo(middle)));
   const half = (thing.y[1] - thing.y[0]) / 2;

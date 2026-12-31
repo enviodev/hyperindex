@@ -32,7 +32,7 @@ import { Cart } from "../world/cart.ts";
 import { Daylight, type DaylightChapter } from "../world/daylight.ts";
 import { sunnySide } from "../world/daylight-hours.ts";
 import { Dust } from "../world/dust.ts";
-import { cornerLight, hallLamps, HALL_LENGTH } from "../world/hall-light.ts";
+import { cornerLight, hallLamps, HALL_LENGTH, mistOf } from "../world/hall-light.ts";
 import { line, type Stretch } from "../world/line.ts";
 import { SplashLights } from "../world/splash-lights.ts";
 import { type Hall, type ThingRecord, Tunnel } from "../world/tunnel.ts";
@@ -346,8 +346,8 @@ export class Ride implements Place {
     this.screen = new WagonScreen(this);
     this.names = new NamesForReaders(services.input);
     this.result.records = tunnel.halls.reduce((sum, hall) => sum + hall.records.length, 0);
-    const { song, fog } = LOOKS[(trip?.look ?? look) as DaylightChapter];
-    scene.fog = new THREE.FogExp2("#2b1a2c", fog);
+    const { song, fog, air } = LOOKS[(trip?.look ?? look) as DaylightChapter];
+    scene.fog = mistOf(air, fog);
     scene.background = new THREE.Color("#020203");
     scene.environment = services.environment;
     scene.environmentIntensity = 0.05;
@@ -652,6 +652,7 @@ export class Ride implements Place {
     this.tunnel.update(dt, this.z, Math.abs(this.view.head.yaw) > LOOKS_ROUND);
     this.daylight.along = this.share;
     this.daylight.update(dt, this.z, this.camera);
+    this.tunnel.chosenFor(this.daylight.shadedBy);
     this.splashes.update(dt, this.daylight, this.services.gfx.camera.position);
     this.showLine();
   }
