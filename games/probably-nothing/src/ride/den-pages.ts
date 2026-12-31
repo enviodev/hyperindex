@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { smallOf } from "../cards/front.ts";
 import { CARDS, type CardId } from "../collapse/cards.ts";
-import { canvasTexture } from "../engine/text.ts";
+import { canvasTexture, FONTS } from "../engine/text.ts";
+import type { Caller } from "../story/script.ts";
 import { litByHalls } from "../world/hall-light.ts";
 
 /** Where a picture is on its canvas, in shares of it, from the top left. */
@@ -39,6 +40,87 @@ export function paperMaterial(canvas: HTMLCanvasElement, glow: number): THREE.Me
   const material = new THREE.MeshStandardMaterial({ map, roughness: 0.9, side: THREE.DoubleSide, emissive: "#fff", emissiveMap: map, emissiveIntensity: glow });
   litByHalls(material);
   return material;
+}
+
+/** Metres of the card that somebody brings whom the Helpline has helped, and dots to a metre. */
+const BROUGHT = { width: 0.72, height: 0.62, dots: 720, stick: 0.8 } as const;
+const [CALLER_INK, CALLER_PAPER] = ["#33271d", "#fbf3df"];
+/** Whoever has rung the Helpline, as a thing of theirs, in the middle of a picture that is 100 wide and 86 high. */
+const CALLERS: Record<Caller, { word: string; draw(context: CanvasRenderingContext2D): void }> = {
+  jar: {
+    word: "JAR",
+    draw(context) {
+      filled(context, "#cfe6e6", () => context.roundRect(34, 16, 32, 42, 7));
+      for (const [x, y] of [[42, 51], [51, 52], [59, 50], [46, 44], [55, 43]] as const) filled(context, "#e3b23c", () => context.ellipse(x, y, 5, 4.5, 0, 0, 7));
+      filled(context, "#c8402f", () => context.roundRect(36, 9, 28, 9, 3));
+    },
+  },
+  ticket: {
+    word: "TICKET",
+    draw(context) {
+      filled(context, "#ee9aa8", () => {
+        context.moveTo(18, 18);
+        context.lineTo(82, 18);
+        context.lineTo(82, 28);
+        context.arc(82, 36, 8, -Math.PI / 2, Math.PI / 2, true);
+        context.lineTo(82, 54);
+        context.lineTo(18, 54);
+        context.lineTo(18, 44);
+        context.arc(18, 36, 8, Math.PI / 2, -Math.PI / 2, true);
+        context.closePath();
+      });
+      for (const y of [29, 36, 43]) filled(context, CALLER_INK, () => context.rect(36, y - 1, y === 43 ? 18 : 28, 2));
+    },
+  },
+  envelope: {
+    word: "ENVELOPE",
+    draw(context) {
+      filled(context, "#b98a52", () => context.roundRect(20, 14, 60, 42, 3));
+      context.beginPath();
+      context.moveTo(21, 16);
+      context.lineTo(50, 38);
+      context.lineTo(79, 16);
+      context.stroke();
+      filled(context, "#efb52f", () => context.rect(64, 41, 11, 11));
+    },
+  },
+};
+function filled(context: CanvasRenderingContext2D, color: string, outline: () => void): void {
+  context.beginPath();
+  outline();
+  context.fillStyle = color;
+  context.fill();
+  context.stroke();
+}
+/** The picture of a caller on a stick. Its origin is in the middle of the card, which looks along +z. */
+export function cardOf(caller: Caller): THREE.Mesh {
+  const { width, height, dots, stick } = BROUGHT;
+  const canvas = document.createElement("canvas");
+  // At the bottom of the canvas a strip in the paint of the stick.
+  const strip = 12;
+  [canvas.width, canvas.height] = [Math.round(width * dots), Math.round(height * dots) + strip];
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#c99a62";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = CALLER_PAPER;
+  context.fillRect(0, 0, canvas.width, canvas.height - strip);
+  const { word, draw } = CALLERS[caller];
+  context.save();
+  context.scale(canvas.width / 100, canvas.width / 100);
+  [context.strokeStyle, context.lineWidth, context.lineJoin] = [CALLER_INK, 2.4, "round"];
+  draw(context);
+  context.restore();
+  context.fillStyle = CALLER_INK;
+  context.textAlign = "center";
+  context.font = `400 ${Math.round(canvas.width * 0.19)}px ${FONTS.hand}`;
+  context.fillText(word, canvas.width / 2, canvas.width * 0.8);
+  const top = (canvas.height - strip) / canvas.height;
+  const { mesh } = new Quads([
+    { cell: [0, 0, 1, top - 0.002], matrix: new THREE.Matrix4().makeScale(width, height, 1) },
+    { cell: [0.1, top + 0.006, 0.9, 0.995], matrix: new THREE.Matrix4().makeTranslation(0, -(height + stick) / 2 + 0.05, -0.01).scale(new THREE.Vector3(0.035, stick, 1)) },
+  ], paperMaterial(canvas, 0.16));
+  mesh.name = `card of the ${caller}`;
+  return mesh;
 }
 
 const CARD = { width: 194, height: 242, across: 5 };

@@ -2,8 +2,10 @@ import * as THREE from "three";
 import { approach, smoothstep } from "../engine/math.ts";
 import { type Looks, posed, Troupe } from "../life/bodies.ts";
 import { KINDS } from "../life/kinds.ts";
+import type { Caller } from "../story/script.ts";
 import { type Point, Toy } from "../life/moves.ts";
 import { line } from "../world/line.ts";
+import { cardOf } from "./den-pages.ts";
 import { ANSWERS } from "./good-ending/asked-and-answered.ts";
 import type { Ride } from "./ride.ts";
 
@@ -32,6 +34,12 @@ const WITHIN = 0.5;
 const FLAME = new THREE.Color(5.2, 3.1, 1.1);
 /** Metres that a lamp goes up when it is held up. */
 const UP = 0.5;
+/** Who brings the card of whoever the Helpline has helped: beside the end of the row, where the view goes next. */
+export const BRINGS_CARD = 3;
+/** Metres over the floor of the middle of that card, down behind them and held up, and how far beside and behind them it is. */
+const CARD = { low: 0.2, high: 1.62, aside: 0.12, behind: 0.16, rate: 5 } as const;
+/** Seconds after the giant has turned to go that the first of them waves to it, from one to the next, and how long each does. */
+const WAVES = { from: 47.6, apart: 0.55, for: 2.6 } as const;
 
 interface Sitter {
   toy: Toy;
@@ -52,6 +60,12 @@ export class DenPeople {
   watch: THREE.Vector3 | null = null;
   /** 0 to 1: how high they hold up their lamps. */
   lampsUp = 0;
+  /** The second of the giant's visit. They wave when it goes. */
+  visitAt = 0;
+  /** Whether the card is held up. */
+  isCardWanted = false;
+  private readonly card: THREE.Mesh | null;
+  private cardUp = 0;
   private readonly troupe: Troupe;
   private readonly isStill: () => boolean;
   private readonly sitters: Sitter[];
@@ -64,10 +78,12 @@ export class DenPeople {
   static load(): Promise<Troupe> {
     return Troupe.load(["body", "head", "contact", "lamp", "flame"], false);
   }
-  constructor(troupe: Troupe, { mouth, isPlain, isStill }: { mouth: number; isPlain: boolean; isStill: () => boolean }) {
+  constructor(troupe: Troupe, { mouth, isPlain, isStill, helped }: { mouth: number; isPlain: boolean; isStill: () => boolean; helped: Caller | null }) {
     [this.troupe, this.isStill] = [troupe, isStill];
     if (isPlain) troupe.group.traverse((mesh) => (mesh.castShadow = false));
     this.group.add(troupe.group);
+    this.card = helped && cardOf(helped);
+    if (this.card) this.group.add(this.card);
     this.sitters = FRIENDS.map(({ at: [x, y, z], color }, i) => {
       const toy = new Toy({ data: { ...KINDS.queuer, colors: [color] }, side: x < 0 ? -1 : 1, z: mouth + z, lane: Math.abs(x), behindDoor: 0, head: i * 1.7, perch: y, prop: null });
       toy.orders = { goal: null, pace: "stroll", as: "stand", look: null };
@@ -105,13 +121,32 @@ export class DenPeople {
         this.cheer(i);
         audio.pop(0.8 + (i % 5) * 0.1);
       }
-      toy.orders!.as = !this.isStill() && since > 0 && since < 2.4 ? "wave" : "stand";
+      toy.orders!.as = !this.isStill() && ((since > 0 && since < 2.4) || this.wavesAfter(i)) ? "wave" : "stand";
       toy.step(dt, { wagonZ: ride.z, speed: 0, light: 0, whistled: false, hit: false, calm: 0 }, eye);
       const gazeAt: Point = this.watch ?? eye;
       this.troupe.draw(toy, looks, { gazeAt, attention: 1, dt });
       this.drawLamp(sitter, dt);
     }
     this.troupe.end();
+    this.showCard(dt);
+  }
+  /** Whether it is this one's turn to wave to whoever goes. */
+  private wavesAfter(i: number): boolean {
+    const since = this.visitAt - WAVES.from - i * WAVES.apart;
+    return since > 0 && since < WAVES.for;
+  }
+  /** Behind whoever has brought it, or over their head. */
+  private showCard(dt: number): void {
+    const { card } = this;
+    if (!card) return;
+    const { toy, showing } = this.sitters[BRINGS_CARD]!;
+    const isWanted = this.isCardWanted || showing < SHOWS_FOR;
+    this.cardUp = this.isStill() ? Number(isWanted) : approach(this.cardUp, isWanted ? 1 : 0, CARD.rate, dt);
+    card.visible = this.cardUp > 0.02;
+    const [c, s] = [Math.cos(toy.yaw), Math.sin(toy.yaw)];
+    const aside = CARD.aside * -toy.side;
+    card.position.set(toy.x + c * aside - s * CARD.behind, toy.y + CARD.low + (CARD.high - CARD.low) * this.cardUp, toy.z - s * aside - c * CARD.behind);
+    card.rotation.y = toy.yaw;
   }
 
   /** Whoever the pointer is on. The torch stops at the walls of a tunnel, and most of them stand further out than that. */

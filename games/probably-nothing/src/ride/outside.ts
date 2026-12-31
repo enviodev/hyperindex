@@ -5,10 +5,10 @@ import { approach, clamp, lerp, smoothstep } from "../engine/math.ts";
 import { markMoving } from "../engine/raytrace-surface.ts";
 import { FONTS } from "../engine/text.ts";
 import { posed, type Troupe } from "../life/bodies.ts";
-import { NextBox, type NextBoxParts } from "../play/machines.ts";
+import { boxAt, BOXES, NextBox, type NextBoxParts } from "../play/machines.ts";
 import { JOB_LINES } from "../story/job-lines.ts";
 import { PAGES } from "../story/pages.ts";
-import { MORNING } from "../story/script.ts";
+import { type Line, MORNING, VERDICT } from "../story/script.ts";
 import { den, type Den } from "../world/den.ts";
 import type { ForestAllRound } from "../world/forest-all-round.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
@@ -20,13 +20,18 @@ import { DenPeople } from "./den-people.ts";
 import { drawPoster, POSTER } from "./den-signs.ts";
 import type { Ending } from "./endings.ts";
 import { AskedAndAnswered } from "./good-ending/asked-and-answered.ts";
-import { type BeatId, type Beginning, DEN_BEATS, type OwnedBy, secondsBetweenCards, type Subject } from "./good-ending/den-beats.ts";
+import { type BeatId, type Beginning, DEN_BEATS, type OwnedBy, secondsBetweenCards, secondsForCards, type Subject, VERDICT_WAITS } from "./good-ending/den-beats.ts";
 import { GiantVisit } from "./good-ending/giant-visit.ts";
-import { ASKS_AT } from "./good-ending/visit-film.ts";
+import { TurningView } from "./good-ending/turning-view.ts";
+import { ASKS_AT, lastStep } from "./good-ending/visit-film.ts";
 import { Machine } from "./machine.ts";
 import type { Ride } from "./ride.ts";
 
 const wait = (seconds: number) => new Promise<void>((done) => setTimeout(done, seconds * 1000));
+/** Seconds that somebody is left alone with what there is to do before they are told how. */
+const LEAVES_ALONE = 3.5;
+/** Seconds of quiet from what somebody was told before they had put something in to what came of it. */
+const THINKS = 1.5;
 /** How far into the den the line goes. */
 const INTO = 27;
 /** Seconds until GM-9 puts something in. */
@@ -35,10 +40,12 @@ const PATIENCE = 25;
 // Metres of the den, from the middle of the line where it comes in. The driver's eyes are at (0, 1.72, -13.45).
 /** The box that is still empty, near the end of a long row across the hall. */
 export const ROW = { x: 1.9, z: -20 } as const;
+/** From the floor of a box to the middle of its front. */
+const BOX_FRONT = new THREE.Vector3(ROW.x, 0.3, 0.25);
 /** Where the wagon stops, from the mouth of the den. */
 export const STOPS_AT = -(INTO - 13);
 /** From how far its things can be lifted: the wagon stops too far from the row for an ordinary arm. */
-export const ARM = 6.2;
+export const ARM = 7;
 /** Metres before the den from which on the wagon is in the light of its lamp. */
 const SHADOWS_MOVE_WITHIN = 4;
 /** Where the one light of the den is that belongs to nobody. */
@@ -48,7 +55,8 @@ const LAMPSHADE = { x: 3.3, y: 2.35, z: -13.7, scale: 0.42 } as const;
 /** Two rows on a string along the left wall. */
 const CARDS_ON = { from: [-6.25, 3.9, -17.6], to: [-6.25, 3.9, -21.8], perRow: 5, apart: 0.86, turn: 1.15 } as const;
 const cardAt = (i: number): [x: number, y: number, z: number] => {
-  const along = ((i % CARDS_ON.perRow) + 0.5) / CARDS_ON.perRow;
+  // The far end first: the view comes from there.
+  const along = (CARDS_ON.perRow - (i % CARDS_ON.perRow) - 0.5) / CARDS_ON.perRow;
   const [x, y, z] = CARDS_ON.from.map((from, axis) => from + (CARDS_ON.to[axis]! - from) * along) as [number, number, number];
   return [x, y - 0.4 - Math.sin(along * Math.PI) * 0.12 - Math.floor(i / CARDS_ON.perRow) * CARDS_ON.apart, z];
 };
@@ -67,14 +75,22 @@ const SUN = 1.7;
 const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 4 } as const;
 /** Seconds: how long the board turns up, and how long somebody who comes back has. */
 const QUIET = { turns: 1.4, visit: 14 } as const;
-/** Where the driver looks for each, in metres of the den. Where nothing is given the view stays as it is, or the film leads it. */
+/** Where the driver looks for each, in metres of the den. Where nothing is given the view stays as it is, or the film leads it. A wide picture has what stands at the sides in it long before that is in its middle. */
 const LOOKS_AT: Partial<Record<Subject, (isUpright: boolean) => readonly [x: number, y: number, z: number]>> = {
-  stool: (isUpright) => [ROW.x + (isUpright ? -1.3 : -1.2), 1, ROW.z + 0.4],
+  stool: () => [1.17, 0.85, -19.2],
   sky: () => [0.3, 2.2, -21],
+  "brings a card": (isUpright) => [isUpright ? 3.6 : 2.6, 1.7, -21.2],
   row: () => [ROW.x - 1.2, 1.4, ROW.z],
-  board: () => [BOARD.x, BOARD.y, BOARD.z],
-  cards: () => [-4.6, 2.3, -18.8],
+  board: (isUpright) => [isUpright ? 3 : 1.8, BOARD.y, BOARD.z],
+  cards: (isUpright) => [isUpright ? -3.7 : -2.2, 2.3, -18.8],
+  box: () => [ROW.x, 0.98, ROW.z + 0.35],
 };
+/** What has small writing on it, or is small to take hold of, by how many degrees to each side of its middle the driver leans in to see. No less than `least` from top to bottom, or the paper with what to do is gone. */
+const LEANS_IN = { stool: 10.2, box: 7.5, least: 34 } as const;
+/** How much of the lamp has to be on a box. */
+const ON_BOX = 0.12;
+/** Seconds that the giant's film goes on in one go at most. More was skipped. */
+const SKIPPED = 1;
 
 interface Made {
   room: Den;
@@ -118,6 +134,11 @@ export class Outside implements Ending {
   /** 0 to 1: how far the driver has got up to read the big board. */
   private near = 0;
   private readonly lookedAt = new THREE.Vector3();
+  private readonly view = new TurningView();
+  /** The second of the visit and the seconds since the last step, in the picture before. */
+  private was = { now: 0, step: 0 };
+  /** Whoever has let GM-9 put something in has put in nothing. */
+  private hasGm9Done = false;
   private readonly askedAt = new THREE.Vector3();
 
   static async load(found: readonly CardId[]): Promise<Outside> {
@@ -209,11 +230,21 @@ export class Outside implements Ending {
     rails.frustumCulled = false;
     scene.add(rails);
 
-    this.nextBox = new NextBox(audio, row);
+    this.nextBox = new NextBox(audio, row, save.data);
+    this.nextBox.isStill = gfx.reducedMotion;
+    this.nextBox.onPut = (thing) => {
+      save.data.put = this.hasGm9Done ? null : thing;
+      save.write();
+    };
+    this.nextBox.onVerdict = (verdict) => {
+      save.data.verdict = verdict;
+      save.write();
+      this.people!.cheer(0, 1, 2, 3, 4, 5);
+    };
     this.nextBox.group.position.set(ROW.x, 0, mouth + ROW.z);
     scene.add(this.nextBox.group);
     for (const grip of this.nextBox.grips) ride.hands.add(grip);
-    this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: () => gfx.reducedMotion });
+    this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: () => gfx.reducedMotion, helped: save.data.helps });
     scene.add(this.people.group);
     this.made.asked.onAnswer = () => {
       this.people!.greet();
@@ -265,6 +296,9 @@ export class Outside implements Ending {
     this.nextBox!.update(dt);
     this.nextBox!.seenFrom(ride.camera.position.distanceTo(this.nextBox!.group.position));
     this.lookAt(ride);
+    this.view.leansTo = this.seesUpClose(ride);
+    this.view.update(ride, dt);
+    this.lightBoxes(ride);
     this.people!.update(ride, dt, this.isHere);
     asked.update(ride, dt);
     this.boardUp = ride.services.gfx.reducedMotion && this.isBoardWanted ? 1 : clamp(this.boardUp + (this.isBoardWanted ? dt / QUIET.turns : 0), 0, 1);
@@ -272,6 +306,23 @@ export class Outside implements Ending {
     this.hangCards(ride, dt);
     this.goUpToBoard(ride, dt);
     giant.lookInto(ride);
+  }
+  /** The box that the lamp is on gets brighter, and a step that shakes the cup shakes what stands in all of them. */
+  private lightBoxes({ cart, speed, tunnel }: Ride): void {
+    const { giant } = this.made;
+    const at = new THREE.Vector3();
+    const lights = Array.from({ length: this.isHere && speed === 0 ? BOXES : 0 }, (_, i) => cart.lights(at.copy(boxAt(i)).add(BOX_FRONT).setZ(tunnel.endZ + ROW.z + BOX_FRONT.z)));
+    const most = Math.max(0, ...lights);
+    this.nextBox!.litBox = most > ON_BOX ? lights.indexOf(most) : null;
+    const { since, near } = lastStep(giant.now);
+    if (giant.isPlaying && since < this.was.step) this.nextBox!.shake(near);
+    this.was = { now: giant.now, step: giant.isPlaying ? since : Infinity };
+  }
+  /** What is written on the stool and on the labels is small from the wagon. */
+  private seesUpClose({ camera }: Ride): number | null {
+    const { looksAt } = DEN_BEATS[this.beat];
+    if (looksAt !== "stool" && looksAt !== "box") return null;
+    return Math.max(LEANS_IN.least, THREE.MathUtils.radToDeg(Math.atan(Math.tan(THREE.MathUtils.degToRad(LEANS_IN[looksAt])) / camera.aspect)) * 2);
   }
   /** The lamp of the den, until the roof opens. From then on it is day. */
   private light(ride: Ride, inside: number, dt: number): void {
@@ -312,13 +363,14 @@ export class Outside implements Ending {
     const { made: { giant }, people } = this;
     const { gfx } = ride.services;
     const [light] = ride.borrowedLights;
+    people!.visitAt = giant.isPlaying ? giant.now : 0;
     people!.watch = null;
     people!.lampsUp = 0;
     if (!giant.isPlaying) return;
     const { look, lampsUp } = giant.moment;
     giant.lookAt(ride, this.lookedAt);
-    if (gfx.reducedMotion) ride.cutTo(this.lookedAt);
-    else ride.glanceAt = this.lookedAt;
+    this.view.follow(this.lookedAt);
+    if (gfx.reducedMotion || Math.abs(giant.now - this.was.now) > SKIPPED) this.view.cut(ride);
     people!.lampsUp = lampsUp;
     people!.watch = look === "cup" || look === "gm9" ? null : this.lookedAt;
     const asks = giant.asksAt(this.askedAt, gfx.reducedMotion);
@@ -359,6 +411,7 @@ export class Outside implements Ending {
     while (talk.busy) await wait(0.2);
     this.isHere = true;
     ride.hands.reach = ARM;
+    this.view.takeOver(ride);
     if (ride.hasBeenOutside) return this.comeBack(ride);
     // Whoever has seen it can go straight on to the finger, and from there to the morning.
     let pull = () => {};
@@ -385,33 +438,68 @@ export class Outside implements Ending {
     whistle: (ride) => this.made.asked.ask(ride),
     lamps: (ride) => this.made.asked.answer(ride),
     offer: (ride) => this.offer(ride),
-    so: ({ services: { talk } }) => talk.say([["gm9", PAGES.morning!.so]]),
+    so: ({ services: { talk } }) => talk.say([["gm9", PAGES.morning!.so]], { after: THINKS }),
     film: (ride) => this.visit(ride),
-    "good morning": ({ services: { talk } }) => talk.say(MORNING.last),
-    cheer: async ({ services: { talk } }) => {
-      this.people!.cheer(0, 1, 2, 3, 4, 5);
-      await talk.say(MORNING.reply);
-    },
-    real: ({ services: { talk } }) => talk.say(MORNING.real),
+    cheer: () => this.people!.cheer(0, 1, 2, 3, 4, 5),
+    // They talk to each other, so it is one piece.
+    "good morning": (ride) => this.sayUntil(ride, [...MORNING.last, ...MORNING.reply], MORNING.reply[0]!),
+    "card of the helped": () => void (this.people!.isCardWanted = true),
+    reply: () => this.saying,
+    real: (ride) => this.sayUntil(ride, [...MORNING.real, ...MORNING.goodbye], MORNING.goodbye[0]!),
     board: () => {
       this.people!.cheer(...BOARD.friends);
       this.isBoardWanted = true;
     },
     cards: () => void (this.areCardsWanted = true),
-    question: ({ services: { talk } }) => talk.say(MORNING.goodbye),
+    question: (ride) => this.untilSaid(ride, MORNING.goodbye.at(-1)!),
+    labels: () => {
+      this.nextBox!.showLabels();
+      return this.saying;
+    },
+    waiting: (ride) => this.waitForVerdict(ride, VERDICT_WAITS.quiet),
+    "you needn't say": async (ride) => {
+      await ride.services.talk.say([VERDICT.unsaid]);
+      await this.waitForVerdict(ride, VERDICT_WAITS.after);
+    },
+    said: ({ services: { talk } }) => talk.say([VERDICT[this.nextBox!.said!]]),
   };
+  /** Resolves when all of it has been said that is being said now. */
+  private saying: Promise<void> = Promise.resolve();
+  /** Says all of it, and resolves when it comes to that line. */
+  private sayUntil(ride: Ride, lines: Line[], line: Line): Promise<void> {
+    this.saying = ride.services.talk.say(lines);
+    return this.untilSaid(ride, line);
+  }
+  private async untilSaid({ services: { talk } }: Ride, line: Line): Promise<void> {
+    while (talk.busy && talk.line !== line) await wait(0.05);
+  }
+  /** Until they have hung one of the two labels on their box, or have left everything alone for so long. */
+  private async waitForVerdict({ hands, services: { input } }: Ride, seconds: number): Promise<void> {
+    const { nextBox } = this;
+    nextBox!.ask();
+    hands.breathing = nextBox!.labels;
+    let was = { touches: hands.touches, x: input.finger.x, y: input.finger.y };
+    for (let [quiet, all] = [0, 0]; nextBox!.said === null && quiet < seconds && all < VERDICT_WAITS.most; quiet += 0.1, all += 0.1) {
+      await wait(0.1);
+      const now = { touches: hands.touches, x: input.finger.x, y: input.finger.y };
+      if (hands.held || now.touches !== was.touches || Math.hypot(now.x - was.x, now.y - was.y) > 0.02) quiet = 0;
+      was = now;
+    }
+    hands.breathing = [];
+  }
   /** One beat from its first moment to its last. Only what ./good-ending/den-beats.ts gives it can begin in it, one after the other. */
-  private async play<Id extends BeatId>(ride: Ride, id: Id, things: readonly OwnedBy<Id>[], more = 0): Promise<void> {
+  private async play<Id extends BeatId>(ride: Ride, id: Id, things: readonly OwnedBy<Id>[], seconds?: number): Promise<void> {
+    const { looksAt: before } = DEN_BEATS[this.beat];
     const { looksAt, waits, holds, rests } = DEN_BEATS[id];
     this.beat = id;
-    const at = LOOKS_AT[looksAt]?.(ride.camera.aspect < 1);
-    if (at) ride.glanceAt = new THREE.Vector3(at[0], at[1], ride.tunnel.endZ + at[2]);
+    const at = before !== looksAt && LOOKS_AT[looksAt]?.(ride.camera.aspect < 1);
+    if (at) this.view.lookAt(ride, new THREE.Vector3(at[0], at[1], ride.tunnel.endZ + at[2]));
     if (waits) await wait(waits);
     for (const thing of things) {
       if (id !== "giant" && this.isToldEnough) return;
       await this.begins[thing](ride);
     }
-    if (typeof holds === "number" && id !== "answered") await (id === "board" || id === "cards" ? this.quiet(ride, holds + more) : wait(holds));
+    if (typeof holds === "number" && id !== "answered") await (id === "board" || id === "cards" ? this.quiet(ride, seconds ?? holds) : wait(holds));
     if (rests && !this.isToldEnough) await wait(rests);
   }
   /** What was asked, who answers, and a box that is still empty. */
@@ -433,9 +521,10 @@ export class Outside implements Ending {
     const { talk } = ride.services;
     const { hands, slip } = ride;
     nextBox!.open();
-    hands.breathing = nextBox!.grips;
+    hands.breathing = nextBox!.offers;
     slip.print(words, ["1"], false);
-    void talk.say([["gm9", why], ["gm9", words.what]]);
+    void talk.say([["gm9", why]]);
+    void talk.say([["gm9", words.what]], { givesWay: true, after: LEAVES_ALONE });
     for (let waited = 0; !nextBox!.isFilled; waited += 0.1) {
       await wait(0.1);
       if (this.isToldEnough) return;
@@ -443,8 +532,12 @@ export class Outside implements Ending {
       waited = 0;
       await talk.say(MORNING.shallI);
       if (this.isToldEnough) return;
-      if (!nextBox!.isFilled && !hands.held) hands.help({ do: "carry", grip: nextBox!.grips[0]!, to: nextBox!.sockets[0]! });
+      if (nextBox!.isFilled || hands.held) continue;
+      this.hasGm9Done = true;
+      hands.help({ do: "carry", grip: nextBox!.offers[0]!, to: nextBox!.sockets[0]! });
     }
+    // Whoever has done it already doesn't need to be told how.
+    talk.forgetWhatGivesWay();
     hands.breathing = [];
     slip.tick(0);
   }
@@ -452,6 +545,7 @@ export class Outside implements Ending {
   private async visit(ride: Ride): Promise<void> {
     const { giant } = this.made;
     ride.services.audio.gateMusic(0, 1.5);
+    this.view.lookAt(ride, giant.lookAt(ride, this.lookedAt));
     const visit = giant.play(ride);
     if (this.isToldEnough) void giant.skip(ride);
     await visit;
@@ -462,13 +556,19 @@ export class Outside implements Ending {
   private async goodMorning(ride: Ride): Promise<void> {
     ride.services.audio.gateMusic(1, 4);
     this.isToldEnough = false;
-    await this.play(ride, "sun", ["good morning", "cheer"]);
-    await this.play(ride, "row", ["real"]);
+    await this.play(ride, "sun", ["cheer", "good morning"]);
+    await this.play(ride, "helped", ride.services.save.data.helps ? ["card of the helped", "reply"] : ["reply"]);
+    this.people!.isCardWanted = false;
     await this.play(ride, "board", ["board"]);
     const { count } = this.cards!;
-    if (count > 0) await this.play(ride, "cards", ["cards"], count * secondsBetweenCards(count));
-    await this.play(ride, "question", ["question"]);
-    ride.glanceAt = null;
+    if (count > 0) await this.play(ride, "cards", ["cards"], secondsForCards(count, ride.camera.aspect < 1));
+    await this.play(ride, "row", ["real"]);
+    await this.play(ride, "question", ["question", "labels"]);
+    await this.play(ride, "verdict", ["waiting"]);
+    if (this.nextBox!.said === null) await this.play(ride, "verdict", ["you needn't say"]);
+    this.nextBox!.stopAsking();
+    if (this.nextBox!.said !== null) await this.play(ride, "said", ["said"]);
+    this.view.lookAt(ride, null);
   }
   /** For so long, and for as long as somebody reads. */
   private async quiet({ hands, services: { talk } }: Ride, seconds: number): Promise<void> {
@@ -484,6 +584,7 @@ export class Outside implements Ending {
     this.brightGoal = 1;
     this.people!.lightAll();
     this.nextBox!.fill();
+    this.nextBox!.hangAsBefore();
     this.made.giant.hasBeen();
     this.isOpen = true;
     this.open(ride);

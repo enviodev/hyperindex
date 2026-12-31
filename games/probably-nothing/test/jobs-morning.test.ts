@@ -17,7 +17,7 @@ const run = (row: NextBox, seconds: number) => {
   for (let time = 0; time < seconds; time += DT) row.update(DT);
 };
 /** What `Hands` asks before it lets anything catch. */
-const takes = ({ sockets: [box], grips }: NextBox) => grips.map((grip) => (box as Socket).accepts(grip));
+const takes = ({ sockets: [box], offers }: NextBox) => offers.map((grip) => (box as Socket).accepts(grip));
 
 test("one thing goes in the empty box and leans over with it, and nothing goes in after that", async () => {
   const row = new NextBox(silent, await NextBox.make());
@@ -25,7 +25,7 @@ test("one thing goes in the empty box and leans over with it, and nothing goes i
   const closed = takes(row);
   row.open();
   const open = takes(row);
-  const [first] = row.grips;
+  const [first] = row.offers;
   first!.onDrop(row.sockets[0]!, new THREE.Vector3());
   const goesIn = { takes: takes(row), isFilled: row.isFilled };
   run(row, 1);
@@ -49,7 +49,7 @@ test("whoever goes on without putting anything in finds it full, whatever they h
   row.fill();
   row.fill();
   run(row, 1);
-  expect({ isFilled: row.isFilled, takes: takes(row), isInside: row.grips.map(({ object }) => object.parent !== row.group) }).toEqual({ isFilled: true, takes: [false, false, false], isInside: [true, false, false] });
+  expect({ isFilled: row.isFilled, takes: takes(row), isInside: row.offers.map(({ object }) => object.parent !== row.group) }).toEqual({ isFilled: true, takes: [false, false, false], isInside: [true, false, false] });
 });
 
 test("the wagon stops where its things and its hole can be reached", async () => {
@@ -58,6 +58,7 @@ test("the wagon stops where its things and its hole can be reached", async () =>
   row.group.updateMatrixWorld(true);
   const isInReach = (at: THREE.Vector3) => at.distanceTo(eye) < ARM;
   const hole = row.sockets.map(({ on, at }) => on.localToWorld(at.clone()));
+  const things = [...row.offers, ...row.labels];
   // A hand goes up to half a metre further to put something down.
-  expect({ things: row.grips.map(({ object }) => isInReach(object.getWorldPosition(new THREE.Vector3()))), hole: hole.map((at) => at.distanceTo(eye) < ARM + 0.5) }).toEqual({ things: [true, true, true], hole: [true] });
+  expect({ things: things.map(({ object }) => isInReach(object.getWorldPosition(new THREE.Vector3()))), holes: hole.map((at) => at.distanceTo(eye) < ARM + 0.5) }).toEqual({ things: [true, true, true, true, true], holes: [true, true] });
 });
