@@ -109,8 +109,6 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
   genesis: [
     plant(0, -1, 7.4, 0.9),
     { what: "the red ball", hall: 1, side: 1, into: [2.3, 2.7], x: [0.9, 1.3], y: [0, 0.4], needs: "spot", isBuilt: true },
-    // Seven tenths of the way from the hole to the floor. Any higher, the scene is in front of it.
-    dust(3, 1, "an egg", { x: 0.66, y: 0.78, into: 7.14 }),
     card(6, -1, 2, 3.13),
     // Between the hole at its end and the print, which goes to hall 6.
     snail(7, 1, 2.4, 3.13),
@@ -139,13 +137,19 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
     card(2, -1, 2, 2.9),
     { what: "the tag YOU", hall: 6, side: -1, into: [bayZ(2) - 1, bayZ(4) + 1], x: [SHELF_X - 0.45, SHELF_X + 0.2], y: [1, 2.1], needs: "spot" },
   ],
-  head: [card(0, -1, 3, 3.13), plant(6, -1, 7.4, 2.1)],
+  head: [
+    card(0, -1, 3, 3.13),
+    { ...dust(3, 1, "an egg", { x: 1.2, y: 0.83, into: 6.6 }), isBuilt: true },
+    plant(6, -1, 7.4, 2.1),
+  ],
   locks: [snail(3, 1, 5.2, 3.13)],
   morning: [
     tower(3, -1, 6.5, "yellow"),
     { ...snail(5, 1, 5.2, 3.13), what: "the snail on the moon", y: [1.8, 3] },
     // One picture: GM-9 speaks of the card, and the plant is in flower beside it.
     { what: "Grandad's last card, and the plant in flower", hall: 6, side: -1, into: [bayZ(2) - 0.8, 7.9], x: [1.65, 3.13], y: [0, 2.5], withPrint: true },
+    // It is there, and not marked as built: `meet` in test/model/attention.ts begins one hall before a thing, and this one is only seen by whoever comes from the start. test/model/dust-pictures.late.ts counts them.
+    dust(7, -1, "a duck", { x: 0.9, y: 1.09, into: 6.2 }),
   ],
 };
 

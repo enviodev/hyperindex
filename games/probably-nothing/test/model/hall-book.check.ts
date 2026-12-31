@@ -1,18 +1,12 @@
 // Whether src/ride/hall-book.ts tells the truth: every scene, toy, tray and note of every ride is loaded, posed and measured, and has to be where the book says.
-// And the pictures in the dust, which are only planned, have to be seen from the seat.
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
 import { bookOf, type Entry, isClaimed, type Kind, NEW_THINGS, type NewThing } from "../../src/ride/hall-book.ts";
 import type { Ride } from "../../src/ride/ride.ts";
-import { stopsOf } from "../../src/ride/stops.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
-import { beatIn, type DaylightChapter, HOURS, lightWay } from "../../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import type { Opening } from "../../src/world/hall-plan.ts";
-import { line } from "../../src/world/line.ts";
-import { landingOf } from "../../src/world/sunbeams.ts";
-import { Picture } from "./eye.ts";
-import { openWorld, PICTURE, SCREENS, type World } from "./world.ts";
+import { openWorld, PICTURE, type World } from "./world.ts";
 
 /** Metres that a thing may reach out of its box. */
 const LOOSE = 0.05;
@@ -178,46 +172,6 @@ test("what is built after all has its side of the hall for itself, in the ride a
   planned.isBuilt = false;
   expect(claimed).toEqual({ inTheRide: true, inItsWalls: true });
   ride.dispose();
-});
-
-// ---- What is planned, from the seat ----
-
-/** How long a picture in the dust takes, from how near it can be read, and how much of it has to be free of whatever stands before it once the driver has looked up. */
-const DUST = { seconds: 7, from: 3, to: 8, share: 0.9, looksUp: 2.5 };
-const pictures = RIDES.flatMap((id) => NEW_THINGS[id].filter(({ what }) => what.endsWith("in the dust")).map((thing) => ({ id, thing })));
-
-test.for(pictures)("$thing.what of $id is whole on an upright phone for as long as it takes, from where the wagon stands", { timeout: 120_000 }, async ({ id, thing }) => {
-  const here = await openWorld({ size: SCREENS.phone });
-  const ride = await here.ride(id);
-  const middle = new THREE.Vector3(thing.side * (thing.x[0] + thing.x[1]) / 2, (thing.y[0] + thing.y[1]) / 2, -thing.hall * HALL_LENGTH - (thing.into[0] + thing.into[1]) / 2);
-  const way = lightWay(HOURS[beatIn(id as DaylightChapter, thing.hall).hour]);
-  /** Metres from its middle to the middle of the nearest beam. */
-  const besideTheBeam = Math.min(...ride.tunnel.openings.filter(({ hall }) => hall === thing.hall).map((hole) => new THREE.Line3(new THREE.Vector3(hole.x, hole.y, hole.z), landingOf(hole, way).at).closestPointToPoint(middle, true, new THREE.Vector3()).distanceTo(middle)));
-  const half = (thing.y[1] - thing.y[0]) / 2;
-  let most = 0;
-  for (const stop of stopsOf(id).filter(({ z }) => z - middle.z > DUST.from && z - middle.z < DUST.to)) {
-    ride.skipTo(Math.floor(-stop.z / HALL_LENGTH));
-    ride.z = stop.z;
-    ride.brakes.set("the check", 0);
-    let whole = 0;
-    let seconds = 0;
-    await here.step(ride, DUST.looksUp + DUST.seconds + 1, () => {
-      seconds += PICTURE;
-      const { camera } = here.services.gfx;
-      const metres = ride.z - middle.z;
-      const spots = [-1, -0.5, 0, 0.5, 1].flatMap((x) => [-1, -0.5, 0, 0.5, 1].map((y) => new THREE.Vector3(middle.x + x * half * 0.95, middle.y + y * half * 0.95, middle.z)));
-      const isInside = spots.every((spot) => {
-        const { x, y, z } = line.toWorld(spot.clone()).project(camera);
-        return Math.abs(x) < 1 && Math.abs(y) < 1 && z < 1;
-      });
-      const isLookedAt = seconds > DUST.looksUp && Math.round(seconds / PICTURE) % 30 === 0;
-      const isFree = !isLookedAt || spots.filter(((picture) => (spot) => picture.sees(spot, 0.1))(new Picture(ride.scene, camera, { height: 200 }))).length >= DUST.share * spots.length;
-      whole = isInside && isFree && metres > DUST.from && metres < DUST.to ? whole + PICTURE : 0;
-      most = Math.max(most, whole);
-    });
-  }
-  ride.dispose();
-  expect({ isInTheBeam: besideTheBeam < 0.1, isWholeForLongEnough: most >= DUST.seconds, isOffTheFloor: thing.y[0] > 0.1 }).toEqual({ isInTheBeam: true, isWholeForLongEnough: true, isOffTheFloor: true });
 });
 
 test("the check sees what is wrong, and leaves alone what is not", () => {

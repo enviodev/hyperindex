@@ -1,6 +1,5 @@
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
-import { NEW_THINGS } from "../../src/ride/hall-book.ts";
 import type { Ride } from "../../src/ride/ride.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
 import { type Beat, BEATS, beatIn, HOURS, lightWay } from "../../src/world/daylight-hours.ts";
@@ -122,8 +121,4 @@ test("a beat that comes too soon waits for the one before it to be there", () =>
 });
 test("with less motion a cloud takes longer, stays, and nothing drifts", () => {
   expect(still).toEqual({ lasts: expect.closeTo(10, 0), isCovered: true, drifts: false });
-});
-test("whatever is drawn in the dust stands in the sun that it was drawn for", () => {
-  const moved = RIDES.flatMap((id) => NEW_THINGS[id].filter(({ what }) => what.endsWith("in the dust")).filter(({ hall }) => beatIn(id, hall) !== BEATS[id][0]).map(({ what }) => what));
-  expect(moved).toEqual([]);
 });
