@@ -11,6 +11,6 @@ export default {
   ],
   looks: [
     { ride: "weekend", hall: 5, what: "The scene is seen from nearer by", why: "It was told of when it filled hardly any of the picture" },
-    ...RIDES.map((ride) => ({ ride, what: "On an upright phone the wagon takes a tenth less of the picture, and the hall as much more", why: "Nearly half of the picture was wagon, where there was nothing to do in it" })),
+    ...RIDES.map((ride) => ({ ride, what: "On an upright phone the wagon takes a tenth less of the picture at most stops and a third less at some, and the hall as much more", why: "Nearly half of the picture was wagon, where there was nothing to do in it" })),
   ],
 } satisfies Booked;
