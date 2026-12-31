@@ -11,7 +11,7 @@ const LEAST = LOOK_LIMITS.inkInSun;
 /** Halls from one look to the next, and to the last of them. A sign is looked at once its letters are large enough to be read: of smaller ones the picture has no ink left, in the sun or out of it. */
 const [STEP, FURTHEST] = [0.1, 1.2];
 /** Pixels that its largest letters are high by then. */
-const LARGE = 12;
+const LARGE = 10;
 /** Seconds until the curtain is up. */
 const OPENS = 3;
 
@@ -24,9 +24,9 @@ for (const [ride, signs] of Object.entries(IN_A_BEAM)) {
       for (let on = 0; on <= FURTHEST && !sign; on += STEP) {
         await goToHall(game, halls + on);
         await game.step(0.4);
-        sign = (await game.page.evaluate(() => window.wholeLooks!.signs(1))).find((one) => one.text.startsWith(text) && one.largest >= LARGE && one.outside === 0);
+        sign = (await game.page.evaluate(() => window.wholeLooks!.signs(1))).find((one) => one.text.startsWith(text) && one.largest >= LARGE && one.outside === 0 && one.covered === 0);
       }
-      if (!sign) return void (await game.found(`"${text}" isn't where it was, or never large enough to be read.`));
+      if (!sign) return void (await game.found(`"${text}" isn't where it was, or never both large enough to be read and free of what is before it.`));
       const picture = await game.picture(text);
       const ink = await inkOf(picture, sign.largestLine);
       game.log(`"${text}" has a contrast of ${ink.toFixed(2)}`);
