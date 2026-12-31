@@ -818,8 +818,8 @@ export interface StickyNote {
   color: "yellow" | "pink" | "blue" | "green";
 }
 const NOTE_PAPER: Record<StickyNote["color"], string> = { yellow: "#ffe27a", pink: "#ffb3bd", blue: "#a9d8f5", green: "#c3e88f" };
-/** So large that a phone held upright has all of it in its narrow picture, and its title large enough, for as long as it takes to read. */
-export const NOTE_SIZE = 1.55;
+/** A larger one hides the tags on the shelf behind it. */
+export const NOTE_SIZE = 1.45;
 /** Of 1024 across a note: how high the letters under its title are at most. */
 const TEXT_LARGEST = 120;
 /**
