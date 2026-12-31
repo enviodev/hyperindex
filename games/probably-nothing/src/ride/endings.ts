@@ -218,7 +218,7 @@ class DeepGallery implements Ending {
     while (talk.busy) await wait(0.2);
     audio.gateMusic(1, 2);
     await wait(2);
-    await talk.say(NO_OLD_LOCKS);
+    await talk.say(NO_OLD_LOCKS, { after: REST_SECONDS });
     await wait(1);
   }
 }

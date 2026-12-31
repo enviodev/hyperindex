@@ -37,7 +37,6 @@ const HIDES = 0.7;
 export class MaskOn {
   private readonly parts: Parts;
   private readonly canvas = document.createElement("canvas");
-  private readonly isStill: boolean;
   private id: MaskId | null = null;
   /** What is seen of it: the last one is pulled off before the next comes down. */
   private seen: MaskId = "me";
@@ -49,10 +48,12 @@ export class MaskOn {
   isAtMirror = false;
   private drawn = "";
 
+  private get isStill(): boolean {
+    return this.parts.holding.gfx.reducedMotion;
+  }
   constructor(parts: Parts) {
     this.parts = parts;
     const { gfx } = parts.holding;
-    this.isStill = gfx.reducedMotion;
     const game = gfx.renderer.domElement;
     Object.assign(this.canvas.style, { position: "fixed", inset: "0", width: "100%", height: "100%", pointerEvents: "none" });
     this.canvas.setAttribute("aria-hidden", "true");

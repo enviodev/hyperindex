@@ -28,6 +28,8 @@ const WORK_COMES_FROM = 13;
 const LEFT_UP_FOR = 5;
 /** Seconds from one press to the next that make it two at once. */
 const TWICE_WITHIN = 1;
+/** Seconds of rolling before a scene in which nobody begins to speak of anything less. */
+const SOON = 5;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** Radians beside the way ahead at which something is as far to the side as he looks. */
@@ -128,9 +130,13 @@ export class RideStoryteller {
   private get isSceneNext(): boolean {
     return this.sceneToCome() !== null;
   }
+  /** What a duck says for a laugh would still be going on, or have only just stopped, when there is something to tell. */
+  get isStorySoon(): boolean {
+    return this.sceneToCome(CRUISE * SOON) !== null;
+  }
   /** Where what a line is about is, from here. */
   private find(about: RideLines["about"], hall: number, isAsked: boolean): Sighting {
-    const { hallIndex, byLamp, view, fast, z } = this.ride;
+    const { hallIndex, byLamp, view, z } = this.ride;
     if (about === undefined || about === "lamp") {
       if (hallIndex < hall) return { is: "ahead" };
       return hallIndex > hall + 1 ? { is: "past" } : { is: "lookedAt", at: null };
@@ -147,7 +153,7 @@ export class RideStoryteller {
     if (this.toldHere.has(id)) this.toldHere.set(id, furthest);
     // Whoever only looks away hasn't gone, or they would be told the same again as soon as they look.
     if (z - furthest < WENT_BACK) return { is: "stop", at };
-    if (at && stop && !fast && stop.z >= this.waitsAt && stop.z - z > -(view.isInPicture(at) ? stop.toldFrom : TOLD_UNSEEN_FROM) && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
+    if (at && stop && stop.z >= this.waitsAt && stop.z - z > -(view.isInPicture(at) ? stop.toldFrom : TOLD_UNSEEN_FROM) && stop.z - z < TOLD_UNTIL) return { is: "stop", at };
     this.toldHere.delete(id);
     return { is: "ahead" };
   }

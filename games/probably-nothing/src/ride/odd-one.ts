@@ -69,7 +69,7 @@ interface OddParts {
   wagon: Wagon;
   sounds: Pick<GameAudio, "bell" | "plate" | "pop">;
   isFound: boolean;
-  isStill: boolean;
+  isStill(): boolean;
   /** What somebody is saying now. */
   saying: () => Line | null;
   onFound: (words: OddWords) => void;
@@ -80,7 +80,7 @@ export class OddOne {
   private readonly ride: RideId;
   private readonly oddTag: Target;
   private readonly sounds: OddParts["sounds"];
-  private readonly isStill: boolean;
+  private readonly isStill: OddParts["isStill"];
   private readonly saying: OddParts["saying"];
   private readonly cutOut: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>;
   private readonly body: THREE.Object3D;
@@ -139,10 +139,10 @@ export class OddOne {
     if (before >= hasLanded) return;
     const { cutOut, since } = this;
     const [left, turn, back] = [smoothstep(0, out, since), since < isDone ? (Math.max(0, since - out) / show) % 1 : 1, smoothstep(isDone, hasLanded, since)];
-    const { x = 0, y = 0, turn: yaw = 0, roll = 0, wide = 1, tall = 1 } = this.isStill ? {} : TURNS[this.ride](turn);
+    const { x = 0, y = 0, turn: yaw = 0, roll = 0, wide = 1, tall = 1 } = this.isStill() ? {} : TURNS[this.ride](turn);
     cutOut.visible = since < hasLanded;
     cutOut.position.lerpVectors(this.from, STAGE, left).add(new THREE.Vector3(x, y, 0)).lerp(HOME, back);
-    cutOut.rotation.set(0, yaw, roll * (1 - back) + (this.isStill ? 0 : (1 - left) * 1.4));
+    cutOut.rotation.set(0, yaw, roll * (1 - back) + (this.isStill() ? 0 : (1 - left) * 1.4));
     const side = THREE.MathUtils.lerp(0.12 + (SHOW_SIDE - 0.12) * left, GONE, back);
     cutOut.scale.set(side * wide, side * tall, 1);
     if (since >= hasLanded) this.sounds.plate();

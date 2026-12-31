@@ -86,6 +86,19 @@ test("of two remarks about one thing the one that was made longest ago is made, 
   expect(ride(lines, 60, () => ({ at: 1 }), told)).toEqual(["0.1 Older."]);
 });
 
+test("what somebody reads and the story is still to say is left to the story, and whoever reads it again within ten minutes hears nothing", () => {
+  const said: string[] = [];
+  const told: Told = { data: { told: {}, played: 0 }, write() {} };
+  const envelope = about(8, "Ines sent money.", [-2, 1, 11]);
+  const teller = new ToldWhenSeen(entriesOf([about(0, "Here we are."), envelope]), { say: ([line]) => void said.push(line![1]), told });
+  const reads = () => teller.answer(envelope.lines, { isBusy: false });
+  reads();
+  const before = [...said];
+  teller.update(0.1, { isBusy: false, find: (_, hall): Sighting => (hall === 8 ? { is: "stop", at: null } : { is: "ahead" }) });
+  reads();
+  expect({ before, said }).toEqual({ before: [], said: ["Ines sent money."] });
+});
+
 test("an answer comes once in ten minutes of riding, one that is only funny once comes once in a game, and none into what somebody is saying", () => {
   const said: string[] = [];
   const told: Told = { data: { told: {}, played: 0 }, write() {} };

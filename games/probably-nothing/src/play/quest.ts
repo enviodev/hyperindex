@@ -116,6 +116,8 @@ export class Quests {
   /** Seconds since the slip was printed. Null before that. */
   private slipAge: number | null = null;
   private hasShownPlace = false;
+  /** The step for which it will be said what there is to do, once they have heard why. */
+  private tellsHowAt: number | null = null;
   /** What the hands had taken hold of by the last picture, and the seconds since that was more. */
   private touches = 0;
   private sinceTouch = Infinity;
@@ -206,7 +208,7 @@ export class Quests {
     const { touches } = this.stage.hands;
     this.active = { job, steps: job.evidence ? [...job.steps, this.praise(job, job.evidence)] : job.steps, index: 0, touchesAtStep: touches };
     this.stoodFor = this.idle = 0;
-    this.slipAge = null;
+    this.slipAge = this.tellsHowAt = null;
     this.beginStep();
   }
   private praise(job: Job, words: EvidenceWords): Step {
@@ -287,6 +289,18 @@ export class Quests {
     // Whoever is quick has done some of it before the wagon has quite stopped.
     for (const done of ticksIn(job.steps.slice(0, index)).keys()) slip?.tick(done);
   }
+  /** Whoever has done it already, or has their hand on it, doesn't need to be told how. That comes right after why, so it is taken back while they still hear why. */
+  private dropHow(): void {
+    const { active, tellsHowAt, stage: { hands, talk } } = this;
+    if (tellsHowAt === null) return;
+    const { job, index, touchesAtStep } = active!;
+    const isNeeded = index === tellsHowAt && hands.touches === touchesAtStep && !hands.held;
+    const isBefore = talk.line ? talk.line[1] === job.why : talk.busy;
+    if (isBefore && isNeeded) return;
+    if (talk.line?.[1] === job.why) talk.forgetWhatGivesWay();
+    else if (isBefore) return;
+    this.tellsHowAt = null;
+  }
   /** Standing there, or rolling along with it. */
   private wait(dt: number): void {
     const { hands, talk } = this.stage;
@@ -298,11 +312,12 @@ export class Quests {
       // It says what to do, so it waits until that can be done.
       if (act.do === "wait" || talk.isResting || (talk.busy && (!talk.isFreeForThings || this.stoodFor < PATIENCE))) return;
       this.slipAge = 0;
-      // Whoever has done it already doesn't need to be told how.
+      this.tellsHowAt = this.active!.index;
       void talk.say([["gm9", job.why], instruction(job)], { givesWay: true, mustBeHeard: !this.isUnderstood(job.id) });
       this.printSlip();
     }
     this.slipAge += dt;
+    this.dropHow();
     if (act.do === "pull" && !hands.held && !this.byHand.has(job.id)) this.sayOnce("pull");
     if (hands.held?.verb === "carry") this.sayOnce("carry");
     this.idle = hands.untouchedFor === 0 || hands.held ? 0 : this.idle + dt;

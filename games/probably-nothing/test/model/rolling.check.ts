@@ -6,7 +6,7 @@ import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { openWorld, PICTURE, SCREENS } from "./world.ts";
 
 const opening = openWorld();
-/** A ride that rolls at its usual pace in its second hall, and somebody at the keys. */
+/** A ride that rolls at its usual pace where nothing is told that holds it back, and somebody at the keys. */
 async function rolling(ride: Ride, pace = 2) {
   const world = await opening;
   const press = async (action: Action) => {
@@ -14,7 +14,7 @@ async function rolling(ride: Ride, pace = 2) {
     await world.step(ride, PICTURE);
     world.services.input.release(action);
   };
-  ride.skipTo(1);
+  ride.skipTo(4);
   world.point(0, 0);
   await press("go");
   await press("go");

@@ -120,7 +120,7 @@ const PRONOUNS: Record<string, { said: string } | { seen: string }> = {
   "They changed how": { seen: "ducks holding their breath round the switch" }, "It worked!": { seen: "the same ducks, cheering" },
   "He has nothing to hide.": { seen: "a duck behind glass" }, "He'd still like": { said: "hide" }, "It has caught up": { said: "it" },
   "She pays with": { seen: "a duck with a loaf of bread" }, "It took years": { said: "digital dollar" }, "It says please wait": { said: "waiting" }, "It had read it all": { said: "It says" },
-  "He doesn't read": { said: "robot" }, "It takes six people": { said: "wheel" }, "They've brought": { said: "all" }, "It wrote down": { said: "you" },
+  "He doesn't read": { said: "robot" }, "It takes six people": { said: "wheel" }, "They've brought": { said: "all" }, "It wrote down": { said: "you" }, "It cost her": { said: "money" },
 };
 /** Whether there is anything to see where it is said. */
 const isShown = ({ ride, hall }: PlotLine): boolean => bookOf(ride).some((entry) => entry.hall === hall && ["scene", "room", "street", "job"].includes(entry.kind));

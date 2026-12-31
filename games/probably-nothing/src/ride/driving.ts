@@ -43,7 +43,7 @@ export interface Driving {
 export interface Orders {
   /** Where to stand, in line space. It pulls up there by itself. Null: here, as soon as that is soft. */
   goesTo: number | null;
-  /** Somebody has seen it all. It goes no faster than usual, but nothing that is told holds it back. */
+  /** Somebody has pressed on. It goes no faster than usual, but nothing that they look at holds it back. The story still does: nobody misses that because they are in a hurry. */
   isFast: boolean;
   isLingering: boolean;
   /** 0 to 1: how much the eyes are on something beside the line. */
@@ -102,7 +102,7 @@ export function drive(now: Driving, { goesTo, isFast, isLingering, attention, te
     if (isLingering) wanted = Math.min(wanted, LINGERING);
     // On the way back it is what they look at that it goes to.
     if (!isFast && way > 0) wanted = Math.min(wanted, CRUISE - SLOWER_FOR_EYES * attention);
-    if (tellsOf && !isFast && way > 0) wanted = Math.min(wanted, clamp(tellsOf.ahead / Math.max(tellsOf.secondsLeft, 0.1), TOLD_AT_LEAST, CRUISE));
+    if (tellsOf && way > 0) wanted = Math.min(wanted, clamp(tellsOf.ahead / Math.max(tellsOf.secondsLeft, 0.1), TOLD_AT_LEAST, CRUISE));
   }
   const after = (jerk: number) => ({ acceleration: acceleration + jerk * dt, speed: speed + acceleration * dt + (jerk * dt ** 2) / 2, metres: speed * dt + (acceleration * dt ** 2) / 2 + (jerk * dt ** 3) / 6 });
   const settlesUnder = (most: number) => (jerk: number) => {

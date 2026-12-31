@@ -62,7 +62,7 @@ import { loadPeople, loadSights, sightSides } from "./sights/index.ts";
 import type { Sight } from "./sights/sight.ts";
 import type { Spot } from "./spot.ts";
 import { type Stop, stopsOf, stopsOnTrip } from "./stops.ts";
-import { ducksNear, surroundingsOf } from "./surroundings.ts";
+import { ducksNear, sceneBetween, surroundingsOf } from "./surroundings.ts";
 import type { Tale } from "./tale.ts";
 import { entriesOf, type Entry, sayOnlyOnce, type ToldWhenSeen } from "./told-when-seen.ts";
 import { TouchedDucks } from "./touched-ducks.ts";
@@ -80,7 +80,7 @@ const CHARGES = { thing: 0.022, hall: 0.09 };
 /** Seconds for which whatever somebody has touched is what there is to look at. */
 const TOUCH_LASTS = 2;
 /** What stirs, how many metres ahead it is then, and how long after the last word. Any nearer, and on an upright phone it is beside the picture. */
-const SHOWS_ITSELF = { id: "the red ball", seconds: 0.5, at: { from: 3, to: 8.5 }, after: AFTER_WORDS.remark };
+const SHOWS_ITSELF = { id: "the red ball", seconds: 0.75, at: { from: 3, to: 8.5 }, after: AFTER_WORDS.remark };
 /** What GM-9 has to say about a kind of thing, wherever it turns up. */
 const ANYWHERE: readonly RideLines[] = [
   { hall: 0, about: "approval", lines: BARKS.approval },
@@ -278,7 +278,7 @@ export class Ride implements Place {
     const { wagon } = cart;
     const [duck, slip, souvenir] = await Promise.all([Duck.load(wagon), Slip.load(wagon, audio), jobs.length && !tale ? Souvenir.load(chapter.id, wagon, audio) : null]);
     const { save, talk } = services;
-    const oddOne = odd && oddTag ? OddOne.make({ ride: odd, oddTag, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
+    const oddOne = odd && oddTag ? OddOne.make({ ride: odd, oddTag, tunnel, wagon, sounds: audio, isFound: save.data.oddOnes.includes(odd), isStill: () => gfx.reducedMotion, saying: () => talk.line, onFound: ({ said }) => {
       save.data.oddOnes.push(odd);
       save.write();
       ride.told.answer([said], { isBusy: !talk.isFreeForThings });
@@ -299,9 +299,10 @@ export class Ride implements Place {
     if (!trip) [ride.temptations, ride.rooms, ride.littleThing, ride.lyingToys, ride.dressingUp, ride.sights] = await Promise.all([tale ? [] : loadTemptations(look, ride), loadRooms(look, ride), tale ? null : loadLittleThing(look, ride), LyingToy.loadAll(look, ride), DressingUp.load(look, ride, holdingIn(services, { scene, eyes: ride.camera, wordsFrom: "above" })), loadSights(look, ride, tale)]);
     if (tale) ride.goesAlong = await tale.goesAlong(ride);
     ride.ducks = new TouchedDucks({
-      scene, hands, people: ride.people, audio: services.audio, isStill: gfx.reducedMotion,
+      scene, hands, people: ride.people, audio: services.audio,
+      get isStill() { return gfx.reducedMotion; },
       get z() { return ride.z; },
-      answer: (line) => sayOnlyOnce(save, line, (one) => talk.answer(one)),
+      answer: (line) => void (ride.teller.isStorySoon || sayOnlyOnce(save, line, (one) => talk.answer(one))),
     });
     // Somebody who follows an envelope, looks a contract up or goes out for a day has another line before them.
     if (!trip && !tale && look !== "dyor") ride.extras = await loadExtras(ride, look);
@@ -341,7 +342,8 @@ export class Ride implements Place {
     // On a trip everything is about the day that one is in.
     const entries: Entry[] = trip ? trip.lines.map((entry) => ({ ...entry, kind: "where" })) : entriesOf(lines);
     this.teller = new RideStoryteller(this, [...entries, ...anywhere]);
-    this.stops = trip ? stopsOnTrip(trip.lines) : stopsOf(look, tale);
+    // What is told of right at the end of the line is told there.
+    this.stops = (trip ? stopsOnTrip(trip.lines) : stopsOf(look, tale)).map((stop) => ({ ...stop, z: Math.max(stop.z, this.end) }));
     this.byLamp = new ByLamp(this, { teaches });
     this.screen = new WagonScreen(this);
     this.names = new NamesForReaders(services.input);
@@ -422,6 +424,7 @@ export class Ride implements Place {
     return {
       ducks: () => ducksNear(this).map(({ at }) => at),
       things: () => this.tunnel.halls.slice(this.hallIndex, this.hallIndex + 2).flatMap(({ records }) => records.map(({ position }) => position)),
+      isBlocked: (from, to) => sceneBetween(this, from, to) !== null,
       aboard: () => {
         const { at, radius } = gm9.hitAt[0]!;
         // At the top of his head: the television stands before the rest of him.
@@ -724,7 +727,7 @@ export class Ride implements Place {
     this.silentFor = teller.says ? 0 : this.silentFor + dt;
     if (gfx.reducedMotion || this.silentFor < after || !looseToys.isUntouched(id)) return;
     const ahead = this.z - looseToys.placeOf(id)!.z;
-    if (ahead > at.from && ahead < at.to && teller.untilStory > seconds && attention.asks({ kind: "stir", id, seconds, isOnce: true, isLastChance: true, side: -1 })) looseToys.stir(id);
+    if (ahead > at.from && ahead < at.to && teller.untilStory > seconds && attention.asks({ kind: "stir", id, seconds, isOnce: true, isLastChance: true, side: 1 })) looseToys.stir(id);
   }
   /** Tells the referee what goes on, before anybody asks to begin something. */
   private referee(dt: number): void {

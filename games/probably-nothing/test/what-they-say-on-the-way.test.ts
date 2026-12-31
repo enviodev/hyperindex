@@ -10,6 +10,7 @@ import { crew } from "../src/life/postings.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
 import { littleHall } from "../src/play/little-things.ts";
 import { mirrorHall } from "../src/ride/dressing-up.ts";
+import { bookOf } from "../src/ride/hall-book.ts";
 import { LOOKS } from "../src/ride/looks-of-rides.ts";
 import { lyingHalls } from "../src/ride/lying-toys.ts";
 import type { Ride } from "../src/ride/ride.ts";
@@ -58,6 +59,7 @@ async function thingsIn(ride: RideId, blocks: readonly LevelBlock[], hall: numbe
   for (const { part, matrix: { elements } } of plan.placed) if (part === "book") things.push({ x: elements[12]!, into: -elements[14]! - hall * HALL_LENGTH });
   things.push(...crew({ look: style, hall, hash: data.hash, fullness: data.fullness, isClaimed }).map(({ side, into, posting }) => ({ x: side * (posting.lane ?? LANES.wall), into })));
   if (roomHalls(ride).includes(hall)) things.push({ x: TOY_X, into: PEOPLE_AT });
+  for (const { x, into } of bookOf(ride).filter((entry) => entry.kind === "envelope" && entry.hall === hall)) things.push({ x: -(x[0] + x[1]) / 2, into: (into[0] + into[1]) / 2 });
   const scene = new THREE.Scene();
   const halls = blocks.map((data, index) => ({ data, index, records: [] }));
   const silent: unknown = new Proxy(() => silent, { get: () => silent });

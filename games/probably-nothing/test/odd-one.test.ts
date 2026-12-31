@@ -157,7 +157,7 @@ test("the odd tag can't be lit from further away than it can be found, until it 
   const oddTag = hideGems(level, "merge");
   const ordinary = level.blocks[0]!.targets[0]!;
   const tunnel = { halls: [{ records: [{ data: oddTag, position: new THREE.Vector3() }] }] } as unknown as Tunnel;
-  const oddOne = OddOne.make({ ride: "merge", oddTag, tunnel, wagon: { body: new THREE.Group() } as unknown as Wagon, sounds: { bell: () => {}, plate: () => {}, pop: () => {} }, isFound: false, isStill: false, saying: () => null, onFound: () => {} })!;
+  const oddOne = OddOne.make({ ride: "merge", oddTag, tunnel, wagon: { body: new THREE.Group() } as unknown as Wagon, sounds: { bell: () => {}, plate: () => {}, pop: () => {} }, isFound: false, isStill: () => false, saying: () => null, onFound: () => {} })!;
   const before = [oddOne.reachOf(oddTag), oddOne.reachOf(ordinary)];
   oddOne.spots[0]!.light();
   await Promise.resolve();

@@ -90,9 +90,9 @@ export class ToldWhenSeen {
   skipTo(hall: number): void {
     this.waiting = this.waiting.filter((entry) => entry.kind === "scene" || entry.hall >= hall);
   }
-  /** About what somebody has just touched or read: never into what is being said, and not again for as long as any other remark. */
+  /** About what somebody has just touched or read: never into what is being said, not again for as long as any other remark, and not if the story is still to say it. */
   answer(lines: Line[], { isBusy, onlyEver = false }: { isBusy: boolean; onlyEver?: boolean }): void {
-    if (isBusy || (onlyEver ? wasSaid(this.told, lines) : !this.mayBeSaid({ lines }))) return;
+    if (isBusy || this.untoldScenes.some((scene) => scene.lines[0] === lines[0]) || (onlyEver ? wasSaid(this.told, lines) : !this.mayBeSaid({ lines }))) return;
     this.tell(lines, true);
   }
   /** The scenes that have never been told on this ride. */

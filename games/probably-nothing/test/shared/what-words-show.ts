@@ -18,6 +18,7 @@ export const SHOWS: Record<string, Shows | ({ else: Shows } & Record<string, Sho
   box: { else: "said before", "genesis 3": "the place" },
   bucket: "the place",
   cat: thing(/cat/),
+  cent: "everybody knows",
   club: "somebody",
   coin: { else: "said before", "genesis 1": thing(/coin/), "jpegs 1": thing(/coin dog/), "peg 1": thing(/coin/), "weekend 8": thing(/coin dollar/) },
   computer: { else: "said before", "genesis 2": thing(/home computer/), "genesis 6": thing(/computer/), "merge 7": thing(/home computer/) },
@@ -37,6 +38,7 @@ export const SHOWS: Record<string, Shows | ({ else: Shows } & Record<string, Sho
   home: "everybody knows",
   house: thing(/house|shed/),
   idea: "everybody knows",
+  ines: "a name",
   jar: thing(/jar/),
   kevin: "a name",
   land: thing(/land/),
@@ -48,6 +50,7 @@ export const SHOWS: Record<string, Shows | ({ else: Shows } & Record<string, Sho
   machine: { else: "everybody knows", "defi 8": thing(/yam/), "merge 1": thing(/home computer/), "head 10": thing(/till/) },
   money: { else: "everybody knows", "dao 2": thing(/coin/) },
   monkey: thing(/monkey/),
+  mother: "everybody knows",
   need: "everybody knows",
   neighbour: { else: "everybody knows", "letters 1": "somebody" },
   notebook: { else: "said before", "genesis 3": "said here", "dao 5": thing(/open notebook/), "dao 6": thing(/open notebook/) },
@@ -86,9 +89,9 @@ export const HEARD_ELSEWHERE = ["queue", "word"];
 export const NAMES_NOTHING = new Set(
   `a about after again ahead all always an and any anybody are ask asked asks at back billion boring bought breaks breathe brought but buy buys by called can cartoon changed changes comes cost dares
   dearest digital do doesn't don't down each earn either else enough even ever everybody everything falls far feed fill first for forty from fry full get gets given gives glass go gone got guess had
-  hardly has have he he'd helps here hide hold holding hope hot how i i'm if in is isn't it it's its just keeps kept knew know left like likes little lives look looking lost made make makes many
+  hardly has have he he'd helps her here hide hold holding hope hot how i i'm if in is isn't it it's its just keeps kept knew know left less like likes little lives look looking lost made make makes many
   millions more nearly never new next nice no nobody not nothing notices now of off on once one only open other others out over pass passed past pay pays probably promises put puts rather read reads
-  real ridden right rode rub saving say says sealed see send sends she she's should shuts sign small so some something still stop switched take takes taking ten than that that's the their them then
+  real ridden right rode rub saving say says sealed see send sends sent she she's should shuts sign small so some something still stop switched take takes taking ten than that that's the their them then
   there there's these they they're thing thinks this those thousand through to told too took twelve two under until up us used wait waiting waits wants was watching we we're we've wear went what
   what's who whoever whole will with won't work worked works worth wrote yet you your yours`.split(/\s+/),
 );

@@ -45,6 +45,9 @@ export interface RideLines {
   about?: SceneAbout | "lamp" | TargetKind;
 }
 
+/** How it ends with Ines and her mother. This one is told by itself: whoever has met none of the others has it too. */
+const LAST_ENVELOPE: { hall: number; line: Line } = { hall: 8, line: ["gm9", "Ines sent her mother money tonight, too. It cost her less than a cent."] };
+
 /** The first thing anybody hears. The telephone rings after it. */
 export const WAKE: Line[] = [
   ["gm9", "Hello! I'm GM-9. People say blockchain is probably nothing."],
@@ -259,6 +262,7 @@ export const STORY: Record<ChapterId, ChapterStory> = {
     ride: [
       { hall: 0, lines: [["gm9", "Light a door, and whoever lives there changes the lock."]] },
       { hall: 2, about: "scene", lines: [["gm9", "Nobody who helps you needs your twelve words. Not even a nice pigeon."]] },
+      { hall: LAST_ENVELOPE.hall, about: [-2.72, 1.5, 11.05], lines: [LAST_ENVELOPE.line] },
     ],
   },
 };
@@ -407,7 +411,7 @@ export const ENVELOPES: Partial<Record<ChapterId, { hall: number; line: Line }>>
   defi: { hall: 0, line: ["gm9", "Ines has sent her mother money again. This time it got there."] },
   halt: { hall: 3, line: ["gm9", "Ines sent her mother money today. She didn't need the shop for that."] },
   weekend: { hall: 2, line: ["gm9", "Ines has sent her mother digital dollars. This weekend they're worth a little less."] },
-  locks: { hall: 8, line: ["gm9", "Ines sent her mother money tonight, too. It cost her less than a cent."] },
+  locks: LAST_ENVELOPE,
 };
 
 /** Rides after which it is morning. */

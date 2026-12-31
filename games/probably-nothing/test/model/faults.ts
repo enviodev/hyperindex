@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Ride } from "../../src/ride/ride.ts";
+import { JOB_LINES } from "../../src/story/job-lines.ts";
 import type { Line } from "../../src/story/script.ts";
 import type { JudgeId } from "./judges.ts";
 import type { Glow, Recorder, Recording, SaidLine } from "./recording.ts";
@@ -28,6 +29,11 @@ export function flawless(pictures = 900): Recording {
     hashes: { place: "", view: "", lines: "", sounds: "", lights: "", all: "" },
   };
 }
+/** He says why at the 5th second and what to do at the 8th, and a step is done at each of these. */
+const asked = (...doneAt: number[]) => (recording: Recording): Recording => {
+  const { why, slip } = JOB_LINES["dao-bell"];
+  return channel("step", (picture) => doneAt.filter((second) => picture / A_SECOND > second).length)(lines({ text: why }, { text: slip.what, from: 8.2 })(recording));
+};
 const channel = (name: keyof Recording["channels"], value: (picture: number) => number) => (recording: Recording): Recording => ({ ...recording, channels: { ...recording.channels, [name]: recording.channels[name].map((_, picture) => value(picture)) } });
 const line = (more: Partial<SaidLine>): SaidLine => ({ who: "gm9", text: "Two pizzas.", piece: 0, kind: "story", from: 5, seconds: 3, stoppedAt: null, hall: 0, ...more });
 const lines = (...said: Partial<SaidLine>[]) => (recording: Recording): Recording => ({ ...recording, lines: said.map(line) });
@@ -126,7 +132,7 @@ const button = (showsAfter: number | null) => (world: World, ride: Ride) => {
   scrapWith(ride, mesh);
 };
 
-/** No judge without its three: the type asks for them. At least one of each is put into a ride that is being played, so that the recorder is on trial with it. */
+/** No judge without its three: the type asks for them. At least one of each is put into a ride that is being played, so that the recorder is on trial with it, unless all that a judge does is to put two lists side by side. */
 export const TRIALS: Record<JudgeId, Trials> = {
   "no-jolt": {
     gross: { name: "stops dead at 3 m/s", put: withStep(3) },
@@ -188,6 +194,11 @@ export const TRIALS: Record<JudgeId, Trials> = {
     gross: { name: "somebody holds the wagon for ever", put: (_, ride) => void ride.brakes.set("trial", 0), at: { until: 16 } },
     justOver: { name: "12 s of nothing", change: channel("speed", (picture) => (picture > 60 && picture <= 60 + 12 * A_SECOND ? 0 : 3)) },
     harmless: { name: "8 s of nothing", change: channel("speed", (picture) => (picture > 60 && picture <= 60 + 8 * A_SECOND ? 0 : 3)) },
+  },
+  "asked-in-time": {
+    gross: { name: "told how after two things are done", change: asked(6, 7) },
+    justOver: { name: "told how just after it is done", change: asked(8.1) },
+    harmless: { name: "done as soon as it has been said", change: asked(8.3) },
   },
   payoff: {
     gross: { name: "a button that only squeaks", put: button(null) },

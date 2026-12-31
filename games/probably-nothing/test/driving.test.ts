@@ -127,7 +127,7 @@ test("every brake counts, and reaching for a thing is slower than any of them", 
   }).toEqual({ none: 3, halved: 1.5, halvedTwice: 0.75, stopped: 0, reaching: 1.5, eyesAside: 1.2, pressedTwice: 3 });
 });
 
-test("whoever hears about a thing on the way has it before them until the line is over, the wagon never looks stuck, and in a hurry nothing holds it", () => {
+test("whoever hears about a thing on the way has it before them until the line is over, the wagon never looks stuck, and whoever is in a hurry hears it all too", () => {
   const SECONDS = 5.5;
   const heard = (ahead: number, isFast = false) => {
     let [now, slowest]: [Driving, number] = [at(0, 2.9), Infinity];
@@ -138,7 +138,7 @@ test("whoever hears about a thing on the way has it before them until the line i
     return { isStillAhead: ahead + now.z > 0, looksStuck: slowest < 0.8 };
   };
   expect({ far: heard(12), near: heard(7), beside: heard(3), inAHurry: heard(15, true) }).toEqual({
-    far: { isStillAhead: true, looksStuck: false }, near: { isStillAhead: true, looksStuck: false }, beside: { isStillAhead: false, looksStuck: false }, inAHurry: { isStillAhead: false, looksStuck: false },
+    far: { isStillAhead: true, looksStuck: false }, near: { isStillAhead: true, looksStuck: false }, beside: { isStillAhead: false, looksStuck: false }, inAHurry: { isStillAhead: true, looksStuck: false },
   });
 });
 

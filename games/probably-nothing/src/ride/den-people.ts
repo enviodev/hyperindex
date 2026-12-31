@@ -53,7 +53,7 @@ export class DenPeople {
   /** 0 to 1: how high they hold up their lamps. */
   lampsUp = 0;
   private readonly troupe: Troupe;
-  private readonly isStill: boolean;
+  private readonly isStill: () => boolean;
   private readonly sitters: Sitter[];
   private readonly matrix = new THREE.Matrix4();
   private readonly point = new THREE.Vector3();
@@ -64,7 +64,7 @@ export class DenPeople {
   static load(): Promise<Troupe> {
     return Troupe.load(["body", "head", "contact", "lamp", "flame"], false);
   }
-  constructor(troupe: Troupe, { mouth, isPlain, isStill }: { mouth: number; isPlain: boolean; isStill: boolean }) {
+  constructor(troupe: Troupe, { mouth, isPlain, isStill }: { mouth: number; isPlain: boolean; isStill: () => boolean }) {
     [this.troupe, this.isStill] = [troupe, isStill];
     if (isPlain) troupe.group.traverse((mesh) => (mesh.castShadow = false));
     this.group.add(troupe.group);
@@ -85,7 +85,7 @@ export class DenPeople {
   }
   /** Some of them are glad about something. */
   cheer(...which: readonly number[]): void {
-    if (!this.isStill) for (const i of which) this.sitters[i]!.toy.cheerIn = 0.1 + i * 0.08;
+    if (!this.isStill()) for (const i of which) this.sitters[i]!.toy.cheerIn = 0.1 + i * 0.08;
   }
   update(ride: Ride, dt: number, isHere: boolean): void {
     if (this.answered >= 0) this.answered += dt;
@@ -105,7 +105,7 @@ export class DenPeople {
         this.cheer(i);
         audio.pop(0.8 + (i % 5) * 0.1);
       }
-      toy.orders!.as = !this.isStill && since > 0 && since < 2.4 ? "wave" : "stand";
+      toy.orders!.as = !this.isStill() && since > 0 && since < 2.4 ? "wave" : "stand";
       toy.step(dt, { wagonZ: ride.z, speed: 0, light: 0, whistled: false, hit: false, calm: 0 }, eye);
       const gazeAt: Point = this.watch ?? eye;
       this.troupe.draw(toy, looks, { gazeAt, attention: 1, dt });

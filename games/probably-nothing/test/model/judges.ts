@@ -1,3 +1,4 @@
+import { JOB_LINES } from "../../src/story/job-lines.ts";
 import { LOOK_LIMITS } from "../whole/look-limits.ts";
 import type { Recording } from "./recording.ts";
 
@@ -25,6 +26,9 @@ export interface Judge {
   counts(recording: Recording): number;
   judge(recording: Recording): Fault[];
 }
+
+/** What there is to do, by why it has to be done: he says one right after the other. */
+const ASKED_AFTER = new Map(Object.values<{ why: string; slip: { what: string } }>(JOB_LINES).map(({ why, slip }) => [why, slip.what]));
 
 const A_SECOND = 30;
 /** Seconds of a recorded line that nobody misses. The last word is over before the recording is. */
@@ -223,6 +227,20 @@ export const JUDGES = define({
         return second[picture]! - second[since]!;
       });
     },
+  },
+  "asked-in-time": {
+    says: "He tells somebody to do what they have just done",
+    limit: 0,
+    unit: "steps done since he began to say why",
+    because: "Whoever is quick has done the first thing before he gets to it. Told to do it again, they think that it didn't count.",
+    counts: ({ lines }) => lines.filter(({ text }) => ASKED_AFTER.has(text)).length,
+    judge: (recording) => recording.lines.flatMap(({ text, from }, i) => {
+      const why = recording.lines[i - 1];
+      if (!why || ASKED_AFTER.get(why.text) !== text) return [];
+      const stepAt = (second: number) => recording.channels.step[pictureAt(recording, second)]!;
+      const done = stepAt(from) - stepAt(why.from);
+      return done === 0 ? [] : [faultAt(recording, pictureAt(recording, from), text, Math.abs(done))];
+    }),
   },
   payoff: {
     says: "It makes a sound and nothing is seen of it, or no key does it",

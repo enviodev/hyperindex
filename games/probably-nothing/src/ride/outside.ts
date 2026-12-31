@@ -202,7 +202,7 @@ export class Outside implements Ending {
     this.nextBox.group.position.set(ROW.x, 0, mouth + ROW.z);
     scene.add(this.nextBox.group);
     for (const grip of this.nextBox.grips) ride.hands.add(grip);
-    this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: gfx.reducedMotion });
+    this.people = new DenPeople(troupe, { mouth, isPlain: gfx.quality === "low", isStill: () => gfx.reducedMotion });
     scene.add(this.people.group);
     giant.addTo(ride, mouth, this.nextBox);
     giant.onStands = () => {
