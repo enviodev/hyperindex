@@ -42,7 +42,7 @@ const GLANCES_WITHIN = 6.5;
 const NEAR = 11;
 const BEHIND = 2;
 /** Metres ahead between which the wagon goes slower, and the share of its speed that it keeps, or nobody could take hold of it in time. */
-const SLOWS = { from: 9, to: 3.5 };
+const SLOWS = { from: 8.4, to: 1.6 };
 const PACE = 0.5;
 /** Metres ahead at which it is too late to take hold of it: what falls would come down behind whoever is driving. */
 const TOO_CLOSE = 1.6;

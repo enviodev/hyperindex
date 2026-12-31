@@ -43,8 +43,8 @@ test("what happens around him", () => {
     leftAlone: movesOf(45, () => ({})),
     touches: movesOf(90, (time) => ({ untouchedFor: time % 30 })),
     withSettings: movesOf(1, () => ({ isPaused: true })),
-    rushingBy: movesOf(3, () => ({ sees: { thing: "scene", at: { side: -1, up: 0 } } })),
-  }).toEqual({ falls: ["covers"], pressed: ["listens", "shrugs", "listens"], clapped: ["listens", "claps", "listens"], leftAlone: ["listens", "sleeps"], touches: ["listens"], withSettings: ["sleeps"], rushingBy: ["listens, glances", "listens"] });
+    comesByAScene: movesOf(3, () => ({ sees: { thing: "scene", at: { side: -1, up: 0 } } })),
+  }).toEqual({ falls: ["covers"], pressed: ["listens", "shrugs", "listens"], clapped: ["listens", "claps", "listens"], leftAlone: ["listens", "sleeps"], touches: ["listens"], withSettings: ["sleeps"], comesByAScene: ["listens, glances", "listens"] });
 });
 
 test("whoever only looks about, or is told things, keeps him awake", () => {

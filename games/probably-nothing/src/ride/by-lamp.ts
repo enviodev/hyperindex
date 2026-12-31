@@ -15,10 +15,8 @@ import { TrailingLight } from "./trailing-light.ts";
 
 /** Metres to the furthest thing that the lamp can point at. */
 const REACH = 23;
-/** Seconds that the lamp has to be on a thing, and how much sooner that is for whoever goes fast. */
-const DWELL = { usual: 0.2, fast: 0.1 };
-/** Metres in which whoever goes fast has everything lit. */
-const LIT_IN_PASSING = 12;
+/** Seconds that the lamp has to be on a thing. */
+const DWELL = 0.2;
 /** What the hall's lamp shines at while the wagon stands for a job, of what it can: it is close. */
 const AT_WORK = 0.75;
 /** Metres from the driver's eyes to the front of the wagon, and from its middle to its side. The lamp can't shine on what is in there. */
@@ -141,24 +139,37 @@ export class ByLamp {
     const { finger } = ride.services.input;
     if (ride.view.touch.does !== "stays") this.heldOn = null;
     else if (!this.heldOn || Math.hypot(finger.x - this.heldOn.finger.x, finger.y - this.heldOn.finger.y) > SLIDES_OFF) {
-      const tagged = ride.tunnel.halls.flatMap(({ records }) => records).filter(({ data }) => tagOf(data));
-      const away = ({ position }: ThingRecord) => position.distanceTo(ride.camera.position);
-      const isUnderFinger = (record: ThingRecord) => {
-        const frame = this.frameOfTag(record);
-        return frame !== null && smallestAt([frame], finger) !== null;
-      };
-      const isSeen = ({ position }: ThingRecord) => this.plainSight.sees(ride.camera.position, position, TAG.width / 2);
-      // A finger may be on the thing that the tag belongs to. Where the lamp is says nothing: it is still on its way there.
-      const isBesideFinger = (record: ThingRecord) => {
-        const { x, y } = this.inPicture(record.position);
-        return this.frameOfTag(record) !== null && Math.hypot((x - finger.x) * ride.camera.aspect, y - finger.y) < BESIDE_FINGER;
-      };
-      const byDistance = (one: ThingRecord, other: ThingRecord) => away(one) - away(other);
-      const meant = [...tagged.filter(isUnderFinger).sort(byDistance), ...tagged.filter(isBesideFinger).sort(byDistance)];
-      const record = meant.find(isSeen);
+      const record = this.tagUnderFinger();
       this.heldOn = record ? { record, finger: { x: finger.x, y: finger.y } } : null;
     }
     return this.heldOn && this.frameOfTag(this.heldOn.record);
+  }
+  /** Where that is, in line space. */
+  get heldAt(): THREE.Vector3 | null {
+    return this.heldOn?.record.position ?? null;
+  }
+  /** A finger that has only just come down is on a tag. */
+  get isOnWords(): boolean {
+    return this.tagUnderFinger() !== undefined;
+  }
+  private tagUnderFinger(): ThingRecord | undefined {
+    const { ride } = this;
+    const { finger } = ride.services.input;
+    const tagged = ride.tunnel.halls.flatMap(({ records }) => records).filter(({ data }) => tagOf(data));
+    const away = ({ position }: ThingRecord) => position.distanceTo(ride.camera.position);
+    const isUnderFinger = (record: ThingRecord) => {
+      const frame = this.frameOfTag(record);
+      return frame !== null && smallestAt([frame], finger) !== null;
+    };
+    const isSeen = ({ position }: ThingRecord) => this.plainSight.sees(ride.camera.position, position, TAG.width / 2);
+    // A finger may be on the thing that the tag belongs to. Where the lamp is says nothing: it is still on its way there.
+    const isBesideFinger = (record: ThingRecord) => {
+      const { x, y } = this.inPicture(record.position);
+      return this.frameOfTag(record) !== null && Math.hypot((x - finger.x) * ride.camera.aspect, y - finger.y) < BESIDE_FINGER;
+    };
+    const byDistance = (one: ThingRecord, other: ThingRecord) => away(one) - away(other);
+    const meant = [...tagged.filter(isUnderFinger).sort(byDistance), ...tagged.filter(isBesideFinger).sort(byDistance)];
+    return meant.find(isSeen);
   }
   private frameOfTag(record: ThingRecord): Frame | null {
     const { camera, services } = this.ride;
@@ -179,15 +190,15 @@ export class ByLamp {
   /** The ride is told of whatever the lamp has been on for long enough. */
   read(dt: number): void {
     const { ride } = this;
-    const { cart, fast, z, aboard } = ride;
+    const { cart, z, aboard } = ride;
     if (cart.power < 0.15) return;
     for (const record of this.targets()) {
       if (record.read) continue;
       const ahead = z - record.position.z;
       if (ahead < 0.6 || ahead > (aboard.oddOne?.reachOf(record.data) ?? REACH)) continue;
-      const light = fast ? Number(ahead < LIT_IN_PASSING) : cart.lights(record.position);
+      const light = cart.lights(record.position);
       if (light > 0.12) {
-        record.progress += (dt * (0.55 + light * 0.45)) / (fast ? DWELL.fast : DWELL.usual);
+        record.progress += (dt * (0.55 + light * 0.45)) / DWELL;
         if (record.progress >= 1) ride.read(record);
       } else record.progress = Math.max(0, record.progress - dt * 2);
     }

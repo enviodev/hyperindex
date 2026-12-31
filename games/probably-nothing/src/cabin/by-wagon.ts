@@ -1,6 +1,6 @@
 import type { IndexerRun } from "../data/backend.ts";
-import { CRUISE } from "../ride/driving.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
+import { CRUISE } from "../world/pace.ts";
 
 /** People lost savings there, and nobody boasts beside them. */
 const NO_BOASTING = ["peg", "halt", "weekend"];

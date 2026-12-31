@@ -25,7 +25,7 @@ interface Level {
 
 type Method = { [Name in keyof GameAudio]: GameAudio[Name] extends (...given: never[]) => unknown ? Name : never }[keyof GameAudio];
 /** Voices and songs have their numbers below, and the rest makes no sound of its own. */
-type NoEffect = "speak" | "voiceLoudness" | "play" | "stop" | "musicBox" | "gateMusic" | "hushMusic" | "setHash" | "setVolume" | "setRoom" | "prepareRooms" | "setQuiet" | "update" | "wake" | "fastGear";
+type NoEffect = "speak" | "voiceLoudness" | "play" | "stop" | "musicBox" | "gateMusic" | "hushMusic" | "setHash" | "setVolume" | "setRoom" | "prepareRooms" | "setQuiet" | "update" | "wake";
 /** A new effect that isn't in here doesn't compile. */
 export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   // ---- What goes on all the time ----

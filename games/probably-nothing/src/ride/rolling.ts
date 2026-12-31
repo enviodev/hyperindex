@@ -1,6 +1,6 @@
 import { approach } from "../engine/math.ts";
 import { BARKS } from "../story/script.ts";
-import { Driver, type Way } from "./driving.ts";
+import { Driver, THERE, type Way } from "./driving.ts";
 import type { Ride } from "./ride.ts";
 import { beside, Steering } from "./steering.ts";
 
@@ -9,7 +9,7 @@ const KEY_IGNORED = 3;
 /** Metres after a job in which the tray still hangs there, so that the torch would burn a hole in it. */
 const AT_WORK = 3.2;
 /** What the lamp uses up in a metre. */
-const DRAINS = { usual: 0.0027, fast: 0.0077 };
+const DRAINS = 0.0027;
 /** Metres that the wagon rolls for each pixel of the mouse wheel. */
 const METRES_A_PIXEL = 0.004;
 /** Shares of half the picture that a pointer moves before the wagon goes by the eyes again, and not by the keys. */
@@ -27,12 +27,19 @@ export class Rolling {
   private readonly steering = new Steering();
   /** Where the wagon stood for a job, last. */
   private workedAt = Infinity;
+  /** How its speed changes just now, in metres a second for each second. */
+  private acceleration = 0;
+  /** The speed that it goes on with once the settings are shut. Null: they are. */
+  private pausedAt: number | null = null;
+  /** What somebody leans in to or has hold of, in line space. The wagon can't stop at once, and what it has rolled past is still what they mean. */
+  private meant: { z: number; place: number | null; from: { x: number; y: number } } | null = null;
+  private isRolledPast = false;
 
   constructor(ride: Ride) {
     this.ride = ride;
     this.driver = new Driver(ride.z);
   }
-  /** Somebody goes on faster than usual, and has no eyes for anything. */
+  /** Somebody has pressed it twice, and has no eyes for anything: nothing beside the line holds the wagon back. */
   get isFast(): boolean {
     return this.driver.isFast;
   }
@@ -40,9 +47,9 @@ export class Rolling {
   // ---- What the driver wants ----
 
   private get way(): Way {
-    const { quests, dressingUp, setPiece, stops, z, speed, end } = this.ride;
+    const { ride: { quests, dressingUp, setPiece, stops, z, speed, end }, acceleration } = this;
     const isThere = ({ kind, z: at }: (typeof stops)[number]) => (kind === "job" ? quests.isToDo(at) : kind === "mirror" ? dressingUp?.stopAt != null : kind === "street" ? setPiece.claims != null : true);
-    return { z, speed, stops: stops.filter(isThere).map(({ z: at }) => at), end };
+    return { z, speed, acceleration, stops: stops.filter(isThere).map(({ z: at }) => at), end };
   }
   /** The same for eyes that look ahead: they are only stopped where there is something to do. It rolls past the rest slowly, as it is told of. */
   private get wayAhead(): Way {
@@ -61,9 +68,7 @@ export class Rolling {
       if (byKey && ride.quests.stoodFor < KEY_IGNORED) return;
       ride.quests.leave();
     }
-    const wasFast = this.isFast;
     this.driver.go(this.way);
-    if (this.isFast && !wasFast) ride.services.audio.fastGear();
   }
   private goBack(): void {
     const { ride } = this;
@@ -72,11 +77,14 @@ export class Rolling {
   }
   /** Here and now. */
   stop(): void {
-    if (this.ride.speed !== 0) this.ride.services.audio.brake();
+    if (this.ride.speed !== 0 && this.driver.goesTo !== null) this.ride.services.audio.brake();
     this.driver.stop();
   }
   /** Without a sound: somebody has gone straight to another place. */
   forget(): void {
+    this.acceleration = 0;
+    this.meant = null;
+    if (this.pausedAt !== null) this.pausedAt = 0;
     this.driver.stop();
   }
   private useKeys(): void {
@@ -89,7 +97,8 @@ export class Rolling {
     else if (this.keysFrom && Math.hypot(input.finger.x - this.keysFrom.x, input.finger.y - this.keysFrom.y) > EYES_AGAIN) this.keysFrom = null;
     if (input.justPressed("go")) this.go(true);
     if (input.justPressed("back")) {
-      if (speed > 0) this.stop();
+      // It takes seconds to stand still. Whoever says it again meanwhile wants more than that.
+      if (speed > 0 && driver.goesTo !== null) this.stop();
       else this.goBack();
     }
     if (hands.claimedAt && input.drives && !ride.isStanding) driver.reachFor(hands.claimedAt.z, this.wayAhead);
@@ -102,15 +111,26 @@ export class Rolling {
     view.touch.update(dt, input.finger, input.byTouch && !view.isFingerBusy && input.held.has("press"), input.size);
     if (ride.isPaused || ride.isStuck || ride.isHolding || ride.isStanding || this.keysFrom || hands.claimed) return;
     if (ride.temptations.some(({ isThoughtAbout }) => isThoughtAbout)) return this.stop();
-    const { leaningTo } = hands;
-    // Whoever has pressed a thing means it, wherever it is.
-    if (leaningTo) return leaningTo.isOutside ? this.stop() : driver.goTo(beside(leaningTo.at), this.wayAhead);
+    if (hands.leaningTo?.isOutside) return this.stop();
+    this.remember();
+    if (this.meant) return driver.standFor(this.meant.z, this.meant.place, this.wayAhead);
     const wish = this.steering.update(dt, view.looking);
     if (wish.to === "stand") this.stop();
-    else if (wish.to === "thing") driver.goTo(wish.z, this.wayAhead);
+    else if (wish.to === "thing") driver.standFor(wish.z, wish.place, this.wayAhead);
     else if (wish.to === "back") {
-      if (driver.canGoBack(z) && (driver.goesTo === null || driver.goesTo < z)) driver.back(this.way);
-    } else if (wish.to === "on" && (driver.goesTo === null || driver.goesTo > z)) driver.go(this.wayAhead);
+      if (driver.canGoBack(z) && (driver.goesTo === null || driver.goesTo <= z)) driver.back(this.way);
+    } else if (wish.to === "on" && (driver.goesTo === null || driver.goesTo >= z)) driver.go(this.wayAhead);
+  }
+  /** Whoever has pressed a thing or taken hold of it means that, wherever it is. Once the wagon has rolled past it the hand is empty again, and they still mean it until they do something else. */
+  private remember(): void {
+    const { hands, z, services: { input } } = this.ride;
+    const { leaningTo, held } = hands;
+    const { x, y } = input.finger;
+    if (leaningTo) this.meant = { z: leaningTo.at.z, place: beside(leaningTo.at), from: { x, y } };
+    // What is aboard comes along.
+    else if (held && held.owner !== "wagon") this.meant ??= { z: hands.pointOf(held).z, place: null, from: { x, y } };
+    else if (this.meant && (!this.isRolledPast || input.justPressed("press") || Math.hypot(x - this.meant.from.x, y - this.meant.from.y) > EYES_AGAIN)) this.meant = null;
+    this.isRolledPast = this.meant !== null && (z < this.meant.z || (this.isRolledPast && this.ride.speed <= 0));
   }
 
   // ---- What the wagon does ----
@@ -124,14 +144,20 @@ export class Rolling {
     const { isPaused, isStanding } = ride;
     const barrier = Math.max(ride.end, ride.stopAt ?? -Infinity, ride.dressingUp?.stopAt ?? -Infinity);
     const wasMoving = ride.speed !== 0;
-    const { z, speed } = this.driver.drive({ z: ride.z, speed: ride.speed }, barrier, { isLingering: hands.reaching, tellsOf: ride.teller.tellsOf, brakes: isPaused ? [0] : ride.brakes.values() }, dt);
-    [ride.z, ride.speed] = [z, speed];
+    // Behind the settings everything stands still, and goes on as it was.
+    if (isPaused && this.pausedAt === null) [this.pausedAt, ride.speed] = [ride.speed, 0];
+    else if (!isPaused && this.pausedAt !== null) [ride.speed, this.pausedAt] = [this.pausedAt, null];
+    if (!isPaused) {
+      const next = this.driver.drive({ z: ride.z, speed: ride.speed, acceleration: this.acceleration }, barrier, { isLingering: hands.reaching, attention: this.keysFrom ? 0 : this.steering.attention, tellsOf: ride.teller.tellsOf, brakes: ride.brakes.values() }, dt);
+      [ride.z, ride.speed, this.acceleration] = [next.z, next.speed, next.acceleration];
+    }
+    const { z, speed } = ride;
     if (wasMoving && speed === 0) audio.creak(1.3);
-    if (!ride.arrived && z <= ride.end) ride.arrive();
-    ride.charge = Math.max(0, ride.charge - Math.max(0, ride.speed) * dt * (this.isFast ? DRAINS.fast : DRAINS.usual));
+    if (!ride.arrived && speed === 0 && z <= ride.end + THERE) ride.arrive();
+    ride.charge = Math.max(0, ride.charge - Math.max(0, speed) * dt * DRAINS);
     if (isFlat) ride.teller.answer(BARKS["flat"]!, true);
     this.shine(isFlat, isStanding, dt);
-    ride.sounds.rolls(ride.speed, dt);
+    ride.sounds.rolls(speed, dt);
     if (!isPaused && talk.busy && input.justPressed("skip")) talk.skip();
     cart.charge.value = ride.charge;
   }

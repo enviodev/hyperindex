@@ -1,34 +1,37 @@
 import * as THREE from "three";
 import { movingMaterial } from "../engine/raytrace-surface.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
+import { airAt } from "../world/pace.ts";
 import { type LoadedPart, type PartId, patch } from "../world/toys.ts";
 
 // A train pushes air ahead of it. Whatever hangs loose lifts a little before the wagon gets there.
 
 /** The gust starts here in front of the wagon, is strongest at `most`, and is over at `far`. */
 const GUST = { near: 0.5, most: 3, far: 9.5 };
-const CRUISE = 6.4;
-/** Metres that cloth swings, at the speed the wagon mostly goes. */
+/** Metres that cloth swings where it blows hardest. */
 const SWING = 0.03;
 const BREATH = { metres: 0.04, seconds: 5 };
 
-/** 0 to about 1.4: how hard it blows this many metres in front of the wagon. */
+/** 0 to 1: how hard it blows this many metres in front of the wagon. Nothing is pushed ahead of one that goes back. */
 export function windAt(ahead: number, speed: number): number {
+  return gustAt(ahead) * airAt(Math.max(0, speed));
+}
+function gustAt(ahead: number): number {
   if (ahead <= GUST.near || ahead >= GUST.far) return 0;
   const shape = ahead < GUST.most ? (ahead - GUST.near) / (GUST.most - GUST.near) : (GUST.far - ahead) / (GUST.far - GUST.most);
-  return shape * shape * (3 - 2 * shape) * Math.min(1.4, Math.max(0, speed) / CRUISE);
+  return shape * shape * (3 - 2 * shape);
 }
 
 const uniforms = { uAir: { value: new THREE.Vector4(0, 0, 0, 1) } };
 /** Tells the air where the wagon is. `calmness` is less than 1 for those whom movement makes ill. */
 export function blow(wagonZ: number, speed: number, dt: number, calmness = 1): void {
   const air = uniforms.uAir.value;
-  air.set(wagonZ, Math.min(1.4, speed / CRUISE), air.z + dt, calmness);
+  air.set(wagonZ, airAt(Math.max(0, speed)), air.z + dt, calmness);
 }
 /** How far a string of lights is lifted at a place on the line, so that its bulbs can go along. */
 export function stringLift(z: number): number {
-  const { x: wagonZ, y: speed, z: time, w: calmness } = uniforms.uAir.value;
-  return windAt(wagonZ - z, speed * CRUISE) * SWING * calmness * loose(z) * (0.7 + 0.3 * Math.sin(time * 5 + z * 1.3));
+  const { x: wagonZ, y: blows, z: time, w: calmness } = uniforms.uAir.value;
+  return gustAt(wagonZ - z) * blows * SWING * calmness * loose(z) * (0.7 + 0.3 * Math.sin(time * 5 + z * 1.3));
 }
 /** A string hangs from hooks, and moves most between them. */
 const loose = (z: number) => Math.abs(Math.sin((z / HALL_LENGTH) * Math.PI * 6));

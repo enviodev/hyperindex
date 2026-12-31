@@ -6,6 +6,7 @@ import { isStill } from "../settings.ts";
 import { loadModel, place } from "./assets.ts";
 import { Gm9 } from "./gm9.ts";
 import { litByHalls } from "./hall-light.ts";
+import { CRUISE } from "./pace.ts";
 import { Screen } from "./screen.ts";
 import { FRAME, OPENING, TUBE } from "./television-size.ts";
 import { toySurface, readable } from "./toys.ts";
@@ -456,7 +457,7 @@ export class Wagon {
     body.position.y = Math.max(0, Math.sin(this.turnedBy * WHEEL.radius * 0.97)) ** 14 * 0.006 * run - limp * 0.006;
     this.whistleCord.rotation.set(Math.sin(this.time * 2.7) * 0.05 * run, 0, Math.sin(this.time * 2.1 + 1) * 0.07 * run);
     this.charge.update(dt);
-    this.speed.value = clamp(Math.abs(speed) / 14, 0, 1);
+    this.speed.value = clamp(Math.abs(speed) / (CRUISE * 1.25), 0, 1);
     this.speed.update(dt, 0.015 * run);
   }
 

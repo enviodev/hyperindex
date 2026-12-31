@@ -691,10 +691,6 @@ export class GameAudio {
     this.noiseHit(this.now, 0.55, 0.9, "bandpass", 2900, this.around, 1900, 14);
     this.noiseHit(this.now, 0.68, 0.5, "lowpass", 500, this.around, 90);
   }
-  fastGear(): void {
-    this.noiseHit(this.now, 0.3, 0.06, "lowpass", 800, this.effects, 200);
-    this.tone("triangle", 70, 190, 1.1, 0.12);
-  }
   key(): void {
     this.noiseHit(this.now, 1.2, 0.025, "bandpass", 1900 + Math.random() * 700, this.effects, undefined, 1);
     this.noiseHit(this.now + 0.055, 0.55, 0.02, "bandpass", 1300, this.effects, undefined, 1);

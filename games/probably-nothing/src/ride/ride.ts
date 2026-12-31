@@ -76,7 +76,7 @@ const LOOKS_ROUND = 0.9;
 /** Where a ride begins, in line space: nobody goes back further. */
 const STARTS_AT = 3;
 /** What reading a thing gives the lamp back, and what the last one of a hall does. */
-const CHARGES = { usual: { thing: 0.022, hall: 0.09 }, fast: { thing: 0.004, hall: 0.01 } };
+const CHARGES = { thing: 0.022, hall: 0.09 };
 /** Seconds for which whatever somebody has touched is what there is to look at. */
 const TOUCH_LASTS = 2;
 /** What stirs, how many metres ahead it is then, and how long after the last word. Any nearer, and on an upright phone it is beside the picture. */
@@ -543,13 +543,12 @@ export class Ride implements Place {
 
   /** The lamp has been on it for long enough. */
   read(record: ThingRecord): void {
-    const charges = CHARGES[this.fast ? "fast" : "usual"];
     this.sounds.read();
     this.result.read++;
-    this.charge = Math.min(1, this.charge + charges.thing);
+    this.charge = Math.min(1, this.charge + CHARGES.thing);
     if (this.tunnel.markRead(record)) {
       this.result.halls++;
-      this.charge = Math.min(1, this.charge + charges.hall);
+      this.charge = Math.min(1, this.charge + CHARGES.hall);
     }
     if (!this.services.gfx.reducedMotion) this.shelves.hop(record);
     this.setPiece.onRead?.(this, record);
@@ -574,7 +573,7 @@ export class Ride implements Place {
 
   // ---- Driving ----
 
-  /** Somebody goes on faster than usual, and has no eyes for anything. */
+  /** Somebody has pressed it twice: nothing beside the line holds the wagon back. It goes no faster. */
   get fast(): boolean {
     return this.rolling.isFast;
   }

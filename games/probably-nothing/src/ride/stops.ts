@@ -25,14 +25,20 @@ export interface Stop {
   hall: number;
   /** Where the wagon stands, in line space: less is further on. */
   z: number;
+  /** Metres before that from which GM-9 may tell of it, so that the wagon need not dawdle there until all is said, and past it. */
+  toldFrom: number;
 }
 
 /** Metres from the wagon to what it stands for: near enough to be large, and far enough to be clear of the desk. */
 const BEFORE: Record<Exclude<StopKind, "job" | "mirror">, number> = { scene: 4.4, tempting: 3.2, street: 2.8, place: 4 };
+const TOLD_FROM = 13;
+/** Halls in which nobody makes out from as far away as that what he means, and the metres from the thing itself at which they can. test/model/told.late.ts measures it. */
+const TOLD_WITHIN: Record<string, Record<number, number>> = { dao: { 1: 15.3 }, kitties: { 1: 15 }, defi: { 2: 14.8, 8: 16 }, head: { 10: 13.5 }, morning: { 1: 14.8, 6: 16.5 } };
+const toldFrom = (look: string, hall: number, metresBefore: number): number => Math.min(TOLD_FROM, (TOLD_WITHIN[look]?.[hall] ?? Infinity) - metresBefore);
 /** A place that is nearer than this to another stop is seen from there. */
 const SEEN_FROM_NEXT = 9;
 
-const at = (kind: StopKind, hall: number, z: number): Stop => ({ id: `${kind} ${hall}`, kind, hall, z });
+const at = (kind: StopKind, hall: number, z: number): Stop => ({ id: `${kind} ${hall}`, kind, hall, z, toldFrom: TOLD_FROM });
 const before = (kind: keyof typeof BEFORE, hall: number, into: number, metres = BEFORE[kind]): Stop => at(kind, hall, -hall * HALL_LENGTH - into + metres);
 
 function linesOn(look: string): readonly RideLines[] {
@@ -46,18 +52,18 @@ function linesOn(look: string): readonly RideLines[] {
  * A tale has its own lines and jobs, and nothing that tempts anybody.
  */
 export function stopsOf(look: string, tale?: Tale): Stop[] {
-  const stops: Stop[] = sightSpots(look, tale).map(({ hall, halls = 1, into = 6.4, seenFrom }) => before("scene", hall + Math.floor(halls / 2), into, seenFrom));
-  for (const hall of roomHalls(look)) stops.push(before("place", hall, PEOPLE_AT));
+  const stops: Stop[] = sightSpots(look, tale).map(({ hall, halls = 1, into = 6.4, seenFrom = BEFORE.scene }) => ({ ...before("scene", hall + Math.floor(halls / 2), into, seenFrom), toldFrom: toldFrom(look, hall, seenFrom) }));
+  for (const hall of roomHalls(look)) stops.push({ ...before("place", hall, PEOPLE_AT), toldFrom: toldFrom(look, hall, BEFORE.place) });
   for (const { stopAt, claims } of tale?.jobs ?? jobsFor(look).map((make) => make())) if (stopAt !== null) stops.push(at("job", claims[1], stopAt));
   if (!tale) for (const [card, into] of Object.entries(TEMPTING_INTO)) {
     const fork: Fork | null = FORKS[card as keyof typeof TEMPTING_INTO];
     if (fork && "ride" in fork && fork.ride === look) stops.push(before("tempting", fork.hall, into));
   }
   if (look === MASK_STOP.ride) stops.push(at("mirror", MASK_STOP.hall, -(MASK_STOP.hall + MIRROR_INTO) * HALL_LENGTH + BEFORE_MIRROR));
-  if (look === "head") for (const [i, z] of shopsAt().entries()) if (i % 2 === 0) stops.push({ id: `street ${STREET[0] + i / 2}`, kind: "street", hall: Math.floor(-z / HALL_LENGTH), z: z + BEFORE.street });
+  if (look === "head") for (const [i, z] of shopsAt().entries()) if (i % 2 === 0) stops.push({ id: `street ${STREET[0] + i / 2}`, kind: "street", hall: Math.floor(-z / HALL_LENGTH), z: z + BEFORE.street, toldFrom: TOLD_FROM });
   for (const { hall, about } of tale?.lines ?? linesOn(look)) {
     if (!Array.isArray(about)) continue;
-    const place = before("place", hall, about[2]);
+    const place = { ...before("place", hall, about[2]), toldFrom: toldFrom(look, hall, BEFORE.place) };
     if (stops.every(({ z }) => Math.abs(z - place.z) >= SEEN_FROM_NEXT)) stops.push(place);
   }
   return byTheWay(stops);
