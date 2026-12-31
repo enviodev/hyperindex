@@ -28,6 +28,7 @@
     "show:halls": "node scripts/show-halls.ts",
     "show:seconds": "node scripts/show-seconds.ts",
     "show:moment": "node scripts/show-moment.ts",
+    "show:words": "node scripts/list-words.ts",
     "show:budget": "node scripts/show-budget.ts",
     "approve:look": "node scripts/approve-look.ts",
     "set:loudness": "node scripts/set-loudness.ts",

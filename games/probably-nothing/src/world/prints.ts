@@ -104,7 +104,9 @@ class Crayon {
   }
 }
 const INK = "#3d3a44";
-const [RED, BLUE, GREEN, YELLOW] = ["#d13b2f", "#2f5fa8", "#3a9a55", "#e6b422"] as const;
+const [RED, BLUE, GREEN, YELLOW] = ["#c8352a", "#2f5fa8", "#3a9a55", "#e6b422"] as const;
+/** For words: shades of `RED` and `BLUE` that can be read on tinted paper, and the blue on its lines, too. */
+const [DARK_RED, DARK_BLUE] = ["#a8281e", "#1d3d74"] as const;
 
 /** What there is to understand about money. Each on a sheet 1024 wide and high. */
 const DRAWINGS = {
@@ -116,7 +118,7 @@ const DRAWINGS = {
     c.line(RED, [[250, 700], [170, 800], [250, 790]]);
     c.line(RED, [[410, 700], [490, 800], [410, 790]]);
     c.fill("#ef8b2c", 270, 800, 120, 90);
-    c.words("WE ARE HERE", 480, 985, 120, BLUE);
+    c.words("WE ARE HERE", 480, 985, 120, DARK_BLUE);
     c.line(INK, [[470, 520], [620, 340], [560, 350], [620, 340], [615, 400]], 13);
   },
   family(c: Crayon) {
@@ -143,13 +145,13 @@ const DRAWINGS = {
     for (const x of [350, 440, 560, 640]) c.line("#e0788a", [[x, 740], [x, 830]], 30);
     c.line(INK, [[430, 300], [550, 296]], 18);
     c.circle(YELLOW, 490, 180, 62);
-    c.words("NEEDS A PASSWORD", 512, 950, 104, BLUE);
+    c.words("NEEDS A PASSWORD", 512, 950, 104, DARK_BLUE);
   },
   bubble(c: Crayon) {
     c.circle("#7fb1e0", 512, 400, 290, 18);
     c.line("#cfe3f5", [[350, 290], [400, 220], [470, 180]], 26);
     c.line(INK, [[690, 700], [640, 610]], 14);
-    c.words("NOT A BUBBLE", 512, 900, 122, RED);
+    c.words("NOT A BUBBLE", 512, 900, 122, DARK_RED);
   },
   bridge(c: Crayon) {
     c.line("#7a4b2a", [[60, 480], [280, 480], [280, 760]], 26);
@@ -164,7 +166,7 @@ const DRAWINGS = {
     c.line("#e0788a", [[250, 500], [330, 560], [420, 500], [512, 560], [600, 500], [690, 560], [770, 500]], 22);
     c.line(BLUE, [[512, 470], [512, 340]], 22);
     c.line("#ef8b2c", [[512, 320], [540, 270], [512, 210], [484, 270], [512, 320]], 14);
-    c.words("CUT IN 1,000,000", 512, 900, 112, RED);
+    c.words("CUT IN 1,000,000", 512, 900, 112, DARK_RED);
   },
 } satisfies Record<string, (c: Crayon) => void>;
 export type Drawing = keyof typeof DRAWINGS;
@@ -432,7 +434,8 @@ function card(g: CanvasRenderingContext2D, text: CardText): void {
   g.fillText(small, 256, 334, CARD_WIDEST);
 }
 function bookTitle(g: CanvasRenderingContext2D, title: string): void {
-  g.fillStyle = "#f7e6bd";
+  // White, so that whoever sticks it on a book can give it any colour.
+  g.fillStyle = "#ffffff";
   for (const x of [28, 42, 976, 990]) g.fillRect(x, 0, 6, 128);
   g.textAlign = "center";
   g.textBaseline = "middle";

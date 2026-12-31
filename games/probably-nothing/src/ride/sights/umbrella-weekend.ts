@@ -56,7 +56,7 @@ export const bankIsShut = scene({
   still: 3,
   make: async () => {
     const sign = await new Workbench("sign on the door of a bank").add("gloss", put(board(0.92, 0.44, 0.03, 0.02), 0, 0, 0), "#4a3a6a").glue();
-    const [open, closed] = [words("OPEN", "#3d8a55"), words("CLOSED", "#c8402f")];
+    const [open, closed] = [words("OPEN", "#337a49"), words("CLOSED", "#c8402f")];
     open.position.z = 0.02;
     closed.position.z = -0.02;
     closed.rotation.y = Math.PI;
@@ -89,7 +89,7 @@ export const bankOpens = scene({
   still: 4,
   make: async () => {
     const [front, shut, blue, three] = await Promise.all([bank(), shutterOfBank(), coin("dollar", 0.41), umbrellas()]);
-    return { front, shut, blue, sign: words("OPEN", "#3d8a55"), ...three };
+    return { front, shut, blue, sign: words("OPEN", "#337a49"), ...three };
   },
   pose(stage, { front, shut, blue, sign, ...three }, time) {
     lay(front, [0, 0, -0.75]);

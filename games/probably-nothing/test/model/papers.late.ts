@@ -7,9 +7,6 @@ import { openWorld } from "./world.ts";
 
 /** Off their paper already, and who can mend it. */
 const OFF_THE_PAPER: readonly { says: RegExp; file: string; because: string }[] = [
-  { says: /^A MILLION (YAMS|AND \d+)$/, file: "src/play/machines/yam-button.ts", because: "It ends 1.9% of its width before the edge." },
-  { says: /^YOURS$/, file: "src/play/machines/helpful-robot.ts", because: "It ends 1% of its width before the edge." },
-  { says: /^HELPLINE$/, file: "src/world/cue-card.ts", because: "It is as wide as the plate." },
   { says: /^\d+\. YOU\. \d+\. YOU\.$/, file: "src/cabin/dark-list.ts", because: "A list on paper that has been crumpled to a ball: it goes round, and nobody has to read it." },
   { says: /^\d{1,3}(,\d{3})+$/, file: "src/together/postcard.ts", because: "A postmark goes over the edge of its stamp, as they do." },
   { says: /^[369]$/, file: "src/cabin/furniture.ts", because: "The numbers of the clock are on plates as high as they are, in the colour of its face." },

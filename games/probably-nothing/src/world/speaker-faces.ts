@@ -117,7 +117,7 @@ export function drawPlateFace(canvas: HTMLCanvasElement, { who, name }: Saying):
   pen.restore();
   let size = 44;
   do pen.font = `700 ${size}px ${FONTS.sign}`;
-  while (pen.measureText(name).width > 132 && --size > 20);
+  while (pen.measureText(name).width > 120 && --size > 20);
   pen.fillStyle = INK;
   pen.fillText(name, 128, 214);
 }

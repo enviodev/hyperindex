@@ -69,7 +69,7 @@ async function duck(size: number): Promise<THREE.Group> {
 }
 /** With a bite out of each end, and a duck's number on it. */
 function ticket(isWorn: boolean): THREE.Group {
-  const paper = isWorn ? { background: "#f0dcd6", ink: "#8d7480", border: "#d3b3b0" } : { background: "#ffd0da", ink: "#5a2f4a", border: "#e0566f" };
+  const paper = isWorn ? { background: "#f0dcd6", ink: "#6e5965", border: "#d3b3b0" } : { background: "#ffd0da", ink: "#5a2f4a", border: "#e0566f" };
   const { mesh } = new Label([{ text: "1 DUCK", size: 118 }], 0.42, 0.22, paper, 0.25);
   (mesh.material as THREE.Material).side = THREE.DoubleSide;
   return new THREE.Group().add(mesh);

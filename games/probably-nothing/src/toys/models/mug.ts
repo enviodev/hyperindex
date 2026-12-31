@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { breathe, hold, SoftToy, SUNLIT, writing } from "../soft-toy.ts";
 import type { MakeToy } from "../toy-model.ts";
 
-const [YELLOW, CREAM, RED] = ["#ffc93c", "#fff3dc", "#d8402f"];
+const [YELLOW, CREAM, RED] = ["#ffc93c", "#fff3dc", "#a8281e"];
 const RADIUS = 0.064;
 
 export const make: MakeToy = (_, isStill) => {

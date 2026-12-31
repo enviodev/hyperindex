@@ -820,13 +820,13 @@ function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
   if (kind === "envelope") {
     context.fillStyle = "#f2bd3c";
     context.fillRect(380, 22, 108, 112);
-    context.fillStyle = "#7a5200";
-    context.font = `400 84px ${FONTS.hand}`;
+    context.fillStyle = "#6e4900";
+    context.font = `400 88px ${FONTS.hand}`;
     context.fillText("140", 384, 106, 100);
     context.fillStyle = INK;
     context.font = `400 190px ${FONTS.hand}`;
     context.fillText("LUCÍA", 26, 300, 460);
-    context.font = `400 84px ${FONTS.hand}`;
+    context.font = `400 88px ${FONTS.hand}`;
     context.fillText("from Ines", 28, 84, 330);
   } else {
     context.beginPath();

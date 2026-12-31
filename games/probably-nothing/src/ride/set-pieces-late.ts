@@ -48,7 +48,7 @@ export class Dials implements SetPiece {
     context.fillStyle = "#1d1812";
     context.font = `600 38px ${FONTS.sign}`;
     context.fillText("ONE DOLLAR", 0, 96);
-    context.font = `500 27px ${FONTS.sign}`;
+    context.font = `500 39px ${FONTS.sign}`;
     context.fillText("NOW", 0, 136);
     const map = canvasTexture(canvas);
     const face = new THREE.MeshStandardMaterial({ map, roughness: 0.55, emissiveMap: map, emissive: "#ffcf92", emissiveIntensity: 0.34 });

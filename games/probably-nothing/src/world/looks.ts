@@ -247,8 +247,8 @@ const woodenArch = (colors: readonly string[], digits: readonly string[] = PLAIN
   hall.stick("crack", x, 1.7, -0.305, 0.5, { lean: along, on: arch });
   hall.stick(plaster, x, 1.68, -0.31, FOR_WEAR, { lean, on: arch });
 };
-/** Gold on a dark book and plum on a pale one: whichever stands out more. */
-const titleOn = ({ r, g, b }: THREE.Color): string => (r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.19 ? "#4a2a44" : "#fff");
+/** White on a dark book and plum on a pale one. No book may be between the two: neither has 4.5 to 1 there. */
+const titleOn = ({ r, g, b }: THREE.Color): string => (r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.24 ? "#241220" : "#fff");
 /** Two piles of books and a long one across. */
 /** `from` is which title the first of them has: the next has the next one. */
 const bookPortal = (colors: readonly string[], from: number): Build => (hall) => {

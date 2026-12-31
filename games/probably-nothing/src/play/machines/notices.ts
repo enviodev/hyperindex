@@ -31,7 +31,7 @@ function drawNotice(context: CanvasRenderingContext2D, { lines, width, height, p
   let y = (high - total) / 2;
   for (const { text, size } of lines) {
     context.font = `400 ${size}px ${FONTS.hand}`;
-    context.fillText(text, wide / 2, y + size * 0.54, wide * 0.92);
+    context.fillText(text, wide / 2, y + size * 0.54, (wide - edge * 2) * 0.93);
     y += size;
   }
 }

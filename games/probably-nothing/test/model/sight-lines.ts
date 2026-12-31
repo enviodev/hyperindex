@@ -1,13 +1,11 @@
 import * as THREE from "three";
 import { line } from "../../src/world/line.ts";
-import { type Seen, shownMeshes } from "./eye.ts";
+import { isSolid, type Seen, shownMeshes } from "./eye.ts";
 
 /** What something is up to this many metres across is turned with the line where its middle is. Anything larger is bent corner by corner. */
 const TURNED_WHOLE = 1;
 /** Metres: nobody asks about anything further away than this. */
 const FARTHEST = 30;
-const isSolid = (material: THREE.Material): boolean => material.visible && !(material instanceof THREE.ShaderMaterial) && (!material.transparent || material.alphaTest > 0) && material.colorWrite;
-
 /** So many triangles share a ball: whoever goes past that meets none of them. */
 const TOGETHER = 24;
 /** The corners of triangles, one after the other, and the balls that they are in: a middle, and the square of how far they reach. */

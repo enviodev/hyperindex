@@ -49,7 +49,8 @@ export function nameOf(object: THREE.Object3D): string {
   const { geometry } = object as Partial<THREE.Mesh>;
   return names.join(" of ") || (geometry ? `without a name (${geometry.type}, ${geometry.getAttribute("position")?.count ?? 0} points)` : "without a name");
 }
-const isSolid = (material: THREE.Material): boolean => material.visible && !(material instanceof THREE.ShaderMaterial) && (!material.transparent || material.alphaTest > 0) && material.colorWrite;
+/** It hides what is behind it. */
+export const isSolid = (material: THREE.Material): boolean => material.visible && !(material instanceof THREE.ShaderMaterial) && (!material.transparent || material.alphaTest > 0) && material.colorWrite;
 
 /** The meshes that are shown, and whether each of them follows the line. */
 export function* shownMeshes(root: THREE.Object3D, isBent = true): Generator<{ mesh: THREE.Mesh; isBent: boolean }> {

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { HELD, WORDS } from "../../src/engine/closer.ts";
 import type { Ride } from "../../src/ride/ride.ts";
 import { line } from "../../src/world/line.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
@@ -149,10 +150,7 @@ interface Family {
   /** Who can change it. */
   file: string;
 }
-/** `HELD` of src/engine/closer.ts: how much larger everything gets while a finger stays on it. */
-const CLOSER: Record<Screen, number> = { computer: 1, phone: 2.1 };
-/** `WORDS` of the same file. */
-const LEANT_IN = 9;
+const CLOSER: Record<Screen, number> = { computer: 1, phone: HELD };
 /** By what a thing is called, so that a new tag, print or scene is in one of them by itself. The first that fits. */
 const FAMILIES = {
   tag: { fits: /^tag$/, kind: "mustBeRead", leansIn: "to read it at all", file: "src/world/cards.ts" },
@@ -184,7 +182,7 @@ export function kindOf(family: FamilyId, text: string): Kind {
 }
 const closerFor = (family: FamilyId, screen: Screen): number => {
   const { kind, leansIn }: Family = FAMILIES[family];
-  return leansIn === "to read it at all" ? LEANT_IN : kind === "reward" ? CLOSER[screen] : 1;
+  return leansIn === "to read it at all" ? WORDS : kind === "reward" ? CLOSER[screen] : 1;
 };
 
 // ---- What could be read of it ----
@@ -315,7 +313,7 @@ export class Reader {
     const isStuckOn = (mesh: THREE.Mesh) => mesh instanceof THREE.InstancedMesh && pictureOf(mesh) !== null && ([mesh.material].flat()[0]!.transparent || [mesh.material].flat()[0]!.alphaTest > 0);
     const sights = new SightLines(scene, eye);
     for (const { written, sign, one, spots, pixels } of asked) {
-      const { words, isBent, places } = written;
+      const { words, mesh, isBent, places } = written;
       const worlds = places.map((place) => (isBent ? line.toWorld(place, new THREE.Vector3()) : place));
       const towards = sights.towards(worlds);
       const isSeen = (place: THREE.Vector3, i: number) => spots[i] !== null && (towards.first(place, { skips: isStuckOn })?.metres ?? Infinity) > place.distanceTo(eye) * (1 - ON_PAPER.share) - ON_PAPER.metres;
@@ -325,7 +323,8 @@ export class Reader {
       if (hidden > ALONG.length * (1 - ENOUGH) + 1e-6) continue;
       if (one.contrast === null && words.isOnNothing) {
         const ground = groundBelow(written, (skips) => towards.first(worlds[2]!, { beyond: BEHIND, skips }));
-        if (ground) [one.contrast, one.colors] = [contrast(words.color, ground), `${words.color} on ${ground}`];
+        const ink = `#${paintAt(mesh, written.instance, 0, new THREE.Color()).multiply(new THREE.Color(words.color)).getHexString()}`;
+        if (ground) [one.contrast, one.colors] = [contrast(ink, ground), `${ink} on ${ground}`];
       }
       one.pixels = Math.max(one.pixels, pixels);
       // What is there twice is read once.

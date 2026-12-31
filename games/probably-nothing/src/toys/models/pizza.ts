@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { hold, SoftToy, writing } from "../soft-toy.ts";
 import type { MakeToy } from "../toy-model.ts";
 
-const [CARD, INSIDE, RED] = ["#f2d9ae", "#fff0d2", "#d8402f"];
+const [CARD, INSIDE, RED] = ["#f2d9ae", "#fff0d2", "#b9301f"];
 const [CHEESE, CRUST] = ["#ffd257", "#d8943f"];
 const [WIDE, HIGH, WALL] = [0.19, 0.03, 0.006];
 

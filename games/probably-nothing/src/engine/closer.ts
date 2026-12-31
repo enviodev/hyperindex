@@ -24,12 +24,12 @@ const FILLS = 0.72;
 const EDGE = 0.93;
 const NEAREST = 4.5;
 /** The second line on a tag is small, so words under a finger may come closer than other things. */
-const WORDS = 9;
+export const WORDS = 9;
 const LEAST = 1.15;
 /** So long or so high that nobody wants all of it at once: only its shorter side has to fit. */
 const LONG = 2.2;
 /** How much larger everything gets while a finger stays on it, at least. */
-const HELD = 2.1;
+export const HELD = 2.1;
 const RATE = { closer: 2.4, back: 3.2, pinned: 4.5 };
 
 /** The view comes closer by itself to what somebody looks at. What is under the pointer stays under it, all the way there and back. */
