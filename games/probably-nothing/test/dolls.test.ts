@@ -66,7 +66,7 @@ test("whoever touches a duck hears it squeak and once who it is, and it is press
   const [near, far] = grips as Extract<Grip, { verb: "press" }>[];
   near!.onPress();
   draw();
-  const isFlat = people.squash.map((squash) => squash < 0);
+  const isFlat = people.drawn.map(({ key }) => people.layer.of(key).stretch < 0);
   near!.onPress();
   expect({ heard, canBeTouched: [near!.enabled, far!.enabled], isFlat }).toEqual({ heard: ["squeak", DUCK_WORDS.hodler, "squeak"], canBeTouched: [true, false], isFlat: [true, false] });
 });

@@ -4,7 +4,7 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { DUCKS, lay, scene } from "./scene.ts";
+import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -55,6 +55,8 @@ function layKitchen({ walls, pot, shade, front, back, paper, bulb }: Kitchen, fo
   lay(paper, [0.5 - folds * 0.02, TABLE + top + 0.02, 0.38 + folds * 0.26], { tilt: folds * 1.42, lean: folds * 0.1 });
 }
 const SAVER = { size: 1.4, color: DUCKS.hodler };
+/** Of a wing. */
+const AT_ITS_TIP: At = [-0.05, 0, 0.02];
 const SAVES = { every: 3, lets: 1.3, lands: 1.65 };
 /** A coin for the roof, and a dollar that is said to stay one. */
 export const forTheRoof = scene({
@@ -71,8 +73,13 @@ export const forTheRoof = scene({
     const falls = clamp((part - SAVES.lets) / (SAVES.lands - SAVES.lets), 0, 1);
     const saver: Person = { ...SAVER, x: 0, z: -0.4, turn: -0.1, nods: 0.2, looks: -0.35 * over, arms: [{ out: 0.35 + over * 0.55, fore: 0.7 + over * 0.7 }, { out: 0.1, fore: 0.8 }] };
     stage.person(saver);
-    if (falls <= 0) stage.hold(parts.coin, saver, 0, {}, [-0.05, 0, 0.02]);
-    else lay(parts.coin, [-0.46, TABLE + 0.55 - falls ** 2 * 0.24, 0.42], { tilt: falls * 2 }, 1.2);
+    if (falls <= 0) stage.hold(parts.coin, saver, 0, {}, AT_ITS_TIP);
+    else {
+      const wing = new THREE.Object3D();
+      stage.hold(wing, saver, 0, {}, AT_ITS_TIP);
+      const { x, y, z } = wing.position;
+      lay(parts.coin, [x + (-0.46 - x) * falls, y + (TABLE + 0.31 - y) * falls ** 2, z + (0.42 - z) * falls], { tilt: falls * 2 }, SAVER.size);
+    }
     parts.coin.visible = part < SAVES.lands;
   },
   sounds(audio, before, time) {
@@ -84,6 +91,7 @@ const FOLDS = { from: 1.6, to: 7 };
 /** The same kitchen at night. The paper folds, slowly, and somebody sits there. */
 export const theFold = scene({
   still: 5,
+  breathes: true,
   make: kitchen,
   pose(stage, parts, time) {
     layKitchen(parts, smoothstep(FOLDS.from, FOLDS.to, time));
@@ -102,6 +110,7 @@ const ASKS = { every: 5.2 };
 export const twoWindows = scene({
   still: 2.6,
   looksAt: 1.1,
+  floats: { people: "they stand on the floor behind the wall, and nobody sees it", rooms: "the light behind them" },
   make: async () => {
     const wall = new Workbench("a wall with two windows");
     const front = new THREE.Shape().moveTo(-1.02, 0).lineTo(1.02, 0).lineTo(1.02, 2.1).lineTo(-1.02, 2.1).closePath() as THREE.Shape;
@@ -132,7 +141,9 @@ export const twoWindows = scene({
       const raised = { out: 0.1, fore: 0.3 + up * 1.75 };
       const one: Person = { x: side * (WINDOW.x + 0.11), y: 0.42, z: -0.56, size: 1.1, turn: -side * 0.3 * up, looks: -side * 0.45 * up, nods: 0.3 * (1 - up), arms: hand ? [{ out: 0.1 }, raised] : [raised, { out: 0.1 }], color };
       stage.person(one);
-      stage.hold(cup, one, hand, { size: 1.3 }, [-side * 0.1, -0.03, 0.1]);
+      // Further out while the wing hangs down, for there the belly is round.
+      const off = 0.07 + (1 - up) * 0.03;
+      stage.hold(cup, one, hand, { size: 1.3 }, [-side * off, -0.03, off]);
     }
   },
 });

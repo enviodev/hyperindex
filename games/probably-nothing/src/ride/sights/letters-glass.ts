@@ -2,9 +2,9 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { FONTS } from "../../engine/text.ts";
 import type { Person } from "../rooms/people.ts";
-import { board, glassMaterial, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
+import { board, cord, glassMaterial, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import { counter, HATCH } from "./counter.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { type At, DUCKS, lay, onPinned, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, sway } from "./sight.ts";
 
@@ -50,13 +50,16 @@ export const glassLetterboxes = scene({
     const reader: Person = { x: side * 0.52, z: 0.34, size: 1.42, turn: -side * 1.25, tilt: 0.05 + bends * 0.16, looks: 0.1 * side, nods: 0.05 + nods * 0.3, arms: [{ fore: 0.5 + bends * 0.4, out: 0.1 }, { fore: 0.5 + bends * 0.4, out: 0.1 }], color: DUCKS.newcomer };
     stage.person(reader);
     // Turned a little to whoever comes by, or they see it from its edge.
-    stage.hold(lens, reader, side < 0 ? 0 : 1, { turn: 0.8 * side }, [0, 0, 0.1]);
+    stage.hold(lens, reader, side < 0 ? 0 : 1, { turn: 0.8 * side }, [0, 0, 0.03]);
   },
 });
 
-/** Held before two eyes, or on a stand. They look along +z, and their middle is at the origin. */
-export function binoculars(): Promise<THREE.Group> {
-  const bench = new Workbench("binoculars");
+/** Where the handles of binoculars end that somebody holds, without its side. No wing gets up to the eyes. */
+const HANDLE: At = [0.2, -0.29, -0.18];
+/** On a stand, or before two eyes, and then on handles. They look along +z, and their middle is at the origin. */
+export function binoculars({ hasHandles = false } = {}): Promise<THREE.Group> {
+  const bench = new Workbench(`binoculars${hasHandles ? " on handles" : ""}`);
+  if (hasHandles) for (const side of [-1, 1]) bench.add("gloss", cord([[side * 0.13, -0.05, 0], [side * 0.17, -0.18, -0.06], [side * HANDLE[0], HANDLE[1], HANDLE[2]]], 0.026, 10), "#f2b93c");
   for (const side of [-1, 1]) {
     bench.add("gloss", put(turned(0.105, 0.075, 0.3, 24, 0.012), side * 0.115, 0, 0.05, { tilt: Math.PI / 2 }), "#3f4668").add("gloss", put(turned(0.115, 0.115, 0.05, 24, 0.015), side * 0.115, 0, 0.2, { tilt: Math.PI / 2 }), "#f2b93c");
     bench.add("gloss", put(turned(0.085, 0.085, 0.02, 22, 0.005), side * 0.115, 0, 0.222, { tilt: Math.PI / 2 }), "#a9e3f2").add("gloss", ball(0.024, side * 0.115 - 0.03, 0.035, 0.232, [1, 1, 0.4], 10), "#ffffff");
@@ -65,6 +68,8 @@ export function binoculars(): Promise<THREE.Group> {
   return bench.add("gloss", put(board(0.14, 0.06, 0.12, 0.02), 0, 0.02, 0), "#f2b93c").glue();
 }
 const PAYS = 4.6;
+/** Where a sweet lies on a wing, for a duck a metre tall, without its side. */
+const GETS: At = [0.3, 0.38, 0.42];
 /** A shop that pays for names, in sweets. Somebody has come with binoculars. */
 export const aSweetPerName = scene({
   still: 2.9,
@@ -75,7 +80,7 @@ export const aSweetPerName = scene({
     for (let i = 0; i < 16; i++) bowl.add("gloss", ball(0.062, Math.sin(i * 2.4) * 0.05 * Math.sqrt(i), 0.23 - i * 0.004, Math.cos(i * 2.4) * 0.05 * Math.sqrt(i), [1, 1, 1], 12), ["#e2604e", "#f2b93c", "#5fa364", "#f0909c"][i % 4]!);
     const sweet = new Workbench("wrapped sweet").add("gloss", ball(0.09, 0, 0, 0, [1.1, 1, 1], 16), "#e2604e");
     for (const side of [-1, 1]) sweet.add("gloss", put(new THREE.ConeGeometry(0.075, 0.1, 12).toNonIndexed(), side * 0.135, 0, 0, { lean: side * (Math.PI / 2) }), "#ffd0da");
-    const [shop, sweets, paid, glasses] = await Promise.all([counter({ wall: "#b9a3dd", trim: "#7a5a92", sign: "A SWEET PER NAME" }), bowl.glue(), sweet.glue(), binoculars()]);
+    const [shop, sweets, paid, glasses] = await Promise.all([counter({ wall: "#b9a3dd", trim: "#7a5a92", sign: "A SWEET PER NAME" }), bowl.glue(), sweet.glue(), binoculars({ hasHandles: true })]);
     return { shop, sweets, paid, glasses };
   },
   pose: (stage, { shop, sweets, paid, glasses }, time) => {
@@ -87,15 +92,21 @@ export const aSweetPerName = scene({
     const spies = 1 - smoothstep(1.5, 1.9, part) * (1 - smoothstep(3.9, 4.4, part));
     const reaches = smoothstep(1.8, 2.4, part) * (1 - smoothstep(2.9, 3.4, part));
     const has = smoothstep(2.5, 2.8, part);
-    const hands = { fore: 0.8 + spies * 1.25, out: -0.28 };
-    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), color: DUCKS.hodler, arms: [hands, hands] };
+    const [held, heldSo] = [[0, 0.5 + spies * 0.23, 0.58 - spies * 0.08], { tilt: (1 - spies) * 0.4, size: 0.95 }] as const;
+    // One wing lets go of them for what it gets.
+    const opens = smoothstep(2, 2.4, part) * (1 - smoothstep(3.7, 4, part));
+    const holds = (hand: -1 | 1) => {
+      const to = onPinned([hand * HANDLE[0], HANDLE[1], HANDLE[2]], held, heldSo);
+      return { to: hand === -side ? between(to, [hand * GETS[0], GETS[1] - 0.02, GETS[2] - 0.08], opens) : to };
+    };
+    const spy: Person = { x: side * 0.5, z: 0.36, size: 1.3, turn: -side * (0.35 + (1 - spies) * 1.35) + Math.sin(time * 1.6) * 0.16 * spies, nods: 0.18 * (1 - spies), isBusy: spies > 0.5, color: DUCKS.hodler, arms: [holds(-1), holds(1)] };
     stage.person(spy);
-    stage.pin(glasses, spy, [0, 0.42 + spies * 0.31, 0.58 - spies * 0.08], { tilt: (1 - spies) * 0.7, size: 0.95 });
+    stage.pin(glasses, spy, held, heldSo);
     const reach = { fore: 0.9 + reaches * 0.75, out: 0.05 };
     stage.person({ x: side * 0.12, y: 0.68, z: -0.6, size: 1, tilt: reaches * 0.12, looks: side * 0.3 * reaches, nods: 0.08, color: DUCKS.bull, arms: [reach, reach] });
     const palm = between([side * 0.02, HATCH.hole.bottom + 0.1, -0.1], [side * 0.12, 1.16, 0], reaches);
     const hand = new THREE.Object3D();
-    stage.pin(hand, spy, [0, 0.4, 0.62]);
+    stage.pin(hand, spy, [-side * GETS[0], GETS[1], GETS[2]]);
     lay(paid, between([palm[0], palm[1] + 0.05, palm[2]], hand.position.toArray(), has, 0.1), { turn: side * 0.5, lean: 0.3 }, part > 1.8 ? 1 - smoothstep(3.6, 3.9, part) : 0);
   },
   sounds: (audio, before, time) => {
@@ -110,7 +121,7 @@ export const theyLookAtUs = scene({
   still: 5,
   looksAt: 1.5,
   make: async () => {
-    const stand = new Workbench("stand for binoculars").add("gloss", put(turned(0.07, 0.07, 0.12, 18, 0.02), 0, 1.24, 0), "#f2b93c");
+    const stand = new Workbench("stand for binoculars").add("gloss", put(turned(0.07, 0.07, 0.12, 18, 0.02), 0, 1.24, 0), "#f2b93c").add("gloss", put(turned(0.028, 0.04, 0.17, 14, 0.008), 0, 1.355, 0), "#f2b93c");
     for (let i = 0; i < 3; i++) stand.add("wood", put(turned(0.03, 0.04, 1.3, 12, 0.01), 0, -0.62, 0, { tilt: 0.3 }).rotateY((i * Math.PI * 2) / 3).translate(0, 1.24, 0));
     const [legs, glasses] = await Promise.all([stand.glue(), binoculars()]);
     return { legs, glasses };

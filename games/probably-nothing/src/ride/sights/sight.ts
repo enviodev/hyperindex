@@ -1,19 +1,25 @@
 import * as THREE from "three";
 import type { Action } from "../../engine/input.ts";
+import { Liveliness } from "../../life/liveliness.ts";
+import { HEAD } from "../../life/bodies.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
 import { HALL_LENGTH } from "../../world/hall-light.ts";
 import { scrapWithPictures } from "../../world/workshop.ts";
 import { USUAL_RADIUS } from "../looked-at.ts";
+import type { RideId } from "../../together/rides.ts";
 import type { Ride } from "../ride.ts";
 
 /** What a sight needs of a ride. */
-export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow" | "hasHandsFull"> & {
+export type SightHost = Pick<Ride, "scene" | "z" | "fast" | "people" | "isNarrow" | "hasHandsFull"> & Partial<Pick<Ride, "camera" | "chapterLook">> & {
+  /** What is still to be told, and what the lamp is on. */
+  readonly told?: Pick<Ride["told"], "untoldScenes">;
+  readonly byLamp?: Pick<Ride["byLamp"], "looksAt">;
   glanceAt: Ride["glanceAt"];
   /** Where what somebody speaks of is. */
   readonly speaksOf: Ride["speaksOf"];
   readonly tunnel: Pick<Ride["tunnel"], "falls"> & Partial<Pick<Ride["tunnel"], "buildIn">>;
   readonly hands: Pick<Ride["hands"], "add" | "remove">;
-  readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
+  readonly services: { readonly input: { readonly held: Pick<ReadonlySet<Action>, "has"> }; readonly audio: Pick<Ride["services"]["audio"], "pop" | "tock" | "squeak" | "creak" | "plate">; readonly talk: { readonly busy: boolean; readonly secondsLeft?: number }; readonly gfx: { readonly quality: Ride["services"]["gfx"]["quality"]; readonly reducedMotion: boolean } };
 };
 export interface Spot {
   hall: number;
@@ -43,6 +49,9 @@ const GLANCES_UNTIL_TOLD = 1.2;
 /** Seconds after the last word that the eyes stay on it: the joke is often in what one still sees then. */
 const STAYS_FOR = 1.5;
 
+/** Rides on which people lost what they had: there a duck looks up slowly, and then down. */
+const HEAVY: ReadonlySet<string> = new Set<RideId>(["peg", "halt", "weekend", "letters"]);
+
 /**
  * A scene of the story beside the line, seen from a wagon that stands before it. Who, doing what,
  * with which thing: three people at most, one large thing, and one movement that comes round again every few seconds.
@@ -55,9 +64,13 @@ export abstract class Sight {
   protected readonly host: SightHost;
   private since: number | null = null;
   private readonly glance = new THREE.Vector3();
+  /** What nobody else on this ride is called. */
+  private readonly name: string;
+  private alive: Liveliness | null = null;
 
   constructor(host: SightHost, { hall, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
     [this.host, this.hall] = [host, hall];
+    this.name = `${hall} ${side > 0 ? "right" : "left"}`;
     this.group.position.set(side * x, 0, -hall * HALL_LENGTH - into);
     this.group.rotation.y = -side * turn;
     this.group.visible = false;
@@ -84,6 +97,14 @@ export abstract class Sight {
   protected abstract readonly still: number;
   /** Where everything is at a moment. It must not add anything up: the same moment is always the same picture. */
   protected abstract pose(time: number): void;
+  /** Whether its people breathe as part of it. */
+  protected get breathesItself(): boolean {
+    return false;
+  }
+  /** Whether it is heard between two moments, whoever hears it. */
+  protected isHeardBetween(_before: number, _time: number): boolean {
+    return false;
+  }
   /** What is heard between two moments. */
   protected sounds(_before: number, _time: number): void {}
   /** Everything that is in it, once it is made. */
@@ -112,10 +133,28 @@ export abstract class Sight {
     if (!group.visible) this.since = null;
     else if (this.since !== null) this.since += dt;
     else if (ahead < this.begins) this.since = 0;
-    if (!group.visible) return;
+    if (!group.visible) {
+      this.alive?.stop();
+      return;
+    }
+    host.people.enter(this.name);
+    if (host.camera) host.people.eyes.copy(host.camera.position);
     this.pose(this.time);
     const { talk, gfx } = host.services;
+    if (!gfx.reducedMotion) this.live(dt);
     if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) this.sounds(this.since - dt, this.since);
+  }
+  private live(dt: number): void {
+    const { host, point, time } = this;
+    const { people } = host;
+    this.alive ??= new Liveliness(people.layer, this.name, { isHeavy: HEAVY.has(host.chapterLook ?? ""), breathes: !this.breathesItself });
+    this.alive.update(dt, {
+      ducks: people.here,
+      eyes: people.eyes,
+      mayLook: !host.fast && (host.speaksOf !== point || (host.services.talk.secondsLeft ?? 0) < LAST_WORDS) && !host.told?.untoldScenes.some(({ about, hall }) => about === "scene" && this.pointIn(hall) !== null),
+      isLit: ({ head }) => host.byLamp?.looksAt(FACE.clone().applyMatrix4(head), HEAD.radius) === true,
+      isHeardWithin: (seconds) => this.isHeardBetween(time - seconds, time + seconds),
+    });
   }
   private lookRound(dt: number): void {
     const { host, point, glance } = this;
@@ -133,12 +172,17 @@ export abstract class Sight {
     } else if (host.glanceAt === glance) host.glanceAt = null;
   }
   dispose(): void {
+    this.alive?.stop();
     if (this.host.glanceAt === this.glance) this.host.glanceAt = null;
     this.group.removeFromParent();
     scrapWithPictures(this.group);
   }
 }
 
+/** Seconds before the end of what is told of a scene from which one of its ducks may look up. */
+const LAST_WORDS = 1.8;
+/** From the neck. */
+const FACE = new THREE.Vector3(0, HEAD.y, 0);
 /** Whether a moment that comes round every `every` seconds, first at `first`, lies between two others. */
 export const comesRound = (before: number, time: number, first: number, every: number): boolean => time >= first && Math.floor((time - first) / every) > Math.floor((before - first) / every);
 /** 0 to 1 and back, once in so many seconds, slowly at both ends. */

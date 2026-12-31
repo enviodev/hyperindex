@@ -1,10 +1,9 @@
 import type * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
-import { bigPencil, onPage, openNotebook, Written } from "./notebook.ts";
+import { bigPencil, HOP, hopsTo, layPencil, onPage, openNotebook, rests, write, Written } from "./notebook.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { sway } from "./sight.ts";
 
 /** Halls. In the first there is still one notebook. */
 export const ONE_NOTEBOOK = 5;
@@ -30,13 +29,6 @@ async function notebook(cover: string) {
 function layRobbery(drawing: THREE.Object3D, size = 1): void {
   lay(drawing, onPage(DRAWN.x, DRAWN.line, 0.042).toArray(), { tilt: -0.16, turn: -0.1 }, size * 1.25);
 }
-/** The pencil at a line, from the second it starts till it is done, and over the page the rest of the time. */
-function write(pencil: THREE.Object3D, line: Written, time: number, from: number, to: number): void {
-  const point = line.show(clamp((time - from) / (to - from), 0, 1));
-  const waits = 1 - smoothstep(from - 0.6, from, time) + smoothstep(to + 0.1, to + 0.8, time);
-  const wiggle = waits > 0.02 ? 0 : Math.sin(time * 22) * 0.02;
-  lay(pencil, [point.x + 0.06 * waits, point.y + (0.16 + sway(time, 2.6) * 0.05) * waits + wiggle, point.z + 0.02 + 0.14 * waits], { tilt: 0.75, lean: -0.12 + wiggle * 2 });
-}
 const written = new WeakMap<THREE.Object3D, Written>();
 async function withLine(words: string) {
   const [pencil, line] = await Promise.all([bigPencil(), Written.load(words, 0.62, 1, 2.6, 165)]);
@@ -44,19 +36,25 @@ async function withLine(words: string) {
   return { pencil, line: line.mesh };
 }
 
-/** It is all in there: who paid whom, and who robbed the jar. */
+const POINTS = { every: 6, first: [1.4, 2.6], then: [3, 4.2], goesOver: 0.4 } as const;
+/** It is all in there: who paid whom, and who robbed the jar. Now and then the pencil gets up and points at the one, and then at the other. */
 export const oneNotebook = scene({
-  still: 3,
+  still: 0,
   make: async () => ({ ...(await notebook(PAINT.blue)), pencil: await bigPencil() }),
   pose(_stage, { drawing, pencil }, time) {
     layRobbery(drawing);
-    const over = onPage(0.5, 2.2, 0.14);
-    lay(pencil, [over.x, over.y + sway(time, 2.6) * 0.06, over.z], { tilt: 0.75, lean: -0.12 + Math.sin(time * 1.3) * 0.08 });
+    const { every, first, then, goesOver } = POINTS;
+    const part = time % every;
+    const isUp = smoothstep(first[0] - HOP.seconds, first[0], part) * (1 - smoothstep(then[1], then[1] + HOP.seconds, part));
+    const taps = part > first[0] && part < then[1] ? Math.abs(Math.sin(part * 7)) * 0.03 : 0;
+    const at = hopsTo(onPage(-0.4, 0.62, 0.045), onPage(DRAWN.x - 0.06, 1.8, 0.045), smoothstep(first[1], first[1] + goesOver, part));
+    layPencil(pencil, at.setY(at.y - taps), isUp);
   },
 });
 
 const RUBS = { from: 1, to: 2.8 };
 const GOES_ON = { from: 3.5, to: 5 };
+const RUBBER_LIES = rests(-0.55, 0.03);
 /** In this one the robbery is rubbed out, and the pencil goes on as if nothing had happened. */
 export const rubbedOut = scene({
   still: GOES_ON.to + 1,
@@ -67,11 +65,10 @@ export const rubbedOut = scene({
   pose(_stage, { drawing, rubber, pencil, line }, time) {
     const rubs = clamp((time - RUBS.from) / (RUBS.to - RUBS.from), 0, 1);
     layRobbery(drawing, 1 - smoothstep(0.35, 1, rubs));
-    const isRubbing = rubs > 0 && rubs < 1;
-    const away = 1 - smoothstep(RUBS.from - 0.5, RUBS.from, time) + smoothstep(RUBS.to, RUBS.to + 0.6, time);
-    const at = onPage(DRAWN.x + (isRubbing ? Math.sin(time * 13) * 0.2 : 0), DRAWN.line + (isRubbing ? Math.sin(time * 5) * 0.4 : 0), 0.06 + away * 0.18);
-    lay(rubber, [at.x + away * 0.2, at.y + away * 0.42 + sway(time, 3) * 0.03 * away, at.z], { lean: 0.35, turn: -0.1 }, 1.15);
-    write(pencil, written.get(line)!, time, GOES_ON.from, GOES_ON.to);
+    const isUp = smoothstep(RUBS.from - HOP.seconds, RUBS.from, time) * (1 - smoothstep(RUBS.to, RUBS.to + HOP.seconds, time));
+    const at = hopsTo(RUBBER_LIES, onPage(DRAWN.x + Math.sin((time - RUBS.from) * 13) * 0.2, DRAWN.line + Math.sin((time - RUBS.from) * 5) * 0.4, 0.06), isUp);
+    lay(rubber, at.toArray(), { lean: 0.35 * isUp, turn: -0.1 * isUp, tilt: -0.16 * isUp });
+    write(pencil, written.get(line)!, time, GOES_ON);
   },
   sounds(audio, before, time) {
     const strokes = (at: number) => Math.floor(clamp(at - RUBS.from, 0, RUBS.to - RUBS.from) / 0.36);
@@ -85,7 +82,7 @@ export const leftAsItWas = scene({
   make: async () => ({ ...(await notebook(PAINT.blue)), ...(await withLine("4. We go on.")) }),
   pose(stage, { drawing, pencil, line }, time) {
     layRobbery(drawing);
-    write(pencil, written.get(line)!, time, GOES_ON.from, GOES_ON.to);
+    write(pencil, written.get(line)!, time, GOES_ON);
     stage.person({ x: -0.58, z: 0.62, size: 0.96, turn: 0.1, looks: looksFromSideToSide(time), nods: -0.1, arms: [{ out: 0.15 }, { out: 0.15 }], color: DUCKS.bear });
   },
 });
