@@ -22,6 +22,7 @@ const NAMES: Readonly<Record<string, string>> = {
   terminal: "the terminal", tin: "GM-9", biscuits: "the biscuit tin", lamp: "the torch", clock: "the clock", plug: "the plug", window: "the window", phone: "the telephone",
   wire: "the wire", "wire-plug": "the plug of the wire", door: "the door", coats: "the coats", stove: "the stove", poster: "the poster", board: "the board", book: "the notebook",
   rubber: "the rubber", "phone-book": "the telephone book", days: "the blanket of days", today: "the box of today", "todays-machine": "the machine of today", "today-tag": "a paper tag",
+  pig: "the piggy bank", "paper-duck": "a paper duck",
   drawer: "a drawer", button: "a button", fridge: "the fridge", calendar: "the calendar", "toy-chest": "the toy chest", mirror: "a mirror", card: "a card", note: "a note",
   keepsake: "a keepsake", toy: "the wooden machine", "toy-contract": "a wooden piece", "toy-event": "a wooden piece", "toy-measure": "a wooden piece", "toy-door": "the door of the wooden machine", "toy-take-home": "a note to take home", blanket: "the blanket", tear: "the end of the list", next: "the list",
   "way-through": "a wagon", day: "a day", postcard: "the postcard",

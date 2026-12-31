@@ -158,6 +158,12 @@ export async function windowFrame(width: number, height: number): Promise<THREE.
   return bench.glue();
 }
 
+/** On the left wall. Somebody has brought the stove to reason. */
+export const POSTER = {
+  width: 930, height: 690, look: { background: "#ffe27a", ink: "#b8331f", border: "#b8331f" },
+  lines: [hand("HAVE YOU TRIED", 96), hand("TURNING IT OFF?", 122), hand("The stove, yes. A blockchain, no.", 58)],
+};
+
 // ---- What stands in it ----
 
 /** Where the top drawer on the right goes, from the middle of the desk. */
@@ -212,6 +218,51 @@ export async function telephone(): Promise<{ group: THREE.Group; receiver: THREE
   const group = new THREE.Group();
   group.add(await base.glue(), receiver);
   return { group, receiver };
+}
+
+/** What is written on the pig's tag while there is nothing in it, and since there is something in it again. */
+export const PIG_SAYS = { empty: ["GM-9", "EMPTY"], mended: ["NEW WORDS", "told to nobody"] } as const;
+const PIG = {
+  skin: "#e8705a", darker: "#d2543f", dark: "#2b1510", plaster: "#fbf0d4", middle: [0.006, 0.078, 0], ear: [-0.045, 0.141, 0.034],
+  /** Radians that it lies on its side while it is empty, and from its side down to where it was opened: seen from the room either way. */
+  lies: -THREE.MathUtils.degToRad(70), opensAt: 0.5,
+} as const;
+/** GM-9's piggy bank, 20 cm long, with its nose to the left and its tag before that. It lies there with its cork out, or stands on y = 0 with a plaster and a lock where that was. */
+export async function piggyBank(isMended: boolean): Promise<THREE.Group> {
+  const { skin, darker, dark, plaster, middle, ear, lies, opensAt } = PIG;
+  const bench = new Workbench("piggy bank");
+  const stands = isMended ? new THREE.Matrix4() : new THREE.Matrix4().makeRotationX(lies).setPosition(0, 0.041, 0.06);
+  const add = (geometry: THREE.BufferGeometry, color: string) => bench.add("gloss", geometry.applyMatrix4(stands), color);
+  const ball = (radius: number, [x, y, z]: readonly [number, number, number], [wide, high, deep]: readonly [number, number, number] = [1, 1, 1], [round, up]: readonly [number, number] = [8, 6]) => put(plain(new THREE.SphereGeometry(radius, round, up).scale(wide, high, deep)), x, y, z);
+  const block = (width: number, height: number, depth: number) => plain(new THREE.BoxGeometry(width, height, depth));
+  add(ball(0.06, middle, [1.42, 1.02, 1.06], [20, 13]), skin);
+  add(put(turned(0.024, 0.029, 0.03, 16, 0.005), -0.085, 0.08, 0, { lean: Math.PI / 2 }), darker);
+  for (const side of [-1, 1]) {
+    add(ball(0.0045, [-0.1, 0.081, side * 0.009], [0.6, 1.4, 1]), dark);
+    add(ball(0.0075, [-0.066, 0.102, side * 0.032]), dark);
+    add(put(plain(new THREE.ConeGeometry(0.021, 0.04, 8).scale(0.5, 1, 1)), ear[0], ear[1], side * ear[2], { tilt: side * 0.35, lean: 0.3 }), darker);
+    for (const x of [-0.042, 0.05]) add(put(turned(0.015, 0.014, 0.034, 10, 0.003), x, 0.017, side * 0.026), darker);
+  }
+  add(put(block(0.042, 0.005, 0.007), 0.012, 0.138, 0), dark);
+  add(cord(Array.from({ length: 12 }, (_, i) => [0.088 + i * 0.0012, 0.088 + Math.sin(i * 0.9) * 0.011, Math.cos(i * 0.9) * 0.011] as const), 0.003, 12), darker);
+  /** `out` is from its skin. */
+  const onBelly = (geometry: THREE.BufferGeometry, out: number, color: string, up = 0) => add(geometry.translate(0, up, 0.0625 + out).rotateX(opensAt).translate(...middle), color);
+  if (isMended) {
+    for (const lean of [-0.75, 0.75]) onBelly(put(block(0.066, 0.017, 0.008), 0, 0, 0, { lean }), 0, plaster);
+    onBelly(block(0.03, 0.025, 0.011), 0.008, "#e2b23c", -0.004);
+    onBelly(plain(new THREE.TorusGeometry(0.0095, 0.0028, 6, 10, Math.PI)), 0.008, "#e2b23c", 0.008);
+    onBelly(ball(0.003, [0, 0, 0]), 0.0135, dark, -0.004);
+  } else {
+    onBelly(put(turned(0.014, 0.014, 0.004, 14, 0.001), 0, 0, 0, { tilt: Math.PI / 2 }), -0.001, dark);
+    bench.add("gloss", put(turned(0.013, 0.01, 0.026, 12, 0.002), 0.006, 0.013, 0.078, { lean: Math.PI / 2, turn: 0.4 }), "#c99a62");
+  }
+  const [large, small] = PIG_SAYS[isMended ? "mended" : "empty"];
+  const tag = new Label([hand(large, isMended ? 31 : 40), hand(small, isMended ? 27 : 44)], 0.16, 0.09, { background: "#f2dca8", ink: "#33271d" });
+  tag.mesh.position.set(-0.2, 0.047, 0.03);
+  tag.mesh.rotation.x = -0.25;
+  const tiedTo = new THREE.Vector3(ear[0], ear[1] + 0.012, ear[2]).applyMatrix4(stands);
+  bench.add("gloss", cord([[-0.135, 0.084, 0.021], [-0.105, 0.1, 0.03], tiedTo.toArray()], 0.0018, 8), "#fbf0d4");
+  return (await bench.glue()).add(tag.mesh);
 }
 
 /** A machine for guessing numbers. It is warm, it hums, and it makes toast. Its fans turn about z. */
