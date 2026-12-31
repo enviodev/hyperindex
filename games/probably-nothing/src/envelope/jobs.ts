@@ -30,7 +30,7 @@ class HandedOver extends Machine {
     super(sounds);
     this.envelope = envelope;
     this.moving(envelope.group, 0, 0.005, 0.1).scale.setScalar(1.7);
-    this.grips.push({ id: "ines-envelope", verb: "press", on: this.group, object: envelope.group, radius: 0.24, isWhole: true, enabled: false, onPress: () => this.take() });
+    this.grips.push({ id: "ines-envelope", verb: "press", clicks: "quiet", on: this.group, object: envelope.group, radius: 0.24, isWhole: true, enabled: false, onPress: () => this.take() });
   }
   get grip(): Grip {
     return this.grips[0]!;

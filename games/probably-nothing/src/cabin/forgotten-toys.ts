@@ -85,7 +85,7 @@ export class ForgottenToys {
   private press(id: string, object: THREE.Object3D, radius: number, onPress: () => void): void {
     const { hands, scene, isFree } = this.parts;
     const isIdle = () => !this.isBusy && isFree();
-    const grip: Grip = { id, verb: "press", on: scene, object, radius, isWhole: true, get enabled() { return isIdle(); }, onPress };
+    const grip: Grip = { id, verb: "press", clicks: "key", on: scene, object, radius, isWhole: true, get enabled() { return isIdle(); }, onPress };
     this.grips.push(grip);
     hands.add(grip);
   }

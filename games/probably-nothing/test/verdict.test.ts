@@ -53,7 +53,7 @@ test("both labels weigh the same, and which of them is on the left is as good as
   expect({ something: something.weight, nothingNext: nothingNext.weight, somethingNext: somethingNext.weight, sides: [nothing.side, something.side, nothingNext.side, somethingNext.side] }).toEqual({
     something: nothing.weight, nothingNext: nothing.weight, somethingNext: nothing.weight, sides: [-1, 1, 1, -1],
   });
-  expect(nothing.weight).toMatchObject({ isKept: true, others: 0, heard: ["thump 0.3", "bell 0.4"] });
+  expect(nothing.weight).toMatchObject({ isKept: true, others: 0, heard: ["bell 0.4"] });
 });
 
 test("both can be told from each other and taken hold of, on the smallest phone, and nothing stands before them", async () => {

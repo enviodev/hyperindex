@@ -23,6 +23,7 @@ import { LampThatStaysOn } from "../src/play/machines/lamp-that-stays-on.ts";
 import { LatchShed } from "../src/play/machines/latch-shed.ts";
 import type { Machine, MachineSounds } from "../src/play/machines/machine.ts";
 import { MarbleTower } from "../src/play/machines/marble-tower.ts";
+import { NextBox } from "../src/play/machines/next-box.ts";
 import { PictureStamp } from "../src/play/machines/picture-stamp.ts";
 import { PullAlongDuck } from "../src/play/machines/pull-along-duck.ts";
 import { RolyPoly } from "../src/play/machines/roly-poly.ts";
@@ -53,7 +54,7 @@ afterEach(() => vi.unstubAllGlobals());
 // ---- Who says what it is made of ----
 
 /** Files whose grips don't say yet what they are made of. Each goes from here with the line that says so. */
-const NOT_YET = ["src/cabin/cabin.ts", "src/play/machines/next-box.ts", "src/play/machines/switchboard.ts", "src/play/shelf.ts"];
+const NOT_YET = ["src/cabin/cabin.ts", "src/play/shelf.ts"];
 
 /** Every object in the code with this verb, as it is written. A type has no id. */
 function gripsIn(code: string, verb: Grip["verb"]): string[] {
@@ -164,6 +165,7 @@ const indexer = async (sounds: MachineSounds) => {
   const toy = await IndexerToy.load(sounds, chapterById("kitties")!, { build: () => new Promise<never>(() => {}), answered: () => {}, whyWrong: () => ["gm9", "No."] });
   return heldUp(toy);
 };
+const row = async (sounds: MachineSounds) => new NextBox(sounds, await NextBox.make());
 const HANDLED: Record<string, (sounds: MachineSounds) => Promise<Machine>> = {
   "the ball": (sounds) => MarbleTower.load(sounds),
   "the coin": (sounds) => KnobPuzzle.load(sounds),
@@ -182,6 +184,7 @@ const HANDLED: Record<string, (sounds: MachineSounds) => Promise<Machine>> = {
   "the lever": (sounds) => CatBox.load(sounds, false),
   "the crank": (sounds) => JackInTheBox.load(sounds, false),
   "the duck on a string": (sounds) => PullAlongDuck.load(sounds),
+  "the row of boxes": row,
 };
 /** Every way in which it can come to where it goes, by hand. */
 const waysTo = ({ grips }: Machine) => grips.flatMap((grip) => {
@@ -212,6 +215,7 @@ const ANSWERS: Record<string, (sounds: MachineSounds) => Promise<Machine>> = {
   "a latch": (sounds) => LatchShed.load(sounds),
   "the lid": (sounds) => JackInTheBox.load(sounds, false),
   "the shutter": (sounds) => PullAlongDuck.load(sounds),
+  "a box of the row": row,
   "a question": (sounds) => Booths.load(sounds, { onChosen: () => {}, onAsked: () => {} }),
 };
 test("whatever is quiet under the finger answers by itself within a tenth of a second", async () => {

@@ -265,7 +265,7 @@ const LOOKS_AT_A_BEGINNING = 5;
 /** Seconds after a touch, or after a job, in which whatever moves is the answer to it or goes back to its place. */
 const ANSWERS = 3;
 /** Played for as long as the wagon rolls, or because somebody works. */
-const ALWAYS_HEARD = /^(set|update|hum|cryo|gate|play|music|hush|key$|tock$|brake$)/;
+const ALWAYS_HEARD = /^(set|update|hum|cryo|gate|play|music|hush|key$|tock$|hit$|brake$)/;
 
 class Watcher {
   readonly looks: Look[] = [];

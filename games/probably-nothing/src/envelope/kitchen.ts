@@ -199,7 +199,7 @@ class Notebook {
         const tag = new THREE.Group().add(mesh);
         tag.position.set((i - 0.5) * 0.53, -PAPER.high / 2 - 0.1, 0.02);
         this.group.add(tag);
-        const grip: Grip = { id: `envelope-${id}`, verb: "press", on: this.group, object: tag, radius: 0.16, isWhole: true, enabled: false, onPress: () => done(id) };
+        const grip: Grip = { id: `envelope-${id}`, verb: "press", clicks: "key", on: this.group, object: tag, radius: 0.16, isWhole: true, enabled: false, onPress: () => done(id) };
         this.grips.push(grip);
         ride.hands.add(grip);
       }

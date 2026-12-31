@@ -7,6 +7,7 @@ import type { SaveData } from "../../save.ts";
 import { PAGES } from "../../story/pages.ts";
 import { board, cord, cutOut, Label, PAINT, plain, put, scrap, turned as lathed, Workbench } from "../../world/workshop.ts";
 import type { Grip } from "../hands.ts";
+import { KEEPSAKE_OF } from "../made-of.ts";
 import { Machine, type MachineSounds, turned } from "./machine.ts";
 
 type Carry = Extract<Grip, { verb: "carry" }>;
@@ -164,7 +165,7 @@ export class NextBox extends Machine {
       globe.position.set(0, BOX.height - 0.075, 0.05);
       box.add(globe);
       this.inside.push(globe);
-      this.grips.push({ id: `row-box-${i}`, verb: "press", owner: "nobody", on: this.group, object: box, radius: 0.33, isWhole: true, within: TOUCHED_WITHIN, enabled: i < PLAYERS_BOX, onPress: () => this.answer(i) });
+      this.grips.push({ id: `row-box-${i}`, verb: "press", clicks: "quiet", owner: "nobody", on: this.group, object: box, radius: 0.33, isWhole: true, within: TOUCHED_WITHIN, enabled: i < PLAYERS_BOX, onPress: () => this.answer(i) });
       const ride = before[i];
       if (!ride) return hinge;
       const thing = things.get(ride)!;
@@ -187,7 +188,7 @@ export class NextBox extends Machine {
       object.scale.multiplyScalar(Math.min(THING_SCALE, GOES_IN / Math.max(x, y, 0.01)));
       this.moving(object, ...onStool(i, ride === player.put || player.keepsakes.includes(ride)).toArray());
       const grip: Carry = {
-        id: `first-${ride}`, verb: "carry", on: this.group, object, radius: 0.18, enabled: false, mass: 0.2, sockets: this.sockets,
+        id: `first-${ride}`, verb: "carry", on: this.group, object, radius: 0.18, enabled: false, mass: 0.2, madeOf: KEEPSAKE_OF[ride], sockets: this.sockets,
         onDrop: (socket) => {
           if (!socket) return;
           this.close();
@@ -202,11 +203,10 @@ export class NextBox extends Machine {
       const object = this.moving(labels[verdict], ...labelAt(i).toArray());
       object.visible = false;
       const grip: Carry = {
-        id: `verdict-${verdict}`, verb: "carry", on: this.group, object, radius: 0.2, enabled: false, mass: 0.1, sockets: this.sockets,
+        id: `verdict-${verdict}`, verb: "carry", on: this.group, object, radius: 0.2, enabled: false, mass: 0.1, madeOf: "box", sockets: this.sockets,
         onDrop: (socket) => {
           if (!socket) return;
           this.hang(verdict);
-          this.sounds.thump(0.3);
           this.sounds.bell(0.4);
           this.onVerdict?.(verdict);
         },

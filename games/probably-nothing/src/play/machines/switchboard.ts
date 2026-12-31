@@ -102,13 +102,13 @@ export class Switchboard {
       this.group.add(column);
       const socket: Socket = { id: caller, on: this.group, at: new THREE.Vector3(xOf(caller), high + PLACES.socket, FRONT + 0.012), turn: turned(0), accepts: () => this.connected === null };
       this.sockets.push(socket);
-      this.grips.push({ id: `helpline-${caller}`, verb: "press", on: this.group, object: column, radius: 0.13, isWhole: true, enabled: false, onPress: () => this.onAsked?.(caller) });
+      this.grips.push({ id: `helpline-${caller}`, verb: "press", clicks: "key", on: this.group, object: column, radius: 0.13, isWhole: true, enabled: false, onPress: () => this.onAsked?.(caller) });
     }
     plug.position.set(HOOK.x, high + HOOK.y, HOOK.z);
     plug.quaternion.copy(turned(Math.PI / 2));
     this.group.add(plug);
     this.plug = {
-      id: "helpline-plug", verb: "carry", on: this.group, object: plug, radius: 0.09, mass: 0.2, enabled: false, sockets: [...this.sockets],
+      id: "helpline-plug", verb: "carry", on: this.group, object: plug, radius: 0.09, mass: 0.2, madeOf: "brass", enabled: false, sockets: [...this.sockets],
       onDrop: (socket) => {
         if (socket) this.connect(socket.id as Caller);
       },

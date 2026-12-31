@@ -165,7 +165,7 @@ const SHINES_WITHIN = 24;
 const LOOKS_FOR_NEW_EVERY = 1;
 const DEGREES = 180 / Math.PI;
 /** Played for as long as the wagon rolls or somebody works: they say nothing about one touch. */
-const ALWAYS_HEARD = /^(set|update|hum|cryo|gate|play|music|hush|key$|tock$|brake$)/;
+const ALWAYS_HEARD = /^(set|update|hum|cryo|gate|play|music|hush|key$|tock$|hit$|brake$)/;
 const SOUNDS_WITHIN = 1;
 /** Seconds within which something has to look different after a touch. The button itself goes in for the first of them. */
 const SHOWS = { from: 0.2, until: 2, near: 1.6 };

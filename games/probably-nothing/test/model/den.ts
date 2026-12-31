@@ -131,7 +131,7 @@ export async function watchDen(world: World, { look = EACH_LOOK, cards = 0, help
     labels = areLabels;
     // Whether anything is going on at all.
     const camera = ride.camera.quaternion.clone();
-    const isHeard = world.services.talk.busy || world.sounds.slice(was.sounds).some(({ name }) => !["setCart", "ratchet", "outdoors", "setRoom", "strike"].includes(name));
+    const isHeard = world.services.talk.busy || world.sounds.slice(was.sounds).some(({ name }) => !["setCart", "ratchet", "outdoors", "setRoom", "strike", "hit"].includes(name));
     const places = placesOf(ride);
     stillFor = isHeard || isTurn || camera.angleTo(was.camera) > THREE.MathUtils.degToRad(1) * look || places !== was.places ? 0 : stillFor + look;
     longestStill = Math.max(longestStill, stillFor);

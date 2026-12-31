@@ -74,7 +74,7 @@ export class PostcardShelf {
   grip(on: THREE.Object3D, print: (text: string) => void): Grip {
     const hasPicture = () => this.file !== null;
     return {
-      id: "postcard", verb: "press", on, object: this.card, radius: 0.2, onPress: () => void this.send(print),
+      id: "postcard", verb: "press", clicks: "key", on, object: this.card, radius: 0.2, onPress: () => void this.send(print),
       get enabled() {
         return hasPicture();
       },

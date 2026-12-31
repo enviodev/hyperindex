@@ -65,7 +65,7 @@ export class Street implements SetPiece {
       const z = placeOf(i);
       this.fronts.setColorAt(i, new THREE.Color(AWNINGS[i % AWNINGS.length]));
       this.fronts.setMatrixAt(i, frontOf(z));
-      const window: Window = { ware, mesh, z, shownFor: null, grip: { id: `shop-${ware.id}`, verb: "press", on: this.group, object: mesh, radius: WARE_SIZE * SHOP.larger * 0.4, isWhole: true, enabled: false, onPress: () => this.reachFor(window) } };
+      const window: Window = { ware, mesh, z, shownFor: null, grip: { id: `shop-${ware.id}`, verb: "press", clicks: "key", on: this.group, object: mesh, radius: WARE_SIZE * SHOP.larger * 0.4, isWhole: true, enabled: false, onPress: () => this.reachFor(window) } };
       return window;
     });
     this.group.add(this.fronts, trim, ...wares.map(({ mesh }) => mesh));
