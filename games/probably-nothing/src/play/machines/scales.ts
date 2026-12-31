@@ -162,7 +162,7 @@ export class Scales extends Machine {
       const home = { at: new THREE.Vector3(GIFT.x + (i - (GIVEN - 1) / 2) * GIFT.apart, GIFT.y + 0.005, GIFT.z), turn: turned(GIFT.tilt) };
       this.homes.push(home);
       this.moving(object, ...home.at.toArray()).quaternion.copy(home.turn);
-      const grip: Grip = { id: `given-${i}`, on: this.group, object, radius: 0.12, enabled: false, verb: "carry", mass: 0.5, sockets: this.sockets, onDrop: (to) => to && this.land(grip, to) };
+      const grip: Grip = { id: `given-${i}`, on: this.group, object, radius: 0.12, enabled: false, verb: "carry", mass: 0.5, madeOf: "brass", sockets: this.sockets, onDrop: (to) => to && this.land(grip, to) };
       this.grips.push(grip);
     }
     this.hang();
@@ -201,7 +201,6 @@ export class Scales extends Machine {
     grip.enabled = false;
     this.sinceLanded = 0;
     this.swing += to === this.toCat ? 1.6 : -2.6;
-    this.sounds.impact(0.9, 4, "brass");
     if (to === this.toCat) {
       this.refused = { button, since: 0 };
       return;

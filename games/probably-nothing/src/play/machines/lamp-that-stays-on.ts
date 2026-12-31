@@ -116,12 +116,11 @@ export class LampThatStaysOn extends Machine {
     this.beside = place("lamp", TOUCHING + SHORT);
     this.sockets.push(this.beside, place("box", WRONG - SHORT));
     this.grip = {
-      id: "battery", on: this.group, object: pieces.battery, radius: 0.22, enabled: false, verb: "carry", mass: 1.6, sockets: this.sockets,
+      id: "battery", on: this.group, object: pieces.battery, radius: 0.22, enabled: false, verb: "carry", mass: 1.6, madeOf: "brass", sockets: this.sockets,
       onDrop: (socket) => {
         if (!socket) return;
         this.grip.enabled = false;
         this.placed = { at: socket.id === "lamp" ? "lamp" : "box", since: 0 };
-        this.sounds.impact(1.2, 2.4);
       },
     };
     this.grips.push(this.grip);
@@ -198,7 +197,7 @@ export class LampThatStaysOn extends Machine {
     }
     if (before < flies) {
       this.sounds.boing(1, 0.9);
-      this.send(battery, new THREE.Vector3(HOME_X, 0, ROW), { seconds: over - flies, hop: 0.95, then: () => this.sounds.impact(1.4, 4) });
+      this.send(battery, new THREE.Vector3(HOME_X, 0, ROW), { seconds: over - flies, hop: 0.95, then: () => this.sounds.impact(1.4, 4, "brass") });
     }
     if (since < over + 0.1) return;
     this.placed = null;

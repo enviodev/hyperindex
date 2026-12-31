@@ -190,7 +190,7 @@ export class LooseToys {
       this.floor.add(object);
       const toy: LooseToy = {
         object, shape, mass, fills, spot, loose: null, keeper: null, taps: 0, leftAt: null, fliesFor: 0, duckAt: null, isForThem: false,
-        grip: { id: `loose-${KINDS[spot.toy]!.id}`, on: this.floor, object, radius: 0.17, enabled: false, verb: "carry", mass, sockets: [], falls: true, owner: "nobody", onDrop: (_, velocity) => this.letGo(toy, velocity), onFlick: (velocity) => this.flick(toy, velocity) },
+        grip: { id: `loose-${KINDS[spot.toy]!.id}`, on: this.floor, object, radius: 0.17, enabled: false, verb: "carry", mass, madeOf, sockets: [], falls: true, owner: "nobody", onDrop: (_, velocity) => this.letGo(toy, velocity), onFlick: (velocity) => this.flick(toy, velocity) },
       };
       this.lieDown(toy);
       parts.hands.add(toy.grip);

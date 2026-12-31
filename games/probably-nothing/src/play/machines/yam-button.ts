@@ -88,7 +88,7 @@ export class YamButton extends Machine {
     this.stall.add(this.dome, plank);
     const mesh = plank.children[0] as THREE.Mesh;
     this.plank = { mesh, straight: Float32Array.from(mesh.geometry.getAttribute("position").array) };
-    this.grips.push({ id: "free-yams", on: this.group, object: this.dome, radius: 0.19, enabled: false, verb: "press", onPress: () => this.press() });
+    this.grips.push({ id: "free-yams", on: this.group, object: this.dome, radius: 0.19, enabled: false, verb: "press", clicks: "quiet", onPress: () => this.press() });
     this.arrange();
   }
   private press(): void {

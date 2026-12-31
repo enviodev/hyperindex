@@ -130,7 +130,7 @@ export class ShapeSorter extends Machine {
   private shape(id: ShapeId, object: THREE.Group): Shape {
     this.moving(object, ...HOMES[id].toArray());
     const grip: Grip = {
-      id, on: this.group, object, radius: 0.17, enabled: false, verb: "carry", mass: 1.4, sockets: this.sockets,
+      id, on: this.group, object, radius: 0.17, enabled: false, verb: "carry", mass: 1.4, madeOf: "wood", sockets: this.sockets,
       onDrop: (socket) => socket && this.try(id),
     };
     this.grips.push(grip);

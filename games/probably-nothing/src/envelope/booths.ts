@@ -73,13 +73,13 @@ export class Booths extends Machine {
       this.group.add(group);
       const booth: Booth = {
         group, sign, asks, option: null,
-        grip: { id: `ask-${i}`, verb: "press", on: this.group, object: asks, radius: ASKS.radius * 1.3, enabled: false, onPress: () => this.ask(booth) },
+        grip: { id: `ask-${i}`, verb: "press", clicks: "quiet", on: this.group, object: asks, radius: ASKS.radius * 1.3, enabled: false, onPress: () => this.ask(booth) },
       };
       this.sockets.push({ id: `booth-${i}`, on: group, at: new THREE.Vector3(0, SLOT.y, SLOT.z), snapsWithin: 0.17, accepts: () => booth.option !== null && this.chosen === null });
       return booth;
     });
     this.moving(envelope.group, 0, 0, 0).visible = false;
-    this.carried = { id: "the-envelope", verb: "carry", mass: 0.2, on: this.group, object: envelope.group, radius: 0.14, isWhole: true, enabled: false, sockets: this.sockets, onDrop: (socket) => this.put(socket) };
+    this.carried = { id: "the-envelope", verb: "carry", mass: 0.2, madeOf: "paper", on: this.group, object: envelope.group, radius: 0.14, isWhole: true, enabled: false, sockets: this.sockets, onDrop: (socket) => this.put(socket) };
     this.grips.push(this.carried, ...this.booths.map(({ grip }) => grip));
   }
   /** What is offered here, and what there is to give: so many dollars, or the slip for an envelope that isn't here. */

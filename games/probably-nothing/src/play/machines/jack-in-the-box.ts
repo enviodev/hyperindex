@@ -132,12 +132,14 @@ export class JackInTheBox extends Machine {
           this.since = 0;
         },
       },
-      { id: "lid", on: this.group, object: this.lid, radius: 0.2, enabled: false, verb: "press", onPress: () => this.shutLid() },
+      { id: "lid", on: this.group, object: this.lid, radius: 0.2, enabled: false, verb: "press", clicks: "quiet", onPress: () => this.shutLid() },
     );
     this.place(0);
   }
   private get countWords(): TextLine[] {
-    return [hand(this.turnedBy === 0 ? "THE WHOLE NOTEBOOK" : `${boxesBy(this.turnedBy).toLocaleString("en-US")} boxes`, 75)];
+    // The hand would have to write it too small to be read.
+    if (this.turnedBy === 0) return [{ text: "THE WHOLE NOTEBOOK", size: 67, weight: 500 }];
+    return [hand(`${boxesBy(this.turnedBy).toLocaleString("en-US")} boxes`, 75)];
   }
 
   open(): void {

@@ -191,7 +191,7 @@ export class MarbleTower extends Machine {
     const socket = (id: string, at: THREE.Vector3, snapsWithin: number): Socket => ({ id, on: this.group, at, snapsWithin, accepts: () => this.isOpen && this.rung === 0 });
     this.funnel = socket("funnel", new THREE.Vector3(FUNNEL.x - 0.1, FUNNEL.y + BALL + 0.02, TRACK_Z), 0.09);
     this.sockets.push(this.funnel, socket("hole", new THREE.Vector3(0, HOLE.y, FACE + 0.05), 0.05), socket("cup", new THREE.Vector3(CUP.x, CUP.high + 0.04, CUP.z), 0.05));
-    this.grips.push({ id: "ball", on: this.group, object: this.ball, radius: 0.13, enabled: false, verb: "carry", mass: 0.8, sockets: this.sockets, onDrop: (socket) => socket && this.drop(socket) });
+    this.grips.push({ id: "ball", on: this.group, object: this.ball, radius: 0.13, enabled: false, verb: "carry", mass: 0.8, madeOf: "wood", sockets: this.sockets, onDrop: (socket) => socket && this.drop(socket) });
 
     const [paper, ink] = ["#f8efd6", "#2e2018"];
     const label = (lines: { text: string; size: number; color?: string }[], width: number, height: number, [x, y, z]: readonly [number, number, number], align: CanvasTextAlign = "center") => {
