@@ -108,7 +108,7 @@ test.skipIf(whyNothingIsHeard)("a voice is as loud whichever way one looks, and 
     audio.setVolume(0, 0, 1);
     const recording = audio.context.createBuffer(1, RATE, RATE);
     recording.copyToChannel(Float32Array.from({ length: RATE }, (_, i) => Math.sin((i / RATE) * 2 * Math.PI * 1000) * 0.4), 0);
-    audio.sits("telephone", () => roundAbout(0.5));
+    audio.sit({ telephone: () => roundAbout(0.5) });
     const head = new THREE.PerspectiveCamera();
     head.position.y = 1.35;
     for (const [i, turn] of FEWER_HEADS.entries()) at(i * each, () => {
@@ -156,8 +156,8 @@ test("whatever is played in from() is heard from there, all of it, and what come
     } catch {}
     audio.pop();
   });
-  // The wheels are under whoever hears them. And a lamp of a hall, and what is heard from the far end of the line or from everywhere at once.
-  expect({ placeless, after: sidesOf(after!).length }).toEqual({ placeless: ["railJoint", "coldLamp", "toot 2", "giantStep 1", "giantStep 2", "giantStep 3", "giantStep 4", "giantCreak", "giantBreath", "stomp"], after: 0 });
+  // A lamp of a hall, and what is heard from the far end of the line or from everywhere at once.
+  expect({ placeless, after: sidesOf(after!).length }).toEqual({ placeless: ["coldLamp", "toot 2", "giantStep 1", "giantStep 2", "giantStep 3", "giantStep 4", "giantCreak", "giantBreath", "stomp"], after: 0 });
 });
 
 test("a place goes along with its thing, is given back, and without a camera there is none", async () => {

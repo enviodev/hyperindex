@@ -17,7 +17,7 @@ export class Whistle {
   private readonly ride: Ride;
   private readonly answers: Answers;
   /** What is blown just now, for as long as the cord is down. */
-  private toot: Partial<Toot> | null = null;
+  private toot: Toot | null = null;
   /** On some rides somebody toots before the driver does, once. */
   private readonly isEarly: boolean;
 
@@ -34,7 +34,7 @@ export class Whistle {
     const { ride } = this;
     ride.attention.answers(ANSWERED_FOR);
     // Nobody holds what is blown from elsewhere.
-    this.toot = ride.services.audio.toot(ride.services.talk.busy ? UNDER_WORDS : 1) ?? null;
+    this.toot = ride.services.audio.toot(ride.services.talk.busy ? UNDER_WORDS : 1);
     this.answers.toot();
     ride.life.whistle();
     for (const room of ride.rooms) room.whistle();
@@ -57,8 +57,8 @@ export class Whistle {
     if (input.justPressed("whistle") && !ride.isHolding && !isSilent) hands.touches++;
     cord.update(dt, { isFingerDown: input.held.has("press"), isKeyDown: input.held.has("whistle") && !ride.isHolding, isSilent });
     if (!toot) return;
-    if (cord.isHeld) return toot.bend?.(1 - SAGS * cord.beyond);
-    toot.release?.();
+    if (cord.isHeld) return toot.bend(1 - SAGS * cord.beyond);
+    toot.release();
     this.toot = null;
   }
 }

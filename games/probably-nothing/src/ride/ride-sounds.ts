@@ -75,5 +75,6 @@ export class RideSounds {
     const { audio } = this;
     for (const set of [audio.setCart, audio.setWheels, audio.setRigs, audio.setSteam, audio.cryo, audio.hum, audio.musicBox]) set.call(audio, 0);
     audio.setQuiet(false);
+    audio.sit({});
   }
 }

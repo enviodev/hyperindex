@@ -1,5 +1,5 @@
 // The train is the drummer: the wheels knock on the beat of the band, as often as the wagon is fast, and make room for words.
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { GameAudio, type SongId } from "../src/engine/audio.ts";
 import { Random } from "../src/engine/math.ts";
 import { type Bed, bedOf, everyAt, HowOften, wheelsIn } from "../src/engine/wheels.ts";
@@ -148,6 +148,31 @@ test("on every song the wheels are where the band is, from the first beat after 
   expect(faults).toEqual([]);
 });
 
+test("whoever stops for a moment and goes on hears the wheels on the very next beat", async () => {
+  const { paper, audio, roll, knocks } = await openPaper();
+  audio.play("grief");
+  roll(3, 5);
+  const waits = Array.from({ length: 12 }, () => {
+    roll(0, 0.1);
+    const goesOn = paper.clock.now;
+    roll(3, 2.13);
+    return Math.min(...knocks(goesOn)) - goesOn;
+  });
+  expect(waits.filter((seconds) => seconds > 60 / BEATS_A_MINUTE.grief + DT)).toEqual([]);
+});
+
+test("on the ride that has the tune of the room, the wheels are on the beat of that tune", async () => {
+  const { paper, audio, roll, knocks } = await openPaper();
+  audio.play("cabin");
+  const tune = () => paper.sources.find(({ kind, loop, buffer }) => kind === "BufferSource" && loop && (buffer as AudioBuffer).duration > 60);
+  await vi.waitFor(() => expect(tune()).toBeDefined(), 20_000);
+  roll(0, 1.3);
+  const setsOff = paper.clock.now;
+  roll(3, 10);
+  const off = knocks(setsOff).map((at) => offTheGrid(at - tune()!.startsAt!, 60 / 84));
+  expect({ late: off.filter((seconds) => seconds > EVEN), many: off.length > 20 }).toEqual({ late: [], many: true });
+}, 30_000);
+
 test("under a voice, and in the quiet after it, there are half as many, and they go on when the music is silenced", async () => {
   const { paper, audio, roll, knocks } = await openPaper();
   audio.play("bright");
@@ -173,10 +198,10 @@ test("under a voice, and in the quiet after it, there are half as many, and they
 
 test("one hears at once that the wagon moves, and never when it comes out of the settings", () => {
   const heard: string[] = [];
-  const audio = new Proxy({}, { get: (_, name) => (given: unknown) => void (name === "creak" ? heard.push("creak") : name === "setWheels" && heard.push(`${given}`)) }) as GameAudio;
+  const audio = new Proxy({}, { get: (_, name) => (given: unknown) => void (name === "creak" ? heard.push("creak") : name === "setWheels" ? heard.push(`${given}`) : name === "sit" && heard.push("nobody sits here any more")) }) as GameAudio;
   const sounds = new RideSounds(audio);
   sounds.begin("bright", "genesis" satisfies keyof typeof LOOKS);
   for (const speed of [0, 0.02, 0.1, 3, 0, 3, 0]) sounds.rolls(speed, DT);
   sounds.end();
-  expect(heard).toEqual(["0", "creak", "0.02", "0.1", "3", "0", "3", "0", "0"]);
+  expect(heard).toEqual(["0", "creak", "0.02", "0.1", "3", "0", "3", "0", "0", "nobody sits here any more"]);
 });

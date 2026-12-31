@@ -133,6 +133,9 @@ interface Bend {
   toWorld(point: Point): Point;
 }
 
+/** Where whoever speaks sits, asked anew whenever somebody listens. */
+type Seats = Partial<Record<Device, () => Point>>;
+
 interface HowPlayed {
   volume?: number;
   pitch?: number;
@@ -196,7 +199,7 @@ export class GameAudio {
   private place: Place | null = null;
   /** Whoever listens, since when, and how what is on the line is bent into the world. */
   private listener: { ear: Ear; since: number; bend: Bend | null } | null = null;
-  private readonly seats = new Map<Device, () => Point>();
+  private seats: Seats = {};
   /** The voices that are to be heard now, and where from. */
   private readonly voices = new Map<StereoPannerNode, Device>();
   /** For what is only heard from the other end of the line, or a moment after the sound itself. */
@@ -493,13 +496,13 @@ export class GameAudio {
       this.place = before;
     }
   }
-  /** Where a voice comes from. Without this it is where whoever lets it speak says. */
-  sits(device: Device, at: () => Point): void {
-    this.seats.set(device, at);
+  /** Where the voices come from in this place, and nowhere else. One without a seat is where whoever lets it speak says. */
+  sit(seats: Seats): void {
+    this.seats = seats;
   }
   /** Which side a voice is on, or null if nobody knows. Words come first: they are never far on one side, never softer and never duller. */
   private sideOf(device: Device): number | null {
-    const seat = this.seats.get(device);
+    const seat = this.seats[device];
     return seat && this.knowsWhere ? clamp(this.heardFrom(seat()).pan, -MOST_ASIDE, MOST_ASIDE) : null;
   }
 
@@ -529,33 +532,31 @@ export class GameAudio {
   }
   /** The wheels go by this from now on. */
   private keepTime(begins: number, { bpm }: Song): void {
-    this.takeWheelsBack();
-    this.setsOff = null;
     this.beatSeconds = 60 / bpm;
     this.quarters = new Beat(begins, this.beatSeconds);
+    this.setsOff = null;
+    this.takeWheelsBack();
   }
-  /** Whatever hasn't been heard yet won't be. */
+  /** Whatever hasn't been heard yet won't be, and its beats are free again. */
   private takeWheelsBack(): void {
     for (const { source, at } of this.toCome) if (at > this.now) source.stop(this.now);
     this.toCome = [];
+    this.quarters.goBackTo(this.now);
   }
   /** Goes in one beat ahead: longer than nearly every pause of the page, and short enough to follow the eyes of the driver. */
   private turnWheels(): void {
     const { now, quarters, beatSeconds: seconds } = this;
     const every = this.howOften.at(this.wheelSpeed, now);
-    if (every === 0) return quarters.skipTo(now);
+    if (every === 0) return;
     this.toCome = this.toCome.filter(({ at }) => at > now);
     const hasVoice = this.speaking.size > 0 || now - this.lastWord < REST_AFTER_WORDS;
     for (const { step, at } of quarters.due(now, now + seconds)) {
       this.setsOff ??= step;
-      this.knock(wheelsIn({ at, seconds, nth: step }, every, { wheel: this.wheel, bed: this.bed, hasVoice, first: this.setsOff }));
+      this.toCome.push(...this.knock(wheelsIn({ at, seconds, nth: step }, every, { wheel: this.wheel, bed: this.bed, hasVoice, first: this.setsOff }), this.nowhere.around));
     }
   }
-  private knock(hits: readonly Hit[]): void {
-    for (const { sound, volume, ...how } of hits) {
-      const played = this.playToy(sound, { ...how, volume: volume * WHEELS_AT, to: this.nowhere.around });
-      if (played) this.toCome.push(played);
-    }
+  private knock(hits: readonly Hit[], to: AudioNode): Played[] {
+    return hits.flatMap(({ sound, volume, ...how }) => this.playToy(sound, { ...how, volume: volume * WHEELS_AT, to }) ?? []);
   }
   setWind(volume: number): void {
     this.glide(this.wind.gain, volume, 1.5);
@@ -764,7 +765,7 @@ export class GameAudio {
     source.buffer = recording;
     const panner = context.createStereoPanner();
     panner.pan.value = this.sideOf(device) ?? clamp(pan, -0.8, 0.8);
-    if (this.seats.has(device)) this.voices.set(panner, device);
+    if (this.seats[device]) this.voices.set(panner, device);
     const filter = (type: BiquadFilterType, hertz: number, q = 0.7, gain = 0) => {
       const node = context.createBiquadFilter();
       node.type = type;
@@ -853,7 +854,7 @@ export class GameAudio {
   }
   /** Two axles over one joint, whenever it is asked for: for a train that nobody drives. */
   railJoint(): void {
-    this.knock(pairAt(this.now, 60 / this.song.bpm, 1));
+    this.knock(pairAt(this.now, this.beatSeconds, 1), this.around);
   }
   strike(): void {
     this.noiseHit(this.now, 0.245 + Math.random() * 0.14, 0.018, "bandpass", 2400 + Math.random() * 900, this.effects, undefined, 3);

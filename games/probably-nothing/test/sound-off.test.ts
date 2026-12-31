@@ -19,7 +19,7 @@ const recording = (audio: GameAudio, seconds: number): AudioBuffer => {
   return buffer;
 };
 /** Neither a sound nor a volume. */
-const NOT_HEARD = ["constructor", "update", "wake", "stop", "setVolume", "gateMusic", "hushMusic", "setRoom", "prepareRooms", "setQuiet", "setHash", "voiceLoudness", "note", "from", "listensFrom", "sits", "wheelIs"];
+const NOT_HEARD = ["constructor", "update", "wake", "stop", "setVolume", "gateMusic", "hushMusic", "setRoom", "prepareRooms", "setQuiet", "setHash", "voiceLoudness", "note", "from", "listensFrom", "sit", "wheelIs"];
 const source = readFileSync(new URL("../src/engine/audio.ts", import.meta.url), "utf8");
 const isPrivate = (name: string) => new RegExp(`^  private (async )?${name}\\(`, "m").test(source);
 /** All that others can call, so a new one is in here by itself. Those that can't do with a 1 for everything say what they need. */
