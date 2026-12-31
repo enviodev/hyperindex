@@ -8,8 +8,8 @@ import type { World } from "./world.ts";
 
 /** Seconds. The ride home has no job, and ends with a visit that takes two minutes. */
 const VISIT = 120;
-/** Everybody who does something else than what ./rides-judged.ts has recorded, with the seconds that a ride may take them, and that they may stand at one step of a job. */
-const LONGEST = { "touches the wrong thing": { ride: 190, stand: 60 }, "presses anywhere": { ride: 240, stand: 60 }, "hurries on": { ride: 110, stand: 6 } } as const satisfies Partial<Record<Player, { ride: number; stand: number }>>;
+/** Everybody who does something else than what ./rides-judged.ts has recorded, with the seconds that a ride may take them, and that they may stand at one step of a job. Whoever presses anywhere does so by chance: of ten seeds on halt and on letters the longest took 273 s. */
+const LONGEST = { "touches the wrong thing": { ride: 190, stand: 60 }, "presses anywhere": { ride: 280, stand: 60 }, "hurries on": { ride: 110, stand: 6 } } as const satisfies Partial<Record<Player, { ride: number; stand: number }>>;
 type Odd = keyof typeof LONGEST;
 const ODD = Object.keys(LONGEST) as Odd[];
 
