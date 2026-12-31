@@ -818,7 +818,8 @@ export interface StickyNote {
   color: "yellow" | "pink" | "blue" | "green";
 }
 const NOTE_PAPER: Record<StickyNote["color"], string> = { yellow: "#ffe27a", pink: "#ffb3bd", blue: "#a9d8f5", green: "#c3e88f" };
-export const NOTE_SIZE = 1.45;
+/** So large that a phone held upright has all of it in its narrow picture, and its title large enough, for as long as it takes to read. */
+export const NOTE_SIZE = 1.55;
 /**
  * A note in crayon, NOTE_SIZE metres wide, that faces +z. Its glue is along the top,
  * at y = 0, and its lower corners have started to curl.
