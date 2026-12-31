@@ -1,6 +1,8 @@
 // The rulers of test/whole/ measure what they say: each is held to a picture that is known.
 import sharp from "sharp";
+import * as THREE from "three";
 import { expect, test } from "vitest";
+import { whereTheyAreNow } from "./shared/misplaced.ts";
 import { flashesIn, inkOf, largestPatch, measure, stairsIn } from "./whole/measure.ts";
 
 const drawn = (shapes: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="#fff6e4"/>${shapes}</svg>`)).png().toBuffer();
@@ -32,4 +34,15 @@ test("counts flashes, and one that swells once in two seconds as no more than on
   const seconds = Array.from({ length: 40 }, (_, i) => i / 10);
   const wave = (times: number, strong: number) => seconds.map((at) => 0.4 + strong * Math.sin(at * times * Math.PI * 2));
   expect({ still: flashesIn(wave(0, 0.2), 0.1), slow: flashesIn(wave(0.4, 0.2), 0.1), weak: flashesIn(wave(3, 0.04), 0.1), fast: flashesIn(wave(3, 0.2), 0.1), flickers: flashesIn(wave(3, 0.04), 0.1, 0.01) }).toEqual({ still: 0, slow: 1, weak: 0, fast: 3, flickers: 3 });
+});
+
+test("a ray meets a duck that has gone somewhere else since the last one", () => {
+  const ducks = new THREE.InstancedMesh(new THREE.SphereGeometry(1), new THREE.MeshBasicMaterial(), 1);
+  const meets = (x: number): boolean => new THREE.Raycaster(new THREE.Vector3(x, 0, 5), new THREE.Vector3(0, 0, -1)).intersectObject(ducks).length > 0;
+  ducks.setMatrixAt(0, new THREE.Matrix4());
+  const before = meets(0);
+  ducks.setMatrixAt(0, new THREE.Matrix4().makeTranslation(40, 0, 0));
+  const byItself = meets(40);
+  whereTheyAreNow([ducks]);
+  expect({ before, byItself, now: meets(40) }).toEqual({ before: true, byItself: false, now: true });
 });

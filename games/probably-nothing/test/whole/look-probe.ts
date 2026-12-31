@@ -7,7 +7,7 @@ import type { Hands, Readable } from "../../src/play/hands.ts";
 import type { Place, Services } from "../../src/services.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { line } from "../../src/world/line.ts";
-import { type Drawn, instanceAt, isIn, isShown, isSolid, isUnbent, materialsOf, type Misplaced, openMisplaced } from "../shared/misplaced.ts";
+import { type Drawn, instanceAt, isIn, isShown, isSolid, isUnbent, materialsOf, type Misplaced, openMisplaced, whereTheyAreNow } from "../shared/misplaced.ts";
 import type { Lettering } from "./lettering.ts";
 import { type LightAt, openLight } from "./light-probe.ts";
 import type { Spot } from "./probe.ts";
@@ -134,6 +134,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     if (groups.length === 0) return null;
     for (const group of [...groups, people.group, cart.group]) group.updateWorldMatrix(true, true);
     camera.updateMatrixWorld();
+    whereTheyAreNow([...groups, people.group, cart.group]);
     const first = (roots: THREE.Object3D[]) => ray.intersectObjects(roots, true).find(({ object }) => isShown(object) && isSolid(object as Drawn))?.distance ?? Infinity;
     let [all, hidden] = [0, 0];
     const { across, down } = PEEPHOLES;
@@ -152,6 +153,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
     const { camera } = gfx;
     const eye = place instanceof Ride ? place.camera.position : camera.position;
     const readables = [...((place as unknown as { hands?: Hands }).hands?.readables() ?? [])].filter(({ isOutside }) => !isOutside);
+    whereTheyAreNow([place.scene]);
     const solids: Drawn[] = [];
     const written: { mesh: Drawn; instance: number; matrix: THREE.Matrix4; words: { word: Lettering; at: THREE.Vector3[] }[]; id: string }[] = [];
     place.scene.traverseVisible((object) => {
