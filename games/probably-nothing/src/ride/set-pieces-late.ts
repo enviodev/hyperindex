@@ -8,6 +8,8 @@ import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH, litByHalls } from "../world/hall-light.ts";
 import { beam, HALF_WIDTH } from "../world/surfaces.ts";
 import { bayZ, type Hall, type ThingRecord } from "../world/tunnel.ts";
+import { NEW_THINGS } from "./hall-book.ts";
+import { HeldBreath, HOLDS_ITS_BREATH } from "./held-breath.ts";
 import type { Ride } from "./ride.ts";
 import { sightSides } from "./sights/index.ts";
 import { otherColor, Visitors } from "./visitors.ts";
@@ -133,28 +135,35 @@ export class Bank extends Dials {
   }
 }
 
+const LAMPS_NOW = "#fff0d8";
+const AMONG_THE_RIGS = NEW_THINGS.merge.filter(({ isLight }) => !isLight);
 /** September 2022. Rows of the computer from the first ride, and then they may all sleep. */
 export class Rigs implements SetPiece {
-  /** The first block without them, 15,537,394. */
-  private static readonly QUIET = 6;
   private readonly digging: Crowd;
   private readonly asleep: Crowd;
   private off = false;
   private darkFor = 0;
+  /** While everybody waits whether it has worked. The first block without the machines is 15,537,394. */
+  private breath: HeldBreath | null = null;
+  private hasHeld = false;
   constructor(digging: Pick<Model, "parts">, asleep: Pick<Model, "parts">) {
     this.digging = new Crowd(digging, 28);
     this.asleep = new Crowd(asleep, 28);
   }
   start(ride: Ride): void {
     ride.scene.add(this.digging.group, this.asleep.group);
-    for (const hall of ride.tunnel.halls) if (hall.index < Rigs.QUIET) hall.bright = 0.7;
+    for (const hall of ride.tunnel.halls) if (hall.index < HOLDS_ITS_BREATH) hall.bright = 0.7;
     this.arrange(ride);
   }
   enter(ride: Ride, hall: Hall): void {
-    if (hall.index === Rigs.QUIET && !this.off) this.switchOff(ride);
+    if (hall.index >= HOLDS_ITS_BREATH && !this.hasHeld) {
+      this.hasHeld = true;
+      const breath = (this.breath = new HeldBreath({ halls: ride.tunnel.halls.length, isStill: ride.services.gfx.reducedMotion }));
+      ride.tunnel.breath = (index) => breath.at(index);
+    }
     this.arrange(ride);
   }
-  /** The roar goes, and the tune that was under it all the time goes on. */
+  /** The battery is on. The roar goes and all lamps with it, and the tune that was under it all the time goes on. */
   private switchOff(ride: Ride): void {
     this.off = true;
     this.darkFor = LAMPS_BACK_AFTER;
@@ -165,14 +174,25 @@ export class Rigs implements SetPiece {
       ride.tunnel.switchOff(hall);
     }
   }
+  /** Every lamp is on, and it costs next to nothing. */
+  private shineAnew(ride: Ride): void {
+    for (const hall of ride.tunnel.halls) {
+      if (hall.index < HOLDS_ITS_BREATH - 2) continue;
+      hall.bright = 0.9;
+      // One that is on already only turns white, or it would go out and warm up again.
+      if (hall.lit) hall.color.set(LAMPS_NOW);
+      else ride.tunnel.switchOn(hall, LAMPS_NOW);
+    }
+    ride.services.audio.play("bright");
+  }
   private arrange(ride: Ride): void {
     this.digging.begin();
     this.asleep.begin();
     const first = Math.max(0, ride.hallIndex - 1);
     for (let hall = first; hall < Math.min(ride.tunnel.halls.length, first + 7); hall++) {
       for (const side of [-1, 1] as const) {
-        // Where something else happens, there is no room for them.
-        if (ride.isClaimed(hall, side)) continue;
+        // Where something else happens, there is no room for them. What was made to stand between two of them leaves them where they are.
+        if (ride.isClaimed(hall, side) && !AMONG_THE_RIGS.some((one) => one.hall === hall && one.side === side)) continue;
         for (const bay of [1, 3]) {
           const z = -hall * HALL_LENGTH - bayZ(bay);
           (this.off ? this.asleep : this.digging).add(at(side * 2.55, 0.02, z, (-side * Math.PI) / 2, 1.35));
@@ -188,21 +208,28 @@ export class Rigs implements SetPiece {
       this.switchOff(ride);
       this.arrange(ride);
     }
+    this.breathe(ride, dt);
     if (!this.off) {
-      audio.setRigs(0.3);
+      audio.setRigs(0.3 * (this.breath?.at(HOLDS_ITS_BREATH) ?? 1));
       if (Math.random() < dt * 5) gfx.addShake(0.05);
       return;
     }
     if (this.darkFor <= 0) return;
     this.darkFor -= dt;
-    if (this.darkFor > 0) return;
-    // Every lamp back on, and it costs next to nothing.
-    for (const hall of ride.tunnel.halls) {
-      if (hall.index < Rigs.QUIET - 2) continue;
-      hall.bright = 0.9;
-      ride.tunnel.switchOn(hall, "#fff0d8");
+    if (this.darkFor <= 0) this.shineAnew(ride);
+  }
+  /** The lamps go down, and nobody is in the dark. If the machines still run, they lie down while nobody could say when. */
+  private breathe(ride: Ride, dt: number): void {
+    const { breath } = this;
+    if (!breath) return;
+    breath.update(dt, { speaks: ride.teller.says === "story", goesOn: ride.fast || ride.hallIndex !== HOLDS_ITS_BREATH });
+    if (breath.isTurned && !this.off) {
+      this.off = true;
+      ride.services.audio.setRigs(0, 1.6);
+      this.arrange(ride);
+      this.shineAnew(ride);
     }
-    audio.play("bright");
+    if (breath.isOver) this.breath = ride.tunnel.breath = null;
   }
   dispose(): void {
     this.digging.dispose();

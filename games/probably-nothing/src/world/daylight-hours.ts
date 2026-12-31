@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { ChapterId } from "../../shared/chapters.ts";
-import { lerp, smoothstep } from "../engine/math.ts";
+import { lerp } from "../engine/math.ts";
 
 export type ViewId = "golden" | "sunset" | "dusk" | "moon" | "dawn" | "sunrise" | "morning";
 
@@ -111,13 +111,6 @@ export type DaylightChapter = keyof typeof BEATS;
 export const beatIn = (chapter: DaylightChapter, hall: number): Beat => BEATS[chapter].findLast((each) => each.hall <= hall) ?? BEATS[chapter][0];
 /** The wall that the sun is behind: 1 is on the right. It stays behind it for a whole ride. */
 export const sunnySide = (chapter: DaylightChapter): -1 | 1 => (HOURS[BEATS[chapter][0].hour].side > 0 ? 1 : -1);
-
-/** Here the lamp far off goes dim, as a share of the way, and comes back. */
-const DIPS: Partial<Record<DaylightChapter, { at: number; for: number; to: number }>> = { merge: { at: 0.36, for: 0.09, to: 0.2 } };
-export function lampLevel(chapter: DaylightChapter, along: number): number {
-  const dip = DIPS[chapter];
-  return dip ? lerp(dip.to, 1, smoothstep(0.25, 1, Math.abs(along - dip.at) / dip.for)) : 1;
-}
 
 const NUMBERS = ["houseLamp", "power", "side", "height", "clouds", "skyPower", "haze", "fill"] as const satisfies readonly (keyof Numbers)[];
 const COLORS = ["tint", "sun", "sky"] as const satisfies readonly (keyof Colors)[];
