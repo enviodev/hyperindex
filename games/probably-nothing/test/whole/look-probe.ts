@@ -7,7 +7,8 @@ import type { Hands, Readable } from "../../src/play/hands.ts";
 import type { Place, Services } from "../../src/services.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
 import { line } from "../../src/world/line.ts";
-import { type Drawn, instanceAt, isIn, isShown, isSolid, isUnbent, materialsOf, type Misplaced, openMisplaced, whereTheyAreNow } from "../shared/misplaced.ts";
+import { behindWagon } from "../shared/behind-wagon.ts";
+import { type Drawn, instanceAt, isIn, isSolid, isUnbent, materialsOf, type Misplaced, openMisplaced, whereTheyAreNow } from "../shared/misplaced.ts";
 import type { Lettering } from "./lettering.ts";
 import { type LightAt, openLight } from "./light-probe.ts";
 import type { Spot } from "./probe.ts";
@@ -126,27 +127,6 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
   }
 
   const ray = new THREE.Raycaster();
-  /** Points of the window that are looked through, across and down. */
-  const PEEPHOLES = { across: 64, down: 40 };
-  function sceneHidden(hall: number): number | null {
-    const { camera, cart, people, sights } = rideNow() as unknown as { camera: THREE.PerspectiveCamera; cart: { group: THREE.Group }; people: { group: THREE.Group }; sights: { hall: number; group: THREE.Group; pointIn(hall: number): THREE.Vector3 | null }[] };
-    const groups = sights.filter((sight) => sight.pointIn(hall)).map(({ group }) => group);
-    if (groups.length === 0) return null;
-    for (const group of [...groups, people.group, cart.group]) group.updateWorldMatrix(true, true);
-    camera.updateMatrixWorld();
-    whereTheyAreNow([...groups, people.group, cart.group]);
-    const first = (roots: THREE.Object3D[]) => ray.intersectObjects(roots, true).find(({ object }) => isShown(object) && isSolid(object as Drawn))?.distance ?? Infinity;
-    let [all, hidden] = [0, 0];
-    const { across, down } = PEEPHOLES;
-    for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) {
-      ray.setFromCamera(new THREE.Vector2(((i + 0.5) / across) * 2 - 1, 1 - ((j + 0.5) / down) * 2), camera);
-      const metres = first([...groups, people.group]);
-      if (metres === Infinity) continue;
-      all++;
-      if (first([cart.group]) < metres) hidden++;
-    }
-    return all === 0 ? null : hidden / all;
-  }
   function signs(least: number, among?: THREE.Object3D): Sign[] {
     const place = placeNow();
     if (!place) return [];
@@ -334,7 +314,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       const { x, y } = line.toWorld(at.clone()).project(gfx.camera);
       return { x: ((x + 1) / 2) * innerWidth, y: ((1 - y) / 2) * innerHeight };
     },
-    sceneHidden,
+    sceneHidden: (hall) => behindWagon(rideNow(), gfx.camera as THREE.PerspectiveCamera, hall),
     hold: (isHeld) => void (isHeld ? rideNow().brakes.set("test", 0) : rideNow().brakes.delete("test")),
     storytellerOutside: () => {
       const { group } = rideNow().cart.wagon.gm9;

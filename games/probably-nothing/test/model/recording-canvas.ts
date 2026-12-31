@@ -1,5 +1,8 @@
 import { parseFont, widthOf } from "./font-widths.ts";
 import { colorOf, Gradient, hexOf, lightnessOf, type Matrix, mixed, Outline, type Paint, paintOf, Path, type Point, placed, type Rgba, STILL, times, undone } from "./paints.ts";
+import { paperOf, papers } from "./papers.ts";
+
+export { paperOf };
 
 /** Words as they were written on a canvas, in its pixels from the top left corner. `x`, `y` is the middle of them. */
 export interface Lettering {
@@ -81,9 +84,6 @@ export const readers = new Set<(words: Lettering) => void>();
 /** A place on words: `share` of their width from their middle, and so much of their height up or down from it. */
 const along = ({ x, y, width, pixels, turned }: Lettering, share: number, down = 0): Point => ({ x: x + Math.cos(turned) * width * share - Math.sin(turned) * pixels * down, y: y + Math.sin(turned) * width * share + Math.cos(turned) * pixels * down });
 
-const papers = new WeakMap<object, Paper>();
-/** What was written on a canvas that `recordsWords` has been given. Null for any other picture. */
-export const paperOf = (canvas: unknown): Paper | null => (typeof canvas === "object" && canvas !== null ? (papers.get(canvas) ?? null) : null);
 /** Gives a canvas of the page a pen that paints nothing, and remembers every word. */
 export function recordsWords<T extends HTMLCanvasElement>(canvas: T): T {
   const paper = new Paper(canvas);
