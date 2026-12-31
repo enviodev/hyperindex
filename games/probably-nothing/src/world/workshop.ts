@@ -12,7 +12,19 @@ import { metreUv, roundedCorners, withConstant } from "./toy-shapes.ts";
 
 export const PAINT = { red: "#c93c2c", orange: "#e27a34", yellow: "#efb52f", green: "#57995a", teal: "#2f8a8c", blue: "#4a82bd", navy: "#4a66b0", pink: "#e79aa2", cream: "#f3e2bf" } as const;
 
-type Glued = "paint" | Exclude<MaterialId, "paint" | "quilt" | "decals" | "glow">;
+export type Glued = "paint" | Exclude<MaterialId, "paint" | "quilt" | "decals" | "glow">;
+/** One of the pieces that a shape was glued together from, so that whatever bounces off it can take it apart again: see src/play/solids-of.ts. */
+export interface GluedPiece {
+  stuff: Glued;
+  /** How many of its corners are its own. They come one piece after the other. */
+  corners: number;
+  /** How it has been turned since it was cut. */
+  turn: THREE.Quaternion;
+}
+const [PIECES, TURN] = ["pieces", "turn"];
+/** Null: nobody has glued it here. */
+export const piecesOf = ({ userData }: THREE.BufferGeometry): readonly GluedPiece[] | null => userData[PIECES] ?? null;
+const turnOf = ({ userData }: THREE.BufferGeometry): THREE.Quaternion => userData[TURN] ?? new THREE.Quaternion();
 
 /** Painted wood that is paler along its edges. Unlike the blocks of the walls, many boxes share one geometry. */
 let edgedPaint: THREE.MeshStandardMaterial | undefined;
@@ -33,6 +45,7 @@ function makeEdgedPaint(): THREE.MeshStandardMaterial {
 export function put(geometry: THREE.BufferGeometry, x: number, y: number, z: number, { tilt = 0, lean = 0, turn = 0 }: { tilt?: number; lean?: number; turn?: number } = {}): THREE.BufferGeometry {
   // One after another, as each step rounds its numbers: multiplied together they would come out a hair different.
   for (const step of [new THREE.Matrix4().makeRotationX(tilt), new THREE.Matrix4().makeRotationZ(lean), new THREE.Matrix4().makeRotationY(turn), new THREE.Matrix4().makeTranslation(x, y, z)]) move(geometry, step);
+  if (tilt || lean || turn) geometry.userData = { ...geometry.userData, [TURN]: new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, turn, lean, "YZX")).multiply(turnOf(geometry)) };
   if (geometry.boundingBox) geometry.computeBoundingBox();
   if (geometry.boundingSphere) geometry.computeBoundingSphere();
   return geometry;
@@ -140,7 +153,7 @@ export function buttonShape(): THREE.BufferGeometry {
 
 /** Collects the pieces of one thing that moves together. */
 export class Workbench {
-  private readonly pieces = new Map<Glued, THREE.BufferGeometry[]>();
+  private readonly pieces = new Map<Glued, { geometry: THREE.BufferGeometry; turn: THREE.Quaternion }[]>();
   private readonly name: string;
   private readonly random: Random;
   /** The same name has the same grain. Whoever finds the thing in a scene is told it, too. */
@@ -166,8 +179,9 @@ export class Workbench {
     }
     piece.clearGroups();
     const pieces = this.pieces.get(stuff);
-    if (pieces) pieces.push(piece);
-    else this.pieces.set(stuff, [piece]);
+    const made = { geometry: piece, turn: turnOf(geometry) };
+    if (pieces) pieces.push(made);
+    else this.pieces.set(stuff, [made]);
     return this;
   }
   async glue(): Promise<THREE.Group> {
@@ -175,7 +189,9 @@ export class Workbench {
     group.name = this.name;
     for (const [stuff, pieces] of this.pieces) {
       const material = stuff === "paint" ? (edgedPaint ??= makeEdgedPaint()) : await toyMaterial(stuff);
-      const mesh = new THREE.Mesh(mergeGeometries(pieces)!, material);
+      const whole = mergeGeometries(pieces.map(({ geometry }) => geometry))!;
+      whole.userData[PIECES] = pieces.map(({ geometry, turn }): GluedPiece => ({ stuff, corners: geometry.getAttribute("position").count, turn }));
+      const mesh = new THREE.Mesh(whole, material);
       mesh.castShadow = mesh.receiveShadow = true;
       group.add(mesh);
     }
@@ -226,6 +242,8 @@ export class Label {
   }
 }
 
+/** Whether there is something to read on it, and nothing else. */
+export const isLabel = (object: THREE.Object3D): boolean => labels.has(object);
 /** Frees the shapes a thing was made of, and its labels. Its materials belong to everybody. So do the shapes of a model, but those come back by themselves when they are next drawn. */
 export function scrap(root: THREE.Object3D): void {
   root.traverse((node) => {
