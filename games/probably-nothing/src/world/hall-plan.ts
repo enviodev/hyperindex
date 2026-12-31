@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { LevelBlock } from "../../shared/types.ts";
 import { clamp, Random } from "../engine/math.ts";
+import type { Board } from "./forest-plants.ts";
 import { HALL_LENGTH, LAMP_HEIGHT } from "./hall-light.ts";
 import { type Decal, decalCell, decalShape, glyphIndex, isOnlyInk } from "./prints.ts";
 import { beamOf, type Sunbeams } from "./sunbeams.ts";
@@ -51,6 +52,8 @@ export interface Opening {
   height: number;
   /** What may grow in through it: see forest-plants.ts. */
   inside?: { ivy: number; floor: boolean };
+  /** What shuts the wall behind the fronts beside it: see forest-plants.ts. */
+  boards?: Board[];
 }
 export interface Showpiece {
   side: -1 | 1;
@@ -155,6 +158,8 @@ const FLOOR_IS_UNDER = 0.1;
 const [IN_THE_WALL, LONGEST_PIECE] = [0.12, 2.2];
 /** From the back of a front to the board behind it. */
 const BEHIND_A_FRONT = 0.05;
+/** How far past both ends of that board, and behind it, nothing grows: a look along the wall goes in beside it. */
+const CLEAR_OF_A_BOARD = { along: 0.5, behind: 0.13 };
 /** What a scene in the middle of a hall is in front of, and what would be in front of the scene. */
 export const SCENE_BAYS: readonly number[] = [1, 2, 3];
 
@@ -366,6 +371,7 @@ export class HallPlan {
     this.placed.splice(0, Infinity, ...kept.filter(({ matrix, isOnlyInk, part }) => !((isOnlyInk || part === "sticker") && gone.containsPoint(position.setFromMatrixPosition(matrix).setX(side * position.x + 0.1)))));
     const [low, high, x] = [Math.max(0, gone.min.y), gone.max.y, this.wall + deep + BEHIND_A_FRONT];
     const [start, end] = [this.start - gone.max.z, this.start - gone.min.z];
+    for (const hole of this.openings) if (hole.side === side) (hole.boards ??= []).push({ from: this.start - end - CLEAR_OF_A_BOARD.along, to: this.start - start + CLEAR_OF_A_BOARD.along, out: deep + BEHIND_A_FRONT + CLEAR_OF_A_BOARD.behind });
     // Daylight still comes in where it did.
     const holes = this.openings.filter((hole) => hole.side === side).map(({ y, z, width, height }) => ({ from: this.start - z - width / 2, to: this.start - z + width / 2, low: y - height / 2, high: y + height / 2 }));
     const cuts = [...new Set([start, end, ...holes.flatMap((hole) => [hole.from, hole.to])])].filter((into) => into >= start && into <= end).sort((a, b) => a - b);

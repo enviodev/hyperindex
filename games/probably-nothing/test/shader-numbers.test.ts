@@ -41,7 +41,7 @@ const PARTS: Record<string, Part> = {
   "behind a hole": { shader: SUNLIGHT_FRAGMENT, from: "float behindHole(vec2 from, vec2 halfSize, float along) {", numbers: "0.03 0.04 1.0 1.0 1.0 0.6 0.0" },
   "between leaves": { shader: SUNLIGHT_FRAGMENT, from: "float betweenLeaves(vec2 from, vec4 hole, float along) {", numbers: "0.05 0.43 0.012 0.9 3.0 0.035 0.31 2.0 0.4 0.37 0.3 0.21 2.0 0.45 1.0 0.82 0.25 0.75", unfelt: { numbers: "0.05 0.43 0.012 0.9 3.0 0.035 0.31 2.0 0.4 0.37 0.3 0.21 2.0 0.45", because: "They move the picture of the leaves and blur it, and here every leaf is the same." } },
   "between bars": { shader: SUNLIGHT_FRAGMENT, from: "float betweenBars(float x, float count, float halfSize, float thick, float soft) {", numbers: "0.5 1.0 1.0 0.5 1.0 0.5 1.0 2.0 1.0", unfelt: { numbers: "0.5 0.5 1.0", because: "Whether there are bars at all, and the rounding to the nearest of them." } },
-  "sun": { shader: SUNLIGHT_FRAGMENT, from: "void main() {", numbers: "0.0 0.8 0.5 0.002 0.5 0.0 0.07 0.4 0.4 0.5 22.0 1.0 0.3 0.5 0.0 0.1 0.05 0.012 0.0 5.0 0.5 0.2 2.5 0.5 0.0 0.0 0.01 0.0 1.0 0.02 0.0 0.008 0.05 8.0 8.0 0.0 0.01 14.0 0.02 1.0 10.0 14.0 0.3 0.6 0.1 0.7 1.0", unfelt: { numbers: "0.8 0.5 0.002 0.0 0.5 0.0 0.0 0.01 0.0 8.0 0.0 0.01 14.0 0.02 1.0 10.0 14.0 1.0", because: "Where the light of a hole ends altogether, what has no paint, and how a machine without shadows looks for them." } },
+  "sun": { shader: SUNLIGHT_FRAGMENT, from: "void main() {", numbers: "0.0 0.8 0.5 0.002 0.5 0.0 0.07 0.4 0.4 0.5 22.0 1.0 0.3 0.5 0.0 0.1 0.05 0.012 0.0 5.0 0.5 0.2 2.5 0.5 0.0 0.0 0.01 0.0 1.0 0.02 0.0 0.008 0.05 8.0 8.0 0.0 0.01 14.0 0.02 1.0 10.0 14.0 0.3 0.3 0.6 0.1 0.7 1.0", unfelt: { numbers: "0.8 0.5 0.002 0.0 0.5 0.0 0.0 0.01 0.0 8.0 0.0 0.01 14.0 0.02 1.0 10.0 14.0 1.0", because: "Where the light of a hole ends altogether, what has no paint, and how a machine without shadows looks for them." } },
 };
 
 /** The text of a part, which is there once. */
@@ -80,6 +80,7 @@ function* feel(light: LightOnPaper, shaders: Shaders): Generator<number> {
   // Paint in the sun: from black to white.
   const floor: Dot = { paint: WALL, at: new THREE.Vector3(1.2, 0, -17), normal: FLOOR_NORMAL, eye: EYE };
   for (const paint of [WALL, CLOTH, SNOW, INK, GREY, DARK, NIGHT]) yield* light.drawn({ ...floor, paint }, { sun: {} });
+  yield* light.drawn({ ...floor, paint: SNOW, isWrittenOn: true }, { sun: {} });
   const { way } = light.sun, sideways = new THREE.Vector3(way.z, 0, -way.x).normalize();
   for (const facing of [0.01, 0.03, 0.06, 0.41, 0.45, 0.49]) yield* light.drawn({ ...floor, normal: way.clone().negate().multiplyScalar(facing).addScaledVector(sideways, Math.sqrt(1 - facing * facing)).normalize() }, { sun: {} });
   // The edge of a patch, bars and leaves, near the hole and further from it.

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { line } from "../../src/world/line.ts";
-import { type Lettering, type Paper, paperOf } from "./recording-canvas.ts";
+import { paperOf } from "./papers.ts";
+import type { Lettering, Paper } from "./recording-canvas.ts";
 
 /** What is at one pixel: the nearest solid thing. */
 export interface Seen {

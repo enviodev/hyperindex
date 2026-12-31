@@ -65,13 +65,22 @@ const lightOf = (red: number, green: number, blue: number): number => {
   const [r, g, b] = [red, green, blue].map((value) => (value / 255 <= 0.04045 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 };
-/** How much the ink of a sign stands out from its paper, as WCAG 2.2 has it: from 1, for nothing, to 21. `at` is its middle, and `high` its largest letters, in pixels of the picture. */
-export async function inkOf(picture: Buffer | string, at: { x: number; y: number }, high: number): Promise<number> {
-  const { width, height } = await sharp(picture).metadata();
-  const [left, top] = [Math.max(0, Math.round(at.x - high * 2)), Math.max(0, Math.round(at.y - high))];
-  const part = { left, top, width: Math.min(width! - left, Math.round(high * 4)), height: Math.min(height! - top, Math.round(high * 2)) };
-  const { data, info } = await sharp(picture).extract(part).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-  const lights = Array.from({ length: info.width * info.height }, (_, i) => lightOf(data[i * info.channels]!, data[i * info.channels + 1]!, data[i * info.channels + 2]!)).sort((a, b) => a - b);
+/** How much the ink of a line of writing stands out from its paper, as WCAG 2.2 has it: from 1, for nothing, to 21. `line` has its corners in pixels of the picture, one after the other. Nothing outside of them counts: the edge of a tag is drawn darker than any ink. */
+export async function inkOf(picture: Buffer | string, line: readonly { x: number; y: number }[]): Promise<number> {
+  const { data, info: { width, height, channels } } = await sharp(picture).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const [xs, ys] = [line.map(({ x }) => x), line.map(({ y }) => y)];
+  const lights: number[] = [];
+  for (let y = Math.max(0, Math.ceil(Math.min(...ys))); y <= Math.min(height - 1, Math.max(...ys)); y++) for (let x = Math.max(0, Math.ceil(Math.min(...xs))); x <= Math.min(width - 1, Math.max(...xs)); x++) {
+    const sides = line.map((from, i) => {
+      const to = line[(i + 1) % line.length]!;
+      return Math.sign((to.x - from.x) * (y - from.y) - (to.y - from.y) * (x - from.x));
+    });
+    if (sides.includes(1) && sides.includes(-1)) continue;
+    const i = (y * width + x) * channels;
+    lights.push(lightOf(data[i]!, data[i + 1]!, data[i + 2]!));
+  }
+  if (lights.length === 0) throw new Error("The line of writing is outside of the picture.");
+  lights.sort((a, b) => a - b);
   // Letters are a small part of it.
   const [ink, paper] = [0.03, 0.9].map((share) => lights[Math.floor(lights.length * share)]!);
   return (paper! + 0.05) / (ink! + 0.05);

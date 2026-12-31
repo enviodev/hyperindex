@@ -495,7 +495,7 @@ export class Ride implements Place {
   pause(): void {
     if (this.isPaused || this.left || this.lyingToys.some(({ isHeld }) => isHeld) || this.dressingUp?.isBusy || this.setPiece.putBack?.()) return;
     this.dressingUp?.hide(true);
-    this.hands.letGo();
+    this.hands.rest();
     this.services.input.releaseAll();
     this.isPaused = true;
     this.console.open("settings");

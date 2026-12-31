@@ -44,6 +44,8 @@ const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 /** Metres from the wall that a root goes flat at, however wide its foot is: on the other side of it is the room. */
 const CLEAR_OF_WALL = 0.03;
+/** Metres from the middle of a trunk to the end of its longest root. */
+const ROOTS_SPREAD = 0.8;
 
 /** Grows things around one hole. All of them are given where they are around it, and end up in line space. */
 export class Grower {
@@ -83,8 +85,8 @@ export class Grower {
     }
   }
 
-  /** A trunk with its roots in the ground. `lean` is how far its top is from above its foot, in metres a metre. */
-  trunk([along, ground, out]: Spot, radius: number, height: number, lean: readonly [number, number]): void {
+  /** A trunk with its roots in the ground. `lean` is how far its top is from above its foot, in metres a metre. No root comes nearer to the wall than `clear`. */
+  trunk([along, ground, out]: Spot, radius: number, height: number, lean: readonly [number, number], clear: number): void {
     const { random } = this;
     const roots = Array.from({ length: 5 }, (_, i) => ({ at: (i / 5) * Math.PI * 2 + random.range(-0.4, 0.4), size: random.range(0.4, 1.25) }));
     const [turn, bend, wave, moss] = [random.range(0, 6.28), random.range(-0.12, 0.12), random.range(0, 6.28), random.range(0.45, 0.9)];
@@ -97,7 +99,7 @@ export class Grower {
       const bark = 1 + 0.07 * Math.sin(angle * 3 + wave) + 0.04 * Math.sin(angle * 5 - wave + level * 1.4);
       const thick = radius * (bark * (1 - 0.055 * Math.max(0, level)) + flare * (level < 0 ? 1.25 : 1));
       const [awayX, awayZ] = [lean[0] * level + bend * Math.sin(level * 0.9), lean[1] * level];
-      const spot = v3(along + awayX + Math.cos(angle + turn) * thick, ground + level, Math.max(CLEAR_OF_WALL, out + awayZ - Math.sin(angle + turn) * thick));
+      const spot = v3(along + awayX + Math.cos(angle + turn) * thick, ground + level, Math.max(clear, out + awayZ - Math.sin(angle + turn) * thick));
       const [u, v] = inCell(SOLIDS.bark, 0.006 + 0.988 * (column / SIDES), 1 - level / (Math.PI * 2 * radius));
       return { spot, uv: [u, v], traits: { open: lerp(0.3, 1, smoothstep(-0.05, 0.7, level)), tint: moss * smoothstep(1.7, 0, level) } };
     });
@@ -124,15 +126,17 @@ export class Grower {
   }
 
   /** The ground, from the wall out, `half` a hole and `more` to both sides. `height` says how high it is. */
-  bank(half: number, more: number, out: number, height: (along: number, out: number) => number): void {
+  bank(half: number, more: number, out: number, height: (along: number, out: number) => number, boards: readonly { from: number; to: number; out: number }[]): void {
     const [columns, rows] = [9, 6];
     const reach = half + more;
+    // It is cut at both ends of a board, and behind it in between.
+    const cuts = [...Array.from({ length: columns + 1 }, (_, i) => lerp(-reach, reach, i / columns)), ...boards.flatMap(({ from, to }) => [from - 0.02, from, to, to + 0.02]).filter((along) => Math.abs(along) < reach)].sort((one, other) => one - other);
     const shift = this.random.next();
-    this.sheet("solids", columns, rows, (column, row) => {
-      const along = lerp(-reach, reach, column / columns);
+    this.sheet("solids", cuts.length - 1, rows, (column, row) => {
+      const along = cuts[column]!, across = ((along + reach) / (reach * 2)) * columns;
       // Some walls are round. Beside the hole nobody sees where it begins, and who looks down behind the sill sees its steep side.
-      const begin = Math.abs(along) > half + 0.4 ? 0.75 : 0.36, away = lerp(begin, out, (Math.max(0, row - 1) / (rows - 1)) ** 1.3);
-      const uv = inCell(SOLIDS.ground, 0.02 + 0.96 * (column % 2), 0.02 + 0.96 * Math.abs(((row * 0.55 + shift) % 2) - 1));
+      const begin = Math.max(Math.abs(along) > half + 0.4 ? 0.75 : 0.36, ...boards.filter(({ from, to }) => along >= from && along <= to).map((board) => board.out)), away = lerp(begin, out, (Math.max(0, row - 1) / (rows - 1)) ** 1.3);
+      const uv = inCell(SOLIDS.ground, 0.02 + 0.96 * (1 - Math.abs((across % 2) - 1)), 0.02 + 0.96 * Math.abs(((row * 0.55 + shift) % 2) - 1));
       return { spot: v3(along, height(along, away) - (row === 0 ? 1.2 : 0), away), uv, traits: { open: 0.95, tint: lerp(0.35, 0.7, row / rows) } };
     }, (_, own) => own.negate());
   }
@@ -261,6 +265,12 @@ export class Grower {
   }
 }
 
+/** What shuts the wall behind a front: from one z to a higher one, and how far behind the face of the wall it is. */
+export interface Board {
+  from: number;
+  to: number;
+  out: number;
+}
 /** The part of a hole that planting has to know. `side` is as in daylight.ts. */
 export interface Hole {
   side: -1 | 0 | 1 | "ahead";
@@ -271,6 +281,8 @@ export interface Hole {
   height: number;
   /** How many metres down ivy may hang inside and whether leaves may lie on the floor: not where a shelf or somebody stands. */
   inside?: { ivy: number; floor: boolean };
+  /** Where a front is built into the wall beside it, along the line. Nothing grows nearer than the board behind that. */
+  boards?: readonly Board[];
 }
 export interface Site {
   /** Every hole in this wall, this one too. Nothing is put in front of the others, and all of them look out on the same ground. */
@@ -346,7 +358,8 @@ export function plantAround(hole: Hole, site: Site): Garden {
     far.branch(from, way, length, heart, traits);
   };
 
-  far.bank(half, 3.4, mostOut, ground);
+  const boards = neighbours.flatMap((other) => other.boards ?? []).map(({ from, to, out }) => ({ from: hole.z - to, to: hole.z - from, out }));
+  far.bank(half, 3.4, mostOut, ground, boards);
 
   // The first trunk is cut by the frame, away from the sun. The next ones stand where the first leaves a gap to somebody who rolls by.
   const firstAt = -sunny * (half * random.range(0.62, 0.95) + 0.12), firstOut = random.range(1, 1.45), firstThick = random.range(0.17, 0.27) * (0.75 + 0.25 * open);
@@ -359,7 +372,9 @@ export function plantAround(hole: Hole, site: Site): Garden {
       if (isInLight()) along = center + (along < center ? -1 : 1) * (half - bite + thick);
       if (isInLight()) return;
     }
-    far.trunk([along, ground(along, out) - 0.04, out], thick, 6, leanOf());
+    const behind = Math.max(CLEAR_OF_WALL, ...boards.filter(({ from, to }) => along > from - ROOTS_SPREAD && along < to + ROOTS_SPREAD).map((board) => board.out));
+    out = Math.max(out, behind + thick);
+    far.trunk([along, ground(along, out) - 0.04, out], thick, 6, leanOf(), behind);
   };
   trunkAt(firstAt, firstOut, firstThick);
   trunkAt(sunny * (half + random.range(0.75, 1.15)), random.range(1.9, 2.5), random.range(0.13, 0.2));

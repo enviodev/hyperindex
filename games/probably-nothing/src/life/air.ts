@@ -22,38 +22,38 @@ function gustAt(ahead: number): number {
   return shape * shape * (3 - 2 * shape);
 }
 
-const uniforms = { uAir: { value: new THREE.Vector4(0, 0, 0, 1) } };
+const uniforms = { uWind: { value: new THREE.Vector4(0, 0, 0, 1) } };
 /** Tells the air where the wagon is. `calmness` is less than 1 for those whom movement makes ill. */
 export function blow(wagonZ: number, speed: number, dt: number, calmness = 1): void {
-  const air = uniforms.uAir.value;
+  const air = uniforms.uWind.value;
   air.set(wagonZ, airAt(Math.max(0, speed)), air.z + dt, calmness);
 }
 /** How far a string of lights is lifted at a place on the line, so that its bulbs can go along. */
 export function stringLift(z: number): number {
-  const { x: wagonZ, y: blows, z: time, w: calmness } = uniforms.uAir.value;
+  const { x: wagonZ, y: blows, z: time, w: calmness } = uniforms.uWind.value;
   return gustAt(wagonZ - z) * blows * SWING * calmness * loose(z) * (0.7 + 0.3 * Math.sin(time * 5 + z * 1.3));
 }
 /** A string hangs from hooks, and moves most between them. */
 const loose = (z: number) => Math.abs(Math.sin((z / HALL_LENGTH) * Math.PI * 6));
 
 const WIND = /* glsl */ `
-  uniform vec4 uAir;
+  uniform vec4 uWind;
   float windAt(float ahead) {
     float rise = clamp((ahead - ${GUST.near.toFixed(2)}) / ${(GUST.most - GUST.near).toFixed(2)}, 0.0, 1.0);
     float fall = clamp((${GUST.far.toFixed(2)} - ahead) / ${(GUST.far - GUST.most).toFixed(2)}, 0.0, 1.0);
-    return smoothstep(0.0, 1.0, min(rise, fall)) * uAir.y;
+    return smoothstep(0.0, 1.0, min(rise, fall)) * uWind.y;
   }`;
 /** What each kind of thing does in it. `gust` is in metres, and `place` is where the point is on the line. */
 const MOVES = {
-  string: `transformed.y += gust * abs(sin(place.z * ${((Math.PI * 6) / HALL_LENGTH).toFixed(5)})) * (0.7 + 0.3 * sin(uAir.z * 5.0 + place.z * 1.3));`,
+  string: `transformed.y += gust * abs(sin(place.z * ${((Math.PI * 6) / HALL_LENGTH).toFixed(5)})) * (0.7 + 0.3 * sin(uWind.z * 5.0 + place.z * 1.3));`,
   hanging: `
     float down = clamp(-position.y, 0.0, 1.5);
-    transformed.z += gust * down * (1.0 + 0.4 * sin(uAir.z * 6.0 + position.x * 3.0));
+    transformed.z += gust * down * (1.0 + 0.4 * sin(uWind.z * 6.0 + position.x * 3.0));
     transformed.y += gust * down * 0.4;`,
   // Behind a curtain there is always somebody breathing. It is only the draught.
   curtain: `
     float below = 1.0 - clamp(position.y, 0.0, 1.0);
-    transformed.z += (gust * 1.3 + ${BREATH.metres.toFixed(3)} * uAir.w * sin(uAir.z * ${((Math.PI * 2) / BREATH.seconds).toFixed(4)} + place.z * 0.9)) * below;`,
+    transformed.z += (gust * 1.3 + ${BREATH.metres.toFixed(3)} * uWind.w * sin(uWind.z * ${((Math.PI * 2) / BREATH.seconds).toFixed(4)} + place.z * 0.9)) * below;`,
 } as const;
 const HANGS: Partial<Record<PartId, keyof typeof MOVES>> = {
   string: "string",
@@ -95,7 +95,7 @@ function loosen(source: THREE.MeshStandardMaterial, move: keyof typeof MOVES): T
         #ifdef USE_INSTANCING
           place = instanceMatrix * place;
         #endif
-        float gust = windAt(uAir.x - place.z) * ${SWING.toFixed(3)} * uAir.w;
+        float gust = windAt(uWind.x - place.z) * ${SWING.toFixed(3)} * uWind.w;
         ${MOVES[move]}`,
       );
     }),

@@ -818,7 +818,10 @@ export interface StickyNote {
   color: "yellow" | "pink" | "blue" | "green";
 }
 const NOTE_PAPER: Record<StickyNote["color"], string> = { yellow: "#ffe27a", pink: "#ffb3bd", blue: "#a9d8f5", green: "#c3e88f" };
+/** A larger one hides the tags on the shelf behind it. */
 export const NOTE_SIZE = 1.45;
+/** Of 1024 across a note: how high the letters under its title are at most. */
+const TEXT_LARGEST = 120;
 /**
  * A note in crayon, NOTE_SIZE metres wide, that faces +z. Its glue is along the top,
  * at y = 0, and its lower corners have started to curl.
@@ -836,25 +839,29 @@ export function stickyNote({ title, text, color }: StickyNote): THREE.Mesh<THREE
   g.fillStyle = "#1f1a17";
   g.textAlign = "center";
   g.textBaseline = "alphabetic";
-  let size = 150;
-  do g.font = `400 ${(size -= 6)}px ${FONTS.hand}`;
-  while (g.measureText(title).width > 900);
-  g.fillText(title, 512, 160);
+  const widthOf = (part: string, letter: number): number => {
+    g.font = `400 ${letter}px ${FONTS.hand}`;
+    return g.measureText(part).width;
+  };
+  // One line, or two where its letters would be smaller than those under it.
+  const titled = [1, 2].map((many) => fittedLines(title, widthOf, { largest: 144, least: 40, most: 900, linesAt: () => many })), heading = titled[0]!.size < TEXT_LARGEST ? titled[1]! : titled[0]!;
+  let size = heading.size;
+  const under = 160 + (heading.lines.length - 1) * size * 0.95;
+  g.font = `400 ${size}px ${FONTS.hand}`;
+  for (const [i, line] of heading.lines.entries()) g.fillText(line, 512, 160 + i * size * 0.95);
   g.strokeStyle = "#d1433a";
   g.lineWidth = 9;
   g.lineCap = "round";
   g.beginPath();
-  const half = g.measureText(title).width / 2;
-  for (let x = -half; x <= half; x += 40) g.lineTo(512 + x, 196 + Math.sin(x * 0.05) * 6);
+  const half = widthOf(heading.lines.at(-1)!, size) / 2;
+  for (let x = -half; x <= half; x += 40) g.lineTo(512 + x, under + 36 + Math.sin(x * 0.05) * 6);
   g.stroke();
-  const written = fittedLines(text, (part, letter) => {
-    g.font = `400 ${letter}px ${FONTS.hand}`;
-    return g.measureText(part).width;
-  }, { largest: 120, least: 40, most: 900, linesAt: (letter) => Math.floor(760 / (letter * 1.02)) });
+  const room = 920 - under;
+  const written = fittedLines(text, widthOf, { largest: TEXT_LARGEST, least: 40, most: 900, linesAt: (letter) => Math.floor(room / (letter * 1.02)) });
   const { lines } = written;
   size = written.size;
   g.font = `400 ${size}px ${FONTS.hand}`;
-  const top = 250 + (760 - lines.length * size * 1.02) / 2 + size * 0.7;
+  const top = under + 90 + (room - lines.length * size * 1.02) / 2 + size * 0.7;
   for (const [i, line] of lines.entries()) g.fillText(line, 512 + Math.sin(i * 2.4) * 6, top + i * size * 1.02);
 
   const geometry = new THREE.PlaneGeometry(NOTE_SIZE, NOTE_SIZE, 12, 12).translate(0, -NOTE_SIZE / 2, 0);

@@ -61,7 +61,7 @@ export const RIDE_NOTES: Record<ChapterId, NotePlace[]> = {
   ],
   letters: [
     note(1, "pink", "PRIVACY", "It's like a door on the bathroom. You don't have to say why.", 1),
-    note(6, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them.", 1),
+    note(6, "yellow", "STEALTH ADDRESS", "Everybody can see the letter. Only the right door knows it's for them.", 0),
   ],
   head: [
     note(8, "yellow", "INDEXER", "It reads the whole notebook once and remembers."),

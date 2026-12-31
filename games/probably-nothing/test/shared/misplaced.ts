@@ -5,6 +5,7 @@ import type { Hands } from "../../src/play/hands.ts";
 import { Ride } from "../../src/ride/ride.ts";
 import type { Place } from "../../src/services.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
+import { ForTheEye } from "../../src/world/chosen-pieces.ts";
 import type { BuiltIn } from "../../src/world/hall-plan.ts";
 
 /** Something that is wrong with where a thing is. */
@@ -64,6 +65,18 @@ export const instanceAt = (mesh: THREE.InstancedMesh, i: number): THREE.Matrix4 
   return matrix;
 };
 
+/** Before a ray asks for them: three keeps the sphere round many of a kind from the first ray that ever met them, and misses all that have gone somewhere else since. */
+export const whereTheyAreNow = (roots: readonly THREE.Object3D[]): void => {
+  for (const root of roots) root.traverse((node) => {
+    if (node instanceof THREE.InstancedMesh && !(node instanceof ForTheEye)) node.boundingSphere = null;
+  });
+};
+/** All that stand there. Of the halls' pieces only those are drawn that were in the last picture, and what isn't drawn stands there all the same. */
+const standingIn = (mesh: THREE.InstancedMesh): THREE.Matrix4[] =>
+  mesh instanceof ForTheEye && mesh.standing
+    ? mesh.standing.flatMap(({ matrices, count }) => Array.from({ length: count }, (_, i) => new THREE.Matrix4().fromArray(matrices, i * 16)))
+    : Array.from({ length: mesh.count }, (_, i) => instanceAt(mesh, i));
+
 export interface MisplacedProbe {
   /** What is wrong with where things are in one hall. The game has to have taken a step there. */
   misplacedIn(hall: number): Misplaced[];
@@ -112,15 +125,16 @@ export function openMisplaced(placeNow: () => Place | null, wordsOn: (picture: o
   function piecesBetween(scene: THREE.Scene, from: number, to: number, without: readonly THREE.Object3D[]): Piece[] {
     const pieces: Piece[] = [];
     const visit = (object: THREE.Object3D, owner: number) => {
-      if (!object.visible || without.includes(object) || object.userData["unbent"]) return;
+      if (!(object instanceof ForTheEye ? object.isThere : object.visible) || without.includes(object) || object.userData["unbent"]) return;
       const mesh = object as Drawn;
       if (mesh.isMesh && isSolid(mesh)) {
         mesh.updateWorldMatrix(true, false);
         mesh.geometry.boundingBox ?? mesh.geometry.computeBoundingBox();
         const many = object as THREE.InstancedMesh;
-        for (let i = 0; i < (many.isInstancedMesh ? many.count : 1); i++) {
+        const all = many.isInstancedMesh ? standingIn(many) : null;
+        for (let i = 0; i < (all?.length ?? 1); i++) {
           const matrix = mesh.matrixWorld.clone();
-          if (many.isInstancedMesh) matrix.multiply(instanceAt(many, i));
+          if (all) matrix.multiply(all[i]!);
           const box = mesh.geometry.boundingBox!.clone().applyMatrix4(matrix);
           if (box.isEmpty() || box.max.z < to || box.min.z > from) continue;
           pieces.push({ mesh, instance: many.isInstancedMesh ? i : -1, matrix, box, owner: many.isInstancedMesh ? -1 : owner });

@@ -42,6 +42,9 @@ function once<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promis
   return entry;
 }
 
+/** How much paler what was photographed dark is drawn, or it is a black lump on its shelf from where the wagon goes past. */
+export const PALER: Partial<Record<ModelId, number>> = { carved_wooden_elephant: 2.2, sweet_potato: 2.4 };
+
 /** `only` picks some of the meshes, for models that are a set of things. */
 export function loadModel(id: ModelId, only?: (material: string) => boolean): Promise<Model> {
   return once(models, only ? `${id}?${only}` : id, async () => {
@@ -59,6 +62,7 @@ export function loadModel(id: ModelId, only?: (material: string) => boolean): Pr
       box.union(geometry.boundingBox!);
       const material = node.material as THREE.MeshStandardMaterial;
       redraw(material);
+      material.color.multiplyScalar(PALER[id] ?? 1);
       parts.push({ geometry, material: withoutBack(geometry, material) });
     });
     const middle = box.getCenter(new THREE.Vector3());

@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
 import type { Tunnel } from "../src/world/tunnel.ts";
 import type { BuiltIn } from "../src/world/hall-plan.ts";
+import { type Growth, type Hole, plantAround, type Things } from "../src/world/forest-plants.ts";
 import { HALL_LENGTH } from "../src/world/hall-light.ts";
 import { RIDES } from "../src/together/rides.ts";
 import { notOwed, type Shown, scenesIn, seconds } from "./scenes-at-moments.ts";
@@ -18,6 +19,8 @@ const OF_THE_WALL = 0.12;
 /** Whoever looks at a front: how high their eyes are, and how far before it they are. */
 const EYES = { high: 1.5, from: 10, to: 1, places: 12 };
 const GRID = 0.1;
+/** Metres round a front that the wall may have been taken out as well: a block goes as a whole. */
+const ROUND_A_FRONT = 1;
 /** Metres that the blocks round a hole are off it. */
 const EDGE = 0.05;
 /** Smallest first: what to try with a scene that stands badly. */
@@ -90,27 +93,38 @@ function wrongWith(scene: Shown, tunnel: Tunnel): string[] {
   return wrong;
 }
 const tenth = (metres: number, round: (n: number) => number) => (round(metres * 20) / 20).toFixed(2);
+const pebble = new THREE.BoxGeometry();
+const THINGS: Things = { stone: pebble, otherStone: pebble, log: pebble };
+const solidOfGrowth = (name: string, { positions, indices }: Growth) => solidFrom(name, [{ geometry: new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(positions, 3)).setIndex([...indices]), matrix: new THREE.Matrix4() }]);
+/** The earth and the trunks of the wood behind a wall. */
+const woodBehind = (holes: readonly Hole[]): Solid[] => holes.map((hole, number) => solidOfGrowth("the wood", plantAround(hole, { neighbours: holes, sunWay: null, number, seed: `${hole.side} ${hole.z}`, things: THINGS }).always.solids));
 /** Out into the open, that is: into the forest is what a hole in the wall is for. */
 function seenOutOf({ from, to, up, deep }: BuiltIn, { hall, side }: Shown, { style: { wall }, openings }: Tunnel, solids: readonly Solid[]): string[] {
   const near = solids.filter(({ box }) => box.min.z < -hall * HALL_LENGTH + 5 && box.max.z > -(hall + 1) * HALL_LENGTH - 5);
   const start = -hall * HALL_LENGTH;
   let [out, all] = [0, 0];
-  const where = new THREE.Box2();
+  const [where, beside] = [new THREE.Box2(), new THREE.Box2()];
+  const holes = openings.filter((hole) => hole.side === side);
+  const wood = woodBehind(holes.filter(({ z }) => Math.abs(z - start + HALL_LENGTH / 2) < HALL_LENGTH * 1.5));
+  const isHole = ({ y, z }: THREE.Vector3) => holes.some((hole) => Math.abs(hole.z - z) <= hole.width / 2 + EDGE && Math.abs(hole.y - y) <= hole.height / 2 + EDGE);
   for (let place = 0; place < EYES.places; place++) {
     const eye = new THREE.Vector3(0, EYES.high, start - from + EYES.from + ((EYES.to - EYES.from) * place) / (EYES.places - 1));
-    for (let into = from; into <= to; into += GRID)
-      for (let y = GRID / 2; y <= up; y += GRID) {
+    for (let into = from - ROUND_A_FRONT; into <= to + ROUND_A_FRONT; into += GRID)
+      for (let y = GRID / 2; y <= up + ROUND_A_FRONT; y += GRID) {
         const at = new THREE.Vector3(side * wall, y, start - into);
         const look = at.clone().sub(eye).normalize();
+        const metres = firstHit(near, eye, look);
+        const leaves = at.clone().addScaledVector(look, deep / Math.abs(look.x)), isOut = isHole(at) || isHole(leaves);
+        if (metres < Infinity && !isOut && firstHit(wood, at, look) < metres - at.distanceTo(eye)) beside.expandByPoint(new THREE.Vector2(into, y));
+        if (into < from || into > to || y > up) continue;
         all++;
-        if (firstHit(near, eye, look) < Infinity) continue;
-        const leaves = at.clone().addScaledVector(look, deep / Math.abs(look.x));
-        if ([at, leaves].some(({ y, z }) => openings.some((hole) => hole.side === side && Math.abs(hole.z - z) <= hole.width / 2 + EDGE && Math.abs(hole.y - y) <= hole.height / 2 + EDGE))) continue;
+        if (metres < Infinity || isOut) continue;
         out++;
         where.expandByPoint(new THREE.Vector2(into, y));
       }
   }
-  return out ? [`${out} of ${all} looks go past the front into the open, at ${where.min.x.toFixed(1)}..${where.max.x.toFixed(1)} into the hall, ${where.min.y.toFixed(1)}..${where.max.y.toFixed(1)} up`] : [];
+  const at = ({ min, max }: THREE.Box2) => `at ${min.x.toFixed(1)}..${max.x.toFixed(1)} into the hall, ${min.y.toFixed(1)}..${max.y.toFixed(1)} up`;
+  return [...(beside.isEmpty() ? [] : [`the wood comes in beside the front, ${at(beside)}`]), ...(out ? [`${out} of ${all} looks go past the front into the open, ${at(where)}`] : [])];
 }
 /** Along the hall, then towards the line, then smaller: the first that is enough, counted in steps. */
 function smallestRepair({ group, side }: Shown, wall: number, skin: readonly THREE.Vector3[], fronts: readonly BuiltIn[]): string {

@@ -287,7 +287,7 @@ void main() {
 `;
 /** Lights what has been drawn already, from its paint. This is all of the sun there is, so none of it can get in where there isn't a hole. */
 export const SUNLIGHT_FRAGMENT = /* glsl */ `
-${DRAWN}${LIGHT_IN_THE_AIR}${SUNLIT_PAINT}
+${DRAWN}${IS_WRITTEN_ON}${LIGHT_IN_THE_AIR}${SUNLIT_PAINT}
 uniform vec3 uSunlight, uSpill;
 /** Metres from a surface that its shadow is looked up at, or it would shade itself. */
 uniform float uOffSurface;
@@ -343,7 +343,8 @@ void main() {
   paint *= paint;
   // Lamps, screens and the wood have none.
   if (max(paint.r, max(paint.g, paint.b)) < 0.002) discard;
-  vec3 normal = decodeNormal(texelFetch(tDrawnSurface, pixel, 0).xy);
+  vec4 surface = texelFetch(tDrawnSurface, pixel, 0);
+  vec3 normal = decodeNormal(surface.xy);
   // In the steps of cartoon.ts.
   float facing = dot(normal, vToSun), lit = 0.5 * smoothstep(0.0, 0.07, facing) + 0.4 * smoothstep(0.4, 0.5, facing);
   // Outside its edge a patch is golden: that light has come past the wood around the hole.
@@ -365,7 +366,8 @@ void main() {
     #endif
   }
   // So much light on orange wood would be a lamp: bright things are paler.
-  vec3 sunny = sunlitPaint(paint);
+  // Paper with writing on it gets what white paint does, and its ink as much less as it is darker: lifted like dark cloth, ink would be as bright as paper.
+  vec3 sunny = isWrittenOn(surface) ? paint * 0.3 : sunlitPaint(paint);
   gl_FragColor = vec4(withoutGlare(mix(vec3(dot(sunny, vec3(0.3, 0.6, 0.1))), sunny, 0.7) * (uSunlight * lit * light + uSpill * spill)) * throughFog(depth), 1.0);
 }
 `;
