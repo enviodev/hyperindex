@@ -28,6 +28,8 @@ const TURNED = 0.12;
 const LOOKS_DOWN = 0.09;
 /** How closely the picture follows the finger that drags it. */
 const DRAGGED = 30;
+/** Radians a second at which the picture turns by itself, to a side and up or down. With what the wagon rocks on top it stays under 21 and 6 degrees: more makes people sick. */
+const TURNS_AT_MOST = { yaw: THREE.MathUtils.degToRad(18), pitch: THREE.MathUtils.degToRad(4) };
 /** Metres to the furthest thing that the wagon goes up to. */
 const COMES_FROM = 16;
 
@@ -80,6 +82,11 @@ export class DriverView {
   private get isKeptAhead(): boolean {
     const { isStuck, isHolding, isPaused, headroom } = this.ride;
     return isStuck || isHolding || isPaused || headroom > 0;
+  }
+  /** Nobody has asked the picture to turn: it goes to a scene, or comes back from one. */
+  private get turnsByItself(): boolean {
+    const { touch, head, ride: { hands, temptations, headroom, services: { input, gfx } } } = this;
+    return input.byTouch && !gfx.reducedMotion && !head.isDragged && touch.does !== "slides" && !hands.leaningTo && !hands.held && headroom === 0 && !temptations.some(({ isFalling }) => isFalling);
   }
   /** There is something in the hand: then a finger is what a mouse is. */
   get isFingerBusy(): boolean {
@@ -136,9 +143,14 @@ export class DriverView {
     const isCut = gfx.reducedMotion && this.wasLeaning !== (leaningTo !== null);
     this.wasLeaning = leaningTo !== null;
     const rate = isCut ? 1000 : head.isDragged ? DRAGGED : leaningTo ? 4 : lookAt ? 1.6 : input.byTouch ? 5 : 9;
+    const isCalm = this.turnsByItself;
+    const turnTo = (from: number, to: number, most: number) => {
+      const by = approach(from, to, rate, dt) - from;
+      return from + (isCalm ? clamp(by, -most * dt, most * dt) : by);
+    };
     // The short way round.
-    look.yaw = approach(look.yaw, look.yaw + Math.atan2(Math.sin(yaw - look.yaw), Math.cos(yaw - look.yaw)), rate, dt);
-    look.pitch = approach(look.pitch, pitch, rate, dt);
+    look.yaw = turnTo(look.yaw, look.yaw + Math.atan2(Math.sin(yaw - look.yaw), Math.cos(yaw - look.yaw)), TURNS_AT_MOST.yaw);
+    look.pitch = turnTo(look.pitch, pitch, TURNS_AT_MOST.pitch);
     const { eye, body } = ride.cart;
     camera.position.set(eye.x, eye.y + body.position.y * still, eye.z + ride.z);
     camera.rotation.set(look.pitch + body.rotation.x * still, look.yaw, body.rotation.z * still, "YXZ");

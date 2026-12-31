@@ -40,6 +40,8 @@ const FROM_ITS_EDGE = 4;
 const GLANCES = { from: 18, to: 3, share: 0.75 };
 /** What somebody speaks of is looked at from wherever they begin, round a bend too, until it is so many metres ahead. */
 const GLANCES_UNTIL_TOLD = 1.2;
+/** Seconds after the last word that the eyes stay on it: the joke is often in what one still sees then. */
+const STAYS_FOR = 1.5;
 
 /**
  * A scene of the story beside the line, seen from a wagon that stands before it. Who, doing what,
@@ -62,6 +64,8 @@ export abstract class Sight {
     this.point = this.group.position.clone().setY(LOOKED_AT);
     host.scene.add(this.group);
   }
+  /** Seconds since the last word about it. */
+  private sinceTold = Infinity;
   /** The middle of it, in line space. */
   protected readonly point: THREE.Vector3;
   /** Metres from there to its edge. */
@@ -103,7 +107,7 @@ export abstract class Sight {
   }
   update(dt: number): void {
     const { host, group, ahead } = this;
-    this.lookRound();
+    this.lookRound(dt);
     group.visible = ahead < IN_SIGHT && ahead > -BEHIND - this.length && !host.tunnel.falls;
     if (!group.visible) this.since = null;
     else if (this.since !== null) this.since += dt;
@@ -113,15 +117,20 @@ export abstract class Sight {
     const { talk, gfx } = host.services;
     if (this.since !== null && ahead < HEARD_WITHIN && ahead > -this.length && !talk.busy && !gfx.reducedMotion) this.sounds(this.since - dt, this.since);
   }
-  private lookRound(): void {
+  private lookRound(dt: number): void {
     const { host, point, glance } = this;
     const { input, gfx } = host.services;
     const away = host.z - point.z;
-    const isInReach = host.speaksOf === point ? away > GLANCES_UNTIL_TOLD : away < GLANCES.from && away > GLANCES.to;
+    this.sinceTold = host.speaksOf === point ? 0 : this.sinceTold + dt;
+    const isBeingTold = this.sinceTold < STAYS_FOR && (host.speaksOf ?? point) === point;
+    const isInReach = isBeingTold ? away > GLANCES_UNTIL_TOLD : away < GLANCES.from && away > GLANCES.to;
     const mayLook = host.isNarrow && !gfx.reducedMotion && !host.fast && !host.hasHandsFull && isInReach;
     // What a finger comes down on mustn't move away from under it.
-    if (mayLook && (host.glanceAt === glance || !input.held.has("press"))) host.glanceAt ??= glance.set(point.x * GLANCES.share, point.y, point.z);
-    else if (host.glanceAt === glance) host.glanceAt = null;
+    if (mayLook && (host.glanceAt === glance || !input.held.has("press"))) {
+      // Some scenes go along with the wagon.
+      glance.set(point.x * GLANCES.share, point.y, point.z);
+      host.glanceAt ??= glance;
+    } else if (host.glanceAt === glance) host.glanceAt = null;
   }
   dispose(): void {
     if (this.host.glanceAt === this.glance) this.host.glanceAt = null;

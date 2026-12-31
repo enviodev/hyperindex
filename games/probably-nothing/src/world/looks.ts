@@ -721,7 +721,11 @@ const starryWalls = (count: number): Build => (hall) => {
 };
 const snowdrifts = (count: number): Build => (hall) => {
   const { random } = hall;
-  for (let i = 0; i < count; i++) hall.put("drift", random.pick([-1, 1]) * random.range(2.2, 3.1), -0.02, random.range(0.3, 12.7), { size: random.range(0.6, 1.3), turn: random.range(0, 6), color: "#eef3ff" });
+  for (let i = 0; i < count; i++) {
+    const [side, x, into, size, turn] = [random.pick([-1, 1]), random.range(2.2, 3.1), random.range(0.3, 12.7), random.range(0.6, 1.3), random.range(0, 6)];
+    // Whoever stands there would have no feet.
+    if (!hall.isTaken(side, into, size)) hall.put("drift", side * x, -0.02, into, { size, turn, color: "#eef3ff" });
+  }
   for (let i = 0; i < 6; i++) hall.put("paperBall", random.pick([-1, 1]) * random.range(Math.max(1.15, floorFrom(hall.site)), 2.4), 0.12, random.range(0.5, 12.5), { size: random.range(0.35, 0.9), turn: random.range(0, 6), color: "#f4f7ff" });
 };
 
