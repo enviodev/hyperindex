@@ -2,9 +2,9 @@ import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { put, turned, Workbench, plain } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
+import { passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
 
 const TUB = { long: 0.78, deep: 0.44, high: 0.62, foot: 0.12 };
 /** The rail goes round above the tub. The curtain hangs from its front, and is gathered at one end. */
@@ -53,7 +53,7 @@ export const drawsTheCurtain = scene({
   },
   pose: (stage, { bath, bar, cloth }, time) => {
     const { side } = stage;
-    const part = time % TIMES.every;
+    const { part } = stage.lap(time, TIMES.every);
     const drawn = smoothstep(TIMES.draws, TIMES.drawn, part) * (1 - smoothstep(TIMES.opens, TIMES.open, part));
     const sees = smoothstep(TIMES.sees, TIMES.sees + 0.2, part) * (1 - smoothstep(TIMES.every - 0.4, TIMES.every, part));
     lay(bath, [0, 0, 0]);
@@ -67,8 +67,9 @@ export const drawsTheCurtain = scene({
     };
     stage.person(bather);
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, TIMES.sees, TIMES.every)) audio.squeak(1.2, 0.4);
-    if (comesRound(before, time, TIMES.draws, TIMES.every)) audio.creak(1.5);
+  sounds: (audio, before, time, seed) => {
+    const laps = { every: TIMES.every, seed };
+    if (passes(before, time, TIMES.sees, laps)) audio.squeak(1.2, 0.4);
+    if (passes(before, time, TIMES.draws, laps)) audio.creak(1.5);
   },
 });

@@ -3,6 +3,7 @@ import { approach, clamp, Random, smoothstep } from "../engine/math.ts";
 import { Crowd, type Model } from "../world/assets.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import type { Ride } from "./ride.ts";
+import { springs } from "./rooms/people.ts";
 import { at, type SetPiece } from "./set-piece.ts";
 
 interface Cat {
@@ -11,11 +12,28 @@ interface Cat {
   hall: number;
   watched: number;
   counted: boolean;
-  /** Where beside the track it trots to, once it has been seen on it. */
-  goesTo?: number;
+  /** How many steps it takes to a metre, compared with the others. */
+  steps: number;
+  /** Seconds since it has come out from behind another, and where it was then. */
+  born?: { age: number; from: THREE.Vector3 };
+  /** Seconds since it has made room for one of those. */
+  aside: number;
+  /** Where it trots to: beside the track once it has been seen on it, or to a place of its own. */
+  trots?: Trot;
 }
-/** How fast a cat that has been seen leaves, in metres a second, and how high it bounds. */
-const TROT = { speed: 2.4, high: 0.09 };
+interface Trot {
+  to: THREE.Vector3;
+  /** Seconds since it has made up its mind, and metres a second. */
+  age: number;
+  speed: number;
+  /** Which way it goes, and how far it has turned to there. */
+  heading: number;
+  turned: number;
+}
+/** A cat that has been seen leaves: it ducks, turns to where it goes, and is under way. Metres, seconds, and metres a second, also for each second. `hops` is for each metre. */
+const TROT = { speed: 2.4, faster: 12, slower: 9, high: 0.09, hops: 4.5, ducks: 0.12, flat: 0.85, turns: 0.15, turnsBack: 0.3 };
+/** One that is new comes out from behind another, a little of the way to its own place at first. Metres, seconds, and shares of its height. */
+const COMES = { behind: 0.35, out: 0.48, seconds: 0.4, small: 0.55, aside: 0.04 };
 /** From how near a cat gives way by itself, in metres. */
 const GIVES_WAY = 2.3;
 /** Halls, and metres. */
@@ -46,11 +64,26 @@ export class Cats implements SetPiece {
     ride.scene.add(this.crowd.group);
     for (let hall = 1; hall < 8; hall += 1) if (!ride.isClaimed(hall, 0)) this.add(hall, this.random.range(-0.5, 0.5), -hall * HALL_LENGTH - this.random.range(2, 11));
     // The queue for the counter where he only wants to send some money: one behind another, and nobody else gets in.
-    for (const [first, last] of QUEUES) for (let z = -first * HALL_LENGTH - 1.5; z > -(last + 1) * HALL_LENGTH + 1; z -= QUEUES_APART) this.cats.push({ position: new THREE.Vector3(1.5, 0.02, z), turn: Math.PI, hall: Math.floor(-z / HALL_LENGTH), watched: 0, counted: true });
+    for (const [first, last] of QUEUES) for (let z = -first * HALL_LENGTH - 1.5; z > -(last + 1) * HALL_LENGTH + 1; z -= QUEUES_APART) this.cats.push({ position: new THREE.Vector3(1.5, 0.02, z), turn: Math.PI, hall: Math.floor(-z / HALL_LENGTH), watched: 0, counted: true, steps: 1, aside: Infinity });
   }
-  private add(hall: number, x: number, z: number): void {
-    this.cats.push({ position: new THREE.Vector3(x, Math.abs(x) < 0.75 ? 0.1 : 0.02, z), turn: 0, hall, watched: 0, counted: false });
+  private add(hall: number, x: number, z: number): Cat {
+    const cat: Cat = { position: new THREE.Vector3(x, floorAt(x), z), turn: 0, hall, watched: 0, counted: false, steps: 0.88 + 0.24 * ((this.cats.length * 0.618) % 1), aside: Infinity };
+    this.cats.push(cat);
     this.changed = true;
+    return cat;
+  }
+  /** One more, out from behind one that is there. */
+  private breed(parent: Cat, x: number, z: number, isStill: boolean): Cat {
+    const cat = this.add(parent.hall, x, z);
+    if (isStill) return cat;
+    const to = cat.position.clone();
+    const from = parent.position.clone();
+    from.z -= COMES.behind;
+    cat.born = { age: 0, from };
+    cat.position.copy(from);
+    cat.trots = trotTo(cat, to);
+    parent.aside = 0;
+    return cat;
   }
   update(ride: Ride, dt: number): void {
     const { audio } = ride.services;
@@ -67,11 +100,13 @@ export class Cats implements SetPiece {
           cat.counted = true;
           audio.read(cat.hall);
           audio.meow();
-          // It has somewhere else to be, whether or not anybody goes on looking.
-          if (Math.abs(cat.position.x) < 0.9) cat.goesTo = (cat.position.x < 0 ? -1 : 1) * this.random.range(1.15, 1.7);
         }
       } else if (!cat.counted) cat.watched = Math.max(0, cat.watched - dt);
-      if (cat.goesTo !== undefined) this.trot(cat, cat.goesTo, dt);
+      cat.aside += dt;
+      if (cat.born) comesOut(cat, cat.born, dt);
+      else if (cat.trots) trot(cat, cat.trots, dt);
+      // It has somewhere else to be, whether or not anybody goes on looking.
+      else if (cat.counted && Math.abs(cat.position.x) < 0.9) cat.trots = trotTo(cat, new THREE.Vector3((cat.position.x < 0 ? -1 : 1) * this.random.range(1.15, 1.7), 0.02, cat.position.z));
       if (ahead > 0 && Math.abs(cat.position.x) < 0.75) blocked = Math.min(blocked, ahead);
     }
     ride.brakes.set("cats", blocked < GIVES_WAY ? CREEPS : blocked < 5 ? 0.6 : 1);
@@ -85,10 +120,10 @@ export class Cats implements SetPiece {
     this.breedIn -= dt;
     if (this.breedIn <= 0) {
       this.breedIn = 0.55;
-      const parents = near.filter((cat) => !cat.counted && ride.z - cat.position.z > 5 && ride.cart.lights(cat.position.clone().setY(0.25)) < 0.02);
+      const parents = near.filter((cat) => !cat.counted && !cat.trots && ride.z - cat.position.z > 5 && ride.cart.lights(cat.position.clone().setY(0.25)) < 0.02);
       const parent = parents[this.random.int(0, Math.max(0, parents.length - 1))];
       if (parent && !ride.isClaimed(Math.floor(-parent.position.z / HALL_LENGTH), 0) && this.cats.filter((cat) => cat.hall === parent.hall).length < Cats.PER_HALL) {
-        this.add(parent.hall, this.random.range(-1.7, 1.7), parent.position.z + this.random.range(-1.6, 1.6));
+        near.push(this.breed(parent, this.random.range(-1.7, 1.7), parent.position.z + this.random.range(-1.6, 1.6), ride.services.gfx.reducedMotion));
         audio.scrape();
       }
     }
@@ -98,7 +133,11 @@ export class Cats implements SetPiece {
     for (const [i, cat] of near.entries()) {
       // Whoever is in the queue looks at the back of the one before it.
       if (cat.turn !== Math.PI) cat.turn = Math.atan2(-cat.position.x, ride.z + 0.5 - cat.position.z);
-      this.crowd.add(at(cat.position.x, cat.position.y, cat.position.z, cat.turn, 1.75).scale(new THREE.Vector3(1, this.heightOf(i === near.length >> 1), 1)));
+      const { position: { x, y, z }, turn, trots } = cat;
+      const facing = trots ? turn + Math.atan2(Math.sin(trots.heading - turn), Math.cos(trots.heading - turn)) * trots.turned : turn;
+      const aside = COMES.aside * Math.sin(clamp(cat.aside / (COMES.seconds * 1.5), 0, 1) * Math.PI);
+      const { wide, tall } = shapeOf(cat);
+      this.crowd.add(at(x + aside, y, z, facing, 1.75).scale(new THREE.Vector3(wide, tall * this.heightOf(i === near.length >> 1), wide)));
     }
     this.crowd.end();
     this.changed = false;
@@ -114,19 +153,53 @@ export class Cats implements SetPiece {
     const down = smoothstep(HEARS.up, HEARS.up + 0.25, since) * (1 - smoothstep(HEARS.up + HEARS.down, HEARS.up + HEARS.down + 0.3, since));
     return 1 + up * (HEARS.taller - 1) - down * (1 - HEARS.flatter);
   }
-  private trot(cat: Cat, to: number, dt: number): void {
-    const { position } = cat;
-    const left = to - position.x;
-    const step = TROT.speed * dt;
-    position.x = Math.abs(left) <= step ? to : position.x + Math.sign(left) * step;
-    position.y = 0.02 + Math.abs(Math.sin(left * 9)) * TROT.high;
-    if (position.x !== to) return;
-    position.y = 0.02;
-    delete cat.goesTo;
-  }
   dispose(): void {
     this.crowd.dispose();
   }
+}
+
+/** The bed of the track is a little higher than the floor beside it. */
+const floorAt = (x: number): number => 0.02 + 0.08 * (1 - smoothstep(0.72, 0.9, Math.abs(x)));
+const trotTo = ({ position }: Cat, to: THREE.Vector3): Trot => ({ to, age: 0, speed: 0, heading: Math.atan2(to.x - position.x, to.z - position.z), turned: 0 });
+/** Out from behind another, on the way to a place of its own. */
+function comesOut(cat: Cat, born: NonNullable<Cat["born"]>, dt: number): void {
+  const { position, trots } = cat;
+  born.age += dt;
+  const way = trots!.to.clone().sub(born.from).setY(0);
+  position.copy(born.from).addScaledVector(way.normalize(), Math.min(COMES.out, trots!.to.distanceTo(born.from)) * smoothstep(0, COMES.seconds, born.age));
+  position.y = floorAt(position.x);
+  if (born.age < COMES.seconds) return;
+  delete cat.born;
+  cat.trots = trotTo(cat, trots!.to);
+}
+function trot(cat: Cat, way: Trot, dt: number): void {
+  const { position, steps } = cat;
+  way.age += dt;
+  const left = Math.hypot(way.to.x - position.x, way.to.z - position.z);
+  if (left < 1e-3) {
+    position.set(way.to.x, floorAt(way.to.x), way.to.z);
+    way.turned -= dt / TROT.turnsBack;
+    if (way.turned <= 0) delete cat.trots;
+    return;
+  }
+  const { ducks, turns } = TROT;
+  way.turned = clamp((way.age - ducks) / turns, 0, 1);
+  if (way.age < ducks + turns) return;
+  way.speed = Math.min(TROT.speed, way.speed + TROT.faster * dt, Math.sqrt(2 * TROT.slower * left) + 0.01);
+  const step = Math.min(left, way.speed * dt);
+  position.x += ((way.to.x - position.x) / left) * step;
+  position.z += ((way.to.z - position.z) / left) * step;
+  position.y = floorAt(position.x) + Math.sin((left - step) * TROT.hops * steps) ** 2 * TROT.high;
+}
+/** How wide and how tall a cat is, of its size: small as long as it comes out, and flat before it is off. */
+function shapeOf({ born, trots }: Cat): { wide: number; tall: number } {
+  if (born) {
+    const { small } = COMES;
+    return { wide: small + (1 - small) * smoothstep(0, COMES.seconds, born.age), tall: small + (1 - small) * springs(clamp(born.age / COMES.seconds, 0, 1)) };
+  }
+  if (!trots || trots.speed > 0) return { wide: 1, tall: 1 };
+  const { ducks, turns, flat } = TROT;
+  return { wide: 1, tall: 1 - (1 - flat) * smoothstep(0, ducks, trots.age) * (1 - smoothstep(ducks, ducks + turns, trots.age)) };
 }
 
 /** May 2022. Steam from the walls, as much of it as the real price of gas. */

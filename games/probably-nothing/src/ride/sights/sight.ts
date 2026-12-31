@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import type { Action } from "../../engine/input.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import { Liveliness } from "../../life/liveliness.ts";
 import { HEAD } from "../../life/bodies.ts";
 import { markMoving } from "../../engine/raytrace-surface.ts";
@@ -66,11 +67,14 @@ export abstract class Sight {
   private readonly glance = new THREE.Vector3();
   /** What nobody else on this ride is called. */
   private readonly name: string;
+  /** What nobody else in the game is called: for what is by chance, and always the same. */
+  protected readonly seed: string;
   private alive: Liveliness | null = null;
 
   constructor(host: SightHost, { hall, side, into = 6.4, x = 1.72, turn = 0.35 }: Spot) {
     [this.host, this.hall] = [host, hall];
     this.name = `${hall} ${side > 0 ? "right" : "left"}`;
+    this.seed = `${host.chapterLook ?? ""} ${this.name}`;
     this.group.position.set(side * x, 0, -hall * HALL_LENGTH - into);
     this.group.rotation.y = -side * turn;
     this.group.visible = false;
@@ -185,5 +189,9 @@ const LAST_WORDS = 1.8;
 const FACE = new THREE.Vector3(0, HEAD.y, 0);
 /** Whether a moment that comes round every `every` seconds, first at `first`, lies between two others. */
 export const comesRound = (before: number, time: number, first: number, every: number): boolean => time >= first && Math.floor((time - first) / every) > Math.floor((before - first) / every);
+/** 0 to 1 from one second of a lap to another, and back within the last seconds of it: whatever a scene has done is undone before it begins again. */
+export const lasts = (part: number, from: number, to: number, every: number, back = 0.7): number => smoothstep(from, to, part) * (1 - smoothstep(every - back, every, part));
+/** Metres that somebody lifts who turns where they stand: two small steps, and not a slide. `share` is how far they have turned. */
+export const steps = (share: number): number => Math.abs(Math.sin(clamp(share, 0, 1) * Math.PI * 2)) * 0.03;
 /** 0 to 1 and back, once in so many seconds, slowly at both ends. */
 export const sway = (time: number, seconds: number): number => (1 - Math.cos((time / seconds) * Math.PI * 2)) / 2;

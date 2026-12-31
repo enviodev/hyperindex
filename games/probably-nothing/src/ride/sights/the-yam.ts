@@ -4,9 +4,10 @@ import { FONTS } from "../../engine/text.ts";
 import { board, cord, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person, springs } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { DUCKS, lay, scene } from "./scene.ts";
+import { passes } from "./laps.ts";
+import { type At, DUCKS, flies, lay, onPinned, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { comesRound, lasts, sway } from "./sight.ts";
 
 /** One metre long, lying along x, with its middle at the origin and three leaves at its end. */
 export function yam({ isCracked = false, hasPlaster = false } = {}): Promise<THREE.Group> {
@@ -31,29 +32,48 @@ export function pot(): Promise<THREE.Group> {
   return bench.add("matt", put(turned(0.41, 0.41, 0.04, 28, 0.02), 0, 0.51, 0), "#7a4a3a").glue();
 }
 
-const PLANTS = { every: 5, down: 1.4, gone: 3.6 };
+const PLANTS = { every: 5, down: 1.4, gone: 3.6, next: 4.3 };
+/** Where a bit of earth goes when it is patted too hard, now and then: up to a head, and off it again. */
+const CLOD = { hit: 2.13, lands: 2.45, shakes: 2.85, falls: 3.15, gone: 3.5, y: 0.44 };
+/** How deep the yam goes, in the end. */
+const DEEP = 0.36;
 /** Somebody plants it. It is as long as a wing. */
 export const yamIsPlanted = scene({
   still: 1.2,
   looksAt: 0.75,
   make: async () => {
-    const [earth, seed] = await Promise.all([pot(), yam()]);
-    return { earth, seed };
+    const [earth, seed, clod] = await Promise.all([pot(), yam(), new Workbench("bit of earth").add("matt", ball(0.075, 0, 0, 0, [1.3, 0.8, 1.1], 9), "#7a4a3a").glue()]);
+    return { earth, seed, clod };
   },
-  pose(stage, { earth, seed }, time) {
+  pose(stage, { earth, seed, clod }, time) {
     const { side } = stage;
-    const part = time % PLANTS.every;
+    const { part, isFumble } = stage.lap(time, PLANTS.every);
     const down = smoothstep(0.4, PLANTS.down, part);
-    const again = smoothstep(PLANTS.gone, PLANTS.gone + 0.6, part);
+    const isDown = lasts(part, 0.4, PLANTS.down, PLANTS.every, PLANTS.every - PLANTS.gone);
     lay(earth, [-side * 0.37, 0, 0.4], {}, 1.05);
-    const pats = part > PLANTS.down && part < PLANTS.gone ? Math.abs(Math.sin((part - PLANTS.down) * 4.3)) : 0;
-    const maker: Person = { x: side * 0.4, z: 0, size: 1.4, turn: -side * 0.7, tilt: down * (1 - again) * 0.16, nods: 0.25, arms: [{ fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }, { fore: 1.5 - down * 0.35 + pats * 0.3, out: -0.1 }], color: DUCKS.moon };
+    const pats = part > PLANTS.down && part < PLANTS.gone ? Math.abs(Math.sin((part - PLANTS.down) * 4.284)) : 0;
+    const shakes = isFumble ? Math.sin(clamp((part - CLOD.shakes) / 0.5, 0, 1) * Math.PI * 4) * 0.5 : 0;
+    const pat = 1.5 - isDown * 0.35 + pats * 0.3;
+    const maker: Person = { x: side * 0.4, z: 0, size: 1.4, turn: -side * 0.7, tilt: isDown * 0.16, looks: shakes, nods: 0.25, arms: [{ fore: pat, out: -0.1 }, { fore: pat, out: -0.1 }], color: DUCKS.moon };
     stage.person(maker);
-    // From its wings into the earth, and the next one out of there again.
-    lay(seed, [-side * (0.03 + down * 0.32), 0.93 - down * 0.27 - pats * 0.04, 0.38 + Math.sin(down * Math.PI) * 0.08], { lean: 0.35 * down }, 0.66 * (1 - smoothstep(PLANTS.gone - 0.4, PLANTS.gone, part) + smoothstep(PLANTS.every - 0.3, PLANTS.every, part)));
+    // From its wings into the earth, and deeper with every pat.
+    const isNext = part > PLANTS.next;
+    const sinks = isNext ? 0 : smoothstep(PLANTS.down + 0.2, PLANTS.gone, part);
+    const lies = isNext ? 0 : down;
+    lay(seed, [-side * (0.03 + lies * 0.34), 0.93 - lies * 0.27 - pats * 0.02 - sinks * DEEP, 0.38 + Math.sin(lies * Math.PI) * 0.08], { lean: 0.35 * lies }, 0.66);
+    if (isNext) stage.fromBehind(seed, maker, (part - PLANTS.next) / (PLANTS.every - 0.1 - PLANTS.next), side > 0 ? -1 : 1);
+    else seed.visible = sinks < 1;
+    clod.visible = isFumble && part > CLOD.hit && part < CLOD.gone;
+    stage.wear(clod, maker, {}, [0, CLOD.y, 0.02]);
+    const onTheHead = clod.position.toArray();
+    const inTheEarth: At = [-side * 0.37, 0.44, 0.4];
+    if (part < CLOD.lands) {
+      lay(clod, inTheEarth, {}, clod.scale.x);
+      flies(clod, clamp((part - CLOD.hit) / (CLOD.lands - CLOD.hit), 0, 1), onTheHead, {}, 0.25);
+    } else flies(clod, clamp((part - CLOD.falls) / (CLOD.gone - CLOD.falls), 0, 1), inTheEarth, {}, 0.15);
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, PLANTS.down + 0.2, PLANTS.every)) audio.pop(0.7, 0.5);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, PLANTS.down, { every: PLANTS.every, seed })) audio.pop(0.7, 0.5);
   },
 });
 
@@ -84,6 +104,8 @@ export const yamIsTooBig = scene({
 });
 
 const SHOWS = { every: 4.5 };
+/** Of the card, for a duck a metre tall, and how far down its stick it is held. */
+const [OVERHEAD, HELD_AT] = [[0.27, 1.14, 0.29], -0.62] as const;
 /** It is small again, and has a plaster. One of the makers is sorry. */
 export const yamIsSorry = scene({
   still: 2,
@@ -97,13 +119,14 @@ export const yamIsSorry = scene({
     return { earth, small, card: mesh };
   },
   pose(stage, { earth, small, card }, time) {
-    const part = time % SHOWS.every;
+    const { part } = stage.lap(time, SHOWS.every);
     const bows = smoothstep(0.4, 1, part) * (1 - smoothstep(2.6, 3.3, part));
     lay(earth, [0.58, 0, 0.25], {}, 1.05);
-    lay(small, [0.58, 0.63 + springs(clamp(part / 0.6, 0, 1)) * 0.05, 0.27], { lean: 0.12, turn: -0.15 }, 0.62);
-    const maker: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.14, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.3 }, { out: 0.35, fore: 1.5 }], color: DUCKS.moon };
+    lay(small, [0.58, 0.63 + springs(clamp(part / 0.6, 0, 1)) * (1 - smoothstep(SHOWS.every - 0.7, SHOWS.every, part)) * 0.05, 0.27], { lean: 0.12, turn: -0.15 }, 0.62);
+    const pose = { tilt: -bows * 0.1 };
+    const maker: Person = { x: -0.38, z: 0, size: 1.4, turn: 0.15, tilt: bows * 0.14, nods: 0.15 + bows * 0.3, arms: [{ out: 0.15, fore: 0.3 }, { to: onPinned([0, HELD_AT, -0.04], OVERHEAD, pose) }], color: DUCKS.moon };
     stage.person(maker);
     // Overhead, where nothing on the wagon is before it.
-    stage.pin(card, maker, [0.27, 1.14, 0.29], { tilt: -bows * 0.1 });
+    stage.pin(card, maker, OVERHEAD, pose);
   },
 });

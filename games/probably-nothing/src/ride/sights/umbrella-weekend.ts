@@ -3,9 +3,10 @@ import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, cutOut, Label, plain, put, turned, Workbench } from "../../world/workshop.ts";
 import type { Person } from "../rooms/people.ts";
 import { coin } from "./coins.ts";
-import { DUCKS, lay, scene } from "./scene.ts";
+import { passes } from "./laps.ts";
+import { type At, DUCKS, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { sway } from "./sight.ts";
 
 const BANK = { wide: 1.8, high: 1.72, door: { wide: 0.74, high: 1.34 }, steps: 0.12 };
 /** A bank that is only its front: a gable on four columns, and a hole where its door is. Its back is at z = 0. */
@@ -50,6 +51,8 @@ const THEY = [
 ] as const;
 const umbrellas = async () => Object.fromEntries((await Promise.all(THEY.map(({ cloth }) => umbrella(cloth)))).map((one, i) => [`umbrella${i}`, one])) as Record<`umbrella${0 | 1}`, THREE.Group>;
 
+/** Of an umbrella in the hand of a duck a metre tall. */
+const HANDLE: At = [0.34, 0.345, 0.37];
 const TURNS = { from: 1, to: 1.7 };
 /** Friday, and it rains. The sign on the door turns over: closed. */
 export const bankIsShut = scene({
@@ -71,9 +74,9 @@ export const bankIsShut = scene({
     const swings = Math.sin((time - TURNS.to) * 7) * 0.25 * Math.exp(-Math.max(0, time - TURNS.to) * 1.6) * Number(time > TURNS.to);
     lay(sign, [0, 1.64, -0.28], { turn: turns * Math.PI + swings }, 1.15);
     for (const [i, one] of THEY.entries()) {
-      const person: Person = { ...one, z: one.z + 0.1, lean: Math.sin(time * 1.6 + i * 2) * 0.03, looks: Math.sin(time * 0.9 + i * 2.2) * 0.5, nods: -0.12, arms: [{ out: 0.05 }, { out: 0.1, fore: 1.35 }] };
+      const person: Person = { ...one, z: one.z + 0.1, lean: Math.sin(time * (1.6 + i * 0.31) + i * 2) * 0.03, looks: Math.sin(time * (0.9 - i * 0.21) + i * 2.2) * 0.5, nods: -0.12, arms: [{ out: 0.05 }, { to: [HANDLE[0] - 0.015, HANDLE[1] + 0.02, HANDLE[2] - 0.02] }] };
       stage.person(person);
-      stage.hold(three[`umbrella${i as 0 | 1}`], person, 1, { lean: -0.05 }, [0.064, 0, 0.062]);
+      stage.pin(three[`umbrella${i as 0 | 1}`], person, HANDLE, { lean: -0.05 });
       three[`umbrella${i as 0 | 1}`].scale.setScalar(0.8);
     }
   },
@@ -99,10 +102,10 @@ export const bankOpens = scene({
     const up = smoothstep(STANDS_UP.from, STANDS_UP.to, time);
     const wobbles = Math.sin((time - STANDS_UP.to) * 9) * 0.12 * Math.exp(-Math.max(0, time - STANDS_UP.to) * 1.8) * Number(time > STANDS_UP.to);
     // It has been lying on its back since Friday.
-    lay(blue, [0.18, 0.09 + up * 0.34, 0.44], { tilt: -1.5 * (1 - up), lean: wobbles, turn: 0.15 });
+    lay(blue, [0.18, 0.07 + up * 0.34, 0.44], { tilt: -1.5 * (1 - up), lean: wobbles, turn: 0.15 });
     for (const [i, one] of THEY.entries()) {
       const cloth = three[`umbrella${i as 0 | 1}`];
-      const glad = Math.abs(Math.sin(time * 5 + i)) * 0.09 * up;
+      const glad = Math.max(0, Math.sin(time * 9 + i)) * 0.09 * up;
       const person: Person = { ...one, y: glad, turn: -Math.sign(one.x) * (2.7 - up * 1.7), nods: -0.1, arms: [{ out: 0.1 + up * 2.2 * i }, { out: 0.1 + up * 2.2 * Number(i === 0) }] };
       stage.person(person);
       // Nobody holds on to them any more.
@@ -122,6 +125,7 @@ const NEWS = { every: 4.6, heard: 1.2 };
 /** Breakfast on Sunday. The radio says something, and nobody moves. */
 export const sundayRadio = scene({
   still: 2,
+  floats: { sound: "what is heard, as one draws it" },
   make: async () => {
     const table = new Workbench("breakfast on Sunday").add("wood", put(turned(0.56, 0.56, 0.07, 40, 0.03), 0, 0.56, 0)).add("wood", put(turned(0.08, 0.1, 0.5, 16, 0.02), 0, 0.27, 0)).add("wood", put(turned(0.32, 0.36, 0.06, 28, 0.02), 0, 0.03, 0)).add("felt", put(turned(0.47, 0.47, 0.02, 36, 0.008), 0, 0.6, 0), "#ffffff");
     for (const x of [-0.32, 0.32]) table.add("gloss", put(turned(0.14, 0.09, 0.1, 24, 0.025), x, 0.65, 0.22), x < 0 ? "#6fb4ee" : "#ee8a7a").add("gloss", put(turned(0.115, 0.115, 0.01, 20, 0.003), x, 0.7, 0.22), "#fff6e0");
@@ -138,7 +142,7 @@ export const sundayRadio = scene({
   pose(stage, { table, set, sound, one, two }, time) {
     lay(table, [0.02, 0, 0.47]);
     lay(set, [-0.12, 0.6, 0.38]);
-    const part = time % NEWS.every;
+    const { part } = stage.lap(time, NEWS.every);
     const talks = Math.sin(time * 12) * 0.5 + 0.5;
     set.scale.y = 1 + talks * 0.03;
     lay(sound, [-0.12, 1.16, 0.4], { lean: -Math.PI / 2 }, 1 + talks * 0.16);
@@ -153,7 +157,7 @@ export const sundayRadio = scene({
       stage.hold(spoon, person, hand, { lean: side * 0.35 }, [0, 0.03, 0.06]);
     }
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, NEWS.heard, NEWS.every)) audio.tock(4, 0.5);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, NEWS.heard, { every: NEWS.every, seed })) audio.tock(4, 0.5);
   },
 });

@@ -1,14 +1,23 @@
 import type { Person } from "../rooms/people.ts";
-import { smoothstep } from "../../engine/math.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import { cord, put, turned, Workbench } from "../../world/workshop.ts";
 import { shine } from "./glow.ts";
 import { computer } from "./home-computer.ts";
+import { type Lap, passes } from "./laps.ts";
 import { DUCKS, lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { comesRound } from "./sight.ts";
 import { yellowDoor } from "./yellow-door.ts";
 
 const EVERY = 3.6;
+/** The end of the spout, on the can itself. */
+const SPOUT = [0, 0.2, 0.31] as const;
+/** Where he has it, and where his wings are on it: for a duck a metre tall. */
+const HAS = { y: 0.42, z: 0.32, size: 0.95, aside: 0.16, behind: 0.11 };
+/** Seconds between two drops, and how many there are. */
+const DROPS = { from: 1, every: 0.42, many: 2, falls: 0.3 };
+/** Now and then nothing comes out, and he has to look into the can first. Then all that follows is so much later. */
+const EMPTY = { from: 0.3, looks: [0.85, 1.1, 1.35], later: 0.75 } as const;
+const laterBy = ({ isFumble }: Pick<Lap, "isFumble">): number => (isFumble ? EMPTY.later : 0);
 /** Somebody oils a machine as large as he is. It takes a gulp from the same cord as the house behind it, whose lamp goes dim. */
 export const oilRound = scene({
   still: 2.4,
@@ -24,22 +33,33 @@ export const oilRound = scene({
   },
   pose: (stage, { front, window, body, fan, oil, cable, drop }, time) => {
     const { side } = stage;
-    const part = time % EVERY;
-    const pours = smoothstep(0.4, 0.9, part) * (1 - smoothstep(1.8, 2.1, part));
-    const gulps = smoothstep(1.5, 1.8, part) * (1 - smoothstep(3, 3.5, part));
+    const { part: clock, isFumble } = stage.lap(time, EVERY);
+    const part = clock - laterBy({ isFumble });
+    const [up, sees, down] = EMPTY.looks;
+    const looksIn = isFumble ? smoothstep(up - 0.2, sees, clock) * (1 - smoothstep(down, down + 0.3, clock)) : 0;
+    const tries = isFumble ? smoothstep(EMPTY.from, EMPTY.from + 0.3, clock) * (1 - smoothstep(up - 0.2, up, clock)) : 0;
+    const pours = tries + smoothstep(0.4, 0.9, part) * (1 - smoothstep(1.8, 2.1, part));
+    const gulps = smoothstep(1.5, 1.8, part) * (1 - smoothstep(isFumble ? 2.4 : 3, isFumble ? 2.8 : 3.5, part));
     lay(front, [side > 0 ? 0 : -1, 0, -1.15]);
     shine(window, 1.1 - gulps * 1.02);
     const shakes = Math.sin(time * 41) * (0.006 + gulps * 0.014);
     lay(body, [-side * 0.52 + shakes, 0, 0], { turn: side * 0.15, lean: shakes }, 1 + gulps * 0.03);
     fan.rotation.z = -time * 7;
     lay(cable, [0, 0, 0]);
-    const rig: Person = { x: side * 0.76, z: 0.22, size: 1.45, turn: -side * 1.2, looks: side * 0.3, tilt: pours * 0.07, nods: 0.08, color: DUCKS.dog, arms: [{ fore: 1.5, out: side > 0 ? 0.1 : -0.3 }, { fore: 1.5, out: side > 0 ? -0.3 : 0.1 }] };
+    const tilt = pours * 0.55 - looksIn * 1.1;
+    const wings = [HAS.y + looksIn * 0.05, HAS.z] as const;
+    const rig: Person = { x: side * 0.68, z: 0.2, size: 1.45, turn: -side * 1.2, looks: side * 0.3 * (1 - looksIn), tilt: pours * 0.07, nods: 0.08 + looksIn * 0.25, color: DUCKS.dog, arms: [{ to: [-HAS.aside, ...wings] }, { to: [HAS.aside, ...wings] }] };
     stage.person(rig);
-    stage.pin(oil, rig, [0, 0.42, 0.52], { tilt: pours * 0.55, size: 0.95 });
-    const falls = (part * 2.2) % 1;
-    lay(drop, [-side * 0.12, 0.74 - falls ** 2 * 0.2, 0.12], {}, pours > 0.9 ? 1.2 : 0);
+    stage.pin(oil, rig, [0, wings[0], wings[1] + HAS.behind], { tilt, size: HAS.size });
+    // Out of the spout, and into the machine.
+    const nth = Math.floor((part - DROPS.from) / DROPS.every);
+    const age = part - DROPS.from - nth * DROPS.every;
+    const falls = clamp((age - DROPS.every + DROPS.falls) / DROPS.falls, 0, 1);
+    const from = oil.position.clone().add(oil.position.clone().set(...SPOUT).multiplyScalar(oil.scale.x).applyQuaternion(oil.quaternion));
+    lay(drop, [from.x - side * falls * 0.06, from.y - falls ** 2 * 0.24, from.z], {}, 1.2 * clamp(age / 0.1, 0, 1));
+    drop.visible = nth >= 0 && nth < DROPS.many;
   },
-  sounds: (audio, before, time) => {
-    if (comesRound(before, time, 1, EVERY)) audio.squeak(1);
+  sounds: (audio, before, time, seed) => {
+    if (passes(before, time, (lap) => (lap.isFumble ? EMPTY.from + 0.3 : 1), { every: EVERY, seed })) audio.squeak(1);
   },
 });

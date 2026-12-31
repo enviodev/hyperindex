@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { clamp, smoothstep } from "../../engine/math.ts";
+import { clamp, lerp, smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
 import { type Person } from "../rooms/people.ts";
 import { glowing, shine } from "./glow.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { passes } from "./laps.ts";
+import { type At, DUCKS, flies, lay, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
-import { comesRound, sway } from "./sight.ts";
+import { sway } from "./sight.ts";
 
 const TABLE = 0.56;
 /** Behind whoever sits there, with room for a tail. */
@@ -52,12 +53,16 @@ function layKitchen({ walls, pot, shade, front, back, paper, bulb }: Kitchen, fo
   // Its top edge sinks, and the feet of both sheets slide apart.
   lay(front, [0.5, TABLE + 0.01, 0.38 + 0.3 * Math.sin(spread)], { tilt: -spread });
   lay(back, [0.5, TABLE + 0.01, 0.38 - 0.3 * Math.sin(spread)], { tilt: spread });
-  lay(paper, [0.5 - folds * 0.02, TABLE + top + 0.02, 0.38 + folds * 0.26], { tilt: folds * 1.42, lean: folds * 0.1 });
+  // It goes down one of them on its lower edge.
+  const down = folds * 0.26;
+  lay(paper, [0.5 - folds * 0.02, TABLE + 0.018 + top * (1 - down / (0.3 * Math.sin(spread))), 0.38 + down], { tilt: folds * 1.42, lean: folds * 0.1 });
 }
 const SAVER = { size: 1.4, color: DUCKS.hodler };
 /** Of a wing. */
 const AT_ITS_TIP: At = [-0.05, 0, 0.02];
-const SAVES = { every: 3, lets: 1.3, lands: 1.65 };
+const SAVES = { every: 3, lets: 1.3, lands: 1.65, sinks: 0.12, next: 2.45 };
+/** The coin in the jar is one of those that were there, and as large as they are. */
+const IN_THE_JAR = { x: -0.46, y: TABLE + 0.255, z: 0.42, size: 0.95 };
 /** A coin for the roof, and a dollar that is said to stay one. */
 export const forTheRoof = scene({
   still: 1,
@@ -68,22 +73,24 @@ export const forTheRoof = scene({
     parts.sky.material.emissive.set("#a8dcf5");
     shine(parts.sky, 0.6);
     shine(parts.bulb, 0.5);
-    const part = time % SAVES.every;
+    const { part } = stage.lap(time, SAVES.every);
     const over = smoothstep(0.3, 1, part) * (1 - smoothstep(1.8, 2.4, part));
     const falls = clamp((part - SAVES.lets) / (SAVES.lands - SAVES.lets), 0, 1);
     const saver: Person = { ...SAVER, x: 0, z: -0.4, turn: -0.1, nods: 0.2, looks: -0.35 * over, arms: [{ out: 0.35 + over * 0.55, fore: 0.7 + over * 0.7 }, { out: 0.1, fore: 0.8 }] };
     stage.person(saver);
-    if (falls <= 0) stage.hold(parts.coin, saver, 0, {}, AT_ITS_TIP);
+    stage[falls > 0 ? "wasIn" : "hold"](parts.coin, saver, 0, {}, AT_ITS_TIP);
+    if (part > SAVES.next) stage.fromBehind(parts.coin, saver, (part - SAVES.next) / (SAVES.every - 0.05 - SAVES.next));
     else {
-      const wing = new THREE.Object3D();
-      stage.hold(wing, saver, 0, {}, AT_ITS_TIP);
-      const { x, y, z } = wing.position;
-      lay(parts.coin, [x + (-0.46 - x) * falls, y + (TABLE + 0.31 - y) * falls ** 2, z + (0.42 - z) * falls], { tilt: falls * 2 }, SAVER.size);
+      const { x, y, z, size } = IN_THE_JAR;
+      const { y: from } = parts.coin.position;
+      flies(parts.coin, falls, [x, y, z], { tilt: Math.PI / 2 });
+      parts.coin.position.y = from + (y - from) * falls ** 2 - clamp((part - SAVES.lands) / SAVES.sinks, 0, 1) * 0.06;
+      parts.coin.scale.multiplyScalar(lerp(1, size / SAVER.size, falls ** 3));
+      parts.coin.visible = part < SAVES.lands + SAVES.sinks;
     }
-    parts.coin.visible = part < SAVES.lands;
   },
-  sounds(audio, before, time) {
-    if (comesRound(before, time, SAVES.lands, SAVES.every)) audio.pop(1.6, 0.35);
+  sounds(audio, before, time, seed) {
+    if (passes(before, time, SAVES.lands, { every: SAVES.every, seed })) audio.pop(1.6, 0.35);
   },
 });
 
@@ -134,7 +141,7 @@ export const twoWindows = scene({
     lay(house, [0, 0, 0]);
     lay(rooms, [0, 0, 0]);
     shine(rooms, 0.85);
-    const part = time % ASKS.every;
+    const { part } = stage.lap(time, ASKS.every);
     for (const [cup, side, from, color] of [[left, -1, 0.4, DUCKS.hodler], [right, 1, 1.6, DUCKS.moon]] as const) {
       const up = smoothstep(from, from + 0.7, part) * (1 - smoothstep(3.9, 4.6, part));
       const hand = side < 0 ? 1 : 0;
