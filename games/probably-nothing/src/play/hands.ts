@@ -6,6 +6,8 @@ import type { Input } from "../engine/input.ts";
 import { approach, clamp, smoothstep } from "../engine/math.ts";
 import { follow, line } from "../world/line.ts";
 import { isStill } from "../settings.ts";
+import { Flick, type Swipe, throwOf } from "./flick.ts";
+import { meaningOf } from "./touch-order.ts";
 
 /** Where a thing can be put. Positions are local to `on`: the scene, or `cart.body`. */
 export interface Socket {
@@ -59,6 +61,8 @@ interface CarryGrip {
   rubsOn?: THREE.Mesh;
   /** Dropped outside a socket, it stays with whoever owns it, such as the physics. Anything else goes back where it was picked up. */
   falls?: boolean;
+  /** A finger can throw it without picking it up. It leaves this fast, in line space. */
+  onFlick?(velocity: THREE.Vector3): void;
   /** With a socket: it has just landed there, as a child of `socket.on`. */
   onDrop(socket: Socket | null, velocity: THREE.Vector3): void;
 }
@@ -93,6 +97,8 @@ export type Task = { do: "carry"; grip: Grip; to: Socket } | { do: "pull" | "pre
 
 /** Things can be lifted from this far, in metres, and pressed, pulled or claimed from further. */
 const REACH = 4.5;
+/** A finger only gives something a push, and needn't have it in the hand. */
+const PUSHES_WITHIN = 7;
 const CLAIM = 10;
 const NEAR_ENOUGH_PIXELS = 48;
 const MOST_THROW = 9;
@@ -116,7 +122,7 @@ const STIRS = 0.35;
 const SOMEWHERE_ON_IT = 0.95;
 /** Metres further than anything is that can be touched. */
 const ON_SHAPE = 1000;
-/** A touch is a tap for this long, and until it has moved this far. */
+/** What is in the hand was only tapped if it was there for no longer, and has gone no further. */
 const TAP = { seconds: 0.35, pixels: 12 };
 /** Seconds after which a finger that lies still on a handle only looks at it, and pixels from which on one that slides turns the head. */
 const ONLY_LOOKS = { after: 0.8, slides: 24 };
@@ -172,6 +178,8 @@ const seen = new THREE.Vector3();
 const seenFromEye = new THREE.Vector3();
 const picked = new THREE.Vector3();
 
+/** It is there to be pressed, so a finger that stays on it still does that. */
+const isButton = (grip: Grip): boolean => grip.verb === "press" && grip.owner !== "nobody" && !grip.isLookedAt;
 const restOf = (grip: Pull): number => grip.rest?.() ?? 0;
 /** How much of its way it goes in a second when nobody holds it. */
 const paceOf = (grip: Pull, usual: number): number => (grip.byItself ? 1 / grip.byItself : usual);
@@ -249,7 +257,9 @@ export class Hands {
   /** What the driver leans in to, until the next press, and where the pointer was. */
   private lean: { to: Readable; x: number; y: number } | null = null;
   /** A finger that may turn out to be a tap. It holds nothing until then: one that slides turns the head. */
-  private touch: { on: Carry | (Held & PressGrip) | Readable; x: number; y: number; seconds: number } | null = null;
+  private touch: { on: Carry | (Held & PressGrip) | Readable; from: THREE.Vector2; seconds: number; flick: Flick | null } | null = null;
+  /** The finger that is still on the glass has thrown, pulled or carried something. It means nothing else until it comes down again. */
+  private isFingerUsed = false;
   private slowFor = 0;
   private misses = 0;
   private time = 0;
@@ -462,6 +472,15 @@ export class Hands {
     this.showBand();
   }
 
+  /** Who wants the finger that is on the glass, besides whoever turns the head after it. Ask once `choose` has been called. */
+  get fingerIsFor(): "hands" | "button" | null {
+    if (this.isFingerUsed) return "hands";
+    const chosen = this.input.byTouch ? this.chosen : null;
+    const on = chosen ? (chosen.readable ?? chosen.grip) : this.touch?.on;
+    if (!on || "at" in on) return null;
+    if (on.verb === "carry" && on.owner === "nobody" && on.onFlick && (chosen || this.touch!.flick)) return "hands";
+    return isButton(on) ? "button" : null;
+  }
   /** The button goes down, on a thing or on something to read, whichever is nearer. */
   private pressOn({ grip, readable }: { grip: Grip | null; readable: Readable | null }): void {
     const { finger, byTouch } = this.input;
@@ -470,27 +489,46 @@ export class Hands {
     if (lean && !grip) return;
     if (byTouch && (readable || grip?.owner === "nobody" || grip?.verb === "press")) {
       const on = readable ?? grip;
-      this.touch = on && ("at" in on || on.verb !== "pull") ? { on, ...finger, seconds: 0 } : null;
+      if (!on || (!("at" in on) && on.verb === "pull")) return;
+      const from = this.fingerPixels();
+      this.touch = { on, from, seconds: 0, flick: !("at" in on) && on.verb === "carry" && on.onFlick ? new Flick(from, this.input.size.height) : null };
     } else if (readable) this.lean = { to: readable, ...finger };
     else this.claimed = grip;
   }
-  /** A finger that lets go where it came down has tapped something. However slowly, if that is a button. */
+  /** Until it is plain what a finger means. ./touch-order.ts says who comes first. */
   private waitForTap(dt: number, isDown: boolean): void {
+    this.isFingerUsed = isDown && (this.isFingerUsed || this.held !== null);
     const { touch, input } = this;
     if (!touch) return;
-    const { width, height } = input.size;
-    touch.seconds += dt;
-    const isDrag = Math.hypot(((input.finger.x - touch.x) * width) / 2, ((input.finger.y - touch.y) * height) / 2) > TAP.pixels || (touch.seconds > TAP.seconds && ("at" in touch.on || touch.on.verb !== "press" || touch.on.isLookedAt === true));
-    if (isDown && !isDrag) return;
+    const { on } = touch;
+    // Whatever turns the head doesn't count the picture in which it has let go.
+    if (isDown) touch.seconds += dt;
+    const flick = touch.flick?.follow(dt, this.fingerPixels()) ?? "no";
+    if (flick === "no") touch.flick = null;
+    const meaning = meaningOf({ isInHand: false, isOnButton: !("at" in on) && isButton(on), flick, pixels: this.fingerPixels().distanceTo(touch.from), seconds: touch.seconds, isDown });
+    if (!meaning) return;
     this.touch = null;
-    if (isDrag) return;
-    if ("at" in touch.on) this.lean = { to: touch.on, ...input.finger };
-    else if (touch.on.verb === "carry") this.tap(touch.on);
-    else if (this.states.has(touch.on) && touch.on.enabled) touch.on.isLookedAt ? this.press(touch.on) : this.take(touch.on);
+    if (meaning === "turns" || meaning === "looks") return;
+    if ("at" in on) this.lean = { to: on, ...input.finger };
+    else if (!this.states.has(on) || !on.enabled) return;
+    else if (typeof flick === "object" && on.verb === "carry") this.flick(on, flick, isDown);
+    else if (on.verb === "carry") this.tap(on);
+    else this.take(on);
+  }
+  /** Away from the driver, wherever they look. */
+  private flick(grip: Carry, swipe: Swipe, isDown: boolean): void {
+    this.countTouch();
+    this.isFingerUsed = isDown;
+    const { forward, up, right } = throwOf(swipe);
+    const ahead = this.camera.getWorldDirection(new THREE.Vector3()).setY(0).normalize();
+    const velocity = ahead.clone().multiplyScalar(forward).addScaledVector(new THREE.Vector3().crossVectors(ahead, UP), right).addScaledVector(UP, up);
+    velocity.applyQuaternion(line.at(this.pointOf(grip).z).turn.invert());
+    this.audio.pop(1.1);
+    grip.onFlick!(velocity.clampLength(0, MOST_THROW));
   }
   /** One tug at something on elastic. Anything else is flicked by whoever owns it. */
   private tap(grip: Carry): void {
-    if (!this.states.has(grip) || !grip.enabled) return;
+    this.countTouch();
     if (grip.elastic && !this.isMoving(grip)) {
       this.rememberHome(grip);
       const velocity = new THREE.Vector3(0, 0.5, 1).normalize().multiplyScalar(TUG);
@@ -553,7 +591,7 @@ export class Hands {
       const isPlaything = grip.owner === "nobody";
       if (!grip.enabled || state.done || (isPlaything && this.isWorking) || this.isOnItsWay(grip)) continue;
       const there = this.onScreen(this.pointOf(grip, picked));
-      if (!there || there.distance > (isPlaything ? (grip.within ?? this.reach) : CLAIM)) continue;
+      if (!there || there.distance > (isPlaything ? (grip.within ?? this.reachOf(grip)) : CLAIM)) continue;
       const { distance } = there;
       const near = there.pixels / Math.max(grip.radius * there.metre, NEAR_ENOUGH_PIXELS);
       const isOnBox = this.isOnBox(grip);
@@ -568,14 +606,19 @@ export class Hands {
     }
     return best;
   }
-  /** Whether the pointer is on the box round a thing. */
-  private isOnBox({ object }: Grip): boolean {
+  private reachOf(grip: Grip): number {
+    return this.input.byTouch && grip.verb === "carry" && grip.onFlick ? PUSHES_WITHIN : this.reach;
+  }
+  /** Whether the pointer is on the box round a thing, whatever is in the hand. */
+  isOnBox({ object }: Grip): boolean {
     return this.rayAt(object).applyMatrix4(object.matrixWorld.clone().invert()).intersectsBox(boxOf(object));
   }
   /** Metres to where the pointer is on the thing itself, or null if it only comes close. */
   private metresToShape({ object }: Grip): number | null {
     const { origin, direction } = this.rayAt(object);
-    const isDrawn = (one: THREE.Object3D): boolean => one.visible && (one === object || !one.parent || isDrawn(one.parent));
+    // What lies on it and can be had by itself is no part of it, such as a toy on GM-9's head.
+    const others = new Set([...this.states.keys()].map((grip) => grip.object).filter((other) => other !== object));
+    const isDrawn = (one: THREE.Object3D): boolean => one.visible && !others.has(one) && (one === object || !one.parent || isDrawn(one.parent));
     return new THREE.Raycaster(origin, direction).intersectObject(object, true).find((hit) => isDrawn(hit.object))?.distance ?? null;
   }
   /** Through the pointer to a thing, straightened for where it was made: only shaders bend it. */
@@ -596,10 +639,13 @@ export class Hands {
     return line.toWorld(at, seen).applyMatrix4(this.camera.matrixWorldInverse).z > 0;
   }
 
-  private take(grip: Grip): void {
-    this.claimed = null;
+  private countTouch(): void {
     this.touches++;
     this.untouchedFor = 0;
+  }
+  private take(grip: Grip): void {
+    this.claimed = null;
+    this.countTouch();
     if (this.breathing.includes(grip)) this.missedFor = 0;
     if (grip.verb === "press") return this.press(grip);
     const state = this.states.get(grip)!;

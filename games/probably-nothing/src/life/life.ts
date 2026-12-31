@@ -56,7 +56,11 @@ export interface LifeHost {
   readonly physics: { strikes(at: THREE.Vector3, radius: number): boolean };
   readonly services: { audio: Pick<GameAudio, "impact">; talk: { readonly busy: boolean }; gfx: { quality: Quality; reducedMotion: boolean } };
   isClaimed(hall: number, side?: -1 | 1): boolean;
+  /** Where something lies on the floor that nobody is to step on. */
+  readonly toySpots: readonly { hall: number; x: number; z: number }[];
 }
+/** Metres that somebody keeps from what lies on the floor. */
+const STEPS_ASIDE = 0.8;
 
 /** A toy that a job moves. Points are in line space, and y is from the floor. */
 export interface Actor {
@@ -161,7 +165,7 @@ export class Life {
   }
   private readonly isClaimed = (hall: number, side?: -1 | 1) => this.host.isClaimed(hall, side);
   private crewOf(hall: number): Member[] {
-    const { tunnel, services } = this.host;
+    const { tunnel, services, toySpots } = this.host;
     const { hash, fullness } = tunnel.halls[hall]!.data;
     const notes = tunnel.notesIn(hall);
     return crew({
@@ -170,7 +174,7 @@ export class Life {
       hash,
       fullness,
       isClaimed: this.isClaimed,
-      isTaken: (side, into) => notes.some((bay) => bay.side === side && Math.abs(bayZ(bay.bay) - into) < 1),
+      isTaken: (side, into) => notes.some((bay) => bay.side === side && Math.abs(bayZ(bay.bay) - into) < 1) || toySpots.some((toy) => toy.hall === hall && Math.sign(toy.x) === side && Math.abs(-toy.z - hall * HALL_LENGTH - into) < STEPS_ASIDE),
       isPlain: services.gfx.quality === "low",
     });
   }
