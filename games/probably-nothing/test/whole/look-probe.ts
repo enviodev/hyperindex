@@ -36,6 +36,8 @@ export interface Sign {
   /** Somebody can lean in to it with a press, and then sees it this much larger. */
   leans: number;
   spot: Spot;
+  /** The corners of the line with its largest letters, in the window. */
+  largestLine: Spot[];
 }
 export interface LookProbe {
   halls(): number;
@@ -203,6 +205,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       let [letters, outside, covered] = [0, 0, 0];
       let [largest, smallest] = [0, Infinity];
       let by: string | null = null;
+      let largestLine: Spot[] = [];
       const middle = new THREE.Vector3();
       const pictured: THREE.Vector3[][] = [];
       const spot = { x: 0, y: 0 };
@@ -224,6 +227,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
         const boxHigh = Math.hypot(word.corners[3]![0] - word.corners[0]![0], word.corners[3]![1] - word.corners[0]![1]);
         // What a letter would measure in the picture, whichever letters there are.
         const letter = (Math.hypot(d.x - a.x, d.y - a.y) * word.letter) / Math.max(1, boxHigh);
+        if (letter > largest) largestLine = [a, b, pixels[2]!, d];
         [largest, smallest] = [Math.max(largest, letter), Math.min(smallest, letter)];
         pictured.push(there);
         const isOut = pixels.map(({ x, y }) => x < -1 || y < -1 || x > width + 1 || y > height + 1);
@@ -247,6 +251,7 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
         outside: outside / letters, covered: covered / letters, by, isAboard, isSpoken: isIn(mesh, services.cueCard.group),
         leans,
         spot: { x: Math.round(spot.x / letters), y: Math.round(spot.y / letters) },
+        largestLine,
       }];
     });
   }

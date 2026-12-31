@@ -93,6 +93,8 @@ export interface Dot {
   normal: THREE.Vector3;
   roughness?: number;
   metalness?: number;
+  /** It is on paper with writing on it: see `readable` in toys.ts. */
+  isWrittenOn?: boolean;
   /** Seen from here, in line space. */
   eye: THREE.Vector3;
   /** Asks where the line goes, as the game does, although nothing here is bent. */
@@ -137,7 +139,7 @@ export interface Shaders {
   combine: Record<"plain" | "traced", Shader>;
   sunlight: Shader;
   /** For so many lamps of each kind. */
-  litBy(hemispheres: number, points: number): LitSurface;
+  litBy(hemispheres: number, points: number, isWrittenOn?: boolean): LitSurface;
 }
 /** The shaders that a picture goes through. `change` has its way with each text first. */
 export function readShaders(change: (text: string) => string = (text) => text): Shaders {
@@ -145,10 +147,10 @@ export function readShaders(change: (text: string) => string = (text) => text): 
   return {
     lens: readShader(change(LENS_SHADER.fragmentShader)), sunlight: readShader(change(SUNLIGHT_FRAGMENT), { SEES_SHADOWS: "" }),
     combine: { plain: readShader(combine), traced: readShader(combine, { TRACED: 1 }) },
-    litBy(hemispheres, points) {
-      const key = `${hemispheres} ${points}`, known = lit.get(key);
+    litBy(hemispheres, points, isWrittenOn = false) {
+      const key = `${hemispheres} ${points} ${isWrittenOn}`, known = lit.get(key);
       if (known) return known;
-      const made = litSurface({ hemispheres, points }), found = { ...made, shader: readShader(change(made.text), DRAWN_SOLID) };
+      const made = litSurface({ hemispheres, points }), found = { ...made, shader: readShader(change(made.text), isWrittenOn ? { ...DRAWN_SOLID, HAS_WRITING: "" } : DRAWN_SOLID) };
       lit.set(key, found);
       return found;
     },
@@ -190,8 +192,8 @@ export class LightOnPaper {
   }
 
   /** What is written into the picture for a dot, before the pass that puts the picture together. */
-  private written({ paint, at, normal, roughness = 0.9, metalness = 0, eye, isOnLine = false }: Dot) {
-    const { hemispheres, points } = this.lights, { shader, uniforms } = this.shaders.litBy(hemispheres.length, points.length);
+  private written({ paint, at, normal, roughness = 0.9, metalness = 0, isWrittenOn = false, eye, isOnLine = false }: Dot) {
+    const { hemispheres, points } = this.lights, { shader, uniforms } = this.shaders.litBy(hemispheres.length, points.length, isWrittenOn);
     // The eye looks along the line, and nothing is bent.
     const toEye = (point: THREE.Vector3): Rgb => list(point.clone().sub(eye));
     const view = toEye(at), metres = -view[2];

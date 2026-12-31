@@ -771,7 +771,8 @@ function loadThing({ shape }: Thing): Promise<LoadedPart> {
   return Promise.resolve({ ...paper, shadow: true, extra: 0 });
 }
 
-const INK = "#3a2f28";
+/** What a tag on a shelf is written with: its first line, and the smaller one under that. */
+export const TAG_COLORS = { paper: "#fbf0d6", ink: "#3a2f28", under: "#8a5a3c" } as const;
 /** One word, as large as it goes. */
 function drawWord(context: CanvasRenderingContext2D, word: string, width: number, height: number): void {
   context.fillStyle = "#fbf0d6";
@@ -784,17 +785,17 @@ function drawWord(context: CanvasRenderingContext2D, word: string, width: number
 }
 /** On the shelf: what it says, and a smaller line under that. */
 function drawTag(context: CanvasRenderingContext2D, { data }: ThingRecord, width: number, height: number): void {
-  context.fillStyle = "#fbf0d6";
+  context.fillStyle = TAG_COLORS.paper;
   context.fillRect(0, 0, width, height);
   context.fillStyle = "#e0604f";
   context.fillRect(0, 0, width, 9);
-  context.fillStyle = INK;
+  context.fillStyle = TAG_COLORS.ink;
   context.textAlign = "left";
   context.textBaseline = "middle";
   context.font = `400 57px ${FONTS.hand}`;
   const { title, under } = tagOf(data)!;
   context.fillText(title, 14, 43, width - 28);
-  context.fillStyle = "#8a5a3c";
+  context.fillStyle = TAG_COLORS.under;
   context.font = `400 30px ${FONTS.hand}`;
   context.fillText(under, 14, 89, width - 28);
 }
@@ -837,7 +838,7 @@ function paperModel(kind: "letter" | "envelope"): Pick<Model, "parts"> {
     context.fillStyle = "#6e4900";
     context.font = `400 88px ${FONTS.hand}`;
     context.fillText("140", 384, 106, 100);
-    context.fillStyle = INK;
+    context.fillStyle = TAG_COLORS.ink;
     context.font = `400 190px ${FONTS.hand}`;
     context.fillText("LUCÍA", 26, 300, 460);
     context.font = `400 88px ${FONTS.hand}`;
