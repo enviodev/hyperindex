@@ -3,6 +3,7 @@ import type { Chapter, ChapterId } from "../../shared/chapters.ts";
 import type { LevelData } from "../../shared/types.ts";
 import { Console } from "../cabin/console.ts";
 import type { CardId } from "../collapse/cards.ts";
+import { mendedHalls } from "../collapse/mended.ts";
 import { clamp } from "../engine/math.ts";
 import { AFTER_WORDS, OneAtATime } from "../engine/one-at-a-time.ts";
 import { Life } from "../life/life.ts";
@@ -262,7 +263,7 @@ export class Ride implements Place {
     if (block) block.targets = [{ kind: "envelope", label: "Ines to Lucía  $140", tx: "did it arrive?" }, ...block.targets.slice(0, 7)];
     const notes = trip?.notes ?? (look === chapter.id ? RIDE_NOTES[chapter.id] : []);
     const [tunnel, cart, setPiece, ending, daylight] = await Promise.all([
-      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale), new Map(notes.map(({ hall, bay }) => [hall, bay]))),
+      Tunnel.load(level.blocks, style, sunnySide(sun), trip ? undefined : sightSides(look, tale), new Map(notes.map(({ hall, bay }) => [hall, bay])), { mended: odd && !tale ? mendedHalls(odd, services.save.data.cards) : [], isAnotherStory: !!(trip || tale) }),
       Cart.load(services.gfx.shadowSize),
       loadSetPiece(look),
       trip?.ending ?? tale?.end?.ending ?? loadEnding(look, { found: services.save.data.cards }),

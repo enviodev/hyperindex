@@ -27,7 +27,7 @@ const PHONE = { width: 390, height: 844, view: 78 };
 const LEAST = { letters: 12, plaster: 60 };
 const MOST_TO_READ = 3;
 /** Halls with more than that. Nothing is to be added there, and whoever takes something away takes it out of here. The tags are in src/story/hidden-gems.ts. */
-const MORE_TO_READ: Readonly<Record<string, number>> = { "genesis 6": 4, "dao 5": 4, "defi 0": 5, "defi 1": 4, "halt 3": 4, "weekend 2": 4, "letters 2": 4, "locks 0": 4 };
+const MORE_TO_READ: Readonly<Record<string, number>> = { "dao 5": 4, "defi 0": 5 };
 /** Metres before an entrance, at one of which all of a mended post is in the picture of a phone. */
 const BEFORE_THE_ARCH = Array.from({ length: 16 }, (_, i) => 7 + i / 10);
 /** Of the nine points of a plaster: a toy on a shelf may be before one end of it. */

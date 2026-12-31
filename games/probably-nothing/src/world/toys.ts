@@ -544,19 +544,8 @@ function lightString(): THREE.BufferGeometry {
 }
 const bulb = () => new THREE.LatheGeometry([[0, -1.7], [0.35, -1.45], [0.72, -0.9], [0.95, -0.2], [0.8, 0.4], [0.45, 0.8]].map(([x, y]) => new THREE.Vector2(x! * 0.072, y! * 0.072)), 12);
 
-/** A square with its middle at the origin that faces +z. Peeled, its top right corner has come away. */
-function sticker(peeled: boolean): THREE.BufferGeometry {
-  const geometry = new THREE.PlaneGeometry(1, 1, 8, 8);
-  if (!peeled) return geometry;
-  const position = geometry.getAttribute("position");
-  for (let i = 0; i < position.count; i++) {
-    const past = Math.max(0, position.getX(i) + position.getY(i) - 0.35);
-    // It rolls up along its diagonal.
-    position.setXYZ(i, position.getX(i) - past * past * 0.55, position.getY(i) - past * past * 0.55, past * past * 0.75);
-  }
-  geometry.computeVertexNormals();
-  return geometry;
-}
+/** A square with its middle at the origin that faces +z. */
+const sticker = () => new THREE.PlaneGeometry(1, 1, 8, 8);
 /** A sheet of paper with a tunnel cut out of it, the simplest shapes there are for hills, waves, teeth and clouds. */
 function paperSheet(kind: number): THREE.BufferGeometry {
   const waves = [(a: number) => Math.abs(Math.sin(a * 11)) * 0.3, (a: number) => Math.sin(a * 5) * 0.2, (a: number) => Math.asin(Math.sin(a * 26)) * 0.08, (a: number) => Math.abs(Math.sin(a * 7 + 1)) * 0.36];
@@ -780,8 +769,7 @@ const PARTS = {
   /** Beside a tag. It lights when the thing has been read. */
   tagBulb: flat("glow", () => new THREE.SphereGeometry(0.028, 10, 8)),
   // Drawn, printed or stuck on
-  sticker: flat("decals", () => sticker(false)),
-  peeledSticker: flat("decals", () => sticker(true)),
+  sticker: flat("decals", sticker),
 } satisfies Record<string, PartKind>;
 export type PartId = keyof typeof PARTS;
 

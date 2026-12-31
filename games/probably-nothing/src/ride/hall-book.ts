@@ -94,7 +94,7 @@ export const SAD: Partial<Record<RideId, readonly number[]>> = { peg: [6, 7], ha
 const OUTSIDE = 3.25;
 
 /** From the wall into the room, for a card that hangs there. */
-const card = (hall: number, side: -1 | 1, bay: number, wall: number) => ({ what: "a card from Grandad", hall, side, into: [bayZ(bay) - 0.8, bayZ(bay) + 0.8], x: [wall - 0.2, wall], y: [1.2, 2.5], needs: "spot" }) satisfies NewThing;
+const card = (hall: number, side: -1 | 1, bay: number, wall: number) => ({ what: "a card from Grandad", hall, side, into: [bayZ(bay) - 0.2, bayZ(bay) + 1.6], x: [wall - 0.2, wall], y: [1.2, 2.5], needs: "spot", withPrint: true, isBuilt: true }) satisfies NewThing;
 /** A yellow ruler on two hooks over the shelves, a wooden snail on it, and a paper moon at its far end. */
 const snail = (hall: number, side: -1 | 1, from: number, wall: number) => ({ what: "the snail with the rocket", hall, side, into: [from, from + 2.8], x: [wall - 0.75, wall], y: [2.2, 3], needs: "spot" }) satisfies NewThing;
 /** Before the shelves, and never nearer to the wagon than 1.5 m. */
@@ -120,7 +120,7 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
   defi: [
     // Ines's envelope lies on the left.
     tower(0, 1, 7.5, "red"),
-    card(1, 1, 3, 3.2),
+    card(1, -1, 2, 3.2),
   ],
   jpegs: [card(2, -1, 2, 3.02), { what: "sixteen pictures in a row, and a duck", hall: 3, side: -1, into: [2.9, 8.8], x: [1.15, 1.55], y: [0, 0.6] }],
   peg: [],
@@ -136,7 +136,7 @@ export const NEW_THINGS: Record<RideId, readonly NewThing[]> = {
   weekend: [snail(2, -1, 4.8, 3.13)],
   letters: [
     { what: "a duck that moves when nobody looks", hall: 0, side: 1, into: [4.7, 11.3], x: [1.5, 2.5], y: [0, 0.4], asks: true },
-    card(2, -1, 3, 2.9),
+    card(2, -1, 2, 2.9),
     { what: "the tag YOU", hall: 6, side: -1, into: [bayZ(2) - 1, bayZ(4) + 1], x: [SHELF_X - 0.45, SHELF_X + 0.2], y: [1, 2.1], needs: "spot" },
   ],
   head: [card(0, -1, 3, 3.13), plant(6, -1, 7.4, 2.1)],
@@ -221,7 +221,7 @@ const inOrder = (entries: Entry[]): Entry[] => entries.sort((one, other) => one.
 
 function withoutToys(look: RideId, tale: Tale | undefined): readonly Entry[] {
   const scenes = scenesOf(look, tale);
-  const book = [...scenes, ...jobsOf(look, tale), ...printsOf(look, scenes)];
+  const book = [...scenes, ...jobsOf(look, tale), ...printsOf(look, scenes, tale !== undefined)];
   for (const hall of roomHalls(look)) book.push(entry({ owner: "the day of the market", kind: "room", hall, side: 0, into: [0, HALL_LENGTH], x: [-4, 4], y: [0, 5] }));
   for (const hall of lyingHalls(look)) book.push(entry({ owner: "a forgotten toy", kind: "artifact", hall, side: LIES.side, into: around(LIES.into, 0.55), x: around(LIES.x, 0.55), y: [-0.05, 1.7] }));
   if (look === MASK_STOP.ride) book.push(entry({ owner: "the mirror", kind: "mirror", hall: MASK_STOP.hall, side: 0, into: around(MIRROR_INTO * HALL_LENGTH, 0.4, 0.9), x: [-1.75, 1.75] }));
@@ -266,7 +266,7 @@ function jobsOf(look: RideId, tale: Tale | undefined): Entry[] {
     return entry({ owner: id, kind: "job", hall, side: 0, into: [stop, stop + (LONGER[id] ?? TRAY_ENDS)], x: [-TRAY.width / 2 - 0.05, TRAY.width / 2 + 0.05] });
   }));
 }
-function printsOf(look: RideId, scenes: readonly Entry[]): Entry[] {
+function printsOf(look: RideId, scenes: readonly Entry[], isAnotherStory: boolean): Entry[] {
   const wall = wallOf(look);
   const { style } = LOOKS[look];
   const notes = RIDE_NOTES[look as keyof typeof RIDE_NOTES] ?? [];
@@ -275,7 +275,7 @@ function printsOf(look: RideId, scenes: readonly Entry[]): Entry[] {
     return bay ? [entry({ owner: `the note ${title}`, kind: "print", hall, side: bay.side, into: around(bayZ(bay.bay), NOTE.before, NOTE.after), x: NOTE.x, y: NOTE.y, needs: "spot" })] : [];
   });
   // The last hall isn't known here. No place has a print beyond this one.
-  const kept = Array.from({ length: 12 }, (_, hall) => ({ hall, bay: STYLES[style].keptBays(hall)[0] })).flatMap(({ hall, bay }) => (bay ? [entry({ owner: "a print", kind: "print", hall, side: bay.side, into: around(bayZ(bay.bay), 0.95), x: [wall - 0.1, wall], y: [1.2, 2.5], needs: "spot" })] : []));
+  const kept = Array.from({ length: 12 }, (_, hall) => ({ hall, bay: STYLES[style].keptBays(hall, isAnotherStory)[0] })).flatMap(({ hall, bay }) => (bay ? [entry({ owner: "a print", kind: "print", hall, side: bay.side, into: around(bayZ(bay.bay) + (bay.behind ?? 0), 0.95), x: [wall - 0.1, wall], y: [1.2, 2.5], needs: "spot" })] : []));
   const mugs = MUGS[look];
   return [
     ...noted,

@@ -106,6 +106,13 @@ interface Shining {
   pieces: readonly HallPiece[];
   packed: PackedKind<Kind>;
 }
+/** What a line has to know of whoever rides it. */
+interface Told {
+  /** Halls that the player has brought down: src/collapse/mended.ts. */
+  mended?: readonly number[];
+  /** A trip to some day, or a tale. Grandad writes in neither. */
+  isAnotherStory?: boolean;
+}
 interface Pinned {
   bay: Bay;
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
@@ -193,10 +200,10 @@ export class Tunnel {
   private everySign: string | null = null;
 
   /** `scenes`: on which sides of a hall something is played. No shelf, picture or note stands in front of it. `noted`: halls that a note will be pinned in, which has the best place there, or the bay that is given for it. */
-  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map(), noted: ReadonlyMap<number, number | undefined> = new Map()): Promise<Tunnel> {
+  static async load(blocks: LevelBlock[], styleId: StyleId, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]> = new Map(), noted: ReadonlyMap<number, number | undefined> = new Map(), story: Told = {}): Promise<Tunnel> {
     // Everything with writing on it is drawn once, so its letters have to be there.
     await document.fonts.load(`400 40px ${FONTS.hand}`);
-    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny, scenes, noted);
+    const tunnel = new Tunnel(blocks, STYLES[styleId], sunny, scenes, noted, story);
     const { walls, floor } = tunnel.style.bounce;
     await Promise.all([setHallBounce(new THREE.Color(walls), new THREE.Color(floor)), tunnel.loadAll()]);
     return tunnel;
@@ -205,8 +212,12 @@ export class Tunnel {
   private readonly sunny: -1 | 1;
   private readonly scenes: ReadonlyMap<number, readonly (-1 | 1)[]>;
   private readonly noted: ReadonlyMap<number, number | undefined>;
-  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>, noted: ReadonlyMap<number, number | undefined>) {
+  private readonly mended: readonly number[];
+  private readonly isAnotherStory: boolean;
+  private constructor(blocks: LevelBlock[], style: Style, sunny: -1 | 1, scenes: ReadonlyMap<number, readonly (-1 | 1)[]>, noted: ReadonlyMap<number, number | undefined>, { mended = [], isAnotherStory = false }: Told) {
     this.noted = noted;
+    this.mended = mended;
+    this.isAnotherStory = isAnotherStory;
     this.sunny = sunny;
     this.scenes = scenes;
     this.style = style;
@@ -284,7 +295,7 @@ export class Tunnel {
     const random = new Random(`${data.hash}shelves`);
     const { style } = this;
     const hall = this.newHall(data, index);
-    const kept = style.keptBays(index);
+    const kept = style.keptBays(index, this.isAnotherStory);
     const cleared = this.clearedIn(index);
     let bays = random.shuffle(Array.from({ length: BAYS * 2 }, (_, slot): Bay => ({ side: slot % 2 ? 1 : -1, bay: slot >> 1 })).filter((bay) => !isAmong([...cleared, ...kept], bay)));
     const targets = data.targets.slice(0, Math.min(MOST_RECORDS, bays.length - (kept.length > 0 || this.scenes.has(index) ? 1 : SPARE_BAYS)));
@@ -315,7 +326,7 @@ export class Tunnel {
     const bay = this.noted.get(hall);
     const given = bay === undefined ? [] : [bay];
     const all = [...at(shady, ...given), ...at(this.sunny, ...given), ...at(shady, 2, 3), ...at(this.sunny, 2, 3), ...at(shady, 4, 1), ...at(this.sunny, 4, 1), ...at(shady, 0), ...at(this.sunny, 0)];
-    return all.filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall)], bay));
+    return all.filter((bay) => !isAmong([...this.clearedIn(hall), ...this.style.keptBays(hall, this.isAnotherStory)], bay));
   }
   /** Where a hall gets no shelf, picture or note. */
   private clearedIn(hall: number): Bay[] {
@@ -404,7 +415,7 @@ export class Tunnel {
     const { style } = this;
     const taken = [...pinned.map(({ bay }) => bay), ...hall.records.filter(({ thing }) => !thing).map(({ bay }) => bay), ...this.clearedIn(hall.index)];
     const index = hall === this.entrance ? BUILT_LIKE : hall.index;
-    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: hall === this.entrance ? 0 : clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay, data, position }) => (tagOf(data) ? bay : { ...bay, free: position.y > SHELF_TOPS[2] ? 1 : 2 })), kept: hall === this.entrance ? [] : style.keptBays(index), taken }, style);
+    const plan = new HallPlan({ data: hall.data, index, startsAnotherYear: hall === this.entrance || startsAnotherYear(this.halls.map(({ data }) => data), index), along: hall === this.entrance ? 0 : clamp(index / Math.max(1, this.length - 1), 0, 1), open: hall.open, quiet: index >= style.quietFrom, claimed: hall.claimed, walked: hall.walked, scenes: this.scenes.get(hall.index) ?? [], sunny: this.sunny, shelved: hall.records.filter(({ thing }) => thing).map(({ bay, data, position }) => (tagOf(data) ? bay : { ...bay, free: position.y > SHELF_TOPS[2] ? 1 : 2 })), kept: hall === this.entrance ? [] : style.keptBays(index, this.isAnotherStory), isMended: this.mended.includes(index), taken }, style);
     style.build(plan);
     for (const { side, ...place } of this.builtIn.get(hall) ?? []) plan.buildIn(place, side, style.bounce.walls, (part) => this.boxOf(part));
     for (const { bay } of pinned) plan.put("lollyStick", bay.side * NOTE.x, 0, bayZ(bay.bay), { turn: -bay.side * NOTE.turn });

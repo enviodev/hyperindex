@@ -123,7 +123,7 @@ function findAll(ride: Ride, id: RideId): Found[] {
   for (const hall of tunnel.halls) {
     for (const { mesh } of tunnel.pins.get(hall) ?? []) add(`the note`, boxOf(show(mesh)), "print");
     for (const { data, position } of hall.records) if (data.kind === "envelope") add("the envelope", new THREE.Box3().setFromCenterAndSize(position, new THREE.Vector3(0.1, 0.1, 0.3)), "envelope");
-    for (const { side, into, y, height } of tunnel.build(hall).showpieces) add("a print", new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(side * (tunnel.style.wall - 0.05), y, -hall.index * HALL_LENGTH - into), new THREE.Vector3(0.02, height * 0.95, height)), "print");
+    for (const { side, into, y, height } of tunnel.build(hall).showpieces) add("a print", new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(side * (tunnel.style.wall - 0.05), y, -hall.index * HALL_LENGTH - into), new THREE.Vector3(0.02, height * 0.95, height)), "print", "newThing");
   }
   return found;
 }

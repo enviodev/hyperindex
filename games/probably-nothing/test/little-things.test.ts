@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { FORKS } from "../src/collapse/forks.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { jobsFor } from "../src/play/jobs/index.ts";
-import { type LittleHost, littleHall, loadLittleThing } from "../src/play/little-things.ts";
+import { type LittleHost, littleHall, littlePlace, loadLittleThing } from "../src/play/little-things.ts";
 import { STREET } from "../src/ride/street.ts";
 import { roomHalls } from "../src/ride/rooms/index.ts";
 import { TOYS } from "../src/toys/toys.ts";
@@ -58,7 +58,7 @@ test("each has a hall that nobody else wants", () => {
     ...STORY[look].ride.flatMap((said) => (said.hall === hall && said.about ? ["line"] : [])),
     ...(roomHalls(look).includes(hall) ? ["room"] : []),
     ...(look === "head" && hall >= STREET[0] && hall <= STREET[1] ? ["the street"] : []),
-    ...RIDES[look].keptBays(hall).map(() => "sign"),
+    ...RIDES[look].keptBays(hall).filter(({ side }) => side === littlePlace(look)!.side).map(() => "sign"),
   ];
   expect({ wanted: LOOKS.flatMap((look) => wanted(look, littleHall(look)!)), quiet: ["peg", "halt", "weekend"].map(littleHall) }).toEqual({ wanted: [], quiet: [null, null, null] });
 });

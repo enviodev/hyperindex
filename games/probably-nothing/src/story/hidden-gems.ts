@@ -42,7 +42,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(5, "beanstalk", "Magic beans", "Swapped for a cow. We'll see who's right."),
     gem(6, "padlock", "Lost: one password", "Finder may keep it. Oh. Wait."),
     gem(6, "scales", "What's it worth?", "One smile. Two on a good day."),
-    gem(6, "approval", "Very loud computer", "Heats the bedroom. Free coins on top."),
+    gem(4, "approval", "Very loud computer", "Heats the bedroom. Free coins on top."),
   ],
   dao: [
     gem(0, "scroll", "The rules", "Nobody has read them. They're long."),
@@ -89,7 +89,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "binoculars", "I only came to look", "That was four farms ago."),
     gem(1, "approval", "May take ALL your coins", "Sign here! No. Don't."),
     gem(1, "yams", "Farm fresh", "Printed this morning"),
-    gem(1, "duck", "Checked by a friend", "The friend is a duck."),
+    gem(6, "duck", "Checked by a friend", "The friend is a duck."),
     gem(4, "failed", "Slippery", "So is the price", { after: 2 }),
     gem(4, "bananas", "This isn't advice", "It's a snack."),
     gem(5, "stepladder", "Buy high, sell low", "The other way round? Oh.", { after: 3 }),
@@ -165,7 +165,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     // https://www.sec.gov/newsroom/press-releases/2022-219: "overvalued, illiquid assets such as FTX-affiliated tokens".
     gem(3, "reward", "The shop's own coin", "We made it, so it's worth a lot.", { since: "2022-11" }),
     // https://fortune.com/2022/08/01/ftx-crypto-sam-bankman-fried-interview/: "appears in the August/September 2022 issue".
-    gem(3, "nft", "His face in a magazine", "Did anybody look at the sums?", { since: "2022-08" }),
+    gem(2, "nft", "His face in a magazine", "Did anybody look at the sums?", { since: "2022-08" }),
     // https://www.cnbc.com/2022/11/17/ftx-filing-reveals-slipshod-accounting-freewheeling-expenses-perks.html: "approved disbursements by responding with personalized emojis".
     gem(4, "smileyBills", "The shop's bills", "They were paid with a smiley. Really.", { since: "2022-11" }),
     // https://www.sec.gov/newsroom/press-releases/2022-219: "the undisclosed diversion of FTX customers' funds to Alameda Research LLC, his privately-held crypto hedge fund".
@@ -181,7 +181,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(1, "eth", "My money is on holiday", "Back on Monday"),
     gem(1, "letter", "Keep calm!", "Said nobody who was calm"),
     gem(1, "toyTelephone", "Please hold the line", "You are number 4,016."),
-    gem(2, "token", "One dollar*", "*on weekdays", { after: 1 }),
+    gem(3, "token", "One dollar*", "*on weekdays", { after: 1 }),
     gem(2, "elephant", "Too big to fail", "Has anybody measured it?"),
     gem(3, "penOnChain", "Free pen", "The pen is on a chain. So are you."),
     // https://cointelegraph.com/news/usdc-depegged-but-it-s-not-going-to-default: "plunged to a low of $0.88" on that weekend.
@@ -198,7 +198,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "cookieJar", "Accept all cookies", "There are no cookies."),
     gem(0, "bigButton", "I agree", "To what?"),
     gem(1, "magnifier", "The small print", "Page 1 of 90. Yes, you did sign it."),
-    gem(2, "mug", "You paid for one coffee", "Now they know what you have at home."),
+    gem(5, "mug", "You paid for one coffee", "Now they know what you have at home."),
     gem(2, "nft", "This picture looks back", "Don't turn round."),
     gem(2, "torch", "Who reads at this hour?", "Somebody does."),
     gem(4, "letter", "Read by", "The postman. His cousin. A computer."),
@@ -231,7 +231,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
   ],
   locks: [
     gem(0, "laptop", "Password1", "Now with a 2. Much safer!"),
-    gem(0, "doormat", "Under the doormat", "The first place anybody looks"),
+    gem(4, "doormat", "Under the doormat", "The first place anybody looks"),
     gem(0, "letter", "From the Helpline", "Real ones never write first."),
     gem(2, "keysOnHook", "A spare key", "It's at my aunt's. Good idea!"),
     gem(2, "padlock", "How to change a lock", "Step one: before. Not after."),
