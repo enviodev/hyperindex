@@ -3,6 +3,7 @@ import { approach, Random } from "../engine/math.ts";
 import { isStill } from "../settings.ts";
 import type { Cart } from "./cart.ts";
 import { daylightUniforms } from "./daylight.ts";
+import { DRAWING, DUST_PICTURE_GLSL, dustPictureUniforms } from "./dust-pictures.ts";
 import { LIGHT_IN_THE_AIR, NEAR_HOLES } from "./daylight-shaders.ts";
 import { airAt } from "./pace.ts";
 
@@ -15,9 +16,10 @@ const LAYERS = [
   { of: "eye", count: 220, box: new THREE.Vector3(3.6, 2.6, 3.4) },
 ] as const;
 
-const VERTEX = /* glsl */ `
+/** Exported for test/light/dust-pictures.test.ts, which runs it. */
+export const DUST_VERTEX = /* glsl */ `
 ${LIGHT_IN_THE_AIR}
-#define HOLES ${NEAR_HOLES}
+${DUST_PICTURE_GLSL}#define HOLES ${NEAR_HOLES}
 uniform float uTime, uPower, uHeight, uNear, uStir;
 uniform vec3 uRoomMin, uRoomSize, uEye, uCart, uLampInWorld, uBeamInWorld, uBox;
 uniform int uHoleCount;
@@ -28,7 +30,8 @@ varying vec3 vLight;
 varying vec4 vShape;
 void main() {
   vec3 light = vec3(0.004), p;
-  float sun = -1.0;
+  // How much a mote is a part of what the dust draws.
+  float sun = -1.0, drawn = 0.0;
   #ifdef IN_BEAMS
     // Each has a hole of its own, so it costs one look at that and not at all of them. A room has fewer holes, and two shares of motes for each.
     int own = uRoomSize.x > 0.0 && gl_VertexID % HOLES < 2 * uHoleCount ? gl_VertexID % HOLES % max(uHoleCount, 1) : gl_VertexID % HOLES;
@@ -40,6 +43,15 @@ void main() {
     vec2 place = (fract(position.xy + sway / (2.0 * wide)) * 2.0 - 1.0) * wide;
     float along = fract(position.z + uTime * 0.03 * (0.4 + aSeed.x) / max(hole.w, 0.1)) * hole.w;
     p = hole.xyz + way * along + fromAcross(place, size.z);
+    int which = (gl_VertexID - own) / HOLES;
+    if (own == uPictureHole && which < ${DRAWING}) {
+      // Some set out sooner than others, and they are all there in the end.
+      drawn = smoothstep(aSeed.z * 0.35, aSeed.z * 0.35 + 0.65, uPicture.w);
+      p = mix(p, uPicture.xyz + vec3(texelFetch(uPictureShape, ivec2(which, 0), 0).xy + sway * 0.01, 0.0), drawn);
+      vec3 from = p - hole.xyz;
+      along = through(from, size.z) / through(way, size.z);
+      place = across(from - way * along, size.z);
+    }
   #else
   // In a room by itself they fill the room, or are all round the eye.
   bool isRoom = uRoomSize.x > 0.0;
@@ -69,7 +81,8 @@ void main() {
     float lit = behindHole(place / size.xy, size.xy, along) * smoothstep(0.0, 0.6, along) * smoothstep(0.0, 0.3, hole.w - along) * step(0.03, p.y);
     if (lit > 0.01) {
       // The leaves outside shade them as they do the light around them.
-      if (size.w > 0.5) lit *= sunReaches(world) * betweenLeaves(place, hole, along);
+      if (size.w > 0.5) lit *= sunReaches(world) * mix(betweenLeaves(place, hole, along), 1.0, drawn);
+      if (own == uPictureHole && which < ${DRAWING}) lit *= uPictureLight;
       float towards = max(0.0, dot(normalize(world - cameraPosition), -bendDirection(way, p.z)));
       light += uHoleLights[own] * lit * (0.45 + 1.2 * towards * towards + 1.8 * pow(towards, 8.0));
     }
@@ -97,7 +110,9 @@ void main() {
   // They turn over as they go, once in a few seconds, and glint when they face the light.
   float tumble = sin(uTime * (0.5 + aSeed.y * 0.9) + aSeed.z * 6.28);
   float glint = 0.55 + 0.45 * tumble + 0.9 * pow(max(0.0, tumble), 12.0);
-  float isLint = step(0.88, aSeed.w);
+  float isLint = step(0.88, aSeed.w) * step(drawn, 0.5);
+  // A line is a line only if none of it goes dark.
+  glint = mix(glint, 1.4, drawn);
   float real = uHeight * (0.0022 + aSeed.x * aSeed.x * 0.0052) * (1.0 + isLint * 1.6) / away;
   // As wide as a lens makes it that looks at something further away.
   float blur = uNear > 0.5 ? uHeight * 0.0165 * (0.7 + aSeed.x * 0.6) * clamp(1.0 / away - 0.22, 0.0, 2.2) : uHeight * 0.0011 * clamp(3.0 / away, 0.0, 2.5);
@@ -143,6 +158,7 @@ export class Dust {
   readonly points = new THREE.Group();
   private readonly shared = {
     ...daylightUniforms,
+    ...dustPictureUniforms,
     ...{ uRoomMin: { value: new THREE.Vector3() }, uRoomSize: { value: new THREE.Vector3() } },
     ...{ uTime: { value: 0 }, uEye: { value: new THREE.Vector3() }, uCart: { value: new THREE.Vector3() }, uStir: { value: 0 } },
     ...{ uLampInWorld: { value: new THREE.Vector3() }, uBeamInWorld: { value: new THREE.Vector3(0, 0, -1) }, uPower: { value: 1 }, uHeight: { value: 700 } },
@@ -155,7 +171,7 @@ export class Dust {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(Float32Array.from({ length: count * 3 }, () => random.next()), 3));
       geometry.setAttribute("aSeed", new THREE.BufferAttribute(Float32Array.from({ length: count * 4 }, () => random.next()), 4));
-      const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, uBox: { value: box }, uNear: { value: of === "eye" ? 1 : 0 } }, defines: of === "beams" ? { IN_BEAMS: "" } : of === "eye" ? { NEAR_EYE: "" } : {}, vertexShader: VERTEX, fragmentShader: FRAGMENT }));
+      const points = new THREE.Points(geometry, new THREE.ShaderMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { ...this.shared, uBox: { value: box }, uNear: { value: of === "eye" ? 1 : 0 } }, defines: of === "beams" ? { IN_BEAMS: "" } : of === "eye" ? { NEAR_EYE: "" } : {}, vertexShader: DUST_VERTEX, fragmentShader: FRAGMENT }));
       points.frustumCulled = false;
       points.renderOrder = 30;
       points.userData["unbent"] = true;

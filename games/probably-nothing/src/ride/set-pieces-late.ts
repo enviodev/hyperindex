@@ -48,10 +48,9 @@ export class Dials implements SetPiece {
       }
     }
     context.fillStyle = "#1d1812";
-    context.font = `600 38px ${FONTS.sign}`;
-    context.fillText("ONE DOLLAR", 0, 96);
-    context.font = `500 39px ${FONTS.sign}`;
-    context.fillText("NOW", 0, 136);
+    // Large, or the wagon is past before anybody has read it.
+    context.font = `600 84px ${FONTS.sign}`;
+    context.fillText("$1 NOW", 0, 140);
     const map = canvasTexture(canvas);
     const face = new THREE.MeshStandardMaterial({ map, roughness: 0.55, emissiveMap: map, emissive: "#ffcf92", emissiveIntensity: 0.34 });
     const red = new THREE.MeshStandardMaterial({ color: "#2a0d08", roughness: 0.5 });
@@ -112,10 +111,10 @@ export class Bank extends Dials {
     const counters = new THREE.InstancedMesh(beam(2.4, 0.07, 0.5, 0, 0.95, 0.2), oak, shut.length * 2);
     counters.castShadow = counters.receiveShadow = true;
     counters.frustumCulled = false;
-    const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 54 }], 560, 260, { background: "#fff2d6", ink: "#4a2a5a", border: "#4a2a5a", wear: 0.2 });
+    const map = plateTexture([{ text: "CLOSED", size: 120 }, { text: "OPEN MONDAY 8.30", size: 62 }], 560, 280, { background: "#fff2d6", ink: "#4a2a5a", border: "#4a2a5a", wear: 0.2 });
     const paper = new THREE.MeshStandardMaterial({ map, roughness: 0.8 });
     litByHalls(paper);
-    const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(0.72, 0.335), paper, shut.length * 2);
+    const notices = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.5, 0.75), paper, shut.length * 2);
     notices.frustumCulled = false;
     notices.receiveShadow = true;
     const scenes = sightSides("weekend");
@@ -237,11 +236,46 @@ export class Rigs implements SetPiece {
   }
 }
 
+/** One of the suitcases that roll away with somebody's money. */
+export interface Suitcase {
+  z: number;
+  speed: number;
+  /** 0 to 1: it is as large as it gets. */
+  size: number;
+}
+const ROLLS = {
+  /** Metres a second, and how much faster or slower one is than another. */
+  speed: 2.6, differs: 0.1,
+  /** Metres to the next one, which slows down behind it. */
+  apart: 0.7,
+  /** Metres from one joint of the floor to the next, how high a suitcase jumps there, and how far it tilts. */
+  joint: 1.3, up: 0.025, tilt: (4 * Math.PI) / 180, jumpsFor: 0.35,
+  /** Seconds in which one comes and goes, and metres behind the wagon at which it does. */
+  comes: 0.5, goesAt: 3,
+} as const;
+/** The first in the list is the first on the way. */
+export function rollOn(suitcases: Suitcase[], dt: number, wagon: number): void {
+  for (const [i, one] of suitcases.entries()) {
+    const before = suitcases[i - 1];
+    one.z += dt * one.speed;
+    if (before) one.z = Math.min(one.z, before.z - ROLLS.apart);
+    one.size = clamp(one.size + (one.z > wagon + ROLLS.goesAt ? -dt : dt) / ROLLS.comes, 0, 1);
+  }
+  while (suitcases[0] && suitcases[0].size === 0 && suitcases[0].z > wagon + ROLLS.goesAt) suitcases.shift();
+}
+/** 0 to 1: how far up it is over a joint of the floor. */
+export function jumpAt(z: number): number {
+  const along = (((z % ROLLS.joint) + ROLLS.joint) % ROLLS.joint) / ROLLS.jumpsFor;
+  return along < 1 ? Math.sin(along * Math.PI) ** 2 : 0;
+}
 const SUITCASES = ["#ee8a7a", "#7fb8dc", "#8fd0bd"].map((color) => new THREE.Color(color));
+const tilt = new THREE.Matrix4();
 /** November 2022. One stroke of the bell for each withdrawal. */
 export class Withdrawals implements SetPiece {
   private readonly suitcases: Crowd;
-  private readonly rolling: { x: number; z: number }[] = [];
+  private readonly rolling: (Suitcase & { color: number })[] = [];
+  private readonly random = new Random("suitcases");
+  private rolled = 0;
   private strokes = 0;
   private nextIn = 0;
   private spacing = 0.3;
@@ -250,18 +284,18 @@ export class Withdrawals implements SetPiece {
   }
   start(ride: Ride): void {
     ride.scene.add(this.suitcases.group);
-    const paperSaying = (first: string, second: string) => {
-      const map = plateTexture([{ text: first, size: 34 }, { text: second, size: 44 }], 256, 160, { background: "#fff6df", ink: "#4a3a6a" });
+    const paperSaying = (lines: readonly string[]) => {
+      const map = plateTexture(lines.map((text) => ({ text, size: 50 })), 256, 200, { background: "#fff6df", ink: "#4a3a6a" });
       const paper = new THREE.MeshStandardMaterial({ map, emissiveMap: map, emissive: "#ffffff", emissiveIntensity: 0.25, roughness: 0.85 });
       litByHalls(paper);
       return paper;
     };
-    const shape = new THREE.PlaneGeometry(0.72, 0.45);
-    // Beside an arch. The box with the date is on the other side.
-    for (const [index, first, second] of [[2, "YOUR MONEY IS", "ON ITS WAY"], [5, "IT STOPPED", "FOR LUNCH"]] as const) {
-      const sheet = new THREE.Mesh(shape, paperSaying(first, second));
+    const shape = new THREE.PlaneGeometry(0.84, 0.656);
+    // On an arch, up where it is wide: beside it they were out of an upright picture before anybody had read them. The box with the date is on the other side.
+    for (const [index, ...lines] of [[2, "YOUR MONEY", "IS ON", "ITS WAY"], [5, "STOPPED", "FOR LUNCH"]] as const) {
+      const sheet = new THREE.Mesh(shape, paperSaying(lines));
       sheet.receiveShadow = true;
-      sheet.position.set(-2.5, 1.62 + (index % 2) * 0.12, -index * HALL_LENGTH + 0.36);
+      sheet.position.set(-1.95, 2.8 + (index % 2) * 0.05, -index * HALL_LENGTH + 0.36);
       sheet.rotation.z = (index % 4) * 0.03 - 0.045;
       ride.scene.add(sheet);
     }
@@ -276,7 +310,7 @@ export class Withdrawals implements SetPiece {
     for (let i = 0; i < (hall.data.collected ?? 0) + (hall.index > 6 ? 1 : 0); i++) {
       const z = ride.z - 38 - i * 1.6;
       // On another day nobody packs.
-      if (!ride.tunnel.halls[Math.floor(-z / HALL_LENGTH)]?.data.drawn) this.rolling.push({ x: 1.51, z });
+      if (!ride.tunnel.halls[Math.floor(-z / HALL_LENGTH)]?.data.drawn) this.rolling.push({ z, size: 0, speed: ROLLS.speed * (1 + (this.random.next() * 2 - 1) * ROLLS.differs), color: this.rolled++ });
     }
   }
   update(ride: Ride, dt: number): void {
@@ -287,11 +321,14 @@ export class Withdrawals implements SetPiece {
       ride.services.audio.bell(0.8);
       ride.life.served();
     }
+    rollOn(this.rolling, dt, ride.z);
+    const isStill = ride.services.gfx.reducedMotion;
     this.suitcases.begin();
-    for (const [i, suitcase] of this.rolling.entries()) {
-      suitcase.z += dt * 2.6;
-      if (suitcase.z > ride.z + 4) continue;
-      this.suitcases.add(at(suitcase.x, 0.02, suitcase.z, Math.PI / 2, 1.1), SUITCASES[i % SUITCASES.length]);
+    for (const { z, size, color } of this.rolling) {
+      if (size === 0) continue;
+      const jump = isStill ? 0 : jumpAt(z);
+      // The model lies across the way, so its own x is the way it goes.
+      this.suitcases.add(at(1.51, 0.02 + jump * ROLLS.up, z, Math.PI / 2, 1.1 * size).multiply(tilt.makeRotationZ(jump * ROLLS.tilt)), SUITCASES[color % SUITCASES.length]);
     }
     this.suitcases.end();
   }

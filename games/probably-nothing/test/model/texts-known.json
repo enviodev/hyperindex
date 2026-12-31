@@ -261,13 +261,6 @@
   }
  },
  "peg": {
-  "dial: NOW": {
-   "too short a time on a phone": 0.53
-  },
-  "dial: ONE DOLLAR": {
-   "too short a time on a computer": 1.2,
-   "too short a time on a phone": 0.53
-  },
   "print: MUM DAD ME": {
    "too short a time on a computer": 1.1
   },
@@ -308,21 +301,6 @@
    "too short a time on a computer": 0.4,
    "never in the picture on a phone": 0,
    "too short a time on a phone": 0.77
-  },
-  "label: FOR LUNCH": {
-   "too short a time on a computer": 1.33,
-   "too short a time on a phone": 0.4
-  },
-  "label: IT STOPPED": {
-   "too short a time on a computer": 0.8,
-   "too short a time on a phone": 0.53
-  },
-  "label: ON ITS WAY": {
-   "too short a time on a phone": 1.33
-  },
-  "label: YOUR MONEY IS": {
-   "too short a time on a computer": 1.7,
-   "too small on a phone": 7.62
   },
   "print: (please)": {
    "too short a time on a phone": 0.4
@@ -365,14 +343,6 @@
   "date card: Sunday, 12 March": {
    "too short a time on a phone": 0.4
   },
-  "dial: NOW": {
-   "too short a time on a computer": 0.53,
-   "too short a time on a phone": 0.13
-  },
-  "dial: ONE DOLLAR": {
-   "too short a time on a computer": 0.53,
-   "too short a time on a phone": 0.13
-  },
   "job: 140": {
    "too short a time on a computer": 0.4,
    "too short a time on a phone": 0.93,
@@ -385,9 +355,6 @@
   "job: from Ines": {
    "too short a time on a computer": 0.27,
    "too short a time on a phone": 1.2
-  },
-  "label: OPEN MONDAY 8.30": {
-   "too short a time on a computer": 0.27
   },
   "note: A company keeps": {
    "too short a time on a phone": 1.2

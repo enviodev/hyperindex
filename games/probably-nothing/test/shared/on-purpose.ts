@@ -23,7 +23,7 @@ const ON_PURPOSE: readonly { what: Misplaced["what"]; thing: RegExp; /** The onl
   { what: "is in the wagon's way", thing: /^shed door/, halls: ["locks 5"], why: "The doors that the job there opens." },
   { what: "is in the wagon's way", thing: /^puff \d/, why: "Dust from the wagon itself, when one of its wheels comes off." },
   { what: "is in the wagon's way", thing: /concrete_cat_statue/, why: "Cats sit on the line until they are looked at, and then they trot off." },
-  { what: "floats", thing: /^date card$|YOUR MONEY IS|IT STOPPED/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side. The notice of the shop hangs like it." },
+  { what: "floats", thing: /^date card$|YOUR MONEY|STOPPED/, why: "Stands a hand's breadth before the arch, or its turned end would be in the wood. Nobody sees it from the side. The notice of the shop hangs like it." },
 ];
 
 /** Metres into the last hall, from which on there is the wall that the line ends at, with a plate on it. */
