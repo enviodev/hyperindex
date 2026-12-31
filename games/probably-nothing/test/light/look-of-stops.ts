@@ -44,21 +44,21 @@ const scenesAt = (ride: Ride, { id, kind }: Stop): Map<THREE.Object3D, string> =
 
 /** Somebody is always just saying something, for the card is up at most stops and lies before their scenes. Which words are on it makes no difference. */
 const SAYING = { who: "gm9", name: "GM-9", text: "gm" } as const;
-/** Seconds. A wagon that rolls up to a job takes 0.8 to 1.2 of them after it stands. */
-const COMES_DOWN = 1.5;
 /** Drives a wagon to one of its stops and lets the driver look where they do by themselves. Stops are gone to in their order, for some rides change on the way: the lamps of a hall in letters turn cold once somebody has passed the one before. */
-async function standAt(world: World, ride: Ride, { z, kind }: Stop): Promise<void> {
+async function standAt(world: World, ride: Ride, z: number): Promise<void> {
   const { gfx, input, talk, cueCard } = world.services;
   ride.skipTo(Math.floor(-z / HALL_LENGTH));
   ride.z = z;
   // Held upright the picture is turned to a scene. Whoever wants less motion turns by themselves: here they do as the others would.
   ride.glanceAt = null;
   gfx.reducedMotion = false;
+  // On an upright phone the eyes come down to what there is to do, and up again after it. That takes them a second, and here they are there at once, as when somebody turns the phone round.
+  const eyes = ride.view as unknown as { wasNarrow: boolean | null; looksDown: number };
+  eyes.wasNarrow = null;
   await world.step(ride, PICTURE);
-  // On an upright phone the eyes come down to what there is to do, and nobody looks at it before they are there.
-  for (let seconds = 0; kind === "job" && ride.isNarrow && seconds < COMES_DOWN; seconds += PICTURE) await world.step(ride, PICTURE);
   gfx.reducedMotion = true;
   if (ride.glanceAt) ride.view.cutTo(ride.glanceAt);
+  else ride.view.look.pitch = -eyes.looksDown;
   // Whoever borrows one of these gives it back once the wagon has gone past, and here it never does.
   for (const light of ride.borrowedLights) light.intensity = 0;
   await world.step(ride, PICTURE * 2);
@@ -213,7 +213,7 @@ export async function lookOfStops(world: World, id: string, { only, change }: { 
     const undo = change?.(ride);
     for (const stop of ride.stops) {
       if (only && !only.includes(stop.id)) continue;
-      await standAt(world, ride, stop);
+      await standAt(world, ride, stop.z);
       const look = (looks[stop.id] ??= {}), scenes = scenesAt(ride, stop);
       const isFirst = look.colors === undefined, colors: LookColors = { wall: new Colors(), floor: new Colors(), scene: new Colors() };
       look[screen] = viewFrom(world, ride, scenes, isFirst ? colors : null);

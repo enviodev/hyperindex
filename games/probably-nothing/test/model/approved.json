@@ -4,26 +4,28 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.766,"scene":0.028,"ducks":0.01,"wagon":0.131,"card":0.056,"things":0,"outside":0.008},"scenes":{"right":{"x":0.608,"y":0.49,"high":0.32}}},
+        "computer": {"shares":{"hall":0.766,"scene":0.028,"ducks":0.01,"wagon":0.131,"card":0.056,"things":0.001,"outside":0.008},"scenes":{"right":{"x":0.608,"y":0.49,"high":0.32}}},
         "places": {"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.22}},
-        "colors": {"wall":[[0.81,0.014,0.059],[0.911,0.001,0.013],[0.582,0.138,0.08]],"floor":[[0.715,-0.044,0.015],[0.79,0.02,0.069],[0.571,0.155,0.082]],"scene":[[0.953,0.008,0.041],[0.44,0.033,-0.058],[0.647,0.145,0.084]]},
+        "colors": {"wall":[[0.809,0.014,0.059],[0.911,0.001,0.013],[0.582,0.138,0.08]],"floor":[[0.715,-0.044,0.015],[0.79,0.02,0.069],[0.571,0.155,0.082]],"scene":[[0.953,0.008,0.041],[0.44,0.033,-0.058],[0.647,0.145,0.084]]},
         "light": {"sum":0.31,"color":[0.817,0.056,0.126],"lamps":3,"beam":"usual"},
-        "phone": {"shares":{"hall":0.513,"scene":0.053,"ducks":0.02,"wagon":0.295,"card":0.116,"things":0,"outside":0.002},"scenes":{"right":{"x":0.607,"y":0.516,"high":0.23}}}
+        "phone": {"shares":{"hall":0.543,"scene":0.052,"ducks":0.021,"wagon":0.266,"card":0.116,"things":0,"outside":0.002},"scenes":{"right":{"x":0.608,"y":0.542,"high":0.231}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.766,"scene":0.028,"ducks":0.01,"wagon":0.131,"card":0.056,"things":0,"outside":0.008},"scenes":{"right":{"x":0.608,"y":0.49,"high":0.32}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.22}},"colors":{"wall":[[0.81,0.014,0.059],[0.911,0.001,0.013],[0.582,0.138,0.08]],"floor":[[0.715,-0.044,0.015],[0.79,0.02,0.069],[0.571,0.155,0.082]],"scene":[[0.953,0.008,0.041],[0.44,0.033,-0.058],[0.647,0.145,0.084]]},"light":{"sum":0.31,"color":[0.817,0.056,0.126],"lamps":3,"beam":"usual"},"phone":{"shares":{"hall":0.513,"scene":0.053,"ducks":0.02,"wagon":0.295,"card":0.116,"things":0,"outside":0.002},"scenes":{"right":{"x":0.607,"y":0.516,"high":0.23}}}}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.783,"scene":0.014,"ducks":0.009,"wagon":0.138,"card":0.056,"things":0,"outside":0},"scenes":{"left":{"x":0.385,"y":0.466,"high":0.283}}},
+        "computer": {"shares":{"hall":0.783,"scene":0.014,"ducks":0.009,"wagon":0.139,"card":0.056,"things":0,"outside":0},"scenes":{"left":{"x":0.385,"y":0.466,"high":0.283}}},
         "places": {"left":{"x":-1.95,"y":0,"into":6.4,"turn":0.25}},
-        "colors": {"wall":[[0.795,0.014,0.07],[0.67,0.056,0.107],[0.57,0.15,0.079]],"floor":[[0.715,-0.044,0.015],[0.779,0.018,0.102],[0.571,0.152,0.083]],"scene":[[0.936,0.013,0.045],[0.816,0.054,0.084],[0.556,0.049,-0.062]]},
+        "colors": {"wall":[[0.795,0.015,0.07],[0.67,0.057,0.107],[0.571,0.149,0.078]],"floor":[[0.715,-0.044,0.015],[0.779,0.018,0.101],[0.571,0.152,0.084]],"scene":[[0.936,0.013,0.045],[0.816,0.054,0.084],[0.556,0.049,-0.062]]},
         "light": {"sum":0.31,"color":[0.817,0.056,0.126],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.535,"scene":0.028,"ducks":0.016,"wagon":0.304,"card":0.116,"things":0,"outside":0},"scenes":{"left":{"x":0.384,"y":0.485,"high":0.207}}}
+        "phone": {"shares":{"hall":0.562,"scene":0.028,"ducks":0.016,"wagon":0.277,"card":0.116,"things":0,"outside":0},"scenes":{"left":{"x":0.385,"y":0.51,"high":0.207}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.783,"scene":0.014,"ducks":0.009,"wagon":0.138,"card":0.056,"things":0,"outside":0},"scenes":{"left":{"x":0.385,"y":0.466,"high":0.283}}},"places":{"left":{"x":-1.95,"y":0,"into":6.4,"turn":0.25}},"colors":{"wall":[[0.795,0.014,0.07],[0.67,0.056,0.107],[0.57,0.15,0.079]],"floor":[[0.715,-0.044,0.015],[0.779,0.018,0.102],[0.571,0.152,0.083]],"scene":[[0.936,0.013,0.045],[0.816,0.054,0.084],[0.556,0.049,-0.062]]},"light":{"sum":0.31,"color":[0.817,0.056,0.126],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.535,"scene":0.028,"ducks":0.016,"wagon":0.304,"card":0.116,"things":0,"outside":0},"scenes":{"left":{"x":0.384,"y":0.485,"high":0.207}}}}}
       },
       "scene 3": {
         "computer": {"shares":{"hall":0.732,"scene":0.077,"ducks":0,"wagon":0.134,"card":0.056,"things":0.001,"outside":0},"scenes":{"right":{"x":0.779,"y":0.49,"high":0.546}}},
         "places": {"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.3}},
-        "colors": {"wall":[[0.786,0.019,0.069],[0.924,0.001,0.008],[0.588,-0.076,-0.016]],"floor":[[0.715,-0.044,0.015],[0.771,0.021,0.085],[0.626,-0.082,-0.02]],"scene":[[0.993,-0.001,0.012],[0.771,0.031,0.107],[0.594,-0.035,-0.103]]},
+        "colors": {"wall":[[0.786,0.019,0.069],[0.924,0.001,0.008],[0.588,-0.076,-0.016]],"floor":[[0.715,-0.044,0.015],[0.771,0.021,0.085],[0.625,-0.082,-0.02]],"scene":[[0.993,-0.001,0.012],[0.771,0.031,0.107],[0.594,-0.035,-0.103]]},
         "light": {"sum":0.34,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.497,"scene":0.071,"ducks":0,"wagon":0.315,"card":0.116,"things":0.002,"outside":0},"scenes":{"right":{"x":0.819,"y":0.484,"high":0.355}}},
-        "changed": {"because":["A shelf has gone from the wall, for a print hangs there now that everybody can see"],"first":{"computer":{"shares":{"hall":0.733,"scene":0.077,"ducks":0,"wagon":0.134,"card":0.056,"things":0.001,"outside":0},"scenes":{"right":{"x":0.784,"y":0.49,"high":0.546}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.3}},"colors":{"wall":[[0.775,0.019,0.096],[0.922,0.001,0.013],[0.663,0.055,0.105]],"floor":[[0.715,-0.044,0.015],[0.766,0.026,0.078],[0.572,0.151,0.083]],"scene":[[0.993,-0.001,0.012],[0.774,0.03,0.111],[0.594,-0.035,-0.103]]},"light":{"sum":0.34,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.499,"scene":0.068,"ducks":0,"wagon":0.315,"card":0.116,"things":0.001,"outside":0},"scenes":{"right":{"x":0.819,"y":0.484,"high":0.355}}}}}
+        "phone": {"shares":{"hall":0.523,"scene":0.07,"ducks":0,"wagon":0.29,"card":0.116,"things":0.002,"outside":0},"scenes":{"right":{"x":0.82,"y":0.511,"high":0.354}}},
+        "changed": {"because":["A shelf has gone from the wall, for a print hangs there now that everybody can see","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.733,"scene":0.077,"ducks":0,"wagon":0.134,"card":0.056,"things":0.001,"outside":0},"scenes":{"right":{"x":0.784,"y":0.49,"high":0.546}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.3}},"colors":{"wall":[[0.775,0.019,0.096],[0.922,0.001,0.013],[0.663,0.055,0.105]],"floor":[[0.715,-0.044,0.015],[0.766,0.026,0.078],[0.572,0.151,0.083]],"scene":[[0.993,-0.001,0.012],[0.774,0.03,0.111],[0.594,-0.035,-0.103]]},"light":{"sum":0.34,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.499,"scene":0.068,"ducks":0,"wagon":0.315,"card":0.116,"things":0.001,"outside":0},"scenes":{"right":{"x":0.819,"y":0.484,"high":0.355}}}}}
       },
       "job 5": {
         "computer": {"shares":{"hall":0.764,"scene":0.006,"ducks":0.023,"wagon":0.132,"card":0.056,"things":0.005,"outside":0.015},"scenes":{}},
@@ -47,18 +49,20 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.775,"scene":0.016,"ducks":0.016,"wagon":0.132,"card":0.056,"things":0,"outside":0.005},"scenes":{"right":{"x":0.604,"y":0.564,"high":0.197}}},
+        "computer": {"shares":{"hall":0.775,"scene":0.016,"ducks":0.015,"wagon":0.132,"card":0.056,"things":0.001,"outside":0.005},"scenes":{"right":{"x":0.604,"y":0.564,"high":0.197}}},
         "places": {"right":{"x":2.22,"y":0,"into":6.4,"turn":-0.2}},
-        "colors": {"wall":[[0.868,0.003,0.044],[0.533,-0.016,-0.107],[0.684,0.052,0.108]],"floor":[[0.6,0.116,0.064],[0.531,-0.018,-0.109],[0.755,0.03,0.083]],"scene":[[0.871,0.008,0.15],[0.764,0.032,0.119],[0.975,-0.005,0.018]]},
+        "colors": {"wall":[[0.869,0.003,0.045],[0.534,-0.017,-0.106],[0.684,0.052,0.108]],"floor":[[0.6,0.116,0.064],[0.531,-0.018,-0.109],[0.755,0.03,0.083]],"scene":[[0.872,0.008,0.15],[0.764,0.032,0.119],[0.974,-0.005,0.018]]},
         "light": {"sum":0.32,"color":[0.823,0.053,0.121],"lamps":3,"beam":"usual"},
-        "phone": {"shares":{"hall":0.507,"scene":0.03,"ducks":0.031,"wagon":0.305,"card":0.116,"things":0,"outside":0.01},"scenes":{"right":{"x":0.559,"y":0.555,"high":0.143}}}
+        "phone": {"shares":{"hall":0.533,"scene":0.029,"ducks":0.032,"wagon":0.279,"card":0.116,"things":0,"outside":0.01},"scenes":{"right":{"x":0.559,"y":0.58,"high":0.144}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.775,"scene":0.016,"ducks":0.016,"wagon":0.132,"card":0.056,"things":0,"outside":0.005},"scenes":{"right":{"x":0.604,"y":0.564,"high":0.197}}},"places":{"right":{"x":2.22,"y":0,"into":6.4,"turn":-0.2}},"colors":{"wall":[[0.868,0.003,0.044],[0.533,-0.016,-0.107],[0.684,0.052,0.108]],"floor":[[0.6,0.116,0.064],[0.531,-0.018,-0.109],[0.755,0.03,0.083]],"scene":[[0.871,0.008,0.15],[0.764,0.032,0.119],[0.975,-0.005,0.018]]},"light":{"sum":0.32,"color":[0.823,0.053,0.121],"lamps":3,"beam":"usual"},"phone":{"shares":{"hall":0.507,"scene":0.03,"ducks":0.031,"wagon":0.305,"card":0.116,"things":0,"outside":0.01},"scenes":{"right":{"x":0.559,"y":0.555,"high":0.143}}}}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.729,"scene":0.051,"ducks":0.027,"wagon":0.136,"card":0.056,"things":0.001,"outside":0.001},"scenes":{"left":{"x":0.377,"y":0.47,"high":0.296},"right":{"x":0.687,"y":0.557,"high":0.303}}},
+        "computer": {"shares":{"hall":0.729,"scene":0.051,"ducks":0.026,"wagon":0.136,"card":0.056,"things":0.001,"outside":0.001},"scenes":{"left":{"x":0.377,"y":0.47,"high":0.296},"right":{"x":0.687,"y":0.557,"high":0.303}}},
         "places": {"right":{"x":1.94,"y":0,"into":6.4,"turn":-0.35},"left":{"x":-2.2,"y":0,"into":6.4,"turn":0.2}},
-        "colors": {"wall":[[0.869,0.004,0.043],[0.529,-0.018,-0.106],[0.696,0.048,0.108]],"floor":[[0.6,0.116,0.064],[0.531,-0.019,-0.105],[0.751,0.03,0.083]],"scene":[[0.872,0.008,0.15],[0.967,-0.004,0.009],[0.564,-0.053,-0.052]]},
+        "colors": {"wall":[[0.869,0.004,0.042],[0.572,-0.017,-0.092],[0.696,0.048,0.108]],"floor":[[0.6,0.116,0.064],[0.533,-0.018,-0.103],[0.751,0.03,0.083]],"scene":[[0.872,0.008,0.15],[0.967,-0.004,0.009],[0.564,-0.053,-0.052]]},
         "light": {"sum":0.32,"color":[0.824,0.053,0.121],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.463,"scene":0.078,"ducks":0.017,"wagon":0.323,"card":0.116,"things":0.002,"outside":0.001},"scenes":{"left":{"x":0.083,"y":0.477,"high":0.236},"right":{"x":0.757,"y":0.531,"high":0.21}}}
+        "phone": {"shares":{"hall":0.487,"scene":0.077,"ducks":0.017,"wagon":0.299,"card":0.116,"things":0.001,"outside":0.002},"scenes":{"left":{"x":0.082,"y":0.502,"high":0.236},"right":{"x":0.757,"y":0.556,"high":0.211}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.729,"scene":0.051,"ducks":0.027,"wagon":0.136,"card":0.056,"things":0.001,"outside":0.001},"scenes":{"left":{"x":0.377,"y":0.47,"high":0.296},"right":{"x":0.687,"y":0.557,"high":0.303}}},"places":{"right":{"x":1.94,"y":0,"into":6.4,"turn":-0.35},"left":{"x":-2.2,"y":0,"into":6.4,"turn":0.2}},"colors":{"wall":[[0.869,0.004,0.043],[0.529,-0.018,-0.106],[0.696,0.048,0.108]],"floor":[[0.6,0.116,0.064],[0.531,-0.019,-0.105],[0.751,0.03,0.083]],"scene":[[0.872,0.008,0.15],[0.967,-0.004,0.009],[0.564,-0.053,-0.052]]},"light":{"sum":0.32,"color":[0.824,0.053,0.121],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.463,"scene":0.078,"ducks":0.017,"wagon":0.323,"card":0.116,"things":0.002,"outside":0.001},"scenes":{"left":{"x":0.083,"y":0.477,"high":0.236},"right":{"x":0.757,"y":0.531,"high":0.21}}}}}
       },
       "job 4": {
         "computer": {"shares":{"hall":0.78,"scene":0.012,"ducks":0.019,"wagon":0.132,"card":0.056,"things":0.001,"outside":0},"scenes":{}},
@@ -78,10 +82,10 @@
       "scene 6": {
         "computer": {"shares":{"hall":0.678,"scene":0.108,"ducks":0.009,"wagon":0.134,"card":0.056,"things":0.01,"outside":0.005},"scenes":{"left":{"x":0.292,"y":0.535,"high":0.367},"right":{"x":0.701,"y":0.535,"high":0.367}}},
         "places": {"right":{"x":2.07,"y":0,"into":6.4,"turn":-0.25},"left":{"x":-2.15,"y":0,"into":6.4,"turn":0.25}},
-        "colors": {"wall":[[0.868,0.004,0.043],[0.556,-0.016,-0.09],[0.577,0.156,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.772,0.032,0.113],[0.594,-0.035,-0.103]]},
+        "colors": {"wall":[[0.868,0.004,0.044],[0.556,-0.016,-0.09],[0.577,0.156,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.772,0.032,0.113],[0.594,-0.035,-0.103]]},
         "light": {"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.427,"scene":0.096,"ducks":0.023,"wagon":0.309,"card":0.116,"things":0.022,"outside":0.006},"scenes":{"right":{"x":0.735,"y":0.517,"high":0.247}}},
-        "changed": {"because":["pencils and the rubber lie in the trays, they hung over the page"],"first":{"computer":{"shares":{"hall":0.672,"scene":0.114,"ducks":0.009,"wagon":0.134,"card":0.056,"things":0.01,"outside":0.005},"scenes":{"left":{"x":0.301,"y":0.486,"high":0.464},"right":{"x":0.743,"y":0.504,"high":0.428}}},"places":{"right":{"x":2.07,"y":0,"into":6.4,"turn":-0.25},"left":{"x":-2.15,"y":0,"into":6.4,"turn":0.25}},"colors":{"wall":[[0.868,0.004,0.043],[0.556,-0.016,-0.091],[0.577,0.157,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.776,0.03,0.118],[0.594,-0.035,-0.103]]},"light":{"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.429,"scene":0.094,"ducks":0.023,"wagon":0.309,"card":0.116,"things":0.022,"outside":0.006},"scenes":{"right":{"x":0.741,"y":0.498,"high":0.284}}}},"forTheLead":true}
+        "phone": {"shares":{"hall":0.452,"scene":0.096,"ducks":0.024,"wagon":0.283,"card":0.116,"things":0.022,"outside":0.007},"scenes":{"right":{"x":0.735,"y":0.542,"high":0.248}}},
+        "changed": {"because":["pencils and the rubber lie in the trays, they hung over the page","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.672,"scene":0.114,"ducks":0.009,"wagon":0.134,"card":0.056,"things":0.01,"outside":0.005},"scenes":{"left":{"x":0.301,"y":0.486,"high":0.464},"right":{"x":0.743,"y":0.504,"high":0.428}}},"places":{"right":{"x":2.07,"y":0,"into":6.4,"turn":-0.25},"left":{"x":-2.15,"y":0,"into":6.4,"turn":0.25}},"colors":{"wall":[[0.868,0.004,0.043],[0.556,-0.016,-0.091],[0.577,0.157,0.077]],"floor":[[0.6,0.116,0.064],[0.525,-0.015,-0.108],[0.751,0.03,0.082]],"scene":[[0.993,-0.001,0.012],[0.776,0.03,0.118],[0.594,-0.035,-0.103]]},"light":{"sum":0.35,"color":[0.825,0.053,0.119],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.429,"scene":0.094,"ducks":0.023,"wagon":0.309,"card":0.116,"things":0.022,"outside":0.006},"scenes":{"right":{"x":0.741,"y":0.498,"high":0.284}}}},"forTheLead":true}
       },
       "scene 7": {
         "computer": {"shares":{"hall":0.664,"scene":0.048,"ducks":0.024,"wagon":0.136,"card":0.056,"things":0.072,"outside":0.001},"scenes":{"right":{"x":0.67,"y":0.5,"high":0.381}}},
@@ -97,18 +101,20 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.77,"scene":0.02,"ducks":0.011,"wagon":0.134,"card":0.056,"things":0.001,"outside":0.008},"scenes":{"right":{"x":0.637,"y":0.531,"high":0.224}}},
+        "computer": {"shares":{"hall":0.769,"scene":0.02,"ducks":0.011,"wagon":0.134,"card":0.056,"things":0.001,"outside":0.008},"scenes":{"right":{"x":0.637,"y":0.531,"high":0.224}}},
         "places": {"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},
         "colors": {"wall":[[0.805,0.019,0.059],[0.716,0.047,0.112],[0.642,0.089,0.078]],"floor":[[0.691,-0.07,0.069],[0.685,0.07,0.117],[0.625,0.034,0.069]],"scene":[[0.953,0.009,0.027],[0.769,0.035,0.098],[0.582,-0.08,-0.025]]},
         "light": {"sum":0.32,"color":[0.821,0.054,0.123],"lamps":3,"beam":"usual"},
-        "phone": {"shares":{"hall":0.477,"scene":0.04,"ducks":0.022,"wagon":0.328,"card":0.116,"things":0.001,"outside":0.015},"scenes":{"right":{"x":0.677,"y":0.512,"high":0.16}}}
+        "phone": {"shares":{"hall":0.502,"scene":0.04,"ducks":0.022,"wagon":0.304,"card":0.116,"things":0.001,"outside":0.015},"scenes":{"right":{"x":0.677,"y":0.537,"high":0.161}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.77,"scene":0.02,"ducks":0.011,"wagon":0.134,"card":0.056,"things":0.001,"outside":0.008},"scenes":{"right":{"x":0.637,"y":0.531,"high":0.224}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},"colors":{"wall":[[0.805,0.019,0.059],[0.716,0.047,0.112],[0.642,0.089,0.078]],"floor":[[0.691,-0.07,0.069],[0.685,0.07,0.117],[0.625,0.034,0.069]],"scene":[[0.953,0.009,0.027],[0.769,0.035,0.098],[0.582,-0.08,-0.025]]},"light":{"sum":0.32,"color":[0.821,0.054,0.123],"lamps":3,"beam":"usual"},"phone":{"shares":{"hall":0.477,"scene":0.04,"ducks":0.022,"wagon":0.328,"card":0.116,"things":0.001,"outside":0.015},"scenes":{"right":{"x":0.677,"y":0.512,"high":0.16}}}}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.706,"scene":0.06,"ducks":0.025,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.017},"scenes":{"right":{"x":0.671,"y":0.504,"high":0.529}}},
+        "computer": {"shares":{"hall":0.707,"scene":0.06,"ducks":0.025,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.017},"scenes":{"right":{"x":0.671,"y":0.504,"high":0.528}}},
         "places": {"right":{"x":2.17,"y":0,"into":6.4,"turn":-0.12}},
-        "colors": {"wall":[[0.821,0.012,0.057],[0.645,0.086,0.075],[0.608,-0.053,-0.007]],"floor":[[0.691,-0.07,0.069],[0.634,0.052,0.074],[0.731,0.093,0.022]],"scene":[[0.963,0.005,0.029],[0.808,-0.071,0.007],[0.65,0.143,0.083]]},
+        "colors": {"wall":[[0.821,0.012,0.057],[0.645,0.086,0.075],[0.608,-0.053,-0.007]],"floor":[[0.691,-0.07,0.069],[0.634,0.052,0.074],[0.731,0.093,0.022]],"scene":[[0.962,0.005,0.029],[0.808,-0.071,0.007],[0.65,0.143,0.083]]},
         "light": {"sum":0.35,"color":[0.822,0.054,0.121],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.405,"scene":0.113,"ducks":0.049,"wagon":0.305,"card":0.116,"things":0.002,"outside":0.009},"scenes":{"right":{"x":0.632,"y":0.488,"high":0.369}}}
+        "phone": {"shares":{"hall":0.432,"scene":0.112,"ducks":0.049,"wagon":0.28,"card":0.116,"things":0.002,"outside":0.009},"scenes":{"right":{"x":0.635,"y":0.515,"high":0.369}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.706,"scene":0.06,"ducks":0.025,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.017},"scenes":{"right":{"x":0.671,"y":0.504,"high":0.529}}},"places":{"right":{"x":2.17,"y":0,"into":6.4,"turn":-0.12}},"colors":{"wall":[[0.821,0.012,0.057],[0.645,0.086,0.075],[0.608,-0.053,-0.007]],"floor":[[0.691,-0.07,0.069],[0.634,0.052,0.074],[0.731,0.093,0.022]],"scene":[[0.963,0.005,0.029],[0.808,-0.071,0.007],[0.65,0.143,0.083]]},"light":{"sum":0.35,"color":[0.822,0.054,0.121],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.405,"scene":0.113,"ducks":0.049,"wagon":0.305,"card":0.116,"things":0.002,"outside":0.009},"scenes":{"right":{"x":0.632,"y":0.488,"high":0.369}}}}}
       },
       "job 4": {
         "computer": {"shares":{"hall":0.77,"scene":0,"ducks":0.02,"wagon":0.133,"card":0.056,"things":0.004,"outside":0.018},"scenes":{}},
@@ -187,19 +193,20 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.677,"scene":0.104,"ducks":0.021,"wagon":0.135,"card":0.056,"things":0,"outside":0.007},"scenes":{"left":{"x":0.361,"y":0.475,"high":0.416},"right":{"x":0.647,"y":0.506,"high":0.44}}},
+        "computer": {"shares":{"hall":0.676,"scene":0.104,"ducks":0.021,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.007},"scenes":{"left":{"x":0.361,"y":0.475,"high":0.416},"right":{"x":0.647,"y":0.506,"high":0.44}}},
         "places": {"right":{"x":1.88,"y":0,"into":6.4,"turn":-0.02},"left":{"x":-2.03,"y":0,"into":6.4,"turn":0.05}},
         "colors": {"wall":[[0.85,0.028,0.046],[0.781,0.083,0.019],[0.639,0.06,0.11]],"floor":[[0.766,-0.048,0.01],[0.821,0.068,0.026],[0.794,0.02,0.095]],"scene":[[0.977,0.001,0.015],[0.883,0.007,0.135],[0.678,-0.058,-0.048]]},
         "light": {"sum":0.34,"color":[0.831,0.05,0.117],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.394,"scene":0.142,"ducks":0.023,"wagon":0.311,"card":0.116,"things":0,"outside":0.013},"scenes":{"left":{"x":0.068,"y":0.491,"high":0.333},"right":{"x":0.685,"y":0.509,"high":0.316}}}
+        "phone": {"shares":{"hall":0.422,"scene":0.141,"ducks":0.023,"wagon":0.286,"card":0.116,"things":0,"outside":0.012},"scenes":{"left":{"x":0.067,"y":0.518,"high":0.333},"right":{"x":0.684,"y":0.535,"high":0.317}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.677,"scene":0.104,"ducks":0.021,"wagon":0.135,"card":0.056,"things":0,"outside":0.007},"scenes":{"left":{"x":0.361,"y":0.475,"high":0.416},"right":{"x":0.647,"y":0.506,"high":0.44}}},"places":{"right":{"x":1.88,"y":0,"into":6.4,"turn":-0.02},"left":{"x":-2.03,"y":0,"into":6.4,"turn":0.05}},"colors":{"wall":[[0.85,0.028,0.046],[0.781,0.083,0.019],[0.639,0.06,0.11]],"floor":[[0.766,-0.048,0.01],[0.821,0.068,0.026],[0.794,0.02,0.095]],"scene":[[0.977,0.001,0.015],[0.883,0.007,0.135],[0.678,-0.058,-0.048]]},"light":{"sum":0.34,"color":[0.831,0.05,0.117],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.394,"scene":0.142,"ducks":0.023,"wagon":0.311,"card":0.116,"things":0,"outside":0.013},"scenes":{"left":{"x":0.068,"y":0.491,"high":0.333},"right":{"x":0.685,"y":0.509,"high":0.316}}}}}
       },
       "scene 2": {
         "computer": {"shares":{"hall":0.713,"scene":0.052,"ducks":0.032,"wagon":0.134,"card":0.056,"things":0,"outside":0.012},"scenes":{"right":{"x":0.641,"y":0.468,"high":0.406}}},
         "places": {"right":{"x":1.91,"y":0,"into":6.4,"turn":-0.08}},
-        "colors": {"wall":[[0.722,0.112,0.02],[0.857,0.009,0.066],[0.784,0.08,0.024]],"floor":[[0.766,-0.048,0.01],[0.797,0.019,0.096],[0.718,0.114,0.021]],"scene":[[0.808,-0.071,0.007],[0.859,0.012,0.158],[0.861,0.028,0.065]]},
+        "colors": {"wall":[[0.722,0.112,0.02],[0.857,0.009,0.066],[0.784,0.08,0.024]],"floor":[[0.766,-0.048,0.01],[0.796,0.019,0.096],[0.717,0.115,0.021]],"scene":[[0.808,-0.071,0.007],[0.859,0.012,0.158],[0.861,0.028,0.065]]},
         "light": {"sum":0.37,"color":[0.833,0.05,0.114],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.402,"scene":0.099,"ducks":0.063,"wagon":0.295,"card":0.116,"things":0,"outside":0.025},"scenes":{"right":{"x":0.601,"y":0.492,"high":0.301}}},
-        "changed": {"because":["A shelf has gone from the wall, for a card from Grandad hangs there now"],"first":{"computer":{"shares":{"hall":0.713,"scene":0.052,"ducks":0.033,"wagon":0.134,"card":0.056,"things":0,"outside":0.012},"scenes":{"right":{"x":0.641,"y":0.468,"high":0.406}}},"places":{"right":{"x":1.91,"y":0,"into":6.4,"turn":-0.08}},"colors":{"wall":[[0.743,0.099,0.021],[0.852,0.019,0.057],[0.646,0.058,0.113]],"floor":[[0.766,-0.048,0.01],[0.784,0.022,0.093],[0.735,0.103,0.022]],"scene":[[0.808,-0.071,0.007],[0.859,0.012,0.158],[0.861,0.028,0.065]]},"light":{"sum":0.37,"color":[0.833,0.05,0.114],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.403,"scene":0.099,"ducks":0.063,"wagon":0.295,"card":0.116,"things":0,"outside":0.024},"scenes":{"right":{"x":0.601,"y":0.492,"high":0.301}}}}}
+        "phone": {"shares":{"hall":0.43,"scene":0.098,"ducks":0.063,"wagon":0.267,"card":0.116,"things":0,"outside":0.024},"scenes":{"right":{"x":0.601,"y":0.518,"high":0.301}}},
+        "changed": {"because":["A shelf has gone from the wall, for a card from Grandad hangs there now","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.713,"scene":0.052,"ducks":0.033,"wagon":0.134,"card":0.056,"things":0,"outside":0.012},"scenes":{"right":{"x":0.641,"y":0.468,"high":0.406}}},"places":{"right":{"x":1.91,"y":0,"into":6.4,"turn":-0.08}},"colors":{"wall":[[0.743,0.099,0.021],[0.852,0.019,0.057],[0.646,0.058,0.113]],"floor":[[0.766,-0.048,0.01],[0.784,0.022,0.093],[0.735,0.103,0.022]],"scene":[[0.808,-0.071,0.007],[0.859,0.012,0.158],[0.861,0.028,0.065]]},"light":{"sum":0.37,"color":[0.833,0.05,0.114],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.403,"scene":0.099,"ducks":0.063,"wagon":0.295,"card":0.116,"things":0,"outside":0.024},"scenes":{"right":{"x":0.601,"y":0.492,"high":0.301}}}}}
       },
       "job 5": {
         "computer": {"shares":{"hall":0.768,"scene":0.001,"ducks":0.001,"wagon":0.133,"card":0.056,"things":0.006,"outside":0.035},"scenes":{}},
@@ -216,19 +223,20 @@
         "phone": {"shares":{"hall":0.191,"scene":0,"ducks":0,"wagon":0.319,"card":0.116,"things":0.374,"outside":0},"scenes":{}}
       },
       "scene 7": {
-        "computer": {"shares":{"hall":0.693,"scene":0.067,"ducks":0.035,"wagon":0.135,"card":0.056,"things":0.008,"outside":0.007},"scenes":{"left":{"x":0.332,"y":0.583,"high":0.294},"right":{"x":0.648,"y":0.448,"high":0.397}}},
+        "computer": {"shares":{"hall":0.693,"scene":0.066,"ducks":0.035,"wagon":0.134,"card":0.056,"things":0.008,"outside":0.007},"scenes":{"left":{"x":0.332,"y":0.583,"high":0.293},"right":{"x":0.648,"y":0.448,"high":0.397}}},
         "places": {"left":{"x":-2,"y":0,"into":6.4,"turn":0.25},"right":{"x":1.96,"y":0,"into":6.4,"turn":-0.02}},
-        "colors": {"wall":[[0.717,0.118,0.022],[0.848,0.031,0.047],[0.78,0.08,0.019]],"floor":[[0.766,-0.048,0.01],[0.827,0.07,0.025],[0.755,0.029,0.085]],"scene":[[0.972,0.002,0.025],[0.89,-0.07,0.07],[0.645,-0.088,-0.016]]},
+        "colors": {"wall":[[0.717,0.117,0.022],[0.848,0.032,0.047],[0.78,0.08,0.019]],"floor":[[0.766,-0.048,0.01],[0.827,0.07,0.025],[0.753,0.029,0.083]],"scene":[[0.972,0.002,0.025],[0.89,-0.07,0.07],[0.645,-0.088,-0.016]]},
         "light": {"sum":0.36,"color":[0.832,0.05,0.116],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.441,"scene":0.051,"ducks":0.026,"wagon":0.347,"card":0.116,"things":0.018,"outside":0},"scenes":{"left":{"x":0.305,"y":0.508,"high":0.198},"right":{"x":0.965,"y":0.418,"high":0.335}}}
+        "phone": {"shares":{"hall":0.467,"scene":0.051,"ducks":0.026,"wagon":0.323,"card":0.116,"things":0.018,"outside":0},"scenes":{"left":{"x":0.304,"y":0.533,"high":0.199},"right":{"x":0.966,"y":0.444,"high":0.332}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.693,"scene":0.067,"ducks":0.035,"wagon":0.135,"card":0.056,"things":0.008,"outside":0.007},"scenes":{"left":{"x":0.332,"y":0.583,"high":0.294},"right":{"x":0.648,"y":0.448,"high":0.397}}},"places":{"left":{"x":-2,"y":0,"into":6.4,"turn":0.25},"right":{"x":1.96,"y":0,"into":6.4,"turn":-0.02}},"colors":{"wall":[[0.717,0.118,0.022],[0.848,0.031,0.047],[0.78,0.08,0.019]],"floor":[[0.766,-0.048,0.01],[0.827,0.07,0.025],[0.755,0.029,0.085]],"scene":[[0.972,0.002,0.025],[0.89,-0.07,0.07],[0.645,-0.088,-0.016]]},"light":{"sum":0.36,"color":[0.832,0.05,0.116],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.441,"scene":0.051,"ducks":0.026,"wagon":0.347,"card":0.116,"things":0.018,"outside":0},"scenes":{"left":{"x":0.305,"y":0.508,"high":0.198},"right":{"x":0.965,"y":0.418,"high":0.335}}}}}
       },
       "scene 8": {
         "computer": {"shares":{"hall":0.714,"scene":0.051,"ducks":0,"wagon":0.135,"card":0.056,"things":0.042,"outside":0.002},"scenes":{"right":{"x":0.68,"y":0.483,"high":0.439}}},
         "places": {"right":{"x":1.79,"y":0,"into":6.4,"turn":-0.2}},
         "colors": {"wall":[[0.85,0.029,0.045],[0.721,0.112,0.018],[0.644,0.055,0.114]],"floor":[[0.766,-0.048,0.01],[0.767,0.026,0.089],[0.846,0.035,0.042]],"scene":[[0.912,-0.006,0.126],[0.685,-0.028,-0.099],[0.764,0.034,0.1]]},
         "light": {"sum":0.34,"color":[0.83,0.05,0.117],"lamps":3,"beam":"usual"},
-        "phone": {"shares":{"hall":0.387,"scene":0.091,"ducks":0,"wagon":0.312,"card":0.116,"things":0.092,"outside":0.002},"scenes":{"right":{"x":0.765,"y":0.491,"high":0.304}}},
-        "changed": {"because":["A shelf has gone from the wall, for a print hangs there now that everybody can see"],"first":{"computer":{"shares":{"hall":0.715,"scene":0.051,"ducks":0,"wagon":0.135,"card":0.056,"things":0.042,"outside":0.002},"scenes":{"right":{"x":0.68,"y":0.483,"high":0.439}}},"places":{"right":{"x":1.79,"y":0,"into":6.4,"turn":-0.2}},"colors":{"wall":[[0.852,0.028,0.046],[0.741,0.103,0.02],[0.652,0.056,0.112]],"floor":[[0.766,-0.048,0.01],[0.816,0.023,0.08],[0.712,0.056,0.105]],"scene":[[0.685,-0.028,-0.099],[0.912,-0.006,0.126],[0.764,0.034,0.1]]},"light":{"sum":0.34,"color":[0.83,0.05,0.117],"lamps":3,"beam":"usual"},"phone":{"shares":{"hall":0.388,"scene":0.091,"ducks":0,"wagon":0.312,"card":0.116,"things":0.091,"outside":0.002},"scenes":{"right":{"x":0.765,"y":0.491,"high":0.304}}}}}
+        "phone": {"shares":{"hall":0.412,"scene":0.091,"ducks":0,"wagon":0.288,"card":0.116,"things":0.091,"outside":0.002},"scenes":{"right":{"x":0.764,"y":0.517,"high":0.304}}},
+        "changed": {"because":["A shelf has gone from the wall, for a print hangs there now that everybody can see","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.715,"scene":0.051,"ducks":0,"wagon":0.135,"card":0.056,"things":0.042,"outside":0.002},"scenes":{"right":{"x":0.68,"y":0.483,"high":0.439}}},"places":{"right":{"x":1.79,"y":0,"into":6.4,"turn":-0.2}},"colors":{"wall":[[0.852,0.028,0.046],[0.741,0.103,0.02],[0.652,0.056,0.112]],"floor":[[0.766,-0.048,0.01],[0.816,0.023,0.08],[0.712,0.056,0.105]],"scene":[[0.685,-0.028,-0.099],[0.912,-0.006,0.126],[0.764,0.034,0.1]]},"light":{"sum":0.34,"color":[0.83,0.05,0.117],"lamps":3,"beam":"usual"},"phone":{"shares":{"hall":0.388,"scene":0.091,"ducks":0,"wagon":0.312,"card":0.116,"things":0.091,"outside":0.002},"scenes":{"right":{"x":0.765,"y":0.491,"high":0.304}}}}}
       }
     }
   },
@@ -237,18 +245,20 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.725,"scene":0.066,"ducks":0.017,"wagon":0.134,"card":0.056,"things":0.001,"outside":0.001},"scenes":{"right":{"x":0.718,"y":0.392,"high":0.784}}},
+        "computer": {"shares":{"hall":0.728,"scene":0.063,"ducks":0.017,"wagon":0.134,"card":0.056,"things":0.001,"outside":0.001},"scenes":{"right":{"x":0.718,"y":0.392,"high":0.783}}},
         "places": {"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},
-        "colors": {"wall":[[0.851,0.004,0.045],[0.72,-0.026,-0.051],[0.674,0.053,0.11]],"floor":[[0.716,-0.031,0],[0.782,0.018,0.071],[0.575,-0.035,-0.103]],"scene":[[0.761,-0.033,-0.044],[0.877,-0.054,0.05],[0.873,0.007,0.151]]},
+        "colors": {"wall":[[0.856,0.003,0.045],[0.724,-0.028,-0.05],[0.723,0.097,0.02]],"floor":[[0.716,-0.031,0.002],[0.778,0.022,0.068],[0.87,0.003,0.041]],"scene":[[0.761,-0.033,-0.044],[0.877,-0.054,0.05],[0.873,0.007,0.151]]},
         "light": {"sum":0.32,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.424,"scene":0.108,"ducks":0.031,"wagon":0.311,"card":0.116,"things":0.001,"outside":0.008},"scenes":{"right":{"x":0.728,"y":0.388,"high":0.582}}}
+        "phone": {"shares":{"hall":0.457,"scene":0.102,"ducks":0.03,"wagon":0.286,"card":0.116,"things":0.001,"outside":0.007},"scenes":{"right":{"x":0.728,"y":0.418,"high":0.574}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.725,"scene":0.066,"ducks":0.017,"wagon":0.134,"card":0.056,"things":0.001,"outside":0.001},"scenes":{"right":{"x":0.718,"y":0.392,"high":0.784}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},"colors":{"wall":[[0.851,0.004,0.045],[0.72,-0.026,-0.051],[0.674,0.053,0.11]],"floor":[[0.716,-0.031,0],[0.782,0.018,0.071],[0.575,-0.035,-0.103]],"scene":[[0.761,-0.033,-0.044],[0.877,-0.054,0.05],[0.873,0.007,0.151]]},"light":{"sum":0.32,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.424,"scene":0.108,"ducks":0.031,"wagon":0.311,"card":0.116,"things":0.001,"outside":0.008},"scenes":{"right":{"x":0.728,"y":0.388,"high":0.582}}}}}
       },
       "scene 3": {
         "computer": {"shares":{"hall":0.726,"scene":0.062,"ducks":0.021,"wagon":0.134,"card":0.056,"things":0,"outside":0},"scenes":{"right":{"x":0.755,"y":0.401,"high":0.802}}},
         "places": {"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},
         "colors": {"wall":[[0.846,0.004,0.045],[0.723,-0.026,-0.051],[0.726,0.094,0.023]],"floor":[[0.717,-0.008,-0.023],[0.849,0.006,0.045],[0.754,0.031,0.083]],"scene":[[0.761,-0.033,-0.044],[0.764,0.033,0.099],[0.874,0.006,0.15]]},
         "light": {"sum":0.32,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.452,"scene":0.087,"ducks":0.035,"wagon":0.31,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.763,"y":0.389,"high":0.598}}}
+        "phone": {"shares":{"hall":0.474,"scene":0.091,"ducks":0.033,"wagon":0.285,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.763,"y":0.42,"high":0.59}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.726,"scene":0.062,"ducks":0.021,"wagon":0.134,"card":0.056,"things":0,"outside":0},"scenes":{"right":{"x":0.755,"y":0.401,"high":0.802}}},"places":{"right":{"x":2.05,"y":0,"into":6.4,"turn":-0.25}},"colors":{"wall":[[0.846,0.004,0.045],[0.723,-0.026,-0.051],[0.726,0.094,0.023]],"floor":[[0.717,-0.008,-0.023],[0.849,0.006,0.045],[0.754,0.031,0.083]],"scene":[[0.761,-0.033,-0.044],[0.764,0.033,0.099],[0.874,0.006,0.15]]},"light":{"sum":0.32,"color":[0.817,0.056,0.125],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.452,"scene":0.087,"ducks":0.035,"wagon":0.31,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.763,"y":0.389,"high":0.598}}}}}
       },
       "job 5": {
         "computer": {"shares":{"hall":0.789,"scene":0.009,"ducks":0.006,"wagon":0.133,"card":0.056,"things":0.007,"outside":0.001},"scenes":{}},
@@ -280,17 +290,18 @@
       "scene 1": {
         "computer": {"shares":{"hall":0.615,"scene":0.069,"ducks":0.019,"wagon":0.136,"card":0.056,"things":0.085,"outside":0.02},"scenes":{"right":{"x":0.629,"y":0.471,"high":0.469}}},
         "places": {"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.1}},
-        "colors": {"wall":[[0.876,0.005,-0.007],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.891,0.003,0.03],[0.683,0.066,0.116]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.079]]},
+        "colors": {"wall":[[0.876,0.005,-0.007],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.891,0.003,0.03],[0.683,0.066,0.116]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.08]]},
         "light": {"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.408,"scene":0.134,"ducks":0.033,"wagon":0.308,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.484,"high":0.338}}},
-        "changed": {"because":["No snowdrift lies on the feet of a scene any more, so more of the floor is free"],"first":{"computer":{"shares":{"hall":0.615,"scene":0.069,"ducks":0.019,"wagon":0.136,"card":0.056,"things":0.085,"outside":0.02},"scenes":{"right":{"x":0.629,"y":0.471,"high":0.469}}},"places":{"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.1}},"colors":{"wall":[[0.88,0.004,-0.008],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.909,0.001,0],[0.689,-0.003,-0.077]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.079]]},"light":{"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.408,"scene":0.134,"ducks":0.033,"wagon":0.308,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.484,"high":0.338}}}}}
+        "phone": {"shares":{"hall":0.435,"scene":0.134,"ducks":0.034,"wagon":0.281,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.511,"high":0.338}}},
+        "changed": {"because":["No snowdrift lies on the feet of a scene any more, so more of the floor is free","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.615,"scene":0.069,"ducks":0.019,"wagon":0.136,"card":0.056,"things":0.085,"outside":0.02},"scenes":{"right":{"x":0.629,"y":0.471,"high":0.469}}},"places":{"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.1}},"colors":{"wall":[[0.88,0.004,-0.008],[0.685,0,-0.067],[0.783,0.062,0.001]],"floor":[[0.821,-0.002,-0.019],[0.909,0.001,0],[0.689,-0.003,-0.077]],"scene":[[0.963,0.006,0.029],[0.877,0.031,0.084],[0.675,0.108,0.079]]},"light":{"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.408,"scene":0.134,"ducks":0.033,"wagon":0.308,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.556,"y":0.484,"high":0.338}}}}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.611,"scene":0.048,"ducks":0.033,"wagon":0.134,"card":0.056,"things":0.1,"outside":0.019},"scenes":{"right":{"x":0.677,"y":0.528,"high":0.339}}},
+        "computer": {"shares":{"hall":0.609,"scene":0.048,"ducks":0.033,"wagon":0.134,"card":0.056,"things":0.1,"outside":0.019},"scenes":{"right":{"x":0.677,"y":0.528,"high":0.339}}},
         "places": {"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.08}},
-        "colors": {"wall":[[0.868,0.005,-0.014],[0.786,0.059,0.001],[0.665,-0.004,-0.074]],"floor":[[0.822,-0.004,-0.02],[0.914,0,-0.01],[0.687,-0.004,-0.082]],"scene":[[0.656,-0.001,-0.082],[0.861,0.003,-0.042],[0.87,0.009,0.149]]},
+        "colors": {"wall":[[0.865,0.006,-0.014],[0.786,0.059,0.001],[0.665,-0.004,-0.074]],"floor":[[0.822,-0.003,-0.02],[0.687,-0.004,-0.082],[0.907,0.002,0.005]],"scene":[[0.656,-0.001,-0.082],[0.861,0.003,-0.042],[0.87,0.009,0.149]]},
         "light": {"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.462,"scene":0.086,"ducks":0.049,"wagon":0.28,"card":0.116,"things":0.007,"outside":0},"scenes":{"right":{"x":0.681,"y":0.546,"high":0.242}}}
+        "phone": {"shares":{"hall":0.487,"scene":0.086,"ducks":0.05,"wagon":0.253,"card":0.116,"things":0.007,"outside":0},"scenes":{"right":{"x":0.68,"y":0.571,"high":0.243}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.611,"scene":0.048,"ducks":0.033,"wagon":0.134,"card":0.056,"things":0.1,"outside":0.019},"scenes":{"right":{"x":0.677,"y":0.528,"high":0.339}}},"places":{"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.08}},"colors":{"wall":[[0.868,0.005,-0.014],[0.786,0.059,0.001],[0.665,-0.004,-0.074]],"floor":[[0.822,-0.004,-0.02],[0.914,0,-0.01],[0.687,-0.004,-0.082]],"scene":[[0.656,-0.001,-0.082],[0.861,0.003,-0.042],[0.87,0.009,0.149]]},"light":{"sum":0.31,"color":[0.803,0.069,0.12],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.462,"scene":0.086,"ducks":0.049,"wagon":0.28,"card":0.116,"things":0.007,"outside":0},"scenes":{"right":{"x":0.681,"y":0.546,"high":0.242}}}}}
       },
       "tempting 3": {
         "computer": {"shares":{"hall":0.742,"scene":0,"ducks":0,"wagon":0.135,"card":0.056,"things":0.06,"outside":0.007},"scenes":{}},
@@ -314,11 +325,12 @@
         "phone": {"shares":{"hall":0.479,"scene":0.077,"ducks":0.063,"wagon":0.254,"card":0.116,"things":0.011,"outside":0},"scenes":{"right":{"x":0.714,"y":0.521,"high":0.318}}}
       },
       "scene 7": {
-        "computer": {"shares":{"hall":0.738,"scene":0.015,"ducks":0.002,"wagon":0.135,"card":0.056,"things":0.052,"outside":0.001},"scenes":{"left":{"x":0.379,"y":0.535,"high":0.273}}},
+        "computer": {"shares":{"hall":0.736,"scene":0.017,"ducks":0.002,"wagon":0.135,"card":0.056,"things":0.052,"outside":0.001},"scenes":{"left":{"x":0.379,"y":0.535,"high":0.273}}},
         "places": {"left":{"x":-1.75,"y":0,"into":6.4,"turn":0.35}},
-        "colors": {"wall":[[0.799,0.054,-0.002],[0.887,0.003,-0.008],[0.736,0.011,-0.059]],"floor":[[0.821,-0.002,-0.019],[0.91,0,-0.004],[0.735,0.011,-0.061]],"scene":[[0.736,-0.026,-0.094],[0.968,0.003,0.029],[0.669,0.026,-0.095]]},
+        "colors": {"wall":[[0.799,0.054,-0.002],[0.736,0.011,-0.059],[0.882,0.003,-0.007]],"floor":[[0.821,-0.002,-0.019],[0.905,0.001,0.004],[0.736,0.011,-0.06]],"scene":[[0.737,-0.026,-0.094],[0.968,0.004,0.027],[0.669,0.026,-0.095]]},
         "light": {"sum":0.3,"color":[0.805,0.066,0.121],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.515,"scene":0.027,"ducks":0.004,"wagon":0.309,"card":0.116,"things":0.026,"outside":0.003},"scenes":{"left":{"x":0.352,"y":0.53,"high":0.197}}}
+        "phone": {"shares":{"hall":0.538,"scene":0.028,"ducks":0.004,"wagon":0.285,"card":0.116,"things":0.026,"outside":0.002},"scenes":{"left":{"x":0.351,"y":0.555,"high":0.198}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.738,"scene":0.015,"ducks":0.002,"wagon":0.135,"card":0.056,"things":0.052,"outside":0.001},"scenes":{"left":{"x":0.379,"y":0.535,"high":0.273}}},"places":{"left":{"x":-1.75,"y":0,"into":6.4,"turn":0.35}},"colors":{"wall":[[0.799,0.054,-0.002],[0.887,0.003,-0.008],[0.736,0.011,-0.059]],"floor":[[0.821,-0.002,-0.019],[0.91,0,-0.004],[0.735,0.011,-0.061]],"scene":[[0.736,-0.026,-0.094],[0.968,0.003,0.029],[0.669,0.026,-0.095]]},"light":{"sum":0.3,"color":[0.805,0.066,0.121],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.515,"scene":0.027,"ducks":0.004,"wagon":0.309,"card":0.116,"things":0.026,"outside":0.003},"scenes":{"left":{"x":0.352,"y":0.53,"high":0.197}}}}}
       },
       "scene 8": {
         "computer": {"shares":{"hall":0.548,"scene":0.049,"ducks":0.031,"wagon":0.135,"card":0.056,"things":0.162,"outside":0.019},"scenes":{"left":{"x":0.296,"y":0.436,"high":0.685}}},
@@ -336,24 +348,26 @@
       "scene 1": {
         "computer": {"shares":{"hall":0.602,"scene":0.086,"ducks":0.103,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.016},"scenes":{"right":{"x":0.728,"y":0.39,"high":0.779}}},
         "places": {"right":{"x":1.93,"y":0,"into":6.4,"turn":-0.15}},
-        "colors": {"wall":[[0.766,0.017,0.061],[0.663,0.075,0.096],[0.983,0.002,0.009]],"floor":[[0.684,-0.017,-0.065],[0.737,0.027,0.073],[0.884,0.004,0.039]],"scene":[[0.979,0.002,0.011],[0.692,0,-0.052],[0.843,0.001,-0.03]]},
+        "colors": {"wall":[[0.766,0.017,0.061],[0.662,0.08,0.093],[0.983,0.002,0.01]],"floor":[[0.684,-0.017,-0.065],[0.737,0.027,0.073],[0.883,0.004,0.04]],"scene":[[0.979,0.002,0.011],[0.692,0,-0.052],[0.843,0.001,-0.03]]},
         "light": {"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.314,"scene":0.142,"ducks":0.047,"wagon":0.313,"card":0.116,"things":0,"outside":0.068},"scenes":{"right":{"x":0.626,"y":0.385,"high":0.581}}}
+        "phone": {"shares":{"hall":0.321,"scene":0.143,"ducks":0.047,"wagon":0.288,"card":0.116,"things":0,"outside":0.084},"scenes":{"right":{"x":0.628,"y":0.415,"high":0.574}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.602,"scene":0.086,"ducks":0.103,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.016},"scenes":{"right":{"x":0.728,"y":0.39,"high":0.779}}},"places":{"right":{"x":1.93,"y":0,"into":6.4,"turn":-0.15}},"colors":{"wall":[[0.766,0.017,0.061],[0.663,0.075,0.096],[0.983,0.002,0.009]],"floor":[[0.684,-0.017,-0.065],[0.737,0.027,0.073],[0.884,0.004,0.039]],"scene":[[0.979,0.002,0.011],[0.692,0,-0.052],[0.843,0.001,-0.03]]},"light":{"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.314,"scene":0.142,"ducks":0.047,"wagon":0.313,"card":0.116,"things":0,"outside":0.068},"scenes":{"right":{"x":0.626,"y":0.385,"high":0.581}}}}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.698,"scene":0.076,"ducks":0.028,"wagon":0.135,"card":0.056,"things":0,"outside":0.007},"scenes":{"left":{"x":0.321,"y":0.448,"high":0.498}}},
+        "computer": {"shares":{"hall":0.7,"scene":0.076,"ducks":0.028,"wagon":0.135,"card":0.056,"things":0,"outside":0.005},"scenes":{"left":{"x":0.321,"y":0.448,"high":0.498}}},
         "places": {"left":{"x":-1.76,"y":0,"into":6.4,"turn":0.35}},
-        "colors": {"wall":[[0.768,0.018,0.064],[0.674,0.056,0.103],[0.98,0,0.003]],"floor":[[0.685,-0.017,-0.065],[0.735,0.029,0.077],[0.873,0.004,0.042]],"scene":[[0.891,0.004,0.131],[0.976,0.002,0.025],[0.44,0.033,-0.058]]},
+        "colors": {"wall":[[0.766,0.018,0.063],[0.676,0.054,0.102],[0.876,0.006,0.047]],"floor":[[0.684,-0.017,-0.065],[0.738,0.027,0.074],[0.875,0.004,0.042]],"scene":[[0.891,0.004,0.131],[0.976,0.002,0.025],[0.44,0.033,-0.058]]},
         "light": {"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.447,"scene":0.134,"ducks":0.041,"wagon":0.262,"card":0.116,"things":0,"outside":0},"scenes":{"left":{"x":0.299,"y":0.502,"high":0.338}}}
+        "phone": {"shares":{"hall":0.475,"scene":0.135,"ducks":0.04,"wagon":0.233,"card":0.116,"things":0,"outside":0},"scenes":{"left":{"x":0.299,"y":0.528,"high":0.338}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.698,"scene":0.076,"ducks":0.028,"wagon":0.135,"card":0.056,"things":0,"outside":0.007},"scenes":{"left":{"x":0.321,"y":0.448,"high":0.498}}},"places":{"left":{"x":-1.76,"y":0,"into":6.4,"turn":0.35}},"colors":{"wall":[[0.768,0.018,0.064],[0.674,0.056,0.103],[0.98,0,0.003]],"floor":[[0.685,-0.017,-0.065],[0.735,0.029,0.077],[0.873,0.004,0.042]],"scene":[[0.891,0.004,0.131],[0.976,0.002,0.025],[0.44,0.033,-0.058]]},"light":{"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.447,"scene":0.134,"ducks":0.041,"wagon":0.262,"card":0.116,"things":0,"outside":0},"scenes":{"left":{"x":0.299,"y":0.502,"high":0.338}}}}}
       },
       "scene 4": {
-        "computer": {"shares":{"hall":0.686,"scene":0.116,"ducks":0,"wagon":0.134,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"left":{"x":0.275,"y":0.483,"high":0.587}}},
+        "computer": {"shares":{"hall":0.685,"scene":0.116,"ducks":0,"wagon":0.135,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"left":{"x":0.275,"y":0.482,"high":0.587}}},
         "places": {"left":{"x":-1.93,"y":0,"into":6.4,"turn":0.35}},
-        "colors": {"wall":[[0.767,0.017,0.061],[0.676,0.052,0.104],[0.981,0.001,0.005]],"floor":[[0.684,-0.017,-0.065],[0.734,0.028,0.076],[0.872,0.004,0.043]],"scene":[[0.906,0.007,0.045],[0.975,0.002,0.028],[0.656,-0.001,-0.082]]},
+        "colors": {"wall":[[0.767,0.017,0.061],[0.676,0.052,0.104],[0.981,0,0.005]],"floor":[[0.684,-0.017,-0.065],[0.734,0.028,0.076],[0.872,0.004,0.043]],"scene":[[0.906,0.007,0.045],[0.975,0.002,0.028],[0.656,-0.001,-0.082]]},
         "light": {"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.421,"scene":0.17,"ducks":0.001,"wagon":0.286,"card":0.116,"things":0.006,"outside":0},"scenes":{"left":{"x":0.264,"y":0.5,"high":0.391}}},
-        "changed": {"because":["The drawing of something heavy, which nobody could see, is gone, and other fluff lies on the floor"],"first":{"computer":{"shares":{"hall":0.686,"scene":0.116,"ducks":0,"wagon":0.134,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"left":{"x":0.275,"y":0.483,"high":0.587}}},"places":{"left":{"x":-1.93,"y":0,"into":6.4,"turn":0.35}},"colors":{"wall":[[0.769,0.017,0.061],[0.674,0.052,0.104],[0.982,0.001,0.005]],"floor":[[0.684,-0.017,-0.065],[0.755,0.022,0.068],[0.872,0.004,0.043]],"scene":[[0.906,0.007,0.045],[0.975,0.002,0.028],[0.656,-0.001,-0.082]]},"light":{"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.422,"scene":0.17,"ducks":0,"wagon":0.286,"card":0.116,"things":0.006,"outside":0},"scenes":{"left":{"x":0.264,"y":0.5,"high":0.391}}}}}
+        "phone": {"shares":{"hall":0.449,"scene":0.169,"ducks":0.001,"wagon":0.259,"card":0.116,"things":0.006,"outside":0},"scenes":{"left":{"x":0.264,"y":0.527,"high":0.391}}},
+        "changed": {"because":["The drawing of something heavy, which nobody could see, is gone, and other fluff lies on the floor","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.686,"scene":0.116,"ducks":0,"wagon":0.134,"card":0.056,"things":0.003,"outside":0.005},"scenes":{"left":{"x":0.275,"y":0.483,"high":0.587}}},"places":{"left":{"x":-1.93,"y":0,"into":6.4,"turn":0.35}},"colors":{"wall":[[0.769,0.017,0.061],[0.674,0.052,0.104],[0.982,0.001,0.005]],"floor":[[0.684,-0.017,-0.065],[0.755,0.022,0.068],[0.872,0.004,0.043]],"scene":[[0.906,0.007,0.045],[0.975,0.002,0.028],[0.656,-0.001,-0.082]]},"light":{"sum":0.38,"color":[0.839,0.047,0.112],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.422,"scene":0.17,"ducks":0,"wagon":0.286,"card":0.116,"things":0.006,"outside":0},"scenes":{"left":{"x":0.264,"y":0.5,"high":0.391}}}}}
       },
       "job 6": {
         "computer": {"shares":{"hall":0.774,"scene":0.008,"ducks":0.009,"wagon":0.133,"card":0.056,"things":0.014,"outside":0.007},"scenes":{}},
@@ -376,18 +390,20 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.592,"scene":0.083,"ducks":0.038,"wagon":0.135,"card":0.056,"things":0.095,"outside":0},"scenes":{"right":{"x":0.731,"y":0.446,"high":0.563}}},
+        "computer": {"shares":{"hall":0.592,"scene":0.083,"ducks":0.039,"wagon":0.135,"card":0.056,"things":0.095,"outside":0},"scenes":{"right":{"x":0.731,"y":0.446,"high":0.563}}},
         "places": {"right":{"x":2.28,"y":0,"into":6.4,"turn":-0.25}},
-        "colors": {"wall":[[0.839,0.002,0.03],[0.688,0.043,0.11],[0.882,0.001,0.043]],"floor":[[0.64,-0.076,0.001],[0.792,0.005,0.029],[0.527,-0.019,-0.108]],"scene":[[0.97,0.005,0.024],[0.7,-0.004,-0.09],[0.705,-0.077,-0.018]]},
+        "colors": {"wall":[[0.838,0.003,0.031],[0.688,0.043,0.11],[0.882,0.001,0.043]],"floor":[[0.64,-0.076,0.001],[0.792,0.005,0.029],[0.527,-0.019,-0.108]],"scene":[[0.97,0.005,0.024],[0.7,-0.004,-0.09],[0.705,-0.077,-0.018]]},
         "light": {"sum":0.36,"color":[0.841,0.045,0.114],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.383,"scene":0.135,"ducks":0.032,"wagon":0.306,"card":0.116,"things":0.027,"outside":0},"scenes":{"right":{"x":0.698,"y":0.454,"high":0.38}}}
+        "phone": {"shares":{"hall":0.408,"scene":0.133,"ducks":0.033,"wagon":0.282,"card":0.116,"things":0.028,"outside":0},"scenes":{"right":{"x":0.698,"y":0.48,"high":0.378}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.592,"scene":0.083,"ducks":0.038,"wagon":0.135,"card":0.056,"things":0.095,"outside":0},"scenes":{"right":{"x":0.731,"y":0.446,"high":0.563}}},"places":{"right":{"x":2.28,"y":0,"into":6.4,"turn":-0.25}},"colors":{"wall":[[0.839,0.002,0.03],[0.688,0.043,0.11],[0.882,0.001,0.043]],"floor":[[0.64,-0.076,0.001],[0.792,0.005,0.029],[0.527,-0.019,-0.108]],"scene":[[0.97,0.005,0.024],[0.7,-0.004,-0.09],[0.705,-0.077,-0.018]]},"light":{"sum":0.36,"color":[0.841,0.045,0.114],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.383,"scene":0.135,"ducks":0.032,"wagon":0.306,"card":0.116,"things":0.027,"outside":0},"scenes":{"right":{"x":0.698,"y":0.454,"high":0.38}}}}}
       },
       "scene 3": {
         "computer": {"shares":{"hall":0.751,"scene":0.007,"ducks":0.001,"wagon":0.134,"card":0.056,"things":0.051,"outside":0},"scenes":{"right":{"x":0.586,"y":0.504,"high":0.213}}},
         "places": {"right":{"x":1.72,"y":0,"into":8.75,"turn":-0.3}},
-        "colors": {"wall":[[0.871,0.004,0.043],[0.916,-0.009,0.128],[0.519,-0.014,-0.109]],"floor":[[0.64,-0.076,0.001],[0.521,-0.014,-0.111],[0.753,0.031,0.087]],"scene":[[0.879,-0.01,0.042],[0.697,0.102,0.059],[0.971,0.004,0.026]]},
+        "colors": {"wall":[[0.87,0.004,0.043],[0.916,-0.009,0.128],[0.52,-0.016,-0.11]],"floor":[[0.64,-0.076,0.001],[0.527,-0.017,-0.107],[0.752,0.03,0.088]],"scene":[[0.879,-0.01,0.042],[0.697,0.102,0.059],[0.971,0.004,0.026]]},
         "light": {"sum":0.34,"color":[0.839,0.046,0.115],"lamps":4,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.523,"scene":0.013,"ducks":0.001,"wagon":0.315,"card":0.116,"things":0.031,"outside":0},"scenes":{"right":{"x":0.584,"y":0.513,"high":0.154}}}
+        "phone": {"shares":{"hall":0.551,"scene":0.014,"ducks":0.001,"wagon":0.287,"card":0.116,"things":0.031,"outside":0},"scenes":{"right":{"x":0.585,"y":0.538,"high":0.155}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.751,"scene":0.007,"ducks":0.001,"wagon":0.134,"card":0.056,"things":0.051,"outside":0},"scenes":{"right":{"x":0.586,"y":0.504,"high":0.213}}},"places":{"right":{"x":1.72,"y":0,"into":8.75,"turn":-0.3}},"colors":{"wall":[[0.871,0.004,0.043],[0.916,-0.009,0.128],[0.519,-0.014,-0.109]],"floor":[[0.64,-0.076,0.001],[0.521,-0.014,-0.111],[0.753,0.031,0.087]],"scene":[[0.879,-0.01,0.042],[0.697,0.102,0.059],[0.971,0.004,0.026]]},"light":{"sum":0.34,"color":[0.839,0.046,0.115],"lamps":4,"beam":"narrow"},"phone":{"shares":{"hall":0.523,"scene":0.013,"ducks":0.001,"wagon":0.315,"card":0.116,"things":0.031,"outside":0},"scenes":{"right":{"x":0.584,"y":0.513,"high":0.154}}}}}
       },
       "scene 5": {
         "computer": {"shares":{"hall":0.767,"scene":0.008,"ducks":0.009,"wagon":0.135,"card":0.056,"things":0.025,"outside":0},"scenes":{"right":{"x":0.621,"y":0.505,"high":0.251}}},
@@ -404,11 +420,12 @@
         "phone": {"shares":{"hall":0.495,"scene":0.023,"ducks":0.007,"wagon":0.325,"card":0.116,"things":0.033,"outside":0},"scenes":{}}
       },
       "scene 8": {
-        "computer": {"shares":{"hall":0.683,"scene":0.058,"ducks":0.02,"wagon":0.135,"card":0.056,"things":0.047,"outside":0},"scenes":{"right":{"x":0.685,"y":0.489,"high":0.529}}},
+        "computer": {"shares":{"hall":0.683,"scene":0.058,"ducks":0.02,"wagon":0.135,"card":0.056,"things":0.048,"outside":0},"scenes":{"right":{"x":0.684,"y":0.489,"high":0.528}}},
         "places": {"right":{"x":2.28,"y":0,"into":6.4,"turn":-0.25}},
-        "colors": {"wall":[[0.838,0.004,0.029],[0.886,0.003,0.037],[0.698,0.037,0.113]],"floor":[[0.64,-0.076,0.001],[0.787,0.008,0.036],[0.712,0.025,0.112]],"scene":[[0.97,0.005,0.022],[0.705,-0.077,-0.018],[0.44,0.033,-0.058]]},
+        "colors": {"wall":[[0.864,0.003,0.039],[0.695,0.037,0.111],[0.524,-0.015,-0.112]],"floor":[[0.64,-0.076,0.001],[0.787,0.009,0.038],[0.712,0.025,0.112]],"scene":[[0.97,0.005,0.022],[0.705,-0.077,-0.018],[0.44,0.033,-0.058]]},
         "light": {"sum":0.33,"color":[0.836,0.047,0.117],"lamps":3,"beam":"narrow"},
-        "phone": {"shares":{"hall":0.345,"scene":0.104,"ducks":0.034,"wagon":0.306,"card":0.116,"things":0.094,"outside":0},"scenes":{"right":{"x":0.728,"y":0.498,"high":0.372}}}
+        "phone": {"shares":{"hall":0.346,"scene":0.104,"ducks":0.034,"wagon":0.305,"card":0.116,"things":0.093,"outside":0},"scenes":{"right":{"x":0.728,"y":0.499,"high":0.372}}},
+        "changed": {"because":["the picture is the same, but two of its whites are so near each other that they are counted as one now"],"first":{"computer":{"shares":{"hall":0.683,"scene":0.058,"ducks":0.02,"wagon":0.135,"card":0.056,"things":0.047,"outside":0},"scenes":{"right":{"x":0.685,"y":0.489,"high":0.529}}},"places":{"right":{"x":2.28,"y":0,"into":6.4,"turn":-0.25}},"colors":{"wall":[[0.838,0.004,0.029],[0.886,0.003,0.037],[0.698,0.037,0.113]],"floor":[[0.64,-0.076,0.001],[0.787,0.008,0.036],[0.712,0.025,0.112]],"scene":[[0.97,0.005,0.022],[0.705,-0.077,-0.018],[0.44,0.033,-0.058]]},"light":{"sum":0.33,"color":[0.836,0.047,0.117],"lamps":3,"beam":"narrow"},"phone":{"shares":{"hall":0.345,"scene":0.104,"ducks":0.034,"wagon":0.306,"card":0.116,"things":0.094,"outside":0},"scenes":{"right":{"x":0.728,"y":0.498,"high":0.372}}}}}
       }
     }
   },
@@ -417,19 +434,20 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.776,"scene":0.022,"ducks":0.01,"wagon":0.135,"card":0.056,"things":0.001,"outside":0},"scenes":{"left":{"x":0.36,"y":0.491,"high":0.394}}},
+        "computer": {"shares":{"hall":0.776,"scene":0.022,"ducks":0.011,"wagon":0.135,"card":0.056,"things":0.001,"outside":0},"scenes":{"left":{"x":0.36,"y":0.489,"high":0.39}}},
         "places": {"left":{"x":-1.86,"y":0,"into":6.4,"turn":0.15}},
-        "colors": {"wall":[[0.699,0.025,-0.019],[0.69,0.081,0.066],[0.84,0.088,0.016]],"floor":[[0.76,-0.038,-0.019],[0.682,0.102,0.048],[0.707,0.042,-0.007]],"scene":[[0.993,-0.001,0.012],[0.65,0.143,0.083],[0.594,-0.035,-0.103]]},
+        "colors": {"wall":[[0.699,0.024,-0.019],[0.69,0.081,0.065],[0.839,0.088,0.016]],"floor":[[0.76,-0.038,-0.019],[0.683,0.101,0.049],[0.707,0.042,-0.007]],"scene":[[0.993,-0.001,0.012],[0.65,0.143,0.083],[0.764,0.033,0.099]]},
         "light": {"sum":0.36,"color":[0.837,0.048,0.113],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.548,"scene":0.042,"ducks":0.025,"wagon":0.268,"card":0.116,"things":0.001,"outside":0},"scenes":{"left":{"x":0.347,"y":0.53,"high":0.281}}}
+        "phone": {"shares":{"hall":0.574,"scene":0.042,"ducks":0.025,"wagon":0.241,"card":0.116,"things":0.002,"outside":0},"scenes":{"left":{"x":0.341,"y":0.554,"high":0.279}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.776,"scene":0.022,"ducks":0.01,"wagon":0.135,"card":0.056,"things":0.001,"outside":0},"scenes":{"left":{"x":0.36,"y":0.491,"high":0.394}}},"places":{"left":{"x":-1.86,"y":0,"into":6.4,"turn":0.15}},"colors":{"wall":[[0.699,0.025,-0.019],[0.69,0.081,0.066],[0.84,0.088,0.016]],"floor":[[0.76,-0.038,-0.019],[0.682,0.102,0.048],[0.707,0.042,-0.007]],"scene":[[0.993,-0.001,0.012],[0.65,0.143,0.083],[0.594,-0.035,-0.103]]},"light":{"sum":0.36,"color":[0.837,0.048,0.113],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.548,"scene":0.042,"ducks":0.025,"wagon":0.268,"card":0.116,"things":0.001,"outside":0},"scenes":{"left":{"x":0.347,"y":0.53,"high":0.281}}}}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.782,"scene":0.025,"ducks":0.003,"wagon":0.133,"card":0.056,"things":0.002,"outside":0},"scenes":{"right":{"x":0.606,"y":0.506,"high":0.292}}},
+        "computer": {"shares":{"hall":0.781,"scene":0.025,"ducks":0.003,"wagon":0.133,"card":0.056,"things":0.002,"outside":0},"scenes":{"right":{"x":0.606,"y":0.506,"high":0.292}}},
         "places": {"right":{"x":1.95,"y":0,"into":6.4,"turn":-0.35}},
-        "colors": {"wall":[[0.639,-0.023,-0.064],[0.875,0.01,0.052],[0.723,0.072,0.039]],"floor":[[0.764,-0.021,-0.005],[0.851,0.011,0.056],[0.598,-0.049,-0.083]],"scene":[[0.705,-0.077,-0.018],[0.976,0.003,0.023],[0.799,0.019,0.134]]},
+        "colors": {"wall":[[0.639,-0.023,-0.064],[0.875,0.01,0.052],[0.723,0.072,0.039]],"floor":[[0.764,-0.021,-0.005],[0.851,0.011,0.056],[0.597,-0.049,-0.083]],"scene":[[0.705,-0.077,-0.018],[0.976,0.003,0.023],[0.799,0.019,0.134]]},
         "light": {"sum":0.36,"color":[0.837,0.049,0.11],"lamps":4,"beam":"usual"},
-        "phone": {"shares":{"hall":0.511,"scene":0.051,"ducks":0.006,"wagon":0.312,"card":0.116,"things":0.005,"outside":0},"scenes":{"right":{"x":0.58,"y":0.509,"high":0.207}}},
-        "changed": {"because":["A shelf has gone from the wall, for a card from Grandad hangs there now"],"first":{"computer":{"shares":{"hall":0.782,"scene":0.025,"ducks":0.003,"wagon":0.133,"card":0.056,"things":0.002,"outside":0},"scenes":{"right":{"x":0.606,"y":0.506,"high":0.292}}},"places":{"right":{"x":1.95,"y":0,"into":6.4,"turn":-0.35}},"colors":{"wall":[[0.677,-0.014,-0.05],[0.589,-0.043,-0.087],[0.718,0.056,0.06]],"floor":[[0.764,-0.021,-0.005],[0.646,0.132,0.016],[0.855,0.01,0.056]],"scene":[[0.705,-0.077,-0.018],[0.976,0.003,0.023],[0.799,0.019,0.134]]},"light":{"sum":0.36,"color":[0.837,0.049,0.11],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.511,"scene":0.051,"ducks":0.006,"wagon":0.312,"card":0.116,"things":0.004,"outside":0},"scenes":{"right":{"x":0.58,"y":0.509,"high":0.207}}}},"forTheLead":true}
+        "phone": {"shares":{"hall":0.536,"scene":0.051,"ducks":0.006,"wagon":0.286,"card":0.116,"things":0.005,"outside":0},"scenes":{"right":{"x":0.579,"y":0.534,"high":0.207}}},
+        "changed": {"because":["A shelf has gone from the wall, for a card from Grandad hangs there now","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.782,"scene":0.025,"ducks":0.003,"wagon":0.133,"card":0.056,"things":0.002,"outside":0},"scenes":{"right":{"x":0.606,"y":0.506,"high":0.292}}},"places":{"right":{"x":1.95,"y":0,"into":6.4,"turn":-0.35}},"colors":{"wall":[[0.677,-0.014,-0.05],[0.589,-0.043,-0.087],[0.718,0.056,0.06]],"floor":[[0.764,-0.021,-0.005],[0.646,0.132,0.016],[0.855,0.01,0.056]],"scene":[[0.705,-0.077,-0.018],[0.976,0.003,0.023],[0.799,0.019,0.134]]},"light":{"sum":0.36,"color":[0.837,0.049,0.11],"lamps":4,"beam":"usual"},"phone":{"shares":{"hall":0.511,"scene":0.051,"ducks":0.006,"wagon":0.312,"card":0.116,"things":0.004,"outside":0},"scenes":{"right":{"x":0.58,"y":0.509,"high":0.207}}}},"forTheLead":true}
       },
       "tempting 3": {
         "computer": {"shares":{"hall":0.764,"scene":0.001,"ducks":0,"wagon":0.134,"card":0.056,"things":0.044,"outside":0},"scenes":{}},
@@ -469,37 +487,42 @@
       "street 1": {
         "computer": {"shares":{"hall":0.582,"scene":0,"ducks":0,"wagon":0.136,"card":0.056,"things":0.222,"outside":0.004},"scenes":{}},
         "places": {},
-        "colors": {"wall":[[0.811,0.013,0.075],[0.701,-0.023,-0.068],[0.668,0.066,0.11]],"floor":[[0.752,0.03,0.082],[0.866,0.006,0.046],[0.574,-0.034,-0.103]],"scene":[]},
+        "colors": {"wall":[[0.806,0.013,0.079],[0.663,0.066,0.11],[0.702,-0.024,-0.068]],"floor":[[0.754,0.03,0.082],[0.867,0.006,0.047],[0.574,-0.034,-0.103]],"scene":[]},
         "light": {"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.42,"scene":0,"ducks":0,"wagon":0.308,"card":0.116,"things":0.155,"outside":0},"scenes":{}}
+        "phone": {"shares":{"hall":0.446,"scene":0,"ducks":0,"wagon":0.282,"card":0.116,"things":0.155,"outside":0.001},"scenes":{}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.582,"scene":0,"ducks":0,"wagon":0.136,"card":0.056,"things":0.222,"outside":0.004},"scenes":{}},"places":{},"colors":{"wall":[[0.811,0.013,0.075],[0.701,-0.023,-0.068],[0.668,0.066,0.11]],"floor":[[0.752,0.03,0.082],[0.866,0.006,0.046],[0.574,-0.034,-0.103]],"scene":[]},"light":{"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.42,"scene":0,"ducks":0,"wagon":0.308,"card":0.116,"things":0.155,"outside":0},"scenes":{}}}}
       },
       "street 2": {
-        "computer": {"shares":{"hall":0.584,"scene":0,"ducks":0,"wagon":0.134,"card":0.056,"things":0.226,"outside":0},"scenes":{}},
+        "computer": {"shares":{"hall":0.585,"scene":0,"ducks":0,"wagon":0.134,"card":0.056,"things":0.225,"outside":0},"scenes":{}},
         "places": {},
-        "colors": {"wall":[[0.679,0.066,0.113],[0.867,0.006,0.042],[0.717,-0.079,0.032]],"floor":[[0.751,0.03,0.082],[0.688,0.076,0.119],[0.871,0.004,0.043]],"scene":[]},
+        "colors": {"wall":[[0.662,0.076,0.113],[0.867,0.006,0.041],[0.716,-0.079,0.032]],"floor":[[0.751,0.03,0.082],[0.685,0.077,0.119],[0.871,0.004,0.043]],"scene":[]},
         "light": {"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.434,"scene":0,"ducks":0,"wagon":0.31,"card":0.116,"things":0.14,"outside":0},"scenes":{}}
+        "phone": {"shares":{"hall":0.461,"scene":0,"ducks":0,"wagon":0.283,"card":0.116,"things":0.14,"outside":0},"scenes":{}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.584,"scene":0,"ducks":0,"wagon":0.134,"card":0.056,"things":0.226,"outside":0},"scenes":{}},"places":{},"colors":{"wall":[[0.679,0.066,0.113],[0.867,0.006,0.042],[0.717,-0.079,0.032]],"floor":[[0.751,0.03,0.082],[0.688,0.076,0.119],[0.871,0.004,0.043]],"scene":[]},"light":{"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.434,"scene":0,"ducks":0,"wagon":0.31,"card":0.116,"things":0.14,"outside":0},"scenes":{}}}}
       },
       "street 3": {
-        "computer": {"shares":{"hall":0.581,"scene":0.003,"ducks":0.001,"wagon":0.133,"card":0.056,"things":0.225,"outside":0},"scenes":{}},
+        "computer": {"shares":{"hall":0.582,"scene":0.003,"ducks":0.001,"wagon":0.133,"card":0.056,"things":0.225,"outside":0},"scenes":{}},
         "places": {},
-        "colors": {"wall":[[0.679,0.065,0.114],[0.656,-0.086,0.046],[0.826,0.01,0.056]],"floor":[[0.752,0.029,0.085],[0.683,0.074,0.119],[0.864,0.008,0.056]],"scene":[]},
+        "colors": {"wall":[[0.672,0.065,0.111],[0.833,0.01,0.055],[0.653,-0.086,0.046]],"floor":[[0.754,0.029,0.085],[0.866,0.007,0.051],[0.681,0.07,0.117]],"scene":[]},
         "light": {"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.426,"scene":0.007,"ducks":0.001,"wagon":0.308,"card":0.116,"things":0.141,"outside":0},"scenes":{}}
+        "phone": {"shares":{"hall":0.454,"scene":0.007,"ducks":0.001,"wagon":0.282,"card":0.116,"things":0.14,"outside":0},"scenes":{}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.581,"scene":0.003,"ducks":0.001,"wagon":0.133,"card":0.056,"things":0.225,"outside":0},"scenes":{}},"places":{},"colors":{"wall":[[0.679,0.065,0.114],[0.656,-0.086,0.046],[0.826,0.01,0.056]],"floor":[[0.752,0.029,0.085],[0.683,0.074,0.119],[0.864,0.008,0.056]],"scene":[]},"light":{"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.426,"scene":0.007,"ducks":0.001,"wagon":0.308,"card":0.116,"things":0.141,"outside":0},"scenes":{}}}}
       },
       "street 4": {
-        "computer": {"shares":{"hall":0.57,"scene":0.022,"ducks":0.006,"wagon":0.133,"card":0.056,"things":0.206,"outside":0.007},"scenes":{}},
+        "computer": {"shares":{"hall":0.57,"scene":0.022,"ducks":0.006,"wagon":0.133,"card":0.056,"things":0.205,"outside":0.008},"scenes":{}},
         "places": {},
-        "colors": {"wall":[[0.819,0.011,0.069],[0.681,0.068,0.117],[0.706,-0.017,-0.072]],"floor":[[0.756,0.028,0.082],[0.867,0.005,0.041],[0.678,0.083,0.115]],"scene":[]},
+        "colors": {"wall":[[0.818,0.011,0.069],[0.681,0.068,0.117],[0.705,-0.017,-0.072]],"floor":[[0.756,0.028,0.082],[0.867,0.005,0.041],[0.678,0.083,0.115]],"scene":[]},
         "light": {"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.475,"scene":0.045,"ducks":0.014,"wagon":0.295,"card":0.116,"things":0.047,"outside":0.007},"scenes":{}}
+        "phone": {"shares":{"hall":0.503,"scene":0.045,"ducks":0.014,"wagon":0.269,"card":0.116,"things":0.045,"outside":0.008},"scenes":{}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.57,"scene":0.022,"ducks":0.006,"wagon":0.133,"card":0.056,"things":0.206,"outside":0.007},"scenes":{}},"places":{},"colors":{"wall":[[0.819,0.011,0.069],[0.681,0.068,0.117],[0.706,-0.017,-0.072]],"floor":[[0.756,0.028,0.082],[0.867,0.005,0.041],[0.678,0.083,0.115]],"scene":[]},"light":{"sum":1.28,"color":[0.852,0.045,0.096],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.475,"scene":0.045,"ducks":0.014,"wagon":0.295,"card":0.116,"things":0.047,"outside":0.007},"scenes":{}}}}
       },
       "scene 5": {
-        "computer": {"shares":{"hall":0.587,"scene":0.163,"ducks":0.051,"wagon":0.134,"card":0.056,"things":0.005,"outside":0.004},"scenes":{"left":{"x":0.318,"y":0.526,"high":0.588},"right":{"x":0.679,"y":0.471,"high":0.538}}},
+        "computer": {"shares":{"hall":0.587,"scene":0.164,"ducks":0.051,"wagon":0.134,"card":0.056,"things":0.005,"outside":0.004},"scenes":{"left":{"x":0.318,"y":0.526,"high":0.587},"right":{"x":0.679,"y":0.472,"high":0.539}}},
         "places": {"right":{"x":1.76,"y":0,"into":6.4,"turn":-0.35},"left":{"x":-1.9,"y":0,"into":6.4,"turn":0.12}},
-        "colors": {"wall":[[0.589,0.133,0.083],[0.891,0.001,0.025],[0.69,0.065,0.115]],"floor":[[0.753,0.029,0.081],[0.87,0.003,0.042],[0.667,0.091,0.108]],"scene":[[0.948,0.008,0.048],[0.838,0.072,0.003],[0.757,0.114,0.025]]},
+        "colors": {"wall":[[0.59,0.133,0.083],[0.891,0.001,0.024],[0.689,0.064,0.115]],"floor":[[0.753,0.029,0.081],[0.87,0.003,0.042],[0.663,0.093,0.106]],"scene":[[0.948,0.008,0.048],[0.838,0.072,0.003],[0.757,0.114,0.025]]},
         "light": {"sum":0.38,"color":[0.832,0.051,0.114],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.403,"scene":0.146,"ducks":0.038,"wagon":0.278,"card":0.116,"things":0.009,"outside":0.009},"scenes":{"left":{"x":0.017,"y":0.562,"high":0.49},"right":{"x":0.701,"y":0.512,"high":0.366}}}
+        "phone": {"shares":{"hall":0.431,"scene":0.146,"ducks":0.038,"wagon":0.251,"card":0.116,"things":0.009,"outside":0.009},"scenes":{"left":{"x":0.018,"y":0.591,"high":0.495},"right":{"x":0.701,"y":0.538,"high":0.367}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.587,"scene":0.163,"ducks":0.051,"wagon":0.134,"card":0.056,"things":0.005,"outside":0.004},"scenes":{"left":{"x":0.318,"y":0.526,"high":0.588},"right":{"x":0.679,"y":0.471,"high":0.538}}},"places":{"right":{"x":1.76,"y":0,"into":6.4,"turn":-0.35},"left":{"x":-1.9,"y":0,"into":6.4,"turn":0.12}},"colors":{"wall":[[0.589,0.133,0.083],[0.891,0.001,0.025],[0.69,0.065,0.115]],"floor":[[0.753,0.029,0.081],[0.87,0.003,0.042],[0.667,0.091,0.108]],"scene":[[0.948,0.008,0.048],[0.838,0.072,0.003],[0.757,0.114,0.025]]},"light":{"sum":0.38,"color":[0.832,0.051,0.114],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.403,"scene":0.146,"ducks":0.038,"wagon":0.278,"card":0.116,"things":0.009,"outside":0.009},"scenes":{"left":{"x":0.017,"y":0.562,"high":0.49},"right":{"x":0.701,"y":0.512,"high":0.366}}}}}
       },
       "tempting 6": {
         "computer": {"shares":{"hall":0.629,"scene":0,"ducks":0,"wagon":0.134,"card":0.056,"things":0.162,"outside":0.02},"scenes":{}},
@@ -544,11 +567,12 @@
         "phone": {"shares":{"hall":0.388,"scene":0.001,"ducks":0.003,"wagon":0.324,"card":0.116,"things":0.158,"outside":0.011},"scenes":{}}
       },
       "scene 2": {
-        "computer": {"shares":{"hall":0.616,"scene":0.15,"ducks":0.032,"wagon":0.135,"card":0.056,"things":0,"outside":0.011},"scenes":{"left":{"x":0.206,"y":0.457,"high":0.62},"right":{"x":0.59,"y":0.458,"high":0.398}}},
+        "computer": {"shares":{"hall":0.616,"scene":0.151,"ducks":0.031,"wagon":0.135,"card":0.056,"things":0,"outside":0.011},"scenes":{"left":{"x":0.206,"y":0.457,"high":0.62},"right":{"x":0.59,"y":0.458,"high":0.398}}},
         "places": {"left":{"x":-1.92,"y":0,"into":6.4,"turn":0.25},"right":{"x":1.92,"y":0,"into":6.4,"turn":-0.12}},
-        "colors": {"wall":[[0.713,-0.006,-0.079],[0.755,0.053,-0.06],[0.749,0.076,0.053]],"floor":[[0.658,0.006,-0.083],[0.756,0.014,-0.058],[0.755,0.039,0.076]],"scene":[[0.968,0.005,0.025],[0.863,0.011,0.153],[0.676,0.114,0.078]]},
+        "colors": {"wall":[[0.713,-0.006,-0.079],[0.755,0.053,-0.06],[0.749,0.076,0.053]],"floor":[[0.658,0.006,-0.083],[0.756,0.013,-0.058],[0.755,0.039,0.076]],"scene":[[0.968,0.005,0.025],[0.864,0.011,0.153],[0.676,0.114,0.078]]},
         "light": {"sum":0.35,"color":[0.851,0.055,0.076],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.442,"scene":0.143,"ducks":0.002,"wagon":0.29,"card":0.116,"things":0,"outside":0.007},"scenes":{"left":{"x":0.208,"y":0.478,"high":0.406},"right":{"x":0.914,"y":0.485,"high":0.314}}}
+        "phone": {"shares":{"hall":0.465,"scene":0.143,"ducks":0.002,"wagon":0.265,"card":0.116,"things":0,"outside":0.008},"scenes":{"left":{"x":0.208,"y":0.505,"high":0.405},"right":{"x":0.913,"y":0.511,"high":0.314}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.616,"scene":0.15,"ducks":0.032,"wagon":0.135,"card":0.056,"things":0,"outside":0.011},"scenes":{"left":{"x":0.206,"y":0.457,"high":0.62},"right":{"x":0.59,"y":0.458,"high":0.398}}},"places":{"left":{"x":-1.92,"y":0,"into":6.4,"turn":0.25},"right":{"x":1.92,"y":0,"into":6.4,"turn":-0.12}},"colors":{"wall":[[0.713,-0.006,-0.079],[0.755,0.053,-0.06],[0.749,0.076,0.053]],"floor":[[0.658,0.006,-0.083],[0.756,0.014,-0.058],[0.755,0.039,0.076]],"scene":[[0.968,0.005,0.025],[0.863,0.011,0.153],[0.676,0.114,0.078]]},"light":{"sum":0.35,"color":[0.851,0.055,0.076],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.442,"scene":0.143,"ducks":0.002,"wagon":0.29,"card":0.116,"things":0,"outside":0.007},"scenes":{"left":{"x":0.208,"y":0.478,"high":0.406},"right":{"x":0.914,"y":0.485,"high":0.314}}}}}
       },
       "job 5": {
         "computer": {"shares":{"hall":0.651,"scene":0,"ducks":0.001,"wagon":0.128,"card":0.056,"things":0.141,"outside":0.023},"scenes":{}},
@@ -571,11 +595,12 @@
     "exposure": 1,
     "stops": {
       "scene 1": {
-        "computer": {"shares":{"hall":0.783,"scene":0.006,"ducks":0.016,"wagon":0.135,"card":0.056,"things":0,"outside":0.005},"scenes":{"right":{"x":0.637,"y":0.563,"high":0.222}}},
+        "computer": {"shares":{"hall":0.783,"scene":0.006,"ducks":0.016,"wagon":0.135,"card":0.056,"things":0.001,"outside":0.005},"scenes":{"right":{"x":0.637,"y":0.563,"high":0.221}}},
         "places": {"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.35}},
-        "colors": {"wall":[[0.85,0.014,0.053],[0.777,-0.04,-0.012],[0.811,0.016,0.121]],"floor":[[0.783,0.027,0.06],[0.779,-0.037,-0.026],[0.731,0.093,0.022]],"scene":[[0.985,-0.004,-0.005],[0.951,-0.012,0.091],[0.692,0.05,0.084]]},
+        "colors": {"wall":[[0.85,0.014,0.053],[0.777,-0.04,-0.012],[0.811,0.016,0.121]],"floor":[[0.783,0.027,0.06],[0.779,-0.037,-0.026],[0.731,0.093,0.022]],"scene":[[0.985,-0.003,-0.005],[0.692,0.05,0.084],[0.951,-0.012,0.091]]},
         "light": {"sum":0.33,"color":[0.837,0.056,0.094],"lamps":3,"beam":"broad"},
-        "phone": {"shares":{"hall":0.532,"scene":0.012,"ducks":0.031,"wagon":0.307,"card":0.116,"things":0,"outside":0.001},"scenes":{"right":{"x":0.685,"y":0.558,"high":0.157}}}
+        "phone": {"shares":{"hall":0.557,"scene":0.012,"ducks":0.032,"wagon":0.279,"card":0.116,"things":0.001,"outside":0.003},"scenes":{"right":{"x":0.686,"y":0.583,"high":0.158}}},
+        "changed": {"because":["on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.783,"scene":0.006,"ducks":0.016,"wagon":0.135,"card":0.056,"things":0,"outside":0.005},"scenes":{"right":{"x":0.637,"y":0.563,"high":0.222}}},"places":{"right":{"x":1.98,"y":0,"into":6.4,"turn":-0.35}},"colors":{"wall":[[0.85,0.014,0.053],[0.777,-0.04,-0.012],[0.811,0.016,0.121]],"floor":[[0.783,0.027,0.06],[0.779,-0.037,-0.026],[0.731,0.093,0.022]],"scene":[[0.985,-0.004,-0.005],[0.951,-0.012,0.091],[0.692,0.05,0.084]]},"light":{"sum":0.33,"color":[0.837,0.056,0.094],"lamps":3,"beam":"broad"},"phone":{"shares":{"hall":0.532,"scene":0.012,"ducks":0.031,"wagon":0.307,"card":0.116,"things":0,"outside":0.001},"scenes":{"right":{"x":0.685,"y":0.558,"high":0.157}}}}}
       },
       "scene 3": {
         "computer": {"shares":{"hall":0.771,"scene":0.01,"ducks":0.028,"wagon":0.134,"card":0.056,"things":0,"outside":0},"scenes":{"right":{"x":0.759,"y":0.736,"high":0.528}}},
@@ -585,12 +610,12 @@
         "phone": {"shares":{"hall":0.535,"scene":0.005,"ducks":0.019,"wagon":0.325,"card":0.116,"things":0,"outside":0},"scenes":{"right":{"x":0.777,"y":0.74,"high":0.521}}}
       },
       "scene 4": {
-        "computer": {"shares":{"hall":0.649,"scene":0.101,"ducks":0.038,"wagon":0.132,"card":0.056,"things":0.003,"outside":0.022},"scenes":{"left":{"x":0.217,"y":0.484,"high":0.619}}},
+        "computer": {"shares":{"hall":0.649,"scene":0.1,"ducks":0.038,"wagon":0.132,"card":0.056,"things":0.003,"outside":0.022},"scenes":{"left":{"x":0.217,"y":0.484,"high":0.619}}},
         "places": {"left":{"x":-1.99,"y":0,"into":6.4,"turn":0.25}},
-        "colors": {"wall":[[0.875,0.005,0.039],[0.782,-0.029,-0.035],[0.813,0.012,0.126]],"floor":[[0.788,0.023,0.065],[0.866,0.011,0.049],[0.768,-0.052,0.003]],"scene":[[0.97,0.006,0.024],[0.866,0.011,0.151],[0.677,0.111,0.078]]},
+        "colors": {"wall":[[0.875,0.005,0.039],[0.782,-0.029,-0.035],[0.813,0.012,0.126]],"floor":[[0.788,0.023,0.065],[0.866,0.011,0.049],[0.768,-0.052,0.003]],"scene":[[0.97,0.006,0.024],[0.866,0.011,0.15],[0.677,0.111,0.078]]},
         "light": {"sum":0.34,"color":[0.819,0.055,0.125],"lamps":4,"beam":"broad"},
-        "phone": {"shares":{"hall":0.435,"scene":0.119,"ducks":0.018,"wagon":0.298,"card":0.116,"things":0.006,"outside":0.008},"scenes":{"left":{"x":0.217,"y":0.489,"high":0.42}}},
-        "changed": {"because":["Two shelves have gone from the wall, for the drawing of the bridge hangs there now"],"first":{"computer":{"shares":{"hall":0.649,"scene":0.099,"ducks":0.039,"wagon":0.132,"card":0.056,"things":0.003,"outside":0.022},"scenes":{"left":{"x":0.217,"y":0.484,"high":0.619}}},"places":{"left":{"x":-1.99,"y":0,"into":6.4,"turn":0.25}},"colors":{"wall":[[0.852,0.013,0.052],[0.66,0.057,0.107],[0.768,-0.056,0.008]],"floor":[[0.783,0.026,0.059],[0.866,0.011,0.049],[0.772,-0.051,0.001]],"scene":[[0.97,0.006,0.024],[0.866,0.011,0.15],[0.677,0.111,0.078]]},"light":{"sum":0.34,"color":[0.819,0.055,0.125],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.434,"scene":0.12,"ducks":0.018,"wagon":0.298,"card":0.116,"things":0.006,"outside":0.008},"scenes":{"left":{"x":0.217,"y":0.489,"high":0.42}}}},"forTheLead":true}
+        "phone": {"shares":{"hall":0.458,"scene":0.12,"ducks":0.018,"wagon":0.273,"card":0.116,"things":0.005,"outside":0.01},"scenes":{"left":{"x":0.217,"y":0.517,"high":0.42}}},
+        "changed": {"because":["Two shelves have gone from the wall, for the drawing of the bridge hangs there now","on an upright phone the eyes look over the wagon"],"first":{"computer":{"shares":{"hall":0.649,"scene":0.099,"ducks":0.039,"wagon":0.132,"card":0.056,"things":0.003,"outside":0.022},"scenes":{"left":{"x":0.217,"y":0.484,"high":0.619}}},"places":{"left":{"x":-1.99,"y":0,"into":6.4,"turn":0.25}},"colors":{"wall":[[0.852,0.013,0.052],[0.66,0.057,0.107],[0.768,-0.056,0.008]],"floor":[[0.783,0.026,0.059],[0.866,0.011,0.049],[0.772,-0.051,0.001]],"scene":[[0.97,0.006,0.024],[0.866,0.011,0.15],[0.677,0.111,0.078]]},"light":{"sum":0.34,"color":[0.819,0.055,0.125],"lamps":4,"beam":"broad"},"phone":{"shares":{"hall":0.434,"scene":0.12,"ducks":0.018,"wagon":0.298,"card":0.116,"things":0.006,"outside":0.008},"scenes":{"left":{"x":0.217,"y":0.489,"high":0.42}}}},"forTheLead":true}
       },
       "place 6": {
         "computer": {"shares":{"hall":0.787,"scene":0,"ducks":0,"wagon":0.132,"card":0.056,"things":0.016,"outside":0.01},"scenes":{}},
