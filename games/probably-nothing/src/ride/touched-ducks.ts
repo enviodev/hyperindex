@@ -22,6 +22,7 @@ const WITHIN = 9;
 const SECONDS = 0.55;
 
 interface Touched {
+  nth: number;
   grip: PressGrip;
   /** Seconds since somebody did. */
   since: number;
@@ -35,7 +36,7 @@ const hasMoved = (to: THREE.Matrix4, from: THREE.Matrix4): boolean => to.element
 export class TouchedDucks {
   private readonly host: DuckHost;
   private readonly inSight = new Map<string, Touched>();
-  /** Of those who have gone out of sight, for whoever comes next. */
+  /** Of those who have gone out of sight, for whoever comes next: the first that was made goes first. */
   private readonly free: Touched[] = [];
   /** Never drawn: it only has the shape of one, for the finger. */
   private readonly shape: THREE.BufferGeometry[] = [duckBody(), new THREE.SphereGeometry(HEAD.radius, 16, 12).translate(0, NECK + HEAD.y, 0)];
@@ -46,11 +47,11 @@ export class TouchedDucks {
   }
   private another(): Touched {
     const { host, free, inSight } = this;
-    const last = free.pop();
-    if (last) return last;
+    const first = free.sort((one, other) => one.nth - other.nth).shift();
+    if (first) return first;
     const object = new THREE.Group().add(...this.shape.map((shape) => new THREE.Mesh(shape, this.unseen)));
     const grip: PressGrip = { id: `duck-${inSight.size}`, verb: "press", owner: "nobody", isLookedAt: true, within: WITHIN, on: object, object, radius: 0.5, enabled: false, onPress: () => this.touch(host.people.drawn.findIndex(({ key }) => inSight.get(key) === touched)) };
-    const touched: Touched = { grip, since: SECONDS, at: new THREE.Matrix4().makeScale(0, 0, 0) };
+    const touched: Touched = { nth: inSight.size, grip, since: SECONDS, at: new THREE.Matrix4().makeScale(0, 0, 0) };
     host.scene.add(object);
     host.hands.add(grip);
     return touched;
