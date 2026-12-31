@@ -32,7 +32,7 @@ export interface Stop {
 /** Metres from the wagon to what it stands for: near enough to be large, and far enough to be clear of the desk. */
 const BEFORE: Record<Exclude<StopKind, "job" | "mirror">, number> = { scene: 4.4, tempting: 3.2, street: 2.8, place: 4 };
 const TOLD_FROM = 13;
-/** Halls in which nobody makes out from as far away as that what he means, and the metres from the thing itself at which they can. test/model/told.check.ts measures it. */
+/** Halls in which nobody makes out from as far away as that what he means, and the metres from the thing itself at which they can. test/model/told.late.ts measures it. */
 const TOLD_WITHIN: Record<string, Record<number, number>> = { dao: { 1: 15.3 }, kitties: { 1: 15 }, defi: { 2: 14.8, 8: 16 }, head: { 10: 13.5 }, morning: { 1: 14.8, 6: 16.5 } };
 const toldFrom = (look: string, hall: number, metresBefore: number): number => Math.min(TOLD_FROM, (TOLD_WITHIN[look]?.[hall] ?? Infinity) - metresBefore);
 /** A place that is nearer than this to another stop is seen from there. */

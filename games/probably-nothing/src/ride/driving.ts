@@ -155,7 +155,7 @@ export class Driver {
     this.start = start;
   }
 
-  /** On to the next place. Whoever says it again gets there sooner, and once more is past it to the one after. */
+  /** On to the next place. Whoever says it again isn't held back by anything beside the line, and once more is past it to the one after. */
   go(way: Way): void {
     const { z, speed, stops, end } = way;
     const isGoingOn = !this.isRolled && this.goesTo !== null && this.goesTo < z;

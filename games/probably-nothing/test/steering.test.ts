@@ -32,6 +32,25 @@ test("the wagon goes on where somebody looks ahead, back where they look behind,
   });
 });
 
+test("the wagon is slower the further aside somebody looks, and at once for a finger on words, before anybody knows that it stays", () => {
+  const attentionAt = (look: Looking, seconds = 2) => {
+    const steering = new Steering();
+    after(seconds, look, steering);
+    return steering.attention;
+  };
+  const thing = { x: 2, z: -30 };
+  const shares = [5, 15, 20, 25, 40].map((angle) => attentionAt(looking(angle, { thing })));
+  const onWords = attentionAt(looking(0, { isOnWords: true }), 0.28);
+  expect({ ahead: shares[0], isRising: shares.every((share, i) => i === 0 || share > shares[i - 1]!), isAllOfIt: shares.at(-1)! > 0.99, isNoticed: onWords > 0.6, resting: attentionAt(looking(40, { isAtRest: true })) }).toEqual({ ahead: 0, isRising: true, isAllOfIt: true, isNoticed: true, resting: 0 });
+});
+
+test("the wagon comes back for what it has rolled past under somebody's eyes, and not for what they find behind them", () => {
+  const thing = { x: 2, z: -30 };
+  const rolledPast = new Steering();
+  after(1, looking(20, { thing }), rolledPast);
+  expect({ rolledPast: after(1, looking(100, { thing }), rolledPast), foundBehind: after(1, looking(100, { thing })) }).toEqual({ rolledPast: { to: "thing", z: -30, place: null }, foundBehind: { to: "stand" } });
+});
+
 test("whoever looks ahead again after a look aside is on their way in a moment, whatever is being said", () => {
   const steering = new Steering();
   const aside = after(20, looking(60), steering);

@@ -97,7 +97,8 @@ export class Rolling {
     else if (this.keysFrom && Math.hypot(input.finger.x - this.keysFrom.x, input.finger.y - this.keysFrom.y) > EYES_AGAIN) this.keysFrom = null;
     if (input.justPressed("go")) this.go(true);
     if (input.justPressed("back")) {
-      if (speed > 0) this.stop();
+      // It takes seconds to stand still. Whoever says it again meanwhile wants more than that.
+      if (speed > 0 && driver.goesTo !== null) this.stop();
       else this.goBack();
     }
     if (hands.claimedAt && input.drives && !ride.isStanding) driver.reachFor(hands.claimedAt.z, this.wayAhead);
