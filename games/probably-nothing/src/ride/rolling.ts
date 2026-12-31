@@ -1,6 +1,6 @@
 import { approach } from "../engine/math.ts";
 import { BARKS } from "../story/script.ts";
-import { Driver, type Way } from "./driving.ts";
+import { Driver, THERE, type Way } from "./driving.ts";
 import type { Ride } from "./ride.ts";
 import { beside, Steering } from "./steering.ts";
 
@@ -152,7 +152,7 @@ export class Rolling {
     }
     const { z, speed } = ride;
     if (wasMoving && speed === 0) audio.creak(1.3);
-    if (!ride.arrived && z <= ride.end) ride.arrive();
+    if (!ride.arrived && speed === 0 && z <= ride.end + THERE) ride.arrive();
     ride.charge = Math.max(0, ride.charge - Math.max(0, speed) * dt * DRAINS);
     if (isFlat) ride.teller.answer(BARKS["flat"]!, true);
     this.shine(isFlat, isStanding, dt);

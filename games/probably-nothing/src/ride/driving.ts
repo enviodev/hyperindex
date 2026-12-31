@@ -13,7 +13,7 @@ const LINGERING = 1.5;
 /** Metres a second at least while something is told of, so that the wagon never seems to be stuck because of it. */
 const TOLD_AT_LEAST = 0.85;
 /** Metres within which it stands exactly where it was sent. Nobody sees that. */
-const THERE = 0.004;
+export const THERE = 0.004;
 /** What is worked out here is a little off by itself. */
 const HAIR = 1 + 1e-4;
 /** What the wagon may turn in a second. More makes people ill. */

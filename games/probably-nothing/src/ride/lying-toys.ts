@@ -15,7 +15,7 @@ const BEHIND = 26;
 /** Metres ahead at which it can be taken. */
 const REACH = { most: 13, least: 0.4 };
 /** Metres ahead between which the wagon goes a little slower: any nearer, and on an upright telephone it is beside the picture. Whoever looks at it stops anyway. */
-const SLOWS = { from: 10, to: 5 };
+const SLOWS = { from: 9, to: 5 };
 const PACE = 0.7;
 /** Beside the track, where a claimed hall has nothing else. On the left a phone sees it for longest. Metres into the hall, and from the middle of the line. */
 export const LIES = { side: -1, into: HALL_LENGTH / 2, x: 1.7 } as const;

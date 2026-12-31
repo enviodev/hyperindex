@@ -2,609 +2,215 @@
   "dao": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2038,
-        "no-lurch": 2038,
-        "looks-ahead": 2038,
+        "no-jolt": 2090,
+        "no-lurch": 2090,
+        "looks-ahead": 2090,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
-        "always-something": 2038,
+        "always-something": 2090,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2047,
-        "no-lurch": 2047,
-        "looks-ahead": 2047,
+        "no-jolt": 2100,
+        "no-lurch": 2100,
+        "looks-ahead": 2100,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 2047,
+        "always-something": 2100,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
-        "no-lurch": {
-          "hall 1: view": {
-            "times": 1,
-            "worst": 1.026
-          },
-          "hall 2: view": {
-            "times": 1,
-            "worst": 1.053
-          },
-          "hall 7: view": {
-            "times": 1,
-            "worst": 1.034
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3220,
-        "no-lurch": 3220,
-        "looks-ahead": 3220,
+        "no-jolt": 3237,
+        "no-lurch": 3237,
+        "looks-ahead": 3237,
         "story-unbroken": 4,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3220,
+        "always-something": 3237,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3945,
-        "no-lurch": 3945,
-        "looks-ahead": 3945,
+        "no-jolt": 3473,
+        "no-lurch": 3473,
+        "looks-ahead": 3473,
         "story-unbroken": 4,
-        "quiet": 13,
-        "one-voice": 13,
+        "quiet": 12,
+        "one-voice": 12,
         "calm-lamps": 10,
-        "calm-light": 12,
+        "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 3945,
-        "payoff": 13,
-        "less-motion": 3945,
+        "always-something": 3473,
+        "payoff": 22,
+        "less-motion": 3473,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 13,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 5: wagon": {
-            "times": 8,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     }
   },
   "defi": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1896,
-        "no-lurch": 1896,
-        "looks-ahead": 1896,
+        "no-jolt": 1901,
+        "no-lurch": 1901,
+        "looks-ahead": 1901,
         "story-unbroken": 5,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
-        "always-something": 1896,
+        "always-something": 1901,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1982,
-        "no-lurch": 1982,
-        "looks-ahead": 1982,
+        "no-jolt": 1986,
+        "no-lurch": 1986,
+        "looks-ahead": 1986,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 1982,
+        "always-something": 1986,
         "covered": 4,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        },
         "covered": {
           "hall 5: the scene of hall 6": {
             "times": 1,
-            "worst": 0.654
+            "worst": 0.695
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3175,
-        "no-lurch": 3175,
-        "looks-ahead": 3175,
+        "no-jolt": 3157,
+        "no-lurch": 3157,
+        "looks-ahead": 3157,
         "story-unbroken": 5,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3175,
+        "always-something": 3157,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 5,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5945,
-        "no-lurch": 5945,
-        "looks-ahead": 5945,
+        "no-jolt": 3210,
+        "no-lurch": 3210,
+        "looks-ahead": 3210,
         "story-unbroken": 5,
-        "quiet": 13,
-        "one-voice": 13,
+        "quiet": 11,
+        "one-voice": 11,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 5945,
-        "payoff": 22,
-        "less-motion": 5945,
+        "always-something": 3210,
+        "payoff": 27,
+        "less-motion": 3210,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 13,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 8: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
-        "always-something": {
-          "hall 1: nothing": {
-            "times": 1,
-            "worst": 14.433
-          }
-        }
-      }
+      "known": {}
     }
   },
   "peg": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1950,
-        "no-lurch": 1950,
-        "looks-ahead": 1950,
+        "no-jolt": 1934,
+        "no-lurch": 1934,
+        "looks-ahead": 1934,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 11,
-        "always-something": 1950,
+        "always-something": 1934,
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1950,
-        "no-lurch": 1950,
-        "looks-ahead": 1950,
+        "no-jolt": 1934,
+        "no-lurch": 1934,
+        "looks-ahead": 1934,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 1950,
+        "always-something": 1934,
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 2995,
-        "no-lurch": 2995,
-        "looks-ahead": 2995,
+        "no-jolt": 2982,
+        "no-lurch": 2982,
+        "looks-ahead": 2982,
         "story-unbroken": 4,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 2995,
+        "always-something": 2982,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 4,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 4055,
-        "no-lurch": 4055,
-        "looks-ahead": 4055,
+        "no-jolt": 2670,
+        "no-lurch": 2670,
+        "looks-ahead": 2670,
         "story-unbroken": 4,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 4055,
-        "payoff": 16,
-        "less-motion": 4055,
+        "always-something": 2670,
+        "payoff": 19,
+        "less-motion": 2670,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 12,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 6
-          }
-        },
         "quiet": {
           "hall 5: It was like that before you looked. You did nothing wrong.": {
             "times": 1,
@@ -617,661 +223,242 @@
   "halt": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1945,
-        "no-lurch": 1945,
-        "looks-ahead": 1945,
+        "no-jolt": 1947,
+        "no-lurch": 1947,
+        "looks-ahead": 1947,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
-        "always-something": 1945,
+        "always-something": 1947,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1945,
-        "no-lurch": 1945,
-        "looks-ahead": 1945,
+        "no-jolt": 1948,
+        "no-lurch": 1948,
+        "looks-ahead": 1948,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 1945,
+        "always-something": 1948,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 2950,
-        "no-lurch": 2950,
-        "looks-ahead": 2950,
+        "no-jolt": 2922,
+        "no-lurch": 2922,
+        "looks-ahead": 2922,
         "story-unbroken": 4,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 2950,
+        "always-something": 2922,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 3993,
-        "no-lurch": 3993,
-        "looks-ahead": 3993,
+        "no-jolt": 3191,
+        "no-lurch": 3191,
+        "looks-ahead": 3191,
         "story-unbroken": 4,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3993,
-        "payoff": 18,
-        "less-motion": 3993,
+        "always-something": 3191,
+        "payoff": 24,
+        "less-motion": 3191,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 5,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     }
   },
   "letters": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2251,
-        "no-lurch": 2251,
-        "looks-ahead": 2251,
+        "no-jolt": 2245,
+        "no-lurch": 2245,
+        "looks-ahead": 2245,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
-        "always-something": 2251,
+        "always-something": 2245,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2258,
-        "no-lurch": 2258,
-        "looks-ahead": 2258,
+        "no-jolt": 2252,
+        "no-lurch": 2252,
+        "looks-ahead": 2252,
         "story-unbroken": 5,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 2258,
+        "always-something": 2252,
         "covered": 4,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
           "hall 2: view": {
-            "times": 1,
-            "worst": 1.194
+            "times": 2,
+            "worst": 1.024
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3375,
-        "no-lurch": 3375,
-        "looks-ahead": 3375,
+        "no-jolt": 3347,
+        "no-lurch": 3347,
+        "looks-ahead": 3347,
         "story-unbroken": 5,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 11,
         "calm-light": 15,
         "nothing-left": 1,
-        "always-something": 3375,
+        "always-something": 3347,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 4,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5277,
-        "no-lurch": 5277,
-        "looks-ahead": 5277,
+        "no-jolt": 3533,
+        "no-lurch": 3533,
+        "looks-ahead": 3533,
         "story-unbroken": 5,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 11,
-        "calm-light": 15,
+        "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 5277,
+        "always-something": 3533,
         "payoff": 18,
-        "less-motion": 5277,
+        "less-motion": 3533,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 5,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 4,
-            "worst": 69
-          },
-          "hall 5: wagon": {
-            "times": 12,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 7,
-            "worst": 69.729
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
-        "always-something": {
-          "hall 2: nothing": {
-            "times": 1,
-            "worst": 14.233
-          }
-        }
-      }
+      "known": {}
     }
   },
   "locks": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2245,
-        "no-lurch": 2245,
-        "looks-ahead": 2245,
+        "no-jolt": 2214,
+        "no-lurch": 2214,
+        "looks-ahead": 2214,
         "story-unbroken": 2,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 11,
         "calm-light": 14,
-        "always-something": 2245,
+        "always-something": 2214,
         "payoff": 3,
         "covered": 1,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 4,
-            "worst": 3
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
           "hall 5: view": {
             "times": 1,
-            "worst": 1.733
-          }
-        },
-        "calm-light": {
-          "hall 1: a PointLight #df9f94, number 10": {
-            "times": 1,
-            "worst": 1.111
-          }
-        },
-        "payoff": {
-          "hall 5: whistle (strike, ratchet, clunk, toot)": {
-            "times": 1,
-            "worst": 99
+            "worst": 1.719
           }
         }
       }
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2278,
-        "no-lurch": 2278,
-        "looks-ahead": 2278,
+        "no-jolt": 2217,
+        "no-lurch": 2217,
+        "looks-ahead": 2217,
         "story-unbroken": 2,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 11,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 2278,
+        "always-something": 2217,
         "payoff": 3,
         "covered": 1,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 4,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
-          "hall 2: view": {
-            "times": 1,
-            "worst": 1.186
-          },
           "hall 5: view": {
             "times": 1,
-            "worst": 1.446
-          }
-        },
-        "calm-light": {
-          "hall 1: a PointLight #df9f94, number 10": {
-            "times": 1,
-            "worst": 1.111
+            "worst": 1.583
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3426,
-        "no-lurch": 3426,
-        "looks-ahead": 3426,
+        "no-jolt": 3391,
+        "no-lurch": 3391,
+        "looks-ahead": 3391,
         "story-unbroken": 2,
         "quiet": 12,
         "one-voice": 12,
         "calm-lamps": 11,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 3426,
+        "always-something": 3391,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 3,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
           "hall 5: view": {
             "times": 1,
-            "worst": 1.724
+            "worst": 1.739
           }
         }
       }
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 6149,
-        "no-lurch": 6149,
-        "looks-ahead": 6149,
+        "no-jolt": 3328,
+        "no-lurch": 3328,
+        "looks-ahead": 3328,
         "story-unbroken": 2,
-        "quiet": 12,
-        "one-voice": 12,
+        "quiet": 11,
+        "one-voice": 11,
         "calm-lamps": 11,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 6149,
-        "payoff": 22,
-        "less-motion": 6149,
+        "always-something": 3328,
+        "payoff": 26,
+        "less-motion": 3328,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 12,
-            "worst": 32.238
-          },
-          "hall 1: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 5,
-            "worst": 3
-          },
-          "hall 5: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 8: wagon": {
-            "times": 10,
-            "worst": 6
-          }
-        },
         "quiet": {
-          "hall 8: Every lock is new. What do I do now?": {
+          "hall 5: Behind you! Somebody heard it. Pull it again!": {
             "times": 1,
-            "worst": 2.428
-          }
-        },
-        "always-something": {
-          "hall 1: nothing": {
-            "times": 1,
-            "worst": 14.333
-          }
-        },
-        "payoff": {
-          "hall 1: duck-1 (squeak)": {
-            "times": 1,
-            "worst": 99
-          },
-          "hall 1: duck-2 (squeak)": {
-            "times": 1,
-            "worst": 1.567
+            "worst": 0.357
           }
         }
       }
@@ -1280,893 +467,309 @@
   "genesis": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2031,
-        "no-lurch": 2031,
-        "looks-ahead": 2031,
+        "no-jolt": 2021,
+        "no-lurch": 2021,
+        "looks-ahead": 2021,
         "story-unbroken": 7,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 13,
-        "always-something": 2031,
+        "always-something": 2021,
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2044,
-        "no-lurch": 2044,
-        "looks-ahead": 2044,
+        "no-jolt": 2033,
+        "no-lurch": 2033,
+        "looks-ahead": 2033,
         "story-unbroken": 7,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 2044,
+        "always-something": 2033,
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 3,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        },
-        "no-lurch": {
-          "hall 2: view": {
-            "times": 1,
-            "worst": 1.221
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3118,
-        "no-lurch": 3118,
-        "looks-ahead": 3118,
+        "no-jolt": 3098,
+        "no-lurch": 3098,
+        "looks-ahead": 3098,
         "story-unbroken": 7,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 3118,
+        "always-something": 3098,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 5,
-            "worst": 4.5
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5226,
-        "no-lurch": 5226,
-        "looks-ahead": 5226,
+        "no-jolt": 3258,
+        "no-lurch": 3258,
+        "looks-ahead": 3258,
         "story-unbroken": 7,
         "quiet": 12,
         "one-voice": 12,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 5226,
-        "payoff": 14,
-        "less-motion": 5226,
+        "always-something": 3258,
+        "payoff": 19,
+        "less-motion": 3258,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 6,
-            "worst": 13.091
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 5,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 6
-          }
-        },
-        "always-something": {
-          "hall 3: nothing": {
-            "times": 1,
-            "worst": 15.067
-          }
-        }
-      }
+      "known": {}
     }
   },
   "kitties": {
     "by mouse": {
       "counts": {
-        "no-jolt": 1837,
-        "no-lurch": 1837,
-        "looks-ahead": 1837,
+        "no-jolt": 1906,
+        "no-lurch": 1906,
+        "looks-ahead": 1906,
         "story-unbroken": 3,
         "quiet": 5,
         "one-voice": 5,
         "calm-lamps": 10,
         "calm-light": 11,
-        "always-something": 1837,
+        "always-something": 1906,
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 3,
-            "worst": 3
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 4,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 1872,
-        "no-lurch": 1872,
-        "looks-ahead": 1872,
+        "no-jolt": 1899,
+        "no-lurch": 1899,
+        "looks-ahead": 1899,
         "story-unbroken": 3,
         "quiet": 5,
         "one-voice": 5,
         "calm-lamps": 10,
         "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 1872,
+        "always-something": 1899,
         "covered": 3,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 3,
-            "worst": 3
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 5,
-            "worst": 4.5
-          }
-        },
-        "no-lurch": {
-          "hall 1: view": {
-            "times": 1,
-            "worst": 1.021
-          },
-          "hall 2: view": {
-            "times": 1,
-            "worst": 1.18
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3055,
-        "no-lurch": 3055,
-        "looks-ahead": 3055,
+        "no-jolt": 3102,
+        "no-lurch": 3102,
+        "looks-ahead": 3102,
         "story-unbroken": 3,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 12,
         "nothing-left": 1,
-        "always-something": 3055,
+        "always-something": 3102,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 4,
-            "worst": 4.5
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 5,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 7: wagon": {
-            "times": 4,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5219,
-        "no-lurch": 5219,
-        "looks-ahead": 5219,
+        "no-jolt": 3323,
+        "no-lurch": 3323,
+        "looks-ahead": 3323,
         "story-unbroken": 3,
-        "quiet": 10,
-        "one-voice": 10,
+        "quiet": 9,
+        "one-voice": 9,
         "calm-lamps": 10,
-        "calm-light": 12,
+        "calm-light": 11,
         "nothing-left": 1,
-        "always-something": 5219,
-        "payoff": 17,
-        "less-motion": 5219,
+        "always-something": 3323,
+        "payoff": 23,
+        "less-motion": 3323,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 10,
-            "worst": 19.091
-          },
-          "hall 2: wagon": {
-            "times": 7,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 10,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 5: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 7,
-            "worst": 6
-          }
-        },
-        "always-something": {
-          "hall 4: nothing": {
-            "times": 1,
-            "worst": 14.6
-          }
-        }
-      }
+      "known": {}
     }
   },
   "jpegs": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2166,
-        "no-lurch": 2166,
-        "looks-ahead": 2166,
+        "no-jolt": 2164,
+        "no-lurch": 2164,
+        "looks-ahead": 2164,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
-        "always-something": 2166,
+        "always-something": 2164,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 4,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2173,
-        "no-lurch": 2173,
-        "looks-ahead": 2173,
+        "no-jolt": 2171,
+        "no-lurch": 2171,
+        "looks-ahead": 2171,
         "story-unbroken": 4,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 2173,
+        "always-something": 2171,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 4,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        },
-        "no-lurch": {
-          "hall 2: view": {
-            "times": 1,
-            "worst": 1.023
-          }
-        }
-      }
+      "known": {}
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3248,
-        "no-lurch": 3248,
-        "looks-ahead": 3248,
+        "no-jolt": 3250,
+        "no-lurch": 3250,
+        "looks-ahead": 3250,
         "story-unbroken": 4,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 3248,
+        "always-something": 3250,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 4,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
           "hall 6: view": {
             "times": 1,
-            "worst": 2.774
+            "worst": 2.694
           }
         }
       }
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 5476,
-        "no-lurch": 5476,
-        "looks-ahead": 5476,
+        "no-jolt": 3630,
+        "no-lurch": 3630,
+        "looks-ahead": 3630,
         "story-unbroken": 4,
         "quiet": 11,
         "one-voice": 11,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 5476,
-        "payoff": 15,
-        "less-motion": 5476,
+        "always-something": 3630,
+        "payoff": 28,
+        "less-motion": 3630,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 14,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 5,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 13,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 8: wagon": {
-            "times": 6,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     }
   },
   "merge": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2174,
-        "no-lurch": 2174,
-        "looks-ahead": 2174,
+        "no-jolt": 2161,
+        "no-lurch": 2161,
+        "looks-ahead": 2161,
         "story-unbroken": 5,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
-        "always-something": 2174,
+        "always-something": 2161,
         "covered": 4,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 3
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2174,
-        "no-lurch": 2174,
-        "looks-ahead": 2174,
+        "no-jolt": 2161,
+        "no-lurch": 2161,
+        "looks-ahead": 2161,
         "story-unbroken": 5,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 2174,
+        "always-something": 2161,
         "covered": 4,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 3
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        },
-        "no-lurch": {
-          "hall 1: view": {
-            "times": 1,
-            "worst": 1.103
-          }
-        },
         "covered": {
           "hall 6: the scene of hall 7": {
             "times": 1,
-            "worst": 0.64
+            "worst": 0.626
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3400,
-        "no-lurch": 3400,
-        "looks-ahead": 3400,
+        "no-jolt": 3387,
+        "no-lurch": 3387,
+        "looks-ahead": 3387,
         "story-unbroken": 5,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 10,
         "calm-light": 14,
         "nothing-left": 1,
-        "always-something": 3400,
+        "always-something": 3387,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
+      "known": {}
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 4404,
-        "no-lurch": 4404,
-        "looks-ahead": 4404,
+        "no-jolt": 2697,
+        "no-lurch": 2697,
+        "looks-ahead": 2697,
         "story-unbroken": 5,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 10,
-        "calm-light": 11,
+        "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 4404,
-        "payoff": 14,
-        "less-motion": 4404,
+        "always-something": 2697,
+        "payoff": 20,
+        "less-motion": 2697,
         "costs": 1
       },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 5,
-            "worst": 6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 6
-          }
-        }
-      }
+      "known": {}
     }
   },
   "weekend": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2026,
-        "no-lurch": 2026,
-        "looks-ahead": 2026,
+        "no-jolt": 2003,
+        "no-lurch": 2003,
+        "looks-ahead": 2003,
         "story-unbroken": 3,
         "quiet": 6,
         "one-voice": 6,
         "calm-lamps": 10,
         "calm-light": 13,
-        "always-something": 2026,
+        "always-something": 2003,
         "covered": 3,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        },
         "calm-light": {
           "hall 7: a PointLight #bec6a6, number 8": {
             "times": 1,
@@ -2177,42 +780,20 @@
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2030,
-        "no-lurch": 2030,
-        "looks-ahead": 2030,
+        "no-jolt": 2008,
+        "no-lurch": 2008,
+        "looks-ahead": 2008,
         "story-unbroken": 3,
         "quiet": 7,
         "one-voice": 7,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 2030,
+        "always-something": 2008,
         "covered": 3,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        },
         "calm-light": {
           "hall 7: a PointLight #bec6a6, number 8": {
             "times": 1,
@@ -2223,45 +804,19 @@
     },
     "only looks": {
       "counts": {
-        "no-jolt": 3194,
-        "no-lurch": 3194,
-        "looks-ahead": 3194,
+        "no-jolt": 3168,
+        "no-lurch": 3168,
+        "looks-ahead": 3168,
         "story-unbroken": 3,
         "quiet": 8,
         "one-voice": 8,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 3194,
+        "always-something": 3168,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 4,
-            "worst": 4.5
-          }
-        },
         "calm-light": {
           "hall 7: a PointLight #bec6a6, number 8": {
             "times": 1,
@@ -2272,63 +827,25 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 4497,
-        "no-lurch": 4497,
-        "looks-ahead": 4497,
+        "no-jolt": 2936,
+        "no-lurch": 2936,
+        "looks-ahead": 2936,
         "story-unbroken": 3,
         "quiet": 10,
         "one-voice": 10,
         "calm-lamps": 10,
         "calm-light": 13,
         "nothing-left": 1,
-        "always-something": 4497,
-        "payoff": 18,
-        "less-motion": 4497,
+        "always-something": 2936,
+        "payoff": 21,
+        "less-motion": 2936,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 10,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 7,
-            "worst": 66
-          },
-          "hall 4: wagon": {
-            "times": 8,
-            "worst": 6
-          },
-          "hall 5: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 6,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 8,
-            "worst": 6
-          },
-          "hall 8: wagon": {
-            "times": 5,
-            "worst": 6
-          }
-        },
         "calm-light": {
           "hall 7: a PointLight #bec6a6, number 8": {
             "times": 1,
-            "worst": 1.304
+            "worst": 1.429
           }
         }
       }
@@ -2337,283 +854,128 @@
   "head": {
     "by mouse": {
       "counts": {
-        "no-jolt": 2495,
-        "no-lurch": 2495,
-        "looks-ahead": 2495,
+        "no-jolt": 2468,
+        "no-lurch": 2468,
+        "looks-ahead": 2468,
         "story-unbroken": 3,
         "quiet": 9,
         "one-voice": 9,
         "calm-lamps": 13,
         "calm-light": 18,
-        "always-something": 2495,
+        "always-something": 2468,
         "covered": 3,
         "costs": 1
       },
+      "known": {}
+    },
+    "by touch": {
+      "counts": {
+        "no-jolt": 2468,
+        "no-lurch": 2468,
+        "looks-ahead": 2468,
+        "story-unbroken": 3,
+        "quiet": 9,
+        "one-voice": 9,
+        "calm-lamps": 13,
+        "calm-light": 19,
+        "nothing-left": 1,
+        "always-something": 2468,
+        "covered": 3,
+        "costs": 1
+      },
+      "known": {}
+    },
+    "only looks": {
+      "counts": {
+        "no-jolt": 3986,
+        "no-lurch": 3986,
+        "looks-ahead": 3986,
+        "story-unbroken": 3,
+        "quiet": 12,
+        "one-voice": 12,
+        "calm-lamps": 13,
+        "calm-light": 19,
+        "nothing-left": 1,
+        "always-something": 3986,
+        "costs": 1
+      },
+      "known": {}
+    },
+    "tries everything with keys and less motion": {
+      "counts": {
+        "no-jolt": 3730,
+        "no-lurch": 3730,
+        "looks-ahead": 3730,
+        "story-unbroken": 3,
+        "quiet": 12,
+        "one-voice": 12,
+        "calm-lamps": 13,
+        "calm-light": 19,
+        "nothing-left": 1,
+        "always-something": 3730,
+        "payoff": 27,
+        "less-motion": 3730,
+        "costs": 1
+      },
+      "known": {}
+    }
+  },
+  "morning": {
+    "by mouse": {
+      "counts": {
+        "no-jolt": 4728,
+        "no-lurch": 4728,
+        "looks-ahead": 4728,
+        "story-unbroken": 4,
+        "quiet": 14,
+        "one-voice": 14,
+        "calm-lamps": 13,
+        "calm-light": 22,
+        "always-something": 4728,
+        "payoff": 1,
+        "covered": 4,
+        "costs": 1
+      },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
+        "no-lurch": {
+          "hall 7: view": {
+            "times": 3,
+            "worst": 2.808
+          }
+        },
+        "quiet": {
+          "hall 7: You didn't have to ask anybody. The next box is always open, for everybody.": {
             "times": 1,
-            "worst": 1.6
+            "worst": 0.358
           },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 6: wagon": {
+          "hall 7: Good morning! Can I help anybody?": {
             "times": 1,
-            "worst": 1.6
+            "worst": 0.384
           },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 9: wagon": {
+          "hall 7: The halls are toys, and nobody has built that computer yet. The years were real.": {
             "times": 1,
-            "worst": 1.6
-          },
-          "hall 10: wagon": {
-            "times": 2,
-            "worst": 4.5
+            "worst": 0.995
           }
         }
       }
     },
     "by touch": {
       "counts": {
-        "no-jolt": 2496,
-        "no-lurch": 2496,
-        "looks-ahead": 2496,
-        "story-unbroken": 3,
-        "quiet": 9,
-        "one-voice": 9,
-        "calm-lamps": 13,
-        "calm-light": 19,
-        "nothing-left": 1,
-        "always-something": 2496,
-        "covered": 3,
-        "costs": 1
-      },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 5: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 9: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 10: wagon": {
-            "times": 2,
-            "worst": 4.5
-          }
-        }
-      }
-    },
-    "only looks": {
-      "counts": {
-        "no-jolt": 3999,
-        "no-lurch": 3999,
-        "looks-ahead": 3999,
-        "story-unbroken": 3,
-        "quiet": 12,
-        "one-voice": 12,
-        "calm-lamps": 13,
-        "calm-light": 19,
-        "nothing-left": 1,
-        "always-something": 3999,
-        "costs": 1
-      },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 3
-          },
-          "hall 1: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 3: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 5: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 9: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 10: wagon": {
-            "times": 3,
-            "worst": 4.5
-          }
-        }
-      }
-    },
-    "tries everything with keys and less motion": {
-      "counts": {
-        "no-jolt": 5959,
-        "no-lurch": 5959,
-        "looks-ahead": 5959,
-        "story-unbroken": 3,
-        "quiet": 12,
-        "one-voice": 12,
-        "calm-lamps": 13,
-        "calm-light": 18,
-        "nothing-left": 1,
-        "always-something": 5959,
-        "payoff": 17,
-        "less-motion": 5959,
-        "costs": 1
-      },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 13,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 5,
-            "worst": 23.929
-          },
-          "hall 2: wagon": {
-            "times": 2,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 11,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 5: wagon": {
-            "times": 1,
-            "worst": 3
-          },
-          "hall 6: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 6,
-            "worst": 4.5
-          },
-          "hall 8: wagon": {
-            "times": 11,
-            "worst": 26.646
-          },
-          "hall 9: wagon": {
-            "times": 3,
-            "worst": 6
-          },
-          "hall 10: wagon": {
-            "times": 3,
-            "worst": 6
-          }
-        },
-        "quiet": {
-          "hall 8: Nobody was waiting. It says please wait all the same.": {
-            "times": 1,
-            "worst": 1.524
-          }
-        },
-        "always-something": {
-          "hall 3: nothing": {
-            "times": 1,
-            "worst": 14.567
-          }
-        }
-      }
-    }
-  },
-  "morning": {
-    "by mouse": {
-      "counts": {
-        "no-jolt": 4711,
-        "no-lurch": 4711,
-        "looks-ahead": 4711,
+        "no-jolt": 4729,
+        "no-lurch": 4729,
+        "looks-ahead": 4729,
         "story-unbroken": 4,
         "quiet": 14,
         "one-voice": 14,
         "calm-lamps": 13,
         "calm-light": 22,
-        "always-something": 4711,
+        "nothing-left": 1,
+        "always-something": 4729,
         "payoff": 1,
         "covered": 4,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
           "hall 7: view": {
             "times": 3,
@@ -2637,121 +999,26 @@
         "covered": {
           "hall 0: the scene of hall 1": {
             "times": 1,
-            "worst": 0.741
-          }
-        }
-      }
-    },
-    "by touch": {
-      "counts": {
-        "no-jolt": 4714,
-        "no-lurch": 4714,
-        "looks-ahead": 4714,
-        "story-unbroken": 4,
-        "quiet": 14,
-        "one-voice": 14,
-        "calm-lamps": 13,
-        "calm-light": 22,
-        "nothing-left": 1,
-        "always-something": 4714,
-        "payoff": 1,
-        "covered": 4,
-        "costs": 1
-      },
-      "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 2,
-            "worst": 1.6
-          },
-          "hall 1: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 2: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 3: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 4: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 6: wagon": {
-            "times": 1,
-            "worst": 1.6
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
-        "no-lurch": {
-          "hall 4: view": {
-            "times": 1,
-            "worst": 1.141
-          },
-          "hall 7: view": {
-            "times": 3,
-            "worst": 2.808
-          }
-        },
-        "quiet": {
-          "hall 7: You didn't have to ask anybody. The next box is always open, for everybody.": {
-            "times": 1,
-            "worst": 0.358
-          },
-          "hall 7: Good morning! Can I help anybody?": {
-            "times": 1,
-            "worst": 0.384
-          },
-          "hall 7: The halls are toys, and nobody has built that computer yet. The years were real.": {
-            "times": 1,
-            "worst": 0.995
+            "worst": 0.722
           }
         }
       }
     },
     "only looks": {
       "counts": {
-        "no-jolt": 6176,
-        "no-lurch": 6176,
-        "looks-ahead": 6176,
+        "no-jolt": 6164,
+        "no-lurch": 6164,
+        "looks-ahead": 6164,
         "story-unbroken": 4,
         "quiet": 17,
         "one-voice": 17,
         "calm-lamps": 13,
         "calm-light": 22,
         "nothing-left": 1,
-        "always-something": 6176,
+        "always-something": 6164,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 4,
-            "worst": 4.5
-          },
-          "hall 2: wagon": {
-            "times": 3,
-            "worst": 4.5
-          },
-          "hall 4: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 6: wagon": {
-            "times": 2,
-            "worst": 4.5
-          },
-          "hall 7: wagon": {
-            "times": 1,
-            "worst": 4.5
-          }
-        },
         "no-lurch": {
           "hall 7: view": {
             "times": 3,
@@ -2772,55 +1039,21 @@
     },
     "tries everything with keys and less motion": {
       "counts": {
-        "no-jolt": 7043,
-        "no-lurch": 7043,
-        "looks-ahead": 7043,
+        "no-jolt": 5639,
+        "no-lurch": 5639,
+        "looks-ahead": 5639,
         "story-unbroken": 4,
         "quiet": 24,
         "one-voice": 24,
         "calm-lamps": 13,
         "calm-light": 19,
         "nothing-left": 1,
-        "always-something": 7043,
-        "payoff": 27,
-        "less-motion": 7043,
+        "always-something": 5639,
+        "payoff": 34,
+        "less-motion": 5639,
         "costs": 1
       },
       "known": {
-        "no-jolt": {
-          "hall 0: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 1: wagon": {
-            "times": 9,
-            "worst": 6
-          },
-          "hall 2: wagon": {
-            "times": 6,
-            "worst": 6
-          },
-          "hall 3: wagon": {
-            "times": 5,
-            "worst": 6
-          },
-          "hall 4: wagon": {
-            "times": 8,
-            "worst": 21.195
-          },
-          "hall 5: wagon": {
-            "times": 8,
-            "worst": 6
-          },
-          "hall 6: wagon": {
-            "times": 4,
-            "worst": 6
-          },
-          "hall 7: wagon": {
-            "times": 3,
-            "worst": 6
-          }
-        },
         "no-lurch": {
           "hall 7: view": {
             "times": 4,
@@ -2841,14 +1074,12 @@
             "worst": 0.995
           }
         },
-        "always-something": {
-          "hall 4: nothing": {
-            "times": 1,
-            "worst": 17
-          }
-        },
         "payoff": {
-          "hall 5: toy-0 (railJoint, impact)": {
+          "hall 0: gm9 (ratchet)": {
+            "times": 1,
+            "worst": 99
+          },
+          "hall 6: toy-1 (railJoint, impact)": {
             "times": 1,
             "worst": 99
           }

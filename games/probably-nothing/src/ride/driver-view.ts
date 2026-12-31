@@ -30,8 +30,8 @@ const LOOKS_DOWN = { atWagon: 0.09, atWorld: -0.06, beforeJob: 7, beforeEnd: 6, 
 const DRAGGED = 30;
 /** Radians a second at which the picture turns by itself, to a side and up or down. With what the wagon rocks on top it stays under 21 and 6 degrees: more makes people sick. */
 const TURNS_AT_MOST = { yaw: THREE.MathUtils.degToRad(18), pitch: THREE.MathUtils.degToRad(4), withBend: THREE.MathUtils.degToRad(20.5) };
-/** An upright picture is so narrow that what is told of goes out at its side metres before the wagon is there. The head follows it until it is that share of the way from the middle to the side, and no further round than that. */
-const FOLLOWS_TOLD = { share: 0.2, most: 0.5, rate: 3 };
+/** An upright picture is so narrow that what is told of goes out at its side metres before the wagon is there. The head follows it, and no further round than that. */
+const FOLLOWS_TOLD = { most: 0.5, rate: 3 };
 /** Metres to the furthest thing that the wagon goes up to. */
 const COMES_FROM = 16;
 
@@ -123,14 +123,18 @@ export class DriverView {
   }
   /** Whoever has a mouse turns to it on their own. A finger that is down holds the picture still. */
   private followTold(dt: number): void {
-    const { ride: { teller: { turnsTo }, isNarrow, isStanding, camera, services: { input, gfx } }, half, look } = this;
-    if (input.held.has("press")) return;
+    const { ride: { teller: { turnsTo }, isNarrow, isStanding, camera, services: { input, gfx } }, head, look } = this;
+    if (input.held.has("press")) {
+      // Not even the last of the way to it.
+      if (input.justPressed("press") && this.towardsTold !== 0) this.towardsTold = clamp(look.yaw - head.yaw, -FOLLOWS_TOLD.most, FOLLOWS_TOLD.most);
+      return;
+    }
     let goal = 0;
     if (turnsTo && isNarrow && !isStanding && this.turnsByItself && camera.position.z - turnsTo.z > 1) {
       // A bend carries it to the side as well.
       const seen = line.toWorld(turnsTo, new THREE.Vector3()).applyMatrix4(gfx.camera.matrixWorldInverse);
       const aside = look.yaw + Math.atan2(-seen.x, -seen.z);
-      goal = Math.sign(aside) * clamp(Math.abs(aside) - half.x * FOLLOWS_TOLD.share, 0, FOLLOWS_TOLD.most);
+      goal = clamp(aside, -FOLLOWS_TOLD.most, FOLLOWS_TOLD.most);
     }
     this.towardsTold = approach(this.towardsTold, goal, FOLLOWS_TOLD.rate, dt);
   }
