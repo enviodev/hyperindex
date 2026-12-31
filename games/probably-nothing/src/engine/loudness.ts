@@ -25,7 +25,7 @@ interface Level {
 
 type Method = { [Name in keyof GameAudio]: GameAudio[Name] extends (...given: never[]) => unknown ? Name : never }[keyof GameAudio];
 /** Voices and songs have their numbers below, and the rest makes no sound of its own. */
-type NoEffect = "speak" | "voiceLoudness" | "play" | "stop" | "musicBox" | "gateMusic" | "hushMusic" | "setHash" | "setVolume" | "setRoom" | "prepareRooms" | "setQuiet" | "update" | "wake";
+type NoEffect = "speak" | "voiceLoudness" | "play" | "stop" | "musicBox" | "gateMusic" | "hushMusic" | "setHash" | "setVolume" | "setRoom" | "prepareRooms" | "setQuiet" | "update" | "wake" | "note";
 /** A new effect that isn't in here doesn't compile. */
 export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   // ---- What goes on all the time ----
@@ -60,6 +60,7 @@ export const EFFECTS: Record<Exclude<Method, NoEffect>, readonly Level[]> = {
   pop: [{ role: "hand", target: -26, plays: (audio) => audio.pop() }],
   ratchet: [{ role: "hand", target: -28, plays: (audio) => audio.ratchet(0.5) }],
   impact: [{ role: "hand", target: -28, plays: (audio) => audio.impact(0.2, 4) }],
+  hit: [{ role: "hand", target: -28, plays: (audio) => audio.hit("wood", 0.7, 1) }],
   thump: [{ role: "hand", target: -26, plays: (audio) => audio.thump() }],
   tear: [{ role: "hand", target: -26, plays: (audio) => audio.tear() }],
   tape: [{ role: "hand", target: -27, plays: (audio) => audio.tape() }],

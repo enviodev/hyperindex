@@ -15,9 +15,10 @@ const WOOD_BLOCK: Mode[] = [[655, 0.075, 0.8], [1180, 0.09, 1], [1905, 0.055, 0.
 const WOODEN_BOX: Mode[] = [[172, 0.13, 0.9], [318, 0.12, 1], [507, 0.1, 0.7], [846, 0.07, 0.4], [1390, 0.05, 0.22]];
 const GLASS_MARBLE: Mode[] = [[3340, 0.03, 0.5], [5210, 0.04, 1], [7460, 0.026, 0.6], [9900, 0.016, 0.3]];
 const SMALL_BRASS: Mode[] = [[1730, 0.05, 0.35], [2890, 0.07, 0.8], [4180, 0.055, 1], [6350, 0.04, 0.6], [8870, 0.022, 0.3]];
-const BRASS_BOWL: Mode[] = [[930, 0.9, 1], [1846, 0.62, 0.55], [2611, 0.5, 0.65], [4320, 0.32, 0.4], [6127, 0.2, 0.22]];
+/** An octave and a twelfth above its note, so that all of it can be in key. What is higher rings as metal does. */
+const BRASS_BOWL: Mode[] = [[930, 0.9, 1], [1860, 0.62, 0.55], [2790, 0.5, 0.65], [4320, 0.32, 0.4], [6127, 0.2, 0.22]];
 const STUFFED: Mode[] = [[98, 0.12, 0.8], [187, 0.09, 1], [343, 0.05, 0.6], [610, 0.03, 0.25]];
-const RUBBER_DUCK: Mode[] = [[142, 0.09, 1], [268, 0.06, 0.7], [455, 0.03, 0.3]];
+const RUBBER_DUCK: Mode[] = [[142, 0.06, 0.45], [264, 0.11, 1], [455, 0.05, 0.4]];
 
 /** Paper has no body that could ring. */
 export const MADE_OF = { wood: WOOD_BLOCK, box: WOODEN_BOX, glass: GLASS_MARBLE, brass: BRASS_BOWL, felt: STUFFED, rubber: RUBBER_DUCK, paper: [] } as const satisfies Record<string, readonly Mode[]>;

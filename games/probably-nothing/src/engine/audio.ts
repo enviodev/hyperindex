@@ -1,6 +1,7 @@
 import type { Device } from "../story/cast.ts";
 import { Echoes } from "./echoes.ts";
 import { atOnce, inSlices } from "./in-slices.ts";
+import { frequency, inTuneWith, LYDIAN, MAJOR, MINOR, NOTES_IN, PHRYGIAN, type Tuned, tuning } from "./in-tune.ts";
 import { clamp, lerp } from "./math.ts";
 import { Beat, Part } from "./notes-ahead.ts";
 import { turnDown, wake } from "./open-sound.ts";
@@ -22,15 +23,9 @@ interface Song {
   volume: number;
 }
 
-const MINOR = [0, 2, 3, 5, 7, 8, 10];
-const DORIAN = [0, 2, 3, 5, 7, 9, 10];
-const PHRYGIAN = [0, 1, 3, 5, 7, 8, 10];
-const MAJOR = [0, 2, 4, 5, 7, 9, 11];
-const LYDIAN = [0, 2, 4, 6, 7, 9, 11];
-
 const SONGS = {
   // Its notes are those of the theme, which goes round by itself.
-  cabin: { bpm: 84, root: 45, scale: DORIAN, chords: [0, 3, 5, 4], busy: 0, brightness: 0.3, volume: 1 },
+  cabin: { bpm: 84, root: 48, scale: MAJOR, chords: [0, 3, 5, 4], busy: 0, brightness: 0.3, volume: 1 },
   bright: { bpm: 96, root: 48, scale: LYDIAN, chords: [0, 4, 1, 5], busy: 4, brightness: 0.5, volume: 1.09 },
   silly: { bpm: 112, root: 50, scale: MAJOR, chords: [0, 5, 3, 4], busy: 6, brightness: 0.6, volume: 0.95 },
   grand: { bpm: 104, root: 43, scale: MINOR, chords: [0, 5, 2, 6], busy: 6, brightness: 0.55, volume: 1.07 },
@@ -42,7 +37,6 @@ const SONGS = {
 } satisfies Record<string, Song>;
 export type SongId = keyof typeof SONGS;
 
-const frequency = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
 const CRYO_BPM = 84;
 /** Seconds that notes go in ahead of time: longer than any pause of the page that we have measured, on the way and while a place loads. */
 const AHEAD = { onTheWay: 1.2, loading: 4 };
@@ -114,6 +108,38 @@ function stepAt(near: number): { foot: number; cups: number } {
   return { foot: lerp(from.foot, to.foot, t), cups: lerp(from.cups, to.cups, t) };
 }
 
+/** What falls on a rug or on felt loses its edge, and the cloth is heard as well. */
+const ON_CLOTH = { volume: 0.42, below: 500, perSpeed: 80, joins: 0.45, joined: { below: 300, pitch: 0.8 } };
+/** Rubber that lands faster than this, in metres a second, squeaks for a moment. */
+const SQUEAKS = { from: 2, volume: 0.25, pitch: 1.15, seconds: 0.12 };
+
+interface HowPlayed {
+  volume?: number;
+  pitch?: number;
+  at?: number;
+  /** Leaves out what is higher, in hertz. */
+  below?: number;
+  /** Leaves out what is lower. */
+  above?: number;
+  pan?: number;
+  to?: AudioNode;
+  /** No more of it than this. */
+  seconds?: number;
+}
+interface Played {
+  source: AudioBufferSourceNode;
+  level: AudioParam;
+  at: number;
+  volume: number;
+}
+/** Seconds in which a sound goes that is cut off. */
+const CUT_IN = 0.03;
+function endAfter({ source, level, at, volume }: Played, seconds: number, fades: number): void {
+  level.setValueAtTime(volume, at + seconds - fades);
+  level.linearRampToValueAtTime(0, at + seconds);
+  source.stop(at + seconds);
+}
+
 /** Everything there is to hear. The voices are recorded; the rest is made here, and the tune is the hash of the block you're in. */
 export class GameAudio {
   readonly context: AudioContext;
@@ -162,6 +188,10 @@ export class GameAudio {
   private readonly ear: AnalyserNode;
   private readonly heardByEar: Float32Array<ArrayBuffer>;
   private song: Song = SONGS.cabin;
+  /** How fast each toy is played for its notes to be those of the song. A sound keeps the rate that it began with. */
+  private tuned: Tuned = inTuneWith(SONGS.cabin);
+  private lastBrass = 0;
+  private hums: AudioBufferSourceNode | null = null;
   private songId: SongId | null = null;
   /** The eighths of the song that is playing. */
   private eighths: Beat | null = null;
@@ -320,7 +350,9 @@ export class GameAudio {
       const joinsIn = this.context.createGain();
       joinsIn.gain.setValueAtTime(0, this.now);
       joinsIn.gain.linearRampToValueAtTime(1, this.now + HUM_JOINS_IN);
-      this.loop(this.made.get(name)!).connect(joinsIn).connect(this.humming);
+      this.hums = this.loop(this.made.get(name)!);
+      this.hums.playbackRate.value = this.tuned.rates.hum;
+      this.hums.connect(joinsIn).connect(this.humming);
     }
   }
   private keep(name: ToySound, samples: Float32Array<ArrayBuffer>): AudioBuffer {
@@ -411,7 +443,7 @@ export class GameAudio {
   play(id: SongId): void {
     if (this.songId === id) return;
     this.songId = id;
-    this.song = SONGS[id];
+    this.goInto(SONGS[id]);
     this.takeSongBack();
     if (id === "cabin") {
       if (!this.theme) (this.theme = new Theme(this.context)).leadTo(this.wayForTheme);
@@ -425,8 +457,15 @@ export class GameAudio {
   }
   stop(): void {
     this.songId = null;
+    this.goInto(SONGS.cabin);
     this.takeSongBack();
     this.theme?.fade(1);
+  }
+  /** Another key, for the band and for everything that has a note. */
+  private goInto(song: Song): void {
+    this.song = song;
+    this.tuned = inTuneWith(song);
+    if (this.hums) this.glide(this.hums.playbackRate, this.tuned.rates.hum, 0.4);
   }
   private takeSongBack(): void {
     this.eighths = null;
@@ -478,6 +517,10 @@ export class GameAudio {
     const { scale, root } = this.song;
     const index = ((degree % scale.length) + scale.length) % scale.length;
     return root + scale[index]! + 12 * (Math.floor(degree / scale.length) + octave);
+  }
+  /** In hertz: a note of the key of now, and with no song that of the room. Whatever plays notes asks here for them. */
+  note(degree: number, octave = 0): number {
+    return frequency(this.degree(degree, octave));
   }
   private chordOf(step: number): number {
     return this.song.chords[Math.floor(step / 16) % this.song.chords.length]!;
@@ -681,9 +724,11 @@ export class GameAudio {
   }
   /** A teller's bell. */
   bell(volume = 1, to = this.around): void {
-    for (const [ratio, share, ring] of [[1, 1, 1.9], [2.76, 0.5, 0.9], [5.4, 0.25, 0.4]] as const) {
+    const { rates: { bell: rate } } = this.tuned;
+    const [strike, twelfth] = NOTES_IN.bell;
+    for (const [hertz, share, ring] of [[strike, 1, 1.9], [twelfth, 0.5, 0.9], [strike * 5.4, 0.25, 0.4]] as const) {
       const gain = this.envelope(this.now, 0.057 * volume * share, 0.002, ring);
-      this.oscillator("sine", 1568 * ratio, this.now, ring + 0.1).connect(gain);
+      this.oscillator("sine", hertz * rate, this.now, ring + 0.1).connect(gain);
       gain.connect(to);
     }
   }
@@ -703,7 +748,8 @@ export class GameAudio {
     this.noiseHit(this.now + 0.05, 0.32, 0.12, "lowpass", 700, this.effects, 130);
   }
   plate(): void {
-    for (const [i, hertz] of [880, 1318, 1760].entries()) this.tone("sine", hertz, hertz * 0.998, 1.4 - i * 0.114, 0.051, i * 0.11, this.around);
+    const { rates: { plate: rate } } = this.tuned;
+    for (const [i, hertz] of NOTES_IN.plate.entries()) this.tone("sine", hertz * rate, hertz * rate * 0.998, 1.4 - i * 0.114, 0.051, i * 0.11, this.around);
     this.noiseHit(this.now, 0.114, 0.05, "bandpass", 3400, this.around, undefined, 8);
   }
   meow(volume = 1, pitch = 1): void {
@@ -731,9 +777,10 @@ export class GameAudio {
 
   // ---- Toys ----
 
-  private playToy(name: ToySound, { volume = 1, pitch = 1, at = this.now, below = 0, above = 0, pan = 0, to = this.effects }: { volume?: number; pitch?: number; at?: number; /** Leaves out what is higher, in hertz. */ below?: number; /** Leaves out what is lower. */ above?: number; pan?: number; to?: AudioNode } = {}): void {
+  /** Null if it isn't made yet. */
+  private playToy(name: ToySound, { volume = 1, pitch = 1, at = this.now, below = 0, above = 0, pan = 0, to = this.effects, seconds }: HowPlayed = {}): Played | null {
     const buffer = this.soundOf(name);
-    if (!buffer) return;
+    if (!buffer) return null;
     const source = this.context.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = pitch;
@@ -754,6 +801,9 @@ export class GameAudio {
     level.gain.value = volume;
     last.connect(level).connect(to);
     this.begin(source, at);
+    const played = { source, level: level.gain, at, volume };
+    if (seconds !== undefined) endAfter(played, seconds, CUT_IN);
+    return played;
   }
   /** Five friends who pop up at once are a crowd, not a bang: each one more in a moment is that much softer. */
   private inCrowd(name: ToySound): number {
@@ -764,10 +814,9 @@ export class GameAudio {
     this.crowds.set(name, lately);
     return 1 / lately.length;
   }
-  /** Two wooden blocks meet. Each `step` is a note higher than the one before. */
+  /** Two wooden blocks meet. Each `step` is a note higher than the one before, of five that go with the song. */
   tock(step = 0, volume = 1): void {
-    const note = Math.round(step);
-    this.playToy("tock", { volume: 0.8 * volume * this.inCrowd("tock"), pitch: 2 ** ([0, 2, 4, 7, 9][((note % 5) + 5) % 5]! / 12 + Math.floor(note / 5)) });
+    this.playToy("tock", { volume: 0.8 * volume * this.inCrowd("tock"), pitch: this.tuned.tock(Math.round(step)) });
   }
   /** That doesn't go there. */
   boing(volume = 1, pitch = 1): void {
@@ -800,18 +849,19 @@ export class GameAudio {
   /** The wagon's whistle. `far` is 0 for this one, and 1 for one that answers from the other end of the line. */
   toot(volume = 1, far = 0): void {
     const below = far ? 5000 - far * 3400 : 0;
-    this.playToy("toot", { volume: volume * 0.22 * (1 - far * 0.8), below });
-    if (far) this.playToy("toot", { volume: volume * far * 0.15, below, at: this.now + far * 0.09, to: this.echoes });
+    const { rates: { toot: pitch } } = this.tuned;
+    this.playToy("toot", { volume: volume * 0.22 * (1 - far * 0.8), pitch, below });
+    if (far) this.playToy("toot", { volume: volume * far * 0.15, pitch, below, at: this.now + far * 0.09, to: this.echoes });
   }
   /** A kettle that has been told it's a train: two short, one that is much too high, and then it loses its breath. */
   kettle(volume = 1): void {
-    for (const [at, pitch] of [[0, 1.7], [0.17, 1.7], [0.36, 2.35]] as const) this.playToy("toot", { volume: volume * 0.18, pitch, at: this.now + at });
+    for (const [at, pitch] of [[0, 1.7], [0.17, 1.7], [0.36, 2.35]] as const) this.playToy("toot", { volume: volume * 0.18, pitch: tuning(NOTES_IN.toot, this.song, pitch), at: this.now + at });
     this.playToy("squeak", { volume: volume * 0.21, pitch: 1.55, at: this.now + 0.86 });
     this.playToy("squeak", { volume: volume * 0.14, pitch: 1.2, at: this.now + 1.08 });
   }
   /** Somebody very small with a very small trumpet, for something very easy. */
   fanfare(): void {
-    for (const [at, pitch] of [[0, 1], [0.15, 1], [0.3, 1], [0.45, 4 / 3], [0.78, 1.122], [0.93, 1.5]] as const) this.playToy("toot", { volume: 0.13, pitch, at: this.now + at });
+    for (const [i, at] of [0, 0.15, 0.3, 0.45, 0.78, 0.93].entries()) this.playToy("toot", { volume: 0.13, pitch: this.tuned.fanfare[i]!, at: this.now + at });
   }
   /** The wagon comes down on its axle. */
   thump(volume = 1): void {
@@ -861,13 +911,30 @@ export class GameAudio {
   tape(volume = 1, pitch = 1): void {
     this.playToy("tape", { volume: 0.26 * volume, pitch });
   }
-  /** Something lands: `mass` in kilograms, `speed` in metres a second. Heavy is low, and hard is bright. */
-  impact(mass: number, speed: number, madeOf: MadeOf = "wood", pan = 0): void {
+  /** Something made of this is struck: what a hand takes, or puts down. It begins `later` seconds from now, and what is higher than `below` hertz is left out. */
+  hit(madeOf: MadeOf, volume = 1, pitch = 1, { later = 0, below = 0 }: { later?: number; below?: number } = {}): void {
+    this.playToy(madeOf, { volume, pitch: this.pitchOf(madeOf, pitch), at: this.now + later, below });
+  }
+  /** Something lands: `mass` in kilograms, `speed` in metres a second, and what it lands on. Heavy is low, and hard is bright. */
+  impact(mass: number, speed: number, madeOf: MadeOf = "wood", pan = 0, on: MadeOf = "wood"): void {
     const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4);
     // A thing that has come to rest goes on touching the floor, and a heap lands as one.
     if (volume < 0.012 || this.now - (this.lastImpact.get(madeOf) ?? -1) < 0.035) return;
     this.lastImpact.set(madeOf, this.now);
-    this.playToy(madeOf, { volume, pitch: clamp((0.2 / mass) ** (1 / 3), 0.5, 1.9) * (0.94 + Math.random() * 0.12), below: 900 + speed * 2200, pan });
+    const pitch = this.pitchOf(madeOf, clamp((0.2 / mass) ** (1 / 3), 0.5, 1.9));
+    const isSoft = on === "felt";
+    this.playToy(madeOf, { ...(isSoft ? { volume: volume * ON_CLOTH.volume, below: ON_CLOTH.below + speed * ON_CLOTH.perSpeed } : { volume, below: 900 + speed * 2200 }), pitch, pan });
+    // Cloth and paper are heard as well. Wood is in every knock already.
+    if ((isSoft || on === "paper") && on !== madeOf) this.playToy(on, { volume: volume * ON_CLOTH.joins, ...(isSoft && ON_CLOTH.joined), pan });
+    // On cloth it has nothing to slip on.
+    if (madeOf === "rubber" && !isSoft && speed > SQUEAKS.from) this.playToy("squeak", { volume: volume * SQUEAKS.volume, pitch: SQUEAKS.pitch * pitch, pan, seconds: SQUEAKS.seconds });
+  }
+  /** No two hits are quite alike. A bell that is struck again gives another note of the song. */
+  private pitchOf(madeOf: MadeOf, pitch: number): number {
+    const about = pitch * (0.94 + Math.random() * 0.12);
+    if (madeOf !== "brass") return about;
+    const notes = [1, 1.13, 0.88, 1.26].map((aside) => tuning(NOTES_IN.brass, this.song, about * aside));
+    return (this.lastBrass = notes.find((note) => Math.abs(note / this.lastBrass - 1) > 0.02)!);
   }
 }
 
