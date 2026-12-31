@@ -24,6 +24,7 @@ import { clamp } from "./engine/math.ts";
 import { FONTS } from "./engine/text.ts";
 import { Voices } from "./engine/voices.ts";
 import { Ride, type Trip } from "./ride/ride.ts";
+import { sayOnlyOnce } from "./ride/told-when-seen.ts";
 import { Save, type SaveData } from "./save.ts";
 import { applySettings, type Place, type Services } from "./services.ts";
 import { FIRST_EVIDENCE } from "./story/job-lines.ts";
@@ -663,7 +664,7 @@ export class Game {
       }
       const looks = LOOK[id === "lamp" || id === "phone" ? "" : id];
       const line = looks?.filter(({ from }) => progress >= from).at(-1)?.line;
-      if (line) talk.sayOfThing([line]);
+      if (line) sayOnlyOnce(save, line, (one) => talk.answer(one));
     };
 
     const say = (lines: Line[]) => here(talk.say(lines));

@@ -9,8 +9,6 @@ const ID = "head-jack";
 
 /** One round of a crank, for somebody who reads everything once. */
 class Crank extends TrayJob<JackInTheBox> {
-  /** The clerk has something to say as it rolls in. */
-  readonly opening = [HALL];
   readonly steps: Step[] = [
     { id: "crank", tick: "1", isDone: () => this.machine.isWound, act: () => this.machine.next ?? { do: "wait" } },
     { id: "see", hint: null, isDone: () => this.machine.isOver, act: () => ({ do: "wait" }) },
@@ -19,9 +17,10 @@ class Crank extends TrayJob<JackInTheBox> {
   constructor() {
     super({ id: ID, page: "head", hall: HALL, trayWords: "please wait here" });
   }
-  protected async build({ services: { audio, gfx, talk } }: Ride): Promise<JackInTheBox> {
+  protected async build(ride: Ride): Promise<JackInTheBox> {
+    const { audio, gfx } = ride.services;
     const box = await JackInTheBox.load(audio, gfx.reducedMotion);
-    box.onLonely = () => void talk.say([JOB_LINES[ID].said], { givesWay: true });
+    box.onLonely = () => void ride.quests.tell(JOB_LINES[ID].said, { givesWay: true });
     return box;
   }
   protected open(): void {

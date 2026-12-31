@@ -2,12 +2,9 @@
 // to be seen from the seat: the shade that passes the sun, and the pictures in the dust.
 import * as THREE from "three";
 import { beforeAll, expect, test } from "vitest";
-import { type ChapterId, CHAPTERS } from "../../shared/chapters.ts";
-import { ENVELOPE_RIDES, EnvelopeStory } from "../../src/envelope/chapters.ts";
-import { bookOf, type Entry, isClaimed, type Kind, NEW_THINGS, type NewThing, type Side } from "../../src/ride/hall-book.ts";
-import { Ride, type Trip } from "../../src/ride/ride.ts";
+import { bookOf, type Entry, isClaimed, type Kind, NEW_THINGS, type NewThing } from "../../src/ride/hall-book.ts";
+import type { Ride } from "../../src/ride/ride.ts";
 import { stopsOf } from "../../src/ride/stops.ts";
-import type { Tale } from "../../src/ride/tale.ts";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
 import { type DaylightChapter, HOURS, lightWay, PASSAGES } from "../../src/world/daylight-hours.ts";
 import { HALL_LENGTH } from "../../src/world/hall-light.ts";
@@ -149,7 +146,6 @@ const outOfTheirBoxes = (found: readonly Found[], book: readonly Entry[]): strin
 /** What the book says is there, and nobody has found. */
 const missing = (found: readonly Found[], book: readonly Entry[], kinds: readonly Kind[]): string[] => book.filter((one) => one.isBuilt && !one.isLight && kinds.includes(one.kind) && !found.some((thing) => reachesOut(thing, [one]) <= LOOSE)).map(({ owner, hall }) => `${owner} in hall ${hall}`);
 
-const SIDES: readonly (Side | undefined)[] = [undefined, -1, 0, 1];
 const FOUND_ONCE: readonly Kind[] = ["scene", "artifact", "little", "mirror", "envelope", "print", "street", "newThing"];
 
 let world: World;
@@ -168,30 +164,21 @@ test.for(RIDES)("on %s the book tells the truth", { timeout: 60_000 }, async (id
   expect({
     out: outOfTheirBoxes(all, book),
     missing: missing(all, book, FOUND_ONCE).filter((what) => Number(what.split(" ").at(-1)) < halls.length),
-    claimedByOnlyOne: halls.flatMap((hall) => SIDES.filter((side) => isClaimed(book, hall, side) !== ride.isClaimed(hall, side)).map((side) => `${hall} ${side}`)),
     loose: book.filter(({ kind }) => kind === "looseToy").map(({ hall, side, x, into }) => `${hall} ${(side * (x[0] + x[1]) / 2).toFixed(2)} ${((into[0] + into[1]) / 2).toFixed(2)}`).sort(),
-  }).toEqual({ out: [], missing: [], claimedByOnlyOne: [], loose: loose.sort() });
+  }).toEqual({ out: [], missing: [], loose: loose.sort() });
   ride.dispose();
 });
 
-async function loadRide(id: ChapterId, look: string, options: { tale?: Tale; trip?: Trip }): Promise<Ride> {
-  const { services } = world;
-  return Ride.load(services, CHAPTERS.find((chapter) => chapter.id === id)!, await services.backend.level(id), look, options);
-}
-test("in another story among the same scenes, and on a day of its own, the book claims what the ride does", { timeout: 60_000 }, async () => {
-  const story = new EnvelopeStory();
-  const wrong: string[] = [];
-  const compare = (what: string, ride: Ride, book: readonly Entry[]) => {
-    for (const hall of ride.tunnel.halls.keys()) for (const side of SIDES) if (isClaimed(book, hall, side) !== ride.isClaimed(hall, side)) wrong.push(`${what} ${hall} ${side}`);
-    ride.dispose();
-  };
-  for (const id of ENVELOPE_RIDES) {
-    const tale = story.chapter(id);
-    compare(id, await loadRide(id, id, { tale }), bookOf(id, { tale }));
-  }
-  const ending: Trip["ending"] = { stopShort: 5, start() {}, update() {}, arrive: async () => {} };
-  compare("a day", await loadRide("peg", "day", { trip: { look: "peg", sun: "peg", lines: [], notes: [], way: [], ending, teaches: false } }), bookOf("day"));
-  expect(wrong).toEqual([]);
+test("what is built after all has its side of the hall for itself, in the ride and in the walls of it", { timeout: 60_000 }, async () => {
+  const book = bookOf("kitties");
+  const planned = book.find(({ kind, needs, isBuilt, hall, side }) => kind === "newThing" && needs === "side" && !isBuilt && !isClaimed(book, hall, side))!;
+  const { hall, side } = planned;
+  planned.isBuilt = true;
+  const ride = await world.ride("kitties");
+  const claimed = { inTheRide: ride.isClaimed(hall, side), inItsWalls: ride.tunnel.halls[hall]!.claimed };
+  planned.isBuilt = false;
+  expect(claimed).toEqual({ inTheRide: true, inItsWalls: true });
+  ride.dispose();
 });
 
 // ---- What is planned, from the seat ----

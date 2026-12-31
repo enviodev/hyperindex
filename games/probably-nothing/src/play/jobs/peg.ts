@@ -55,7 +55,7 @@ class BigCoin extends TrayJob<KnobPuzzle> {
     if (!this.isSaid) this.machine.open();
     if (this.isSaying || this.machine.since < LOOKING) return;
     this.isSaying = true;
-    void this.ride.services.talk.say([JOB_LINES[ID].said]).then(() => {
+    void this.ride.quests.tell(JOB_LINES[ID].said).then(() => {
       this.isSaid = true;
       this.machine.close();
     });

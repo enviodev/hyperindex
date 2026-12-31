@@ -6,11 +6,13 @@ import { inParts } from "./spoken-parts.ts";
 /** From one line to the next, as somebody breathes who goes on talking. */
 export const PAUSE_SECONDS = 0.35;
 /** Of quiet after the last word, for whoever wants to think about it and look round. Only what somebody asks for is said sooner. */
-const REST_SECONDS = 3.5;
+export const REST_SECONDS = 3.5;
+/** Seconds at the end of a line in which nobody says anything any more. They are a part of the rest: a voice stops a breath before the next line, and whoever reads has had it quiet all along. */
+const SILENT_AT_ITS_END = { heard: PAUSE_SECONDS, read: 2.5 };
 /** About as long as it takes to say. */
 const secondsToSay = (text: string): number => 1 + text.length * 0.055;
-/** A slow reader, who has to find the card first. Only for whoever hears nothing: a voice is followed, and nobody waits for the card. */
-const READS = { wordsPerSecond: 2, findsItIn: 2 };
+/** Somebody of nine, who has to find the card first. Only for whoever hears nothing: a voice is followed, and nobody waits for the card. It stays up until the next one, so whoever is slower has the quiet after it as well. */
+const READS = { wordsPerSecond: 3.3, findsItIn: 0.5 };
 export const secondsToRead = (text: string): number => READS.findsItIn + text.split(/\s+/).length / READS.wordsPerSecond;
 
 interface Turn {
@@ -19,6 +21,10 @@ interface Turn {
   givesWay: boolean;
   /** About something that somebody looks at or has touched: it ends at once when that is something else. */
   isAboutThing: boolean;
+  /** Seconds of quiet that it waits for. */
+  after: number;
+  /** Nobody gets to skip it. */
+  mustBeHeard: boolean;
 }
 /** What the card says now. */
 export interface Saying {
@@ -44,7 +50,7 @@ export class Talk {
   private isLeftUp = false;
   private starting: Turn | null = null;
   private round = 0;
-  /** Since anybody spoke. */
+  /** Since the last word. */
   private quietFor = Infinity;
   private isHeard = true;
 
@@ -87,15 +93,18 @@ export class Talk {
   }
   /** Seconds until somebody may speak up again. */
   get secondsUntilRested(): number {
-    return this.busy ? this.secondsLeft + REST_SECONDS : Math.max(0, REST_SECONDS - this.quietFor);
+    return this.busy ? this.secondsLeft + REST_SECONDS - this.silentAtTheEnd : Math.max(0, REST_SECONDS - this.quietFor);
+  }
+  private get silentAtTheEnd(): number {
+    return SILENT_AT_ITS_END[this.isHeard ? "heard" : "read"];
   }
 
-  /** Resolves when the last of them has been said, or skipped. What `givesWay` stops after the line it is at, for whatever else there is to say. */
-  say(lines: Line[], { givesWay = false, isAboutThing = false } = {}): Promise<void> {
+  /** Resolves when the last of them has been said, or skipped. What `givesWay` stops after the line it is at, for whatever else there is to say. The first of them waits until it has been quiet for `after` seconds. */
+  say(lines: Line[], { givesWay = false, isAboutThing = false, after = 0, mustBeHeard = false } = {}): Promise<void> {
     if (lines.length === 0) return Promise.resolve();
     this.forgetWhatGivesWay();
     return new Promise((done) => {
-      for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay, isAboutThing });
+      for (const [i, line] of lines.entries()) this.queue.push({ line, done: i === lines.length - 1 ? done : null, givesWay, isAboutThing, after: i === 0 ? after : 0, mustBeHeard });
     });
   }
   /** What still waits, and has come too late to be any use. The sentence that is being said is finished. */
@@ -121,8 +130,9 @@ export class Talk {
   skip(): void {
     this.goOn();
     const { current } = this;
-    if (!current) return;
+    if (!current || current.turn.mustBeHeard) return;
     current.stop();
+    this.quietFor = 0;
     current.left = current.written < current.parts.length - 1 ? current.parts[current.written]!.until : 0;
   }
   /** The player does something else: whatever has been said is put away. */
@@ -144,7 +154,7 @@ export class Talk {
   }
 
   update(dt: number): void {
-    this.quietFor = this.busy ? 0 : this.quietFor + dt;
+    this.quietFor = this.current && this.current.left > this.silentAtTheEnd ? 0 : this.quietFor + dt;
     if (this.current) {
       this.current.left -= dt;
       if (this.current.left > 0) return this.write();
@@ -153,7 +163,7 @@ export class Talk {
       this.isLeftUp = true;
       turn.done?.();
     }
-    if (this.starting || this.queue.length === 0) return;
+    if (this.starting || this.queue.length === 0 || this.quietFor < this.queue[0]!.after) return;
     void this.start(this.queue.shift()!);
   }
   /** What is left of the line says which part of it is up. */

@@ -1,7 +1,7 @@
 // What GM-9 says about a thing, and when he keeps quiet about it.
 import { expect, test } from "vitest";
 import { voiceKey } from "../src/story/lines.ts";
-import { entriesOf, type Sighting, type Told, ToldWhenSeen } from "../src/ride/told-when-seen.ts";
+import { entriesOf, type Sighting, type Told, sayOnlyOnce, ToldWhenSeen } from "../src/ride/told-when-seen.ts";
 import type { RideLines } from "../src/story/script.ts";
 
 const about = (hall: number, text: string, what?: RideLines["about"]): RideLines => ({ hall, lines: [["gm9", text]], ...(what && { about: what }) });
@@ -86,11 +86,17 @@ test("of two remarks about one thing the one that was made longest ago is made, 
   expect(ride(lines, 60, () => ({ at: 1 }), told)).toEqual(["0.1 Older."]);
 });
 
-test("an answer comes once in a ride, and never into what somebody is saying", () => {
+test("an answer comes once in ten minutes of riding, one that is only funny once comes once in a game, and none into what somebody is saying", () => {
   const said: string[] = [];
-  const teller = new ToldWhenSeen([], { say: ([line]) => void said.push(line![1]), told: { data: { told: {}, played: 0 }, write() {} } });
-  for (const [text, isBusy] of [["Hello.", true], ["Hello.", false], ["Hello.", false], ["Bye.", false]] as const) teller.answer([["gm9", text]], { isBusy });
-  expect(said).toEqual(["Hello.", "Bye."]);
+  const told: Told = { data: { told: {}, played: 0 }, write() {} };
+  /** Three rides, one of them much later. */
+  for (const played of [0, 300, 700]) {
+    told.data.played = played;
+    const teller = new ToldWhenSeen([], { say: ([line]) => void said.push(`${played} ${line![1]}`), told });
+    for (const [text, isBusy, onlyEver] of [["Hello.", true, false], ["Hello.", false, false], ["Hello.", false, false], ["Ouch.", false, true], ["Ouch.", false, true]] as const) teller.answer([["gm9", text]], { isBusy, onlyEver });
+    for (const isGiven of [false, true]) sayOnlyOnce(told, ["gm9", "A duck."], ([, text]) => isGiven && said.push(`${played} ${text}`) > 0);
+  }
+  expect(said).toEqual(["0 Hello.", "0 Ouch.", "0 A duck.", "700 Hello."]);
 });
 
 test("two scenes that stand close together are both told: the second waits until the first is over and it has been quiet for a while", () => {

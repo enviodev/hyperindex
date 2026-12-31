@@ -14,8 +14,8 @@ interface DuckHost {
   readonly hands: { add(grip: PressGrip): void; remove(grip: PressGrip): void };
   readonly audio: { squeak(pitch?: number): void };
   readonly isStill: boolean;
-  /** Whether it was said: nobody speaks into the story. */
-  answer(line: Line): boolean;
+  /** Says who it is, unless somebody has heard that already or the story is being told. */
+  answer(line: Line): void;
 }
 /** Metres from which a finger can tell one from the next. */
 const WITHIN = 9;
@@ -28,9 +28,6 @@ export class TouchedDucks {
   /** Never drawn: it only has the shape of one, for the finger. */
   private readonly shape: THREE.BufferGeometry[] = [duckBody(), new THREE.SphereGeometry(HEAD.radius, 16, 12).translate(0, NECK + HEAD.y, 0)];
   private readonly unseen = new THREE.MeshBasicMaterial({ visible: false });
-
-  /** Each word is told once in a ride, however often somebody makes them squeak. */
-  private readonly told = new Set<Line>();
 
   constructor(host: DuckHost) {
     this.host = host;
@@ -53,8 +50,7 @@ export class TouchedDucks {
     touched.since = 0;
     // The larger, the lower.
     host.audio.squeak(1.5 / Math.max(0.8, duck.size));
-    const word = DUCK_WORDS[duck.duck];
-    if (!this.told.has(word) && host.answer(word)) this.told.add(word);
+    host.answer(DUCK_WORDS[duck.duck]);
   }
   /** Call it once everybody has been drawn. */
   update(dt: number): void {

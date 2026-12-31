@@ -20,10 +20,10 @@ const TOLD_UNSEEN_FROM = 3;
 const WENT_BACK = 3;
 /** Metres before a job from which its tray comes down, and somebody may say what is on it. */
 const WORK_COMES_FROM = 13;
-/** Metres that a thing beside the line is out of an upright picture sooner than out of a wide one. */
-const OUT_OF_UPRIGHT_SOONER = 2.5;
 /** Metres that the last words stay up for, once the wagon goes on. */
 const LEFT_UP_FOR = 5;
+/** Seconds from one press to the next that make it two at once. */
+const TWICE_WITHIN = 1;
 /** Metres from the middle of a thing on a shelf to its edge. */
 const RECORD_RADIUS = 0.2;
 /** Metres ahead between which GM-9 glances at a scene that rushes by. */
@@ -47,6 +47,7 @@ export class RideStoryteller {
   /** Where something was last said. */
   private saidAt = 0;
   private hasSaidGoodbye = false;
+  private sincePoke = Infinity;
 
   constructor(ride: Ride, entries: readonly Entry[]) {
     this.ride = ride;
@@ -63,9 +64,12 @@ export class RideStoryteller {
       },
     });
   }
-  /** Somebody has pressed him, and he has nothing to say. */
+  /** Somebody has pressed him. He goes on with the story and only blinks, unless they press him twice: they have read it. */
   poke(): void {
-    this.storyteller.poke();
+    const { talk } = this.ride.services;
+    if (talk.busy && (talk.isFreeForThings || this.sincePoke < TWICE_WITHIN)) talk.skip();
+    else this.storyteller.poke();
+    this.sincePoke = 0;
   }
 
   // ---- What he tells of ----
@@ -78,6 +82,7 @@ export class RideStoryteller {
     else if (Math.abs(ride.z - this.saidAt) > LEFT_UP_FOR) talk.goOn();
   }
   update(dt: number): void {
+    this.sincePoke += dt;
     const { hasHandsFull, services: { talk } } = this.ride;
     this.told.update(dt, { isBusy: talk.busy || hasHandsFull, isResting: talk.isResting, isFreeForThings: talk.busy && talk.isFreeForThings && !hasHandsFull, find: (about, hall, isAsked) => this.find(about, hall, isAsked) });
   }
@@ -147,12 +152,11 @@ export class RideStoryteller {
    * from it. And before a scene that is still to be told, it goes just so fast that the quiet and the whole of the telling fit in.
    */
   get tellsOf(): Orders["tellsOf"] {
-    const { speaksOf, ride: { z, isNarrow, services: { talk } } } = this;
+    const { speaksOf, ride: { z, services: { talk } } } = this;
     const { secondsLeft, secondsUntilRested } = talk;
-    const sooner = isNarrow ? OUT_OF_UPRIGHT_SOONER : 0;
-    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z - sooner, secondsLeft };
+    if (speaksOf && z - speaksOf.z > -1) return { ahead: z - speaksOf.z, secondsLeft };
     const next = this.sceneToCome(Math.max(TOLD_FROM, CRUISE * secondsUntilRested));
-    return next && { ahead: z - next.at.z - sooner, secondsLeft: secondsUntilRested + talk.secondsFor(next.lines) };
+    return next && { ahead: z - next.at.z, secondsLeft: secondsUntilRested + talk.secondsFor(next.lines) };
   }
 
   // ---- What he leaves room for ----

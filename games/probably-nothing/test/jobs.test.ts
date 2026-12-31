@@ -584,7 +584,7 @@ test("whoever only watches sees all of what comes of it, however late the slip w
   const button: Grip = { id: "button", on: bench.scene, object: bench.box(0, 1.2, -16), radius: 0.2, enabled: true, verb: "press", onPress: () => (isDone = true) };
   bench.hands.add(button);
   const job: Job = {
-    ...threeThings(bench), opening: [0], leave: () => log.push("left"),
+    ...threeThings(bench), leave: () => log.push("left"),
     steps: [{ id: "press", isDone: () => isDone, act: () => ({ do: "press", grip: button }) }, { id: "see", isDone: () => shown > 12, act: () => ({ do: "wait" }) }],
     update: (dt) => void (shown += isDone ? dt : 0),
   };

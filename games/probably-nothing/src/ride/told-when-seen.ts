@@ -47,6 +47,13 @@ export const entriesOf = (lines: readonly RideLines[]): Entry[] =>
     return [{ ...entry, kind: entry.about === "lamp" ? "needed" : entry.about === "scene" || typeof entry.about === "object" ? "scene" : "remark" }];
   });
 const keyOf = (lines: readonly Line[]): string => voiceKey(...lines[0]!);
+const wasSaid = ({ data }: Told, lines: readonly Line[]): boolean => keyOf(lines) in data.told;
+/** A joke is one once in a game. `say` tells whether it could be said now. */
+export function sayOnlyOnce(told: Told, line: Line, say: (line: Line) => boolean): void {
+  if (wasSaid(told, [line]) || !say(line)) return;
+  told.data.told[keyOf([line])] = told.data.played;
+  told.write();
+}
 const subjectOf = ({ hall, about }: RideLines): string => JSON.stringify([hall, about]);
 
 /**
@@ -59,7 +66,6 @@ export class ToldWhenSeen {
   /** The scene or the thing that was spoken of last. */
   private remark: { lines: readonly Line[]; at: THREE.Vector3 | null } | null = null;
   private readonly toldScenes = new Set<Waiting>();
-  private readonly answered = new Set<string>();
   /** `isAboutThing`: it takes the place of what was said about the last thing, and gives way to the next. */
   private readonly say: (lines: Line[], isAboutThing: boolean) => void;
   private readonly told: Told;
@@ -83,11 +89,9 @@ export class ToldWhenSeen {
   skipTo(hall: number): void {
     this.waiting = this.waiting.filter((entry) => entry.kind === "scene" || entry.hall >= hall);
   }
-  /** About what somebody has just touched or read: once in a ride, and never into what is being said. */
+  /** About what somebody has just touched or read: never into what is being said, and not again for as long as any other remark. */
   answer(lines: Line[], { isBusy, onlyEver = false }: { isBusy: boolean; onlyEver?: boolean }): void {
-    const key = keyOf(lines);
-    if (isBusy || this.answered.has(key) || (onlyEver && key in this.told.data.told)) return;
-    this.answered.add(key);
+    if (isBusy || (onlyEver ? wasSaid(this.told, lines) : !this.mayBeSaid({ lines }))) return;
     this.tell(lines, true);
   }
   /** The scenes that have never been told on this ride. */
@@ -129,10 +133,10 @@ export class ToldWhenSeen {
     if (entry.kind === "scene" || entry.kind === "remark") this.remark = { lines: entry.lines, at };
     this.tell(entry.lines, entry.kind === "remark");
   }
-  private saidAt({ lines }: RideLines): number {
+  private saidAt({ lines }: Pick<RideLines, "lines">): number {
     return this.told.data.told[keyOf(lines)] ?? -AGAIN_AFTER;
   }
-  private mayBeSaid(entry: RideLines): boolean {
+  private mayBeSaid(entry: Pick<RideLines, "lines">): boolean {
     return this.told.data.played - this.saidAt(entry) >= AGAIN_AFTER;
   }
   private tell(lines: Line[], isAboutThing: boolean): void {

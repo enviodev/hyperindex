@@ -44,8 +44,6 @@ export interface Job {
   claims: [from: number, to: number];
   /** Where the wagon stands still, in line space: `-10.5 * HALL_LENGTH` is the middle of hall 10. Null: it rolls. */
   stopAt: number | null;
-  /** Halls whose lines may still be playing when it starts. */
-  opening?: number[];
   /** Said before what is on the slip. */
   why: string;
   slip: SlipWords;
@@ -79,8 +77,10 @@ const HELP_EVERY = 2;
 const LOOKS_ROUND = 15;
 /** And so is whoever takes hold of the right thing and lets go, again and again. They have moved something each time, so they get longer. */
 const TRIES = 30;
-/** A slip waits this long for whoever is still talking. */
+/** A slip waits this long for a remark that is still being made. For the story it waits until that has sunk in. */
 const PATIENCE = 1.5;
+/** Seconds of quiet before whatever is said about the work, unless it answers what the player has done so many seconds ago at most. */
+const [BREATH, ANSWERS_WITHIN] = [1.5, 2.5];
 /** Seconds that the edge of a thing shows where it goes, as its turn comes. */
 const SHOWS_PLACE = 2;
 const HOP_SECONDS = 0.4;
@@ -91,6 +91,9 @@ export const PRAISE = { id: "praise", seconds: 2.7 } as const;
 export const helpFor = (idle: number, act: Act["do"]): "nothing" | "wiggle" | "hint" | "help" =>
   idle < WIGGLE_AT ? "nothing" : idle < HINT_AT ? (isLeftAlone(act) ? "nothing" : "wiggle") : idle < HELP_AT || isLeftAlone(act) ? "hint" : "help";
 const isLeftAlone = (act: Act["do"]): boolean => act === "wait" || act === "choose";
+
+/** What is remembered once somebody has heard all about it. */
+const workOf = (id: string): string => `work-${id}`;
 
 /** The jobs of a ride, one after the other: where to stop, what comes next, and help for whoever is stuck. */
 export class Quests {
@@ -113,6 +116,9 @@ export class Quests {
   /** Seconds since the slip was printed. Null before that. */
   private slipAge: number | null = null;
   private hasShownPlace = false;
+  /** What the hands had taken hold of by the last picture, and the seconds since that was more. */
+  private touches = 0;
+  private sinceTouch = Infinity;
   private hinted = false;
   private wiggleIn = 0;
   private helpIn = 0;
@@ -171,6 +177,8 @@ export class Quests {
   update(dt: number): void {
     for (const job of this.jobs) job.update(dt);
     this.duck.update(dt);
+    this.sinceTouch = this.stage.hands.touches === this.touches ? this.sinceTouch + dt : 0;
+    this.touches = this.stage.hands.touches;
     const { z } = this.wagon;
     const hall = -z / HALL_LENGTH;
     if (!this.active) this.start(hall);
@@ -247,8 +255,20 @@ export class Quests {
     // With evidence it has been said while that was held up.
     if (says && !job.evidence) this.sayEnding(job);
   }
-  private sayEnding({ ending }: Job): void {
-    if (ending) void this.stage.talk.say([ending]);
+  private sayEnding({ id, ending }: Job): void {
+    if (ending) void this.tell(ending, { mustBeHeard: !this.isUnderstood(id) });
+    const { remembers } = this;
+    if (!remembers || this.isUnderstood(id)) return;
+    remembers.data.heard.push(workOf(id));
+    remembers.write();
+  }
+  /** They have heard once in this game why this has to be done, and what came of it. Until then nobody skips that by mistake. */
+  private isUnderstood(id: string): boolean {
+    return this.remembers?.data.heard.includes(workOf(id)) ?? true;
+  }
+  /** Something about the work, on the way or at its end: at once if it answers the player, and otherwise after a breath. */
+  tell(line: Line, { givesWay = false, mustBeHeard = this.current !== null && !this.isUnderstood(this.current.job.id) } = {}): Promise<void> {
+    return this.stage.talk.say([line], { givesWay, after: this.sinceTouch < ANSWERS_WITHIN ? 0 : BREATH, mustBeHeard });
   }
 
   /** What somebody has to be told the first time, and never again. Only while it is quiet: it is no use to anybody once it has been done. */
@@ -276,10 +296,10 @@ export class Quests {
     const act = step.act();
     if (this.slipAge === null) {
       // It says what to do, so it waits until that can be done.
-      if (act.do === "wait" || (talk.busy && (job.opening || this.stoodFor < PATIENCE))) return;
+      if (act.do === "wait" || talk.isResting || (talk.busy && (!talk.isFreeForThings || this.stoodFor < PATIENCE))) return;
       this.slipAge = 0;
       // Whoever has done it already doesn't need to be told how.
-      void talk.say([["gm9", job.why], instruction(job)], { givesWay: true });
+      void talk.say([["gm9", job.why], instruction(job)], { givesWay: true, mustBeHeard: !this.isUnderstood(job.id) });
       this.printSlip();
     }
     this.slipAge += dt;

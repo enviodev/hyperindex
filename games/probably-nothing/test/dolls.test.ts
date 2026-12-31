@@ -5,6 +5,7 @@ import { Crowd } from "../src/world/assets.ts";
 import type { DuckId } from "../src/life/ducks.ts";
 import type { Grip } from "../src/play/hands.ts";
 import { TouchedDucks } from "../src/ride/touched-ducks.ts";
+import { sayOnlyOnce } from "../src/ride/told-when-seen.ts";
 import { DUCK_WORDS } from "../src/story/duck-words.ts";
 import { loadPeople, loadSights, sightHalls } from "../src/ride/sights/index.ts";
 import { DUCKS } from "../src/ride/sights/scene.ts";
@@ -52,7 +53,8 @@ test("every duck takes the colour that its paint comes nearest to, from its bill
 test("whoever touches a duck hears it squeak and once who it is, and it is pressed flat for a moment", async () => {
   const people = await loadPeople("genesis", "low");
   const [grips, heard]: [Grip[], unknown[]] = [[], []];
-  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (line) => heard.push(line) > 0, hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
+  const told = { data: { told: {}, played: 0 }, write: () => {} };
+  const ducks = new TouchedDucks({ z: 5, scene: new THREE.Scene(), people, isStill: false, audio: { squeak: () => heard.push("squeak") }, answer: (line) => sayOnlyOnce(told, line, (one) => heard.push(one) > 0), hands: { add: (grip) => void grips.push(grip), remove: () => {} } });
   const draw = () => {
     people.begin();
     people.draw({ x: 0, z: 0, size: 1, color: DUCKS.hodler });

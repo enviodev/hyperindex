@@ -216,7 +216,7 @@ export class Save {
   }
   /** From the beginning, for somebody who has been here: their cards, their score, their shelf, the page they kept, what a friend passed on and their settings stay. */
   startAgain(): void {
-    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null, put: null, verdict: null, helps: null, thrown: null, rhythm: null, readBack: null });
+    Object.assign(this.data, { completed: [], answered: [], heard: this.data.heard.filter((scene) => ONCE_EVER.includes(scene)), finished: false, showing: null, onTheWay: null, noticed: null, put: null, verdict: null, helps: null, thrown: null, rhythm: null, readBack: null, told: {}, played: 0 });
     this.write();
   }
   /** The browser keeps nothing of them any more. Until the page begins again the game goes on, and mustn't put it back. */

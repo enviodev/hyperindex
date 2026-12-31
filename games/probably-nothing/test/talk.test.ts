@@ -64,7 +64,7 @@ test("nothing that is touched gets between two lines of the story, and after the
 test("on the way only what the wagon waits for, an ending and what comes of a temptation speak without being looked at", () => {
   const speaks = ["ride", "play"].flatMap((folder) =>
     readdirSync(new URL(`../src/${folder}/`, import.meta.url), { recursive: true, encoding: "utf8" })
-      .filter((file) => file.endsWith(".ts") && /\btalk\.say\(/.test(readFileSync(new URL(`../src/${folder}/${file}`, import.meta.url), "utf8")))
+      .filter((file) => file.endsWith(".ts") && /\b(talk\.say|quests\.tell)\(/.test(readFileSync(new URL(`../src/${folder}/${file}`, import.meta.url), "utf8")))
       .map((file) => `${folder}/${file}`),
   );
   expect(speaks.sort()).toEqual([
