@@ -14,6 +14,7 @@ import { turnsFor } from "../engine/turns-for.ts";
 import { approach, clamp, lerp } from "../engine/math.ts";
 import { canvasTexture, FONTS, plateTexture } from "../engine/text.ts";
 import { Hands, type Grip, type Socket, type Task } from "../play/hands.ts";
+import { NamesForReaders } from "../play/names-for-readers.ts";
 import type { Place, Services } from "../services.ts";
 import type { PostcardShelf } from "../together/postcard-shelf.ts";
 import type { Side } from "../story/script.ts";
@@ -238,6 +239,7 @@ export class Cabin implements Place {
   private readonly state: CabinState;
   private readonly screen: Screen;
   private readonly hands: Hands;
+  private readonly names: NamesForReaders;
   private readonly furniture: Furniture;
   private readonly notes: Note[] = [];
   /** The one that is being read. */
@@ -412,6 +414,7 @@ export class Cabin implements Place {
     scene.environmentIntensity = 0.02;
     scene.add(this.bounce);
     this.hands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
+    this.names = new NamesForReaders(services.input);
     this.toyHands = new Hands({ scene, camera: services.gfx.camera, input: services.input, audio: services.audio });
     const set = <T extends THREE.Object3D>(object: T, x: number, y: number, z: number, turn = 0): T => {
       object.position.set(x, y, z);
@@ -1133,7 +1136,7 @@ export class Cabin implements Place {
   }
   private async goDark(): Promise<void> {
     const { scene, services, hands, daylight, furniture } = this;
-    this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, lamp: furniture.hanging, isStill: services.gfx.reducedMotion, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
+    this.dark = await DarkRoom.load({ scene, hands, daylight, audio: services.audio, lamp: furniture.hanging, get isStill() { return services.gfx.reducedMotion; }, touch: (id) => this.onTouch?.(id), isAsked: (id) => this.asked === id });
     this.packedAway = await PackedAway.load({ scene, audio: services.audio, gfx: services.gfx, ceiling: furniture.ceiling, lamp: furniture.hanging, forest: daylight.forestAllRound(), duck: furniture.duck, shutHoles: () => daylight.setOpenings([]), walls: [furniture.shell.group, this.outside], carried: [furniture.gm9.group, furniture.television.parent!, furniture.desk], eyesAt: EYE.z });
   }
   /** Until the radio stands on its tin as it should. At once, if nobody has pulled that out just now. */
@@ -1190,6 +1193,7 @@ export class Cabin implements Place {
     if (!isPress) this.point();
     const canvas = gfx.renderer.domElement;
     let pointer = "default";
+    let lightIsOn: Grip | null = null;
     if (this.falling) {
       // Only so that no edge stays lit where a thing was.
       this.hands.update(0);
@@ -1205,7 +1209,8 @@ export class Cabin implements Place {
       toyHands.catchRadius = toy.catchRadius;
       toyHands.breathing = toy.breathing;
       toyHands.update(dt);
-      if (toyHands.hovered) pointer = "pointer";
+      lightIsOn = toyHands.hovered;
+      if (lightIsOn) pointer = "pointer";
       const isLoose = input.justPressed("press") && toyHands.touches === touches && !toyHands.claimed;
       if ((isLoose && !toy.pressed(input.finger, gfx.camera)) || (input.justPressed("pause") && !toy.back())) this.putToyDown();
     } else if (this.blanket?.isOpen) {
@@ -1247,13 +1252,15 @@ export class Cabin implements Place {
       if (tapOn?.id && input.justReleased("press") && this.time - tapOn.at < TAP.seconds && Math.hypot(input.finger.x - tapOn.x, input.finger.y - tapOn.y) < TAP.moves) this.closer.pinTo(tapOn.id);
       this.tug();
       this.waitForThem(dt);
-      if (this.hands.hovered) pointer = "pointer";
+      lightIsOn = this.hands.hovered;
+      if (lightIsOn) pointer = "pointer";
       if (input.justPressed("skip")) talk.skip();
       if (input.justPressed("pause") && this.lean < 0.2) {
         this.console.open("settings");
         this.sit();
       }
     }
+    this.names.update(lightIsOn);
     canvas.style.cursor = this.torchHeld && !this.seated ? "none" : pointer;
     this.console.update(dt);
     const { machine } = this;
@@ -1593,6 +1600,7 @@ export class Cabin implements Place {
     this.blanket?.dispose();
     this.phoneBook?.dispose();
     this.string.dispose();
+    this.names.dispose();
     this.hands.dispose();
     this.screen.dispose();
     this.printer.dispose();

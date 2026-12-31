@@ -46,8 +46,8 @@ const FROM_ITS_EDGE = 4;
 const GLANCES = { from: 18, to: 3, share: 0.75 };
 /** What somebody speaks of is looked at from wherever they begin, round a bend too, until it is so many metres ahead. */
 const GLANCES_UNTIL_TOLD = 1.2;
-/** Seconds after the last word that the eyes stay on it: the joke is often in what one still sees then. */
-const STAYS_FOR = 1.5;
+/** Seconds after the last word that the eyes stay on it: the joke is often in what one still sees then. After that they are on the way ahead again, where everything else is. */
+const STAYS_FOR = 0.5;
 
 /** Rides on which people lost what they had: there a duck looks up slowly, and then down. */
 const HEAVY: ReadonlySet<string> = new Set<RideId>(["peg", "halt", "weekend", "letters"]);
@@ -162,8 +162,8 @@ export abstract class Sight {
     const away = host.z - point.z;
     this.sinceTold = host.speaksOf === point ? 0 : this.sinceTold + dt;
     const isBeingTold = this.sinceTold < STAYS_FOR && (host.speaksOf ?? point) === point;
-    const isInReach = isBeingTold ? away > GLANCES_UNTIL_TOLD : away < GLANCES.from && away > GLANCES.to;
-    const mayLook = host.isNarrow && !gfx.reducedMotion && !host.fast && !host.hasHandsFull && isInReach;
+    const isInReach = isBeingTold ? away > GLANCES_UNTIL_TOLD : this.sinceTold === Infinity && away < GLANCES.from && away > GLANCES.to;
+    const mayLook = host.isNarrow && !gfx.reducedMotion && (!host.fast || isBeingTold) && !host.hasHandsFull && isInReach;
     // What a finger comes down on mustn't move away from under it.
     if (mayLook && (host.glanceAt === glance || !input.held.has("press"))) {
       // Some scenes go along with the wagon.

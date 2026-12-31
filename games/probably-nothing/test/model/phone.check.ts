@@ -62,6 +62,59 @@ test("a slide of a thumb turns the view on the train and in every mood of the ro
   expect({ turned, isLightThere: away <= LIGHT.degrees }).toEqual({ turned: { "on the train": true, "an ordinary room": true, "the dark room": true, "the morning": true, "the room when all is over": true }, isLightThere: true });
 });
 
+/** Degrees that the view may still go in two seconds after a finger has let go of it, on top of what the head comes back towards the way ahead, and how soon that counts. */
+const LEFT_ALONE = { degrees: 2, from: 0.5, until: 2.5 };
+/** Radians that the view has been led to what is told of, by which it is. */
+const IS_LED = 0.1;
+test("whoever turns the view while something is told of keeps it where they have turned it, to either side", { timeout: 120_000 }, async () => {
+  const world = await opening;
+  const went: Record<string, boolean> = {};
+  for (const way of [1, -1]) {
+    world.startAgain({ size: SCREENS.phone, seed: 3 });
+    const ride = await world.ride("genesis");
+    const { view } = ride as unknown as { view: { look: { yaw: number }; head: { yaw: number }; towardsTold: number } };
+    world.point(0, 0.9, "pointerdown");
+    await world.step(ride, PICTURE);
+    world.point(0, 0.9, "pointerup");
+    for (let waited = 0; waited < 60 && (Math.abs(view.towardsTold) < IS_LED || ride.speed < 0.5); waited += PICTURE) await world.step(ride, PICTURE);
+    const side = Math.sign(view.towardsTold) * way;
+    const isLed = Math.abs(view.towardsTold) >= IS_LED;
+    world.point(-0.45 * side, 0.75, "pointerdown");
+    await world.step(ride, PICTURE);
+    for (let i = 1; i <= 9; i++) {
+      world.point(-0.45 * side + 0.1 * i * side, 0.75);
+      await world.step(ride, PICTURE);
+    }
+    world.point(0.45 * side, 0.75, "pointerup");
+    await world.step(ride, LEFT_ALONE.from);
+    const { look: { yaw }, head: { yaw: turned } } = view;
+    let most = 0;
+    await world.step(ride, LEFT_ALONE.until - LEFT_ALONE.from, () => (most = Math.max(most, Math.abs(view.look.yaw - yaw - (view.head.yaw - turned)))));
+    ride.dispose();
+    went[way === 1 ? "towards it" : "away from it"] = isLed && MathUtils.radToDeg(most) <= LEFT_ALONE.degrees;
+  }
+  expect(went).toEqual({ "towards it": true, "away from it": true });
+});
+
+test("whoever moves the light with the keys is told in the room what it is on, too", async () => {
+  const world = await opening;
+  world.startAgain({ size: SCREENS.computer });
+  const room = await roomOf(world, "ordinary");
+  await world.step(room, 1);
+  const { hands } = room as unknown as { hands: { hovered: { id: string } | null } };
+  const heard = new Set<string>();
+  for (const [key, seconds] of [["KeyA", 1], ["KeyS", 0.6], ["KeyD", 2.5], ["KeyW", 0.6], ["KeyA", 2]] as const) {
+    dispatchEvent(Object.assign(new Event("keydown"), { code: key }));
+    await world.step(room, seconds, () => {
+      const said = document.querySelector("#spoken")!.textContent ?? "";
+      if (hands.hovered) heard.add(said);
+    });
+    dispatchEvent(Object.assign(new Event("keyup"), { code: key }));
+  }
+  room.dispose();
+  expect({ areThingsNamed: heard.size > 1 && [...heard].every((said) => / E (presses it|pulls it|puts it where it goes)\./.test(said)), left: document.querySelector("#spoken")!.childElementCount }).toEqual({ areThingsNamed: true, left: 0 });
+});
+
 test("a finger that stays never selects a word and opens no menu", () => {
   const css = readFileSync(new URL("../../src/ui/style.css", import.meta.url), "utf8");
   const rule = (selector: string) => css.split("\n").find((line) => line.startsWith(selector)) ?? "";

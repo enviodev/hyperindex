@@ -32,6 +32,8 @@ const DRAGGED = 30;
 const TURNS_AT_MOST = { yaw: THREE.MathUtils.degToRad(18), pitch: THREE.MathUtils.degToRad(4), withBend: THREE.MathUtils.degToRad(20.5) };
 /** An upright picture is so narrow that what is told of goes out at its side metres before the wagon is there. The head follows it, and no further round than that. */
 const FOLLOWS_TOLD = { most: 0.5, rate: 3 };
+/** Metres from what was told of to what is another scene, and not a part of the same one that has moved. */
+const ANOTHER_SCENE = 4;
 /** Metres to the furthest thing that the wagon goes up to. */
 const COMES_FROM = 16;
 
@@ -57,6 +59,8 @@ export class DriverView {
   private looksDown = LOOKS_DOWN.atWagon;
   /** Radians that the head is turned towards what is told of. */
   private towardsTold = 0;
+  /** What is told of, or was last, and whether a finger has turned the head since that began: then the view isn't led there any more. */
+  private readonly toldOf = { z: Infinity, isTurnedFrom: false };
   private wasNarrow: boolean | null = null;
   private wasLeaning = false;
 
@@ -124,17 +128,21 @@ export class DriverView {
   /** Whoever has a mouse turns to it on their own. A finger that is down holds the picture still. */
   private followTold(dt: number): void {
     const { ride: { teller: { turnsTo }, isNarrow, isStanding, camera, services: { input, gfx } }, head, look } = this;
+    // All of it is the head's own from the moment that a finger turns that.
+    if (head.isDragged) [this.toldOf.isTurnedFrom, this.towardsTold] = [true, 0];
     if (input.held.has("press")) {
       // Not even the last of the way to it.
       if (input.justPressed("press") && this.towardsTold !== 0) this.towardsTold = clamp(look.yaw - head.yaw, -FOLLOWS_TOLD.most, FOLLOWS_TOLD.most);
       return;
     }
+    if (turnsTo && Math.abs(turnsTo.z - this.toldOf.z) > ANOTHER_SCENE) this.toldOf.isTurnedFrom = false;
+    if (turnsTo) this.toldOf.z = turnsTo.z;
     let goal = 0;
-    if (turnsTo && isNarrow && !isStanding && this.turnsByItself && camera.position.z - turnsTo.z > 1) {
+    if (turnsTo && !this.toldOf.isTurnedFrom && Math.abs(head.yaw) < TURNED && isNarrow && !isStanding && this.turnsByItself && camera.position.z - turnsTo.z > 1) {
       // A bend carries it to the side as well.
       const seen = line.toWorld(turnsTo, new THREE.Vector3()).applyMatrix4(gfx.camera.matrixWorldInverse);
       const aside = look.yaw + Math.atan2(-seen.x, -seen.z);
-      goal = clamp(aside, -FOLLOWS_TOLD.most, FOLLOWS_TOLD.most);
+      goal = clamp(aside, -FOLLOWS_TOLD.most, FOLLOWS_TOLD.most) - head.yaw;
     }
     this.towardsTold = approach(this.towardsTold, goal, FOLLOWS_TOLD.rate, dt);
   }
