@@ -102,7 +102,7 @@ export class RideStoryteller {
     let next: { at: THREE.Vector3; lines: readonly Line[]; z: number } | null = null;
     for (const { about, hall, lines } of this.told.untoldScenes) {
       const { at, stop } = this.sceneAt(about, hall);
-      if (at && stop && stop.z < z && stop.z > until && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
+      if (at && stop && stop.z - z < TOLD_UNTIL && stop.z > until && (!next || stop.z > next.z)) next = { at, lines, z: stop.z };
     }
     return next;
   }
