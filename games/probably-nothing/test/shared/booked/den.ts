@@ -1,10 +1,10 @@
 import type { Booked } from "../booked.ts";
 
-/** The end of the game asks the player what it was, and is over a little sooner than before. */
+/** The end of the game asks the player what it was, and takes as long as before. */
 export default {
   seconds: [
     { where: "ride morning", adds: 3.2, why: "whoever plays hangs up what it was: a label is carried, and GM-9 says one line" },
-    { where: "ride morning", adds: -4.4, why: "the board stays 4.3 s and not 6, the row and the question are one piece, and the waits between beats are gone", isWaiting: true },
+    { where: "ride morning", adds: -3.1, why: "the board stays 4.3 s and not 6, the row and the question are one piece, and the waits between beats are gone", isWaiting: true },
   ],
   costs: [{ ride: "morning", draws: 5 }],
   looks: [
