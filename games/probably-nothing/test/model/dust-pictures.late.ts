@@ -37,5 +37,5 @@ test.for(DUST_PICTURES)("$what is seen by enough of those who come through the r
     runs.push({ who, seed, seen: looks > 0 ? found / looks : 0, begins, talks });
   }
   const share = runs.filter(({ seen }) => seen >= MET.seen).length / runs.length;
-  expect({ isMet: share >= LEAST[id]!, isCalm: runs.every(({ begins, talks }) => begins <= 1 && talks === 0), share, runs }).toMatchObject({ isMet: true, isCalm: true });
+  expect({ isMet: share >= LEAST[id]!, isCalm: runs.every(({ begins, talks }) => begins <= 1 && talks === 0) }, `Seen in ${share} of them: ${runs.map(({ who, seed, seen }) => `${who} ${seed} ${seen.toFixed(2)}`).join("; ")}`).toEqual({ isMet: true, isCalm: true });
 });

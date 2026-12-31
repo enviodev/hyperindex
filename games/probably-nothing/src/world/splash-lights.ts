@@ -62,7 +62,7 @@ export class SplashLights {
         match = near.findIndex(({ position }, i) => !taken.has(i) && !this.lights.some((other) => other !== light && other.intensity > 0.02 && other.position.distanceTo(position) < 1.2));
         if (match >= 0) light.position.copy(near[match]!.position).addScaledVector(near[match]!.normal, ABOVE);
       }
-      const splash = rest.isOn || rest.seconds <= 0 ? near[match] : undefined, isOn = splash !== undefined;
+      const splash = this.isFirst || rest.isOn || rest.seconds <= 0 ? near[match] : undefined, isOn = splash !== undefined;
       if (isOn !== rest.isOn) Object.assign(rest, { isOn, seconds: RESTS });
       if (splash) {
         taken.add(match);
