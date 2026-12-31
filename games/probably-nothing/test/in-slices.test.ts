@@ -77,7 +77,7 @@ test("the sounds of the toys wait until the place is there, and the hum joins in
   goOnPaper(paper, audio, 0.25, () => {});
   const halfway = level();
   goOnPaper(paper, audio, 0.75, () => {});
-  expect({ whileLoading, hums: hum!.loop, squeaks: squeak !== undefined, atFirst, halfway: Math.round((halfway / level()) * 10) / 10, isHeard: level() > 0.1 }).toEqual({ whileLoading: 0, hums: true, squeaks: true, atFirst: 0, halfway: 0.5, isHeard: true });
+  expect({ whileLoading, hums: hum!.loop, squeaks: squeak !== undefined, atFirst, halfway: Math.round((halfway / level()) * 10) / 10, isHeard: level() > 0.02 }).toEqual({ whileLoading: 0, hums: true, squeaks: true, atFirst: 0, halfway: 0.5, isHeard: true });
 });
 
 const BEAT = 60 / 84;

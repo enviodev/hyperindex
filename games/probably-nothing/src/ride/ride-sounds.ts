@@ -1,11 +1,16 @@
 import type { GameAudio, SongId } from "../engine/audio.ts";
 import { clamp } from "../engine/math.ts";
+import { DARK_HALL_STEPS, darkHallAt, type RoomId } from "../engine/room.ts";
+import type { DaylightChapter } from "../world/daylight-hours.ts";
 import { HALL_LENGTH } from "../world/hall-light.ts";
 import { COLD, type Hall } from "../world/tunnel.ts";
+import { LOOKS, QUIET_RIDES } from "./looks-of-rides.ts";
 import type { YearCounter } from "./year-counter.ts";
 
 /** Seconds from one thing that was read to the next that still make a run of them. */
 const RUN = 1.2;
+/** People lost what they had, or are about to: what goes on by itself is softer. */
+const SOFTER: ReadonlySet<string> = new Set([...QUIET_RIDES, "letters", "locks"]);
 
 /** What is heard of the ride itself: its song, the rails, the lamps, and what the lamp of the wagon finds. */
 export class RideSounds {
@@ -14,19 +19,31 @@ export class RideSounds {
   private joint = 0;
   private run = 0;
   private sinceRead = 9;
+  /** Where it echoes as on most of the way. */
+  private hall: RoomId = "nursery";
 
   constructor(audio: GameAudio) {
     this.audio = audio;
   }
-  begin(song: SongId): void {
+  begin(song: SongId, look: DaylightChapter = "genesis"): void {
     const { audio } = this;
+    this.hall = LOOKS[look].style;
     audio.play(song);
     audio.gateMusic(1, 2);
-    audio.setSpace(1);
+    audio.setRoom(this.hall);
+    audio.setQuiet(SOFTER.has(look));
     audio.setWind(0.0625);
   }
   update(dt: number): void {
     this.sinceRead += dt;
+  }
+  /** The big computer hangs behind the end of this line. */
+  willNearDarkHall(): void {
+    this.audio.prepareRooms(...DARK_HALL_STEPS);
+  }
+  /** So many metres before the end, on and back: the dark hall is heard before anybody sees what is in it. */
+  nearDarkHall(metres: number): void {
+    this.audio.setRoom(darkHallAt(metres) ?? this.hall);
   }
   /** Under the wheels, on and back. */
   rolls(speed: number, dt: number): void {
@@ -57,5 +74,6 @@ export class RideSounds {
   end(): void {
     const { audio } = this;
     for (const set of [audio.setCart, audio.setRigs, audio.setSteam, audio.cryo, audio.hum, audio.musicBox]) set.call(audio, 0);
+    audio.setQuiet(false);
   }
 }

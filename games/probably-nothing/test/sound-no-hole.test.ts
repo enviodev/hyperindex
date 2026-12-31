@@ -135,8 +135,8 @@ test.skipIf(whyNothingIsHeard)("the song is softer under a voice, and never gone
     const [from, to] = [i * each + 2, i * each + 1.5 + SPEAKS];
     return Math.round(peakOf(under, from, to) - peakOf(alone, from, to));
   });
-  // 0.42 is 7.5 dB.
-  expect({ softer, wanted: softer.every((decibels) => decibels <= -6 && decibels >= -9) }).toEqual({ softer, wanted: true });
+  // 0.32 is 10 dB.
+  expect({ softer, wanted: softer.every((decibels) => decibels <= -8 && decibels >= -12) }).toEqual({ softer, wanted: true });
 }, 60_000);
 
 test.skipIf(whyNothingIsHeard)("long after a voice the song is as loud as it was before", async () => {

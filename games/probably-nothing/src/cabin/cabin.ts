@@ -765,7 +765,7 @@ export class Cabin implements Place {
     };
     gfx.grey = state.mood === "dark" ? DARK.grey : 0;
     gfx.exposure = state.mood === "morning" ? 1.15 : 0.9;
-    audio.setSpace(0.12);
+    audio.setRoom("cabin");
     audio.setWind(state.mood === "dark" ? 0.0125 : 0.0875);
     this.console.update(1);
     this.moveCamera(1);

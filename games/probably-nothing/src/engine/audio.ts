@@ -1,8 +1,10 @@
 import type { Device } from "../story/cast.ts";
+import { Echoes } from "./echoes.ts";
 import { atOnce, inSlices } from "./in-slices.ts";
-import { clamp } from "./math.ts";
+import { clamp, lerp } from "./math.ts";
 import { Beat, Part } from "./notes-ahead.ts";
 import { turnDown, wake } from "./open-sound.ts";
+import type { RoomId } from "./room.ts";
 import { musicLevel, Theme } from "./theme.ts";
 import { type MadeOf, TOY_SOUNDS, type ToySound } from "./toy-sounds.ts";
 
@@ -16,6 +18,8 @@ interface Song {
   /** Notes in a bar, out of eight. */
   busy: number;
   brightness: number;
+  /** What makes it as loud as the others: a slow song has fewer notes, and a dark one is heard less. */
+  volume: number;
 }
 
 const MINOR = [0, 2, 3, 5, 7, 8, 10];
@@ -26,15 +30,15 @@ const LYDIAN = [0, 2, 4, 6, 7, 9, 11];
 
 const SONGS = {
   // Its notes are those of the theme, which goes round by itself.
-  cabin: { bpm: 84, root: 45, scale: DORIAN, chords: [0, 3, 5, 4], busy: 0, brightness: 0.3 },
-  bright: { bpm: 96, root: 48, scale: LYDIAN, chords: [0, 4, 1, 5], busy: 4, brightness: 0.5 },
-  silly: { bpm: 112, root: 50, scale: MAJOR, chords: [0, 5, 3, 4], busy: 6, brightness: 0.6 },
-  grand: { bpm: 104, root: 43, scale: MINOR, chords: [0, 5, 2, 6], busy: 6, brightness: 0.55 },
-  grief: { bpm: 60, root: 45, scale: MINOR, chords: [0, 5, 3, 4], busy: 2, brightness: 0.2 },
-  engine: { bpm: 100, root: 40, scale: PHRYGIAN, chords: [0, 0, 1, 0], busy: 5, brightness: 0.35 },
-  uneasy: { bpm: 72, root: 42, scale: PHRYGIAN, chords: [0, 1, 0, 6], busy: 2, brightness: 0.18 },
+  cabin: { bpm: 84, root: 45, scale: DORIAN, chords: [0, 3, 5, 4], busy: 0, brightness: 0.3, volume: 1 },
+  bright: { bpm: 96, root: 48, scale: LYDIAN, chords: [0, 4, 1, 5], busy: 4, brightness: 0.5, volume: 1.09 },
+  silly: { bpm: 112, root: 50, scale: MAJOR, chords: [0, 5, 3, 4], busy: 6, brightness: 0.6, volume: 0.95 },
+  grand: { bpm: 104, root: 43, scale: MINOR, chords: [0, 5, 2, 6], busy: 6, brightness: 0.55, volume: 1.07 },
+  grief: { bpm: 60, root: 45, scale: MINOR, chords: [0, 5, 3, 4], busy: 2, brightness: 0.2, volume: 1.37 },
+  engine: { bpm: 100, root: 40, scale: PHRYGIAN, chords: [0, 0, 1, 0], busy: 5, brightness: 0.35, volume: 1.13 },
+  uneasy: { bpm: 72, root: 42, scale: PHRYGIAN, chords: [0, 1, 0, 6], busy: 2, brightness: 0.18, volume: 1.3 },
   // The machine has kept this time all along.
-  together: { bpm: 84, root: 48, scale: MAJOR, chords: [0, 4, 5, 3], busy: 6, brightness: 0.55 },
+  together: { bpm: 84, root: 48, scale: MAJOR, chords: [0, 4, 5, 3], busy: 6, brightness: 0.55, volume: 1.05 },
 } satisfies Record<string, Song>;
 export type SongId = keyof typeof SONGS;
 
@@ -44,8 +48,16 @@ const CRYO_BPM = 84;
 const AHEAD = { onTheWay: 1.2, loading: 4 };
 /** Seconds in which notes go that were in already when another song begins: of the tune, and of the ground under it. */
 const TAKEN_BACK_IN = { tune: 0.12, ground: 0.4 };
-/** How loud the song goes on while somebody speaks. */
-const UNDER_A_VOICE = 0.42;
+/** How loud the song and the rigs go on while somebody speaks. */
+const UNDER_A_VOICE = { song: 0.32, rigs: 0.5 };
+/** What goes on by itself, where people lost what they had: 3 dB less. */
+const QUIETER = 0.71;
+/** After the limiter, which makes up for what it takes away and a little more. */
+const AFTER_LIMITER = 0.9;
+/** The limiter takes 3 ms to notice a bang. What is over `from` until then is bent, and nothing ever gets over `most`: 1 dB under the top. `hears` is how much more than the top it can be given. */
+const CEILING = { from: 0.7, most: 0.88, hears: 4 } as const;
+/** Seconds in which the same sound again is a crowd of them. */
+const CROWDED_WITHIN = 0.1;
 /** Seconds from the moment that everything is turned down until nothing is worked out any more. */
 const STILL_AFTER = 0.3;
 /** Seconds that the hum takes to join in when it is worked out after somebody wanted to hear it. */
@@ -55,8 +67,8 @@ const QUICK: ReadonlySet<ToySound> = new Set(["tock", "pop", "tooth", "tape", "c
 
 /** What each of the three volumes in the settings is for. */
 type Group = "music" | "effects" | "voices";
-/** Where sounds go in. The musical box keeps to the volume of the music, but not to what the story does with it. */
-type Entrance = Group | "musicalBox";
+/** Where sounds go in. The musical box keeps to the volume of the music, but not to what the story does with it. The world is what goes on by itself, and rigs make way for a voice. */
+type Entrance = Group | "musicalBox" | "world" | "rigs";
 
 /** The way straight out and the way through the echo. They are always turned together, or the echo would give away what has been turned down. */
 class Ways {
@@ -82,12 +94,25 @@ function glide(param: AudioParam, value: number, seconds: number, now: number): 
   else param.setValueAtTime(value, now);
 }
 
-/** How much of each goes into the hall, for all of it that goes straight out. */
-const ECHO = { music: 0.45, theme: 0.12, musicalBox: 0.3, voices: 0.16, intercom: 0.9, effects: 0.35 };
+/** How much of each goes into the room, for all of it that goes straight out. */
+const ECHO = { music: 0.45, theme: 0.1, musicalBox: 0.3, voices: 0.16, intercom: 0.9, effects: 0.35 };
 /** What goes in with this much is heard as loud as it says, at the usual volume for effects. */
 const AS_IT_IS = 1.25;
+/** Root mean square of the words of a line before it goes into a speaker. Each is brought to it, for no two were recorded equally loud. */
+const SPOKEN_AT = 0.13;
+/** What brings the words out of each speaker to the same loudness. */
+const COMES_OUT_AT: Record<Device, number> = { radio: 0.61, telephone: 0.59, intercom: 0.36 };
 /** Root mean square of his loud syllables, once his small speaker is through with them: 19 in 20 moments of his recordings are under it. */
 const HIS_LOUDEST = 0.4;
+
+/** How loud the foot of the giant is, and the cups on the shelf that tremble under it, by how near it is. */
+const STEPS = [{ near: 0, foot: 0, cups: 0 }, { near: 0.15, foot: 0.045, cups: 0.24 }, { near: 0.3, foot: 0.087, cups: 0.39 }, { near: 0.55, foot: 0.19, cups: 0.52 }, { near: 0.9, foot: 0.42, cups: 0.62 }, { near: 1, foot: 0.47, cups: 0.68 }] as const;
+function stepAt(near: number): { foot: number; cups: number } {
+  const next = STEPS.findIndex((step) => step.near >= near);
+  const [from, to] = [STEPS[Math.max(0, next - 1)]!, STEPS.at(next)!];
+  const t = clamp((near - from.near) / (to.near - from.near || 1), 0, 1);
+  return { foot: lerp(from.foot, to.foot, t), cups: lerp(from.cups, to.cups, t) };
+}
 
 /** Everything there is to hear. The voices are recorded; the rest is made here, and the tune is the hash of the block you're in. */
 export class GameAudio {
@@ -96,8 +121,11 @@ export class GameAudio {
   /** After the story's own, so what is asked for while the settings are open leaves that alone. */
   private readonly hush: Ways;
   private readonly gate: Ways;
-  /** Makes room for whoever is speaking. */
+  /** Make room for whoever is speaking. */
   private readonly duck: Ways;
+  private readonly rigsDuck: Ways;
+  /** Softer where people lost what they had. */
+  private readonly world: Ways;
   private readonly entrances: Record<Entrance, Ways>;
   private readonly waysIn = new Map<string, AudioNode>();
   /** How to stop each recording that is playing. */
@@ -106,11 +134,12 @@ export class GameAudio {
   private stillness: ReturnType<typeof setTimeout> | undefined;
   /** Where nearly every effect goes in. */
   private readonly effects: AudioNode;
+  /** For what goes on by itself, whether or not anybody touches it. */
+  private readonly around: AudioNode;
   /** For what is only heard from the other end of the line, or a moment after the sound itself. */
   private readonly echoes: AudioNode;
   private theme: Theme | null;
-  private readonly hall: ConvolverNode;
-  private readonly room: GainNode;
+  private readonly rooms: Echoes;
   private readonly noise: AudioBuffer;
   private readonly crackle: AudioBuffer;
   private readonly rumble: { gain: GainNode; filter: BiquadFilterNode };
@@ -126,6 +155,8 @@ export class GameAudio {
   /** Resolves once every toy has its sound. */
   readonly whenToysSound: Promise<void>;
   private goOnMaking: (() => void) | null = null;
+  /** When each of the sounds that come in crowds was begun lately. */
+  private readonly crowds = new Map<ToySound, number[]>();
   private readonly lastImpact = new Map<MadeOf, number>();
   /** What the robot says, as it is recorded: before its volume, for that has nothing to do with how he moves. */
   private readonly ear: AnalyserNode;
@@ -154,24 +185,27 @@ export class GameAudio {
       return node;
     };
     const limiter = context.createDynamicsCompressor();
-    limiter.threshold.value = -10;
-    limiter.ratio.value = 6;
-    limiter.attack.value = 0.004;
-    limiter.release.value = 0.2;
-    limiter.connect(context.destination);
-    const master = gain(0.9, limiter);
-    this.hall = context.createConvolver();
-    this.hall.buffer = this.impulse(2.8);
-    this.room = gain(0.4, master);
-    this.hall.connect(this.room);
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.15;
+    const ceiling = context.createWaveShaper();
+    ceiling.curve = ceilingCurve();
+    ceiling.connect(context.destination);
+    limiter.connect(gain(AFTER_LIMITER / CEILING.hears, ceiling));
+    this.rooms = new Echoes(context, limiter, "cabin");
 
-    const out = { dry: master, wet: this.hall };
+    const out = { dry: limiter, wet: this.rooms.entrance };
     this.faders = { music: new Ways(context, out, 0.5), effects: new Ways(context, out, 0.8), voices: new Ways(context, out) };
     this.hush = new Ways(context, this.faders.music);
     this.gate = new Ways(context, this.hush);
     this.duck = new Ways(context, this.gate);
-    this.entrances = { ...this.faders, music: this.duck, musicalBox: this.faders.music };
+    this.world = new Ways(context, this.faders.effects);
+    this.rigsDuck = new Ways(context, this.world);
+    this.entrances = { ...this.faders, music: this.duck, musicalBox: this.faders.music, world: this.world, rigs: this.rigsDuck };
     this.effects = this.out("effects", ECHO.effects);
+    this.around = this.out("world", ECHO.effects);
     this.echoes = this.out("effects", AS_IT_IS, 0);
     this.ground = new Part(this.out("music", ECHO.music));
     this.tune = new Part(this.out("music", ECHO.music));
@@ -186,12 +220,12 @@ export class GameAudio {
     const clicks = this.crackle.getChannelData(0);
     for (let i = 0; i < clicks.length; i++) clicks[i] = Math.random() < 0.0012 ? (Math.random() * 2 - 1) * Math.random() : (Math.random() * 2 - 1) * 0.02;
 
-    this.rumble = { gain: gain(0, this.effects), filter: context.createBiquadFilter() };
+    this.rumble = { gain: gain(0, this.around), filter: context.createBiquadFilter() };
     this.rumble.filter.type = "lowpass";
     this.rumble.filter.frequency.value = 90;
     this.loop(this.noise).connect(this.rumble.filter).connect(this.rumble.gain);
-    this.wind = gain(0, this.out("effects", 0));
-    this.cooler = gain(0, this.out("effects", 0));
+    this.wind = gain(0, this.out("world", 0));
+    this.cooler = gain(0, this.out("world", 0));
     this.breaths = new Beat(context.currentTime, 60 / CRYO_BPM);
     const howl = context.createBiquadFilter();
     howl.type = "bandpass";
@@ -204,8 +238,8 @@ export class GameAudio {
     drift.connect(depth);
     drift.start();
     this.loop(this.noise).connect(howl).connect(this.wind);
-    this.rigs = gain(0, this.effects);
-    for (const [hertz, volume] of [[47, 0.5], [94.6, 0.3], [141, 0.16], [212, 0.08]] as const) {
+    this.rigs = gain(0, this.out("rigs", ECHO.effects));
+    for (const [hertz, volume] of [[47, 0.105], [94.6, 0.063], [141, 0.034], [212, 0.017]] as const) {
       const motor = context.createOscillator();
       motor.type = "sawtooth";
       motor.frequency.value = hertz;
@@ -218,21 +252,21 @@ export class GameAudio {
     const fans = context.createBiquadFilter();
     fans.type = "bandpass";
     fans.frequency.value = 700;
-    this.loop(this.noise).connect(fans).connect(gain(0.7, this.rigs));
-    this.steam = gain(0, this.effects);
+    this.loop(this.noise).connect(fans).connect(gain(0.147, this.rigs));
+    this.steam = gain(0, this.around);
     const hiss = context.createBiquadFilter();
     hiss.type = "highpass";
     hiss.frequency.value = 2600;
-    this.loop(this.noise).connect(hiss).connect(this.steam);
+    this.loop(this.noise).connect(hiss).connect(gain(0.12, this.steam));
 
-    this.humming = gain(0, this.effects);
+    this.humming = gain(0, this.around);
     this.box = gain(0, this.out("musicalBox", ECHO.musicalBox));
     this.tines = new Part(this.box);
-    theme?.leadTo(this.out("music", ECHO.theme));
+    theme?.leadTo(this.wayForTheme);
     this.whenToysSound = this.makeToys();
   }
 
-  /** The only way in for whatever makes a sound: `dry` of it straight, and `echo` of it into the hall. Both keep to the volume of their group. */
+  /** The only way in for whatever makes a sound: `dry` of it straight, and `echo` of it into the room. Both keep to the volume of their group. */
   private out(to: Entrance, echo: number, dry = 1): AudioNode {
     const name = `${to} ${echo} ${dry}`;
     let entrance = this.waysIn.get(name);
@@ -250,27 +284,17 @@ export class GameAudio {
     return entrance;
   }
 
+  /** A little softer than it is on the first screen, or it would lead more than any other song. */
+  private get wayForTheme(): AudioNode {
+    return this.out("music", ECHO.theme, 0.85);
+  }
+
   private loop(buffer: AudioBuffer): AudioBufferSourceNode {
     const source = this.context.createBufferSource();
     source.buffer = buffer;
     source.loop = true;
     source.start(0, Math.random());
     return source;
-  }
-  private impulse(seconds: number): AudioBuffer {
-    const { sampleRate } = this.context;
-    const buffer = this.context.createBuffer(2, sampleRate * seconds, sampleRate);
-    for (let channel = 0; channel < 2; channel++) {
-      const data = buffer.getChannelData(channel);
-      let low = 0;
-      for (let i = 0; i < data.length; i++) {
-        // Rock swallows the high end first.
-        const t = i / data.length;
-        low += ((Math.random() * 2 - 1) - low) * (0.6 - t * 0.5);
-        data[i] = low * (1 - t) ** 3;
-      }
-    }
-    return buffer;
   }
   private glide(param: AudioParam, value: number, seconds: number): void {
     glide(param, value, seconds, this.context.currentTime);
@@ -317,7 +341,7 @@ export class GameAudio {
     this.hasVolume = true;
     this.faders.music.turn(musicLevel(music), seconds);
     this.faders.effects.turn(effects, seconds);
-    this.faders.voices.turn(voices * 1.5, seconds);
+    this.faders.voices.turn(voices * 1.06, seconds);
     this.voiceLevel = voices;
     clearTimeout(this.stillness);
     if (music + effects + voices > 0) turnDown(this.context, false);
@@ -337,21 +361,29 @@ export class GameAudio {
   wake(): void {
     wake(this.context);
   }
-  /** 0 is a small warm room, 1 is a mine. */
-  setSpace(size: number): void {
-    this.glide(this.room.gain, 0.12 + size * 0.5, 1);
+  /** Where we are, by how it echoes. */
+  setRoom(id: RoomId): void {
+    this.rooms.goTo(id);
+  }
+  /** Works out how these echo before anybody gets there. */
+  prepareRooms(...ids: RoomId[]): void {
+    void this.rooms.prepare(...ids);
+  }
+  /** What goes on by itself holds back on a ride on which people lost something. Voices and hands don't. */
+  setQuiet(isQuiet: boolean): void {
+    this.world.turn(isQuiet ? QUIETER : 1, 0.5);
   }
 
   /** Where sounds go in that are made elsewhere, such as the breathing in the dark. They keep to the player's volume for effects. */
   get elsewhere(): AudioNode {
-    return this.effects;
+    return this.out("effects", ECHO.effects * 0.8, 0.8);
   }
 
   // ---- The things that are always there ----
 
   /** How fast the cart is going, in metres a second. */
   setCart(speed: number): void {
-    this.glide(this.rumble.gain.gain, clamp(speed / 9, 0, 1.4) * 0.55, 0.3);
+    this.glide(this.rumble.gain.gain, clamp(speed / 9, 0, 1.4) * 1.1, 0.3);
     this.glide(this.rumble.filter.frequency, 60 + speed * 11, 0.3);
   }
   setWind(volume: number): void {
@@ -365,7 +397,7 @@ export class GameAudio {
   }
   /** A letter that knows whose it is. 0 to 1. */
   hum(level: number): void {
-    this.glide(this.humming.gain, level * 0.3, 0.25);
+    this.glide(this.humming.gain, level * 0.16, 0.25);
   }
   /** The machine's cooler: a pulse tube, two dry breaths, 84 a minute. */
   cryo(volume: number): void {
@@ -382,7 +414,7 @@ export class GameAudio {
     this.song = SONGS[id];
     this.takeSongBack();
     if (id === "cabin") {
-      if (!this.theme) (this.theme = new Theme(this.context)).leadTo(this.out("music", ECHO.theme));
+      if (!this.theme) (this.theme = new Theme(this.context)).leadTo(this.wayForTheme);
       void this.theme.play(1.5);
       return;
     }
@@ -430,11 +462,12 @@ export class GameAudio {
   update(): void {
     const { currentTime, state } = this.context;
     if (state !== "running") return;
+    this.rooms.update();
     const until = currentTime + (this.isBusyLoading ? AHEAD.loading : AHEAD.onTheWay);
     if (this.coolerLevel > 0) {
       for (const { at } of this.breaths.due(currentTime, until)) {
-        this.noiseHit(at, 1, 0.18, "bandpass", 900, this.cooler, 500);
-        this.noiseHit(at + 0.3, 0.6, 0.18, "bandpass", 500, this.cooler, 900);
+        this.noiseHit(at, 1.47, 0.18, "bandpass", 900, this.cooler, 500);
+        this.noiseHit(at + 0.3, 0.88, 0.18, "bandpass", 500, this.cooler, 900);
       }
     }
     if (!this.eighths) return;
@@ -466,8 +499,8 @@ export class GameAudio {
     if ((digit + step * 3) % 8 >= this.song.busy) return;
     const note = [0, 2, 4, 6, 7, 9, 11, 14][digit % 8]!;
     const loud = 0.078 + (beat % 4 === 0 ? 0.039 : 0);
-    this.piano(this.degree(chord + note, 1), time + digit * 0.0015, loud, this.tune.entrance);
-    if (this.boxLevel > 0) this.playToy("tine", { volume: loud * 3, pitch: frequency(this.degree(chord + note, 2)) / 440, at: time, to: this.tines.entrance });
+    this.piano(this.degree(chord + note, 1), time + digit * 0.0015, loud, this.tune.entrance, this.song.volume);
+    if (this.boxLevel > 0) this.playToy("tine", { volume: loud * 3 * this.song.volume, pitch: frequency(this.degree(chord + note, 2)) / 440, at: time, to: this.tines.entrance });
   }
 
   /** Whatever sounds once begins here. While the browser keeps still time stands still as well, and everything would sound together once it goes on. */
@@ -494,20 +527,20 @@ export class GameAudio {
     return node;
   }
   /** Felt on strings: a soft fundamental, quickly fading harmonics, and the knock of the key. */
-  private piano(midi: number, time: number, volume: number, to: AudioNode): void {
+  private piano(midi: number, time: number, volume: number, to: AudioNode, times = 1): void {
     const hertz = frequency(midi);
     for (const [ratio, share, ring] of [[1, 1, 2.4], [2.001, 0.42, 1.3], [3.004, 0.16, 0.7], [4.01, 0.07 * this.song.brightness * 2, 0.4]] as const) {
-      const gain = this.envelope(time, volume * share, 0.006, ring);
+      const gain = this.envelope(time, volume * share * times, 0.006, ring);
       this.oscillator("sine", hertz * ratio, time, ring + 0.1).connect(gain).connect(to);
     }
-    this.noiseHit(time, volume * 0.22, 0.03, "lowpass", 500, to);
+    this.noiseHit(time, volume * 0.22 * times, 0.03, "lowpass", 500, to);
   }
   private string(midi: number, time: number, volume: number, ring: number): void {
     const filter = this.context.createBiquadFilter();
     filter.type = "lowpass";
     filter.frequency.setValueAtTime(500, time);
     filter.frequency.exponentialRampToValueAtTime(120, time + ring);
-    const gain = this.envelope(time, volume, 0.012, ring);
+    const gain = this.envelope(time, volume * this.song.volume, 0.012, ring);
     this.oscillator("triangle", frequency(midi), time, ring + 0.1).connect(filter).connect(gain).connect(this.ground.entrance);
   }
   private pad(midi: number, time: number, length: number, volume: number): void {
@@ -517,7 +550,7 @@ export class GameAudio {
     filter.frequency.linearRampToValueAtTime(320 + this.song.brightness * 1100, time + length * 0.6);
     const gain = this.context.createGain();
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(volume, time + length * 0.35);
+    gain.gain.linearRampToValueAtTime(volume * this.song.volume, time + length * 0.35);
     gain.gain.linearRampToValueAtTime(0.0001, time + length * 1.2);
     for (const detune of [-7, 6]) this.oscillator("sawtooth", frequency(midi), time, length * 1.25, detune).connect(filter);
     filter.connect(gain).connect(this.ground.entrance);
@@ -558,24 +591,30 @@ export class GameAudio {
         : device === "telephone"
           ? [filter("highpass", 480, 0.9), filter("lowpass", 2700, 0.9), filter("peaking", 1100, 1.2, 7), drive(context, 3.4)]
           : [filter("highpass", 200), filter("lowpass", 2300), drive(context, 5)];
-    let last: AudioNode = source;
+    const evens = context.createGain();
+    evens.gain.value = SPOKEN_AT / Math.max(SPOKEN_AT / 4, loudWordsIn(recording, lead, length));
+    let last: AudioNode = source.connect(evens);
     for (const node of chain) last = last.connect(node);
-    last.connect(panner).connect(this.out("voices", device === "intercom" ? ECHO.intercom : ECHO.voices));
+    const level = context.createGain();
+    level.gain.value = COMES_OUT_AT[device];
+    last.connect(level).connect(panner).connect(this.out("voices", device === "intercom" ? ECHO.intercom : ECHO.voices));
     if (device === "radio") last.connect(this.ear);
     source.start(context.currentTime + 0.04, lead, length + 0.12);
     // Words come first, and the song goes on under them.
-    this.duck.turn(UNDER_A_VOICE, 0.25);
+    this.duck.turn(UNDER_A_VOICE.song, 0.25);
+    this.rigsDuck.turn(UNDER_A_VOICE.rigs, 0.25);
     source.onended = () => {
       this.speaking.delete(stop);
-      if (this.speaking.size === 0) this.duck.turn(1, 1.2);
+      if (this.speaking.size > 0) return;
+      for (const duck of [this.duck, this.rigsDuck]) duck.turn(1, 1.2);
     };
     let line: AudioBufferSourceNode | null = null;
     if (device === "telephone" || device === "radio") {
       line = context.createBufferSource();
       line.buffer = this.crackle;
-      const level = context.createGain();
-      level.gain.value = device === "telephone" ? 0.11 : 0.05;
-      line.connect(level).connect(panner);
+      const crackles = context.createGain();
+      crackles.gain.value = device === "telephone" ? 0.11 : 0.05;
+      line.connect(crackles).connect(level);
       line.start(context.currentTime, Math.random() * 2, length + 0.3);
     }
     const stop = () => {
@@ -608,105 +647,106 @@ export class GameAudio {
   /** A small bulb comes on: a glass tick, and a note of the chord that is playing. */
   read(run: number): void {
     const chord = this.chordOf(this.eighths?.stepAt(this.now) ?? 0);
-    this.piano(this.degree(chord + [0, 2, 4, 7, 9, 11, 14, 16][run % 8]!, 2), this.now, 0.086, this.effects);
-    this.noiseHit(this.now, 0.1, 0.02, "highpass", 5200, this.effects);
+    this.piano(this.degree(chord + [0, 2, 4, 7, 9, 11, 14, 16][run % 8]!, 2), this.now, 0.068, this.effects);
+    this.noiseHit(this.now, 0.08, 0.02, "highpass", 5200, this.effects);
   }
   /** A hall lamp: the relay, then the ballast. */
   clunk(volume = 1): void {
-    this.noiseHit(this.now, 0.7 * volume, 0.07, "lowpass", 900, this.effects, 160);
-    this.tone("sine", 128, 62, 0.16, 0.5 * volume);
-    this.noiseHit(this.now + 0.012, 0.2 * volume, 0.05, "bandpass", 2300, this.effects, 1500, 6);
-    this.tone("sawtooth", 100, 100, 0.9, 0.018 * volume, 0.1);
+    this.noiseHit(this.now, 0.55 * volume, 0.07, "lowpass", 900, this.effects, 160);
+    this.tone("sine", 128, 62, 0.16, 0.4 * volume);
+    this.noiseHit(this.now + 0.012, 0.16 * volume, 0.05, "bandpass", 2300, this.effects, 1500, 6);
+    this.tone("sawtooth", 100, 100, 0.9, 0.014 * volume, 0.1);
   }
   /** Flat. No note, and hardly any echo. */
   coldLamp(): void {
-    this.noiseHit(this.now, 0.18 * AS_IT_IS, 0.03, "highpass", 1800, this.out("effects", 0));
+    this.noiseHit(this.now, 0.35 * AS_IT_IS, 0.03, "highpass", 1800, this.out("world", 0));
   }
   railJoint(speed: number): void {
-    for (const delay of [0, 0.62 / Math.max(2, speed)]) this.noiseHit(this.now + delay, 0.16, 0.05, "bandpass", 420, this.effects, 210, 2.4);
+    for (const delay of [0, 0.62 / Math.max(2, speed)]) this.noiseHit(this.now + delay, 1.45, 0.05, "bandpass", 420, this.around, 210, 1);
   }
   strike(): void {
-    this.noiseHit(this.now, 0.055 + Math.random() * 0.03, 0.018, "bandpass", 2400 + Math.random() * 900, this.effects, undefined, 3);
+    this.noiseHit(this.now, 0.28 + Math.random() * 0.16, 0.018, "bandpass", 2400 + Math.random() * 900, this.effects, undefined, 3);
   }
   ring(): void {
     for (let i = 0; i < 2; i++) {
       for (let j = 0; j < 14; j++) {
-        this.tone("sine", 1240, 1236, 0.09, 0.07, i * 0.62 + j * 0.032);
-        this.tone("sine", 1560, 1554, 0.08, 0.05, i * 0.62 + j * 0.032 + 0.016);
+        this.tone("sine", 1240, 1236, 0.09, 0.14, i * 0.62 + j * 0.032);
+        this.tone("sine", 1560, 1554, 0.08, 0.1, i * 0.62 + j * 0.032 + 0.016);
       }
     }
   }
   pickUp(): void {
-    this.noiseHit(this.now, 0.3, 0.04, "bandpass", 1500, this.effects, 700, 2);
-    this.noiseHit(this.now + 0.09, 0.16, 0.05, "bandpass", 900, this.effects, 500, 2);
+    this.noiseHit(this.now, 1.4, 0.04, "bandpass", 1500, this.effects, 700, 1);
+    this.noiseHit(this.now + 0.09, 0.74, 0.05, "bandpass", 900, this.effects, 500, 1);
   }
   /** A teller's bell. */
   bell(volume = 1): void {
     for (const [ratio, share, ring] of [[1, 1, 1.9], [2.76, 0.5, 0.9], [5.4, 0.25, 0.4]] as const) {
-      const gain = this.envelope(this.now, 0.13 * volume * share, 0.002, ring);
+      const gain = this.envelope(this.now, 0.057 * volume * share, 0.002, ring);
       this.oscillator("sine", 1568 * ratio, this.now, ring + 0.1).connect(gain);
-      gain.connect(this.effects);
+      gain.connect(this.around);
     }
   }
   brake(): void {
-    this.noiseHit(this.now, 0.24, 0.9, "bandpass", 2900, this.effects, 1900, 14);
-    this.noiseHit(this.now, 0.3, 0.5, "lowpass", 500, this.effects, 90);
+    this.noiseHit(this.now, 0.55, 0.9, "bandpass", 2900, this.around, 1900, 14);
+    this.noiseHit(this.now, 0.68, 0.5, "lowpass", 500, this.around, 90);
   }
   fastGear(): void {
     this.noiseHit(this.now, 0.3, 0.06, "lowpass", 800, this.effects, 200);
     this.tone("triangle", 70, 190, 1.1, 0.12);
   }
   key(): void {
-    this.noiseHit(this.now, 0.22, 0.025, "bandpass", 1900 + Math.random() * 700, this.effects, undefined, 2);
-    this.noiseHit(this.now + 0.055, 0.1, 0.02, "bandpass", 1300, this.effects, undefined, 2);
+    this.noiseHit(this.now, 1.2, 0.025, "bandpass", 1900 + Math.random() * 700, this.effects, undefined, 1);
+    this.noiseHit(this.now + 0.055, 0.55, 0.02, "bandpass", 1300, this.effects, undefined, 1);
   }
   denied(): void {
-    for (const delay of [0, 0.17]) this.tone("square", 132, 128, 0.12, 0.09, delay);
+    for (const delay of [0, 0.17]) this.tone("square", 132, 128, 0.12, 0.18, delay);
   }
   confirm(): void {
-    this.bell(0.7);
-    this.noiseHit(this.now + 0.05, 0.4, 0.12, "lowpass", 700, this.effects, 130);
+    this.bell(1.2);
+    this.noiseHit(this.now + 0.05, 0.32, 0.12, "lowpass", 700, this.effects, 130);
   }
   plate(): void {
-    for (const [i, hertz] of [880, 1318, 1760].entries()) this.tone("sine", hertz, hertz * 0.998, 1.4 - i * 0.2, 0.09, i * 0.11);
-    this.noiseHit(this.now, 0.2, 0.05, "bandpass", 3400, this.effects, undefined, 8);
+    for (const [i, hertz] of [880, 1318, 1760].entries()) this.tone("sine", hertz, hertz * 0.998, 1.4 - i * 0.114, 0.051, i * 0.11, this.around);
+    this.noiseHit(this.now, 0.114, 0.05, "bandpass", 3400, this.around, undefined, 8);
   }
   meow(volume = 1, pitch = 1): void {
-    this.tone("triangle", (620 + Math.random() * 180) * pitch, 340 * pitch, 0.24, 0.05 * volume);
+    this.tone("triangle", (620 + Math.random() * 180) * pitch, 340 * pitch, 0.24, 0.28 * volume, 0, this.around);
   }
   scrape(volume = 1): void {
-    this.noiseHit(this.now, 0.16 * volume, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
+    this.noiseHit(this.now, 3.2 * volume, 0.35, "bandpass", 340 + Math.random() * 160, this.effects, 240, 5);
   }
   /** A sheet of paper is folded open. */
   unfold(pitch = 1, volume = 1): void {
-    this.noiseHit(this.now, 0.2 * volume, 0.11, "bandpass", 1300 * pitch, this.effects, 3400 * pitch, 1.4);
+    this.noiseHit(this.now, 1.14 * volume, 0.11, "bandpass", 1300 * pitch, this.effects, 3400 * pitch, 1.4);
   }
   door(seconds: number): void {
-    this.noiseHit(this.now, 0.5, seconds, "lowpass", 180, this.effects, 90);
-    this.noiseHit(this.now + 0.3, 0.06, seconds * 0.8, "bandpass", 760, this.effects, 520, 18);
-    this.noiseHit(this.now + seconds, 0.8, 0.5, "lowpass", 240, this.effects, 60);
+    this.noiseHit(this.now, 1.4, seconds, "lowpass", 180, this.around, 90);
+    this.noiseHit(this.now + 0.3, 0.17, seconds * 0.8, "bandpass", 760, this.around, 520, 18);
+    this.noiseHit(this.now + seconds, 2.26, 0.5, "lowpass", 240, this.around, 60);
   }
   powerDown(): void {
-    this.tone("sawtooth", 94, 22, 3.4, 0.16);
-    this.noiseHit(this.now, 0.3, 3, "bandpass", 700, this.effects, 70);
+    this.tone("sawtooth", 94, 22, 3.4, 0.14);
+    this.noiseHit(this.now, 0.26, 3, "bandpass", 700, this.effects, 70);
   }
   horn(): void {
-    for (const hertz of [116, 147, 233]) this.tone("sawtooth", hertz, hertz * 0.99, 0.9, 0.06);
+    for (const hertz of [116, 147, 233]) this.tone("sawtooth", hertz, hertz * 0.99, 0.9, 0.145);
   }
 
   // ---- Toys ----
 
-  private playToy(name: ToySound, { volume = 1, pitch = 1, at = this.now, below = 0, pan = 0, to = this.effects }: { volume?: number; pitch?: number; at?: number; /** Leaves out what is higher, in hertz. */ below?: number; pan?: number; to?: AudioNode } = {}): void {
+  private playToy(name: ToySound, { volume = 1, pitch = 1, at = this.now, below = 0, above = 0, pan = 0, to = this.effects }: { volume?: number; pitch?: number; at?: number; /** Leaves out what is higher, in hertz. */ below?: number; /** Leaves out what is lower. */ above?: number; pan?: number; to?: AudioNode } = {}): void {
     const buffer = this.soundOf(name);
     if (!buffer) return;
     const source = this.context.createBufferSource();
     source.buffer = buffer;
     source.playbackRate.value = pitch;
     let last: AudioNode = source;
-    if (below) {
+    for (const [type, hertz] of [["lowpass", below], ["highpass", above]] as const) {
+      if (!hertz) continue;
       const filter = this.context.createBiquadFilter();
-      filter.type = "lowpass";
-      filter.frequency.value = Math.min(below, this.context.sampleRate / 2);
+      filter.type = type;
+      filter.frequency.value = Math.min(hertz, this.context.sampleRate / 2);
       last = last.connect(filter);
     }
     if (pan) {
@@ -719,14 +759,21 @@ export class GameAudio {
     last.connect(level).connect(to);
     this.begin(source, at);
   }
+  /** Five friends who pop up at once are a crowd, not a bang: each one more in a moment is that much softer. */
+  private inCrowd(name: ToySound): number {
+    const lately = (this.crowds.get(name) ?? []).filter((at) => this.now - at < CROWDED_WITHIN);
+    lately.push(this.now);
+    this.crowds.set(name, lately);
+    return 1 / lately.length;
+  }
   /** Two wooden blocks meet. Each `step` is a note higher than the one before. */
   tock(step = 0, volume = 1): void {
     const note = Math.round(step);
-    this.playToy("tock", { volume: 0.8 * volume, pitch: 2 ** ([0, 2, 4, 7, 9][((note % 5) + 5) % 5]! / 12 + Math.floor(note / 5)) });
+    this.playToy("tock", { volume: 0.8 * volume * this.inCrowd("tock"), pitch: 2 ** ([0, 2, 4, 7, 9][((note % 5) + 5) % 5]! / 12 + Math.floor(note / 5)) });
   }
   /** That doesn't go there. */
   boing(volume = 1, pitch = 1): void {
-    this.playToy("boing", { volume: 0.6 * volume, pitch: pitch * (0.94 + Math.random() * 0.12) });
+    this.playToy("boing", { volume: 0.32 * volume, pitch: pitch * (0.94 + Math.random() * 0.12) });
   }
   /** Small things, all at once and then not. `count` marbles take `seconds` to come to rest. */
   rattle(count: number, seconds: number, madeOf: MadeOf = "glass"): void {
@@ -734,89 +781,91 @@ export class GameAudio {
     const hits = Math.min(count * 3, Math.ceil(seconds * 45), 140);
     for (let i = 0; i < hits; i++) {
       const part = Math.random() ** 1.7;
-      this.playToy(madeOf, { at: this.now + part * seconds, volume: (0.07 + Math.random() * 0.2) * (1 - part * 0.75), pitch: 0.8 + Math.random() * 0.5, pan: Math.random() - 0.5 });
+      this.playToy(madeOf, { at: this.now + part * seconds, volume: (0.1 + Math.random() * 0.1) * (1 - part * 0.75), pitch: 0.8 + Math.random() * 0.5, pan: Math.random() - 0.5, to: this.around });
     }
   }
   /** Dry wood, turning under a weight. */
   creak(seconds = 1, volume = 1): void {
-    this.playToy("creak", { volume: 0.3 * volume, pitch: clamp(1 / seconds, 0.55, 1.8) * (0.94 + Math.random() * 0.12) });
+    this.playToy("creak", { volume: 0.2 * volume, pitch: clamp(1 / seconds, 0.55, 1.8) * (0.94 + Math.random() * 0.12), to: this.around });
   }
   pop(pitch = 1, volume = 1): void {
-    this.playToy("pop", { volume: 0.7 * volume, pitch: pitch * (0.93 + Math.random() * 0.14) });
+    this.playToy("pop", { volume: 0.52 * volume * this.inCrowd("pop"), pitch: pitch * (0.93 + Math.random() * 0.14) });
   }
   /** One click of a handle. `part` is how far along it is, 0 to 1. */
   ratchet(part: number): void {
-    this.playToy("tooth", { volume: 0.4 + part * 0.15, pitch: 0.92 + part * 0.3 });
+    this.playToy("tooth", { volume: 0.53 + part * 0.2, pitch: 0.92 + part * 0.3 });
   }
   /** The duck, or a new wheel: the lower the bigger. */
   squeak(pitch = 1, volume = 1): void {
-    this.playToy("squeak", { volume: 0.4 * volume, pitch: pitch * (0.95 + Math.random() * 0.1) });
+    this.playToy("squeak", { volume: 0.165 * volume, pitch: pitch * (0.95 + Math.random() * 0.1), to: this.around });
   }
   /** The wagon's whistle. `far` is 0 for this one, and 1 for one that answers from the other end of the line. */
   toot(volume = 1, far = 0): void {
     const below = far ? 5000 - far * 3400 : 0;
-    this.playToy("toot", { volume: volume * 0.36 * (1 - far * 0.8), below });
-    if (far) this.playToy("toot", { volume: volume * far * 0.45, below, at: this.now + far * 0.09, to: this.echoes });
+    this.playToy("toot", { volume: volume * 0.22 * (1 - far * 0.8), below });
+    if (far) this.playToy("toot", { volume: volume * far * 0.15, below, at: this.now + far * 0.09, to: this.echoes });
   }
   /** A kettle that has been told it's a train: two short, one that is much too high, and then it loses its breath. */
   kettle(volume = 1): void {
-    for (const [at, pitch] of [[0, 1.7], [0.17, 1.7], [0.36, 2.35]] as const) this.playToy("toot", { volume: volume * 0.26, pitch, at: this.now + at });
-    this.playToy("squeak", { volume: volume * 0.3, pitch: 1.55, at: this.now + 0.86 });
-    this.playToy("squeak", { volume: volume * 0.2, pitch: 1.2, at: this.now + 1.08 });
+    for (const [at, pitch] of [[0, 1.7], [0.17, 1.7], [0.36, 2.35]] as const) this.playToy("toot", { volume: volume * 0.18, pitch, at: this.now + at });
+    this.playToy("squeak", { volume: volume * 0.21, pitch: 1.55, at: this.now + 0.86 });
+    this.playToy("squeak", { volume: volume * 0.14, pitch: 1.2, at: this.now + 1.08 });
   }
   /** Somebody very small with a very small trumpet, for something very easy. */
   fanfare(): void {
-    for (const [at, pitch] of [[0, 1], [0.15, 1], [0.3, 1], [0.45, 4 / 3], [0.78, 1.122], [0.93, 1.5]] as const) this.playToy("toot", { volume: 0.3, pitch, at: this.now + at });
+    for (const [at, pitch] of [[0, 1], [0.15, 1], [0.3, 1], [0.45, 4 / 3], [0.78, 1.122], [0.93, 1.5]] as const) this.playToy("toot", { volume: 0.13, pitch, at: this.now + at });
   }
   /** The wagon comes down on its axle. */
   thump(volume = 1): void {
-    this.playToy("felt", { volume: 0.9 * volume, pitch: 0.62 });
-    this.playToy("box", { volume: 0.7 * volume, pitch: 0.55, at: this.now + 0.006 });
+    this.playToy("felt", { volume: 0.37 * volume, pitch: 0.62 });
+    this.playToy("box", { volume: 0.28 * volume, pitch: 0.55, at: this.now + 0.006 });
     // Everything on it jumps.
     this.rattle(6, 0.35, "wood");
   }
   /** Somebody enormous puts a foot down. */
   stomp(volume = 1, pitch = 1): void {
-    this.playToy("stomp", { volume: volume * 0.85, pitch });
-    this.playToy("stomp", { volume: volume * 0.35, pitch, at: this.now + 0.03, to: this.echoes });
+    this.playToy("stomp", { volume: volume * 0.29, pitch });
+    this.playToy("stomp", { volume: volume * 0.13, pitch, at: this.now + 0.03, to: this.echoes });
   }
   /** A step of the giant. `near` is how loud it is, up to 1: until 0.9 it is somewhere out there and only felt, and then it is here. */
   giantStep(near: number): void {
     const isHere = near >= 0.9;
     const below = isHere ? 900 : 90 + 160 * near;
-    // What is so low is hardly heard on a small speaker, so its echo says the rest.
-    this.playToy("stomp", { volume: near * (isHere ? 1 : 1.5), pitch: 0.45, below });
-    this.playToy("stomp", { volume: near * 0.7, pitch: 0.45, below: below * 2, at: this.now + 0.05, to: this.echoes });
+    const { foot, cups } = stepAt(near);
+    this.playToy("stomp", { volume: foot, pitch: 0.45, below });
+    this.playToy("stomp", { volume: foot * 0.6, pitch: 0.45, below: below * 2, at: this.now + 0.05, to: this.echoes });
+    // What is so low can't be heard on a small speaker. The cups on the shelf can.
+    this.playToy("box", { volume: cups, pitch: 0.5, above: 350, at: this.now + 0.03 });
     if (!isHere) return;
     // The heel, and then the rest of it, and then what was standing on the floor.
-    this.playToy("stomp", { volume: near * 0.5, pitch: 0.6, below: 500, at: this.now + 0.09 });
+    this.playToy("stomp", { volume: foot * 0.5, pitch: 0.6, below: 500, at: this.now + 0.09 });
     for (const [at, step] of [[0.4, 1], [0.62, 0], [0.95, 2]] as const) this.playToy("tock", { volume: 0.22 * near, pitch: 0.7 + step * 0.12, at: this.now + at, pan: step * 0.4 - 0.4 });
   }
   /** It breathes in, waits, and breathes out: nine seconds, and only once in an ending. */
   giantBreath(volume = 1): void {
-    this.playToy("sigh", { volume: 0.5 * volume });
-    this.playToy("sigh", { volume: 0.3 * volume, at: this.now + 0.08, to: this.echoes });
+    this.playToy("sigh", { volume: 0.22 * volume });
+    this.playToy("sigh", { volume: 0.13 * volume, at: this.now + 0.08, to: this.echoes });
   }
   /** Old wood that moves, for as long as the giant does. */
   giantCreak(seconds = 1.6, volume = 1): void {
     const pitch = clamp(1.12 / seconds, 0.35, 0.8);
-    this.playToy("creak", { volume: 0.34 * volume, pitch, below: 1400 });
-    this.playToy("creak", { volume: 0.2 * volume, pitch: pitch * 0.8, below: 700, at: this.now + 0.12, to: this.echoes });
+    this.playToy("creak", { volume: 0.25 * volume, pitch, below: 1400 });
+    this.playToy("creak", { volume: 0.15 * volume, pitch: pitch * 0.8, below: 700, at: this.now + 0.12, to: this.echoes });
   }
   /** Something round and enormous comes nearer over boards. */
   roll(volume = 1, pitch = 1): void {
-    this.playToy("roll", { volume: 0.8 * volume, pitch });
+    this.playToy("roll", { volume: 0.55 * volume, pitch });
   }
   tear(volume = 1, pitch = 1): void {
-    this.playToy("tear", { volume: 0.8 * volume, pitch });
+    this.playToy("tear", { volume: 0.46 * volume, pitch });
   }
   /** Parcel tape, off the roll and once round. */
   tape(volume = 1, pitch = 1): void {
-    this.playToy("tape", { volume: 0.8 * volume, pitch });
+    this.playToy("tape", { volume: 0.26 * volume, pitch });
   }
   /** Something lands: `mass` in kilograms, `speed` in metres a second. Heavy is low, and hard is bright. */
   impact(mass: number, speed: number, madeOf: MadeOf = "wood", pan = 0): void {
-    const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4) * 0.6;
+    const volume = clamp(speed / 6, 0, 1) ** 1.3 * clamp((mass / 0.2) ** 0.25, 0.4, 1.4) * 1;
     // A thing that has come to rest goes on touching the floor, and a heap lands as one.
     if (volume < 0.012 || this.now - (this.lastImpact.get(madeOf) ?? -1) < 0.035) return;
     this.lastImpact.set(madeOf, this.now);
@@ -824,6 +873,32 @@ export class GameAudio {
   }
 }
 
+/** Root mean square of the words in a piece of a recording. Rests between them don't count, or whoever takes their time would be louder. */
+function loudWordsIn(recording: AudioBuffer, from: number, length: number): number {
+  const samples = recording.getChannelData(0).subarray(Math.round(from * recording.sampleRate), Math.round((from + length) * recording.sampleRate));
+  const moment = Math.round(recording.sampleRate / 20);
+  const powers: number[] = [];
+  for (let start = 0; start < samples.length; start += moment) {
+    const end = Math.min(start + moment, samples.length);
+    let [sum, count] = [0, 0];
+    // Every fourth is enough: nothing in a voice through a small speaker is that high.
+    for (let i = start; i < end; i += 4, count++) sum += samples[i]! ** 2;
+    powers.push(sum / count);
+  }
+  const least = Math.max(...powers, 0) / 30;
+  const words = powers.filter((power) => power > least);
+  return Math.sqrt(words.reduce((sum, power) => sum + power, 0) / Math.max(1, words.length));
+}
+
+function ceilingCurve(): Float32Array<ArrayBuffer> {
+  const { from, most, hears } = CEILING;
+  const half = 4096;
+  return Float32Array.from({ length: half * 2 + 1 }, (_, i) => {
+    const sample = (i / half - 1) * hears;
+    const over = Math.abs(sample) - from;
+    return over <= 0 ? sample : Math.sign(sample) * (from + (most - from) * Math.tanh(over / (most - from)));
+  });
+}
 /** A small speaker, being asked for more than it has. */
 function drive(context: BaseAudioContext, amount: number): WaveShaperNode {
   const node = context.createWaveShaper();
