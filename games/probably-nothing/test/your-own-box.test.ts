@@ -90,3 +90,16 @@ test("a box answers whoever touches it: what is in it hops, and it has a sound o
   });
   expect({ hops, different: new Set(heard).size }).toEqual({ hops: boxes.map((_, i) => [i]), different: 9 });
 });
+
+test("whoever comes back without having said what it was finds nothing before the two labels, whichever of the three they put in", async () => {
+  const seen: Record<string, boolean> = {};
+  for (const put of ["genesis", "peg", "locks"] as const) {
+    const row = new NextBox(silent, await NextBox.make(), { ...nobody, keepsakes: ["genesis", "peg", "locks"], put });
+    row.fill();
+    row.hangAsBefore();
+    // As far to the right as the labels go, nothing stands on the stool any more.
+    seen[put] = row.offers.every(({ object }) => object.parent !== row.group || object.position.x < -0.8);
+    row.dispose();
+  }
+  expect(seen).toEqual({ genesis: true, peg: true, locks: true });
+});

@@ -133,6 +133,8 @@ export class NextBox extends Machine {
   private readonly player: Player;
   private isOpen = false;
   private isFull = false;
+  /** Which of the three somebody has let go of before the hole, until it is through. */
+  private goingIn: number | null = null;
   private isAsked = false;
   private verdict: Verdict | null = null;
 
@@ -226,11 +228,15 @@ export class NextBox extends Machine {
   get isFilled(): boolean {
     return this.isFull;
   }
-  /** As if somebody had put something in a while ago: what they did put in, or the first there was. */
+  /** What goes in if the player doesn't choose: what they put in the last time, or the first there is. */
+  get unlessTheyChoose(): Carry {
+    return this.offers[Math.max(0, this.offered.indexOf(this.player.put!))]!;
+  }
+  /** As if somebody had put something in a while ago. What is on its way is there at once. */
   fill(): void {
     if (this.isFull) return;
     this.close();
-    const i = Math.max(0, this.offered.indexOf(this.player.put!));
+    const i = this.goingIn ?? this.offers.indexOf(this.unlessTheyChoose);
     const thing = this.offers[i]!.object;
     this.stop(thing);
     this.playersBox.add(thing);
@@ -250,7 +256,9 @@ export class NextBox extends Machine {
   /** Whatever it is, it goes in. */
   private putIn(i: number): void {
     const { object } = this.offers[i]!;
+    this.goingIn = i;
     this.sounds.squeak(0.7);
+    this.onPut?.(this.offered[i]!);
     this.send(object, new THREE.Vector3(0, TOP + FLOOR, 0.05), {
       seconds: GOES_THROUGH, hop: 0,
       then: () => {
@@ -258,7 +266,6 @@ export class NextBox extends Machine {
         this.isInside(i);
         this.sounds.tock(PLAYERS_BOX);
         this.sounds.bell(0.4);
-        this.onPut?.(this.offered[i]!);
       },
     });
     this.putTagIn(i, this.isStill);
@@ -269,6 +276,7 @@ export class NextBox extends Machine {
     this.tagOnBox = tag;
     const there = new THREE.Vector3(0, TOP + BOX.height + (TAG.height / 2) * TAG.onBox + 0.01, -BOX.depth / 4);
     if (!isThere) return this.send(tag, there, { seconds: 0.7, hop: 0.15, wait: 0.15, turn: LEANS, then: () => this.playersBox.attach(tag) });
+    this.stop(tag);
     tag.position.copy(there);
     tag.quaternion.copy(LEANS);
     tag.scale.setScalar(TAG.onBox);
@@ -280,19 +288,23 @@ export class NextBox extends Machine {
 
   /** Two labels come up at the edge of the shelf. Whatever stands before them moves over. */
   showLabels(): void {
-    const last = this.offers.at(-1)!;
-    const free = this.offers.findIndex(({ object }) => object.parent !== this.group);
-    if (free >= 0 && last.object.parent === this.group) for (const [object, to] of [[last.object, onStool(free, false)], [this.tags.at(-1)!, tagAt(free)]] as const) {
-      const turn = object === last.object ? new THREE.Quaternion() : turned(0, (free - 1) * TAG.turn);
-      if (!this.isStill) this.send(object, to, { turn });
-      else (object.position.copy(to), object.quaternion.copy(turn));
-    }
+    this.moveOver(this.isStill);
     for (const [i, { object }] of this.labels.entries()) {
       if (object.visible) continue;
       object.visible = true;
       if (this.isStill) continue;
       object.position.y -= LABEL.from;
       this.send(object, labelAt(i), { seconds: LABEL.comes, hop: 0.08, wait: i * LABEL.apart, then: () => this.sounds.tock(3) });
+    }
+  }
+  /** The thing on the right of the stool goes where one is missing. */
+  private moveOver(isAtOnce: boolean): void {
+    const last = this.offers.at(-1)!;
+    const free = this.offers.findIndex(({ object }) => object.parent !== this.group);
+    if (free < 0 || last.object.parent !== this.group) return;
+    for (const [object, to, turn] of [[last.object, onStool(free, false), new THREE.Quaternion()], [this.tags.at(-1)!, tagAt(free), turned(0, (free - 1) * TAG.turn)]] as const) {
+      if (!isAtOnce) this.send(object, to, { turn });
+      else (object.position.copy(to), object.quaternion.copy(turn));
     }
   }
   /** From now on one of them can be hung on the box. */
@@ -308,7 +320,7 @@ export class NextBox extends Machine {
   get said(): Verdict | null {
     return this.verdict;
   }
-  /** What the player has said hangs there for good, and the other label is gone. */
+  /** What the player has said hangs there for good. */
   private hang(verdict: Verdict): void {
     this.stopAsking();
     this.verdict = verdict;
@@ -321,6 +333,7 @@ export class NextBox extends Machine {
   }
   /** As they left it the last time. Whoever hasn't said still can. */
   hangAsBefore(): void {
+    this.moveOver(true);
     const { verdict } = this.player;
     if (verdict) return this.hang(verdict);
     for (const { object } of this.labels) object.visible = true;

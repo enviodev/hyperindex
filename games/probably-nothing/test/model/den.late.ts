@@ -1,7 +1,11 @@
+import * as THREE from "three";
 import { expect, test } from "vitest";
+import type { Hands } from "../../src/play/hands.ts";
+import type { NextBox } from "../../src/play/machines/next-box.ts";
 import { DEN_BEATS } from "../../src/ride/good-ending/den-beats.ts";
+import { line } from "../../src/world/line.ts";
 import { type Watched, watchDen, wrongIn } from "./den.ts";
-import { openWorld } from "./world.ts";
+import { openWorld, PICTURE, SCREENS } from "./world.ts";
 
 const opening = openWorld();
 
@@ -44,4 +48,55 @@ test("whoever says something beside the table is found, and so is what comes a l
   // One card takes 0.7 s more than it holds.
   const [justOver, harmless] = [await cardsFor(2 / 1.2 - 0.7), await cardsFor(2 / 0.8 - 0.7)];
   expect({ gross: gross.length > 0, justOver: justOver.length > 0, harmless }).toEqual({ gross: true, justOver: true, harmless: [] });
+});
+
+/** Metres from the middle of a letter on a label to its top. */
+const HALF_A_LETTER = 0.044;
+/** Where their thing is when somebody who knows the end of the game presses GO: in the hand, let go of, or on its way through the hole. */
+const PRESSES_GO: Record<string, (hands: Hands, nextBox: NextBox) => boolean> = {
+  "in the hand": ({ held }) => held?.id === "first-genesis",
+  "let go of": (hands) => hands.isOnItsWay(hands.find("first-genesis")!),
+  "on its way through the hole": (hands, { offers, isFilled }) => !isFilled && !offers[0]!.enabled && !hands.isOnItsWay(hands.find("first-genesis")!),
+};
+test.each(Object.entries(PRESSES_GO))("whoever goes on with their thing %s has one thing in the box, and it is the one that is kept", async (_, isThere) => {
+  const kept: unknown[] = [];
+  for (const putBefore of ["genesis", "letters"] as const) {
+    let hasPressed = false;
+    const { put, inBox } = await watchDen(await opening, {
+      look: PICTURE, putBefore,
+      meddles: (ride, beat) => {
+        if (hasPressed || beat !== "ownBox" || !isThere(ride.hands, (ride.ending as unknown as { nextBox: NextBox }).nextBox)) return;
+        hasPressed = true;
+        ride.onLever!();
+      },
+    });
+    kept.push({ hasPressed, isTheOne: inBox.join() === `first-${put}` });
+  }
+  expect(kept).toEqual([{ hasPressed: true, isTheOne: true }, { hasPressed: true, isTheOne: true }]);
+});
+test("whoever leaves it to GM-9 the next time keeps what they put in the first time", async () => {
+  const { put, inBox } = await watchDen(await opening, { look: PICTURE, putBefore: "letters", onlyLooks: true, says: null });
+  expect({ put, inBox }).toEqual({ put: "letters", inBox: ["first-letters"] });
+});
+
+test.each(["computer", "phone"] as const)("whoever comes back sees what they said on their box, large enough to read, and then has the den to themselves: %s", async (screen) => {
+  const world = await opening;
+  world.startAgain({ size: SCREENS[screen], save: { finished: true, cards: ["stayed-up"], completed: ["genesis"], keepsakes: ["genesis"], put: "genesis", verdict: "something" } });
+  const ride = await world.ride("morning");
+  ride.hasBeenOutside = true;
+  ride.skipTo(6);
+  const { nextBox } = ride.ending as unknown as { nextBox: NextBox };
+  const label = nextBox.labels.find(({ id }) => id === "verdict-something")!;
+  let [best, isOver] = [0, false];
+  ride.onDone = () => (isOver = true);
+  for (let s = 0; !isOver && s < 60; s += PICTURE) {
+    await world.step(ride, PICTURE);
+    if (!label.object.visible) continue;
+    const { camera } = world.services.gfx;
+    const [low, high] = [-1, 1].map((side) => line.toWorld(label.object.localToWorld(new THREE.Vector3(0, side * HALF_A_LETTER, 0))).project(camera));
+    if (Math.max(Math.abs(high!.x), Math.abs(high!.y)) < 0.8) best = Math.max(best, ((high!.y - low!.y) * SCREENS[screen].height) / 2);
+  }
+  const leansBack = ride.camera.fov > 45;
+  ride.dispose();
+  expect({ isRead: best >= 12, leansBack, isOver }).toEqual({ isRead: true, leansBack: true, isOver: true });
 });

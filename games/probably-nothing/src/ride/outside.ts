@@ -73,8 +73,8 @@ const LETS_SOUND_OUT = 0.05;
 const SUN = 1.7;
 /** How far the lid opens, and where the sun stands then, in degrees to the right of straight ahead: behind whoever looks over the wall. */
 const OPEN = { lid: THREE.MathUtils.degToRad(105), sunSide: 4 } as const;
-/** Seconds: how long the board turns up, and how long somebody who comes back has. */
-const QUIET = { turns: 1.4, visit: 14 } as const;
+/** Seconds: how long the board turns up, how long somebody who comes back has, and how much of that they lean in to their own box for. */
+const QUIET = { turns: 1.4, visit: 14, ownBox: 5 } as const;
 /** Where the driver looks for each, in metres of the den. Where nothing is given the view stays as it is, or the film leads it. A wide picture has what stands at the sides in it long before that is in its middle. */
 const LOOKS_AT: Partial<Record<Subject, (isUpright: boolean) => readonly [x: number, y: number, z: number]>> = {
   stool: () => [1.17, 0.85, -19.2],
@@ -137,7 +137,7 @@ export class Outside implements Ending {
   private readonly view = new TurningView();
   /** The second of the visit and the seconds since the last step, in the picture before. */
   private was = { now: 0, step: 0 };
-  /** Whoever has let GM-9 put something in has put in nothing. */
+  /** Whoever has let GM-9 put something in has put in nothing, and keeps what they had put in before. */
   private hasGm9Done = false;
   private readonly askedAt = new THREE.Vector3();
 
@@ -233,7 +233,8 @@ export class Outside implements Ending {
     this.nextBox = new NextBox(audio, row, save.data);
     this.nextBox.isStill = gfx.reducedMotion;
     this.nextBox.onPut = (thing) => {
-      save.data.put = this.hasGm9Done ? null : thing;
+      if (this.hasGm9Done) return;
+      save.data.put = thing;
       save.write();
     };
     this.nextBox.onVerdict = (verdict) => {
@@ -429,9 +430,14 @@ export class Outside implements Ending {
     ride.slip.takeOff(false);
     this.brightGoal = 1;
     this.people!.lightAll();
-    this.nextBox!.fill();
+    this.fillBox(ride);
     await this.play(ride, "giant", ["film"]);
     await this.goodMorning(ride);
+  }
+  /** Whatever they have in the hand or have just let go of stays out of it, or there would be two in the box. */
+  private fillBox({ hands }: Ride): void {
+    for (const offer of this.nextBox!.offers) hands.remove(offer);
+    this.nextBox!.fill();
   }
   /** What begins by itself, and nothing else in the den does: each is done when it is over. */
   private readonly begins: Record<Beginning, (ride: Ride) => Promise<void> | void> = {
@@ -487,19 +493,21 @@ export class Outside implements Ending {
     }
     hands.breathing = [];
   }
+  private turnTo(ride: Ride, subject: Subject): void {
+    const at = LOOKS_AT[subject]?.(ride.camera.aspect < 1);
+    if (at) this.view.lookAt(ride, new THREE.Vector3(at[0], at[1], ride.tunnel.endZ + at[2]));
+  }
   /** One beat from its first moment to its last. Only what ./good-ending/den-beats.ts gives it can begin in it, one after the other. */
   private async play<Id extends BeatId>(ride: Ride, id: Id, things: readonly OwnedBy<Id>[], seconds?: number): Promise<void> {
-    const { looksAt: before } = DEN_BEATS[this.beat];
     const { looksAt, waits, holds, rests } = DEN_BEATS[id];
+    if (looksAt !== DEN_BEATS[this.beat].looksAt) this.turnTo(ride, looksAt);
     this.beat = id;
-    const at = before !== looksAt && LOOKS_AT[looksAt]?.(ride.camera.aspect < 1);
-    if (at) this.view.lookAt(ride, new THREE.Vector3(at[0], at[1], ride.tunnel.endZ + at[2]));
     if (waits) await wait(waits);
     for (const thing of things) {
       if (id !== "giant" && this.isToldEnough) return;
       await this.begins[thing](ride);
     }
-    if (typeof holds === "number" && id !== "answered") await (id === "board" || id === "cards" ? this.quiet(ride, seconds ?? holds) : wait(holds));
+    if (typeof holds === "number") await this.quiet(ride, seconds ?? holds);
     if (rests && !this.isToldEnough) await wait(rests);
   }
   /** What was asked, who answers, and a box that is still empty. */
@@ -534,7 +542,7 @@ export class Outside implements Ending {
       if (this.isToldEnough) return;
       if (nextBox!.isFilled || hands.held) continue;
       this.hasGm9Done = true;
-      hands.help({ do: "carry", grip: nextBox!.offers[0]!, to: nextBox!.sockets[0]! });
+      hands.help({ do: "carry", grip: nextBox!.unlessTheyChoose, to: nextBox!.sockets[0]! });
     }
     // Whoever has done it already doesn't need to be told how.
     talk.forgetWhatGivesWay();
@@ -583,7 +591,7 @@ export class Outside implements Ending {
     ride.slip.takeOff(false);
     this.brightGoal = 1;
     this.people!.lightAll();
-    this.nextBox!.fill();
+    this.fillBox(ride);
     this.nextBox!.hangAsBefore();
     this.made.giant.hasBeen();
     this.isOpen = true;
@@ -591,6 +599,12 @@ export class Outside implements Ending {
     this.isBoardWanted = this.areCardsWanted = true;
     ride.onWhistle = () => void setTimeout(() => audio.giantStep(0.15), 1600);
     const gone = new Promise<void>((done) => (ride.onLever = done));
+    this.beat = "said";
+    this.turnTo(ride, "box");
+    void wait(QUIET.ownBox).then(() => {
+      this.beat = "arrives";
+      this.view.lookAt(ride, null);
+    });
     await Promise.race([this.quiet(ride, QUIET.visit), gone]);
     ride.onLever = ride.onWhistle = null;
   }

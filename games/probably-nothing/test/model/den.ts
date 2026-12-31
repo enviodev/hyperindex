@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CARDS } from "../../src/collapse/cards.ts";
-import type { NextBox, Verdict } from "../../src/play/machines/next-box.ts";
+import type { NextBox, StoryRide, Verdict } from "../../src/play/machines/next-box.ts";
 import type { BeatId } from "../../src/ride/good-ending/den-beats.ts";
 import { ROW } from "../../src/ride/outside.ts";
 import type { Ride } from "../../src/ride/ride.ts";
@@ -38,6 +38,8 @@ export interface Watched {
   says?: Verdict | null;
   /** They leave GM-9 to put something in, too. */
   onlyLooks?: boolean;
+  /** The thing that they put in the last time. They have been here before, and can go on with GO. */
+  putBefore?: StoryRide;
   /** What somebody else wants of the den: told in every picture, with the seconds since the beat began. */
   meddles?: (ride: Ride, beat: BeatId, since: number) => void;
 }
@@ -53,6 +55,8 @@ export interface Den {
   longestStill: number;
   verdict: Verdict | null;
   put: string | null;
+  /** What is in the player's box in the end. */
+  inBox: string[];
 }
 
 /** What each beat may begin, as it is heard and seen. Lines are by their words. */
@@ -62,6 +66,8 @@ const MAY: Record<BeatId, readonly string[]> = {
   so: [PAGES.morning!.so], giant: ["the tenth box", ...said([...MORNING.itsNothing, ...MORNING.lampOnBoxes])], sun: said(MORNING.last), helped: ["the card of the helped", ...said(MORNING.reply)], board: ["the board"], cards: ["the cards"],
   row: [MORNING.real[0]![1], MORNING.goodbye[0]![1]], question: [MORNING.goodbye.at(-1)![1], "the labels"], verdict: [VERDICT.unsaid[1]], said: [VERDICT.nothing[1], VERDICT.something[1]],
 };
+/** What is there to be looked at, in whatever beat. The tenth box is a part of the giant's film. */
+const SHOWS = ["slip", "the board", "the cards", "the card of the helped", "the labels"];
 /** Beats that answer what the player has just done, so they may come as soon as they like. */
 const ANSWERS = new Set<BeatId>(["answered", "so", "said", "verdict"]);
 
@@ -82,8 +88,8 @@ const PLACE: Partial<Record<BeatId, (z: number) => THREE.Vector3>> = {
   verdict: (z) => pointIn(z, ROW.x, 0.8, ROW.z + 0.35), said: (z) => pointIn(z, ROW.x, 0.95, ROW.z + 0.35),
 };
 
-export async function watchDen(world: World, { look = EACH_LOOK, cards = 0, helps = null, screen = "computer", isStill = false, isByKeys = false, says = "nothing", onlyLooks = false, meddles }: Watched): Promise<Den> {
-  world.startAgain({ size: SCREENS[screen], save: { cards: CARDS.slice(0, cards).map(({ id }) => id), completed: ["genesis"], keepsakes: ["genesis"], helps, read: 0 } });
+export async function watchDen(world: World, { look = EACH_LOOK, cards = 0, helps = null, screen = "computer", isStill = false, isByKeys = false, says = "nothing", onlyLooks = false, putBefore, meddles }: Watched): Promise<Den> {
+  world.startAgain({ size: SCREENS[screen], save: { cards: CARDS.slice(0, cards).map(({ id }) => id), completed: ["genesis"], keepsakes: ["genesis"], helps, read: 0, put: putBefore ?? null, finished: putBefore !== undefined } });
   world.services.gfx.reducedMotion = isStill;
   const ride = await world.ride("morning");
   ride.skipTo(FROM);
@@ -147,8 +153,9 @@ export async function watchDen(world: World, { look = EACH_LOOK, cards = 0, help
     if (next && !MAY[one.beat].includes(one.what)) one.beat = next.id;
   }
   const { verdict, put } = world.services.save.data;
+  const inBox = ending.nextBox.offers.filter(({ object }) => object.parent !== ending.nextBox.group).map(({ id }) => id);
   ride.dispose();
-  return { seconds: world.second - start, beats, began, unseen, longestStill, verdict, put };
+  return { seconds: world.second - start, beats, began, unseen, longestStill, verdict, put, inBox };
 }
 /** The hand and the head of the giant and its boxes, to the centimetre: whatever of them moves is something to see. */
 function placesOf({ scene }: Ride): string {
@@ -175,6 +182,8 @@ export function wrongIn({ began, beats, unseen, longestStill }: Den): string[] {
     const before = firsts[i - 1];
     if (before && !ANSWERS.has(beat) && at - before.at < APART) wrong.push(`"${what}" began ${(at - before.at).toFixed(2)} s after "${before.what}"`);
   }
+  const shown = began.filter(({ what }) => SHOWS.includes(what));
+  for (const [i, { what, at }] of shown.entries()) if (i > 0 && at - shown[i - 1]!.at < APART) wrong.push(`"${what}" is seen ${(at - shown[i - 1]!.at).toFixed(2)} s after "${shown[i - 1]!.what}"`);
   for (const [i, { id }] of beats.entries()) if (beats.findIndex((beat) => beat.id === id) !== i) wrong.push(`the beat "${id}" came twice`);
   for (const [beat, seconds] of Object.entries(unseen)) wrong.push(`the subject of "${beat}" was out of the picture for ${seconds.toFixed(1)} s`);
   if (longestStill > 10) wrong.push(`nothing moved for ${longestStill.toFixed(1)} s`);
