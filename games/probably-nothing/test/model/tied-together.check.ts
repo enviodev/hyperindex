@@ -14,7 +14,7 @@ const opening = openWorld();
 const inside = (ride: Ride) => ride as unknown as {
   pause(): void;
   resume(): void;
-  people: { drawn: unknown[]; layer: { wants(key: string, by: string, pose: unknown): void } };
+  people: { drawn: unknown[]; layer: { wants(key: string, by: string, pose: { topple?: number; toppleAside?: number }): void } };
   aboard: { oddOne: { isStill(): boolean } };
   tunnel: { mended: number[]; sight: { all: { chooseForSun(cone: unknown): void }[]; update(camera: THREE.Camera): void; changed(): void } };
 };
@@ -112,17 +112,17 @@ test("whoever asks for less motion in the middle of a ride has it from then on, 
   const { gfx } = world.services;
   const { people, aboard: { oddOne } } = inside(ride);
   await world.step(ride, 1);
-  let jumps = 0;
+  let rocks = 0;
   const { wants } = people.layer;
-  people.layer.wants = (key, by, pose) => (by === "touch" && jumps++, wants.call(people.layer, key, by, pose));
+  people.layer.wants = (key, by, pose) => ((pose.topple || pose.toppleAside) && rocks++, wants.call(people.layer, key, by, pose));
   for (let i = 0; i < 30 / PICTURE && people.drawn.length === 0; i++) await world.step(ride, PICTURE);
   const seen: Record<string, unknown> = {};
   for (const isStill of [false, true]) {
     gfx.reducedMotion = isStill;
-    jumps = 0;
+    rocks = 0;
     ride.ducks.touch(0);
     await world.step(ride, 0.7);
-    seen[isStill ? "less" : "more"] = { jumps: jumps > 0, odd: oddOne.isStill() };
+    seen[isStill ? "less" : "more"] = { rocks: rocks > 0, odd: oddOne.isStill() };
   }
   const [toy] = ride.looseToys.toys as [LooseToy];
   toy.object.position.set(0, 1, ride.z - 1);
@@ -130,5 +130,5 @@ test("whoever asks for less motion in the middle of a ride has it from then on, 
   await world.step(ride, PICTURE);
   const isOnAtOnce = toy.object.parent === ride.cart.wagon.gm9.head && Math.abs(toy.object.position.y - HEAD_TOP) < 0.01;
   ride.dispose();
-  expect({ ...seen, isOnAtOnce }).toEqual({ more: { jumps: true, odd: false }, less: { jumps: false, odd: true }, isOnAtOnce: true });
+  expect({ ...seen, isOnAtOnce }).toEqual({ more: { rocks: true, odd: false }, less: { rocks: false, odd: true }, isOnAtOnce: true });
 });

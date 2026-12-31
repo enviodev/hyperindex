@@ -52,7 +52,7 @@ const toysOn = (look: string): Toy[] => TOYS.filter(({ isOn, at }) => isOn && at
 /** Where the forgotten toys of a chapter lie. Nothing else happens there. */
 export const lyingHalls = (look: string): number[] => toysOn(look).map(({ at }) => at.hall);
 
-/** The toy that somebody forgot beside the line. Nobody speaks about it. One press takes it, and the wagon stops. */
+/** The toy that somebody forgot beside the line. Nobody speaks about it. One press takes it, and the wagon stands for as long as it is in the hand. */
 export class LyingToy {
   private readonly ride: Ride;
   private readonly toy: Toy;
@@ -103,7 +103,9 @@ export class LyingToy {
   private take(): void {
     if (this.play || this.isTaken) return;
     const { ride, toy, model } = this;
-    ride.stop();
+    if (ride.speed !== 0) ride.services.audio.brake();
+    // Held back and not stopped: whoever took it in passing goes on with their way once they have put it down.
+    ride.brakes.set(this.brake, 0);
     ride.hands.letGo();
     ride.hands.lookAway();
     this.play = new PlayWith({ holding: holdingIn(ride.services, { scene: ride.scene, eyes: ride.camera, wordsFrom: "above" }), toy, model, home: () => this.spot.matrix, canBeKept: true });

@@ -27,9 +27,9 @@ function matrixOf({ people }: Pick<Shown, "people">, nth: number, i: number): TH
 const drawnAt = ({ people }: Shown, stage: Stage, player: Player): number => people.drawn.indexOf((stage as unknown as { drawn: WeakMap<Player, Drawn> }).drawn.get(player)!);
 
 /** Metres that something may slip on whoever carries it. */
-const SLIPS = 0.01;
-/** The hardest squeeze and the longest stretch of a toy, and one that falls over while it nods. */
-const MOVED: readonly Partial<Extra>[] = [{ stretch: -0.22 }, { stretch: 0.06 }, { topple: 0.5, toppleAside: 0.3, nods: 0.2, tip: 0.05, looks: 0.4 }];
+const SLIPS = 0.005;
+/** The hardest squeeze and the longest stretch of a toy, one that falls over while it nods, and one that lies on its side. */
+const MOVED: readonly Partial<Extra>[] = [{ stretch: -0.22 }, { stretch: 0.06 }, { topple: 0.5, toppleAside: 0.3, nods: 0.2, tip: 0.05, looks: 0.4 }, { topple: 0.9, toppleAside: -1 }];
 test("whatever is pinned to a duck or in its wing stays where it is on it, however it is squeezed or falls over", { timeout: 60_000 }, async () => {
   const carried: { object: THREE.Object3D; player: Player; stage: Stage; on: "body" | "head" | 0 | 1 }[] = [];
   const { pin, hold, wear } = Stage.prototype;

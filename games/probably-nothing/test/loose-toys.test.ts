@@ -84,7 +84,7 @@ const toyOf = ([, x, y, z]: (typeof SHAPES)[number], at: THREE.Vector3) => {
 };
 const DT = 1 / 60;
 const PLACES = { wide: { at: new THREE.Vector3(0.43, 0.82, -0.84), size: 1 }, narrow: { at: new THREE.Vector3(0.25, 0.82, -0.82), size: 0.85 } };
-const around = (aboard: Surroundings["aboard"]): Surroundings => ({ solidsNear: () => [], ducks: () => [], onDuck: () => {}, sceneBetween: () => null, aboard });
+const around = (aboard: Surroundings["aboard"]): Surroundings => ({ solidsNear: () => [], ducks: () => [], onDuck: () => {}, scenes: () => [], aboard });
 /** GM-9, as src/world/gm9.ts has him. */
 const neckOf = ({ at, size }: (typeof PLACES)["wide"]) => at.clone().setY(at.y + 0.367 * size);
 const bodiesOf = (place: (typeof PLACES)["wide"], onHit: () => void) => [{ at: neckOf(place), radius: 0.13 * place.size, onHit }, { at: place.at.clone().setY(place.at.y + 0.27 * place.size), radius: 0.12 * place.size, onHit }];

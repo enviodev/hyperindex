@@ -305,12 +305,12 @@ export function openLooks(services: Services, placeNow: () => Place | null): voi
       ride.physics.add(object, "ball", 0.25, way.multiplyScalar(4).add(new THREE.Vector3(0, 1.2, 0)));
       const { onImpact } = ride.physics;
       // Where it first hits something. After that it rolls about.
-      ride.physics.onImpact = (loose, speed) => {
+      ride.physics.onImpact = (loose, speed, on) => {
         if (thrown?.object === loose.object) {
           thrown.past = object.position.clone().sub(goal).dot(thrown.way);
           ride.physics.onImpact = onImpact;
         }
-        onImpact?.(loose, speed);
+        onImpact?.(loose, speed, on);
       };
     },
     landed: () => thrown!.past,
