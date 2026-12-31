@@ -78,7 +78,7 @@ const LID = "#c96325";
 /** Moves in which he has no eyes and no hands for a toy. */
 const TOO_BUSY: readonly Move[] = ["covers", "balances", "looksUp"];
 /** Radians that his pupils look to a side, or up, when they have gone as far as they can. */
-export const EYES_REACH = 0.6;
+const EYES_REACH = 0.6;
 /** How far his neck gives way when he looks up or down at something, of the angle to it, and at most. */
 const NODS = { share: 0.5, up: 0.19, down: 0.25 };
 /** Radians that his head goes when something hits it, and his aerial. */
