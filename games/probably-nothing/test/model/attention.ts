@@ -302,7 +302,7 @@ class Watcher {
       const { picture, poses } = this.lastLook;
       const moved = movedSince(poses, this.posesOf(ride));
       const [moving, fresh] = [picture.shareOf((mesh, instance) => !isAlong(ride, mesh) && moved.has(keyOf(mesh, instance))), this.freshIn(ride, picture)];
-      this.looks.push({ second, hall, moving, fresh, isSaid: ride.services.talk.busy, isHeard: world.sounds.some((sound) => sound.second > second - 1 && !ALWAYS_HEARD.test(sound.name)), isWorking: ride.quests.current !== null });
+      this.looks.push({ second, hall, moving, fresh, isSaid: ride.services.talk.busy, isHeard: world.sounds.some((sound) => sound.second > second - 1 && !ALWAYS_HEARD.test(sound.name)), isWorking: ride.quests.current !== null || ride.hands.breathing.length > 0 });
       this.watchSurprise(ride, picture.shareOf((mesh, instance) => !isAlong(ride, mesh) && !isTold(ride, mesh) && moved.has(keyOf(mesh, instance))));
     }
     if (pictures % EVERY.poses === 0) this.watchOnsets(ride, second, hall);
@@ -386,8 +386,11 @@ const keyOf = (mesh: THREE.Mesh, instance: number): string => `${mesh.id} ${inst
 const byKey = (key: string, poses: Poses): THREE.Mesh | undefined => [...poses.keys()].find(({ id }) => id === Number(key.split(" ")[0]));
 /** It comes along on the wagon, or is held before the eyes. */
 const isAlong = ({ cart, services }: Ride, mesh: THREE.Object3D): boolean => isIn(mesh, cart.group) || isIn(mesh, services.cueCard.group);
-/** Scenes and the people in them go on for as long as they are told about, and so does what a ride has all along it and at its end. The halls themselves only change where the wagon goes. */
-const isTold = (ride: Ride, mesh: THREE.Object3D): boolean => isIn(mesh, ride.people.group) || isIn(mesh, ride.tunnel.group) || (ride as unknown as { props: THREE.Object3D[] }).props.some((prop) => isIn(mesh, prop)) || ride.sights.some((sight) => isIn(mesh, (sight as unknown as { group: THREE.Object3D }).group));
+/** Scenes and the people in them go on for as long as they are told about, and so does what a ride has all along it, in whole halls and at its end. The halls themselves only change where the wagon goes. */
+function isTold(ride: Ride, mesh: THREE.Object3D): boolean {
+  const { props, sights, rooms } = ride as unknown as { props: THREE.Object3D[]; sights: { group: THREE.Object3D }[]; rooms: { group: THREE.Object3D; market: { group: THREE.Object3D } }[] };
+  return [ride.people.group, ride.tunnel.group, ...props, ...sights.map(({ group }) => group), ...rooms.flatMap(({ group, market }) => [group, market.group])].some((told) => isIn(mesh, told));
+}
 /** All of one thing: what it is a part of, right below the scene. */
 const rootOf = (mesh: THREE.Object3D, scene: THREE.Object3D): THREE.Object3D => (mesh.parent === scene || mesh.parent === null ? mesh : rootOf(mesh.parent, scene));
 /** Whoever hasn't got a name is told by whoever on the ride has it, and by where it is. */

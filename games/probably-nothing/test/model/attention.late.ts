@@ -1,4 +1,4 @@
-// Whole rides under the judges of attention, and whether whatever comes only once is met. About a minute for each ride and screen.
+// Whole rides under the judges of attention, and whether whatever comes only once is met. About a minute for each ride and player.
 import { expect, test } from "vitest";
 import { type RideId, RIDES } from "../../src/together/rides.ts";
 import { attend, type AttentionJudgeId, meet, missedBy, PLAYERS, type Run, thingsToMeet, toldOf, wrongWith } from "./attention.ts";
@@ -12,10 +12,12 @@ const SEEDS = Number(process.env["SEEDS"] ?? 3);
 const HASNT_ASKED: readonly { ride: RideId; says: RegExp; file: string; because: string }[] = [
   { ride: "head", says: /hall 1, .*: Street\.group .* never asked/, file: "src/ride/street.ts", because: "The shops show their goods as the wagon comes, at 0.4 to 0.6% of the picture. Each of them would have to ask." },
 ];
-test.each(RIDES.flatMap((ride) => (["computer", "phone"] as const).map((screen) => ({ ride, screen }))))("on the ride $ride, on a $screen, one thing asks for attention at a time, and something always does", async (playing) => {
-  const { attended, recording: { isOver } } = await attend(await opening, { ...playing, player: "does it" });
+/** Who goes on every ride: whoever only looks waits the longest, and without motion things jump. */
+const WATCHED = ["does it with a mouse", "does it with a finger", "does it with keys and less motion", "only looks, on a phone"] as const;
+test.each(RIDES.flatMap((ride) => WATCHED.map((who) => ({ ride, who }))))("on the ride $ride, for whoever $who, one thing asks for attention at a time, and something always does", async ({ ride, who }) => {
+  const { attended, recording: { isOver } } = await attend(await opening, { ...PLAYERS[who]!, ride });
   const wrong = Object.entries(wrongWith(attended)).flatMap(([id, faults]) => faults.map((fault) => toldOf(id as AttentionJudgeId, fault)));
-  expect({ isOver, wrong: wrong.filter((told) => !HASNT_ASKED.some(({ ride, says }) => ride === playing.ride && says.test(told))) }).toEqual({ isOver: true, wrong: [] });
+  expect({ isOver, wrong: wrong.filter((told) => !HASNT_ASKED.some((known) => known.ride === ride && known.says.test(told))) }).toEqual({ isOver: true, wrong: [] });
 });
 
 const things = thingsToMeet();

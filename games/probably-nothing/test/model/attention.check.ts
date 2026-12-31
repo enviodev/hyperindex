@@ -25,15 +25,16 @@ const TRIALS: Record<AttentionJudgeId, readonly [Attended, Attended, Attended]> 
 };
 test("each judge of attention finds a fault that is large and one that is a fifth past its limit, no other judge does, and what is a fifth inside is let through", () => {
   const found = Object.fromEntries(Object.entries(TRIALS).map(([id, trials]) => [id, trials.map((one) => Object.entries(wrongWith(one)).flatMap(([by, faults]) => (faults.length > 0 ? [by] : [])))]));
-  const wanted = Object.fromEntries(Object.keys(TRIALS).map((id) => [id, [[id], [id], []]]));
-  // Two at once are always too soon after one another, too.
-  wanted["apart"]![0] = ["apart"];
-  expect(found).toEqual(wanted);
+  expect(found).toEqual(Object.fromEntries(Object.keys(TRIALS).map((id) => [id, [[id], [id], []]])));
 });
 test("a stretch that is empty on purpose is let through, with a reason, and any other is told with what could stand there", () => {
   const looks = still(9).map((look) => ({ ...look, hall: 6 }));
   const reasons = Object.values(QUIET_ON_PURPOSE).flatMap((halls) => Object.values(halls ?? {}));
   expect({ meant: wrongWith(attended({ ride: "jpegs", looks })), not: wrongWith(attended({ ride: "genesis", looks }))["never dead"]?.map(({ thing, number }) => [thing, number]), shortReasons: reasons.filter((reason) => reason!.split(" ").length < 5) }).toEqual({ meant: {}, not: [[couldStandIn("genesis", 6), 9]], shortReasons: [] });
+});
+test("two short stretches with something between them aren't a long one", () => {
+  const [one, other] = [still(4), still(4)];
+  expect(wrongWith(attended({ looks: [...one, ...other.map((look) => ({ ...look, second: look.second + one.length / 2 }))] }))).toEqual({});
 });
 test("something that comes only once has to be met in four of five runs, and what the dust shows in half of them", () => {
   const runs = (share: number, seen = 1): Run[] => Array.from({ length: 30 }, (_, seed) => ({ who: "somebody", seed, began: seed < share * 30 ? 10 : null, seen }));

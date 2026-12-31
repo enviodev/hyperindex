@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { paperOf, recordsWords } from "./recording-canvas.ts";
-import { drawnWithoutReason, familyOf, LIMITS, secondsFor, type Sign, type TextLine, type WordsJudgeId, wrongWithWords } from "./texts.ts";
+import { drawnWithoutReason, familyOf, isWorseThan, LIMITS, secondsFor, type Sign, type TextLine, type WordsJudgeId, wrongWithWords } from "./texts.ts";
 
 // On rides they are tried in judges-on-a-ride.late.ts. Everything that is written on whole rides is read in words.late.ts, and `node scripts/list-words.ts` prints it.
 const [FIFTH_OVER, FIFTH_INSIDE] = [1.2, 0.8];
@@ -20,12 +20,20 @@ const TRIALS: Record<Exclude<WordsJudgeId, "over its paper">, readonly Sign[][]>
 test("each judge of words finds a fault that is large and one that is a fifth past its limit, no other judge does, and what is a fifth inside is let through", () => {
   const found = Object.fromEntries(Object.entries(TRIALS).map(([id, trials]) => [id, trials.map((one) => [...new Set(wrongWithWords(one).map(({ what }) => what))])]));
   const large = [LIMITS.contrast.large / 2, LIMITS.contrast.large / FIFTH_OVER, LIMITS.contrast.large / FIFTH_INSIDE].map((contrast) => wrongWithWords(signs({ contrast, pixels: LIMITS.contrast.largeFrom })).map(({ what }) => what));
-  expect({ found, large, drawnWithoutReason: drawnWithoutReason() }).toEqual({ found: Object.fromEntries(Object.keys(TRIALS).map((id) => [id, [[id], [id], []]])), large: [["too pale"], ["too pale"], []], drawnWithoutReason: [] });
+  const largeOnOne = wrongWithWords(signs({ contrast: 3.5 }).map((sign, i) => ({ ...sign, lines: sign.lines.map((one) => ({ ...one, pixels: i === 0 ? 60 : 20 })) }))).map(({ what }) => what);
+  expect({ found, large, largeOnOne, drawnWithoutReason: drawnWithoutReason() }).toEqual({ found: Object.fromEntries(Object.keys(TRIALS).map((id) => [id, [[id], [id], []]])), large: [["too pale"], ["too pale"], []], largeOnOne: ["too pale"], drawnWithoutReason: [] });
 });
 test("what hangs in many halls only has to be read in one of them, and what is never read is told of once", () => {
   const [notice] = signs({}).slice(0, 1);
   const inHalls = (seconds: readonly number[]) => wrongWithWords(seconds.map((read, hall) => ({ ...notice!, hall, lines: notice!.lines.map((one) => ({ ...one, seconds: read })) }))).map(({ hall, what }) => `${what} in hall ${hall}`);
   expect({ once: inHalls([0.2, 9, 0.3]), never: inHalls([0.2, 0.4, 0.3]) }).toEqual({ once: [], never: ["too short a time in hall 1"] });
+});
+test("a fault that is known may get smaller or turn into a lesser one, and may not get worse", () => {
+  const isWorse = (what: WordsJudgeId, number: number, screen: "computer" | "phone" | null = "phone") => isWorseThan({ "too small on a phone": 5, "too pale": 3 }, { what, screen, number });
+  expect({
+    same: isWorse("too small", 5), better: isWorse("too small", 7), lesser: isWorse("too short a time", 0.1), aMomentLater: isWorse("too small", 4.6),
+    smaller: isWorse("too small", 4), gone: isWorse("never in the picture", 0), onTheOtherScreen: isWorse("too small", 7, "computer"), paler: isWorse("too pale", 2, null), another: isWorse("over its paper", 0, null),
+  }).toEqual({ same: false, better: false, lesser: false, aMomentLater: false, smaller: true, gone: true, onTheOtherScreen: true, paler: true, another: true });
 });
 
 // ---- What a canvas tells ----

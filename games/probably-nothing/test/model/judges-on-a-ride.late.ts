@@ -37,7 +37,8 @@ test("on a ride a board that is small or pale is found, and a good one can be re
     await recordRide(world, { ride: "genesis", player: "does it", screen: "computer", fromHall: 1, put: putUp("SOUP", how), each: (now) => (reader.each(now), void (now.hall > 2 && now.ride.onDone?.({} as never))) });
     return wrongWithWords(reader.signs).filter(({ text }) => text === "SOUP").map(({ what }) => what);
   };
-  expect({ good: await wrong({ ink: "#000000", size: 120 }), small: await wrong({ ink: "#000000", size: 4 }), pale: await wrong({ ink: "#bbbbbb", size: 120 }) }).toEqual({ good: [], small: ["too small"], pale: ["too pale"] });
+  expect({ good: await wrong({ ink: "#000000", size: 120 }), small: await wrong({ ink: "#000000", size: 4 }), pale: await wrong({ ink: "#bbbbbb", size: 120 }), largeAndGrey: await wrong({ ink: "#888888", size: 120 }) })
+    .toEqual({ good: [], small: ["too small"], pale: ["too pale"], largeAndGrey: [] });
 });
 test("a look at one place sees what a whole picture sees there", async () => {
   let [same, all] = [0, 0];

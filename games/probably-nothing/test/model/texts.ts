@@ -136,7 +136,6 @@ function* placesOf(words: Lettering, { mesh, instance, isBent, matrix, beside, c
   }
 }
 
-
 // ---- What it is ----
 
 /** `mustBeRead` carries the story, and is read straight ahead. `reward` is any other joke: whoever wants it may put a finger on it. `drawn` isn't there to be read. */
@@ -308,7 +307,7 @@ export class Reader {
       const [spot, above] = [spots[2], spotOf(written.top, isBent)];
       if (!spot || !above) return [];
       const { sign, one } = this.lineOf(ride, written);
-      const isKnown = !this.isThorough && one.contrast !== null && one.seconds >= secondsFor(sign.family, [...sign.lines.keys()]);
+      const isKnown = !this.isThorough && isInkSettled(one) && one.seconds >= secondsFor(sign.family, [...sign.lines.keys()]);
       return isKnown || sign.kind === "drawn" ? [] : [{ written, sign, one, spots, pixels: 2 * Math.hypot(above.x - spot.x, above.y - spot.y) }];
     });
     if (asked.length === 0) return;
@@ -351,6 +350,8 @@ export class Reader {
     return { sign, one };
   }
 }
+/** Paler ink is enough for large letters, so between the two limits it takes the best place to tell. */
+const isInkSettled = ({ contrast, pixels }: TextLine): boolean => contrast !== null && (contrast >= LIMITS.contrast.usual || contrast < LIMITS.contrast.large || pixels >= LIMITS.contrast.largeFrom);
 const contrast = (ink: string, ground: string | null): number | null => {
   const [upper, lower] = [colorOf(ink), colorOf(ground ?? "")];
   return upper && lower ? contrastOf(upper, lower) : null;
@@ -406,6 +407,17 @@ export function wrongWithWords(signs: readonly Sign[]): WordsFault[] {
     else if (contrast < stands) tell("too pale", contrast, stands, { colors });
   }
   return [...faults.values()];
+}
+/** What was known to be wrong with a text, and by how much. */
+export type KnownFaults = Readonly<Record<string, number>>;
+export const whatOf = ({ what, screen }: Pick<WordsFault, "what" | "screen">): string => (screen ? `${what} on a ${screen}` : what);
+/** From bad to better: letters that have grown are perhaps still gone too soon. */
+const LEGIBLE: readonly WordsJudgeId[] = ["never in the picture", "too small", "too short a time"];
+/** A known fault isn't worse for a tenth: somebody looks a moment earlier or later. */
+const NO_WORSE = 0.9;
+export function isWorseThan(known: KnownFaults, { what, screen, number }: Pick<WordsFault, "what" | "screen" | "number">): boolean {
+  if (LEGIBLE.slice(0, Math.max(0, LEGIBLE.indexOf(what))).some((worse) => whatOf({ what: worse, screen }) in known)) return false;
+  return !(number >= (known[whatOf({ what, screen })] ?? Infinity) * NO_WORSE);
 }
 export const fileOf = (family: FamilyId | null): string => (family ? FAMILIES[family].file : "test/model/texts.ts");
 export const toldOf = ({ ride, hall, side, family, text, what, screen, number, limit, colors }: WordsFault): string =>
