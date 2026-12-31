@@ -50,7 +50,8 @@ test("whatever GM-9 wears hides two hundredths of the picture at most, and ends 
   for (const size of [{ width: 1440, height: 900, isTouched: false }, SCREENS.phone, { width: 844, height: 390, isTouched: true }]) {
     world.startAgain({ size });
     const ride = await world.ride("genesis");
-    await world.step(ride, 0.5);
+    // Nobody throws anything before the wagon goes, and on a phone the eyes come up only then.
+    await world.step(ride, 8);
     const { looseToys, camera, cart: { wagon: { gm9 } } } = ride;
     const name = `${size.width}x${size.height}`;
     for (const toy of looseToys.toys) {
@@ -74,26 +75,32 @@ test("whatever GM-9 wears hides two hundredths of the picture at most, and ends 
   expect({ wrong, worn: Object.values(worn).map(({ length }) => length) }).toEqual({ wrong: [], worn: [5, 3, 5] });
 });
 
-test("one that is thrown at him from any side while the wagon goes on gets to him", { timeout: 60_000 }, async () => {
+/** Beside the wagon, metres from its middle, and a ride for each. */
+const SIDES = [["dao", -1.2], ["kitties", -1], ["defi", 1], ["peg", 1.2]] as const;
+test("one that is thrown at him from any side while the wagon goes on gets to him", { timeout: 120_000 }, async () => {
   const world = await opening;
-  world.startAgain({ size: SCREENS.phone });
-  const ride = await world.ride("dao");
-  const { gm9 } = ride.cart.wagon;
-  const { knock } = gm9;
-  let hits = 0;
-  gm9.knock = (from) => (hits++, knock.call(gm9, from));
   const missed: string[] = [];
   let i = 0;
-  await world.step(ride, 14);
-  for (const x of [-1.2, -1, 1, 1.2]) for (const y of [0.05, 0.8]) for (const z of [-2.4, -4.4, -7, -9]) {
-    const before = hits;
-    const { toys } = ride.looseToys;
-    const toy = toys.filter(({ keeper }) => !keeper)[i++ % 3]!;
-    throwAtHim(ride, toy, new THREE.Vector3(x, y, z));
-    await world.step(ride, 1.9);
-    if (hits === before) missed.push(`${toy.grip.id} from ${x}, ${y}, ${z} at ${ride.speed.toFixed(1)} m/s`);
+  for (const [id, x] of SIDES) {
+    world.startAgain({ size: SCREENS.phone });
+    const ride = await world.ride(id);
+    const { gm9 } = ride.cart.wagon;
+    const { knock } = gm9;
+    let hits = 0;
+    gm9.knock = (from) => (hits++, knock.call(gm9, from));
+    await world.step(ride, 5);
+    for (const y of [0.05, 0.8]) for (const z of [-2.4, -4.4, -7, -9]) {
+      for (let waited = 0; ride.speed < 1 && waited < 60; waited += PICTURE) await world.step(ride, PICTURE);
+      expect(ride.speed).toBeGreaterThanOrEqual(1);
+      const before = hits;
+      const free = ride.looseToys.toys.filter(({ keeper }) => !keeper);
+      const toy = free[i++ % Math.min(3, free.length)]!;
+      throwAtHim(ride, toy, new THREE.Vector3(x, y, z));
+      await world.step(ride, 1.9);
+      if (hits === before) missed.push(`${toy.grip.id} from ${x}, ${y}, ${z} on ${id} at ${ride.speed.toFixed(1)} m/s`);
+    }
+    ride.dispose();
   }
-  ride.dispose();
   expect(missed).toEqual([]);
 });
 
