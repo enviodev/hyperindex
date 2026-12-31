@@ -95,9 +95,6 @@
   "tag: Even the silly ones.": {
    "never in the picture on a phone": 0
   },
-  "tag: Everybody's money": {
-   "too short a time on a phone": 0.53
-  },
   "tag: It's empty. So everything worked.": {
    "too short a time on a phone": 1.2
   },
@@ -109,9 +106,6 @@
   },
   "tag: One notebook, or two?": {
    "never in the picture on a phone": 0
-  },
-  "tag: So it's nobody's job": {
-   "too short a time on a phone": 0.53
   },
   "tag: The machine forgot to pay him.": {
    "too short a time on a phone": 0.5
@@ -523,6 +517,12 @@
   },
   "tag: Likes: one coffee. Paid: one sweet.": {
    "never in the picture on a phone": 0
+  },
+  "tag: Old trick. Still good.": {
+   "too short a time on a phone": 0.4
+  },
+  "tag: Sealed with wax": {
+   "too short a time on a phone": 0.27
   },
   "tag: You": {
    "never in the picture on a phone": 0

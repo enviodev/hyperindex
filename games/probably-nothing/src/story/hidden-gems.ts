@@ -50,7 +50,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(0, "crown", "King for a day", "The machine forgot to pay him.", { since: "2016-02" }),
     gem(4, "bigButton", "The machine says yes", "It says yes to everybody."),
     gem(1, "ballotBox", "A vote about voting", "Yes: 2. Asleep: 41."),
-    gem(3, "piggyBank", "Everybody's money", "So it's nobody's job"),
+    gem(4, "piggyBank", "Everybody's money", "So it's nobody's job"),
     gem(2, "gavel", "The rules are the rules", "Even the silly ones."),
     gem(2, "failed", "Mind the hole", "It's only a small one."),
     gem(3, "eth", "Whose suitcase is this?", "He only took what the rules let him.", { after: 2 }),
@@ -205,7 +205,7 @@ export const HIDDEN_GEMS: Record<RideId, readonly Gem[]> = {
     gem(4, "deploy", "How to whisper", "Turn to page two. Quietly."),
     gem(4, "windowCurtains", "Nothing to hide?", "Then why the curtains?", { after: 2 }),
     gem(5, "letter", "To somebody", "From somebody. Good."),
-    gem(3, "stamp", "Sealed with wax", "Old trick. Still good."),
+    gem(1, "stamp", "Sealed with wax", "Old trick. Still good."),
     gem(6, "mug", "You", "Likes: one coffee. Paid: one sweet.", { after: 5 }),
   ],
   head: [
