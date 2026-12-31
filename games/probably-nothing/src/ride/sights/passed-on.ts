@@ -1,11 +1,10 @@
 import * as THREE from "three";
 import { clamp, smoothstep } from "../../engine/math.ts";
-import { NECK } from "../../life/bodies.ts";
-import type { Person } from "../rooms/people.ts";
 import { board, glassMaterial, Label, put, turned, Workbench } from "../../world/workshop.ts";
+import type { Arm } from "../rooms/people.ts";
 import { type Glow, glowing, scrapGlows, shine } from "./glow.ts";
 import { snowOnAHead } from "./halt-shop.ts";
-import { type At, DUCKS, lay, scene } from "./scene.ts";
+import { type At, DUCKS, lay, onPinned, type Player, scene } from "./scene.ts";
 import { ball, cutTorus } from "./shapes.ts";
 import { comesRound, Sight, type SightHost, type Spot } from "./sight.ts";
 import { HOUSE, yellowDoor } from "./yellow-door.ts";
@@ -39,6 +38,8 @@ function flicker({ outer }: Flame, time: number): void {
   shine(outer, 1.6 + breath * 4);
 }
 
+/** Before the chest of a duck a metre tall, with a wing on each side of the glass: as far round it as they get. */
+const CARRIED = { at: [0, 0.42, 0.495], wings: [0.13, 0.47, 0.32] } as const;
 const GIVES = 5.2;
 /** Snow, and somebody who gives a flame to somebody they don't know. */
 export const firstFlame = scene({
@@ -55,14 +56,19 @@ export const firstFlame = scene({
     lay(snow, [0, 0, 0]);
     const part = time % GIVES;
     const over = smoothstep(1, 1.9, part), warm = smoothstep(2, 2.6, part), again = smoothstep(GIVES - 0.4, GIVES, part);
-    const holds = (does: number) => ({ fore: 1.1 + does * 0.35, out: -0.15 });
-    const giver: Person = { x: -side * 0.52, z: 0.2, size: 1.35, turn: side * 1.15, tilt: 0.08 * over * (1 - warm), nods: 0.12, color: DUCKS.hodler, arms: [holds(over * (1 - warm)), holds(over * (1 - warm))] };
-    const taker: Person = { x: side * 0.56, z: 0.24, size: 1.2, turn: -side * 1.15, nods: 0.05 + warm * 0.2, y: Math.abs(Math.sin(warm * Math.PI)) * 0.05, color: DUCKS.newcomer, arms: [holds(over), holds(over)] };
+    const [aside, up, before] = CARRIED.wings;
+    const holds = (reaches: number): readonly [Arm, Arm] => [{ fore: 1.1, out: -0.15, to: [-aside, up, before], reaches }, { fore: 1.1, out: -0.15, to: [aside, up, before], reaches }];
+    const giver: Player = { x: -side * 0.52, z: 0.2, size: 1.35, turn: side * 1.15, tilt: 0.08 * over * (1 - warm), nods: 0.12, color: DUCKS.hodler, arms: holds(smoothstep(0, 0.3, part) * (1 - smoothstep(1.2, 1.5, part))) };
+    const taker: Player = { x: side * 0.56, z: 0.24, size: 1.2, turn: -side * 1.15, nods: 0.05 + warm * 0.2, y: Math.abs(Math.sin(warm * Math.PI)) * 0.05, color: DUCKS.newcomer, arms: holds(smoothstep(1.4, 1.8, part) * (1 - again)) };
     for (const [person, cap] of [[giver, onOne], [taker, onOther]] as const) {
       stage.person(person);
-      stage.pin(cap, person, [0, NECK, 0], { tilt: 0.1 });
+      stage.wear(cap, person, { tilt: 0.1 });
     }
-    lay(jar, between([-side * 0.1, 0.58, 0.5], [side * 0.11, 0.54, 0.5], over, 0.1), {}, 1.15 * (1 - again) * smoothstep(0, 0.3, part));
+    const [from, to] = [new THREE.Object3D(), new THREE.Object3D()];
+    stage.pin(from, giver, CARRIED.at);
+    // Smaller than the other, so for them it is a larger jar.
+    stage.pin(to, taker, [0, CARRIED.at[1], CARRIED.at[2] + 0.04]);
+    lay(jar, between(from.position.toArray(), to.position.toArray(), over, 0.1), {}, 1.05 * (1 - again) * smoothstep(0, 0.3, part));
     flicker({ jar, outer }, time);
   },
   sounds: (audio, before, time) => {
@@ -115,7 +121,7 @@ export class FlameAlongTheRow extends Sight {
       const turns = i === from ? goes : i === from + 1 ? 1 - goes : 0;
       const looks = i <= from ? -1 : 1;
       const holds = { fore: 0.5 + Math.max(has, turns) * 1, out: -0.1 };
-      host.people.draw({ x: side * ROW.x, y: ROW.y, stretch: reducedMotion ? 0 : Math.max(0, Math.sin(time * 2.2 - i)) ** 8 * 0.05, z: group.position.z - i * ROW.apart, size: ROW.size, turn: -side * (Math.PI / 2 + looks * turns * -0.7), looks: side * looks * -0.35 * (1 - has), arms: [holds, holds], color: IN_A_ROW[i % IN_A_ROW.length]! });
+      host.people.draw({ place: i, x: side * ROW.x, y: ROW.y, stretch: reducedMotion ? 0 : Math.max(0, Math.sin(time * 2.2 - i)) ** 8 * 0.05, z: group.position.z - i * ROW.apart, size: ROW.size, turn: -side * (Math.PI / 2 + looks * turns * -0.7), looks: side * looks * -0.35 * (1 - has), arms: [holds, holds], color: IN_A_ROW[i % IN_A_ROW.length]! });
     }
     const near = (i: number, towards: number): At => [side * (ROW.x - 0.52), ROW.y + 0.36, -i * ROW.apart + towards];
     lay(flame.jar, between(near(from, -goes * 0.35), near(from + 1, (1 - goes) * 0.35), goes, 0.5), { turn: along * 2 }, 1.1);
@@ -130,6 +136,13 @@ export class FlameAlongTheRow extends Sight {
 
 const POT = { radius: 0.4, y: 0.34 };
 const LADLES = 3.8;
+const LADLE = { long: 0.84 };
+/** Where the end of its handle is, for a cook a metre tall. The other wing only points at the pot. */
+const ON_THE_LADLE = (hand: -1 | 1): At => [hand * 0.2, 0.42, 0.35];
+const STIRS: Arm = { fore: 1.15, out: 0.05 };
+/** Where the guest has the bowl, for a duck a metre tall, and where their wings are on it: as far round as they get. */
+const BOWL = { at: [0, 0.4, 0.43], rim: [0.14, 0.04, -0.11] } as const;
+const UP = new THREE.Vector3(0, 1, 0);
 /** Where it ended: a pot of soup on that flame, before the house with the yellow door. */
 export const soupAtLast = scene({
   still: 2.2,
@@ -140,7 +153,7 @@ export const soupAtLast = scene({
     for (let i = 0; i < 7; i++) pot.add("felt", ball(0.055, Math.sin(i * 2.4) * 0.09 * Math.sqrt(i), POT.y + 0.435, Math.cos(i * 2.4) * 0.09 * Math.sqrt(i), [1, 0.5, 1], 10), i % 2 ? "#ffd76e" : "#7cbf6a");
     for (const side of [-1, 1]) pot.add("gloss", cutTorus(0.075, 0.025, Math.PI * 2).translate(side * (POT.radius + 0.06), POT.y + 0.3, 0), "#ffffff");
     for (let i = 0; i < 3; i++) pot.add("wood", put(turned(0.035, 0.04, 0.4, 10, 0.01), 0, 0.17, 0.3, { tilt: -0.2 }).rotateY((i * Math.PI * 2) / 3));
-    const spoon = new Workbench("ladle").add("wood", put(turned(0.024, 0.024, 0.62, 10, 0.008), 0, 0.33, 0)).add("wood", ball(0.1, 0, 0, 0.02, [1, 0.62, 1]));
+    const spoon = new Workbench("ladle").add("wood", put(turned(0.024, 0.024, LADLE.long, 10, 0.008), 0, LADLE.long / 2 + 0.02, 0)).add("wood", ball(0.1, 0, 0, 0.02, [1, 0.62, 1]));
     const bowl = new Workbench("bowl of soup").add("gloss", put(turned(0.17, 0.09, 0.13, 24, 0.02), 0, 0, 0), "#fff6df").add("gloss", put(turned(0.145, 0.145, 0.01, 22, 0.003), 0, 0.062, 0), "#f08a3c");
     const letter = new Workbench("envelope with a yellow stamp").add("paper", put(board(0.42, 0.28, 0.02, 0.006), 0, 0, 0), "#fff6df").add("gloss", put(board(0.09, 0.1, 0.012, 0.003), 0.14, 0.07, 0.012), "#ffc62e");
     const [house, stew, ladle, plate, envelope, flame] = await Promise.all([yellowDoor(), pot.glue(), spoon.glue(), bowl.glue(), letter.glue(), flameInAJar()]);
@@ -155,18 +168,26 @@ export const soupAtLast = scene({
     lay(house, [side * 0.1, 0, -1.12]);
     door.rotation.y = -2.1;
     shine(window, 1.1);
-    lay(envelope, [side * 0.1 + HOUSE.window.x, HOUSE.window.y - 0.02, -0.745], { lean: 0.06 }, 1.05);
+    // On the sill, against the pane.
+    lay(envelope, [side * 0.1 + HOUSE.window.x, HOUSE.window.y - HOUSE.window.high / 2 + 0.147, -1.12 + 0.372], { tilt: -0.12 }, 1.05);
     const potX = side * 0.02;
     lay(stew, [potX, 0, 0.36], {}, 0.86);
     lay(jar, [potX, 0, 0.36], {}, 0.9);
     flicker({ jar, outer }, time);
     const part = time % LADLES;
     const lifts = smoothstep(0.5, 1.1, part) * (1 - smoothstep(2.6, 3.2, part)), over = smoothstep(1.1, 1.8, part) * (1 - smoothstep(2.4, 3, part));
-    const cook: Person = { x: side * 0.76, z: 0.02, size: 1.36, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: DUCKS.newcomer, arms: [{ fore: 1.15 + lifts * 0.35, out: 0.05 }, { fore: 1.15 + lifts * 0.35, out: 0.05 }] };
+    const scoops = new THREE.Vector3(...between([potX + side * Math.sin(time * 3) * 0.08 * (1 - lifts), 0.66 + lifts * 0.26, 0.38], [-side * 0.12, 0.7, 0.76], over, 0.08));
+    const cook: Player = { x: side * 0.76, z: 0.02, size: 1.36, turn: -side * 0.8, tilt: 0.06, looks: -side * 0.1, nods: 0.18, color: DUCKS.newcomer, arms: side > 0 ? [STIRS, { to: ON_THE_LADLE(1) }] : [{ to: ON_THE_LADLE(-1) }, STIRS] };
     const eats = Math.sin(clamp((part - 2.6) / 1, 0, 1) * Math.PI);
-    const guest: Person = { x: -side * 0.46, z: 0.7, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: DUCKS.dog, arms: [{ fore: 1.35 + eats * 0.3, out: -0.25 }, { fore: 1.35 + eats * 0.3, out: -0.25 }] };
+    const [bowlAt, bowlIs]: [At, { tilt: number }] = [[0, BOWL.at[1] + eats * 0.06, BOWL.at[2]], { tilt: -eats * 0.25 }];
+    const atRim = (hand: -1 | 1) => ({ to: onPinned([hand * BOWL.rim[0], BOWL.rim[1], BOWL.rim[2]], bowlAt, bowlIs) });
+    const guest: Player = { x: -side * 0.46, z: 0.7, size: 1.0, turn: side * 0.85, looks: -side * 0.2, nods: -0.12 + eats * 0.15, stretch: over * 0.04, color: DUCKS.dog, arms: [atRim(-1), atRim(1)] };
     for (const person of [cook, guest]) stage.person(person);
-    stage.pin(plate, guest, [0, 0.36 + eats * 0.1, 0.52], { tilt: -eats * 0.35 });
-    lay(ladle, between([potX + side * Math.sin(time * 3) * 0.08 * (1 - lifts), 0.66 + lifts * 0.26, 0.38], [-side * 0.12, 0.7, 0.76], over, 0.08), { lean: -side * 0.45 });
+    stage.pin(plate, guest, bowlAt, bowlIs);
+    // The other end of the ladle goes along with the wing.
+    const wing = new THREE.Object3D();
+    stage.pin(wing, cook, ON_THE_LADLE(side));
+    lay(ladle, scoops.toArray());
+    ladle.quaternion.setFromUnitVectors(UP, wing.position.clone().sub(scoops).normalize());
   },
 });

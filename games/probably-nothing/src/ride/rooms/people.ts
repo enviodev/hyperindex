@@ -1,11 +1,19 @@
 import * as THREE from "three";
-import { NECK, posed, Troupe } from "../../life/bodies.ts";
+import { clamp, lerp } from "../../engine/math.ts";
+import { HEAD, NECK, posed, Troupe } from "../../life/bodies.ts";
+import { DuckLayer, duckKey, type Extra, NECK_TURNS } from "../../life/duck-layer.ts";
 import { keepsItsColors } from "../../world/hall-light.ts";
+import { line } from "../../world/line.ts";
 
+export type At = readonly [x: number, y: number, z: number];
 /** Where an arm points, in radians away from hanging down: `out` to its own side, and past the shoulder up, and `fore` to the front. */
-interface Arm {
+export interface Arm {
   out?: number;
   fore?: number;
+  /** What it lies on instead, for a duck a metre tall. The duck leans to what is a little too far, and what is further it only points at. */
+  to?: At;
+  /** 0 to 1: how much of the way there it has gone. All of it, if it doesn't say. */
+  reaches?: number;
 }
 export interface Person {
   x: number;
@@ -24,17 +32,91 @@ export interface Person {
   /** The one at -x first. Only of those who were loaded with arms that move. */
   arms?: readonly [Arm, Arm];
   color: THREE.Color;
+  /** Which one of its scene it is, if that isn't told by the order in which they are drawn. */
+  place?: number;
+  /** What it does now is what the scene is about, so nothing from outside moves it but a finger. */
+  isBusy?: boolean;
+}
+/** Somebody in this picture, and how they stand in it. */
+export interface Drawn {
+  /** The same in every picture, whatever else is in sight: see `duckKey`. */
+  key: string;
+  duck: Troupe["duck"];
+  root: THREE.Matrix4;
+  head: THREE.Matrix4;
+  /** From where the scene has the head to where it is, for a duck that stands at the origin. */
+  moved: THREE.Matrix4;
+  size: number;
+  /** Radians from straight ahead to the driver's eyes, without what the neck can't do. */
+  toEyes: number;
+  isBusy: boolean;
+  /** As they were in the end. `to` is where it was asked to be, once the duck has leant to it. */
+  arms: readonly Arm[];
 }
 
-const SHOULDER = { x: 0.27, y: 0.4, z: 0.05 };
+/** For a duck a metre tall: where an arm hangs from, and how far from there it ends. */
+export const SHOULDER = new THREE.Vector3(0.27, 0.4, 0.05);
+export const ARM = 0.25;
+/** The shares of its length that an arm can have, and the least and most of `ARM`. */
+const LENGTHS = { least: 0.85, most: 1.2 };
+/** Radians that a duck leans for something that its arm doesn't get to, at most, and for each metre that is missing. Its shoulder is about 0.4 m from its base. */
+const LEANS = { most: 0.18, each: 2.5 };
+const DOWN = new THREE.Vector3(0, -1, 0);
 const spare = new THREE.Matrix4();
+const shoulderOf = (hand: number, into = new THREE.Vector3()): THREE.Vector3 => into.set(hand ? SHOULDER.x : -SHOULDER.x, SHOULDER.y, SHOULDER.z);
+
+/** An arm of a duck a metre tall: where the wing goes that hangs down from the origin, and where it ends. */
+export function armOf({ out = 0, fore = 0, to, reaches = 1 }: Arm, hand: 0 | 1): { wing: THREE.Matrix4; end: THREE.Vector3 } {
+  const shoulder = shoulderOf(hand);
+  const wing = posed(new THREE.Matrix4(), ...shoulder.toArray(), { lean: hand ? out : -out, tilt: -fore });
+  const end = new THREE.Vector3(0, -ARM, 0).applyMatrix4(wing);
+  if (!to || reaches <= 0) return { wing, end };
+  return wingTo(shoulder, end.lerp(new THREE.Vector3(...to), reaches), ARM);
+}
+/** Any wing that hangs down from its origin and is so many metres long, on its way from a shoulder to a place. It gives a little, and no more than that. */
+export function wingTo(shoulder: THREE.Vector3, to: THREE.Vector3, metres: number): { wing: THREE.Matrix4; end: THREE.Vector3 } {
+  const way = to.clone().sub(shoulder);
+  const long = clamp(way.length() / metres, LENGTHS.least, LENGTHS.most);
+  way.normalize();
+  // Straight up there is no shortest way: then it goes over the front.
+  const turn = way.y > 0.9999 ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI) : new THREE.Quaternion().setFromUnitVectors(DOWN, way);
+  const wide = 1 / Math.sqrt(long);
+  return { wing: new THREE.Matrix4().compose(shoulder, turn, new THREE.Vector3(wide, long, wide)), end: shoulder.clone().addScaledVector(way, metres * long) };
+}
+/** How a duck turns about its base to come nearer to what its arms are to lie on. Null if they get there. */
+function leansTo(arms: readonly Arm[]): THREE.Quaternion | null {
+  let most = 0;
+  const way = new THREE.Vector3();
+  for (const [hand, { to, reaches = 1 }] of arms.entries()) {
+    if (!to) continue;
+    const from = shoulderOf(hand, new THREE.Vector3()).negate().add(new THREE.Vector3(...to));
+    const missing = (from.length() - ARM * LENGTHS.most) * reaches;
+    if (missing > most) [most, way.x, way.z] = [missing, from.x, from.z];
+  }
+  return most ? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(way.z, 0, -way.x).normalize(), Math.min(LEANS.most, most * LEANS.each)) : null;
+}
+
+/** How flat and how wide a duck is. */
+function shapeOf({ stretch = 0 }: Person, extra: Readonly<Extra>): THREE.Vector3 {
+  const tall = 1 + stretch + extra.stretch;
+  return new THREE.Vector3(1 / Math.sqrt(tall), tall, 1 / Math.sqrt(tall));
+}
+/** About its base, however flat it is. */
+function turnBody(root: THREE.Matrix4, shape: THREE.Vector3, by: THREE.Quaternion): THREE.Matrix4 {
+  return root.scale(new THREE.Vector3(1 / shape.x, 1 / shape.y, 1 / shape.z)).multiply(spare.makeRotationFromQuaternion(by)).scale(shape);
+}
+
 /** The people of a room, who only do what it tells them. It draws them itself, for nobody else moves like this. */
 export class People {
   readonly group: THREE.Group;
-  /** Everybody in this picture so far, and how each of them stands. */
-  drawn: { duck: Troupe["duck"]; root: THREE.Matrix4; size: number }[] = [];
-  /** How flat somebody has pressed each of them, in the same order. */
-  readonly squash: number[] = [];
+  /** What moves them from outside of their scenes. */
+  readonly layer = new DuckLayer();
+  /** The driver's, in line space. */
+  readonly eyes = new THREE.Vector3(0, 1.72, 0);
+  /** Everybody in this picture so far. */
+  drawn: Drawn[] = [];
+  private scene = "room";
+  private begunAt = 0;
   private readonly troupe: Troupe;
   private readonly root = new THREE.Matrix4();
   private readonly head = new THREE.Matrix4();
@@ -51,26 +133,68 @@ export class People {
   }
   begin(): void {
     this.drawn = [];
+    this.enter("room");
     this.troupe.begin();
   }
   end(): void {
     this.troupe.end();
   }
+  /** Whoever is drawn from now on belongs to this scene. Each of them has to have a name of its own, or its ducks take each other for themselves. */
+  enter(scene: string): void {
+    [this.scene, this.begunAt] = [scene, this.drawn.length];
+  }
+  /** Everybody of the scene that was entered last. */
+  get here(): readonly Drawn[] {
+    return this.drawn.slice(this.begunAt);
+  }
+  private keyOf({ place = this.drawn.length - this.begunAt }: Person): string {
+    return duckKey(this.scene, place);
+  }
+  /** How the next one to be drawn stands, with everything that moves them from outside, before they lean to anything. */
+  stands(person: Person): THREE.Matrix4 {
+    const { x, y = 0, z, size, turn = 0, tilt = 0, lean = 0 } = person;
+    const extra = this.layer.of(this.keyOf(person));
+    const shape = shapeOf(person, extra);
+    const root = posed(new THREE.Matrix4(), x, y, z, { tilt, turn, lean, size: shape.clone().multiplyScalar(size).toArray() });
+    const topples = Math.hypot(extra.topple, extra.toppleAside);
+    return topples ? turnBody(root, shape, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(extra.topple / topples, 0, -extra.toppleAside / topples), topples)) : root;
+  }
   /** Returns where the head is, for what is put on it. */
-  draw({ x, y = 0, z, size, turn = 0, tilt = 0, lean = 0, stretch: stretches = 0, looks = 0, nods = 0, arms, color }: Person): THREE.Matrix4 {
-    const stretch = stretches + (this.squash[this.drawn.length] ?? 0);
-    const width = size / Math.sqrt(1 + stretch);
-    posed(this.root, x, y, z, { tilt, turn, lean, size: [width, size * (1 + stretch), width] });
+  draw(person: Person): THREE.Matrix4 {
+    const { x, y = 0, z, size, looks = 0, nods = 0, arms, color, isBusy = false } = person;
+    const key = this.keyOf(person);
+    if (isBusy) this.layer.wants(key, "story", {});
+    const extra = this.layer.of(key);
+    this.root.copy(this.stands(person));
+    const shape = shapeOf(person, extra);
+    const bend = arms && leansTo(arms);
+    if (bend) turnBody(this.root, shape, bend);
+    const bentBack = bend?.invert();
+    const reach = (arms ?? []).map((arm): Arm => (arm.to && bentBack ? { ...arm, to: new THREE.Vector3(...arm.to).multiply(shape).applyQuaternion(bentBack).divide(shape).toArray() } : arm));
+
     this.troupe.add(arms ? "bodyNoArms" : "body", this.root, color);
-    this.drawn.push({ duck: this.troupe.duck, root: this.root.clone(), size });
-    for (const [i, { out = 0, fore = 0 }] of (arms ?? []).entries()) {
-      const side = i ? 1 : -1;
-      this.troupe.add("arm", posed(spare, side * SHOULDER.x, SHOULDER.y, SHOULDER.z, { lean: side * out, tilt: -fore }).premultiply(this.root), color);
-    }
-    this.head.multiplyMatrices(this.root, posed(spare, 0, NECK, 0, { tilt: nods, turn: looks }));
+    const { duck } = this.troupe;
+    for (const [i, arm] of reach.entries()) this.troupe.add("arm", armOf(arm, i as 0 | 1).wing.premultiply(this.root), color);
+    const toEyes = this.toEyes(z);
+    const own = posed(new THREE.Matrix4(), 0, NECK, 0, this.headOf(toEyes, looks, nods, extra));
+    this.head.multiplyMatrices(this.root, own);
     this.troupe.add("head", this.head, color);
     if (y < 0.1) this.troupe.addContact(x, z, 0.78 * size);
+    this.drawn.push({ key, duck, root: this.root.clone(), head: this.head.clone(), moved: own.multiply(posed(spare, 0, NECK, 0, { turn: looks, tilt: nods }).invert()), size, toEyes: toEyes.turn, isBusy, arms: reach });
     return this.head;
+  }
+  /** Round and down to the driver's eyes, as they are seen from there: the line may bend between the two. */
+  private toEyes(z: number): { turn: number; down: number } {
+    const from = new THREE.Vector3(0, NECK + HEAD.y, 0).applyMatrix4(this.root);
+    const eyes = line.toWorld(this.eyes).applyMatrix4(line.frame(z, new THREE.Matrix4()).invert());
+    eyes.z += z;
+    const way = eyes.sub(from).applyMatrix4(spare.extractRotation(this.root).transpose());
+    return { turn: Math.atan2(way.x, way.z), down: -Math.atan2(way.y, Math.hypot(way.x, way.z)) };
+  }
+  private headOf({ turn, down }: { turn: number; down: number }, looks: number, nods: number, extra: Readonly<Extra>): { turn: number; tilt: number; lean: number } {
+    const { most, up, down: deepest } = NECK_TURNS;
+    const { sees } = extra;
+    return { turn: lerp(looks, clamp(turn, -most, most), sees) + extra.looks, tilt: lerp(nods, clamp(down, -up, deepest), sees) + extra.nods, lean: extra.tip };
   }
   dispose(): void {
     this.troupe.dispose();

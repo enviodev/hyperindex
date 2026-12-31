@@ -1,6 +1,7 @@
-import type { Object3D } from "three";
+import * as THREE from "three";
 import { smoothstep } from "../../engine/math.ts";
 import { board, Label, put, turned, Workbench } from "../../world/workshop.ts";
+import { wingTo } from "../rooms/people.ts";
 import { bigPencil } from "./notebook.ts";
 import { pigeon, PIGEON_NECK } from "./pigeon.ts";
 import { lay, scene } from "./scene.ts";
@@ -10,6 +11,8 @@ const OFFERS = { every: 3.4 };
 const DESK = 0.5;
 /** The paper lies on a slope, as on a school desk: flat, nobody who comes by could read it. */
 const SLOPE = { x: 0.02, z: 0.4, tilt: 0.5, deep: 0.44 };
+/** How long a wing of the pigeon is, for one a metre tall, and where on the pen it lies. */
+const WING = { long: 0.41, holds: new THREE.Vector3(-0.03, 0.34, -0.03) };
 /** A pigeon with good news, a paper, and a pen as large as itself. All one has to do is sign. */
 export const moneyBack = scene({
   still: 1.2,
@@ -39,9 +42,11 @@ export const moneyBack = scene({
     lay(head, [x, bobs + PIGEON_NECK * size, -0.2 + offers * 0.12], { tilt: offers * 0.1, lean: Math.sin(time * 2.1) * 0.12 }, size);
     const at = (side: number): [number, number, number] => [x + side * 0.3 * size, bobs + 0.56 * size, -0.16];
     lay(wing, at(-1), { lean: -0.12 }, size);
-    lay(other, at(1), { tilt: -1.1 - offers * 0.45, lean: 0.25 }, size);
-    lay(pen, [0.4, DESK + 0.05 + offers * 0.24, 0.42 + offers * 0.06], { lean: -0.35, tilt: 0.25 }, 1.1);
-    lay(paper as Object3D, [SLOPE.x, DESK + 0.03 + (SLOPE.deep / 2) * Math.sin(SLOPE.tilt), SLOPE.z], { tilt: SLOPE.tilt });
+    lay(pen, [0.4, DESK + offers * 0.16, 0.36], { lean: -0.35, tilt: 0.25 }, 1.1);
+    pen.updateMatrix();
+    wingTo(new THREE.Vector3(...at(1)), WING.holds.clone().applyMatrix4(pen.matrix), WING.long * size).wing.decompose(other.position, other.quaternion, other.scale);
+    other.scale.multiplyScalar(size);
+    lay(paper as THREE.Object3D, [SLOPE.x, DESK + 0.03 + (SLOPE.deep / 2) * Math.sin(SLOPE.tilt), SLOPE.z], { tilt: SLOPE.tilt });
   },
   sounds(audio, before, time) {
     if (comesRound(before, time, 0.5, OFFERS.every)) audio.squeak(1.4, 0.5);

@@ -56,7 +56,8 @@ test.each([...RIDES, "morning"].filter((look) => sightHalls(look).length > 0))("
   const hold = Stage.prototype.hold;
   vi.spyOn(Stage.prototype, "hold").mockImplementation(function (this: Stage, thing, person, hand, pose, off) {
     hold.call(this, thing, person, hand, pose, off);
-    held.push({ thing, person, hand });
+    // Some only want to know where the hand is.
+    if (thing.getObjectByProperty("isMesh", true)) held.push({ thing, person, hand });
   });
   const people = await loadPeople(look, "low");
   const ride = { people, scene: new THREE.Scene(), z: 0, hasHandsFull: false, glanceAt: null, speaksOf: null, tunnel: { falls: null }, hands: { add() {}, remove() {} }, services: { input: { held: new Set() }, audio: new Proxy({}, { get: () => () => {} }), talk: { busy: false }, gfx: { quality: "low", reducedMotion: false } } };

@@ -1,11 +1,14 @@
 import * as THREE from "three";
 import { FONTS } from "../../engine/text.ts";
+import { clamp, smoothstep } from "../../engine/math.ts";
 import { board, cord, Label, PAINT, put, turned, Workbench } from "../../world/workshop.ts";
 
 /** One page, in metres, and how far a line is from the one above it. */
 const PAGE = { wide: 0.72, high: 0.98, above: 0.62 };
 export const LINE = { high: 0.2, first: 0.32 };
 const INK = "#2b2f8a";
+/** The tray under the pages: its top, its middle and how deep it is. What one writes and rubs with lies in it. */
+const TRAY = { top: 0.575, z: 0.16, deep: 0.4, wide: 1.3, lip: 0.035 };
 
 /** An open exercise book as tall as a person, on an easel. Its middle fold is at x = 0, and it leans back a little. */
 export function openNotebook(cover: string = PAINT.blue): Promise<THREE.Group> {
@@ -19,7 +22,7 @@ export function openNotebook(cover: string = PAINT.blue): Promise<THREE.Group> {
     bench.add("wood", put(board(0.08, 1.5, 0.07, 0.02), side * 0.5, 0.72, -0.16, { tilt: -0.12, lean: side * 0.1 }));
   }
   for (let i = 0; i < 7; i++) bench.add("felt", page(cord([[-0.05, 0, 0.03], [0, 0, 0.075], [0.05, 0, 0.03]], 0.013, 6).translate(0, -0.42 + i * 0.14, 0)), "#6a5a86");
-  bench.add("wood", put(board(1.3, 0.07, 0.2, 0.02), 0, PAGE.above - 0.08, 0.07)).add("wood", put(board(0.08, 1.35, 0.07, 0.02), 0, 0.66, -0.42, { tilt: 0.2 }));
+  bench.add("wood", put(board(TRAY.wide, 0.07, TRAY.deep, 0.02), 0, TRAY.top - 0.035, TRAY.z)).add("wood", put(board(TRAY.wide, 0.07 + TRAY.lip, 0.03, 0.01), 0, TRAY.top - 0.035 + TRAY.lip / 2, TRAY.z + TRAY.deep / 2)).add("wood", put(board(0.08, 1.35, 0.07, 0.02), 0, 0.66, -0.42, { tilt: 0.2 }));
   return bench.glue();
 }
 /** Where something on a page is, in the space of the book. `x` runs from the fold, and `line` from the top. */
@@ -43,13 +46,13 @@ export class Written {
     await document.fonts.load(`400 40px ${FONTS.hand}`);
     return new Written(words, wide, onPage(page < 0 ? -PAGE.wide + 0.05 : 0.06, line), size);
   }
-  /** Returns where the point of the pencil is. */
+  /** Returns where it ends now. */
   show(share: number): THREE.Vector3 {
     const { mesh, from, wide } = this;
     mesh.visible = share > 0.01;
     mesh.scale.x = Math.max(share, 0.01);
     mesh.material.map!.repeat.x = Math.max(share, 0.01);
-    return from.clone().add(new THREE.Vector3(wide * share, 0, 0.02).applyEuler(mesh.rotation));
+    return from.clone().add(new THREE.Vector3(wide * share, 0, 0.005).applyEuler(mesh.rotation));
   }
 }
 /** Nearly a metre long, with its point at the origin and its rubber up. */
@@ -58,4 +61,29 @@ export function bigPencil(color: string = PAINT.yellow): Promise<THREE.Group> {
   bench.add("gloss", put(turned(0.018, 0.002, 0.05, 6, 0.0005), 0, 0.025, 0), "#3d3a52").add("wood", put(turned(0.05, 0.018, 0.1, 6, 0.002), 0, 0.1, 0));
   bench.add("gloss", put(turned(0.05, 0.05, 0.55, 6, 0.004), 0, 0.425, 0), color).add("gloss", put(turned(0.054, 0.054, 0.06, 16, 0.006), 0, 0.73, 0), "#c9d3df");
   return bench.add("gloss", put(turned(0.048, 0.05, 0.08, 16, 0.02), 0, 0.8, 0), "#f0909c").glue();
+}
+/** How a pencil is held to write. */
+const WRITES = { tilt: 0.45, lean: -0.22 };
+/** On its side in the tray, with its point to the left. */
+const LIES = { at: new THREE.Vector3(-0.2, TRAY.top + 0.054, 0.26), tilt: 0, lean: -Math.PI / 2 };
+/** Seconds that a pencil or a rubber takes from the tray to the page, and how far it comes out on its way. */
+export const HOP = { seconds: 0.45, out: 0.12 };
+/** Where something in the tray lies, `x` from the fold. Its underside is so many metres below its origin. */
+export const rests = (x: number, below: number): THREE.Vector3 => new THREE.Vector3(x, TRAY.top + below, 0.175);
+/** On the way from one place to another, 0 to 1, clear of the page. */
+export function hopsTo(from: THREE.Vector3, to: THREE.Vector3, share: number): THREE.Vector3 {
+  const at = from.clone().lerp(to, share);
+  at.z += Math.sin(share * Math.PI) * HOP.out;
+  return at;
+}
+/** Lies in the tray, or has its point on the page, or is somewhere between the two: `up` is 0 to 1. */
+export function layPencil(pencil: THREE.Object3D, point: THREE.Vector3, up: number, wiggle = 0): void {
+  pencil.position.copy(hopsTo(LIES.at, point, up));
+  pencil.rotation.set(LIES.tilt + (WRITES.tilt - LIES.tilt) * up, 0, LIES.lean + (WRITES.lean - LIES.lean) * up + wiggle, "YXZ");
+}
+/** Gets up from the tray in time for its line, writes it, and lies down again. */
+export function write(pencil: THREE.Object3D, line: Written, time: number, { from, to }: { from: number; to: number }): void {
+  const share = clamp((time - from) / (to - from), 0, 1);
+  const isWriting = share > 0 && share < 1;
+  layPencil(pencil, line.show(share), smoothstep(from - HOP.seconds, from, time) * (1 - smoothstep(to, to + HOP.seconds, time)), isWriting ? Math.sin(time * 22) * 0.04 : 0);
 }

@@ -1,11 +1,9 @@
 import type * as THREE from "three";
-import { clamp, smoothstep } from "../../engine/math.ts";
 import { cord, put, turned, Workbench } from "../../world/workshop.ts";
 import { glowing, shine } from "./glow.ts";
-import { bigPencil, onPage, openNotebook, Written } from "./notebook.ts";
+import { bigPencil, openNotebook, write, Written } from "./notebook.ts";
 import { lay, scene } from "./scene.ts";
 import { ball } from "./shapes.ts";
-import { sway } from "./sight.ts";
 
 const WRITES = { from: 1.4, to: 4.4 };
 
@@ -21,13 +19,7 @@ export const firstLine = scene({
   pose(_stage, { book, pencil, line, bulb }, time) {
     lay(book, [0, 0, 0]);
     shine(bulb, 1.6);
-    const writes = clamp((time - WRITES.from) / (WRITES.to - WRITES.from), 0, 1);
-    const point = lines.get(line)!.show(writes);
-    // Before it begins, and once it is done, it waits over the page.
-    const waits = 1 - smoothstep(WRITES.from - 0.6, WRITES.from, time) + smoothstep(WRITES.to + 0.1, WRITES.to + 0.8, time);
-    const rests = onPage(0.36, 2, 0.16);
-    const wiggle = Math.sin(time * 22) * 0.02 * (waits > 0.02 ? 0 : 1);
-    lay(pencil, [point.x + (rests.x - point.x) * waits * (writes < 1 ? 0.4 : 1), point.y + (rests.y - point.y) * waits + wiggle + sway(time, 2.6) * 0.05 * waits, point.z + 0.02 + waits * 0.14], { tilt: 0.45, lean: -0.55 + waits * 0.15 + wiggle * 2 });
+    write(pencil, lines.get(line)!, time, WRITES);
   },
   sounds(audio, before, time) {
     if (time > WRITES.from && time < WRITES.to && Math.floor(time / 0.28) > Math.floor(before / 0.28)) audio.tock(3);
