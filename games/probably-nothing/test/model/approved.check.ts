@@ -51,11 +51,12 @@ const luminance = ({ r, g, b }: THREE.Color): number => r * 0.2126 + g * 0.7152 
 /** A light that is this near counts as if it were a little further off. */
 const NEAR = 0.35;
 /** The most that may change without a word, and what a change is called. */
-const LIMITS = [["a step aside", steps, 0.05, 0.5, "scene, right, beside the line"], ["a size", grows, 0.05, 0.4, "scene, right, height"], ["a paint", fades, 0.02, 0.1, "floor, colour"], ["a light", shines, 0.08, 0.6, "light at the eye"]] as const;
-test.each(LIMITS)("%s of a fifth more than may be is told, a fifth less isn't, and a large one is for the lead", async (_, change, most, large, called) => {
+// The paint is tried where hardly anything else of nearly the same colour lies on the floor, or it is mixed with that.
+const LIMITS = [["a step aside", STOP, steps, 0.05, 0.5, "scene, right, beside the line"], ["a size", STOP, grows, 0.05, 0.4, "scene, right, height"], ["a paint", "scene 6", fades, 0.02, 0.1, "floor, colour"], ["a light", STOP, shines, 0.08, 0.6, "light at the eye"]] as const;
+test.each(LIMITS)("%s of a fifth more than may be is told, a fifth less isn't, and a large one is for the lead", async (_, stop, change, most, large, called) => {
   const told: [boolean, boolean, boolean][] = [];
   for (const by of [most * 0.8, most * 1.2, large]) {
-    const moved = unapproved(approved[RIDE], await lookOfStops(world, RIDE, { only: [STOP], change: change(by) }), [STOP]).map((one) => tell(RIDE, one));
+    const moved = unapproved(approved[RIDE], await lookOfStops(world, RIDE, { only: [stop], change: change(by) }), [stop]).map((one) => tell(RIDE, one));
     const named = moved.filter((line) => line.includes(called));
     told.push([moved.length > 0, named.length > 0, named.some((line) => line.endsWith("to be shown to the lead"))]);
   }
